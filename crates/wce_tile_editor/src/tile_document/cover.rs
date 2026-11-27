@@ -163,6 +163,16 @@ impl Cover {
         (h(i, j) * (1.0 - u) + h(i + 1, j) * u) * (1.0 - v) + (h(i, j + 1) * (1.0 - u) + h(i + 1, j + 1) * u) * v
     }
 
+    /// The spacing of its nodes (metres).
+    pub(crate) fn cell(&self) -> f32 {
+        self.cell
+    }
+
+    /// The height a fill is drawn at over (x, z).
+    pub(crate) fn fill_height(&self, x: f32, z: f32) -> f32 {
+        self.at(x, z) + FILL_LIFT
+    }
+
     /// A point on the cover (where the handles stand).
     pub fn drape(&self, p: Float3) -> Float3 {
         Float3::new(p.x, self.at(p.x, p.z) + EDGE_LIFT, p.z)
