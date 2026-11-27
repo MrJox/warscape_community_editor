@@ -1703,6 +1703,7 @@ impl Tile {
         self.nogo_entity = 0;
         self.nogo_dirty = true;
         self.sight_layer_cleared();
+        self.changes_layer_cleared();
         let n = self.idx.type_.len();
         self.first_entity = vec![0; n];
         self.entity_count = vec![0; n];

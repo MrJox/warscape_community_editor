@@ -80,6 +80,7 @@ impl TileDocument {
             t.saved_ground_top = t.project.ground.as_ref().map_or(0, |g| g.top_id());
             t.project.ground_dirty = false;
             t.project.river_texts = t.project.current_river_texts();
+            t.saved_diff.saved_text = Some(std::sync::Arc::new(t.project.scene.save()));
             self.history.mark_saved();
         }
 

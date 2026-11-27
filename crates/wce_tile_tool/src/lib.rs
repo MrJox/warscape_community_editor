@@ -12,6 +12,7 @@ mod brush_slots;
 mod building_effects_fix;
 mod building_spline_ui;
 mod camera_views;
+mod changes_ui;
 mod combine_ui;
 pub mod commands;
 pub mod context_panel;

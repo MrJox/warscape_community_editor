@@ -580,6 +580,15 @@ pub struct TileTool {
 
     /// The sight points' units: the projectiles given to the tile, the Inspector's combo.
     pub(crate) sight_units: crate::sight_ui::SightUnits,
+
+    /// The Tile panel's Changes since saved is open: the document compares and marks them.
+    pub(crate) changes_open: bool,
+
+    /// `tile_changes show`: marked whether the section is open or not.
+    pub(crate) changes_pinned: bool,
+
+    /// The Changes list shows the elements that only followed the ground.
+    pub(crate) changes_followers: bool,
     pub(crate) bspline_ui: crate::building_spline_ui::BuildingSplineUi,
 
     /// The selected river's profile and ramp (`river_ui.rs`).
@@ -1040,6 +1049,9 @@ impl Default for TileTool {
             value_gesture: 0,
             ref_units: Default::default(),
             sight_units: Default::default(),
+            changes_open: false,
+            changes_pinned: false,
+            changes_followers: false,
             bspline_ui: Default::default(),
             river_ui: Default::default(),
             drawing: false,
@@ -3538,6 +3550,8 @@ impl TileTool {
         gui::separator();
         self.draw_problems_section(e, id);
         gui::separator();
+        self.draw_changes_section(e, id);
+        gui::separator();
         self.draw_debug_section(e, id);
         if !self.status.is_empty() {
             gui::separator();
@@ -5579,6 +5593,7 @@ impl Tool for TileTool {
         // The sight views' shading is the Tile tool's: the next tool's ground shows as it is.
         if let Some(d) = document_id(e).and_then(|id| e.docs.find_as_mut::<TileDocument>(id)) {
             d.tile_mut().hide_sight(&mut e.scene);
+            d.tile_mut().hide_changes(&mut e.scene);
         }
     }
 
@@ -6063,6 +6078,8 @@ impl Tool for TileTool {
         self.feed_sight_units(e, id);
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         d.update_sight(&mut e.scene);
+        d.want_changes(std::mem::take(&mut self.changes_open) || self.changes_pinned);
+        d.update_changes(&mut e.scene);
         d.tile_mut().set_preview(&mut e.scene, preview.as_deref(), at, yaw, normal);
         let hot = if matches!(self.gesture, Some(Gesture::LightRadius { .. })) {
             Some(wce_tile_editor::tile_document::LIGHT_RADIUS_HANDLE)

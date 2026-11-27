@@ -114,6 +114,79 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_changes", "tile_changes [show|hide] [pick <n>]",
+        "what the open tile changed since it was last saved (the Tile panel's Changes since saved): the elements added, removed, changed and moved, and the ground's regions that differ, numbered as tile_changes_revert takes them; show / hide: marked in the viewport as when the section is open; pick: one marked bigger", |e, a| {
+            with_doc(e, |t, e| {
+                let mut words = a.iter();
+                while let Some(w) = words.next() {
+                    match w.as_str() {
+                        "show" => t.changes_pinned = true,
+                        "hide" => t.changes_pinned = false,
+                        "pick" => {
+                            let k = words.next().and_then(|n| n.parse::<usize>().ok());
+                            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+                            e.docs.find_as_mut::<TileDocument>(id).expect("a tile").pick_change(k);
+                        }
+
+                        _ => return fail("usage: tile_changes [show|hide] [pick <n>]"),
+                    }
+                }
+
+                let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+                let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+                match d.changes_now() {
+                    Ok(None) => ok("the tile is as it was saved"),
+                    Ok(Some(r)) => ok(crate::changes_ui::report_text(&r)),
+                    Err(why) => fail(format!("could not compare with the saved tile: {why}")),
+                }
+            })
+        },
+    );
+
+    c.add(
+        "tile_changes_revert",
+        "tile_changes_revert <n>|all",
+        "puts change n of tile_changes back as it was saved (one undo entry), or all of them (an entry each; what can't be put back stays)",
+        |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+            match a.first().map(String::as_str) {
+                Some("all") => {
+                    let (mut done, mut skipped) = (0, 0);
+                    loop {
+                        let r = match d.changes_now() {
+                            Ok(Some(r)) => r,
+                            Ok(None) => break,
+                            Err(why) => return fail(why),
+                        };
+                        let Some(k) = (skipped..r.items.len() + r.ground.len()).next() else { break };
+                        match d.revert_change(k) {
+                            Ok(_) => done += 1,
+                            Err(_) => skipped += 1,
+                        }
+                    }
+
+                    ok(format!("{done} change(s) put back, {skipped} left"))
+                }
+
+                Some(n) => {
+                    let Ok(k) = n.parse::<usize>() else { return fail("usage: tile_changes_revert <n>|all") };
+                    if let Err(why) = d.changes_now() {
+                        return fail(why);
+                    }
+
+                    match d.revert_change(k) {
+                        Ok(m) => ok(m),
+                        Err(why) => fail(why),
+                    }
+                }
+
+                None => fail("usage: tile_changes_revert <n>|all"),
+            }
+        },
+    );
+
+    c.add(
         "tile_firing", "tile_firing [<unit>|off] [arcs low|high] [worst n]",
         "check every firing position of the walls and buildings with a unit that shoots (main_units key): how much of the ground in front of each it reaches; the positions by class and the n worst (10)", |e, a| {
             let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };

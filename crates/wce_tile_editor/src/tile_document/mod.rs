@@ -48,6 +48,7 @@ pub mod prefab_ground;
 mod preview;
 mod radar;
 pub use radar::RadarRequest;
+pub mod changes;
 pub mod lakes;
 pub mod river_bake;
 mod river_beds;
@@ -853,6 +854,9 @@ pub struct Tile {
 
     /// The sight points' views (sight.rs).
     pub(crate) sight: sight::SightState,
+
+    /// What changed since the last save (changes.rs).
+    pub(crate) saved_diff: changes::ChangesState,
     pub(crate) grass: grass::GrassState,
 
     /// Draw the terrain (and its material) over the tile's own cells only, without the height map's border: the map context's neighbours
@@ -1185,6 +1189,7 @@ impl TileDocument {
             idx: Index::default(),
             trees: Default::default(),
             sight: Default::default(),
+            saved_diff: Default::default(),
             grass: Default::default(),
             changes: vec![],
             siege_version: 0,

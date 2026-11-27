@@ -564,15 +564,15 @@ impl Tile {
         self.polygons_dirty |= heights;
     }
 
-    fn height_modified(&self) -> bool {
+    pub(crate) fn height_modified(&self) -> bool {
         self.project.height.as_ref().is_some_and(|h| h.top_id() != self.saved_height_top)
     }
 
-    fn blend_modified(&self) -> bool {
+    pub(crate) fn blend_modified(&self) -> bool {
         self.project.blend.as_ref().is_some_and(|b| b.top_id() != self.saved_blend_top)
     }
 
-    fn ground_modified(&self) -> bool {
+    pub(crate) fn ground_modified(&self) -> bool {
         self.project.ground.as_ref().is_some_and(|g| g.top_id() != self.saved_ground_top)
     }
 
