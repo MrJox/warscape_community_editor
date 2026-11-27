@@ -14,6 +14,7 @@
 //! a pointer to the render scene it publishes into, the scene is passed in (`set_terrain_look`, `diagnostics`), and the document remembers
 //! which scene it published into by its address only.
 
+pub mod ai_hint_checks;
 mod baked_river;
 pub mod biomes;
 pub mod brush;

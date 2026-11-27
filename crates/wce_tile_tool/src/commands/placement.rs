@@ -27,6 +27,19 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "tile_ai_hints",
+        "tile_ai_hints",
+        "log the open tile's AI hint problems as Attila's battles read them (dropped on load, unusable approach lines, the fort perimeter, ...) and the hints with no effect",
+        |e, _| {
+            let Some(d) = document(e) else { return no_tile() };
+            let r = d.ai_hint_report();
+            let mut lines: Vec<String> = r.problems.iter().map(|p| p.text.clone()).collect();
+            lines.extend(r.no_effect_note());
+            ok(format!("{} AI hint problem(s){}{}", r.problems.len(), if lines.is_empty() { "" } else { "\n" }, lines.join("\n")))
+        },
+    );
+
     // ---- placement: landscape / freeform, snapping, the off-terrain report
     c.add(
         "tile_placement",

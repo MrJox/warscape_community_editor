@@ -6979,6 +6979,9 @@ impl TileTool {
             log::error(format!("{}: {w}", doc.title()));
         }
 
+        // The AI hints the game drops or cannot use (docs/re/battle_ai.md), each a warning in the log.
+        let _ = doc.log_ai_hints();
+
         let settings = e.tool_settings::<TileSettings>(SETTINGS_ID);
         doc.tile_mut().display_mut().show_sea = settings.show_sea;
         if !settings.show_vfx_boxes {

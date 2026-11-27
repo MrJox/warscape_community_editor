@@ -1,0 +1,402 @@
+//! The tile's AI hints as Attila's engine reads them (docs/re/battle_ai.md): what it drops when the battle loads, what it loads and never
+//! uses, the approach and deployment lines no army can use, and the fort perimeter the siege needs. Logged at every save (and on
+//! opening); the save still goes ahead.
+//!
+//! Scene units (x, z) throughout; the markers the game reads hold half of them.
+
+use wce_siege::{P, ZoneKind};
+
+use super::TileDocument;
+use super::siege::{exported, world_points};
+
+/// The hint types the game drops when the battle loads (`FUN_10287560`'s first pass): no list, no effect.
+const DROPPED: &[&str] = &[
+    "AIH_DEFENSIVE_LINE",
+    "AIH_DEAD_GROUND",
+    "AIH_IMPASSIBLE",
+    "AIH_TOWN_CLUSTER",
+    "AIH_CHOKE_POINT",
+    "AIH_GOOD_CAVALRY_GROUND",
+    "AIH_COVER",
+    "AIH_AMBUSH_BUILDINGS",
+    "AIH_REDOUBT",
+    "AIH_SUITABLE_GROUND_BOMBARDMENT",
+    "AIH_SUITABLE_DEPLOYABLE_GABIONADE",
+    "AIH_SUITABLE_DEPLOYABLE_FOUGASSE",
+    "AIH_SUITABLE_DEPLOYABLE_CHEVAUX_DE_FRISE",
+    "AIH_SUITABLE_DEPLOYABLE_EARTHWORKS",
+    "AIH_FORDING_POINT",
+    "AIH_CAPTURE_POINT_MAJOR",
+    "AIH_CAPTURE_POINT_MINOR",
+];
+
+/// The siege graph's types: read from the siege AI nodes and edges, never from a plain AI hint polygon.
+const SIEGE_GRAPH: &[&str] = &[
+    "AIH_SIEGE_AREA_NODE",
+    "AIH_SIEGE_INTERSECTION_NODE",
+    "AIH_SIEGE_STREET_EDGE",
+    "AIH_SIEGE_WALL_AREA_NODE",
+    "AIH_SIEGE_AREA_CONNECTION_EDGE",
+    "AIH_SIEGE_WALL_EDGE",
+    "AIH_SIEGE_ENTRY_NODE",
+    "AIH_SIEGE_PALISADE_EDGE",
+];
+
+/// Loaded, then read by nothing but the debug draw.
+const NEVER_READ: &[&str] = &[
+    "AIH_DEFENSIVE_HILL",
+    "AIH_BRIDGE_CROSSING",
+    "AIH_COVER_LINE",
+    "AIH_BEACH_LANDING_FORT_APPROACH",
+    "AIH_AMBUSH_MELEE_LINE",
+    "AIH_AMBUSH_MISSILE_LINE",
+    "AIH_AMBUSH_CAVALRY_LINE",
+    "AIH_AMBUSH_ASSAULT_AREA",
+    "AIH_AMBUSH_FIREBALL_LINE",
+];
+
+/// Loaded and used.
+const USED: &[&str] = &[
+    "AIH_AMBUSH_FOREST",
+    "AIH_FORT_APPROACH",
+    "AIH_BEACH_LANDING",
+    "AIH_RIVER_EDGE",
+    "AIH_AMBUSH_DEFENDER_INITIAL_PATH",
+    "AIH_FORT_PERIMETER",
+    "AIH_DEFAULT_DEPLOYMENT_LINE",
+];
+
+/// Types kept only with 3 points or more (areas).
+const AREAS: &[&str] = &["AIH_DEFENSIVE_HILL", "AIH_AMBUSH_FOREST"];
+
+/// Types kept only when every segment is on the battlefield (the others: when one is).
+const ALL_INSIDE: &[&str] = &[
+    "AIH_DEFENSIVE_HILL",
+    "AIH_BRIDGE_CROSSING",
+    "AIH_COVER_LINE",
+    "AIH_AMBUSH_MELEE_LINE",
+    "AIH_AMBUSH_MISSILE_LINE",
+    "AIH_AMBUSH_CAVALRY_LINE",
+    "AIH_AMBUSH_DEFENDER_INITIAL_PATH",
+    "AIH_AMBUSH_ASSAULT_AREA",
+    "AIH_AMBUSH_FIREBALL_LINE",
+];
+
+/// The shortest hint the game keeps: 0.01 in the markers' units, half a scene unit each.
+const MIN_LENGTH: f64 = 0.02;
+
+/// An AI hint as the export writes it.
+#[derive(Clone, Debug)]
+pub struct Hint {
+    /// Its element, to select it.
+    pub elem: Option<usize>,
+    pub name: String,
+    pub kind: String,
+    pub closed: bool,
+    /// On the ground (x, z), scene units, in the file's order.
+    pub points: Vec<P>,
+}
+
+/// A deployment zone group: its polygons with their kinds.
+pub type Zone = Vec<(ZoneKind, Vec<P>)>;
+
+/// What the game will do differently from what the hint says.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Problem {
+    pub elem: Option<usize>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Report {
+    pub problems: Vec<Problem>,
+    /// The hint types with no effect in Attila and how many the tile has (CA's own tiles have many: a note, not a problem).
+    pub no_effect: Vec<(String, usize)>,
+}
+
+impl Report {
+    /// The note about the hints with no effect, if there are any.
+    pub fn no_effect_note(&self) -> Option<String> {
+        (!self.no_effect.is_empty()).then(|| {
+            let list = self.no_effect.iter().map(|(k, n)| format!("{k} x{n}")).collect::<Vec<_>>().join(", ");
+            format!("AI hints with no effect in Attila's battles (dropped on load or never read): {list}")
+        })
+    }
+}
+
+/// The points the game gets: a closed hint repeats its first point at the end (the compile's).
+fn effective(h: &Hint) -> Vec<P> {
+    let mut p = h.points.clone();
+    if h.closed && p.len() >= 2 {
+        p.push(p[0]);
+    }
+
+    p
+}
+
+fn length(p: &[P]) -> f64 {
+    p.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+}
+
+fn in_rect(p: P, (lo, hi): (P, P)) -> bool {
+    p[0] >= lo[0] && p[1] >= lo[1] && p[0] <= hi[0] && p[1] <= hi[1]
+}
+
+/// Whether a point is in a zone group as the game counts it (`FUN_10dc3b60`): +1 for each additive polygon holding it, -1 for each
+/// subtractive one, more than 0 needed. The guerrilla exclusions do not count.
+pub fn in_zone(p: P, zone: &Zone) -> bool {
+    let n: i32 = zone
+        .iter()
+        .map(|(k, poly)| match k {
+            ZoneKind::Additive if wce_siege::raster::inside(p, poly) => 1,
+            ZoneKind::Subtractive if wce_siege::raster::inside(p, poly) => -1,
+            _ => 0,
+        })
+        .sum();
+    n > 0
+}
+
+/// Checks the hints. `bounds` is the tile (the battle's playable area is not known here: a hint off the tile is taken for one off the
+/// battlefield; none when the tile's size is not known, not checked); `zones` the tile's deployment zone groups (none: the map's, not
+/// checked); `siege` whether the tile has a siege graph. Whether the map is an ambush (its defender's initial path) is the map's: its
+/// tiles share the ambush hints.
+pub fn check(hints: &[Hint], zones: &[Zone], bounds: Option<(P, P)>, siege: bool) -> Report {
+    let mut r = Report::default();
+    let mut no_effect = std::collections::BTreeMap::<String, usize>::new();
+    let mut problems = vec![];
+    let problem = |problems: &mut Vec<Problem>, h: &Hint, what: String| {
+        let at = h.points.first().map_or(String::new(), |p| format!(" at ({:.0}, {:.0})", p[0], p[1]));
+        problems.push(Problem { elem: h.elem, text: format!("{} \"{}\"{at}: {what}", h.kind, h.name) });
+    };
+
+    for h in hints {
+        let kind = h.kind.as_str();
+        if DROPPED.contains(&kind) || NEVER_READ.contains(&kind) {
+            *no_effect.entry(h.kind.clone()).or_default() += 1;
+            continue;
+        }
+
+        if SIEGE_GRAPH.contains(&kind) {
+            problem(
+                &mut problems,
+                h,
+                "a siege graph type on a plain AI hint polygon: the game drops it (the siege graph is its nodes and edges)".into(),
+            );
+            continue;
+        }
+
+        if !USED.contains(&kind) {
+            problem(&mut problems, h, "not a hint type the game knows: written as AIH_DEFENSIVE_LINE, which it drops".into());
+            continue;
+        }
+
+        let pts = effective(h);
+        let need = if AREAS.contains(&kind) { 3 } else { 2 };
+        if pts.len() < need {
+            problem(&mut problems, h, format!("{} point(s), the game needs {need}: dropped", pts.len()));
+            continue;
+        }
+
+        if length(&pts) < MIN_LENGTH {
+            problem(&mut problems, h, "shorter than the game's minimum (0.01 in its units): dropped".into());
+            continue;
+        }
+
+        // The battlefield test, per segment (taken here as "an end on the tile").
+        let on: Vec<bool> = match bounds {
+            Some(b) => pts.windows(2).map(|w| in_rect(w[0], b) || in_rect(w[1], b)).collect(),
+            None => vec![true],
+        };
+        if ALL_INSIDE.contains(&kind) {
+            if on.iter().any(|o| !o) {
+                problem(
+                    &mut problems,
+                    h,
+                    "a segment off the tile: the game keeps this type only when all of it is on the battlefield".into(),
+                );
+                continue;
+            }
+        } else if !on.iter().any(|&o| o) {
+            problem(&mut problems, h, "off the tile: the game drops it when no part is on the battlefield".into());
+            continue;
+        }
+
+        // An army deploys from an approach or deployment line only when its midpoint is in its own zone.
+        if matches!(kind, "AIH_FORT_APPROACH" | "AIH_DEFAULT_DEPLOYMENT_LINE") && !zones.is_empty() {
+            let (a, b) = (h.points[0], h.points[h.points.len() - 1]);
+            let mid = [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0];
+            if !zones.iter().any(|z| in_zone(mid, z)) {
+                problem(
+                    &mut problems,
+                    h,
+                    format!(
+                        "its midpoint ({:.0}, {:.0}) is in no deployment zone (additive and not subtractive): no army deploys from it",
+                        mid[0], mid[1]
+                    ),
+                );
+            }
+        }
+    }
+
+    // The fort: made from the first perimeter only, with 4 points or more; none and the battle is a field battle.
+    let perimeters: Vec<&Hint> = hints.iter().filter(|h| h.kind == "AIH_FORT_PERIMETER").collect();
+    match perimeters.first() {
+        None if siege => problems.push(Problem {
+            elem: None,
+            text: "a siege graph but no AIH_FORT_PERIMETER: the game makes no fort, the siege plays as a field battle (and can crash)"
+                .into(),
+        }),
+        Some(&p) if effective(p).len() < 4 => problem(
+            &mut problems,
+            p,
+            "the first fort perimeter has fewer than 4 points: the game makes no fort from it, the siege plays as a field battle".into(),
+        ),
+        _ => {}
+    }
+
+    for &p in perimeters.iter().skip(1) {
+        problem(&mut problems, p, "a second fort perimeter: the game uses only the first one in the file".into());
+    }
+
+    r.problems = problems;
+    r.no_effect = no_effect.into_iter().collect();
+    r
+}
+
+impl TileDocument {
+    /// The tile's AI hints checked against what the game does with them ([`check`]): its exported `AI_HINT_POLYGON_INSTANCE`s, its
+    /// deployment zones and whether it has a siege graph. The hints an export adds (rivers', roads') are made to the rules and not read.
+    pub fn ai_hint_report(&self) -> Report {
+        let t = self.tile();
+        let sc = t.tscene();
+        let u = t.unit();
+        let hints: Vec<Hint> = sc
+            .find_all("AI_HINT_POLYGON_INSTANCE")
+            .into_iter()
+            .filter(|&e| exported(sc, e))
+            .map(|e| Hint {
+                elem: Some(e),
+                name: sc.name(e),
+                kind: sc.get(e, "hint_type").unwrap_or_default(),
+                closed: sc.get(e, "polygon_closed").as_deref() == Some("1"),
+                points: world_points(sc, e),
+            })
+            .collect();
+        let zones: Vec<Zone> = t.deployment_zones().into_iter().map(|(_, d)| d.polygons).collect();
+        let siege = sc.find_all("SiegeAINodeInstance").into_iter().any(|e| exported(sc, e));
+        // Without a tile database entry the size is a guess: not checked.
+        let bounds = t.project.info.found.then(|| ([0.0, 0.0], [t.extent_x() * u, t.extent_z() * u]));
+        check(&hints, &zones, bounds, siege)
+    }
+
+    /// Logs the AI hint report (each problem a warning, the no-effect note as info); the warning a save's message starts with, if any.
+    pub fn log_ai_hints(&self) -> Option<String> {
+        let r = self.ai_hint_report();
+        let title = self.tile().title();
+        for p in &r.problems {
+            wce_foundation::log::warn(format!("{title}: AI hint: {}", p.text));
+        }
+
+        if let Some(n) = r.no_effect_note() {
+            wce_foundation::log::info(format!("{title}: {n}"));
+        }
+
+        (!r.problems.is_empty()).then(|| format!("{} AI hint problem(s), see the log", r.problems.len()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hint(kind: &str, points: &[P]) -> Hint {
+        Hint { elem: None, name: "h".into(), kind: kind.into(), closed: false, points: points.to_vec() }
+    }
+
+    const TILE: Option<(P, P)> = Some(([0.0, 0.0], [1000.0, 1000.0]));
+
+    fn square(lo: f64, hi: f64) -> Vec<P> {
+        vec![[lo, lo], [hi, lo], [hi, hi], [lo, hi]]
+    }
+
+    #[test]
+    fn dropped_and_unused_types_are_a_note_only() {
+        let r = check(&[hint("AIH_IMPASSIBLE", &square(10.0, 20.0)), hint("AIH_COVER_LINE", &[[1.0, 1.0], [5.0, 5.0]])], &[], TILE, false);
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+        assert_eq!(r.no_effect, vec![("AIH_COVER_LINE".into(), 1), ("AIH_IMPASSIBLE".into(), 1)]);
+    }
+
+    #[test]
+    fn points_length_and_battlefield() {
+        let r = check(
+            &[
+                hint("AIH_RIVER_EDGE", &[[1.0, 1.0]]),
+                hint("AIH_AMBUSH_FOREST", &[[1.0, 1.0], [9.0, 9.0]]),
+                hint("AIH_RIVER_EDGE", &[[1.0, 1.0], [1.005, 1.0]]),
+                hint("AIH_RIVER_EDGE", &[[-50.0, 1.0], [-10.0, 1.0]]),
+                hint("AIH_AMBUSH_DEFENDER_INITIAL_PATH", &[[10.0, 10.0], [-20.0, -20.0], [-40.0, -40.0]]),
+                hint("AIH_RIVER_EDGE", &[[-50.0, 1.0], [10.0, 1.0]]),
+                hint("AIH_NONSENSE", &[[1.0, 1.0], [5.0, 5.0]]),
+            ],
+            &[],
+            TILE,
+            false,
+        );
+        let texts: Vec<_> = r.problems.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts.len(), 6, "{texts:?}");
+        assert!(texts[0].contains("1 point(s), the game needs 2"));
+        assert!(texts[1].contains("needs 3"));
+        assert!(texts[2].contains("shorter"));
+        assert!(texts[3].contains("off the tile"));
+        assert!(texts[4].contains("a segment off the tile"));
+        assert!(texts[5].contains("not a hint type"));
+    }
+
+    #[test]
+    fn approach_midpoints_need_a_zone() {
+        let zone: Zone = vec![(ZoneKind::Additive, square(0.0, 400.0)), (ZoneKind::Subtractive, square(100.0, 300.0))];
+        let r = check(
+            &[
+                hint("AIH_FORT_APPROACH", &[[10.0, 50.0], [90.0, 50.0]]),
+                hint("AIH_FORT_APPROACH", &[[150.0, 200.0], [250.0, 200.0]]),
+                hint("AIH_DEFAULT_DEPLOYMENT_LINE", &[[500.0, 500.0], [600.0, 500.0]]),
+                // Its ends in the zone, its middle not: the middle counts.
+                hint("AIH_FORT_APPROACH", &[[50.0, 200.0], [350.0, 200.0]]),
+            ],
+            &[zone],
+            TILE,
+            false,
+        );
+        let texts: Vec<_> = r.problems.iter().map(|p| p.text.as_str()).collect();
+        assert_eq!(texts.len(), 3, "{texts:?}");
+        assert!(texts.iter().all(|t| t.contains("in no deployment zone")));
+
+        // No zones on the tile: the map's, not checked.
+        assert!(check(&[hint("AIH_FORT_APPROACH", &[[500.0, 500.0], [600.0, 500.0]])], &[], TILE, false).problems.is_empty());
+    }
+
+    #[test]
+    fn the_fort_perimeter() {
+        let r = check(&[], &[], TILE, true);
+        assert!(r.problems[0].text.contains("no AIH_FORT_PERIMETER"));
+        assert!(check(&[], &[], TILE, false).problems.is_empty(), "no siege graph: none needed");
+
+        let mut tri = hint("AIH_FORT_PERIMETER", &[[10.0, 10.0], [50.0, 10.0], [30.0, 40.0]]);
+        let r = check(std::slice::from_ref(&tri), &[], TILE, true);
+        assert!(r.problems[0].text.contains("fewer than 4 points"), "{:?}", r.problems);
+
+        // Closed, the game gets the first point again: 4.
+        tri.closed = true;
+        let ring = hint("AIH_FORT_PERIMETER", &square(100.0, 200.0));
+        let r = check(&[tri, ring], &[], TILE, true);
+        assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
+        assert!(r.problems[0].text.contains("a second fort perimeter"));
+    }
+
+    #[test]
+    fn an_unknown_size_is_not_checked() {
+        let off = hint("AIH_RIVER_EDGE", &[[-50.0, 1.0], [-10.0, 1.0]]);
+        assert_eq!(check(std::slice::from_ref(&off), &[], TILE, false).problems.len(), 1);
+        assert!(check(&[off], &[], None, false).problems.is_empty());
+    }
+}
