@@ -66,6 +66,10 @@ pub const SIGHT_EYE: &str = "sight_eye_height";
 pub const SIGHT_TARGET: &str = "sight_target_height";
 pub const SIGHT_RANGE: &str = "sight_range";
 
+/// A sight point's unit (`main_units` key; empty: none): when it shoots, the point shows what it can shoot from there, as far as its
+/// projectile goes. The Tile tool's combo edits it.
+pub const SIGHT_UNIT: &str = "sight_unit";
+
 /// A sight point's number (`SIGHT_EYE` ...): its own, else the type's default (a man on foot looking for men on foot, 500 m out).
 #[must_use]
 pub fn sight_value(attr: &str, value: Option<&str>) -> f32 {
@@ -108,6 +112,7 @@ pub const EDITOR_TEMPLATES: &[InstanceTemplate] = &[
             (SIGHT_EYE, "1.7"),
             (SIGHT_TARGET, "1.8"),
             (SIGHT_RANGE, "500"),
+            (SIGHT_UNIT, ""),
         ],
         wrappers: &[],
         point_attrs: &[],

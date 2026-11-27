@@ -325,6 +325,23 @@ struct TechLevel {
     /// "outline" nor "gate": those the game cuts into the ground's triangulation corner for corner), for the bridge check (`bridges.rs`).
     platforms: Vec<(Vec<Float3>, bool)>,
     plain_outlines: Vec<Vec<Float3>>,
+
+    /// The formation lines men shoot from (start, end, facing): [`FIRING_ACTIONS`].
+    firing: Vec<(Float3, Float3, Float3)>,
+}
+
+/// The formation lines' actions whose men shoot from them (rpfm's `EFLineType`): the walls' rows, the crenels, the windows. `Overflow`
+/// rows wait behind them.
+pub const FIRING_ACTIONS: [&str; 7] =
+    ["LowWall", "HighWall", "Window", "CrenelLeftOuter", "CrenelLeftInner", "CrenelRightInner", "CrenelRightOuter"];
+
+/// A firing position's line in the world: where it runs, which way its men face (x, z), and the element it belongs to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FiringLine {
+    pub a: Float3,
+    pub b: Float3,
+    pub facing: [f32; 2],
+    pub elem: usize,
 }
 
 /// A building's (or a generated piece's) walkable surfaces in the world, at the states its pieces show: its platforms (corners, ground
@@ -505,7 +522,11 @@ fn parse_level(d: &Value) -> TechLevel {
     for l in list(&d["ef_lines"]) {
         let (a, b, dir) = (p3(&l["start"]), p3(&l["end"]), p3(&l["direction"]));
         let mid = (a + b) * 0.5;
-        push(TechKind::EfLines, Some(ef_rgb(l["action"].as_str().unwrap_or_default())), Shape::Segments(vec![a, b, mid, mid + dir * 1.5]));
+        let action = l["action"].as_str().unwrap_or_default();
+        push(TechKind::EfLines, Some(ef_rgb(action)), Shape::Segments(vec![a, b, mid, mid + dir * 1.5]));
+        if FIRING_ACTIONS.contains(&action) {
+            level.firing.push((a, b, dir));
+        }
     }
 
     for l in list(&d["docking_lines"]) {
@@ -1164,6 +1185,46 @@ impl Tile {
         }
 
         vec![s]
+    }
+
+    /// The firing positions of the shown buildings and walls (their pieces at the states they show; a procedural wall's intact), in the
+    /// world.
+    pub fn firing_lines(&mut self) -> Vec<FiringLine> {
+        let mut out = vec![];
+        let mut add = |frame: &Float4x4, level: &TechLevel, elem: usize| {
+            for &(a, b, dir) in &level.firing {
+                let (wa, wb) = (frame.transform_point(a), frame.transform_point(b));
+                let d = frame.transform_point(a + dir) - wa;
+                out.push(FiringLine { a: wa, b: wb, facing: [d.x, d.z], elem });
+            }
+        };
+
+        for e in self.instances.clone() {
+            if !self.shown(e) {
+                continue;
+            }
+
+            if self.is_wall(e) || self.is_road(e) {
+                for (world, key) in self.generated_buildings(e) {
+                    let Some(model) = self.tech_model(&key) else { continue };
+                    for piece in &model.pieces {
+                        if let Some(level) = pick(&piece.levels, 0) {
+                            add(&(world * piece.local), level, e);
+                        }
+                    }
+                }
+            } else if self.tscene().type_of(e) == "BUILDING_INSTANCE"
+                && let Some(placed) = self.tech_placed(e, false)
+            {
+                for &(w, i, want) in &placed.pieces {
+                    if let Some(level) = pick(&placed.model.pieces[i].levels, want) {
+                        add(&(w * placed.model.pieces[i].local), level, e);
+                    }
+                }
+            }
+        }
+
+        out
     }
 
     /// The selection, from the highlight: the overlay of the selected buildings follows it.

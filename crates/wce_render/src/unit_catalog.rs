@@ -56,6 +56,33 @@ pub struct LandUnit {
 
     /// `land_units_officers` key: its command group.
     pub officers: String,
+
+    /// What it shoots (`primary_missile_weapon` -> `missile_weapons.default_projectile` -> `projectiles`), none for a melee unit.
+    pub missile: Option<Missile>,
+}
+
+/// A `projectiles` row: how far and how a unit's missiles fly.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Missile {
+    /// The projectile's key.
+    pub projectile: String,
+
+    /// Metres.
+    pub effective_range: f32,
+    pub minimum_range: f32,
+
+    /// Degrees.
+    pub max_elevation: f32,
+
+    /// Metres a second.
+    pub muzzle_velocity: f32,
+
+    /// The table's (negative: none given, the world's is used). Not in every game's table.
+    pub gravity: f32,
+
+    /// `trajectory_sight` as the table has it, `fixed_elevation` (degrees, 0: none).
+    pub trajectory_sight: String,
+    pub fixed_elevation: f32,
 }
 
 /// A `battle_personalities` row: one man of a unit's command group, or a character.
@@ -243,23 +270,58 @@ impl UnitCatalog {
                 .into_iter()
                 .map(|r| (r[0].clone(), [number(&r[1]), number(&r[2])]))
                 .collect();
-        let land: HashMap<String, LandUnit> =
-            rows_with(vfs, schema, "land_units", &["key", "man_animation", "mount", "rank_depth", "spacing"], &["officers"])?
-                .into_iter()
-                .map(|r| {
-                    (
-                        r[0].clone(),
-                        LandUnit {
-                            man_animation: r[1].clone(),
-                            mount: r[2].clone(),
-                            rank_depth: number(&r[3]) as u32,
-                            spacing: spacings.get(&r[4]).copied().unwrap_or_default(),
-                            officers: r[5].clone(),
-                            ..LandUnit::default()
-                        },
-                    )
-                })
-                .collect();
+        // What the missile units shoot; a game whose tables lack a column has none.
+        let projectiles: HashMap<String, Missile> = rows_with(
+            vfs,
+            schema,
+            "projectiles",
+            &["key", "effective_range", "minimum_range", "max_elevation", "muzzle_velocity"],
+            &["gravity", "trajectory_sight", "fixed_elevation"],
+        )
+        .unwrap_or_default()
+        .into_iter()
+        .map(|r| {
+            let missile = Missile {
+                projectile: r[0].clone(),
+                effective_range: number(&r[1]),
+                minimum_range: number(&r[2]),
+                max_elevation: number(&r[3]),
+                muzzle_velocity: number(&r[4]),
+                gravity: if r[5].trim().is_empty() { -1.0 } else { number(&r[5]) },
+                trajectory_sight: r[6].clone(),
+                fixed_elevation: number(&r[7]),
+            };
+            (r[0].clone(), missile)
+        })
+        .collect();
+        let weapons: HashMap<String, String> = rows(vfs, schema, "missile_weapons", &["key", "default_projectile"])
+            .unwrap_or_default()
+            .into_iter()
+            .map(|r| (r[0].clone(), r[1].clone()))
+            .collect();
+        let land: HashMap<String, LandUnit> = rows_with(
+            vfs,
+            schema,
+            "land_units",
+            &["key", "man_animation", "mount", "rank_depth", "spacing"],
+            &["officers", "primary_missile_weapon"],
+        )?
+        .into_iter()
+        .map(|r| {
+            (
+                r[0].clone(),
+                LandUnit {
+                    man_animation: r[1].clone(),
+                    mount: r[2].clone(),
+                    rank_depth: number(&r[3]) as u32,
+                    spacing: spacings.get(&r[4]).copied().unwrap_or_default(),
+                    officers: r[5].clone(),
+                    missile: weapons.get(&r[6]).and_then(|p| projectiles.get(p)).cloned(),
+                    ..LandUnit::default()
+                },
+            )
+        })
+        .collect();
         // `naval_units` (key, ship, category, primary and secondary weapon) and `ship_dbs` (key, model).
         let naval: HashMap<String, Vec<String>> =
             rows(vfs, schema, "naval_units", &["key", "ship", "category", "primary_naval_weapon", "secondary_naval_weapon"])?
@@ -444,6 +506,13 @@ impl UnitCatalog {
         let mut units: Vec<&str> = self.entries.iter().map(|e| e.unit.as_str()).collect();
         units.sort_unstable();
         units.dedup();
+        units
+    }
+
+    /// The units that shoot (a missile weapon with a projectile), sorted.
+    pub fn missile_units(&self) -> Vec<&str> {
+        let mut units: Vec<&str> = self.land_units.iter().filter(|(_, l)| l.missile.is_some()).map(|(k, _)| k.as_str()).collect();
+        units.sort_unstable();
         units
     }
 }

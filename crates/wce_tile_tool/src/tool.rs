@@ -577,6 +577,9 @@ pub struct TileTool {
 
     /// The reference unit.
     pub(crate) ref_units: crate::ref_units::RefUnits,
+
+    /// The sight points' units: the projectiles given to the tile, the Inspector's combo.
+    pub(crate) sight_units: crate::sight_ui::SightUnits,
     pub(crate) bspline_ui: crate::building_spline_ui::BuildingSplineUi,
 
     /// The selected river's profile and ramp (`river_ui.rs`).
@@ -1036,6 +1039,7 @@ impl Default for TileTool {
             spline_all: false,
             value_gesture: 0,
             ref_units: Default::default(),
+            sight_units: Default::default(),
             bspline_ui: Default::default(),
             river_ui: Default::default(),
             drawing: false,
@@ -6056,6 +6060,8 @@ impl Tool for TileTool {
         // A drag under way (in the viewport or the river's profile): the rivers' terrain waits for its end.
         d.set_drag_open(self.gesture.is_some() || self.river_ui.dragging());
         d.update_view(&mut e.scene, eye);
+        self.feed_sight_units(e, id);
+        let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         d.update_sight(&mut e.scene);
         d.tile_mut().set_preview(&mut e.scene, preview.as_deref(), at, yaw, normal);
         let hot = if matches!(self.gesture, Some(Gesture::LightRadius { .. })) {

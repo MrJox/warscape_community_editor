@@ -290,7 +290,7 @@ impl TileTool {
 
         if sight {
             gui::same_line();
-            let points = d.tile().sight_observers().len();
+            let points = d.tile().sight_points().len();
             gui::text_disabled(&match points {
                 0 => "no sight point (Create > Sight point)".to_owned(),
                 n => format!("{n} sight point(s)"),
