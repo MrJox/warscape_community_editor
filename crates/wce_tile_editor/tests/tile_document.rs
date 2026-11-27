@@ -4313,3 +4313,76 @@ fn a_straight_stroke_paints_from_one_point_to_the_other_in_one_undo_step() {
     assert_eq!(heights(&d), h0);
     assert_ne!(raised, h0);
 }
+
+#[test]
+fn the_changes_since_saved_are_listed_and_each_goes_back_as_saved() {
+    use wce_tile::changes::Kind;
+    use wce_tile_editor::tile_document::Placement;
+    use wce_tile_editor::tile_document::changes::MapKind;
+
+    let (_dir, mut d) = open_with_blend();
+    d.tile_mut().load_blend().unwrap();
+    assert!(d.changes_now().unwrap().is_none(), "as saved: nothing to compare");
+    let (scene0, heights0) = (text(&d), d.project().height.as_ref().unwrap().samples().to_vec());
+    let blend0 = d.project().blend.as_ref().unwrap().weights().to_vec();
+
+    // A building moved, one added, the polygon removed, the ground raised and painted.
+    let sc = d.tile().tscene();
+    let (house, polygon) = (sc.find_all("BUILDING_INSTANCE")[0], sc.find_all("AI_HINT_POLYGON_INSTANCE")[0]);
+    assert!(d.set_local(house, Some(Double3::new(12.0, 2.0, 30.0)), None, 0));
+    d.add_building_in("tower", Some(house), Some(Float3::new(20.0, 0.0, 20.0)), Placement::Landscape, None).unwrap();
+    let polygon = d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE").first().copied().unwrap_or(polygon);
+    assert!(d.remove(polygon));
+    let s = BrushSettings { radius_m: 6.0, opacity: 1.0, ..BrushSettings::default() };
+    d.brush_step(BrushKind::Raise, 40.0, 40.0, s.clone(), 0.05);
+    d.end_stroke();
+    d.brush_step(BrushKind::Paint(9), 15.0, 15.0, s, 0.05);
+    d.end_stroke();
+
+    let r = d.changes_now().unwrap().expect("changes");
+    let kinds: Vec<(Kind, String)> = r.items.iter().map(|i| (i.kind, i.name.clone())).collect();
+    assert_eq!(r.counts(), [1, 1, 1, 0], "added, removed, changed: {kinds:?}");
+    let moved = r.items.iter().find(|i| i.kind == Kind::Changed).unwrap();
+    assert_eq!((moved.name.as_str(), moved.attrs.len(), moved.attrs[0].name.as_str()), ("a", 1, "position"));
+    assert!(r.items.iter().all(|i| i.at.is_some() || i.was.is_some()), "each is marked where it is or was");
+    let maps: Vec<MapKind> = r.ground.iter().map(|g| g.map).collect();
+    assert!(maps.contains(&MapKind::Height) && maps.contains(&MapKind::Blend), "{maps:?}");
+    let raised = r.ground.iter().find(|g| g.map == MapKind::Height).unwrap();
+    assert!(raised.rect_m[0] < 40.0 && raised.rect_m[2] > 40.0 && raised.amount > 0.0, "{raised:?}");
+
+    // Marked in the viewport while the list is wanted.
+    let mut scene = wce_scene::render_scene::RenderScene::default();
+    let layer = scene.add_layer(1, "tile");
+    Document::republish(&mut d, &mut scene, layer, &wce_editor_core::command::Dirty::default());
+    d.want_changes(true);
+    d.update_changes(&mut scene);
+    assert!(
+        scene
+            .entities()
+            .iter()
+            .any(|e| matches!(&e.payload, wce_scene::render_scene::Payload::Overlay(o) if !o.lines.is_empty() && !o.depth_test))
+    );
+
+    // Each put back, one undo entry each, until nothing differs.
+    let mut reverts = 0;
+    while let Some(r) = d.changes_now().unwrap() {
+        if r.items.is_empty() && r.ground.is_empty() {
+            break;
+        }
+
+        let size = d.history().size();
+        d.revert_change(0).unwrap();
+        assert_eq!(d.history().size(), size + 1);
+        reverts += 1;
+        assert!(reverts <= 8, "{:?}", r.items.iter().map(|i| (i.kind, &i.name)).collect::<Vec<_>>());
+    }
+
+    assert_eq!(reverts, 5);
+    assert_eq!(String::from_utf8_lossy(&text(&d)), String::from_utf8_lossy(&scene0), "the scene as saved");
+    assert_eq!(d.project().height.as_ref().unwrap().samples(), heights0.as_slice());
+    assert_eq!(d.project().blend.as_ref().unwrap().weights(), blend0.as_slice());
+
+    // And undo takes a revert back.
+    d.history_mut().undo();
+    assert!(!d.changes_now().unwrap().unwrap().ground.is_empty());
+}

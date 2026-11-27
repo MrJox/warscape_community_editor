@@ -168,6 +168,11 @@ impl XmlDoc {
         &self.origin
     }
 
+    /// [`Self::origin_bytes`], shared (not copied).
+    pub fn origin_shared(&self) -> Arc<Vec<u8>> {
+        self.origin.clone()
+    }
+
     /// Number of structural edits since the document was read.
     pub fn structural_edits(&self) -> u32 {
         self.structural

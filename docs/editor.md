@@ -339,6 +339,24 @@ over it 1 m above the man's head, `FIRING_ROOF_M`: a tower's window, which a gri
 resistance (`high_air_resistance` unused), the world's 9.81 m/s² where the table gives no gravity, the arc the engine takes and when it refuses to fire not
 traced (a Ghidra spike on the firing solution is the next step).
 
+**Changes since saved** (`wce_tile::changes`, `tile_document/changes.rs`, `changes_ui.rs`; `tile_changes [show|hide] [pick <n>]`,
+`tile_changes_revert <n>|all`): the Tile panel's section below Problems lists what the tile changed since its last save: elements
+added, removed, moved to another layer or group, or with other values (the values as saved and now in the row's tooltip), and the regions of
+the height, blend and ground type maps that differ. While it is open the viewport marks them (seen through what is in front): a post over
+each element in its kind's colour (green added, red removed, amber changed, blue moved; a removed or moved one's post where it was, a line to
+where it is), an outline round each ground region; a click on a row selects and frames the element (the camera goes to a removed one's place
+or a region). Elements whose heights alone changed (their own position's, their points', their elements': they followed the ground under
+them) are counted and listed only on request; reverting their ground region puts the landscape ones back with it. *Revert* puts one change
+back as it was saved, one undo entry each: an added element goes, a removed one goes back into its layer, a moved one back to its layer, a
+changed one is its saved text again in the same place (a layer's or a setting's values only), a region's pixels their saved values (the
+landscape instances on it follow, as with a brush). What is compared against: the scene's text as last saved (kept at each save; before
+the first, the scene as read when the tile opened, its prefab references filled: the XmlDoc's origin), and the maps on disk (read only when
+the document says they may differ; a combined project's maps, made from its terrain layers, are not compared). Elements carry no identity:
+the scenes are matched container by container, the same text first (whitespace aside), then the same type and name, nearest position
+first (in order past a million pairs), what is left added or removed, an added and a removed one of the same text a move; the maps in 8 x 8
+pixel blocks, joined where they touch. Worked out on a thread while the section is open, 300 ms after the tile was last edited, nothing
+while the document has no changes: 0.6 s on `western_city_a` (55 MB of scene).
+
 ## Prefab tool (`wce_tile_tool::PrefabTool`)
 
 Behind the `prefab` feature (on by default and in releases; it needs `tile`); the plan and its decisions are

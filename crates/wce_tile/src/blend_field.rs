@@ -289,6 +289,15 @@ impl BlendField {
         self.layer.top_id()
     }
 
+    /// Sets one pixel's weights during an edit; false when it had them.
+    ///
+    /// # Panics
+    ///
+    /// No edit is open.
+    pub fn set_pixel(&mut self, x: u32, y: u32, samples: &[u16]) -> bool {
+        self.layer.set_pixel(x, y, samples)
+    }
+
     /// Writes a pixel of the composite of the terrain layers: neither an edit nor undoable.
     pub fn compose_pixel(&mut self, x: u32, y: u32, samples: &[u16]) {
         self.layer.compose_pixel(x, y, samples);

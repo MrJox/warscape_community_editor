@@ -401,6 +401,11 @@ impl TedScene {
         self.doc.modified()
     }
 
+    /// The text as it was read (`XmlDoc::origin_shared`).
+    pub fn origin_shared(&self) -> Arc<Vec<u8>> {
+        self.doc.origin_shared()
+    }
+
     pub fn revert_all(&mut self) {
         self.doc.revert_all();
     }
