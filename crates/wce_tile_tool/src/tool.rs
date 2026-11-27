@@ -5577,8 +5577,8 @@ impl Tool for TileTool {
 
     fn deactivated(&mut self, e: &mut Editor) {
         // The sight views' shading is the Tile tool's: the next tool's ground shows as it is.
-        if let Some(d) = document_id(e).and_then(|id| e.docs.find_as::<TileDocument>(id)) {
-            d.tile().hide_sight(&mut e.scene);
+        if let Some(d) = document_id(e).and_then(|id| e.docs.find_as_mut::<TileDocument>(id)) {
+            d.tile_mut().hide_sight(&mut e.scene);
         }
     }
 

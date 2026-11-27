@@ -97,6 +97,12 @@ impl Grid {
         j * self.nx + i
     }
 
+    /// The ground's height at (x, z): the nearest cell's (off the grid, the nearest one's).
+    #[must_use]
+    pub fn ground_at(&self, x: f32, z: f32) -> f32 {
+        if self.ground.is_empty() { 0.0 } else { self.ground[self.clamped(x, z)] }
+    }
+
     /// A building's top point: the solid surface rises to it in its cell.
     pub fn raise(&mut self, x: f32, z: f32, y: f32) {
         if let Some(c) = self.index(x, z) {

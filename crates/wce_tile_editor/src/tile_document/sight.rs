@@ -3,7 +3,9 @@
 //! A sight point without a unit shows what it sees (green: a man there is seen whole, amber: his head only, red: not at all; nothing past
 //! its range). With a unit (`sight_unit`, one that shoots) it shows what the unit can shoot from there, within its projectile's range:
 //! green where a shot lands and the man is seen, amber where only an arc lands there (he is not seen), red where nothing gets there. The
-//! visible points' views are one picture, laid over the scene as its ground overlay.
+//! visible points' views are one, drawn as the polygon areas are (`cover.rs`): each colour's cells (single cells of another colour
+//! folded in first) blurred a little and cut at a half by marching squares over the cover's lattice, the pieces filled and the edges
+//! drawn as ribbons on the cover over the ground (over the roofs too while the polygons go over the buildings).
 //!
 //! The firing check (`TileDisplay::firing_unit`): every firing position of the shown buildings and walls (their formation lines that shoot,
 //! `tech::FIRING_ACTIONS`), sampled every [`FIRING_STEP`] metres, with how much of the ground in front of it (within the range and
@@ -17,13 +19,12 @@
 use std::collections::{BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 
 use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
 use wce_scene::model_top::ModelTop;
-use wce_scene::render_scene::{EntityId, GroundOverlay, Overlay, Payload, RenderScene, overlay_colour};
+use wce_scene::render_scene::{EntityId, Overlay, Payload, RenderScene, overlay_colour};
 use wce_tile::new_instances::{SIGHT_EYE, SIGHT_POINT, SIGHT_RANGE, SIGHT_TARGET, SIGHT_UNIT, sight_value};
 use wce_tile::sight::{Counts, Grid, Observer, Projectile, Seen, combine, coverage, reach, viewshed};
 
@@ -36,8 +37,14 @@ const CELLS: usize = 768;
 /// How long the tile must stay as it is after a change before the grid of what hides is made again.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// How strong the shading is.
-const OPACITY: f32 = 0.45;
+/// How strong the areas' fill is, and their edges' ribbons and lines.
+const FILL_ALPHA: f32 = 0.38;
+const EDGE_ALPHA: f32 = 0.55;
+const LINE_ALPHA: f32 = 0.8;
+
+/// How far each colour's share of the cells is blurred (cells either way, twice) before its edge is cut at a half: how much its corners
+/// round off.
+const BLUR_CELLS: usize = 1;
 
 /// A tree's column: this share of its model's width (the crown is not a box, and its edges let light through), from this far over its foot.
 const CROWN_WIDTH: f32 = 0.7;
@@ -62,9 +69,6 @@ pub const FIRING_ROOF_M: f32 = 1.0;
 /// A firing position reaching at least this share of the ground in front of it is good, under the second poor (between: so-so).
 pub const FIRING_GOOD: f32 = 0.75;
 pub const FIRING_POOR: f32 = 0.4;
-
-/// The pictures' ids (the renderer keeps one texture per id).
-static PICTURES: AtomicU64 = AtomicU64::new(1);
 
 /// A visible sight point: its element, where and how it looks, and the unit it shoots as (its projectile, when the unit shoots).
 #[derive(Clone, Debug, PartialEq)]
@@ -138,7 +142,7 @@ struct Done {
     env: u64,
     observers: u64,
     firing_key: u64,
-    picture: Arc<Vec<u8>>,
+    areas: Arc<Overlay>,
     views: Vec<SightView>,
     firing: Option<Arc<FiringCheck>>,
     seconds: f64,
@@ -189,7 +193,6 @@ pub(crate) struct SightState {
 
     /// What hides changed (its key) and since when.
     pending: Option<(u64, std::time::Instant)>,
-    picture_id: u64,
 
     /// What the inputs were when the view shown was last found to be theirs (`Tile::update_sight`), and whether a view is shown.
     gate: Option<u64>,
@@ -198,6 +201,10 @@ pub(crate) struct SightState {
     /// The firing check's lines drawn, and of which check.
     firing_entity: EntityId,
     firing_drawn: Option<usize>,
+
+    /// The views' areas drawn, and of which views.
+    areas_entity: EntityId,
+    areas_drawn: Option<usize>,
 }
 
 impl Tile {
@@ -260,6 +267,11 @@ impl Tile {
     pub fn firing_check(&self) -> Option<Arc<FiringCheck>> {
         let f = self.sight.done.as_ref()?.firing.clone()?;
         (f.unit == self.display.firing_unit && f.high_arc == self.display.sight_high_arc).then_some(f)
+    }
+
+    /// The entity the views' areas are drawn as, while they are.
+    pub fn sight_areas_entity(&self) -> Option<EntityId> {
+        (self.sight.areas_entity != 0).then_some(self.sight.areas_entity)
     }
 
     /// Whether views are being worked out.
@@ -339,6 +351,7 @@ impl Tile {
         (self.history_version, heights, scene.overlay_revision(), self.tops.len(), self.sight.bounds.len()).hash(&mut g);
         let d = &self.display;
         (d.show_sight, &d.firing_unit, d.sight_high_arc, self.stroke_open, Arc::as_ptr(&self.sight.missiles) as usize).hash(&mut g);
+        d.polygon_over_buildings.hash(&mut g);
         let gate = g.finish();
         if self.sight.gate == Some(gate) && self.sight.job.is_none() && self.sight.pending.is_none() {
             self.show_sight_results(scene);
@@ -356,7 +369,6 @@ impl Tile {
             self.sight.pending = None;
             self.sight.gate = Some(gate);
             self.hide_sight(scene);
-            self.show_firing(scene, None);
             return;
         }
 
@@ -379,8 +391,9 @@ impl Tile {
         let firing_key = h.finish();
         let solids = self.sight_solids(scene);
         let crowns = self.sight_crowns(scene);
+        let over = self.cover_solids(scene);
         let mut h = std::hash::DefaultHasher::new();
-        heights.hash(&mut h);
+        (heights, self.display.polygon_over_buildings).hash(&mut h);
         (self.extent_x().to_bits(), self.extent_z().to_bits()).hash(&mut h);
         for (top, world) in &solids {
             (Arc::as_ptr(top) as usize).hash(&mut h);
@@ -428,6 +441,7 @@ impl Tile {
             Parts { cell, nx, nz, ground, solids, crowns }
         });
 
+        let extent = [self.extent_x() as f32, self.extent_z() as f32];
         self.sight.job = Some(Job::spawn("sight", move || {
             let started = std::time::Instant::now();
             let grid = grid.unwrap_or_else(|| Arc::new(parts.expect("the parts of a new grid").grid()));
@@ -443,10 +457,10 @@ impl Tile {
                     SightView { point, counts }
                 })
                 .collect();
-            let picture = Arc::new(seen.iter().flat_map(|&v| colour(Seen::of(v))).collect());
+            let areas = Arc::new(draw_areas(&grid, &seen, extent, &over));
             let firing = firing_p
                 .map(|p| Arc::new(FiringCheck { unit: firing_unit, high_arc: p.high_arc, samples: firing_samples(&grid, &lines, &p) }));
-            Done { grid, env, observers: observers_key, firing_key, picture, views, firing, seconds: started.elapsed().as_secs_f64() }
+            Done { grid, env, observers: observers_key, firing_key, areas, views, firing, seconds: started.elapsed().as_secs_f64() }
         }));
     }
 
@@ -458,7 +472,6 @@ impl Tile {
             JobPoll::Done(done) => {
                 self.sight.job = None;
                 self.sight.done = Some(done);
-                self.sight.picture_id = PICTURES.fetch_add(1, Ordering::Relaxed);
             }
 
             JobPoll::Failed => {
@@ -472,35 +485,40 @@ impl Tile {
     pub(crate) fn sight_layer_cleared(&mut self) {
         self.sight.firing_entity = 0;
         self.sight.firing_drawn = None;
+        self.sight.areas_entity = 0;
+        self.sight.areas_drawn = None;
     }
 
-    /// The sight views' picture taken off the ground (another tool is in front): back at the next [`Tile::update_sight`].
-    pub fn hide_sight(&self, scene: &mut RenderScene) {
-        if scene.ground_overlay().is_some_and(|o| o.layer == self.layer) {
-            scene.set_ground_overlay(None);
-        }
+    /// The sight views' areas and the firing check taken off (another tool is in front): back at the next [`Tile::update_sight`].
+    pub fn hide_sight(&mut self, scene: &mut RenderScene) {
+        self.show_areas(scene, None);
+        self.show_firing(scene, None);
     }
 
-    /// The last views' picture over the ground (the scene keeps it while it is the same) and the firing check over the lines.
+    /// The last views' areas over the ground and the firing check over the lines (each drawn again only when it changed).
     fn show_sight_results(&mut self, scene: &mut RenderScene) {
         let check = self.firing_check();
         self.show_firing(scene, check.as_deref());
-        let Some(d) = self.sight.done.as_ref().filter(|_| self.sight.shown) else {
-            self.hide_sight(scene);
-            return;
-        };
+        let areas = self.sight.done.as_ref().filter(|_| self.sight.shown).map(|d| d.areas.clone());
+        self.show_areas(scene, areas.as_deref());
+    }
 
-        let g = &d.grid;
-        let k = 1.0 / g.cell;
-        scene.set_ground_overlay(Some(GroundOverlay {
-            to_texel: [[k, 0.0, -g.x0 * k], [0.0, k, -g.z0 * k]],
-            w: g.nx as u32,
-            h: g.nz as u32,
-            rgba: d.picture.clone(),
-            id: self.sight.picture_id,
-            opacity: OPACITY,
-            layer: self.layer,
-        }));
+    /// The views' areas as an overlay entity of the tile's layer (none: taken off).
+    fn show_areas(&mut self, scene: &mut RenderScene, areas: Option<&Overlay>) {
+        let ptr = areas.map(|a| std::ptr::from_ref(a) as usize);
+        if self.sight.areas_drawn == ptr && (areas.is_none() || self.sight.areas_entity != 0) {
+            return;
+        }
+
+        if self.sight.areas_entity != 0 {
+            scene.remove(self.sight.areas_entity);
+            self.sight.areas_entity = 0;
+        }
+
+        self.sight.areas_drawn = ptr;
+        if let Some(a) = areas.filter(|a| !a.triangles.is_empty() || !a.lines.is_empty()) {
+            self.sight.areas_entity = scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(a.clone()), self.source(TERRAIN));
+        }
     }
 
     /// The firing check drawn over its lines (none: taken off): each position's stretch of its line in its colour, with a tick the way its
@@ -571,12 +589,286 @@ fn firing_samples(g: &Grid, lines: &[FiringLine], p: &Projectile) -> Vec<FiringS
     at
 }
 
-/// A cell's colour in the picture.
-fn colour(s: Seen) -> [u8; 4] {
+/// A colour's areas' colour.
+fn colour(s: Seen) -> [f32; 3] {
     match s {
-        Seen::Whole => [60, 220, 90, 255],
-        Seen::Partly => [255, 190, 40, 255],
-        Seen::Hidden => [220, 40, 30, 255],
-        Seen::Out => [0, 0, 0, 0],
+        Seen::Whole => [0.24, 0.86, 0.35],
+        Seen::Partly => [1.0, 0.75, 0.16],
+        Seen::Hidden => [0.86, 0.16, 0.12],
+        Seen::Out => [0.0, 0.0, 0.0],
+    }
+}
+
+/// The cells' colours with each single cell (or speck) unlike most of the eight around it folded into them: the areas follow what is
+/// seen, not the noise of rays grazing the ground.
+fn majority(g: &Grid, seen: &[u8]) -> Vec<u8> {
+    let (w, h) = (g.nx, g.nz);
+    let mut out = seen.to_vec();
+    for j in 0..h {
+        for i in 0..w {
+            let mut n = [0u8; 4];
+            for dj in -1isize..=1 {
+                for di in -1isize..=1 {
+                    let (a, b) = (i as isize + di, j as isize + dj);
+                    if a >= 0 && b >= 0 && (a as usize) < w && (b as usize) < h {
+                        n[usize::from(seen[b as usize * w + a as usize].min(3))] += 1;
+                    }
+                }
+            }
+
+            let own = usize::from(seen[j * w + i].min(3));
+            let (best, count) = n.iter().enumerate().max_by_key(|&(k, &c)| (c, k == own)).map_or((own, 0), |(k, &c)| (k, c));
+            if best != own && count >= 5 {
+                out[j * w + i] = best as u8;
+            }
+        }
+    }
+
+    out
+}
+
+/// One colour's share of each cell (1 its own, 0 another's), blurred: two box blurs [`BLUR_CELLS`] cells either way, so its edge rounds
+/// off its corners.
+fn smooth_field(g: &Grid, cells: &[u8], seen_as: Seen) -> Vec<f32> {
+    let (w, h) = (g.nx, g.nz);
+    let mut f: Vec<f32> = cells.iter().map(|&v| if v == seen_as as u8 { 1.0 } else { 0.0 }).collect();
+    let mut tmp = vec![0.0f32; w * h];
+    let r = BLUR_CELLS as isize;
+    for _ in 0..2 {
+        box_pass(&f, &mut tmp, w, h, r, true);
+        box_pass(&tmp, &mut f, w, h, r, false);
+    }
+
+    f
+}
+
+/// A box blur of `r` cells either way along x (or z), the edges clamped.
+fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: isize, along_x: bool) {
+    let n = (2 * r + 1) as f32;
+    for j in 0..h {
+        for i in 0..w {
+            let mut s = 0.0;
+            for d in -r..=r {
+                let (a, b) = if along_x {
+                    ((i as isize + d).clamp(0, w as isize - 1) as usize, j)
+                } else {
+                    (i, (j as isize + d).clamp(0, h as isize - 1) as usize)
+                };
+                s += src[b * w + a];
+            }
+
+            dst[j * w + i] = s / n;
+        }
+    }
+}
+
+/// A field (one value a cell, at the cells' centres) at (x, z), bilinear.
+fn field_at(g: &Grid, f: &[f32], x: f32, z: f32) -> f32 {
+    let fx = ((x - g.x0) / g.cell - 0.5).clamp(0.0, (g.nx - 1) as f32);
+    let fz = ((z - g.z0) / g.cell - 0.5).clamp(0.0, (g.nz - 1) as f32);
+    let (i, j) = ((fx as usize).min(g.nx.saturating_sub(2)), (fz as usize).min(g.nz.saturating_sub(2)));
+    let (u, v) = (fx - i as f32, fz - j as f32);
+    let at = |a: usize, b: usize| f[b.min(g.nz - 1) * g.nx + a.min(g.nx - 1)];
+    (at(i, j) * (1.0 - u) + at(i + 1, j) * u) * (1.0 - v) + (at(i, j + 1) * (1.0 - u) + at(i + 1, j + 1) * u) * v
+}
+
+/// What marching squares gives of a field over a lattice of nodes (`nx` x `nz`, `step` metres apart from the origin): the pieces of each
+/// lattice cell inside the field's half (where it is over 0.5), and its edge as polylines (closed loops, or open where they leave the
+/// lattice).
+#[derive(Clone, Debug, Default)]
+struct Iso {
+    pieces: Vec<Vec<[f32; 2]>>,
+    lines: Vec<(Vec<[f32; 2]>, bool)>,
+}
+
+/// The lattice's edges: (0, i, j) from node (i, j) to (i + 1, j), (1, i, j) to (i, j + 1).
+type EdgeKey = (u8, usize, usize);
+
+fn iso(values: &[f32], nx: usize, nz: usize, step: f32) -> Iso {
+    let mut out = Iso::default();
+    let v = |i: usize, j: usize| values[j * nx + i];
+    let p = |i: usize, j: usize| [i as f32 * step, j as f32 * step];
+    let cross = |a: [f32; 2], b: [f32; 2], va: f32, vb: f32| {
+        let t = ((0.5 - va) / (vb - va)).clamp(0.0, 1.0);
+        [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+    };
+    let mut links: HashMap<EdgeKey, Vec<EdgeKey>> = HashMap::new();
+    let mut at: HashMap<EdgeKey, [f32; 2]> = HashMap::new();
+    for j in 0..nz.saturating_sub(1) {
+        for i in 0..nx.saturating_sub(1) {
+            // The corners counter-clockwise from (i, j) and the edges after each.
+            let corners = [(i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1)];
+            let edges: [EdgeKey; 4] = [(0, i, j), (1, i + 1, j), (0, i, j + 1), (1, i, j)];
+            let inside = corners.map(|(a, b)| v(a, b) > 0.5);
+            if inside.iter().all(|&s| !s) {
+                continue;
+            }
+
+            let mut piece = Vec::with_capacity(6);
+            let mut crossings = vec![];
+            for k in 0..4 {
+                let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                if inside[k] {
+                    piece.push(p(a.0, a.1));
+                }
+
+                if inside[k] != inside[(k + 1) % 4] {
+                    let c = cross(p(a.0, a.1), p(b.0, b.1), v(a.0, a.1), v(b.0, b.1));
+                    piece.push(c);
+                    at.insert(edges[k], c);
+                    crossings.push(edges[k]);
+                }
+            }
+
+            out.pieces.push(piece);
+
+            // Two crossings: one segment; four (a saddle): the cell's centre says which pairs go together.
+            let pairs: Vec<(EdgeKey, EdgeKey)> = match crossings.len() {
+                2 => vec![(crossings[0], crossings[1])],
+                4 => {
+                    let centre = (v(i, j) + v(i + 1, j) + v(i + 1, j + 1) + v(i, j + 1)) * 0.25 > 0.5;
+                    if centre == inside[0] {
+                        vec![(crossings[0], crossings[3]), (crossings[1], crossings[2])]
+                    } else {
+                        vec![(crossings[0], crossings[1]), (crossings[2], crossings[3])]
+                    }
+                }
+
+                _ => vec![],
+            };
+            for (a, b) in pairs {
+                links.entry(a).or_default().push(b);
+                links.entry(b).or_default().push(a);
+            }
+        }
+    }
+
+    // The segments chained: from an end (a lattice border) first, then the loops.
+    let mut starts: Vec<EdgeKey> = links.iter().filter(|(_, l)| l.len() == 1).map(|(k, _)| *k).collect();
+    starts.sort_unstable();
+    let mut rest: Vec<EdgeKey> = links.keys().copied().collect();
+    rest.sort_unstable();
+    for s in starts.into_iter().chain(rest) {
+        if links.get(&s).is_none_or(Vec::is_empty) {
+            continue;
+        }
+
+        let mut line = vec![at[&s]];
+        let mut cur = s;
+        let closed = loop {
+            let Some(next) = links.get_mut(&cur).and_then(Vec::pop) else { break false };
+            if let Some(back) = links.get_mut(&next)
+                && let Some(k) = back.iter().position(|&e| e == cur)
+            {
+                back.swap_remove(k);
+            }
+
+            if next == s {
+                break true;
+            }
+
+            line.push(at[&next]);
+            cur = next;
+        };
+        if line.len() >= 2 {
+            out.lines.push((line, closed));
+        }
+    }
+
+    out
+}
+
+/// The views' areas drawn as the polygon areas are, on a cover over the tile's ground (`extent`, metres) and `over` (the buildings the
+/// polygons go over, when they do): each colour's blurred share of the cells cut against the strongest other colour's by marching squares
+/// over the cover's lattice, the pieces filled at the cover's height and the edges as its ribbons.
+fn draw_areas(g: &Grid, seen: &[u8], extent: [f32; 2], over: &[super::cover::Solid]) -> Overlay {
+    let mut o = Overlay { pickable: false, ..Default::default() };
+    if !seen.iter().any(|&v| v != Seen::Out as u8) {
+        return o;
+    }
+
+    let ground = |x: f32, z: f32| g.ground_at(x, z);
+    let cover = super::cover::Cover::build([0.0, 0.0], extent, &ground, over);
+    let step = cover.cell();
+    let (nx, nz) = ((extent[0] / step).ceil() as usize + 1, (extent[1] / step).ceil() as usize + 1);
+    let cells = majority(g, seen);
+    let on = |q: [f32; 2]| Float3::new(q[0], cover.fill_height(q[0], q[1]), q[1]);
+
+    // Each colour's blurred share at the lattice's nodes (nothing seen too), and each one cut against the strongest of the others: where
+    // two meet, at a half; where three meet, no gap is left between them.
+    let all = [Seen::Out, Seen::Hidden, Seen::Partly, Seen::Whole];
+    let shares: Vec<Vec<f32>> = all
+        .iter()
+        .map(|&s| {
+            let f = smooth_field(g, &cells, s);
+            (0..nz).flat_map(|j| (0..nx).map(move |i| (i, j))).map(|(i, j)| field_at(g, &f, i as f32 * step, j as f32 * step)).collect()
+        })
+        .collect();
+    for (k, &seen_as) in all.iter().enumerate().skip(1) {
+        if !cells.contains(&(seen_as as u8)) {
+            continue;
+        }
+
+        let values: Vec<f32> = (0..nx * nz)
+            .map(|n| {
+                let others = (0..all.len()).filter(|&o| o != k).map(|o| shares[o][n]).fold(0.0f32, f32::max);
+                0.5 + 0.5 * (shares[k][n] - others)
+            })
+            .collect();
+        let shape = iso(&values, nx, nz, step);
+        let [r, gr, b] = colour(seen_as);
+        let fill = overlay_colour(r, gr, b, FILL_ALPHA);
+        for piece in &shape.pieces {
+            for k in 1..piece.len().saturating_sub(1) {
+                o.triangle(on(piece[0]), on(piece[k]), on(piece[k + 1]), fill);
+            }
+        }
+
+        let edge = super::cover::EdgeColours::new(overlay_colour(r, gr, b, EDGE_ALPHA), overlay_colour(r, gr, b, LINE_ALPHA), [r, gr, b]);
+        for (line, closed) in &shape.lines {
+            let pts: Vec<Float3> = line.iter().map(|q| Float3::new(q[0], 0.0, q[1])).collect();
+            cover.edges(&pts, *closed, false, edge, &mut o);
+        }
+    }
+
+    o
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(piece: &[[f32; 2]]) -> f32 {
+        (0..piece.len())
+            .map(|k| piece[k][0] * piece[(k + 1) % piece.len()][1] - piece[(k + 1) % piece.len()][0] * piece[k][1])
+            .sum::<f32>()
+            .abs()
+            * 0.5
+    }
+
+    #[test]
+    fn a_hidden_square_in_a_seen_field_is_one_rounded_area_and_a_speck_folds_in() {
+        let g = Grid::new(0.0, 0.0, 1.0, 40, 40, &|_, _| 0.0);
+        let mut seen = vec![Seen::Whole as u8; 40 * 40];
+        for j in 10..30 {
+            for i in 10..30 {
+                seen[j * 40 + i] = Seen::Hidden as u8;
+            }
+        }
+
+        seen[5 * 40 + 5] = Seen::Partly as u8;
+        let cells = majority(&g, &seen);
+        assert!(!cells.contains(&(Seen::Partly as u8)), "the speck is folded in");
+
+        let f = smooth_field(&g, &cells, Seen::Hidden);
+        let values: Vec<f32> =
+            (0..41).flat_map(|j| (0..41).map(move |i| (i, j))).map(|(i, j)| field_at(&g, &f, i as f32, j as f32)).collect();
+        let shape = iso(&values, 41, 41, 1.0);
+        let total: f32 = shape.pieces.iter().map(|p| area(p)).sum();
+        assert!((total - 400.0).abs() < 30.0, "about the square: {total}");
+        assert_eq!(shape.lines.len(), 1, "one edge");
+        let (line, closed) = &shape.lines[0];
+        assert!(*closed && line.len() > 40, "a closed loop, its corners rounded: {} points", line.len());
+        assert!((area(line) - total).abs() < 1.0, "the edge goes round the fill");
     }
 }

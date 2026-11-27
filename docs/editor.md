@@ -313,9 +313,11 @@ procedural walls' previews too) and the trees drawn (the generated list and the 
 foot to its top, which a ray goes through 8 m of before it is stopped, `FOLIAGE_OPAQUE_M`: one tree hides little, a wood hides what is in it). The tile only,
 on a grid of about 768 cells along its longer side (1 m cells at most; 1.33 m on an 8 x 8), worked out on a thread (`tile_document/sight.rs`): again at once
 when only the points changed, once the tile has been still for 0.3 s when what hides changed; nothing is looked at while nothing moved (the history, the
-heights, the scene's entities, the tops and bounds known). On a 4 x 4 farm (15 845 trees) a view takes about 0.1 s. Drawn with the scene's ground overlay
-(`RenderScene::set_ground_overlay`, the Terrain tool's Map panel's drape), so it also tints the roofs and trees in front of the camera; taken off when another
-tool is switched to. Kept in tile.wce only, never written for the Assembly Kit or the game. ASSUMPTION: geometry only; the game's own spotting rules (how a unit
+heights, the scene's entities, the tops and bounds known). Drawn as the polygon areas are (`cover.rs`): the cells' colours with
+single specks folded in (a 3 x 3 majority), each colour's share blurred (two box blurs of a cell) and cut against the strongest other colour's by marching
+squares over the cover's lattice (2 m nodes on a 4 x 4, 4 m on an 8 x 8), the pieces filled at the cover's height and the edges drawn as its ribbons; over the
+roofs only while *Polygons over buildings* is on. A view with its areas takes about 0.18 s on a 4 x 4 farm (15 845 trees), 0.3 s on `western_city_a`; taken
+off when another tool is switched to. Kept in tile.wce only, never written for the Assembly Kit or the game. ASSUMPTION: geometry only; the game's own spotting rules (how a unit
 sees, hides in a wood, what its stance changes) are not researched. Command: `tile_sight [on|off | unit <key|none>]` (each visible point's share seen whole,
 partly and not at all, or hit, hit by an arc only and out of reach).
 

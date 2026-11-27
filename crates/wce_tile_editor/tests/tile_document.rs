@@ -2122,14 +2122,18 @@ fn a_sight_point_shades_what_it_sees_and_no_export_sees_it() {
     d.update_sight(&mut scene);
     let view = d.tile().sight_view(point).unwrap();
     assert!(view.counts.total() > 0, "{view:?}");
-    assert!(scene.ground_overlay().is_some(), "the view is shaded");
+    let areas = d.tile().sight_areas_entity().expect("the view is drawn");
+    assert!(
+        matches!(scene.find(areas).map(|e| &e.payload), Some(wce_scene::render_scene::Payload::Overlay(o)) if !o.triangles.is_empty()),
+        "as filled areas"
+    );
 
     // A change of the point is worked out again; hidden, the shading goes.
     assert!(d.set_attribute_all(&[point], SIGHT_RANGE, "50"));
     assert!(d.tile().sight_view(point).is_none(), "the view is of the old range");
     assert!(d.set_flag(point, "OIF_VISIBLE", false));
     d.update_sight(&mut scene);
-    assert!(scene.ground_overlay().is_none());
+    assert!(d.tile().sight_areas_entity().is_none() && scene.find(areas).is_none());
 
     // Saved in the tile; TEd's text has none.
     let (ted, _) = wce_tile::project_files::to_ted(d.tile().tscene().save()).unwrap();
