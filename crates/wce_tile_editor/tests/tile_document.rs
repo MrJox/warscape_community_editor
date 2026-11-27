@@ -2095,6 +2095,48 @@ fn a_reference_is_an_element_the_tile_keeps_and_no_export_sees() {
 }
 
 #[test]
+fn a_sight_point_shades_what_it_sees_and_no_export_sees_it() {
+    use wce_tile::new_instances::{SIGHT_POINT, SIGHT_RANGE};
+
+    let (_dir, mut d) = open();
+    let layer = d.tile().find_layer("Buildings").unwrap();
+    let point = d.create(SIGHT_POINT, layer, &Create::Point(Float3::new(20.0, 0.0, 20.0)), "").unwrap();
+    let mut scene = wce_scene::render_scene::RenderScene::default();
+    let scene_layer = scene.add_layer(1, "tile");
+    Document::republish(&mut d, &mut scene, scene_layer, &wce_editor_core::command::Dirty::default());
+
+    // Its defaults: a man on foot looking for men on foot.
+    let observers = d.tile().sight_observers();
+    assert_eq!(observers.len(), 1);
+    let (elem, o) = observers[0];
+    assert!(elem == point && (o.x - 20.0).abs() < 1e-3 && (o.eye - 1.7).abs() < 1e-6 && (o.target - 1.8).abs() < 1e-6 && o.range == 500.0);
+
+    // Worked out off the editor's thread, then laid over the ground.
+    let started = std::time::Instant::now();
+    while d.tile().sight_view(point).is_none() {
+        assert!(started.elapsed().as_secs() < 30, "the view was not worked out");
+        d.update_sight(&mut scene);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    d.update_sight(&mut scene);
+    let view = d.tile().sight_view(point).unwrap();
+    assert!(view.counts.total() > 0, "{view:?}");
+    assert!(scene.ground_overlay().is_some(), "the view is shaded");
+
+    // A change of the point is worked out again; hidden, the shading goes.
+    assert!(d.set_attribute_all(&[point], SIGHT_RANGE, "50"));
+    assert!(d.tile().sight_view(point).is_none(), "the view is of the old range");
+    assert!(d.set_flag(point, "OIF_VISIBLE", false));
+    d.update_sight(&mut scene);
+    assert!(scene.ground_overlay().is_none());
+
+    // Saved in the tile; TEd's text has none.
+    let (ted, _) = wce_tile::project_files::to_ted(d.tile().tscene().save()).unwrap();
+    assert!(!String::from_utf8_lossy(&ted).contains(SIGHT_POINT));
+}
+
+#[test]
 fn a_building_copied_from_an_earlier_layer_goes_into_a_later_one() {
     use wce_tile_editor::tile_document::Placement;
 

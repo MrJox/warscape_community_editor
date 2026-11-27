@@ -271,6 +271,36 @@ const REFERENCE: &[Prop] =
 /// A tape measure (`new_instances::MEASURE_LINE`): its points are edited in the viewport, its lengths shown below the grid.
 const MEASURE: &[Prop] = &[p("flags", Kind::Flags), p("position", Kind::Position)];
 
+/// A sight point (`new_instances::SIGHT_POINT`, `crate::sight`): what it sees is shaded on the ground, its share of the tile below the grid.
+const SIGHT: &[Prop] = &[
+    p("flags", Kind::Flags),
+    p("position", Kind::Position),
+    p(crate::new_instances::SIGHT_EYE, Kind::Slider(0.0, 60.0)),
+    p(crate::new_instances::SIGHT_TARGET, Kind::Slider(0.0, 10.0)),
+    p(crate::new_instances::SIGHT_RANGE, Kind::Slider(10.0, 2000.0)),
+];
+
+/// The tooltip of a sight point's (`WceSightPoint`) Inspector row. `None` for a row without one.
+#[must_use]
+pub fn sight_tip(attr: &str) -> Option<&'static str> {
+    Some(match attr {
+        "flags" => {
+            "visible: its view is shaded on the ground (the views of all the visible sight points as one)\nactive: it can be selected\n\
+            draggable: the gizmo and the grab (G) move it"
+        }
+        "position" => "Where the eye stands: on the ground, or on the top of the wall or roof under it",
+        crate::new_instances::SIGHT_EYE => {
+            "How high the eye is over the ground (or the wall's or roof's top) under the point, in metres: 1.7 a man on foot, 2.5 on a horse"
+        }
+        crate::new_instances::SIGHT_TARGET => {
+            "How tall the men it looks for are, in metres: a cell is seen whole when a man standing there shows from his shins to his \
+            head, partly when only his head shows"
+        }
+        crate::new_instances::SIGHT_RANGE => "How far it looks, in metres (no further than the tile: what is past its edges is not known)",
+        _ => return None,
+    })
+}
+
 const WALL: &[Prop] = &[
     p("flags", Kind::Flags),
     p("position", Kind::Position),
@@ -473,6 +503,7 @@ pub fn schema(tag: &str) -> Option<&'static [Prop]> {
         "WceBuildingSpline" => BUILDING_SPLINE,
         "WceRefHuman" | "WceRefUnit" | "WceRefShip" => REFERENCE,
         "WceMeasureLine" | "WceAngleFinder" => MEASURE,
+        "WceSightPoint" => SIGHT,
         "DEPLOYMENT_ZONE_POLYGON_INSTANCE" => DEPLOYMENT_POLYGON,
         "ZONE_POLYGON_INSTANCE" => ZONE_POLYGON,
         "AISeparatorInstance" => SEPARATOR,
@@ -666,6 +697,13 @@ mod tests {
     fn every_row_of_a_wall_has_a_tooltip() {
         for p in WALL {
             assert!(wall_tip(p.attr).is_some_and(|t| !t.is_empty()), "{} has no tooltip", p.attr);
+        }
+    }
+
+    #[test]
+    fn every_row_of_a_sight_point_has_a_tooltip() {
+        for p in SIGHT {
+            assert!(sight_tip(p.attr).is_some_and(|t| !t.is_empty()), "{} has no tooltip", p.attr);
         }
     }
 

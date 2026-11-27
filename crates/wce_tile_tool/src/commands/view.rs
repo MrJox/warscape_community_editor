@@ -83,6 +83,25 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_sight", "tile_sight [on|off]",
+        "show or hide what the sight points (WceSightPoint) see, shaded on the ground; each visible point's share of the cells in its range seen whole, partly (heads only) and not at all", |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+            match a.first().map(String::as_str) {
+                None => {}
+                Some(w @ ("on" | "off")) => {
+                    d.tile_mut().display_mut().show_sight = w == "on";
+                    d.tile_mut().display_changed();
+                }
+
+                Some(_) => return fail("usage: tile_sight [on|off]"),
+            }
+
+            ok(crate::sight_ui::summary(d.tile()))
+        },
+    );
+
+    c.add(
         "minimap", "minimap [colour|groups|ground|protection|water|height|radar|none | siege|deployment|cells|nogo|camera on|off | zoom <k> [x z] | goto <x> <z>]",
         "the Minimap panel: its base picture, its layers, its zoom (and centre, metres); goto moves the camera as a click on it does", |e, a| {
             with_tile(e, |t, e| t.minimap.command(e, a).map_or_else(fail, ok))

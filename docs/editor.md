@@ -303,6 +303,22 @@ arm from the corner out as the tape measure's stretches (along the ground, on th
 shorter arm, 1 .. 25 m) with the angle beside it, the one being drawn included; the Inspector shows both angles and the arms. Commands: `tile_angle`,
 `assert_angle <on the map> <in space> [tol]`. TEd's other instance types and what the editor does with them: [formats/tile_ted.md](formats/tile_ted.md).
 
+**Sight points (`WceSightPoint`; not TEd's):** the Create panel's References category places a point whose view of the tile is shaded on the ground:
+green where a man standing there is seen whole (from his shins, `wce_tile::sight::LOW_M` 0.3 m, to his head), amber where only his head shows, red where he
+is hidden, nothing past its range. Its rows: the eye's height over the ground under it (`sight_eye_height`, 1.7 m; the Inspector's presets on foot 1.7, mounted
+2.5, elephant 4), the men's height (`sight_target_height`, 1.8 m) and the range (`sight_range`, 500 m), all metres. A point on a wall or a roof stands on its
+top. The visible points' views are shaded as one (each cell as well as the best of them sees it); a hidden point drops out; the ground views chip's *Line of
+sight* (`TileDisplay::show_sight`, on) turns the shading off. What hides: the heights, the building pieces' tops (`ModelTop`, as the polygons' covers;
+procedural walls' previews too) and the trees drawn (the generated list and the static instances: a column over 0.7 of each model's width, from 0.3 m over its
+foot to its top, which a ray goes through 8 m of before it is stopped, `FOLIAGE_OPAQUE_M`: one tree hides little, a wood hides what is in it). The tile only,
+on a grid of about 768 cells along its longer side (1 m cells at most; 1.33 m on an 8 x 8), worked out on a thread (`tile_document/sight.rs`): again at once
+when only the points changed, once the tile has been still for 0.3 s when what hides changed; nothing is looked at while nothing moved (the history, the
+heights, the scene's entities, the tops and bounds known). On a 4 x 4 farm (15 845 trees) a view takes about 0.1 s. Drawn with the scene's ground overlay
+(`RenderScene::set_ground_overlay`, the Terrain tool's Map panel's drape), so it also tints the roofs and trees in front of the camera; taken off when another
+tool is switched to. Kept in tile.wce only, never written for the Assembly Kit or the game. ASSUMPTION: geometry only; the game's own spotting rules (how a unit
+sees, hides in a wood, what its stance changes) are not researched. Command: `tile_sight [on|off]` (each visible point's share seen whole, partly and not at
+all).
+
 ## Prefab tool (`wce_tile_tool::PrefabTool`)
 
 Behind the `prefab` feature (on by default and in releases; it needs `tile`); the plan and its decisions are

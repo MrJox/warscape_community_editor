@@ -5571,6 +5571,13 @@ impl Tool for TileTool {
         "assembly_kit/raw_data/terrain/tiles/battle"
     }
 
+    fn deactivated(&mut self, e: &mut Editor) {
+        // The sight views' shading is the Tile tool's: the next tool's ground shows as it is.
+        if let Some(d) = document_id(e).and_then(|id| e.docs.find_as::<TileDocument>(id)) {
+            d.tile().hide_sight(&mut e.scene);
+        }
+    }
+
     fn game_changed(&mut self, e: &mut Editor) {
         // Everything but the tool's choices belongs to the old game: the map context, the browser's kits and packs, the prefabs. A launch
         // being prepared or a launched game goes on (it knows its game), so that its files are removed when it ends.
@@ -6010,6 +6017,13 @@ impl Tool for TileTool {
                 (None, _) => None,
             });
 
+            // The trees' bounds the sight views stop at.
+            d.tile_mut().poll_tree_bounds(&|path: &str| match models.peek(path) {
+                (Some(m), _) => Some(Some((m.bmin, m.bmax))),
+                (None, ModelState::Failed) => Some(None),
+                (None, _) => None,
+            });
+
             // The collapsing buildings' fragments (queued now: they play once loaded).
             d.tile_mut().poll_collapses(&|model: &str| match models.try_get(model, 0.0) {
                 Some(_) => PieceStatus::Ready,
@@ -6042,6 +6056,7 @@ impl Tool for TileTool {
         // A drag under way (in the viewport or the river's profile): the rivers' terrain waits for its end.
         d.set_drag_open(self.gesture.is_some() || self.river_ui.dragging());
         d.update_view(&mut e.scene, eye);
+        d.update_sight(&mut e.scene);
         d.tile_mut().set_preview(&mut e.scene, preview.as_deref(), at, yaw, normal);
         let hot = if matches!(self.gesture, Some(Gesture::LightRadius { .. })) {
             Some(wce_tile_editor::tile_document::LIGHT_RADIUS_HANDLE)
@@ -6594,6 +6609,7 @@ impl Tool for TileTool {
             self.ref_units.draw(e, id);
             self.inspect_measure(e, id);
             self.inspect_angle(e, id);
+            self.inspect_sight(e, id);
             self.inspect_building_spline(e, id);
             self.inspect_line(e, id);
             self.inspect_river(e, id);

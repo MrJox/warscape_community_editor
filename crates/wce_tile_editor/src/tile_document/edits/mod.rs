@@ -1416,7 +1416,7 @@ pub(crate) fn point_instance(kind: &str, at: Double3, key: &str, unit: f64) -> R
             if key.is_empty() { n } else { n.attr("vfx", key).attr("scale", wce_tile::instance_templates::vfx_scale(key).unwrap_or("1")) }
         }
 
-        "POINT_LIGHT_INSTANCE" | "WceRefHuman" | "WceRefUnit" | "WceRefShip" => NewInstance::new(kind).position(at),
+        "POINT_LIGHT_INSTANCE" | "WceRefHuman" | "WceRefUnit" | "WceRefShip" | "WceSightPoint" => NewInstance::new(kind).position(at),
         "CivilianShelter" => NewInstance::new(kind).position(at).attr("target", vector(at + Double3::new(0.0, 0.0, 10.0 * unit))),
         "CaptureLocationInstance" => {
             let boundary = new_polygon("CaptureLocationPolygonInstance", circle_points(20.0 * unit), true)
