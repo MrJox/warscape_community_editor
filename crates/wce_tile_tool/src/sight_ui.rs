@@ -54,12 +54,28 @@ pub(crate) fn projectile_of(m: &Missile) -> Projectile {
     }
 }
 
+impl SightUnits {
+    /// The unit catalog the units come from, once it is read.
+    pub(crate) fn catalog(&self) -> Option<&Arc<UnitCatalog>> {
+        self.catalog.as_ref()
+    }
+
+    /// The units that shoot, sorted.
+    pub(crate) fn units(&self) -> &[String] {
+        &self.units
+    }
+}
+
 impl TileTool {
     /// Per frame: the units' projectiles given to the open tile once the unit tables are read, when it has a sight point or a firing
     /// check (the tables are read for it then).
     pub(crate) fn feed_sight_units(&mut self, e: &mut Editor, id: DocumentId) {
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
-        let wanted = d.tile().type_counts().contains_key(SIGHT_POINT) || !d.tile().display().firing_unit.is_empty();
+        let disp = d.tile().display();
+        let wanted = d.tile().type_counts().contains_key(SIGHT_POINT)
+            || !disp.firing_unit.is_empty()
+            || !disp.attack_unit.is_empty()
+            || self.battle_open;
         if !wanted {
             return;
         }

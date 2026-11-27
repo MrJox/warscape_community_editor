@@ -357,6 +357,24 @@ first (in order past a million pairs), what is left added or removed, an added a
 pixel blocks, joined where they touch. Worked out on a thread while the section is open, 300 ms after the tile was last edited, nothing
 while the document has no changes: 0.6 s on `western_city_a` (55 MB of scene).
 
+**Battle checks** (the Tile panel's section, `battle_ui.rs`; `tile_document/sight.rs`, `wce_tile::sight::{reach_union, sight_union,
+exposed, zone_stats}`; `tile_battle [defenders <unit>|off] [shade off|reach|sight] [attackers <unit>|off] [zones on|off] [arcs low|high]`):
+the sight grid and ballistics of the sight points, applied to the battle the tile is for. *Defenders*: the unit on the walls (the firing
+check's, `TileDisplay::firing_unit`) and a shading of the ground in front of the firing positions (`TileDisplay::defence_view`) by what they
+cover together, from a position every 4 m of each firing line (those under a roof left out), facing as the firing check has them:
+*Where they can't shoot* (`DefenceView::Reach`: green hit and seen, amber hit only by an arc, red in range of a position but hit by none:
+the dead ground where attackers are safe) or *Where they can't see* (`DefenceView::Sight`, within 500 m, no unit needed: red where nobody
+on the walls sees a man standing, the blind approaches; amber heads only); worked out on every other cell, drawn as the sight points'
+areas are (the sight points' own views are not drawn meanwhile). *Attackers*: their unit that shoots (`TileDisplay::attack_unit`): every
+firing position (each 2 m) marked a little over its line, pink where that unit can land a shot on a man there from somewhere in the
+attackers' deployment zone (`alliance_id` not 1, as the siege layout takes it; additive polygons less subtractive ones, guerrilla ones left
+out; about 1500 points over it, the nearest first), blue where it can't. *Deployment zones* (`TileDisplay::fairness`): each alliance's zone
+against the other's: its area, its mean height against the tile's, the share of it higher than the other's mean, the share under cover (a
+tree's crown or a building), the share of the other zone a man in it sees (from about 64 points of it, within 1000 m), and its middle's
+distance to each capture point (in exported layers). All on the sight job's thread, with its grid; on `western_city_a` with
+`att_rom_sagittarii`: 0.7 s the reach shading (3 % of the ground in front is dead ground), 1.4 s the sight shading, the attackers' check
+and the zones under 0.2 s.
+
 ## Prefab tool (`wce_tile_tool::PrefabTool`)
 
 Behind the `prefab` feature (on by default and in releases; it needs `tile`); the plan and its decisions are

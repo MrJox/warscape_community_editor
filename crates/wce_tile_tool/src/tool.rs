@@ -589,6 +589,10 @@ pub struct TileTool {
 
     /// The Changes list shows the elements that only followed the ground.
     pub(crate) changes_followers: bool,
+
+    /// The Tile panel's Battle checks is open (the unit tables are read for it), and its combos' filters.
+    pub(crate) battle_open: bool,
+    pub(crate) battle_ui: crate::battle_ui::BattleUi,
     pub(crate) bspline_ui: crate::building_spline_ui::BuildingSplineUi,
 
     /// The selected river's profile and ramp (`river_ui.rs`).
@@ -1052,6 +1056,8 @@ impl Default for TileTool {
             changes_open: false,
             changes_pinned: false,
             changes_followers: false,
+            battle_open: false,
+            battle_ui: Default::default(),
             bspline_ui: Default::default(),
             river_ui: Default::default(),
             drawing: false,
@@ -3551,6 +3557,8 @@ impl TileTool {
         self.draw_problems_section(e, id);
         gui::separator();
         self.draw_changes_section(e, id);
+        gui::separator();
+        self.draw_battle_section(e, id);
         gui::separator();
         self.draw_debug_section(e, id);
         if !self.status.is_empty() {

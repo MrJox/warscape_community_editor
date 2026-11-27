@@ -4386,3 +4386,54 @@ fn the_changes_since_saved_are_listed_and_each_goes_back_as_saved() {
     d.history_mut().undo();
     assert!(!d.changes_now().unwrap().unwrap().ground.is_empty());
 }
+
+#[test]
+fn the_deployment_zones_are_compared_each_against_the_other() {
+    let zone = |alliance: &str, x0: f32, x1: f32| {
+        format!(
+            r#"<DeploymentZonePolygonInstanceGroup flags=" OIF_VISIBLE|OIF_ACTIVE" position="vector(0,0,0)" name="Deployment Zone" alliance_id="{alliance}" orientation="euler(0,0,0)">
+<children>
+<DEPLOYMENT_ZONE_POLYGON_INSTANCE flags=" OIF_VISIBLE|OIF_ACTIVE" position="vector(0,0,0)" deployment_polygon_type="DZPT_ADDITIVE" name="p" polygon_shape="PS_POLYGON" orientation="euler(0,0,0)">
+<points>
+<point position="{x0},0,2"/>
+<point position="{x1},0,2"/>
+<point position="{x1},0,30"/>
+<point position="{x0},0,30"/>
+</points>
+</DEPLOYMENT_ZONE_POLYGON_INSTANCE>
+</children>
+</DeploymentZonePolygonInstanceGroup>
+"#
+        )
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let (src, _) = open();
+    let ted = TED.replacen(
+        "                    </children>\n                </LayerInstance>",
+        &format!("{}{}                    </children>\n                </LayerInstance>", zone("1", 2.0, 12.0), zone("0", 40.0, 60.0)),
+        1,
+    );
+    std::fs::write(dir.path().join("tile.ted"), ted).unwrap();
+    std::fs::copy(src.path().join("height_map_0.png"), dir.path().join("height_map_0.png")).unwrap();
+    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut scene = wce_scene::render_scene::RenderScene::default();
+    let layer = scene.add_layer(1, "tile");
+    Document::republish(&mut d, &mut scene, layer, &wce_editor_core::command::Dirty::default());
+    d.tile_mut().display_mut().fairness = true;
+    let started = std::time::Instant::now();
+    while d.tile().fairness().is_none() {
+        assert!(started.elapsed().as_secs() < 30, "the zones were not compared");
+        d.update_sight(&mut scene);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let f = d.tile().fairness().unwrap();
+    assert!(f.note.is_empty(), "{}", f.note);
+    let zones: Vec<(&str, f32, f32)> = f.zones.iter().map(|(s, _)| (s.alliance.as_str(), s.area, s.centre[0])).collect();
+    assert_eq!(zones.len(), 2);
+    assert_eq!((zones[0].0, zones[1].0), ("1", "0"), "the defenders first");
+    // The tile has 2 scene units a metre: the zones are 5 x 14 m and 10 x 14 m.
+    assert!((zones[0].1 - 70.0).abs() < 15.0 && (zones[1].1 - 140.0).abs() < 25.0, "{zones:?}");
+    assert!((zones[0].2 - 3.5).abs() < 1.0 && (zones[1].2 - 25.0).abs() < 1.0, "{zones:?}");
+    assert!(f.zones.iter().all(|(s, _)| s.sees_other > 0.9), "open ground: each sees the other");
+}
