@@ -13,15 +13,16 @@ impl TileDocument {
     pub(crate) fn save_tile(&mut self, target: &SaveTarget) -> Result<String, String> {
         let msg = self.write_tile(target)?;
 
-        // What the game will not have, said at every save.
-        Ok(match self.exclusion_warning() {
-            Some(w) => {
-                wce_foundation::log::warn(format!("{}: {w}", self.title()));
-                format!("WARNING: {w}. {msg}")
-            }
+        // What the game will not have, said at every save: the trees BOB leaves out, the AI hints the game drops or cannot use (each
+        // logged by `log_ai_hints`).
+        let mut warnings = vec![];
+        if let Some(w) = self.exclusion_warning() {
+            wce_foundation::log::warn(format!("{}: {w}", self.title()));
+            warnings.push(w);
+        }
 
-            None => msg,
-        })
+        warnings.extend(self.log_ai_hints());
+        Ok(if warnings.is_empty() { msg } else { format!("WARNING: {}. {msg}", warnings.join("; ")) })
     }
 
     /// `save_tile`'s writing: the files, in place or into `target`'s folder; the message says what was written.

@@ -781,7 +781,7 @@ impl Tile {
 }
 
 /// A polygon's points on the ground (x, z), scene units.
-fn world_points(sc: &TedScene, e: usize) -> Vec<P> {
+pub(crate) fn world_points(sc: &TedScene, e: usize) -> Vec<P> {
     let w = world_transform(sc, e);
     sc.polygon_points(e)
         .iter()
