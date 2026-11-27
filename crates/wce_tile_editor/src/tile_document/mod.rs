@@ -106,7 +106,9 @@ pub use self::edits::{BoundaryKind, BoundaryShape, prefab_reference_text, text_k
 pub use self::flip::{FlipPlane, TileFlipAxis};
 pub use self::index::{FILLED_TYPES, deployment_colour, deployment_variant, polygon_colour, style_of};
 pub use self::roads::ROAD_SPLINE;
-pub use self::tech::{GROUPS, KINDS, TechInfo, TechKind, TechScope, TechSettings, TechStats, WallTechReport, tech_counts};
+pub use self::tech::{
+    FIRING_ACTIONS, FiringLine, GROUPS, KINDS, TechInfo, TechKind, TechScope, TechSettings, TechStats, WallTechReport, tech_counts,
+};
 pub use self::vegetation::{DEFAULT_TREE_LIST, convert_whole_tile_exclusion};
 pub use self::view::{LIGHT_RADIUS_HANDLE, SHELTER_TARGET_HANDLE, link_rgb};
 pub use self::walls::{Anchor, WALL_SPLINE, WallLayout};
@@ -298,6 +300,13 @@ pub struct TileDisplay {
     /// What the sight points see shaded on the ground (sight.rs); on, so that a sight point placed shows its view.
     pub show_sight: bool,
 
+    /// The unit whose firing positions are checked (sight.rs: every firing line of the buildings and walls, coloured by how much of the
+    /// ground in front of it the unit reaches); empty: none.
+    pub firing_unit: String,
+
+    /// Whether a unit's shots may take the high arc too, over what is in the way of the low one (sight.rs); off: the low arc only.
+    pub sight_high_arc: bool,
+
     /// The buildings' technology (collision, platforms, pipes ...) drawn over them (tech.rs); off until the chip turns it on.
     pub tech: TechSettings,
 
@@ -329,6 +338,8 @@ impl Default for TileDisplay {
             show_grass: true,
             show_auto_nogo: false,
             show_sight: true,
+            firing_unit: String::new(),
+            sight_high_arc: false,
             tech: TechSettings::default(),
             game_layers: None,
         }

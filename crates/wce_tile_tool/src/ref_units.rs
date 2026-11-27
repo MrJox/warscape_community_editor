@@ -327,6 +327,13 @@ impl RefUnits {
         });
     }
 
+    /// The unit tables, loaded on a thread when first asked for (none until they are read): the sight points' units read them too.
+    pub(crate) fn catalog_for(&mut self, e: &Editor) -> Option<Arc<UnitCatalog>> {
+        self.load_catalog(e);
+        self.poll();
+        self.catalog.clone()
+    }
+
     /// What finished loading.
     fn poll(&mut self) {
         if let Some(rx) = &self.catalog_rx {

@@ -188,7 +188,7 @@ impl TileDocument {
 
         // A sight point stands on what is under it, not turned.
         if tag == wce_tile::new_instances::SIGHT_POINT {
-            shown.extend(["surface_mode", "orientation"]);
+            shown.extend(["surface_mode", "orientation", wce_tile::new_instances::SIGHT_UNIT]);
         }
 
         shown

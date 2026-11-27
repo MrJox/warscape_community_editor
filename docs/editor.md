@@ -316,8 +316,26 @@ when only the points changed, once the tile has been still for 0.3 s when what h
 heights, the scene's entities, the tops and bounds known). On a 4 x 4 farm (15 845 trees) a view takes about 0.1 s. Drawn with the scene's ground overlay
 (`RenderScene::set_ground_overlay`, the Terrain tool's Map panel's drape), so it also tints the roofs and trees in front of the camera; taken off when another
 tool is switched to. Kept in tile.wce only, never written for the Assembly Kit or the game. ASSUMPTION: geometry only; the game's own spotting rules (how a unit
-sees, hides in a wood, what its stance changes) are not researched. Command: `tile_sight [on|off]` (each visible point's share seen whole, partly and not at
-all).
+sees, hides in a wood, what its stance changes) are not researched. Command: `tile_sight [on|off | unit <key|none>]` (each visible point's share seen whole,
+partly and not at all, or hit, hit by an arc only and out of reach).
+
+**Shooting range and the firing check.** A sight point's *Unit* (`sight_unit`, a `main_units` key; the Inspector's combo lists the units that shoot, and
+picking one sets the eye to a man on foot or a rider) makes it show what that unit can shoot from there instead of what it sees: within its projectile's range
+(`land_units.primary_missile_weapon` -> `missile_weapons.default_projectile` -> `projectiles`: `effective_range`, `minimum_range`, `max_elevation`,
+`muzzle_velocity`, `gravity`; read with the references' `UnitCatalog`, `Missile`), green where a shot lands on a man's chest (`wce_tile::sight::AIM`, 0.55
+of his height) and he is seen, amber where a shot lands but he is not seen, red where nothing gets there; nothing under the minimum or past the range. A shot
+is a parabola at the muzzle velocity (`Projectile::arcs`, `Grid::arc_clear`), stopped by the ground, the buildings' tops and 8 m of foliage as a sight line
+is. *High arcs too* (`TileDisplay::sight_high_arc`, off) lets the high arc count, up to the projectile's highest elevation: Attila's archers allow 88 degrees,
+so with it on nearly everything in range is reached. *Check the firing positions with this unit* (`TileDisplay::firing_unit`, `tile_firing [<unit>|off]
+[arcs low|high] [worst n]`) looks at every firing position of the shown buildings and walls, the procedural walls' pieces too: the formation lines whose
+action shoots (`tech::FIRING_ACTIONS`: `LowWall`, `HighWall`, `Window`, the four `Crenel*`; `Overflow` rows wait), every 2 m along each, a man 1.7 m over
+the line (`FIRING_EYE`; ASSUMPTION: the line is at his feet), and how much of the ground within the range and 45 degrees either side of the line's facing
+(`FIRING_ARC`) he reaches (`sight::coverage`, about 40 cells along the range); each position's stretch is drawn over its line with a tick the way it faces:
+green 75 % or more (`FIRING_GOOD`), amber 40 % or more (`FIRING_POOR`), red less, grey facing no ground on the tile, blue under a roof (the solid surface
+over it 1 m above the man's head, `FIRING_ROOF_M`: a tower's window, which a grid of tops can't judge). On `western_city_a` (medium) with
+`att_rom_sagittarii`: 2 743 positions, low arc 237 poor and 111 under a roof, both arcs none poor; about 0.25 s with a sight point. ASSUMPTIONS: no air
+resistance (`high_air_resistance` unused), the world's 9.81 m/s² where the table gives no gravity, the arc the engine takes and when it refuses to fire not
+traced (a Ghidra spike on the firing solution is the next step).
 
 ## Prefab tool (`wce_tile_tool::PrefabTool`)
 

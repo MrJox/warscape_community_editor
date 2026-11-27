@@ -2106,9 +2106,9 @@ fn a_sight_point_shades_what_it_sees_and_no_export_sees_it() {
     Document::republish(&mut d, &mut scene, scene_layer, &wce_editor_core::command::Dirty::default());
 
     // Its defaults: a man on foot looking for men on foot.
-    let observers = d.tile().sight_observers();
-    assert_eq!(observers.len(), 1);
-    let (elem, o) = observers[0];
+    let points = d.tile().sight_points();
+    assert_eq!(points.len(), 1);
+    let (elem, o) = (points[0].elem, points[0].observer);
     assert!(elem == point && (o.x - 20.0).abs() < 1e-3 && (o.eye - 1.7).abs() < 1e-6 && (o.target - 1.8).abs() < 1e-6 && o.range == 500.0);
 
     // Worked out off the editor's thread, then laid over the ground.

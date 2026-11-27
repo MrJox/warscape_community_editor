@@ -83,12 +83,24 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "tile_sight", "tile_sight [on|off]",
-        "show or hide what the sight points (WceSightPoint) see, shaded on the ground; each visible point's share of the cells in its range seen whole, partly (heads only) and not at all", |e, a| {
+        "tile_sight", "tile_sight [on|off | unit <key|none>]",
+        "show or hide what the sight points (WceSightPoint) see, shaded on the ground, or set the selected ones' unit (one that shoots: what it can shoot from there); each visible point's share of the cells in its range seen whole, partly (heads only) and not at all, or hit and seen, hit by an arc only, out of reach", |e, a| {
             let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let elems = crate::tool::selected(e);
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             match a.first().map(String::as_str) {
                 None => {}
+                Some("unit") => {
+                    let unit = a.get(1).map_or("", |u| if u == "none" { "" } else { u.as_str() });
+                    let points: Vec<usize> =
+                        elems.into_iter().filter(|&s| d.tile().tscene().type_of(s) == wce_tile::new_instances::SIGHT_POINT).collect();
+                    if points.is_empty() {
+                        return fail("no sight point selected");
+                    }
+
+                    d.set_attribute_all(&points, wce_tile::new_instances::SIGHT_UNIT, unit);
+                }
+
                 Some(w @ ("on" | "off")) => {
                     d.tile_mut().display_mut().show_sight = w == "on";
                     d.tile_mut().display_changed();
@@ -98,6 +110,34 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             }
 
             ok(crate::sight_ui::summary(d.tile()))
+        },
+    );
+
+    c.add(
+        "tile_firing", "tile_firing [<unit>|off] [arcs low|high] [worst n]",
+        "check every firing position of the walls and buildings with a unit that shoots (main_units key): how much of the ground in front of each it reaches; the positions by class and the n worst (10)", |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+            let mut worst = 10;
+            let mut k = 0;
+            while k < a.len() {
+                match a[k].as_str() {
+                    "worst" => {
+                        worst = a.get(k + 1).and_then(|n| n.parse().ok()).unwrap_or(10);
+                        k += 1;
+                    }
+                    "arcs" => {
+                        d.tile_mut().display_mut().sight_high_arc = a.get(k + 1).is_some_and(|w| w == "high");
+                        k += 1;
+                    }
+                    "off" => d.tile_mut().display_mut().firing_unit = String::new(),
+                    unit => d.tile_mut().display_mut().firing_unit = unit.to_owned(),
+                }
+
+                k += 1;
+            }
+
+            ok(crate::sight_ui::firing_summary(d.tile(), worst))
         },
     );
 

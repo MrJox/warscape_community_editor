@@ -256,6 +256,193 @@ pub fn viewshed(g: &Grid, o: &Observer) -> (Vec<u8>, Counts) {
     (out, counts)
 }
 
+/// The world's gravity (m/s²) for a projectile whose table gives none. ASSUMPTION: the engine's own is not traced.
+pub const GRAVITY: f32 = 9.81;
+
+/// Where a shot is aimed: this share of the target's height over his feet (his chest).
+pub const AIM: f32 = 0.55;
+
+/// What a unit shoots (its `projectiles` row): how far (metres, `effective_range` and `minimum_range`), how steep at most (radians,
+/// `max_elevation`), how fast (m/s, `muzzle_velocity`) and the gravity it falls by (m/s², positive). ASSUMPTION: a shot is a plain
+/// parabola at the muzzle velocity, no air resistance (`high_air_resistance` is not used); a shot takes the low arc that lands on the
+/// target, and the high one too only with `high_arc` (a unit lobbing over what is in its way). How the engine picks its arc, and when it
+/// refuses to fire, is not traced.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Projectile {
+    pub range: f32,
+    pub min_range: f32,
+    pub max_elevation: f32,
+    pub velocity: f32,
+    pub gravity: f32,
+    pub high_arc: bool,
+}
+
+impl Projectile {
+    /// The elevations (as tangents) of the arcs from `from` that pass through `to`, the low one first (the high one only with
+    /// [`Self::high_arc`]), those not steeper than [`Self::max_elevation`]. None when the speed can't carry it there.
+    #[must_use]
+    pub fn arcs(&self, from: [f32; 3], to: [f32; 3]) -> Vec<f32> {
+        let (d, h) = ((to[0] - from[0]).hypot(to[2] - from[2]), to[1] - from[1]);
+        let (v2, g) = (self.velocity * self.velocity, self.gravity.max(1e-3));
+        if d < 1e-3 || self.velocity <= 0.0 {
+            return vec![];
+        }
+
+        let disc = v2 * v2 - g * (g * d * d + 2.0 * h * v2);
+        if disc < 0.0 {
+            return vec![];
+        }
+
+        let max = self.max_elevation.tan();
+        let root = disc.sqrt();
+        let (low, high) = ((v2 - root) / (g * d), (v2 + root) / (g * d));
+        let mut out = vec![];
+        for t in if self.high_arc { vec![low, high] } else { vec![low] } {
+            if t <= max + 1e-6 && out.last() != Some(&t) {
+                out.push(t);
+            }
+        }
+
+        out
+    }
+}
+
+impl Grid {
+    /// Whether the arc of elevation `tan` (its tangent) from `from` towards `to` clears the solid surface and goes through less than
+    /// [`FOLIAGE_OPAQUE_M`] of foliage, up to most of a cell short of `to` (as [`Grid::clear`]).
+    #[must_use]
+    pub fn arc_clear(&self, from: [f32; 3], to: [f32; 3], tan: f32, p: &Projectile) -> bool {
+        let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
+        let flat = dx.hypot(dz);
+        let end = flat - self.cell * 0.75;
+        if end <= START_M {
+            return true;
+        }
+
+        let fall = p.gravity * (1.0 + tan * tan) / (2.0 * p.velocity * p.velocity);
+        let step = self.cell;
+        let mut foliage = 0.0;
+        let mut s = START_M;
+        while s < end {
+            let f = s / flat;
+            let (x, z) = (from[0] + dx * f, from[2] + dz * f);
+            let y = from[1] + s * tan - fall * s * s;
+            let c = self.clamped(x, z);
+            if y < self.solid[c] {
+                return false;
+            }
+
+            if y >= self.crown_lo[c] && y <= self.crown_hi[c] {
+                foliage += step;
+                if foliage >= FOLIAGE_OPAQUE_M {
+                    return false;
+                }
+            }
+
+            s += step;
+        }
+
+        true
+    }
+
+    /// Whether a shot from `from` can land on `to`: within the range, by one of its arcs ([`Projectile::arcs`]) that nothing stops.
+    #[must_use]
+    pub fn reaches(&self, from: [f32; 3], to: [f32; 3], p: &Projectile) -> bool {
+        let d = (to[0] - from[0]).hypot(to[2] - from[2]);
+        d >= p.min_range && d <= p.range && p.arcs(from, to).into_iter().any(|t| self.arc_clear(from, to, t, p))
+    }
+}
+
+/// What a unit at `o` can shoot ([`Seen`] as bytes, as [`viewshed`]): within its range (none under its minimum or past its effective
+/// range), [`Seen::Whole`] where a shot lands on a man's chest and he is seen, [`Seen::Partly`] where a shot lands there but he is not
+/// seen (an arc over what hides him), [`Seen::Hidden`] where nothing gets there. The counts as those.
+#[must_use]
+pub fn reach(g: &Grid, o: &Observer, p: &Projectile) -> (Vec<u8>, Counts) {
+    let mut out = vec![Seen::Out as u8; g.nx * g.nz];
+    if g.nx == 0 || g.nz == 0 {
+        return (out, Counts::default());
+    }
+
+    let eye = o.eye_at(g);
+    out.par_chunks_mut(g.nx).enumerate().for_each(|(j, row)| {
+        let cz = g.z0 + (j as f32 + 0.5) * g.cell;
+        if (cz - o.z).abs() > p.range {
+            return;
+        }
+
+        for (i, v) in row.iter_mut().enumerate() {
+            let cx = g.x0 + (i as f32 + 0.5) * g.cell;
+            let d = (cx - o.x).hypot(cz - o.z);
+            if d > p.range || d < p.min_range {
+                continue;
+            }
+
+            let base = g.solid[j * g.nx + i];
+            *v = if !g.reaches(eye, [cx, base + o.target * AIM, cz], p) {
+                Seen::Hidden
+            } else if g.clear(eye, [cx, base + o.target, cz]) {
+                Seen::Whole
+            } else {
+                Seen::Partly
+            } as u8;
+        }
+    });
+
+    let mut counts = Counts::default();
+    for &v in &out {
+        match Seen::of(v) {
+            Seen::Whole => counts.whole += 1,
+            Seen::Partly => counts.partly += 1,
+            Seen::Hidden => counts.hidden += 1,
+            Seen::Out => {}
+        }
+    }
+
+    (out, counts)
+}
+
+/// How far either side of a firing position's facing a unit there shoots (radians): the ground a wall's check looks at. ASSUMPTION.
+pub const FIRING_ARC: f32 = std::f32::consts::FRAC_PI_4;
+
+/// How much of the ground in front of a firing position a unit there can shoot at: the cells within its range and [`FIRING_ARC`] of
+/// `facing` (x, z), every `stride`-th cell each way; (reachable, looked at).
+#[must_use]
+pub fn coverage(g: &Grid, from: [f32; 3], facing: [f32; 2], target: f32, p: &Projectile, stride: usize) -> (usize, usize) {
+    let l = facing[0].hypot(facing[1]);
+    if l < 1e-6 || g.nx == 0 || g.nz == 0 {
+        return (0, 0);
+    }
+
+    let f = [facing[0] / l, facing[1] / l];
+    let cos = FIRING_ARC.cos();
+    let stride = stride.max(1);
+    let (mut hit, mut all) = (0, 0);
+    let span = |o: f32, c: f32, n: usize| {
+        let lo = (((c - p.range - o) / g.cell).floor().max(0.0) as usize).min(n);
+        let hi = (((c + p.range - o) / g.cell).ceil().max(0.0) as usize).min(n);
+        (lo, hi)
+    };
+    let ((i0, i1), (j0, j1)) = (span(g.x0, from[0], g.nx), span(g.z0, from[2], g.nz));
+    for j in (j0..j1).step_by(stride) {
+        for i in (i0..i1).step_by(stride) {
+            let (cx, cz) = (g.x0 + (i as f32 + 0.5) * g.cell, g.z0 + (j as f32 + 0.5) * g.cell);
+            let (dx, dz) = (cx - from[0], cz - from[2]);
+            let d = dx.hypot(dz);
+            if d > p.range || d < p.min_range.max(g.cell) || (dx * f[0] + dz * f[1]) < cos * d {
+                continue;
+            }
+
+            all += 1;
+            let base = g.solid[j * g.nx + i];
+            if g.reaches(from, [cx, base + target * AIM, cz], p) {
+                hit += 1;
+            }
+        }
+    }
+
+    (hit, all)
+}
+
 /// Several observers' views as one: each cell as well seen as the best of them sees it.
 pub fn combine(into: &mut [u8], other: &[u8]) {
     for (a, &b) in into.iter_mut().zip(other) {
@@ -343,6 +530,85 @@ mod tests {
         let (seen, _) = viewshed(&g, &MAN);
         assert_eq!(at(&g, &seen, 70.5, 50.5), Seen::Hidden, "behind a wood");
         assert_eq!(at(&g, &seen, 20.5, 50.5), Seen::Whole, "before it");
+    }
+
+    const BOW: Projectile = Projectile {
+        range: 150.0,
+        min_range: 5.0,
+        max_elevation: std::f32::consts::FRAC_PI_4,
+        velocity: 60.0,
+        gravity: GRAVITY,
+        high_arc: true,
+    };
+
+    #[test]
+    fn the_arcs_land_where_they_are_aimed() {
+        let arcs = BOW.arcs([0.0, 2.0, 0.0], [100.0, 1.0, 0.0]);
+        assert_eq!(arcs.len(), 1, "the high arc is steeper than 45 degrees: {arcs:?}");
+        let t = arcs[0];
+        let y = 2.0 + 100.0 * t - GRAVITY * (1.0 + t * t) / (2.0 * 3600.0) * 100.0 * 100.0;
+        assert!((y - 1.0).abs() < 1e-2, "{y}");
+        let steep = Projectile { max_elevation: 1.5, ..BOW };
+        assert_eq!(steep.arcs([0.0, 2.0, 0.0], [100.0, 1.0, 0.0]).len(), 2);
+        assert_eq!(Projectile { high_arc: false, ..steep }.arcs([0.0, 2.0, 0.0], [100.0, 1.0, 0.0]), [t], "the low arc only");
+        assert!(Projectile { velocity: 20.0, ..BOW }.arcs([0.0, 0.0, 0.0], [100.0, 0.0, 0.0]).is_empty(), "too slow to get there");
+    }
+
+    #[test]
+    fn a_bow_reaches_open_ground_in_its_range_only() {
+        let g = Grid::new(0.0, 0.0, 1.0, 400, 100, &|_, _| 0.0);
+        let (shot, counts) = reach(&g, &MAN, &BOW);
+        assert_eq!(at(&g, &shot, 100.5, 50.5), Seen::Whole);
+        assert_eq!(at(&g, &shot, 12.5, 50.5), Seen::Out, "under the minimum range");
+        assert_eq!(at(&g, &shot, 200.5, 50.5), Seen::Out, "past the range");
+        assert_eq!(counts.partly + counts.hidden, 0);
+    }
+
+    #[test]
+    fn an_arc_goes_over_a_wall_a_flat_shot_does_not() {
+        let mut g = Grid::new(0.0, 0.0, 1.0, 200, 100, &|_, _| 0.0);
+        for z in 0..100 {
+            g.raise(60.5, z as f32 + 0.5, 6.0);
+        }
+
+        // Slow enough that its high arc (61 degrees) drops behind the wall.
+        let steep = Projectile { max_elevation: 1.4, velocity: 25.0, ..BOW };
+        let (shot, _) = reach(&g, &MAN, &steep);
+        assert_eq!(at(&g, &shot, 64.5, 50.5), Seen::Partly, "behind the wall: dropped on, not seen");
+        assert_eq!(at(&g, &shot, 40.5, 50.5), Seen::Whole);
+
+        let flat = Projectile { max_elevation: 0.05, velocity: 200.0, ..BOW };
+        let (shot, _) = reach(&g, &MAN, &flat);
+        assert_eq!(at(&g, &shot, 64.5, 50.5), Seen::Hidden, "a flat shot hits the wall");
+
+        let low = Projectile { high_arc: false, ..steep };
+        let (shot, _) = reach(&g, &MAN, &low);
+        assert_eq!(at(&g, &shot, 64.5, 50.5), Seen::Hidden, "the low arc hits the wall");
+    }
+
+    #[test]
+    fn a_parapet_too_high_leaves_the_ground_in_front_out_of_reach() {
+        // A wall walk at 8 m, its parapet 1 m in front; the ground beyond.
+        let walk = |parapet: f32| {
+            let mut g = Grid::new(0.0, 0.0, 1.0, 200, 60, &|_, _| 0.0);
+            for z in 0..60 {
+                for x in 10..13 {
+                    g.raise(x as f32 + 0.5, z as f32 + 0.5, 8.0);
+                }
+
+                g.raise(13.5, z as f32 + 0.5, parapet);
+            }
+
+            g
+        };
+
+        let from = [11.5, 8.0 + 1.5, 30.5];
+        let flat = Projectile { max_elevation: 0.2, velocity: 200.0, ..BOW };
+        let (hit, all) = coverage(&walk(9.0), from, [1.0, 0.0], 1.8, &flat, 2);
+        // The foot of the wall is out of a flat shot's reach (16 %): the rest is reached.
+        assert!(all > 100 && hit * 4 > all * 3, "a low parapet: {hit} of {all}");
+        let (hit, all) = coverage(&walk(12.0), from, [1.0, 0.0], 1.8, &flat, 2);
+        assert!(all > 100 && hit * 10 < all, "a parapet over the shooter's head: {hit} of {all}");
     }
 
     #[test]
