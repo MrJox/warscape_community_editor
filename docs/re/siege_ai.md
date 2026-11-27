@@ -92,5 +92,7 @@ No ids: an edge's nodes come from geometry. Every vanilla instance has `add_boun
 
 ## Open
 
+The hint types the game keeps and drops, the approach positions and the AI's debug tweaks: [battle_ai.md](battle_ai.md).
+
 - The ingest's spatial test (`FUN_116a06d0`); what an edge missing a node does at runtime; how the attack and defence tactics use the
   graphs; what wall area nodes and palisade edges are for (the community could not make them work).
