@@ -456,6 +456,227 @@ pub fn combine(into: &mut [u8], other: &[u8]) {
     }
 }
 
+/// A firing position as the walls' checks take it: the shooter's eye and the way he faces (x, z; none: every way).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Post {
+    pub eye: [f32; 3],
+    pub facing: Option<[f32; 2]>,
+}
+
+impl Post {
+    /// Whether (x, z) is in front of it, within [`FIRING_ARC`] of its facing (`d`: the flat distance to it).
+    fn faces(&self, x: f32, z: f32, d: f32) -> bool {
+        let Some(f) = self.facing else { return true };
+        let l = f[0].hypot(f[1]);
+        l < 1e-6 || ((x - self.eye[0]) * f[0] + (z - self.eye[2]) * f[1]) >= FIRING_ARC.cos() * d * l
+    }
+}
+
+/// The posts by square buckets of the range's size: a cell's bucket lists every post that may be within the range of it (each post is in
+/// its own bucket and the eight around it).
+struct Buckets {
+    size: f32,
+    x0: f32,
+    z0: f32,
+    nx: usize,
+    nz: usize,
+    lists: Vec<Vec<u32>>,
+}
+
+impl Buckets {
+    fn new(g: &Grid, posts: &[Post], range: f32) -> Self {
+        let size = range.max(g.cell * 4.0).max(1.0);
+        let (x0, z0) = (g.x0, g.z0);
+        let nx = ((g.nx as f32 * g.cell) / size).ceil().max(1.0) as usize;
+        let nz = ((g.nz as f32 * g.cell) / size).ceil().max(1.0) as usize;
+        let mut lists = vec![vec![]; nx * nz];
+        for (k, p) in posts.iter().enumerate() {
+            let i = ((p.eye[0] - x0) / size).floor() as i64;
+            let j = ((p.eye[2] - z0) / size).floor() as i64;
+            for dj in -1..=1 {
+                for di in -1..=1 {
+                    let (a, b) = (i + di, j + dj);
+                    if a >= 0 && b >= 0 && (a as usize) < nx && (b as usize) < nz {
+                        lists[b as usize * nx + a as usize].push(k as u32);
+                    }
+                }
+            }
+        }
+
+        Self { size, x0, z0, nx, nz, lists }
+    }
+
+    fn near(&self, x: f32, z: f32) -> &[u32] {
+        let i = (((x - self.x0) / self.size).floor().max(0.0) as usize).min(self.nx - 1);
+        let j = (((z - self.z0) / self.size).floor().max(0.0) as usize).min(self.nz - 1);
+        &self.lists[j * self.nx + i]
+    }
+}
+
+/// Over every `stride`-th cell each way (the cells between take the nearest one's), the best of what `one` says of the cell (its centre
+/// on the solid surface) from each post within `range` that faces it; [`Seen::Out`] where none does.
+fn union(g: &Grid, posts: &[Post], range: f32, stride: usize, one: &(dyn Fn(&Post, [f32; 3]) -> Seen + Sync)) -> Vec<u8> {
+    let mut out = vec![Seen::Out as u8; g.nx * g.nz];
+    if g.nx == 0 || g.nz == 0 || posts.is_empty() {
+        return out;
+    }
+
+    let s = stride.max(1);
+    let buckets = Buckets::new(g, posts, range);
+    let (bx, bz) = (g.nx.div_ceil(s), g.nz.div_ceil(s));
+    let coarse: Vec<u8> = (0..bx * bz)
+        .into_par_iter()
+        .map(|k| {
+            let (ci, cj) = (((k % bx) * s + s / 2).min(g.nx - 1), ((k / bx) * s + s / 2).min(g.nz - 1));
+            let (x, z) = (g.x0 + (ci as f32 + 0.5) * g.cell, g.z0 + (cj as f32 + 0.5) * g.cell);
+            let cell = [x, g.solid[cj * g.nx + ci], z];
+            let mut best = Seen::Out;
+            for &q in buckets.near(x, z) {
+                let post = &posts[q as usize];
+                let d = (x - post.eye[0]).hypot(z - post.eye[2]);
+                if d > range || !post.faces(x, z, d) {
+                    continue;
+                }
+
+                best = best.max(one(post, cell).max(Seen::Hidden));
+                if best == Seen::Whole {
+                    break;
+                }
+            }
+
+            best as u8
+        })
+        .collect();
+
+    for j in 0..g.nz {
+        for i in 0..g.nx {
+            out[j * g.nx + i] = coarse[(j / s) * bx + i / s];
+        }
+    }
+
+    out
+}
+
+/// What the posts can shoot together (their unit's projectile, at men `target` tall), each cell as the best of them: [`Seen::Whole`] hit
+/// and seen, [`Seen::Partly`] hit by an arc only, [`Seen::Hidden`] in front of one within its range but hit by none (ground no defender
+/// can shoot at), [`Seen::Out`] in front of none. Every `stride`-th cell is worked out.
+#[must_use]
+pub fn reach_union(g: &Grid, posts: &[Post], target: f32, p: &Projectile, stride: usize) -> Vec<u8> {
+    union(g, posts, p.range, stride, &|post, c| {
+        let d = (c[0] - post.eye[0]).hypot(c[2] - post.eye[2]);
+        if d < p.min_range.max(g.cell) || !g.reaches(post.eye, [c[0], c[1] + target * AIM, c[2]], p) {
+            Seen::Hidden
+        } else if g.clear(post.eye, [c[0], c[1] + target, c[2]]) {
+            Seen::Whole
+        } else {
+            Seen::Partly
+        }
+    })
+}
+
+/// What the posts see together within `range`, as [`viewshed`] (a man there seen whole, his head only, not at all), each cell as the best
+/// of them; [`Seen::Out`] in front of none.
+#[must_use]
+pub fn sight_union(g: &Grid, posts: &[Post], target: f32, range: f32, stride: usize) -> Vec<u8> {
+    union(g, posts, range, stride, &|post, c| {
+        if !g.clear(post.eye, [c[0], c[1] + target, c[2]]) {
+            Seen::Hidden
+        } else if g.clear(post.eye, [c[0], c[1] + LOW_M, c[2]]) {
+            Seen::Whole
+        } else {
+            Seen::Partly
+        }
+    })
+}
+
+/// How near (metres) a unit with `p` standing at one of `from` (its eyes) can be and still land a shot on `to` (a man's chest); `None`:
+/// from none of them. The nearest are tried first.
+#[must_use]
+pub fn exposed(g: &Grid, from: &[[f32; 3]], to: [f32; 3], p: &Projectile) -> Option<f32> {
+    let mut near: Vec<(f32, [f32; 3])> =
+        from.iter().map(|&f| ((f[0] - to[0]).hypot(f[2] - to[2]), f)).filter(|(d, _)| *d <= p.range && *d >= p.min_range).collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.into_iter().find(|(_, f)| g.reaches(*f, to, p)).map(|(d, _)| d)
+}
+
+/// A deployment zone as the fairness check takes it: its alliance and its cells (the grid's).
+#[derive(Clone, Debug, Default)]
+pub struct Zone {
+    pub alliance: String,
+    pub cells: Vec<u32>,
+}
+
+/// A deployment zone against the other: how big it is (m²), how high (its mean ground over the tile's, metres), the share of it higher
+/// than the other's mean, the share under cover (a tree's crown, a building), the share of the other zone it sees (a man standing there
+/// seen at least to his head from somewhere in it), and its middle (x, z).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ZoneStats {
+    pub alliance: String,
+    pub area: f32,
+    pub height: f32,
+    pub high_share: f32,
+    pub cover_share: f32,
+    pub sees_other: f32,
+    pub centre: [f32; 2],
+}
+
+/// From about how many points of a zone the other is looked at (spread over it), and every how many of the other's cells are looked at.
+const ZONE_EYES: usize = 64;
+const ZONE_TARGET_STRIDE: usize = 3;
+
+/// [`ZoneStats`] of `a` against `b`: eyes 1.7 m over the surface, men 1.8 m tall, seen within `range` metres.
+#[must_use]
+pub fn zone_stats(g: &Grid, a: &Zone, b: &Zone, range: f32) -> ZoneStats {
+    let n = a.cells.len().max(1) as f32;
+    let centre_of = |i: u32| [g.x0 + ((i as usize % g.nx) as f32 + 0.5) * g.cell, g.z0 + ((i as usize / g.nx) as f32 + 0.5) * g.cell];
+    let mean = |z: &Zone| z.cells.iter().map(|&c| g.ground[c as usize]).sum::<f32>() / z.cells.len().max(1) as f32;
+    let tile_mean = g.ground.iter().sum::<f32>() / g.ground.len().max(1) as f32;
+    let (ma, mb) = (mean(a), mean(b));
+    let high = a.cells.iter().filter(|&&c| g.ground[c as usize] > mb).count() as f32;
+    let covered = a
+        .cells
+        .iter()
+        .filter(|&&c| {
+            let c = c as usize;
+            g.solid[c] > g.ground[c] + 1.0 || g.crown_lo[c] <= g.crown_hi[c]
+        })
+        .count() as f32;
+    let mut centre = [0.0f32; 2];
+    for &c in &a.cells {
+        let p = centre_of(c);
+        centre = [centre[0] + p[0] / n, centre[1] + p[1] / n];
+    }
+
+    let k = (a.cells.len() / ZONE_EYES).max(1);
+    let eyes: Vec<[f32; 3]> = a
+        .cells
+        .iter()
+        .step_by(k)
+        .map(|&c| {
+            let p = centre_of(c);
+            [p[0], g.solid[c as usize] + 1.7, p[1]]
+        })
+        .collect();
+    let targets: Vec<u32> = b.cells.iter().copied().step_by(ZONE_TARGET_STRIDE).collect();
+    let seen = targets
+        .par_iter()
+        .filter(|&&c| {
+            let p = centre_of(c);
+            let to = [p[0], g.solid[c as usize] + 1.8, p[1]];
+            eyes.iter().any(|e| (e[0] - to[0]).hypot(e[2] - to[2]) <= range && g.clear(*e, to))
+        })
+        .count() as f32;
+    ZoneStats {
+        alliance: a.alliance.clone(),
+        area: a.cells.len() as f32 * g.cell * g.cell,
+        height: ma - tile_mean,
+        high_share: high / n,
+        cover_share: covered / n,
+        sees_other: seen / targets.len().max(1) as f32,
+        centre,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -622,5 +843,67 @@ mod tests {
         let mut a = vec![Seen::Out as u8, Seen::Hidden as u8, Seen::Whole as u8];
         combine(&mut a, &[Seen::Partly as u8, Seen::Whole as u8, Seen::Hidden as u8]);
         assert_eq!(a, [Seen::Partly as u8, Seen::Whole as u8, Seen::Whole as u8]);
+    }
+
+    fn post(x: f32, z: f32, facing: Option<[f32; 2]>) -> Post {
+        Post { eye: [x, 1.7, z], facing }
+    }
+
+    const SHORT_BOW: Projectile =
+        Projectile { range: 40.0, min_range: 0.0, max_elevation: 1.2, velocity: 50.0, gravity: GRAVITY, high_arc: false };
+
+    #[test]
+    fn the_posts_together_reach_what_one_alone_does_not_and_dead_ground_behind_a_wall_shows() {
+        let mut g = flat(100);
+        // A wall at x 50, 6 m high: what is behind it is dead ground for a post facing +x from x 30.
+        for z in 0..100 {
+            g.raise(50.5, z as f32 + 0.5, 6.0);
+        }
+
+        let posts = [post(30.5, 50.5, Some([1.0, 0.0])), post(80.5, 50.5, Some([-1.0, 0.0]))];
+        let u = reach_union(&g, &posts, 1.8, &SHORT_BOW, 1);
+        assert_eq!(at(&g, &u, 45.5, 50.5), Seen::Whole, "before the wall, from the first");
+        assert_eq!(at(&g, &u, 60.5, 50.5), Seen::Whole, "behind it, from the second");
+        assert_eq!(at(&g, &u, 20.5, 50.5), Seen::Out, "behind the first: it faces away");
+        let alone = reach_union(&g, &posts[..1], 1.8, &SHORT_BOW, 1);
+        assert_eq!(at(&g, &alone, 52.5, 50.5), Seen::Hidden, "just behind the wall: in range, hit by nothing");
+
+        // A coarser stride gives nearly the same picture.
+        let coarse = reach_union(&g, &posts, 1.8, &SHORT_BOW, 3);
+        let same = u.iter().zip(&coarse).filter(|(a, b)| a == b).count() as f32 / u.len() as f32;
+        assert!(same > 0.9, "{same}");
+        let seen = sight_union(&g, &posts[..1], 1.8, 40.0, 1);
+        assert_eq!((at(&g, &seen, 45.5, 50.5), at(&g, &seen, 55.5, 50.5)), (Seen::Whole, Seen::Hidden));
+    }
+
+    #[test]
+    fn a_post_is_exposed_to_the_nearest_point_that_reaches_it() {
+        let mut g = flat(100);
+        for z in 0..100 {
+            g.raise(60.5, z as f32 + 0.5, 8.0);
+        }
+
+        let to = [50.5, 1.0, 50.5];
+        // One point behind the wall (hidden), one in the open further off, one out of range.
+        let from = [[65.5, 1.7, 50.5], [50.5, 1.7, 80.5], [50.5, 1.7, 99.5]];
+        assert_eq!(exposed(&g, &from, to, &SHORT_BOW), Some(30.0));
+        assert_eq!(exposed(&g, &from[..1], to, &SHORT_BOW), None);
+    }
+
+    #[test]
+    fn a_zone_on_a_hill_is_higher_and_sees_more_of_the_other() {
+        // A hill at x < 30 (10 m), a wood in the middle; zone a on the hill, b in the valley.
+        let mut g = Grid::new(0.0, 0.0, 1.0, 100, 40, &|x, _| if x < 30.0 { 10.0 } else { 0.0 });
+        for z in 0..40 {
+            g.add_crown(50.5, z as f32 + 0.5, 0.5, 0.5, 12.0);
+        }
+
+        let cells = |x0: usize, x1: usize| (0..40).flat_map(|j| (x0..x1).map(move |i| (j * 100 + i) as u32)).collect::<Vec<_>>();
+        let a = Zone { alliance: "0".into(), cells: cells(0, 20) };
+        let b = Zone { alliance: "1".into(), cells: cells(70, 100) };
+        let (sa, sb) = (zone_stats(&g, &a, &b, 1000.0), zone_stats(&g, &b, &a, 1000.0));
+        assert!(sa.height > sb.height && (sa.high_share - 1.0).abs() < 1e-6 && sb.high_share == 0.0, "{sa:?} {sb:?}");
+        assert!(sa.sees_other > sb.sees_other, "from the hill over the wood: {sa:?} {sb:?}");
+        assert!((sa.area - 800.0).abs() < 1e-3 && (sa.centre[0] - 10.0).abs() < 1e-3);
     }
 }

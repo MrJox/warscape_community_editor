@@ -187,6 +187,33 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_battle", "tile_battle [defenders <unit>|off] [shade off|reach|sight] [attackers <unit>|off] [zones on|off] [arcs low|high]",
+        "the battle checks (the Tile panel's): the defenders' unit (the firing check), the ground shaded by what their firing positions shoot or see together, the attackers' unit (which firing positions it can hit from its deployment zone), the deployment zones compared; logs what each gives", |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+            let disp = d.tile_mut().display_mut();
+            let mut words = a.iter().map(String::as_str);
+            while let Some(w) = words.next() {
+                let value = words.next().unwrap_or("");
+                match (w, value) {
+                    ("defenders", "off") => disp.firing_unit.clear(),
+                    ("defenders", u) if !u.is_empty() => disp.firing_unit = u.to_owned(),
+                    ("attackers", "off") => disp.attack_unit.clear(),
+                    ("attackers", u) if !u.is_empty() => disp.attack_unit = u.to_owned(),
+                    ("shade", "off") => disp.defence_view = wce_tile_editor::tile_document::sight::DefenceView::Off,
+                    ("shade", "reach") => disp.defence_view = wce_tile_editor::tile_document::sight::DefenceView::Reach,
+                    ("shade", "sight") => disp.defence_view = wce_tile_editor::tile_document::sight::DefenceView::Sight,
+                    ("zones", on @ ("on" | "off")) => disp.fairness = on == "on",
+                    ("arcs", arcs @ ("low" | "high")) => disp.sight_high_arc = arcs == "high",
+                    _ => return fail("usage: tile_battle [defenders <unit>|off] [shade off|reach|sight] [attackers <unit>|off] [zones on|off] [arcs low|high]"),
+                }
+            }
+
+            ok(crate::battle_ui::summary(d.tile()))
+        },
+    );
+
+    c.add(
         "tile_firing", "tile_firing [<unit>|off] [arcs low|high] [worst n]",
         "check every firing position of the walls and buildings with a unit that shoots (main_units key): how much of the ground in front of each it reaches; the positions by class and the n worst (10)", |e, a| {
             let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };

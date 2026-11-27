@@ -308,6 +308,17 @@ pub struct TileDisplay {
     /// Whether a unit's shots may take the high arc too, over what is in the way of the low one (sight.rs); off: the low arc only.
     pub sight_high_arc: bool,
 
+    /// The ground shaded by what the firing positions cover together (sight.rs): none, what the firing check's unit can shoot from them
+    /// (`DefenceView::Reach`: the dead ground in red), or what is seen from them (`DefenceView::Sight`: the blind approaches in red).
+    pub defence_view: sight::DefenceView,
+
+    /// The unit the attackers shoot with from their deployment zone (sight.rs: each firing position marked by whether it can hit it);
+    /// empty: none.
+    pub attack_unit: String,
+
+    /// The deployment zones compared (sight.rs: height, cover, what each sees of the other, the capture points).
+    pub fairness: bool,
+
     /// The buildings' technology (collision, platforms, pipes ...) drawn over them (tech.rs); off until the chip turns it on.
     pub tech: TechSettings,
 
@@ -341,6 +352,9 @@ impl Default for TileDisplay {
             show_sight: true,
             firing_unit: String::new(),
             sight_high_arc: false,
+            defence_view: sight::DefenceView::Off,
+            attack_unit: String::new(),
+            fairness: false,
             tech: TechSettings::default(),
             game_layers: None,
         }
