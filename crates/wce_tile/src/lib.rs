@@ -43,6 +43,7 @@ pub mod roads;
 pub mod share;
 pub mod shores;
 pub mod smoothing;
+pub mod sight;
 pub mod sources;
 pub mod splines;
 pub mod ted_scene;

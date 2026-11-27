@@ -108,12 +108,13 @@ fn generic_folder(counts: &std::collections::HashMap<String, usize>, key: &str) 
 }
 
 /// The types without a key of each fixed category (category, type, drawn).
-const FIXED: [(usize, &str, bool); 21] = [
+const FIXED: [(usize, &str, bool); 22] = [
     (11, "WceRefHuman", false),
     (11, "WceRefUnit", false),
     (11, "WceRefShip", false),
     (11, "WceMeasureLine", true),
     (11, "WceAngleFinder", true),
+    (11, "WceSightPoint", false),
     (5, "POINT_LIGHT_INSTANCE", false),
     (7, "CaptureLocationInstance", false),
     (7, "DeploymentZonePolygonInstanceGroup", false),

@@ -64,6 +64,7 @@ pub mod roads;
 mod shift;
 pub mod shores;
 pub mod siege;
+pub mod sight;
 pub mod stage;
 mod tech;
 pub mod texture_rules;
@@ -109,7 +110,7 @@ pub use self::tech::{GROUPS, KINDS, TechInfo, TechKind, TechScope, TechSettings,
 pub use self::vegetation::{DEFAULT_TREE_LIST, convert_whole_tile_exclusion};
 pub use self::view::{LIGHT_RADIUS_HANDLE, SHELTER_TARGET_HANDLE, link_rgb};
 pub use self::walls::{Anchor, WALL_SPLINE, WallLayout};
-pub use wce_tile::new_instances::{ANGLE_FINDER, MEASURE_LINE, REF_HUMAN, REF_SHIP, REF_UNIT};
+pub use wce_tile::new_instances::{ANGLE_FINDER, MEASURE_LINE, REF_HUMAN, REF_SHIP, REF_UNIT, SIGHT_POINT};
 
 /// What a new instance is made from (`TileDocument::create`): a point on the ground (world metres), or drawn points.
 #[derive(Clone, Debug, PartialEq)]
@@ -294,6 +295,9 @@ pub struct TileDisplay {
     /// The automatic no-go areas (`terrain_outlines.xml`: the steep ground of the final heights) outlined on the ground.
     pub show_auto_nogo: bool,
 
+    /// What the sight points see shaded on the ground (sight.rs); on, so that a sight point placed shows its view.
+    pub show_sight: bool,
+
     /// The buildings' technology (collision, platforms, pipes ...) drawn over them (tech.rs); off until the chip turns it on.
     pub tech: TechSettings,
 
@@ -324,6 +328,7 @@ impl Default for TileDisplay {
             tree_list: String::new(),
             show_grass: true,
             show_auto_nogo: false,
+            show_sight: true,
             tech: TechSettings::default(),
             game_layers: None,
         }
@@ -834,6 +839,9 @@ pub struct Tile {
 
     /// The decoded tree list of the display's `tree_list`.
     pub(crate) trees: vegetation::TreeList,
+
+    /// The sight points' views (sight.rs).
+    pub(crate) sight: sight::SightState,
     pub(crate) grass: grass::GrassState,
 
     /// Draw the terrain (and its material) over the tile's own cells only, without the height map's border: the map context's neighbours
@@ -1165,6 +1173,7 @@ impl TileDocument {
             load_info: String::new(),
             idx: Index::default(),
             trees: Default::default(),
+            sight: Default::default(),
             grass: Default::default(),
             changes: vec![],
             siege_version: 0,
@@ -1330,6 +1339,14 @@ impl TileDocument {
         let t = self.tile_mut();
         t.history_version = version;
         t.update_view(scene, eye);
+    }
+
+    /// Per frame: the sight points' views (`Tile::update_sight`), knowing of the edits.
+    pub fn update_sight(&mut self, scene: &mut wce_scene::render_scene::RenderScene) {
+        let version = self.history.version();
+        let t = self.tile_mut();
+        t.history_version = version;
+        t.update_sight(scene);
     }
 
     /// Whether it was handed the prefabs for its roads.

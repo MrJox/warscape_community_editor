@@ -186,6 +186,11 @@ impl TileDocument {
             shown.extend(wce_tile::new_instances::MEASURE_HIDDEN_ATTRS);
         }
 
+        // A sight point stands on what is under it, not turned.
+        if tag == wce_tile::new_instances::SIGHT_POINT {
+            shown.extend(["surface_mode", "orientation"]);
+        }
+
         shown
     }
 
@@ -480,6 +485,12 @@ impl TileDocument {
 
         if tag == super::super::BUILDING_SPLINE
             && let Some(tip) = wce_tile::properties::building_spline_tip(prop.attr)
+        {
+            ins.hint(tip);
+        }
+
+        if tag == wce_tile::new_instances::SIGHT_POINT
+            && let Some(tip) = wce_tile::properties::sight_tip(prop.attr)
         {
             ins.hint(tip);
         }

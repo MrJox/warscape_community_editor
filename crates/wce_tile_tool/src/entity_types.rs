@@ -39,6 +39,7 @@ pub fn type_icon(ty: &str) -> &'static str {
         "WceRefShip" => icons::SAILBOAT,
         "WceMeasureLine" => icons::RULER,
         "WceAngleFinder" => icons::ANGLE,
+        "WceSightPoint" => icons::EYE,
         "LayerInstance" | "SCENE_GRAPH" => icons::LAYERS,
         "UserInstanceGroup" | "INSTANCE_GROUP" | "LAYER_INSTANCE_GROUP" => icons::BOXES,
         _ => icons::CIRCLE_HELP,
@@ -81,6 +82,7 @@ pub fn type_name(ty: &str) -> &'static str {
         "WceRefShip" => "ref_ship (a naval unit: its ship and men, for scale)",
         "WceMeasureLine" => "Tape measure (editor only)",
         "WceAngleFinder" => "Angle finder (editor only)",
+        "WceSightPoint" => "Sight point (what it sees, editor only)",
         _ => "Other",
     }
 }

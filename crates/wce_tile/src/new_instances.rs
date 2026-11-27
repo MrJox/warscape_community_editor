@@ -57,6 +57,22 @@ pub const REF_UNIT: &str = "WceRefUnit";
 /// A ship of a naval unit with its men aboard, afloat on the tile's water.
 pub const REF_SHIP: &str = "WceRefShip";
 
+/// A sight point (`crate::sight`): what an eye there sees of the tile, shaded on the ground. As the references, saved in tile.wce and no
+/// further.
+pub const SIGHT_POINT: &str = "WceSightPoint";
+
+/// A sight point's eye over the ground (or the wall or roof it stands on), the height of the men it looks for, and how far it looks: metres.
+pub const SIGHT_EYE: &str = "sight_eye_height";
+pub const SIGHT_TARGET: &str = "sight_target_height";
+pub const SIGHT_RANGE: &str = "sight_range";
+
+/// A sight point's number (`SIGHT_EYE` ...): its own, else the type's default (a man on foot looking for men on foot, 500 m out).
+#[must_use]
+pub fn sight_value(attr: &str, value: Option<&str>) -> f32 {
+    let default = || template(SIGHT_POINT).and_then(|t| t.attrs.iter().find(|(k, _)| *k == attr)).and_then(|(_, v)| v.parse().ok());
+    value.and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()).or_else(default).unwrap_or(0.0)
+}
+
 /// A reference's attributes the Tile tool edits, with lists of the game's units, not as properties. `rowing` (a ship's, "1": its oars row) is
 /// absent until set.
 pub const REF_TOOL_ATTRS: [&str; 6] = ["unit", "faction", "seed", "slot", "colours", "rowing"];
@@ -81,6 +97,21 @@ pub const EDITOR_TEMPLATES: &[InstanceTemplate] = &[
     InstanceTemplate { kind: REF_HUMAN, attrs: REF_ATTRS, wrappers: &[], point_attrs: &[] },
     InstanceTemplate { kind: REF_UNIT, attrs: REF_ATTRS, wrappers: &[], point_attrs: &[] },
     InstanceTemplate { kind: REF_SHIP, attrs: REF_ATTRS, wrappers: &[], point_attrs: &[] },
+    InstanceTemplate {
+        kind: SIGHT_POINT,
+        attrs: &[
+            ("flags", " OIF_VISIBLE|OIF_ACTIVE|OIF_DRAGGABLE"),
+            ("surface_mode", "MSM_LANDSCAPE"),
+            ("position", "vector(0,0,0)"),
+            ("orientation", "euler(0,0,0)"),
+            ("name", "Sight point"),
+            (SIGHT_EYE, "1.7"),
+            (SIGHT_TARGET, "1.8"),
+            (SIGHT_RANGE, "500"),
+        ],
+        wrappers: &[],
+        point_attrs: &[],
+    },
     InstanceTemplate {
         kind: WALL_SPLINE,
         attrs: &[
