@@ -249,6 +249,7 @@ impl CinematicTool {
                 edit(e, "add track", |p| made = add_track(p, clip, &kind, unit, &env));
                 if made.is_some() {
                     self.scene.track = made;
+                    self.scene.track_list = None;
                 } else {
                     e.status(&format!("Cinematic: no {kind} track (a unit track needs a selected unit)"), true);
                 }
@@ -256,8 +257,10 @@ impl CinematicTool {
             Pending::KeyAdd => {
                 if let Some(p) = scene_doc(e).map(|d| d.project().clone())
                     && let Some(clip) = self.scene.current_clip(&p).cloned()
+                    && let Some(track) = self.scene.track
                 {
-                    self.scene.add_key_public(e, &p, &clip);
+                    let list = self.scene.track_list;
+                    self.scene.add_key_to(e, &p, &clip, track, list);
                 }
             }
             Pending::PathKey(x, z) => {
@@ -288,7 +291,10 @@ impl CinematicTool {
                 Err(err) => e.status(&format!("Cinematic: {err}"), true),
             },
             Pending::ExportMovie(path, w, h) => self.start_movie(e, std::path::PathBuf::from(path), w, h),
-            Pending::TrackSelect(id) => self.scene.track = Some(id),
+            Pending::TrackSelect(id) => {
+                self.scene.track = Some(id);
+                self.scene.track_list = None;
+            }
             Pending::Show(panel) => gui::select_dock_tab(&panel),
             Pending::BattlePreview(on) => self.scene.battle_preview = on,
             Pending::SubtitleSet(i, start, end, text) => {
@@ -342,9 +348,9 @@ impl CinematicTool {
                         None => add_track(p, clip, "Camera", None, "").unwrap_or(0),
                     };
                     for_track(p, clip, id, |tr| {
-                        if let TrackContent::Camera { keys } = &mut tr.content {
-                            keys.retain(|k| (k.t - t).abs() > 1e-6);
-                            keys.push(wce_cinematic::scene::CameraKey { t, position, target, fov, interp: Interp::Smooth });
+                        if let TrackContent::Camera(rig) = &mut tr.content {
+                            let [yaw, pitch] = wce_cinematic::camera::aim(position, target).unwrap_or([0.0, 0.0]);
+                            rig.set_view(t, position, [yaw, pitch, 0.0], fov, Interp::Smooth);
                         }
                     });
                 });
@@ -968,6 +974,15 @@ impl CinematicTool {
             }
         }
         let here = e.viewport.hovered || self.scene.outliner_hovered;
+        // K: key the camera the viewport is (as flown), else the selected row, at the playhead.
+        if (e.viewport.hovered || self.scene.tl.hovered) && pressed("cinematic.key", false) {
+            self.scene.key_now(e);
+            self.preview.reapply();
+        }
+        // Esc: the piloted camera's unkeyed change dropped (the viewport back on its keys).
+        if self.create.making.is_none() && self.scene.view_dirty && e.viewport.hovered && pressed("cinematic.cancel", false) {
+            self.preview.reapply();
+        }
         if here && pressed("cinematic.delete", false) {
             self.scene.request_delete = true;
         }
@@ -995,8 +1010,8 @@ impl CinematicTool {
                     self.scene.new_camera(e);
                 }
                 CreateRequest::KeyView => {
-                    self.scene.look_through = false;
                     self.scene.key_camera_view(e);
+                    self.preview.reapply();
                 }
                 CreateRequest::Record => self.scene.toggle_recording(),
             }
@@ -1074,22 +1089,30 @@ pub fn delete_items(p: &mut Project, sel: &[SceneItem]) {
             }
         }
     }
+    // A camera's location key deleted takes the camera's other keys at its time with it; a look-at point deleted, the look-at.
     let mut keys: Vec<(u32, usize)> = sel
         .iter()
         .filter_map(|i| match i {
-            SceneItem::CameraKey { track, index } | SceneItem::CameraTarget { track, index } => Some((*track, *index)),
+            SceneItem::CameraKey { track, index } => Some((*track, *index)),
             _ => None,
         })
         .collect();
     keys.dedup();
     keys.sort_unstable_by_key(|k| std::cmp::Reverse(k.1));
+    let looks: Vec<u32> =
+        sel.iter().filter_map(|i| if let SceneItem::CameraTarget { track, .. } = i { Some(*track) } else { None }).collect();
     for c in &mut p.clips {
         for t in &mut c.tracks {
-            if let TrackContent::Camera { keys: list } = &mut t.content {
+            if let TrackContent::Camera(rig) = &mut t.content {
                 for (track, index) in &keys {
-                    if *track == t.id && *index < list.len() {
-                        list.remove(*index);
+                    if *track == t.id && *index < rig.location.len() {
+                        let at = rig.location.remove(*index).t;
+                        rig.rotation.retain(|k| (k.t - at).abs() >= 1e-3);
+                        rig.lens.retain(|k| (k.t - at).abs() >= 1e-3);
                     }
+                }
+                if looks.contains(&t.id) {
+                    rig.look_at = None;
                 }
             }
         }
@@ -1191,7 +1214,12 @@ const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
         a("cinematic.quick_add", "Add here... (the quick-add popup)", &["Space"]),
         a("cinematic.turn", "Turn what is placed", &["R"]),
         a("cinematic.turn_back", "Turn what is placed back", &["Shift+R"]),
-        a("cinematic.cancel", "Stop placing", &["Escape"]),
+        a("cinematic.cancel", "Stop placing (or drop a piloted camera's unkeyed move)", &["Escape"]),
+        a("cinematic.key", "Key at the playhead (the camera you look through, else the selected row)", &["K"]),
+        a("cinematic.prev_frame", "A frame back (over the Timeline)", &["Left"]),
+        a("cinematic.next_frame", "A frame on (over the Timeline)", &["Right"]),
+        a("cinematic.prev_key", "To the previous key (over the Timeline)", &["Ctrl+Left"]),
+        a("cinematic.next_key", "To the next key (over the Timeline)", &["Ctrl+Right"]),
     ]
 };
 
@@ -1822,7 +1850,7 @@ impl Tool for CinematicTool {
                     .clips
                     .iter()
                     .flat_map(|c| &c.tracks)
-                    .map(|t| if let TrackContent::Camera { keys } = &t.content { keys.len() } else { 0 })
+                    .map(|t| if let TrackContent::Camera(rig) = &t.content { rig.location.len() } else { 0 })
                     .sum(),
                 _ => return CommandResult::fail("units, armies, effects or selected"),
             };
@@ -1835,7 +1863,7 @@ impl Tool for CinematicTool {
         c.add(
             "assert_camera_key",
             "assert_camera_key <track> <index> <x> <y> <z> <tx> <ty> <tz>",
-            "Fails unless the camera key is there and looks there (0.05 m)",
+            "Fails unless the camera's location key is there and the camera looks towards the point then (0.05 m, 0.5 degrees)",
             |e, a| {
                 let n: Vec<f32> = a.iter().skip(2).filter_map(|x| x.parse().ok()).collect();
                 let (Some(track), Some(index)) =
@@ -1846,14 +1874,20 @@ impl Tool for CinematicTool {
                 if n.len() != 6 {
                     return CommandResult::fail("six numbers: the position and the target");
                 }
-                let Some(k) = scene_doc(e).and_then(|d| crate::items::camera_key_of(d.project(), track, index).cloned()) else {
+                let Some((k, rot)) = scene_doc(e).and_then(|d| {
+                    let k = crate::items::camera_key_of(d.project(), track, index)?.clone();
+                    let rot = crate::items::rig_of(d.project(), track)?.rotation_at(k.t);
+                    Some((k, rot))
+                }) else {
                     return CommandResult::fail(format!("no camera key {track} {index}"));
                 };
-                let got = [k.position[0], k.position[1], k.position[2], k.target[0], k.target[1], k.target[2]];
-                if got.iter().zip(&n).all(|(g, w)| (g - w).abs() < 0.05) {
-                    CommandResult::success(format!("{got:?}"))
+                let want = wce_cinematic::camera::aim([n[0], n[1], n[2]], [n[3], n[4], n[5]]).unwrap_or([0.0, 0.0]);
+                let yaw_off = wce_cinematic::camera::unwrap_near(want[0], rot[0]) - rot[0];
+                let placed = k.value.iter().zip(&n).all(|(g, w)| (g - w).abs() < 0.05);
+                if placed && yaw_off.abs() < 0.5 && (want[1] - rot[1]).abs() < 0.5 {
+                    CommandResult::success(format!("{:?} {rot:?}", k.value))
                 } else {
-                    CommandResult::fail(format!("camera key at {got:?}, expected {n:?}"))
+                    CommandResult::fail(format!("camera key at {:?} turned {rot:?}, expected {n:?} (yaw, pitch {want:?})", k.value))
                 }
             },
         );
@@ -1914,6 +1948,16 @@ impl Tool for CinematicTool {
                 return CommandResult::fail("usage: scene_export_battle <file.pack>");
             }
             queue(e, Pending::ExportBattle(a.join(" ")))
+        });
+        c.add("timeline_collapse", "timeline_collapse <track> [0|1]", "Closes a track's rows on the Timeline (0: opens them)", |e, a| {
+            let Some(id) = a.first().and_then(|x| x.parse::<u32>().ok()) else {
+                return CommandResult::fail("usage: timeline_collapse <track> [0|1]");
+            };
+            let close = a.get(1).is_none_or(|x| x != "0");
+            match e.with_tool::<CinematicTool, _>(|t, _| t.scene.tl.set_collapsed(id, close)) {
+                Some(()) => CommandResult::success(format!("track {id} {}", if close { "closed" } else { "open" })),
+                None => CommandResult::fail("the Cinematic tool is not built in"),
+            }
         });
         c.add("track_select", "track_select <id>", "Selects a track of the clip", |e, a| match a.first().and_then(|x| x.parse().ok()) {
             Some(id) => queue(e, Pending::TrackSelect(id)),
@@ -2157,7 +2201,13 @@ impl Tool for CinematicTool {
             let (create, scene) = (&mut self.create, &mut self.scene);
             create.panel(e, &lists, project.as_ref(), &mut || scene.start_buttons());
         }
+        // The Timeline asks the preview how long animations are (the preview loads the men).
+        if !std::sync::Arc::ptr_eq(&self.scene.durations, &self.preview.durations) {
+            self.scene.durations = self.preview.durations.clone();
+        }
         self.scene.timeline_panel(e);
+        self.scene.timeline_keys(e);
+        self.scene.matched_window(e);
         self.scene.layout_panel(e, &mut self.create);
         self.logic.panel(e, &lists);
         self.new_scene_popup(e);
@@ -2251,6 +2301,7 @@ impl Tool for CinematicTool {
                     d.view.heights = d.view.placed.iter().map(|(&id, (at, _))| (id, self.ground.height(at[0], at[1]))).collect();
                 }
                 self.preview.free_camera = !self.scene.follows_keys();
+                self.scene.view_dirty = !self.scene.playing && self.preview.view_changed(e);
                 self.preview.game_limits = !self.scene.no_game_limits;
                 let heights = self.ground.heights();
                 self.preview.update(e, doc, &p, &frame, heights.as_ref().map(|h| h as &dyn Fn(f32, f32) -> f32));

@@ -417,21 +417,21 @@ impl Create {
             let track = camera.or_else(|| add_track(p, clip, "Camera", None, ""));
             let Some(track) = track else { return };
             crate::scene_ui::for_track(p, clip, track, |t| {
-                if let TrackContent::Camera { keys } = &mut t.content {
-                    let t_new = keys.last().map_or(time, |k| k.t + f64::from(d.cam_step));
+                if let TrackContent::Camera(rig) = &mut t.content {
+                    use wce_cinematic::camera::aim;
+                    use wce_cinematic::scene::Interp;
+                    let t_new = rig.location.last().map_or(time, |k| k.t + f64::from(d.cam_step));
                     // The last one looks on to this one; this one ahead, as the last did.
-                    let target = [pos[0] + ahead[0] * 60.0, pos[1] - d.cam_height * 0.8, pos[2] + ahead[1] * 60.0];
-                    if let Some(last) = keys.last_mut() {
-                        last.target = [pos[0], pos[1] - d.cam_height * 0.8, pos[2]];
+                    let here = [pos[0], pos[1] - d.cam_height * 0.8, pos[2]];
+                    if let Some(last) = rig.location.last().cloned()
+                        && let Some([yaw, pitch]) = aim(last.value, here)
+                    {
+                        rig.set_rotation(last.t, [yaw, pitch, 0.0], Interp::Smooth);
                     }
-                    keys.push(wce_cinematic::scene::CameraKey {
-                        t: t_new,
-                        position: pos,
-                        target,
-                        fov: d.cam_fov,
-                        interp: wce_cinematic::scene::Interp::Smooth,
-                    });
-                    made = Some((track, keys.len() - 1));
+                    let ahead_point = [pos[0] + ahead[0] * 60.0, pos[1] - d.cam_height * 0.8, pos[2] + ahead[1] * 60.0];
+                    let [yaw, pitch] = aim(pos, ahead_point).unwrap_or([0.0, 0.0]);
+                    rig.set_view(t_new, pos, [yaw, pitch, 0.0], d.cam_fov, Interp::Smooth);
+                    made = rig.location.iter().position(|k| (k.t - t_new).abs() < 1e-3).map(|i| (track, i));
                 }
             });
         });

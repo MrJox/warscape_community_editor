@@ -92,9 +92,11 @@ fn main() {
     let clip_id = p.clips[0].id;
     let c = p.clip_mut(clip_id).unwrap();
     c.length = 3.0;
-    if let TrackContent::Camera { keys } = &mut c.tracks[0].content {
-        keys.push(CameraKey { t: 0.0, position: [-80.0, 20.0, 0.0], target: [0.0, 0.0, 50.0], fov: 35.0, interp: Interp::Smooth });
-        keys.push(CameraKey { t: 3.0, position: [80.0, 100.0, 0.0], target: [0.0, 0.0, 50.0], fov: 45.0, interp: Interp::Smooth });
+    if let TrackContent::Camera(rig) = &mut c.tracks[0].content {
+        *rig = wce_cinematic::camera::CameraRig::from_keys(vec![
+            CameraKey { t: 0.0, position: [-80.0, 20.0, 0.0], target: [0.0, 0.0, 50.0], fov: 35.0, interp: Interp::Smooth },
+            CameraKey { t: 3.0, position: [80.0, 100.0, 0.0], target: [0.0, 0.0, 50.0], fov: 45.0, interp: Interp::Smooth },
+        ]);
     }
     c.tracks.push(Track {
         id: ids[0],

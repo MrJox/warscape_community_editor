@@ -42,6 +42,8 @@ pub struct GameLists {
     pub music_events: Vec<Item>,
     /// The game's music moods (`music_set_*` events), by group.
     pub moods: Vec<wce_cinematic::music::Mood>,
+    /// The game's matched-combat pairs men on foot play.
+    pub matched: Vec<wce_cinematic::matched::MatchedPair>,
 }
 
 /// A unit's animation slots as picker items, grouped (idle, movement, combat, death, morale and gestures, other) and named for
@@ -58,7 +60,8 @@ pub fn slot_items(own: Option<&[String]>) -> Vec<Item> {
     }
     let mut list: Vec<(String, usize)> = families.into_iter().collect();
     list.sort_by(|a, b| slot_group(&a.0).0.cmp(&slot_group(&b.0).0).then_with(|| a.0.cmp(&b.0)));
-    let mut out = vec![Item { key: AUTO_SLOT.to_owned(), name: "Back to moving / standing".to_owned() }];
+    // A section's gap gives the unit back to its movement: no `AUTO` to pick.
+    let mut out = vec![];
     out.extend(list.into_iter().map(|(f, n)| {
         let more = if n > 1 { format!(", {n} variants") } else { String::new() };
         Item { name: format!("{}: {}{more}", slot_group(&f).1, slot_label(&f)), key: f }
@@ -207,6 +210,10 @@ impl GameLists {
     /// Reads the lists (a second or two: on a worker).
     pub fn load(files: &dyn Files) -> Self {
         let mut g = Self::default();
+        if let Ok(bytes) = files.read(wce_cinematic::matched::MATCHED_COMBAT_FILE) {
+            g.matched = wce_cinematic::matched::parse(&String::from_utf8_lossy(&bytes));
+            g.matched.retain(wce_cinematic::matched::MatchedPair::on_foot);
+        }
         let schema = files.game().and_then(wce_foundation::settings::rpfm_schema_path).and_then(|p| Schema::load(&p, None).ok());
         if let Some(schema) = &schema {
             let unit_names = loc_names(files, "land_units", "land_units_onscreen_name_");

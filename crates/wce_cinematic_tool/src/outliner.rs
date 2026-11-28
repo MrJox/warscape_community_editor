@@ -245,7 +245,7 @@ pub fn panel(e: &mut Editor, ui: &mut SceneUi, create: &mut Create) {
             .tracks
             .iter()
             .filter_map(|t| match &t.content {
-                TrackContent::Camera { keys } => Some((t.id, t.name.clone(), keys.iter().map(|k| k.t).collect())),
+                TrackContent::Camera(rig) => Some((t.id, t.name.clone(), rig.location.iter().map(|k| k.t).collect())),
                 _ => None,
             })
             .collect();

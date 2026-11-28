@@ -10,7 +10,9 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 /// The file format's version (`project.json`).
-pub const FORMAT: u32 = 1;
+/// 2 (2026-11-28): cameras keyed by channel (location, rotation, lens), animation keys as sections with a length. Format 1 is read
+/// and converted.
+pub const FORMAT: u32 = 2;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Project {
@@ -176,11 +178,9 @@ pub enum Interp {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind")]
 pub enum TrackContent {
-    /// A camera: an object of the scene (its place, aim and lens keyed). A clip may have several; the Camera Cuts say which one is
-    /// live when.
-    Camera {
-        keys: Vec<CameraKey>,
-    },
+    /// A camera: an object of the scene (its location, rotation and lens keyed apart: [`crate::camera`]). A clip may have several;
+    /// the Camera Cuts say which one is live when.
+    Camera(crate::camera::CameraRig),
     /// The Camera Cuts (Unreal's): from each cut on, the camera it names (a Camera track's id) is the one the clip shows. Without
     /// cuts: the first camera.
     Cuts {
@@ -228,6 +228,8 @@ pub struct CutKey {
     pub camera: u32,
 }
 
+/// Format 1's camera key: a place, the point looked at and a field of view keyed together (read and converted into a
+/// [`crate::camera::CameraRig`]'s channels).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CameraKey {
     pub t: f64,
@@ -257,8 +259,9 @@ pub enum Gait {
     Charge,
 }
 
-/// An animation slot (`STAND`, `ATTACK_1`, `CELEBRATE`, `DIE`...) from `t` until the next action key; `AUTO` gives the slot back to
-/// the movement.
+/// An animation section (Unreal's): an animation slot (`STAND`, `ATTACK_1`, `CELEBRATE`...) or a file played from `t` for `length`
+/// seconds, once (its last frame held to the end) or looped. Outside every section the unit's movement animates it. Sections that
+/// meet or overlap play as one sequence, each blending into the next where it starts.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActionKey {
     pub t: f64,
@@ -268,6 +271,41 @@ pub struct ActionKey {
     /// one space; their keys place each pair where the fighters are.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<[f32; 3]>,
+    /// How long the section plays (seconds of the scene). Format 1's keys played until the next key: 0 there, converted on open.
+    #[serde(default)]
+    pub length: f64,
+    /// Plays the animation over and over for the section's length (off: once, its last frame held).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub looped: bool,
+    /// Seconds into the animation where the section starts (trimmed off its front).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset: f32,
+    /// The animation's speed (1: as made).
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub rate: f32,
+}
+
+impl ActionKey {
+    /// A section of `slot` at `t`, `length` long, played once at its own speed.
+    pub fn new(t: f64, slot: &str, length: f64) -> Self {
+        Self { t, slot: slot.to_owned(), place: None, length, looped: false, offset: 0.0, rate: 1.0 }
+    }
+
+    pub fn end(&self) -> f64 {
+        self.t + self.length
+    }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
 }
 
 /// The prefix of an action key's slot naming an animation file of the packs.
@@ -549,7 +587,12 @@ impl Project {
             name: "Intro".into(),
             length: 10.0,
             fps: 30,
-            tracks: vec![Track { id: camera, name: "Camera".into(), muted: false, content: TrackContent::Camera { keys: vec![] } }],
+            tracks: vec![Track {
+                id: camera,
+                name: "Camera".into(),
+                muted: false,
+                content: TrackContent::Camera(crate::camera::CameraRig::default()),
+            }],
             skippable: true,
             motion_blur: false,
         });
@@ -581,11 +624,16 @@ impl Project {
         t.get(language).or_else(|| t.get("en")).map(String::as_str)
     }
 
-    /// Sorts every track's keys by time (an edit may leave them out of order; evaluation expects them sorted).
+    /// Sorts every track's keys by time (an edit may leave them out of order; evaluation expects them sorted) and converts format 1's
+    /// cameras and animation keys.
     pub fn normalize(&mut self) {
         for clip in &mut self.clips {
+            let end = clip.length;
             for track in &mut clip.tracks {
                 track.content.sort();
+                if let TrackContent::Unit { actions, .. } = &mut track.content {
+                    sections_of_format_one(actions, end);
+                }
             }
         }
     }
@@ -621,7 +669,7 @@ impl Project {
 impl TrackContent {
     pub fn kind_name(&self) -> &'static str {
         match self {
-            TrackContent::Camera { .. } => "Camera",
+            TrackContent::Camera(_) => "Camera",
             TrackContent::Cuts { .. } => "Camera Cuts",
             TrackContent::Unit { .. } => "Unit",
             TrackContent::Sound { .. } => "Sound",
@@ -638,7 +686,7 @@ impl TrackContent {
     /// Every key's or event's time, sorted (the timeline's marks).
     pub fn times(&self) -> Vec<f64> {
         let mut out: Vec<f64> = match self {
-            TrackContent::Camera { keys } => keys.iter().map(|k| k.t).collect(),
+            TrackContent::Camera(rig) => rig.times(),
             TrackContent::Cuts { cuts } => cuts.iter().map(|k| k.t).collect(),
             TrackContent::Unit { path, actions, men, visible, .. } => path
                 .iter()
@@ -664,7 +712,7 @@ impl TrackContent {
             v.sort_by(|a, b| t(a).total_cmp(&t(b)));
         }
         match self {
-            TrackContent::Camera { keys } => by(keys, |k| k.t),
+            TrackContent::Camera(rig) => rig.normalize(),
             TrackContent::Cuts { cuts } => by(cuts, |k| k.t),
             TrackContent::Unit { path, actions, men, visible, .. } => {
                 by(path, |k| k.t);
@@ -681,6 +729,21 @@ impl TrackContent {
             TrackContent::Weather { keys } => by(keys, |k| k.t),
         }
     }
+}
+
+/// Format 1's animation keys (each played until the next, `AUTO` giving the unit back to its movement) as sections: each one's
+/// length to the next key or the clip's end, the `AUTO` keys dropped (a gap is the movement). Sections with a length are kept.
+fn sections_of_format_one(actions: &mut Vec<ActionKey>, clip_end: f64) {
+    if actions.iter().all(|a| a.length > 0.0 && a.slot != AUTO_SLOT) {
+        return;
+    }
+    for i in 0..actions.len() {
+        if actions[i].length <= 0.0 {
+            let next = actions.get(i + 1).map_or(clip_end, |k| k.t);
+            actions[i].length = (next - actions[i].t).max(1e-3);
+        }
+    }
+    actions.retain(|a| a.slot != AUTO_SLOT);
 }
 
 /// A key usable as a DB key and a folder name: lower case, `_` for anything but letters and digits.
