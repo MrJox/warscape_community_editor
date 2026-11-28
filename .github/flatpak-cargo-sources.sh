@@ -9,3 +9,17 @@ python3 -m venv "$venv"
 curl -sSfL -o "$venv/flatpak-cargo-generator.py" \
     "https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/${TOOLS_COMMIT}/cargo/flatpak-cargo-generator.py"
 "$venv/bin/python" "$venv/flatpak-cargo-generator.py" Cargo.lock -o packaging/flatpak/cargo-sources.json
+
+# The git crates without their submodules: flatpak-builder clones a git source's submodules, ignoring `update = "none"`, and rpfm's
+# (schemas, old AK files) have SSH URLs that the build machine cannot reach. Cargo builds offline from the checkout and needs none of them.
+"$venv/bin/python" - packaging/flatpak/cargo-sources.json <<'PY'
+import json, sys
+path = sys.argv[1]
+with open(path) as f:
+    sources = json.load(f)
+for source in sources:
+    if source.get("type") == "git":
+        source["disable-submodules"] = True
+with open(path, "w") as f:
+    json.dump(sources, f, indent=4)
+PY
