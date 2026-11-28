@@ -53,10 +53,12 @@ pub fn sample() -> Project {
     let ids: Vec<u32> = (0..9).map(|_| p.new_id()).collect();
     let c = p.clip_mut(clip).unwrap();
     c.length = 12.0;
-    if let TrackContent::Camera { keys } = &mut c.tracks[0].content {
-        keys.push(CameraKey { t: 0.0, position: [-150.0, 60.0, -500.0], target: [0.0, 0.0, -340.0], fov: 35.0, interp: Interp::Smooth });
-        keys.push(CameraKey { t: 6.0, position: [80.0, 40.0, -420.0], target: [20.0, 0.0, -330.0], fov: 40.0, interp: Interp::Smooth });
-        keys.push(CameraKey { t: 12.0, position: [120.0, 80.0, -200.0], target: [0.0, 0.0, 0.0], fov: 45.0, interp: Interp::Linear });
+    if let TrackContent::Camera(rig) = &mut c.tracks[0].content {
+        *rig = wce_cinematic::camera::CameraRig::from_keys(vec![
+            CameraKey { t: 0.0, position: [-150.0, 60.0, -500.0], target: [0.0, 0.0, -340.0], fov: 35.0, interp: Interp::Smooth },
+            CameraKey { t: 6.0, position: [80.0, 40.0, -420.0], target: [20.0, 0.0, -330.0], fov: 40.0, interp: Interp::Smooth },
+            CameraKey { t: 12.0, position: [120.0, 80.0, -200.0], target: [0.0, 0.0, 0.0], fov: 45.0, interp: Interp::Linear },
+        ]);
     }
     let t = |id: u32, name: &str, content: TrackContent| Track { id, name: name.into(), muted: false, content };
     c.tracks.push(t(
@@ -68,10 +70,7 @@ pub fn sample() -> Project {
                 PathKey { t: 0.0, position: [20.0, -340.0], interp: Interp::Linear, gait: None },
                 PathKey { t: 8.0, position: [20.0, -300.0], interp: Interp::Linear, gait: None },
             ],
-            actions: vec![
-                ActionKey { t: 8.5, slot: "TAUNT".into(), place: None },
-                ActionKey { t: 10.0, slot: "CELEBRATE".into(), place: None },
-            ],
+            actions: vec![ActionKey::new(8.5, "TAUNT", 1.5), ActionKey::new(10.0, "CELEBRATE", 2.0)],
             men: vec![MenKey { t: 0.0, men: 120 }],
             visible: vec![VisibleKey { t: 0.0, visible: true }],
         },

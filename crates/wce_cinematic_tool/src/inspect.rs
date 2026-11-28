@@ -238,14 +238,16 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
             "animhere",
             "Play an animation here...",
             &crate::pickers::slot_items(ui.slots.get(q.units[ix].slots_key()).map(|s| s.as_slice())),
-            "The whole unit plays it from the playhead (AUTO: back to walking / standing); in a battle only a taunt plays",
+            "The whole unit plays it from the playhead, as long as the animation is (a section on its Animation row); in a battle only \
+             a taunt plays",
         ) {
+            let length = ui.section_length(&q.units[ix], &slot);
             let tid = track.or_else(|| add_track(q, c.id, "Unit", Some(id), ""));
             if let Some(tid) = tid {
                 for_track(q, c.id, tid, |tr| {
                     if let TrackContent::Unit { actions, .. } = &mut tr.content {
                         actions.retain(|k| (k.t - t).abs() > 1e-6);
-                        actions.push(wce_cinematic::scene::ActionKey { t, slot, place: None });
+                        actions.push(wce_cinematic::scene::ActionKey::new(t, &slot, length));
                     }
                 });
             }
@@ -500,60 +502,93 @@ pub fn fov_of_focal_length(mm: f32) -> f32 {
     (2.0 * (12.0 / mm.max(1.0)).atan()).to_degrees()
 }
 
-/// A camera: its name, its lens and where it is at the playhead (edits key it there), whether it is live, and what to do with it.
+/// A camera: its name, its look-at, its lens and where it is at the playhead (an edit keys only the channel it changes: moving it
+/// never turns it), whether it is live, and what to do with it.
 fn camera(_e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: &mut Project, track: u32) {
+    use wce_cinematic::camera::LookAt;
     let t = ui.time;
     let Some(clip) = q.clips.iter().find(|c| c.tracks.iter().any(|tr| tr.id == track)).cloned() else { return };
     let live = wce_cinematic::eval::live_camera(&clip, t) == Some(track);
+    let frame = wce_cinematic::eval::evaluate(q, &clip, &ui.speeds, t);
+    let units: Vec<(u32, String)> = q.units.iter().map(|u| (u.id, u.name.clone())).collect();
     let Some(tr) = q.clips.iter_mut().flat_map(|c| &mut c.tracks).find(|tr| tr.id == track) else { return };
     r.ins.hint("What the Scene panel and the Camera Cuts call it");
     let c = r.ins.edit_string("name", "Name", &mut tr.name);
     r.note("name", c);
-    let TrackContent::Camera { keys } = &mut tr.content else { return };
+    let TrackContent::Camera(rig) = &mut tr.content else { return };
     r.ins.text("live", "Shown", if live { "Live at the playhead" } else { "Not live at the playhead: cut to it to show it" });
-    r.ins.hint("Moving or turning it with the gizmo keys it at the playhead");
-    r.ins.text("keys", "Keys", &keys.len().to_string());
-    let Some(now) = wce_cinematic::eval::camera_at(keys, t) else { return };
-    // Edits at the playhead: into the key there, else a new key.
-    let (mut pos, mut target, mut fov) = (now.position, now.target, now.fov);
+    r.ins.text("keys", "Keys", &format!("{} location, {} rotation, {} lens", rig.location.len(), rig.rotation.len(), rig.lens.len()));
+    // What it looks at: its own rotation, a point, or a unit.
+    let mut names = vec!["Nothing (its rotation keys)".to_owned(), "A point".to_owned()];
+    names.extend(units.iter().map(|(_, n)| format!("Unit: {n}")));
+    let mut at = match rig.look_at {
+        None => 0,
+        Some(LookAt::Point(_)) => 1,
+        Some(LookAt::Unit(id)) => units.iter().position(|(u, _)| *u == id).map_or(0, |i| i as i32 + 2),
+    };
+    r.ins.hint("Look at: the camera keeps aiming at a point (moved by the gizmo) or a unit, whatever its rotation keys say");
+    if r.ins.edit_choice("lookat", "Look at", &mut at, &names) {
+        rig.look_at = match at {
+            0 => None,
+            1 => {
+                let now = frame.cameras.iter().find(|(id, _)| *id == track).map(|(_, c)| c.target);
+                Some(LookAt::Point(now.unwrap_or([0.0; 3])))
+            }
+            n => units.get(n as usize - 2).map(|(id, _)| LookAt::Unit(*id)),
+        };
+        r.picked = Some("camera look at".into());
+    }
+    let Some(now) = frame.cameras.iter().find(|(id, _)| *id == track).map(|(_, c)| c.clone()) else {
+        r.ins.hint("Key this view into it (below) to place it");
+        camera_buttons(r, ui, create, track, live);
+        return;
+    };
+    // Edits at the playhead: into the key there, else a new key, of the one channel edited.
+    let (mut pos, mut fov) = (now.position, now.fov);
+    let mut rot = [now.rotation[0], now.rotation[1]];
     let mut mm = focal_length(fov);
     r.ins.section("At the playhead");
-    r.ins.hint("Focal length, mm (a full-frame camera's: 24 mm wide angle, 50 mm normal, 135 mm telephoto)");
+    r.ins.hint("Focal length, mm (a full-frame camera's: 24 mm wide angle, 50 mm normal, 135 mm telephoto): keys the Lens");
     let c_mm = r.ins.edit_float("mm", "Focal length", &mut mm, 0.5, 8.0, 600.0);
     r.note("mm", c_mm);
     if c_mm {
         fov = fov_of_focal_length(mm);
     }
-    r.ins.hint("Vertical field of view, degrees (the battle's move_to takes it)");
+    r.ins.hint("Vertical field of view, degrees (the battle's move_to takes it): keys the Lens");
     let c_fov = r.ins.edit_slider("fov", "Field of view", &mut fov, 2.0, 120.0);
     r.note("fov", c_fov);
-    r.ins.hint("Where it is, metres (or move it with the gizmo)");
-    let c_pos = r.ins.edit_float3("pos", "Position", &mut pos, 0.5);
+    r.ins.hint("Where it is, metres (or move it with the gizmo): keys the Location only, it doesn't turn");
+    let c_pos = r.ins.edit_float3("pos", "Location", &mut pos, 0.5);
     r.note("pos", c_pos);
-    r.ins.hint("The point it looks at, metres (or turn it with the gizmo)");
-    let c_tg = r.ins.edit_float3("target", "Aim", &mut target, 0.5);
-    r.note("target", c_tg);
-    if c_mm || c_fov || c_pos || c_tg {
-        match keys.iter_mut().find(|k| (k.t - t).abs() < 1e-3) {
-            Some(k) => {
-                k.position = pos;
-                k.target = target;
-                k.fov = fov;
-            }
-            None => {
-                keys.push(wce_cinematic::scene::CameraKey { t, position: pos, target, fov, interp: Interp::Smooth });
-                keys.sort_by(|a, b| a.t.total_cmp(&b.t));
-            }
-        }
+    let aimed = rig.look_at.is_some();
+    r.ins.hint(if aimed {
+        "Yaw and pitch, degrees: its look-at aims it now"
+    } else {
+        "Yaw (0 looks along +z, 90 along +x) and pitch (up), degrees (or turn it with the gizmo): keys the Rotation only"
+    });
+    let c_rot = !aimed && r.ins.edit_float2("rot", "Rotation", &mut rot, 0.5);
+    r.note("rot", c_rot);
+    if c_mm || c_fov {
+        rig.set_fov(t, fov, Interp::Smooth);
     }
+    if c_pos {
+        rig.set_location(t, pos, Interp::Smooth);
+    }
+    if c_rot {
+        rig.set_rotation(t, [rot[0], rot[1], now.rotation[2]], Interp::Smooth);
+    }
+    camera_buttons(r, ui, create, track, live);
+}
+
+fn camera_buttons(r: &mut Rows, ui: &mut SceneUi, create: &mut Create, track: u32, live: bool) {
     r.ins.section("");
     let piloting = ui.pilot == Some(track);
     let look = if piloting { format!("{}  Stop looking through it", icons::EYE_OFF) } else { format!("{}  Look through it", icons::EYE) };
-    r.ins.hint("The viewport shows what this camera sees at the playhead (live or not)");
+    r.ins.hint("The viewport becomes this camera: fly it, then K (or Key this view) keys where it is");
     if r.ins.button("look", &look, true) {
-        ui.pilot = if piloting { None } else { Some(track) };
+        ui.set_view(if piloting { crate::scene_ui::ViewMode::Free } else { crate::scene_ui::ViewMode::Camera(track) });
     }
-    r.ins.hint("Keys the viewport's view into this camera at the playhead");
+    r.ins.hint("Keys the viewport's view into this camera at the playhead (location, rotation and lens)");
     if r.ins.button("keyview", &format!("{}  Key this view into it", icons::CAMERA), true) {
         create.requests.push(crate::create::CreateRequest::KeyView);
     }
@@ -566,47 +601,36 @@ fn camera(_e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, 
     }
 }
 
+/// A camera's location key: its time and place, how it goes on, the way to the next key.
 fn camera_key(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, q: &mut Project, track: u32, index: usize) {
+    let Some(rig) = items::rig_of(q, track).cloned() else { return };
+    let Some(key) = rig.location.get(index).cloned() else { return };
     let Some(k) = items::camera_key_of_mut(q, track, index) else { return };
     let mut t = k.t as f32;
-    r.ins.hint("When the camera is here, seconds");
+    r.ins.hint("When the camera is here, seconds (its other channels keep their keys)");
     let c = r.ins.edit_float("t", "Time", &mut t, 0.01, 0.0, 3600.0);
     k.t = f64::from(t);
     r.note("t", c);
-    r.ins.hint("Where the camera is, metres (move it with the gizmo: its target goes along)");
-    let c = r.ins.edit_float3("pos", "Position", &mut k.position, 0.5);
+    r.ins.hint("Where the camera is, metres (or move it with the gizmo): its rotation is keyed apart");
+    let c = r.ins.edit_float3("pos", "Location", &mut k.value, 0.5);
     r.note("pos", c);
-    r.ins.hint("The point it looks at, metres");
-    let c = r.ins.edit_float3("target", "Target", &mut k.target, 0.5);
-    r.note("target", c);
-    r.ins.hint("Vertical field of view, degrees");
-    let c = r.ins.edit_slider("fov", "Field of view", &mut k.fov, 5.0, 120.0);
-    r.note("fov", c);
     let names: Vec<String> = ["Step", "Linear", "Smooth"].iter().map(|s| (*s).to_owned()).collect();
     let mut i = match k.interp {
         Interp::Step => 0,
         Interp::Linear => 1,
         _ => 2,
     };
-    r.ins.hint("How it goes to the next key");
+    r.ins.hint("How it goes to the next location key");
     if r.ins.edit_choice("interp", "To the next", &mut i, &names) {
         k.interp = [Interp::Step, Interp::Linear, Interp::Smooth][i.clamp(0, 2) as usize];
         r.picked = Some("camera key interpolation".into());
     }
-    let key = k.clone();
-    // The way to the next key: its time and the speed it makes (both change the next keys' times).
-    let keys: Vec<wce_cinematic::scene::CameraKey> = q
-        .clips
-        .iter()
-        .flat_map(|c| &c.tracks)
-        .find(|t| t.id == track)
-        .and_then(|t| if let TrackContent::Camera { keys } = &t.content { Some(keys.clone()) } else { None })
-        .unwrap_or_default();
-    if let Some(next) = keys.get(index + 1) {
+    // The way to the next key: its time and the speed it makes (both move every later key of the camera, every channel).
+    if let Some(next) = rig.location.get(index + 1).cloned() {
         r.ins.section("To the next key");
-        let dist = (0..3).map(|i| (next.position[i] - key.position[i]).powi(2)).sum::<f32>().sqrt();
+        let dist = (0..3).map(|i| (next.value[i] - key.value[i]).powi(2)).sum::<f32>().sqrt();
         let mut dur = (next.t - key.t) as f32;
-        r.ins.hint("Seconds to the next key (the keys after it move with it)");
+        r.ins.hint("Seconds to the next location key (the camera's later keys move with it)");
         let c1 = r.ins.edit_float("dur", "Duration", &mut dur, 0.01, 0.05, 600.0);
         r.note("dur", c1);
         let mut speed = if dur > 0.0 { dist / dur } else { 0.0 };
@@ -616,73 +640,52 @@ fn camera_key(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, q: &mut Project, t
         let new_dur = if c2 && speed > 0.0 { dist / speed } else { dur };
         if (c1 || c2) && (f64::from(new_dur) - (next.t - key.t)).abs() > 1e-4 {
             let shift = f64::from(new_dur.max(0.05)) - (next.t - key.t);
-            for c in &mut q.clips {
-                for t in &mut c.tracks {
-                    if t.id == track
-                        && let TrackContent::Camera { keys } = &mut t.content
-                    {
-                        for k in keys.iter_mut().skip(index + 1) {
-                            k.t += shift;
-                        }
-                    }
-                }
+            if let Some(rig) = items::rig_of_mut(q, track) {
+                let after = key.t + 1e-3;
+                rig.location.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
+                rig.rotation.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
+                rig.lens.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
             }
         }
-        r.ins.hint("A key halfway to the next, where the camera passes then");
+        r.ins.hint("A key halfway to the next, where the camera passes then (location and rotation)");
         if r.ins.button("insert", &format!("{}  Insert a key after", icons::PLUS), true) {
             let mid = (key.t + next.t) * 0.5;
-            if let Some(clip) = q.clips.iter().find(|c| c.tracks.iter().any(|t| t.id == track)).cloned() {
-                let f = wce_cinematic::eval::evaluate(q, &clip, &wce_cinematic::eval::SpeedTable::default(), mid);
-                if let Some(cam) = f.camera {
-                    for t in q.clips.iter_mut().flat_map(|c| &mut c.tracks) {
-                        if t.id == track
-                            && let TrackContent::Camera { keys } = &mut t.content
-                        {
-                            keys.push(wce_cinematic::scene::CameraKey {
-                                t: mid,
-                                position: cam.position,
-                                target: cam.target,
-                                fov: cam.fov,
-                                interp: key.interp,
-                            });
-                        }
-                    }
-                    r.picked = Some("insert camera key".into());
-                }
+            if let Some(v) = rig.view_at(mid, None)
+                && let Some(rig) = items::rig_of_mut(q, track)
+            {
+                rig.set_location(mid, v.position, key.interp);
+                rig.set_rotation(mid, v.rotation, key.interp);
+                r.picked = Some("insert camera key".into());
             }
         }
-        r.ins.hint("It looks towards the next key (as far as it looks now)");
+        r.ins.hint("A rotation key here looking towards the next location key");
         if r.ins.button("along", &format!("{}  Look along the path", icons::ROUTE), true) {
-            let d: Vec<f32> = (0..3).map(|i| next.position[i] - key.position[i]).collect();
-            let len = dist.max(1e-3);
-            let reach = (0..3).map(|i| (key.target[i] - key.position[i]).powi(2)).sum::<f32>().sqrt().max(20.0);
-            if let Some(k) = items::camera_key_of_mut(q, track, index) {
-                k.target = [0, 1, 2].map(|i| key.position[i] + d[i] / len * reach);
+            if let Some([yaw, pitch]) = wce_cinematic::camera::aim(key.value, next.value)
+                && let Some(rig) = items::rig_of_mut(q, track)
+            {
+                let roll = rig.rotation_at(key.t)[2];
+                rig.set_rotation(key.t, [yaw, pitch, roll], Interp::Smooth);
             }
             r.picked = Some("camera look along".into());
         }
     }
     r.ins.section("");
-    r.ins.hint("The viewport sees what this key sees (the free camera: fly from there and key again)");
-    if r.ins.button("lookthrough", &format!("{}  Look through it", icons::CAMERA), true) {
+    r.ins.hint("The viewport sees what the camera sees at this key (then fly free from there and key again)");
+    if r.ins.button("lookthrough", &format!("{}  Look through it", icons::CAMERA), true)
+        && let Some(v) = rig.view_at(key.t, None)
+    {
         let units = e.scene.game_units.max(1e-3);
-        let cam = crate::preview::camera_of(
-            &wce_cinematic::eval::CameraState { position: key.position, target: key.target, fov: key.fov },
-            units,
-        );
-        ui.look_through = false;
+        let cam = crate::preview::camera_of(&v, units);
+        ui.set_view(crate::scene_ui::ViewMode::Free);
         ui.time = key.t;
         e.viewport.controller().set_camera(&cam);
         e.viewport.controller().lens_mut().fov_y = cam.fov_y;
     }
-    r.ins.hint("This key takes the viewport's view");
+    r.ins.hint("The camera takes the viewport's view at this key's time (location, rotation and lens)");
     if r.ins.button("takeview", &format!("{}  Take the view", icons::CROSSHAIR), true) {
-        let units = e.scene.game_units.max(1e-3);
-        let vc = e.viewport.camera();
-        if let Some(k) = items::camera_key_of_mut(q, track, index) {
-            k.position = [vc.eye.x * units, vc.eye.y * units, vc.eye.z * units];
-            k.target = [vc.target.x * units, vc.target.y * units, vc.target.z * units];
-            k.fov = vc.fov_y.to_degrees();
+        let (position, rotation, fov) = crate::scene_ui::viewport_view(e);
+        if let Some(rig) = items::rig_of_mut(q, track) {
+            rig.set_view(key.t, position, rotation, fov, key.interp);
         }
         r.picked = Some("camera key view".into());
     }

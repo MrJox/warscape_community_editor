@@ -13,7 +13,7 @@ use crate::create::{Create, CreateRequest, Making};
 use crate::ground::Ground;
 use crate::items::{self, How, SceneItem};
 use crate::scene_doc::DocView;
-use crate::scene_ui::{SceneUi, scene_doc};
+use crate::scene_ui::{SceneUi, ViewMode, scene_doc};
 
 #[derive(Default)]
 pub struct SceneView {
@@ -132,18 +132,23 @@ fn camera_bodies(p: &Project, ui: &SceneUi) -> Vec<(u32, String, wce_cinematic::
     } else {
         None
     };
+    // As the evaluation has them (a camera looking at a unit aims where the unit is then).
+    let frame = wce_cinematic::eval::evaluate(p, clip, &ui.speeds, ui.time);
     clip.tracks
         .iter()
         .filter(|t| !t.muted && Some(t.id) != viewed)
-        .filter_map(|t| match &t.content {
-            TrackContent::Camera { keys } => {
-                wce_cinematic::eval::camera_at(keys, ui.time).map(|c| (t.id, t.name.clone(), c, live == Some(t.id)))
-            }
-            _ => None,
+        .filter_map(|t| {
+            let (_, c) = frame.cameras.iter().find(|(id, _)| *id == t.id)?;
+            Some((t.id, t.name.clone(), c.clone(), live == Some(t.id)))
         })
         .collect()
 }
 
+/// How far a camera key's aim is drawn (metres).
+const KEY_AIM: f32 = 12.0;
+
+/// The location keys of the camera in focus (drawn while the viewport's camera is free): their items, places, where each looks (a
+/// short aim) and times.
 fn camera_keys(p: &Project, ui: &SceneUi, focus: Option<u32>) -> Vec<(SceneItem, [f32; 3], [f32; 3], f64)> {
     if ui.follows_keys() {
         return vec![];
@@ -153,14 +158,30 @@ fn camera_keys(p: &Project, ui: &SceneUi, focus: Option<u32>) -> Vec<(SceneItem,
         .iter()
         .filter(|t| Some(t.id) == focus)
         .flat_map(|t| match &t.content {
-            TrackContent::Camera { keys } => keys
+            TrackContent::Camera(rig) => rig
+                .location
                 .iter()
                 .enumerate()
-                .map(|(k, c)| (SceneItem::CameraKey { track: t.id, index: k }, c.position, c.target, c.t))
+                .map(|(k, c)| {
+                    let aim = rig.view_at(c.t, None).map_or(c.value, |v| {
+                        let f = wce_cinematic::camera::forward(v.rotation);
+                        [0, 1, 2].map(|i| c.value[i] + f[i] * KEY_AIM)
+                    });
+                    (SceneItem::CameraKey { track: t.id, index: k }, c.value, aim, c.t)
+                })
                 .collect::<Vec<_>>(),
             _ => vec![],
         })
         .collect()
+}
+
+/// The look-at point of the camera in focus, when it looks at one.
+fn look_point(p: &Project, ui: &SceneUi, focus: Option<u32>) -> Option<(SceneItem, [f32; 3])> {
+    if ui.follows_keys() {
+        return None;
+    }
+    let track = focus?;
+    crate::items::look_point_of(p, track).map(|at| (SceneItem::CameraTarget { track, index: 0 }, at))
 }
 
 /// The item under a pixel: an effect's or a camera key's marker within 12 pixels, else the unit whose formation the ground point is in.
@@ -169,10 +190,8 @@ fn pick(e: &mut Editor, p: &Project, ui: &SceneUi, view: &DocView, g: &Ground, x
         .into_iter()
         .map(|(i, at, _)| (i, at))
         .chain(camera_bodies(p, ui).into_iter().map(|(track, _, c, _)| (SceneItem::Camera(track), c.position)))
-        .chain(camera_keys(p, ui, focus_camera(e, p, ui)).into_iter().flat_map(|(i, at, target, _)| {
-            let SceneItem::CameraKey { track, index } = i else { return vec![(i, at)] };
-            vec![(i, at), (SceneItem::CameraTarget { track, index }, target)]
-        }))
+        .chain(camera_keys(p, ui, focus_camera(e, p, ui)).into_iter().map(|(i, at, _, _)| (i, at)))
+        .chain(look_point(p, ui, focus_camera(e, p, ui)))
         .filter_map(|(i, at)| to_image(e, at).map(|(px, py)| (i, (px - x as f32).hypot(py - y as f32))))
         .filter(|(_, d)| *d <= 12.0)
         .min_by(|a, b| a.1.total_cmp(&b.1))
@@ -485,11 +504,11 @@ impl SceneView {
         // The keys of the camera in focus (the camera free): where each is, what it looks at, the path between them.
         let focus = focus_camera(e, &p, ui);
         let cams = camera_keys(&p, ui, focus);
-        let focus_keys: Vec<wce_cinematic::scene::CameraKey> = ui
+        let focus_rig: wce_cinematic::camera::CameraRig = ui
             .clip
             .and_then(|c| p.clip(c))
             .and_then(|c| c.tracks.iter().find(|t| Some(t.id) == focus))
-            .and_then(|t| if let TrackContent::Camera { keys } = &t.content { Some(keys.clone()) } else { None })
+            .and_then(|t| if let TrackContent::Camera(rig) = &t.content { Some(rig.clone()) } else { None })
             .unwrap_or_default();
         // The path it takes (the keys' curve, sampled).
         if cams.len() > 1 {
@@ -500,7 +519,7 @@ impl SceneView {
             let pts: Vec<(gui::Vec2, bool)> = (0..=n)
                 .filter_map(|i| {
                     let t = t0 + (t1 - t0) * f64::from(i) / f64::from(n);
-                    wce_cinematic::eval::camera_at(&focus_keys, t).and_then(|c| {
+                    wce_cinematic::eval::camera_at(&focus_rig, t).and_then(|c| {
                         // Not where the ground is still on its way (its height there is not known yet).
                         let over = ground.height_known(c.position[0], c.position[2]).map(|g| c.position[1] - g);
                         scr(e, c.position).map(|q| (q, over.is_some_and(|o| o < lo - 0.01 || o > hi + 0.01)))
@@ -517,20 +536,28 @@ impl SceneView {
                 dl.text(v2(q.0.x + 8.0, q.0.y + 6.0), gui::col32(255, 120, 110, 255), "outside the battle camera's 2 to 90 m");
             }
         }
-        for (item, at, target, t) in &cams {
+        for (item, at, aim, t) in &cams {
             let Some(c) = scr(e, *at) else { continue };
             let sel = selected.contains(item);
             let col = if sel { gui::col32(255, 230, 120, 255) } else { gui::col32(120, 220, 255, 230) };
-            if let Some(tg) = scr(e, *target) {
-                dl.line(c, tg, col & 0x80FF_FFFF, 1.0);
-                let SceneItem::CameraKey { track, index } = *item else { continue };
-                let tsel = selected.contains(&SceneItem::CameraTarget { track, index });
-                let tc = if tsel { gui::col32(255, 230, 120, 255) } else { gui::col32(255, 150, 120, 220) };
-                dl.circle_filled(tg, if tsel { 5.5 } else { 4.0 }, tc);
+            // Where it looks then: a short line along its view.
+            if let Some(tg) = scr(e, *aim) {
+                dl.line(c, tg, col & 0xA0FF_FFFF, 1.5);
             }
             dl.rect_filled(v2(c.x - 6.0, c.y - 4.0), v2(c.x + 6.0, c.y + 4.0), col, 2.0);
             if sel || self.hovered == Some(*item) {
-                dl.text(v2(c.x + 9.0, c.y - 8.0), 0xFFFF_FFFF, &format!("camera at {t:.2} s"));
+                dl.text(v2(c.x + 9.0, c.y - 8.0), 0xFFFF_FFFF, &format!("location key at {t:.2} s"));
+            }
+        }
+        // The look-at point: what the camera keeps aiming at.
+        if let Some((item, at)) = look_point(&p, ui, focus)
+            && let Some(q) = scr(e, at)
+        {
+            let sel = selected.contains(&item);
+            let col = if sel { gui::col32(255, 230, 120, 255) } else { gui::col32(255, 150, 120, 230) };
+            dl.circle_filled(q, if sel { 6.0 } else { 4.5 }, col);
+            if sel || self.hovered == Some(item) {
+                dl.text(v2(q.x + 9.0, q.y - 8.0), 0xFFFF_FFFF, "look-at point");
             }
         }
         // While placing: where it goes, and how to.
@@ -618,6 +645,25 @@ impl SceneView {
                 self.subtitle(e, &dl, text, origin, size, bar);
             }
         }
+        // Looking through a camera: which, and how to key what is flown (over the bars).
+        if let ViewMode::Camera(_) | ViewMode::Cuts = ui.view_mode()
+            && !ui.playing
+            && create.making.is_none()
+        {
+            let key = wce_editor::shortcuts::label("cinematic.key").unwrap_or_default();
+            let (text, col) = if ui.view_dirty {
+                (
+                    format!("Moved off its keys  ·  {key}: key it here  ·  Esc: back  ·  the playhead moved: back"),
+                    wce_editor::theme::u32(wce_editor::theme::palette().highlight),
+                )
+            } else {
+                (format!("Fly to move the camera  ·  {key}: key it at the playhead"), gui::col32(225, 225, 230, 255))
+            };
+            let tw = gui::calc_text_width(&text);
+            let at = v2(origin.x + (size.x - tw) * 0.5, origin.y + size.y - 40.0);
+            dl.rect_filled(v2(at.x - 10.0, at.y - 5.0), v2(at.x + tw + 10.0, at.y + gui::text_line_height() + 5.0), 0xC018_1614, 6.0);
+            dl.text(at, col, &text);
+        }
         dl.pop_clip_rect();
 
         // The scene's chips at the top left: play, the free camera, a camera key of this view, the battle preview.
@@ -636,17 +682,54 @@ impl SceneView {
                 ui.toggle_play(length);
             }
             gui::same_line_touching();
-            if chip(
-                ui.look_through,
-                icons::FOCUS,
-                "cinlook",
-                "Look through the camera keys while paused (playing always does; off: fly the viewport yourself)",
-            ) {
-                ui.look_through = !ui.look_through;
+            // What the viewport shows (as a 3D application's view menu): the editor's camera, the cuts, or a camera.
+            let cams: Vec<(u32, String)> = ui
+                .clip
+                .and_then(|c| p.clip(c))
+                .map(|c| c.tracks.iter().filter(|t| matches!(t.content, TrackContent::Camera(_))).map(|t| (t.id, t.name.clone())).collect())
+                .unwrap_or_default();
+            let mode = ui.view_mode();
+            let label = match mode {
+                ViewMode::Free => format!("{}  Perspective", icons::ORBIT),
+                ViewMode::Cuts => format!("{}  Camera cuts", icons::CLAPPERBOARD),
+                ViewMode::Camera(id) => {
+                    format!("{}  {}", icons::CAMERA, cams.iter().find(|(c, _)| *c == id).map_or("Camera", |(_, n)| n.as_str()))
+                }
+            };
+            if gui::small_button(&format!("{label}##cinview")) {
+                gui::open_popup("cinematic_view_select");
+            }
+            if gui::is_item_hovered() {
+                gui::set_tooltip("What the viewport shows: the editor's free camera, the clip through its cuts, or one camera to fly");
+            }
+            if gui::begin_popup("cinematic_view_select") {
+                if gui::selectable(&format!("{}  Perspective (the editor's camera, free)", icons::ORBIT), mode == ViewMode::Free, 0) {
+                    ui.set_view(ViewMode::Free);
+                }
+                if gui::selectable(&format!("{}  Camera cuts (what the movie shows)", icons::CLAPPERBOARD), mode == ViewMode::Cuts, 0) {
+                    ui.set_view(ViewMode::Cuts);
+                }
+                gui::separator_text("Look through a camera (fly it, K keys it)");
+                if cams.is_empty() {
+                    gui::text_disabled("No camera yet: Timeline > Add track > Camera");
+                }
+                for (id, name) in &cams {
+                    if gui::selectable(&format!("{}  {name}##view{id}", icons::CAMERA), mode == ViewMode::Camera(*id), 0) {
+                        ui.set_view(ViewMode::Camera(*id));
+                    }
+                }
+                gui::end_popup();
             }
             gui::same_line_touching();
-            if chip(false, icons::CAMERA, "cinkey", "Key this view: a camera key at the playhead") {
-                ui.look_through = false;
+            if chip(
+                false,
+                icons::CAMERA,
+                "cinkey",
+                &format!(
+                    "Key this view at the playhead ({}): into the camera you look through, else the selected or live one",
+                    wce_editor::shortcuts::label("cinematic.key").unwrap_or_default()
+                ),
+            ) {
                 ui.key_camera_view(e);
             }
             gui::same_line_touching();

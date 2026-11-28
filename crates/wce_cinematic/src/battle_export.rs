@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
-use crate::curves::{around, point};
+use crate::curves::around;
 use crate::logic;
 use crate::scene::{Clip, Gait, Interp, Project, TrackContent, sanitize_key};
 use crate::support::{Support, track_support};
@@ -301,16 +301,25 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
     // The camera: shot by shot (the Camera Cuts; without cuts the first camera all along), each a cut to its camera at the shot's
     // start and its path baked into steps until the next cut.
     for (from, to, cam) in crate::eval::shots(clip) {
-        let Some(keys) = clip.tracks.iter().find(|t| t.id == cam).and_then(|t| match &t.content {
-            TrackContent::Camera { keys } if !keys.is_empty() => Some(keys),
+        let Some(rig) = clip.tracks.iter().find(|t| t.id == cam).and_then(|t| match &t.content {
+            TrackContent::Camera(rig) if !rig.is_empty() => Some(rig),
             _ => None,
         }) else {
             continue;
         };
-        actions.extend(camera_moves(keys, ms(from), ms(to).min(length)));
-        if let Some(c) = crate::eval::camera_at(keys, clip.length) {
-            skip_camera = Some((c.position, c.target));
-        }
+        // A camera looking at a unit aims where the battle has it (the units under orders).
+        let view = |t: f64| {
+            let look = match rig.look_at {
+                Some(crate::camera::LookAt::Unit(_)) => {
+                    crate::eval::look_at_point(rig, &crate::eval::evaluate_battle(project, clip, speeds, t).units)
+                }
+                _ => None,
+            };
+            rig.view_at(t, look).expect("a camera with a place")
+        };
+        actions.extend(camera_moves(rig, &view, ms(from), ms(to).min(length)));
+        let c = view(clip.length);
+        skip_camera = Some((c.position, c.target));
     }
 
     for track in clip.tracks.iter().filter(|t| !t.muted) {
@@ -510,17 +519,37 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
     s
 }
 
-/// A camera's moves over a shot (`from` to `to`, ms): a cut to its view at `from`, then its path baked into steps.
-fn camera_moves(keys: &[crate::scene::CameraKey], from: u64, to_ms: u64) -> Vec<(u64, String)> {
+/// How a camera moves on from its keys at `t` over all its channels: a jump where any channel steps, smooth where every one is.
+fn rig_interp(rig: &crate::camera::CameraRig, t: f64) -> Interp {
+    let interps: Vec<Interp> =
+        crate::camera::Channel::ALL.into_iter().filter(|c| !rig.channel_times(*c).is_empty()).map(|c| rig.interp_at(c, t)).collect();
+    if interps.contains(&Interp::Step) {
+        Interp::Step
+    } else if interps.iter().all(|i| *i == Interp::Smooth) {
+        Interp::Smooth
+    } else {
+        Interp::Linear
+    }
+}
+
+/// A camera's moves over a shot (`from` to `to`, ms): a cut to its view at `from`, then its path baked into steps. `view` is its view
+/// at a time; the steps' beat follows its keys (every channel's).
+fn camera_moves(
+    rig: &crate::camera::CameraRig,
+    view: &dyn Fn(f64) -> crate::eval::CameraState,
+    from: u64,
+    to_ms: u64,
+) -> Vec<(u64, String)> {
+    struct Mark {
+        t: f64,
+        interp: Interp,
+    }
     let mut actions: Vec<(u64, String)> = vec![];
+    let keys: Vec<Mark> = rig.times().into_iter().map(|t| Mark { t, interp: rig_interp(rig, t) }).collect();
     let times: Vec<f64> = keys.iter().map(|k| k.t).collect();
-    let positions: Vec<[f32; 3]> = keys.iter().map(|k| k.position).collect();
-    let targets: Vec<[f32; 3]> = keys.iter().map(|k| k.target).collect();
-    let fovs: Vec<[f32; 1]> = keys.iter().map(|k| [k.fov]).collect();
     let at = |t: f64| {
-        let (i, j, u) = around(&times, t).expect("keys");
-        let m = keys[i].interp;
-        (point(&positions, &times, i, j, u, m), point(&targets, &times, i, j, u, m), point(&fovs, &times, i, j, u, m)[0])
+        let c = view(t);
+        (c.position, c.target, c.fov)
     };
     // The cut: its view at the shot's start at once.
     let (p, tg, fov) = at(from as f64 / 1000.0);
@@ -587,6 +616,7 @@ fn path_facing(path: &[crate::scene::PathKey], k: usize) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::CameraRig;
     use crate::scene::{CameraKey, Clip, CutKey, Track};
 
     #[test]
@@ -596,12 +626,10 @@ mod tests {
             id,
             name: format!("Camera {id}"),
             muted: false,
-            content: TrackContent::Camera {
-                keys: vec![
-                    CameraKey { t: 0.0, position: [x, 10.0, 0.0], target: [x, 0.0, 10.0], fov: 35.0, interp: Interp::Smooth },
-                    CameraKey { t: 10.0, position: [x, 10.0, 50.0], target: [x, 0.0, 60.0], fov: 35.0, interp: Interp::Smooth },
-                ],
-            },
+            content: TrackContent::Camera(CameraRig::from_keys(vec![
+                CameraKey { t: 0.0, position: [x, 10.0, 0.0], target: [x, 0.0, 10.0], fov: 35.0, interp: Interp::Smooth },
+                CameraKey { t: 10.0, position: [x, 10.0, 50.0], target: [x, 0.0, 60.0], fov: 35.0, interp: Interp::Smooth },
+            ])),
         };
         let cuts = Track {
             id: 3,
@@ -626,7 +654,7 @@ mod tests {
             .collect();
         // The cut: camera 2's view (x 100) at once at 4 s.
         assert!(
-            moves.iter().any(|(t, l)| *t == 4000 && l.contains("cam:move_to(v(100.00, 10.00, 18.80), v(100.00, 0.00, 28.80), 0, true")),
+            moves.iter().any(|(t, l)| *t == 4000 && l.contains("cam:move_to(v(100.00, 10.00, 18.80), v(100.00, -60.71, 89.51), 0, true")),
             "{moves:#?}"
         );
         // Camera 1 until then, camera 2 after.

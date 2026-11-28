@@ -403,7 +403,7 @@ to fill a scene), then asked for the Tile tool's ways of making and editing thin
       (the Roman attacks, the Hun counters, they trade, the Hun kills him), each man's end state the next pair's start, the pairs placed
       so neither man moves more than 6 mm or 25 degrees at a change of pair; the camera frames the whole fight from the side. Made
       offline from the game's data (a script outside the editor), as data.
-    - Not done: a picker of the matched pairs in the editor (a pair's two keys are set by hand, the second on the other unit).
+    - The picker of the matched pairs: see 22 (2026-11-28).
 21. Men less alike, and characters (tester, 2026-11-26: the variants are pulled too uniformly; no officers or standards, nothing for
     characters). **done** (editor and movies; a battle has the game's own)
     - Each man is one of 12 soldiers of his unit (6 before) by a hash of his place, not `k % 6`, which striped the ranks, and a little
@@ -419,6 +419,43 @@ to fill a scene), then asked for the Tile tool's ways of making and editing thin
       both ride the unit's mount. The picker lists the unit's own command group first. A battle has the unit.
 11. Export > Movie pack...: a window with the clip, the size (4K to 960 x 540, or custom), the frame rate, the quality (5.5 to
     40 Mbit/s), motion blur and the subtitles' language. **done**
+22. The tester's third round, after Unreal's Sequencer (2026-11-28; decided with the user: channels, sections with a length, a view
+    menu of perspective, cameras and cuts, and the matched-combat picker this round). Branch `feature/cinematic_sequencer`. Scene
+    format 2 (format 1 is read and converted; the samples are still format 1 on disk).
+    - Cameras by channel (`wce_cinematic::camera`): a camera moved only by its position keys turned, because a key held a place and a
+      point looked at (and Game limits lifting it over the ground tilted it the same way). A Camera track is now Location, Rotation
+      (yaw, pitch, roll in degrees, unwrapped the short way round) and Lens (vertical fov) keyed apart, plus an optional Look at (a
+      point, moved by the gizmo, or a unit at chest height). The gizmo keys only what it changed; the Inspector's Location, Rotation
+      and lens edits key only their channel; Game limits lift the camera without turning it. Export: the aim point is the look-at or
+      100 m ahead (`AIM_REACH`); the steps' beat follows every channel's keys (`battle_export::rig_interp`). Roll is kept in the data
+      but not shown: the viewport's camera controllers have no roll, and `move_to` none. **done**; in game: **todo** (does the battle
+      camera mind an aim point 100 m ahead, below the ground when pitched down?).
+    - Views (the viewport's top-left menu, as a 3D application's): Perspective (the editor's camera, free), Camera cuts (what the movie
+      shows) and each camera. Looking through a camera pilots it: the keyed view is set only when it changes (the playhead moves, a key
+      changes), so the user flies it; a banner says so, "moved off its keys" once flown; K keys the view into it, Esc drops the move.
+      The Timeline's Look through checkbox is gone. **done**
+    - The Timeline (`timeline.rs`, `keys.rs`): rows per track, a camera's and a unit's opening into a row a list (Location, Rotation,
+      Lens; Movement, Animation, Men, Visible), the closed row showing their keys. No double-click adding keys: a click selects
+      (Ctrl/Shift adds), a drag moves the selection, drawn as it moves, snapped to frames and to the playhead, one undo entry, the keys
+      selected where they land; a drag on empty lane boxes keys; a click there moves the playhead. Keys are added by each row's +,
+      the right-click menu (at the time clicked) and K. Delete deletes the selection; Left / Right a frame, Ctrl+Left / Right a key.
+      Key marks by interpolation (smooth a circle, linear a diamond, hold a square); tooltips say each key's value, time, frame and
+      interpolation; the right-click menu sets the interpolation. Ctrl+wheel zooms, Shift+wheel or the middle button pans, Fit; the
+      ruler steps with the zoom (frames when close). **done**
+    - Undo: the key Inspector pushed an edit every frame of a drag (Ctrl+Z seemed to do nothing), and a changed time left the selection
+      on another key; a field's drag is one entry now, the key followed. (Ctrl+Z also does nothing while a text field has focus: Dear
+      ImGui's own undo there.) **done**
+    - Animation sections (`ActionKey`: `length`, `looped`, `offset`, `rate`): a bar from start to end with its name, the animation's
+      own end marked (looped: each repeat ticked; else the held last frame hatched), edges dragged to trim (the start keeps what plays
+      at the end: the cut adds to the offset). A gap gives the unit back to its movement (no `AUTO` key). The animation's length is
+      read from the packs once the unit's men are loaded (`preview::Durations`); a new section is that long. Played by
+      `Segment::clip_time` (offset, rate, loop). Format 1's keys became sections to the next key. **done**; a battle still plays only
+      taunts.
+    - Matched combat (`wce_cinematic::matched`, the tool's `matched.rs`): the game's 552 pairs (men on foot), a picker from a section
+      (or the Animation row's +): the opponent (nearest by default), whether the unit defends, by default only pairs carrying on from
+      each man's state (his last pair's end, else `combat_ready`), searchable. Both sections are made at once, as long as the
+      attacker's clip, the opponent's placed in the unit's space (the unit's last pair's place kept). **done**; how well chained pairs
+      meet (the duel sample's places were fitted offline) is not checked in the editor: **todo** (look at a chain).
 
 ## The Tile tool's other tools for historical battles (assessment, 2026-11-21)
 

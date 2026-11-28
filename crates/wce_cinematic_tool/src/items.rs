@@ -2,6 +2,7 @@
 //! army, a unit, a VFX instance of a clip. The Scene outliner, the viewport, the Layout and the Inspector all go through these, as
 //! the Tile tool's panels go through its tile's elements.
 
+use wce_cinematic::camera::{CameraRig, LookAt, VecKey};
 use wce_cinematic::scene::{Project, TrackContent};
 use wce_editor::editor::Editor;
 use wce_scene::render_scene::{DocumentId, SourceRef};
@@ -18,12 +19,12 @@ pub enum SceneItem {
         track: u32,
         index: usize,
     },
-    /// A camera key: its track and index.
+    /// A camera's location key: its track and index (in the Location channel).
     CameraKey {
         track: u32,
         index: usize,
     },
-    /// The point a camera key looks at.
+    /// The point a camera looks at (its look-at, a point); the index is unused.
     CameraTarget {
         track: u32,
         index: usize,
@@ -79,8 +80,9 @@ impl SceneItem {
             SceneItem::CameraKey { track, index } => {
                 camera_key_of(p, track, index).map_or_else(|| "Camera key".into(), |k| format!("Camera key at {:.2} s", k.t))
             }
-            SceneItem::CameraTarget { track, index } => camera_key_of(p, track, index)
-                .map_or_else(|| "Camera target".into(), |k| format!("Camera target of the key at {:.2} s", k.t)),
+            SceneItem::CameraTarget { track, .. } => {
+                camera_track_of(p, track).map_or_else(|| "Look-at point".into(), |t| format!("Look-at point of {}", t.name))
+            }
             SceneItem::Camera(track) => camera_track_of(p, track).map_or_else(|| "Camera".into(), |t| t.name.clone()),
         }
     }
@@ -91,7 +93,8 @@ impl SceneItem {
             SceneItem::Army(i) => i < p.armies.len(),
             SceneItem::Unit(id) => p.unit(id).is_some(),
             SceneItem::Vfx { track, index } => vfx_of(p, track, index).is_some(),
-            SceneItem::CameraKey { track, index } | SceneItem::CameraTarget { track, index } => camera_key_of(p, track, index).is_some(),
+            SceneItem::CameraKey { track, index } => camera_key_of(p, track, index).is_some(),
+            SceneItem::CameraTarget { track, .. } => look_point_of(p, track).is_some(),
             SceneItem::Camera(track) => camera_track_of(p, track).is_some(),
         }
     }
@@ -110,19 +113,36 @@ pub fn camera_track_of(p: &Project, track: u32) -> Option<&wce_cinematic::scene:
     p.clips.iter().flat_map(|c| &c.tracks).find(|t| t.id == track && matches!(t.content, TrackContent::Camera { .. }))
 }
 
-/// A camera key by its track and index.
-pub fn camera_key_of(p: &Project, track: u32, index: usize) -> Option<&wce_cinematic::scene::CameraKey> {
+/// A camera's channels by its track, in whichever clip has it.
+pub fn rig_of(p: &Project, track: u32) -> Option<&CameraRig> {
     p.clips.iter().flat_map(|c| &c.tracks).find(|t| t.id == track).and_then(|t| match &t.content {
-        TrackContent::Camera { keys } => keys.get(index),
+        TrackContent::Camera(rig) => Some(rig),
         _ => None,
     })
 }
 
-pub fn camera_key_of_mut(p: &mut Project, track: u32, index: usize) -> Option<&mut wce_cinematic::scene::CameraKey> {
+pub fn rig_of_mut(p: &mut Project, track: u32) -> Option<&mut CameraRig> {
     p.clips.iter_mut().flat_map(|c| &mut c.tracks).find(|t| t.id == track).and_then(|t| match &mut t.content {
-        TrackContent::Camera { keys } => keys.get_mut(index),
+        TrackContent::Camera(rig) => Some(rig),
         _ => None,
     })
+}
+
+/// A camera's location key by its track and index.
+pub fn camera_key_of(p: &Project, track: u32, index: usize) -> Option<&VecKey> {
+    rig_of(p, track)?.location.get(index)
+}
+
+pub fn camera_key_of_mut(p: &mut Project, track: u32, index: usize) -> Option<&mut VecKey> {
+    rig_of_mut(p, track)?.location.get_mut(index)
+}
+
+/// A camera's look-at point, when it looks at one.
+pub fn look_point_of(p: &Project, track: u32) -> Option<[f32; 3]> {
+    match rig_of(p, track)?.look_at {
+        Some(LookAt::Point(at)) => Some(at),
+        _ => None,
+    }
 }
 
 /// A VFX instance by its track and index, in whichever clip has the track.

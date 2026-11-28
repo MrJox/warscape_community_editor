@@ -3,8 +3,9 @@
 
 use std::collections::HashMap;
 
+use crate::camera::{CameraRig, LOOK_AT_HEIGHT, LookAt};
 use crate::curves::{around, point, scalar, smoothstep};
-use crate::scene::{AUTO_SLOT, Clip, Gait, Interp, PathKey, Project, TrackContent};
+use crate::scene::{Clip, Gait, Interp, PathKey, Project, TrackContent};
 
 /// A unit type's speeds, metres per second (`battle_entities` walk, run and charge speed of its man entity).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,8 +28,18 @@ pub type SpeedTable = HashMap<String, Speeds>;
 #[derive(Clone, Debug, PartialEq)]
 pub struct CameraState {
     pub position: [f32; 3],
+    /// A point it looks at: its look-at's, else [`crate::camera::AIM_REACH`] metres ahead.
     pub target: [f32; 3],
     pub fov: f32,
+    /// Yaw, pitch, roll (degrees, [`crate::camera`]'s convention).
+    pub rotation: [f32; 3],
+}
+
+impl CameraState {
+    /// The camera's up vector (its roll).
+    pub fn up(&self) -> [f32; 3] {
+        crate::camera::up(self.rotation)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -46,31 +57,59 @@ pub struct UnitState {
     pub slot_distance: f32,
     pub men: u32,
     pub visible: bool,
-    /// The run of action keys playing now (from `slot_start`): each key's animation for its time, one after the other, blending.
+    /// The run of animation sections playing now (from `slot_start`): each section's animation for its time, one after the other,
+    /// blending.
     pub run: Vec<RunClip>,
 }
 
-/// An action key in its run: its animation, how long it plays (to the next key, or the run's end), where it goes.
+/// A section in its run: its animation, how long it plays (to its end, or to the next section's start where they overlap), where
+/// it goes, and how (looped, from how far in, how fast).
 #[derive(Clone, Debug, PartialEq)]
 pub struct RunClip {
     pub slot: String,
     pub length: f64,
     pub place: Option<[f32; 3]>,
+    pub looped: bool,
+    pub offset: f32,
+    pub rate: f32,
 }
 
-/// The run of action keys `t` is in: its start and clips (keys back to the last `AUTO`, on to the next one or `end`); none when the unit
-/// is moving or standing on its own.
+/// Where each section (sorted by start) stops playing: its end, or the next one's start where they overlap; never past `end`.
+pub fn section_ends(actions: &[crate::scene::ActionKey], end: f64) -> Vec<f64> {
+    (0..actions.len())
+        .map(|i| {
+            let own = actions[i].end().min(end);
+            actions.get(i + 1).map_or(own, |n| own.min(n.t)).max(actions[i].t)
+        })
+        .collect()
+}
+
+/// The run of sections `t` is in: its start and clips (the sections that meet or overlap it, before and after); none in a gap, where
+/// the unit's movement animates it.
 pub fn action_run(actions: &[crate::scene::ActionKey], t: f64, end: f64) -> Option<(f64, Vec<RunClip>)> {
-    let now = actions.iter().rposition(|k| k.t <= t)?;
-    if actions[now].slot == AUTO_SLOT {
-        return None;
+    const MEET: f64 = 1e-3;
+    let ends = section_ends(actions, end);
+    let now = (0..actions.len()).rev().find(|&i| actions[i].t <= t && t < ends[i].max(actions[i].t + MEET))?;
+    // A section that meets the next one's start continues the run.
+    let mut first = now;
+    while first > 0 && ends[first - 1] + MEET >= actions[first].t {
+        first -= 1;
     }
-    let first = (0..=now).rev().take_while(|&i| actions[i].slot != AUTO_SLOT).last()?;
-    let last = (now..actions.len()).take_while(|&i| actions[i].slot != AUTO_SLOT).last()?;
+    let mut last = now;
+    while last + 1 < actions.len() && ends[last] + MEET >= actions[last + 1].t {
+        last += 1;
+    }
     let run = (first..=last)
         .map(|i| {
-            let next = actions.get(i + 1).map_or(end, |k| k.t);
-            RunClip { slot: actions[i].slot.clone(), length: (next - actions[i].t).max(1e-3), place: actions[i].place }
+            let a = &actions[i];
+            RunClip {
+                slot: a.slot.clone(),
+                length: (ends[i] - a.t).max(MEET),
+                place: a.place,
+                looped: a.looped,
+                offset: a.offset,
+                rate: if a.rate > 0.0 { a.rate } else { 1.0 },
+            }
         })
         .collect();
     Some((actions[first].t, run))
@@ -143,29 +182,22 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
     let t = t.clamp(0.0, clip.length.max(0.0));
     let mut f = SceneFrame { t, ..SceneFrame::default() };
     let mut animated = vec![];
+    let mut rigs: Vec<(u32, &CameraRig)> = vec![];
     for track in clip.tracks.iter().filter(|tr| !tr.muted) {
         match &track.content {
-            TrackContent::Camera { keys } => {
-                if let Some(c) = camera_at(keys, t) {
-                    f.cameras.push((track.id, c));
-                }
-            }
+            // After the units: a camera may look at one.
+            TrackContent::Camera(rig) => rigs.push((track.id, rig)),
             TrackContent::Cuts { .. } => {}
             TrackContent::Unit { unit, path, actions, men, visible } => {
                 let Some(su) = project.unit(*unit) else { continue };
                 let sp = speeds.get(&su.unit).copied().unwrap_or_default();
                 let mut state = unit_on_path(su.id, su.start, su.facing, path, sp, t);
-                if let Some(k) = actions.iter().rev().find(|k| k.t <= t)
-                    && k.slot != AUTO_SLOT
-                {
-                    state.slot = k.slot.clone();
-                    state.slot_start = k.t;
+                // The run of sections it is in: played as one sequence from its first section's start.
+                if let Some((start, run)) = action_run(actions, t, clip.length) {
+                    state.slot = actions.iter().rev().find(|k| k.t <= t).map_or_else(String::new, |k| k.slot.clone());
+                    state.slot_start = start;
                     state.slot_distance = 0.0;
-                    // The run of keys it is in: played as one sequence from its first key.
-                    if let Some((start, run)) = action_run(actions, t, clip.length) {
-                        state.slot_start = start;
-                        state.run = run;
-                    }
+                    state.run = run;
                 }
                 state.men = men.iter().rev().find(|k| k.t <= t).map_or(su.men, |k| k.men);
                 state.visible = visible.iter().rev().find(|k| k.t <= t).is_none_or(|k| k.visible);
@@ -246,33 +278,32 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
         });
     }
     f.units.sort_by_key(|u| u.unit);
+    for (id, rig) in rigs {
+        if let Some(c) = rig.view_at(t, look_at_point(rig, &f.units)) {
+            f.cameras.push((id, c));
+        }
+    }
     f.live_camera = live_camera(clip, t).filter(|id| f.cameras.iter().any(|(c, _)| c == id));
     f.camera = f.live_camera.and_then(|id| f.cameras.iter().find(|(c, _)| *c == id)).map(|(_, c)| c.clone());
     f
 }
 
-/// A camera's view at `t` from its keys (none without keys).
-pub fn camera_at(keys: &[crate::scene::CameraKey], t: f64) -> Option<CameraState> {
-    let times: Vec<f64> = keys.iter().map(|k| k.t).collect();
-    let (i, j, u) = around(&times, t)?;
-    let positions: Vec<[f32; 3]> = keys.iter().map(|k| k.position).collect();
-    let targets: Vec<[f32; 3]> = keys.iter().map(|k| k.target).collect();
-    let interp = keys[i].interp;
-    // The field of view on the same curve as the place (smoothstep between each pair of keys stopped the zoom at every key: a jolt
-    // there in game).
-    let fovs: Vec<[f32; 1]> = keys.iter().map(|k| [k.fov]).collect();
-    Some(CameraState {
-        position: point(&positions, &times, i, j, u, interp),
-        target: point(&targets, &times, i, j, u, interp),
-        fov: point(&fovs, &times, i, j, u, interp)[0],
-    })
+/// Where a camera's look-at unit is (chest high over its middle) among the evaluated units; none without one.
+pub fn look_at_point(rig: &CameraRig, units: &[UnitState]) -> Option<[f32; 3]> {
+    let Some(LookAt::Unit(id)) = rig.look_at else { return None };
+    units.iter().find(|u| u.unit == id).map(|u| [u.position[0], LOOK_AT_HEIGHT, u.position[1]])
 }
 
-/// The cameras of a clip that can be live: its Camera tracks that are on and have keys, in order.
+/// A camera's view at `t` (none without a place keyed); a look-at unit is not resolved here (see [`evaluate`]).
+pub fn camera_at(rig: &CameraRig, t: f64) -> Option<CameraState> {
+    rig.view_at(t, None)
+}
+
+/// The cameras of a clip that can be live: its Camera tracks that are on and have a place keyed, in order.
 pub fn clip_cameras(clip: &Clip) -> Vec<u32> {
     clip.tracks
         .iter()
-        .filter(|tr| !tr.muted && matches!(&tr.content, TrackContent::Camera { keys } if !keys.is_empty()))
+        .filter(|tr| !tr.muted && matches!(&tr.content, TrackContent::Camera(rig) if !rig.is_empty()))
         .map(|tr| tr.id)
         .collect()
 }
@@ -568,7 +599,7 @@ fn ordered_move(start: [f32; 2], start_facing: f32, path: &[PathKey], sp: Speeds
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{CameraKey, SceneUnit, Track};
+    use crate::scene::{AUTO_SLOT, CameraKey, SceneUnit, Track};
 
     fn project_with_unit() -> (Project, u32) {
         let mut p = Project::new("Test", "attila");
@@ -596,9 +627,13 @@ mod tests {
             id,
             name: format!("Camera {id}"),
             muted: false,
-            content: TrackContent::Camera {
-                keys: vec![CameraKey { t: 0.0, position: [x, 10.0, 0.0], target: [x, 0.0, 10.0], fov: 35.0, interp: Interp::Smooth }],
-            },
+            content: TrackContent::Camera(CameraRig::from_keys(vec![CameraKey {
+                t: 0.0,
+                position: [x, 10.0, 0.0],
+                target: [x, 0.0, 10.0],
+                fov: 35.0,
+                interp: Interp::Smooth,
+            }])),
         };
         let mut tracks = vec![cam(1, 0.0), cam(2, 100.0)];
         if !cuts.is_empty() {
@@ -610,8 +645,20 @@ mod tests {
     #[test]
     fn a_run_of_keys_plays_as_one() {
         use crate::scene::ActionKey;
-        let k = |t: f64, slot: &str| ActionKey { t, slot: slot.into(), place: None };
-        let keys = vec![k(1.0, "COMBAT_READY"), k(2.0, "file:a.anim"), k(2.8, "file:b.anim"), k(4.0, AUTO_SLOT), k(5.0, "TAUNT")];
+        let k = |t: f64, slot: &str| ActionKey::new(t, slot, 0.0);
+        let format_one = vec![k(1.0, "COMBAT_READY"), k(2.0, "file:a.anim"), k(2.8, "file:b.anim"), k(4.0, AUTO_SLOT), k(5.0, "TAUNT")];
+        // Format 1's keys: each to the next, the AUTO a gap.
+        let mut p = Project::new("t", "attila");
+        let clip = p.clips[0].id;
+        p.clip_mut(clip).unwrap().tracks.push(Track {
+            id: 77,
+            name: "u".into(),
+            muted: false,
+            content: TrackContent::Unit { unit: 1, path: vec![], actions: format_one, men: vec![], visible: vec![] },
+        });
+        p.normalize();
+        let TrackContent::Unit { actions: keys, .. } = p.clip(clip).unwrap().tracks[1].content.clone() else { unreachable!() };
+        assert_eq!(keys.len(), 4, "the AUTO dropped");
         // Within the first run: from its first key, each clip to the next key, the last to the AUTO.
         let (start, run) = action_run(&keys, 2.5, 10.0).unwrap();
         assert_eq!(start, 1.0);
@@ -623,6 +670,28 @@ mod tests {
         assert!(action_run(&keys, 4.5, 10.0).is_none());
         assert_eq!(action_run(&keys, 6.0, 10.0).unwrap().1[0].length, 5.0);
         assert!(action_run(&keys, 0.5, 10.0).is_none());
+    }
+
+    #[test]
+    fn sections_play_their_length_and_then_the_movement() {
+        use crate::scene::ActionKey;
+        let mut a = ActionKey::new(1.0, "ATTACK_1", 1.5);
+        a.looped = true;
+        let b = ActionKey::new(2.5, "ATTACK_2", 1.0);
+        let c = ActionKey::new(6.0, "TAUNT", 9.0);
+        let keys = vec![a, b, c];
+        // a meets b: one run of two.
+        let (start, run) = action_run(&keys, 3.0, 10.0).unwrap();
+        assert_eq!((start, run.len()), (1.0, 2));
+        assert!(run[0].looped && !run[1].looped);
+        // After b's end, a gap: the movement.
+        assert!(action_run(&keys, 4.0, 10.0).is_none());
+        // c stops at the clip's end.
+        assert_eq!(action_run(&keys, 7.0, 10.0).unwrap().1[0].length, 4.0);
+        // Overlapping: the first stops where the next starts.
+        let keys = vec![ActionKey::new(0.0, "A", 3.0), ActionKey::new(1.0, "B", 1.0)];
+        let (_, run) = action_run(&keys, 0.5, 10.0).unwrap();
+        assert_eq!(run.iter().map(|c| c.length).collect::<Vec<_>>(), [1.0, 1.0]);
     }
 
     #[test]
@@ -689,9 +758,11 @@ mod tests {
     fn camera_keys() {
         let mut p = Project::new("Test", "attila");
         let clip_id = p.clips[0].id;
-        if let TrackContent::Camera { keys } = &mut p.clip_mut(clip_id).unwrap().tracks[0].content {
-            keys.push(CameraKey { t: 0.0, position: [0.0, 10.0, 0.0], target: [0.0, 0.0, 10.0], fov: 35.0, interp: Interp::Linear });
-            keys.push(CameraKey { t: 2.0, position: [10.0, 10.0, 0.0], target: [10.0, 0.0, 10.0], fov: 45.0, interp: Interp::Linear });
+        if let TrackContent::Camera(rig) = &mut p.clip_mut(clip_id).unwrap().tracks[0].content {
+            *rig = CameraRig::from_keys(vec![
+                CameraKey { t: 0.0, position: [0.0, 10.0, 0.0], target: [0.0, 0.0, 10.0], fov: 35.0, interp: Interp::Linear },
+                CameraKey { t: 2.0, position: [10.0, 10.0, 0.0], target: [10.0, 0.0, 10.0], fov: 45.0, interp: Interp::Linear },
+            ]);
         }
         let clip = p.clip(clip_id).unwrap().clone();
         let c = evaluate(&p, &clip, &SpeedTable::new(), 1.0).camera.unwrap();

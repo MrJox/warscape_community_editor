@@ -23,18 +23,28 @@ use wce_scene::render_scene::{EntityId, LayerId, Payload, SourceRef, Terrain, Vf
 /// The least blend between two keys of a run (seconds): the keys' animations go into each other, never at once.
 const RUN_BLEND: f32 = 0.15;
 
-/// A run of action keys as a model's key (the slot's place): its clips' slots, lengths and places.
+/// A run of sections as a model's key (the slot's place): its clips' slots, lengths, places, loops, offsets and rates.
 fn encode_run(run: &[wce_cinematic::eval::RunClip]) -> String {
     let mut s = String::from(RUN_KEY);
     for c in run {
         let [x, z, turn] = c.place.unwrap_or([0.0; 3]);
-        s.push_str(&format!("\u{1f}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}", c.slot, c.length, x, z, turn));
+        s.push_str(&format!(
+            "\u{1f}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}",
+            c.slot,
+            c.length,
+            x,
+            z,
+            turn,
+            u8::from(c.looped),
+            c.offset,
+            c.rate
+        ));
     }
     s
 }
 
-/// The clips of a run's key: (slot, length, place); None for a slot.
-fn decode_run(key: &str) -> Option<Vec<(String, f64, Option<[f32; 3]>)>> {
+/// The clips of a run's key; None for a slot.
+fn decode_run(key: &str) -> Option<Vec<wce_cinematic::eval::RunClip>> {
     let rest = key.strip_prefix(RUN_KEY)?;
     Some(
         rest.split('\u{1f}')
@@ -43,7 +53,14 @@ fn decode_run(key: &str) -> Option<Vec<(String, f64, Option<[f32; 3]>)>> {
                 let f: Vec<&str> = c.split('\u{1e}').collect();
                 let n = |i: usize| f.get(i).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
                 let place = [n(2), n(3), n(4)];
-                Some((f.first()?.to_string(), f.get(1)?.parse().ok()?, (place != [0.0; 3]).then_some(place)))
+                Some(wce_cinematic::eval::RunClip {
+                    slot: f.first()?.to_string(),
+                    length: f.get(1)?.parse().ok()?,
+                    place: (place != [0.0; 3]).then_some(place),
+                    looped: n(5) != 0.0,
+                    offset: n(6),
+                    rate: if n(7) > 0.0 { n(7) } else { 1.0 },
+                })
             })
             .collect(),
     )
@@ -101,6 +118,40 @@ fn command_places(count: usize, ranks: u32, rank_spacing: f32, front: bool) -> V
         .collect()
 }
 
+/// How long units' animations are: a man of each unit (its kind and character) kept once loaded, each animation asked for read once.
+#[derive(Default)]
+pub struct Durations {
+    models: HashMap<(String, String), UnitModel>,
+    known: HashMap<(String, String), Option<f32>>,
+    vfs: Option<Arc<wce_vfs::Vfs>>,
+}
+
+/// Shared by the preview (which loads the men) and the Timeline (which asks).
+pub type SharedDurations = Arc<std::sync::Mutex<Durations>>;
+
+impl Durations {
+    /// How long a unit's animation is (a slot, its family's first variant, or a `file:` clip), seconds. None while its men load, or
+    /// when it hasn't it.
+    pub fn get(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<f32> {
+        let key = (unit.slots_key().to_owned(), slot.to_owned());
+        if let Some(d) = self.known.get(&key) {
+            return *d;
+        }
+        let vfs = self.vfs.clone()?;
+        let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
+        let read = |p: &str| vfs.read(p).ok();
+        let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
+        let played = if slot.starts_with(wce_cinematic::scene::FILE_SLOT) {
+            Some(slot.to_owned())
+        } else {
+            wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some()).first().map(|s| (*s).to_owned())
+        };
+        let d = played.and_then(|s| m.slot_duration(&read, &s));
+        self.known.insert(key, d);
+        d
+    }
+}
+
 #[derive(Default)]
 pub struct Preview {
     catalog: Option<Arc<UnitCatalog>>,
@@ -111,6 +162,8 @@ pub struct Preview {
     failed: HashSet<ModelKey>,
     /// The animation slots each unit's men have (`main_units` key -> sorted slots), as its soldiers load: the action keys' choices.
     pub slots: HashMap<String, Arc<Vec<String>>>,
+    /// How long a unit's animations are, read as they are asked for (the Timeline's sections, a new section's length).
+    pub durations: SharedDurations,
     layer: Option<(DocumentId, LayerId)>,
     ground: Option<(EntityId, u32)>,
     men: Vec<EntityId>,
@@ -123,6 +176,8 @@ pub struct Preview {
     pub free_camera: bool,
     /// The keyed camera held within the battle camera's limits over the ground (`battle_cameras`, land), as the game does.
     pub game_limits: bool,
+    /// The keyed view last given to the viewport (while it follows the keys).
+    applied: Option<wce_cinematic::eval::CameraState>,
     pub status: String,
 }
 
@@ -180,6 +235,9 @@ impl Preview {
                         // A rider's: his own (`RIDER_`) slots alone. A character on animations of his own has his.
                         let mounted = m[0].mount.is_some();
                         let known = if matches!(who_of(&key.3), Who::Personality(_)) { key.3.clone() } else { key.0.clone() };
+                        if let Ok(mut d) = self.durations.lock() {
+                            d.models.entry((key.0.clone(), key.3.clone())).or_insert_with(|| m[0].clone());
+                        }
                         self.slots.entry(known).or_insert_with(|| {
                             Arc::new(m[0].slots().into_iter().filter(|s| !mounted || s.starts_with("RIDER_")).map(str::to_owned).collect())
                         });
@@ -223,13 +281,16 @@ impl Preview {
                         // A run of keys: one sequence, each clip for its key's time, blending from the one before.
                         let clips: Vec<SequenceClip> = run
                             .iter()
-                            .map(|(slot, length, place)| SequenceClip {
-                                slot: pick(slot),
-                                length: *length as f32,
-                                root: place.map_or([0.0; 3], |[x, z, turn]| [x, z, turn.to_radians()]),
+                            .map(|c| SequenceClip {
+                                slot: pick(&c.slot),
+                                length: c.length as f32,
+                                root: c.place.map_or([0.0; 3], |[x, z, turn]| [x, z, turn.to_radians()]),
                                 // A clip of the packs (a matched combat's) moves as it was made; a slot's stays on the spot.
-                                travel: slot.starts_with(wce_cinematic::scene::FILE_SLOT),
+                                travel: c.slot.starts_with(wce_cinematic::scene::FILE_SLOT),
                                 blend_in: RUN_BLEND,
+                                looped: c.looped,
+                                offset: c.offset,
+                                rate: c.rate,
                             })
                             .collect();
                         let _ = m.play_sequence(&read, &clips);
@@ -271,6 +332,11 @@ impl Preview {
         let scripted = e.scripted_input();
         self.load_catalog(e);
         self.poll(scripted);
+        if let Ok(mut d) = self.durations.lock()
+            && d.vfs.is_none()
+        {
+            d.vfs = e.vfs().cloned();
+        }
 
         let layer = match self.layer {
             Some((d, l)) if d == doc => l,
@@ -467,16 +533,48 @@ impl Preview {
         if !self.free_camera
             && let Some(c) = &frame.camera
         {
+            // Held over the ground by the game's limits: the camera moves up, its rotation stays (it no longer tilts to keep a point
+            // in sight).
             let mut c = c.clone();
             if self.game_limits
                 && let Some(h) = ground
             {
-                c.position[1] = limited_height(c.position, h);
+                let lift = limited_height(c.position, h) - c.position[1];
+                c.position[1] += lift;
+                c.target[1] += lift;
             }
-            let cam = camera_of(&c, units);
-            e.viewport.controller().set_camera(&cam);
-            e.viewport.controller().lens_mut().fov_y = cam.fov_y;
+            // Set when the keyed view changes (the playhead moved, a key was edited, another camera): in between the viewport is the
+            // user's to fly, the piloted camera's view until it is keyed (K) or the playhead moves.
+            if self.applied.as_ref() != Some(&c) {
+                let cam = camera_of(&c, units);
+                e.viewport.controller().set_camera(&cam);
+                e.viewport.controller().lens_mut().fov_y = cam.fov_y;
+                self.applied = Some(c);
+            }
+        } else {
+            self.applied = None;
         }
+    }
+
+    /// The viewport no longer shows the keyed view it was given (flown since): a piloted camera's unkeyed change.
+    pub fn view_changed(&self, e: &Editor) -> bool {
+        let Some(c) = &self.applied else { return false };
+        let units = e.scene.game_units.max(1e-3);
+        let vc = e.viewport.camera();
+        let eye = [vc.eye.x * units, vc.eye.y * units, vc.eye.z * units];
+        let d = |a: [f32; 3], b: [f32; 3]| (0..3).map(|i| (a[i] - b[i]).abs()).fold(0.0f32, f32::max);
+        let f = |eye: [f32; 3], t: [f32; 3]| {
+            let v = [t[0] - eye[0], t[1] - eye[1], t[2] - eye[2]];
+            let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-6);
+            v.map(|x| x / l)
+        };
+        let target = [vc.target.x * units, vc.target.y * units, vc.target.z * units];
+        d(eye, c.position) > 0.01 || d(f(eye, target), f(c.position, c.target)) > 1e-3 || (vc.fov_y.to_degrees() - c.fov).abs() > 0.05
+    }
+
+    /// The keyed view is set again on the next update (Esc: drop the piloted camera's unkeyed change).
+    pub fn reapply(&mut self) {
+        self.applied = None;
     }
 
     /// The units' tables, once read.
@@ -511,10 +609,11 @@ fn natural_speed(m: &UnitModel) -> Option<f32> {
 
 /// The renderer's camera for a keyed camera (metres to the scene's units, the FOV from degrees).
 pub fn camera_of(c: &wce_cinematic::eval::CameraState, units: f32) -> Camera {
+    let up = c.up();
     Camera {
         eye: Float3::new(c.position[0] / units, c.position[1] / units, c.position[2] / units),
         target: Float3::new(c.target[0] / units, c.target[1] / units, c.target[2] / units),
-        up: Float3::new(0.0, 1.0, 0.0),
+        up: Float3::new(up[0], up[1], up[2]),
         fov_y: c.fov.to_radians().clamp(0.05, 3.0),
         znear: 1.0 / units,
         zfar: 13000.0 / units,

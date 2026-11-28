@@ -153,12 +153,12 @@ impl SceneDocument {
             }
             SceneItem::CameraKey { track, index } => {
                 let k = camera_key_of(p, track, index)?;
-                let yaw = (k.target[0] - k.position[0]).atan2(k.target[2] - k.position[2]);
-                (k.position[0], k.position[1], k.position[2], yaw)
+                let yaw = crate::items::rig_of(p, track)?.rotation_at(k.t)[0].to_radians();
+                (k.value[0], k.value[1], k.value[2], yaw)
             }
-            SceneItem::CameraTarget { track, index } => {
-                let k = camera_key_of(p, track, index)?;
-                (k.target[0], k.target[1], k.target[2], 0.0)
+            SceneItem::CameraTarget { track, .. } => {
+                let at = crate::items::look_point_of(p, track)?;
+                (at[0], at[1], at[2], 0.0)
             }
             SceneItem::Camera(track) => {
                 // Where it is at the playhead, looking along its aim (the gizmo turns it every way).
@@ -172,11 +172,8 @@ impl SceneDocument {
 
     /// A camera's view at the playhead (metres).
     pub fn camera_now(&self, track: u32) -> Option<wce_cinematic::eval::CameraState> {
-        let keys = match &crate::items::camera_track_of(self.project(), track)?.content {
-            TrackContent::Camera { keys } => keys,
-            _ => return None,
-        };
-        wce_cinematic::eval::camera_at(keys, self.view.time)
+        let rig = crate::items::rig_of(self.project(), track)?;
+        wce_cinematic::eval::camera_at(rig, self.view.time)
     }
 
     /// Moves and turns items by `delta` (scene units). A unit with a path in the clip shown is keyed there at the playhead (its
@@ -233,46 +230,41 @@ impl SceneDocument {
                     }
                 }
                 SceneItem::CameraKey { track, index } => {
-                    if let Some(k) = camera_key_of_mut(&mut p, track, index) {
-                        // The target keeps its offset from the camera, turned with it.
-                        let off = [k.target[0] - k.position[0], k.target[1] - k.position[1], k.target[2] - k.position[2]];
-                        let (s, c) = turn.sin_cos();
-                        let off = [off[0] * c + off[2] * s, off[1], -off[0] * s + off[2] * c];
-                        k.position = at;
-                        k.target = [at[0] + off[0], at[1] + off[1], at[2] + off[2]];
+                    // A location key moves; turned, the camera's rotation is keyed at its time.
+                    let Some(kt) = camera_key_of_mut(&mut p, track, index).map(|k| {
+                        k.value = at;
+                        k.t
+                    }) else {
+                        continue;
+                    };
+                    if turn.abs() > 1e-5
+                        && let Some(rig) = crate::items::rig_of_mut(&mut p, track)
+                    {
+                        let r = rig.rotation_at(kt);
+                        rig.set_rotation(kt, [r[0] + turn.to_degrees(), r[1], r[2]], Interp::Smooth);
                     }
                 }
-                SceneItem::CameraTarget { track, index } => {
-                    if let Some(k) = camera_key_of_mut(&mut p, track, index) {
-                        k.target = at;
+                SceneItem::CameraTarget { track, .. } => {
+                    if let Some(rig) = crate::items::rig_of_mut(&mut p, track) {
+                        rig.look_at = Some(wce_cinematic::camera::LookAt::Point(at));
                     }
                 }
                 SceneItem::Camera(track) => {
-                    // Keyed at the playhead (a key there takes it; else a new one), its aim along the moved matrix's forward, as far
-                    // ahead as it was.
+                    // Keyed at the playhead, only what changed: moved, its location; turned, its rotation (a look-at aims it: no
+                    // rotation key then). A key there takes the value, else a new one.
                     let Some(now) = self.camera_now(track) else { continue };
-                    let reach = (0..3).map(|i| (now.target[i] - now.position[i]).powi(2)).sum::<f32>().sqrt().max(1.0);
                     let f = [m.m[0][2], m.m[1][2], m.m[2][2]];
-                    let len = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt().max(1e-6);
-                    let target = [at[0] + f[0] / len * reach, at[1] + f[1] / len * reach, at[2] + f[2] / len * reach];
-                    if let Some(tr) = p.clips.iter_mut().flat_map(|c| &mut c.tracks).find(|tr| tr.id == track)
-                        && let TrackContent::Camera { keys } = &mut tr.content
+                    let aim = wce_cinematic::camera::aim([0.0; 3], f);
+                    let Some(rig) = crate::items::rig_of_mut(&mut p, track) else { continue };
+                    if (0..3).any(|i| (at[i] - now.position[i]).abs() > 1e-4) {
+                        rig.set_location(t, at, Interp::Smooth);
+                    }
+                    if let Some([yaw, pitch]) = aim
+                        && rig.look_at.is_none()
                     {
-                        match keys.iter_mut().find(|k| (k.t - t).abs() < 1e-3) {
-                            Some(k) => {
-                                k.position = at;
-                                k.target = target;
-                            }
-                            None => {
-                                keys.push(wce_cinematic::scene::CameraKey {
-                                    t,
-                                    position: at,
-                                    target,
-                                    fov: now.fov,
-                                    interp: Interp::Smooth,
-                                });
-                                keys.sort_by(|a, b| a.t.total_cmp(&b.t));
-                            }
+                        let yaw = wce_cinematic::camera::unwrap_near(yaw, now.rotation[0]);
+                        if (yaw - now.rotation[0]).abs() > 1e-3 || (pitch - now.rotation[1]).abs() > 1e-3 {
+                            rig.set_rotation(t, [yaw, pitch, now.rotation[2]], Interp::Smooth);
                         }
                     }
                 }

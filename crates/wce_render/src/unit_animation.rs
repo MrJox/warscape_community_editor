@@ -140,6 +140,22 @@ pub struct Segment {
 
     /// Its travel kept: the root moves as the clip has it (a matched combat's clips, authored in one space for both men). Else taken out.
     pub travel: bool,
+
+    /// A sequence's clip played over and over for its length (else once, its last frame held), from `offset` seconds in, at `rate`
+    /// times its speed (0: as made).
+    pub looped: bool,
+    pub offset: f32,
+    pub rate: f32,
+}
+
+impl Segment {
+    /// The time in the clip `inside` seconds into the segment: its offset and rate applied, wrapped when looped.
+    pub fn clip_time(&self, inside: f32) -> f32 {
+        let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
+        let t = self.offset + inside * rate;
+        let d = self.clip.anim.duration();
+        if self.looped && d > 1e-4 { t.rem_euclid(d) } else { t }
+    }
 }
 
 /// One clip of a sequence ([`UnitModel::play_sequence`]): a slot (or `file:<path of a .anim>`), how long it plays, where its root goes,
@@ -151,6 +167,10 @@ pub struct SequenceClip {
     pub root: [f32; 3],
     pub travel: bool,
     pub blend_in: f32,
+    /// Played over and over for its length (else once, its last frame held), from `offset` seconds in, at `rate` times its speed.
+    pub looped: bool,
+    pub offset: f32,
+    pub rate: f32,
 }
 
 /// The prefix of a slot naming an animation file of the packs instead of a slot of the table.
@@ -516,10 +536,10 @@ impl Figure {
             locals
         };
 
-        let mut locals = in_place(s, inside);
+        let mut locals = in_place(s, s.clip_time(inside));
         if s.blend_in > 0.0 && inside < s.blend_in && !(self.held && k == 0) {
             let before = &self.segments[(k + self.segments.len() - 1) % self.segments.len()];
-            let from = in_place(before, (before.length + inside).min(before.clip.anim.duration()));
+            let from = in_place(before, before.clip_time(before.length + inside).min(before.clip.anim.duration()));
             let w = inside / s.blend_in;
             let w = w * w * (3.0 - 2.0 * w);
             for (l, f) in locals.iter_mut().zip(from) {
@@ -535,6 +555,8 @@ impl Figure {
         let Some((k, inside)) = self.at(t) else { return vec![] };
         let clip = &self.segments[k].clip;
         let locals = self.locals_at(k, inside);
+        // The props and weapons as the clip has them at the time played (its offset, rate and loop).
+        let inside = self.segments[k].clip_time(inside);
         let world = world_pose(&self.rig.skeleton.parents, &locals);
         let (body_palette, body_bones) = self.rig.pose(&locals);
         let held: Vec<&Prop> = clip.props.iter().filter(|p| p.start <= inside).collect();
@@ -749,6 +771,7 @@ impl UnitModel {
             s.root = c.root;
             s.travel = c.travel;
             s.blend_in = if k == 0 { 0.0 } else { s.blend_in.max(c.blend_in) };
+            (s.looped, s.offset, s.rate) = (c.looped, c.offset, c.rate);
             segments.push(s);
         }
 
@@ -758,6 +781,7 @@ impl UnitModel {
 
         let lengths: Vec<f32> = segments.iter().map(|s| s.length).collect();
         let roots: Vec<([f32; 3], bool, f32)> = segments.iter().map(|s| (s.root, s.travel, s.blend_in)).collect();
+        let timing: Vec<(bool, f32, f32)> = segments.iter().map(|s| (s.looped, s.offset, s.rate)).collect();
         let slots: Vec<String> = segments.iter().map(|s| s.slot.clone()).collect();
         self.man.segments = segments;
         self.man.held = true;
@@ -773,14 +797,22 @@ impl UnitModel {
                 })
                 .collect();
             mount.play(read, &of_mount, &lengths, &mut rng);
-            for (s, (root, travel, blend)) in mount.segments.iter_mut().zip(roots) {
+            for ((s, (root, travel, blend)), (looped, offset, rate)) in mount.segments.iter_mut().zip(roots).zip(timing) {
                 (s.root, s.travel, s.blend_in) = (root, travel, blend);
+                (s.looped, s.offset, s.rate) = (looped, offset, rate);
             }
             mount.held = true;
         }
 
         self.phase = 0.0;
         true
+    }
+
+    /// The duration of a slot's animation (or `file:` clip) for this man, seconds, as played (the first of a slot's lines); None
+    /// when he has no such slot or the clip does not read.
+    pub fn slot_duration(&mut self, read: &Reader, slot: &str) -> Option<f32> {
+        let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
+        self.man.segment(read, slot, &mut rng, 0.0).map(|s| s.clip.anim.duration())
     }
 
     /// What the scene draws at `t` (seconds). A man and his mount share one frame and one origin: their clips are made so.
