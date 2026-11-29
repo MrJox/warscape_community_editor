@@ -358,18 +358,58 @@ pub fn draw(origin: gui::Vec2, size: gui::Vec2, lines: &[String]) {
         return;
     }
 
+    // The lines as columns (the font is not monospaced, so spaces line nothing up): the words in the same place of each line share a
+    // column as wide as its widest, numbers right-aligned in it, the space before a column the most spaces any line has there (at most 3: the padding meant for a monospaced font).
+    let rows: Vec<Vec<(usize, &str)>> = lines.iter().map(|l| words(l)).collect();
+    let n = rows.iter().map(Vec::len).max().unwrap_or(0);
+    let space = gui::calc_text_size(" ").x;
+    let (mut widths, mut gaps) = (vec![0.0f32; n], vec![0usize; n]);
+    for row in &rows {
+        for (c, (gap, word)) in row.iter().enumerate() {
+            widths[c] = widths[c].max(gui::calc_text_size(word).x);
+            gaps[c] = gaps[c].max(if c == 0 { 0 } else { (*gap).min(3) });
+        }
+    }
+
+    let mut xs = vec![0.0f32; n];
+    for c in 1..n {
+        xs[c] = xs[c - 1] + widths[c - 1] + gaps[c] as f32 * space;
+    }
+
     let (lh, pad) = (gui::text_line_height(), 6.0);
-    let w = lines.iter().map(|l| gui::calc_text_size(l).x).fold(0.0, f32::max);
+    let w = n.checked_sub(1).map_or(0.0, |c| xs[c] + widths[c]);
     let h = lh * lines.len() as f32;
     let (x0, y0) = (origin.x + 8.0, origin.y + size.y - 8.0 - h - 2.0 * pad);
     let dl = gui::window_draw_list();
     dl.push_clip_rect(origin, gui::v2(origin.x + size.x, origin.y + size.y));
     dl.rect_filled(gui::v2(x0, y0), gui::v2(x0 + w + 2.0 * pad, y0 + h + 2.0 * pad), gui::col32(0, 0, 0, 150), 4.0);
-    for (k, l) in lines.iter().enumerate() {
-        dl.text(gui::v2(x0 + pad, y0 + pad + k as f32 * lh), gui::col32(235, 235, 235, 255), l);
+    for (k, row) in rows.iter().enumerate() {
+        let y = y0 + pad + k as f32 * lh;
+        for (c, (_, word)) in row.iter().enumerate() {
+            let number = word.trim_end_matches(',').parse::<f64>().is_ok();
+            let x = if number { xs[c] + widths[c] - gui::calc_text_size(word).x } else { xs[c] };
+            dl.text(gui::v2(x0 + pad + x, y), gui::col32(235, 235, 235, 255), word);
+        }
     }
 
     dl.pop_clip_rect();
+}
+
+/// A line's words, each with the number of spaces before it.
+fn words(line: &str) -> Vec<(usize, &str)> {
+    let mut out = vec![];
+    let mut rest = line;
+    loop {
+        let trimmed = rest.trim_start_matches(' ');
+        let gap = rest.len() - trimmed.len();
+        if trimmed.is_empty() {
+            return out;
+        }
+
+        let end = trimmed.find(' ').unwrap_or(trimmed.len());
+        out.push((gap, &trimmed[..end]));
+        rest = &trimmed[end..];
+    }
 }
 
 #[cfg(test)]
