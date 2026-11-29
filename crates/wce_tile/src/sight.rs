@@ -59,6 +59,10 @@ pub struct Grid {
     /// The foliage over each cell, from `crown_lo` to `crown_hi` (none: `lo` > `hi`).
     pub crown_lo: Vec<f32>,
     pub crown_hi: Vec<f32>,
+
+    /// The metres one of the grid's units is (1: the grid is in metres; a battle tile's scene: 2, its units being half the game's
+    /// metres): the fixed lengths here (a man's eye and height, the foliage that stops a ray) are metres, divided by it.
+    pub metres: f32,
 }
 
 impl Grid {
@@ -69,7 +73,30 @@ impl Grid {
             .map(|(i, j)| ground(x0 + (i as f32 + 0.5) * cell, z0 + (j as f32 + 0.5) * cell))
             .collect::<Vec<_>>();
         let n = nx * nz;
-        Self { x0, z0, cell, nx, nz, solid: ground.clone(), ground, crown_lo: vec![f32::INFINITY; n], crown_hi: vec![f32::NEG_INFINITY; n] }
+        Self {
+            x0,
+            z0,
+            cell,
+            nx,
+            nz,
+            solid: ground.clone(),
+            ground,
+            crown_lo: vec![f32::INFINITY; n],
+            crown_hi: vec![f32::NEG_INFINITY; n],
+            metres: 1.0,
+        }
+    }
+
+    /// The grid with `metres` metres to one of its units (see [`Self::metres`]).
+    #[must_use]
+    pub fn with_metres(mut self, metres: f32) -> Self {
+        self.metres = metres.max(1e-6);
+        self
+    }
+
+    /// A length in metres in the grid's units.
+    pub fn units(&self, metres: f32) -> f32 {
+        metres / self.metres
     }
 
     /// The cell size for a tile of `extent` metres: about `cells` a side, never finer than a metre.
@@ -167,13 +194,15 @@ impl Grid {
         let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
         let flat = dx.hypot(dz);
         let end = flat - self.cell * 0.75;
-        if end <= START_M {
+        let start = self.units(START_M);
+        if end <= start {
             return true;
         }
 
         let step = self.cell;
+        let opaque = self.units(FOLIAGE_OPAQUE_M);
         let mut foliage = 0.0;
-        let mut s = START_M;
+        let mut s = start;
         while s < end {
             let f = s / flat;
             let (x, z, y) = (from[0] + dx * f, from[2] + dz * f, height(s, f));
@@ -184,7 +213,7 @@ impl Grid {
 
             if y >= self.crown_lo[c] && y <= self.crown_hi[c] {
                 foliage += step;
-                if foliage >= FOLIAGE_OPAQUE_M {
+                if foliage >= opaque {
                     return false;
                 }
             }
@@ -277,7 +306,7 @@ pub fn viewshed(g: &Grid, o: &Observer) -> (Vec<u8>, Counts) {
             let base = g.solid[j * g.nx + i];
             *v = if !g.clear(eye, [cx, base + o.target, cz]) {
                 Seen::Hidden
-            } else if g.clear(eye, [cx, base + LOW_M, cz]) {
+            } else if g.clear(eye, [cx, base + g.units(LOW_M), cz]) {
                 Seen::Whole
             } else {
                 Seen::Partly
@@ -291,6 +320,16 @@ pub fn viewshed(g: &Grid, o: &Observer) -> (Vec<u8>, Counts) {
 
 /// The world's gravity (m/s²) for a projectile whose table gives none. ASSUMPTION: the engine's own is not traced.
 pub const GRAVITY: f32 = 9.81;
+
+impl Projectile {
+    /// The projectile in a grid's units (`metres` metres to one: [`Grid::metres`]): its ranges, speed and gravity divided by it, the
+    /// same shots scaled (a parabola's heights and lengths scale with them).
+    #[must_use]
+    pub fn in_units(self, metres: f32) -> Self {
+        let m = metres.max(1e-6);
+        Self { range: self.range / m, min_range: self.min_range / m, velocity: self.velocity / m, gravity: self.gravity / m, ..self }
+    }
+}
 
 /// Where a shot is aimed: this share of the target's height over his feet (his chest).
 pub const AIM: f32 = 0.55;
@@ -575,7 +614,7 @@ pub fn sight_union(g: &Grid, posts: &[Post], target: f32, range: f32, stride: us
     union(g, posts, range, stride, &|post, c| {
         if !g.clear(post.eye, [c[0], c[1] + target, c[2]]) {
             Seen::Hidden
-        } else if g.clear(post.eye, [c[0], c[1] + LOW_M, c[2]]) {
+        } else if g.clear(post.eye, [c[0], c[1] + g.units(LOW_M), c[2]]) {
             Seen::Whole
         } else {
             Seen::Partly
@@ -651,7 +690,7 @@ pub fn zone_stats(g: &Grid, a: &Zone, b: &Zone, range: f32) -> ZoneStats {
         .step_by(k)
         .map(|&c| {
             let p = centre_of(c);
-            [p[0], g.solid[c as usize] + 1.7, p[1]]
+            [p[0], g.solid[c as usize] + g.units(1.7), p[1]]
         })
         .collect();
     let targets: Vec<u32> = b.cells.iter().copied().step_by(ZONE_TARGET_STRIDE).collect();
@@ -659,7 +698,7 @@ pub fn zone_stats(g: &Grid, a: &Zone, b: &Zone, range: f32) -> ZoneStats {
         .par_iter()
         .filter(|&&c| {
             let p = centre_of(c);
-            let to = [p[0], g.solid[c as usize] + 1.8, p[1]];
+            let to = [p[0], g.solid[c as usize] + g.units(1.8), p[1]];
             eyes.iter().any(|e| (e[0] - to[0]).hypot(e[2] - to[2]) <= range && g.clear(*e, to))
         })
         .count() as f32;
@@ -848,6 +887,28 @@ mod tests {
 
     const SHORT_BOW: Projectile =
         Projectile { range: 40.0, min_range: 0.0, max_elevation: 1.2, velocity: 50.0, gravity: GRAVITY, high_arc: false };
+
+    #[test]
+    fn a_half_size_grid_told_its_units_sees_and_shoots_as_the_same_ground_in_metres() {
+        // A wall 6 m high at x 50 and a wood at x 70, in metres; the same at half size (a battle tile's scene), told 2 m a unit.
+        let build = |k: f32| {
+            let mut g = Grid::new(0.0, 0.0, 1.0 / k, 100, 100, &|_, _| 0.0).with_metres(k);
+            for z in 0..100 {
+                g.raise(50.5 / k, (z as f32 + 0.5) / k, 6.0 / k);
+                g.add_crown(70.5 / k, (z as f32 + 0.5) / k, 2.0 / k, 2.0 / k, 14.0 / k);
+            }
+
+            g
+        };
+        let (m, half) = (build(1.0), build(2.0));
+        let bow = Projectile { range: 60.0, min_range: 0.0, max_elevation: 0.8, velocity: 45.0, gravity: GRAVITY, high_arc: false };
+        let post = |k: f32| Post { eye: [30.5 / k, 1.7 / k, 50.5 / k], facing: Some([1.0, 0.0]) };
+        let a = reach_union(&m, &[post(1.0)], 1.8, &bow, 1);
+        let b = reach_union(&half, &[post(2.0)], 1.8 / 2.0, &bow.in_units(2.0), 1);
+        assert_eq!(a, b, "the same cells hit");
+        let (sa, sb) = (sight_union(&m, &[post(1.0)], 1.8, 80.0, 1), sight_union(&half, &[post(2.0)], 0.9, 40.0, 1));
+        assert_eq!(sa, sb, "and seen (the wood's foliage and a man's head as many metres)");
+    }
 
     #[test]
     fn the_posts_together_reach_what_one_alone_does_not_and_dead_ground_behind_a_wall_shows() {

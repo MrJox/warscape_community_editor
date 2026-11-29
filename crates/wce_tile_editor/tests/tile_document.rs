@@ -2105,11 +2105,19 @@ fn a_sight_point_shades_what_it_sees_and_no_export_sees_it() {
     let scene_layer = scene.add_layer(1, "tile");
     Document::republish(&mut d, &mut scene, scene_layer, &wce_editor_core::command::Dirty::default());
 
-    // Its defaults: a man on foot looking for men on foot.
+    // Its defaults: a man on foot looking for men on foot, 500 m around; in the scene's units (the game's metres over the unit, 2).
     let points = d.tile().sight_points();
     assert_eq!(points.len(), 1);
     let (elem, o) = (points[0].elem, points[0].observer);
-    assert!(elem == point && (o.x - 20.0).abs() < 1e-3 && (o.eye - 1.7).abs() < 1e-6 && (o.target - 1.8).abs() < 1e-6 && o.range == 500.0);
+    let u = d.tile().unit() as f32;
+    assert_eq!(u, 2.0);
+    assert!(
+        elem == point
+            && (o.x - 20.0).abs() < 1e-3
+            && (o.eye - 1.7 / u).abs() < 1e-6
+            && (o.target - 1.8 / u).abs() < 1e-6
+            && o.range == 500.0 / u
+    );
 
     // Worked out off the editor's thread, then laid over the ground.
     let started = std::time::Instant::now();
@@ -4480,8 +4488,9 @@ fn the_deployment_zones_are_compared_each_against_the_other() {
     let zones: Vec<(&str, f32, f32)> = f.zones.iter().map(|(s, _)| (s.alliance.as_str(), s.area, s.centre[0])).collect();
     assert_eq!(zones.len(), 2);
     assert_eq!((zones[0].0, zones[1].0), ("1", "0"), "the defenders first");
-    // The tile has 2 scene units a metre: the zones are 5 x 14 m and 10 x 14 m.
-    assert!((zones[0].1 - 70.0).abs() < 15.0 && (zones[1].1 - 140.0).abs() < 25.0, "{zones:?}");
+    // The file's points are the game's metres, the scene half of them: the zones are 5 x 14 and 10 x 14 scene units (their middles
+    // there), 10 x 28 m and 20 x 28 m (their areas, in metres).
+    assert!((zones[0].1 - 280.0).abs() < 60.0 && (zones[1].1 - 560.0).abs() < 100.0, "{zones:?}");
     assert!((zones[0].2 - 3.5).abs() < 1.0 && (zones[1].2 - 25.0).abs() < 1.0, "{zones:?}");
     assert!(f.zones.iter().all(|(s, _)| s.sees_other > 0.9), "open ground: each sees the other");
 }

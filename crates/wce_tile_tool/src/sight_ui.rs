@@ -327,9 +327,11 @@ pub(crate) fn summary(t: &Tile) -> String {
 
     if let Some((views, seconds)) = t.sight_views() {
         out.push_str(&format!(", last worked out in {seconds:.2} s"));
+        // The points' lengths in metres (they are worked out in the scene's units).
+        let u = t.unit() as f32;
         for v in views {
             let (o, c) = (v.point.observer, v.counts);
-            let unit = match v.point.projectile {
+            let unit = match v.point.projectile.map(|p| p.in_units(1.0 / u)) {
                 Some(p) => {
                     format!(", unit {} ({:.0} m, {:.0} m/s, {:.0} deg)", v.point.unit, p.range, p.velocity, p.max_elevation.to_degrees())
                 }
@@ -340,9 +342,9 @@ pub(crate) fn summary(t: &Tile) -> String {
                 v.point.elem,
                 o.x,
                 o.z,
-                o.eye,
-                o.target,
-                o.range,
+                o.eye * u,
+                o.target * u,
+                o.range * u,
                 c.total(),
                 c.percent(c.whole),
                 c.percent(c.partly),
