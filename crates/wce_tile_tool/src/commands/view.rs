@@ -287,6 +287,29 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "tile_contours",
+        "tile_contours on|off [interval m]",
+        "contour lines on the ground (the ground views' Contour lines), every interval metres (default 5); logs how many",
+        |e, a| {
+            let Some(d) = document(e) else { return no_tile() };
+            let on = match a.first().map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return fail("usage: tile_contours on|off [interval m]"),
+            };
+
+            let v = d.tile_mut().display_mut();
+            v.contours = on;
+            if let Some(i) = a.get(1).and_then(|x| number(x)) {
+                v.contour_interval_m = i.clamp(0.5, 100.0);
+            }
+
+            let lines = d.tile().contour_lines().map_or((0, 0), |l| (l.len(), l.iter().map(|c| c.segments.len()).sum()));
+            ok(format!("{} levels, {} segments (as last worked out)", lines.0, lines.1))
+        },
+    );
+
     c.add("tile_polygons", "tile_polygons on|off", "show or hide the tile's polygons (the Areas chip's Show polygons)", |e, a| {
         let Some(d) = document(e) else { return no_tile() };
         let on = match a.first().map(String::as_str) {

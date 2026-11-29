@@ -1712,6 +1712,7 @@ impl Tile {
         self.links_dirty = true;
         self.nogo_entity = 0;
         self.nogo_dirty = true;
+        self.contours_layer_cleared();
         self.sight_layer_cleared();
         self.changes_layer_cleared();
         let n = self.idx.type_.len();
@@ -2115,6 +2116,10 @@ impl Tile {
 
         if self.nogo_dirty && !self.stroke_open {
             self.rebuild_auto_nogos(scene, layer);
+        }
+
+        if !self.stroke_open {
+            self.update_contours(scene, layer);
         }
 
         if !self.stroke_open {

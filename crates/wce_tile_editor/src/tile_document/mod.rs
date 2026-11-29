@@ -23,6 +23,7 @@ pub mod checks;
 mod collapse;
 mod columns;
 mod commands;
+mod contour_lines;
 mod cover;
 pub use self::cover::{EdgeColours, edge_strip};
 pub mod area_brush;
@@ -328,6 +329,12 @@ pub struct TileDisplay {
     /// The automatic no-go areas (`terrain_outlines.xml`: the steep ground of the final heights) outlined on the ground.
     pub show_auto_nogo: bool,
 
+    /// Contour lines on the ground (`contour_lines.rs`), every `contour_interval_m` metres; `contours_minimap`: the minimap draws them
+    /// (set by the tool each frame), so they are worked out for it too.
+    pub contours: bool,
+    pub contour_interval_m: f32,
+    pub contours_minimap: bool,
+
     /// What the sight points see shaded on the ground (sight.rs); on, so that a sight point placed shows its view.
     pub show_sight: bool,
 
@@ -379,6 +386,9 @@ impl Default for TileDisplay {
             tree_list: String::new(),
             show_grass: true,
             show_auto_nogo: false,
+            contours: false,
+            contour_interval_m: 5.0,
+            contours_minimap: false,
             show_sight: true,
             firing_unit: String::new(),
             sight_high_arc: false,
@@ -801,6 +811,9 @@ pub struct Tile {
     pub(crate) auto_nogos: Option<Arc<Vec<Vec<[f32; 2]>>>>,
     pub(crate) nogo_entity: EntityId,
     pub(crate) nogo_dirty: bool,
+
+    /// The contour lines (`contour_lines.rs`).
+    pub(crate) contours: contour_lines::ContourState,
     pub(crate) ground_on_disk_edited: bool,
 
     // Water entities of the scene (rivers, sea plane), rebuilt when the terrain or the display changed.
@@ -1195,6 +1208,7 @@ impl TileDocument {
             auto_nogos: None,
             nogo_entity: 0,
             nogo_dirty: true,
+            contours: Default::default(),
             water_entities: vec![],
             columns: columns::ColumnState::default(),
             tech: tech::TechState::default(),

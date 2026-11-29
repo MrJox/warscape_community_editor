@@ -259,6 +259,29 @@ impl TileTool {
             note(&text);
         }
 
+        gui::separator_text("Heights");
+        let mut contours = d.tile().display().contours;
+        if gui::checkbox("Contour lines##ground", &mut contours) {
+            d.tile_mut().display_mut().contours = contours;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(CONTOURS_TIP);
+        }
+
+        if contours {
+            gui::same_line();
+            let mut every = d.tile().display().contour_interval_m;
+            gui::set_next_item_width(90.0);
+            if gui::drag_float("every##contours", &mut every, 0.1, 0.5, 100.0, "%.1f m") {
+                d.tile_mut().display_mut().contour_interval_m = every.clamp(0.5, 100.0);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("How far apart in height the lines are; every fifth is stronger and labelled with its height.");
+            }
+        }
+
         gui::separator_text("Checks");
         let mut nogo = d.tile().display().show_auto_nogo;
         if gui::checkbox("Automatic no-go areas##ground", &mut nogo) {
@@ -297,6 +320,40 @@ impl TileTool {
         }
     }
 }
+
+/// The major contour lines' heights over the viewport where they are labelled (`Tile::contour_labels`), those within reach of the camera.
+pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+    const REACH_M: f32 = 1200.0;
+    let Some(d) = crate::tool::document(e) else { return };
+    let labels = d.tile().contour_labels();
+    if labels.is_empty() {
+        return;
+    }
+
+    let eye = e.viewport.camera().eye;
+    let density = gui::io().DisplayFramebufferScale.x.max(1e-3);
+    let dl = gui::window_draw_list();
+    dl.push_clip_rect(origin, gui::v2(origin.x + size.x, origin.y + size.y));
+    for (p, level) in labels.iter() {
+        if (p.x - eye.x).hypot(p.z - eye.z).hypot(p.y - eye.y) > REACH_M {
+            continue;
+        }
+
+        let Some((x, y)) = e.viewport.project(*p) else { continue };
+        let text = if level.fract().abs() < 1e-6 { format!("{level:.0} m") } else { format!("{level:.1} m") };
+        let w = gui::calc_text_size(&text);
+        let at = gui::v2(origin.x + x / density - w.x * 0.5, origin.y + y / density - w.y * 0.5);
+        dl.rect_filled(gui::v2(at.x - 3.0, at.y - 1.0), gui::v2(at.x + w.x + 3.0, at.y + w.y + 1.0), gui::col32(0, 0, 0, 130), 3.0);
+        dl.text(at, gui::col32(255, 238, 180, 255), &text);
+    }
+
+    dl.pop_clip_rect();
+}
+
+/// The contour lines' tooltip (the ground views and the minimap).
+pub(crate) const CONTOURS_TIP: &str = "Lines along the ground at every height a step apart (the step beside it, 5 m by default), every \
+fifth stronger and labelled with its height, as on a map: the slopes' steepness at a glance (lines close together: steep). Worked out \
+again once a stroke ends.";
 
 /// A note under a section of the popup (what is shown, or why not), wrapped at the popup's usual width.
 fn note(text: &str) {

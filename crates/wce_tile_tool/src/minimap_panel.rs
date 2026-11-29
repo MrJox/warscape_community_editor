@@ -246,6 +246,7 @@ pub struct MinimapUi {
     show_zones: bool,
     show_cells: bool,
     show_nogo: bool,
+    show_contours: bool,
     show_camera: bool,
 
     /// 1 shows the whole area; the world point in the middle (`None`: the area's centre).
@@ -298,6 +299,7 @@ impl Default for MinimapUi {
             show_zones: true,
             show_cells: false,
             show_nogo: false,
+            show_contours: false,
             show_camera: true,
             zoom: 1.0,
             centre: None,
@@ -494,6 +496,12 @@ impl MinimapUi {
             draw_nogos(&dl, &frame, nogos);
         }
 
+        if self.show_contours
+            && let Some(lines) = d.tile().contour_lines()
+        {
+            draw_contours(&dl, &frame, lines, (lo, hi));
+        }
+
         if let Some(s) = &self.siege {
             if self.show_zones {
                 draw_zones(&dl, &frame, s);
@@ -585,6 +593,7 @@ impl MinimapUi {
                 (self.show_zones, "deployment"),
                 (self.show_cells, "cells"),
                 (self.show_nogo, "no-go"),
+                (self.show_contours, "contours"),
                 (self.show_camera, "camera"),
             ]
             .into_iter()
@@ -634,6 +643,11 @@ impl MinimapUi {
             gui::set_tooltip(AUTO_NOGO_TIP);
         }
 
+        gui::checkbox("Contours##minimap", &mut self.show_contours);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(crate::ground_views::CONTOURS_TIP);
+        }
+
         gui::checkbox("Camera##minimap", &mut self.show_camera);
         if gui::is_item_hovered() {
             gui::set_tooltip("The viewport's camera: where it is, what it sees and what it looks at.");
@@ -663,6 +677,14 @@ impl MinimapUi {
 
     /// Makes what is out of date: the base picture, the siege AI.
     fn refresh(&mut self, e: &mut Editor, id: DocumentId) {
+        // The contour lines are worked out by the tile while something shows them.
+        if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
+            let want = self.show_contours && self.visible;
+            if d.tile().display().contours_minimap != want {
+                d.tile_mut().display_mut().contours_minimap = want;
+            }
+        }
+
         let now = gui::time();
         self.note.clear();
         match self.base {
@@ -855,6 +877,7 @@ impl MinimapUi {
                 Some("deployment") => self.show_zones = on(a.get(1))?,
                 Some("cells") => self.show_cells = on(a.get(1))?,
                 Some("nogo") => self.show_nogo = on(a.get(1))?,
+                Some("contours") => self.show_contours = on(a.get(1))?,
                 Some("camera") => self.show_camera = on(a.get(1))?,
                 Some("zoom") => {
                     self.zoom = num(a.get(1))?.clamp(1.0, 64.0);
@@ -875,12 +898,13 @@ impl MinimapUi {
         });
 
         Ok(format!(
-            "minimap: {}, siege {}, deployment {}, cells {}, no-go {}, camera {}, zoom {:.2}{siege}{}",
+            "minimap: {}, siege {}, deployment {}, cells {}, no-go {}, contours {}, camera {}, zoom {:.2}{siege}{}",
             base_name(self.base),
             self.show_siege,
             self.show_zones,
             self.show_cells,
             self.show_nogo,
+            self.show_contours,
             self.show_camera,
             self.zoom,
             if self.note.is_empty() { String::new() } else { format!(" ({})", self.note) },
@@ -899,6 +923,7 @@ impl MinimapUi {
             show_zones: self.show_zones,
             show_cells: self.show_cells,
             show_nogo: self.show_nogo,
+            show_contours: self.show_contours,
             show_camera: self.show_camera,
             visible: self.visible,
             serial: self.serial,
@@ -1038,6 +1063,21 @@ fn draw_cells(dl: &gui::DrawList, f: &Frame, d: &TileDocument) {
 }
 
 /// The automatic no-go areas, filled red, as the NOGO polygons' colour in the viewport.
+/// The contour lines (the tile's, `Tile::contour_lines`): the major ones stronger; what is outside the map (`clip`) left out.
+fn draw_contours(dl: &gui::DrawList, f: &Frame, lines: &[wce_tile::contours::Contour], (lo, hi): (Vec2, Vec2)) {
+    for c in lines {
+        let (colour, width) = if c.major { (col32(255, 238, 180, 220), 1.3) } else { (col32(255, 238, 180, 110), 1.0) };
+        for [a, b] in &c.segments {
+            let (pa, pb) = (f.screen(f64::from(a[0]), f64::from(a[1])), f.screen(f64::from(b[0]), f64::from(b[1])));
+            if pa.x.max(pb.x) < lo.x || pa.x.min(pb.x) > hi.x || pa.y.max(pb.y) < lo.y || pa.y.min(pb.y) > hi.y {
+                continue;
+            }
+
+            dl.line(pa, pb, colour, width);
+        }
+    }
+}
+
 fn draw_nogos(dl: &gui::DrawList, f: &Frame, nogos: &[Vec<[f32; 2]>]) {
     for poly in nogos {
         let pts = poly.iter().map(|p| f.screen(f64::from(p[0]), f64::from(p[1]))).collect::<Vec<_>>();

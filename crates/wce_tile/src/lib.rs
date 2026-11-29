@@ -9,6 +9,7 @@ pub mod building_db;
 pub mod building_pieces;
 pub mod building_spline;
 pub mod changes;
+pub mod contours;
 pub mod decal_refit;
 pub mod decal_sizes;
 pub mod export_as_prop;
