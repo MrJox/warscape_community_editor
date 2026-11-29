@@ -169,6 +169,11 @@ impl TileMode {
         MODES.iter().position(|&m| m == self).unwrap_or(0)
     }
 
+    /// Whether it is a sculpt brush (the heights').
+    pub fn sculpts(self) -> bool {
+        matches!(self.brush(), Some(k) if !matches!(k, BrushKind::Paint(_) | BrushKind::Ground(_)))
+    }
+
     /// The brush of a terrain mode (the channel of a paint brush is the tool's, `TileTool::brush_kind`).
     fn brush(self) -> Option<BrushKind> {
         match self {
@@ -359,7 +364,7 @@ pub struct TileTool {
     pub(crate) brush_mode: TileMode,
     pub(crate) brush_slots_read: bool,
 
-    /// Where the last brush stroke on a tile ended: Shift + a click with a brush strokes a straight line from there (`stroke_line`).
+    /// Where the last brush stroke on a tile ended: Ctrl + Shift + a click with a brush strokes a straight line from there (`stroke_line`).
     pub(crate) last_stroke_end: Option<(DocumentId, Float3)>,
     pub(crate) brushes_saved: std::collections::BTreeMap<String, crate::settings::SavedBrush>,
     pub(crate) snap_grid: bool,
@@ -464,6 +469,9 @@ pub struct TileTool {
     /// The blend channel the paint brush lays (4 * group + variation), and whether the stroke going on erases (Ctrl: paints channel 0).
     pub(crate) paint_channel: u8,
     pub(crate) paint_erase: bool,
+
+    /// While Shift is held with a sculpt brush: the brush Smooth stands in for (`shift_smooth`).
+    pub(crate) shift_smoothing: Option<TileMode>,
 
     /// The ground type the ground types brush paints (`wce_tile::ground_types`), and the tile and look the ground types view replaced
     /// while it is active.
@@ -1005,6 +1013,7 @@ impl Default for TileTool {
             cursor: Float3::default(),
             paint_channel: 0,
             paint_erase: false,
+            shift_smoothing: None,
             ground_type: 1,
             view_before_ground: None,
             curve: None,
@@ -2481,9 +2490,10 @@ impl TileTool {
             }
         }
 
-        // Shift held with a brush: the straight stroke a click would paint, from where the last stroke ended to the brush.
+        // Ctrl + Shift held with a brush: the straight stroke a click would paint, from where the last stroke ended to the brush.
         if let Some((_, from)) = self.last_stroke_end.filter(|&(doc, _)| Some(doc) == document_id(e))
             && gui::io().KeyShift
+            && gui::io().KeyCtrl
             && self.mode.brush().is_some()
             && self.mode != TileMode::Stamp
             && self.terrain_hit
@@ -3338,10 +3348,49 @@ impl TileTool {
         }
     }
 
+    /// Shift held with a sculpt brush smooths, as in TEd: the brush becomes Smooth (its own settings) until Shift is released, then the
+    /// brush it was comes back. Not while typing, nor with Ctrl (Ctrl + Shift + a click is the straight stroke) or Alt (the image brush's
+    /// steps); a stroke going on keeps
+    /// its brush until it ends.
+    fn shift_smooth(&mut self) {
+        let io = gui::io();
+        self.shift_smooth_held(io.KeyShift && !io.KeyCtrl && !io.KeyAlt && !io.WantTextInput);
+    }
+
+    /// [`Self::shift_smooth`] with Shift held or not.
+    pub(crate) fn shift_smooth_held(&mut self, held: bool) {
+        if self.gesture.is_some() {
+            return;
+        }
+
+        match self.shift_smoothing {
+            None if held && self.mode.sculpts() && self.mode != TileMode::Smooth => {
+                self.shift_smoothing = Some(self.mode);
+                self.set_mode(TileMode::Smooth);
+            }
+
+            Some(was) if !held => {
+                self.shift_smoothing = None;
+
+                // Another brush picked meanwhile stays.
+                if self.mode == TileMode::Smooth {
+                    self.set_mode(was);
+                }
+            }
+
+            _ => {}
+        }
+    }
+
     fn handle_keys(&mut self, e: &mut Editor) {
         use wce_editor::shortcuts::pressed;
+        if document_id(e).is_none() {
+            return;
+        }
+
+        self.shift_smooth();
         let io = gui::io();
-        if document_id(e).is_none() || io.WantTextInput {
+        if io.WantTextInput {
             return;
         }
 
@@ -5056,20 +5105,22 @@ impl TileTool {
         }
 
         if self.mode.brush().is_some() {
-            self.paint_erase = ev.ctrl;
+            // Ctrl erases a paint brush; with Shift it is the straight stroke instead.
+            self.paint_erase = ev.ctrl && !ev.shift;
             let kind = self.brush_kind().expect("a brush mode");
             self.turn_image_brush();
             let dt = e.clock.dt();
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             if self.terrain_hit && d.project().has_height() {
-                // Shift + a click: a straight stroke from where the last one ended to here, as in Substance Painter (a stamp is a click).
+                // Ctrl + Shift + a click: a straight stroke from where the last one ended to here, as Shift + a click in Substance
+                // Painter (Shift alone smooths, as in TEd: `shift_smooth`; a stamp is a click).
                 let from = self.last_stroke_end.filter(|&(doc, _)| doc == id).map(|(_, p)| p);
-                if let (true, Some(from), false) = (ev.shift, from, self.mode == TileMode::Stamp) {
+                if let (true, Some(from), false) = (ev.shift && ev.ctrl, from, self.mode == TileMode::Stamp) {
                     let to = self.cursor;
                     let n = d.stroke_line(kind, (from.x, from.z), (to.x, to.z), &self.stroke_brush());
                     self.last_stroke_end = Some((id, to));
                     self.status = format!(
-                        "a straight stroke of {n} dabs, {:.1} m (Shift + click: on from here)",
+                        "a straight stroke of {n} dabs, {:.1} m (Ctrl + Shift + click: on from here)",
                         (to.x - from.x).hypot(to.z - from.z)
                     );
                     return true;

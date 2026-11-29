@@ -107,8 +107,9 @@ impl TileTool {
             let shown = current.map_or(icon, |i| BRUSHES[i].0);
             let tip = match current {
                 Some(i) => format!(
-                    "{name}: {}\nIts settings are in the Inspector; Esc goes back to selecting. Click: another brush",
-                    self.brush_tip(i, prefab)
+                    "{name}: {}\nIts settings are in the Inspector; Esc goes back to selecting{}. Click: another brush",
+                    self.brush_tip(i, prefab),
+                    if name == "Sculpt" { "; Shift held: Smooth; Ctrl + Shift + click: a straight stroke from the last" } else { "" }
                 ),
                 None => format!("{name}: click for its brushes"),
             };
