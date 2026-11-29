@@ -705,7 +705,8 @@ impl TileTool {
         }
 
         if let Some(el) = self.context_pick {
-            let key = wce_editor::shortcuts::label(crate::eyedropper::EYEDROPPER);
+            // The key is held while clicking: the menu says so.
+            let key = wce_editor::shortcuts::label(crate::eyedropper::EYEDROPPER).map(|k| format!("hold {k} + click"));
             if gui::menu_item(&format!("{}  Pick this", icons::PIPETTE), key.as_deref(), false, true) {
                 self.status = self.pick_element(e, el);
             }
