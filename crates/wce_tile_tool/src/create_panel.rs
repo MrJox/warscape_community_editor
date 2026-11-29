@@ -749,7 +749,9 @@ impl TileTool {
     /// What is being drawn looks like once made: its colour (a deployment polygon's by its zone's alliance and its type) and whether it is
     /// closed.
     pub(crate) fn drawing_look(&self, e: &Editor, d: &wce_tile_editor::tile_document::TileDocument) -> ([f32; 3], bool) {
-        use wce_tile_editor::tile_document::{deployment_colour, deployment_variant, polygon_colour};
+        use wce_tile_editor::tile_document::{
+            SIEGE_BOUNDARY, ai_hint_colour, ai_hint_variant, deployment_colour, deployment_variant, is_siege_boundary, polygon_colour,
+        };
 
         let Some(draft) = &self.draft else { return ([1.0, 0.9, 0.1], false) };
         let kind = draft.kind.as_str();
@@ -769,6 +771,8 @@ impl TileTool {
             }
 
             "SiegeAIEdgeInstance" => polygon_colour("SIEGE_AI_POLYGON_INSTANCE"),
+            "SIEGE_AI_POLYGON_INSTANCE" if draft.attrs.get("name").is_some_and(|n| is_siege_boundary(n)) => polygon_colour(SIEGE_BOUNDARY),
+            "AI_HINT_POLYGON_INSTANCE" => ai_hint_colour(ai_hint_variant(draft.attrs.get("hint_type").map_or("", String::as_str))),
             k => polygon_colour(k),
         };
 

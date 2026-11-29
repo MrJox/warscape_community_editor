@@ -107,7 +107,10 @@ pub const LAKE: &str = "WceLake";
 pub use self::draft::{Draft, tilt_to, tilted, turned, with_root_attr};
 pub use self::edits::{BoundaryKind, BoundaryShape, prefab_reference_text, text_kind};
 pub use self::flip::{FlipPlane, TileFlipAxis};
-pub use self::index::{FILLED_TYPES, SIGHT_LOOKS, deployment_colour, deployment_variant, polygon_colour, style_of};
+pub use self::index::{
+    AI_HINT_LOOKS, FILLED_TYPES, SIEGE_BOUNDARY, SIGHT_LOOKS, ai_hint_colour, ai_hint_variant, deployment_colour, deployment_variant,
+    is_siege_boundary, polygon_colour, style_of,
+};
 pub use self::roads::ROAD_SPLINE;
 pub use self::tech::{
     FIRING_ACTIONS, FiringLine, GROUPS, KINDS, TechInfo, TechKind, TechScope, TechSettings, TechStats, WallTechReport, tech_counts,

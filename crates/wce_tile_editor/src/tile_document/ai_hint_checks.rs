@@ -10,7 +10,7 @@ use super::TileDocument;
 use super::siege::{exported, world_points};
 
 /// The hint types the game drops when the battle loads (`FUN_10287560`'s first pass): no list, no effect.
-const DROPPED: &[&str] = &[
+pub(crate) const DROPPED: &[&str] = &[
     "AIH_DEFENSIVE_LINE",
     "AIH_DEAD_GROUND",
     "AIH_IMPASSIBLE",
@@ -31,7 +31,7 @@ const DROPPED: &[&str] = &[
 ];
 
 /// The siege graph's types: read from the siege AI nodes and edges, never from a plain AI hint polygon.
-const SIEGE_GRAPH: &[&str] = &[
+pub(crate) const SIEGE_GRAPH: &[&str] = &[
     "AIH_SIEGE_AREA_NODE",
     "AIH_SIEGE_INTERSECTION_NODE",
     "AIH_SIEGE_STREET_EDGE",
