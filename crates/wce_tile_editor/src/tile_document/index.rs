@@ -57,8 +57,17 @@ pub const FILLED_TYPES: [&str; 11] = [
     "ZONE_POLYGON_INSTANCE",
 ];
 
+/// The look of a siege AI node's Boundary and a street edge's Street boundaries: what their holder walks over, unlike the node's
+/// Bounding Box and the edge's Street (the siege AI polygon's orange), so that a node and its Boundary tell apart.
+pub const SIEGE_BOUNDARY: &str = "WceSiegeBoundary";
+
+/// Whether a siege AI shape of this name is a Boundary (a node's, or a street edge's Street boundary).
+pub fn is_siege_boundary(name: &str) -> bool {
+    matches!(name, "Boundary" | "Street boundary")
+}
+
 /// The types of polygon and line with entries of their own in the overlay colour table; anything else shares the last.
-const SLOT_TYPES: [&str; 17] = [
+const SLOT_TYPES: [&str; 18] = [
     "AI_HINT_POLYGON_INSTANCE",
     "CaptureLocationPolygonInstance",
     "CivilianDeploymentZone",
@@ -71,6 +80,7 @@ const SLOT_TYPES: [&str; 17] = [
     "VegetationExclusionPolygonInstance",
     "ZONE_POLYGON_INSTANCE",
     "AISeparatorInstance",
+    SIEGE_BOUNDARY,
     "SplineRiverInstance",
     "SEGMENTED_SPLINE_INSTANCE",
     "WceWallSpline",
@@ -118,11 +128,72 @@ pub fn deployment_colour(variant: usize) -> [f32; 3] {
     DEPLOYMENT_COLOURS[v / DEPLOYMENT_TYPES.len()][v % DEPLOYMENT_TYPES.len()]
 }
 
-// The types' entries, the deployment looks' and the sight areas' fit the table.
+// The types' entries, the deployment looks', the sight areas' and the AI hints' fit the table.
 const _: () = assert!(
-    3 * (SLOT_TYPES.len() + 1 + DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() + SIGHT_LOOKS.len())
+    3 * (SLOT_TYPES.len() + 1 + DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() + SIGHT_LOOKS.len() + AI_HINT_VARIANTS)
         <= wce_scene::render_scene::OVERLAY_SLOTS
 );
+
+/// The AI hint types' colours (`hint_type`; what the game does with each: docs/re/battle_ai.md), so that the hints tell apart at a
+/// glance: those the game uses strong and far apart, those it loads and never reads (no effect in Attila) paler. The types it drops on
+/// load share a grey, a siege graph type (never read from a plain hint) a dark red, any other the AI hint's own yellow.
+pub const AI_HINT_LOOKS: [(&str, [f32; 3]); 16] = [
+    // Used.
+    ("AIH_DEFAULT_DEPLOYMENT_LINE", [1.0, 0.85, 0.2]),
+    ("AIH_FORT_APPROACH", [1.0, 0.62, 0.7]),
+    ("AIH_FORT_PERIMETER", [0.8, 0.65, 1.0]),
+    ("AIH_AMBUSH_FOREST", [0.1, 0.65, 0.45]),
+    ("AIH_RIVER_EDGE", [0.45, 0.8, 1.0]),
+    ("AIH_BEACH_LANDING", [0.95, 0.78, 0.5]),
+    ("AIH_AMBUSH_DEFENDER_INITIAL_PATH", [0.45, 0.35, 1.0]),
+    // Loaded, never read.
+    ("AIH_DEFENSIVE_HILL", [0.72, 0.6, 0.42]),
+    ("AIH_BRIDGE_CROSSING", [0.55, 0.65, 0.82]),
+    ("AIH_COVER_LINE", [0.6, 0.78, 0.6]),
+    ("AIH_BEACH_LANDING_FORT_APPROACH", [0.85, 0.65, 0.72]),
+    ("AIH_AMBUSH_MELEE_LINE", [0.8, 0.55, 0.55]),
+    ("AIH_AMBUSH_MISSILE_LINE", [0.78, 0.75, 0.5]),
+    ("AIH_AMBUSH_CAVALRY_LINE", [0.62, 0.58, 0.8]),
+    ("AIH_AMBUSH_ASSAULT_AREA", [0.72, 0.5, 0.68]),
+    ("AIH_AMBUSH_FIREBALL_LINE", [0.85, 0.6, 0.42]),
+];
+
+/// The colour of the hint types the game drops on load.
+const AI_HINT_DROPPED: [f32; 3] = [0.58, 0.58, 0.58];
+
+/// The colour of a siege graph type on a plain hint.
+const AI_HINT_SIEGE: [f32; 3] = [0.6, 0.22, 0.18];
+
+/// The AI hint looks: one per type of [`AI_HINT_LOOKS`], then the dropped types', a siege graph type's and any other's.
+const AI_HINT_VARIANTS: usize = AI_HINT_LOOKS.len() + 3;
+
+/// An AI hint's look, by its `hint_type`.
+pub fn ai_hint_variant(hint_type: &str) -> usize {
+    let t = hint_type.trim();
+    match AI_HINT_LOOKS.iter().position(|(k, _)| *k == t) {
+        Some(i) => i,
+        None if super::ai_hint_checks::DROPPED.contains(&t) => AI_HINT_LOOKS.len(),
+        None if super::ai_hint_checks::SIEGE_GRAPH.contains(&t) => AI_HINT_LOOKS.len() + 1,
+        None => AI_HINT_LOOKS.len() + 2,
+    }
+}
+
+/// The colour of an AI hint look.
+pub fn ai_hint_colour(variant: usize) -> [f32; 3] {
+    match variant.checked_sub(AI_HINT_LOOKS.len()) {
+        None => AI_HINT_LOOKS[variant].1,
+        Some(0) => AI_HINT_DROPPED,
+        Some(1) => AI_HINT_SIEGE,
+        Some(_) => polygon_colour("AI_HINT_POLYGON_INSTANCE"),
+    }
+}
+
+/// The entries of an AI hint look in the overlay colour table: after the sight areas'.
+pub(crate) fn ai_hint_slots(variant: usize) -> (usize, usize, usize) {
+    let i =
+        SLOT_TYPES.len() + 1 + DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() + SIGHT_LOOKS.len() + variant.min(AI_HINT_VARIANTS - 1);
+    (3 * i, 3 * i + 1, 3 * i + 2)
+}
 
 /// The sight areas' looks (`sight.rs`, the sight points' views and the defenders' shading), as the Areas chip lists them: their keys
 /// among the look's factors, what each colour stands for and the [`Seen`] it is drawn for.
@@ -159,11 +230,16 @@ pub(crate) fn polygon_slot_table(look: &super::PolygonLook) -> [[f32; 4]; wce_sc
     };
 
     for ty in SLOT_TYPES.iter().copied().chain([""]) {
-        put(polygon_colour(ty), polygon_slots(ty), ty);
+        // A siege Boundary is filled as the siege AI polygons are (their row in the Areas chip).
+        put(polygon_colour(ty), polygon_slots(ty), if ty == SIEGE_BOUNDARY { "SIEGE_AI_POLYGON_INSTANCE" } else { ty });
     }
 
     for v in 0..DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() {
         put(deployment_colour(v), deployment_slots(v), "DEPLOYMENT_ZONE_POLYGON_INSTANCE");
+    }
+
+    for v in 0..AI_HINT_VARIANTS {
+        put(ai_hint_colour(v), ai_hint_slots(v), "AI_HINT_POLYGON_INSTANCE");
     }
 
     // The sight areas: filled as a polygon type is (All fills times the row, opaque only at 1: anchored at the old default, they were
@@ -187,6 +263,7 @@ pub fn polygon_colour(t: &str) -> [f32; 3] {
         "NOGO_REGION_POLYGON_INSTANCE" => [0.95, 0.2, 0.2],
         "GO_REGION_POLYGON_INSTANCE" => [0.3, 0.9, 0.35],
         "SIEGE_AI_POLYGON_INSTANCE" => [1.0, 0.5, 0.1],
+        SIEGE_BOUNDARY => [0.95, 0.3, 0.85],
         "VegetationExclusionPolygonInstance" => [0.65, 0.85, 0.15],
         "ZONE_POLYGON_INSTANCE" => [0.2, 0.8, 0.7],
         "DEPLOYMENT_ZONE_POLYGON_INSTANCE" | "DeploymentZonePolygonInstanceGroup" => [0.25, 0.45, 1.0],
@@ -1507,6 +1584,43 @@ mod tests {
         }
 
         assert!(alpha(1.0, 1.0).0 - alpha(0.7, 1.0).0 > 0.25, "still stronger from 0.7 to 1");
+    }
+
+    #[test]
+    fn each_ai_hint_type_has_its_own_colour_and_entries_in_the_table() {
+        use super::{AI_HINT_LOOKS, ai_hint_colour, ai_hint_slots, ai_hint_variant, polygon_slot_table, sight_slots};
+        let table = polygon_slot_table(&super::super::PolygonLook::default());
+        let mut seen: Vec<[f32; 3]> = vec![];
+        for (ty, colour) in AI_HINT_LOOKS {
+            let v = ai_hint_variant(ty);
+            assert_eq!(ai_hint_colour(v), colour, "{ty}");
+            assert!(!seen.contains(&colour), "{ty}'s colour is another type's");
+            seen.push(colour);
+            let (fill, outline, line) = ai_hint_slots(v);
+            let [r, g, b] = colour;
+            assert_eq!([table[fill][0], table[outline][1], table[line][2]], [r, g, b], "{ty}");
+        }
+
+        // The dropped types share one look, a siege graph type has another, anything else a third; all after the sight areas'.
+        let (dropped, siege, other) = (ai_hint_variant("AIH_COVER"), ai_hint_variant("AIH_SIEGE_WALL_EDGE"), ai_hint_variant("x"));
+        assert_eq!(dropped, ai_hint_variant("AIH_DEAD_GROUND"));
+        assert!(dropped != siege && siege != other && !seen.contains(&ai_hint_colour(dropped)));
+        assert!(ai_hint_slots(0).0 > sight_slots(wce_tile::sight::Seen::Hidden).2);
+        assert!(ai_hint_slots(other).2 < wce_scene::render_scene::OVERLAY_SLOTS);
+    }
+
+    #[test]
+    fn a_siege_boundary_is_drawn_unlike_its_node_and_filled_as_the_siege_shapes() {
+        use super::{SIEGE_BOUNDARY, is_siege_boundary, polygon_colour, polygon_slot_table, polygon_slots};
+        assert!(is_siege_boundary("Boundary") && is_siege_boundary("Street boundary"));
+        assert!(!is_siege_boundary("Bounding Box") && !is_siege_boundary("Street"));
+        let siege = polygon_colour("SIEGE_AI_POLYGON_INSTANCE");
+        assert_ne!(polygon_colour(SIEGE_BOUNDARY), siege);
+        assert_ne!(polygon_slots(SIEGE_BOUNDARY), polygon_slots(""), "an entry of its own");
+        let mut look = super::super::PolygonLook::default();
+        look.set_type_factor("SIEGE_AI_POLYGON_INSTANCE", 0.5);
+        let t = polygon_slot_table(&look);
+        assert_eq!(t[polygon_slots(SIEGE_BOUNDARY).0][3], t[polygon_slots("SIEGE_AI_POLYGON_INSTANCE").0][3]);
     }
 
     #[test]

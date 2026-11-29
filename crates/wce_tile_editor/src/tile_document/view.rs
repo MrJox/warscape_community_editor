@@ -1510,6 +1510,16 @@ impl Tile {
     fn polygon_paint(&self, elem: usize) -> ([f32; 3], (usize, usize, usize)) {
         let sc = self.tscene();
         let ty = sc.type_of(elem);
+        if ty == "AI_HINT_POLYGON_INSTANCE" {
+            let v = super::index::ai_hint_variant(&sc.get(elem, "hint_type").unwrap_or_default());
+            return (super::index::ai_hint_colour(v), super::index::ai_hint_slots(v));
+        }
+
+        if ty == "SIEGE_AI_POLYGON_INSTANCE" && super::index::is_siege_boundary(&sc.name(elem)) {
+            let b = super::index::SIEGE_BOUNDARY;
+            return (polygon_colour(b), super::index::polygon_slots(b));
+        }
+
         if ty != "DEPLOYMENT_ZONE_POLYGON_INSTANCE" {
             return (polygon_colour(ty), super::index::polygon_slots(ty));
         }
