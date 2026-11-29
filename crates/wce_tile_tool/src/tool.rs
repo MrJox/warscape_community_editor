@@ -587,6 +587,9 @@ pub struct TileTool {
     /// `tile_changes show`: marked whether the section is open or not.
     pub(crate) changes_pinned: bool,
 
+    /// `tile_changes show` opens the section too, once.
+    pub(crate) changes_reveal: bool,
+
     /// The Changes list shows the elements that only followed the ground.
     pub(crate) changes_followers: bool,
 
@@ -1055,6 +1058,7 @@ impl Default for TileTool {
             sight_units: Default::default(),
             changes_open: false,
             changes_pinned: false,
+            changes_reveal: false,
             changes_followers: false,
             battle_open: false,
             battle_ui: Default::default(),

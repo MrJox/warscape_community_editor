@@ -344,21 +344,33 @@ traced (a Ghidra spike on the firing solution is the next step).
 
 **Changes since saved** (`wce_tile::changes`, `tile_document/changes.rs`, `changes_ui.rs`; `tile_changes [show|hide] [pick <n>]`,
 `tile_changes_revert <n>|all`): the Tile panel's section below Problems lists what the tile changed since its last save: elements
-added, removed, moved to another layer or group, or with other values (the values as saved and now in the row's tooltip), and the regions of
-the height, blend and ground type maps that differ. While it is open the viewport marks them (seen through what is in front): a post over
-each element in its kind's colour (green added, red removed, amber changed, blue moved; a removed or moved one's post where it was, a line to
-where it is), an outline round each ground region; a click on a row selects and frames the element (the camera goes to a removed one's place
-or a region). Elements whose heights alone changed (their own position's, their points', their elements': they followed the ground under
-them) are counted and listed only on request; reverting their ground region puts the landscape ones back with it. *Revert* puts one change
-back as it was saved, one undo entry each: an added element goes, a removed one goes back into its layer, a moved one back to its layer, a
-changed one is its saved text again in the same place (a layer's or a setting's values only), a region's pixels their saved values (the
-landscape instances on it follow, as with a brush). What is compared against: the scene's text as last saved (kept at each save; before
-the first, the scene as read when the tile opened, its prefab references filled: the XmlDoc's origin), and the maps on disk (read only when
-the document says they may differ; a combined project's maps, made from its terrain layers, are not compared). Elements carry no identity:
-the scenes are matched container by container, the same text first (whitespace aside), then the same type and name, nearest position
-first (in order past a million pairs), what is left added or removed, an added and a removed one of the same text a move; the maps in 8 x 8
-pixel blocks, joined where they touch. Worked out on a thread while the section is open, 300 ms after the tile was last edited, nothing
-while the document has no changes: 0.6 s on `western_city_a` (55 MB of scene).
+added, removed, moved to another layer or group (grouped, ungrouped), put in another order, or with other values (the values as saved and
+now in the row's tooltip), and the regions of the height, blend and ground type maps that differ. Each row has its kind's icon (plus,
+minus, pencil, move, group, ungroup, repeat for an order change; a mountain for a ground region) in the colour of its post, and an undo
+icon that reverts it. While it is open the viewport marks them (seen through what is in front): a post over each element in its kind's
+colour (green added, red removed, amber changed, blue moved, teal reordered; a removed or moved one's post where it was, a line to where it
+is), an outline round each ground region; a click on a row selects and frames the element (the camera goes to a removed one's place or a
+region). Elements whose heights alone changed (their own position's, their points', their elements': they followed the ground under them;
+`position` attributes only) are counted and listed only on request; reverting their ground region puts the landscape ones back with it.
+*Revert* puts one change back as it was saved, one undo entry each, as one splice of the scene (`TedScene::splice_elements`: the
+elements taken away and the saved texts put in, made from the end of the text back): an added element goes, a removed one goes back in
+front of the element it was in front of as saved (the next one after it that kept its place; at the end when none did), a moved one back
+there too, a reordered one back in front of that one, a changed one is its saved text again in its place (a layer's or a setting's values
+only; a container's revert that would have to take a value away is refused). An element is its block: its values per variation
+(`WceVariationValues` lines before it) are compared with it and go back with it (`TedScene::block_text`). Grouping is a move into the
+added group: reverting a grouped element puts it back where it was, reverting the group puts back everything moved into it too.
+Ungrouping is a move out of the removed group: those elements go back with the group (reverting the group takes them from where they are
+now), not on their own. What is compared against: the scene's text as last saved (kept at each save; before the first, the scene as read
+when the tile opened, its prefab references filled: the XmlDoc's origin), and the maps on disk (read only when the document says they may
+differ; a combined project's maps, made from its terrain layers, are not compared; the height map read with the range it was written with,
+which a Save as elsewhere may have changed for the heights in memory). A prefab stage writes something else, never its own files: its
+save keeps its scene's text and its maps in memory (`StageMaps`), compared against from then on. Elements carry no identity: the scenes
+are matched container by container, the same text first (whitespace aside), then the same type and name, nearest position first (in order
+past a million pairs), what is left added or removed; of the matched ones, those off the longest run that kept the saved order are
+reordered; an added and a removed one of the same text a move, an element removed here whose text is inside an added container grouped,
+one added here whose text was inside a removed container ungrouped; the maps in 8 x 8 pixel blocks, joined where they touch. Worked out on
+a thread while the section is open, 300 ms after the tile was last edited, nothing while the document has no changes: 0.6 s on
+`western_city_a` (55 MB of scene).
 
 **Battle checks** (the Tile panel's section, `battle_ui.rs`; `tile_document/sight.rs`, `wce_tile::sight::{reach_union, sight_union,
 exposed, zone_stats}`; `tile_battle [defenders <unit>|off] [shade off|reach|sight] [attackers <unit>|off] [zones on|off] [arcs low|high]`):

@@ -60,6 +60,13 @@ impl TileDocument {
         t.project.height_dirty = height_dirty;
         t.project.blend_dirty = blend_dirty;
         t.project.ground_dirty = ground_dirty;
+
+        // The range the folder's height map is stored with, before a save elsewhere gives the heights another (Changes since saved
+        // reads that map with it).
+        if t.saved_diff.saved_height_range.is_none() {
+            t.saved_diff.saved_height_range = t.project.height.as_ref().map(|h| (h.min_height(), h.scale()));
+        }
+
         let (wrote, msg) = t.project.save(&out, force_scene, false)?;
         if let Some(dir) = into_project {
             self.moved_to_project(dir);
@@ -81,6 +88,8 @@ impl TileDocument {
             t.project.ground_dirty = false;
             t.project.river_texts = t.project.current_river_texts();
             t.saved_diff.saved_text = Some(std::sync::Arc::new(t.project.scene.save()));
+            t.saved_diff.saved_height_range = t.project.height.as_ref().map(|h| (h.min_height(), h.scale()));
+            t.saved_diff.stage_maps = None;
             self.history.mark_saved();
         }
 

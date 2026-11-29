@@ -115,12 +115,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "tile_changes", "tile_changes [show|hide] [pick <n>]",
-        "what the open tile changed since it was last saved (the Tile panel's Changes since saved): the elements added, removed, changed and moved, and the ground's regions that differ, numbered as tile_changes_revert takes them; show / hide: marked in the viewport as when the section is open; pick: one marked bigger", |e, a| {
+        "what the open tile changed since it was last saved (the Tile panel's Changes since saved): the elements added, removed, changed, moved and reordered, and the ground's regions that differ, numbered as tile_changes_revert takes them; show / hide: marked in the viewport as when the section is open (show opens it too); pick: one marked bigger", |e, a| {
             with_doc(e, |t, e| {
                 let mut words = a.iter();
                 while let Some(w) = words.next() {
                     match w.as_str() {
-                        "show" => t.changes_pinned = true,
+                        "show" => {
+                            t.changes_pinned = true;
+                            t.changes_reveal = true;
+                        }
+
                         "hide" => t.changes_pinned = false,
                         "pick" => {
                             let k = words.next().and_then(|n| n.parse::<usize>().ok());
@@ -152,25 +156,26 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             match a.first().map(String::as_str) {
                 Some("all") => {
-                    let (mut done, mut skipped) = (0, 0);
-                    loop {
+                    // The first that can be put back, again on the list made after each revert (one may let another go back:
+                    // a group's revert brings back what was moved out of it), until none can or one fails.
+                    let mut done = 0;
+                    let left = loop {
                         let r = match d.changes_now() {
                             Ok(Some(r)) => r,
-                            Ok(None) => break,
+                            Ok(None) => break 0,
                             Err(why) => return fail(why),
                         };
-                        // The ones that could not be put back stay first in the list made again after each revert.
-                        if skipped >= r.items.len() + r.ground.len() {
-                            break;
+                        let all = r.items.len() + r.ground.len();
+                        let next = (0..all).find(|&k| r.items.get(k).is_none_or(|it| TileDocument::change_revertible(it).is_ok()));
+                        let Some(k) = next else { break all };
+                        if d.revert_change(k).is_err() {
+                            break all;
                         }
 
-                        match d.revert_change(skipped) {
-                            Ok(_) => done += 1,
-                            Err(_) => skipped += 1,
-                        }
-                    }
+                        done += 1;
+                    };
 
-                    ok(format!("{done} change(s) put back, {skipped} left"))
+                    ok(format!("{done} change(s) put back, {left} left"))
                 }
 
                 Some(n) => {

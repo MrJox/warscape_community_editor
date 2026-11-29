@@ -21,6 +21,7 @@ use wce_tile::ground_type_field::GroundTypeField;
 use wce_tile::height_field::HeightField;
 use wce_tile::project_files::{PREFAB_ATTR, TED_FILE, WCE_FILE};
 use wce_tile::ted_scene::TedScene;
+use wce_tile::variations::VALUES;
 use wce_tile::world_transform::world_transform;
 
 use super::commands::{BlendFillCommand, GroundFillCommand, HeightFillCommand};
@@ -47,22 +48,38 @@ pub struct ChangeItem {
     /// Only its heights changed (`wce_tile::changes::Change::heights_only`): it followed the ground.
     pub heights_only: bool,
 
+    /// Its values per variation differ.
+    pub variations: bool,
+
     /// A prefab reference.
     pub prefab: bool,
 
-    /// How many elements it is (a removed or added group: it and all it holds).
+    /// How many elements it is (a removed or added layer or group: it and the elements it holds, all the way down).
     pub count: usize,
 
-    /// Where it is in the document now (the child numbers from the root, `children` elements included), and where it goes back to.
+    /// Moved into an added group or out of a removed one: that group's item (an index of the list).
+    pub inside: Option<usize>,
+
+    /// Where it is in the document now (the child numbers from the root, `children` elements included), where it goes back to and in
+    /// front of what there (none: at the end).
     path: Option<Vec<u32>>,
     parent_path: Option<Vec<u32>>,
+    before_path: Option<Vec<u32>>,
 
-    /// Its text as saved (a removed, moved or changed element's), lines at column 0.
+    /// Its block as saved (a removed, moved or changed element's, its values per variation with it), lines at column 0.
     old_text: Option<Arc<Vec<u8>>>,
 
     /// Where it is (metres, x z) and where it was (a moved or removed one's saved place).
     pub at: Option<[f32; 2]>,
     pub was: Option<[f32; 2]>,
+}
+
+impl ChangeItem {
+    /// Whether the container it goes back to is in the scene (not so for one moved out of a group removed since).
+    #[must_use]
+    pub fn parent_known(&self) -> bool {
+        self.parent_path.is_some()
+    }
 }
 
 /// Which of the ground's maps.
@@ -118,11 +135,11 @@ pub struct ChangesReport {
 }
 
 impl ChangesReport {
-    /// The elements' changes of each kind: added, removed, changed, moved.
+    /// The elements' changes of each kind: added, removed, changed, moved, reordered.
     #[must_use]
-    pub fn counts(&self) -> [usize; 4] {
+    pub fn counts(&self) -> [usize; 5] {
         let n = |k: Kind| self.items.iter().filter(|i| i.kind == k).count();
-        [n(Kind::Added), n(Kind::Removed), n(Kind::Changed), n(Kind::Moved)]
+        [n(Kind::Added), n(Kind::Removed), n(Kind::Changed), n(Kind::Moved), n(Kind::Reordered)]
     }
 }
 
@@ -143,6 +160,12 @@ pub(crate) struct ChangesState {
 
     /// The scene's text as last saved (`None` before the first save: the scene as read).
     pub(crate) saved_text: Option<Arc<Vec<u8>>>,
+
+    /// The range the folder's height map is stored with (`None`: the heights' own; a Save as elsewhere may give them another).
+    pub(crate) saved_height_range: Option<(f64, f64)>,
+
+    /// A stage's maps as it last saved them (a stage writes something else, never its own files): compared against instead of the files.
+    pub(crate) stage_maps: Option<Arc<StageMaps>>,
     job_version: u64,
     report: Option<Arc<ChangesReport>>,
     error: Option<(u64, String)>,
@@ -157,11 +180,20 @@ pub(crate) struct ChangesState {
     drawn: Option<(usize, Option<usize>)>,
 }
 
+/// A stage's maps as it last saved them: the heights (metres, row by row), the blend and the ground types.
+#[derive(Default)]
+pub(crate) struct StageMaps {
+    pub(crate) height: Option<Vec<f64>>,
+    pub(crate) blend: Option<BlendField>,
+    pub(crate) ground: Option<GroundTypeField>,
+}
+
 /// What the job reads and compares.
 struct Inputs {
     version: u64,
     saved: PathBuf,
     dir: PathBuf,
+    stage: Option<Arc<StageMaps>>,
     baseline: Arc<Vec<u8>>,
     text: Vec<u8>,
     unit: f64,
@@ -171,8 +203,8 @@ struct Inputs {
     notes: Vec<String>,
 }
 
-/// The heights now (scene units), their range (the saved map's numbers are read with it) and how a pixel is placed (metres: x = px *
-/// sx + ox, z = pz * sz + oz).
+/// The heights now (scene units), the range the saved map is stored with (its numbers are read with it) and how a pixel is placed
+/// (metres: x = px * sx + ox, z = pz * sz + oz).
 struct HeightNow {
     v: Vec<f64>,
     w: u32,
@@ -180,6 +212,12 @@ struct HeightNow {
     min: f64,
     scale: f64,
     place: [f64; 4],
+}
+
+/// The elements below an element, all the way down (their values per variation aside).
+fn held(sc: &TedScene, e: usize) -> usize {
+    let els = sc.doc().elements();
+    sc.children(e).into_iter().filter(|&c| els[c].name != VALUES).map(|c| 1 + held(sc, c)).sum()
 }
 
 /// An element's child numbers from the root (`children` elements included).
@@ -224,7 +262,7 @@ fn rect_m(r: &MapRegion, at: [f64; 4]) -> [f32; 4] {
 
 fn work(i: Inputs) -> Result<ChangesReport, String> {
     let started = std::time::Instant::now();
-    let Inputs { version, saved, dir, baseline, text, unit, height, blend, ground: ground_now, mut notes } = i;
+    let Inputs { version, saved, dir, stage, baseline, text, unit, height, blend, ground: ground_now, mut notes } = i;
     let (saved_scene, now_scene) = rayon::join(|| TedScene::parse(baseline.to_vec()), move || TedScene::parse(text));
     let (old, new) = (saved_scene?, now_scene?);
     let changes = diff(&old, &new);
@@ -242,7 +280,7 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
                 (None, None) => unreachable!("a change is of an element"),
             };
             let prefab = sc.doc().get(e, PREFAB_ATTR).is_some();
-            let count = if matches!(c.kind, Kind::Added | Kind::Removed) { sc.doc().subtree_size(e) } else { 1 };
+            let count = if matches!(c.kind, Kind::Added | Kind::Removed) { 1 + held(sc, e) } else { 1 };
             ChangeItem {
                 kind: c.kind,
                 type_: sc.type_of(e).to_owned(),
@@ -252,13 +290,16 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
                 contents: c.contents,
                 settings: c.settings,
                 heights_only: c.heights_only,
+                variations: c.variations,
                 prefab,
-                count: count.max(1),
+                count,
+                inside: c.inside,
                 path: c.new.map(|n| path_of(new.doc(), n)),
                 parent_path: c.old_parent.map(|p| path_of(new.doc(), p)),
-                old_text: c.old.filter(|_| !c.settings).map(|o| Arc::new(old.element_text(o))),
+                before_path: c.old_before.map(|p| path_of(new.doc(), p)),
+                old_text: c.old.filter(|_| !c.settings && c.kind != Kind::Reordered).map(|o| Arc::new(old.block_text(o))),
                 at: c.new.and_then(|n| placed(&new, n)),
-                was: c.old.filter(|_| c.kind != Kind::Changed).and_then(|o| placed(&old, o)),
+                was: c.old.filter(|_| matches!(c.kind, Kind::Removed | Kind::Moved)).and_then(|o| placed(&old, o)),
             }
         })
         .collect::<Vec<_>>();
@@ -268,14 +309,21 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
     let mut maps = SavedMaps::default();
     if let Some(hn) = height {
         let path = dir.join("height_map_0.png");
-        match std::fs::read(&path)
-            .map_err(|e| e.to_string())
-            .and_then(|b| wce_formats::png_file::PngFile::parse(&b).map_err(|e| e.to_string()))
-        {
-            Ok(png) => {
-                let saved = HeightField::from_png(&png, hn.min, hn.scale)?;
-                if (saved.width(), saved.height()) == (hn.w, hn.h) {
-                    let sv: Vec<f64> = (0..hn.h).flat_map(|y| (0..hn.w).map(move |x| (x, y))).map(|(x, y)| saved.metres(x, y)).collect();
+        let read = match stage.as_ref().and_then(|s| s.height.clone()) {
+            Some(sv) => Ok(Some(sv).filter(|sv| sv.len() == (hn.w * hn.h) as usize)),
+            None => std::fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|b| wce_formats::png_file::PngFile::parse(&b).map_err(|e| e.to_string()))
+                .and_then(|png| HeightField::from_png(&png, hn.min, hn.scale))
+                .map(|saved| {
+                    ((saved.width(), saved.height()) == (hn.w, hn.h)).then(|| {
+                        (0..hn.h).flat_map(|y| (0..hn.w).map(move |x| (x, y))).map(|(x, y)| saved.metres(x, y)).collect::<Vec<f64>>()
+                    })
+                }),
+        };
+        match read {
+            Ok(saved) => {
+                if let Some(sv) = saved {
                     // Within a step and a half of the map's 16 bits: what a save and a read again change.
                     let tol = hn.scale / 65535.0 * 1.5 + 1e-6;
                     let regions = map_diff(hn.w, hn.h, &|k| (sv[k] - hn.v[k]).abs() > tol);
@@ -305,7 +353,7 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
 
     if let Some((now, w, h, at)) = blend {
         let path = dir.join("blend_map.tif");
-        match BlendField::read(&path) {
+        match stage.as_ref().and_then(|s| s.blend.clone()).map_or_else(|| BlendField::read(&path), Ok) {
             Ok(saved) if (saved.width(), saved.height()) == (w, h) => {
                 let sw = saved.weights();
                 let regions = map_diff(w, h, &|k| sw[k * 16..k * 16 + 16] != now[k * 16..k * 16 + 16]);
@@ -326,14 +374,16 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
     }
 
     if let Some((now, w, h, at)) = ground_now {
-        match std::fs::read_dir(&dir)
-            .ok()
-            .and_then(|r| {
-                r.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ground_type_map.png")))
-            })
-            .ok_or_else(|| "no ground_type_map.png saved".to_owned())
-            .and_then(|p| GroundTypeField::read(&p))
-        {
+        let from_file = || {
+            std::fs::read_dir(&dir)
+                .ok()
+                .and_then(|r| {
+                    r.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ground_type_map.png")))
+                })
+                .ok_or_else(|| "no ground_type_map.png saved".to_owned())
+                .and_then(|p| GroundTypeField::read(&p))
+        };
+        match stage.as_ref().and_then(|s| s.ground.clone()).map_or_else(from_file, Ok) {
             Ok(saved) if (saved.width(), saved.height()) == (w, h) => {
                 let sv = saved.rgba();
                 let regions = map_diff(w, h, &|k| sv[k * 4..k * 4 + 3] != now[k * 4..k * 4 + 3]);
@@ -364,6 +414,7 @@ pub fn kind_colour(k: Kind) -> [f32; 3] {
         Kind::Removed => [0.95, 0.25, 0.2],
         Kind::Changed => [1.0, 0.75, 0.2],
         Kind::Moved => [0.35, 0.65, 1.0],
+        Kind::Reordered => [0.3, 0.85, 0.85],
     }
 }
 
@@ -432,8 +483,8 @@ impl TileDocument {
             v: (0..hf.height()).flat_map(|y| (0..hf.width()).map(move |x| (x, y))).map(|(x, y)| hf.metres(x, y)).collect(),
             w: hf.width(),
             h: hf.height(),
-            min: hf.min_height(),
-            scale: hf.scale(),
+            min: t.saved_diff.saved_height_range.map_or_else(|| hf.min_height(), |r| r.0),
+            scale: t.saved_diff.saved_height_range.map_or_else(|| hf.scale(), |r| r.1),
             place: [p.mpp_x(), p.mpp_z(), -p.border_m(), -p.border_m()],
         });
         let blend = p
@@ -450,6 +501,7 @@ impl TileDocument {
             version,
             saved,
             dir,
+            stage: t.saved_diff.stage_maps.clone(),
             baseline: t.saved_diff.saved_text.clone().unwrap_or_else(|| p.scene.origin_shared()),
             text: p.scene.save(),
             unit: p.unit_scale,
@@ -562,10 +614,18 @@ impl TileDocument {
             return Err("it has values the saved tile does not: they can't be taken away here");
         }
 
+        // Out of a group that is removed now: it goes back with the group.
+        if item.kind == Kind::Moved && item.parent_path.is_none() && item.inside.is_some() {
+            return Err("the group it was in is removed: reverting the group puts it back");
+        }
+
         Ok(())
     }
 
     /// Puts the list's item `k` back as it was saved: one undo entry. The list is the one of the tile as it is (`changes_view` Ready).
+    /// A removed, moved or reordered element goes back in front of the one it was in front of; an added group that elements were moved
+    /// into goes with them put back where they were, a removed one that elements were moved out of comes back with them taken from
+    /// where they are.
     ///
     /// # Errors
     ///
@@ -582,49 +642,77 @@ impl TileDocument {
         Self::change_revertible(&item).map_err(str::to_owned)?;
         self.end_stroke();
         let label = format!("Revert {} {} ({})", item.type_, item.name, item.kind.label());
-        let doc = || self.tile().tscene().doc();
-        let live = item.path.as_deref().and_then(|p| element_at(doc(), p));
-        let parent = item.parent_path.as_deref().and_then(|p| element_at(doc(), p));
-        let mark = self.begin()?;
-        let done: Result<(), String> = (|| {
-            match item.kind {
-                Kind::Added => {
-                    let e = live.ok_or("it is no longer there")?;
-                    self.tscene_mut().remove(e)?;
-                }
+        let sc = self.tile().tscene();
+        let at = |p: &Option<Vec<u32>>| p.as_deref().and_then(|p| element_at(sc.doc(), p));
+        let live = || at(&item.path).ok_or("it is no longer there");
+        let text = |it: &ChangeItem| it.old_text.as_deref().cloned().ok_or("no saved text");
+        let back =
+            |it: &ChangeItem| Ok::<_, &str>((at(&it.parent_path).ok_or("the layer it was in is no longer there")?, at(&it.before_path)));
 
-                Kind::Removed => {
-                    let p = parent.ok_or("the layer it was in is no longer there")?;
-                    self.tscene_mut().insert_element_text(p, item.old_text.as_deref().ok_or("no saved text")?)?;
-                }
-
-                // Into the container it was in (appended: no element's path changes), then the one here goes.
-                Kind::Moved => {
-                    let p = parent.ok_or("the layer it was in is no longer there")?;
-                    self.tscene_mut().insert_element_text(p, item.old_text.as_deref().ok_or("no saved text")?)?;
-                    let e = item.path.as_deref().and_then(|q| element_at(self.tile().tscene().doc(), q)).ok_or("it is no longer there")?;
-                    self.tscene_mut().remove(e)?;
-                }
-
-                // A layer, a group or a setting: its values.
-                Kind::Changed if item.settings || item.old_text.is_none() || self.tile().tscene().is_layer(live.unwrap_or(0)) => {
-                    let e = live.ok_or("it is no longer there")?;
-                    for a in &item.attrs {
-                        if let Some(v) = &a.old {
-                            self.tscene_mut().set_attr(e, &a.name, v);
-                        }
-                    }
-                }
-
-                // The saved text in its place (the same place among the others; its values per variation, listed apart, stay).
-                Kind::Changed => {
-                    let e = live.ok_or("it is no longer there")?;
-                    self.tscene_mut().replace_element_text(e, item.old_text.as_deref().ok_or("no saved text")?)?;
+        // What goes (with its values per variation) and what comes back where (a layer, in front of what), all at once.
+        let mut remove = vec![];
+        let mut insert: Vec<(usize, Option<usize>, Vec<u8>)> = vec![];
+        let mut values = None;
+        let members = r.items.iter().filter(|it| it.kind == Kind::Moved && it.inside == Some(k));
+        match item.kind {
+            Kind::Added => {
+                remove.push(live()?);
+                for m in members {
+                    let (layer, before) = back(m)?;
+                    insert.push((layer, before, text(m)?));
                 }
             }
 
-            Ok(())
-        })();
+            Kind::Removed => {
+                let (layer, before) = back(&item)?;
+                insert.push((layer, before, text(&item)?));
+                for m in members {
+                    remove.push(at(&m.path).ok_or("an element moved out of it is no longer there")?);
+                }
+            }
+
+            Kind::Moved => {
+                let (layer, before) = back(&item)?;
+                insert.push((layer, before, text(&item)?));
+                remove.push(live()?);
+            }
+
+            Kind::Reordered => {
+                let e = live()?;
+                let (layer, before) = back(&item)?;
+                insert.push((layer, before, sc.block_text(e)));
+                remove.push(e);
+            }
+
+            // A layer, a group or a setting: its values.
+            Kind::Changed if item.settings || item.old_text.is_none() || sc.is_layer(live()?) => values = Some(live()?),
+
+            // The saved block in its place: in front of the element after it.
+            Kind::Changed => {
+                let e = live()?;
+                let els = sc.doc().elements();
+                let layer = els[e].parent.and_then(|w| els[w].parent).ok_or("it is in no layer")?;
+                let kids = sc.children(layer);
+                let next = kids.iter().skip_while(|&&c| c != e).skip(1).copied().find(|&c| els[c].name != VALUES);
+                insert.push((layer, next, text(&item)?));
+                remove.push(e);
+            }
+        }
+
+        let mark = self.begin()?;
+        let done = match values {
+            Some(e) => {
+                for a in &item.attrs {
+                    if let Some(v) = &a.old {
+                        self.tscene_mut().set_attr(e, &a.name, v);
+                    }
+                }
+
+                Ok(())
+            }
+
+            None => self.tscene_mut().splice_elements(&remove, &insert),
+        };
         if let Err(e) = done {
             return self.rolled_back(mark, e);
         }

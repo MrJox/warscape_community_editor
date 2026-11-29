@@ -4341,7 +4341,7 @@ fn the_changes_since_saved_are_listed_and_each_goes_back_as_saved() {
 
     let r = d.changes_now().unwrap().expect("changes");
     let kinds: Vec<(Kind, String)> = r.items.iter().map(|i| (i.kind, i.name.clone())).collect();
-    assert_eq!(r.counts(), [1, 1, 1, 0], "added, removed, changed: {kinds:?}");
+    assert_eq!(r.counts(), [1, 1, 1, 0, 0], "added, removed, changed: {kinds:?}");
     let moved = r.items.iter().find(|i| i.kind == Kind::Changed).unwrap();
     assert_eq!((moved.name.as_str(), moved.attrs.len(), moved.attrs[0].name.as_str()), ("a", 1, "position"));
     assert!(r.items.iter().all(|i| i.at.is_some() || i.was.is_some()), "each is marked where it is or was");
@@ -4385,6 +4385,54 @@ fn the_changes_since_saved_are_listed_and_each_goes_back_as_saved() {
     // And undo takes a revert back.
     d.history_mut().undo();
     assert!(!d.changes_now().unwrap().unwrap().ground.is_empty());
+}
+
+#[test]
+fn grouped_reordered_and_removed_elements_go_back_in_their_places() {
+    use wce_editor_core::document::SaveTarget;
+    use wce_tile::changes::Kind;
+    use wce_tile_editor::tile_document::Placement;
+
+    let (_dir, mut d) = open();
+    let here = SaveTarget { path: std::path::PathBuf::new() };
+    let house = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    for (k, x) in [20.0f32, 30.0, 40.0].into_iter().enumerate() {
+        d.add_building_in(&format!("tower{k}"), Some(house), Some(Float3::new(x, 0.0, 20.0)), Placement::Landscape, None).unwrap();
+    }
+
+    Document::save(&mut d, &here).unwrap();
+    let scene0 = text(&d);
+    let find = |d: &TileDocument, key: &str| {
+        let sc = d.tile().tscene();
+        sc.find_all("BUILDING_INSTANCE").into_iter().find(|&e| sc.doc().get(e, "key").as_deref() == Some(key)).unwrap()
+    };
+
+    // As saved: house, tower2, tower1, tower0, polygon. The middle tower taken away, tower2 put last (behind the polygon), the house
+    // and tower0 grouped.
+    assert!(d.remove(find(&d, "tower1")));
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    assert!(d.move_to_layer(find(&d, "tower2"), layer).unwrap());
+    d.group_items(&[find(&d, "house"), find(&d, "tower0")], "g").unwrap();
+    let r = d.changes_now().unwrap().expect("changes");
+    let kinds: Vec<(Kind, String)> = r.items.iter().map(|i| (i.kind, i.name.clone())).collect();
+    let n = |k: Kind| kinds.iter().filter(|i| i.0 == k).count();
+    assert_eq!((n(Kind::Removed), n(Kind::Moved), n(Kind::Added)), (1, 2, 1), "{kinds:?}");
+    assert!(n(Kind::Reordered) > 0, "{kinds:?}");
+
+    // Each put back (the group with what was moved into it), until the scene is as saved, byte for byte.
+    let mut reverts = 0;
+    while let Some(r) = d.changes_now().unwrap() {
+        if r.items.is_empty() {
+            break;
+        }
+
+        let k = (0..r.items.len()).find(|&k| TileDocument::change_revertible(&r.items[k]).is_ok()).expect("one that can go back");
+        d.revert_change(k).unwrap();
+        reverts += 1;
+        assert!(reverts <= 8, "{:?}", r.items.iter().map(|i| (i.kind, &i.name)).collect::<Vec<_>>());
+    }
+
+    assert_eq!(String::from_utf8_lossy(&text(&d)), String::from_utf8_lossy(&scene0));
 }
 
 #[test]
