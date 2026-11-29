@@ -146,6 +146,22 @@ const FREEFORM_TINT_TIP: &str = "View filter: lays a blue tint over every freefo
 /// A row of a list of items (the Problems, the off-terrain report): what its click does.
 pub(crate) const SELECT_AND_FRAME_TIP: &str = "Click: selects it and frames it in the viewport.";
 
+/// The brushes' shortcuts (`SHORTCUTS`: no keys until set) and the brush each picks.
+pub(crate) const BRUSH_SHORTCUTS: [(&str, TileMode); 12] = [
+    ("tile.brush.raise", TileMode::Raise),
+    ("tile.brush.lower", TileMode::Lower),
+    ("tile.brush.smooth", TileMode::Smooth),
+    ("tile.brush.flatten", TileMode::Flatten),
+    ("tile.brush.level", TileMode::Level),
+    ("tile.brush.noise", TileMode::Noise),
+    ("tile.brush.stamp", TileMode::Stamp),
+    ("tile.brush.terrace", TileMode::Terrace),
+    ("tile.brush.pinch", TileMode::Pinch),
+    ("tile.brush.paint", TileMode::Paint),
+    ("tile.brush.smooth_textures", TileMode::SmoothTextures),
+    ("tile.brush.ground", TileMode::Ground),
+];
+
 pub const MODE_NAMES: [&str; 13] =
     ["select", "raise", "lower", "smooth", "flatten", "level", "noise", "stamp", "paint", "ground", "smooth_textures", "terrace", "pinch"];
 const MODES: [TileMode; 13] = [
@@ -3414,6 +3430,18 @@ impl TileTool {
             self.screenshot(e);
         }
 
+        // A brush's key picks it, as its chip's row does (its own key again: back to selecting).
+        for (id, mode) in BRUSH_SHORTCUTS {
+            let prefab_lacks = self.profile == Profile::Prefab && matches!(mode, TileMode::Paint | TileMode::SmoothTextures);
+            if !prefab_lacks && pressed(id, false) {
+                let on = self.mode == mode;
+                self.set_mode(if on { TileMode::Select } else { mode });
+                if !on {
+                    e.pending_focus = Some("Inspector".to_owned());
+                }
+            }
+        }
+
         if pressed("tile.cancel", false) {
             if self.flip.take().is_some() {
                 self.status = "flip left".to_owned();
@@ -5021,6 +5049,20 @@ const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
         a("tile.grab_lower", "Tile: grabbing", "Lower along the ground's normal (0.25 m)", &["PageDown"]),
         a("tile.grab_raise_more", "Tile: grabbing", "Raise along the ground's normal (1 m)", &["Shift+PageUp"]),
         a("tile.grab_lower_more", "Tile: grabbing", "Lower along the ground's normal (1 m)", &["Shift+PageDown"]),
+        // The brushes (the mode strip's Sculpt and Paint chips), no keys until one is set (Settings > Shortcuts); each id is `tile.brush.`
+        // and the mode's name (`MODE_NAMES`, `BRUSH_SHORTCUTS`).
+        a("tile.brush.raise", "Tile: brushes", "Sculpt: Raise (again: back to selecting)", &[]),
+        a("tile.brush.lower", "Tile: brushes", "Sculpt: Lower", &[]),
+        a("tile.brush.smooth", "Tile: brushes", "Sculpt: Smooth", &[]),
+        a("tile.brush.flatten", "Tile: brushes", "Sculpt: Flatten", &[]),
+        a("tile.brush.level", "Tile: brushes", "Sculpt: Level", &[]),
+        a("tile.brush.noise", "Tile: brushes", "Sculpt: Noise", &[]),
+        a("tile.brush.stamp", "Tile: brushes", "Sculpt: Stamp", &[]),
+        a("tile.brush.terrace", "Tile: brushes", "Sculpt: Terrace", &[]),
+        a("tile.brush.pinch", "Tile: brushes", "Sculpt: Pinch", &[]),
+        a("tile.brush.paint", "Tile: brushes", "Paint: Ground textures", &[]),
+        a("tile.brush.smooth_textures", "Tile: brushes", "Paint: Smooth textures", &[]),
+        a("tile.brush.ground", "Tile: brushes", "Paint: Ground types", &[]),
     ]
 };
 
