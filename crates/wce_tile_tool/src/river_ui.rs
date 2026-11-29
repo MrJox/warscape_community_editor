@@ -141,8 +141,14 @@ impl TileTool {
             }
         }
 
-        dl.text(v2(at.x + 4.0, at.y + 2.0), col32(200, 200, 200, 255), &format!("{hi:.1} m"));
-        dl.text(v2(at.x + 4.0, at.y + GRAPH_HEIGHT - 16.0), col32(200, 200, 200, 255), &format!("{lo:.1} m   {:.0} m long", p.length));
+        // In the game's metres (the profile is in the scene's units: `units.rs`).
+        let u = f64::from(self.scene_unit);
+        dl.text(v2(at.x + 4.0, at.y + 2.0), col32(200, 200, 200, 255), &format!("{:.1} m", hi * u));
+        dl.text(
+            v2(at.x + 4.0, at.y + GRAPH_HEIGHT - 16.0),
+            col32(200, 200, 200, 255),
+            &format!("{:.1} m   {:.0} m long", lo * u, p.length * u),
+        );
 
         // A press on a point starts its drag; held, the point follows the mouse up and down; let go, the drag's entry closes.
         // A ford's band: near one of its edges, that end; inside it, the whole ford (when no point is under the mouse).
@@ -316,7 +322,8 @@ impl TileTool {
         let mut remove = None;
         for (k, &(a, l)) in p.fords.iter().enumerate() {
             gui::row(&format!("ford {}", k + 1));
-            gui::text(&format!("at {a:.0} m, {l:.0} m long"));
+            let u = f64::from(self.scene_unit);
+            gui::text(&format!("at {:.0} m, {:.0} m long", a * u, l * u));
             gui::same_line();
             if gui::small_button(&format!("{}##ford{k}", wce_editor::icons::X)) {
                 remove = Some(k);

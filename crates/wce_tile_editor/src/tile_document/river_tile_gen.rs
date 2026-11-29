@@ -161,7 +161,7 @@ impl TileDocument {
         };
         let (image, lo, hi) = relief_image(&valley);
         let changed = self.import_height_image(&image, lo as f32, hi as f32)?;
-        made.push(format!("relief {lo:.1} .. {hi:.1} m ({changed} samples)"));
+        made.push(format!("relief {:.1} .. {:.1} m ({changed} samples)", lo * self.tile().unit(), hi * self.tile().unit()));
 
         // The river along the line, snapped to the links; its water from one link's to the other's by the distance along (never uphill
         // over the hills it was drawn on); its widths varied.
@@ -233,7 +233,8 @@ impl TileDocument {
             match along {
                 Some(along) => {
                     self.add_river_ford(river, along, length);
-                    made.push(format!("a ford {length:.0} m long by {:.0}, {:.0}", p[0], p[1]));
+                    let u = self.tile().unit();
+                    made.push(format!("a ford {:.0} m long by {:.0}, {:.0}", length * u, p[0] * u, p[1] * u));
                 }
                 None => made.push("no ford: the river is not drawn".to_owned()),
             }

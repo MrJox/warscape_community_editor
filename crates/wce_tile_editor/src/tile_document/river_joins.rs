@@ -101,7 +101,7 @@ impl TileDocument {
         } else if near(a0, b1) {
             (true, true)
         } else {
-            return Err(format!("their ends do not meet (within {JOIN_REACH_M} m)"));
+            return Err(format!("their ends do not meet (within {} m)", f64::from(JOIN_REACH_M) * self.tile().unit()));
         };
 
         use wce_editor_core::document::Document;

@@ -117,8 +117,11 @@ impl TileDocument {
                 }
 
                 let length = samples[start..i].windows(2).map(|w| (w[1].x - w[0].x).hypot(w[1].z - w[0].z)).sum::<f64>();
+                // Told in the game's metres (the samples are in the scene's units).
                 let s = &samples[at];
-                let place = format!("({:.0}, {:.0})", s.x, s.z);
+                let u = self.tile().unit();
+                let (worst, length) = (worst * u, length * u);
+                let place = format!("({:.0}, {:.0})", s.x * u, s.z * u);
                 let (message, fix) = match kind {
                     Kind::Spill => (
                         format!(
@@ -154,8 +157,8 @@ impl TileDocument {
                     "'{}': its water stands over the ground past its outline at {n} place(s), {:.1} m deep around ({:.0}, {:.0}): it floods past \
                      its shore",
                     sc.name(lake),
-                    self.lake_water(lake) - w.y,
-                    w.x,
+                    f64::from(self.lake_water(lake) - w.y) * self.tile().unit(),
+                    f64::from(w.x) * self.tile().unit(),
                     w.z
                 ),
                 fix: self.lake_level(&pts).map(|level| RiverFix::LakeLevel { lake, level }),

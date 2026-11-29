@@ -184,7 +184,9 @@ impl TileDocument {
                     elem: Some(en.elem),
                     message: format!(
                         "'{name}' ends {:.1} m off the centre of its target cell ({}, {}): a neighbour's river would not meet it",
-                        en.off_centre, en.cell.0, en.cell.1
+                        f64::from(en.off_centre) * self.tile().unit(),
+                        en.cell.0,
+                        en.cell.1
                     ),
                     fix: None,
                 });
@@ -247,9 +249,12 @@ impl TileDocument {
                 out.push(RiverProblem {
                     elem: Some(en.elem),
                     message: format!(
-                        "'{name}' meets the neighbour's river at cell ({}, {}) {d_along:.1} m apart along the edge, its water {step:.1} m off and \
+                        "'{name}' meets the neighbour's river at cell ({}, {}) {:.1} m apart along the edge, its water {:.1} m off and \
                          its width {d_width:.0} m off",
-                        en.cell.0, en.cell.1
+                        en.cell.0,
+                        en.cell.1,
+                        f64::from(d_along) * self.tile().unit(),
+                        f64::from(step) * self.tile().unit()
                     ),
                     fix: Some(RiverFix::MatchNeighbour { river: en.elem, point: en.point, at, width: n.width }),
                 });

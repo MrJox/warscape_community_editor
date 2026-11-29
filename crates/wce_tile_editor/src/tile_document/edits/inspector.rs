@@ -593,7 +593,7 @@ impl TileDocument {
                             ins.text(
                                 "off_terrain",
                                 "off the terrain",
-                                &format!("file: {dy:+.3} m from the terrain (shown on it; Snap to terrain writes it)"),
+                                &format!("file: {:+.3} m from the terrain (shown on it; Snap to terrain writes it)", dy * t.unit() as f32),
                             );
                         }
                     }
@@ -1186,13 +1186,23 @@ impl TileDocument {
                     p.info.scale
                 );
                 ins.text("range", "heights", &range);
-                ins.text("scale", "resolution", &format!("{:.3} m/px, border {:.0} m", p.mpp_x(), p.border_m()));
+                ins.text(
+                    "scale",
+                    "resolution",
+                    &format!("{:.3} m/px, border {:.0} m", p.mpp_x() * p.unit_scale, p.border_m() * p.unit_scale),
+                );
             }
 
             None => ins.text("height_map", "height map", "none (no height_map_0.png)"),
         }
 
-        let tile = format!("{} x {} cells, {} x {} m", p.info.cells_x, p.info.cells_y, t.extent_x() as i32, t.extent_z() as i32);
+        let tile = format!(
+            "{} x {} cells, {} x {} m",
+            p.info.cells_x,
+            p.info.cells_y,
+            (t.extent_x() * t.unit()) as i32,
+            (t.extent_z() * t.unit()) as i32
+        );
         ins.text("tile", "tile", &tile);
         ins.text("ted", "tile.ted", &format!("version {}, {} instances", t.tscene().project_version(), t.instances.len()));
     }
