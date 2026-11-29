@@ -4,7 +4,8 @@
 
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};
-use wce_tile_editor::tile_document::{FILLED_TYPES, PolygonLook, TileDocument, polygon_colour};
+use wce_tile_editor::tile_document::sight::seen_colour;
+use wce_tile_editor::tile_document::{FILLED_TYPES, PolygonLook, SIGHT_LOOKS, TileDocument, polygon_colour};
 
 use crate::entity_types::{type_icon, type_name};
 use crate::ground_views::{begin_chip_popup, chip};
@@ -14,6 +15,8 @@ use crate::tool::{TileTool, document_id};
 const OUTLINES_TIP: &str = "Every polygon's and line's outline. 0 hides them.";
 const FILLS_TIP: &str = "Every area's fill. Multiplies the sliders below, so this dims them all and keeps their balance. 0: outlines only.";
 const TYPE_TIP: &str = "This type's fill, as a part of the All fills value: 1 follows it, 0 hides this type's fill.";
+const SIGHT_TIP: &str = "This colour's fill in the sight areas (the sight points' views, the defenders' shading), as a part of the All fills \
+value: 1 follows it, 0 hides it. Their edges follow Outlines.";
 
 impl TileTool {
     /// The look the polygons are drawn with, read from the settings once.
@@ -106,6 +109,20 @@ impl TileTool {
             let mut v = look.type_factor(ty);
             row(&format!("{}##area{ty}", type_name(ty)), TYPE_TIP, &mut v);
             look.set_type_factor(ty, v);
+        }
+
+        // The sight areas, while they are drawn: a row per colour.
+        if d.tile().sight_areas_entity().is_some() {
+            gui::separator_text("Sight areas");
+            for (key, name, seen) in SIGHT_LOOKS {
+                let [r, g, b] = seen_colour(seen);
+                gui::align_text_to_frame_padding();
+                gui::text_colored([r, g, b, 1.0], icons::EYE);
+                gui::same_line();
+                let mut v = look.type_factor(key);
+                row(&format!("{name}##{key}"), SIGHT_TIP, &mut v);
+                look.set_type_factor(key, v);
+            }
         }
 
         gui::separator();
