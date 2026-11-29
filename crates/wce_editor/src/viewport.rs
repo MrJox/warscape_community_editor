@@ -224,6 +224,16 @@ fn to_gizmo(m: &Float4x4) -> [f32; 16] {
     out
 }
 
+/// A scaling by `k` on every axis.
+fn uniform_scale(k: f32) -> Float4x4 {
+    let mut m = Float4x4::IDENTITY;
+    for i in 0..3 {
+        m.m[i][i] = k;
+    }
+
+    m
+}
+
 fn from_gizmo(v: &[f32; 16]) -> Float4x4 {
     let mut m = Float4x4::IDENTITY;
     for r in 0..4 {
@@ -881,7 +891,12 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     if let Some((primary, world)) = gizmo_target {
         let vp = &e.viewport;
         let cam = vp.camera();
-        let v = to_gizmo(&cam.view());
+
+        // ImGuizmo works (and writes its numbers while dragging) in the game's units: the world it is given is the scene's scaled by
+        // `game_units` (a battle tile's: 2, its scene being half the game's metres), drawn the same on screen; what it gives back is
+        // scaled again to the scene's.
+        let (to_game, to_scene) = (uniform_scale(e.scene.game_units), uniform_scale(1.0 / e.scene.game_units.max(1e-6)));
+        let v = to_gizmo(&(cam.view() * to_scene));
         let p = to_gizmo(&cam.projection(w as f32 / h as f32));
         let op = match vp.gizmo {
             _ if tools => gz::TRANSLATE_X | gz::TRANSLATE_Z | gz::ROTATE_Y,
@@ -896,7 +911,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
             .then(|| e.docs.find(primary.doc).and_then(|d| d.item_parent_transform(primary)))
             .flatten();
         let frame = parent.map_or(world, |pm| axes_at(&pm, &world));
-        let mut m = to_gizmo(&frame);
+        let mut m = to_gizmo(&(to_game * frame * to_scene));
         let mode = if tools || parent.is_some() || vp.gizmo == GizmoMode::Scale && vp.local_coordinates { gz::LOCAL } else { gz::WORLD };
         let gizmo_clip = (2.0 * vp.gizmo_points / size.y.max(1.0)).clamp(0.02, 1.5);
         let mut snap_values = [vp.snap_move; 3];
@@ -999,7 +1014,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
             }
 
             // The tool's snapping (the Tile tool's grid and points) on a translate; the gizmo's own Snap is the step it already took.
-            let mut moved = from_gizmo(&m);
+            let mut moved = to_scene * from_gizmo(&m) * to_game;
             if tools {
                 e.with_active_tool(|t, e| t.tool_gizmo_moved(e, &moved));
             } else if vp_gizmo == GizmoMode::Translate {
