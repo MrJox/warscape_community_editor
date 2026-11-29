@@ -579,9 +579,12 @@ impl Tile {
         p.height_dirty = true;
         self.layers_shown = true;
         if cut.max(fill) > MOVED_WARN_M {
+            let u = self.unit();
             log::warn(format!(
-                "kit wall {}: the ground under its pieces is cut by up to {cut:.1} m and filled by up to {fill:.1} m (its steps can't follow it closer)",
-                self.tscene().name(elem)
+                "kit wall {}: the ground under its pieces is cut by up to {:.1} m and filled by up to {:.1} m (its steps can't follow it closer)",
+                self.tscene().name(elem),
+                cut * u,
+                fill * u
             ));
         }
 

@@ -126,7 +126,7 @@ impl TileTool {
         let swatches = self.ground_swatches(e);
         let (groups, heights) =
             document(e).map(|d| (d.texture_group_slots(), crate::texture_rules_panel::tile_heights(d))).unwrap_or((vec![], (0.0, 10.0)));
-        let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced };
+        let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced, unit: self.scene_unit };
         let changed = self.biome_fields(e, &mut draft, &sets, &view);
         if changed {
             self.biomes.draft = Some(draft.clone());
@@ -399,6 +399,14 @@ fn slider_row(id: &str, label: &str, tip: &str, v: &mut f32, lo: f32, hi: f32, f
     gui::slider_float(&format!("##{id}"), v, lo, hi, format)
 }
 
+/// [`slider_row`] of a length kept in the scene's units, shown in the game's metres (`lo`, `hi` in metres; `units.rs`).
+#[allow(clippy::too_many_arguments, reason = "slider_row's, and the unit")]
+fn metres_row(id: &str, label: &str, tip: &str, v: &mut f32, u: f32, lo: f32, hi: f32, format: &str) -> bool {
+    let row = styled::row(label, tip);
+    gui::set_next_item_width(row.width);
+    crate::units::slider_m(&format!("##{id}"), v, u, lo, hi, format)
+}
+
 /// A size range (smallest to largest) as a bar with two ends.
 fn size_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32)) -> bool {
     let row = styled::row(label, tip);
@@ -437,15 +445,23 @@ impl TileTool {
         changed |= size_row("treesize", "Tree sizes", "The trees' sizes, smallest to largest (times the model's)", &mut b.tree_scale);
         if advanced {
             changed |= size_row("undersize", "Plant sizes", "The undergrowth's sizes, smallest to largest", &mut b.undergrowth_scale);
-            changed |=
-                slider_row("spacing", "Tree spacing", "How far apart the trees stand at least", &mut b.tree_spacing, 0.0, 30.0, "%.1f m");
+            changed |= metres_row(
+                "spacing",
+                "Tree spacing",
+                "How far apart the trees stand at least",
+                &mut b.tree_spacing,
+                view.unit,
+                0.0,
+                60.0,
+                "%.1f m",
+            );
         }
 
         gui::separator_text("Edge");
         let tip = "How far in from the area's boundary the edge reaches: smaller, fewer trees and more undergrowth there; the texture fades \
                over it too";
         if advanced {
-            changed |= slider_row("edge", "Edge band", tip, &mut b.edge, 0.0, 100.0, "%.1f m");
+            changed |= metres_row("edge", "Edge band", tip, &mut b.edge, view.unit, 0.0, 200.0, "%.1f m");
             changed |= slider_row(
                 "edgesize",
                 "Trees' size there",

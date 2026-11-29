@@ -321,7 +321,8 @@ impl TileTool {
     /// The list of rules (each with its texture's swatch) and the selected one's fields.
     fn rules_list_and_editor(&mut self, e: &mut Editor) {
         let swatches = self.ground_swatches(e);
-        let (groups, heights) = document(e).map(|d| (d.texture_group_slots(), tile_heights(d))).unwrap_or((vec![], (0.0, 10.0)));
+        let (groups, heights, unit) =
+            document(e).map(|d| (d.texture_group_slots(), tile_heights(d), d.tile().unit() as f32)).unwrap_or((vec![], (0.0, 10.0), 1.0));
         let ui = &mut self.rules_ui;
         let advanced = ui.advanced;
         let Some((_, Some(set))) = ui.draft.as_mut() else { return };
@@ -342,7 +343,7 @@ impl TileTool {
                 ui.show_area = !ui.show_area;
             }
 
-            let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced };
+            let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced, unit };
             edited |= rule_fields("selected", r, &view);
         }
 
@@ -531,6 +532,9 @@ pub(crate) struct RuleView<'a> {
     pub swatches: &'a HashMap<(String, u8), u64>,
     pub heights: (f32, f32),
     pub advanced: bool,
+
+    /// The game's metres in a scene unit (`units.rs`): the rules keep the scene's units, the rows show the game's metres.
+    pub unit: f32,
 }
 
 /// The tile's lowest and highest ground, metres (the database entry's heights), at least 10 m apart.
@@ -720,13 +724,21 @@ pub(crate) fn rule_fields(id: &str, r: &mut Rule, view: &RuleView) -> bool {
         }
     }
 
+    // A condition in metres is shown in the game's metres (its bar, choices and numbers are), kept in the scene's units.
     gui::separator_text("Where");
     for c in conditions(view.heights) {
-        edited |= condition_rows(r, &c, view.advanced);
+        let k = if c.unit == "m" { view.unit } else { 1.0 };
+        let scaled = |g: &Range, k: f32| Range { lo: g.lo.map(|v| v * k), hi: g.hi.map(|v| v * k), fade: g.fade * k };
+        let kept = *range_of(r, c.key);
+        *range_of(r, c.key) = kept.map(|g| scaled(&g, k));
+        let shown = *range_of(r, c.key);
+        edited |= condition_rows(r, &c, view.advanced, view.unit);
+        let now = *range_of(r, c.key);
+        *range_of(r, c.key) = if now == shown { kept } else { now.map(|g| scaled(&g, 1.0 / k)) };
     }
 
     gui::separator_text("Edges and ground");
-    edited |= breakup_rows(r, view.advanced);
+    edited |= breakup_rows(r, view.advanced, view.unit);
     edited |= ground_rows(r, view.advanced);
     gui::pop_id();
     edited
@@ -800,7 +812,7 @@ fn texture_rows(r: &mut Rule, view: &RuleView) -> bool {
 }
 
 /// A condition: its toggle and its bar; under them while it is on, its plain choices, or (advanced) its numbers.
-fn condition_rows(r: &mut Rule, c: &Condition, advanced: bool) -> bool {
+fn condition_rows(r: &mut Rule, c: &Condition, advanced: bool, unit: f32) -> bool {
     let mut edited = false;
     let bar = styled::Bar { domain: c.domain, step: c.step, unit: c.unit, open_ends: true, fade: true };
     let first = c.presets[c.first].1;
@@ -835,7 +847,7 @@ fn condition_rows(r: &mut Rule, c: &Condition, advanced: bool) -> bool {
     if c.key == "hollow" && advanced {
         row.next_line();
         gui::set_next_item_width(row.width);
-        edited |= gui::slider_float("##around", &mut r.hollow_radius, 1.0, 100.0, "the mean ground of %.0f m around");
+        edited |= crate::units::slider_m("##around", &mut r.hollow_radius, unit, 2.0, 200.0, "the mean ground of %.0f m around");
         if gui::is_item_hovered() {
             gui::set_tooltip("How far around each place the mean ground is taken (Ctrl + click to type)");
         }
@@ -906,7 +918,7 @@ fn range_fields(key: &str, r: &mut Range, bar: &styled::Bar, width: f32) -> bool
 }
 
 /// The edges' noise: plain choices and a new pattern; advanced: its size, amount and seed.
-fn breakup_rows(r: &mut Rule, advanced: bool) -> bool {
+fn breakup_rows(r: &mut Rule, advanced: bool, unit: f32) -> bool {
     let mut edited = false;
     let row = styled::row("Edges", "Moves the rule's edges by noise, so that they are not contour lines; the inside of each range stays");
     let reroll_w = gui::button_width(icons::REFRESH_CW) + gui::item_spacing().x;
@@ -915,7 +927,7 @@ fn breakup_rows(r: &mut Rule, advanced: bool) -> bool {
         let field = (row.width - reroll_w - 2.0 * spacing) / 3.0;
         let mut b = r.breakup.unwrap_or(Breakup { scale: 15.0, amount: 0.0 });
         gui::set_next_item_width(field);
-        let mut changed = gui::drag_float("##bsize", &mut b.scale, 0.1, 1.0, 500.0, "size %.1f m");
+        let mut changed = crate::units::drag_m("##bsize", &mut b.scale, unit, 0.2, 2.0, 1000.0, "size %.1f m");
         gui::same_line();
         gui::set_next_item_width(field);
         changed |= gui::drag_float("##bamount", &mut b.amount, 0.01, 0.0, 2.0, "amount %.2f");
