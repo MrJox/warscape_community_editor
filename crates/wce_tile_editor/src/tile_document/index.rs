@@ -132,9 +132,9 @@ pub const SIGHT_LOOKS: [(&str, &str, Seen); 3] = [
     ("WceSight:hidden", "Hidden, or out of reach", Seen::Hidden),
 ];
 
-/// How strong a sight area's fill, edge ribbon and line are at the look's defaults (`PolygonLook::default`): the look's fills and outlines
-/// scale them from there.
-const SIGHT_ALPHAS: [f32; 3] = [0.38, 0.55, 0.8];
+/// How strong a sight area's edge ribbon and line are at the look's default outlines (`PolygonLook::default`): its Outlines scale them
+/// from there (at 1 they stay under 1). Their fill is a polygon type's: All fills times its row.
+const SIGHT_EDGE_ALPHAS: [f32; 2] = [0.55, 0.8];
 
 /// The entries of a sight area's look ([`SIGHT_LOOKS`], by its [`Seen`]) in the overlay colour table: after the deployment looks'.
 pub(crate) fn sight_slots(seen: Seen) -> (usize, usize, usize) {
@@ -166,15 +166,15 @@ pub(crate) fn polygon_slot_table(look: &super::PolygonLook) -> [[f32; 4]; wce_sc
         put(deployment_colour(v), deployment_slots(v), "DEPLOYMENT_ZONE_POLYGON_INSTANCE");
     }
 
-    // The sight areas: as strong as they were drawn before at the look's defaults, scaled by its fills and outlines from there.
-    let base = super::PolygonLook::default();
+    // The sight areas: filled as a polygon type is (All fills times the row, opaque only at 1: anchored at the old default, they were
+    // opaque from All fills 0.79 up), their edges scaled from how strong they are at the default outlines.
+    let edges = look.outline / super::PolygonLook::default().outline;
     for (key, _, seen) in SIGHT_LOOKS {
         let [r, g, b] = super::sight::seen_colour(seen);
         let (fill, outline, line) = sight_slots(seen);
-        let edges = look.outline / base.outline;
-        table[fill] = [r, g, b, (SIGHT_ALPHAS[0] * look.fill_of(key) / base.fill).min(1.0)];
-        table[outline] = [r, g, b, (SIGHT_ALPHAS[1] * edges).min(1.0)];
-        table[line] = [r, g, b, (SIGHT_ALPHAS[2] * edges).min(1.0)];
+        table[fill] = [r, g, b, look.fill_of(key)];
+        table[outline] = [r, g, b, (SIGHT_EDGE_ALPHAS[0] * edges).min(1.0)];
+        table[line] = [r, g, b, (SIGHT_EDGE_ALPHAS[1] * edges).min(1.0)];
     }
 
     table
@@ -1490,6 +1490,24 @@ fn snap(t: &Tile, mode: &[u8], kind: &[u8], elem: usize, w: &mut WorldTransform)
 #[cfg(test)]
 mod tests {
     use super::static_piece;
+
+    #[test]
+    fn a_sight_area_s_fill_is_a_polygon_type_s_up_to_opaque() {
+        use super::{SIGHT_LOOKS, polygon_slot_table, polygon_slots, sight_slots};
+        let alpha = |fill: f32, row: f32| {
+            let mut look = super::super::PolygonLook { fill, ..Default::default() };
+            look.set_type_factor(SIGHT_LOOKS[2].0, row);
+            look.set_type_factor("NOGO_REGION_POLYGON_INSTANCE", row);
+            let t = polygon_slot_table(&look);
+            (t[sight_slots(SIGHT_LOOKS[2].2).0][3], t[polygon_slots("NOGO_REGION_POLYGON_INSTANCE").0][3])
+        };
+        for (fill, row) in [(0.3, 1.0), (0.7, 1.0), (1.0, 1.0), (1.0, 0.5), (0.03, 1.0)] {
+            let (sight, polygon) = alpha(fill, row);
+            assert!((sight - polygon).abs() < 1e-6, "{fill} x {row}: {sight} against {polygon}");
+        }
+
+        assert!(alpha(1.0, 1.0).0 - alpha(0.7, 1.0).0 > 0.25, "still stronger from 0.7 to 1");
+    }
 
     #[test]
     fn the_game_loads_the_escalation_layers_of_its_upgrades_only() {
