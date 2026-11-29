@@ -111,10 +111,9 @@ impl TileTool {
                 gui::open_popup(&id);
             }
 
-            // The brushes open to the right of the strip.
+            // The brushes open to the right of the strip; pinned, they stay there while you paint.
             let (lo, hi) = gui::item_rect();
-            gui::set_next_window_pos(gui::v2(hi.x + 6.0, lo.y), gui::COND_ALWAYS, gui::v2(0.0, 0.0));
-            if gui::begin_popup(&id) {
+            if wce_editor::chips::begin_chip_popup_at(&id, gui::v2(hi.x + 6.0, lo.y), gui::v2(0.0, 0.0)) {
                 gui::text_disabled(name);
                 for &i in &brushes {
                     let mode = TileMode::from_index(i + 1);
@@ -136,7 +135,7 @@ impl TileTool {
                     }
                 }
 
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
         }
 

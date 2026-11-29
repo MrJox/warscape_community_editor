@@ -1073,6 +1073,12 @@ pub fn close_current_popup() {
     call!(sys::igCloseCurrentPopup())
 }
 
+/// Whether the popup `id` (of the current ID stack) is open.
+pub fn is_popup_open(id: &str) -> bool {
+    let c = cs(id);
+    call!(sys::igIsPopupOpen_Str(c.as_ptr(), 0))
+}
+
 // ---- item state
 
 /// Hovered, also when the item is disabled (to explain why).

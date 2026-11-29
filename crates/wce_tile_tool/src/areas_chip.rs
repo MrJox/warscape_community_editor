@@ -69,7 +69,7 @@ impl TileTool {
 
             if begin_chip_popup("areaviews") {
                 self.draw_areas_popup(e, id);
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
         }
 
