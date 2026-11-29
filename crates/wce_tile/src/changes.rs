@@ -284,6 +284,11 @@ fn only_heights(a: &XmlDoc, ea: usize, b: &XmlDoc, eb: usize) -> bool {
             continue;
         }
 
+        // Only positions follow the ground (a scale or a target stretched in y is an edit).
+        if at.name != "position" && !at.name.ends_with("_position") {
+            return false;
+        }
+
         let (Some(pa), Some(pb)) = (va.as_deref().and_then(position_of), vb.as_deref().and_then(position_of)) else { return false };
         let near = |u: f64, v: f64| (u - v).abs() <= 1e-4 * u.abs().max(v.abs()).max(1.0);
         if !near(pa[0], pb[0]) || !near(pa[2], pb[2]) {
@@ -512,6 +517,9 @@ mod tests {
         let moved = scene(&layer("A", &(building("hut", 0.0) + &poly(3.0, 2.0))), 1);
         let c = diff(&old, &moved);
         assert_eq!((c.len(), c[0].heights_only), (1, false), "a point moved sideways");
+        let scaled = |y: f64| building("hut", 0.0).replace("/>", &format!(" scale=\"vector(1,{y},1)\"/>"));
+        let c = diff(&scene(&layer("A", &scaled(1.0)), 1), &scene(&layer("A", &scaled(2.0)), 1));
+        assert_eq!((c.len(), c[0].heights_only), (1, false), "a scale stretched in y");
     }
 
     #[test]

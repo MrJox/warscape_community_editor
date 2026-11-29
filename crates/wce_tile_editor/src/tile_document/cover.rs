@@ -35,6 +35,7 @@ const EDGE_LIFT: f32 = 0.35;
 const RIBBON_M: f32 = 0.6;
 
 /// A model piece standing in the cover's way, in the world.
+#[derive(Clone)]
 pub(crate) struct Solid {
     pub top: Arc<ModelTop>,
     pub world: Float4x4,

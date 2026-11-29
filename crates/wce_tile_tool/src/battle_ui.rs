@@ -5,7 +5,7 @@
 use wce_editor::editor::Editor;
 use wce_editor::gui;
 use wce_scene::render_scene::DocumentId;
-use wce_tile_editor::tile_document::sight::{DefenceView, Exposure, Fairness};
+use wce_tile_editor::tile_document::sight::{DEFENCE_SIGHT_M, DefenceView, Exposure, Fairness};
 use wce_tile_editor::tile_document::{Tile, TileDocument};
 
 use crate::tool::TileTool;
@@ -86,8 +86,11 @@ impl TileTool {
             radio(
                 "Where they can't see##defence",
                 DefenceView::Sight,
-                "The ground in front of the firing positions shaded by what is seen from all of them together (within 500 m): red where \
-                 nobody on the walls sees a man standing (the blind approaches), amber heads only. Needs no unit.",
+                &format!(
+                    "The ground in front of the firing positions shaded by what is seen from all of them together (within \
+                     {DEFENCE_SIGHT_M} m): red where nobody on the walls sees a man standing (the blind approaches), amber heads only. \
+                     Needs no unit."
+                ),
             );
             if v != disp.defence_view {
                 view = Some(v);
@@ -113,7 +116,7 @@ impl TileTool {
             gui::separator_text("Attackers");
             let shown = if disp.attack_unit.is_empty() { NO_UNIT } else { disp.attack_unit.as_str() };
             let tip = "The attackers' unit that shoots (archers, artillery): each firing position is marked a little over its line, pink \
-                where this unit can hit a man there from somewhere in the attackers' deployment zone (alliance 0), blue where it can't.";
+                where this unit can hit a man there from somewhere in the attackers' deployment zone (the alliance other than 1), blue where it can't.";
             if let Some(p) = wce_editor::pickers::search_combo("Unit##attackers", tip, &mut self.battle_ui.attacker_filter, shown, &items) {
                 attacker = Some(if p == NO_UNIT { String::new() } else { p });
             }

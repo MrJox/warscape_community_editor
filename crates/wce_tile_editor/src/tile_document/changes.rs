@@ -555,7 +555,10 @@ impl TileDocument {
 
     /// Whether a listed change can be put back, and if not why.
     pub fn change_revertible(item: &ChangeItem) -> Result<(), &'static str> {
-        if item.settings && item.attrs.iter().any(|a| a.old.is_none()) {
+        // A setting's or a container's revert puts back values only (the rest of a container is listed apart).
+        let values_only =
+            item.settings || matches!(item.type_.as_str(), "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH");
+        if item.kind == Kind::Changed && values_only && item.attrs.iter().any(|a| a.old.is_none()) {
             return Err("it has values the saved tile does not: they can't be taken away here");
         }
 
@@ -613,21 +616,10 @@ impl TileDocument {
                     }
                 }
 
-                // The saved text in its place (the same place among the others).
+                // The saved text in its place (the same place among the others; its values per variation, listed apart, stay).
                 Kind::Changed => {
                     let e = live.ok_or("it is no longer there")?;
-                    let p = self.tile().tscene().doc().elements()[e]
-                        .parent
-                        .and_then(|w| self.tile().tscene().doc().elements()[w].parent)
-                        .ok_or("no layer")?;
-                    let path = item.path.clone().unwrap_or_default();
-                    let put = self.tscene_mut().insert_element_text(p, item.old_text.as_deref().ok_or("no saved text")?)?;
-                    let here = element_at(self.tile().tscene().doc(), &path).ok_or("it is no longer there")?;
-                    self.tscene_mut().move_element(put, p, Some(here))?;
-                    let mut after = path;
-                    *after.last_mut().ok_or("no place")? += 1;
-                    let old = element_at(self.tile().tscene().doc(), &after).ok_or("it is no longer there")?;
-                    self.tscene_mut().remove(old)?;
+                    self.tscene_mut().replace_element_text(e, item.old_text.as_deref().ok_or("no saved text")?)?;
                 }
             }
 
@@ -858,7 +850,7 @@ impl Tile {
                 let (x0, y0, x1, y1) = (bx * bs, by * bs, (bx + 1) * bs, (by + 1) * bs);
                 let has = |dx: i64, dy: i64| {
                     let (x, y) = (i64::from(bx) + dx, i64::from(by) + dy);
-                    x >= 0 && y >= 0 && set.contains(&((y as u32) * bw + x as u32))
+                    x >= 0 && y >= 0 && x < i64::from(bw) && set.contains(&((y as u32) * bw + x as u32))
                 };
                 if !has(0, -1) {
                     edge(&mut o, (x0, y0), (x1, y0));
