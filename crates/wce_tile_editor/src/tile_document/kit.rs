@@ -694,12 +694,4 @@ impl TileDocument {
     pub fn trees_outside_exclusions(&self) -> Vec<usize> {
         wce_tile::vegetation::trees_outside_exclusions(self.tile().tscene())
     }
-
-    /// The warning about them, if there are any.
-    pub fn exclusion_warning(&self) -> Option<String> {
-        let n = self.trees_outside_exclusions().len();
-        (n != 0).then(|| {
-            format!("{n} manual tree(s) are outside every vegetation exclusion polygon: the game leaves them out (Tile panel > Problems)")
-        })
-    }
 }

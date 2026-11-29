@@ -337,8 +337,8 @@ tiles with the same pieces none. Not checked in game.
 
 Bridges, as before:
 
-The same *Check platforms* button of the Tile panel's Problems section (`check_platforms`, the bridges' part `check_bridges`;
-`tile_document/bridges.rs`, its overlay in the tool's `bridge_check.rs`). It gathers the platforms of the tile's `bridge` buildings and of the roads' generated bridges, and of the buildings and
+The same platform check, part of the check pass of the Tile panel's Problems section (`Tile::check_platforms`, the bridges' part `check_bridges`;
+`tile_document/bridges.rs`, its overlay in the tool's `problems_panel.rs`). It gathers the platforms of the tile's `bridge` buildings and of the roads' generated bridges, and of the buildings and
 walls around them, in the world at the states their pieces show, and applies the rules above: ground links along plain collision outline
 edges (corner for corner, the ground within the snap tolerance), joints along reversed edges. A bridge is its platforms joined together;
 its ways off are its ground links and its joints to other buildings' platforms, grouped by side (closer than a third of its length, at

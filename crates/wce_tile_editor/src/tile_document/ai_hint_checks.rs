@@ -1,6 +1,6 @@
 //! The tile's AI hints as Attila's engine reads them (docs/re/battle_ai.md): what it drops when the battle loads, what it loads and never
-//! uses, the approach and deployment lines no army can use, and the fort perimeter the siege needs. Logged at every save (and on
-//! opening); the save still goes ahead.
+//! uses, the approach and deployment lines no army can use, and the fort perimeter the siege needs. Part of the check pass
+//! (`checks.rs`).
 //!
 //! Scene units (x, z) throughout; the markers the game reads hold half of them.
 
@@ -287,21 +287,6 @@ impl TileDocument {
         // Without a tile database entry the size is a guess: not checked.
         let bounds = t.project.info.found.then(|| ([0.0, 0.0], [t.extent_x() * u, t.extent_z() * u]));
         check(&hints, &zones, bounds, siege)
-    }
-
-    /// Logs the AI hint report (each problem a warning, the no-effect note as info); the warning a save's message starts with, if any.
-    pub fn log_ai_hints(&self) -> Option<String> {
-        let r = self.ai_hint_report();
-        let title = self.tile().title();
-        for p in &r.problems {
-            wce_foundation::log::warn(format!("{title}: AI hint: {}", p.text));
-        }
-
-        if let Some(n) = r.no_effect_note() {
-            wce_foundation::log::info(format!("{title}: {n}"));
-        }
-
-        (!r.problems.is_empty()).then(|| format!("{} AI hint problem(s), see the log", r.problems.len()))
     }
 }
 

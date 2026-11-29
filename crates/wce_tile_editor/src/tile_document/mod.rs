@@ -19,6 +19,7 @@ mod baked_river;
 pub mod biomes;
 pub mod brush;
 pub mod building_splines;
+pub mod checks;
 mod collapse;
 mod columns;
 mod commands;
@@ -919,6 +920,10 @@ pub struct TileDocument {
 
     /// A river's shore variation being dragged in the Inspector (`river_point_shores.rs`): applied when the drag ends.
     pub(crate) shore_var_draft: Option<(usize, river_point_shores::ShoreVariation)>,
+
+    /// The last check pass (`checks.rs`), and the map context's neighbour river ends it checks the seams against.
+    pub(crate) check_report: Option<checks::CheckReport>,
+    pub(crate) neighbour_ends: Option<Vec<river_links::NeighbourEnd>>,
 }
 
 /// What saving a stage does: it writes what the stage holds (a prefab), not the tile under it. Returns what it saved.
@@ -1242,6 +1247,8 @@ impl TileDocument {
             move_batch: None,
             profile_cache: std::cell::RefCell::new(None),
             shore_var_draft: None,
+            check_report: None,
+            neighbour_ends: None,
         }
     }
 
