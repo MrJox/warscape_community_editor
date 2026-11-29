@@ -52,7 +52,7 @@ impl TileTool {
 
             if begin_chip_popup("techviews") {
                 self.draw_tech_popup(e, id);
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
         }
 

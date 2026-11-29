@@ -75,7 +75,7 @@ impl TileTool {
 
             if begin_chip_popup("groundviews") {
                 self.draw_ground_popup(e, id);
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
         }
 

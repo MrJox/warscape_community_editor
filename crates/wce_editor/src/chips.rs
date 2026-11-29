@@ -17,17 +17,158 @@ const POPUP_GAP: f32 = 4.0;
 const POPUP_MARGIN: f32 = 8.0;
 
 /// [`gui::begin_popup`] for the chip drawn last: the popup hangs from the pill every frame, so that it follows the pill when the window or the
-/// layout changes, on the side of the pill the window has room on, and never longer than that room.
+/// layout changes, on the side of the pill the window has room on, and never longer than that room. It can be pinned (see
+/// [`begin_chip_popup_at`]); end it with [`end_chip_popup`].
 pub fn begin_chip_popup(id: &str) -> bool {
     let (lo, hi) = gui::item_rect();
     let display = gui::io().DisplaySize;
     let right = (lo.x + hi.x) * 0.5 > display.x * 0.5;
     let below = (lo.y + hi.y) * 0.5 < display.y * 0.5;
     let at = gui::v2(if right { hi.x } else { lo.x }, if below { hi.y + POPUP_GAP } else { lo.y - POPUP_GAP });
-    gui::set_next_window_pos(at, gui::COND_ALWAYS, gui::v2(if right { 1.0 } else { 0.0 }, if below { 0.0 } else { 1.0 }));
+    begin_chip_popup_at(id, at, gui::v2(if right { 1.0 } else { 0.0 }, if below { 0.0 } else { 1.0 }))
+}
+
+/// A chip's popup at `at` (`pivot`: which of its corners is there), never longer than the window has room for. A pin at its top right keeps
+/// it open: a pinned popup is drawn as a plain window at the same place, which an outside click does not close and which leaves the
+/// viewport its clicks and strokes (a popup closes on any click outside, and blocks the viewport while open); the pin again goes back to a
+/// popup, its chip closes it. The pinned popups are kept in the settings (`[tools.chips] pinned`). End it with [`end_chip_popup`].
+pub fn begin_chip_popup_at(id: &str, at: gui::Vec2, pivot: gui::Vec2) -> bool {
+    let display = gui::io().DisplaySize;
+    let below = pivot.y < 0.5;
     let room = if below { display.y - at.y } else { at.y } - POPUP_MARGIN;
-    gui::set_next_window_size_max(gui::v2(display.x - 2.0 * POPUP_MARGIN, room.max(80.0)));
-    gui::begin_popup(id)
+    let place = || {
+        gui::set_next_window_pos(at, gui::COND_ALWAYS, pivot);
+        gui::set_next_window_size_max(gui::v2(display.x - 2.0 * POPUP_MARGIN, room.max(80.0)));
+    };
+
+    if pinned(id) {
+        // Its chip was clicked (that opens the popup): unpinned and closed.
+        if gui::is_popup_open(id) {
+            set_pinned(id, false);
+            REOPEN.with(|r| r.borrow_mut().take());
+            if gui::begin_popup(id) {
+                gui::close_current_popup();
+                gui::end_popup();
+            }
+
+            return false;
+        }
+
+        place();
+        let flags = gui::WINDOW_NO_TITLE_BAR
+            | gui::WINDOW_NO_RESIZE
+            | gui::WINDOW_NO_MOVE
+            | gui::WINDOW_ALWAYS_AUTO_RESIZE
+            | gui::WINDOW_NO_SAVED_SETTINGS
+            | gui::WINDOW_NO_DOCKING
+            | gui::WINDOW_NO_COLLAPSE;
+        gui::begin(&format!("##pinned{id}"), None, flags);
+        DRAWN.with(|d| d.borrow_mut().push(true));
+        if pin_button(id, true) {
+            set_pinned(id, false);
+        }
+
+        return true;
+    }
+
+    // Unpinned from its window last frame: it goes on as a popup.
+    if REOPEN.with(|r| r.borrow_mut().take_if(|r| r == id).is_some()) {
+        gui::open_popup(id);
+    }
+
+    place();
+    if !gui::begin_popup(id) {
+        return false;
+    }
+
+    DRAWN.with(|d| d.borrow_mut().push(false));
+    if pin_button(id, false) {
+        set_pinned(id, true);
+        gui::close_current_popup();
+    }
+
+    true
+}
+
+/// Ends a chip's popup begun (true) with [`begin_chip_popup`] or [`begin_chip_popup_at`].
+pub fn end_chip_popup() {
+    if DRAWN.with(|d| d.borrow_mut().pop()).unwrap_or(false) {
+        gui::end();
+    } else {
+        gui::end_popup();
+    }
+}
+
+/// The pin at the popup's top right, over its first row (the cursor goes back where it was): true when clicked.
+fn pin_button(id: &str, on: bool) -> bool {
+    let start = gui::cursor_screen_pos();
+    let icon = if on { icons::PIN_OFF } else { icons::PIN };
+    let width = gui::button_width(icon);
+    let right = start.x + gui::content_region_avail().x;
+    gui::set_cursor_screen_pos(gui::v2((right - width).max(start.x + 80.0), start.y));
+    if on {
+        let h = theme::palette().highlight;
+        gui::push_style_color(gui::COL_TEXT, gui::v4(h[0], h[1], h[2], h[3]));
+    }
+
+    gui::push_style_color(gui::COL_BUTTON, gui::v4(0.0, 0.0, 0.0, 0.0));
+    let clicked = gui::small_button(&format!("{icon}##pin{id}"));
+    gui::pop_style_color(if on { 2 } else { 1 });
+    if gui::is_item_hovered() {
+        gui::set_tooltip(if on {
+            "Pinned: stays open while you work in the viewport. Click: unpin (its chip closes it)"
+        } else {
+            "Pin: keep this open while you work in the viewport"
+        });
+    }
+
+    gui::set_cursor_screen_pos(start);
+    clicked
+}
+
+/// Whether the chip popup `id` is pinned.
+pub fn pinned(id: &str) -> bool {
+    PINNED.with(|p| p.borrow().iter().any(|x| x == id))
+}
+
+/// Pins or unpins the chip popup `id` (written to the settings the next frame); one unpinned goes on as a popup.
+pub fn set_pinned(id: &str, on: bool) {
+    PINNED.with(|p| {
+        let mut p = p.borrow_mut();
+        if on && !p.iter().any(|x| x == id) {
+            p.push(id.to_owned());
+        } else if !on {
+            p.retain(|x| x != id);
+        }
+    });
+    if !on {
+        REOPEN.with(|r| *r.borrow_mut() = Some(id.to_owned()));
+    }
+
+    PINS_CHANGED.with(|c| c.set(true));
+}
+
+/// The chips' settings (`[tools.chips]`).
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+struct ChipSettings {
+    /// The pinned chip popups' ids.
+    pinned: Vec<String>,
+}
+
+const SETTINGS_ID: &str = "chips";
+
+/// Reads the pinned popups from the settings the first time, and writes them when they changed.
+fn sync_pins(e: &mut Editor) {
+    if !PINS_READ.with(|r| r.replace(true)) {
+        let s: ChipSettings = e.tool_settings(SETTINGS_ID);
+        PINNED.with(|p| *p.borrow_mut() = s.pinned);
+    }
+
+    if PINS_CHANGED.with(|c| c.replace(false)) {
+        let pinned = PINNED.with(|p| p.borrow().clone());
+        e.update_tool_settings(SETTINGS_ID, |s: &mut ChipSettings| s.pinned = pinned);
+    }
 }
 
 /// A bar between two groups of chips in a pill, in line with them.
@@ -42,6 +183,15 @@ pub fn chip_separator() {
 thread_local! {
     /// The chip clicked last (its popup is the one open, if any): a click on it while blocked closes the popup rather than opening it again.
     static LAST_CHIP: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) };
+    /// The pinned chip popups.
+    static PINNED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Whether the pins were read from the settings, and whether they changed since they were written.
+    static PINS_READ: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static PINS_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A popup unpinned from its window, to open as a popup the next frame.
+    static REOPEN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    /// The chip popups begun and not ended: true for one drawn as a pinned window.
+    static DRAWN: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// A chip: an icon that is all of its pill (`gui::begin_pill`), lit while `on`; true when clicked.
@@ -81,6 +231,7 @@ pub fn chip(on: bool, icon: &str, id: &str, tip: &str) -> bool {
 /// The chips at the top right of the image (`origin`, `size`), beside the compass when the row (the tool's chips too) fits, under it
 /// otherwise.
 pub(crate) fn draw(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+    sync_pins(e);
     let vp = &e.viewport;
     let row = vp.chips_width + if vp.tool_chips_width > 0.0 { 4.0 + vp.tool_chips_width } else { 0.0 };
     let compass_right = origin.x + size.x * 0.5 + (size.x - 16.0).min(360.0) * 0.5;
@@ -226,7 +377,7 @@ fn draw_camera_chip(e: &mut Editor) {
     gui::checkbox("Edge scrolling##camerachip", &mut e.viewport.edge_scroll);
 
     e.with_active_tool(|t, e| t.camera_chip(e));
-    gui::end_popup();
+    end_chip_popup();
 }
 
 fn draw_snap_chip(e: &mut Editor) {
@@ -263,5 +414,5 @@ fn draw_snap_chip(e: &mut Editor) {
     }
 
     e.with_active_tool(|t, e| t.snap_chip(e));
-    gui::end_popup();
+    end_chip_popup();
 }

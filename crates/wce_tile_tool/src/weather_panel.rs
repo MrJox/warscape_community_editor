@@ -676,7 +676,7 @@ impl WeatherUi {
             }
         }
 
-        gui::end_popup();
+        wce_editor::chips::end_chip_popup();
         picked
     }
 
@@ -743,7 +743,7 @@ impl WeatherUi {
                     gui::end_disabled();
                 }
 
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
         }
 
@@ -802,7 +802,7 @@ impl WeatherUi {
                 );
             }
 
-            gui::end_popup();
+            wce_editor::chips::end_chip_popup();
         }
 
         let file = e.weather_preview().map(str::to_owned);
@@ -816,7 +816,7 @@ impl WeatherUi {
 
         if begin_chip_popup("chipweatherfile") {
             self.draw_files_popup(e);
-            gui::end_popup();
+            wce_editor::chips::end_chip_popup();
         }
 
         if let Some(f) = file {

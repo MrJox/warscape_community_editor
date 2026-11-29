@@ -576,7 +576,7 @@ impl MinimapUi {
                     }
                 }
 
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
 
             gui::same_line_touching();
@@ -601,7 +601,7 @@ impl MinimapUi {
             over |= gui::is_item_hovered();
             if begin_chip_popup("minimapoverlays") {
                 self.draw_overlays();
-                gui::end_popup();
+                wce_editor::chips::end_chip_popup();
             }
         }
 

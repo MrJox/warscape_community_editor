@@ -268,7 +268,7 @@ impl UnitTool {
                         gui::end_disabled();
                     }
 
-                    gui::end_popup();
+                    wce_editor::chips::end_chip_popup();
                 }
             }
         }
@@ -287,7 +287,7 @@ impl UnitTool {
                 changed = Some(c);
             }
 
-            gui::end_popup();
+            wce_editor::chips::end_chip_popup();
         }
 
         if let Some(f) = &file {
