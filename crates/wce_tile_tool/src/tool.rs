@@ -6652,7 +6652,9 @@ impl Tool for TileTool {
         }
 
         e.pending_focus = Some("Tile".to_owned());
-        Ok(Box::new(self.make_document(e, project)?))
+        let mut doc = self.make_document(e, project)?;
+        self.check_on_open(&mut doc);
+        Ok(Box::new(doc))
     }
 
     /// The tile opened from its copy (in the kit's layout, with its entry), saving where the tile did: its first Save writes every file
@@ -6674,6 +6676,7 @@ impl Tool for TileTool {
         self.restoring = false;
         let mut doc = doc?;
         doc.set_restored(meta.target.clone());
+        self.check_on_open(&mut doc);
         e.pending_focus = Some("Tile".to_owned());
         Ok(Some(Box::new(doc)))
     }

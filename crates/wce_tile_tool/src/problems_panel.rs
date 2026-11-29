@@ -1,5 +1,5 @@
-//! The Tile panel's Problems section: the check pass's report (`TileDocument::run_checks`, `tile_document/checks.rs`), made at every
-//! save and by its Check button, never while editing. A row's click selects what it is about (or picks the link); the rivers' fixes;
+//! The Tile panel's Problems section: the check pass's report (`TileDocument::run_checks`, `tile_document/checks.rs`), made when the
+//! tile opens, at every save and by its Check button, never while editing. A row's click selects what it is about (or picks the link); the rivers' fixes;
 //! the platform check's edges in the viewport.
 
 use std::sync::Arc;
@@ -16,7 +16,7 @@ use wce_tile_editor::tile_document::{BridgeEdge, TileDocument, item_of};
 use crate::tool::{RIVER_SNAP_TIP, SELECT_AND_FRAME_TIP, TileTool};
 
 /// What Check does (its tooltip).
-const CHECK_TIP: &str = "Checks the tile as the export and the game take it, as every save does: TEd's scene integrity checks, the tile's \
+const CHECK_TIP: &str = "Checks the tile as the export and the game take it, as opening it and every save do: TEd's scene integrity checks, the tile's \
      links, the rivers against their link targets (and the neighbours' in a map context), the manual trees BOB leaves out, the bridges and \
      wall walks as the game links them, and the AI hints as Attila's battles read them. The list is kept until the next check: after an \
      edit it is out of date, not made again.";
@@ -103,8 +103,19 @@ impl TileTool {
         self.neighbour_ends_for = Some(key);
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let ends = self.neighbour_river_ends(d);
-        if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
-            d.set_neighbour_river_ends(ends);
+        let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else { return };
+        let seams = ends.is_some();
+        d.set_neighbour_river_ends(ends);
+        // The map context came after the opening's pass: the report, still current, takes the seams too (not logged again).
+        if seams && !d.checks_stale() && d.check_report().is_some_and(|r| !r.seams) {
+            d.run_checks();
+        }
+    }
+
+    /// The pass on a tile just opened, so that its problems show at once: logged, their count in the status line.
+    pub(crate) fn check_on_open(&mut self, d: &mut TileDocument) {
+        if let Some(w) = d.run_and_log_checks() {
+            self.status = if self.status.is_empty() { w } else { format!("{}; {w}", self.status) };
         }
     }
 
@@ -141,7 +152,7 @@ impl TileTool {
 
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let Some(r) = d.check_report() else {
-            gui::text_disabled("Not checked yet: Check, or save the tile.");
+            gui::text_disabled("Not checked: Check, or save the tile.");
             return;
         };
 

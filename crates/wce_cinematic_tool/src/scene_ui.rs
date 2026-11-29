@@ -950,15 +950,14 @@ impl SceneUi {
                 for_track(&mut q, clip.id, track_id, |t| t.content = content);
                 d.push_merged("key", q, 0x4B45_5900 | 1);
                 self.key_gesture = true;
-                if let (Some(t), Some(tr)) = (new_t, d.project().clip(clip.id).and_then(|c| c.tracks.iter().find(|t| t.id == track_id))) {
-                    if let Some(i) = crate::keys::index_at(&tr.content, list, t, index)
-                        && i != index
-                    {
-                        let moved = KeyRef { track: track_id, list, index: i };
-                        self.tl.selected.retain(|s| *s != k);
-                        self.tl.selected.push(moved.clone());
-                        self.key = Some(moved);
-                    }
+                if let (Some(t), Some(tr)) = (new_t, d.project().clip(clip.id).and_then(|c| c.tracks.iter().find(|t| t.id == track_id)))
+                    && let Some(i) = crate::keys::index_at(&tr.content, list, t, index)
+                    && i != index
+                {
+                    let moved = KeyRef { track: track_id, list, index: i };
+                    self.tl.selected.retain(|s| *s != k);
+                    self.tl.selected.push(moved.clone());
+                    self.key = Some(moved);
                 }
             }
         }
