@@ -1,42 +1,27 @@
-//! Placement (landscape / freeform, snapping, the off-terrain report), the Inspector's values, and the problems.
+//! Placement (landscape / freeform, snapping, the off-terrain report), the Inspector's values, and the check pass.
 
 use super::*;
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
-        "tile_problems",
-        "tile_problems",
-        "log what the game would leave out of the open tile: the manual trees outside every vegetation exclusion polygon",
-        |e, _| {
-            let Some(d) = document(e) else { return no_tile() };
-            let trees = d.trees_outside_exclusions();
-            let shown = trees
-                .iter()
-                .take(10)
-                .map(|&t| {
-                    let p = d.tile().world_position(t);
-                    format!("{t} ({:.1}, {:.1})", p.x, p.z)
-                })
-                .collect::<Vec<_>>();
-            ok(format!(
-                "{} manual tree(s) outside every vegetation exclusion polygon{}{}",
-                trees.len(),
-                if shown.is_empty() { "" } else { ": " },
-                shown.join(", ")
-            ))
-        },
-    );
-
-    c.add(
-        "tile_ai_hints",
-        "tile_ai_hints",
-        "log the open tile's AI hint problems as Attila's battles read them (dropped on load, unusable approach lines, the fort perimeter, ...) and the hints with no effect",
-        |e, _| {
-            let Some(d) = document(e) else { return no_tile() };
-            let r = d.ai_hint_report();
-            let mut lines: Vec<String> = r.problems.iter().map(|p| p.text.clone()).collect();
-            lines.extend(r.no_effect_note());
-            ok(format!("{} AI hint problem(s){}{}", r.problems.len(), if lines.is_empty() { "" } else { "\n" }, lines.join("\n")))
+        "tile_check",
+        "tile_check [n]",
+        "run the check pass on the open tile, as a save and the Problems section's Check do (integrity, links, rivers, trees, platforms, AI hints): each problem logged and listed; with n, test that there are that many",
+        |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
+            with_tile(e, |t, e| {
+                t.status = t.run_checks(e, id);
+                let Some(r) = e.docs.find_as::<TileDocument>(id).and_then(|d| d.check_report()) else { return no_tile() };
+                let mut lines: Vec<String> = r.problems.iter().map(|p| format!("{}: {}", p.kind.label(), p.message)).collect();
+                lines.extend(r.notes.iter().map(|n| format!("note: {n}")));
+                let msg = format!("{} problem(s){}{}", r.problems.len(), if lines.is_empty() { "" } else { "
+" }, lines.join("
+"));
+                match a.first().and_then(|v| v.parse::<usize>().ok()) {
+                    Some(n) if n != r.problems.len() => fail(msg),
+                    _ => ok(msg),
+                }
+            })
         },
     );
 

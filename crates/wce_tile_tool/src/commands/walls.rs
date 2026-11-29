@@ -297,13 +297,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("check_platforms", "check_platforms", "check the tile's bridges and wall walks as the game links them: the bridges units cannot get onto or cross, the walls whose walkways meet but do not join (the Problems section's Check platforms)", |e, _| {
-        with_tile(e, |t, e| {
-            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
-            let msg = t.run_bridge_check(e, id);
-            let (problems, summary) = t.bridge_check.as_ref().map(|(_, r)| (r.problems.iter().map(|p| p.message.clone()).collect::<Vec<_>>().join("; "), r.summary.join("; "))).unwrap_or_default();
-            ok(if problems.is_empty() { format!("{msg} [{summary}]") } else { format!("{msg}: {problems} [{summary}]") })
-        })
+    c.add("check_platforms", "check_platforms", "check the tile's bridges and wall walks as the game links them (the check pass's platform part, with its counts and each bridge's summary): the bridges units cannot get onto or cross, the walls whose walkways meet but do not join", |e, _| {
+        let Some(d) = document(e) else { return no_tile() };
+        let r = d.tile_mut().check_platforms();
+        let gaps = r.problems.iter().filter(|p| p.message.starts_with("walls ")).count();
+        let msg = format!("{} bridge(s), {} that units cannot cross; {} wall building(s), {} joint(s), {gaps} break(s) in the wall walks", r.bridges, r.problems.len() - gaps, r.walls, r.wall_joints);
+        let problems = r.problems.iter().map(|p| p.message.clone()).collect::<Vec<_>>().join("; ");
+        let summary = r.summary.join("; ");
+        ok(if problems.is_empty() { format!("{msg} [{summary}]") } else { format!("{msg}: {problems} [{summary}]") })
     });
 
     c.add(

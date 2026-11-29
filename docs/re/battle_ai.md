@@ -204,4 +204,5 @@ menu entries with spaces in their names; whether the command line can set them w
 
 ## In the editor
 
-A tile's save logs what of the above its AI hints break (docs/editor.md, "AI hint checks"; `tile_document/ai_hint_checks.rs`).
+The check pass (every save, and the Problems section's Check) reports what of the above a tile's AI hints break (docs/editor.md, "AI hint
+checks"; `tile_document/ai_hint_checks.rs`).

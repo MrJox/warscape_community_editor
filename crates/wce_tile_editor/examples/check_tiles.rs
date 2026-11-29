@@ -1,7 +1,8 @@
-//! The AI hint checks a save logs (`tile_document::ai_hint_checks`, docs/re/battle_ai.md) over many tiles: per tile its problems, then a
-//! count of each kind of problem and of the hints with no effect.
+//! The check pass a save runs (`tile_document::checks`) over many tiles: per tile its problems, then a count of each kind of problem
+//! and of the AI hints with no effect (docs/re/battle_ai.md). The platforms are checked without the kit's building tables: the bridges
+//! without a logic file are a note.
 //!
-//!   cargo run --release -p wce_tile_editor --example ai_hint_check -- <tile folder>... [--quiet]
+//!   cargo run --release -p wce_tile_editor --example check_tiles -- <tile folder>... [--quiet]
 //!
 //! A tile folder is a variation's (holding tile.ted, or tile.wce) or any folder above: every one under it is taken. `--quiet` prints the
 //! totals only.
@@ -26,13 +27,12 @@ fn tiles(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// A problem's kind: its text after the hint's name and place.
-fn kind(text: &str) -> String {
+/// A problem's kind: its check and its text after the element's name and place.
+fn kind(label: &str, text: &str) -> String {
     let what = text.rsplit_once(": ").map_or(text, |(_, w)| w);
-    let ty = text.split_whitespace().next().unwrap_or_default();
-    // The numbers in it (a midpoint, a count) differ per hint.
+    // The numbers in it (a midpoint, a count) differ per element.
     let what: String = what.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect();
-    format!("{ty}: {what}")
+    format!("{label}: {what}")
 }
 
 fn main() -> Result<(), String> {
@@ -40,7 +40,7 @@ fn main() -> Result<(), String> {
     let quiet = args.iter().any(|a| a == "--quiet");
     let dirs: Vec<&String> = args.iter().filter(|a| *a != "--quiet").collect();
     if dirs.is_empty() {
-        return Err("usage: ai_hint_check <tile folder>... [--quiet]".to_owned());
+        return Err("usage: check_tiles <tile folder>... [--quiet]".to_owned());
     }
 
     let mut list = vec![];
@@ -61,8 +61,13 @@ fn main() -> Result<(), String> {
             }
         };
 
-        let doc = TileDocument::new(project, None);
-        let r = doc.ai_hint_report();
+        let mut doc = TileDocument::new(project, None);
+        for (k, n) in doc.ai_hint_report().no_effect {
+            *no_effect.entry(k).or_default() += n;
+        }
+
+        doc.run_checks();
+        let r = doc.check_report().expect("just checked");
         with_problems += usize::from(!r.problems.is_empty());
         if !quiet && !r.problems.is_empty() {
             let t = doc.tile();
@@ -70,14 +75,10 @@ fn main() -> Result<(), String> {
         }
 
         for p in &r.problems {
-            *kinds.entry(kind(&p.text)).or_default() += 1;
+            *kinds.entry(kind(p.kind.label(), &p.message)).or_default() += 1;
             if !quiet {
-                println!("{name}: {}", p.text);
+                println!("{name}: {}: {}", p.kind.label(), p.message);
             }
-        }
-
-        for (k, n) in &r.no_effect {
-            *no_effect.entry(k.clone()).or_default() += n;
         }
     }
 
@@ -86,7 +87,7 @@ fn main() -> Result<(), String> {
         println!("  {n:5}  {k}");
     }
 
-    println!("no effect:");
+    println!("AI hints with no effect:");
     for (k, n) in &no_effect {
         println!("  {n:5}  {k}");
     }

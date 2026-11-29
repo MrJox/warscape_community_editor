@@ -22,8 +22,8 @@ When a tile is saved or exported, write a short error to the log for each broken
 - the main capture point in no area;
 - walls, separators and no-go regions not closing the ring.
 
-These are only log lines: the save still goes ahead. The natural place is next to the vegetation problems, which a save already puts at
-the front of its message (docs/editor.md, "Problems").
+These are only problems: the save still goes ahead. The natural place is the check pass (`tile_document/checks.rs`), as one more check
+(docs/editor.md, "Problems").
 
 ## Autosave
 

@@ -122,7 +122,7 @@ pub(crate) const PAINT_WATER_TIP: &str = "Paints the water ground types from the
     The defaults come from the kit's river tiles (painted shallow water 0.2 .. 1.25 m deep, deep water 4.4 .. 5.7 m, quartiles). One undo step.";
 
 /// What Snap river ends to link targets does (its tooltip).
-static RIVER_SNAP_TIP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+pub(crate) static RIVER_SNAP_TIP: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     format!(
         "Moves every river end at the tile's edge whose cell the tile offers as a river link: level with the cell's centre along the edge, and \
      {} m past the edge unless it is past it already (as the kit's rivers end, so that the neighbour's river meets it). The ends' handles move \
@@ -138,7 +138,7 @@ const FREEFORM_TINT_TIP: &str = "View filter: lays a blue tint over every freefo
      instead of following the terrain), to tell them from the landscape ones. Only the viewport shows it; the tile and the game do not change.";
 
 /// A row of a list of items (the Problems, the off-terrain report): what its click does.
-const SELECT_AND_FRAME_TIP: &str = "Click: selects it and frames it in the viewport.";
+pub(crate) const SELECT_AND_FRAME_TIP: &str = "Click: selects it and frames it in the viewport.";
 
 pub const MODE_NAMES: [&str; 11] =
     ["select", "raise", "lower", "smooth", "flatten", "level", "noise", "stamp", "paint", "ground", "smooth_textures"];
@@ -336,7 +336,7 @@ pub struct TileTool {
     /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
     pub(crate) tree: SceneTree,
 
-    /// The Problems panel's lists (worked out once the tile is still) and the off-terrain report.
+    /// The off-terrain report (the Problems are the document's check pass, `problems_panel.rs`).
     pub(crate) checks: Checks,
 
     /// The vegetation sets: the list, the one painted with, the new set being named.
@@ -672,9 +672,11 @@ pub struct TileTool {
     /// The biome presets (`create_panel::biome_presets`), read on first use.
     pub(crate) biome_presets: Option<Arc<Vec<wce_tile::biomes::Biome>>>,
 
-    /// The last bridge check (`Tile::check_bridges`), for the tile and the edit it was made at; whether the viewport shows its edges.
-    pub(crate) bridge_check: Option<((DocumentId, u64, u64), wce_tile_editor::tile_document::BridgeReport)>,
+    /// Whether the viewport shows the check pass's platform edges (`problems_panel.rs`).
     pub(crate) bridge_overlay: bool,
+
+    /// The tile and map context frame the document's neighbour river ends were made for (`feed_neighbour_ends`).
+    pub(crate) neighbour_ends_for: Option<(DocumentId, usize)>,
 
     /// The next open takes a kit's tile as it is in the kit, not its project (Import from Assembly Kit).
     pub(crate) open_kit_copy: bool,
@@ -890,18 +892,8 @@ pub(crate) struct SceneTree {
     pub(crate) begin_rename_next: bool,
 }
 
-/// The Problems panel's lists (worked out once the tile is still) and the off-terrain report.
+/// The off-terrain report of the Tile panel's Debug section.
 pub(crate) struct Checks {
-    /// The Problems section's trees, and the (tile, history, structure) they were found for.
-    problems: Option<((DocumentId, u64, u64), Arc<Vec<usize>>)>,
-
-    /// The rivers against the link targets (`TileDocument::river_link_problems`), for the same stamp.
-    rivers: Option<((DocumentId, u64, u64), Arc<Vec<wce_tile_editor::tile_document::river_links::RiverProblem>>)>,
-    links: Option<((DocumentId, u64, u64), Arc<Vec<wce_tile::link_checks::LinkProblem>>)>,
-    integrity: Option<((DocumentId, u64, u64), Arc<Vec<(usize, String)>>)>,
-
-    /// The tile's state the Problems are behind, and since when (`gui::time`): they are made again once it has stayed so a moment.
-    wait: Option<((DocumentId, u64, u64), f64)>,
     // The off-terrain report of the Tile panel.
     off_tol: f32,
     off_list: Vec<OffTerrain>,
@@ -911,17 +903,7 @@ pub(crate) struct Checks {
 
 impl Default for Checks {
     fn default() -> Self {
-        Self {
-            problems: None,
-            rivers: None,
-            links: None,
-            integrity: None,
-            wait: None,
-            off_tol: 0.5,
-            off_list: vec![],
-            off_doc_version: None,
-            off_doc: 0,
-        }
+        Self { off_tol: 0.5, off_list: vec![], off_doc_version: None, off_doc: 0 }
     }
 }
 
@@ -1086,7 +1068,7 @@ impl Default for TileTool {
             area_brush: Default::default(),
             biomes: Default::default(),
             snap_outlines: Default::default(),
-            bridge_check: None,
+            neighbour_ends_for: None,
             bridge_overlay: true,
             open_kit_copy: false,
             road_damage_draft: None,
@@ -2419,7 +2401,7 @@ impl TileTool {
         let mut o = Overlay { depth_test: false, pickable: false, ..Default::default() };
         let t = d.tile();
         self.flip_overlay(t, &selected(e), &mut o);
-        self.bridge_overlay(d, &mut o);
+        self.platform_overlay(d, &mut o);
         self.angle_overlay(e, t, &mut o);
         let gold = overlay_colour(1.0, 0.85, 0.2, 1.0);
         let veg = self.placing == Some(Placing::Draft)
@@ -3583,219 +3565,6 @@ impl TileTool {
             // Only sideways: the angle, the distance and the height stay as they were, so that going along an edge the view doesn't jump.
             let y = e.viewport.camera().target.y;
             e.viewport.controller().move_pivot(Float3::new(cx, y, cz));
-        }
-    }
-
-    /// Problems: what the export or the game will not take. The manual trees outside every vegetation exclusion polygon (BOB leaves them
-    /// out), counted again after each edit; a click selects one and frames it.
-    fn draw_problems_section(&mut self, e: &mut Editor, id: DocumentId) {
-        let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
-        // Made again once the tile has stayed as it is for a moment: a drag or a brush stroke changes it every frame, and the analyses (every
-        // tree against every polygon, the links, TEd's integrity checks) ran each frame of it, the header closed or not. Meanwhile the count
-        // is the one from before. The first time, at once.
-        let stamp = (id, d.history().version(), d.tile().structure_version());
-        let now = gui::time();
-        if self.checks.wait.is_none_or(|(s, _)| s != stamp) {
-            self.checks.wait = Some((stamp, now));
-        }
-
-        let settled = self.checks.wait.is_some_and(|(_, since)| now - since >= 0.3);
-        let first = self.checks.problems.as_ref().is_none_or(|(s, _)| s.0 != id);
-        if self.checks.problems.as_ref().is_none_or(|(s, _)| *s != stamp) && (settled || first) {
-            self.checks.problems = Some((stamp, Arc::new(d.trees_outside_exclusions())));
-            let mut rivers = d.river_link_problems();
-            rivers.extend(d.river_water_problems());
-            // In a map context: the rivers against the neighbours' at the seams.
-            if let Some(ends) = self.neighbour_river_ends(d) {
-                rivers.extend(d.river_seam_problems(&ends));
-            }
-
-            self.checks.rivers = Some((stamp, Arc::new(rivers)));
-            self.checks.links = Some((stamp, Arc::new(d.link_problems())));
-            self.checks.integrity = Some((stamp, Arc::new(d.tile().integrity_errors())));
-        }
-
-        // Shared, not copied each frame.
-        let trees = self.checks.problems.as_ref().map(|(_, t)| t.clone()).unwrap_or_default();
-        let rivers = self.checks.rivers.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
-        let links = self.checks.links.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
-        let integrity = self.checks.integrity.as_ref().map(|(_, r)| r.clone()).unwrap_or_default();
-        let bridges = self.bridge_check.as_ref().filter(|(s, _)| s.0 == id).map_or(0, |(_, r)| r.problems.len());
-        let n = trees.len() + rivers.len() + links.len() + integrity.len() + bridges;
-        let title =
-            if n == 0 { "Problems (none)###problems".to_owned() } else { format!("{}  Problems ({n})###problems", icons::TRIANGLE_ALERT) };
-        if !gui::collapsing_header(&title, 0) {
-            return;
-        }
-
-        if self.draw_bridge_check(e, id, stamp) {
-            return;
-        }
-
-        if n == 0 {
-            gui::text_disabled(
-                "Nothing the game would leave out, the rivers meet their link targets, and the links are as the kit makes them.",
-            );
-            return;
-        }
-
-        // TEd's scene integrity errors (its Integrity errors dialog: error, type, name); a click selects the instance and frames it.
-        if !integrity.is_empty() {
-            gui::text_wrapped(&format!("{} scene integrity error(s), TEd's checks (it lists them when it saves):", integrity.len()));
-            let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
-            let mut pick_one = None;
-            for (i, (el, msg)) in integrity.iter().enumerate() {
-                let sc = d.tile().tscene();
-                let (ty, name) = (sc.type_of(*el).to_owned(), sc.name(*el));
-                if gui::selectable(&format!("{}  {msg}   [{ty} '{name}']##integ{i}", icons::TRIANGLE_ALERT), false, 0) {
-                    pick_one = Some(*el);
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(SELECT_AND_FRAME_TIP);
-                }
-            }
-
-            gui::separator();
-            if let Some(el) = pick_one {
-                e.selection.set(SourceRef { doc: id, item: wce_tile_editor::tile_document::item_of(el) });
-                let _ = wce_editor_core::command_registry::CommandRegistry::run(e, "focus");
-                return;
-            }
-        }
-
-        // The links: a click picks the link in the Tile links section.
-        if !links.is_empty() {
-            gui::text_wrapped(&format!(
-                "{} link problem(s): the tile's links (Tile links) as the game would not use them, or as the kit never makes them.",
-                links.len()
-            ));
-            for (i, p) in links.iter().enumerate() {
-                if gui::selectable(&format!("{}  {}##link{i}", icons::ROUTE, p.message), false, 0) {
-                    self.link_pick = Some((p.target, p.index));
-                    self.status = "picked in the Tile panel's Tile links".to_owned();
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("Click: picks this link in the Tile links section.");
-                }
-            }
-
-            gui::separator();
-        }
-
-        let mut pick = None;
-        if !rivers.is_empty() {
-            gui::text_wrapped(&format!(
-                "{} river link problem(s): the rivers must end just past the edge, level with the centre of the cells the tile offers as river links, for the neighbours' rivers to meet them.",
-                rivers.len()
-            ));
-            let mut fix = None;
-            for (i, p) in rivers.iter().enumerate() {
-                if gui::selectable(&format!("{}  {}##river{i}", icons::WAVES, p.message), false, 0) {
-                    pick = p.elem;
-                }
-
-                if p.elem.is_some() && gui::is_item_hovered() {
-                    gui::set_tooltip(SELECT_AND_FRAME_TIP);
-                }
-
-                if let Some(f) = &p.fix {
-                    use wce_tile_editor::tile_document::river_links::RiverFix;
-                    let (label, tip) = match f {
-                        RiverFix::AddLink { .. } => (
-                            "Add river link",
-                            "Adds a river link at this cell: a target and the rule that the tile past the edge is a river's too, as the kit's river tiles have them (Tile links).",
-                        ),
-                        RiverFix::DrawFrom { .. } => (
-                            "Draw river from here",
-                            "Starts drawing a river from this link: its first point where a river's end goes, snapped to it.",
-                        ),
-                        RiverFix::MatchNeighbour { .. } => (
-                            "Match neighbour",
-                            "Moves the river's end along the edge to the neighbour's river, at its water height and width.",
-                        ),
-                        RiverFix::LakeLevel { .. } => (
-                            "Lower to its shore",
-                            "Puts the lake's water just under the lowest ground of its outline, so that it stays inside it.",
-                        ),
-                        RiverFix::CutBed { .. } => (
-                            "Cut its bed",
-                            "The river cuts its bed along its line (the Inspector's River bed): the ground over its water goes.",
-                        ),
-                    };
-                    gui::same_line();
-                    if gui::small_button(&format!("{label}##riverfix{i}")) {
-                        fix = Some(f.clone());
-                    }
-
-                    if gui::is_item_hovered() {
-                        gui::set_tooltip(tip);
-                    }
-                }
-            }
-
-            if let Some(f) = fix {
-                self.apply_river_fix(e, id, f);
-                return;
-            }
-
-            if gui::button("Snap river ends to link targets") {
-                let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
-                self.status = match d.snap_river_ends() {
-                    Ok(0) => "no river end at a target cell needed moving".to_owned(),
-                    Ok(k) => format!("{k} river end(s) snapped to their link targets"),
-                    Err(why) => why,
-                };
-
-                return;
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(&RIVER_SNAP_TIP);
-            }
-
-            if trees.is_empty() {
-                if let Some(el) = pick {
-                    e.selection.set(SourceRef { doc: id, item: wce_tile_editor::tile_document::item_of(el) });
-                    let _ = wce_editor_core::command_registry::CommandRegistry::run(e, "focus");
-                }
-
-                return;
-            }
-
-            gui::separator();
-        }
-
-        let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
-
-        gui::text_wrapped(&format!(
-            "{} manual tree(s) are outside every vegetation exclusion polygon: the game leaves them out. Put them inside one (or draw one around them).",
-            trees.len()
-        ));
-        let sc = d.tile().tscene();
-        for &el in trees.iter().take(200) {
-            let p = d.tile().world_position(el);
-            if gui::selectable(
-                &format!("{}  {}  ({:.0}, {:.0})##problem{el}", icons::TREE_PINE, sc.get(el, "key").unwrap_or_default(), p.x, p.z),
-                false,
-                0,
-            ) {
-                pick = Some(el);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(SELECT_AND_FRAME_TIP);
-            }
-        }
-
-        if trees.len() > 200 {
-            gui::text_disabled(&format!("... {} more", trees.len() - 200));
-        }
-
-        if let Some(el) = pick {
-            e.selection.set(SourceRef { doc: id, item: wce_tile_editor::tile_document::item_of(el) });
-            let _ = wce_editor_core::command_registry::CommandRegistry::run(e, "focus");
         }
     }
 
@@ -5859,6 +5628,9 @@ impl Tool for TileTool {
             return;
         };
 
+        // The neighbours' rivers for the check pass at a save.
+        self.feed_neighbour_ends(e, id);
+
         // A new tile: frame it, and light it with its weather.
         if self.camera_set_for != id {
             self.camera_set_for = id;
@@ -6974,13 +6746,6 @@ impl TileTool {
 
         doc.set_projects_root(Some(projects));
         doc.set_colour_kit(self.battle_database_roots(e));
-
-        if let Some(w) = doc.exclusion_warning() {
-            log::error(format!("{}: {w}", doc.title()));
-        }
-
-        // The AI hints the game drops or cannot use (docs/re/battle_ai.md), each a warning in the log.
-        let _ = doc.log_ai_hints();
 
         let settings = e.tool_settings::<TileSettings>(SETTINGS_ID);
         doc.tile_mut().display_mut().show_sea = settings.show_sea;
