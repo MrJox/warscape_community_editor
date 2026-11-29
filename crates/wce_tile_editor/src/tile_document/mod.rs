@@ -144,6 +144,9 @@ pub enum BrushKind {
     /// Steps the ground into terraces `BrushSettings::terrace_step_m` high, `terrace_sharpness` sharp (`HeightField::terrace`).
     Terrace,
 
+    /// Pinches the ground towards the stroke's line (`BrushSettings::stroke_dir`), creasing it by `pinch_crease` (`HeightField::pinch`).
+    Pinch,
+
     /// Paints a blend map channel (4 * group + variation of the entry's TEXTURE_GROUPs).
     Paint(u8),
 
@@ -191,6 +194,16 @@ pub struct BrushSettings {
     pub terrace_step_m: f32,
     pub terrace_sharpness: f32,
 
+    /// The pinch brush's crease along its line, a share of its strength: positive raises a ridge, negative cuts a gully, 0 only pinches.
+    pub pinch_crease: f32,
+
+    /// The pinch brush spreads instead (Ctrl), its crease the other way.
+    pub pinch_spread: bool,
+
+    /// The stroke's direction at this dab (world x, z; any length), from the dab before it: the pinch brush's line. `None` at a stroke's
+    /// first dab.
+    pub stroke_dir: Option<[f32; 2]>,
+
     /// What the paint brush does (normal, TEd's Auto-Flange or Rock-painting).
     pub paint_mode: PaintMode,
 }
@@ -213,6 +226,9 @@ impl Default for BrushSettings {
             stamp_height_m: 5.0,
             terrace_step_m: 2.0,
             terrace_sharpness: 0.8,
+            pinch_crease: 0.0,
+            pinch_spread: false,
+            stroke_dir: None,
         }
     }
 }

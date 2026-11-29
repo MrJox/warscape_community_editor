@@ -36,6 +36,7 @@ impl SavedBrush {
             stamp_height_m: b.stamp_height_m,
             terrace_step_m: b.terrace_step_m,
             terrace_sharpness: b.terrace_sharpness,
+            pinch_crease: b.pinch_crease,
             curve: curve.clone(),
             image: image.clone(),
         }
@@ -53,6 +54,7 @@ impl SavedBrush {
             stamp_height_m: self.stamp_height_m,
             terrace_step_m: self.terrace_step_m,
             terrace_sharpness: self.terrace_sharpness,
+            pinch_crease: self.pinch_crease,
             image_angle: self.image.angle,
             ..BrushSettings::default()
         };

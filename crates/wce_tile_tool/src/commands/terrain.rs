@@ -29,6 +29,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         })
     });
 
+    c.add("brush_pinch", "brush_pinch <crease -1..1>", "the Pinch brush's crease along its line", |e, a| {
+        let Some(v) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_pinch <crease -1..1>") };
+        with_tile(e, |t, _| {
+            t.brush.pinch_crease = v.clamp(-1.0, 1.0);
+            ok("")
+        })
+    });
+
     c.add("brush_terrace", "brush_terrace <step m> [sharpness 0-1]", "the Terrace brush's step and sharpness", |e, a| {
         let Some(step) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_terrace <step m> [sharpness 0-1]") };
         with_tile(e, |t, _| {
@@ -49,10 +57,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         })
     });
 
-    c.add("paint", "paint raise|lower|smooth|flatten|level|noise|stamp|terrace <x m> <z m> <steps> [open]", "a brush stroke at a point of the tile (one undo entry); open: the stroke goes on (as while the mouse is held), the next call without it ends it", |e, a| {
+    c.add("paint", "paint raise|lower|smooth|flatten|level|noise|stamp|terrace|pinch <x m> <z m> <steps> [open]", "a brush stroke at a point of the tile (one undo entry); open: the stroke goes on (as while the mouse is held), the next call without it ends it", |e, a| {
         with_doc(e, |t, e| {
             let parsed = (a.len() >= 4).then(|| Some((number(&a[1])?, number(&a[2])?, number(&a[3])?))).flatten();
-            let Some((x, z, n)) = parsed else { return fail("usage: paint raise|lower|smooth|flatten|level|noise|stamp|terrace <x m> <z m> <steps>") };
+            let Some((x, z, n)) = parsed else { return fail("usage: paint raise|lower|smooth|flatten|level|noise|stamp|terrace|pinch <x m> <z m> <steps>") };
             let kind = match a[0].as_str() {
                 "raise" => BrushKind::Raise,
                 "lower" => BrushKind::Lower,
@@ -62,6 +70,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 "noise" => BrushKind::Noise,
                 "stamp" => BrushKind::Stamp,
                 "terrace" => BrushKind::Terrace,
+                "pinch" => BrushKind::Pinch,
                 other => return fail(format!("unknown brush '{other}'")),
             };
 

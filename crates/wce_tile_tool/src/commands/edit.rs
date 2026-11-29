@@ -13,11 +13,13 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "tile_mode",
-        "tile_mode select|raise|lower|smooth|flatten|level|noise|stamp|paint|ground|smooth_textures",
+        "tile_mode select|raise|lower|smooth|flatten|level|noise|stamp|paint|ground|smooth_textures|terrace|pinch",
         "what the left mouse button does in the viewport",
         |e, a| {
             let Some(name) = a.first() else {
-                return fail("usage: tile_mode select|raise|lower|smooth|flatten|level|noise|stamp|paint|ground|smooth_textures");
+                return fail(
+                    "usage: tile_mode select|raise|lower|smooth|flatten|level|noise|stamp|paint|ground|smooth_textures|terrace|pinch",
+                );
             };
             let Some(i) = MODE_NAMES.iter().position(|m| m == name) else { return fail(format!("unknown mode '{name}'")) };
             with_tile(e, |t, _| {

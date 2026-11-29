@@ -109,6 +109,9 @@ pub enum TileMode {
 
     /// Steps the ground into terraces (a sculpt brush; last, so that the modes' numbers before it stay).
     Terrace,
+
+    /// Pinches the ground towards the stroke's line (a sculpt brush).
+    Pinch,
 }
 
 /// A building key's category.
@@ -143,9 +146,9 @@ const FREEFORM_TINT_TIP: &str = "View filter: lays a blue tint over every freefo
 /// A row of a list of items (the Problems, the off-terrain report): what its click does.
 pub(crate) const SELECT_AND_FRAME_TIP: &str = "Click: selects it and frames it in the viewport.";
 
-pub const MODE_NAMES: [&str; 12] =
-    ["select", "raise", "lower", "smooth", "flatten", "level", "noise", "stamp", "paint", "ground", "smooth_textures", "terrace"];
-const MODES: [TileMode; 12] = [
+pub const MODE_NAMES: [&str; 13] =
+    ["select", "raise", "lower", "smooth", "flatten", "level", "noise", "stamp", "paint", "ground", "smooth_textures", "terrace", "pinch"];
+const MODES: [TileMode; 13] = [
     TileMode::Select,
     TileMode::Raise,
     TileMode::Lower,
@@ -158,6 +161,7 @@ const MODES: [TileMode; 12] = [
     TileMode::Ground,
     TileMode::SmoothTextures,
     TileMode::Terrace,
+    TileMode::Pinch,
 ];
 
 impl TileMode {
@@ -188,6 +192,7 @@ impl TileMode {
             Self::Noise => Some(BrushKind::Noise),
             Self::Stamp => Some(BrushKind::Stamp),
             Self::Terrace => Some(BrushKind::Terrace),
+            Self::Pinch => Some(BrushKind::Pinch),
         }
     }
 }
@@ -469,6 +474,9 @@ pub struct TileTool {
     /// The blend channel the paint brush lays (4 * group + variation), and whether the stroke going on erases (Ctrl: paints channel 0).
     pub(crate) paint_channel: u8,
     pub(crate) paint_erase: bool,
+
+    /// The stroke's direction at the dab being laid (world x, z), from the one before it: the pinch brush's line; `None` at a press.
+    pub(crate) stroke_dir: Option<[f32; 2]>,
 
     /// While Shift is held with a sculpt brush: the brush Smooth stands in for (`shift_smooth`).
     pub(crate) shift_smoothing: Option<TileMode>,
@@ -1014,6 +1022,7 @@ impl Default for TileTool {
             paint_channel: 0,
             paint_erase: false,
             shift_smoothing: None,
+            stroke_dir: None,
             ground_type: 1,
             view_before_ground: None,
             curve: None,
@@ -1289,6 +1298,8 @@ impl TileTool {
     /// brush's filters are its own).
     pub(crate) fn stroke_brush(&self) -> BrushSettings {
         let mut b = self.brush.clone();
+        b.stroke_dir = self.stroke_dir;
+        b.pinch_spread = self.paint_erase && self.mode == TileMode::Pinch;
         if self.mode == TileMode::SmoothTextures {
             b.paint_mode = wce_tile::blend_field::PaintMode::Smooth;
             b.filter = None;
@@ -5128,6 +5139,7 @@ impl TileTool {
 
                 self.gesture = Some(Gesture::TerrainStroke);
                 self.last_stroke_end = Some((id, self.cursor));
+                self.stroke_dir = None;
                 d.brush_step(kind, self.cursor.x, self.cursor.z, self.stroke_brush(), dt);
 
                 // A stamp is one click.
@@ -5300,6 +5312,14 @@ impl TileTool {
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
                 self.turn_image_brush();
                 if let (true, Some(kind)) = (self.terrain_hit, self.brush_kind()) {
+                    // The direction from the dab before (kept while the mouse has not moved).
+                    if let Some((_, last)) = self.last_stroke_end.filter(|&(doc, _)| doc == id) {
+                        let dir = [self.cursor.x - last.x, self.cursor.z - last.z];
+                        if dir[0].hypot(dir[1]) > 1e-3 {
+                            self.stroke_dir = Some(dir);
+                        }
+                    }
+
                     d.brush_step(kind, self.cursor.x, self.cursor.z, self.stroke_brush(), dt);
                     self.last_stroke_end = Some((id, self.cursor));
                 }
