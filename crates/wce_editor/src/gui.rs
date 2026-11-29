@@ -486,6 +486,19 @@ pub fn small_button(label: &str) -> bool {
     call!(sys::igSmallButton(c.as_ptr()))
 }
 
+/// The editor's reset button: the undo-arrow icon as a small button, greyed out while `at_default`, with `tip` as its tooltip (also
+/// while greyed out). True when clicked. `id` keeps it apart from the window's other resets.
+pub fn reset_button(id: &str, at_default: bool, tip: &str) -> bool {
+    begin_disabled(at_default);
+    let clicked = small_button(&format!("{}##reset{id}", crate::icons::UNDO_2));
+    end_disabled();
+    if is_item_hovered_allow_disabled() {
+        set_tooltip(tip);
+    }
+
+    clicked
+}
+
 pub fn invisible_button(id: &str, size: Vec2, flags: i32) -> bool {
     let c = cs(id);
     call!(sys::igInvisibleButton(c.as_ptr(), size, flags))
