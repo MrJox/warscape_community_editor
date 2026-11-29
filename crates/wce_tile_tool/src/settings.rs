@@ -252,6 +252,7 @@ pub struct SavedBrush {
     pub stamp_height_m: f32,
     pub terrace_step_m: f32,
     pub terrace_sharpness: f32,
+    pub pinch_crease: f32,
     pub curve: BrushCurve,
     pub image: ImageBrush,
 }
@@ -270,6 +271,7 @@ impl Default for SavedBrush {
             stamp_height_m: b.stamp_height_m,
             terrace_step_m: b.terrace_step_m,
             terrace_sharpness: b.terrace_sharpness,
+            pinch_crease: b.pinch_crease,
             curve: BrushCurve::default(),
             image: ImageBrush::default(),
         }

@@ -727,6 +727,7 @@ impl Command<Tile> for BrushStepCommand {
             BrushKind::Noise => "Noise",
             BrushKind::Stamp => "Stamp",
             BrushKind::Terrace => "Terrace",
+            BrushKind::Pinch => "Pinch",
             BrushKind::Paint(_) => return "Paint ground".to_owned(),
             BrushKind::Ground(_) => return "Paint ground types".to_owned(),
         };

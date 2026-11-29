@@ -489,6 +489,66 @@ impl HeightField {
         })
     }
 
+    /// Pinches the ground towards the line through the brush's centre along `dir` (pixels, any length; `None`: no line, nothing is pulled),
+    /// as a sculpting Pinch brush does: each sample takes the height from `amount` x its weight further from the line (from the samples
+    /// as they were before the dab), so what is under the line (a ridge, a gully) narrows and its sides steepen; a negative `amount`
+    /// spreads it instead. `lift` (field units) is added along the line, at the weight times how near the line the sample is: a ridge
+    /// (positive) or a gully (negative) creased in.
+    ///
+    /// # Errors
+    ///
+    /// No edit is open.
+    pub fn pinch(&mut self, b: &Brush, dir: Option<(f64, f64)>, amount: f64, lift: f64) -> Result<()> {
+        // The samples before the dab, a little wider than the brush (a pull reaches past its edge).
+        let m = (b.radius * 0.5).ceil() as i32 + 2;
+        let bx0 = ((b.cx - b.radius).floor() as i32 - m).max(0);
+        let bx1 = ((b.cx + b.radius).ceil() as i32 + m).min(self.w as i32 - 1);
+        let by0 = ((b.cy - b.radius).floor() as i32 - m).max(0);
+        let by1 = ((b.cy + b.radius).ceil() as i32 + m).min(self.h as i32 - 1);
+        if bx1 < bx0 || by1 < by0 {
+            return Ok(());
+        }
+
+        let bw = (bx1 - bx0 + 1) as usize;
+        let mut before = Vec::with_capacity(bw * (by1 - by0 + 1) as usize);
+        for y in by0..=by1 {
+            let row = y as usize * self.w as usize;
+            before.extend_from_slice(&self.v[row + bx0 as usize..=row + bx1 as usize]);
+        }
+
+        let at = |x: f64, y: f64| {
+            let x = x.clamp(f64::from(bx0), f64::from(bx1));
+            let y = y.clamp(f64::from(by0), f64::from(by1));
+            let (x0, y0) = (x.floor() as i32, y.floor() as i32);
+            let (x1, y1) = ((x0 + 1).min(bx1), (y0 + 1).min(by1));
+            let (fx, fy) = (x - f64::from(x0), y - f64::from(y0));
+            let v = |x: i32, y: i32| f64::from(before[(y - by0) as usize * bw + (x - bx0) as usize]);
+            let top = v(x0, y0) + (v(x1, y0) - v(x0, y0)) * fx;
+            let bottom = v(x0, y1) + (v(x1, y1) - v(x0, y1)) * fx;
+            top + (bottom - top) * fy
+        };
+
+        // The line's normal; a sample's signed distance from the line is along it.
+        let normal = dir.and_then(|(dx, dy)| {
+            let len = dx.hypot(dy);
+            (len > 1e-9).then(|| (-dy / len, dx / len))
+        });
+        let (cx, cy, r) = (b.cx, b.cy, b.radius);
+        self.apply(b, |_, x, y, w, cur| {
+            let (dx, dy) = (f64::from(x) - cx, f64::from(y) - cy);
+            let (h, near) = match normal {
+                Some((nx, ny)) => {
+                    let d = dx * nx + dy * ny;
+                    let k = (amount * w).clamp(-0.5, 0.5);
+                    (at(f64::from(x) + nx * d * k, f64::from(y) + ny * d * k), (1.0 - d.abs() / r).max(0.0))
+                }
+
+                None => (cur, (1.0 - dx.hypot(dy) / r).max(0.0)),
+            };
+            h + lift * w * near
+        })
+    }
+
     /// Flattens to the height at the brush centre.
     ///
     /// # Errors
@@ -676,6 +736,57 @@ pub(crate) fn quantize(m: f64, min_height: f64, scale: f64) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pinch_brush_narrows_a_ridge_under_its_line_and_creases_it() {
+        // A rounded ridge along y at x 20 (a bell 8 samples wide each side), 41 x 41.
+        let ridge = |x: u32| {
+            let d = (f64::from(x) - 20.0) / 8.0;
+            if d.abs() < 1.0 { 4.0 * (0.5 + 0.5 * (d * std::f64::consts::PI).cos()) } else { 0.0 }
+        };
+        let field = || {
+            let mut f = HeightField::flat(41, 41, 0.0);
+            f.begin_edit().unwrap();
+            for y in 0..41 {
+                for x in 0..41 {
+                    f.set_metres(x, y, ridge(x)).unwrap();
+                }
+            }
+
+            f
+        };
+
+        let b = Brush { cx: 20.0, cy: 20.0, radius: 15.0, strength: 1.0, falloff: 0.0, ..Default::default() };
+        let along = Some((0.0, 1.0));
+        let mut f = field();
+        f.pinch(&b, along, 0.4, 0.0).unwrap();
+        assert!((f.metres(20, 20) - 4.0).abs() < 1e-6, "the crest stays");
+        assert!(f.metres(24, 20) < ridge(24) - 0.3, "its side is nearer the line: lower ({} against {})", f.metres(24, 20), ridge(24));
+        assert!((0..41).all(|x| f.metres(x, 20) <= 4.0 + 1e-6 && f.metres(x, 20) >= -1e-6), "no new heights");
+
+        // Spreading widens it; a crease raises the line itself; no line, no pull.
+        let mut g = field();
+        g.pinch(&b, along, -0.4, 0.0).unwrap();
+        assert!(g.metres(24, 20) > ridge(24) + 0.1);
+        let mut h = field();
+        h.pinch(&b, along, 0.0, 1.0).unwrap();
+        assert!((h.metres(20, 20) - 5.0).abs() < 1e-6 && (h.metres(30, 20) - (ridge(30) + 1.0 / 3.0)).abs() < 1e-6);
+        // Dabs compound: a stroke's worth of gentle ones narrows it step by step, the crest kept.
+        let mut s = field();
+        for _ in 0..4 {
+            for y in (0..41).step_by(2) {
+                s.pinch(&Brush { cy: f64::from(y), ..b.clone() }, along, 0.01, 0.0).unwrap();
+            }
+        }
+
+        assert!((s.metres(20, 20) - 4.0).abs() < 1e-6);
+        let (now, was) = (s.metres(23, 20), ridge(23));
+        assert!(now < was - 0.2 && now > 0.5, "narrower, not gone: {now} against {was}");
+
+        let mut n = field();
+        n.pinch(&b, None, 0.4, 0.0).unwrap();
+        assert!((0..41).all(|x| (n.metres(x, 20) - ridge(x)).abs() < 1e-6));
+    }
 
     #[test]
     fn the_terrace_brush_steps_a_slope_into_treads_a_step_apart() {

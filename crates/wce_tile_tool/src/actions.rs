@@ -47,10 +47,22 @@ const FLANGE_THRESHOLD_TIP: &str = "The stroke weight (0..1) where the group tak
 
 /// The terrain modes in the toolbar (`TileMode` order after Select), their icons and tips.
 /// The brushes' names in the mode strip's flyouts, in `BRUSHES`' order.
-const BRUSH_NAMES: [&str; 11] =
-    ["Raise", "Lower", "Smooth", "Flatten", "Level", "Noise", "Stamp", "Ground textures", "Ground types", "Smooth textures", "Terrace"];
+const BRUSH_NAMES: [&str; 12] = [
+    "Raise",
+    "Lower",
+    "Smooth",
+    "Flatten",
+    "Level",
+    "Noise",
+    "Stamp",
+    "Ground textures",
+    "Ground types",
+    "Smooth textures",
+    "Terrace",
+    "Pinch",
+];
 
-const BRUSHES: [(&str, &str); 11] = [
+const BRUSHES: [(&str, &str); 12] = [
     (icons::ARROW_BIG_UP, "Raise the terrain"),
     (icons::ARROW_BIG_DOWN, "Lower the terrain"),
     (icons::WAVES, "Smooth the terrain: the heights under the brush move towards their average around (wider with a wider brush)"),
@@ -72,6 +84,11 @@ const BRUSHES: [(&str, &str); 11] = [
         icons::SIGNAL_HIGH,
         "Step the terrain into terraces: the ground under the brush goes towards a staircase of treads a step apart (vineyards, terraced \
          fields, a stepped town), more the longer you paint",
+    ),
+    (
+        icons::CHEVRONS_RIGHT_LEFT,
+        "Pinch the terrain towards the stroke's line: a ridge or a gully under it narrows and its sides steepen (sharp crests, \
+         riverbanks, gullies); its Crease raises or cuts along the line; Ctrl spreads instead",
     ),
 ];
 
@@ -99,7 +116,7 @@ impl TileTool {
 
         let prefab = self.profile == crate::tool::Profile::Prefab;
         // The sculpt brushes: Raise to Stamp, then Terrace (`BRUSHES`' order).
-        let sculpt: Vec<usize> = (0..7).chain([10]).collect();
+        let sculpt: Vec<usize> = (0..7).chain([10, 11]).collect();
         let paint: Vec<usize> = if prefab { vec![8] } else { vec![7, 9, 8] };
         gui::separator();
         for (name, icon, brushes) in [("Sculpt", icons::MOUNTAIN, sculpt), ("Paint", icons::BRUSH, paint)] {
@@ -348,6 +365,16 @@ impl TileTool {
             );
             gui::set_next_item_width(row.width);
             gui::slider_float("##terrace_sharpness", &mut self.brush.terrace_sharpness, 0.0, 1.0, "%.2f");
+        }
+
+        if self.mode == TileMode::Pinch {
+            let row = styled::row(
+                "Crease",
+                "Along the stroke's line, as a share of the strength: positive raises a ridge, negative cuts a gully, 0 only pinches. Ctrl \
+                 spreads instead, the crease the other way.",
+            );
+            gui::set_next_item_width(row.width);
+            gui::slider_float("##pinch_crease", &mut self.brush.pinch_crease, -1.0, 1.0, "%.2f");
         }
 
         if self.mode == TileMode::Noise {
@@ -966,5 +993,6 @@ fn mode_name(m: TileMode) -> &'static str {
         TileMode::Ground => "Ground types",
         TileMode::SmoothTextures => "Smooth textures",
         TileMode::Terrace => "Terrace",
+        TileMode::Pinch => "Pinch",
     }
 }

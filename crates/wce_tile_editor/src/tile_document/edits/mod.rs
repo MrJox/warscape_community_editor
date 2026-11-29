@@ -237,6 +237,9 @@ impl Tile {
 
         let p = &mut self.project;
         let (cx, cy, mpp, unit) = (p.pixel_x(f64::from(x)), p.pixel_z(f64::from(z)), p.mpp_x(), p.unit_scale);
+
+        // The stroke's direction in the height map's pixels (the pinch brush's line).
+        let dir = s.stroke_dir.map(|[dx, dz]| (p.pixel_x(f64::from(x + dx)) - cx, p.pixel_z(f64::from(z + dz)) - cy));
         let Some(hf) = &mut p.height else { return };
         if !self.stroke_open {
             let _ = hf.begin_edit();
@@ -294,6 +297,14 @@ impl Tile {
             BrushKind::Terrace => {
                 b.strength = soft;
                 hf.terrace(&b, f64::from(s.terrace_step_m) * unit, f64::from(s.terrace_sharpness))
+            }
+
+            BrushKind::Pinch => {
+                b.strength = 1.0;
+                let sign = if s.pinch_spread { -1.0 } else { 1.0 };
+                let lift = f64::from(s.pinch_crease * s.strength * dt) * unit * 0.25;
+                // A tenth of the brush's soft share a dab: dabs compound (each pulls from further out), so this narrows step by step.
+                hf.pinch(&b, dir, sign * soft * 0.1, sign * lift)
             }
 
             // `apply_paint`, `apply_ground`.

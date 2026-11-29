@@ -349,11 +349,14 @@ impl TileDocument {
 
         let dabs = dabs_along(&path, &radii);
         self.end_stroke();
-        for &(x, z, radius, y) in &dabs {
+        for (i, &(x, z, radius, y)) in dabs.iter().enumerate() {
             let mut s = BrushSettings { radius_m: radius.max(0.25) as f32, ..settings.clone() };
             if follow_height {
                 s.flatten_height = y;
             }
+
+            // The line's direction there (the pinch brush's): from the dab before, the first towards the next.
+            s.stroke_dir = dab_direction(&dabs, i);
 
             self.brush_step(kind, x, z, s, 0.05);
         }
@@ -375,8 +378,9 @@ impl TileDocument {
         }
 
         self.end_stroke();
+        let s = BrushSettings { stroke_dir: Some([x1 - x0, z1 - z0]), ..settings.clone() };
         for &(x, z, _, _) in &dabs {
-            self.brush_step(kind, x, z, settings.clone(), 0.05);
+            self.brush_step(kind, x, z, s.clone(), 0.05);
         }
 
         self.end_stroke();
@@ -391,6 +395,12 @@ impl TileDocument {
         self.tile_mut().end_stroke_edit();
         self.history.break_merge();
     }
+}
+
+/// The direction of a stroke at its `i`-th dab: from the dab before it (the first: towards the next); `None` for a lone dab.
+fn dab_direction(dabs: &[(f32, f32, f64, f32)], i: usize) -> Option<[f32; 2]> {
+    let (a, b) = if i > 0 { (dabs[i - 1], dabs[i]) } else { (dabs[0], *dabs.get(1)?) };
+    Some([b.0 - a.0, b.1 - a.1])
 }
 
 /// The dabs of a stroke along `path` (its radius at each point, `radii`): the first point, then one every quarter radius (x, z, radius,
