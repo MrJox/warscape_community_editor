@@ -767,8 +767,8 @@ impl Tile {
 }
 
 /// The exposure's colours: a position the attackers can hit from their zone, and one they can't.
-const EXPOSED: [f32; 3] = [1.0, 0.3, 0.55];
-const SHELTERED: [f32; 3] = [0.35, 0.6, 1.0];
+pub const EXPOSED: [f32; 3] = [1.0, 0.3, 0.55];
+pub const SHELTERED: [f32; 3] = [0.35, 0.6, 1.0];
 
 /// The firing positions as the defenders' shading starts from them: every [`DEFENCE_STEP`] along each line, those under a roof left out.
 fn defence_posts(g: &Grid, lines: &[FiringLine]) -> Vec<Post> {

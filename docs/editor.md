@@ -377,8 +377,8 @@ exposed, zone_stats}`; `tile_battle [defenders <unit>|off] [shade off|reach|sigh
 the sight grid and ballistics of the sight points, applied to the battle the tile is for. *Defenders*: the unit on the walls (the firing
 check's, `TileDisplay::firing_unit`) and a shading of the ground in front of the firing positions (`TileDisplay::defence_view`) by what they
 cover together, from a position every 4 m of each firing line (those under a roof left out), facing as the firing check has them:
-*Where they can't shoot* (`DefenceView::Reach`: green hit and seen, amber hit only by an arc, red in range of a position but hit by none:
-the dead ground where attackers are safe) or *Where they can't see* (`DefenceView::Sight`, within 500 m, no unit needed: red where nobody
+*Shading: Can't hit* (`DefenceView::Reach`: green hit and seen, amber hit only by an arc, red in range of a position but hit by none:
+the dead ground where attackers are safe) or *Can't see* (`DefenceView::Sight`, within 500 m, no unit needed: red where nobody
 on the walls sees a man standing, the blind approaches; amber heads only); worked out on every other cell, drawn as the sight points'
 areas are (the sight points' own views are not drawn meanwhile). *Attackers*: their unit that shoots (`TileDisplay::attack_unit`): every
 firing position (each 2 m) marked a little over its line, pink where that unit can land a shot on a man there from somewhere in the
@@ -388,7 +388,12 @@ against the other's: its area, its mean height against the tile's, the share of 
 tree's crown or a building), the share of the other zone a man in it sees (from about 64 points of it, within 1000 m), and its middle's
 distance to each capture point (in exported layers). All on the sight job's thread, with its grid; on `western_city_a` with
 `att_rom_sagittarii`: 0.7 s the reach shading (3 % of the ground in front is dead ground), 1.4 s the sight shading, the attackers' check
-and the zones under 0.2 s.
+and the zones under 0.2 s. The section is laid out as the sight point's Inspector rows are (`styled::inspector_row`; the helpers
+shared from `sight_ui.rs`): each side's *Unit*, what it *Shoots*, its *Positions* keyed by the colours they are drawn in (the firing
+check's classes; pink can be hit and blue can't, with the nearest shot's distance), *Shading* as segmented Off / Can't hit / Can't
+see and its *Ground* shares keyed by the shading's colours, the one *Arcs* setting (every check's and the sight points'), and the
+zones' *Compare* toggle with a table of the two zones side by side (Defenders, alliance 1; Attackers when there is one other alliance).
+The header shows swords while a check is on; `tile_battle` opens the section and scrolls to it.
 
 ## Prefab tool (`wce_tile_tool::PrefabTool`)
 

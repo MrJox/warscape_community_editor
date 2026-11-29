@@ -595,6 +595,9 @@ pub struct TileTool {
 
     /// The Tile panel's Battle checks is open (the unit tables are read for it), and its combos' filters.
     pub(crate) battle_open: bool,
+
+    /// `tile_battle` opens the section, once.
+    pub(crate) battle_reveal: bool,
     pub(crate) battle_ui: crate::battle_ui::BattleUi,
     pub(crate) bspline_ui: crate::building_spline_ui::BuildingSplineUi,
 
@@ -1061,6 +1064,7 @@ impl Default for TileTool {
             changes_reveal: false,
             changes_followers: false,
             battle_open: false,
+            battle_reveal: false,
             battle_ui: Default::default(),
             bspline_ui: Default::default(),
             river_ui: Default::default(),
