@@ -12,7 +12,7 @@ pub const SETTINGS_ID: &str = "tile";
 /// The fields about the game's files, kept per game: tiles, weathers and Create entries are one game's (the same tile path can be in two
 /// games), and so are the sea states (keys of the game's wind table), the packs written and Launch in game's armies (keys of its tables).
 pub const GAME_FIELDS: &[&str] =
-    &["sea_state", "weathers", "favourites", "recent", "create_favourites", "create_recent", "mod_packs", "launch_army"];
+    &["sea_state", "weathers", "views", "favourites", "recent", "create_favourites", "create_recent", "mod_packs", "launch_army"];
 
 /// The source of the game's exported tiles in a [`TileRef`] (the Tiles panel's "game packs").
 pub const PACKS_SOURCE: &str = "packs";
@@ -60,6 +60,9 @@ pub struct TileSettings {
 
     /// Each tile's weather, by the tile's folder (lower case, `/` separators).
     pub weathers: BTreeMap<String, TileWeather>,
+
+    /// Each tile's viewport settings (the ground views, Areas and building technology chips), by the tile's folder (`view_memory.rs`).
+    pub views: BTreeMap<String, crate::view_memory::TileView>,
 
     /// The tiles starred in the Tiles panel.
     pub favourites: Vec<TileRef>,
@@ -333,6 +336,7 @@ impl Default for TileSettings {
             polygon_type_fill: BTreeMap::new(),
             sea_state: String::new(),
             weathers: BTreeMap::new(),
+            views: BTreeMap::new(),
             favourites: vec![],
             recent: vec![],
             create_favourites: vec![],
