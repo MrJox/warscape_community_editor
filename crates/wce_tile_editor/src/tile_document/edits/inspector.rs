@@ -631,6 +631,16 @@ impl TileDocument {
             return;
         }
 
+        // A sight point whose unit shoots looks as far as its projectile goes, not its own range.
+        if tag == wce_tile::new_instances::SIGHT_POINT
+            && prop.attr == wce_tile::new_instances::SIGHT_RANGE
+            && let Some(p) =
+                self.tile().sight_missile(self.tile().tscene().get(e, wce_tile::new_instances::SIGHT_UNIT).unwrap_or_default().trim())
+        {
+            ins.text(field, label, &format!("{:.0}  (the unit's range)", p.range));
+            return;
+        }
+
         let gesture = base ^ (attr_hash(prop.attr) << 4) ^ 0x7;
         let prop = &self.tile().game_choices(prop);
         // A road's fence type: `fence` or its road type's named fences.

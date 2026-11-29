@@ -33,8 +33,27 @@ impl Row {
 
 /// A row with a label: the label (with its tooltip) in the label column, the cursor then in the value column.
 pub fn row(label: &str, tip: &str) -> Row {
+    row_at(label_width(), label, tip)
+}
+
+/// [`row`] lined up with the Inspector's property grid (its label column, `gui::label_column`), for a tool's rows below it.
+pub fn inspector_row(label: &str, tip: &str) -> Row {
+    row_at(grid_label_width(), label, tip)
+}
+
+/// [`toggle_row`] lined up with the Inspector's property grid.
+pub fn inspector_toggle_row(id: &str, label: &str, on: &mut bool, tip: &str) -> (Row, bool) {
+    toggle_row_at(grid_label_width(), id, label, on, tip)
+}
+
+/// The grid's label column from the cursor (`gui::label_column` counts from the window's edge, the padding included).
+fn grid_label_width() -> f32 {
+    gui::label_column() - gui::cursor_pos_x()
+}
+
+fn row_at(lw: f32, label: &str, tip: &str) -> Row {
     let start = gui::cursor_pos_x();
-    let (lw, avail) = (label_width(), gui::content_region_avail().x);
+    let avail = gui::content_region_avail().x;
     gui::align_text_to_frame_padding();
     gui::text_colored(theme::dim(), label);
     if !tip.is_empty() && gui::is_item_hovered() {
@@ -47,8 +66,12 @@ pub fn row(label: &str, tip: &str) -> Row {
 
 /// A row whose label is a check box (on or off); whether it was clicked.
 pub fn toggle_row(id: &str, label: &str, on: &mut bool, tip: &str) -> (Row, bool) {
+    toggle_row_at(label_width(), id, label, on, tip)
+}
+
+fn toggle_row_at(lw: f32, id: &str, label: &str, on: &mut bool, tip: &str) -> (Row, bool) {
     let start = gui::cursor_pos_x();
-    let (lw, avail) = (label_width(), gui::content_region_avail().x);
+    let avail = gui::content_region_avail().x;
     let clicked = toggle_chip(id, label, *on, lw - gui::item_spacing().x, tip);
     if clicked {
         *on = !*on;

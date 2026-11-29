@@ -305,8 +305,10 @@ shorter arm, 1 .. 25 m) with the angle beside it, the one being drawn included; 
 
 **Sight points (`WceSightPoint`; not TEd's):** the Create panel's References category places a point whose view of the tile is shaded on the ground:
 green where a man standing there is seen whole (from his shins, `wce_tile::sight::LOW_M` 0.3 m, to his head), amber where only his head shows, red where he
-is hidden, nothing past its range. Its rows: the eye's height over the ground under it (`sight_eye_height`, 1.7 m; the Inspector's presets on foot 1.7, mounted
-2.5, elephant 4), the men's height (`sight_target_height`, 1.8 m) and the range (`sight_range`, 500 m), all metres. A point on a wall or a roof stands on its
+is hidden, nothing past its range. Its rows: *Eye height* over the ground under it (`sight_eye_height`, 1.7 m; the *Line of sight* section's *Eye* presets on foot 1.7,
+mounted 2.5, elephant 4), *Men's height* (`sight_target_height`, 1.8 m) and *Range* (`sight_range`, 500 m; the unit's range instead, read only, while its
+unit shoots), all metres. The section below the grid (`sight_ui.rs`, rows lined up with the grid's: `styled::inspector_row`) has the presets, the
+*Unit*, what it *Shoots*, the *Arcs*, the *Ground* shares keyed by the shading's colours and the *Firing check*. A point on a wall or a roof stands on its
 top. The visible points' views are shaded as one (each cell as well as the best of them sees it); a hidden point drops out; the ground views chip's *Line of
 sight* (`TileDisplay::show_sight`, on) turns the shading off. What hides: the heights, the building pieces' tops (`ModelTop`, as the polygons' covers;
 procedural walls' previews too) and the trees drawn (the generated list and the static instances: a column over 0.7 of each model's width, from 0.3 m over its
@@ -327,8 +329,9 @@ picking one sets the eye to a man on foot or a rider) makes it show what that un
 `muzzle_velocity`, `gravity`; read with the references' `UnitCatalog`, `Missile`), green where a shot lands on a man's chest (`wce_tile::sight::AIM`, 0.55
 of his height) and he is seen, amber where a shot lands but he is not seen, red where nothing gets there; nothing under the minimum or past the range. A shot
 is a parabola at the muzzle velocity (`Projectile::arcs`, `Grid::arc_clear`), stopped by the ground, the buildings' tops and 8 m of foliage as a sight line
-is. *High arcs too* (`TileDisplay::sight_high_arc`, off) lets the high arc count, up to the projectile's highest elevation: Attila's archers allow 88 degrees,
-so with it on nearly everything in range is reached. *Check the firing positions with this unit* (`TileDisplay::firing_unit`, `tile_firing [<unit>|off]
+is. *Arcs: Low and high* (`TileDisplay::sight_high_arc`, Low) lets the high arc count, up to the projectile's highest elevation: Attila's archers allow 88
+degrees, so with it nearly everything in range is reached (a projectile that can't go over 45 degrees has no high arc on flat ground: the row says so).
+*Firing check* (`TileDisplay::firing_unit`, `tile_firing [<unit>|off]
 [arcs low|high] [worst n]`) looks at every firing position of the shown buildings and walls, the procedural walls' pieces too: the formation lines whose
 action shoots (`tech::FIRING_ACTIONS`: `LowWall`, `HighWall`, `Window`, the four `Crenel*`; `Overflow` rows wait), every 2 m along each, a man 1.7 m over
 the line (`FIRING_EYE`; ASSUMPTION: the line is at his feet), and how much of the ground within the range and 45 degrees either side of the line's facing
