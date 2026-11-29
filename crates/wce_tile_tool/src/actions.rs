@@ -153,8 +153,14 @@ impl TileTool {
                     }
 
                     if gui::is_item_hovered() {
+                        // Its shortcut, when one is set (Settings > Shortcuts, "Tile: brushes").
+                        let key = crate::tool::BRUSH_SHORTCUTS
+                            .iter()
+                            .find(|(_, m)| *m == mode)
+                            .and_then(|(id, _)| wce_editor::shortcuts::label(id))
+                            .map_or_else(|| "no key (Settings > Shortcuts, Tile: brushes)".to_owned(), |k| format!("key {k}"));
                         gui::set_tooltip(&format!(
-                            "{}\nIts settings are in the Inspector; Esc goes back to selecting",
+                            "{}\nIts settings are in the Inspector; Esc goes back to selecting; {key}",
                             self.brush_tip(i, prefab)
                         ));
                     }
