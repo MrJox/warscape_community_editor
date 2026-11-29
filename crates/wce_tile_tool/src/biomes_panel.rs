@@ -102,7 +102,7 @@ impl TileTool {
             let row = styled::row("Radius", "The brush's radius (Ctrl + click to type)");
             let mut r = self.area_radius();
             gui::set_next_item_width(row.width);
-            if gui::slider_float("##radius", &mut r, 1.0, 100.0, "%.1f m") {
+            if crate::units::slider_m("##radius", &mut r, self.scene_unit, 2.0, 200.0, "%.1f m") {
                 self.area_brush.radius = r;
             }
         }

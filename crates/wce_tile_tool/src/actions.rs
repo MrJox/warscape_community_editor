@@ -15,6 +15,7 @@ use wce_tile_editor::tile_document::{GROUND_ERASE, Placement, elem_of};
 
 use crate::styled;
 use crate::tool::{TileMode, TileTool, document, document_id, primary, selected};
+use crate::units;
 
 /// What Level the ground along the selected line does (its tooltip).
 pub(crate) const LEVEL_ALONG_TIP: &str = "TEd's Spline Road: levels the ground under the selected line to the line's own height, as wide as the spline is at each point (a \
@@ -173,7 +174,8 @@ impl TileTool {
 
     /// The tile's snapping in the viewport's snap chip: of the grab (G), of the move gizmo and of the placing (to the grid, to points), and
     /// the turn of Ctrl+R / R.
-    pub(crate) fn draw_snap_settings(&mut self) {
+    /// (`u`: the game's metres in a scene unit, `units.rs`.)
+    pub(crate) fn draw_snap_settings(&mut self, u: f32) {
         gui::separator_text("Tile");
         if gui::is_item_hovered() {
             gui::set_tooltip(
@@ -195,41 +197,41 @@ impl TileTool {
         }
 
         gui::set_next_item_width(120.0);
-        gui::drag_float("grid (m)", &mut self.grid_m, 0.5, 0.5, 64.0, "%.3f");
+        units::drag_m("grid (m)", &mut self.grid_m, u, 0.5, 1.0, 128.0, "%.3f");
         if gui::is_item_hovered() {
-            gui::set_tooltip("The grid's step in metres (0.5 to 64).");
+            gui::set_tooltip("The grid's step in metres (1 to 128).");
         }
 
         gui::checkbox("snap to points", &mut self.snap_vertices);
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Snap to vertices: what is grabbed or placed goes onto the nearest instance, polygon point or building footprint corner within the tolerance (1.5 m when it is 0). Before the edges and the grid.",
+                "Snap to vertices: what is grabbed or placed goes onto the nearest instance, polygon point or building footprint corner within the tolerance (3 m when it is 0). Before the edges and the grid.",
             );
         }
 
         gui::checkbox("snap to edges", &mut self.snap_edges);
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "What is grabbed or placed goes onto the nearest polygon or line edge or building footprint side within the tolerance (1.5 m when it is 0), sliding along it. After the points, before the grid.",
+                "What is grabbed or placed goes onto the nearest polygon or line edge or building footprint side within the tolerance (3 m when it is 0), sliding along it. After the points, before the grid.",
             );
         }
 
         gui::checkbox("snap roads to road links", &mut self.snap_road_links);
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "A procedural road's point, drawn or dragged, goes onto the middle of a tile edge a road leaves by (the tile's road links: roads, roads_stone, roads_mountain), within 12 m or the tolerance, so it meets the next tile's road. The links show as rings while a road is drawn or selected. Before the other snapping.",
+                "A procedural road's point, drawn or dragged, goes onto the middle of a tile edge a road leaves by (the tile's road links: roads, roads_stone, roads_mountain), within 24 m or the tolerance, so it meets the next tile's road. The links show as rings while a road is drawn or selected. Before the other snapping.",
             );
         }
 
         gui::checkbox("snap rivers to river links", &mut self.snap_river_links);
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "A river's point, drawn or dragged, goes just past the middle of a river link's cell on the tile's edge (the tile's river and river_shallow targets), within 12 m or the tolerance; the river then takes the link's water height, width and direction, and the ground there is shaped as the game's export shapes it, so the river runs on into the next tile's. The links show as rings while a river is drawn or selected. Before the other snapping.",
+                "A river's point, drawn or dragged, goes just past the middle of a river link's cell on the tile's edge (the tile's river and river_shallow targets), within 24 m or the tolerance; the river then takes the link's water height, width and direction, and the ground there is shaped as the game's export shapes it, so the river runs on into the next tile's. The links show as rings while a river is drawn or selected. Before the other snapping.",
             );
         }
 
         gui::set_next_item_width(120.0);
-        gui::drag_float("tolerance (m)", &mut self.snap_tolerance, 0.05, 0.0, 32.0, "%.2f");
+        units::drag_m("tolerance (m)", &mut self.snap_tolerance, u, 0.05, 0.0, 64.0, "%.2f");
         if gui::is_item_hovered() {
             gui::set_tooltip(
                 "TEd's snap tolerance. 0: the grid always snaps. Above 0: an axis snaps only when it is this close to a grid line (a magnet), and points snap within it.",
@@ -252,8 +254,8 @@ impl TileTool {
     }
 
     /// The snap chip's tooltip: what of the tile's snapping is on.
-    pub(crate) fn snapping_summary(&self) -> Option<String> {
-        let grid = format!("the {} m grid", wce_formats::c_num::printf_g(f64::from(self.grid_m)));
+    pub(crate) fn snapping_summary(&self, u: f32) -> Option<String> {
+        let grid = format!("the {} m grid", wce_formats::c_num::printf_g(f64::from(self.grid_m * u)));
         let mut parts = vec![];
         if self.snap_vertices {
             parts.push("points".to_owned());
@@ -307,9 +309,11 @@ impl TileTool {
             return true;
         }
 
+        // Lengths shown in the game's metres (the brush keeps the scene's units: `units.rs`).
+        let u = d.tile().unit() as f32;
         let row = styled::row("Radius", "The brush's reach from its middle, metres (an image brush spans a square this far each way)");
         gui::set_next_item_width(row.width);
-        gui::slider_float("##radius", &mut self.brush.radius_m, 1.0, 120.0, "%.1f m");
+        units::slider_m("##radius", &mut self.brush.radius_m, u, 2.0, 240.0, "%.1f m");
 
         if self.mode == TileMode::Ground && prefab {
             // The footprint: painted or not.
@@ -336,13 +340,13 @@ impl TileTool {
         } else {
             let row = styled::row("Strength", "How fast the brush works: metres a second at its middle");
             gui::set_next_item_width(row.width);
-            gui::slider_float("##strength", &mut self.brush.strength, 0.5, 30.0, "%.1f");
+            units::slider_m("##strength", &mut self.brush.strength, u, 1.0, 60.0, "%.1f m/s");
         }
 
         if self.mode == TileMode::Flatten {
             let row = styled::row("Height", "The height the brush flattens to, metres");
             gui::set_next_item_width(row.width);
-            gui::drag_float("##flatten", &mut self.brush.flatten_height, 0.1, -1.0e6, 1.0e6, "%.2f m");
+            units::drag_m("##flatten", &mut self.brush.flatten_height, u, 0.1, -1.0e6, 1.0e6, "%.2f m");
         }
 
         if self.mode == TileMode::Stamp {
@@ -352,13 +356,13 @@ impl TileTool {
                  it is on, else the falloff.",
             );
             gui::set_next_item_width(row.width);
-            gui::drag_float("##stamp_height", &mut self.brush.stamp_height_m, 0.1, -500.0, 500.0, "%.2f m");
+            units::drag_m("##stamp_height", &mut self.brush.stamp_height_m, u, 0.1, -1000.0, 1000.0, "%.2f m");
         }
 
         if self.mode == TileMode::Terrace {
             let row = styled::row("Step", "How high each terrace is: the treads are this many metres apart in height.");
             gui::set_next_item_width(row.width);
-            gui::drag_float("##terrace_step", &mut self.brush.terrace_step_m, 0.05, 0.1, 100.0, "%.2f m");
+            units::drag_m("##terrace_step", &mut self.brush.terrace_step_m, u, 0.05, 0.2, 200.0, "%.2f m");
             let row = styled::row(
                 "Sharpness",
                 "1: flat treads and upright risers; lower, each riser slopes over more of the step; 0: a gentle wave through the steps.",
@@ -384,7 +388,7 @@ impl TileTool {
                  at the brush's middle.",
             );
             gui::set_next_item_width(row.width);
-            gui::slider_float("##noise_scale", &mut self.brush.noise_scale_m, 2.0, 200.0, "%.0f m");
+            units::slider_m("##noise_scale", &mut self.brush.noise_scale_m, u, 4.0, 400.0, "%.0f m");
         }
 
         let mut paint_whole = false;
@@ -443,7 +447,7 @@ impl TileTool {
         }
 
         if self.mode == TileMode::Paint {
-            self.paint_filter_rows();
+            self.paint_filter_rows(u);
         }
 
         // TEd's Spline Paint Stroke and Spline Road along the selected line; the cursor's place.
@@ -459,7 +463,9 @@ impl TileTool {
         );
         let level = styled::wide_button("Level the ground along the selected line", width, line.is_some(), LEVEL_ALONG_TIP);
         let cursor = if self.terrain_hit {
-            format!("{:.1}, {:.1}  height {:.2} m", self.cursor.x, self.cursor.z, d.tile().terrain_height(self.cursor.x, self.cursor.z))
+            let u = d.tile().unit() as f32;
+            let (x, z) = (self.cursor.x, self.cursor.z);
+            format!("{:.1}, {:.1}  height {:.2} m", x * u, z * u, d.tile().terrain_height(x, z) * u)
         } else {
             "-".to_owned()
         };
@@ -678,7 +684,7 @@ impl TileTool {
     }
 
     /// TEd's Blendmap Filters: the paint lands only on the heights and slopes in range.
-    fn paint_filter_rows(&mut self) {
+    fn paint_filter_rows(&mut self, u: f32) {
         gui::separator_text("Filters");
         let (row, _) =
             styled::toggle_row("fheight", "Height", &mut self.filter_height_on, "Paint only where the ground is between these heights");
@@ -686,10 +692,10 @@ impl TileTool {
             let half = (row.width - gui::item_spacing().x) * 0.5;
             let [mut lo, mut hi] = self.filter_height;
             gui::set_next_item_width(half);
-            gui::drag_float("##fh_lo", &mut lo, 0.1, -1000.0, 1000.0, "from %.1f m");
+            units::drag_m("##fh_lo", &mut lo, u, 0.1, -2000.0, 2000.0, "from %.1f m");
             gui::same_line();
             gui::set_next_item_width(half);
-            gui::drag_float("##fh_hi", &mut hi, 0.1, -1000.0, 1000.0, "to %.1f m");
+            units::drag_m("##fh_hi", &mut hi, u, 0.1, -2000.0, 2000.0, "to %.1f m");
             self.filter_height = if lo != self.filter_height[0] { [lo, hi.max(lo)] } else { [lo.min(hi), hi] };
         } else {
             gui::text_disabled("any height");

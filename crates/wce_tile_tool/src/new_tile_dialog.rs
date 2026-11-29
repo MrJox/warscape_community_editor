@@ -128,8 +128,9 @@ impl TileTool {
         let (w, h) = t.map_size();
         gui::text_disabled(&format!(
             "{} x {} m, maps of {w} x {h} pixels, blend_map.tif {}",
-            t.cells_x * 128,
-            t.cells_y * 128,
+            // A battle tile's cell: 128 scene units, 256 of the game's metres.
+            t.cells_x * 256,
+            t.cells_y * 256,
             size_text(t.blend_map_bytes())
         ));
         if !d.error.is_empty() {

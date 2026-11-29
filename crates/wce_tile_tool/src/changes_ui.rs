@@ -56,13 +56,13 @@ pub(crate) fn item_line(it: &ChangeItem) -> String {
     format!("{kind} {what}{held}{values}{layer}")
 }
 
-/// A ground region's line.
+/// A ground region's line, in the game's metres (`u`: in a scene unit, `units.rs`).
 #[must_use]
-pub(crate) fn ground_line(g: &GroundChange) -> String {
-    let [x0, z0, x1, z1] = g.rect_m;
+pub(crate) fn ground_line(g: &GroundChange, u: f32) -> String {
+    let [x0, z0, x1, z1] = g.rect_m.map(|v| v * u);
     let size = format!("{:.0} x {:.0} m at ({:.0}, {:.0})", x1 - x0, z1 - z0, (x0 + x1) * 0.5, (z0 + z1) * 0.5);
     match g.map {
-        MapKind::Height => format!("{}: {size}, up to {:.2} m", g.map.label(), g.amount),
+        MapKind::Height => format!("{}: {size}, up to {:.2} m", g.map.label(), g.amount * u),
         _ => format!("{}: {size}, {:.0} % of it", g.map.label(), g.amount * 100.0),
     }
 }
@@ -101,7 +101,7 @@ pub(crate) fn summary_line(r: &ChangesReport) -> String {
 
 /// The text `tile_changes` logs: the summary, then each change on a line (numbered as `tile_changes_revert` takes them).
 #[must_use]
-pub(crate) fn report_text(r: &ChangesReport) -> String {
+pub(crate) fn report_text(r: &ChangesReport, u: f32) -> String {
     let mut out = summary_line(r);
     for (k, it) in r.items.iter().enumerate() {
         out += &format!("\n  {k}: {}{}", item_line(it), if it.heights_only { " (heights only)" } else { "" });
@@ -111,7 +111,7 @@ pub(crate) fn report_text(r: &ChangesReport) -> String {
     }
 
     for (k, g) in r.ground.iter().enumerate() {
-        out += &format!("\n  {}: {}", r.items.len() + k, ground_line(g));
+        out += &format!("\n  {}: {}", r.items.len() + k, ground_line(g, u));
     }
 
     for n in &r.notes {
@@ -201,7 +201,7 @@ impl TileTool {
                 let k = shown[row];
                 let (colour, line, revertible) = match r.items.get(k) {
                     Some(it) => (kind_colour(it.kind), item_line(it), TileDocument::change_revertible(it)),
-                    None => (GROUND_COLOUR, ground_line(&r.ground[k - r.items.len()]), Ok(())),
+                    None => (GROUND_COLOUR, ground_line(&r.ground[k - r.items.len()], self.scene_unit), Ok(())),
                 };
                 gui::begin_disabled(!current || revertible.is_err());
                 if gui::small_button(&format!("{}##chg{k}", icons::UNDO_2)) {

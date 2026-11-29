@@ -262,7 +262,7 @@ impl TileTool {
         }
 
         if self.area_brush.paint {
-            self.area_radius_row();
+            self.area_radius_row(self.scene_unit);
         }
     }
 
@@ -273,11 +273,12 @@ impl TileTool {
         self.area_brush.reshape = false;
     }
 
-    fn area_radius_row(&mut self) {
+    /// (`u`: the game's metres in a scene unit, `units.rs`.)
+    fn area_radius_row(&mut self, u: f32) {
         let row = styled::row("Radius", "The brush's radius (Ctrl + click to type)");
         let mut r = self.area_radius();
         gui::set_next_item_width(row.width);
-        if gui::slider_float("##area_radius", &mut r, 1.0, 100.0, "%.1f m") {
+        if crate::units::slider_m("##area_radius", &mut r, u, 2.0, 200.0, "%.1f m") {
             self.area_brush.radius = r;
         }
     }
@@ -308,7 +309,7 @@ impl TileTool {
         }
 
         if self.area_brush.reshape {
-            self.area_radius_row();
+            self.area_radius_row(self.scene_unit);
         }
     }
 }

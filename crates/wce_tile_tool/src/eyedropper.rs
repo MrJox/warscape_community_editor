@@ -117,7 +117,7 @@ impl TileTool {
                     self.set_mode(TileMode::Flatten);
                 }
 
-                format!("Eyedropper: Flatten to {h:.2} m")
+                format!("Eyedropper: Flatten to {:.2} m", h * t.unit() as f32)
             }
         }
     }

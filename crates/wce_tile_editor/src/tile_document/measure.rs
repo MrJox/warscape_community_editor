@@ -27,12 +27,17 @@ impl Tile {
         self.polygon_world_points(elem).into_iter().map(|p| Float3::new(p.x, self.terrain_height(p.x, p.z), p.z)).collect()
     }
 
+    /// The points in the game's metres (the scene's units times the unit: half the game's metres on a battle tile), so that the
+    /// lengths are told in them; grades and angles are the same either way.
     fn measure_input(&self, elem: usize) -> Vec<[f64; 3]> {
-        self.measure_points(elem).iter().map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)]).collect()
+        let u = self.unit();
+        self.measure_points(elem).iter().map(|p| [f64::from(p.x) * u, f64::from(p.y) * u, f64::from(p.z) * u]).collect()
     }
 
+    /// The ground's height at a place, both in the game's metres.
     fn ground(&self) -> impl Fn(f64, f64) -> f64 + '_ {
-        |x, z| f64::from(self.terrain_height(x as f32, z as f32))
+        let u = self.unit();
+        move |x, z| f64::from(self.terrain_height((x / u) as f32, (z / u) as f32)) * u
     }
 
     /// A tape measure's lengths; `None` for anything else.

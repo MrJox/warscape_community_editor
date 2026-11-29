@@ -68,7 +68,9 @@ impl TileTool {
         }
 
         gui::set_next_item_width(120.0);
-        gui::drag_float("black (m)", &mut d.low, 0.1, -10_000.0, 10_000.0, "%.2f");
+        // In the game's metres (the dialog keeps the scene's units: `units.rs`).
+        let u = self.scene_unit;
+        crate::units::drag_m("black (m)", &mut d.low, u, 0.1, -20_000.0, 20_000.0, "%.2f");
         if gui::is_item_hovered() {
             gui::set_tooltip(
                 "The height of the picture's black, in metres as the editor shows them (it starts at the tile's lowest point).",
@@ -76,7 +78,7 @@ impl TileTool {
         }
 
         gui::set_next_item_width(120.0);
-        gui::drag_float("white (m)", &mut d.high, 0.1, -10_000.0, 10_000.0, "%.2f");
+        crate::units::drag_m("white (m)", &mut d.high, u, 0.1, -20_000.0, 20_000.0, "%.2f");
         if gui::is_item_hovered() {
             gui::set_tooltip(
                 "The height of the picture's white (it starts at the tile's highest point); between the two, the grey's share.",
