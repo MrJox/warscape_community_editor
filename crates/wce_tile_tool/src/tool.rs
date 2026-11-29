@@ -6389,6 +6389,7 @@ impl Tool for TileTool {
 
         // The reference image under everything else drawn over the image.
         self.reference.draw_overlay(e, origin, size);
+        crate::ground_views::draw_contour_labels(e, origin, size);
 
         // The variations shown being changed: "Updating..." over the image, drawn (and on screen) before the switch blocks a frame.
         self.apply_shown_pending(e);
