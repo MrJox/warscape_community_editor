@@ -417,9 +417,6 @@ impl MinimapUi {
         }
 
         self.refresh(e, id);
-        if !self.note.is_empty() {
-            gui::text_disabled(&self.note);
-        }
 
         let avail = gui::content_region_avail();
         if avail.x < 32.0 || avail.y < 32.0 {
@@ -546,7 +543,8 @@ impl MinimapUi {
         gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
         let mut over = false;
         if gui::begin_pill("##minimapchip") {
-            let tip = format!("Minimap: {}\nClick: the ground views, the heights, the radar or nothing", base_name(self.base));
+            let note = if self.note.is_empty() { String::new() } else { format!("\n{}", self.note) };
+            let tip = format!("Minimap: {}{note}\nClick: the ground views, the heights, the radar or nothing", base_name(self.base));
             if chip(self.base != Base::Ground(TerrainView::Colour), icons::LAYERS, "minimapbase", &tip) {
                 gui::open_popup("minimapbase");
             }
