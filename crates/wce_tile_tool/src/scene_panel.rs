@@ -100,13 +100,14 @@ impl TileTool {
 }
 
 /// The tree's header: Name, the variations (a combined project's; its left edge dragged resizes it) and the icon columns, as the rows
-/// lay them out (the scrollbar's width left for at the right).
-fn draw_tree_header(e: &mut Editor, all: &[String]) {
+/// lay them out: up to their right edge last frame (`rows_right`; the first frame, the scrollbar's width left for at the right).
+fn draw_tree_header(e: &mut Editor, all: &[String], rows_right: Option<f32>) {
     let dl = gui::window_draw_list();
     let p0 = gui::cursor_screen_pos();
     let h = gui::text_line_height_with_spacing() + 2.0;
-    let pad = gui::style_scrollbar_size() + gui::style_frame_padding().x;
-    let avail = gui::content_region_avail().x - pad;
+    let full = gui::content_region_avail().x;
+    let avail = rows_right.map_or(full - gui::style_scrollbar_size() - gui::style_frame_padding().x, |r| (r - p0.x).min(full));
+    let pad = full - avail;
     let var_w = variations_width(e, all);
     let dim = theme::u32(theme::mix(theme::text(), theme::palette_background(), 0.35));
     let ty = p0.y + (h - gui::text_line_height()) * 0.5;
@@ -581,7 +582,7 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
         tool.shown_variation_checkboxes(e, true);
     }
 
-    draw_tree_header(e, &all);
+    draw_tree_header(e, &all, tool.tree.rows_right);
     if gui::begin_child("scenetree", v2(0.0, 0.0), gui::CHILD_BORDERS, 0) {
         draw_tree(tool, e, id);
     }
@@ -824,6 +825,7 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             let (vis, act) = (t.shown(el), t.selectable(el));
             let p0 = gui::cursor_screen_pos();
             let avail = gui::content_region_avail().x;
+            tool_ref.tree.rows_right = Some(p0.x + avail);
             let is_graph = sc.type_of(el) == "SCENE_GRAPH";
 
             // The row: selection, double-click to rename, context menu, drag source and drop target.

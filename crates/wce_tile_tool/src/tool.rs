@@ -887,6 +887,10 @@ pub(crate) struct Launch {
 #[derive(Default)]
 pub(crate) struct SceneTree {
     pub(crate) rows: Vec<TreeRow>,
+
+    /// The rows' right edge last frame (screen x): the header's icon columns line up with it (the tree's own padding, and a scrollbar
+    /// only when the rows overflow).
+    pub(crate) rows_right: Option<f32>,
     pub(crate) open: HashSet<String>,
     pub(crate) doc: DocumentId,
     pub(crate) version: Option<u64>,
