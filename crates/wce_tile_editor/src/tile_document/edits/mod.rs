@@ -440,16 +440,7 @@ impl Tile {
         add: bool,
     ) -> Result<(usize, Vec<Follow>), String> {
         let unit = self.project.unit_scale;
-        let cands = self
-            .instances
-            .iter()
-            .copied()
-            .filter(|&e| self.placement(e) == Placement::Landscape)
-            .map(|e| {
-                let p = self.world_position(e);
-                (e, p.x, p.z, self.terrain_height(p.x, p.z))
-            })
-            .collect::<Vec<_>>();
+        let cands = self.ground_followers(None);
 
         let hf = self.project.height.as_mut().ok_or("the tile has no height map")?;
         let (w, h) = (hf.width(), hf.height());
@@ -470,7 +461,30 @@ impl Tile {
         hf.end_edit();
         self.project.height_dirty = true;
         let mut moved = vec![];
-        for (e, cx, cz, before) in cands {
+        self.follow_ground(cands, &mut moved);
+        Ok((changed, moved))
+    }
+
+    /// The landscape instances within `area` (x0, z0, x1, z1 metres; none: all), where they stand (x, z) and the ground's height under
+    /// each now: what follows a height edit ([`Self::follow_ground`]).
+    pub(crate) fn ground_followers(&self, area: Option<[f32; 4]>) -> Vec<(usize, f32, f32, f32)> {
+        self.instances
+            .iter()
+            .copied()
+            .filter(|&e| self.placement(e) == Placement::Landscape)
+            .filter_map(|e| {
+                let p = self.world_position(e);
+                let inside = area.is_none_or(|[x0, z0, x1, z1]| p.x >= x0 && p.x <= x1 && p.z >= z0 && p.z <= z1);
+                inside.then(|| (e, p.x, p.z, self.terrain_height(p.x, p.z)))
+            })
+            .collect()
+    }
+
+    /// After a height edit: each of `followers` ([`Self::ground_followers`] from before it) up or down by how much the ground under it
+    /// changed, and indexed again; the moves (for the undo entry) appended to `moved`.
+    pub(crate) fn follow_ground(&mut self, followers: Vec<(usize, f32, f32, f32)>, moved: &mut Vec<Follow>) {
+        let first = moved.len();
+        for (e, cx, cz, before) in followers {
             let dh = self.terrain_height(cx, cz) - before;
             if dh.abs() < 1e-6 {
                 continue;
@@ -483,11 +497,9 @@ impl Tile {
             moved.push(Follow { elem: e, before: old, after, before_text });
         }
 
-        for f in &moved {
-            self.index_edited(f.elem);
+        for k in first..moved.len() {
+            self.index_edited(moved[k].elem);
         }
-
-        Ok((changed, moved))
     }
 
     /// The brush step of a stroke: the landscape instances under the brush move with the terrain (y += the change of the height under each).
@@ -498,34 +510,9 @@ impl Tile {
         }
 
         let r = s.radius_m + 2.0 * self.project.mpp_x() as f32 + 1.0;
-        let cands = self
-            .instances
-            .iter()
-            .copied()
-            .filter(|&e| self.placement(e) == Placement::Landscape)
-            .filter_map(|e| {
-                let p = self.world_position(e);
-                ((p.x - x).abs() <= r && (p.z - z).abs() <= r).then(|| (e, p.x, p.z, self.terrain_height(p.x, p.z)))
-            })
-            .collect::<Vec<_>>();
-
+        let cands = self.ground_followers(Some([x - r, z - r, x + r, z + r]));
         self.apply_brush(kind, x, z, s, dt);
-        for (e, cx, cz, h) in cands {
-            let dh = self.terrain_height(cx, cz) - h;
-            if dh.abs() < 1e-6 {
-                continue;
-            }
-
-            let Some(before) = self.tscene().position(e) else { continue };
-            let after = self.local_for_world_y(e, f64::from(self.world_position(e).y) + f64::from(dh));
-            let before_text = self.tscene().get(e, "position");
-            self.project.scene.set_position(e, after);
-            moved.push(Follow { elem: e, before, after, before_text });
-        }
-
-        for f in moved.iter() {
-            self.index_edited(f.elem);
-        }
+        self.follow_ground(cands, moved);
     }
 
     pub(crate) fn put_positions(&mut self, moved: &[Follow], after: bool) {

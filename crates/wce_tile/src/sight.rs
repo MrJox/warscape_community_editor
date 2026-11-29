@@ -78,6 +78,18 @@ impl Grid {
         (extent.0.max(extent.1) as f32 / cells.max(1) as f32).max(1.0)
     }
 
+    /// The centre of cell (i, j): (x, z).
+    #[must_use]
+    pub fn centre(&self, i: usize, j: usize) -> (f32, f32) {
+        (self.x0 + (i as f32 + 0.5) * self.cell, self.z0 + (j as f32 + 0.5) * self.cell)
+    }
+
+    /// The centre of the cell numbered `c` (j * nx + i): (x, z).
+    #[must_use]
+    pub fn centre_of(&self, c: usize) -> (f32, f32) {
+        self.centre(c % self.nx, c / self.nx)
+    }
+
     /// The cell under (x, z), none off the grid.
     #[must_use]
     pub fn index(&self, x: f32, z: f32) -> Option<usize> {
@@ -122,7 +134,7 @@ impl Grid {
         let (j0, j1) = (cell_of(z - r, self.z0, self.nz), cell_of(z + r, self.z0, self.nz));
         for j in j0..=j1 {
             for i in i0..=i1 {
-                let (cx, cz) = (self.x0 + (i as f32 + 0.5) * self.cell, self.z0 + (j as f32 + 0.5) * self.cell);
+                let (cx, cz) = self.centre(i, j);
                 if (cx - x).hypot(cz - z) > r {
                     continue;
                 }
@@ -144,8 +156,16 @@ impl Grid {
     /// cell short of `to` (the target's own cell does not hide it), and it goes through less than [`FOLIAGE_OPAQUE_M`] of foliage.
     #[must_use]
     pub fn clear(&self, from: [f32; 3], to: [f32; 3]) -> bool {
-        let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
-        let flat = d[0].hypot(d[2]);
+        let rise = to[1] - from[1];
+        self.march(from, to, |_, f| from[1] + rise * f)
+    }
+
+    /// Whether a path from `from` over the ground towards `to` clears the solid surface and goes through less than
+    /// [`FOLIAGE_OPAQUE_M`] of foliage, from [`START_M`] out to most of a cell short of `to`: its height at `s` metres out (flat), the
+    /// share `f` of the way, is `height(s, f)`.
+    fn march(&self, from: [f32; 3], to: [f32; 3], height: impl Fn(f32, f32) -> f32) -> bool {
+        let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
+        let flat = dx.hypot(dz);
         let end = flat - self.cell * 0.75;
         if end <= START_M {
             return true;
@@ -156,7 +176,7 @@ impl Grid {
         let mut s = START_M;
         while s < end {
             let f = s / flat;
-            let (x, y, z) = (from[0] + d[0] * f, from[1] + d[1] * f, from[2] + d[2] * f);
+            let (x, z, y) = (from[0] + dx * f, from[2] + dz * f, height(s, f));
             let c = self.clamped(x, z);
             if y < self.solid[c] {
                 return false;
@@ -243,13 +263,13 @@ pub fn viewshed(g: &Grid, o: &Observer) -> (Vec<u8>, Counts) {
     let eye = o.eye_at(g);
     let range = o.range.max(0.0);
     out.par_chunks_mut(g.nx).enumerate().for_each(|(j, row)| {
-        let cz = g.z0 + (j as f32 + 0.5) * g.cell;
+        let cz = g.centre(0, j).1;
         if (cz - o.z).abs() > range {
             return;
         }
 
         for (i, v) in row.iter_mut().enumerate() {
-            let cx = g.x0 + (i as f32 + 0.5) * g.cell;
+            let cx = g.centre(i, j).0;
             if (cx - o.x).hypot(cz - o.z) > range {
                 continue;
             }
@@ -291,12 +311,17 @@ pub struct Projectile {
 }
 
 impl Projectile {
+    /// The gravity a shot falls by (never quite none: the arcs' sums divide by it).
+    fn fall_gravity(&self) -> f32 {
+        self.gravity.max(1e-3)
+    }
+
     /// The elevations (as tangents) of the arcs from `from` that pass through `to`, the low one first (the high one only with
     /// [`Self::high_arc`]), those not steeper than [`Self::max_elevation`]. None when the speed can't carry it there.
     #[must_use]
     pub fn arcs(&self, from: [f32; 3], to: [f32; 3]) -> Vec<f32> {
         let (d, h) = ((to[0] - from[0]).hypot(to[2] - from[2]), to[1] - from[1]);
-        let (v2, g) = (self.velocity * self.velocity, self.gravity.max(1e-3));
+        let (v2, g) = (self.velocity * self.velocity, self.fall_gravity());
         if d < 1e-3 || self.velocity <= 0.0 {
             return vec![];
         }
@@ -325,37 +350,8 @@ impl Grid {
     /// [`FOLIAGE_OPAQUE_M`] of foliage, up to most of a cell short of `to` (as [`Grid::clear`]).
     #[must_use]
     pub fn arc_clear(&self, from: [f32; 3], to: [f32; 3], tan: f32, p: &Projectile) -> bool {
-        let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
-        let flat = dx.hypot(dz);
-        let end = flat - self.cell * 0.75;
-        if end <= START_M {
-            return true;
-        }
-
-        let fall = p.gravity * (1.0 + tan * tan) / (2.0 * p.velocity * p.velocity);
-        let step = self.cell;
-        let mut foliage = 0.0;
-        let mut s = START_M;
-        while s < end {
-            let f = s / flat;
-            let (x, z) = (from[0] + dx * f, from[2] + dz * f);
-            let y = from[1] + s * tan - fall * s * s;
-            let c = self.clamped(x, z);
-            if y < self.solid[c] {
-                return false;
-            }
-
-            if y >= self.crown_lo[c] && y <= self.crown_hi[c] {
-                foliage += step;
-                if foliage >= FOLIAGE_OPAQUE_M {
-                    return false;
-                }
-            }
-
-            s += step;
-        }
-
-        true
+        let fall = p.fall_gravity() * (1.0 + tan * tan) / (2.0 * p.velocity * p.velocity);
+        self.march(from, to, |s, _| from[1] + s * tan - fall * s * s)
     }
 
     /// Whether a shot from `from` can land on `to`: within the range, by one of its arcs ([`Projectile::arcs`]) that nothing stops.
@@ -378,13 +374,13 @@ pub fn reach(g: &Grid, o: &Observer, p: &Projectile) -> (Vec<u8>, Counts) {
 
     let eye = o.eye_at(g);
     out.par_chunks_mut(g.nx).enumerate().for_each(|(j, row)| {
-        let cz = g.z0 + (j as f32 + 0.5) * g.cell;
+        let cz = g.centre(0, j).1;
         if (cz - o.z).abs() > p.range {
             return;
         }
 
         for (i, v) in row.iter_mut().enumerate() {
-            let cx = g.x0 + (i as f32 + 0.5) * g.cell;
+            let cx = g.centre(i, j).0;
             let d = (cx - o.x).hypot(cz - o.z);
             if d > p.range || d < p.min_range {
                 continue;
@@ -429,7 +425,7 @@ pub fn coverage(g: &Grid, from: [f32; 3], facing: [f32; 2], target: f32, p: &Pro
     let ((i0, i1), (j0, j1)) = (span(g.x0, from[0], g.nx), span(g.z0, from[2], g.nz));
     for j in (j0..j1).step_by(stride) {
         for i in (i0..i1).step_by(stride) {
-            let (cx, cz) = (g.x0 + (i as f32 + 0.5) * g.cell, g.z0 + (j as f32 + 0.5) * g.cell);
+            let (cx, cz) = g.centre(i, j);
             let (dx, dz) = (cx - from[0], cz - from[2]);
             let d = dx.hypot(dz);
             if d > p.range || d < p.min_range.max(g.cell) || (dx * f[0] + dz * f[1]) < cos * d {
@@ -526,7 +522,7 @@ fn union(g: &Grid, posts: &[Post], range: f32, stride: usize, one: &(dyn Fn(&Pos
         .into_par_iter()
         .map(|k| {
             let (ci, cj) = (((k % bx) * s + s / 2).min(g.nx - 1), ((k / bx) * s + s / 2).min(g.nz - 1));
-            let (x, z) = (g.x0 + (ci as f32 + 0.5) * g.cell, g.z0 + (cj as f32 + 0.5) * g.cell);
+            let (x, z) = g.centre(ci, cj);
             let cell = [x, g.solid[cj * g.nx + ci], z];
             let mut best = Seen::Out;
             for &q in buckets.near(x, z) {
@@ -626,7 +622,10 @@ const ZONE_TARGET_STRIDE: usize = 3;
 #[must_use]
 pub fn zone_stats(g: &Grid, a: &Zone, b: &Zone, range: f32) -> ZoneStats {
     let n = a.cells.len().max(1) as f32;
-    let centre_of = |i: u32| [g.x0 + ((i as usize % g.nx) as f32 + 0.5) * g.cell, g.z0 + ((i as usize / g.nx) as f32 + 0.5) * g.cell];
+    let centre_of = |c: u32| {
+        let (x, z) = g.centre_of(c as usize);
+        [x, z]
+    };
     let mean = |z: &Zone| z.cells.iter().map(|&c| g.ground[c as usize]).sum::<f32>() / z.cells.len().max(1) as f32;
     let tile_mean = g.ground.iter().sum::<f32>() / g.ground.len().max(1) as f32;
     let (ma, mb) = (mean(a), mean(b));

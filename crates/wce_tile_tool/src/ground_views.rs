@@ -281,7 +281,6 @@ impl TileTool {
         let mut sight = d.tile().display().show_sight;
         if gui::checkbox("Line of sight##ground", &mut sight) {
             d.tile_mut().display_mut().show_sight = sight;
-            d.tile_mut().display_changed();
         }
 
         if gui::is_item_hovered() {
@@ -290,7 +289,7 @@ impl TileTool {
 
         if sight {
             gui::same_line();
-            let points = d.tile().sight_points().len();
+            let points = d.tile().type_counts().get(wce_tile::new_instances::SIGHT_POINT).copied().unwrap_or(0);
             gui::text_disabled(&match points {
                 0 => "no sight point (Create > Sight point)".to_owned(),
                 n => format!("{n} sight point(s)"),

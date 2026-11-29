@@ -61,12 +61,10 @@ pub struct LandUnit {
     pub missile: Option<Missile>,
 }
 
-/// A `projectiles` row: how far and how a unit's missiles fly.
+/// A `projectiles` row: how far and how a unit's missiles fly (what the sight points' ballistics read; `fixed_elevation`,
+/// `trajectory_sight` and `high_air_resistance` are not read).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Missile {
-    /// The projectile's key.
-    pub projectile: String,
-
     /// Metres.
     pub effective_range: f32,
     pub minimum_range: f32,
@@ -79,10 +77,6 @@ pub struct Missile {
 
     /// The table's (negative: none given, the world's is used). Not in every game's table.
     pub gravity: f32,
-
-    /// `trajectory_sight` as the table has it, `fixed_elevation` (degrees, 0: none).
-    pub trajectory_sight: String,
-    pub fixed_elevation: f32,
 }
 
 /// A `battle_personalities` row: one man of a unit's command group, or a character.
@@ -276,20 +270,17 @@ impl UnitCatalog {
             schema,
             "projectiles",
             &["key", "effective_range", "minimum_range", "max_elevation", "muzzle_velocity"],
-            &["gravity", "trajectory_sight", "fixed_elevation"],
+            &["gravity"],
         )
         .unwrap_or_default()
         .into_iter()
         .map(|r| {
             let missile = Missile {
-                projectile: r[0].clone(),
                 effective_range: number(&r[1]),
                 minimum_range: number(&r[2]),
                 max_elevation: number(&r[3]),
                 muzzle_velocity: number(&r[4]),
                 gravity: if r[5].trim().is_empty() { -1.0 } else { number(&r[5]) },
-                trajectory_sight: r[6].clone(),
-                fixed_elevation: number(&r[7]),
             };
             (r[0].clone(), missile)
         })

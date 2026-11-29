@@ -339,7 +339,7 @@ the line (`FIRING_EYE`; ASSUMPTION: the line is at his feet), and how much of th
 green 75 % or more (`FIRING_GOOD`), amber 40 % or more (`FIRING_POOR`), red less, grey facing no ground on the tile, blue under a roof (the solid surface
 over it 1 m above the man's head, `FIRING_ROOF_M`: a tower's window, which a grid of tops can't judge). On `western_city_a` (medium) with
 `att_rom_sagittarii`: 2 743 positions, low arc 237 poor and 111 under a roof, both arcs none poor; about 0.25 s with a sight point. ASSUMPTIONS: no air
-resistance (`high_air_resistance` unused), the world's 9.81 m/s² where the table gives no gravity, the arc the engine takes and when it refuses to fire not
+resistance (`high_air_resistance` unused; `fixed_elevation` and `trajectory_sight` not read either), the world's 9.81 m/s² where the table gives no gravity, the arc the engine takes and when it refuses to fire not
 traced (a Ghidra spike on the firing solution is the next step).
 
 **Changes since saved** (`wce_tile::changes`, `tile_document/changes.rs`, `changes_ui.rs`; `tile_changes [show|hide] [pick <n>]`,

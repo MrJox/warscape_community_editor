@@ -25,7 +25,7 @@ use wce_tile::variations::VALUES;
 use wce_tile::world_transform::world_transform;
 
 use super::commands::{BlendFillCommand, GroundFillCommand, HeightFillCommand};
-use super::{Follow, Job, JobPoll, Placement, TERRAIN, Tile, TileDocument};
+use super::{Follow, Job, JobPoll, TERRAIN, Tile, TileDocument};
 
 /// How long the tile must stay as it is after an edit before it is compared again.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
@@ -188,6 +188,17 @@ pub(crate) struct StageMaps {
     pub(crate) ground: Option<GroundTypeField>,
 }
 
+impl ChangesState {
+    /// A new list: the row picked stays picked while the list is as long (the same changes, most likely), else none is.
+    fn set_report(&mut self, r: Arc<ChangesReport>) {
+        if self.report.as_ref().is_none_or(|old| old.items.len() + old.ground.len() != r.items.len() + r.ground.len()) {
+            self.picked = None;
+        }
+
+        self.report = Some(r);
+    }
+}
+
 /// What the job reads and compares.
 struct Inputs {
     version: u64,
@@ -297,7 +308,10 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
                 path: c.new.map(|n| path_of(new.doc(), n)),
                 parent_path: c.old_parent.map(|p| path_of(new.doc(), p)),
                 before_path: c.old_before.map(|p| path_of(new.doc(), p)),
-                old_text: c.old.filter(|_| !c.settings && c.kind != Kind::Reordered).map(|o| Arc::new(old.block_text(o))),
+                old_text: c
+                    .old
+                    .filter(|&o| !c.settings && c.kind != Kind::Reordered && !(c.kind == Kind::Changed && old.is_layer(o)))
+                    .map(|o| Arc::new(old.block_text(o))),
                 at: c.new.and_then(|n| placed(&new, n)),
                 was: c.old.filter(|_| matches!(c.kind, Kind::Removed | Kind::Moved)).and_then(|o| placed(&old, o)),
             }
@@ -374,15 +388,7 @@ fn work(i: Inputs) -> Result<ChangesReport, String> {
     }
 
     if let Some((now, w, h, at)) = ground_now {
-        let from_file = || {
-            std::fs::read_dir(&dir)
-                .ok()
-                .and_then(|r| {
-                    r.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.eq_ignore_ascii_case("ground_type_map.png")))
-                })
-                .ok_or_else(|| "no ground_type_map.png saved".to_owned())
-                .and_then(|p| GroundTypeField::read(&p))
-        };
+        let from_file = || GroundTypeField::read(&dir.join(wce_tile::tile_project::ground_file_name(&dir)));
         match stage.as_ref().and_then(|s| s.ground.clone()).map_or_else(from_file, Ok) {
             Ok(saved) if (saved.width(), saved.height()) == (w, h) => {
                 let sv = saved.rgba();
@@ -520,8 +526,7 @@ impl TileDocument {
             JobPoll::Done(Ok(r)) => {
                 t.saved_diff.job = None;
                 t.saved_diff.error = None;
-                t.saved_diff.picked = None;
-                t.saved_diff.report = Some(Arc::new(r));
+                t.saved_diff.set_report(Arc::new(r));
             }
 
             JobPoll::Done(Err(e)) => {
@@ -591,11 +596,7 @@ impl TileDocument {
         let c = &mut self.tile_mut().saved_diff;
         c.job = None;
         c.error = None;
-        if c.report.as_ref().is_some_and(|old| old.items.len() + old.ground.len() != r.items.len() + r.ground.len()) {
-            c.picked = None;
-        }
-
-        c.report = Some(r.clone());
+        c.set_report(r.clone());
         Ok(Some(r))
     }
 
@@ -792,17 +793,8 @@ impl Tile {
 
         let (mx, mz, b) = (p.mpp_x() as f32, p.mpp_z() as f32, p.border_m() as f32);
         let (x0, y0, x1, y1) = region.rect;
-        let (lo, hi) = ([x0 as f32 * mx - b - 1.0, y0 as f32 * mz - b - 1.0], [x1 as f32 * mx - b + 1.0, y1 as f32 * mz - b + 1.0]);
-        let cands = self
-            .instances
-            .iter()
-            .copied()
-            .filter(|&e| self.placement(e) == Placement::Landscape)
-            .filter_map(|e| {
-                let q = self.world_position(e);
-                (q.x >= lo[0] && q.x <= hi[0] && q.z >= lo[1] && q.z <= hi[1]).then(|| (e, q.x, q.z, self.terrain_height(q.x, q.z)))
-            })
-            .collect::<Vec<_>>();
+        let area = [x0 as f32 * mx - b - 1.0, y0 as f32 * mz - b - 1.0, x1 as f32 * mx - b + 1.0, y1 as f32 * mz - b + 1.0];
+        let cands = self.ground_followers(Some(area));
 
         let hf = self.project.height.as_mut().expect("checked above");
         hf.begin_edit()?;
@@ -817,23 +809,7 @@ impl Tile {
         self.project.height_dirty = true;
         self.polygons_dirty = true;
         let mut moved = vec![];
-        for (e, cx, cz, before) in cands {
-            let dh = self.terrain_height(cx, cz) - before;
-            if dh.abs() < 1e-6 {
-                continue;
-            }
-
-            let Some(old) = self.tscene().position(e) else { continue };
-            let after = self.local_for_world_y(e, f64::from(self.world_position(e).y) + f64::from(dh));
-            let before_text = self.tscene().get(e, "position");
-            self.project.scene.set_position(e, after);
-            moved.push(Follow { elem: e, before: old, after, before_text });
-        }
-
-        for f in &moved {
-            self.index_edited(f.elem);
-        }
-
+        self.follow_ground(cands, &mut moved);
         Ok(moved)
     }
 

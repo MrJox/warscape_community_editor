@@ -24,7 +24,7 @@ use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
 use wce_scene::model_top::ModelTop;
-use wce_scene::render_scene::{EntityId, Overlay, Payload, RenderScene, overlay_colour};
+use wce_scene::render_scene::{EntityId, LayerId, Overlay, Payload, RenderScene, SourceRef, overlay_colour};
 use wce_tile::new_instances::{SIGHT_EYE, SIGHT_POINT, SIGHT_RANGE, SIGHT_TARGET, SIGHT_UNIT, sight_value};
 use wce_tile::sight::{
     Counts, Grid, Observer, Post, Projectile, Seen, Zone, ZoneStats, combine, coverage, exposed, reach, reach_union, sight_union, viewshed,
@@ -231,24 +231,22 @@ struct Done {
     seconds: f64,
 }
 
-/// What hides, to be made into a grid on the job's thread.
+/// What hides, to be made into a grid on the job's thread: the heights (sampled there, in the map's units: metres once divided by
+/// `unit`), the building pieces' tops and the trees' crowns.
 struct Parts {
     cell: f32,
     nx: usize,
     nz: usize,
-    ground: Vec<f32>,
+    ground: super::jobs::Ground,
+    unit: f64,
     solids: Vec<(Arc<ModelTop>, Float4x4)>,
     crowns: Vec<[f32; 5]>,
 }
 
 impl Parts {
     fn grid(self) -> Grid {
-        let ground = self.ground;
-        let nx = self.nx;
-        let mut g = Grid::new(0.0, 0.0, self.cell, self.nx, self.nz, &|x, z| {
-            let (i, j) = ((x / self.cell) as usize, (z / self.cell) as usize);
-            ground[j * nx + i]
-        });
+        let (ground, unit) = (&self.ground, self.unit);
+        let mut g = Grid::new(0.0, 0.0, self.cell, self.nx, self.nz, &|x, z| (ground.height_at(f64::from(x), f64::from(z)) / unit) as f32);
         for (top, world) in &self.solids {
             top.for_each_world_point(world, |p| g.raise(p.x, p.z, p.y));
         }
@@ -281,17 +279,38 @@ pub(crate) struct SightState {
     gate: Option<u64>,
     shown: bool,
 
-    /// The firing check's lines drawn, and of which check.
-    firing_entity: EntityId,
-    firing_drawn: Option<usize>,
+    /// The firing check's lines, the views' areas and the firing positions' exposure as drawn.
+    firing: Drawn,
+    areas: Drawn,
+    exposure: Drawn,
+}
 
-    /// The views' areas drawn, and of which views.
-    areas_entity: EntityId,
-    areas_drawn: Option<usize>,
+/// An overlay entity drawn of a result (known by its address while it lives in its `Arc`), drawn again only when the result shown
+/// changes.
+#[derive(Default)]
+struct Drawn {
+    entity: EntityId,
+    of: Option<usize>,
+}
 
-    /// The firing positions' exposure drawn, and of which check.
-    exposure_entity: EntityId,
-    exposure_drawn: Option<usize>,
+impl Drawn {
+    /// Shows `of` (none: nothing): when it is not what is drawn, the old entity goes and `make`'s overlay (nothing when it is empty) is
+    /// added to `layer`.
+    fn show<T>(&mut self, scene: &mut RenderScene, layer: LayerId, source: SourceRef, of: Option<&T>, make: impl FnOnce(&T) -> Overlay) {
+        let key = of.map(|r| std::ptr::from_ref(r) as usize);
+        if self.of == key {
+            return;
+        }
+
+        if self.entity != 0 {
+            scene.remove(self.entity);
+            self.entity = 0;
+        }
+
+        self.of = key;
+        let Some(o) = of.map(make).filter(|o| !o.lines.is_empty() || !o.triangles.is_empty()) else { return };
+        self.entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(o), source);
+    }
 }
 
 impl Tile {
@@ -376,7 +395,7 @@ impl Tile {
 
     /// The entity the views' areas are drawn as, while they are.
     pub fn sight_areas_entity(&self) -> Option<EntityId> {
-        (self.sight.areas_entity != 0).then_some(self.sight.areas_entity)
+        (self.sight.areas.entity != 0).then_some(self.sight.areas.entity)
     }
 
     /// Whether views are being worked out.
@@ -507,9 +526,9 @@ impl Tile {
         let firing_key = h.finish();
         let mut h = std::hash::DefaultHasher::new();
         (defence.map(|(v, p)| (v, p.map(projectile_bits))), &attack_unit, attack_p.map(projectile_bits), fairness).hash(&mut h);
-        for (alliance, additive, pts) in &zones {
-            (alliance, additive).hash(&mut h);
-            pts.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
+        for z in &zones {
+            (&z.alliance, z.additive).hash(&mut h);
+            z.points.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
         }
 
         for (name, at) in &captures {
@@ -560,11 +579,7 @@ impl Tile {
             let cell = Grid::cell_for((self.extent_x(), self.extent_z()), CELLS);
             let (nx, nz) =
                 ((self.extent_x() as f32 / cell).ceil().max(1.0) as usize, (self.extent_z() as f32 / cell).ceil().max(1.0) as usize);
-            let ground = (0..nz)
-                .flat_map(|j| (0..nx).map(move |i| (i, j)))
-                .map(|(i, j)| self.terrain_height((i as f32 + 0.5) * cell, (j as f32 + 0.5) * cell))
-                .collect();
-            Parts { cell, nx, nz, ground, solids, crowns }
+            Parts { cell, nx, nz, ground: super::jobs::Ground::of(&self.project), unit: self.unit(), solids, crowns }
         });
 
         let extent = [self.extent_x() as f32, self.extent_z() as f32];
@@ -631,12 +646,9 @@ impl Tile {
 
     /// The layer was cleared (a publish): the firing check's lines went with it, drawn again at the next [`Tile::update_sight`].
     pub(crate) fn sight_layer_cleared(&mut self) {
-        self.sight.firing_entity = 0;
-        self.sight.firing_drawn = None;
-        self.sight.areas_entity = 0;
-        self.sight.areas_drawn = None;
-        self.sight.exposure_entity = 0;
-        self.sight.exposure_drawn = None;
+        self.sight.firing = Drawn::default();
+        self.sight.areas = Drawn::default();
+        self.sight.exposure = Drawn::default();
     }
 
     /// The sight views' areas and the firing check taken off (another tool is in front): back at the next [`Tile::update_sight`].
@@ -659,34 +671,23 @@ impl Tile {
     /// The firing positions' exposure drawn a little over their lines (none: taken off): red where the attackers' unit can hit a man
     /// there from its deployment zone, blue where it can't.
     fn show_exposure(&mut self, scene: &mut RenderScene, x: Option<&Exposure>) {
-        let ptr = x.map(|c| std::ptr::from_ref(c) as usize);
-        if self.sight.exposure_drawn == ptr && (x.is_none() || self.sight.exposure_entity != 0) {
-            return;
-        }
+        let (layer, source) = (self.layer, self.source(TERRAIN));
+        self.sight.exposure.show(scene, layer, source, x, |x| {
+            let mut o = Overlay { pickable: false, ..Default::default() };
+            let lift = Float3::new(0.0, 1.4, 0.0);
+            for s in &x.posts {
+                let rgb = if s.from.is_some() { EXPOSED } else { SHELTERED };
+                let c = overlay_colour(rgb[0], rgb[1], rgb[2], 1.0);
+                o.line(s.at - s.along + lift, s.at + s.along + lift, c);
+                o.line(s.at + lift, s.at + lift * 0.6, c);
+            }
 
-        if self.sight.exposure_entity != 0 {
-            scene.remove(self.sight.exposure_entity);
-            self.sight.exposure_entity = 0;
-        }
-
-        self.sight.exposure_drawn = ptr;
-        let Some(x) = x else { return };
-        let mut o = Overlay { pickable: false, ..Default::default() };
-        let lift = Float3::new(0.0, 1.4, 0.0);
-        for s in &x.posts {
-            let rgb = if s.from.is_some() { EXPOSED } else { SHELTERED };
-            let c = overlay_colour(rgb[0], rgb[1], rgb[2], 1.0);
-            o.line(s.at - s.along + lift, s.at + s.along + lift, c);
-            o.line(s.at + lift, s.at + lift * 0.6, c);
-        }
-
-        if !o.lines.is_empty() {
-            self.sight.exposure_entity = scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
-        }
+            o
+        });
     }
 
-    /// The exported deployment zones' polygons in metres: (alliance, additive, points x z); the guerrilla ones left out.
-    fn sight_zones(&self) -> Vec<(String, bool, Vec<[f32; 2]>)> {
+    /// The exported deployment zones' polygons in metres; the guerrilla ones left out.
+    fn sight_zones(&self) -> Vec<ZonePolygon> {
         let unit = self.unit();
         let mut out = vec![];
         for (alliance, d) in self.deployment_zones() {
@@ -696,7 +697,8 @@ impl Tile {
                     wce_siege::ZoneKind::Subtractive => false,
                     _ => continue,
                 };
-                out.push((alliance.clone(), additive, pts.iter().map(|p| [(p[0] / unit) as f32, (p[1] / unit) as f32]).collect()));
+                let points = pts.iter().map(|p| [(p[0] / unit) as f32, (p[1] / unit) as f32]).collect();
+                out.push(ZonePolygon { alliance: alliance.clone(), additive, points });
             }
         }
 
@@ -718,51 +720,27 @@ impl Tile {
 
     /// The views' areas as an overlay entity of the tile's layer (none: taken off).
     fn show_areas(&mut self, scene: &mut RenderScene, areas: Option<&Overlay>) {
-        let ptr = areas.map(|a| std::ptr::from_ref(a) as usize);
-        if self.sight.areas_drawn == ptr && (areas.is_none() || self.sight.areas_entity != 0) {
-            return;
-        }
-
-        if self.sight.areas_entity != 0 {
-            scene.remove(self.sight.areas_entity);
-            self.sight.areas_entity = 0;
-        }
-
-        self.sight.areas_drawn = ptr;
-        if let Some(a) = areas.filter(|a| !a.triangles.is_empty() || !a.lines.is_empty()) {
-            self.sight.areas_entity = scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(a.clone()), self.source(TERRAIN));
-        }
+        let (layer, source) = (self.layer, self.source(TERRAIN));
+        self.sight.areas.show(scene, layer, source, areas, Overlay::clone);
     }
 
     /// The firing check drawn over its lines (none: taken off): each position's stretch of its line in its colour, with a tick the way its
     /// men face.
     fn show_firing(&mut self, scene: &mut RenderScene, check: Option<&FiringCheck>) {
-        let ptr = check.map(|c| std::ptr::from_ref(c) as usize);
-        if self.sight.firing_drawn == ptr && (check.is_none() || self.sight.firing_entity != 0) {
-            return;
-        }
+        let (layer, source) = (self.layer, self.source(TERRAIN));
+        self.sight.firing.show(scene, layer, source, check, |check| {
+            let mut o = Overlay { pickable: false, ..Default::default() };
+            let lift = Float3::new(0.0, 0.4, 0.0);
+            for s in &check.samples {
+                let rgb = firing_colour(s.class());
+                let c = overlay_colour(rgb[0], rgb[1], rgb[2], 1.0);
+                o.line(s.at - s.along + lift, s.at + s.along + lift, c);
+                let l = s.facing[0].hypot(s.facing[1]).max(1e-6);
+                o.line(s.at + lift, s.at + lift + Float3::new(s.facing[0] / l, 0.0, s.facing[1] / l), c);
+            }
 
-        if self.sight.firing_entity != 0 {
-            scene.remove(self.sight.firing_entity);
-            self.sight.firing_entity = 0;
-        }
-
-        self.sight.firing_drawn = ptr;
-        let Some(check) = check else { return };
-        let mut o = Overlay { pickable: false, ..Default::default() };
-        let lift = Float3::new(0.0, 0.4, 0.0);
-        for s in &check.samples {
-            let rgb = firing_colour(s.class());
-            let c = overlay_colour(rgb[0], rgb[1], rgb[2], 1.0);
-            let (a, b) = (s.at - s.along + lift, s.at + s.along + lift);
-            o.line(a, b, c);
-            let l = s.facing[0].hypot(s.facing[1]).max(1e-6);
-            o.line(s.at + lift, s.at + lift + Float3::new(s.facing[0] / l, 0.0, s.facing[1] / l), c);
-        }
-
-        if !o.lines.is_empty() {
-            self.sight.firing_entity = scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), self.source(TERRAIN));
-        }
+            o
+        });
     }
 }
 
@@ -770,14 +748,20 @@ impl Tile {
 pub const EXPOSED: [f32; 3] = [1.0, 0.3, 0.55];
 pub const SHELTERED: [f32; 3] = [0.35, 0.6, 1.0];
 
+/// A firing line's positions, one every `step` metres along it (its length: the longer of its flat length and its rise): each one's
+/// middle, and half of its stretch of the line.
+fn stretches(l: &FiringLine, step: f32) -> impl Iterator<Item = (Float3, Float3)> + use<> {
+    let (a, d) = (l.a, l.b - l.a);
+    let n = (d.x.hypot(d.z).max(d.y.abs()) / step).ceil().max(1.0) as usize;
+    let along = d * (0.5 / n as f32);
+    (0..n).map(move |k| (a + d * ((k as f32 + 0.5) / n as f32), along))
+}
+
 /// The firing positions as the defenders' shading starts from them: every [`DEFENCE_STEP`] along each line, those under a roof left out.
 fn defence_posts(g: &Grid, lines: &[FiringLine]) -> Vec<Post> {
     let mut out = vec![];
     for l in lines {
-        let d = l.b - l.a;
-        let n = (d.x.hypot(d.z) / DEFENCE_STEP).ceil().max(1.0) as usize;
-        for k in 0..n {
-            let at = l.a + d * ((k as f32 + 0.5) / n as f32);
+        for (at, _) in stretches(l, DEFENCE_STEP) {
             let eye = [at.x, at.y + FIRING_EYE, at.z];
             if g.surface(at.x, at.z) <= eye[1] + FIRING_ROOF_M {
                 out.push(Post { eye, facing: Some(l.facing) });
@@ -798,17 +782,24 @@ fn defence_cells(g: &Grid, lines: &[FiringLine], view: DefenceView, p: Option<&P
     }
 }
 
+/// An exported deployment zone's polygon (x z, metres): its alliance, and whether it adds to the zone or cuts out of it.
+struct ZonePolygon {
+    alliance: String,
+    additive: bool,
+    points: Vec<[f32; 2]>,
+}
+
 /// The cells inside an alliance's zone: in one of its additive polygons and none of its subtractive ones.
-fn zone_cells(g: &Grid, zones: &[(String, bool, Vec<[f32; 2]>)], alliance: &str) -> Vec<u32> {
-    let mine: Vec<&(String, bool, Vec<[f32; 2]>)> = zones.iter().filter(|z| z.0 == alliance && z.2.len() >= 3).collect();
+fn zone_cells(g: &Grid, zones: &[ZonePolygon], alliance: &str) -> Vec<u32> {
+    let mine: Vec<&ZonePolygon> = zones.iter().filter(|z| z.alliance == alliance && z.points.len() >= 3).collect();
     (0..(g.nx * g.nz) as u32)
         .into_par_iter()
         .filter(|&c| {
-            let (x, z) = (g.x0 + ((c as usize % g.nx) as f32 + 0.5) * g.cell, g.z0 + ((c as usize / g.nx) as f32 + 0.5) * g.cell);
+            let (x, z) = g.centre_of(c as usize);
             let mut inside = false;
-            for (_, additive, pts) in &mine {
-                if inside_polygon(x, z, pts) {
-                    if !additive {
+            for zone in &mine {
+                if inside_polygon(x, z, &zone.points) {
+                    if !zone.additive {
                         return false;
                     }
 
@@ -835,11 +826,11 @@ fn inside_polygon(x: f32, z: f32, pts: &[[f32; 2]]) -> bool {
 }
 
 /// The alliances of the zones, in the order of the first of each (the defenders', 1, first when there is one).
-fn alliances(zones: &[(String, bool, Vec<[f32; 2]>)]) -> Vec<String> {
+fn alliances(zones: &[ZonePolygon]) -> Vec<String> {
     let mut out: Vec<String> = vec![];
-    for z in zones.iter().filter(|z| z.1) {
-        if !out.contains(&z.0) {
-            out.push(z.0.clone());
+    for z in zones.iter().filter(|z| z.additive) {
+        if !out.contains(&z.alliance) {
+            out.push(z.alliance.clone());
         }
     }
 
@@ -848,7 +839,7 @@ fn alliances(zones: &[(String, bool, Vec<[f32; 2]>)]) -> Vec<String> {
 }
 
 /// Every firing position (each [`FIRING_STEP`]) against the attackers' unit standing in their zone (alliance not 1).
-fn exposure_of(g: &Grid, lines: &[FiringLine], zones: &[(String, bool, Vec<[f32; 2]>)], unit: String, p: &Projectile) -> Exposure {
+fn exposure_of(g: &Grid, lines: &[FiringLine], zones: &[ZonePolygon], unit: String, p: &Projectile) -> Exposure {
     let high_arc = p.high_arc;
     let Some(attackers) = alliances(zones).into_iter().find(|a| a != "1") else {
         return Exposure { unit, high_arc, posts: vec![], note: "no attackers' deployment zone (alliance_id 0) to shoot from".to_owned() };
@@ -865,20 +856,12 @@ fn exposure_of(g: &Grid, lines: &[FiringLine], zones: &[(String, bool, Vec<[f32;
         .iter()
         .step_by(k)
         .map(|&c| {
-            let c = c as usize;
-            let (x, z) = (g.x0 + ((c % g.nx) as f32 + 0.5) * g.cell, g.z0 + ((c / g.nx) as f32 + 0.5) * g.cell);
-            [x, g.solid[c] + FIRING_EYE, z]
+            let (x, z) = g.centre_of(c as usize);
+            [x, g.solid[c as usize] + FIRING_EYE, z]
         })
         .collect();
-    let mut posts = vec![];
-    for l in lines {
-        let d = l.b - l.a;
-        let n = (d.x.hypot(d.z).max(d.y.abs()) / FIRING_STEP).ceil().max(1.0) as usize;
-        let along = d * (0.5 / n as f32);
-        for k in 0..n {
-            posts.push(ExposedPost { at: l.a + d * ((k as f32 + 0.5) / n as f32), along, from: None });
-        }
-    }
+    let mut posts: Vec<ExposedPost> =
+        lines.iter().flat_map(|l| stretches(l, FIRING_STEP)).map(|(at, along)| ExposedPost { at, along, from: None }).collect();
 
     posts.par_iter_mut().for_each(|s| {
         let to = [s.at.x, s.at.y + FIRING_TARGET * wce_tile::sight::AIM, s.at.z];
@@ -888,7 +871,7 @@ fn exposure_of(g: &Grid, lines: &[FiringLine], zones: &[(String, bool, Vec<[f32;
 }
 
 /// The deployment zones compared, each against the other, and their middles' distances to the capture points.
-fn fairness_of(g: &Grid, zones: &[(String, bool, Vec<[f32; 2]>)], captures: &[(String, [f32; 2])]) -> Fairness {
+fn fairness_of(g: &Grid, zones: &[ZonePolygon], captures: &[(String, [f32; 2])]) -> Fairness {
     let list = alliances(zones);
     if list.len() < 2 {
         return Fairness { zones: vec![], note: "fewer than two alliances' deployment zones".to_owned() };
@@ -918,17 +901,20 @@ fn projectile_bits(p: Projectile) -> ([u32; 5], bool) {
 /// The firing lines' positions (every [`FIRING_STEP`] along each) and what the unit reaches from each, in parallel.
 fn firing_samples(g: &Grid, lines: &[FiringLine], p: &Projectile) -> Vec<FiringSample> {
     let stride = ((p.range / g.cell) / FIRING_CELLS).ceil().max(1.0) as usize;
-    let mut at = vec![];
-    for l in lines {
-        let d = l.b - l.a;
-        let len = d.x.hypot(d.z).max(d.y.abs());
-        let n = (len / FIRING_STEP).ceil().max(1.0) as usize;
-        let along = d * (0.5 / n as f32);
-        for k in 0..n {
-            let t = (k as f32 + 0.5) / n as f32;
-            at.push(FiringSample { at: l.a + d * t, along, facing: l.facing, elem: l.elem, hit: 0, all: 0, covered: false });
-        }
-    }
+    let mut at: Vec<FiringSample> = lines
+        .iter()
+        .flat_map(|l| {
+            stretches(l, FIRING_STEP).map(|(at, along)| FiringSample {
+                at,
+                along,
+                facing: l.facing,
+                elem: l.elem,
+                hit: 0,
+                all: 0,
+                covered: false,
+            })
+        })
+        .collect();
 
     at.par_iter_mut().for_each(|s| {
         let from = [s.at.x, s.at.y + FIRING_EYE, s.at.z];
