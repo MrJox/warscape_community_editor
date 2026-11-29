@@ -1323,7 +1323,14 @@ impl TileDocument {
             l.dirty = false;
         }
 
-        self.tile_mut().last_message = message;
+        // What Changes since saved compares against from now on: the stage as it saved it (its own files are not written).
+        let t = self.tile_mut();
+        let p = &t.project;
+        let height = p.height.as_ref().map(|hf| (0..hf.height()).flat_map(|y| (0..hf.width()).map(move |x| hf.metres(x, y))).collect());
+        let maps = changes::StageMaps { height, blend: p.blend.clone(), ground: p.ground.clone() };
+        t.saved_diff.saved_text = Some(Arc::new(p.scene.save()));
+        t.saved_diff.stage_maps = Some(Arc::new(maps));
+        t.last_message = message;
         Ok(())
     }
 

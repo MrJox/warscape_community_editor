@@ -2,19 +2,18 @@
 //! elements and the ground's regions, each picked to look at it and put back as it was saved; and the text `tile_changes` logs.
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
-use wce_editor::theme;
+use wce_editor::{gui, icons, theme};
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_tile::changes::Kind;
 use wce_tile_editor::tile_document::TileDocument;
-use wce_tile_editor::tile_document::changes::{ChangeItem, ChangesReport, ChangesView, GROUND_COLOUR, GroundChange, kind_colour};
+use wce_tile_editor::tile_document::changes::{ChangeItem, ChangesReport, ChangesView, GROUND_COLOUR, GroundChange, MapKind, kind_colour};
 
 use crate::tool::TileTool;
 
 /// The section's tooltip.
 const TIP: &str = "What the tile changed since it was last saved, compared with its saved files (tile.wce and the maps; a kit copy not \
-saved yet: the files it was opened from): elements added, removed, moved to another layer or group, or with other values, and the \
-regions of the heights, ground textures and ground types that differ. Marked in the viewport while this is open (posts over the elements, \
+saved yet: the files it was opened from): elements added, removed, moved to another layer or group, put in another order, or with \
+other values, and the regions of the heights, ground textures and ground types that differ. Marked in the viewport while this is open (posts over the elements, \
 outlines round the regions). Revert puts one back as it was saved; Undo takes that back.";
 
 /// A long value is cut to this many characters in a tooltip.
@@ -39,14 +38,22 @@ pub(crate) fn item_line(it: &ChangeItem) -> String {
     let what = if it.name.is_empty() { it.type_.clone() } else { format!("{} '{}'", it.type_, it.name) };
     let held = if it.count > 1 { format!(" (with {} inside)", it.count - 1) } else { String::new() };
     let layer = if it.layer.is_empty() { String::new() } else { format!("  in {}", it.layer) };
-    let values = match it.attrs.as_slice() {
-        [] if it.contents => ": its contents".to_owned(),
-        [] => String::new(),
-        a => {
-            format!(": {}{}", a.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", "), if it.contents { ", contents" } else { "" })
-        }
+    let mut values: Vec<&str> = it.attrs.iter().map(|c| c.name.as_str()).collect();
+    if it.contents {
+        values.push("contents");
+    }
+
+    if it.variations {
+        values.push("values per variation");
+    }
+
+    let values = if values.is_empty() { String::new() } else { format!(": {}", values.join(", ")) };
+    let kind = match (it.kind, it.inside, it.parent_known()) {
+        (Kind::Moved, Some(_), true) => "grouped",
+        (Kind::Moved, Some(_), false) => "ungrouped",
+        (k, _, _) => k.label(),
     };
-    format!("{} {what}{held}{values}{layer}", it.kind.label())
+    format!("{kind} {what}{held}{values}{layer}")
 }
 
 /// A ground region's line.
@@ -55,7 +62,7 @@ pub(crate) fn ground_line(g: &GroundChange) -> String {
     let [x0, z0, x1, z1] = g.rect_m;
     let size = format!("{:.0} x {:.0} m at ({:.0}, {:.0})", x1 - x0, z1 - z0, (x0 + x1) * 0.5, (z0 + z1) * 0.5);
     match g.map {
-        wce_tile_editor::tile_document::changes::MapKind::Height => format!("{}: {size}, up to {:.2} m", g.map.label(), g.amount),
+        MapKind::Height => format!("{}: {size}, up to {:.2} m", g.map.label(), g.amount),
         _ => format!("{}: {size}, {:.0} % of it", g.map.label(), g.amount * 100.0),
     }
 }
@@ -63,9 +70,9 @@ pub(crate) fn ground_line(g: &GroundChange) -> String {
 /// The summary line: how many of each.
 #[must_use]
 pub(crate) fn summary_line(r: &ChangesReport) -> String {
-    let [a, rm, c, m] = r.counts();
+    let [a, rm, c, m, o] = r.counts();
     let mut parts = vec![];
-    for (n, what) in [(a, "added"), (rm, "removed"), (c, "changed"), (m, "moved")] {
+    for (n, what) in [(a, "added"), (rm, "removed"), (c, "changed"), (m, "moved"), (o, "reordered")] {
         if n > 0 {
             parts.push(format!("{n} {what}"));
         }
@@ -121,12 +128,16 @@ impl TileTool {
         let view = d.changes_view();
         let title = match &view {
             ChangesView::Ready(r) if !r.items.is_empty() || !r.ground.is_empty() => {
-                format!("Changes since saved ({})###changes", r.items.len() + r.ground.len())
+                format!("{}  Changes since saved ({})###changes", icons::HISTORY, r.items.len() + r.ground.len())
             }
 
             ChangesView::None => "Changes since saved (none)###changes".to_owned(),
             _ => "Changes since saved###changes".to_owned(),
         };
+        if std::mem::take(&mut self.changes_reveal) {
+            gui::set_next_item_open(true, gui::COND_ALWAYS);
+        }
+
         let open = gui::collapsing_header(&title, 0);
         if gui::is_item_hovered() {
             gui::set_tooltip(TIP);
@@ -193,30 +204,22 @@ impl TileTool {
                     None => (GROUND_COLOUR, ground_line(&r.ground[k - r.items.len()]), Ok(())),
                 };
                 gui::begin_disabled(!current || revertible.is_err());
-                if gui::small_button(&format!("Revert##chg{k}")) {
+                if gui::small_button(&format!("{}##chg{k}", icons::UNDO_2)) {
                     act = Some(Act::Revert(k));
                 }
 
                 gui::end_disabled();
                 if gui::is_item_hovered_allow_disabled() {
                     gui::set_tooltip(match &revertible {
-                        Ok(()) if current => "Puts it back as it was saved (one undo entry).",
+                        Ok(()) if current => "Revert: puts it back as it was saved (one undo entry).",
                         Ok(()) => "Once the list is of the tile as it is now.",
                         Err(why) => why,
                     });
                 }
 
                 gui::same_line();
-                gui::text_colored(
-                    [colour[0], colour[1], colour[2], 1.0],
-                    match r.items.get(k).map(|i| i.kind) {
-                        Some(Kind::Added) => "+",
-                        Some(Kind::Removed) => "-",
-                        Some(Kind::Changed) => "~",
-                        Some(Kind::Moved) => ">",
-                        None => "#",
-                    },
-                );
+                // The kind's icon in the colour its post has in the viewport (the list is their key).
+                gui::text_colored([colour[0], colour[1], colour[2], 1.0], kind_icon(r.items.get(k)));
                 gui::same_line();
                 if gui::selectable(&format!("{line}##chgrow{k}"), picked == Some(k), 0) {
                     act = Some(Act::Look(k));
@@ -265,6 +268,20 @@ impl TileTool {
     }
 }
 
+/// A row's icon: what happened to it (a ground region: the ground).
+fn kind_icon(it: Option<&ChangeItem>) -> &'static str {
+    let Some(it) = it else { return icons::MOUNTAIN };
+    match (it.kind, it.inside, it.parent_known()) {
+        (Kind::Added, ..) => icons::PLUS,
+        (Kind::Removed, ..) => icons::MINUS,
+        (Kind::Changed, ..) => icons::PENCIL,
+        (Kind::Moved, Some(_), true) => icons::GROUP,
+        (Kind::Moved, Some(_), false) => icons::UNGROUP,
+        (Kind::Moved, ..) => icons::MOVE,
+        (Kind::Reordered, ..) => icons::REPEAT,
+    }
+}
+
 /// A row's tooltip: its values as saved and now.
 fn row_tip(it: Option<&ChangeItem>) -> String {
     let Some(it) = it else { return "Click: the camera goes to it. Revert: its pixels as saved.".to_owned() };
@@ -275,6 +292,20 @@ fn row_tip(it: Option<&ChangeItem>) -> String {
 
     if it.contents {
         out += "what is inside it differs (points, its own elements)\n";
+    }
+
+    if it.variations {
+        out += "its values per variation differ\n";
+    }
+
+    match (it.kind, it.inside, it.parent_known()) {
+        (Kind::Reordered, ..) => {
+            out += "In its layer still, out of its saved order: Revert puts it back in front of the one it was before.\n";
+        }
+
+        (Kind::Moved, Some(_), true) => out += "Moved into a group made since: Revert puts it back where it was.\n",
+        (Kind::Moved, Some(_), false) => out += "Moved out of a group removed since: reverting the group puts it back.\n",
+        _ => {}
     }
 
     out += match it.kind {

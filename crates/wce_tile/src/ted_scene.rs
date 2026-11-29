@@ -726,24 +726,108 @@ impl TedScene {
         Ok(self.last_child(layer))
     }
 
-    /// `elem` replaced by an element given as text (as [`Self::insert_element_text`] takes it), in the same place among its siblings.
-    /// Its values per variation (the `WceVariationValues` lines before it) stay where they are, in front of the new one. Element indices
-    /// change.
+    /// An element's block (its values per variation, the `WceVariationValues` lines before it, and itself) as [`Self::element_text`]
+    /// gives an element: what [`Self::splice_elements`] puts back whole.
+    pub fn block_text(&self, elem: usize) -> Vec<u8> {
+        let t = self.doc.original_text();
+        let els = self.doc.elements();
+        let lead = self.lead(elem);
+        let (a, b) = (line_start(t, els[lead].start_off), line_end(t, els[elem].end_off.saturating_sub(1)));
+        let ind = indent_of(t, els[lead].start_off);
+        let mut out = vec![];
+        reindent(&lf(&self.doc.text_of_range(a, b)), &ind, b"", &mut out);
+        out
+    }
+
+    /// Elements taken away (each with its values per variation, none inside another) and texts put in (whole elements, lines at column
+    /// 0 as [`Self::block_text`] gives them) at once: each text into a layer's children in front of an element's block (`Some`) or at their
+    /// end; texts for the same place go in in the order given. The elements and places are of the document as it is now: the edits are
+    /// made from the end of the text back, so none moves what another one names. Element indices change.
     ///
     /// # Errors
     ///
-    /// No such element, it is not in a layer's children, or the text is not one element.
-    pub fn replace_element_text(&mut self, elem: usize, text: &[u8]) -> Result<()> {
-        let elem = self.require_element(Some(elem), "element")?;
-        let wrapper = self.doc.elements()[elem].parent.ok_or("the element is not in a layer")?;
-        let layer = self.doc.elements()[wrapper].parent.ok_or("the element is not in a layer")?;
-        let kids = &self.doc.elements()[wrapper].children;
-        let next = kids.get(kids.iter().position(|&c| c == elem).ok_or("the element is not in a layer")? + 1).copied();
+    /// No such element, a place that is not in its layer or is taken away, or the text did not read.
+    pub fn splice_elements(&mut self, remove: &[usize], insert: &[(usize, Option<usize>, Vec<u8>)]) -> Result<()> {
+        enum Op {
+            Remove(usize),
+            Insert(usize, Option<usize>, Vec<u8>),
+        }
 
-        // Appended (after `elem` and `next`: their indices stay), then in front of `next`'s block, then `elem` alone goes.
-        let put = self.insert_element_text(layer, text)?;
-        self.move_element(put, layer, next)?;
-        self.doc.remove_element_inplace(elem).map_err(xml_error)
+        self.doc.bake_pending().map_err(xml_error)?;
+        let n = self.doc.elements().len();
+        let named = remove.iter().chain(insert.iter().flat_map(|(l, b, _)| std::iter::once(l).chain(b)));
+        if named.into_iter().any(|&e| e >= n) {
+            return Err("no such element".to_owned());
+        }
+
+        let gone = |e: usize| remove.iter().any(|&r| r == e || self.is_descendant(e, r));
+        let remove: Vec<usize> = remove.iter().copied().filter(|&e| !remove.iter().any(|&r| r != e && self.is_descendant(e, r))).collect();
+
+        // Each edit's place in the text: an element's block's first line, or the line of a layer's `</children>` (its end when written
+        // empty). Texts for the same place are joined, in order.
+        let mut places: Vec<(usize, Option<usize>, Vec<u8>)> = vec![];
+        for (layer, before, text) in insert {
+            if gone(*layer) || before.is_some_and(gone) {
+                return Err("a place to put back is taken away".to_owned());
+            }
+
+            if let Some(b) = before
+                && self.doc.elements()[*b].parent.and_then(|w| self.doc.elements()[w].parent) != Some(*layer)
+            {
+                return Err("the element to put it in front of is not in that layer".to_owned());
+            }
+
+            let mut text = lf(text);
+            if !text.ends_with(b"\n") {
+                text.push(b'\n');
+            }
+
+            match places.iter_mut().find(|p| p.0 == *layer && p.1 == *before) {
+                Some(p) => p.2.extend_from_slice(&text),
+                None => places.push((*layer, *before, text)),
+            }
+        }
+
+        let t = self.doc.original_text();
+        let els = self.doc.elements();
+        let block_start = |e: usize| line_start(t, els[self.lead(e)].start_off);
+        let mut ops: Vec<(usize, Op)> = remove.iter().map(|&e| (block_start(e), Op::Remove(e))).collect();
+        for (layer, before, text) in places {
+            let at = match (before, self.children_wrapper(layer)) {
+                (Some(b), _) => block_start(b),
+                (None, Some(w)) => line_start(t, rfind_at(t, b"</children>", els[w].end_off).ok_or("the layer has no children element")?),
+                (None, None) => els[layer].end_off,
+            };
+            ops.push((at, Op::Insert(layer, before, text)));
+        }
+
+        ops.sort_by_key(|op| std::cmp::Reverse(op.0));
+        for (_, op) in ops {
+            match op {
+                Op::Remove(e) => self.remove(e)?,
+                Op::Insert(layer, before, text) => self.insert_text_at(layer, before, &text)?,
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Text (whole elements, lines at column 0) into a layer's children, in front of an element's block or at their end.
+    fn insert_text_at(&mut self, layer: usize, before: Option<usize>, text: &[u8]) -> Result<()> {
+        self.doc.bake_pending().map_err(xml_error)?;
+        let (at, ind) = match before {
+            Some(b) => {
+                let (t, off) = (self.doc.original_text(), self.doc.elements()[self.lead(b)].start_off);
+                (line_start(t, off), indent_of(t, off))
+            }
+
+            None => self.append_point(layer, "layer has no children element")?,
+        };
+        let mut body = vec![];
+        reindent(text, b"", &ind, &mut body);
+        let body = with_newline(&body, self.newline());
+        self.doc.splice(at, 0, &body).map_err(xml_error)?;
+        Ok(())
     }
 
     /// Elements' texts appended to a layer's children in one splice (an export's generated items: one splice each was a reparse each,
@@ -1444,22 +1528,33 @@ mod tests {
     }
 
     #[test]
-    fn a_replaced_element_keeps_its_place_and_its_values() {
+    fn spliced_blocks_go_back_whole_and_in_their_places() {
+        // An element taken away with its values and put back from its block's text.
         let mut sc = viewing("b");
-        let saved = sc.element_text(named(&sc, "x"));
-        sc.set_attr(named(&sc, "x"), "name", "z");
-        sc.replace_element_text(named(&sc, "z"), &saved).unwrap();
-        assert_eq!(sc.save(), COMBINED.as_bytes(), "the values line still in front of it");
+        let saved = sc.block_text(named(&sc, "x"));
+        assert!(String::from_utf8_lossy(&saved).starts_with("<WceVariationValues"), "the values line first");
+        sc.splice_elements(&[named(&sc, "x")], &[]).unwrap();
+        assert!(!String::from_utf8(sc.save()).unwrap().contains(crate::variations::VALUES));
+        sc.splice_elements(&[], &[(named(&sc, "g"), None, saved.clone())]).unwrap();
+        assert_eq!(sc.save(), COMBINED.as_bytes());
 
-        // With a sibling after it: in front of that one.
+        // Replaced in its place in one go: the old one away, the saved one in front of the one after it.
         let mut sc = viewing("a");
         let one = named(&sc, "one");
-        let g = named(&sc, "g");
         sc.insert_element_text(one, b"<BUILDING_INSTANCE name=\"w\"/>").unwrap();
         let before = sc.save();
-        let saved = sc.element_text(g);
+        let (g, w) = (named(&sc, "g"), named(&sc, "w"));
+        let saved = sc.block_text(g);
         sc.set_attr(g, "name", "h");
-        sc.replace_element_text(named(&sc, "h"), &saved).unwrap();
+        sc.splice_elements(&[named(&sc, "h")], &[(one, Some(w), saved)]).unwrap();
         assert_eq!(sc.save(), before);
+
+        // Two texts for one place keep their order; one in front of an element taken away is refused.
+        let (one, w) = (named(&sc, "one"), named(&sc, "w"));
+        let texts = [&b"<BUILDING_INSTANCE name=\"p\"/>"[..], b"<BUILDING_INSTANCE name=\"q\"/>"].map(|t| (one, Some(w), t.to_vec()));
+        sc.splice_elements(&[], &texts).unwrap();
+        let text = String::from_utf8(sc.save()).unwrap();
+        assert!(text.find("\"p\"") < text.find("\"q\"") && text.find("\"q\"") < text.find("\"w\""), "{text}");
+        assert!(sc.splice_elements(&[w], &[(one, Some(w), b"<BUILDING_INSTANCE/>".to_vec())]).is_err());
     }
 }
