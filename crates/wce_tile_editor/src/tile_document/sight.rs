@@ -24,7 +24,7 @@ use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
 use wce_scene::model_top::ModelTop;
-use wce_scene::render_scene::{EntityId, LayerId, Overlay, Payload, RenderScene, SourceRef, overlay_colour};
+use wce_scene::render_scene::{EntityId, LayerId, Overlay, Payload, RenderScene, SourceRef, overlay_colour, overlay_slot};
 use wce_tile::new_instances::{SIGHT_EYE, SIGHT_POINT, SIGHT_RANGE, SIGHT_TARGET, SIGHT_UNIT, sight_value};
 use wce_tile::sight::{
     Counts, Grid, Observer, Post, Projectile, Seen, Zone, ZoneStats, combine, coverage, exposed, reach, reach_union, sight_union, viewshed,
@@ -39,11 +39,6 @@ const CELLS: usize = 768;
 
 /// How long the tile must stay as it is after a change before the grid of what hides is made again.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// How strong the areas' fill is, and their edges' ribbons and lines.
-const FILL_ALPHA: f32 = 0.38;
-const EDGE_ALPHA: f32 = 0.55;
-const LINE_ALPHA: f32 = 0.8;
 
 /// How far each colour's share of the cells is blurred (cells either way, twice) before its edge is cut at a half: how much its corners
 /// round off.
@@ -1172,15 +1167,16 @@ fn draw_areas(g: &Grid, seen: &[u8], extent: [f32; 2], over: &[super::cover::Sol
             })
             .collect();
         let shape = iso(&values, nx, nz, step);
-        let [r, gr, b] = seen_colour(seen_as);
-        let fill = overlay_colour(r, gr, b, FILL_ALPHA);
+        // The colours by their entries in the overlay colour table: the Areas chip's fills and outlines change them, not the areas.
+        let (fill, outline, line) = super::index::sight_slots(seen_as);
+        let fill = overlay_slot(fill);
         for piece in &shape.pieces {
             for k in 1..piece.len().saturating_sub(1) {
                 o.triangle(on(piece[0]), on(piece[k]), on(piece[k + 1]), fill);
             }
         }
 
-        let edge = super::cover::EdgeColours::new(overlay_colour(r, gr, b, EDGE_ALPHA), overlay_colour(r, gr, b, LINE_ALPHA), [r, gr, b]);
+        let edge = super::cover::EdgeColours::new(overlay_slot(outline), overlay_slot(line), seen_colour(seen_as));
         for (line, closed) in &shape.lines {
             let pts: Vec<Float3> = line.iter().map(|q| Float3::new(q[0], 0.0, q[1])).collect();
             cover.edges(&pts, *closed, false, edge, &mut o);

@@ -10,6 +10,7 @@ use wce_foundation::{log, wce_prof};
 use wce_scene::render_scene::overlay_colour;
 use wce_tile::building_db::BuildingDb;
 pub(crate) use wce_tile::building_pieces::{copied_piece, destruct_number, piece_copy, piece_tag, plain_piece, static_piece, working_anim};
+use wce_tile::sight::Seen;
 use wce_tile::ted_scene::{TedScene, parse_vec3};
 use wce_tile::world_transform::{WorldTransform, euler_matrix, world_transform};
 
@@ -117,9 +118,30 @@ pub fn deployment_colour(variant: usize) -> [f32; 3] {
     DEPLOYMENT_COLOURS[v / DEPLOYMENT_TYPES.len()][v % DEPLOYMENT_TYPES.len()]
 }
 
-// The types' entries and the deployment looks' fit the table.
-const _: () =
-    assert!(3 * (SLOT_TYPES.len() + 1 + DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len()) <= wce_scene::render_scene::OVERLAY_SLOTS);
+// The types' entries, the deployment looks' and the sight areas' fit the table.
+const _: () = assert!(
+    3 * (SLOT_TYPES.len() + 1 + DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() + SIGHT_LOOKS.len())
+        <= wce_scene::render_scene::OVERLAY_SLOTS
+);
+
+/// The sight areas' looks (`sight.rs`, the sight points' views and the defenders' shading), as the Areas chip lists them: their keys
+/// among the look's factors, what each colour stands for and the [`Seen`] it is drawn for.
+pub const SIGHT_LOOKS: [(&str, &str, Seen); 3] = [
+    ("WceSight:whole", "Seen whole, or hit and seen", Seen::Whole),
+    ("WceSight:partly", "Head only, or hit only by an arc", Seen::Partly),
+    ("WceSight:hidden", "Hidden, or out of reach", Seen::Hidden),
+];
+
+/// How strong a sight area's fill, edge ribbon and line are at the look's defaults (`PolygonLook::default`): the look's fills and outlines
+/// scale them from there.
+const SIGHT_ALPHAS: [f32; 3] = [0.38, 0.55, 0.8];
+
+/// The entries of a sight area's look ([`SIGHT_LOOKS`], by its [`Seen`]) in the overlay colour table: after the deployment looks'.
+pub(crate) fn sight_slots(seen: Seen) -> (usize, usize, usize) {
+    let k = SIGHT_LOOKS.iter().position(|l| l.2 == seen).unwrap_or(0);
+    let i = SLOT_TYPES.len() + 1 + DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() + k;
+    (3 * i, 3 * i + 1, 3 * i + 2)
+}
 
 /// The entries of a deployment polygon look in the overlay colour table: after the types' (and the shared last one's).
 pub(crate) fn deployment_slots(variant: usize) -> (usize, usize, usize) {
@@ -142,6 +164,17 @@ pub(crate) fn polygon_slot_table(look: &super::PolygonLook) -> [[f32; 4]; wce_sc
 
     for v in 0..DEPLOYMENT_COLOURS.len() * DEPLOYMENT_TYPES.len() {
         put(deployment_colour(v), deployment_slots(v), "DEPLOYMENT_ZONE_POLYGON_INSTANCE");
+    }
+
+    // The sight areas: as strong as they were drawn before at the look's defaults, scaled by its fills and outlines from there.
+    let base = super::PolygonLook::default();
+    for (key, _, seen) in SIGHT_LOOKS {
+        let [r, g, b] = super::sight::seen_colour(seen);
+        let (fill, outline, line) = sight_slots(seen);
+        let edges = look.outline / base.outline;
+        table[fill] = [r, g, b, (SIGHT_ALPHAS[0] * look.fill_of(key) / base.fill).min(1.0)];
+        table[outline] = [r, g, b, (SIGHT_ALPHAS[1] * edges).min(1.0)];
+        table[line] = [r, g, b, (SIGHT_ALPHAS[2] * edges).min(1.0)];
     }
 
     table
