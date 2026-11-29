@@ -47,10 +47,10 @@ const FLANGE_THRESHOLD_TIP: &str = "The stroke weight (0..1) where the group tak
 
 /// The terrain modes in the toolbar (`TileMode` order after Select), their icons and tips.
 /// The brushes' names in the mode strip's flyouts, in `BRUSHES`' order.
-const BRUSH_NAMES: [&str; 10] =
-    ["Raise", "Lower", "Smooth", "Flatten", "Level", "Noise", "Stamp", "Ground textures", "Ground types", "Smooth textures"];
+const BRUSH_NAMES: [&str; 11] =
+    ["Raise", "Lower", "Smooth", "Flatten", "Level", "Noise", "Stamp", "Ground textures", "Ground types", "Smooth textures", "Terrace"];
 
-const BRUSHES: [(&str, &str); 10] = [
+const BRUSHES: [(&str, &str); 11] = [
     (icons::ARROW_BIG_UP, "Raise the terrain"),
     (icons::ARROW_BIG_DOWN, "Lower the terrain"),
     (icons::WAVES, "Smooth the terrain: the heights under the brush move towards their average around (wider with a wider brush)"),
@@ -67,6 +67,11 @@ const BRUSHES: [(&str, &str); 10] = [
         icons::WAVES,
         "Smooth the ground's textures: their edges under the brush soften, each texture's weight moving towards its average around \
          (wider with a wider brush), more the longer you paint",
+    ),
+    (
+        icons::SIGNAL_HIGH,
+        "Step the terrain into terraces: the ground under the brush goes towards a staircase of treads a step apart (vineyards, terraced \
+         fields, a stepped town), more the longer you paint",
     ),
 ];
 
@@ -93,7 +98,8 @@ impl TileTool {
         }
 
         let prefab = self.profile == crate::tool::Profile::Prefab;
-        let sculpt: Vec<usize> = (0..7).collect();
+        // The sculpt brushes: Raise to Stamp, then Terrace (`BRUSHES`' order).
+        let sculpt: Vec<usize> = (0..7).chain([10]).collect();
         let paint: Vec<usize> = if prefab { vec![8] } else { vec![7, 9, 8] };
         gui::separator();
         for (name, icon, brushes) in [("Sculpt", icons::MOUNTAIN, sculpt), ("Paint", icons::BRUSH, paint)] {
@@ -329,6 +335,18 @@ impl TileTool {
             );
             gui::set_next_item_width(row.width);
             gui::drag_float("##stamp_height", &mut self.brush.stamp_height_m, 0.1, -500.0, 500.0, "%.2f m");
+        }
+
+        if self.mode == TileMode::Terrace {
+            let row = styled::row("Step", "How high each terrace is: the treads are this many metres apart in height.");
+            gui::set_next_item_width(row.width);
+            gui::drag_float("##terrace_step", &mut self.brush.terrace_step_m, 0.05, 0.1, 100.0, "%.2f m");
+            let row = styled::row(
+                "Sharpness",
+                "1: flat treads and upright risers; lower, each riser slopes over more of the step; 0: a gentle wave through the steps.",
+            );
+            gui::set_next_item_width(row.width);
+            gui::slider_float("##terrace_sharpness", &mut self.brush.terrace_sharpness, 0.0, 1.0, "%.2f");
         }
 
         if self.mode == TileMode::Noise {
@@ -946,5 +964,6 @@ fn mode_name(m: TileMode) -> &'static str {
         TileMode::Paint => "Paint",
         TileMode::Ground => "Ground types",
         TileMode::SmoothTextures => "Smooth textures",
+        TileMode::Terrace => "Terrace",
     }
 }

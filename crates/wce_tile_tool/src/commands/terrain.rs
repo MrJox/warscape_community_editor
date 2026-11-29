@@ -29,6 +29,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         })
     });
 
+    c.add("brush_terrace", "brush_terrace <step m> [sharpness 0-1]", "the Terrace brush's step and sharpness", |e, a| {
+        let Some(step) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_terrace <step m> [sharpness 0-1]") };
+        with_tile(e, |t, _| {
+            t.brush.terrace_step_m = step.clamp(0.1, 100.0);
+            if let Some(v) = a.get(1).and_then(|x| number(x)) {
+                t.brush.terrace_sharpness = v.clamp(0.0, 1.0);
+            }
+
+            ok("")
+        })
+    });
+
     c.add("brush_smooth", "brush_smooth <strength 0-1>", "the Smooth brushes' strength (the heights' and Smooth textures')", |e, a| {
         let Some(v) = a.first().and_then(|x| number(x)) else { return fail("usage: brush_smooth <strength 0-1>") };
         with_tile(e, |t, _| {
@@ -37,10 +49,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         })
     });
 
-    c.add("paint", "paint raise|lower|smooth|flatten|level|noise|stamp <x m> <z m> <steps> [open]", "a brush stroke at a point of the tile (one undo entry); open: the stroke goes on (as while the mouse is held), the next call without it ends it", |e, a| {
+    c.add("paint", "paint raise|lower|smooth|flatten|level|noise|stamp|terrace <x m> <z m> <steps> [open]", "a brush stroke at a point of the tile (one undo entry); open: the stroke goes on (as while the mouse is held), the next call without it ends it", |e, a| {
         with_doc(e, |t, e| {
             let parsed = (a.len() >= 4).then(|| Some((number(&a[1])?, number(&a[2])?, number(&a[3])?))).flatten();
-            let Some((x, z, n)) = parsed else { return fail("usage: paint raise|lower|smooth|flatten|level|noise|stamp <x m> <z m> <steps>") };
+            let Some((x, z, n)) = parsed else { return fail("usage: paint raise|lower|smooth|flatten|level|noise|stamp|terrace <x m> <z m> <steps>") };
             let kind = match a[0].as_str() {
                 "raise" => BrushKind::Raise,
                 "lower" => BrushKind::Lower,
@@ -49,6 +61,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 "level" => BrushKind::Level,
                 "noise" => BrushKind::Noise,
                 "stamp" => BrushKind::Stamp,
+                "terrace" => BrushKind::Terrace,
                 other => return fail(format!("unknown brush '{other}'")),
             };
 

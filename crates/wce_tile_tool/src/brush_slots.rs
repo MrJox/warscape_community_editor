@@ -34,6 +34,8 @@ impl SavedBrush {
             smooth_strength: b.smooth_strength,
             noise_scale_m: b.noise_scale_m,
             stamp_height_m: b.stamp_height_m,
+            terrace_step_m: b.terrace_step_m,
+            terrace_sharpness: b.terrace_sharpness,
             curve: curve.clone(),
             image: image.clone(),
         }
@@ -49,6 +51,8 @@ impl SavedBrush {
             smooth_strength: self.smooth_strength,
             noise_scale_m: self.noise_scale_m,
             stamp_height_m: self.stamp_height_m,
+            terrace_step_m: self.terrace_step_m,
+            terrace_sharpness: self.terrace_sharpness,
             image_angle: self.image.angle,
             ..BrushSettings::default()
         };
