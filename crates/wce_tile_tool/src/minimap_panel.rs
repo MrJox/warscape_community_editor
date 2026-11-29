@@ -538,7 +538,13 @@ impl MinimapUi {
             } else {
                 String::new()
             };
-            gui::set_tooltip(&format!("{:.0}, {:.0} m, ground {h:.1} m{cell}\nleft: camera here, wheel: zoom, middle: pan", at[0], at[1]));
+            // The map's frame is the scene's (its units half the game's metres on a battle tile); the height map's heights are the game's.
+            let u = d.tile().unit();
+            gui::set_tooltip(&format!(
+                "{:.0}, {:.0} m, ground {h:.1} m{cell}\nleft: camera here, wheel: zoom, middle: pan",
+                at[0] * u,
+                at[1] * u
+            ));
         }
 
         hovered

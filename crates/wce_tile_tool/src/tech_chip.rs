@@ -105,7 +105,7 @@ impl TileTool {
         if s.scope == TechScope::All {
             gui::same_line();
             gui::set_next_item_width(140.0);
-            gui::slider_float("##techrange", &mut s.distance, 30.0, 1000.0, "%.0f m");
+            crate::units::slider_m("##techrange", &mut s.distance, self.scene_unit, 60.0, 2000.0, "%.0f m");
             if gui::is_item_hovered() {
                 gui::set_tooltip("How far from the camera the buildings are drawn (metres).");
             }

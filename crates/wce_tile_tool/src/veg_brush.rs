@@ -269,12 +269,20 @@ impl TileTool {
         }
 
         ins.section("Vegetation brush (Ctrl + drag takes trees away)");
+        // Lengths in the game's metres (the brush keeps the scene's units: `units.rs`).
+        let u = self.scene_unit;
+        let metres = |ins: &mut dyn Inspector, id: &str, label: &str, v: &mut f32, lo: f32, hi: f32| {
+            let mut m = *v * u;
+            if ins.edit_slider(id, label, &mut m, lo, hi) {
+                *v = m / u;
+            }
+        };
         ins.hint("The brush circle's radius, in metres.");
-        ins.edit_slider("veg_radius", "radius (m)", &mut b.radius, 1.0, 100.0);
+        metres(&mut *ins, "veg_radius", "radius (m)", &mut b.radius, 2.0, 200.0);
         ins.hint("The least distance between two trees, in metres (the tile's trees count too).");
-        ins.edit_slider("veg_spacing", "spacing (m)", &mut b.spacing, 0.5, 40.0);
+        metres(&mut *ins, "veg_spacing", "spacing (m)", &mut b.spacing, 1.0, 80.0);
         ins.hint("The least distance from the other things' footprints (buildings, rocks...), in metres.");
-        ins.edit_slider("veg_clearance", "clearance (m)", &mut b.clearance, 0.0, 20.0);
+        metres(&mut *ins, "veg_clearance", "clearance (m)", &mut b.clearance, 0.0, 40.0);
         ins.hint("How much of the room the spacing leaves is planted: 1 tries as many trees as would fit.");
         ins.edit_slider("veg_fill", "fill", &mut b.fill, 0.0, 1.0);
         ins.hint("The smallest scale a tree gets (each is scaled at random between these; a vegetation set's own range wins).");

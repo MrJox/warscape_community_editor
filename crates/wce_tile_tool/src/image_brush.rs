@@ -112,7 +112,11 @@ impl TileTool {
         if resize {
             let f = alt_scale_factor(dx, io.KeyShift.then_some(e.viewport.snap_scale));
             self.brush.radius_m = (state.radius * f).clamp(1.0, 120.0);
-            self.status = format!("radius {:.1} m (Ctrl + Alt + mouse; Shift: steps of {})", self.brush.radius_m, e.viewport.snap_scale);
+            self.status = format!(
+                "radius {:.1} m (Ctrl + Alt + mouse; Shift: steps of {})",
+                self.brush.radius_m * self.scene_unit,
+                e.viewport.snap_scale
+            );
         } else if turning {
             let mut turned = state.angle + dx * ALT_TURN_DEG_PER_PX;
             if io.KeyShift && self.angle_step > 0.0 {

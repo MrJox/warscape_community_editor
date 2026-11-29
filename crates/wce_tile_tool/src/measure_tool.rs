@@ -61,10 +61,10 @@ fn angle_text(a: &Angle) -> String {
     }
 }
 
-/// The angle at the middle of three points (world metres) on the tile's ground.
+/// The angle at the middle of three points (scene units) on the tile's ground, its arms' lengths in the game's metres.
 fn angle_world(t: &Tile, pts: &[Float3]) -> Option<Angle> {
-    let points = pts.iter().map(|p| [f64::from(p.x), f64::from(t.terrain_height(p.x, p.z)), f64::from(p.z)]).collect::<Vec<_>>();
-    angle(&points, &|x, z| f64::from(t.terrain_height(x as f32, z as f32)))
+    let (points, ground) = in_metres(t, pts);
+    angle(&points, &ground)
 }
 
 /// The arc between an angle finder's arms at its corner, on the ground: a third of the shorter arm, 1 .. 25 m.
@@ -253,8 +253,15 @@ fn total_text(m: &Measure) -> String {
     }
 }
 
-/// The lengths of a line through these points (world metres) on the tile's ground.
+/// The points (scene units) and the ground in the game's metres (times the unit), so that what is measured is told in them.
+fn in_metres<'a>(t: &'a Tile, pts: &[Float3]) -> (Vec<[f64; 3]>, impl Fn(f64, f64) -> f64 + 'a) {
+    let u = t.unit();
+    let points = pts.iter().map(|p| [f64::from(p.x) * u, f64::from(t.terrain_height(p.x, p.z)) * u, f64::from(p.z) * u]).collect();
+    (points, move |x: f64, z: f64| f64::from(t.terrain_height((x / u) as f32, (z / u) as f32)) * u)
+}
+
+/// The lengths of a line through these points (scene units) on the tile's ground, in the game's metres.
 fn measure_world(t: &Tile, pts: &[Float3]) -> Measure {
-    let points = pts.iter().map(|p| [f64::from(p.x), f64::from(t.terrain_height(p.x, p.z)), f64::from(p.z)]).collect::<Vec<_>>();
-    measure(&points, &|x, z| f64::from(t.terrain_height(x as f32, z as f32)))
+    let (points, ground) = in_metres(t, pts);
+    measure(&points, &ground)
 }

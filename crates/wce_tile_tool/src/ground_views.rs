@@ -271,9 +271,11 @@ impl TileTool {
 
         if contours {
             gui::same_line();
+            // The step in the game's metres (the tile keeps the scene's units).
+            let u = d.tile().unit() as f32;
             let mut every = d.tile().display().contour_interval_m;
             gui::set_next_item_width(90.0);
-            if gui::drag_float("every##contours", &mut every, 0.1, 0.5, 100.0, "%.1f m") {
+            if crate::units::drag_m("every##contours", &mut every, u, 0.1, 1.0, 200.0, "%.1f m") {
                 d.tile_mut().display_mut().contour_interval_m = every.clamp(0.5, 100.0);
             }
 
@@ -323,9 +325,10 @@ impl TileTool {
 
 /// The major contour lines' heights over the viewport where they are labelled (`Tile::contour_labels`), those within reach of the camera.
 pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+    // Within this many scene units of the camera (2.4 km on a battle tile).
     const REACH_M: f32 = 1200.0;
     let Some(d) = crate::tool::document(e) else { return };
-    let labels = d.tile().contour_labels();
+    let (labels, u) = (d.tile().contour_labels(), d.tile().unit());
     if labels.is_empty() {
         return;
     }
@@ -340,6 +343,8 @@ pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::
         }
 
         let Some((x, y)) = e.viewport.project(*p) else { continue };
+        // In the game's metres.
+        let level = level * u;
         let text = if level.fract().abs() < 1e-6 { format!("{level:.0} m") } else { format!("{level:.1} m") };
         let w = gui::calc_text_size(&text);
         let at = gui::v2(origin.x + x / density - w.x * 0.5, origin.y + y / density - w.y * 0.5);
@@ -351,7 +356,7 @@ pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::
 }
 
 /// The contour lines' tooltip (the ground views and the minimap).
-pub(crate) const CONTOURS_TIP: &str = "Lines along the ground at every height a step apart (the step beside it, 5 m by default), every \
+pub(crate) const CONTOURS_TIP: &str = "Lines along the ground at every height a step apart (the step beside it, 10 m by default), every \
 fifth stronger and labelled with its height, as on a map: the slopes' steepness at a glance (lines close together: steep). Worked out \
 again once a stroke ends.";
 

@@ -707,7 +707,15 @@ impl TileTool {
             let mut reach = e.tool_settings::<TileSettings>(SETTINGS_ID).boundary_reach;
             gui::set_next_item_width(160.0);
             let format = if reach > 0.0 { "%.1f m" } else { "automatic" };
-            if gui::drag_float("range (m from its centre; 0: automatic)##boundary_reach", &mut reach, 0.25, 0.0, 200.0, format) {
+            if crate::units::drag_m(
+                "range (m from its centre; 0: automatic)##boundary_reach",
+                &mut reach,
+                self.scene_unit,
+                0.5,
+                0.0,
+                400.0,
+                format,
+            ) {
                 e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.boundary_reach = reach.max(0.0));
             }
 

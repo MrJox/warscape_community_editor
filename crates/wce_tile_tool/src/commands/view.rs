@@ -139,7 +139,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
                 match d.changes_now() {
                     Ok(None) => ok("the tile is as it was saved"),
-                    Ok(Some(r)) => ok(crate::changes_ui::report_text(&r)),
+                    Ok(Some(r)) => ok(crate::changes_ui::report_text(&r, t.scene_unit)),
                     Err(why) => fail(format!("could not compare with the saved tile: {why}")),
                 }
             })

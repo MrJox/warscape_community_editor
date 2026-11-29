@@ -58,6 +58,7 @@ mod tile_database;
 mod tile_properties;
 mod tile_stats;
 pub mod tool;
+mod units;
 pub mod veg_brush;
 pub mod veg_sets;
 mod water_view;

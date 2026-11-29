@@ -481,6 +481,9 @@ pub struct TileTool {
     /// While Shift is held with a sculpt brush: the brush Smooth stands in for (`shift_smooth`).
     pub(crate) shift_smoothing: Option<TileMode>,
 
+    /// The game's metres in a scene unit of the open tile (`units.rs`), as of this frame's update: for the rows that show lengths.
+    pub(crate) scene_unit: f32,
+
     /// The ground type the ground types brush paints (`wce_tile::ground_types`), and the tile and look the ground types view replaced
     /// while it is active.
     pub(crate) ground_type: u8,
@@ -1022,6 +1025,7 @@ impl Default for TileTool {
             paint_channel: 0,
             paint_erase: false,
             shift_smoothing: None,
+            scene_unit: 1.0,
             stroke_dir: None,
             ground_type: 1,
             view_before_ground: None,
@@ -3079,7 +3083,7 @@ impl TileTool {
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
                 let g = d.next_gesture();
                 self.status = match d.set_lake_water(lake, level, g) {
-                    Ok(()) => format!("the lake's water at {level:.2} m"),
+                    Ok(()) => format!("the lake's water at {:.2} m", level * d.tile().unit() as f32),
                     Err(why) => why,
                 };
             }
@@ -3430,12 +3434,14 @@ impl TileTool {
 
         // While grabbing: move a freeform item along the ground's normal (a quarter metre; the "more" keys: a metre).
         if self.grabbing() {
+            // The steps in the game's metres; the offset in the scene's units.
+            let u = crate::units::unit(e);
             let steps =
                 [("tile.grab_raise", 0.25), ("tile.grab_lower", -0.25), ("tile.grab_raise_more", 1.0), ("tile.grab_lower_more", -1.0)];
             let dk: f32 = steps.iter().filter(|(id, _)| pressed(id, true)).map(|(_, d)| d).sum();
             if dk != 0.0 {
-                self.grab_normal_offset += dk;
-                self.status = format!("grab: {:+.2} m along the ground's normal", self.grab_normal_offset);
+                self.grab_normal_offset += dk / u;
+                self.status = format!("grab: {:+.2} m along the ground's normal", self.grab_normal_offset * u);
             }
         }
 
@@ -3680,12 +3686,13 @@ impl TileTool {
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         let t = d.tile();
         let p = d.project();
+        let u = t.unit() as f32;
         if self.terrain_hit {
             gui::text(&format!(
                 "cursor: {:.1}, {:.1}  height {:.2} m",
-                self.cursor.x,
-                self.cursor.z,
-                t.terrain_height(self.cursor.x, self.cursor.z),
+                self.cursor.x * u,
+                self.cursor.z * u,
+                t.terrain_height(self.cursor.x, self.cursor.z) * u,
             ));
         } else {
             gui::text_disabled("cursor: -");
@@ -3706,7 +3713,13 @@ impl TileTool {
         }
 
         if !p.has_entry() {
-            gui::text(&format!("tile {} x {} cells, {:.0} x {:.0} m", p.info.cells_x, p.info.cells_y, t.extent_x(), t.extent_z()));
+            gui::text(&format!(
+                "tile {} x {} cells, {:.0} x {:.0} m",
+                p.info.cells_x,
+                p.info.cells_y,
+                t.extent_x() * t.unit(),
+                t.extent_z() * t.unit()
+            ));
         }
 
         gui::text(&format!(
@@ -3725,8 +3738,9 @@ impl TileTool {
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         let c = d.tile().placement_counts();
         gui::text(&format!("{} landscape, {} freeform, {} without a mode", c.landscape, c.freeform, c.other));
+        let u = d.tile().unit() as f32;
         gui::set_next_item_width(90.0);
-        gui::drag_float("tolerance (m)", &mut self.checks.off_tol, 0.05, 0.001, 50.0, "%.3f");
+        crate::units::drag_m("tolerance (m)", &mut self.checks.off_tol, u, 0.05, 0.002, 100.0, "%.3f");
         if gui::is_item_hovered() {
             gui::set_tooltip("How far from the terrain, in metres, a landscape instance may be before the report lists it.");
         }
@@ -3753,7 +3767,7 @@ impl TileTool {
         gui::text(&format!(
             "{} landscape instance(s) more than {} m off the terrain",
             self.checks.off_list.len(),
-            wce_formats::c_num::printf_g_prec(f64::from(self.checks.off_tol), 3),
+            wce_formats::c_num::printf_g_prec(f64::from(self.checks.off_tol * u), 3),
         ));
         let elems = self.checks.off_list.iter().map(|o| o.elem).collect::<Vec<_>>();
         gui::begin_disabled(elems.is_empty());
@@ -3784,7 +3798,7 @@ impl TileTool {
                 n = sc.type_of(o.elem).to_owned();
             }
 
-            if gui::selectable(&format!("{:+.2} m  {n}##off{}", o.dy, o.elem), false, 0) {
+            if gui::selectable(&format!("{:+.2} m  {n}##off{}", o.dy * u, o.elem), false, 0) {
                 pick = Some(o.elem);
             }
 
@@ -4116,8 +4130,9 @@ impl TileTool {
                     sel.tile_set,
                     sel.width,
                     sel.height,
-                    sel.width * 128,
-                    sel.height * 128,
+                    // A battle tile's cell: 128 scene units, 256 of the game's metres.
+                    sel.width * 256,
+                    sel.height * 256,
                     sel.links,
                     sel.targets,
                 ));
@@ -4269,8 +4284,8 @@ impl TileTool {
             "{} x {} cells, {} x {} m{footprint}, heights {:.2} to {:.2} m",
             en.width(),
             en.height(),
-            en.width() * 128,
-            en.height() * 128,
+            (f64::from(en.width()) * 128.0 * p.unit_scale) as u32,
+            (f64::from(en.height()) * 128.0 * p.unit_scale) as u32,
             info.min_height,
             info.min_height + info.scale,
         ));
@@ -4482,7 +4497,8 @@ impl TileTool {
 
         gui::separator();
         if let Some(w) = d.tile().polygon_world_points(s).get(pt) {
-            gui::text(&format!("at x {:.2}  y {:.2}  z {:.2} m", w.x, w.y, w.z));
+            let u = d.tile().unit() as f32;
+            gui::text(&format!("at x {:.2}  y {:.2}  z {:.2} m", w.x * u, w.y * u, w.z * u));
         }
 
         if d.is_spline(s) {
@@ -5132,7 +5148,7 @@ impl TileTool {
                     self.last_stroke_end = Some((id, to));
                     self.status = format!(
                         "a straight stroke of {n} dabs, {:.1} m (Ctrl + Shift + click: on from here)",
-                        (to.x - from.x).hypot(to.z - from.z)
+                        (to.x - from.x).hypot(to.z - from.z) * d.tile().unit() as f32
                     );
                     return true;
                 }
@@ -5729,6 +5745,7 @@ impl Tool for TileTool {
     fn update(&mut self, e: &mut Editor) {
         self.follow_tile(e);
         self.update_launch(e);
+        self.scene_unit = crate::units::unit(e);
 
         // The Inspector's "Open in Prefab tool".
         if self.profile == Profile::Tile {
@@ -6214,24 +6231,25 @@ impl Tool for TileTool {
             }
 
             let Some(d) = document(e) else { return gui::end_menu() };
+            let u = d.tile().unit() as f32;
             let t = d.tile_mut();
             let v = t.display_mut();
             gui::separator();
             gui::text("Draw distances (m)");
             gui::set_next_item_width(160.0);
-            changed |= gui::drag_float("vegetation", &mut v.veg_distance, 5.0, 20.0, 20000.0, "%.3f");
+            changed |= crate::units::drag_m("vegetation", &mut v.veg_distance, u, 10.0, 40.0, 40000.0, "%.3f");
             if gui::is_item_hovered() {
                 gui::set_tooltip("Tree markers further from the camera than this (metres) are not drawn, with distance culling on.");
             }
 
             gui::set_next_item_width(160.0);
-            changed |= gui::drag_float("decals", &mut v.decal_distance, 5.0, 20.0, 20000.0, "%.3f");
+            changed |= crate::units::drag_m("decals", &mut v.decal_distance, u, 10.0, 40.0, 40000.0, "%.3f");
             if gui::is_item_hovered() {
                 gui::set_tooltip("Decal markers further from the camera than this (metres) are not drawn, with distance culling on.");
             }
 
             gui::set_next_item_width(160.0);
-            changed |= gui::drag_float("others", &mut v.other_distance, 5.0, 20.0, 40000.0, "%.3f");
+            changed |= crate::units::drag_m("others", &mut v.other_distance, u, 10.0, 40.0, 80000.0, "%.3f");
             if gui::is_item_hovered() {
                 gui::set_tooltip("Every other marker further from the camera than this (metres) is not drawn, with distance culling on.");
             }
@@ -6563,12 +6581,14 @@ impl Tool for TileTool {
 
     fn snap_chip(&mut self, e: &mut Editor) {
         if document_id(e).is_some() {
-            self.draw_snap_settings();
+            let u = crate::units::unit(e);
+            self.draw_snap_settings(u);
         }
     }
 
     fn snapping(&mut self, e: &mut Editor) -> Option<String> {
-        document_id(e).and_then(|_| self.snapping_summary())
+        let u = crate::units::unit(e);
+        document_id(e).and_then(|_| self.snapping_summary(u))
     }
 
     fn unsaved_work(&self) -> Vec<String> {

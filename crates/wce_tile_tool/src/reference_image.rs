@@ -300,19 +300,26 @@ impl ReferenceUi {
 
         gui::begin_disabled(self.s.show != ReferenceShow::Ground);
         gui::set_next_item_width(-110.0);
-        changed |= gui::drag_float2("centre (x, z m)##tileref", &mut self.s.centre, 0.5, "%.1f");
+        // In the game's metres (kept in the scene's units: `units.rs`).
+        let u = crate::units::unit(e);
+        let mut centre = self.s.centre.map(|v| v * u);
+        if gui::drag_float2("centre (x, z m)##tileref", &mut centre, 1.0, "%.1f") {
+            self.s.centre = centre.map(|v| v / u);
+            changed = true;
+        }
+
         if gui::is_item_hovered_allow_disabled() {
             gui::set_tooltip("Where the picture's centre is on the tile (metres; the tile runs from 0 to its size).");
         }
 
         gui::set_next_item_width(-110.0);
-        changed |= gui::drag_float("width (m)##tileref", &mut self.s.width, 0.5, 1.0, 100_000.0, "%.1f");
+        changed |= crate::units::drag_m("width (m)##tileref", &mut self.s.width, u, 1.0, 2.0, 200_000.0, "%.1f");
         if gui::is_item_hovered_allow_disabled() {
             let (w, h) = self.size.unwrap_or((1, 1));
             gui::set_tooltip(&format!(
                 "How wide the picture is on the ground (metres; {:.1} m tall, its proportions kept: {:.3} m a pixel).",
-                self.s.width * h as f32 / w.max(1) as f32,
-                self.s.width / w.max(1) as f32
+                self.s.width * u * h as f32 / w.max(1) as f32,
+                self.s.width * u / w.max(1) as f32
             ));
         }
 

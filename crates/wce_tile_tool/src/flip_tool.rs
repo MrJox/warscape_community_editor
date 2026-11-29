@@ -188,9 +188,11 @@ impl TileTool {
         gui::separator_text("Plane");
         row("Position (m)");
         gui::set_next_item_width(-1.0);
-        let mut at = [flip.plane.x, flip.plane.z];
-        if gui::drag_float2("##flipat", &mut at, 0.5, "%.2f") {
-            [flip.plane.x, flip.plane.z] = at;
+        // In the game's metres (the plane is in the scene's units: `units.rs`).
+        let u = self.scene_unit;
+        let mut at = [flip.plane.x * u, flip.plane.z * u];
+        if gui::drag_float2("##flipat", &mut at, 1.0, "%.2f") {
+            [flip.plane.x, flip.plane.z] = [at[0] / u, at[1] / u];
         }
 
         if gui::is_item_hovered() {
