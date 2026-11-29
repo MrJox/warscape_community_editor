@@ -681,6 +681,7 @@ impl TileTool {
             e.selection.set(hit);
         }
 
+        self.context_pick = (hit.doc == id).then(|| elem_of(hit.item)).flatten();
         self.context_menu = true;
     }
 
@@ -701,6 +702,20 @@ impl TileTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip("Opens the quick add search: what you pick is placed here.");
+        }
+
+        if let Some(el) = self.context_pick {
+            let key = wce_editor::shortcuts::label(crate::eyedropper::EYEDROPPER);
+            if gui::menu_item(&format!("{}  Pick this", icons::PIPETTE), key.as_deref(), false, true) {
+                self.status = self.pick_element(e, el);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "The eyedropper: what you right-clicked becomes what is placed or drawn next, with its values (a placed prefab's part: \
+                     the prefab). Hold its key and click does the same.",
+                );
+            }
         }
 
         gui::separator();
