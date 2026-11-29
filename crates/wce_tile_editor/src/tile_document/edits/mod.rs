@@ -291,6 +291,11 @@ impl Tile {
                 hf.set_level_under(&b)
             }
 
+            BrushKind::Terrace => {
+                b.strength = soft;
+                hf.terrace(&b, f64::from(s.terrace_step_m) * unit, f64::from(s.terrace_sharpness))
+            }
+
             // `apply_paint`, `apply_ground`.
             BrushKind::Paint(_) | BrushKind::Ground(_) => Ok(()),
         };

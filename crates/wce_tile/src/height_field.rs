@@ -465,6 +465,30 @@ impl HeightField {
         self.apply(b, |_, _, _, w, cur| cur + (target - cur) * w.min(1.0))
     }
 
+    /// Steps the ground into terraces `step` metres high (as World Machine's Terrace, under the brush): each sample goes towards its
+    /// height on a staircase whose treads are at whole steps and whose risers are halfway between them, blended by the brush's weight as
+    /// `flatten` is, so no sample moves more than half a step (the ground around the brush is not dug into). `sharpness` 1 gives flat treads
+    /// and upright risers (the nearest tread); lower, each riser takes that much more of a step (a smoothstep), 0 a gentle wave.
+    ///
+    /// # Errors
+    ///
+    /// No edit is open.
+    pub fn terrace(&mut self, b: &Brush, step: f64, sharpness: f64) -> Result<()> {
+        if step <= 0.0 {
+            return Ok(());
+        }
+
+        let base = self.base;
+        let riser = (1.0 - sharpness.clamp(0.0, 1.0)).max(1.0e-6);
+        self.apply(b, |_, _, _, w, cur| {
+            let t = (base + cur) / step;
+            let (k, f) = (t.floor(), t - t.floor());
+            let up = ((f - 0.5) / riser + 0.5).clamp(0.0, 1.0);
+            let target = (k + up * up * (3.0 - 2.0 * up)) * step - base;
+            cur + (target - cur) * w.min(1.0)
+        })
+    }
+
     /// Flattens to the height at the brush centre.
     ///
     /// # Errors
@@ -652,6 +676,49 @@ pub(crate) fn quantize(m: f64, min_height: f64, scale: f64) -> u16 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_terrace_brush_steps_a_slope_into_treads_a_step_apart() {
+        // A slope from 0 to 20 m along x, 41 samples.
+        let mut f = HeightField::flat(41, 3, 0.0);
+        f.begin_edit().unwrap();
+        for x in 0..41 {
+            for y in 0..3 {
+                f.set_metres(x, y, f64::from(x) * 0.5).unwrap();
+            }
+        }
+
+        let b = Brush { cx: 20.0, cy: 1.0, radius: 100.0, strength: 1.0, falloff: 0.0, ..Default::default() };
+        f.terrace(&b, 5.0, 1.0).unwrap();
+        let row: Vec<f64> = (0..41).map(|x| f.metres(x, 1)).collect();
+        // (A sample halfway between two treads is on the riser: left out.)
+        for (x, h) in row.iter().enumerate().filter(|(x, _)| (*x as f64 * 0.5) % 5.0 != 2.5) {
+            let expected = (x as f64 * 0.5 / 5.0).round() * 5.0;
+            assert!((h - expected).abs() < 1e-3, "x {x}: {h} against {expected}");
+        }
+
+        // Softer: the risers are slopes, the treads still flat, the heights still between the steps.
+        let mut g = HeightField::flat(41, 3, 0.0);
+        g.begin_edit().unwrap();
+        for x in 0..41 {
+            g.set_metres(x, 1, f64::from(x) * 0.5).unwrap();
+        }
+
+        g.terrace(&b, 5.0, 0.5).unwrap();
+        assert!((g.metres(2, 1) - 0.0).abs() < 1e-3, "a tread is flat");
+        assert!((g.metres(5, 1) - 2.5).abs() < 1e-3, "a riser's middle is halfway between the treads");
+        let near = g.metres(6, 1);
+        assert!(near > 2.5 && near < 5.0, "a riser climbs: {near}");
+        assert!((0..40).all(|x| g.metres(x + 1, 1) >= g.metres(x, 1) - 1e-6), "never down the slope");
+
+        // Half the weight goes half the way; nothing moves more than half a step.
+        let mut h = HeightField::flat(41, 3, 0.0);
+        h.begin_edit().unwrap();
+        h.set_metres(9, 1, 4.5).unwrap();
+        h.terrace(&Brush { strength: 0.5, ..b.clone() }, 5.0, 1.0).unwrap();
+        assert!((h.metres(9, 1) - 4.75).abs() < 1e-3);
+        assert!(row.iter().enumerate().all(|(x, h)| (h - x as f64 * 0.5).abs() <= 2.5 + 1e-6));
+    }
 
     #[test]
     fn a_height_map_shorter_than_its_size_is_an_error() {

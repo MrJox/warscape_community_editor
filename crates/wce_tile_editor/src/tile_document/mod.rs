@@ -141,6 +141,9 @@ pub enum BrushKind {
     /// Adds `BrushSettings::stamp_height_m` at full weight, once (a click): the brush's shape (its image, else its falloff) as a height.
     Stamp,
 
+    /// Steps the ground into terraces `BrushSettings::terrace_step_m` high, `terrace_sharpness` sharp (`HeightField::terrace`).
+    Terrace,
+
     /// Paints a blend map channel (4 * group + variation of the entry's TEXTURE_GROUPs).
     Paint(u8),
 
@@ -184,6 +187,10 @@ pub struct BrushSettings {
     /// The stamp's height at its middle (negative: a hollow).
     pub stamp_height_m: f32,
 
+    /// The terrace brush's step (metres between treads) and sharpness (1: flat treads and upright risers; 0: a gentle wave).
+    pub terrace_step_m: f32,
+    pub terrace_sharpness: f32,
+
     /// What the paint brush does (normal, TEd's Auto-Flange or Rock-painting).
     pub paint_mode: PaintMode,
 }
@@ -204,6 +211,8 @@ impl Default for BrushSettings {
             paint_mode: PaintMode::Normal,
             noise_scale_m: 16.0,
             stamp_height_m: 5.0,
+            terrace_step_m: 2.0,
+            terrace_sharpness: 0.8,
         }
     }
 }

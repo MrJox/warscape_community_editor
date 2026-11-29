@@ -106,6 +106,9 @@ pub enum TileMode {
 
     /// Softens the ground's textures (the blend map) as Smooth softens the heights.
     SmoothTextures,
+
+    /// Steps the ground into terraces (a sculpt brush; last, so that the modes' numbers before it stay).
+    Terrace,
 }
 
 /// A building key's category.
@@ -140,9 +143,9 @@ const FREEFORM_TINT_TIP: &str = "View filter: lays a blue tint over every freefo
 /// A row of a list of items (the Problems, the off-terrain report): what its click does.
 pub(crate) const SELECT_AND_FRAME_TIP: &str = "Click: selects it and frames it in the viewport.";
 
-pub const MODE_NAMES: [&str; 11] =
-    ["select", "raise", "lower", "smooth", "flatten", "level", "noise", "stamp", "paint", "ground", "smooth_textures"];
-const MODES: [TileMode; 11] = [
+pub const MODE_NAMES: [&str; 12] =
+    ["select", "raise", "lower", "smooth", "flatten", "level", "noise", "stamp", "paint", "ground", "smooth_textures", "terrace"];
+const MODES: [TileMode; 12] = [
     TileMode::Select,
     TileMode::Raise,
     TileMode::Lower,
@@ -154,6 +157,7 @@ const MODES: [TileMode; 11] = [
     TileMode::Paint,
     TileMode::Ground,
     TileMode::SmoothTextures,
+    TileMode::Terrace,
 ];
 
 impl TileMode {
@@ -178,6 +182,7 @@ impl TileMode {
             Self::Level => Some(BrushKind::Level),
             Self::Noise => Some(BrushKind::Noise),
             Self::Stamp => Some(BrushKind::Stamp),
+            Self::Terrace => Some(BrushKind::Terrace),
         }
     }
 }

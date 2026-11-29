@@ -250,6 +250,8 @@ pub struct SavedBrush {
     pub smooth_strength: f32,
     pub noise_scale_m: f32,
     pub stamp_height_m: f32,
+    pub terrace_step_m: f32,
+    pub terrace_sharpness: f32,
     pub curve: BrushCurve,
     pub image: ImageBrush,
 }
@@ -266,6 +268,8 @@ impl Default for SavedBrush {
             smooth_strength: b.smooth_strength,
             noise_scale_m: b.noise_scale_m,
             stamp_height_m: b.stamp_height_m,
+            terrace_step_m: b.terrace_step_m,
+            terrace_sharpness: b.terrace_sharpness,
             curve: BrushCurve::default(),
             image: ImageBrush::default(),
         }
