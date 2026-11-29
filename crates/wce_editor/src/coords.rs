@@ -363,10 +363,14 @@ pub fn draw(origin: gui::Vec2, size: gui::Vec2, lines: &[String]) {
     let rows: Vec<Vec<(usize, &str)>> = lines.iter().map(|l| words(l)).collect();
     let n = rows.iter().map(Vec::len).max().unwrap_or(0);
     let space = gui::calc_text_size(" ").x;
+
+    // A number's column is at least as wide as `NUMBER_WIDTH`, so that the box keeps its size while the numbers change.
+    let number_w = gui::calc_text_size(NUMBER_WIDTH).x;
     let (mut widths, mut gaps) = (vec![0.0f32; n], vec![0usize; n]);
     for row in &rows {
         for (c, (gap, word)) in row.iter().enumerate() {
-            widths[c] = widths[c].max(gui::calc_text_size(word).x);
+            let floor = if is_number(word) { number_w } else { 0.0 };
+            widths[c] = widths[c].max(gui::calc_text_size(word).x).max(floor);
             gaps[c] = gaps[c].max(if c == 0 { 0 } else { (*gap).min(3) });
         }
     }
@@ -386,13 +390,20 @@ pub fn draw(origin: gui::Vec2, size: gui::Vec2, lines: &[String]) {
     for (k, row) in rows.iter().enumerate() {
         let y = y0 + pad + k as f32 * lh;
         for (c, (_, word)) in row.iter().enumerate() {
-            let number = word.trim_end_matches(',').parse::<f64>().is_ok();
-            let x = if number { xs[c] + widths[c] - gui::calc_text_size(word).x } else { xs[c] };
+            let x = if is_number(word) { xs[c] + widths[c] - gui::calc_text_size(word).x } else { xs[c] };
             dl.text(gui::v2(x0 + pad + x, y), gui::col32(235, 235, 235, 255), word);
         }
     }
 
     dl.pop_clip_rect();
+}
+
+/// The narrowest a number's column of the readout is: a coordinate of a big map (the digits as wide as a 0).
+const NUMBER_WIDTH: &str = "-00000.0";
+
+/// Whether a word of the readout is a number (a cell's first coordinate has a comma after it).
+fn is_number(word: &str) -> bool {
+    word.trim_end_matches(',').parse::<f64>().is_ok()
 }
 
 /// A line's words, each with the number of spaces before it.
