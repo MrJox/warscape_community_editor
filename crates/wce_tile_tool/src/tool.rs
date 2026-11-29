@@ -613,6 +613,9 @@ pub struct TileTool {
     /// The viewport's right-click menu opens on the next frame.
     pub(crate) context_menu: bool,
 
+    /// The element the right click that opened the menu was on (its Pick this).
+    pub(crate) context_pick: Option<usize>,
+
     /// The placement chips' modes (read from the settings on first use), the surface under the mouse for Entity: Above (and the pixel it
     /// was found at), and the chips' width last frame.
     pub(crate) modes: Option<(crate::settings::SurfaceMode, crate::settings::RotationMode)>,
@@ -1068,6 +1071,7 @@ impl Default for TileTool {
             left_dock: None,
             right_dock: None,
             context_menu: false,
+            context_pick: None,
             modes: None,
             surface_hit: None,
             surface_px: None,
@@ -4911,6 +4915,14 @@ const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
         a("tile.paste", "Tile", "Paste at the mouse", &["Ctrl+V"]),
         a("tile.paste_in_place", "Tile", "Paste in place", &["Ctrl+Shift+V"]),
         a("tile.quick_add", "Tile", "Add here... (the quick-add popup)", &["Space"]),
+        Action {
+            id: crate::eyedropper::EYEDROPPER,
+            scope: Scope::Tool("tile"),
+            group: "Tile",
+            label: "Eyedropper (held, then click): what is under the cursor becomes what is placed, or the brush's ground",
+            defaults: &["I"],
+            held: true,
+        },
         a("tile.screenshot", "Tile", "Screenshot of the viewport", &["F12"]),
         a("tile.turn_placing", "Tile: placing and drawing", "Turn what is placed", &["R"]),
         a("tile.turn_placing_back", "Tile: placing and drawing", "Turn what is placed back", &["Shift+R"]),
@@ -5317,15 +5329,11 @@ impl TileTool {
     }
 
     /// A click in the viewport: picks what is under the mouse (a model piece, an instance along the ray, a shape on the ground).
-    fn on_click(&mut self, e: &mut Editor, ev: &ViewportEvent, id: DocumentId, ray: Option<(Float3, Float3)>) -> bool {
-        // Placing, drawing or brushing: the click was a point placed or a dab, not a pick (the new building under the mouse would be
-        // selected).
-        if self.placing.is_some() || self.drawing || self.area_painting(e) {
-            return true;
-        }
-
-        // Select: the model piece under the cursor (exact), else the nearest instance sphere along the ray.
-        let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
+    /// The element a click picks: the model piece under the cursor (exact), else the nearest instance sphere along the ray, else a polygon
+    /// or line on the ground there (its outline, else the smallest it is inside), so that a holder's shapes are picked by a click (a
+    /// building or a marker there wins).
+    pub(crate) fn element_under(&self, e: &Editor, ev: &ViewportEvent, id: DocumentId, ray: Option<(Float3, Float3)>) -> Option<usize> {
+        let d = e.docs.find_as::<TileDocument>(id)?;
         let mut hit = (ev.hit_source.doc == id && ev.hit_source.item != TERRAIN).then(|| elem_of(ev.hit_source.item)).flatten();
         if hit.is_none()
             && let Some((o, dir)) = ray
@@ -5333,8 +5341,6 @@ impl TileTool {
             hit = d.tile().pick_instance(o, dir, true);
         }
 
-        // Last: a polygon or line on the ground there (its outline, else the smallest it is inside), so that a holder's shapes are
-        // picked by a click (a building or a marker there wins).
         if hit.is_none()
             && let Some((o, dir)) = ray
             && let Some(at) = d.tile().pick_terrain(o, dir)
@@ -5342,7 +5348,18 @@ impl TileTool {
             hit = d.tile().pick_polygon(at, Self::handle_size(e));
         }
 
-        let Some(hit) = hit else {
+        hit
+    }
+
+    fn on_click(&mut self, e: &mut Editor, ev: &ViewportEvent, id: DocumentId, ray: Option<(Float3, Float3)>) -> bool {
+        // Placing, drawing or brushing: the click was a point placed or a dab, not a pick (the new building under the mouse would be
+        // selected).
+        if self.placing.is_some() || self.drawing || self.area_painting(e) {
+            return true;
+        }
+
+        let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
+        let Some(hit) = self.element_under(e, ev, id, ray) else {
             if !ev.ctrl {
                 e.selection.clear();
             }
@@ -6227,6 +6244,10 @@ impl Tool for TileTool {
         }
 
         let ray = e.viewport.ray(ev.x, ev.y);
+        if ev.kind != ViewportEventKind::Hover && self.eyedropper_held() && self.eyedropper_input(e, ev, id, ray) {
+            return true;
+        }
+
         match ev.kind {
             ViewportEventKind::Hover => {
                 self.on_hover(e, ev);

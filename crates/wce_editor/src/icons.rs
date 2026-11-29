@@ -9,6 +9,7 @@ pub const SAVE: &str = "\u{e14d}";
 pub const SAVE_ALL: &str = "\u{e40f}";
 pub const UNDO_2: &str = "\u{e2a1}";
 pub const PIN: &str = "\u{e259}";
+pub const PIPETTE: &str = "\u{e13b}";
 pub const PIN_OFF: &str = "\u{e2b6}";
 pub const REDO_2: &str = "\u{e2a0}";
 pub const X: &str = "\u{e1b2}";

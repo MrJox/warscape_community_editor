@@ -200,6 +200,11 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// An entry the Create panel does not list (the eyedropper's pick of an element): to make it all the same.
+    pub fn picked(label: &str, make: Make) -> Self {
+        Self { category: 0, label: label.to_owned(), make, folder: String::new(), project: false, search: String::new() }
+    }
+
     /// The new set (not saved) as an entry, to place or paint with it.
     pub fn new_set_entry(kind: SetKind) -> Self {
         Self {
@@ -792,6 +797,12 @@ impl TileTool {
             (false, true) => "set a key to finish it in Settings > Shortcuts".to_owned(),
             (false, false) => format!("{keys} finishes it"),
         }
+    }
+
+    /// The Create panel's entry of an id (`Entry::id`), if it has one.
+    pub(crate) fn create_entry(&mut self, e: &mut Editor, id: &str) -> Option<Entry> {
+        let entries = self.create_entries(e);
+        self.create.entry_ids.get(id).and_then(|&i| entries.get(i).cloned())
     }
 
     /// Starts making an entry: placing it, or drawing it.

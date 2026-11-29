@@ -4,6 +4,47 @@ use super::*;
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
+        "tile_pick",
+        "tile_pick <layer path | #elem | selected> | tile_pick <x m> <z m>",
+        "the eyedropper: an element becomes what is placed or drawn next, with its values (a placed prefab's part: the prefab); a point of          the ground, in a brush mode, the brush's (the texture, the ground type, Flatten's height). Logs what is armed",
+        |e, a| {
+            let point = (a.len() >= 2).then(|| Some((number(&a[0])?, number(&a[1])?))).flatten();
+            let elem = match (point, a.first()) {
+                (None, Some(what)) => {
+                    let sel = selected(e);
+                    let Some(d) = document(e) else { return no_tile() };
+                    match element_arg(d, what, primary_of(&sel, d)) {
+                        Some(el) => Some(el),
+                        None => return fail(format!("no such element '{what}'")),
+                    }
+                }
+
+                (Some(_), _) => None,
+                (None, None) => return fail("usage: tile_pick <layer path | #elem | selected> | tile_pick <x m> <z m>"),
+            };
+            with_tile(e, |t, e| {
+                let msg = match (elem, point) {
+                    (Some(el), _) => t.pick_element(e, el),
+                    (None, Some((x, z))) if t.mode() != TileMode::Select => t.pick_ground(e, x, z),
+                    _ => return fail("a point of the ground is picked in a brush mode (tile_mode)"),
+                };
+                let armed = match (&t.placing, &t.draft) {
+                    (Some(crate::tool::Placing::Prefab(key)), _) => format!("placing prefab {key}"),
+                    (_, Some(d)) if t.placing.is_some() || t.drawing => format!(
+                        "{} {} {}{}",
+                        if t.drawing { "drawing" } else { "placing" },
+                        d.kind,
+                        d.key,
+                        d.attrs.iter().map(|(k, v)| format!(" {k}={v}")).collect::<String>()
+                    ),
+                    _ => format!("mode {}, channel {}, ground {}, flatten {:.2}", MODE_NAMES[t.mode().index()], t.paint_channel, t.ground_type, t.brush.flatten_height),
+                };
+                ok(format!("{msg} | {armed}"))
+            })
+        },
+    );
+
+    c.add(
         "tile_check",
         "tile_check [n | status]",
         "run the check pass on the open tile, as opening it, a save and the Problems section's Check do (integrity, links, rivers, trees, platforms, AI hints): each problem logged and listed; with n, test that there are that many; status: the last pass's count and whether it is current, without running it",
