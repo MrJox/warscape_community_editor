@@ -186,4 +186,37 @@ mod tests {
         assert_eq!(t.curve, Some(curve));
         assert_eq!(t.brush.paint_mode, wce_tile::blend_field::PaintMode::Rock);
     }
+
+    #[test]
+    fn shift_held_with_a_sculpt_brush_smooths_until_it_is_released() {
+        let mut t = TileTool::default();
+        t.set_mode(TileMode::Terrace);
+        t.brush.radius_m = 20.0;
+        t.shift_smooth_held(true);
+        assert_eq!(t.mode, TileMode::Smooth, "Shift held: Smooth");
+        t.brush.radius_m = 60.0;
+        t.shift_smooth_held(true);
+        assert_eq!(t.mode, TileMode::Smooth, "held on: still Smooth");
+        t.shift_smooth_held(false);
+        assert_eq!((t.mode, t.brush.radius_m), (TileMode::Terrace, 20.0), "released: the brush back, with its settings");
+
+        // Smooth's own settings were kept for the next time.
+        t.shift_smooth_held(true);
+        assert_eq!(t.brush.radius_m, 60.0);
+        t.shift_smooth_held(false);
+
+        // Not with a paint brush, nor in Select; another brush picked meanwhile stays.
+        for m in [TileMode::Paint, TileMode::Ground, TileMode::Select, TileMode::Smooth] {
+            t.set_mode(m);
+            t.shift_smooth_held(true);
+            assert_eq!(t.mode, m);
+            t.shift_smooth_held(false);
+        }
+
+        t.set_mode(TileMode::Raise);
+        t.shift_smooth_held(true);
+        t.set_mode(TileMode::Flatten);
+        t.shift_smooth_held(false);
+        assert_eq!(t.mode, TileMode::Flatten);
+    }
 }
