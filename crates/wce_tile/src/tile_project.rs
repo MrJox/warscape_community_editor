@@ -20,6 +20,18 @@ use crate::world_transform::world_transform;
 
 pub type Result<T> = std::result::Result<T, String>;
 
+/// The ground type map's file name in a variation folder: `ground_type_map.png` in any case (BOB's own tiles have
+/// `ground_type_map.PNG`), that name when there is none.
+#[must_use]
+pub fn ground_file_name(dir: &Path) -> String {
+    std::fs::read_dir(dir)
+        .ok()
+        .and_then(|read| {
+            read.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.eq_ignore_ascii_case("ground_type_map.png"))
+        })
+        .unwrap_or_else(|| "ground_type_map.png".to_owned())
+}
+
 /// What the tool needs from the entry every frame, copied out of it (the entry itself is `TileProject::entry`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct TileInfo {
@@ -982,15 +994,9 @@ impl TileProject {
         Ok((wrote, if wrote { msg } else { "nothing to save".to_owned() }))
     }
 
-    /// The ground type map's file name in the variation folder: `ground_type_map.png` in any case (BOB's own tiles have
-    /// `ground_type_map.PNG`).
+    /// The ground type map's file name in the variation folder ([`ground_file_name`]).
     fn ground_file_name(&self) -> String {
-        std::fs::read_dir(&self.dir)
-            .ok()
-            .and_then(|read| {
-                read.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).find(|n| n.eq_ignore_ascii_case("ground_type_map.png"))
-            })
-            .unwrap_or_else(|| "ground_type_map.png".to_owned())
+        ground_file_name(&self.dir)
     }
 
     /// The ground type map, read from the variation folder the first time.

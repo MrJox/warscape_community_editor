@@ -103,7 +103,6 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
                 Some(w @ ("on" | "off")) => {
                     d.tile_mut().display_mut().show_sight = w == "on";
-                    d.tile_mut().display_changed();
                 }
 
                 Some(_) => return fail("usage: tile_sight [on|off | unit <key|none>]"),

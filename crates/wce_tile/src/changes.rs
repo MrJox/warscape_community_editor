@@ -276,11 +276,13 @@ fn container(a: &Side, ca: usize, b: &Side, cb: usize, out: &mut Vec<Change>) {
     for (ga, gb) in groups {
         let mut pairs = vec![];
         if ga.len() * gb.len() <= PAIRS_MAX {
+            // Each one's position read once, not once a pair.
+            let qs: Vec<Option<[f64; 3]>> = gb.iter().map(|&kb| b.at(xb[kb])).collect();
             let mut all = vec![];
             for (i, &ia) in ga.iter().enumerate() {
                 let p = a.at(xa[ia]);
-                for (j, &kb) in gb.iter().enumerate() {
-                    let d = match (p, b.at(xb[kb])) {
+                for (j, q) in qs.iter().enumerate() {
+                    let d = match (p, *q) {
                         (Some(p), Some(q)) => (0..3).map(|k| (q[k] - p[k]).powi(2)).sum::<f64>(),
                         _ => f64::MAX,
                     };
@@ -529,16 +531,14 @@ fn settings(a: &Side, ea: usize, b: &Side, eb: usize, out: &mut Vec<Change>) {
         return;
     }
 
-    let attrs = attr_changes(da, ea, db, eb);
-    let (ka, kb) = (&da.elements()[ea].children, &db.elements()[eb].children);
-    if !attrs.is_empty() || (ka.is_empty() && kb.is_empty()) {
-        // The root's version marks aside.
-        let attrs: Vec<AttrChange> =
-            attrs.into_iter().filter(|c| da.elements()[ea].parent.is_some() || !c.name.contains("version")).collect();
-        if !attrs.is_empty() {
-            out.push(Change { kind: Kind::Changed, old: Some(ea), new: Some(eb), attrs, settings: true, ..blank() });
-        }
+    // Its values (the root's version marks aside), then its elements'.
+    let attrs: Vec<AttrChange> =
+        attr_changes(da, ea, db, eb).into_iter().filter(|c| da.elements()[ea].parent.is_some() || !c.name.contains("version")).collect();
+    if !attrs.is_empty() {
+        out.push(Change { kind: Kind::Changed, old: Some(ea), new: Some(eb), attrs, settings: true, ..blank() });
     }
+
+    let (ka, kb) = (&da.elements()[ea].children, &db.elements()[eb].children);
 
     let mut taken = vec![false; kb.len()];
     for &ca in ka {
