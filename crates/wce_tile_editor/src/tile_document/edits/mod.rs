@@ -813,7 +813,7 @@ impl TileDocument {
         self.set_local(elem, None, Some(new_euler), 0)
     }
 
-    /// A copy 4 m to the side; returns its element.
+    /// A copy in place (as TEd's and most editors' Duplicate: it goes where it is moved next); returns its element.
     ///
     /// # Errors
     ///
@@ -830,20 +830,6 @@ impl TileDocument {
             Ok(c) => c,
             Err(_) => return self.rolled_back(mark, "cannot duplicate this element"),
         };
-        let t = self.tile();
-        if t.is_instance_slow(copy) {
-            let w = world_transform(t.tscene(), copy);
-            let u = t.unit();
-            let mut y = w.position.y;
-
-            // The copy stands on the terrain.
-            if t.placement_of_attr(copy) == Placement::Landscape {
-                y = f64::from(t.landscape_y(copy, ((w.position.x + 4.0 * u) / u) as f32, (w.position.z / u) as f32)) * u;
-            }
-
-            set_world_position(self.tscene_mut(), copy, Double3::new(w.position.x + 4.0 * u, y, w.position.z));
-        }
-
         let name = format!("Duplicate {}", self.tile().tscene().type_of(copy));
         self.push_splice_added(name, mark, vec![item_of(elem)], vec![item_of(copy)], &[copy]);
         Ok(copy)
