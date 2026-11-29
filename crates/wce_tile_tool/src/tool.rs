@@ -503,7 +503,10 @@ pub struct TileTool {
     /// The ground type the ground types brush paints (`wce_tile::ground_types`), and the tile and look the ground types view replaced
     /// while it is active.
     pub(crate) ground_type: u8,
-    view_before_ground: Option<(DocumentId, TerrainLook)>,
+    pub(crate) view_before_ground: Option<(DocumentId, TerrainLook)>,
+
+    /// The tile in view and its viewport settings as kept (`view_memory.rs`).
+    pub(crate) view_memory: crate::view_memory::ViewMemory,
 
     /// The brushes' falloff curve (read from the settings when first needed), the Brush Falloff window, the point dragged in it, and
     /// whether the curve changed since it was last saved (a drag going on).
@@ -1045,6 +1048,7 @@ impl Default for TileTool {
             stroke_dir: None,
             ground_type: 1,
             view_before_ground: None,
+            view_memory: Default::default(),
             curve: None,
             falloff_open: false,
             falloff_drag: None,
@@ -5899,6 +5903,7 @@ impl Tool for TileTool {
         self.sync_image_brush(e);
         self.update_water_depth(e, id);
         self.thumbs.update(e);
+        self.update_view_memory(e, id);
 
         // The ground types brush paints over the ground types view; the view before comes back after.
         if self.mode == TileMode::Ground && self.view_before_ground.is_none() {
