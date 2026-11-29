@@ -391,7 +391,9 @@ impl TileDocument {
         if ins.local_coordinates() {
             let Some(p) = pos else { return };
             let mut v = p.to_array().map(|c| c as f32);
-            ins.hint("Relative to its parent, in the file's scene units. The toolbar's Global / Local (L) switches.");
+            ins.hint(
+                "Relative to its parent, as the file has it (TEd's units: the game's metres). The toolbar's Global / Local (L) switches.",
+            );
             if ins.edit_float3("position", "position (local)", &mut v, 0.5) {
                 self.set_local(e, Some(v.map(f64::from).into()), None, base);
             }
@@ -401,11 +403,13 @@ impl TileDocument {
                 return;
             }
 
+            // Shown and typed in the game's metres (as TEd shows a position); the scene's units are half of them on a battle tile.
+            let u = t.unit() as f32;
             let w = if t.is_instance(e) { t.world_position(e) } else { scene_metres(world_transform(t.tscene(), e).position, t.unit()) };
-            let mut v = [w.x, w.y, w.z];
+            let mut v = [w.x * u, w.y * u, w.z * u];
             ins.hint("In the world, in metres. The toolbar's Global / Local (L) switches.");
-            if ins.edit_float3("position_world", "position (world, m)", &mut v, 0.05) {
-                let p = Float3::new(v[0], v[1], v[2]);
+            if ins.edit_float3("position_world", "position (world, m)", &mut v, 0.1) {
+                let p = Float3::new(v[0] / u, v[1] / u, v[2] / u);
                 if self.tile().is_instance(e) {
                     self.set_world_metres(e, p, base + 2);
                 } else {
