@@ -311,7 +311,7 @@ arm from the corner out as the tape measure's stretches (along the ground, on th
 shorter arm, 1 .. 25 m) with the angle beside it, the one being drawn included; the Inspector shows both angles and the arms. Commands: `tile_angle`,
 `assert_angle <on the map> <in space> [tol]`. TEd's other instance types and what the editor does with them: [formats/tile_ted.md](formats/tile_ted.md).
 
-**Sight points (`WceSightPoint`; not TEd's):** the Create panel's References category places a point whose view of the tile is shaded on the ground:
+**Sight points (`WceSightPoint`; not TEd's):** (every length here is the game's metres: a sight point's eye, men and range rows, the units' projectiles as their tables give them, the checks' own eyes, men, steps and ranges; the grid is in the scene's units, half of them on a battle tile, and is told so, `Grid::metres`, the projectiles going in through `Projectile::in_units`; until 2026-11-29 the projectiles' ranges, speeds and gravity and the eyes went in unconverted, so the shooting reached twice as far and the men were twice as tall) the Create panel's References category places a point whose view of the tile is shaded on the ground:
 green where a man standing there is seen whole (from his shins, `wce_tile::sight::LOW_M` 0.3 m, to his head), amber where only his head shows, red where he
 is hidden, nothing past its range. Its rows: *Eye height* over the ground under it (`sight_eye_height`, 1.7 m; the *Line of sight* section's *Eye* presets on foot 1.7,
 mounted 2.5, elephant 4), *Men's height* (`sight_target_height`, 1.8 m) and *Range* (`sight_range`, 500 m; the unit's range instead, read only, while its

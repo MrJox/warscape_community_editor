@@ -241,7 +241,9 @@ struct Parts {
 impl Parts {
     fn grid(self) -> Grid {
         let (ground, unit) = (&self.ground, self.unit);
-        let mut g = Grid::new(0.0, 0.0, self.cell, self.nx, self.nz, &|x, z| (ground.height_at(f64::from(x), f64::from(z)) / unit) as f32);
+        // In the scene's units (a battle tile's: half the game's metres), which the grid is told: what it holds in metres is divided.
+        let mut g = Grid::new(0.0, 0.0, self.cell, self.nx, self.nz, &|x, z| (ground.height_at(f64::from(x), f64::from(z)) / unit) as f32)
+            .with_metres(unit as f32);
         for (top, world) in &self.solids {
             top.for_each_world_point(world, |p| g.raise(p.x, p.z, p.y));
         }
@@ -324,15 +326,22 @@ impl Tile {
         !self.sight.missiles.is_empty()
     }
 
-    /// A unit's projectile, when it shoots (the high arc as the display says).
+    /// A unit's projectile, when it shoots (the high arc as the display says), in metres as the game's tables give it.
     pub fn sight_missile(&self, unit: &str) -> Option<Projectile> {
         self.sight.missiles.get(unit).map(|p| Projectile { high_arc: self.display.sight_high_arc, ..*p })
     }
 
-    /// The visible sight points, in the scene's order: a point with a unit that shoots looks as far as its projectile goes.
+    /// [`Self::sight_missile`] in the scene's units, where it is shot (a battle tile's: half the game's metres).
+    fn scene_missile(&self, unit: &str) -> Option<Projectile> {
+        self.sight_missile(unit).map(|p| p.in_units(self.unit() as f32))
+    }
+
+    /// The visible sight points, in the scene's order: a point with a unit that shoots looks as far as its projectile goes. Their
+    /// observers and projectiles are in the scene's units (a battle tile's: half the game's metres).
     pub fn sight_points(&self) -> Vec<SightPoint> {
         let sc = self.tscene();
         let value = |e: usize, attr: &str| sight_value(attr, sc.get(e, attr).as_deref());
+        let u = self.unit() as f32;
         self.instances
             .iter()
             .copied()
@@ -340,13 +349,14 @@ impl Tile {
             .map(|e| {
                 let p = self.world_position(e);
                 let unit = sc.get(e, SIGHT_UNIT).unwrap_or_default().trim().to_owned();
-                let projectile = self.sight_missile(&unit);
+                let projectile = self.scene_missile(&unit);
                 let observer = Observer {
                     x: p.x,
                     z: p.z,
-                    eye: value(e, SIGHT_EYE).max(0.0),
-                    target: value(e, SIGHT_TARGET).max(0.0),
-                    range: projectile.map_or_else(|| value(e, SIGHT_RANGE).max(0.0), |p| p.range),
+                    // The rows are metres; the scene's units are the game's metres divided by the unit.
+                    eye: value(e, SIGHT_EYE).max(0.0) / u,
+                    target: value(e, SIGHT_TARGET).max(0.0) / u,
+                    range: projectile.map_or_else(|| value(e, SIGHT_RANGE).max(0.0) / u, |p| p.range),
                 };
                 SightPoint { elem: e, observer, unit, projectile }
             })
@@ -446,7 +456,7 @@ impl Tile {
             }
 
             let radius = ((hi.x - lo.x) + (hi.z - lo.z)) * 0.25 * CROWN_WIDTH;
-            out.push([(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5, radius, lo.y + CROWN_FOOT_M, hi.y]);
+            out.push([(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5, radius, lo.y + CROWN_FOOT_M / self.unit() as f32, hi.y]);
         }
 
         out
@@ -481,10 +491,10 @@ impl Tile {
 
         let points = if self.display.show_sight { self.sight_points() } else { vec![] };
         let firing_unit = self.display.firing_unit.clone();
-        let firing_p = self.sight_missile(&firing_unit);
+        let firing_p = self.scene_missile(&firing_unit);
         let defence_view = self.display.defence_view;
         let attack_unit = self.display.attack_unit.clone();
-        let attack_p = self.sight_missile(&attack_unit);
+        let attack_p = self.scene_missile(&attack_unit);
         let fairness = self.display.fairness;
         let defence = match defence_view {
             DefenceView::Off => None,
@@ -756,9 +766,9 @@ fn stretches(l: &FiringLine, step: f32) -> impl Iterator<Item = (Float3, Float3)
 fn defence_posts(g: &Grid, lines: &[FiringLine]) -> Vec<Post> {
     let mut out = vec![];
     for l in lines {
-        for (at, _) in stretches(l, DEFENCE_STEP) {
-            let eye = [at.x, at.y + FIRING_EYE, at.z];
-            if g.surface(at.x, at.z) <= eye[1] + FIRING_ROOF_M {
+        for (at, _) in stretches(l, g.units(DEFENCE_STEP)) {
+            let eye = [at.x, at.y + g.units(FIRING_EYE), at.z];
+            if g.surface(at.x, at.z) <= eye[1] + g.units(FIRING_ROOF_M) {
                 out.push(Post { eye, facing: Some(l.facing) });
             }
         }
@@ -771,8 +781,8 @@ fn defence_posts(g: &Grid, lines: &[FiringLine]) -> Vec<Post> {
 fn defence_cells(g: &Grid, lines: &[FiringLine], view: DefenceView, p: Option<&Projectile>) -> Vec<u8> {
     let posts = defence_posts(g, lines);
     match (view, p) {
-        (DefenceView::Reach, Some(p)) => reach_union(g, &posts, FIRING_TARGET, p, DEFENCE_STRIDE),
-        (DefenceView::Sight, _) => sight_union(g, &posts, FIRING_TARGET, DEFENCE_SIGHT_M, DEFENCE_STRIDE),
+        (DefenceView::Reach, Some(p)) => reach_union(g, &posts, g.units(FIRING_TARGET), p, DEFENCE_STRIDE),
+        (DefenceView::Sight, _) => sight_union(g, &posts, g.units(FIRING_TARGET), g.units(DEFENCE_SIGHT_M), DEFENCE_STRIDE),
         _ => vec![Seen::Out as u8; g.nx * g.nz],
     }
 }
@@ -852,15 +862,16 @@ fn exposure_of(g: &Grid, lines: &[FiringLine], zones: &[ZonePolygon], unit: Stri
         .step_by(k)
         .map(|&c| {
             let (x, z) = g.centre_of(c as usize);
-            [x, g.solid[c as usize] + FIRING_EYE, z]
+            [x, g.solid[c as usize] + g.units(FIRING_EYE), z]
         })
         .collect();
     let mut posts: Vec<ExposedPost> =
-        lines.iter().flat_map(|l| stretches(l, FIRING_STEP)).map(|(at, along)| ExposedPost { at, along, from: None }).collect();
+        lines.iter().flat_map(|l| stretches(l, g.units(FIRING_STEP))).map(|(at, along)| ExposedPost { at, along, from: None }).collect();
 
+    // How near, in metres.
     posts.par_iter_mut().for_each(|s| {
-        let to = [s.at.x, s.at.y + FIRING_TARGET * wce_tile::sight::AIM, s.at.z];
-        s.from = exposed(g, &eyes, to, p);
+        let to = [s.at.x, s.at.y + g.units(FIRING_TARGET) * wce_tile::sight::AIM, s.at.z];
+        s.from = exposed(g, &eyes, to, p).map(|d| d * g.metres);
     });
     Exposure { unit, high_arc, posts, note: String::new() }
 }
@@ -880,8 +891,12 @@ fn fairness_of(g: &Grid, zones: &[ZonePolygon], captures: &[(String, [f32; 2])])
     let out = [(0, 1), (1, 0)]
         .into_iter()
         .map(|(a, b)| {
-            let s = zone_stats(g, &zs[a], &zs[b], FAIRNESS_RANGE_M);
-            let d = captures.iter().map(|(n, p)| (n.clone(), (p[0] - s.centre[0]).hypot(p[1] - s.centre[1]))).collect();
+            let mut s = zone_stats(g, &zs[a], &zs[b], g.units(FAIRNESS_RANGE_M));
+            let d = captures.iter().map(|(n, p)| (n.clone(), (p[0] - s.centre[0]).hypot(p[1] - s.centre[1]) * g.metres)).collect();
+
+            // Its area and height in metres (its middle stays where it is in the scene).
+            s.area *= g.metres * g.metres;
+            s.height *= g.metres;
             (s, d)
         })
         .collect();
@@ -899,7 +914,7 @@ fn firing_samples(g: &Grid, lines: &[FiringLine], p: &Projectile) -> Vec<FiringS
     let mut at: Vec<FiringSample> = lines
         .iter()
         .flat_map(|l| {
-            stretches(l, FIRING_STEP).map(|(at, along)| FiringSample {
+            stretches(l, g.units(FIRING_STEP)).map(|(at, along)| FiringSample {
                 at,
                 along,
                 facing: l.facing,
@@ -912,10 +927,10 @@ fn firing_samples(g: &Grid, lines: &[FiringLine], p: &Projectile) -> Vec<FiringS
         .collect();
 
     at.par_iter_mut().for_each(|s| {
-        let from = [s.at.x, s.at.y + FIRING_EYE, s.at.z];
-        s.covered = g.surface(s.at.x, s.at.z) > from[1] + FIRING_ROOF_M;
+        let from = [s.at.x, s.at.y + g.units(FIRING_EYE), s.at.z];
+        s.covered = g.surface(s.at.x, s.at.z) > from[1] + g.units(FIRING_ROOF_M);
         if !s.covered {
-            (s.hit, s.all) = coverage(g, from, s.facing, FIRING_TARGET, p, stride);
+            (s.hit, s.all) = coverage(g, from, s.facing, g.units(FIRING_TARGET), p, stride);
         }
     });
     at
