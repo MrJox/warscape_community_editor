@@ -5,10 +5,23 @@ use super::*;
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_check",
-        "tile_check [n]",
-        "run the check pass on the open tile, as a save and the Problems section's Check do (integrity, links, rivers, trees, platforms, AI hints): each problem logged and listed; with n, test that there are that many",
+        "tile_check [n | status]",
+        "run the check pass on the open tile, as opening it, a save and the Problems section's Check do (integrity, links, rivers, trees, platforms, AI hints): each problem logged and listed; with n, test that there are that many; status: the last pass's count and whether it is current, without running it",
         |e, a| {
             let Some(id) = crate::tool::document_id(e) else { return no_tile() };
+            if a.first().map(String::as_str) == Some("status") {
+                let Some(d) = e.docs.find_as::<TileDocument>(id) else { return no_tile() };
+                return ok(match d.check_report() {
+                    None => "not checked".to_owned(),
+                    Some(r) => format!(
+                        "{} problem(s), {}{}",
+                        r.problems.len(),
+                        if d.checks_stale() { "stale" } else { "current" },
+                        if r.seams { ", seams checked" } else { "" }
+                    ),
+                });
+            }
+
             with_tile(e, |t, e| {
                 t.status = t.run_checks(e, id);
                 let Some(r) = e.docs.find_as::<TileDocument>(id).and_then(|d| d.check_report()) else { return no_tile() };

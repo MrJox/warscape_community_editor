@@ -1291,7 +1291,7 @@ impl SceneUi {
         }
         let Some(cid) = self.clip else { return };
         // Highest index first in each list, so the others stay where they are.
-        sel.sort_by(|a, b| b.index.cmp(&a.index));
+        sel.sort_by_key(|a| std::cmp::Reverse(a.index));
         edit(e, if sel.len() > 1 { "delete keys" } else { "delete key" }, |p| {
             for k in &sel {
                 for_track(p, cid, k.track, |tr| keys::remove_key(&mut tr.content, k.list, k.index));

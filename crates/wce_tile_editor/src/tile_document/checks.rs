@@ -1,6 +1,6 @@
-//! The tile's check pass: what the export or the game will not take, every check in one report. It runs at every save (the save goes
-//! ahead: the problems are fixed after it, nothing is lost to a refused save) and when the Tile panel's Problems section asks (its Check
-//! button, `tile_check`); never while editing. The report stays with the document until the next pass: after an edit it is stale, not
+//! The tile's check pass: what the export or the game will not take, every check in one report. It runs when the tile opens (the Tile
+//! tool's), at every save (the save goes ahead: the problems are fixed after it, nothing is lost to a refused save) and when the Tile
+//! panel's Problems section asks (its Check button, `tile_check`); never while editing. The report stays with the document until the next pass: after an edit it is stale, not
 //! made again.
 //!
 //! The checks, in the report's order: TEd's scene integrity errors (`Tile::integrity_errors`), the tile's links (`link_problems`), the
