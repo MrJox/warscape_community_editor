@@ -11,7 +11,7 @@ use wce_editor::{gui, theme};
 use wce_render::unit_catalog::{Missile, UnitCatalog};
 use wce_scene::render_scene::DocumentId;
 use wce_tile::new_instances::{SIGHT_EYE, SIGHT_POINT, SIGHT_UNIT};
-use wce_tile::sight::{GRAVITY, Projectile, Seen};
+use wce_tile::sight::{Counts, GRAVITY, Projectile, Seen};
 use wce_tile_editor::tile_document::sight::{FIRING_GOOD, FIRING_POOR, FiringCheck, firing_colour, seen_colour};
 use wce_tile_editor::tile_document::{Tile, TileDocument};
 
@@ -27,6 +27,9 @@ tables only, not the game's own rules; the open tile only.";
 
 /// The eye's presets (name, metres).
 const EYES: [(&str, &str); 3] = [("On foot", "1.7"), ("Mounted", "2.5"), ("Elephant", "4")];
+
+/// The Shoots row's tooltip.
+pub(crate) const SHOOTS_TIP: &str = "Its projectile (land_units > missile_weapons > projectiles): how far, how fast, how steep at most.";
 
 /// The combo's entry for no unit.
 const NO_UNIT: &str = "(none: what it sees)";
@@ -150,27 +153,13 @@ impl TileTool {
 
         let mut high = None;
         if let Some(p) = projectile {
-            styled::inspector_row(
-                "Shoots",
-                "Its projectile (land_units > missile_weapons > projectiles): how far, how fast, how steep at most.",
-            );
-            let under = if p.min_range > 0.0 { format!(", not under {:.0} m", p.min_range) } else { String::new() };
-            gui::text(&format!("{:.0} m{under}, {:.0} m/s, up to {:.0}°", p.range, p.velocity, p.max_elevation.to_degrees()));
+            styled::inspector_row("Shoots", SHOOTS_TIP);
+            gui::text(&projectile_text(&p));
 
             // A shot takes the low arc; the high one lobs over what is in the way. On flat ground the high arc is never under 45
             // degrees: a projectile that can't go steeper has none.
-            let r = styled::inspector_row(
-                "Arcs",
-                "Low: a shot takes the low arc to its target, and what is in its way stops it. Low and high: the high arc counts too (lobbed \
-                 over walls and roofs, up to the projectile's highest elevation). Which arc the game takes is not known yet. For every \
-                 sight point, the firing check and the battle checks.",
-            );
-            let arcs = usize::from(t.display().sight_high_arc);
-            if let Some(k) = styled::segmented("sight_arcs", &["Low", "Low and high"], Some(arcs), r.width)
-                && k != arcs
-            {
-                high = Some(k == 1);
-            }
+            let (r, picked) = arcs_row(t);
+            high = picked;
 
             if p.max_elevation <= std::f32::consts::FRAC_PI_4 + 1e-3 {
                 r.next_line();
@@ -196,24 +185,7 @@ impl TileTool {
             gui::text_disabled("Not shown: the point is hidden.");
         } else {
             match t.sight_view(first) {
-                Some(v) => {
-                    let c = v.counts;
-                    let names = if v.point.projectile.is_some() {
-                        ["hit and seen", "hit only by an arc", "out of reach"]
-                    } else {
-                        ["seen whole", "head only", "hidden"]
-                    };
-                    for (k, (seen, n)) in
-                        [(Seen::Whole, c.whole), (Seen::Partly, c.partly), (Seen::Hidden, c.hidden)].into_iter().enumerate()
-                    {
-                        if k > 0 {
-                            r.next_line();
-                        }
-
-                        key(seen_colour(seen));
-                        gui::text(&format!("{:.0} % {}", c.percent(n), names[k]));
-                    }
-                }
+                Some(v) => keyed(r, &seen_keys(&v.counts, v.point.projectile.is_some())),
 
                 None => gui::text_disabled("Working it out..."),
             }
@@ -239,19 +211,7 @@ impl TileTool {
                 (false, _) => gui::text_disabled("The firing positions, with this unit"),
                 (true, None) => gui::text_disabled("Checking..."),
                 (true, Some(c)) => {
-                    let classes = c.classes();
-                    let names = ["good", "so-so", "poor", "facing no ground", "under a roof"];
-                    let mut first = true;
-                    for (class, n) in classes.into_iter().enumerate().filter(|&(k, n)| n > 0 || k < 3) {
-                        if !first {
-                            r.next_line();
-                        }
-
-                        first = false;
-                        key(firing_colour(class));
-                        gui::text(&format!("{n} {}", names[class]));
-                    }
-
+                    keyed(r, &firing_keys(&c));
                     r.next_line();
                     gui::text_disabled(&format!("of {} positions", c.samples.len()));
                 }
@@ -273,9 +233,62 @@ impl TileTool {
     }
 }
 
+/// A projectile in one line: how far (and not under), how fast, how steep at most.
+pub(crate) fn projectile_text(p: &Projectile) -> String {
+    let under = if p.min_range > 0.0 { format!(", not under {:.0} m", p.min_range) } else { String::new() };
+    format!("{:.0} m{under}, {:.0} m/s, up to {:.0}°", p.range, p.velocity, p.max_elevation.to_degrees())
+}
+
+/// The arcs' row (low only, or low and high: one setting for every sight point and check); the new setting when one was picked.
+pub(crate) fn arcs_row(t: &Tile) -> (styled::Row, Option<bool>) {
+    let r = styled::inspector_row(
+        "Arcs",
+        "Low: a shot takes the low arc to its target, and what is in its way stops it. Low and high: the high arc counts too (lobbed \
+         over walls and roofs, up to the projectile's highest elevation). Which arc the game takes is not known yet. For every sight \
+         point, the firing check and the battle checks.",
+    );
+    let arcs = usize::from(t.display().sight_high_arc);
+    let picked = styled::segmented("sight_arcs", &["Low", "Low and high"], Some(arcs), r.width).filter(|&k| k != arcs).map(|k| k == 1);
+    (r, picked)
+}
+
+/// A shading's shares keyed by its colours: of what is reached (`reach`: hit and seen, hit only by an arc, out of reach) or seen.
+pub(crate) fn seen_keys(c: &Counts, reach: bool) -> Vec<([f32; 3], String)> {
+    let names = if reach { ["hit and seen", "hit only by an arc", "out of reach"] } else { ["seen whole", "head only", "hidden"] };
+    [(Seen::Whole, c.whole), (Seen::Partly, c.partly), (Seen::Hidden, c.hidden)]
+        .into_iter()
+        .zip(names)
+        .map(|((seen, n), name)| (seen_colour(seen), format!("{:.0} % {name}", c.percent(n))))
+        .collect()
+}
+
+/// A firing check's classes keyed by the colours of its positions (good, so-so and poor always; facing no ground and under a roof when
+/// there are any).
+pub(crate) fn firing_keys(c: &FiringCheck) -> Vec<([f32; 3], String)> {
+    let names = ["good", "so-so", "poor", "facing no ground", "under a roof"];
+    c.classes()
+        .into_iter()
+        .enumerate()
+        .filter(|&(k, n)| n > 0 || k < 3)
+        .map(|(class, n)| (firing_colour(class), format!("{n} {}", names[class])))
+        .collect()
+}
+
+/// Lines of a row, each after its colour key.
+pub(crate) fn keyed(r: styled::Row, lines: &[([f32; 3], String)]) {
+    for (k, (colour, text)) in lines.iter().enumerate() {
+        if k > 0 {
+            r.next_line();
+        }
+
+        key(*colour);
+        gui::text(text);
+    }
+}
+
 /// A colour key: a small square of a colour the viewport draws (`seen_colour`, `firing_colour`), the cursor after it on the same line
 /// (a line of a row's height, as the first line of a row is).
-fn key([r, g, b]: [f32; 3]) {
+pub(crate) fn key([r, g, b]: [f32; 3]) {
     gui::align_text_to_frame_padding();
     let h = gui::text_line_height();
     let at = gui::cursor_screen_pos();
