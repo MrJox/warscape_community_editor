@@ -176,6 +176,22 @@ impl FiringSample {
     pub fn share(&self) -> Option<f32> {
         (self.all > 0 && !self.covered).then(|| self.hit as f32 / self.all as f32)
     }
+
+    /// Its class: 0 good, 1 so-so, 2 poor ([`FIRING_GOOD`], [`FIRING_POOR`]), 3 facing no ground, 4 under a roof.
+    pub fn class(&self) -> usize {
+        match self.share() {
+            _ if self.covered => 4,
+            Some(f) if f >= FIRING_GOOD => 0,
+            Some(f) if f >= FIRING_POOR => 1,
+            Some(_) => 2,
+            None => 3,
+        }
+    }
+}
+
+/// The colour a firing position of a class ([`FiringSample::class`]) is drawn in (the Inspector's keys too).
+pub fn firing_colour(class: usize) -> [f32; 3] {
+    [[0.25, 0.9, 0.35], [1.0, 0.75, 0.15], [0.95, 0.15, 0.1], [0.6, 0.6, 0.6], [0.35, 0.55, 1.0]][class.min(4)]
 }
 
 /// The firing positions' check of a unit.
@@ -192,13 +208,7 @@ impl FiringCheck {
     pub fn classes(&self) -> [usize; 5] {
         let mut out = [0; 5];
         for s in &self.samples {
-            out[match s.share() {
-                _ if s.covered => 4,
-                Some(f) if f >= FIRING_GOOD => 0,
-                Some(f) if f >= FIRING_POOR => 1,
-                Some(_) => 2,
-                None => 3,
-            }] += 1;
+            out[s.class()] += 1;
         }
 
         out
@@ -742,13 +752,7 @@ impl Tile {
         let mut o = Overlay { pickable: false, ..Default::default() };
         let lift = Float3::new(0.0, 0.4, 0.0);
         for s in &check.samples {
-            let rgb = match s.share() {
-                _ if s.covered => [0.35, 0.55, 1.0],
-                Some(f) if f >= FIRING_GOOD => [0.25, 0.9, 0.35],
-                Some(f) if f >= FIRING_POOR => [1.0, 0.75, 0.15],
-                Some(_) => [0.95, 0.15, 0.1],
-                None => [0.6, 0.6, 0.6],
-            };
+            let rgb = firing_colour(s.class());
             let c = overlay_colour(rgb[0], rgb[1], rgb[2], 1.0);
             let (a, b) = (s.at - s.along + lift, s.at + s.along + lift);
             o.line(a, b, c);
@@ -936,8 +940,8 @@ fn firing_samples(g: &Grid, lines: &[FiringLine], p: &Projectile) -> Vec<FiringS
     at
 }
 
-/// A colour's areas' colour.
-fn colour(s: Seen) -> [f32; 3] {
+/// The colour a shading draws `s` in (the Inspector's keys too).
+pub fn seen_colour(s: Seen) -> [f32; 3] {
     match s {
         Seen::Whole => [0.24, 0.86, 0.35],
         Seen::Partly => [1.0, 0.75, 0.16],
@@ -1182,7 +1186,7 @@ fn draw_areas(g: &Grid, seen: &[u8], extent: [f32; 2], over: &[super::cover::Sol
             })
             .collect();
         let shape = iso(&values, nx, nz, step);
-        let [r, gr, b] = colour(seen_as);
+        let [r, gr, b] = seen_colour(seen_as);
         let fill = overlay_colour(r, gr, b, FILL_ALPHA);
         for piece in &shape.pieces {
             for k in 1..piece.len().saturating_sub(1) {

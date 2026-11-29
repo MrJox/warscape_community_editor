@@ -7,14 +7,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, theme};
 use wce_render::unit_catalog::{Missile, UnitCatalog};
 use wce_scene::render_scene::DocumentId;
 use wce_tile::new_instances::{SIGHT_EYE, SIGHT_POINT, SIGHT_UNIT};
-use wce_tile::sight::{GRAVITY, Projectile};
-use wce_tile_editor::tile_document::sight::{FIRING_GOOD, FIRING_POOR, FiringCheck};
+use wce_tile::sight::{GRAVITY, Projectile, Seen};
+use wce_tile_editor::tile_document::sight::{FIRING_GOOD, FIRING_POOR, FiringCheck, firing_colour, seen_colour};
 use wce_tile_editor::tile_document::{Tile, TileDocument};
 
+use crate::styled;
 use crate::tool::{TileTool, selected};
 
 /// The ground views' checkbox's tooltip.
@@ -24,9 +25,8 @@ shows what the unit can shoot from there instead: green hit and seen, amber hit 
 the buildings and the trees hide and stop shots (a tree's crown lets a little through, a wood does not). Geometry and the projectile \
 tables only, not the game's own rules; the open tile only.";
 
-/// The eye's presets (name, metres, what it is).
-const EYES: [(&str, &str, &str); 3] =
-    [("On foot", "1.7", "A man on foot: 1.7 m"), ("Mounted", "2.5", "A rider: 2.5 m"), ("Elephant", "4", "A rider on an elephant: 4 m")];
+/// The eye's presets (name, metres).
+const EYES: [(&str, &str); 3] = [("On foot", "1.7"), ("Mounted", "2.5"), ("Elephant", "4")];
 
 /// The combo's entry for no unit.
 const NO_UNIT: &str = "(none: what it sees)";
@@ -106,34 +106,37 @@ impl TileTool {
         let elems: Vec<usize> = selected(e).into_iter().filter(|&s| d.tile().tscene().type_of(s) == SIGHT_POINT).collect();
         let Some(&first) = elems.first() else { return };
         gui::separator_text("Line of sight");
+        let t = d.tile();
         let mut edits: Vec<(&str, String)> = vec![];
-        for (k, (name, metres, tip)) in EYES.iter().enumerate() {
-            if k > 0 {
-                gui::same_line();
-            }
 
-            if gui::small_button(&format!("{name}##sight")) {
-                edits.push((SIGHT_EYE, (*metres).to_owned()));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("The eye's height: {tip}"));
-            }
+        // The eye: a preset, lit when the point's height is one.
+        let eye = t.tscene().get(first, SIGHT_EYE).and_then(|v| v.trim().parse::<f32>().ok());
+        let current = EYES.iter().position(|(_, m)| eye.is_some_and(|e| m.parse::<f32>().is_ok_and(|m| (m - e).abs() < 1e-3)));
+        let r = styled::inspector_row(
+            "Eye",
+            "The eye's height as a man on foot (1.7 m), a rider (2.5 m) or a rider on an elephant (4 m); any other in Eye height above.",
+        );
+        let names = EYES.map(|(name, _)| name);
+        if let Some(k) = styled::segmented("sight_eye", &names, current, r.width) {
+            edits.push((SIGHT_EYE, EYES[k].1.to_owned()));
         }
 
         // The unit: one that shoots shows what it can shoot from here.
-        let t = d.tile();
         let unit = t.tscene().get(first, SIGHT_UNIT).unwrap_or_default().trim().to_owned();
         let projectile = t.sight_missile(&unit);
+        let r = styled::inspector_row(
+            "Unit",
+            "A unit that shoots: the point shows what it can shoot from here (its projectile's range and arcs) instead of what it sees. \
+             Picking one sets the eye to a man on foot or a rider.",
+        );
         if self.sight_units.catalog.is_none() {
             gui::text_disabled("Reading the unit tables...");
         } else {
             let mut items = vec![NO_UNIT.to_owned()];
             items.extend(self.sight_units.units.iter().cloned());
             let shown = if unit.is_empty() { NO_UNIT } else { unit.as_str() };
-            let tip = "A unit that shoots: the point shows what it can shoot from here (its projectile's range and arcs) instead of what \
-                it sees. Picking one sets the eye to a man on foot or a rider.";
-            if let Some(picked) = wce_editor::pickers::search_combo("Unit##sight", tip, &mut self.sight_units.filter, shown, &items) {
+            gui::set_next_item_width(r.width);
+            if let Some(picked) = wce_editor::pickers::search_combo("##sight_unit", "", &mut self.sight_units.filter, shown, &items) {
                 let picked = if picked == NO_UNIT { String::new() } else { picked };
                 let mounted =
                     self.sight_units.catalog.as_ref().and_then(|c| c.land_units.get(&picked)).is_some_and(|l| !l.mount.is_empty());
@@ -145,90 +148,113 @@ impl TileTool {
             }
         }
 
+        let mut high = None;
         if let Some(p) = projectile {
-            gui::text_disabled(&format!(
-                "Shoots {:.0} m (not under {:.0} m), at {:.0} m/s, up to {:.0} degrees.",
-                p.range,
-                p.min_range,
-                p.velocity,
-                p.max_elevation.to_degrees()
-            ));
+            styled::inspector_row(
+                "Shoots",
+                "Its projectile (land_units > missile_weapons > projectiles): how far, how fast, how steep at most.",
+            );
+            let under = if p.min_range > 0.0 { format!(", not under {:.0} m", p.min_range) } else { String::new() };
+            gui::text(&format!("{:.0} m{under}, {:.0} m/s, up to {:.0}°", p.range, p.velocity, p.max_elevation.to_degrees()));
+
+            // A shot takes the low arc; the high one lobs over what is in the way. On flat ground the high arc is never under 45
+            // degrees: a projectile that can't go steeper has none.
+            let r = styled::inspector_row(
+                "Arcs",
+                "Low: a shot takes the low arc to its target, and what is in its way stops it. Low and high: the high arc counts too (lobbed \
+                 over walls and roofs, up to the projectile's highest elevation). Which arc the game takes is not known yet. For every \
+                 sight point, the firing check and the battle checks.",
+            );
+            let arcs = usize::from(t.display().sight_high_arc);
+            if let Some(k) = styled::segmented("sight_arcs", &["Low", "Low and high"], Some(arcs), r.width)
+                && k != arcs
+            {
+                high = Some(k == 1);
+            }
+
+            if p.max_elevation <= std::f32::consts::FRAC_PI_4 + 1e-3 {
+                r.next_line();
+                gui::text_disabled(&format!(
+                    "It can't lob (up to {:.0}°): the high arc adds next to nothing.",
+                    p.max_elevation.to_degrees()
+                ));
+            }
         } else if !unit.is_empty() && t.sight_missiles_known() {
-            gui::text_disabled("This unit does not shoot: the point shows what it sees.");
+            styled::inspector_row("Shoots", "");
+            gui::text_disabled("Nothing: the point shows what it sees.");
         }
 
-        let text = if !t.display().show_sight {
-            "Hidden: Line of sight is off in the ground views (the chip at the top right).".to_owned()
+        // What it sees or reaches, keyed by the shading's colours.
+        let r = styled::inspector_row(
+            "Ground",
+            "Its share of the ground within its range (its unit's, when it shoots). What hides and stops shots is the ground, the \
+             buildings and the trees as drawn: geometry, not the game's own rules.",
+        );
+        if !t.display().show_sight {
+            gui::text_disabled("Not shown: Line of sight is off in the ground views.");
         } else if !t.shown(first) {
-            "Not shaded: the point is hidden.".to_owned()
+            gui::text_disabled("Not shown: the point is hidden.");
         } else {
             match t.sight_view(first) {
-                Some(v) if v.point.projectile.is_some() => {
-                    let c = v.counts;
-                    format!(
-                        "Of the ground in its range: {:.0} % hit and seen, {:.0} % hit only by an arc (unseen), {:.0} % out of reach.",
-                        c.percent(c.whole),
-                        c.percent(c.partly),
-                        c.percent(c.hidden)
-                    )
-                }
-
                 Some(v) => {
                     let c = v.counts;
-                    format!(
-                        "Of the ground within {:.0} m: {:.0} % seen whole, {:.0} % heads only, {:.0} % hidden.",
-                        v.point.observer.range,
-                        c.percent(c.whole),
-                        c.percent(c.partly),
-                        c.percent(c.hidden)
-                    )
+                    let names = if v.point.projectile.is_some() {
+                        ["hit and seen", "hit only by an arc", "out of reach"]
+                    } else {
+                        ["seen whole", "head only", "hidden"]
+                    };
+                    for (k, (seen, n)) in
+                        [(Seen::Whole, c.whole), (Seen::Partly, c.partly), (Seen::Hidden, c.hidden)].into_iter().enumerate()
+                    {
+                        if k > 0 {
+                            r.next_line();
+                        }
+
+                        key(seen_colour(seen));
+                        gui::text(&format!("{:.0} % {}", c.percent(n), names[k]));
+                    }
                 }
 
-                None => "Working it out...".to_owned(),
+                None => gui::text_disabled("Working it out..."),
             }
-        };
+        }
 
-        gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
-        gui::text_wrapped(&format!(
-            "{text} Editor only: kept in tile.wce, never written for the Assembly Kit or the game. What hides and stops shots is the \
-             ground, the buildings and the trees as drawn; not the game's own rules."
-        ));
-        gui::pop_style_color(1);
-
-        // The arcs, and the firing positions' check with this point's unit.
+        // The firing positions' check with this point's unit.
         let mut firing = None;
-        let mut high = None;
         if projectile.is_some() {
-            let mut on = t.display().sight_high_arc;
-            if gui::checkbox("High arcs too##sight", &mut on) {
-                high = Some(on);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Off: a shot takes the low arc to its target, and what is in its way stops it. On: the high arc counts too (lobbed \
-                     over walls and roofs, up to the projectile's highest elevation). Which arc the game takes is not known yet; for all \
-                     the sight points and the firing check.",
-                );
-            }
-
             let mut on = t.display().firing_unit == unit;
-            if gui::checkbox("Check the firing positions with this unit##sight", &mut on) {
+            let (r, clicked) = styled::inspector_toggle_row(
+                "sight_firing",
+                "Firing check",
+                &mut on,
+                "Every firing position of the walls and buildings (their wall, crenel and window rows) coloured by how much of the ground \
+                 in front of it this unit can shoot at from there: green most, amber some, red little; grey faces no ground; blue is under \
+                 a roof (a tower's window: not judged).",
+            );
+            if clicked {
                 firing = Some(if on { unit.clone() } else { String::new() });
             }
 
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Every firing position of the walls and buildings (their wall, crenel and window rows), coloured by how much of the \
-                     ground in front of it this unit can shoot at from there: green most, amber some, red little; grey faces no ground; blue is under a roof (a tower's window: not judged).",
-                );
-            }
+            match (on, t.firing_check()) {
+                (false, _) => gui::text_disabled("The firing positions, with this unit"),
+                (true, None) => gui::text_disabled("Checking..."),
+                (true, Some(c)) => {
+                    let classes = c.classes();
+                    let names = ["good", "so-so", "poor", "facing no ground", "under a roof"];
+                    let mut first = true;
+                    for (class, n) in classes.into_iter().enumerate().filter(|&(k, n)| n > 0 || k < 3) {
+                        if !first {
+                            r.next_line();
+                        }
 
-            if on {
-                gui::text_disabled(&match t.firing_check() {
-                    Some(c) => firing_line(&c),
-                    None => "Checking...".to_owned(),
-                });
+                        first = false;
+                        key(firing_colour(class));
+                        gui::text(&format!("{n} {}", names[class]));
+                    }
+
+                    r.next_line();
+                    gui::text_disabled(&format!("of {} positions", c.samples.len()));
+                }
             }
         }
 
@@ -245,6 +271,19 @@ impl TileTool {
             d.tile_mut().display_mut().sight_high_arc = on;
         }
     }
+}
+
+/// A colour key: a small square of a colour the viewport draws (`seen_colour`, `firing_colour`), the cursor after it on the same line
+/// (a line of a row's height, as the first line of a row is).
+fn key([r, g, b]: [f32; 3]) {
+    gui::align_text_to_frame_padding();
+    let h = gui::text_line_height();
+    let at = gui::cursor_screen_pos();
+    let s = h * 0.6;
+    let top = at.y + (gui::frame_height() - s) * 0.5;
+    gui::window_draw_list().rect_filled(gui::v2(at.x, top), gui::v2(at.x + s, top + s), theme::u32([r, g, b, 1.0]), 2.0);
+    gui::dummy(gui::v2(s, h));
+    gui::same_line();
 }
 
 /// A firing check in one line.

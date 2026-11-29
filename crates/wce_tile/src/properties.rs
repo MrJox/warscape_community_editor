@@ -118,6 +118,9 @@ impl Prop {
             "bspline_yaw_jitter" => "Turn jitter",
             "bspline_side_jitter" => "Side jitter",
             "destruction_preview" => "Destruction (preview)",
+            crate::new_instances::SIGHT_EYE => "Eye height (m)",
+            crate::new_instances::SIGHT_TARGET => "Men's height (m)",
+            crate::new_instances::SIGHT_RANGE => "Range (m)",
             attr => attr,
         }
     }
@@ -296,7 +299,10 @@ pub fn sight_tip(attr: &str) -> Option<&'static str> {
             "How tall the men it looks for are, in metres: a cell is seen whole when a man standing there shows from his shins to his \
             head, partly when only his head shows"
         }
-        crate::new_instances::SIGHT_RANGE => "How far it looks, in metres (no further than the tile: what is past its edges is not known)",
+        crate::new_instances::SIGHT_RANGE => {
+            "How far it looks, in metres (no further than the tile: what is past its edges is not known). A point whose unit shoots goes \
+            as far as its projectile instead"
+        }
         _ => return None,
     })
 }
