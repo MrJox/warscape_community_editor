@@ -172,7 +172,7 @@ impl TileTool {
             gui::checkbox(&format!("Show the {followers} that only followed the ground"), &mut self.changes_followers);
             if gui::is_item_hovered() {
                 gui::set_tooltip(
-                    "Elements whose heights alone changed (their own, their points'): they moved up or down with the ground under them.                      Reverting the ground's region puts the landscape ones back with it.",
+                    "Elements whose heights alone changed (their own, their points'): they moved up or down with the ground under them. Reverting the ground's region puts the landscape ones back with it.",
                 );
             }
         }
@@ -192,13 +192,13 @@ impl TileTool {
                     Some(it) => (kind_colour(it.kind), item_line(it), TileDocument::change_revertible(it)),
                     None => (GROUND_COLOUR, ground_line(&r.ground[k - r.items.len()]), Ok(())),
                 };
-                gui::begin_disabled(!current);
+                gui::begin_disabled(!current || revertible.is_err());
                 if gui::small_button(&format!("Revert##chg{k}")) {
                     act = Some(Act::Revert(k));
                 }
 
                 gui::end_disabled();
-                if gui::is_item_hovered() {
+                if gui::is_item_hovered_allow_disabled() {
                     gui::set_tooltip(match &revertible {
                         Ok(()) if current => "Puts it back as it was saved (one undo entry).",
                         Ok(()) => "Once the list is of the tile as it is now.",

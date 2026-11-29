@@ -204,6 +204,22 @@ pub struct Counts {
 }
 
 impl Counts {
+    /// The cells of a view ([`Seen`] values) counted.
+    #[must_use]
+    pub fn of(seen: &[u8]) -> Self {
+        let mut c = Self::default();
+        for &v in seen {
+            match Seen::of(v) {
+                Seen::Whole => c.whole += 1,
+                Seen::Partly => c.partly += 1,
+                Seen::Hidden => c.hidden += 1,
+                Seen::Out => {}
+            }
+        }
+
+        c
+    }
+
     #[must_use]
     pub fn total(&self) -> usize {
         self.whole + self.partly + self.hidden
@@ -249,16 +265,7 @@ pub fn viewshed(g: &Grid, o: &Observer) -> (Vec<u8>, Counts) {
         }
     });
 
-    let mut counts = Counts::default();
-    for &v in &out {
-        match Seen::of(v) {
-            Seen::Whole => counts.whole += 1,
-            Seen::Partly => counts.partly += 1,
-            Seen::Hidden => counts.hidden += 1,
-            Seen::Out => {}
-        }
-    }
-
+    let counts = Counts::of(&out);
     (out, counts)
 }
 
@@ -394,16 +401,7 @@ pub fn reach(g: &Grid, o: &Observer, p: &Projectile) -> (Vec<u8>, Counts) {
         }
     });
 
-    let mut counts = Counts::default();
-    for &v in &out {
-        match Seen::of(v) {
-            Seen::Whole => counts.whole += 1,
-            Seen::Partly => counts.partly += 1,
-            Seen::Hidden => counts.hidden += 1,
-            Seen::Out => {}
-        }
-    }
-
+    let counts = Counts::of(&out);
     (out, counts)
 }
 

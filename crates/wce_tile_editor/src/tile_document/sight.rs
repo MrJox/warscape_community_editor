@@ -93,7 +93,7 @@ const DEFENCE_STEP: f32 = 4.0;
 const DEFENCE_STRIDE: usize = 2;
 
 /// How far the defenders' sight shading looks (metres; a sight point's range).
-const DEFENCE_SIGHT_M: f32 = 500.0;
+pub const DEFENCE_SIGHT_M: f32 = 500.0;
 
 /// The attackers stand in their deployment zone on about this many points (spread over it), and the fairness check looks this far.
 const ATTACK_EYES: usize = 1500;
@@ -105,6 +105,8 @@ const FAIRNESS_RANGE_M: f32 = 1000.0;
 pub struct DefenceShading {
     pub view: DefenceView,
     pub unit: String,
+    /// Whether the high arc counted (the reach shading only).
+    pub high_arc: bool,
     pub counts: Counts,
 }
 
@@ -347,7 +349,8 @@ impl Tile {
     /// The defenders' shading last worked out, when it is the one the display asks for.
     pub fn defence_shading(&self) -> Option<Arc<DefenceShading>> {
         let d = self.sight.done.as_ref()?.defence.clone()?;
-        (d.view == self.display.defence_view && (d.view == DefenceView::Sight || d.unit == self.display.firing_unit)).then_some(d)
+        let current = d.view == DefenceView::Sight || (d.unit == self.display.firing_unit && d.high_arc == self.display.sight_high_arc);
+        (d.view == self.display.defence_view && current).then_some(d)
     }
 
     /// The firing positions' exposure last worked out, when it is of the attackers' unit the display asks for.
@@ -425,11 +428,6 @@ impl Tile {
         out
     }
 
-    /// The building pieces drawn (their tops), whether or not the polygons go over them.
-    fn sight_solids(&mut self, scene: &RenderScene) -> Vec<(Arc<ModelTop>, Float4x4)> {
-        self.building_solids(scene).into_iter().map(|s| (s.top, s.world)).collect()
-    }
-
     /// Per frame (the tool's update): the views and the firing check worked out again when the sight points, the check's unit or what
     /// hides changed, the views' picture laid over the ground and the check drawn over the firing lines; taken off when nothing is to show.
     pub fn update_sight(&mut self, scene: &mut RenderScene) {
@@ -450,8 +448,13 @@ impl Tile {
             return;
         }
 
-        // Looked at again next frame until a view of this is shown.
+        // Looked at again next frame until a view of this is shown; nothing new is started while a job runs or a stroke is open.
         self.sight.gate = None;
+        if self.sight.job.is_some() || self.stroke_open {
+            self.show_sight_results(scene);
+            return;
+        }
+
         let points = if self.display.show_sight { self.sight_points() } else { vec![] };
         let firing_unit = self.display.firing_unit.clone();
         let firing_p = self.sight_missile(&firing_unit);
@@ -504,9 +507,11 @@ impl Tile {
         }
 
         let battle_key = firing_key ^ h.finish().rotate_left(17);
-        let solids = self.sight_solids(scene);
+        // The building pieces drawn stop the sight lines whether or not the polygons go over them.
+        let building = self.building_solids(scene);
+        let over = if self.display.polygon_over_buildings { building.clone() } else { vec![] };
+        let solids: Vec<(Arc<ModelTop>, Float4x4)> = building.into_iter().map(|s| (s.top, s.world)).collect();
         let crowns = self.sight_crowns(scene);
-        let over = self.cover_solids(scene);
         let mut h = std::hash::DefaultHasher::new();
         (heights, self.display.polygon_over_buildings).hash(&mut h);
         (self.extent_x().to_bits(), self.extent_z().to_bits()).hash(&mut h);
@@ -519,10 +524,6 @@ impl Tile {
         let env = h.finish();
 
         self.show_sight_results(scene);
-        if self.sight.job.is_some() || self.stroke_open {
-            return;
-        }
-
         let done = self.sight.done.as_ref();
         if done.is_some_and(|d| d.env == env && d.observers == observers_key && d.firing_key == firing_key && d.battle_key == battle_key) {
             self.sight.pending = None;
@@ -574,9 +575,9 @@ impl Tile {
                 .collect();
             let defence = defence.map(|(view, p)| {
                 let shaded = defence_cells(&grid, &lines, view, p.as_ref());
-                let counts = count(&shaded);
+                let counts = Counts::of(&shaded);
                 seen = shaded;
-                Arc::new(DefenceShading { view, unit: firing_unit.clone(), counts })
+                Arc::new(DefenceShading { view, unit: firing_unit.clone(), high_arc: p.is_some_and(|p| p.high_arc), counts })
             });
             let areas = Arc::new(draw_areas(&grid, &seen, extent, &over));
             let firing = firing_p.map(|p| {
@@ -764,21 +765,6 @@ impl Tile {
 /// The exposure's colours: a position the attackers can hit from their zone, and one they can't.
 const EXPOSED: [f32; 3] = [1.0, 0.3, 0.55];
 const SHELTERED: [f32; 3] = [0.35, 0.6, 1.0];
-
-/// A shading's counts: its cells shot or seen whole, partly and not at all.
-fn count(seen: &[u8]) -> Counts {
-    let mut c = Counts::default();
-    for &v in seen {
-        match Seen::of(v) {
-            Seen::Whole => c.whole += 1,
-            Seen::Partly => c.partly += 1,
-            Seen::Hidden => c.hidden += 1,
-            Seen::Out => {}
-        }
-    }
-
-    c
-}
 
 /// The firing positions as the defenders' shading starts from them: every [`DEFENCE_STEP`] along each line, those under a roof left out.
 fn defence_posts(g: &Grid, lines: &[FiringLine]) -> Vec<Post> {
@@ -1081,21 +1067,40 @@ fn iso(values: &[f32], nx: usize, nz: usize, step: f32) -> Iso {
                 }
             }
 
-            out.pieces.push(piece);
-
-            // Two crossings: one segment; four (a saddle): the cell's centre says which pairs go together.
+            // Two crossings: one segment; four (a saddle): the cell's centre says whether the two inside corners join through it (one
+            // hexagon, each outside corner cut off) or stay apart (a triangle round each, cut off themselves).
             let pairs: Vec<(EdgeKey, EdgeKey)> = match crossings.len() {
-                2 => vec![(crossings[0], crossings[1])],
+                2 => {
+                    out.pieces.push(piece);
+                    vec![(crossings[0], crossings[1])]
+                }
+
                 4 => {
                     let centre = (v(i, j) + v(i + 1, j) + v(i + 1, j + 1) + v(i, j + 1)) * 0.25 > 0.5;
-                    if centre == inside[0] {
-                        vec![(crossings[0], crossings[3]), (crossings[1], crossings[2])]
+                    let cut_odd = centre == inside[0];
+                    if centre {
+                        out.pieces.push(piece);
                     } else {
+                        // The piece is c0, x0, x1, c2, x2, x3 when corner 0 is inside, else x0, c1, x1, x2, c3, x3.
+                        let triangles = if inside[0] { [[5, 0, 1], [2, 3, 4]] } else { [[0, 1, 2], [3, 4, 5]] };
+                        for t in triangles {
+                            out.pieces.push(t.map(|k| piece[k]).to_vec());
+                        }
+                    }
+
+                    // The edges after each corner: crossings[k] runs from corner k to k + 1, so an edge round corner 1 (or 3)
+                    // joins crossings 0 and 1 (2 and 3), one round corner 0 (or 2) joins 3 and 0 (1 and 2).
+                    if cut_odd {
                         vec![(crossings[0], crossings[1]), (crossings[2], crossings[3])]
+                    } else {
+                        vec![(crossings[0], crossings[3]), (crossings[1], crossings[2])]
                     }
                 }
 
-                _ => vec![],
+                _ => {
+                    out.pieces.push(piece);
+                    vec![]
+                }
             };
             for (a, b) in pairs {
                 links.entry(a).or_default().push(b);
@@ -1231,5 +1236,31 @@ mod tests {
         let (line, closed) = &shape.lines[0];
         assert!(*closed && line.len() > 40, "a closed loop, its corners rounded: {} points", line.len());
         assert!((area(line) - total).abs() < 1.0, "the edge goes round the fill");
+    }
+
+    #[test]
+    fn a_saddle_joins_or_parts_its_inside_corners_by_its_centre() {
+        // Corners (0, 0) and (1, 1) inside, (1, 0) and (0, 1) outside.
+        let near = |line: &[[f32; 2]], corners: &[[f32; 2]]| {
+            let m = [(line[0][0] + line[1][0]) * 0.5, (line[0][1] + line[1][1]) * 0.5];
+            corners.iter().any(|c| (m[0] - c[0]).hypot(m[1] - c[1]) < 0.5)
+        };
+
+        // The centre outside (0.45): two corner triangles, each edge round an inside corner.
+        let apart = iso(&[0.9, 0.0, 0.0, 0.9], 2, 2, 1.0);
+        assert_eq!(apart.pieces.len(), 2);
+        let t = 0.4 / 0.9;
+        let total: f32 = apart.pieces.iter().map(|p| area(p)).sum();
+        assert!((total - t * t).abs() < 1e-4, "two triangles: {total}");
+        assert_eq!(apart.lines.len(), 2);
+        assert!(apart.lines.iter().all(|(l, _)| near(l, &[[0.0, 0.0], [1.0, 1.0]])), "{:?}", apart.lines);
+
+        // The centre inside (0.6): one hexagon, each edge round an outside corner.
+        let joined = iso(&[1.0, 0.2, 0.2, 1.0], 2, 2, 1.0);
+        assert_eq!(joined.pieces.len(), 1);
+        let cut = 1.0 - 0.625;
+        assert!((area(&joined.pieces[0]) - (1.0 - cut * cut)).abs() < 1e-4);
+        assert_eq!(joined.lines.len(), 2);
+        assert!(joined.lines.iter().all(|(l, _)| near(l, &[[1.0, 0.0], [0.0, 1.0]])), "{:?}", joined.lines);
     }
 }

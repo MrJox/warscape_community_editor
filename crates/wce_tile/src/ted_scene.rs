@@ -726,6 +726,26 @@ impl TedScene {
         Ok(self.last_child(layer))
     }
 
+    /// `elem` replaced by an element given as text (as [`Self::insert_element_text`] takes it), in the same place among its siblings.
+    /// Its values per variation (the `WceVariationValues` lines before it) stay where they are, in front of the new one. Element indices
+    /// change.
+    ///
+    /// # Errors
+    ///
+    /// No such element, it is not in a layer's children, or the text is not one element.
+    pub fn replace_element_text(&mut self, elem: usize, text: &[u8]) -> Result<()> {
+        let elem = self.require_element(Some(elem), "element")?;
+        let wrapper = self.doc.elements()[elem].parent.ok_or("the element is not in a layer")?;
+        let layer = self.doc.elements()[wrapper].parent.ok_or("the element is not in a layer")?;
+        let kids = &self.doc.elements()[wrapper].children;
+        let next = kids.get(kids.iter().position(|&c| c == elem).ok_or("the element is not in a layer")? + 1).copied();
+
+        // Appended (after `elem` and `next`: their indices stay), then in front of `next`'s block, then `elem` alone goes.
+        let put = self.insert_element_text(layer, text)?;
+        self.move_element(put, layer, next)?;
+        self.doc.remove_element_inplace(elem).map_err(xml_error)
+    }
+
     /// Elements' texts appended to a layer's children in one splice (an export's generated items: one splice each was a reparse each,
     /// 80 s for a river's few thousand reeds).
     ///
@@ -1421,5 +1441,25 @@ mod tests {
 
         b.remove(x).unwrap();
         assert!(!String::from_utf8(b.save()).unwrap().contains(crate::variations::VALUES));
+    }
+
+    #[test]
+    fn a_replaced_element_keeps_its_place_and_its_values() {
+        let mut sc = viewing("b");
+        let saved = sc.element_text(named(&sc, "x"));
+        sc.set_attr(named(&sc, "x"), "name", "z");
+        sc.replace_element_text(named(&sc, "z"), &saved).unwrap();
+        assert_eq!(sc.save(), COMBINED.as_bytes(), "the values line still in front of it");
+
+        // With a sibling after it: in front of that one.
+        let mut sc = viewing("a");
+        let one = named(&sc, "one");
+        let g = named(&sc, "g");
+        sc.insert_element_text(one, b"<BUILDING_INSTANCE name=\"w\"/>").unwrap();
+        let before = sc.save();
+        let saved = sc.element_text(g);
+        sc.set_attr(g, "name", "h");
+        sc.replace_element_text(named(&sc, "h"), &saved).unwrap();
+        assert_eq!(sc.save(), before);
     }
 }

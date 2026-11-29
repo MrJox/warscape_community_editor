@@ -106,7 +106,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     d.tile_mut().display_changed();
                 }
 
-                Some(_) => return fail("usage: tile_sight [on|off]"),
+                Some(_) => return fail("usage: tile_sight [on|off | unit <key|none>]"),
             }
 
             ok(crate::sight_ui::summary(d.tile()))
@@ -159,8 +159,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                             Ok(None) => break,
                             Err(why) => return fail(why),
                         };
-                        let Some(k) = (skipped..r.items.len() + r.ground.len()).next() else { break };
-                        match d.revert_change(k) {
+                        // The ones that could not be put back stay first in the list made again after each revert.
+                        if skipped >= r.items.len() + r.ground.len() {
+                            break;
+                        }
+
+                        match d.revert_change(skipped) {
                             Ok(_) => done += 1,
                             Err(_) => skipped += 1,
                         }
