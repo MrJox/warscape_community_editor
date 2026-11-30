@@ -624,7 +624,18 @@ impl Renderer {
                     self.editor.ovl_volatile.insert(id);
                     (rebuild, volatile_changed) = (true, true);
                 } else {
-                    rebuild = true;
+                    // No room: the ones kept apart go back into the cache with this rebuild, and this one is kept apart in their place.
+                    // Overlays that changed once together (every polygon's outline after an edit) filled the room for good, so that every
+                    // later change of a small one (the selection's handles, which follow the camera's distance) rebuilt the whole cache:
+                    // 19 ms a frame on middle_men_port_a with a wall selected while zooming.
+                    self.editor.ovl_volatile.clear();
+                    kept_apart = 0;
+                    if size(id) <= VOLATILE_OVERLAY_MAX {
+                        kept_apart = size(id);
+                        self.editor.ovl_volatile.insert(id);
+                    }
+
+                    (rebuild, volatile_changed) = (true, true);
                 }
             }
         }
