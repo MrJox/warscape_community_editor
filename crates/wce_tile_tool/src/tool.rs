@@ -2886,12 +2886,8 @@ impl TileTool {
         }
 
         let items = e.selection.items().to_vec();
-        let d = document(e).ok_or("no tile open")?;
-        let before = d.history().position();
-        let copies = wce_editor_core::document::Document::duplicate_items(d, &items);
-        if copies.is_empty() {
-            return Err("nothing to duplicate".to_owned());
-        }
+        let before = document(e).ok_or("no tile open")?.history().position();
+        let copies = self.copies_in_working_layer(e, &items)?;
 
         let n = copies.len();
         e.selection.clear();
@@ -2912,6 +2908,27 @@ impl TileTool {
         }
 
         Ok(format!("duplicated {n} item(s) in place"))
+    }
+
+    /// Copies of the tile's items among `items`, in the working layer as Paste and new items go (the root without one; the prefab on its
+    /// stage), each where its original is in the world: Duplicate's and a Shift + drag of the gizmo's (`TileDocument::duplicate_all`). Not a
+    /// building's pieces, not a prefab stage's group.
+    ///
+    /// # Errors
+    ///
+    /// No tile, or nothing that can be duplicated.
+    pub(crate) fn copies_in_working_layer(&mut self, e: &mut Editor, items: &[SourceRef]) -> Result<Vec<SourceRef>, String> {
+        let d = document(e).ok_or("no tile open")?;
+        let stage = self.stage_group(d);
+        let elems = items
+            .iter()
+            .filter(|r| r.doc == d.id() && wce_tile_editor::tile_document::piece_of(r.item).is_none())
+            .filter_map(|r| elem_of(r.item))
+            .filter(|&el| Some(el) != stage)
+            .collect::<Vec<_>>();
+        let into = self.new_items_layer(d);
+        let copies = d.duplicate_all(&elems, into)?;
+        Ok(copies.into_iter().map(|c| d.ref_of(c)).collect())
     }
 
     /// Copies the selection into the tool's clipboard; `cut` deletes it after (one undo entry, as Delete).
@@ -6678,6 +6695,13 @@ impl Tool for TileTool {
             && self.placing.is_none()
             && self.flip.is_none()
             && primary(e).is_some()
+    }
+
+    fn duplicate_items(&mut self, e: &mut Editor, items: &[SourceRef]) -> Option<Vec<SourceRef>> {
+        Some(self.copies_in_working_layer(e, items).unwrap_or_else(|err| {
+            self.status = err;
+            vec![]
+        }))
     }
 
     fn begin_centre_drag(&mut self, e: &mut Editor) -> bool {

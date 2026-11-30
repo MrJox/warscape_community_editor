@@ -301,6 +301,13 @@ pub trait Tool: Any {
         None
     }
 
+    /// Copies of `items` for a Shift + drag of the gizmo, made the tool's way (the Tile tool's go into its working layer), selected by the
+    /// caller; `None`: the document's own (`Document::duplicate_items`).
+    fn duplicate_items(&mut self, editor: &mut Editor, items: &[SourceRef]) -> Option<Vec<SourceRef>> {
+        let _ = (editor, items);
+        None
+    }
+
     /// The tool's gizmo was dragged to `frame`.
     fn tool_gizmo_moved(&mut self, editor: &mut Editor, frame: &wce_foundation::math::Float4x4) {
         let _ = (editor, frame);

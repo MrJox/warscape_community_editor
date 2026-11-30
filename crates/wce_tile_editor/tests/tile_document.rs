@@ -1472,7 +1472,7 @@ fn duplicating_several_items_copies_each_in_place_after_it() {
     let (b, p) = (d.tile().tscene().find_all("BUILDING_INSTANCE")[0], d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE")[0]);
     let texts = [b, p].map(|e| d.tile().tscene().element_text(e));
     let _ = d.take_selection_hint();
-    let copies = d.duplicate_all(&[p, b]).unwrap();
+    let copies = d.duplicate_all(&[p, b], None).unwrap();
 
     // Each copy is its original's text, right after it; the originals are where they were; the copies are selected.
     let sc = d.tile().tscene();
@@ -1486,6 +1486,56 @@ fn duplicating_several_items_copies_each_in_place_after_it() {
     // One undo entry.
     d.history_mut().undo();
     assert_eq!(text(&d), original);
+}
+
+#[test]
+fn duplicates_go_into_the_working_layer_where_their_originals_are() {
+    // Both are in the Buildings layer; the working layer is the root: the copies go there, each where its original is in the world.
+    let (_dir, mut d) = open();
+    let original = text(&d);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let (b, p) = (d.tile().tscene().find_all("BUILDING_INSTANCE")[0], d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE")[0]);
+    let world = |d: &TileDocument, e: usize| wce_tile::world_transform::world_transform(d.tile().tscene(), e);
+    let (wb, wp) = (world(&d, b), world(&d, p));
+    let points = d.tile().polygon_world_points(p);
+    let copies = d.duplicate_all(&[b, p], Some(graph)).unwrap();
+
+    let sc = d.tile().tscene();
+    let graph = sc.scene_graph().unwrap();
+    assert!(copies.iter().all(|&c| sc.children(graph).contains(&c)), "the copies are the root's: {copies:?}");
+    assert_eq!(copies.iter().map(|&c| sc.type_of(c)).collect::<Vec<_>>(), ["BUILDING_INSTANCE", "AI_HINT_POLYGON_INSTANCE"]);
+    let close = |a: wce_foundation::math::Double3, b: wce_foundation::math::Double3| (a - b).to_array().iter().all(|c| c.abs() < 1e-6);
+    assert!(close(world(&d, copies[0]).position, wb.position) && close(world(&d, copies[1]).position, wp.position));
+    let now = d.tile().polygon_world_points(copies[1]);
+    assert!(now.iter().zip(&points).all(|(a, b)| (a.x - b.x).abs() < 1e-4 && (a.z - b.z).abs() < 1e-4), "its points stay: {now:?}");
+
+    // The originals stay in their layer; one undo entry.
+    let layer = sc.find_all("LayerInstance")[0];
+    assert_eq!(sc.find_all("BUILDING_INSTANCE").iter().filter(|&&e| sc.is_descendant(e, layer)).count(), 1);
+    d.history_mut().undo();
+    assert_eq!(text(&d), original);
+}
+
+#[test]
+fn duplicates_go_into_a_new_empty_working_layer() {
+    // A new layer is written empty (`<LayerInstance .../>`): the copies' move opens it, as an insert does.
+    let (_dir, mut d) = open();
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let layer = d.add_layer(Some(graph), "New").unwrap();
+    let before = text(&d);
+    let (b, p) = (d.tile().tscene().find_all("BUILDING_INSTANCE")[0], d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE")[0]);
+    let world = |d: &TileDocument, e: usize| wce_tile::world_transform::world_transform(d.tile().tscene(), e).position;
+    let (wb, wp) = (world(&d, b), world(&d, p));
+    let copies = d.duplicate_all(&[b, p], Some(layer)).unwrap();
+
+    let sc = d.tile().tscene();
+    let layer = sc.find_all("LayerInstance").into_iter().find(|&l| sc.name(l) == "New").unwrap();
+    assert_eq!(sc.children(layer), copies, "both copies are the new layer's, in order");
+    assert_eq!(copies.iter().map(|&c| sc.type_of(c)).collect::<Vec<_>>(), ["BUILDING_INSTANCE", "AI_HINT_POLYGON_INSTANCE"]);
+    let close = |a: wce_foundation::math::Double3, b: wce_foundation::math::Double3| (a - b).to_array().iter().all(|c| c.abs() < 1e-6);
+    assert!(close(world(&d, copies[0]), wb) && close(world(&d, copies[1]), wp));
+    d.history_mut().undo();
+    assert_eq!(text(&d), before);
 }
 
 #[test]

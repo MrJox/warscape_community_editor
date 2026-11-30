@@ -1021,7 +1021,10 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
                 if shift && !tools {
                     let items = e.selection.items().to_vec();
                     let before = e.docs.find(primary.doc).map(|d| d.history().position());
-                    let copies = e.docs.find_mut(primary.doc).map(|d| d.duplicate_items(&items)).unwrap_or_default();
+                    let copies = e
+                        .with_active_tool(|t, e| t.duplicate_items(e, &items))
+                        .flatten()
+                        .unwrap_or_else(|| e.docs.find_mut(primary.doc).map(|d| d.duplicate_items(&items)).unwrap_or_default());
                     if !copies.is_empty() {
                         e.viewport.gizmo_copied = before.map(|p| (primary.doc, p));
                         e.selection.clear();
