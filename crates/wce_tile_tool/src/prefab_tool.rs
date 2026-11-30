@@ -66,6 +66,9 @@ pub struct PrefabTool {
     /// A prefab's name asked for: what for, the prefab it is about, the name and the folder typed.
     asking: Option<(Ask, String, String, String)>,
 
+    /// The dialog asking it opens on the next frame.
+    ask_open: bool,
+
     /// The stage's ground's size, and what it was found for (the stage, its history's and terrain's versions, the flag and feather).
     ground_size: (SizeKey, Option<(f64, f64)>),
 
@@ -73,9 +76,6 @@ pub struct PrefabTool {
     // filter).
     filter: String,
     list: Option<((usize, String), Vec<prefabs::PrefabEntry>, FolderRows)>,
-    new_name: String,
-    new_folder: String,
-    status: String,
 }
 
 impl Default for PrefabTool {
@@ -89,14 +89,12 @@ impl Default for PrefabTool {
             outline: true,
             look: None,
             asking: None,
+            ask_open: false,
             open: None,
             hidden: vec![],
             ground_size: ((0, 0, false, 0), None),
             filter: String::new(),
             list: None,
-            new_name: String::new(),
-            new_folder: String::new(),
-            status: String::new(),
         }
     }
 }
@@ -104,6 +102,7 @@ impl Default for PrefabTool {
 /// What a name is asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Ask {
+    New,
     SaveAs,
     Duplicate,
     Rename,
@@ -115,7 +114,7 @@ enum Ask {
 fn empty_group(name: &str) -> String {
     let name = String::from_utf8_lossy(&wce_formats::xml_doc::encode_entities(name.as_bytes(), b'"')).into_owned();
     format!(
-        "<UserInstanceGroup flags=\" OIF_VISIBLE|OIF_ACTIVE\" position=\"vector(0,0,0)\" name=\"{name}\" orientation=\"euler(0,0,0)\">\n    <children>\n    </children>\n</UserInstanceGroup>\n"
+        "<UserInstanceGroup flags=\" OIF_VISIBLE|OIF_ACTIVE|OIF_DRAGGABLE\" position=\"vector(0,0,0)\" name=\"{name}\" orientation=\"euler(0,0,0)\">\n    <children>\n    </children>\n</UserInstanceGroup>\n"
     )
 }
 
@@ -395,7 +394,8 @@ impl PrefabTool {
                 return Err(format!("{} has unsaved changes: save it (Ctrl+S) or revert it first", open.key));
             }
 
-            e.docs.close(&mut e.scene, open.doc);
+            // As the editor closes a document: the selection in it goes too (it named items of a document that is gone).
+            e.close_document(open.doc);
         }
 
         self.open = None;
@@ -582,92 +582,36 @@ impl PrefabTool {
         let lib = self.library(e);
         let projects = Self::projects_prefabs(e);
         let mut ask_now = None;
-        if let Some(key) = self.open_key().map(str::to_owned) {
-            gui::text(&format!("{}  {key}", icons::BOX));
-            if gui::button(&format!("{}  Save", icons::SAVE)) {
-                let r = self.save(e);
-                self.report(e, r);
+
+        // One row: New and Port (asked in the dialog), the view, the search. The stage's prefab is saved, reverted and exported from the
+        // File menu (Ctrl+S, Revert, Save prefab as..., Export > For Assembly Kit); the status bar has what happened.
+        for (icon, id, what, tip) in [
+            (
+                icons::PACKAGE_PLUS,
+                "newprefab",
+                Ask::New,
+                "New prefab...\nAn empty prefab in the projects' art/prefabs, opened on the stage.",
+            ),
+            (
+                icons::FOLDER_PLUS,
+                "portkits",
+                Ask::PortKits,
+                "Port Assembly Kit prefabs...\nEach Assembly Kit prefab without a projects' copy gets one in art/prefabs (the art resources' \
+                 folder, ready to publish), as saving an edit of it would; the kit's files are not touched.",
+            ),
+        ] {
+            if gui::selectable_sized(&format!("{icon}##{id}"), false, 0, gui::v2(gui::frame_height(), 0.0)) {
+                ask_now = Some((what, String::new()));
             }
 
             if gui::is_item_hovered() {
-                gui::set_tooltip("Saves the stage's prefab, with its ground.");
+                gui::set_tooltip(tip);
             }
 
             gui::same_line();
-            if gui::button("Save as...") {
-                ask_now = Some((Ask::SaveAs, key.clone()));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Saves the stage as a new prefab of the projects and opens it; the old one stays as its file has it.");
-            }
-
-            gui::same_line();
-            if gui::button("Revert") {
-                let r = self.revert(e);
-                self.report(e, r);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Drops the unsaved changes: the prefab as its file has it again.");
-            }
-
-            gui::same_line();
-            if gui::button("Save for Assembly Kit") {
-                let r = self.save_for_kit(e);
-                self.report(e, r);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Writes the prefab as TEd reads it (no ground) into an Assembly Kit; save it first.");
-            }
-
-            gui::text_wrapped("Settings in the Inspector: select the prefab (its ground) or the root (the stage)");
-            gui::separator();
         }
 
-        // New.
-        gui::set_next_item_width(140.0);
-        gui::input_text("##new_name", Some("new prefab"), &mut self.new_name, 128, 0);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The new prefab's name (its key and file name).");
-        }
-
-        gui::same_line();
-        gui::set_next_item_width(100.0);
-        gui::input_text("##new_folder", Some("folder"), &mut self.new_folder, 256, 0);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The new prefab's folder below art/prefabs, e.g. global/rocks (optional).");
-        }
-
-        gui::same_line();
-        if gui::button(&format!("{}##new", icons::PACKAGE_PLUS)) {
-            let (name, folder) = (self.new_name.clone(), self.new_folder.clone());
-            let r = self.new_prefab(e, &name, &folder);
-            if r.is_ok() {
-                self.new_name.clear();
-            }
-
-            self.report(e, r);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("A new empty prefab in the projects' art/prefabs (the folder below it, optional)");
-        }
-
-        if gui::button(&format!("{}  Port Assembly Kit prefabs...", icons::FOLDER_PLUS)) {
-            ask_now = Some((Ask::PortKits, String::new()));
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Port the Assembly Kit's prefabs to the projects: each one without a projects' copy gets one in art/prefabs (the art resources'                  folder, ready to publish), as saving an edit of it would; the kit's files are not touched.",
-            );
-        }
-
-        if !self.status.is_empty() {
-            gui::text_wrapped(&self.status);
-        }
+        gui::same_line_spacing(gui::item_spacing().x * 2.0);
 
         // The view: a list, or a grid of pictures (the Create panel's thumbnails), kept in the settings.
         let grid = e.tool_settings::<TileSettings>(SETTINGS_ID).prefab_grid;
@@ -720,7 +664,7 @@ impl PrefabTool {
         let mut open = None;
         if gui::begin_child("prefab_list", gui::v2(0.0, 0.0), 0, 0) {
             if list.is_empty() {
-                gui::text_disabled(if filtering { "No prefab found." } else { "No prefabs: make one above." });
+                gui::text_disabled(if filtering { "No prefab found." } else { "No prefabs: make one with New prefab (above)." });
             }
 
             folder_tree("prefab_lib", folders, filtering, |rows| {
@@ -770,7 +714,11 @@ impl PrefabTool {
                     if gui::is_item_hovered() {
                         let from =
                             if ours { PROJECT_PREFAB_TIP } else { "A prefab of an Assembly Kit (TEd's): a save makes the projects' copy." };
-                        gui::set_tooltip(&format!("{}\n{from}\nDouble-click: open it on the stage; right click: more", p.path.display()));
+                        let here = if on.as_deref() == Some(p.key.as_str()) { ON_STAGE_TIP } else { "" };
+                        gui::set_tooltip(&format!(
+                            "{}\n{from}\nDouble-click: open it on the stage; right click: more{here}",
+                            p.path.display()
+                        ));
                     }
 
                     prefab_menu(p, ours, &mut open, &mut ask_now);
@@ -780,29 +728,49 @@ impl PrefabTool {
 
         gui::end_child();
 
-        // A name asked for, at the window's level (not inside a row's menu).
+        gui::end();
         if let Some((what, key)) = ask_now {
-            let folder = lib.get(&key).map(|p| p.folder.clone()).unwrap_or_default();
-            let name = match what {
-                Ask::Rename | Ask::Delete | Ask::PortKits => key.clone(),
-                Ask::SaveAs | Ask::Duplicate => format!("{key}_copy"),
-            };
-
-            self.asking = Some((what, key, name, folder));
-            gui::open_popup("##prefab_ask");
+            self.ask(e, what, key);
         }
 
-        self.draw_ask(e);
-        gui::end();
         if let Some(key) = open {
             let r = self.open_prefab(e, &key);
             self.report(e, r);
         }
     }
 
-    /// The name asked for (Save as, Duplicate, Rename) or the confirmation (Delete).
+    /// Opens the dialog asking for a name (New, Save as, Duplicate, Rename) or a confirmation (Delete, Port) about the prefab `key`.
+    fn ask(&mut self, e: &mut Editor, what: Ask, key: String) {
+        let folder = self.library(e).get(&key).map(|p| p.folder.clone()).unwrap_or_default();
+        let name = match what {
+            Ask::Rename | Ask::Delete | Ask::PortKits => key.clone(),
+            Ask::SaveAs | Ask::Duplicate => format!("{key}_copy"),
+            Ask::New => String::new(),
+        };
+
+        self.asking = Some((what, key, name, folder));
+        self.ask_open = true;
+    }
+
+    /// The dialog of [`Self::ask`]: modal, in the middle of the window as the editor's other questions, outside any panel (the File menu
+    /// opens it too).
     fn draw_ask(&mut self, e: &mut Editor) {
-        if !gui::begin_popup("##prefab_ask") {
+        const ID: &str = "###prefab_ask";
+        if std::mem::take(&mut self.ask_open) {
+            gui::open_popup(ID);
+        }
+
+        let title = match self.asking.as_ref().map(|a| a.0) {
+            Some(Ask::New) => "New prefab",
+            Some(Ask::SaveAs) => "Save prefab as",
+            Some(Ask::Duplicate) => "Duplicate prefab",
+            Some(Ask::Rename) => "Rename prefab",
+            Some(Ask::Delete) => "Delete prefab",
+            Some(Ask::PortKits) => "Port Assembly Kit prefabs",
+            None => "Prefab",
+        };
+
+        if !gui::begin_popup_modal(&format!("{title}{ID}"), None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
             return;
         }
 
@@ -821,19 +789,32 @@ impl PrefabTool {
             Ask::PortKits => {
                 let lib = self.library(e);
                 let kit = lib.entries().filter(|p| !p.wce).count();
+                gui::push_text_wrap_pos(520.0);
                 gui::text_wrapped(&format!(
-                    "Port {kit} Assembly Kit prefab(s) to the projects' art/prefabs? Each one gets a .wce there (the copies of prefabs in it                      made references), which takes the kit's place in the editor and can be published with the art resources. The kit's files                      are not touched; a prefab the projects have already is left as it is."
+                    "Port {kit} Assembly Kit prefab(s) to the projects' art/prefabs? Each one gets a .wce there (the copies of prefabs in it \
+                     made references), which takes the kit's place in the editor and can be published with the art resources. The kit's files \
+                     are not touched; a prefab the projects have already is left as it is."
                 ));
+                gui::pop_text_wrap_pos();
             }
             _ => {
                 gui::text(match what {
+                    Ask::New => "A new empty prefab of the projects, opened on the stage:",
                     Ask::SaveAs => "Save the stage as a new prefab:",
                     Ask::Duplicate => "A copy of it as a new prefab:",
                     _ => "Its new name (references to the old one in tiles are not changed):",
                 });
 
                 gui::set_next_item_width(220.0);
+                if gui::is_window_appearing() {
+                    gui::set_keyboard_focus_here(0);
+                }
+
                 go |= gui::input_text("name##ask", None, name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
+                if what == Ask::New && gui::is_item_hovered() {
+                    gui::set_tooltip("The new prefab's name (its key and file name).");
+                }
+
                 if what != Ask::Rename {
                     gui::set_next_item_width(220.0);
                     gui::input_text("folder##ask", Some("below art/prefabs"), folder, 256, 0);
@@ -844,13 +825,15 @@ impl PrefabTool {
             }
         }
 
+        gui::separator();
         go |= gui::button(match what {
+            Ask::New => "Create",
             Ask::Delete => "Delete",
             Ask::PortKits => "Port",
             _ => "OK",
         });
         gui::same_line();
-        let cancel = gui::button("Cancel");
+        let cancel = gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false);
         if go || cancel {
             gui::close_current_popup();
         }
@@ -866,6 +849,7 @@ impl PrefabTool {
 
         let Some((_, _, name, folder)) = self.asking.take() else { return };
         let r = match what {
+            Ask::New => self.new_prefab(e, &name, &folder),
             Ask::SaveAs => self.save_as(e, &name, &folder),
             Ask::Duplicate => self.duplicate(e, &key, &name, &folder),
             Ask::Rename => self.rename(e, &key, &name),
@@ -983,15 +967,8 @@ impl PrefabTool {
 
     fn report(&mut self, e: &mut Editor, r: Result<String, String>) {
         match r {
-            Ok(m) => {
-                e.status(&m, false);
-                self.status = m;
-            }
-
-            Err(m) => {
-                e.status(&m, true);
-                self.status = m;
-            }
+            Ok(m) => e.status(&m, false),
+            Err(m) => e.status(&m, true),
         }
     }
 }
@@ -1196,6 +1173,38 @@ impl Tool for PrefabTool {
     fn draw_panels(&mut self, e: &mut Editor) {
         self.draw_prefabs_panel(e);
         self.tile.draw_panels(e);
+        self.draw_ask(e);
+    }
+
+    /// File > New prefab..., and Save prefab as... (the Prefabs panel's New, and what its Save as button was).
+    fn file_menu(&mut self, e: &mut Editor, part: wce_editor::tool::FileMenu) {
+        use wce_editor::tool::FileMenu;
+        match part {
+            FileMenu::Open => {
+                if gui::menu_item("New prefab...", None, false, true) {
+                    self.ask(e, Ask::New, String::new());
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("An empty prefab in the projects' art/prefabs, opened on the stage.");
+                }
+            }
+
+            FileMenu::Save => {
+                let key = self.open_key().map(str::to_owned);
+                if gui::menu_item("Save prefab as...", None, false, key.is_some())
+                    && let Some(key) = key
+                {
+                    self.ask(e, Ask::SaveAs, key);
+                }
+
+                if gui::is_item_hovered_allow_disabled() {
+                    gui::set_tooltip("Saves the stage as a new prefab of the projects and opens it; the old one stays as its file has it.");
+                }
+            }
+
+            _ => {}
+        }
     }
 
     /// File > Revert > To saved: the prefab as its file has it, read again (File > Save saves the stage, File > Close document closes it).
@@ -1255,6 +1264,22 @@ impl Tool for PrefabTool {
     }
 
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+        // Nothing on the stage (none opened yet, or the one there deleted): the tiles are hidden here, so the viewport would be only black.
+        if self.open.is_none() {
+            let dl = gui::window_draw_list();
+            let lines = [
+                (format!("{}  No prefab on the stage", icons::BOX), theme::text()),
+                ("Double-click one in the Prefabs panel, or make one (File > New prefab...)".to_owned(), theme::dim()),
+            ];
+            let line = gui::text_line_height_with_spacing();
+            let mut y = origin.y + (size.y - line * lines.len() as f32) * 0.5;
+            for (text, colour) in lines {
+                let w = gui::calc_text_size(&text).x;
+                dl.text(gui::v2(origin.x + (size.x - w) * 0.5, y), theme::u32(colour), &text);
+                y += line;
+            }
+        }
+
         self.tile.viewport_overlay(e, origin, size);
     }
 
@@ -1454,6 +1479,9 @@ fn prefab_menu(p: &prefabs::PrefabEntry, ours: bool, open: &mut Option<String>, 
 /// The side of a picture in the Prefabs panel's grid (points), as the Create panel's.
 const GRID_SIDE: f32 = 96.0;
 
+/// The tooltip's last line for the prefab on the stage: where its settings are.
+const ON_STAGE_TIP: &str = "\nOn the stage: its settings are in the Inspector (select its group for its ground, the root for the stage's)";
+
 /// A prefab's cell in the grid: its thumbnail (its icon until there is one) over its name (green for the projects'), lit while it is on
 /// the stage. True on a double click (open it).
 fn prefab_cell(p: &prefabs::PrefabEntry, ours: bool, on: bool, img: Option<wce_editor::images::ImageRef>) -> bool {
@@ -1491,7 +1519,8 @@ fn prefab_cell(p: &prefabs::PrefabEntry, ours: bool, on: bool, img: Option<wce_e
     dl.text(gui::v2(at.x + 2.0, at.y + GRID_SIDE), theme::u32(colour), &name);
     if hovered {
         let from = if ours { PROJECT_PREFAB_TIP } else { "A prefab of an Assembly Kit (TEd's): a save makes the projects' copy." };
-        gui::set_tooltip(&format!("{}\n{}\n{from}\nDouble-click: open it on the stage; right click: more", p.key, p.path.display()));
+        let here = if on { ON_STAGE_TIP } else { "" };
+        gui::set_tooltip(&format!("{}\n{}\n{from}\nDouble-click: open it on the stage; right click: more{here}", p.key, p.path.display()));
     }
 
     picked

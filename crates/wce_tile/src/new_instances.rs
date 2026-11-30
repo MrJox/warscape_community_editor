@@ -340,6 +340,16 @@ pub fn circle_points(radius: f64) -> Vec<Double3> {
         .collect()
 }
 
+/// A type's default flags with draggable on: a new instance can be moved with the mouse (the kit's most common flags of some types, the
+/// buildings' among them, are without it: placed and then locked in TEd).
+fn draggable(flags: &str) -> String {
+    if flags.split('|').any(|f| f.trim() == "OIF_DRAGGABLE") {
+        return flags.to_owned();
+    }
+
+    if flags.trim().is_empty() { " OIF_DRAGGABLE".to_owned() } else { format!("{flags}|OIF_DRAGGABLE") }
+}
+
 fn attr_text(out: &mut Vec<u8>, name: &str, value: &str) {
     out.push(b' ');
     out.extend_from_slice(name.as_bytes());
@@ -358,7 +368,11 @@ pub fn element_text(n: &NewInstance) -> Result<Vec<u8>, String> {
     let t = template(&n.kind).ok_or_else(|| format!("no defaults for {}", n.kind))?;
     let mut out = format!("<{}", n.kind).into_bytes();
     for (k, v) in t.attrs {
-        attr_text(&mut out, k, n.attrs.get(*k).map_or(*v, String::as_str));
+        match n.attrs.get(*k) {
+            Some(own) => attr_text(&mut out, k, own),
+            None if *k == "flags" => attr_text(&mut out, k, &draggable(v)),
+            None => attr_text(&mut out, k, v),
+        }
     }
 
     for (k, v) in &n.attrs {
@@ -432,7 +446,7 @@ mod tests {
         let light =
             element_text(&NewInstance::new("POINT_LIGHT_INSTANCE").position(Double3::new(1.0, 2.0, 3.0)).attr("name", "Torch")).unwrap();
         let text = String::from_utf8(light).unwrap();
-        assert!(text.starts_with("<POINT_LIGHT_INSTANCE random_offset=\"0\" flags=\" OIF_VISIBLE|OIF_ACTIVE\""), "{text}");
+        assert!(text.starts_with("<POINT_LIGHT_INSTANCE random_offset=\"0\" flags=\" OIF_VISIBLE|OIF_ACTIVE|OIF_DRAGGABLE\""), "{text}");
         assert!(text.contains("position=\"vector(1,2,3)\"") && text.contains("name=\"Torch\"") && text.ends_with("/>\n"), "{text}");
 
         let mut zone = NewInstance::new("ZONE_POLYGON_INSTANCE");
