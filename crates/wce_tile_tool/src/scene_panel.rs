@@ -1,5 +1,5 @@
 //! The Scene panel of the Tile tool: the layer tree laid out like TEd's Scene tab (a name, then at the right edge the type's icon, where it is
-//! exported, an eye and a cursor arrow, greyed when off), a types' filter by the name filter (what the list and the viewport show), with selection, rename (F2 / double-click), delete, new layer, group, duplicate, export type, and drag and drop to
+//! exported, an eye and a cursor arrow, greyed when off), a types' filter by the name filter (what the list and the viewport show), with selection, rename (F2, the right-click menu; a double click makes a layer the working layer and frames anything else), delete, new layer, group, duplicate, export type, and drag and drop to
 //! reorder or move into a layer. The eye is OIF_VISIBLE and the cursor arrow OIF_ACTIVE (selectable): `TileDocument::set_flags`. The tree is
 //! flattened to the rows that are open and drawn through a list clipper, so a layer with 30,000 instances costs what its visible rows cost.
 //! Open layers are remembered by their name path, which survives the index shifts of structural edits (a node id made of the element index
@@ -817,6 +817,7 @@ enum RowAction {
     VariationFolder(Vec<usize>, Vec<String>),
     SplitVariation(Vec<usize>, String),
     CommitRename(usize, String),
+    Focus,
     ToggleOpen(String, bool),
 }
 
@@ -878,7 +879,7 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             tool_ref.tree.rows_right = Some(p0.x + avail);
             let is_graph = sc.type_of(el) == "SCENE_GRAPH";
 
-            // The row: selection, double-click to rename, context menu, drag source and drop target.
+            // The row: selection, double-click (working layer / frame it), context menu, drag source and drop target.
             // A selectable's highlight reaches half the item spacing past it at the top and the bottom (to meet the next one in a
             // list): made that much shorter and moved down by half of it, it fills its own row exactly (it overlapped the rows around).
             let spacing = gui::item_spacing().y;
@@ -906,8 +907,10 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
                 activate = true;
                 tool_ref.tree.picked = true;
                 tool_ref.tree.cursor = Some(el);
-                if gui::is_mouse_double_clicked(0) && !is_graph {
-                    actions.push(RowAction::Rename(el));
+                // As in TEd: a double click on a layer makes it the working layer, on anything else frames it in the viewport (F2 and
+                // the right-click menu rename).
+                if gui::is_mouse_double_clicked(0) {
+                    actions.push(if can_work(el) { RowAction::SetWorking(Some(el)) } else { RowAction::Focus });
                 }
             }
 
@@ -1375,6 +1378,11 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
         }
     }
 
+    // A double-clicked item: the viewport frames it (the click selected it).
+    if actions.iter().any(|a| matches!(a, RowAction::Focus)) {
+        e.focus_selection();
+    }
+
     let mut prefab_actions = vec![];
     for action in actions {
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
@@ -1420,6 +1428,8 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             }
 
             RowAction::SetWorking(layer) => tool.status = tool.set_working_layer(d, layer).unwrap_or_else(|err| err),
+
+            RowAction::Focus => {}
 
             RowAction::Prefab(p) => prefab_actions.push(p),
 

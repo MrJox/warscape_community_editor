@@ -951,7 +951,7 @@ impl TileTool {
     }
 
     /// Something was picked in the Scene panel: what was being made ends (a line being drawn is finished with the points it has, what was
-    /// being placed or painted stops), and the Inspector shows the pick.
+    /// being placed or painted stops), and the Inspector shows the pick (its tab in front; the keyboard stays with the Scene tree).
     pub fn leave_for_selection(&mut self, e: &mut Editor) {
         if self.drawing && self.draw_pts.len() >= 2 {
             // Finishing selects what it made (a hint the tool takes next frame) and inserts it, which moves the elements after it along:
@@ -985,7 +985,8 @@ impl TileTool {
             self.set_mode(crate::tool::TileMode::Select);
         }
 
-        e.pending_focus = Some("Inspector".to_owned());
+        // The Inspector's tab comes to the front with the new selection (`Editor::raise_inspector`), without the keyboard: the Scene tree
+        // keeps it, so that Up / Down go on through its rows (focusing the Inspector here took them).
     }
 
     /// Stops placing or drawing.
