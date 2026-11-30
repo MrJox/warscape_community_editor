@@ -259,6 +259,13 @@ pub trait Document: Any {
         false
     }
 
+    /// Copies of items in place, for a Shift + drag of the gizmo (the copies are moved, the originals stay; the copy and the move are two
+    /// undo entries): the copies, empty when this document makes none. One undo entry.
+    fn duplicate_items(&mut self, items: &[SourceRef]) -> Vec<SourceRef> {
+        let _ = items;
+        vec![]
+    }
+
     /// Moves items by a world-space delta. `gesture` is constant during one drag so that the commands merge into one undo entry.
     fn transform_items(&mut self, items: &[SourceRef], delta: &Float4x4, gesture: u64) {
         let _ = (items, delta, gesture);

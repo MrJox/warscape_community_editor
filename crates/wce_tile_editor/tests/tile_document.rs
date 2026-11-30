@@ -1466,6 +1466,29 @@ fn a_group_saved_as_a_prefab_has_its_origin_on_the_ground_under_what_it_holds() 
 }
 
 #[test]
+fn duplicating_several_items_copies_each_in_place_after_it() {
+    let (_dir, mut d) = open();
+    let original = text(&d);
+    let (b, p) = (d.tile().tscene().find_all("BUILDING_INSTANCE")[0], d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE")[0]);
+    let texts = [b, p].map(|e| d.tile().tscene().element_text(e));
+    let _ = d.take_selection_hint();
+    let copies = d.duplicate_all(&[p, b]).unwrap();
+
+    // Each copy is its original's text, right after it; the originals are where they were; the copies are selected.
+    let sc = d.tile().tscene();
+    let (b2, p2) = (sc.find_all("BUILDING_INSTANCE"), sc.find_all("AI_HINT_POLYGON_INSTANCE"));
+    assert_eq!((b2.len(), p2.len()), (2, 2));
+    assert_eq!(copies, vec![b2[1], p2[1]]);
+    assert_eq!([sc.element_text(b2[0]), sc.element_text(p2[0])], texts);
+    assert_eq!([sc.element_text(b2[1]), sc.element_text(p2[1])], texts);
+    assert_eq!(d.take_selection_hint(), Some(copies.iter().map(|&c| item_of(c)).collect()));
+
+    // One undo entry.
+    d.history_mut().undo();
+    assert_eq!(text(&d), original);
+}
+
+#[test]
 fn several_groups_ungroup_at_once() {
     let (_dir, mut d) = open();
     let graph = d.tile().tscene().scene_graph().unwrap();

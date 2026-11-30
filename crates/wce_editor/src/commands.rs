@@ -1448,6 +1448,24 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "key_hold",
+        "key_hold <Shift|Ctrl|Alt> <frames>",
+        "test: hold a modifier for that many frames (a mouse drag meanwhile is a Shift + drag, ...)",
+        |e, a| {
+            let m = match a.first().map(|s| s.to_lowercase()).as_deref() {
+                Some("shift") => gui::MOD_SHIFT,
+                Some("ctrl") => gui::MOD_CTRL,
+                Some("alt") => gui::MOD_ALT,
+                _ => return fail("usage: key_hold <Shift|Ctrl|Alt> <frames>"),
+            };
+            let frames = a.get(1).and_then(|f| f.parse::<i32>().ok()).unwrap_or(30).max(1);
+            gui::add_key_event(m, true);
+            e.test_keys.push((m, frames));
+            ok("")
+        },
+    );
+
+    c.add(
         "gui_open_header",
         "gui_open_header <label>",
         "open a panel's collapsing header (its label, words joined by spaces) the next time it is drawn: for captures of its sections",

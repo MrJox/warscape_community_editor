@@ -840,6 +840,59 @@ impl TileDocument {
         Ok(copy)
     }
 
+    /// Copies in place of several elements (one inside another copied goes with it), each next to its original: a Shift + drag of the gizmo
+    /// takes the copies with it. One undo entry; the selection afterwards is the copies. Returns them.
+    ///
+    /// # Errors
+    ///
+    /// Nothing that can be duplicated.
+    pub fn duplicate_all(&mut self, elems: &[usize]) -> Result<Vec<usize>, String> {
+        let t = self.tile();
+        let sc = t.tscene();
+        let n = sc.doc().elements().len();
+        let wanted = elems
+            .iter()
+            .copied()
+            .filter(|&e| e < n && (t.is_instance(e) || (sc.is_layer(e) && sc.type_of(e) != "SCENE_GRAPH")))
+            .collect::<Vec<_>>();
+        let mut top = top_level(sc, wanted);
+        if top.is_empty() {
+            return Err("nothing to duplicate".to_owned());
+        }
+
+        self.check_structure(&top, None)?;
+
+        // From the last one: a copy goes in after its original, which moves only what comes after it (the copies made already).
+        top.sort_unstable_by(|a, b| b.cmp(a));
+        let sel_before = top.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
+        let mark = self.begin()?;
+        let mut copies: Vec<usize> = vec![];
+        for &e in &top {
+            let copy = match self.tscene_mut().duplicate(e) {
+                Ok(c) => c,
+                Err(_) => return self.rolled_back(mark, "cannot duplicate this element"),
+            };
+            let size = self.tile().tscene().doc().subtree_size(copy);
+            for c in &mut copies {
+                if *c >= copy {
+                    *c += size;
+                }
+            }
+
+            copies.push(copy);
+        }
+
+        copies.reverse();
+        let name = if copies.len() == 1 {
+            format!("Duplicate {}", self.tile().tscene().type_of(copies[0]))
+        } else {
+            format!("Duplicate {} items", copies.len())
+        };
+        let sel_after = copies.iter().map(|&c| item_of(c)).collect();
+        self.push_splice_added(name, mark, sel_before, sel_after, &copies);
+        Ok(copies)
+    }
+
     /// Copies elements (instances, layers, groups; one inside another copied goes with it): each one's text and where it is in the world
     /// (metres, its world rotation), for `paste` in this tile or another.
     pub fn copy_items(&self, elems: &[usize]) -> Vec<CopiedItem> {

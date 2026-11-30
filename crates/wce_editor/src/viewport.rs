@@ -1012,6 +1012,18 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
         if using_gizmo {
             if !e.viewport.gizmo_was_using {
                 e.viewport.gesture += 1;
+
+                // Shift held as the drag begins: it drags copies of the selection, made in place (the originals stay), as in 3ds Max.
+                if shift && !tools {
+                    let items = e.selection.items().to_vec();
+                    let copies = e.docs.find_mut(primary.doc).map(|d| d.duplicate_items(&items)).unwrap_or_default();
+                    if !copies.is_empty() {
+                        e.selection.clear();
+                        for c in copies {
+                            e.selection.add(c);
+                        }
+                    }
+                }
             }
 
             // The tool's snapping (the Tile tool's grid and points) on a translate; the gizmo's own Snap is the step it already took.
