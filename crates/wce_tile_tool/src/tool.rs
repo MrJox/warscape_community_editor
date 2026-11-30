@@ -2493,6 +2493,7 @@ impl TileTool {
     }
 
     fn tool_overlay(&self, e: &Editor, d: &TileDocument) -> Overlay {
+        wce_foundation::wce_prof!("tile.tool_overlay");
         let mut o = Overlay { depth_test: false, pickable: false, ..Default::default() };
         let t = d.tile();
         self.flip_overlay(t, &selected(e), &mut o);
@@ -2753,6 +2754,7 @@ impl TileTool {
     // ---- mouse
 
     fn on_hover(&mut self, e: &mut Editor, ev: &ViewportEvent) {
+        wce_foundation::wce_prof!("tile.on_hover");
         self.hover_surface(e, ev);
         self.close_hover = self.closes_drawing(e, ev);
         self.terrain_hit = false;
@@ -6471,6 +6473,7 @@ impl Tool for TileTool {
     }
 
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+        wce_foundation::wce_prof!("tile.viewport_overlay");
         if document(e).is_none() || size.x < 200.0 {
             return;
         }
@@ -6539,6 +6542,7 @@ impl Tool for TileTool {
     }
 
     fn inspect(&mut self, e: &mut Editor, ins: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
+        wce_foundation::wce_prof!("tile.inspect");
         if self.draw_flip_panel(e) {
             return true;
         }
@@ -6602,6 +6606,7 @@ impl Tool for TileTool {
     }
 
     fn inspect_below(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("tile.inspect_below");
         // A holder alone selected: the buttons that draw its shapes (made only there).
         self.inspect_holder(e);
         self.inspect_biome_area(e);

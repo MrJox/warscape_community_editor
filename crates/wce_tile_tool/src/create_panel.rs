@@ -1187,6 +1187,7 @@ impl TileTool {
     /// The text of the preview: what a click places, neither turned nor tilted, for the preview to do both by a matrix
     /// ([`Self::preview_yaw`], `preview_normal`): every step of a turn, and of the mouse over the ground, would make it again otherwise.
     pub(crate) fn placing_preview(&mut self, e: &mut Editor) -> Option<Vec<u8>> {
+        wce_foundation::wce_prof!("tile.placing_preview");
         self.placement_modes(e);
         let text = match self.placing.clone()? {
             crate::tool::Placing::Draft => document(e)?.draft_text(&Draft { yaw: 0.0, ..self.draft.clone()? })?,
