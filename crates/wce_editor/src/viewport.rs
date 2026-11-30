@@ -114,6 +114,9 @@ pub struct Viewport {
     trace_n: u32,
     pub(crate) gizmo_was_using: bool,
 
+    /// A Shift + drag's copies: their document and its history's position before them (the copy and the drag are joined at its end).
+    pub(crate) gizmo_copied: Option<(wce_scene::render_scene::DocumentId, usize)>,
+
     /// A drag of the gizmo that began off its handles (`gizmo_reach`): where it is shown the mouse, from the mouse.
     gizmo_offset: Option<[f32; 2]>,
     wheel_owned: bool,
@@ -180,6 +183,7 @@ impl Default for Viewport {
             trace_h: 0,
             trace_n: 0,
             gizmo_was_using: false,
+            gizmo_copied: None,
             gizmo_offset: None,
             wheel_owned: false,
             gesture: 0,
@@ -1016,8 +1020,10 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
                 // Shift held as the drag begins: it drags copies of the selection, made in place (the originals stay), as in 3ds Max.
                 if shift && !tools {
                     let items = e.selection.items().to_vec();
+                    let before = e.docs.find(primary.doc).map(|d| d.history().position());
                     let copies = e.docs.find_mut(primary.doc).map(|d| d.duplicate_items(&items)).unwrap_or_default();
                     if !copies.is_empty() {
+                        e.viewport.gizmo_copied = before.map(|p| (primary.doc, p));
                         e.selection.clear();
                         for c in copies {
                             e.selection.add(c);
@@ -1066,6 +1072,14 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
         let doc = e.selection.items().first().map_or(0, |s| s.doc);
         if let Some(d) = e.docs.find_mut(doc) {
             d.history_mut().break_merge();
+        }
+
+        // A Shift + drag: its copy and its drag are one undo entry, as Duplicate's.
+        if let Some((doc, from)) = e.viewport.gizmo_copied.take()
+            && let Some(d) = e.docs.find_mut(doc)
+        {
+            let n = d.history().position().saturating_sub(from);
+            d.history_mut().join_last(n, "Duplicate");
         }
     }
 

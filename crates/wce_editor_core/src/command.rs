@@ -220,6 +220,12 @@ pub trait History {
     /// Undo or redo until `position` entries are applied.
     fn jump_to(&mut self, position: usize);
 
+    /// The last `n` entries as one named `name` (an edit made in steps: a copy and its drag); nothing when fewer than two or some are
+    /// undone.
+    fn join_last(&mut self, n: usize, name: &str) {
+        let _ = (n, name);
+    }
+
     /// Saved state tracking: `modified` is false right after `mark_saved` and again after undoing back to that point.
     fn mark_saved(&mut self);
     fn modified(&self) -> bool;
@@ -240,6 +246,10 @@ pub trait History {
 }
 
 impl<M: 'static> History for CommandStack<M> {
+    fn join_last(&mut self, n: usize, name: &str) {
+        CommandStack::join_last(self, n, name);
+    }
+
     fn undo(&mut self) -> bool {
         if !self.can_undo() {
             return false;

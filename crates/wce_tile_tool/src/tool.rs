@@ -2867,9 +2867,51 @@ impl TileTool {
             .filter(|&o| document(e).is_some_and(|d| d.tile().draggable(o)))
             .map(|o| SourceRef { doc, item: wce_tile_editor::tile_document::item_of(o) })
             .collect();
-        self.gesture = Some(Gesture::Grab(Grab { elem: el, history, gesture, y_offset, others, last: p, drag: false }));
+        self.gesture = Some(Gesture::Grab(Grab { elem: el, history, gesture, y_offset, others, last: p, drag: false, copied: false }));
         self.status = "grab: move the mouse over the ground, click to confirm, Esc / right click to cancel; PageUp / PageDown: along the ground's normal (freeform)".to_owned();
         true
+    }
+
+    /// Duplicate, as Shift + a drag of the gizmo does it (the right-click menu, its key, Shift + a drag of the move gizmo's centre, the
+    /// `duplicate` command): copies of the selection in place, selected and picked up as G picks them up, so that they follow the mouse until
+    /// a click puts them down (`drag`: the drag's release does); Esc or a right click takes them away again. One undo entry. `grab` false:
+    /// the copies stay where they are (a script's).
+    ///
+    /// # Errors
+    ///
+    /// No tile, or nothing that can be duplicated.
+    pub(crate) fn duplicate_selection(&mut self, e: &mut Editor, grab: bool, drag: bool) -> Result<String, String> {
+        if self.gesture.is_some() {
+            return Err("finish what the mouse is doing first".to_owned());
+        }
+
+        let items = e.selection.items().to_vec();
+        let d = document(e).ok_or("no tile open")?;
+        let before = d.history().position();
+        let copies = wce_editor_core::document::Document::duplicate_items(d, &items);
+        if copies.is_empty() {
+            return Err("nothing to duplicate".to_owned());
+        }
+
+        let n = copies.len();
+        e.selection.clear();
+        for c in copies {
+            e.selection.add(c);
+        }
+
+        if grab && self.begin_grab(e) {
+            if let Some(Gesture::Grab(g)) = &mut self.gesture {
+                (g.history, g.copied, g.drag) = (before, true, drag);
+            }
+
+            return Ok(format!(
+                "{} picked up: {}",
+                if n == 1 { "the copy".to_owned() } else { format!("{n} copies (as one)") },
+                if drag { "let go to put it down" } else { "click to put it down, Esc or right click to drop it" }
+            ));
+        }
+
+        Ok(format!("duplicated {n} item(s) in place"))
     }
 
     /// Copies the selection into the tool's clipboard; `cut` deletes it after (one undo entry, as Delete).
@@ -3513,12 +3555,8 @@ impl TileTool {
         let grabbing = self.grabbing();
         if let (Some(s), false) = (sel, grabbing) {
             if pressed("tile.duplicate", false) {
-                let all = selected(e);
-                let d = document(e).expect("a tile");
-                self.status = match d.duplicate_all(if all.is_empty() { std::slice::from_ref(&s) } else { &all }) {
-                    Ok(c) => format!("duplicated {} item(s) in place", c.len()),
-                    Err(err) => err,
-                };
+                let _ = s;
+                self.status = self.duplicate_selection(e, true, false).unwrap_or_else(|err| err);
             }
 
             for (id, step) in [("tile.turn", self.angle_step), ("tile.turn_back", -self.angle_step)] {
@@ -6643,15 +6681,15 @@ impl Tool for TileTool {
     }
 
     fn begin_centre_drag(&mut self, e: &mut Editor) -> bool {
-        // Shift held: copies of the selection are dragged, the originals stay (as the gizmo's axes do).
+        // Shift held: copies of the selection are dragged, the originals stay (as the gizmo's axes do): Duplicate, by a drag.
         if gui::io().KeyShift {
-            let items = e.selection.items().to_vec();
-            let copies = document(e).map(|d| wce_editor_core::document::Document::duplicate_items(d, &items)).unwrap_or_default();
-            if !copies.is_empty() {
-                e.selection.clear();
-                for c in copies {
-                    e.selection.add(c);
+            match self.duplicate_selection(e, true, true) {
+                Ok(m) => {
+                    self.status = m;
+                    return self.grabbing();
                 }
+
+                Err(err) => self.status = err,
             }
         }
 

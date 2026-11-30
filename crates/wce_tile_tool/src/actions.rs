@@ -928,21 +928,20 @@ impl TileTool {
             gui::set_tooltip("Pastes the copied items where they were copied from.");
         }
 
-        let all = selected(e);
-        let Some(d) = document(e) else { return };
         if gui::menu_item(&one("Duplicate", icons::COPY), wce_editor::shortcuts::label("tile.duplicate").as_deref(), false, some)
-            && let Some(s) = sel
-            && let Err(err) = d.duplicate_all(if all.is_empty() { std::slice::from_ref(&s) } else { &all })
+            && sel.is_some()
         {
-            self.status = err;
+            self.status = self.duplicate_selection(e, true, false).unwrap_or_else(|err| err);
         }
 
         if gui::is_item_hovered_allow_disabled() {
             gui::set_tooltip(
-                "Copies of the selected items in place, selected (move them next). Shift + drag the gizmo does it as it drags.",
+                "Copies of the selected items, picked up: they follow the mouse until a click puts them down (Esc or a right click drops \
+                 them). Shift + a drag of the gizmo does the same.",
             );
         }
 
+        let Some(d) = document(e) else { return };
         if gui::menu_item(&one("Flip...", icons::SPLIT), wce_editor::shortcuts::label("tile.flip").as_deref(), false, true) {
             self.flip_asked = true;
         }

@@ -33,6 +33,10 @@ pub(crate) struct Grab {
 
     /// Begun by a drag of the move gizmo's centre: its release confirms it (a G grab waits for a click).
     pub drag: bool,
+
+    /// It carries copies just made (Duplicate): `history` is from before them, so a cancel takes them away too, and a confirm makes the
+    /// copy and the move one undo entry named Duplicate.
+    pub copied: bool,
 }
 
 /// How far the mouse goes (pixels) before a pressed point is dragged: less is a click, which picks the point and leaves it where it is.
@@ -186,7 +190,7 @@ impl TileTool {
                 } else {
                     let n = d.history().position().saturating_sub(grab.history);
                     if n > 1 {
-                        d.join_last(n, "Grab");
+                        d.join_last(n, if grab.copied { "Duplicate" } else { "Grab" });
                     }
                 }
             }
