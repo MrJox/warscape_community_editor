@@ -3513,9 +3513,10 @@ impl TileTool {
         let grabbing = self.grabbing();
         if let (Some(s), false) = (sel, grabbing) {
             if pressed("tile.duplicate", false) {
+                let all = selected(e);
                 let d = document(e).expect("a tile");
-                self.status = match d.duplicate(s) {
-                    Ok(_) => "duplicated".to_owned(),
+                self.status = match d.duplicate_all(if all.is_empty() { std::slice::from_ref(&s) } else { &all }) {
+                    Ok(c) => format!("duplicated {} item(s) in place", c.len()),
                     Err(err) => err,
                 };
             }
@@ -5046,7 +5047,7 @@ const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
         a("tile.box_select", "Tile", "Box select", &["B"]),
         a("tile.delete", "Tile", "Delete", &["Delete"]),
         a("tile.rename", "Tile", "Rename (Scene tree)", &["F2"]),
-        a("tile.duplicate", "Tile", "Duplicate", &["Ctrl+D"]),
+        a("tile.duplicate", "Tile", "Duplicate in place (or Shift + drag the gizmo)", &[]),
         a("tile.flip", "Tile", "Flip the selection across a plane...", &["Ctrl+Shift+F"]),
         a("tile.turn", "Tile", "Turn the selection by the rotate step", &["Ctrl+R"]),
         a("tile.turn_back", "Tile", "Turn the selection back by the rotate step", &["Ctrl+Shift+R"]),
@@ -6642,6 +6643,18 @@ impl Tool for TileTool {
     }
 
     fn begin_centre_drag(&mut self, e: &mut Editor) -> bool {
+        // Shift held: copies of the selection are dragged, the originals stay (as the gizmo's axes do).
+        if gui::io().KeyShift {
+            let items = e.selection.items().to_vec();
+            let copies = document(e).map(|d| wce_editor_core::document::Document::duplicate_items(d, &items)).unwrap_or_default();
+            if !copies.is_empty() {
+                e.selection.clear();
+                for c in copies {
+                    e.selection.add(c);
+                }
+            }
+        }
+
         let begun = self.begin_grab(e);
         if let Some(Gesture::Grab(g)) = &mut self.gesture {
             g.drag = true;

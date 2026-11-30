@@ -1681,6 +1681,24 @@ impl Document for TileDocument {
         elem_of(item.item).is_some_and(|el| !self.tile().draggable(el) || (self.stage.is_some() && self.stage_group() == Some(el)))
     }
 
+    fn duplicate_items(&mut self, items: &[SourceRef]) -> Vec<SourceRef> {
+        // Elements of this tile, not a building's pieces, not a prefab stage's group (the prefab itself: there is one).
+        let stage = self.stage.is_some().then(|| self.stage_group()).flatten();
+        let elems = items
+            .iter()
+            .filter(|r| r.doc == self.id() && piece_of(r.item).is_none())
+            .filter_map(|r| elem_of(r.item))
+            .filter(|&e| Some(e) != stage)
+            .collect::<Vec<_>>();
+        match self.duplicate_all(&elems) {
+            Ok(copies) => copies.into_iter().map(|c| self.ref_of(c)).collect(),
+            Err(why) => {
+                wce_foundation::log::warn(format!("Shift + drag: no copy: {why}"));
+                vec![]
+            }
+        }
+    }
+
     fn transform_items(&mut self, items: &[SourceRef], delta: &Float4x4, gesture: u64) {
         self.transform_selected(items, delta, gesture);
     }
