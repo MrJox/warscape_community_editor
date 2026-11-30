@@ -1243,6 +1243,10 @@ impl Tool for PrefabTool {
         self.tile.begin_centre_drag(e)
     }
 
+    fn duplicate_items(&mut self, e: &mut Editor, items: &[SourceRef]) -> Option<Vec<SourceRef>> {
+        self.tile.duplicate_items(e, items)
+    }
+
     fn edit_menu(&mut self, e: &mut Editor) {
         self.tile.edit_menu(e);
     }

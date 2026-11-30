@@ -840,13 +840,15 @@ impl TileDocument {
         Ok(copy)
     }
 
-    /// Copies in place of several elements (one inside another copied goes with it), each next to its original: a Shift + drag of the gizmo
-    /// takes the copies with it. One undo entry; the selection afterwards is the copies. Returns them.
+    /// Copies in place of several elements (one inside another copied goes with it), each next to its original, then moved into `into` (the
+    /// working layer, as Paste and new items go; `None`: they stay next to their originals) keeping their place in the world; a copy that
+    /// goes only inside a holder (a deployment zone's region, a siege AI shape) stays in its original's. Duplicate and a Shift + drag of the
+    /// gizmo. One undo entry; the selection afterwards is the copies. Returns them.
     ///
     /// # Errors
     ///
-    /// Nothing that can be duplicated.
-    pub fn duplicate_all(&mut self, elems: &[usize]) -> Result<Vec<usize>, String> {
+    /// Nothing that can be duplicated, or a layer the variations' structure does not let it go into.
+    pub fn duplicate_all(&mut self, elems: &[usize], into: Option<usize>) -> Result<Vec<usize>, String> {
         let t = self.tile();
         let sc = t.tscene();
         let n = sc.doc().elements().len();
@@ -860,20 +862,22 @@ impl TileDocument {
             return Err("nothing to duplicate".to_owned());
         }
 
-        self.check_structure(&top, None)?;
+        let into = into.filter(|&l| l < n && sc.is_layer(l));
+        self.check_structure(&top, into)?;
 
         // From the last one: a copy goes in after its original, which moves only what comes after it (the copies made already).
         top.sort_unstable_by(|a, b| b.cmp(a));
         let sel_before = top.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
         let mark = self.begin()?;
         let mut copies: Vec<usize> = vec![];
+        let mut into = into;
         for &e in &top {
             let copy = match self.tscene_mut().duplicate(e) {
                 Ok(c) => c,
                 Err(_) => return self.rolled_back(mark, "cannot duplicate this element"),
             };
             let size = self.tile().tscene().doc().subtree_size(copy);
-            for c in &mut copies {
+            for c in copies.iter_mut().chain(into.as_mut()) {
                 if *c >= copy {
                     *c += size;
                 }
@@ -883,6 +887,12 @@ impl TileDocument {
         }
 
         copies.reverse();
+        if let Some(into) = into
+            && let Err(err) = self.move_copies_into(&mut copies, into)
+        {
+            return self.rolled_back(mark, err);
+        }
+
         let name = if copies.len() == 1 {
             format!("Duplicate {}", self.tile().tscene().type_of(copies[0]))
         } else {
@@ -891,6 +901,40 @@ impl TileDocument {
         let sel_after = copies.iter().map(|&c| item_of(c)).collect();
         self.push_splice_added(name, mark, sel_before, sel_after, &copies);
         Ok(copies)
+    }
+
+    /// [`Self::duplicate_all`]'s copies into `into`, one at a time, each kept where it is in the world (inside an edit that is open);
+    /// `copies` follows their new places. A copy already right in `into`, or one only a holder takes, stays.
+    fn move_copies_into(&mut self, copies: &mut [usize], into: usize) -> Result<(), String> {
+        let mut into = into;
+        for k in 0..copies.len() {
+            let c = copies[k];
+            let sc = self.tile().tscene();
+            let els = sc.doc().elements();
+            let container = els[c].parent.and_then(|w| els[w].parent);
+            if container == Some(into) || wce_tile::parents::fits(sc.type_of(c), sc.type_of(into)).is_err() {
+                continue;
+            }
+
+            let world = world_transform(sc, c);
+            let size = sc.doc().subtree_size(c);
+            let moved = self.tscene_mut().move_elements(vec![c], into, None).map_err(|e| e.to_string())?;
+            let Some(&now) = moved.first() else { continue };
+            self.keep_worlds(&[now], &[world]);
+
+            // The move took `size` elements out at `c` and put them in at `now`: the other numbers follow.
+            let follow = |x: usize| {
+                let x = if x > c { x - size } else { x };
+                if x >= now { x + size } else { x }
+            };
+            for (j, other) in copies.iter_mut().enumerate() {
+                *other = if j == k { now } else { follow(*other) };
+            }
+
+            into = follow(into);
+        }
+
+        Ok(())
     }
 
     /// Copies elements (instances, layers, groups; one inside another copied goes with it): each one's text and where it is in the world

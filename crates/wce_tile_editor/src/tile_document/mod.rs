@@ -1690,7 +1690,7 @@ impl Document for TileDocument {
             .filter_map(|r| elem_of(r.item))
             .filter(|&e| Some(e) != stage)
             .collect::<Vec<_>>();
-        match self.duplicate_all(&elems) {
+        match self.duplicate_all(&elems, None) {
             Ok(copies) => copies.into_iter().map(|c| self.ref_of(c)).collect(),
             Err(why) => {
                 wce_foundation::log::warn(format!("Shift + drag: no copy: {why}"));
