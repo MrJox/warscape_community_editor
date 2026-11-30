@@ -63,13 +63,19 @@ pub struct ObstacleProbe {
 
 impl ObstacleProbe {
     fn refresh(&mut self, scene: &RenderScene, models: &ModelCache) {
+        // The obstacles moved since (a building dragged: its boxes at every step) are measured again one by one; a lost log reads every box
+        // again (it read them all again for any move: 17 ms a step of a drag on western_city_a).
         let moved = scene.moved_since(&mut self.moved);
-        let obstacle_moved = moved.is_none_or(|ids| ids.iter().any(|id| self.ids.contains_key(id)));
+        let lost = moved.is_none();
+        let mut moved = moved.unwrap_or_default();
+        moved.retain(|id| self.ids.contains_key(id));
+        moved.sort_unstable();
+        moved.dedup();
         self.frames += 1;
 
         // What changed since: removals and payloads follow, anything else reads every box again.
         let mut cursor = self.cursor;
-        let log = scene.structure_since(&mut cursor).filter(|_| self.uid == scene.uid() && !obstacle_moved);
+        let log = scene.structure_since(&mut cursor).filter(|_| self.uid == scene.uid() && !lost);
         let follow = log.filter(|l| l.iter().all(|c| !matches!(c, StructureChange::Other)));
         let Some(log) = follow.filter(|_| self.dead <= 4096 || self.dead * 2 <= self.boxes.len()) else {
             wce_foundation::wce_prof!("camera.obstacles_refresh");
@@ -91,11 +97,18 @@ impl ObstacleProbe {
 
         self.cursor = cursor;
         let retry = !self.pending.is_empty() && self.frames >= 60;
-        if log.is_empty() && self.next == scene.next_id() && !retry {
+        if log.is_empty() && moved.is_empty() && self.next == scene.next_id() && !retry {
             return;
         }
 
         wce_foundation::wce_prof!("camera.obstacles_follow");
+        for id in moved {
+            self.kill(id);
+            if let Some(e) = scene.find(id) {
+                self.add(scene, models, e);
+            }
+        }
+
         for c in &log {
             match c {
                 StructureChange::Removed(r) => {

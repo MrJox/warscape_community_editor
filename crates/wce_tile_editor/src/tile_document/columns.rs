@@ -353,9 +353,16 @@ impl Tile {
             return (vec![], vec![]);
         }
 
+        // Only buildings attach anything: the others are skipped by the index's types (a lookup in `placed` for each of western_city_a's
+        // 94 000 instances took 7 ms at each step of a building's drag).
+        let building = self.idx.valid.then(|| self.idx.type_names.iter().position(|t| t == "BUILDING_INSTANCE")).flatten();
         let (mut out, mut pieces) = (vec![], vec![]);
         for i in 0..self.instances.len() {
             let e = self.instances[i];
+            if building.is_some_and(|b| self.idx.type_.get(e).is_none_or(|&t| t as usize != b)) {
+                continue;
+            }
+
             let placed = match self.columns.placed.get(&e) {
                 Some(p) => p.clone(),
                 None => {

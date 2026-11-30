@@ -304,6 +304,7 @@ fn label_of(sc: &TedScene, e: usize) -> String {
 
 impl TileTool {
     pub(crate) fn rebuild_tree(&mut self, d: &TileDocument) {
+        wce_foundation::wce_prof!("tile.tree.rebuild");
         self.tree.rows.clear();
         self.tree.filter_seen = self.tree.filter.clone();
         let hidden = &d.tile().display().hidden_types;
@@ -1218,7 +1219,10 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             let reference = if d.is_prefab_reference(el) { Some(el) } else { d.reference_above(el).map(|(r, _)| r) };
             let (overridden, holds) = match reference {
                 Some(r) => {
-                    let items = tool_ref.override_rows.1.entry(r).or_insert_with(|| d.overridden_items(r).into_iter().collect());
+                    let items = tool_ref.override_rows.1.entry(r).or_insert_with(|| {
+                        wce_foundation::wce_prof!("tile.tree.overrides");
+                        d.overridden_items(r).into_iter().collect()
+                    });
                     let els = sc.doc().elements();
                     let below = items
                         .iter()
