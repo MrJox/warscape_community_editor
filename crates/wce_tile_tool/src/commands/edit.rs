@@ -196,12 +196,19 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("duplicate", "duplicate", "duplicate the selected instance (4 m to the side) and select the copy", |e, _| {
-        let el = primary(e);
-        let Some(d) = document(e) else { return no_tile() };
-        let Some(el) = el else { return fail("nothing selected") };
-        d.duplicate(el).map_or_else(fail, |_| ok("duplicated"))
-    });
+    c.add(
+        "duplicate",
+        "duplicate [grab]",
+        "Duplicate: copies of the selection in place, selected (the menu's and Shift + a gizmo drag's); grab: picked up as the menu does",
+        |e, a| {
+            if document(e).is_none() {
+                return no_tile();
+            }
+
+            let grab = a.first().is_some_and(|w| w == "grab");
+            with_tile(e, |t, e| t.duplicate_selection(e, grab, false).map_or_else(fail, ok))
+        },
+    );
 
     c.add("delete_item", "delete_item", "delete the selected instance", |e, _| {
         let el = primary(e);
