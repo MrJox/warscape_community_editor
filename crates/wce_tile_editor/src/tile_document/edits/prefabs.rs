@@ -557,6 +557,55 @@ impl TileDocument {
         self.tile().tscene().children_text(elem)
     }
 
+    /// Puts an instance group's origin where a prefab's goes: in the middle of what it holds on the ground (its instances' places and its
+    /// polygons' points, x and z) at the terrain's height there, everything in it kept where it is in the world. A prefab is placed by its
+    /// origin on the ground at the mouse, its contents relative to it: an origin at the average of their positions (Group's) is off the
+    /// ground (landscape items and polygons are saved lower than freeform buildings: these floated when it was placed) and can be far from
+    /// them (a polygon's position is its anchor, not its points: the copy appeared away from the mouse). One undo entry; false when it was
+    /// there already.
+    ///
+    /// # Errors
+    ///
+    /// Not an instance group, an empty one, or the scene can't be edited.
+    pub fn ground_group_origin(&mut self, group: usize) -> Result<bool, String> {
+        let t = self.tile();
+        let sc = t.tscene();
+        if group >= sc.doc().elements().len() || !matches!(sc.type_of(group), "UserInstanceGroup" | "INSTANCE_GROUP") {
+            return Err("not an instance group".to_owned());
+        }
+
+        // What it covers on the ground (scene units).
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for e in t.instances_below(&[group]).into_iter().filter(|&e| e != group) {
+            let points = if t.is_polygon(e) { t.polygon_world_points(e) } else { vec![t.world_position(e)] };
+            for p in points.into_iter().filter(|p| p.x.is_finite() && p.z.is_finite()) {
+                lo = [lo[0].min(p.x), lo[1].min(p.z)];
+                hi = [hi[0].max(p.x), hi[1].max(p.z)];
+            }
+        }
+
+        if lo[0] > hi[0] {
+            return Err("the group holds nothing".to_owned());
+        }
+
+        let (cx, cz) = ((lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5);
+        let origin = scene_point(Float3::new(cx, t.terrain_height(cx, cz), cz), t.unit());
+        let now = world_transform(sc, group);
+        if close(now.position, origin) {
+            return Ok(false);
+        }
+
+        // Its contents keep their place in the world while it moves.
+        let kids = sc.children(group);
+        let worlds = kids.iter().map(|&k| world_transform(sc, k)).collect::<Vec<_>>();
+        let sel = vec![item_of(group)];
+        let mark = self.begin()?;
+        set_world_position(self.tscene_mut(), group, origin);
+        self.keep_worlds(&kids, &worlds);
+        self.push_splice("Prefab origin onto the ground".to_owned(), mark, sel.clone(), sel);
+        Ok(true)
+    }
+
     /// Places a copy of a prefab (its group's text) in the layer `into`, named after the key, standing on the ground at `at` (world metres).
     /// One undo entry; the selection afterwards is the copy.
     ///
