@@ -1539,6 +1539,20 @@ fn every_kind_is_created_with_its_parts() {
 }
 
 #[test]
+fn a_drawn_ai_hint_is_closed() {
+    // The kit's default for an AI hint is open (polygon_closed 0); drawn as a closed shape it is one, and a no-go region (default 1)
+    // is written as before.
+    let (_dir, mut d) = open();
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let square =
+        Create::Line(vec![Float3::new(0.0, 0.0, 0.0), Float3::new(8.0, 0.0, 0.0), Float3::new(8.0, 0.0, 8.0), Float3::new(0.0, 0.0, 8.0)]);
+    let hint = d.create("AI_HINT_POLYGON_INSTANCE", graph, &square, "").unwrap();
+    assert_eq!(d.tile().tscene().get(hint, "polygon_closed").as_deref(), Some("1"));
+    let nogo = d.create("NOGO_REGION_POLYGON_INSTANCE", graph, &square, "").unwrap();
+    assert_eq!(d.tile().tscene().get(nogo, "polygon_closed").as_deref(), Some("1"));
+}
+
+#[test]
 fn shapes_go_only_into_their_holders() {
     let (_dir, mut d) = open();
     let original = text(&d);

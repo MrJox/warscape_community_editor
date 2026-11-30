@@ -1365,6 +1365,11 @@ pub(crate) fn new_polygon(kind: &str, points: Vec<Double3>, closed: bool) -> wce
     let mut n = NewInstance::new(kind).attr("area", wce_tile::ted_scene::format_number(polygon_area(&points)));
     if !closed {
         n = n.attr("polygon_closed", "0");
+    } else if wce_tile::new_instances::template(kind)
+        .is_some_and(|t| t.attrs.iter().any(|&(k, v)| k == "polygon_closed" && v.trim() != "1"))
+    {
+        // A closed shape of a type whose kit default is open (an AI hint's is 0: most of the kit's are lines): drawn closed, it is closed.
+        n = n.attr("polygon_closed", "1");
     }
 
     n.points = points.into_iter().map(NewPoint::at).collect();
