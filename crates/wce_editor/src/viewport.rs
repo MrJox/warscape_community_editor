@@ -124,6 +124,9 @@ pub struct Viewport {
     press: (f32, f32),
     pressed: bool,
 
+    /// A left press on an item that a drag moves over the ground's plane at its height (`ItemDrag`; TEd's).
+    item_drag: Option<ItemDrag>,
+
     /// Where the right button went down over the image (a release there, without moving, is a context click).
     right_press: Option<(f32, f32)>,
 
@@ -138,6 +141,19 @@ pub struct Viewport {
     box_from: Option<(i32, i32)>,
     box_active: bool,
     image_origin: gui::Vec2,
+}
+
+/// A left press on an item (TEd's): dragged past a few points, it moves in the horizontal plane through it, as the move gizmo's ground
+/// plane handle does (a landscape item on the ground under it; the tool's snapping), the selection with it; with Shift, copies of them.
+#[derive(Clone, Copy, Debug)]
+struct ItemDrag {
+    /// What the press found (the item it moves: a building for its piece) and where (image pixels).
+    item: SourceRef,
+    press: (i32, i32),
+    shift: bool,
+
+    /// Once begun: the plane's height, the point on it under the press, and where the item was.
+    begun: Option<(f32, Float3, Float3)>,
 }
 
 impl Default for Viewport {
@@ -189,6 +205,7 @@ impl Default for Viewport {
             gesture: 0,
             press: (0.0, 0.0),
             pressed: false,
+            item_drag: None,
             right_press: None,
             tool_drag: false,
             orbit_drag: false,
@@ -638,6 +655,96 @@ pub fn render_offscreen(
 }
 
 /// Frames the selected items (the bounds of their models and overlays).
+/// A press on an item, dragged (`ItemDrag`): past a few points from the press it begins (the item selected unless it is already; Shift:
+/// copies of the selection, as Shift + a drag of the gizmo), then each frame the selection moves by where the mouse is on the horizontal
+/// plane through the item, from where it was under the press (the tool's snapping on the item's place); the drag is one undo entry.
+fn drag_item(e: &mut Editor, origin: gui::Vec2, density: f32, mouse_x: f32, mouse_y: f32) {
+    let Some(mut drag) = e.viewport.item_drag.take() else { return };
+    let doc = drag.item.doc;
+    if !gui::is_mouse_down(0) {
+        // Its steps one undo entry; copies and their drag one (Duplicate).
+        if drag.begun.is_some() {
+            if let Some(d) = e.docs.find_mut(doc) {
+                d.history_mut().break_merge();
+            }
+
+            if let Some((cd, from)) = e.viewport.gizmo_copied.take()
+                && let Some(d) = e.docs.find_mut(cd)
+            {
+                let n = d.history().position().saturating_sub(from);
+                d.history_mut().join_last(n, "Duplicate");
+            }
+        }
+
+        return;
+    }
+
+    let now = (((mouse_x - origin.x) * density) as i32, ((mouse_y - origin.y) * density) as i32);
+    let on_plane = |e: &Editor, at: (i32, i32), y: f32| -> Option<Float3> {
+        let (o, dir) = e.viewport.ray(at.0, at.1)?;
+        let t = (y - o.y) / dir.y;
+        (dir.y.abs() > 1e-6 && t > 0.0 && t.is_finite()).then(|| o + dir * t)
+    };
+
+    if drag.begun.is_none() {
+        if ((now.0 - drag.press.0) as f32).hypot((now.1 - drag.press.1) as f32) < 4.0 * density {
+            e.viewport.item_drag = Some(drag);
+            return;
+        }
+
+        // Begun: what is dragged is the selection, with the item in it.
+        if !e.selection.contains(drag.item) {
+            e.selection.set(drag.item);
+        }
+
+        if drag.shift {
+            let items = e.selection.items().to_vec();
+            let before = e.docs.find(doc).map(|d| d.history().position());
+            let copies = e
+                .with_active_tool(|t, e| t.duplicate_items(e, &items))
+                .flatten()
+                .unwrap_or_else(|| e.docs.find_mut(doc).map(|d| d.duplicate_items(&items)).unwrap_or_default());
+            if !copies.is_empty() {
+                e.viewport.gizmo_copied = before.map(|p| (doc, p));
+                e.selection.clear();
+                for c in copies {
+                    e.selection.add(c);
+                }
+            }
+        }
+
+        // The item that leads (its place snapped): the pressed one, or its copy.
+        let lead = e.selection.items().iter().copied().find(|&r| r == drag.item).or_else(|| e.selection.items().first().copied());
+        let Some(lead) = lead else { return };
+        let Some(m) = e.docs.find(lead.doc).and_then(|d| d.item_transform(lead)) else { return };
+        let at = Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]);
+        let Some(start) = on_plane(e, drag.press, at.y) else { return };
+        drag.item = lead;
+        drag.begun = Some((at.y, start, at));
+        e.viewport.gesture += 1;
+    }
+
+    let Some((y, start, from)) = drag.begun else { return };
+    e.viewport.item_drag = Some(drag);
+    let Some(p) = on_plane(e, now, y) else { return };
+    let Some(m) = e.docs.find(doc).and_then(|d| d.item_transform(drag.item)) else { return };
+    let current = [m.m[0][3], m.m[1][3], m.m[2][3]];
+    let target = [from.x + p.x - start.x, current[1], from.z + p.z - start.z];
+    let snapped = e.with_active_tool(|t, e| t.snap_gizmo_move(e, drag.item, current, target)).unwrap_or(target);
+    let delta = Float3::new(snapped[0] - current[0], 0.0, snapped[2] - current[2]);
+    if delta.x.abs() < 1e-6 && delta.z.abs() < 1e-6 {
+        return;
+    }
+
+    let gesture = e.viewport.gesture;
+    let mut items = e.selection.items().to_vec();
+    if let Some(d) = e.docs.find_mut(doc) {
+        // As the move gizmo: the items the mouse must not move stay.
+        items.retain(|&i| !d.item_locked(i));
+        d.transform_items(&items, &wce_foundation::math::translation(delta), gesture);
+    }
+}
+
 pub fn focus_selection(e: &mut Editor) {
     if e.selection.is_empty() {
         return;
@@ -1161,7 +1268,17 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     // A left drag that starts off the gizmo and the tool turns the camera, gizmo shown or not, unless the tool draws a selection box with it;
     // one that starts on a handle is the gizmo's.
     if hovered && gui::is_mouse_clicked(0) {
-        let free = !over_gizmo && !tool_drag && !claims;
+        // On an item the mouse may move (not with Ctrl or Alt, which select and turn): a drag moves it (`ItemDrag`), not the camera.
+        let px = (((mouse_x - origin.x) * density) as i32, ((mouse_y - origin.y) * density) as i32);
+        e.viewport.item_drag = (!over_gizmo && !tool_drag && !claims && !ctrl && !alt && !e.viewport.game_view)
+            .then(|| {
+                let hit = pick(e, px.0, px.1);
+                let source = e.scene.find(hit)?.source;
+                e.docs.find(source.doc)?.drag_item(source)
+            })
+            .flatten()
+            .map(|item| ItemDrag { item, press: px, shift, begun: None });
+        let free = !over_gizmo && !tool_drag && !claims && e.viewport.item_drag.is_none();
         let boxes = free && has_tool && e.with_active_tool(|t, e| t.left_drag_selects(e)).unwrap_or(false);
         e.viewport.orbit_drag = free && !boxes;
         e.viewport.box_from = boxes.then_some((((mouse_x - origin.x) * density) as i32, ((mouse_y - origin.y) * density) as i32));
@@ -1171,6 +1288,8 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     if !gui::is_mouse_down(0) {
         e.viewport.orbit_drag = false;
     }
+
+    drag_item(e, origin, density, mouse_x, mouse_y);
 
     if hovered || active {
         input.dx = io.MouseDelta.x;

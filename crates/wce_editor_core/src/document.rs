@@ -259,6 +259,12 @@ pub trait Document: Any {
         false
     }
 
+    /// The item a press on `item` drags over the ground (TEd's: a press on it and a drag move it as the gizmo's ground plane would): itself,
+    /// or what it is part of (a building for its piece); `None` when it is not one the mouse moves (no transform, draggable off).
+    fn drag_item(&self, item: SourceRef) -> Option<SourceRef> {
+        (self.item_transform(item).is_some() && !self.item_locked(item)).then_some(item)
+    }
+
     /// Copies of items in place, for a Shift + drag of the gizmo (the copies are moved, the originals stay; the copy and the move are two
     /// undo entries): the copies, empty when this document makes none. One undo entry.
     fn duplicate_items(&mut self, items: &[SourceRef]) -> Vec<SourceRef> {
