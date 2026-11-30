@@ -226,6 +226,7 @@ pub struct Editor {
 
     pub(crate) settings_window: crate::settings_window::SettingsWindow,
     pub(crate) updates: crate::updates::Updates,
+    pub(crate) changelog: crate::changelog::Changelog,
     pub(crate) art: crate::art_repo::ArtRepo,
 
     /// Quit was asked while something was being written (`writes_in_progress`): it goes on once that is done.
@@ -339,6 +340,7 @@ impl Editor {
             panel_data: PanelData::default(),
             settings_window: Default::default(),
             updates: Default::default(),
+            changelog: Default::default(),
             art: Default::default(),
             quit_waiting: false,
             remember_tool: false,
@@ -2135,6 +2137,11 @@ impl Editor {
         self.draw_fix_window();
         self.draw_settings_window();
         self.draw_updates();
+        // Opened from the Update Manager, the changelog is drawn inside its window (a modal over a modal).
+        if !self.updates.is_open() {
+            self.draw_changelog();
+        }
+
         self.draw_art_publish();
         if self.quit_waiting && self.writes_in_progress().is_empty() {
             self.ask_quit();
@@ -2793,6 +2800,10 @@ impl Editor {
             gui::separator();
             if gui::menu_item(&self.updates_menu_label(), None, false, true) {
                 self.updates_menu_clicked();
+            }
+
+            if gui::menu_item(&format!("{}  Changelog...", icons::SCROLL_TEXT), None, false, true) {
+                self.show_changelog(false);
             }
 
             gui::end_menu();

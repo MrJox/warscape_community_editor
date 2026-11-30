@@ -1,7 +1,7 @@
 # A release per version tag: `vX.Y.Z` (the workspace's version) builds the editor for Windows and as a Linux Flatpak and publishes them as
 # `wce-X.Y.Z-windows-x64.zip` (the files at the zip's root) and `wce-X.Y.Z-linux-x86_64.flatpak`: the names and layouts the self-updater
 # (crates/wce_updater) looks for. A tag with a pre-release part (`v0.2.0-beta.1`) makes a GitHub pre-release, offered only to users who ask
-# for betas.
+# for betas. The release's notes are the version's section of CHANGELOG.md; the zip and the Flatpak carry LICENSE and CHANGELOG.md.
 
 name: Release
 
@@ -72,7 +72,7 @@ jobs:
         run: |
           $dist = New-Item -ItemType Directory -Force dist
           Copy-Item "$env:CARGO_TARGET_DIR\release\wce.exe" $dist
-          Copy-Item README.md, THIRD_PARTY.md $dist
+          Copy-Item README.md, LICENSE, CHANGELOG.md, THIRD_PARTY.md $dist
           # The editor's tables (wall and bridge bases, road fences), read from its folder; users add *_custom.toml beside them.
           Copy-Item -Recurse tables $dist
           Compress-Archive -Path "$dist\*" -DestinationPath "wce-$env:VERSION-windows-x64.zip"
@@ -124,7 +124,27 @@ jobs:
     needs: [prepare, windows, flatpak]
     runs-on: ubuntu-latest
 
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: CHANGELOG.md
+          sparse-checkout-cone-mode: false
+
+      # The version's section of CHANGELOG.md is the release's notes (the Update Manager shows them); without one (a beta), GitHub's
+      # generated notes.
+      - id: notes
+        name: The release notes from the changelog
+        run: |
+          awk -v v="${VERSION}" '/^## /{ if (found) exit; found = index($0, "[" v "]") > 0; next } found' CHANGELOG.md > notes.md
+          if [ -s notes.md ]; then
+            echo "path=notes.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::CHANGELOG.md has no section for ${VERSION}: GitHub's generated notes instead"
+          fi
+
       - uses: actions/download-artifact@v8
         with:
           path: dist
@@ -137,5 +157,6 @@ jobs:
             dist/wce-${{ needs.prepare.outputs.version }}-windows-x64.zip
             dist/wce-${{ needs.prepare.outputs.version }}-linux-x86_64.flatpak
           prerelease: ${{ contains(github.ref_name, '-') }}
-          generate_release_notes: true
+          body_path: ${{ steps.notes.outputs.path }}
+          generate_release_notes: ${{ steps.notes.outputs.path == '' }}
           fail_on_unmatched_files: true

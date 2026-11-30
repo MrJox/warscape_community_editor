@@ -343,11 +343,15 @@ pub struct UpdateSettings {
 
     /// Pre-releases (betas) count as updates.
     pub prereleases: bool,
+
+    /// The newest version whose changes were shown (or known: a first run's), empty before any: a newer version shows the changelog's
+    /// sections after it once, at the start.
+    pub changelog_seen: String,
 }
 
 impl Default for UpdateSettings {
     fn default() -> Self {
-        Self { check_on_start: true, prereleases: false }
+        Self { check_on_start: true, prereleases: false, changelog_seen: String::new() }
     }
 }
 

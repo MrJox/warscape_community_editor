@@ -193,6 +193,20 @@ pub fn bullet_text(s: &str) {
     call!(sys::igBulletText(c"%s".as_ptr(), c.as_ptr()))
 }
 
+/// A bullet, the cursor after it on the same line (a wrapped text next: `bullet_text` does not wrap).
+pub fn bullet() {
+    call!(sys::igBullet())
+}
+
+/// Moves the next lines right by `w` (0: the style's indent), until `unindent` by the same.
+pub fn indent(w: f32) {
+    call!(sys::igIndent(w))
+}
+
+pub fn unindent(w: f32) {
+    call!(sys::igUnindent(w))
+}
+
 /// Tooltips wrap at this many font sizes, so that a long one stays on the screen.
 const TOOLTIP_WRAP_EMS: f32 = 35.0;
 

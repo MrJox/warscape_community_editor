@@ -100,6 +100,16 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         ok(e.commands().entries().map(|x| format!("{}\n", x.usage)).collect::<String>())
     });
 
+    c.add(
+        "changelog",
+        "changelog [updated]",
+        "show the changelog (Help > Changelog); `updated`: as after an update, the versions since the last one seen",
+        |e, a| {
+            e.show_changelog(a.first().is_some_and(|x| x == "updated"));
+            ok("changelog shown")
+        },
+    );
+
     c.add("echo", "echo text...", "write to the log", |_, a| {
         log::info(a.join(" "));
         ok("")

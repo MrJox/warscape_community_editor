@@ -96,8 +96,8 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 ## Project-level open items
 
 - **Release:** CI builds and tests (`.github/workflows/test.yml`), tagged releases and nightlies (`release.yml`, `nightly.yml`: the
-  Windows zip and the Linux Flatpak) and the Update Manager exist. Left: a `LICENSE` file (the workspace's `Cargo.toml` says MIT since
-  2026-10-19; the user's call); a content audit (no game assets or shader binaries in the repo, no machine paths: `scripts/gates.sh` and
+  Windows zip and the Linux Flatpak, both with `LICENSE` and `CHANGELOG.md`; a release's notes are its changelog section), the Update
+  Manager and the changelog window exist. Left: a content audit (no game assets or shader binaries in the repo, no machine paths: `scripts/gates.sh` and
   the scripts still default `WCE_GPU` and `WCE_GAME` to one machine's values, overridable). `THIRD_PARTY.md` is up to date but for the
   credit of TheTollski's `TWA_Names.txt` (`third_party/soundbank_editor`, docs/plans/audio.md).
 - **The BOB oracle gate:** `scripts/gates.sh` has no `oracle` label; BOB comparisons run through `bob_tile_check` and the RE scripts.
