@@ -114,6 +114,35 @@ pub trait Inspector {
     fn edit_float2(&mut self, field: &str, label: &str, v: &mut [f32; 2], speed: f32) -> bool;
     fn edit_int(&mut self, field: &str, label: &str, v: &mut i64, speed: f32) -> bool;
 
+    /// One to three numbers of several items at once (TEd's grid with several selected): a number marked in `mixed` differs between them and
+    /// shows `??` (the ImGui inspector) until one is typed; one not marked is the value they share. Returns which numbers were changed this
+    /// frame (each is then set on every item, the others kept as each one has them). The default draws `edit_float` / `edit_float2` /
+    /// `edit_float3` with the values given.
+    fn edit_floats_mixed(&mut self, field: &str, label: &str, v: &mut [f32], mixed: &[bool], speed: f32) -> Vec<bool> {
+        let _ = mixed;
+        let before = v.to_vec();
+        let changed = match v {
+            [x] => self.edit_float(field, label, x, speed, -1.0e9, 1.0e9),
+            [x, y] => {
+                let mut a = [*x, *y];
+                let c = self.edit_float2(field, label, &mut a, speed);
+                (*x, *y) = (a[0], a[1]);
+                c
+            }
+
+            [x, y, z] => {
+                let mut a = [*x, *y, *z];
+                let c = self.edit_float3(field, label, &mut a, speed);
+                (*x, *y, *z) = (a[0], a[1], a[2]);
+                c
+            }
+
+            _ => false,
+        };
+
+        before.iter().zip(v.iter()).map(|(a, b)| changed && a != b).collect()
+    }
+
     /// Colours are linear values that may exceed 1 (HDR); alpha is a fourth component.
     fn edit_color3(&mut self, field: &str, label: &str, v: &mut [f32; 3]) -> bool;
     fn edit_color4(&mut self, field: &str, label: &str, v: &mut [f32; 4]) -> bool;

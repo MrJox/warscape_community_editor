@@ -835,7 +835,8 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     }
 
     e.with_active_tool(|t, e| t.viewport_overlay(e, origin, size));
-    if size.x >= 120.0 && !e.viewport.game_view {
+    // In the game view too: it hides the gizmo, not the tool's modes (a brush still paints).
+    if size.x >= 120.0 {
         crate::chips::draw_mode_strip(e, origin, size);
     }
 

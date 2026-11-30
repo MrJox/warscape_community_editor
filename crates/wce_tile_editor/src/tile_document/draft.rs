@@ -334,6 +334,11 @@ impl TileDocument {
                 self.tscene_mut().set_attr(g, "name", name);
             }
 
+            // What is placed can be moved with the mouse (a prefab's group, a kit's default, saved without draggable).
+            if self.tile().tscene().get(g, "flags").is_some() {
+                self.tscene_mut().set_flag(g, "OIF_DRAGGABLE", true);
+            }
+
             let t = self.tile();
             let y = if on_terrain { t.terrain_height(at.x, at.z) } else { at.y };
             let p = scene_point(wce_foundation::math::Float3::new(at.x, y, at.z), t.unit());

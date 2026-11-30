@@ -12,6 +12,9 @@ use crate::gui::{self, label_column};
 thread_local! {
     /// The curve key being dragged (`Inspector::edit_curve`): the row's property path and the key's index. The inspector is made each frame.
     static CURVE_DRAG: std::cell::RefCell<Option<(String, usize)>> = const { std::cell::RefCell::new(None) };
+
+    /// The text being typed into a mixed number (`Inspector::edit_floats_mixed`): the widget's id and its text.
+    static MIXED_DRAFT: std::cell::RefCell<Option<(String, String)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Draws one property per call as a Dear ImGui row. `edit_*` return true on every frame the value changed; `gesture_ended` is true on the frame
@@ -408,6 +411,56 @@ impl Inspector for ImGuiInspector {
         self.label(field, label, true);
         let changed = gui::drag_float3(&self.id(field), v, speed, &self.take_format("%.3f"));
         self.finish_widget();
+        changed
+    }
+
+    /// Each number its own widget, side by side as `edit_float3`'s: a shared one is dragged or typed as usual; a mixed one is a text box
+    /// showing `??`, its number applied when the typing ends (Enter or a click elsewhere; Escape or nothing typed leaves it mixed).
+    fn edit_floats_mixed(&mut self, field: &str, label: &str, v: &mut [f32], mixed: &[bool], speed: f32) -> Vec<bool> {
+        self.label(field, label, false);
+        let format = self.take_format("%.3f");
+        let n = v.len().max(1) as f32;
+        let spacing = gui::item_spacing().x * 0.5;
+        let w = ((gui::content_region_avail().x - spacing * (n - 1.0)) / n).max(20.0);
+        let mut changed = vec![false; v.len()];
+        let mut ended = false;
+        for (i, x) in v.iter_mut().enumerate() {
+            if i > 0 {
+                gui::same_line_spacing(spacing);
+            }
+
+            let id = format!("{}.{i}", self.id(field));
+            gui::set_next_item_width(w);
+            if mixed.get(i).copied().unwrap_or(false) {
+                let mut text =
+                    MIXED_DRAFT.with(|d| d.borrow().as_ref().filter(|(k, _)| *k == id).map(|(_, t)| t.clone())).unwrap_or_default();
+                gui::input_text(&id, Some("??"), &mut text, 64, gui::INPUT_AUTO_SELECT_ALL);
+                if gui::is_item_active() {
+                    MIXED_DRAFT.with(|d| *d.borrow_mut() = Some((id.clone(), text.clone())));
+                }
+
+                if gui::is_item_deactivated() {
+                    MIXED_DRAFT.with(|d| d.borrow_mut().take_if(|(k, _)| *k == id));
+                    if let Ok(typed) = text.trim().replace(',', ".").parse::<f32>()
+                        && typed.is_finite()
+                    {
+                        *x = typed;
+                        changed[i] = true;
+                        ended = true;
+                    }
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Differs between the selected items. Type a number: it is set on all of them.");
+                }
+            } else {
+                changed[i] = gui::drag_float(&id, x, speed, 0.0, 0.0, &format);
+                ended |= gui::is_item_deactivated_after_edit();
+                self.show_hint();
+            }
+        }
+
+        self.ended = ended;
         changed
     }
 

@@ -725,6 +725,7 @@ impl TileDocument {
 
         ins.section(&format!("{} items", elems.len()));
         ins.text("types", "types", &types.iter().map(|(t, n)| format!("{t} x{n}")).collect::<Vec<_>>().join(", "));
+        self.common_transform_rows(&elems, ins);
 
         // The properties shown for every one of them, in the first one's order.
         let excluded = |p: &Prop| matches!(p.kind, Kind::Position | Kind::Orientation) || p.attr == "scale" || p.attr == "name";
@@ -798,6 +799,192 @@ impl TileDocument {
         }
 
         true
+    }
+
+    /// The position, orientation and scale of several elements, as TEd's grid shows them with several selected: a number they share shows,
+    /// one that differs shows `??` until a number is typed in it; what is typed or dragged is set on every one of them, each keeping its other
+    /// numbers. In the Inspector's coordinate system (the toolbar's Global / Local), as with one selected. One undo entry (a drag merges).
+    fn common_transform_rows(&mut self, elems: &[usize], ins: &mut dyn Inspector) {
+        const SAME: f32 = 5e-4;
+        let base = (u64::from(self.id()) << 40) ^ 0x7a7a_0000 ^ elems.len() as u64;
+        let local = ins.local_coordinates();
+        let mixed = |vals: &[[f32; 3]]| -> [bool; 3] { std::array::from_fn(|i| vals.iter().any(|v| (v[i] - vals[0][i]).abs() > SAME)) };
+
+        // An element inside another selected one moves with it: it is not moved on its own too.
+        let t = self.tile();
+        let els = t.tscene().doc().elements();
+        let inside = |e: usize| std::iter::successors(els[e].parent, |&p| els[p].parent).any(|p| elems.contains(&p));
+        let movers = elems.iter().map(|&e| !inside(e)).collect::<Vec<_>>();
+
+        // Position: local as the file has it, or in the world in metres; every one of them must have one.
+        let u = t.unit() as f32;
+        let positions = elems
+            .iter()
+            .map(|&e| {
+                let pos = t.tscene().position(e);
+                if local {
+                    pos.map(|p| p.to_array().map(|c| c as f32))
+                } else if t.is_instance(e) {
+                    let w = t.world_position(e);
+                    Some([w.x * u, w.y * u, w.z * u])
+                } else {
+                    pos.map(|_| {
+                        let w = scene_metres(world_transform(t.tscene(), e).position, t.unit());
+                        [w.x * u, w.y * u, w.z * u]
+                    })
+                }
+            })
+            .collect::<Option<Vec<_>>>();
+
+        let schema_prop = |e: usize, kind: Kind| {
+            wce_tile::properties::schema(t.tscene().type_of(e)).and_then(|s| s.iter().find(|p| p.kind == kind).copied())
+        };
+        let turnable = elems.iter().all(|&e| schema_prop(e, Kind::Orientation).is_some_and(|p| self.prop_access(e, &p) == Access::Edit));
+        let orientations = turnable
+            .then(|| {
+                elems
+                    .iter()
+                    .map(|&e| {
+                        let l = t.tscene().euler(e)?;
+                        let shown =
+                            if local { l } else { euler_from_matrix(&(parent_transform(t.tscene(), e).rotation * euler_matrix(l))) };
+                        Some(shown.to_array().map(degrees))
+                    })
+                    .collect::<Option<Vec<_>>>()
+            })
+            .flatten();
+
+        // Scale: every one of them with one it may edit, of the same kind (a vector, or one number).
+        let scales = elems
+            .iter()
+            .map(|&e| self.scale_prop(e))
+            .collect::<Option<Vec<_>>>()
+            .filter(|p| p.iter().all(|q| std::mem::discriminant(&q.kind) == std::mem::discriminant(&p[0].kind)));
+
+        if positions.is_none() && orientations.is_none() && scales.is_none() {
+            return;
+        }
+
+        ins.section("Transform");
+        if let Some(vals) = positions {
+            let (field, label) = if local { ("position", "position (local)") } else { ("position_world", "position (world, m)") };
+            let mut v = vals[0];
+            ins.hint(if local {
+                "Relative to each one's parent, as the file has it. ?? differs between them: a number typed there is set on all of them."
+            } else {
+                "In the world, in metres. ?? differs between them: a number typed there is set on all of them."
+            });
+            let changed = ins.edit_floats_mixed(field, label, &mut v, &mixed(&vals), if local { 0.5 } else { 0.1 });
+            if changed.iter().any(|&c| c) {
+                let gesture = base ^ 0x11;
+                self.move_batch = Some(vec![]);
+                for (k, &e) in elems.iter().enumerate().filter(|&(k, _)| movers[k]) {
+                    let mut p = vals[k];
+                    for i in 0..3 {
+                        if changed[i] {
+                            p[i] = v[i];
+                        }
+                    }
+
+                    if local {
+                        self.set_local(e, Some(p.map(f64::from).into()), None, gesture);
+                    } else if self.tile().is_instance(e) {
+                        self.set_world_metres(e, Float3::new(p[0] / u, p[1] / u, p[2] / u), gesture);
+                    } else {
+                        let pw = parent_transform(self.tile().tscene(), e);
+                        let lp = pw.rotation.transpose()
+                            * (scene_point(Float3::new(p[0] / u, p[1] / u, p[2] / u), self.tile().unit()) - pw.position);
+                        self.set_local(e, Some(lp), None, gesture);
+                    }
+                }
+
+                self.push_move_batch(gesture);
+            }
+
+            if ins.gesture_ended() {
+                self.history.break_merge();
+            }
+        }
+
+        if let Some(vals) = orientations {
+            let (field, label) = if local { ("euler", "orientation (local)") } else { ("euler_world", "orientation (world)") };
+            let mut v = vals[0];
+            ins.hint("In degrees. ?? differs between them: a number typed there is set on all of them.");
+            let changed = ins.edit_floats_mixed(field, label, &mut v, &mixed(&vals), 0.5);
+            if changed.iter().any(|&c| c) {
+                let gesture = base ^ 0x12;
+                self.move_batch = Some(vec![]);
+                for (k, &e) in elems.iter().enumerate() {
+                    let mut d = vals[k];
+                    for i in 0..3 {
+                        if changed[i] {
+                            d[i] = v[i];
+                        }
+                    }
+
+                    let typed: Double3 = d.map(radians).into();
+                    let pw = parent_transform(self.tile().tscene(), e);
+                    let euler = if local { typed } else { euler_from_matrix(&(pw.rotation.transpose() * euler_matrix(typed))) };
+                    self.set_local(e, None, Some(euler), gesture);
+                }
+
+                self.push_move_batch(gesture);
+            }
+
+            if ins.gesture_ended() {
+                self.history.break_merge();
+            }
+        }
+
+        if let Some(props) = scales {
+            let prop = props[0];
+            let vector = prop.kind == Kind::Vec3;
+            let vals = elems
+                .iter()
+                .map(|&e| self.tile().tscene().scale(e).map_or([1.0; 3], |s| [s.x as f32, s.y as f32, s.z as f32]))
+                .collect::<Vec<_>>();
+            let mut v = vals[0];
+            let marks = mixed(&vals);
+            ins.hint("?? differs between them: a number typed there is set on all of them.");
+            let changed = if vector {
+                ins.edit_floats_mixed(prop.attr, prop.label(), &mut v, &marks, 0.05)
+            } else {
+                ins.edit_floats_mixed(prop.attr, prop.label(), &mut v[..1], &marks[..1], 0.01)
+            };
+
+            if changed.iter().any(|&c| c) {
+                let values = vals
+                    .iter()
+                    .map(|s| {
+                        let mut s = *s;
+                        for (i, &c) in changed.iter().enumerate() {
+                            if c {
+                                s[i] = v[i];
+                            }
+                        }
+
+                        match prop.kind {
+                            Kind::Vec3 => format_vec3(s),
+                            Kind::Slider(lo, hi) => format_float(s[0].clamp(lo, hi)),
+                            _ => format_float(s[0]),
+                        }
+                    })
+                    .collect::<Vec<_>>();
+                self.set_property_each(elems, &prop, &values, base ^ 0x13);
+            }
+
+            if ins.gesture_ended() {
+                self.history.break_merge();
+            }
+        }
+    }
+
+    /// The moves `set_local` gathered in `move_batch`, as one undo entry (the steps of one `gesture` merging).
+    fn push_move_batch(&mut self, gesture: u64) {
+        let moves = self.move_batch.take().unwrap_or_default();
+        if !moves.is_empty() {
+            self.history.push(Box::new(super::super::commands::TedMovesCommand { gesture, moves }));
+        }
     }
 
     /// A row of [`Self::inspect_elements`].

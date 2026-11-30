@@ -1519,7 +1519,7 @@ impl Document for TileDocument {
 
     fn save_as_blocked(&self) -> Option<String> {
         Some(if self.stage.is_some() {
-            "A prefab stage saves into its prefab: Save, or the Prefabs panel's Save as... for a new prefab.".to_owned()
+            "A prefab stage saves into its prefab: Save, or File > Save prefab as... for a new prefab.".to_owned()
         } else {
             "A tile is its folder and its tile database entry: a copy in any folder opens again without its height range, size and colour. \
              Use File > Save tile as... for another tile, or File > Export."
