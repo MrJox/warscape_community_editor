@@ -490,7 +490,9 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
         gui::set_next_window_focus();
     }
 
-    if !gui::begin("Scene", None, 0) {
+    // The arrow keys are the tree's (`step_tree_selection`): Dear ImGui's keyboard navigation would walk them over the panel's widgets
+    // instead (the filter box took the keyboard).
+    if !gui::begin("Scene", None, gui::WINDOW_NO_NAV_INPUTS) {
         gui::end();
         return;
     }
@@ -646,20 +648,32 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
     gui::end();
 }
 
-/// Up / Down while the Scene panel has the keyboard (not typing in its filter or a rename): the selection goes to the row above or below
-/// the one picked last, as a click there would; with Shift, the rows from the anchor to it are selected, as Shift + click does.
+/// The arrow keys while the Scene panel has the keyboard (not typing in its filter or a rename), as a tree view's: Up / Down select the
+/// row above or below the one picked last, as a click there would (with Shift, the rows from the anchor to it, as Shift + click); Right
+/// opens a closed layer and goes into an open one (its first row), Left closes an open one and goes to the layer holding anything else.
 fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::DocumentId) {
     if !gui::is_window_focused_with_children() || gui::io().WantTextInput || tool.tree.rename_elem.is_some() || tool.tree.rows.is_empty() {
         return;
     }
 
-    let step: isize = if gui::is_key_pressed(gui::KEY_DOWN_ARROW, true) {
-        1
-    } else if gui::is_key_pressed(gui::KEY_UP_ARROW, true) {
-        -1
-    } else {
-        return;
-    };
+    #[derive(Clone, Copy, PartialEq)]
+    enum Key {
+        Up,
+        Down,
+        Left,
+        Right,
+    }
+
+    let key = [
+        (gui::KEY_DOWN_ARROW, Key::Down),
+        (gui::KEY_UP_ARROW, Key::Up),
+        (gui::KEY_LEFT_ARROW, Key::Left),
+        (gui::KEY_RIGHT_ARROW, Key::Right),
+    ]
+    .into_iter()
+    .find(|(k, _)| gui::is_key_pressed(*k, true))
+    .map(|(_, w)| w);
+    let Some(key) = key else { return };
 
     let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
     let rows = &tool.tree.rows;
@@ -668,14 +682,43 @@ fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::rende
     // From the row picked last (the selection's last row in the tree when it was made elsewhere); none: the first or last row.
     let current = tool.tree.cursor.filter(|c| sel.contains(c)).or_else(|| sel.last().copied());
     let at = current.and_then(|c| rows.iter().position(|r| r.elem == c));
-    let next = match at {
-        Some(i) => i.saturating_add_signed(step).min(rows.len() - 1),
-        None if step > 0 => 0,
-        None => rows.len() - 1,
+    let next = match (key, at) {
+        (Key::Down, Some(i)) => (i + 1).min(rows.len() - 1),
+        (Key::Up, Some(i)) => i.saturating_sub(1),
+        (Key::Down | Key::Right, None) => 0,
+        (Key::Up | Key::Left, None) => rows.len() - 1,
+
+        // A layer: opened, or into it once open (its first row is right after it).
+        (Key::Right, Some(i)) => {
+            let r = &rows[i];
+            if r.branch && !r.open {
+                tool.tree.open.insert(r.key.clone());
+                tool.tree.open_version += 1;
+                return;
+            }
+
+            if r.branch && r.kids > 0 && rows.get(i + 1).is_some_and(|n| n.depth > r.depth) { i + 1 } else { return }
+        }
+
+        // An open layer closed; anything else: the layer holding it (the row above it one level up).
+        (Key::Left, Some(i)) => {
+            let r = &rows[i];
+            if r.branch && r.open {
+                tool.tree.open.remove(&r.key);
+                tool.tree.open_version += 1;
+                return;
+            }
+
+            match rows[..i].iter().rposition(|p| p.depth < r.depth) {
+                Some(p) => p,
+                None => return,
+            }
+        }
     };
 
     let el = rows[next].elem;
     if gui::io().KeyShift
+        && matches!(key, Key::Up | Key::Down)
         && let Some(a) = tool.anchor.and_then(|a| rows.iter().position(|r| r.elem == a))
     {
         e.selection.clear();

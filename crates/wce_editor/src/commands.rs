@@ -1382,7 +1382,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "key",
-        "key [Ctrl+][Shift+][Alt+]<A-Z|0-9|F1-F12|Delete|Escape|Enter|Space|Tab|Up|Down|PageUp|PageDown>",
+        "key [Ctrl+][Shift+][Alt+]<A-Z|0-9|F1-F12|Delete|Escape|Enter|Space|Tab|Up|Down|Left|Right|PageUp|PageDown>",
         "press a key combination (held for two frames), as the keyboard would",
         |e, a| {
             let Some(combo) = a.first() else { return fail("usage: key Ctrl+1") };
@@ -1424,6 +1424,10 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
                 Some(sys::ImGuiKey_UpArrow)
             } else if l == "down" {
                 Some(sys::ImGuiKey_DownArrow)
+            } else if l == "left" {
+                Some(sys::ImGuiKey_LeftArrow)
+            } else if l == "right" {
+                Some(sys::ImGuiKey_RightArrow)
             } else if l == "pageup" {
                 Some(sys::ImGuiKey_PageUp)
             } else if l == "pagedown" {

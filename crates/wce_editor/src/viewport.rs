@@ -644,7 +644,22 @@ pub fn focus_selection(e: &mut Editor) {
     }
 
     let selected = e.selection_entities();
-    let Some((lo, hi)) = entity_bounds(e, &selected) else { return };
+
+    // What draws nothing of its own to measure (an item shown only by its marker) is framed by where its document puts it.
+    let bounds = entity_bounds(e, &selected).or_else(|| {
+        let points = e
+            .selection
+            .items()
+            .iter()
+            .filter_map(|&r| e.docs.find(r.doc)?.item_transform(r))
+            .map(|m| Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]))
+            .collect::<Vec<_>>();
+        let first = *points.first()?;
+        Some(points.iter().fold((first, first), |(lo, hi), p| {
+            (Float3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)), Float3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)))
+        }))
+    });
+    let Some((lo, hi)) = bounds else { return };
     e.viewport.controller().focus((lo + hi) * 0.5, (length(hi - lo) * 0.5).max(2.0));
 }
 
@@ -680,7 +695,8 @@ pub fn entity_bounds(e: &mut Editor, ids: &[EntityId]) -> Option<(Float3, Float3
                 }
             }
 
-            _ => {}
+            // No box (an effect's emitter, a light): where it is (F / a double click framed nothing on one).
+            _ => grow(Float3::new(ent.world.m[0][3], ent.world.m[1][3], ent.world.m[2][3])),
         }
     }
 
