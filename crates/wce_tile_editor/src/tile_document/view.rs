@@ -191,6 +191,12 @@ fn empty_overlay() -> Payload {
     Payload::Overlay(Overlay { pickable: false, ..Default::default() })
 }
 
+/// A type's marker batch before its markers are drawn: with a buffer of its own from the start (`rebuild_batch`), so that its first
+/// markers do not make the renderer collect every overlay again.
+fn empty_marker_batch() -> Payload {
+    Payload::Overlay(Overlay { pickable: false, own_buffer: true, ..Default::default() })
+}
+
 /// The folder of a decompiled project its tile's packed terrain is carried in (`wce_tile_io::attila::stage_b::CARRIED_DIR`).
 const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
 
@@ -1642,7 +1648,9 @@ impl Tile {
             return;
         }
 
-        let mut o = Overlay { pickable: false, ..Default::default() };
+        // A buffer of its own in the renderer: the markers' level of detail makes them again as the camera moves, and a batch in the
+        // overlays' shared cache made the renderer collect every overlay of the scene again (19 ms on a large tile, every 20 m of a pan).
+        let mut o = Overlay { pickable: false, own_buffer: true, ..Default::default() };
         let name = &self.idx.type_names[type_];
         let st = self.idx.style[type_];
         if !self.display.hidden_types.contains(name) {
@@ -1676,7 +1684,13 @@ impl Tile {
             }
         }
 
-        scene.update_payload(self.batch_entity[type_], Payload::Overlay(o));
+        // Unchanged (no marker of this type crossed its draw distance): nothing to upload again.
+        let entity = self.batch_entity[type_];
+        if scene.find(entity).is_some_and(|en| matches!(&en.payload, Payload::Overlay(old) if *old == o)) {
+            return;
+        }
+
+        scene.update_payload(entity, Payload::Overlay(o));
     }
 
     /// Puts the tile into `layer`. `keep_terrain`: the heights did not change (a structural edit of the instances): the terrain entity stays,
@@ -1752,7 +1766,7 @@ impl Tile {
         self.batch_entity = vec![0; types];
         for t in 0..types {
             if self.markers.group_begin[t + 1] != self.markers.group_begin[t] {
-                self.batch_entity[t] = scene.add(layer, Float4x4::IDENTITY, empty_overlay(), self.source(TERRAIN));
+                self.batch_entity[t] = scene.add(layer, Float4x4::IDENTITY, empty_marker_batch(), self.source(TERRAIN));
             }
         }
 
@@ -2152,7 +2166,7 @@ impl Tile {
                 && self.batch_entity[t] == 0
                 && self.markers.group_begin[t + 1] != self.markers.group_begin[t]
             {
-                self.batch_entity[t] = scene.add(layer, Float4x4::IDENTITY, empty_overlay(), self.source(TERRAIN));
+                self.batch_entity[t] = scene.add(layer, Float4x4::IDENTITY, empty_marker_batch(), self.source(TERRAIN));
                 self.markers_dirty = true;
             }
         }
