@@ -1681,6 +1681,15 @@ impl Document for TileDocument {
         elem_of(item.item).is_some_and(|el| !self.tile().draggable(el) || (self.stage.is_some() && self.stage_group() == Some(el)))
     }
 
+    fn drag_item(&self, item: SourceRef) -> Option<SourceRef> {
+        // A building's piece (what a press on its mesh finds) is its building.
+        let r = match piece_of(item.item) {
+            Some((e, _)) if item.doc == self.id() => self.ref_of(e),
+            _ => item,
+        };
+        (self.item_transform(r).is_some() && !self.item_locked(r)).then_some(r)
+    }
+
     fn duplicate_items(&mut self, items: &[SourceRef]) -> Vec<SourceRef> {
         // Elements of this tile, not a building's pieces, not a prefab stage's group (the prefab itself: there is one).
         let stage = self.stage.is_some().then(|| self.stage_group()).flatten();
