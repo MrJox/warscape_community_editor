@@ -4,6 +4,7 @@
 pub mod art_repo;
 pub mod autosave;
 pub mod camera_world;
+pub mod changelog;
 pub mod chips;
 pub mod commands;
 pub mod coords;

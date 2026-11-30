@@ -94,6 +94,11 @@ impl Updates {
         }
     }
 
+    /// The window is shown (the changelog opened from it is drawn inside it).
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     /// Shows the window (something to do was found), or hides it (another window takes over).
     pub(crate) fn show(&mut self, open: bool) {
         self.open = open;
@@ -214,6 +219,7 @@ impl Editor {
             wce_updater::remove_leftovers(&dir);
         }
 
+        self.changelog_at_start();
         if self.first_run {
             return;
         }
@@ -423,6 +429,11 @@ impl Editor {
 
         gui::end_disabled();
         gui::same_line();
+        if gui::button(&format!("{}  Changelog", icons::SCROLL_TEXT)) {
+            self.show_changelog(false);
+        }
+
+        gui::same_line();
         let close = gui::button("Close") || !open;
 
         // Closing the window while working hides it (the work goes on); an outcome that was seen is done with.
@@ -438,6 +449,8 @@ impl Editor {
             }
         }
 
+        // The changelog opened from here: a modal over this one.
+        self.draw_changelog();
         gui::end_popup();
     }
 

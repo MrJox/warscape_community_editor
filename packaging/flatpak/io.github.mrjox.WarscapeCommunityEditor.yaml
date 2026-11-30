@@ -59,7 +59,8 @@ modules:
       - mkdir -p /app/lib && cp -a build/_deps/prefix/lib/libdxvk_*.so* build/_deps/prefix/lib/libvkd3d*.so* /app/lib/
       # The editor's tables (wce_tile::user_files::tables_dir finds them beside /app/bin).
       - mkdir -p /app/share/wce && cp -r tables /app/share/wce/
-      - install -Dm644 -t /app/share/doc/wce README.md THIRD_PARTY.md
+      - install -Dm644 -t /app/share/doc/wce README.md CHANGELOG.md THIRD_PARTY.md
+      - install -Dm644 -t /app/share/licenses/io.github.mrjox.WarscapeCommunityEditor LICENSE
       - install -Dm644 packaging/flatpak/io.github.mrjox.WarscapeCommunityEditor.desktop -t /app/share/applications
       - install -Dm644 packaging/flatpak/io.github.mrjox.WarscapeCommunityEditor.metainfo.xml -t /app/share/metainfo
       - install -Dm644 packaging/flatpak/io.github.mrjox.WarscapeCommunityEditor.svg -t /app/share/icons/hicolor/scalable/apps
