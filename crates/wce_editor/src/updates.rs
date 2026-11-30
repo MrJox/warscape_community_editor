@@ -408,6 +408,11 @@ impl Editor {
         gui::set_next_window_size(gui::v2(600.0, 0.0), 0);
         let mut open = true;
         if !gui::begin_popup_modal(TITLE, Some(&mut open), gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+            // The title bar's X closes the popup and returns false: the window is done with, or the next frame opens it again.
+            if !open {
+                self.close_updates();
+            }
+
             return;
         }
 
@@ -435,23 +440,26 @@ impl Editor {
 
         gui::same_line();
         let close = gui::button("Close") || !open;
-
-        // Closing the window while working hides it (the work goes on); an outcome that was seen is done with.
         if close {
             gui::close_current_popup();
-            self.updates.open = false;
-            if matches!(self.updates.state, State::Failed(_)) {
-                self.updates.state = State::Idle;
-            }
-
-            if matches!(self.updates.schemas, SchemaState::Failed(_) | SchemaState::Done(..)) {
-                self.updates.schemas = SchemaState::Idle;
-            }
+            self.close_updates();
         }
 
         // The changelog opened from here: a modal over this one.
         self.draw_changelog();
         gui::end_popup();
+    }
+
+    /// The window closed (its Close button or the title bar's X): hidden, the work going on goes on; an outcome that was seen is done with.
+    fn close_updates(&mut self) {
+        self.updates.open = false;
+        if matches!(self.updates.state, State::Failed(_)) {
+            self.updates.state = State::Idle;
+        }
+
+        if matches!(self.updates.schemas, SchemaState::Failed(_) | SchemaState::Done(..)) {
+            self.updates.schemas = SchemaState::Idle;
+        }
     }
 
     /// The editor's part of the window.
