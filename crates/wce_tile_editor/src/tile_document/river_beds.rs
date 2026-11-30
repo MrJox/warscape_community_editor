@@ -570,12 +570,13 @@ impl Tile {
         self.take_river_terrain(wait);
 
         // Nothing edited since the last look that settled: nothing to do (a frame no longer makes every river's bed to find that out).
+        let covers_hash = self.bridge_covers_cached().1;
         let key = {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();
             (self.history_version, self.structure_version, self.road_variation(), self.display.show_water).hash(&mut h);
             // The bridges' footprints (a model loading, a road's bridge made): a cliff bank stops at a bridge.
-            format!("{:?}", self.bridge_covers()).hash(&mut h);
+            covers_hash.hash(&mut h);
             h.finish()
         };
         if !wait && key == self.rivers_key && !self.rivers_stale && self.river_terrain_job.is_none() {

@@ -179,7 +179,34 @@ impl Tile {
         out
     }
 
-    fn shore_signature(&mut self, waters: &[ShoreWater], covers: &[Cover]) -> u64 {
+    /// [`Self::bridge_covers`] and a hash of them, found again only when they may have changed: an edit, a building's model loading, a
+    /// road's bridges made. The rivers' and the shores' looks at every frame found them over every instance of the tile and printed them to
+    /// hash them (12 ms a frame on western_city_a, with nothing changing).
+    pub(super) fn bridge_covers_cached(&mut self) -> (std::sync::Arc<Vec<Cover>>, u64) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.history_version, self.structure_version, self.models.len(), self.unresolved.len()).hash(&mut h);
+        for (line, half) in &self.road_bridges {
+            half.to_bits().hash(&mut h);
+            line.iter().for_each(|p| (p[0].to_bits(), p[1].to_bits()).hash(&mut h));
+        }
+
+        let key = h.finish();
+        if let Some((k, covers, hash)) = &self.bridge_covers_cache
+            && *k == key
+        {
+            return (covers.clone(), *hash);
+        }
+
+        let covers = self.bridge_covers();
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        format!("{covers:?}").hash(&mut h);
+        let (covers, hash) = (std::sync::Arc::new(covers), h.finish());
+        self.bridge_covers_cache = Some((key, covers.clone(), hash));
+        (covers, hash)
+    }
+
+    fn shore_signature(&mut self, waters: &[ShoreWater], covers_hash: u64) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for w in waters {
@@ -187,7 +214,7 @@ impl Tile {
         }
 
         // The bridges over them: a bridge's model loading, or a road's bridge made, makes them again.
-        format!("{covers:?}").hash(&mut h);
+        covers_hash.hash(&mut h);
 
         // The ground (as the texture rules hash it) and the buildings and roads they keep off (any edit).
         if let Some(hf) = self.project.height.as_ref() {
@@ -213,6 +240,23 @@ impl Tile {
         }
 
         self.take_shores(wait);
+
+        // Nothing they are made from changed since they last settled (an edit, the ground, the water, the bridges, the tables): nothing to
+        // look at (finding the waters and hashing them took 2 ms a frame on western_city_a). The variation shown is no edit: in it too.
+        let (covers, covers_hash) = self.bridge_covers_cached();
+        let gate = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (self.history_version, self.structure_version, covers_hash, self.water_last, self.road_variation()).hash(&mut h);
+            self.project.height.as_ref().map(|hf| hf.version()).hash(&mut h);
+            std::ptr::from_ref(wce_tile::shores::keys()).addr().hash(&mut h);
+            h.finish() | 1
+        };
+        if !wait && self.shore_job.is_none() && gate == self.shore_gate {
+            return;
+        }
+
+        self.shore_gate = 0;
         let waters = self.shore_waters();
         if waters.is_empty() {
             if !self.shore_items.is_empty() {
@@ -221,12 +265,13 @@ impl Tile {
             }
 
             self.shore_made = 0;
+            self.shore_gate = gate;
             return;
         }
 
-        let covers = self.bridge_covers();
-        let signature = self.shore_signature(&waters, &covers);
+        let signature = self.shore_signature(&waters, covers_hash);
         if signature == self.shore_made {
+            self.shore_gate = gate;
             return;
         }
 
@@ -244,7 +289,7 @@ impl Tile {
         }
 
         self.shore_seen = signature;
-        self.start_shores(waters, covers, signature);
+        self.start_shores(waters, covers.as_ref().clone(), signature);
         if wait {
             self.take_shores(true);
         }
