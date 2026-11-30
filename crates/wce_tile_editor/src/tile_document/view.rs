@@ -2102,13 +2102,34 @@ impl Tile {
             return;
         }
 
-        self.sync_terrain_layers();
-        self.refresh_prefab_ground();
-        self.refresh_rivers();
-        self.refresh_roads();
-        self.refresh_texture_rules();
-        self.refresh_biomes(false);
-        self.refresh_shores(false);
+        {
+            wce_prof!("tile.view.sync_terrain_layers");
+            self.sync_terrain_layers();
+        }
+        {
+            wce_prof!("tile.view.refresh_prefab_ground");
+            self.refresh_prefab_ground();
+        }
+        {
+            wce_prof!("tile.view.refresh_rivers");
+            self.refresh_rivers();
+        }
+        {
+            wce_prof!("tile.view.refresh_roads");
+            self.refresh_roads();
+        }
+        {
+            wce_prof!("tile.view.refresh_texture_rules");
+            self.refresh_texture_rules();
+        }
+        {
+            wce_prof!("tile.view.refresh_biomes");
+            self.refresh_biomes(false);
+        }
+        {
+            wce_prof!("tile.view.refresh_shores");
+            self.refresh_shores(false);
+        }
 
         // What the layers wrote is no edit of the history's, which is what the terrain follows otherwise.
         // The polygons lie on it too (a kit wall's own layer raised the ground over its line, which was left under it).
@@ -2117,8 +2138,14 @@ impl Tile {
             self.polygons_dirty = true;
         }
 
-        self.show_road_items(scene);
-        self.update_building_splines(scene);
+        {
+            wce_prof!("tile.view.show_road_items");
+            self.show_road_items(scene);
+        }
+        {
+            wce_prof!("tile.view.update_building_splines");
+            self.update_building_splines(scene);
+        }
         let layer = self.layer;
         if self.water_dirty && !self.stroke_open {
             self.rebuild_water(scene, layer);
@@ -2146,13 +2173,31 @@ impl Tile {
             self.update_terrain(scene, false);
         }
 
-        self.update_collapses(scene, layer);
+        {
+            wce_prof!("tile.view.update_collapses");
+            self.update_collapses(scene, layer);
+        }
 
-        self.follow_vegetation_inputs();
-        self.update_list_trees(scene, layer, false);
-        self.update_grass(scene, layer, false);
-        self.show_biome_items(scene);
-        self.show_shore_items(scene);
+        {
+            wce_prof!("tile.view.follow_vegetation_inputs");
+            self.follow_vegetation_inputs();
+        }
+        {
+            wce_prof!("tile.view.update_list_trees");
+            self.update_list_trees(scene, layer, false);
+        }
+        {
+            wce_prof!("tile.view.update_grass");
+            self.update_grass(scene, layer, false);
+        }
+        {
+            wce_prof!("tile.view.show_biome_items");
+            self.show_biome_items(scene);
+        }
+        {
+            wce_prof!("tile.view.show_shore_items");
+            self.show_shore_items(scene);
+        }
 
         // A type that has markers now but had none when the tile was published (buildings whose models turned out not to load) needs its
         // overlay entity.
@@ -2273,7 +2318,10 @@ impl Tile {
 
         // Only for the rebuild the publish of this frame asked for.
         self.polygons_published = false;
-        self.update_wall_previews(scene);
+        {
+            wce_prof!("tile.view.update_wall_previews");
+            self.update_wall_previews(scene);
+        }
     }
 
     /// A civilian shelter's target (TEd's TERRAIN_LINE_INSTANCE: where the civilians run to) in world metres: the file's point (in the

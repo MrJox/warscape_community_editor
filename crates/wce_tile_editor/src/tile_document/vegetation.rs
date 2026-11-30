@@ -458,7 +458,9 @@ impl Tile {
     pub(crate) fn follow_vegetation_inputs(&mut self) {
         use std::hash::{Hash, Hasher};
         const SETTLE: std::time::Duration = std::time::Duration::from_millis(400);
-        if self.stroke_open {
+        // Not during a stroke or a drag (the gizmo's, a building's): finding what changed hashes every exclusion (15 ms at each step of a
+        // drag on western_city_a); the trees follow once it ends.
+        if self.stroke_open || self.drag_open {
             return;
         }
 

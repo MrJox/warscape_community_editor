@@ -384,6 +384,13 @@ impl Viewport {
         )
     }
 
+    /// A drag of the gizmo or of an item (a press on it) is under way: what follows each step of it (a tile's rivers and shores) waits
+    /// for its release, as for the tool's own drags.
+    #[must_use]
+    pub fn dragging(&self) -> bool {
+        self.gizmo_was_using || self.item_drag.is_some_and(|d| d.begun.is_some())
+    }
+
     pub fn ray(&self, x: i32, y: i32) -> Option<(Float3, Float3)> {
         if !self.target.valid() {
             return None;
