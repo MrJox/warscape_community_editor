@@ -699,6 +699,9 @@ pub struct Tile {
     /// The shores keep off them (`shores.rs`).
     pub(crate) road_bridges: Vec<(Vec<[f64; 2]>, f64)>,
 
+    /// `bridge_covers` and their hash, and what they were found for (`bridge_covers_cached`).
+    pub(crate) bridge_covers_cache: Option<(u64, std::sync::Arc<Vec<wce_tile::shores::Cover>>, u64)>,
+
     /// The buildings laid along the building splines (`building_splines.rs`).
     pub(crate) building_splines: building_splines::BuildingSplines,
 
@@ -770,6 +773,9 @@ pub struct Tile {
     pub(crate) shore_entities: Vec<wce_scene::render_scene::EntityId>,
     pub(crate) shore_items_shown: bool,
     pub(crate) shore_made: u64,
+
+    /// What the shores were last found settled for (`refresh_shores`'s gate): nothing it depends on changed, nothing to look at.
+    pub(crate) shore_gate: u64,
     pub(crate) shore_seen: u64,
     pub(crate) biome_sets: std::sync::Arc<Vec<wce_tile::vegetation_sets::VegetationSet>>,
 
@@ -1153,6 +1159,7 @@ impl TileDocument {
             road_items_stale: true,
             road_items_shown: false,
             road_bridges: vec![],
+            bridge_covers_cache: None,
             building_splines: Default::default(),
             road_prefabs: None,
             road_generated: vec![],
@@ -1188,6 +1195,7 @@ impl TileDocument {
             shore_entities: vec![],
             shore_items_shown: false,
             shore_made: 0,
+            shore_gate: 0,
             shore_seen: 0,
             biome_sets: Default::default(),
             history_version: 0,
