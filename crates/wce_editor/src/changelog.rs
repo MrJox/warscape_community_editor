@@ -76,9 +76,17 @@ impl Editor {
         gui::open_popup(TITLE);
         let vp = gui::main_viewport();
         gui::set_next_window_pos(gui::v2(vp.Pos.x + vp.Size.x * 0.5, vp.Pos.y + vp.Size.y * 0.5), gui::COND_APPEARING, gui::v2(0.5, 0.5));
-        gui::set_next_window_size(gui::v2(680.0, 0.0), 0);
+        // Resizable: its size when it opens, then the user's.
+        let size = gui::v2(760.0_f32.min(vp.Size.x * 0.9), (vp.Size.y * 0.7).clamp(320.0, 720.0));
+        gui::set_next_window_size(size, gui::COND_APPEARING);
         let mut open = true;
-        if !gui::begin_popup_modal(TITLE, Some(&mut open), gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+        if !gui::begin_popup_modal(TITLE, Some(&mut open), 0) {
+            // The title bar's X closes the popup and returns false: the window is done with, or the next frame opens it again.
+            if !open {
+                self.changelog.open = false;
+                self.changelog.updated_from = None;
+            }
+
             return;
         }
 
@@ -102,8 +110,9 @@ impl Editor {
             None => sections.iter().collect(),
         };
 
-        let height = (vp.Size.y * 0.6).clamp(240.0, 560.0);
-        gui::begin_child("##changelog", gui::v2(0.0, height), gui::CHILD_BORDERS, 0);
+        // The list takes the window's height but for the buttons' row.
+        let footer = gui::frame_height_with_spacing() + gui::item_spacing().y;
+        gui::begin_child("##changelog", gui::v2(0.0, -footer), gui::CHILD_BORDERS, 0);
         for (i, section) in shown.into_iter().enumerate() {
             if i > 0 {
                 gui::spacing();
@@ -148,16 +157,31 @@ fn draw_section(section: &Section) {
         match block {
             Block::Heading(h) => {
                 gui::spacing();
-                gui::text_colored(theme::palette().highlight, h);
+                let (icon, colour) = match h.as_str() {
+                    "Added" => (icons::PLUS, theme::success()),
+                    "Fixed" => (icons::CHECK, theme::modified()),
+                    "Changed" => (icons::PENCIL, theme::text()),
+                    _ => ("", theme::text()),
+                };
+
+                gui::text_colored(colour, &format!("{icon}  {h}"));
             }
 
-            Block::Item { depth, text } => {
+            Block::Item { depth, lead, text } => {
                 for _ in 0..*depth {
                     gui::indent(0.0);
                 }
 
+                // The lead in the highlight colour, the rest after it; a group so that wrapped lines start under the lead, not the bullet.
                 gui::bullet();
+                gui::begin_group();
+                if !lead.is_empty() {
+                    gui::text_colored(theme::palette().highlight, &format!("{lead}:"));
+                    gui::same_line();
+                }
+
                 gui::text_wrapped(text);
+                gui::end_group();
                 for _ in 0..*depth {
                     gui::unindent(0.0);
                 }

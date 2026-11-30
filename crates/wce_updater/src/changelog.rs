@@ -1,7 +1,7 @@
 //! The changelog (the repository's CHANGELOG.md, built into the editor): its versions' sections, read from the few Markdown forms it uses.
 //! A section starts at `## [X.Y.Z] - date` (a heading whose first word, brackets taken off, is not a version, `## [Unreleased]`, is skipped
-//! with what it holds); inside it, `### ` headings, `- ` items (nested by two spaces, their wrapped lines joined) and paragraphs. Inline
-//! `**bold**` and `` `code` `` lose their marks: the editor draws plain text.
+//! with what it holds); inside it, `### ` headings, `- ` items (nested by two spaces, their wrapped lines joined) and paragraphs. An item
+//! starting with `**Lead**:` keeps its lead apart (the editor highlights it); other inline `**bold**` and `` `code` `` lose their marks.
 
 use semver::Version;
 
@@ -20,9 +20,10 @@ pub enum Block {
     /// A `### ` heading (Added, Changed, Fixed).
     Heading(String),
 
-    /// A list item, `depth` 0 at the margin.
+    /// A list item, `depth` 0 at the margin; `lead` its `**Lead**:` (empty without one), `text` the rest.
     Item {
         depth: usize,
+        lead: String,
         text: String,
     },
     Paragraph(String),
@@ -76,7 +77,8 @@ pub fn parse(text: &str) -> Vec<Section> {
 
         let indent = line.len() - line.trim_start().len();
         if let Some(item) = trimmed.strip_prefix("- ").or_else(|| trimmed.strip_prefix("* ")) {
-            section.blocks.push(Block::Item { depth: indent / 2, text: plain(item.trim()) });
+            let (lead, text) = split_lead(item.trim());
+            section.blocks.push(Block::Item { depth: indent / 2, lead, text });
             open = true;
             continue;
         }
@@ -95,6 +97,15 @@ pub fn parse(text: &str) -> Vec<Section> {
     }
 
     sections
+}
+
+/// An item's `**Lead**:` (or `**Lead**`) and the rest, both plain; no lead: empty.
+fn split_lead(item: &str) -> (String, String) {
+    let lead = item.strip_prefix("**").and_then(|rest| rest.split_once("**"));
+    match lead {
+        Some((lead, rest)) => (plain(lead), plain(rest.trim_start_matches(':').trim())),
+        None => (String::new(), plain(item)),
+    }
 }
 
 /// `s` without the inline marks: `**bold**`, `__bold__` and `` `code` `` (the marks taken off, the text kept), and a link's text for
@@ -146,7 +157,7 @@ Intro text.
 
 ### Added
 
-- One **thing**, wrapped
+- **Lead**: one **thing**, wrapped
   over two lines.
   - A nested `item`.
 
@@ -175,16 +186,19 @@ The first release.
             sections[0].blocks,
             vec![
                 Block::Heading("Added".to_owned()),
-                Block::Item { depth: 0, text: "One thing, wrapped over two lines.".to_owned() },
-                Block::Item { depth: 1, text: "A nested item.".to_owned() },
+                Block::Item { depth: 0, lead: "Lead".to_owned(), text: "one thing, wrapped over two lines.".to_owned() },
+                Block::Item { depth: 1, lead: String::new(), text: "A nested item.".to_owned() },
                 Block::Heading("Fixed".to_owned()),
-                Block::Item { depth: 0, text: "A link fix.".to_owned() },
+                Block::Item { depth: 0, lead: String::new(), text: "A link fix.".to_owned() },
             ]
         );
 
         assert_eq!(
             sections[1].blocks,
-            vec![Block::Paragraph("The first release.".to_owned()), Block::Item { depth: 0, text: "Everything.".to_owned() }]
+            vec![
+                Block::Paragraph("The first release.".to_owned()),
+                Block::Item { depth: 0, lead: String::new(), text: "Everything.".to_owned() }
+            ]
         );
     }
 
