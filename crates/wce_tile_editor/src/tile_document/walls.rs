@@ -315,7 +315,7 @@ impl Tile {
         rigid.chain(wce_walls::pieces::cap_instances(&l.plan, l.profile).into_iter().map(|(k, p)| (k.to_owned(), p))).collect()
     }
 
-    /// A wall's towers' capture locations (`wce_walls::towers`), as an export or Convert to buildings makes them.
+    /// A wall's towers' capture locations (`wce_walls::towers`), as an export or Bake walls makes them.
     pub fn wall_tower_captures(&self, elem: usize) -> Vec<wce_walls::towers::TowerCapture> {
         let placed = self.wall_game_pieces(elem);
         if placed.is_empty() {

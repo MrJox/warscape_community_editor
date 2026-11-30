@@ -783,25 +783,20 @@ impl super::TileDocument {
             Ok(m) => m,
             Err(e) => {
                 // What was spliced so far is recorded and taken back.
-                self.push_splice("Convert to buildings".to_owned(), mark, vec![], vec![]);
+                self.push_splice("Bake walls".to_owned(), mark, vec![], vec![]);
                 self.history.undo();
                 self.history.drop_redo();
                 return Err(e);
             }
         };
 
-        self.push_splice(
-            "Convert to buildings".to_owned(),
-            mark,
-            vec![super::item_of(elem)],
-            made.iter().map(|&e| super::item_of(e)).collect(),
-        );
+        self.push_splice("Bake walls".to_owned(), mark, vec![super::item_of(elem)], made.iter().map(|&e| super::item_of(e)).collect());
 
         // Its ground: no longer the wall's (which would take it out with the wall hidden), the user's.
         let ground = ground_key.as_deref().and_then(|k| self.tile().wall_layer_id(k));
         if let Some(id) = ground {
             let label = format!("Kit wall {name} (converted)");
-            self.change_stack("Convert to buildings", super::layers::LayerType::Height, |p| {
+            self.change_stack("Bake walls", super::layers::LayerType::Height, |p| {
                 if let Some(l) = p.layers.as_mut().and_then(|l| l.height.as_mut()).and_then(|s| s.layers.iter_mut().find(|l| l.id == id)) {
                     l.owner.clear();
                     l.name.clone_from(&label);
@@ -810,7 +805,7 @@ impl super::TileDocument {
         }
 
         let pushed = self.history.size() - before;
-        self.history.join_last(pushed, "Convert to buildings");
+        self.history.join_last(pushed, "Bake walls");
         let ground =
             if ground.is_some() { format!(", its ground kept as the height layer \"Kit wall {name} (converted)\"") } else { String::new() };
         let towers =

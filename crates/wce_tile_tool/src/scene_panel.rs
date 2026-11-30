@@ -583,11 +583,14 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
     }
 
     draw_tree_header(e, &all, tool.tree.rows_right);
-    if gui::begin_child("scenetree", v2(0.0, 0.0), gui::CHILD_BORDERS, 0) {
+
+    // The tree's own keys (Up / Down below): Dear ImGui's keyboard navigation would only move its own cursor over the rows.
+    if gui::begin_child("scenetree", v2(0.0, 0.0), gui::CHILD_BORDERS, gui::WINDOW_NO_NAV_INPUTS) {
         draw_tree(tool, e, id);
     }
 
     gui::end_child();
+    step_tree_selection(tool, e, id);
 
     // A layer created by a button or a menu: its name goes into edit mode as soon as the selection has caught up with the hint.
     if tool.tree.begin_rename_next {
@@ -641,6 +644,53 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
 
     tool.draw_save_prefab_popup(e);
     gui::end();
+}
+
+/// Up / Down while the Scene panel has the keyboard (not typing in its filter or a rename): the selection goes to the row above or below
+/// the one picked last, as a click there would; with Shift, the rows from the anchor to it are selected, as Shift + click does.
+fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::DocumentId) {
+    if !gui::is_window_focused_with_children() || gui::io().WantTextInput || tool.tree.rename_elem.is_some() || tool.tree.rows.is_empty() {
+        return;
+    }
+
+    let step: isize = if gui::is_key_pressed(gui::KEY_DOWN_ARROW, true) {
+        1
+    } else if gui::is_key_pressed(gui::KEY_UP_ARROW, true) {
+        -1
+    } else {
+        return;
+    };
+
+    let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
+    let rows = &tool.tree.rows;
+    let sel = selected(e);
+
+    // From the row picked last (the selection's last row in the tree when it was made elsewhere); none: the first or last row.
+    let current = tool.tree.cursor.filter(|c| sel.contains(c)).or_else(|| sel.last().copied());
+    let at = current.and_then(|c| rows.iter().position(|r| r.elem == c));
+    let next = match at {
+        Some(i) => i.saturating_add_signed(step).min(rows.len() - 1),
+        None if step > 0 => 0,
+        None => rows.len() - 1,
+    };
+
+    let el = rows[next].elem;
+    if gui::io().KeyShift
+        && let Some(a) = tool.anchor.and_then(|a| rows.iter().position(|r| r.elem == a))
+    {
+        e.selection.clear();
+        for r in &rows[a.min(next)..=a.max(next)] {
+            e.selection.add(d.ref_of(r.elem));
+        }
+    } else {
+        e.selection.set(d.ref_of(el));
+        tool.anchor = Some(el);
+    }
+
+    tool.tree.cursor = Some(el);
+    tool.tree.picked = true;
+    tool.tree.synced = selected(e).first().copied();
+    tool.tree.scroll_to = Some(el);
 }
 
 /// The types' filter: a button (lit, with the count, while some are hidden) that opens the types on the tile with their icons and counts. A
@@ -855,6 +905,7 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
 
                 activate = true;
                 tool_ref.tree.picked = true;
+                tool_ref.tree.cursor = Some(el);
                 if gui::is_mouse_double_clicked(0) && !is_graph {
                     actions.push(RowAction::Rename(el));
                 }

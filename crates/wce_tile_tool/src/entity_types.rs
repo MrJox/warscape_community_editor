@@ -74,7 +74,7 @@ pub fn type_name(ty: &str) -> &'static str {
         "SplineRiverInstance" => "River",
         "WceLake" => "Lake (a water plane over an outline)",
         "SEGMENTED_SPLINE_INSTANCE" => "Road",
-        "WceWallSpline" => "Wall (procedural)",
+        "WceWallSpline" => "Wall Spline",
         "WceRoadSpline" => "Road (procedural)",
         "WceBuildingSpline" => "Building spline (fences, palisades)",
         "WceRefHuman" => "ref_human (a soldier, for scale)",

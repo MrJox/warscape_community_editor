@@ -105,14 +105,14 @@ impl TileDocument {
                     in a layer of its own inside its layer, and its ground becomes a height layer of yours"),
                 Err(why) => format!("Not now: {why}"),
             });
-            if ins.button("convert_to_buildings", "Convert to buildings", can.is_ok()) {
+            if ins.button("convert_to_buildings", "Bake walls", can.is_ok()) {
                 match self.convert_wall_to_buildings(e) {
                     Ok(msg) => {
                         wce_foundation::log::info(&msg);
                         self.tile_mut().last_message = msg;
                     }
 
-                    Err(why) => wce_foundation::log::warn(format!("Convert to buildings: {why}")),
+                    Err(why) => wce_foundation::log::warn(format!("Bake walls: {why}")),
                 }
 
                 return;

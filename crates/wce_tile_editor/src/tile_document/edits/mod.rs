@@ -704,6 +704,11 @@ impl TileDocument {
             return false;
         }
 
+        // A prefab stage's group is the prefab's origin (its cross): it is neither moved nor turned; its contents are.
+        if self.stage.is_some() && self.stage_group() == Some(elem) {
+            return false;
+        }
+
         let t = self.tile();
 
         // A layer or a group moves everything below it: TEd's grid has its position (and a group's orientation) too.
