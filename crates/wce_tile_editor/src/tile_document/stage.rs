@@ -267,6 +267,62 @@ impl TileDocument {
             scene.add(t.layer, wce_foundation::math::Float4x4::IDENTITY, wce_scene::render_scene::Payload::Overlay(o), source);
     }
 
+    /// A large cross on the stage's ground through its prefab's origin, along the prefab's x (red) and z (blue) axes, `half` metres each
+    /// way: where the prefab's centre is, what a tile places at the mouse. Drawn on top, made again when the ground changes.
+    pub fn show_stage_cross(&mut self, scene: &mut wce_scene::render_scene::RenderScene, half: f64) {
+        let key = self.stage_group().map(|g| {
+            let w = world_transform(self.tile().tscene(), g).position;
+            self.tile().terrain_version()
+                ^ (g as u64).rotate_left(40)
+                ^ half.to_bits().rotate_left(7)
+                ^ w.x.to_bits()
+                ^ w.z.to_bits().rotate_left(21)
+        });
+        if key.is_some() && key == self.tile().stage_cross.1 {
+            return;
+        }
+
+        let lines = self.stage_cross_lines(half);
+        let t = self.tile_mut();
+        if t.stage_cross.0 != 0 {
+            scene.remove(t.stage_cross.0);
+            t.stage_cross.0 = 0;
+        }
+
+        t.stage_cross.1 = key;
+        let Some(lines) = lines else { return };
+        let o = wce_scene::render_scene::Overlay { lines, depth_test: false, pickable: false, ..Default::default() };
+        let source = t.source(super::TERRAIN);
+        t.stage_cross.0 =
+            scene.add(t.layer, wce_foundation::math::Float4x4::IDENTITY, wce_scene::render_scene::Payload::Overlay(o), source);
+    }
+
+    fn stage_cross_lines(&self, half: f64) -> Option<Vec<wce_scene::render_scene::OverlayVertex>> {
+        const X_RGBA: u32 = 0xFF30_30E8;
+        const Z_RGBA: u32 = 0xFFE8_6030;
+
+        let group = self.stage_group()?;
+        let w = world_transform(self.tile().tscene(), group);
+        let at = Placement::from_transform(w.position, &w.rotation);
+        let unit = self.tile().unit() as f32;
+        let point = |x: f64, z: f64| {
+            let (sx, sz) = at.to_scene(x, z);
+            let (wx, wz) = (sx as f32 / unit, sz as f32 / unit);
+            wce_foundation::math::Float3::new(wx, self.tile().terrain_height(wx, wz) + 0.3, wz)
+        };
+
+        // In steps of a metre or so, so that it lies on the ground.
+        let steps = (half * 2.0).ceil().clamp(2.0, 2048.0) as i32;
+        let mut out = wce_scene::render_scene::Overlay::default();
+        for k in 0..steps {
+            let (a, b) = (-half + 2.0 * half * f64::from(k) / f64::from(steps), -half + 2.0 * half * f64::from(k + 1) / f64::from(steps));
+            out.line(point(a, 0.0), point(b, 0.0), X_RGBA);
+            out.line(point(0.0, a), point(0.0, b), Z_RGBA);
+        }
+
+        Some(out.lines)
+    }
+
     /// The outlines' lines: the edges between samples in and out of each area, on the terrain.
     fn stage_outline_lines(&self, normalize: bool, feather: f64) -> Option<Vec<wce_scene::render_scene::OverlayVertex>> {
         let group = self.stage_group()?;

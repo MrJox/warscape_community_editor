@@ -822,6 +822,10 @@ pub struct TileTool {
     /// The game's tile data being read on a thread once a tile is open, so that an export or a launch finds it read.
     pub(crate) game_preload: Option<std::sync::mpsc::Receiver<Result<Arc<wce_tile_io::attila::workflow::Game>, String>>>,
     pub(crate) game_preload_tried: bool,
+
+    /// The selected wall's summary in the Inspector (its lines, warnings marked) and what it was made for: the document, the wall, its
+    /// history's and terrain's versions. Laying a wall and finding its doors walks the tile's buildings: once per edit, not per frame.
+    pub(crate) wall_rows: Option<((DocumentId, usize, u64, u64), Vec<(String, bool)>)>,
 }
 
 /// The Tiles panel (the tile browser): its kit, filter, rows and marks, the packs' and the extracted tiles, the tile asked for.
@@ -955,6 +959,9 @@ pub(crate) struct SceneTree {
     /// to scroll to.
     pub(crate) synced: Option<usize>,
     pub(crate) scroll_to: Option<usize>,
+
+    /// The row Up / Down steps from: the one last clicked or stepped to.
+    pub(crate) cursor: Option<usize>,
     // Scene panel: the flattened tree (open layers by name path), rename, delete confirmation, anchor of a shift-click range.
     pub(crate) rename_buf: String,
     pub(crate) rename_elem: Option<usize>,
@@ -1182,6 +1189,7 @@ impl Default for TileTool {
             export_skip: vec![],
             game_preload: None,
             game_preload_tried: false,
+            wall_rows: None,
         }
     }
 }
@@ -4698,15 +4706,30 @@ impl TileTool {
 
     /// The selected wall: its layout, and the selected point's corner mark.
     fn draw_wall_rows(&mut self, e: &mut Editor, id: DocumentId, wall: usize) {
+        wce_foundation::wce_prof!("tile.inspector.wall_rows");
         let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else { return };
-        let Some(l) = d.tile().wall_layout(wall) else { return };
-        gui::text(&wall_summary(&l));
-        let ps = wce_walls::pieces::pieces(&l.plan, l.profile);
-        let (doors, skipped) = d.tile().wall_doors(&l, &ps);
-        let (defences, defences_skipped) = wce_walls::pieces::defence_slots(&l.plan, l.profile);
-        gui::text(&format!("{} piece(s), {} door section(s), {} tower(s) / bastion(s)", ps.len(), doors.len(), defences.len()));
-        for w in l.plan.warnings.iter().chain(&skipped).chain(&defences_skipped) {
-            gui::text_colored([1.0, 0.6, 0.2, 1.0], w);
+        let key = (id, wall, d.history().version(), d.tile().terrain_version());
+        if self.wall_rows.as_ref().is_none_or(|(k, _)| *k != key) {
+            let rows = d.tile().wall_layout(wall).map_or_else(Vec::new, |l| {
+                let ps = wce_walls::pieces::pieces(&l.plan, l.profile);
+                let (doors, skipped) = d.tile().wall_doors(&l, &ps);
+                let (defences, defences_skipped) = wce_walls::pieces::defence_slots(&l.plan, l.profile);
+                let mut rows = vec![
+                    (wall_summary(&l), false),
+                    (format!("{} piece(s), {} door section(s), {} tower(s) / bastion(s)", ps.len(), doors.len(), defences.len()), false),
+                ];
+                rows.extend(l.plan.warnings.iter().chain(&skipped).chain(&defences_skipped).map(|w| (w.clone(), true)));
+                rows
+            });
+            self.wall_rows = Some((key, rows));
+        }
+
+        for (text, warning) in self.wall_rows.as_ref().map(|(_, r)| r.as_slice()).unwrap_or_default() {
+            if *warning {
+                gui::text_colored(theme::palette().warning, text);
+            } else {
+                gui::text(text);
+            }
         }
     }
 

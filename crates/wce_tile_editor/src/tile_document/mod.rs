@@ -790,6 +790,9 @@ pub struct Tile {
 
     /// The stage's outlines of its prefab's ground (`stage.rs`) and what they were drawn for.
     pub(crate) stage_outline: (wce_scene::render_scene::EntityId, Option<u64>),
+
+    /// The stage's cross through its prefab's origin (`stage.rs`) and what it was drawn for.
+    pub(crate) stage_cross: (wce_scene::render_scene::EntityId, Option<u64>),
     pub(crate) stroke_id: u64,
 
     /// The history's version after the stroke's last step.
@@ -1193,6 +1196,7 @@ impl TileDocument {
             prefab_tool_ready: false,
             prefab_open_request: None,
             stage_outline: (0, None),
+            stage_cross: (0, None),
             stage_layer_last: false,
             stage_snapped: vec![],
             stroke_id: 0x5000,
@@ -1673,7 +1677,8 @@ impl Document for TileDocument {
     }
 
     fn item_locked(&self, item: SourceRef) -> bool {
-        elem_of(item.item).is_some_and(|el| !self.tile().draggable(el))
+        // A prefab stage's group is the prefab's origin: it stays where it is (its contents move).
+        elem_of(item.item).is_some_and(|el| !self.tile().draggable(el) || (self.stage.is_some() && self.stage_group() == Some(el)))
     }
 
     fn transform_items(&mut self, items: &[SourceRef], delta: &Float4x4, gesture: u64) {

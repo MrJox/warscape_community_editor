@@ -1778,9 +1778,15 @@ impl TileTool {
     }
 
     /// The rail: an icon per type of item (its name and count in the tooltip). One chooses what the list shows, again goes back to none.
-    fn draw_category_rail(&mut self) {
+    fn draw_category_rail(&mut self, filtering: bool) {
         for (c, title) in CATEGORIES.iter().enumerate() {
             let on = self.create.category == Some(c);
+            let found = self.create.shown.get(c).map_or(0, Vec::len);
+            let dim = filtering && found == 0 && !on;
+            if dim {
+                gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
+            }
+
             if on {
                 gui::push_style_color(gui::COL_BUTTON, gui::style_color(gui::COL_BUTTON_ACTIVE));
             }
@@ -1793,8 +1799,18 @@ impl TileTool {
                 gui::pop_style_color(1);
             }
 
+            if dim {
+                gui::pop_style_color(1);
+            }
+
             if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("{title} ({})", self.create.shown.get(c).map_or(0, Vec::len)));
+                let what = if filtering { "found" } else { "in all" };
+                let then = match (on, filtering) {
+                    (true, _) => "\nClick: every type again",
+                    (false, true) => "\nClick: the search in this type only",
+                    (false, false) => "",
+                };
+                gui::set_tooltip(&format!("{title} ({found} {what}){then}"));
             }
         }
     }
@@ -1857,7 +1873,15 @@ impl TileTool {
 
         // Enter takes the first entry found (Ctrl + Enter on a tree: into the new set, and the search keeps the keyboard).
         let first = (enter && !self.create.filter.trim().is_empty())
-            .then(|| self.create.shown.iter().find_map(|rows| rows.first().copied()))
+            .then(|| {
+                let only = self.create.category;
+                self.create
+                    .shown
+                    .iter()
+                    .enumerate()
+                    .filter(|(c, _)| only.is_none_or(|o| o == *c))
+                    .find_map(|(_, rows)| rows.first().copied())
+            })
             .flatten();
         if let Some(i) = first {
             self.create.filter_refocus = gui::io().KeyCtrl && self.set_entries_of(e, &entries[i]).is_some();
@@ -1870,7 +1894,8 @@ impl TileTool {
 
         // A search looks through everything; otherwise the list is the chosen type's.
         let filtering = !words.is_empty();
-        let only = self.create.category.filter(|_| !filtering);
+        // The rail's type narrows a search too (it went unused while one was typed: the rail seemed dead).
+        let only = self.create.category;
 
         // The view: a list, or a grid of pictures.
         let grid = *self.create.grid.get_or_insert_with(|| e.tool_settings::<TileSettings>(SETTINGS_ID).create_grid);
@@ -1929,7 +1954,7 @@ impl TileTool {
         let making = self.making.is_some() && (self.placing.is_some() || self.drawing);
         let footer = if making { 2.0 * gui::text_line_height_with_spacing() + gui::frame_height_with_spacing() + 8.0 } else { 0.0 };
         if gui::begin_child("createrail", gui::v2(RAIL_WIDTH, -footer), 0, gui::WINDOW_NO_SCROLLBAR) {
-            self.draw_category_rail();
+            self.draw_category_rail(filtering);
         }
 
         gui::end_child();
@@ -2001,7 +2026,7 @@ impl TileTool {
             }
 
             for (c, title) in CATEGORIES.iter().enumerate() {
-                if !filtering && only != Some(c) {
+                if only.is_some_and(|o| o != c) || (!filtering && only.is_none()) {
                     continue;
                 }
 

@@ -182,6 +182,9 @@ impl PrefabTool {
         project.scene.set_attr(group, NORMALIZE_ATTR, if normalize { "true" } else { "false" });
         project.scene.set_attr(group, FEATHER_ATTR, &wce_tile::ted_scene::format_number(feather));
 
+        // The group is the prefab's origin, shown as a cross: not moved with the mouse (the stage saves only what is in it).
+        project.scene.set_flag(group, "OIF_DRAGGABLE", false);
+
         let mut doc = self.tile.make_document(e, project)?;
         doc.begin_stage(terrain.as_ref())?;
 
@@ -569,6 +572,7 @@ impl PrefabTool {
         let key = show
             .then(|| d.history().version().rotate_left(17) ^ version ^ u64::from(normalize) << 63 ^ feather.to_bits().rotate_left(29) | 1);
         d.show_stage_outline(&mut e.scene, normalize, feather, key);
+        d.show_stage_cross(&mut e.scene, f64::from(self.stage.cells) * 64.0);
     }
 
     // ---- panels
