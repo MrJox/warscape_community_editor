@@ -415,6 +415,8 @@ impl TileTool {
             .ok_or("no kit to put the prefab in")?;
         let folder = folder.trim().trim_matches(['/', '\\']);
         let path = if folder.is_empty() { root.join(format!("{name}.wce")) } else { root.join(folder).join(format!("{name}.wce")) };
+        // Its origin onto the ground in the middle of what it holds: what a placed copy stands on (TileDocument::ground_group_origin).
+        d.ground_group_origin(group)?;
         d.rename(group, name);
         prefabs::write(&path, &d.element_text(group), Some(&|k: &str| lib.contents(k)))?;
 

@@ -1429,6 +1429,43 @@ fn a_group_keeps_its_items_in_the_world_and_ungroups_into_a_layer() {
 }
 
 #[test]
+fn a_group_saved_as_a_prefab_has_its_origin_on_the_ground_under_what_it_holds() {
+    // The building's file y is 2, the hint's 0 and its anchor away from its points: Group's origin, their average, is neither on the ground
+    // nor in the middle of them (a prefab placed by it floated and landed away from the mouse).
+    let (_dir, mut d) = open();
+    let original = text(&d);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let (b, p) = (d.tile().tscene().find_all("BUILDING_INSTANCE")[0], d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE")[0]);
+    let g = d.group_instances(&[b, p], graph, "").unwrap();
+    let kids = d.tile().tscene().children(g);
+    let worlds = kids.iter().map(|&k| wce_tile::world_transform::world_transform(d.tile().tscene(), k).position).collect::<Vec<_>>();
+    let points = d.tile().polygon_world_points(kids[1]);
+
+    assert!(d.ground_group_origin(g).unwrap());
+    let t = d.tile();
+    let mut xs = points.iter().map(|q| q.x).chain([t.world_position(kids[0]).x]).collect::<Vec<_>>();
+    let mut zs = points.iter().map(|q| q.z).chain([t.world_position(kids[0]).z]).collect::<Vec<_>>();
+    xs.sort_by(f32::total_cmp);
+    zs.sort_by(f32::total_cmp);
+    let (cx, cz) = ((xs[0] + xs[xs.len() - 1]) * 0.5, (zs[0] + zs[zs.len() - 1]) * 0.5);
+    let gp = t.world_position(g);
+    assert!((gp.x - cx).abs() < 1e-3 && (gp.z - cz).abs() < 1e-3, "in the middle of what it holds: {gp:?} vs {cx} {cz}");
+    assert!((gp.y - t.terrain_height(cx, cz)).abs() < 1e-3, "on the ground: {gp:?}, ground {}", t.terrain_height(cx, cz));
+
+    // Nothing in it moved.
+    for (k, w) in kids.iter().zip(&worlds) {
+        let now = wce_tile::world_transform::world_transform(t.tscene(), *k).position;
+        assert!((now - *w).to_array().iter().all(|c| c.abs() < 1e-6), "{k} moved: {w:?} -> {now:?}");
+    }
+
+    // Already there: nothing to do. One undo entry.
+    assert!(!d.ground_group_origin(g).unwrap());
+    d.history_mut().undo();
+    d.history_mut().undo();
+    assert_eq!(text(&d), original);
+}
+
+#[test]
 fn several_groups_ungroup_at_once() {
     let (_dir, mut d) = open();
     let graph = d.tile().tscene().scene_graph().unwrap();
