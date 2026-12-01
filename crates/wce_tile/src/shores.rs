@@ -10,7 +10,15 @@
 //!
 //! Each place of a half-metre grid draws its own numbers from the seed and its cell, and the noises are of the place too, so a shore keeps
 //! what it has where nothing changed when its water is edited elsewhere. Everything is in the editor's metres.
+//!
+//! The reeds, lilies, stones and the banks' decals, rocks and mounds are the water's shore layers ([`shore_layers`]), laid by the biomes'
+//! generator (`crate::layers`, docs/plans/shore_biomes.md); the fords, cliff banks and rapids are the river's own (`WaterFeatures`, and
+//! after the layers in [`place`]).
 
+use crate::layers::{
+    CELL, Cell, Chance, Clump, Draw, Edge, FULL, Features, Flags, Grid, Group, Here, Item, Keys, Kind, Lay, Layer, Num, Offset, Pick,
+    Place, Region, Shape, Size, Span, Stand, Station, lay,
+};
 use crate::scatter::{cell_numbers, noise, segment_distance};
 
 /// What shores are made of (the app's `tables/<game>/shores.toml` and the mods' and the user's `shores_*.toml` over it, as the road
@@ -371,15 +379,7 @@ impl Water {
 }
 
 /// A reed or a stone laid: its key, its place (x, y on the ground, z), its scale and its turn (degrees).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Placed {
-    pub key: String,
-    pub x: f32,
-    pub y: f32,
-    pub z: f32,
-    pub scale: f32,
-    pub yaw: f32,
-}
+pub use crate::placing::Placed;
 
 /// A shore's reeds and stones.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -835,9 +835,6 @@ fn level_along(line: &[[f32; 2]], water: &[f32], along: f32) -> f32 {
     water.last().copied().unwrap_or(0.0)
 }
 
-/// The grid's cell, metres: one draw a cell.
-const CELL: f32 = 0.5;
-
 /// Reeds a square metre inside a bed, at its heart.
 const BED_DENSITY: f32 = 2.4;
 
@@ -846,39 +843,293 @@ const BED_SIZE: f32 = 9.0;
 const STONE_RUN: f32 = 6.0;
 const BED_EDGE: f32 = 0.12;
 
-/// A clump of bed decals round a place: three to six of them, each off its middle by up to `radius` metres, its own size and turn,
-/// most of one kind (the clump's) and now and then another, so that they overlap into a patch of no set shape rather than squares
-/// scattered.
-#[allow(clippy::too_many_arguments)]
-fn clump(
-    out: &mut Vec<Placed>,
-    cx: f32,
-    cz: f32,
-    radius: f32,
-    id: (i64, i64),
-    keys: &ShoreKeys,
-    height: &dyn Fn(f32, f32) -> f32,
-    blocked: &dyn Fn(f32, f32) -> bool,
-    seed: u64,
-) {
-    let [q, kind, ..] = cell_numbers(seed ^ 0x5851_f42d, id.0, id.1);
-    let n = 3 + (q * 4.0) as i64;
-    let own = (kind * keys.bed_decals.len() as f32) as usize;
-    for j in 0..n {
-        let [r1, r2, r3, r4] = cell_numbers(seed ^ 0x2545_f491 ^ (j as u64).wrapping_mul(0x9e37), id.0, id.1);
-        let (angle, dist) = (r1 * std::f32::consts::TAU, radius * r2.sqrt());
-        let (x, z) = (cx + angle.cos() * dist, cz + angle.sin() * dist);
-        if blocked(x, z) {
-            continue;
+/// The shore layers of a water (`crate::layers`; docs/plans/shore_biomes.md, step 3), from the table's keys and the shore's reach
+/// (`s`: its shallows and wet bank), sharing the grid's places in this order (the first that lays takes a place):
+///
+/// - **reeds**: beds where a noise is over the threshold the amount sets, thinning over their edge and up the bank, each bed mostly one
+///   kind; in the shallows and on the wet bank;
+/// - **lilies**: a few patches out on the water;
+/// - **stones**: along the waterline in runs (none where units leave a ford);
+/// - **bank stones**: now and then a bigger one on the bank;
+///
+/// then walked along a river's banks: **shore decals** over the waterline, **bed decals** in clumps under the water by it, now and then a
+/// **bank rock** or a **mound** along the bank (none by a ford). Their buckets: `reeds`, `stones`, `decals`, `bank`.
+#[must_use]
+pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> (Vec<Layer>, Vec<Keys>) {
+    let reach = s.wet_bank.max(WATERLINE).max(4.0);
+    let grid = |draw: Draw, density: f32, edge: Span, depth: Span, over: Span| Grid {
+        salt: 0,
+        draw,
+        density,
+        by_amount: false,
+        edge,
+        depth,
+        over,
+        clump: None,
+        thin: None,
+        band: None,
+        spacing: 0.0,
+        pick: Pick::Index(Num::D),
+        size: Size::ONE,
+        yaw: Num::D,
+        stand: Stand::Ground(0.0),
+        blocked_takes: false,
+        off_ford_banks: false,
+        clear_of: None,
+    };
+    let layer = |name: &str, bucket: &str, kind: Kind, group: Group, place: Place| Layer {
+        name: name.to_owned(),
+        bucket: bucket.to_owned(),
+        kind,
+        group,
+        place,
+    };
+    let edge = |salt: u64, ids: [i64; 2], chance: Chance, offset: Offset, shape: Shape, pick: Pick| Edge {
+        salt,
+        ids,
+        chance,
+        offset,
+        shape,
+        pick,
+        off_fords: true,
+    };
+    let chance = |num: Num, draw: Draw, factor: f32| Chance { num, draw, factor, cap: None, noise: None };
+    let from_edge = |base: f32, num_frac: f32, num: Num| Offset { waterline: false, base, size_frac: 0.0, num_frac, num };
+
+    let reeds = Grid {
+        clump: Some(Clump { salt: 0, size: BED_SIZE, base: 1.0, factor: 1.0, soft: BED_EDGE, ford: Some(0.3) }),
+        thin: Some(s.wet_bank),
+        pick: Pick::Kinds { salt: 0x2545_f491, size: BED_SIZE * 1.6, keep: 0.85, num: Num::D, stride: 97.0 },
+        size: Size { base: 0.85, spread: 0.4, num: Num::D },
+        blocked_takes: true,
+        ..grid(Draw::Low, BED_DENSITY, Span::at_most(s.wet_bank), Span::at_most(s.shallows), Span::at_most(1.0))
+    };
+    let lilies = Grid {
+        clump: Some(Clump { salt: 0x7f4a_7c15, size: BED_SIZE * 0.7, base: 1.0, factor: 0.35, soft: 0.0, ford: None }),
+        size: Size { base: 0.8, spread: 0.4, num: Num::C },
+        stand: Stand::Water,
+        ..grid(Draw::Low, 0.5, Span::under(-1.0), Span::over(0.3, Some(LILY_DEPTH)), Span::ANY)
+    };
+    let stones = Grid {
+        clump: Some(Clump { salt: 0x1234_5678, size: STONE_RUN, base: 0.85, factor: 0.7, soft: 0.0, ford: None }),
+        stand: Stand::Ground(0.05),
+        off_ford_banks: true,
+        ..grid(Draw::High, 2.0, Span::closed(-6.0, WATERLINE), Span::closed(-WATERLINE_HEIGHT, WATERLINE_HEIGHT), Span::ANY)
+    };
+    let bank_stones = Grid {
+        by_amount: true,
+        stand: Stand::Ground(0.1),
+        off_ford_banks: true,
+        ..grid(Draw::High, 0.02, Span::over(WATERLINE, Some(reach)), Span::ANY, Span::at_most(1.5))
+    };
+    let decals = edge(
+        0x6c07_8965,
+        [1, 2],
+        Chance { cap: Some(1.0), ..chance(Num::A, Draw::Low, 2.0) },
+        Offset { waterline: true, base: 0.0, size_frac: 0.5, num_frac: 0.3, num: Num::B },
+        Shape::Single { size: Size { base: 5.0, spread: 3.0, num: Num::D }, sink: 0.0, turn: Some((30.0, Num::B)) },
+        Pick::Index(Num::C),
+    );
+    let bed = edge(
+        0x1b87_3593,
+        [3, 4],
+        chance(Num::A, Draw::Low, 0.5),
+        Offset { waterline: true, base: -2.0, size_frac: 0.0, num_frac: -1.5, num: Num::B },
+        Shape::Clump { radius: 2.5 },
+        Pick::Index(Num::A),
+    );
+    let rocks = edge(
+        0x6c07_8965,
+        [1, 2],
+        Chance { noise: Some((0x2c1b_3c6d, 40.0, Span::over(0.62, None))), ..chance(Num::B, Draw::Low, 0.035) },
+        from_edge(2.0, 2.0, Num::C),
+        Shape::Single { size: Size::ONE, sink: 0.6, turn: None },
+        Pick::Stride(Num::C, 31.0),
+    );
+    let mounds = Edge {
+        chance: Chance { noise: Some((0x2c1b_3c6d, 40.0, Span::under(0.3))), ..chance(Num::B, Draw::High, 0.02) },
+        shape: Shape::Single { size: Size::ONE, sink: 1.2, turn: None },
+        ..rocks.clone()
+    };
+
+    let layers = vec![
+        layer("reeds", "reeds", Kind::Vegetation, Group::Reeds, Place::Grid(reeds)),
+        layer("lilies", "reeds", Kind::Vegetation, Group::Reeds, Place::Grid(lilies)),
+        layer("stones", "stones", Kind::Building, Group::Stones, Place::Grid(stones)),
+        layer("bank stones", "stones", Kind::Building, Group::Stones, Place::Grid(bank_stones)),
+        layer("shore decals", "decals", Kind::Decal, Group::Decals, Place::Edge(decals)),
+        layer("bed decals", "decals", Kind::Decal, Group::BedDecals, Place::Edge(bed)),
+        layer("bank rocks", "bank", Kind::Building, Group::Stones, Place::Edge(rocks)),
+        layer("mounds", "bank", Kind::Building, Group::Stones, Place::Edge(mounds)),
+    ];
+    let keys = [
+        &keys.reeds,
+        &keys.lilies,
+        &keys.stones,
+        &keys.bank_stones,
+        &keys.shore_decals,
+        &keys.bed_decals,
+        &keys.bank_rocks,
+        &keys.bank_mounds,
+    ]
+    .map(|k| Keys::of_list(k))
+    .to_vec();
+    (layers, keys)
+}
+
+impl Region for Water {
+    fn bounds(&self, grow: f32) -> Option<[f32; 4]> {
+        Water::bounds(self, grow)
+    }
+
+    fn here(&self, x: f32, z: f32) -> Here {
+        let (edge, level, along, across) = self.edge(x, z);
+        Here { edge, level, along, across }
+    }
+
+    /// A river's middle line every `step` metres from half a step in (none for a lake).
+    fn stations(&self, step: f32) -> Vec<Station> {
+        let Water::River { line, half, .. } = self else { return vec![] };
+        let length = line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f32>();
+        let mut out = vec![];
+        let (mut along, mut k) = (step * 0.5, 0i64);
+        while along < length {
+            out.push(Station { k, along, at: at_along(line, half, along) });
+            along += step;
+            k += 1;
         }
 
-        let key = if r4 < 0.75 { pick(&keys.bed_decals, own) } else { pick(&keys.bed_decals, (r4 * 97.0) as usize) };
-        out.push(Placed { key: key.to_owned(), x, y: height(x, z), z, scale: 2.5 + 3.0 * r3, yaw: 360.0 * r4 });
+        out
+    }
+
+    fn sides(&self) -> &[f32] {
+        match self {
+            Water::River { .. } => &[-1.0, 1.0],
+            Water::Lake { .. } => &[1.0],
+        }
     }
 }
 
-/// The shore of a water over a half-metre grid round it, each place by the ground there and its distance from the water's edge (see the
-/// module's notes), off the places `blocked` says. `height`: the ground's.
+/// A water's own things, not layers: a river's fords (their ends' stones, their banks kept clear, their floors' clumps) and cliff banks
+/// (nothing of the shore's at their face); the grid's reach (`reach` out of the water, 12 m into it but on a ford).
+struct WaterFeatures<'a> {
+    water: &'a Water,
+    s: &'a ShoreSettings,
+    keys: &'a ShoreKeys,
+    height: &'a dyn Fn(f32, f32) -> f32,
+    blocked: &'a dyn Fn(f32, f32) -> bool,
+    seed: u64,
+    reach: f32,
+}
+
+impl WaterFeatures<'_> {
+    fn fords(&self) -> &[crate::river_bed::Ford] {
+        if let Water::River { fords, .. } = self.water { fords } else { &[] }
+    }
+}
+
+impl Features for WaterFeatures<'_> {
+    fn cell(&self, c: &Cell) -> Option<Flags> {
+        let (edge, along, u) = (c.here.edge, c.here.along, c.here.across);
+        let in_water = edge <= 0.5;
+        let fords = self.fords();
+        let ends = |f: &crate::river_bed::Ford| {
+            let (a, b) = f.ends(f64::from(u));
+            (a as f32, b as f32)
+        };
+        // A ford: across its river, the stretch held shallow, and its two curved ends (where it slopes down to the deep water).
+        let on_ford = in_water
+            && fords.iter().any(|f| {
+                let (s0, s1) = ends(f);
+                along >= s0 - FORD_EDGE && along <= s1 + FORD_EDGE
+            });
+
+        // Inside a river or a lake further than a lily floats from its edge (but on a ford), or out past the bank: nothing.
+        if edge > self.reach || (edge < -12.0 && !on_ford) {
+            return None;
+        }
+
+        // A cliff bank: its face stands at the water, nothing of the shore's under or over it.
+        if on_cliff(self.water, along, u, edge) {
+            return None;
+        }
+
+        // A ford, bank to bank, and its banks past its ends: no stones but its ends' lines (units walk in and out of it from the banks,
+        // and its floor is all shallow enough for the waterline's stones). Past its ends too, where its ramp is still shallow enough to
+        // wade: half its length (6 m at least).
+        let ford_bank = fords.iter().any(|f| {
+            let (s0, s1) = ends(f);
+            let margin = FORD_BANK_MARGIN.max(f.length as f32 * 0.5);
+            along >= s0 - margin && along <= s1 + margin
+        });
+        Some(Flags { on_ford, ford_bank, near_ford: false })
+    }
+
+    /// A ford's ends lined with small stones (gaps here and there), so that it shows where it is, whatever the shore's stones; not near
+    /// its sides, where units step on and off it.
+    fn take(&self, c: &Cell, g: f32, _flags: &Flags, out: &mut Vec<Item>) -> bool {
+        let (edge, along, u) = (c.here.edge, c.here.along, c.here.across);
+        let ford_edge = edge <= 0.5
+            && self.fords().iter().any(|f| {
+                let (s0, s1) = f.ends(f64::from(u));
+                let (s0, s1) = (s0 as f32, s1 as f32);
+                (along - s0).abs() <= FORD_EDGE || (along - s1).abs() <= FORD_EDGE
+            });
+        if !(ford_edge && u.abs() <= FORD_LINE_REACH) {
+            return false;
+        }
+
+        let [a, _, cc, d] = c.n;
+        let gaps = noise(self.seed ^ 0x0f0e_d0c1, c.x, c.z, 3.0);
+        if gaps > 0.3 && a < 2.0 * (CELL * CELL) && !(self.blocked)(c.x, c.z) {
+            let key = pick(&self.keys.ford_stones, (d * 61.0) as usize);
+            let placed = Placed { key: key.to_owned(), x: c.x, y: g - 0.05, z: c.z, scale: 1.0, yaw: 360.0 * cc };
+            out.push(Item { bucket: "stones".to_owned(), placed });
+        }
+
+        true
+    }
+
+    /// A river's banks: none at a cliff bank's; by a ford (its banks clear past its ends) or not.
+    fn station(&self, along: f32, side: f32) -> Option<Flags> {
+        let near_ford = self.fords().iter().any(|f| {
+            let (s0, s1) = f.ends(f64::from(side));
+            let margin = f64::from(FORD_BANK_MARGIN).max(f.length * 0.5);
+            f64::from(along) >= s0 - margin && f64::from(along) <= s1 + margin
+        });
+        (!on_cliff(self.water, along, side, 0.0)).then_some(Flags { near_ford, ..Flags::default() })
+    }
+
+    /// A ford's floor: clumps of mud and dirt over it (its water is shallow: the bed shows there most).
+    fn after_station(&self, st: &Station, out: &mut Vec<Item>) {
+        let Water::River { line, half, .. } = self.water else { return };
+        let s = self.water.settings_at(st.along, self.s);
+        let k = st.k;
+        if s.bed_decals > 0.0
+            && let Some((p, dir, h)) = at_along(line, half, st.along)
+        {
+            let across = (-h + 3.0..h - 3.0).step_by_f32(6.0);
+            for (n, off) in across.into_iter().enumerate() {
+                let [a, b, ..] = cell_numbers(self.seed ^ 0x3c6e_f372, k, 10 + n as i64);
+                let off = off + 3.0 * (b - 0.5);
+                let (x, z) = (p[0] - dir[1] * off, p[1] + dir[0] * off);
+                let (_, _, al, u) = self.water.edge(x, z);
+                let on_floor = self.fords().iter().any(|f| {
+                    let (s0, s1) = f.ends(f64::from(u));
+                    f64::from(al) >= s0 && f64::from(al) <= s1
+                });
+                if on_floor && a < s.bed_decals * 0.9 {
+                    let id = (k, 10 + n as i64);
+                    crate::layers::clump(out, "decals", x, z, 3.5, id, &self.keys.bed_decals, self.height, self.blocked, self.seed);
+                }
+            }
+        }
+    }
+}
+
+/// The shore of a water: its shore layers ([`shore_layers`]) over a half-metre grid round it and along a river's banks, each place by the
+/// ground there and its distance from the water's edge, off the places `blocked` says, then the river's own things (fords, cliff banks,
+/// rapids). `height`: the ground's.
 pub fn place(
     water: &Water,
     s: &ShoreSettings,
@@ -889,235 +1140,24 @@ pub fn place(
 ) -> Shore {
     let mut out = Shore::default();
     let reach = s.wet_bank.max(WATERLINE).max(4.0);
-    let Some([x0, z0, x1, z1]) = water.bounds(reach + CELL) else { return out };
-    let (i0, i1) = ((x0 / CELL).floor() as i64, (x1 / CELL).ceil() as i64);
-    let (j0, j1) = ((z0 / CELL).floor() as i64, (z1 / CELL).ceil() as i64);
-    let area = CELL * CELL;
-    for j in j0..j1 {
-        for i in i0..i1 {
-            let [a, b, c, d] = cell_numbers(seed, i, j);
-            let (x, z) = ((i as f32 + b) * CELL, (j as f32 + c) * CELL);
-            let (edge, level, along, u) = water.edge(x, z);
-            let s = &water.settings_at(along, s);
-            // A ford: across its river, the stretch held shallow, and its two curved ends (where it slopes down to the deep water).
-            let fords: &[crate::river_bed::Ford] = if let Water::River { fords, .. } = water { fords } else { &[] };
-            let in_water = edge <= 0.5;
-            let ends = |f: &crate::river_bed::Ford| {
-                let (a, b) = f.ends(f64::from(u));
-                (a as f32, b as f32)
-            };
-            let on_ford = in_water
-                && fords.iter().any(|f| {
-                    let (s0, s1) = ends(f);
-                    along >= s0 - FORD_EDGE && along <= s1 + FORD_EDGE
-                });
-            let ford_edge = in_water
-                && fords.iter().any(|f| {
-                    let (s0, s1) = ends(f);
-                    (along - s0).abs() <= FORD_EDGE || (along - s1).abs() <= FORD_EDGE
-                });
-
-            // Inside a river or a lake further than a lily floats from its edge (but on a ford), or out past the bank: nothing.
-            if edge > reach || (edge < -12.0 && !on_ford) {
-                continue;
-            }
-
-            // A cliff bank: its face stands at the water, nothing of the shore's under or over it.
-            if on_cliff(water, along, u, edge) {
-                continue;
-            }
-
-            let g = height(x, z);
-            let depth = level - g;
-
-            // A ford, bank to bank, and its banks past its ends: no stones but its ends' lines (units walk in and out of it from the
-            // banks, and its floor is all shallow enough for the waterline's stones).
-            let ford_bank = fords.iter().any(|f| {
-                let (s0, s1) = ends(f);
-                // Past its ends too, where its ramp is still shallow enough to wade: half its length (6 m at least).
-                let margin = FORD_BANK_MARGIN.max(f.length as f32 * 0.5);
-                along >= s0 - margin && along <= s1 + margin
-            });
-
-            // A ford's ends lined with small stones (gaps here and there), so that it shows where it is, whatever the shore's stones; not
-            // near its sides, where units step on and off it.
-            if ford_edge && u.abs() <= FORD_LINE_REACH {
-                let gaps = noise(seed ^ 0x0f0e_d0c1, x, z, 3.0);
-                if gaps > 0.3 && a < 2.0 * area && !blocked(x, z) {
-                    let key = pick(&keys.ford_stones, (d * 61.0) as usize);
-                    out.stones.push(Placed { key: key.to_owned(), x, y: g - 0.05, z, scale: 1.0, yaw: 360.0 * c });
-                }
-
-                continue;
-            }
-
-            // A reed bed: where the bed noise is over the threshold the amount sets, thinning over its edge.
-            if s.reeds > 0.0 && depth <= s.shallows && edge <= s.wet_bank && g - level <= 1.0 {
-                let n = noise(seed, x, z, BED_SIZE);
-                // On a ford, a few clumps only: its crossing stays open.
-                let threshold = if on_ford && edge < -2.0 { 1.0 - s.reeds * 0.3 } else { 1.0 - s.reeds };
-                let heart = ((n - threshold) / BED_EDGE).clamp(0.0, 1.0);
-                // Thinner up the bank, away from the water.
-                let wet = if edge <= 0.0 { 1.0 } else { 1.0 - edge / s.wet_bank };
-                if a < BED_DENSITY * area * heart * wet.max(0.0) {
-                    if !blocked(x, z) {
-                        // The bed's kind (by another noise, coarser), now and then another's.
-                        let kind = noise(seed ^ 0x2545_f491, x, z, BED_SIZE * 1.6);
-                        let k = if d < 0.85 { (kind * keys.reeds.len() as f32) as usize } else { (d * 97.0) as usize };
-                        let key = pick(&keys.reeds, k);
-                        out.reeds.push(Placed { key: key.to_owned(), x, y: g, z, scale: 0.85 + 0.4 * d, yaw: 360.0 * d });
-                    }
-
-                    continue;
-                }
-            }
-
-            // Lilies: a few patches out on the water.
-            if s.reeds > 0.0 && depth > 0.3 && depth <= LILY_DEPTH && edge < -1.0 {
-                let n = noise(seed ^ 0x7f4a_7c15, x, z, BED_SIZE * 0.7);
-                if n > 1.0 - s.reeds * 0.35 && a < 0.5 * area && !blocked(x, z) {
-                    let key = pick(&keys.lilies, (d * keys.lilies.len() as f32) as usize);
-                    out.reeds.push(Placed { key: key.to_owned(), x, y: level, z, scale: 0.8 + 0.4 * c, yaw: 360.0 * d });
-                    continue;
-                }
-            }
-
-            // Stones: along the waterline in runs, a bigger one now and then on the bank; none where units leave a ford.
-            if s.stones > 0.0 && !ford_bank {
-                let run = noise(seed ^ 0x1234_5678, x, z, STONE_RUN);
-                // Where the ground meets the water (as the ground has it, not the ribbon's edge).
-                let waterline = depth.abs() <= WATERLINE_HEIGHT && (-6.0..=WATERLINE).contains(&edge);
-                // The noise keeps near its middle: a run takes from about a third of the waterline (few) to all of it (thick).
-                let density = if waterline && run > 0.85 - s.stones * 0.7 { 2.0 } else { 0.0 };
-                if a > 1.0 - density * area && !blocked(x, z) {
-                    let key = pick(&keys.stones, (d * keys.stones.len() as f32) as usize);
-                    // Sunk a little: stones of a waterline lie in the mud.
-                    out.stones.push(Placed { key: key.to_owned(), x, y: g - 0.05, z, scale: 1.0, yaw: 360.0 * d });
-                } else if edge > WATERLINE && edge <= reach && g - level <= 1.5 && a > 1.0 - 0.02 * s.stones * area && !blocked(x, z) {
-                    let key = pick(&keys.bank_stones, (d * keys.bank_stones.len() as f32) as usize);
-                    out.stones.push(Placed { key: key.to_owned(), x, y: g - 0.1, z, scale: 1.0, yaw: 360.0 * d });
-                }
-            }
-        }
-    }
-
-    // A river's banks: decals over the seam, now and then a flat rock or a mound along them; not at a ford nor its clear banks.
-    if let Water::River { line, half, fords, .. } = water {
-        let length = line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f32>();
-        let mut along = BANK_STEP * 0.5;
-        let mut k = 0i64;
-        while along < length {
-            let s = &water.settings_at(along, s);
-            if let Some((p, dir, h)) = at_along(line, half, along) {
-                for side in [-1.0f32, 1.0] {
-                    let near_ford = fords.iter().any(|f| {
-                        let (s0, s1) = f.ends(f64::from(side));
-                        let margin = f64::from(FORD_BANK_MARGIN).max(f.length * 0.5);
-                        f64::from(along) >= s0 - margin && f64::from(along) <= s1 + margin
-                    });
-                    let [a, b, c, d] = cell_numbers(seed ^ 0x6c07_8965, k, if side < 0.0 { 1 } else { 2 });
-                    let yaw = -dir[1].atan2(dir[0]).to_degrees();
-                    if on_cliff(water, along, side, 0.0) {
-                        continue;
-                    }
-
-                    // Out from the middle line: past the water's edge a little (on the bank's top).
-                    let at = |off: f32| {
-                        let r = (h + off) * side;
-                        (p[0] - dir[1] * r, p[1] + dir[0] * r)
-                    };
-
-                    // The waterline (the seam of water and land, as the ground has it: the bank's profile meets the water short of the
-                    // ribbon's edge).
-                    // None where the ground is not under the water first (out from the middle) and over it then: no waterline there.
-                    let waterline = || {
-                        let (_, level, ..) = water.edge(p[0], p[1]);
-                        let mut wet = false;
-                        (0..=24).map(|i| -10.0 + 0.5 * i as f32).find(|&o| {
-                            let (x, z) = at(o);
-                            let dry = height(x, z) >= level;
-                            let found = dry && wet;
-                            wet |= !dry;
-                            found
-                        })
-                    };
-
-                    // The shore: muddy rocks over the waterline, a little into the water and onto the bank.
-                    // Not by a ford: its banks are where units step on and off it.
-                    if let (true, Some(wl)) = (s.decals > 0.0 && !near_ford && a < (s.decals * 2.0).min(1.0), waterline()) {
-                        // On the land side of the waterline, over its seam: near continuous along it (the reeds and stones stand on
-                        // it too; they hid sparse ones).
-                        let size = 5.0 + 3.0 * d;
-                        // From the waterline up the bank: the bed's meet it there.
-                        let (x, z) = at(wl + size * 0.5 + 0.3 * b);
-                        if !blocked(x, z) {
-                            let key = pick(&keys.shore_decals, (c * keys.shore_decals.len() as f32) as usize);
-                            out.decals.push(Placed {
-                                key: key.to_owned(),
-                                x,
-                                y: height(x, z),
-                                z,
-                                scale: size,
-                                yaw: yaw + 30.0 * (b - 0.5),
-                            });
-                        }
-                    }
-
-                    // The bed: clumps of mud and dirt under the water by its edge (seen through the shallows), a clump now and then.
-                    let [e1, e2, ..] = cell_numbers(seed ^ 0x1b87_3593, k, if side < 0.0 { 3 } else { 4 });
-                    if let (true, Some(wl)) = (s.bed_decals > 0.0 && !near_ford && e1 < s.bed_decals * 0.5, waterline()) {
-                        let (x, z) = at(wl - 2.0 - 1.5 * e2);
-                        clump(&mut out.decals, x, z, 2.5, (k, if side < 0.0 { 3 } else { 4 }), keys, height, blocked, seed);
-                    }
-
-                    if s.stones > 0.0 && !near_ford {
-                        let n = noise(seed ^ 0x2c1b_3c6d, along, side * 1000.0, 40.0);
-                        let (x, z) = at(2.0 + 2.0 * c);
-                        if n > 0.62 && b < 0.035 * s.stones && !keys.bank_rocks.is_empty() && !blocked(x, z) {
-                            out.bank_pieces.push(Placed {
-                                key: pick(&keys.bank_rocks, (c * 31.0) as usize).to_owned(),
-                                x,
-                                y: height(x, z) - 0.6,
-                                z,
-                                scale: 1.0,
-                                yaw,
-                            });
-                        } else if n < 0.3 && b > 1.0 - 0.02 * s.stones && !keys.bank_mounds.is_empty() && !blocked(x, z) {
-                            out.bank_pieces.push(Placed {
-                                key: pick(&keys.bank_mounds, (c * 31.0) as usize).to_owned(),
-                                x,
-                                y: height(x, z) - 1.2,
-                                z,
-                                scale: 1.0,
-                                yaw,
-                            });
-                        }
-                    }
-                }
-            }
-
-            // A ford's floor: clumps of mud and dirt over it (its water is shallow: the bed shows there most).
-            if s.bed_decals > 0.0
-                && let Some((p, dir, h)) = at_along(line, half, along)
-            {
-                let across = (-h + 3.0..h - 3.0).step_by_f32(6.0);
-                for (n, off) in across.into_iter().enumerate() {
-                    let [a, b, ..] = cell_numbers(seed ^ 0x3c6e_f372, k, 10 + n as i64);
-                    let off = off + 3.0 * (b - 0.5);
-                    let (x, z) = (p[0] - dir[1] * off, p[1] + dir[0] * off);
-                    let (_, _, al, u) = water.edge(x, z);
-                    let on_floor = fords.iter().any(|f| {
-                        let (s0, s1) = f.ends(f64::from(u));
-                        f64::from(al) >= s0 && f64::from(al) <= s1
-                    });
-                    if on_floor && a < s.bed_decals * 0.9 {
-                        clump(&mut out.decals, x, z, 3.5, (k, 10 + n as i64), keys, height, blocked, seed);
-                    }
-                }
-            }
-
-            along += BANK_STEP;
-            k += 1;
+    let (layers, layer_keys) = shore_layers(keys, s);
+    let amounts = |along: f32| {
+        let s = water.settings_at(along, s);
+        let mut a = FULL;
+        a[Group::Reeds as usize] = s.reeds;
+        a[Group::Stones as usize] = s.stones;
+        a[Group::Decals as usize] = s.decals;
+        a[Group::BedDecals as usize] = s.bed_decals;
+        a
+    };
+    let l = Lay { layers: &layers, keys: &layer_keys, seed, height, blocked, amounts: &amounts, reach, step: BANK_STEP };
+    let features = WaterFeatures { water, s, keys, height, blocked, seed, reach };
+    for item in lay(water, &features, &l) {
+        match item.bucket.as_str() {
+            "reeds" => out.reeds.push(item.placed),
+            "stones" => out.stones.push(item.placed),
+            "decals" => out.decals.push(item.placed),
+            _ => out.bank_pieces.push(item.placed),
         }
     }
 

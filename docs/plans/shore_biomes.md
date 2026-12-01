@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): steps 0, 1 and 2 built (1: `wce_tile::scatter`, outputs unchanged; 2: `wce_tile::layers`, biome areas laid by it) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-01): steps 0 to 3 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -97,11 +97,17 @@ with filters; full corpus runs only when the plan is done.
   properties hold (inside, on the ground, the edge band sparser and smaller, spacing, keep-off), and a place keeps its things when the
   area is blocked elsewhere. A 180 000 m² wood: 81 ms (release).
 
-### 3. Shores ported
+### 3. Shores ported (built)
 
-- `River shore` and `Lake shore` built-in presets from `shores.toml`, their layers set to today's constants. `shores::place` becomes: the
-  preset's layers over the water's region, then the river features.
-- **Gate**: step 0's hashes equal, and the real tiles' dumps identical. Anything that differs is a bug of the port, not a new look.
+- `shores::shore_layers`: the reeds, lilies, stones and bank stones (grid layers sharing the places, in that order) and the shore
+  decals, bed decal clumps, bank rocks and mounds (edge layers), from the table's keys. `Water` is a `Region` (its stations along a
+  river's line, both sides); `WaterFeatures` holds the rest: the grid's reach, the cliff banks' faces, the fords' end stones, banks
+  and floor clumps. The cliff pieces, rapids and ford splashes still follow in `place` as before. `shores::Placed` is
+  `placing::Placed`.
+- **Gate passed**: step 0's hashes and unrounded dumps equal; the real tiles' items equal; their exports equal layer by layer but
+  `WCE biomes` (`river_tile_gen` lays woods: the step 2 change, 158 items against 182, the same keys). `compare.sh` now splits the
+  exports by layer for that.
+- Not yet presets: the water still takes its layers from `shore_layers`; choosing a shore biome per water is steps 4 and 5.
 
 ### 4. One pipeline in the tile
 
