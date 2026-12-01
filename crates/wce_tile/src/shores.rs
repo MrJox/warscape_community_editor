@@ -998,9 +998,45 @@ pub fn shore_presets() -> Vec<crate::biomes::Biome> {
     };
     vec![
         biome(RIVER_SHORE, layers.clone(), SHORE_TEXTURE_REACH, vec![]),
-        biome(LAKE_SHORE, layers.clone(), SHORE_TEXTURE_REACH, vec![]),
+        biome(LAKE_SHORE, lake_layers(&layers), SHORE_TEXTURE_REACH, vec![]),
         biome(LAKE_BEACH, beach_layers(&layers), BEACH_REACH, vec![sand]),
     ]
+}
+
+/// A lake's layers, from a river's shore's ([`shore_layers`]): still water, so bigger reed beds standing deeper (to 1 m), many more and
+/// larger lily patches further out (to 2.5 m deep), about half the waterline's stones (no current washes its banks bare), half the
+/// muddy rock decals over the waterline and half again as many mud clumps under it.
+#[must_use]
+pub fn lake_layers(shore: &[Layer]) -> Vec<Layer> {
+    let mut out = shore.to_vec();
+    for l in &mut out {
+        match (l.name.as_str(), &mut l.place) {
+            ("reeds", Place::Grid(g)) => {
+                g.depth = Span::at_most(1.0);
+                if let Some(c) = &mut g.clump {
+                    c.size = BED_SIZE * 1.5;
+                }
+            }
+            ("lilies", Place::Grid(g)) => {
+                g.density = 0.8;
+                g.depth = Span::over(0.3, Some(2.5));
+                if let Some(c) = &mut g.clump {
+                    c.factor = 0.9;
+                    c.size = BED_SIZE * 1.2;
+                }
+            }
+            ("stones", Place::Grid(g)) => {
+                if let Some(c) = &mut g.clump {
+                    c.factor = 0.35;
+                }
+            }
+            ("shore decals", Place::Edge(e)) => e.chance.factor *= 0.5,
+            ("bed decals", Place::Edge(e)) => e.chance.factor *= 1.5,
+            _ => {}
+        }
+    }
+
+    out
 }
 
 /// How far from the water a beach's sand reaches (metres).
