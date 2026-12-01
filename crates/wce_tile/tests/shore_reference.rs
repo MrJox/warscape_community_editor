@@ -253,8 +253,10 @@ const REFERENCE: &[(&str, u64, [usize; 8])] = &[
     ("straight", 0xeb17_b0bd_9bb9_071a, [1298, 387, 0, 196, 3, 0, 35, 35]),
     ("straight_few", 0xbec4_96fc_d751_9295, [125, 68, 0, 64, 0, 0, 4, 4]),
     ("bent_ford_cliffs_bridge", 0xe0af_56b0_a73e_e3ae, [975, 386, 6, 135, 2, 14, 23, 23]),
-    ("lake", 0xf52f_7713_e347_49ab, [3205, 596, 0, 0, 0, 0, 0, 0]),
-    ("lake_bay", 0xa830_0112_4332_72c2, [3546, 1572, 0, 0, 0, 0, 0, 0]),
+    // The lakes since step 6 (2026-12-01): their banks walked as a river's (decals, rocks, mounds); before, 0xf52f_7713_e347_49ab and
+    // 0xa830_0112_4332_72c2 with no decals nor bank pieces.
+    ("lake", 0x4218_1e34_b154_9e19, [3205, 596, 0, 227, 4, 0, 0, 0]),
+    ("lake_bay", 0x1a61_a1f5_4a59_9cf2, [3546, 1572, 0, 347, 2, 0, 0, 0]),
 ];
 
 #[test]

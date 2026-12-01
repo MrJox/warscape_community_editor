@@ -1000,9 +1000,34 @@ impl Region for Water {
         Here { edge, level, along, across }
     }
 
-    /// A river's middle line every `step` metres from half a step in (none for a lake).
+    /// A river's middle line every `step` metres from half a step in; a lake's outline so, walked with its water on the right (out of it
+    /// to the left, the side its stations lay on).
     fn stations(&self, step: f32) -> Vec<Station> {
-        let Water::River { line, half, .. } = self else { return vec![] };
+        let (line, half) = match self {
+            Water::River { line, half, .. } => (line.clone(), half.clone()),
+            Water::Lake { outline, .. } => {
+                if outline.len() < 3 {
+                    return vec![];
+                }
+
+                // Counter-clockwise (x right, z up): its inside is on the left; walked the other way round. Closed.
+                let area2 = (0..outline.len())
+                    .map(|i| {
+                        let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+                        a[0] * b[1] - b[0] * a[1]
+                    })
+                    .sum::<f32>();
+                let mut line = outline.clone();
+                if area2 > 0.0 {
+                    line.reverse();
+                }
+
+                line.push(line[0]);
+                let half = vec![0.0; line.len()];
+                (line, half)
+            }
+        };
+        let (line, half) = (&line, &half);
         let length = line.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f32>();
         let mut out = vec![];
         let (mut along, mut k) = (step * 0.5, 0i64);
@@ -1445,6 +1470,43 @@ mod tests {
         // Some alone, some in clumps.
         let near = |a: &Placed| shore.rapids.iter().filter(|b| (a.x - b.x).hypot(a.z - b.z) < 12.0).count();
         assert!(shore.rapids.iter().any(|a| near(a) == 1) && shore.rapids.iter().any(|a| near(a) >= 3));
+    }
+
+    #[test]
+    fn a_lakes_banks_take_decals_and_rocks_along_its_outline_either_way_round() {
+        // A square lake 100 m a side, its water at 0; the ground meeting it at the outline, half a metre a metre, 2 m deep inside.
+        let square = vec![[50.0, 50.0], [150.0, 50.0], [150.0, 150.0], [50.0, 150.0]];
+        let g = |x: f32, z: f32| {
+            let d = (x - 100.0).abs().max((z - 100.0).abs()) - 50.0;
+            if d < -4.0 { -2.0 } else { d * 0.5 }
+        };
+        let keys = ShoreKeys { bank_rocks: vec!["rock_flat".into()], bank_mounds: vec!["mound".into()], ..ShoreKeys::default() };
+        let s = ShoreSettings::of(0.0, 0.85).with_decals(0.85, 0.85);
+        let edge = |x: f32, z: f32| (x - 100.0).abs().max((z - 100.0).abs()) - 50.0;
+        let mut counts = vec![];
+        for outline in [square.clone(), square.iter().rev().copied().collect::<Vec<_>>()] {
+            let w = Water::Lake { outline, water: 0.0 };
+            let shore = place(&w, &s, &keys, &g, &|_, _| false, 4);
+            let shore_decals = shore.decals.iter().filter(|d| keys.shore_decals.contains(&d.key)).collect::<Vec<_>>();
+            let bed_decals = shore.decals.iter().filter(|d| keys.bed_decals.contains(&d.key)).collect::<Vec<_>>();
+            assert!(shore_decals.len() > 40 && !bed_decals.is_empty(), "{} {}", shore_decals.len(), bed_decals.len());
+            // The waterline is at the outline (the ground meets the water there): the shore decals over it, up the bank (half their
+            // size, 2.5 .. 4 m, and a little more); the bed's clumps under the water.
+            for d in &shore_decals {
+                let e = edge(d.x, d.z);
+                assert!((0.0..=4.5).contains(&e), "a shore decal by the waterline: {e} at {d:?}");
+            }
+
+            for d in &bed_decals {
+                assert!(g(d.x, d.z) < 0.0, "a bed decal under the water: {d:?}");
+            }
+
+            assert!(shore.bank_pieces.iter().all(|p| edge(p.x, p.z) > 1.5), "rocks and mounds on the bank");
+            counts.push((shore_decals.len(), bed_decals.len()));
+        }
+
+        // Either way round: the same banks.
+        assert!(counts[0].0.abs_diff(counts[1].0) < counts[0].0 / 5, "{counts:?}");
     }
 
     #[test]
