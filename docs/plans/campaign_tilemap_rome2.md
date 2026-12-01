@@ -48,6 +48,12 @@ The game: the grand campaign as Rome, turn 1 (a save kept there for retakes), th
 Optional: weather (rain, storm) or a winter turn if one comes; one view on a smaller campaign (Caesar in Gaul). A, C and F first if time
 is short.
 
+Taken 2026-12-01 (`D:\renderdoc\camp_rome2_<name>_frame<N>.rdc`, Steam screenshots `Documents\214950_20261201*.png`): A 11535,
+C 12478, F1 14280, G 17829, E 20838, L1 26753, L2 29686, M 31604, S 35270, W 38939 (winter, turn 2, an army selected near Velathri).
+F was not taken: Rome 2's camera tilts with the zoom alone, and F1 already shows the horizon. On turn 1 every view away from Rome
+(G, E, L1, L2, M) is under the fog of war's clouds; their constants and G-buffers still read. Extracts:
+`%TEMP%\wce_scratch\campcmp\cap_r2<name>` (`rd_campaign_frame.py`, `campaign_frame`: 119 of 119 shaders named on A).
+
 ### 1. Reading the captures
 
 `rd_campaign_frame.py` on each (its key events are found by constant buffer names: check they hold on Rome 2's engine, which is a
@@ -103,4 +109,23 @@ quietly as the game does, with the version check saying which.
 
 ## Progress
 
-(Filled as the phases go.)
+- **The frame (capture A):** shadow cascades (one 4096 atlas), the terrain on the virtual texture (`rigidterrain` `vs41_geom` /
+  `ps30_geom_vtex`, then `ps30_terrain_to_gbuffer_ts` and a page-touch pass), decals, the custom meshes, rivers, `campaignborder`,
+  the models (`rigidstandard` `_shroud` variants), skinned figures, SSAO, the light, `battlefog`, the refraction copy, SSR, lakes
+  (`ps30_campaign_lake`), the sea (`ps30_campaign_high_water_quality`, one draw), the shroud plane, the fog of war's clouds as VFX
+  (`vfx_gaul_campaign_clouds_summer_light`), waves, the tone map, DOF, lens flares.
+- **World and lens:** the hex stretch holds (the terrain patches' instance z scale 1.1547 times x, 0.3339 a step). Near 1, far 500,
+  the vertical fov **1.2** rad (Attila's 1.4): `MapFacts::campaign_fov_mrad`. The camera tilts with the zoom (C 31.9 degrees, A 35.6,
+  F1 49.9); Rome 2's `campaign_variables` has no camera rows.
+- **Lighting:** `light_grid.xml` (fn 0x11791ea0 in Attila's DLL, the same lookup): the season's `width x height` files, bilinear at the
+  camera's eye, the grid's points at its cells' centres over the map's `.terry` extent (w x h cells of 0.33391: 678.5 x 481.2), row 0
+  north; the eye's z is the stretched world's and the bounds' is not. Blended as the spheres are (colour and scale apart). The sun colour
+  against the ten captures within 0.2 % (red, green), 2 % (blue); A's fog and ambient within 0.5 %.
+- **Sea:** Rome 2's own campaign water (forward; its inputs `campaign_water_lf_normal.dds`, `cloud_shade.dds` at world x z * 0.01 plus
+  the moving offset, the LF heights, the sky cube); the battle ocean it fell back to drew black cells and the sea bed.
+- **Settlements:** a sprawl row with a `building_level_key` only for a settlement with that building (Rome took the Aurelian sprawl);
+  Rome 2's major settlements by `building_instance_key` `rom_Settlement_Major` (walls again). The sprawl's footprints are projected
+  decals (`edge_<shape>_lvl<n>`, `*_underlay`) under the houses.
+- **Forests:** the tree list's last byte is the seasons mask; Rome 2's list holds every season's clumps.
+- **The faction list:** Rome 2's `FACTION_INFOS` has a text after the key; read as Attila's, its secession factions were playable and
+  the default faction (the borders were `rom_athens_secession`'s).

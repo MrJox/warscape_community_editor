@@ -206,10 +206,14 @@ impl Renderer {
                 // them too (RenderDoc 2026-11-15, Attila, wce_decal_test: a bridge and a house `REPLACE` 129, and at the decals' `EQUAL`
                 // 129 every pixel but the grass's 0x41 passes; docs/re/renderer.md). What keeps their upper parts clean is the decals'
                 // boxes, refitted to the ground (`wce_tile::decal_refit`). Trees and ropes were not in those frames: 1, as before.
+                // Rome 2's campaign frame draws its decals before any model, into the terrain's own targets that the resolve reads
+                // (RenderDoc, Rome 2's campaign capture A: `rigidprojecteddecal` at events 4064 - 4687, the resolve at 4708, the models
+                // from 6042): only the ground takes them. The sprawl pieces' footprint boxes (2.2 x 1.9 x 2.2 units, not refitted)
+                // painted their houses dark.
                 let decals = !matches!(
                     GBUFFER_PASSES[pass].0,
                     MeshKind::TreeBranch | MeshKind::TreeLeaf | MeshKind::TreeBillboard | MeshKind::Rope | MeshKind::CampaignVegetation
-                );
+                ) && !(self.camera.campaign && self.game == super::game::RenderGame::Rome2);
                 self.ctx.set_depth_stencil_state(
                     self.states.ds_gbuffer.as_ref(),
                     if decals { 1 | u32::from(super::DECAL_RECEIVER) } else { 1 },
