@@ -1,21 +1,32 @@
 //! A campaign map's lighting in the view as the game evaluates it (`wce_scene::campaign_lighting`): `environment_collection.xml`'s
-//! spheres and global lighting, each resolved for the view's season and climate stage, blended at the camera every frame.
+//! spheres and global lighting, each resolved for the view's season and climate stage, or (Rome 2) `light_grid.xml`'s season's files,
+//! blended at the camera every frame.
 
 use wce_editor::editor::Editor;
 use wce_formats::xml_doc::XmlDoc;
-use wce_scene::campaign_lighting::{EnvironmentCollection, read_collection, season_candidates};
+use wce_scene::campaign_lighting::{CAMPAIGN_Z_SCALE, EnvironmentCollection, LightGrid, read_collection, read_light_grid, season_candidates};
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_terrain_editor::document::TerryFrame;
 use wce_vfs::files::Files;
 
-/// The spheres' lightings read, and the weights last applied.
+/// Where the lightings come from.
+enum Source {
+    /// `environment_collection.xml` (Attila, TDD, Thrones).
+    Spheres(EnvironmentCollection),
+
+    /// `light_grid.xml` (Rome 2) over a map `bounds` `.terry` units across (its cells times their size).
+    Grid { grid: LightGrid, bounds: [f64; 2] },
+}
+
+/// The lightings read, and the weights last applied.
 pub(crate) struct CampaignLighting {
     /// What the editor's preview is named (no file: no document follows it).
     key: String,
-    collection: EnvironmentCollection,
+    source: Source,
     frame: TerryFrame,
 
-    /// The files read (resolved path, parameters); each sphere's and the global's index into it (none: no file found).
+    /// The files read (resolved path, parameters); each sphere's (or the grid's entries') and the global's index into it (none: no
+    /// file found).
     files: Vec<(String, EnvironmentParams)>,
     spheres: Vec<Option<usize>>,
     global: Option<usize>,
@@ -30,7 +41,7 @@ impl CampaignLighting {
         let collection = read_collection(&doc)?;
         let mut me = Self {
             key: format!("{dir}/environment_collection.xml"),
-            collection,
+            source: Source::Spheres(collection.clone()),
             frame,
             files: vec![],
             spheres: vec![],
@@ -47,8 +58,8 @@ impl CampaignLighting {
             me.files.push((path, read_environment(&doc)));
             Some(me.files.len() - 1)
         };
-        let names: Vec<String> = me.collection.spheres.iter().map(|s| s.lighting.clone()).collect();
-        let global = me.collection.global.clone();
+        let names: Vec<String> = collection.spheres.iter().map(|s| s.lighting.clone()).collect();
+        let global = collection.global.clone();
         let spheres: Vec<Option<usize>> = names.iter().map(|n| resolve(n)).collect();
         let global = resolve(&global);
         me.spheres = spheres;
@@ -56,9 +67,37 @@ impl CampaignLighting {
         (me.global.is_some() || me.spheres.iter().any(Option::is_some)).then_some(me)
     }
 
+    /// Rome 2's `light_grid.xml` in the map folder (`dir`) for season `season` (0 to 3), on a map `cells` (w, h) across. None: the folder
+    /// has no grid, or none of its files is found.
+    pub fn load_grid(files: &dyn Files, dir: &str, season: usize, frame: TerryFrame, cells: (u32, u32)) -> Option<Self> {
+        let doc = XmlDoc::parse(files.read(&format!("{dir}/light_grid.xml")).ok()?).ok()?;
+        let grid = read_light_grid(&doc)?;
+        let mut me = Self {
+            key: format!("{dir}/light_grid.xml"),
+            source: Source::Grid { grid: grid.clone(), bounds: [f64::from(cells.0) * frame.cell, f64::from(cells.1) * frame.cell] },
+            frame,
+            files: vec![],
+            spheres: vec![],
+            global: None,
+            last: vec![],
+        };
+        for path in grid.files(season) {
+            let k = match me.files.iter().position(|(p, _)| p == path) {
+                Some(k) => Some(k),
+                None => files.read(path).ok().and_then(|b| XmlDoc::parse(b).ok()).map(|doc| {
+                    me.files.push((path.clone(), read_environment(&doc)));
+                    me.files.len() - 1
+                }),
+            };
+            me.spheres.push(k);
+        }
+        me.spheres.iter().any(Option::is_some).then_some(me)
+    }
+
     /// The files the spheres and the global lighting resolved to, for the log.
     pub fn summary(&self) -> String {
-        let missing = self.spheres.iter().filter(|s| s.is_none()).count() + usize::from(self.global.is_none());
+        let grid = matches!(self.source, Source::Grid { .. });
+        let missing = self.spheres.iter().filter(|s| s.is_none()).count() + usize::from(self.global.is_none() && !grid);
         let names: Vec<String> = self
             .files
             .iter()
@@ -67,10 +106,16 @@ impl CampaignLighting {
                 if e.weather_definition.is_empty() { name.to_owned() } else { format!("{name} (weather {})", e.weather_definition) }
             })
             .collect();
+        let what = match &self.source {
+            Source::Spheres(c) => format!("{} spheres", c.spheres.len()),
+            Source::Grid { grid, .. } => format!("a {} x {} grid", grid.width, grid.height),
+        };
+        let global = match (grid, self.global) {
+            (true, _) => String::new(),
+            (false, g) => format!(", global {}", g.map_or("(missing)", |k| self.files[k].0.rsplit('/').next().unwrap_or(""))),
+        };
         format!(
-            "{} spheres, global {}; files {}{}",
-            self.collection.spheres.len(),
-            self.global.map_or("(missing)", |k| self.files[k].0.rsplit('/').next().unwrap_or("")),
+            "{what}{global}; files {}{}",
             names.join(", "),
             if missing > 0 { format!("; {missing} not found") } else { String::new() }
         )
@@ -94,10 +139,20 @@ impl CampaignLighting {
     }
 
     /// The weights at the camera's eye (`.terry` units: x and z through the frame, y by the frame's unit, ASSUMPTION) and the global's.
+    /// A grid's: its entries' (four of them not 0) at the eye in the game's world (z stretched), no global.
     pub fn weights(&self, e: &Editor) -> (Vec<f64>, f64) {
         let eye = e.viewport.camera().eye;
         let (x, z) = self.frame.from_frame(f64::from(eye.x), f64::from(eye.z));
-        self.collection.weights([x, f64::from(eye.y) * self.frame.unit, z])
+        match &self.source {
+            Source::Spheres(c) => c.weights([x, f64::from(eye.y) * self.frame.unit, z]),
+            Source::Grid { grid, bounds } => {
+                let mut w = vec![0.0; grid.width * grid.height];
+                for (k, x) in grid.weights([x, z * CAMPAIGN_Z_SCALE], *bounds) {
+                    w[k] += x;
+                }
+                (w, 0.0)
+            }
+        }
     }
 
     /// Lights the view at the camera, when the weights changed.

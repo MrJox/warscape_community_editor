@@ -1137,7 +1137,18 @@ impl TerrainTool {
                 return;
             }
 
-            // The chosen weather, else (a map without a collection: Rome 2's `light_grid.xml`, not read yet) the folder's season
+            // Rome 2's: `light_grid.xml`, the season's files blended bilinearly at the camera.
+            let cells = (d.placed.width, d.placed.height);
+            if self.weather.is_none()
+                && let Some(mut l) = crate::lighting::CampaignLighting::load_grid(&*files, &dir, season, frame, cells)
+            {
+                log::info(format!("terrain: the map's lighting grid ({})", l.summary()));
+                l.update(e);
+                self.lighting = Some(l);
+                return;
+            }
+
+            // The chosen weather, else (a map without a collection or a grid) the folder's season
             // lighting (`environment/summer.lighting`; ASSUMPTION: `default.environment` hazed the view), else the folder's
             // `default.environment`.
             let season_name = match self.season.as_str() {
