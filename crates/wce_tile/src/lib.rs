@@ -18,6 +18,7 @@ pub mod ground_type_field;
 pub mod ground_types;
 pub mod height_field;
 pub mod instance_templates;
+pub mod layers;
 pub mod link_checks;
 pub mod measure;
 pub mod new_instances;

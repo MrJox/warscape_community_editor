@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): steps 0 and 1 built (1: `wce_tile::scatter`, outputs unchanged) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-01): steps 0, 1 and 2 built (1: `wce_tile::scatter`, outputs unchanged; 2: `wce_tile::layers`, biome areas laid by it) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -84,12 +84,18 @@ with filters; full corpus runs only when the plan is done.
 - Left where they are: the editor's `lakes::inside` (f64, the lakes' own measures, not generated detail) and the other features' own
   hashes and noises (roads, height field, the vegetation brush): not this plan's, and moving them would risk their outputs.
 
-### 2. Layers and regions
+### 2. Layers and regions (built)
 
-- The `Layer` and `Region` types and one `lay(biome, region, ...)` generator with the grid pass and the edge walk.
-- Biomes read v1 files into layers; written as v2. The built-in biomes as layers.
-- Biome areas use `lay` (contents change once: accepted). Tests: the existing biome tests' properties (inside, on the ground, edge band
-  sparser and smaller, spacing, keep-off) still hold.
+- `wce_tile::layers`: `Layer` (grid or edge), `Region` (`Area`; the waters in step 3), `Features` (what is not a layer: a river's fords,
+  cliffs) and `lay`, the one generator: the shared places (salt 0: one thing a place, the first layer that lays takes it, the shores'
+  rule) and the layers drawing on their own, then the walk along the edge. Every shore rule is expressible with the same float
+  operations (thresholds, draws from either end of a place's number, thinning up the bank, the waterline search), checked by step 3.
+- **Changed from the plan**: the biome's plain fields (trees, undergrowth, rocks, densities, the edge band) stay as they are, so the
+  window is unchanged; they give its three standard layers (`Biome::standard_layers`). Layers of their own (the shore presets') are
+  not written to files until step 5, when the window edits them: until then the shore presets are made in code from `shores.toml`.
+- Biome areas are laid by `lay` (each standard layer on its own numbers): their contents changed once (accepted). The biome tests'
+  properties hold (inside, on the ground, the edge band sparser and smaller, spacing, keep-off), and a place keeps its things when the
+  area is blocked elsewhere. A 180 000 m² wood: 81 ms (release).
 
 ### 3. Shores ported
 

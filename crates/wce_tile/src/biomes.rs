@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 
 use wce_formats::xml_doc::XmlDoc;
 
+use crate::layers::{Area, Band, Draw, FULL, Grid, Group, Keys, Kind, Lay, Layer, Num, Pick, Place, Plain, Size, Span, Stand, lay};
 use crate::placing::Placed;
-use crate::scatter::Random;
 use crate::texture_rules::Rule;
 use crate::vegetation_sets::{SetEntry, VegetationSet};
 
@@ -412,9 +412,78 @@ pub struct Items {
     pub rocks: Vec<Placed>,
 }
 
-/// An area's trees, undergrowth and rocks (metres; `height` the ground there): by the biome's densities over its area, thinned and
-/// scaled through the edge band, the trees `tree_spacing` apart, none where `keep_off(x, z)` (a building, a road). The same seed gives the
-/// same result.
+impl Biome {
+    /// Its trees, undergrowth and rocks as layers (`crate::layers`), each drawing on its own: the trees sparser and smaller through the
+    /// edge band and `tree_spacing` apart, the undergrowth denser there and clear of the trees, the rocks even and 2 m apart.
+    #[must_use]
+    pub fn standard_layers(&self) -> Vec<Layer> {
+        let grid = |salt: u64, density: f32, band: Option<Band>, spacing: f32, size: (f32, f32), clear_of: Option<(String, f32)>| Grid {
+            salt,
+            draw: Draw::Low,
+            density,
+            by_amount: false,
+            edge: Span::under(0.0),
+            depth: Span::ANY,
+            over: Span::ANY,
+            clump: None,
+            thin: None,
+            band,
+            spacing,
+            pick: Pick::Weighted(Num::E),
+            size: Size { base: size.0, spread: size.1 - size.0, num: Num::F },
+            yaw: Num::G,
+            stand: Stand::Ground(0.0),
+            blocked_takes: false,
+            off_ford_banks: false,
+            clear_of,
+        };
+        let edge = self.edge.max(0.0);
+        let layer = |name: &str, kind: Kind, g: Grid| Layer {
+            name: name.to_owned(),
+            bucket: name.to_owned(),
+            kind,
+            group: Group::None,
+            place: Place::Grid(g),
+        };
+        vec![
+            layer(
+                "trees",
+                Kind::Vegetation,
+                grid(
+                    TREES_SALT,
+                    self.tree_density,
+                    Some(Band { width: edge, density: self.edge_tree_density.clamp(0.0, 1.0), scale: self.edge_tree_scale.max(0.05) }),
+                    self.tree_spacing,
+                    self.tree_scale,
+                    None,
+                ),
+            ),
+            layer(
+                "undergrowth",
+                Kind::Vegetation,
+                grid(
+                    UNDERGROWTH_SALT,
+                    self.undergrowth_density,
+                    Some(Band { width: edge, density: self.edge_undergrowth.max(0.0), scale: 1.0 }),
+                    0.0,
+                    self.undergrowth_scale,
+                    Some(("trees".to_owned(), 0.8)),
+                ),
+            ),
+            // Even, at scale 1 (the game ignores a building's scale).
+            layer("rocks", Kind::Building, grid(ROCKS_SALT, self.rock_density, None, 2.0, (1.0, 1.0), None)),
+        ]
+    }
+}
+
+/// The standard layers' salts.
+const TREES_SALT: u64 = 0x7472_6565_0000_0001;
+const UNDERGROWTH_SALT: u64 = 0x756e_6465_0000_0002;
+const ROCKS_SALT: u64 = 0x726f_636b_0000_0003;
+
+/// An area's trees, undergrowth and rocks (metres; `height` the ground there): its biome's standard layers over it
+/// ([`Biome::standard_layers`]), none where `keep_off(x, z)` (a building, a road). The same seed gives the same result, and a place keeps
+/// what it has when the area changes elsewhere.
 pub fn generate(
     biome: &Biome,
     sets: &Resolved,
@@ -428,86 +497,17 @@ pub fn generate(
         return out;
     }
 
-    let (mut x0, mut x1, mut z0, mut z1) = (f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::NEG_INFINITY);
-    for &(x, z) in poly {
-        (x0, x1, z0, z1) = (x0.min(x), x1.max(x), z0.min(z), z1.max(z));
+    let layers = biome.standard_layers();
+    let keys = [sets.trees.clone(), sets.undergrowth.clone(), sets.rocks.clone()].map(Keys::of_set);
+    let l = Lay { layers: &layers, keys: &keys, seed, height, blocked: keep_off, amounts: &|_| FULL, reach: 0.0, step: 4.0 };
+    for item in lay(&Area(poly), &Plain { outer: 0.0, inner: f32::NEG_INFINITY }, &l) {
+        match item.bucket.as_str() {
+            "trees" => out.trees.push(item.placed),
+            "undergrowth" => out.undergrowth.push(item.placed),
+            _ => out.rocks.push(item.placed),
+        }
     }
 
-    let area = polygon_area(poly);
-    let mut rnd = Random::new(seed);
-    let edge = biome.edge.max(0.0);
-    // How far in a point is, 0 at the boundary, 1 from the edge band's inner side; smoothly between.
-    let depth = |x: f32, z: f32| {
-        if edge <= 0.0 {
-            return 1.0;
-        }
-
-        let t = (boundary_distance(poly, x, z) / edge).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
-
-    // Darts over the bounding box: each kept where it lands inside, with the chance its place's density gives against the most there is.
-    let mut throw = |set: &VegetationSet,
-                     density: f32,
-                     peak: f32,
-                     factor: &dyn Fn(f32) -> f32,
-                     scale: (f32, f32),
-                     size: &dyn Fn(f32) -> f32,
-                     apart: f32,
-                     out: &mut Vec<Placed>| {
-        if set.entries.is_empty() || density <= 0.0 {
-            return;
-        }
-
-        let wanted = (area * density * peak).ceil() as usize;
-        let mut grid = std::collections::HashMap::<(i32, i32), Vec<usize>>::new();
-        let cell = apart.max(0.5);
-        let key = |x: f32, z: f32| ((x / cell).floor() as i32, (z / cell).floor() as i32);
-        for _ in 0..wanted * 3 {
-            let (x, z) = (lerp(x0, x1, rnd.unit()), lerp(z0, z1, rnd.unit()));
-            let (keep, pick, s, yaw) = (rnd.unit(), rnd.unit(), rnd.unit(), rnd.unit());
-            if !inside(poly, x, z) || keep_off(x, z) {
-                continue;
-            }
-
-            let t = depth(x, z);
-            if keep * peak >= factor(t) {
-                continue;
-            }
-
-            let (cx, cz) = key(x, z);
-            let near = |o: &Placed| (o.x - x).hypot(o.z - z) < apart;
-            if apart > 0.0
-                && (cx - 1..=cx + 1)
-                    .any(|gx| (cz - 1..=cz + 1).any(|gz| grid.get(&(gx, gz)).is_some_and(|v| v.iter().any(|&i| near(&out[i])))))
-            {
-                continue;
-            }
-
-            let Some(entry) = set.pick(pick) else { continue };
-            let (lo, hi) = entry.scale.unwrap_or(scale);
-            grid.entry((cx, cz)).or_default().push(out.len());
-            out.push(Placed { key: entry.key.clone(), x, y: height(x, z), z, scale: lerp(lo, hi, s) * size(t), yaw: yaw * 360.0 });
-            if out.len() >= (area * density * peak).round() as usize {
-                break;
-            }
-        }
-    };
-
-    // Trees: sparser and smaller at the edge.
-    let tree_factor = |t: f32| lerp(biome.edge_tree_density.clamp(0.0, 1.0), 1.0, t);
-    let tree_size = |t: f32| lerp(biome.edge_tree_scale.max(0.05), 1.0, t);
-    throw(&sets.trees, biome.tree_density, 1.0, &tree_factor, biome.tree_scale, &tree_size, biome.tree_spacing, &mut out.trees);
-
-    // Undergrowth: its density at the edge may be more than inside (the peak scales the darts).
-    let peak = biome.edge_undergrowth.max(1.0);
-    let under = |t: f32| lerp(biome.edge_undergrowth.max(0.0), 1.0, t);
-    throw(&sets.undergrowth, biome.undergrowth_density, peak, &under, biome.undergrowth_scale, &|_| 1.0, 0.0, &mut out.undergrowth);
-    out.undergrowth.retain(|u| !out.trees.iter().any(|t| (t.x - u.x).hypot(t.z - u.z) < 0.8));
-
-    // Rocks: even, at scale 1 (the game ignores a building's scale).
-    throw(&sets.rocks, biome.rock_density, 1.0, &|_| 1.0, (1.0, 1.0), &|_| 1.0, 2.0, &mut out.rocks);
     out
 }
 
