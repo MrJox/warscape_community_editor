@@ -83,8 +83,13 @@ impl Renderer {
             self.ctx.clear_render_target_view(rtv, [0.0; 4]);
         }
 
-        self.pass_sky_forward();
-        self.pass_clouds(env);
+        // A campaign map's base is black (RenderDoc, Rome 2's campaign capture A: the target the sea reads, a dim "default reflection"
+        // light and fog, then the screen-space reflection; 0.05 - 0.5 over the open sea): the mirrored sky (its cube 3 - 5) lit the
+        // whole sea.
+        if !self.camera.campaign {
+            self.pass_sky_forward();
+            self.pass_clouds(env);
+        }
         self.ctx.set_render_targets(&[], None);
         self.cloud_layer.dt = save_dt;
         std::mem::swap(&mut self.gbuffer, &mut self.reflection.gbuffer);
