@@ -24,6 +24,20 @@ pub const BASIN_ATTR: &str = "wce_lake_basin";
 /// ground as it is; missing: as its basin's depth says, the lakes made before it).
 pub const GROUND_ATTR: &str = "wce_lake_ground";
 
+/// A lake's cliff banks (docs/plans/shore_biomes.md, step 6): `none` (missing), `steep` (where its banks are: [`STEEP_RISE_M`]) or `all`
+/// (all round). With its height patch only (the ground is raised behind them).
+pub const CLIFFS_ATTR: &str = "wce_lake_cliffs";
+pub const LAKE_CLIFF_MODES: [&str; 3] = ["none", "steep", "all"];
+
+/// A steep bank: the ground [`STEEP_BEHIND_M`] out from the outline at least [`STEEP_RISE_M`] over the water (metres; the kit's lakes'
+/// shores are gentle, 0.04 .. 0.13 a metre, docs/re/water.md: none of theirs is), looked at every [`STEEP_STEP_M`] along it; steep
+/// stretches less than [`STEEP_GAP_M`] apart are one, shorter than [`STEEP_LEAST_M`] (a cliff piece) none.
+pub const STEEP_BEHIND_M: f64 = 12.0;
+pub const STEEP_RISE_M: f64 = 3.0;
+const STEEP_STEP_M: f64 = 2.0;
+const STEEP_GAP_M: f64 = 10.0;
+const STEEP_LEAST_M: f64 = 18.0;
+
 /// What a new lake's height patch is: its basin's depth (metres) and how far past its outline its shore is raised (metres).
 pub const DEFAULT_BASIN_M: f64 = 2.0;
 pub const LAKE_SHORE_M: f64 = 12.0;
@@ -112,6 +126,85 @@ fn outline_text(outline: &[Float3]) -> String {
 }
 
 impl super::Tile {
+    /// A lake's cliff banks' mode ([`CLIFFS_ATTR`]).
+    #[must_use]
+    pub fn lake_cliffs_mode(&self, e: usize) -> &'static str {
+        let v = self.tscene().get(e, CLIFFS_ATTR).unwrap_or_default();
+        LAKE_CLIFF_MODES.iter().copied().find(|m| *m == v.trim()).unwrap_or("none")
+    }
+
+    /// A lake's cliff banks along its outline's walk (`wce_tile::river_bed::lake_walk`): none without its height patch; all round; or
+    /// its steep banks, as the ground under its own layer has them (its cliffs' raised ground does not make more of them).
+    #[must_use]
+    pub fn lake_cliffs_on(&self, e: usize) -> Vec<wce_tile::river_bed::LakeCliff> {
+        use wce_tile::river_bed::{LakeCliff, lake_walk, walk_length};
+        let sc = self.tscene();
+        let basin = sc.get(e, BASIN_ATTR).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+        if !shapes_ground(sc.get(e, GROUND_ATTR).as_deref(), basin) {
+            return vec![];
+        }
+
+        match self.lake_cliffs_mode(e) {
+            "all" => return vec![LakeCliff::WHOLE],
+            "steep" => {}
+            _ => return vec![],
+        }
+
+        let Some(text) = sc.get(e, OUTLINE_ATTR) else { return vec![] };
+        let walk = lake_walk(&lake_outline(&text));
+        let length = walk_length(&walk);
+        if length <= 0.0 {
+            return vec![];
+        }
+
+        let water = f64::from(self.world_position(e).y);
+        let ground = self.ground_under_river_layer(sc.get(e, super::river_links::RIVER_ID_ATTR).and_then(|v| v.trim().parse().ok()));
+        // Steep or not every few metres along the walk (out of it: its left).
+        let n = (length / STEEP_STEP_M).ceil().max(1.0) as usize;
+        let mut steep = Vec::with_capacity(n);
+        let mut walked = 0.0;
+        let mut seg = 0;
+        for k in 0..n {
+            let along = length * k as f64 / n as f64;
+            while seg + 2 < walk.len() && walked + seg_len(&walk, seg) < along {
+                walked += seg_len(&walk, seg);
+                seg += 1;
+            }
+
+            let (a, b) = (walk[seg], walk[seg + 1]);
+            let l = seg_len(&walk, seg).max(1e-9);
+            let t = ((along - walked) / l).clamp(0.0, 1.0);
+            let (dx, dz) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
+            let (x, z) = (a[0] + (b[0] - a[0]) * t - dz * STEEP_BEHIND_M, a[1] + (b[1] - a[1]) * t + dx * STEEP_BEHIND_M);
+            steep.push(ground(x, z) - water >= STEEP_RISE_M);
+        }
+
+        steep_stretches(&steep, length)
+    }
+
+    /// The ground (metres) under a river's or a lake's own height layer (by its id), else the terrain as it is.
+    fn ground_under_river_layer(&self, id: Option<u32>) -> Box<dyn Fn(f64, f64) -> f64 + '_> {
+        let p = &self.project;
+        let stack = p.layers.as_ref().and_then(|l| l.height.as_ref());
+        let layer = stack.zip(id).and_then(|(s, id)| {
+            s.layers.iter().find(|l| super::river_beds::parse_owner(&l.owner).is_some_and(|o| o.id == id)).map(|l| l.id)
+        });
+        match (stack, p.height.as_ref()) {
+            (Some(s), Some(hf)) => {
+                let (mx, mz, border, unit) = (p.mpp_x(), p.mpp_z(), p.border_m(), self.unit());
+                let (w, h) = (hf.width(), hf.height());
+                Box::new(move |x: f64, z: f64| {
+                    let px = (((x + border) / mx).round().max(0.0) as u32).min(w.saturating_sub(1));
+                    let py = (((z + border) / mz).round().max(0.0) as u32).min(h.saturating_sub(1));
+                    let mut v = [0.0f32];
+                    s.below(layer.unwrap_or(u64::MAX), px, py, &mut v);
+                    f64::from(v[0]) / unit
+                })
+            }
+            _ => Box::new(move |x: f64, z: f64| f64::from(self.terrain_height(x as f32, z as f32))),
+        }
+    }
+
     /// Whether an element is a lake: a water plane with an outline.
     pub fn is_lake(&self, e: usize) -> bool {
         let sc = self.tscene();
@@ -309,5 +402,91 @@ mod tests {
         let poly = lake_outline("0,0;10,0;10,10;0,10");
         assert_eq!(poly.len(), 4);
         assert!(inside(&poly, 5.0, 5.0) && !inside(&poly, 11.0, 5.0));
+    }
+}
+
+/// A segment's length.
+fn seg_len(walk: &[[f64; 2]], i: usize) -> f64 {
+    (walk[i + 1][0] - walk[i][0]).hypot(walk[i + 1][1] - walk[i][1])
+}
+
+/// A closed walk's steep stretches (`steep`: looked at evenly round its `length`): runs of steep looks, joined across gaps shorter than
+/// [`STEEP_GAP_M`], the shorter than [`STEEP_LEAST_M`] left out; one across the walk's start wraps round; all of it: all round.
+fn steep_stretches(steep: &[bool], length: f64) -> Vec<wce_tile::river_bed::LakeCliff> {
+    use wce_tile::river_bed::LakeCliff;
+    let n = steep.len();
+    if n == 0 || !steep.iter().any(|&s| s) {
+        return vec![];
+    }
+
+    let step = length / n as f64;
+    if steep.iter().all(|&s| s) {
+        return vec![LakeCliff::WHOLE];
+    }
+
+    // Start at a look that is not steep: every run is then whole within one pass round.
+    let start = steep.iter().position(|&s| !s).unwrap_or(0);
+    let mut runs: Vec<(f64, f64)> = vec![];
+    let mut open: Option<usize> = None;
+    for k in 0..=n {
+        let i = (start + k) % n;
+        let s = k < n && steep[i];
+        match (s, open) {
+            (true, None) => open = Some(start + k),
+            (false, Some(o)) => {
+                runs.push((o as f64 * step, (start + k) as f64 * step));
+                open = None;
+            }
+            _ => {}
+        }
+    }
+
+    // Joined across short gaps (the last to the first round the start too).
+    let mut joined: Vec<(f64, f64)> = vec![];
+    for r in runs {
+        match joined.last_mut() {
+            Some(l) if r.0 - l.1 < STEEP_GAP_M => l.1 = r.1,
+            _ => joined.push(r),
+        }
+    }
+
+    if joined.len() > 1 {
+        let (first, last) = (joined[0], joined[joined.len() - 1]);
+        if first.0 + length - last.1 < STEEP_GAP_M {
+            joined.pop();
+            joined[0] = (last.0, first.1 + length);
+        }
+    }
+
+    joined
+        .into_iter()
+        .filter(|r| r.1 - r.0 >= STEEP_LEAST_M)
+        .map(|(a, b)| {
+            let from = a.rem_euclid(length);
+            LakeCliff { from, to: from + (b - a), whole: false }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod cliff_tests {
+    use super::*;
+
+    #[test]
+    fn steep_looks_make_stretches_joined_over_short_gaps_wrapping_round() {
+        // 100 looks round 200 m (2 m each).
+        let mut steep = vec![false; 100];
+        steep[15..20].iter_mut().for_each(|s| *s = true); // 10 m
+        steep[22..30].iter_mut().for_each(|s| *s = true); // 4 m on: joined
+        steep[50..55].iter_mut().for_each(|s| *s = true); // 10 m: too short
+        // (the stretch round the start ends 18 m short of the first: not joined to it)
+        steep[95..100].iter_mut().for_each(|s| *s = true); // round the start...
+        steep[0..6].iter_mut().for_each(|s| *s = true); // ...one, 22 m
+        let s = steep_stretches(&steep, 200.0);
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert!(s.iter().any(|c| (c.from - 30.0).abs() < 1e-9 && (c.to - 60.0).abs() < 1e-9), "{s:?}");
+        assert!(s.iter().any(|c| (c.from - 190.0).abs() < 1e-9 && (c.to - 212.0).abs() < 1e-9), "wraps: {s:?}");
+        assert_eq!(steep_stretches(&vec![true; 10], 50.0), vec![wce_tile::river_bed::LakeCliff::WHOLE]);
+        assert!(steep_stretches(&vec![false; 10], 50.0).is_empty());
     }
 }

@@ -73,13 +73,13 @@ pub(super) fn is_owner_of_river(owner: &str, id: u32) -> bool {
 
 /// A river layer's owner read: the river's id, the variation it was made for, its signature.
 #[derive(Clone, Debug, PartialEq)]
-struct Owner {
-    id: u32,
+pub(super) struct Owner {
+    pub(super) id: u32,
     variation: Option<String>,
     signature: u64,
 }
 
-fn parse_owner(owner: &str) -> Option<Owner> {
+pub(super) fn parse_owner(owner: &str) -> Option<Owner> {
     let (head, signature) = owner.strip_prefix(OWNER)?.split_once('#')?;
     let (id, variation) = match head.split_once('@') {
         Some((id, v)) => (id, Some(v.to_owned())),
@@ -90,7 +90,7 @@ fn parse_owner(owner: &str) -> Option<Owner> {
 }
 
 /// A river's attributes the Inspector shows as rows of their own (or not at all).
-pub(crate) const RIVER_ROW_ATTRS: [&str; 11] = [
+pub(crate) const RIVER_ROW_ATTRS: [&str; 12] = [
     RIVER_ID_ATTR,
     PATCH_ATTR,
     super::lakes::GROUND_ATTR,
@@ -102,6 +102,7 @@ pub(crate) const RIVER_ROW_ATTRS: [&str; 11] = [
     FORD_DEPTH_ATTR,
     super::lakes::OUTLINE_ATTR,
     super::lakes::BASIN_ATTR,
+    super::lakes::CLIFFS_ATTR,
 ];
 
 impl super::TileDocument {
@@ -190,6 +191,19 @@ impl super::TileDocument {
         ins.hint("How deep its basin is dug under the water inside its outline (metres), its sides at 30°; 0: its shore alone.");
         if ins.edit_float(super::lakes::BASIN_ATTR, "basin depth (m)", &mut b, 0.05, 0.0, 100.0) && (b - basin).abs() > 1e-5 {
             self.set_attribute(e, super::lakes::BASIN_ATTR, &wce_tile::ted_scene::format_number(f64::from(b)));
+        }
+
+        let mode = self.tile().lake_cliffs_mode(e);
+        let modes = super::lakes::LAKE_CLIFF_MODES;
+        let mut idx = modes.iter().position(|m| *m == mode).unwrap_or(0) as i32;
+        let before = idx;
+        let labels = ["none", "steep banks", "all round"].map(str::to_owned);
+        ins.hint(
+            "Cliff banks: rock faces standing in the water, the ground raised behind them. Steep banks: where the ground 12 m out \
+             stands 3 m or more over the water. All round: the whole shore.",
+        );
+        if ins.edit_choice(super::lakes::CLIFFS_ATTR, "cliff banks", &mut idx, &labels) && idx != before {
+            self.set_attribute(e, super::lakes::CLIFFS_ATTR, modes[idx.clamp(0, 2) as usize]);
         }
     }
 
@@ -387,8 +401,17 @@ fn signature_of(bed: &RiverBed, texture: Option<usize>) -> u64 {
     }
 
     if let Some(b) = &bed.basin {
-        for v in b.outline.iter().flatten().chain([&b.water, &b.depth, &b.rise]) {
+        for v in b.outline.iter().flatten().chain([&b.water, &b.depth, &b.rise, &b.vertical]) {
             v.to_bits().hash(&mut h);
+        }
+
+        // Its cliff banks (they raise the ground behind them).
+        for c in &b.cliffs {
+            for v in [c.from, c.to] {
+                v.to_bits().hash(&mut h);
+            }
+
+            c.whole.hash(&mut h);
         }
     }
 
@@ -514,7 +537,11 @@ impl Tile {
                 rise: BedSettings::DEFAULT_BANK_SLOPE.to_radians().tan() * unit,
                 shore: super::lakes::LAKE_SHORE_M,
                 rim: f64::from(super::lakes::LAKE_FREEBOARD_M) * unit,
-            };
+                cliffs: vec![],
+                walk: vec![],
+                vertical: unit,
+            }
+            .with_cliffs(self.lake_cliffs_on(e), unit);
             let bed = RiverBed { channel: None, joins: vec![], basin: Some(basin) };
             let texture = match sc.get(e, BED_TEXTURE_ATTR).as_deref().map(str::trim) {
                 Some("none") => None,

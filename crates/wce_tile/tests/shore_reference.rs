@@ -202,7 +202,7 @@ fn cases() -> Vec<Case> {
         .collect::<Vec<_>>();
     out.push(Case {
         name: "lake",
-        water: Water::Lake { outline: oval, water: -1.5 },
+        water: Water::Lake { outline: oval, water: -1.5, cliffs: vec![] },
         settings: thick(),
         ground: Box::new(|x, z| {
             let r = ((x - 150.0) / 70.0).hypot((z - 120.0) / 45.0);
@@ -219,7 +219,7 @@ fn cases() -> Vec<Case> {
     let (b2, level) = (bay.clone(), 2.0f32);
     out.push(Case {
         name: "lake_bay",
-        water: Water::Lake { outline: bay, water: level },
+        water: Water::Lake { outline: bay, water: level, cliffs: vec![] },
         settings: ShoreSettings::of(0.5, 0.5).with_decals(0.5, 0.5),
         ground: Box::new(move |x, z| {
             // Under the water inside by how far it is from the outline, rising outside it; a tilt across.

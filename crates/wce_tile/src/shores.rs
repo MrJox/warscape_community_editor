@@ -262,8 +262,8 @@ pub enum Water {
         stretches: Vec<ShoreStretch>,
     },
 
-    /// A lake: its outline (x, z) and its water's height.
-    Lake { outline: Vec<[f32; 2]>, water: f32 },
+    /// A lake: its outline (x, z), its water's height and its cliff banks (along its outline's walk, `crate::river_bed::lake_walk`).
+    Lake { outline: Vec<[f32; 2]>, water: f32, cliffs: Vec<crate::river_bed::LakeCliff> },
 }
 
 /// A stretch of a river (metres along its line) whose shore has its own settings (a river point's, from halfway to the point before to
@@ -351,7 +351,7 @@ impl Water {
                 best
             }
 
-            Water::Lake { outline, water } => {
+            Water::Lake { outline, water, .. } => {
                 let n = outline.len();
                 let (mut inside, mut near) = (false, f32::INFINITY);
                 for i in 0..n {
@@ -1103,6 +1103,7 @@ impl Region for Water {
 /// (nothing of the shore's at their face); the grid's reach (`reach` out of the water, 12 m into it but on a ford).
 struct WaterFeatures<'a> {
     water: &'a Water,
+    lake: Option<LakeCliffs>,
     s: &'a ShoreSettings,
     keys: &'a ShoreKeys,
     height: &'a dyn Fn(f32, f32) -> f32,
@@ -1114,6 +1115,61 @@ struct WaterFeatures<'a> {
 impl WaterFeatures<'_> {
     fn fords(&self) -> &[crate::river_bed::Ford] {
         if let Water::River { fords, .. } = self.water { fords } else { &[] }
+    }
+
+    /// Whether a place is on a lake's cliff bank, as a river's ([`on_cliff`]): within a stretch (2 m past its ends), from a few metres
+    /// out on the water up.
+    fn on_lake_cliff(&self, x: f32, z: f32, edge: f32) -> bool {
+        let Some((walk, length, cliffs)) = &self.lake else { return false };
+        if f64::from(edge) <= crate::river_bed::CLIFF_FOOT - crate::river_bed::CLIFF_FRONT_BAND {
+            return false;
+        }
+
+        let (along, _) = crate::river_bed::walk_place(walk, f64::from(x), f64::from(z));
+        cliffs.iter().any(|c| c.holds(along, *length, 2.0))
+    }
+}
+
+/// A lake's walk ([`crate::river_bed::lake_walk`]), its length and its cliff banks, when it has any.
+type LakeCliffs = (Vec<[f64; 2]>, f64, Vec<crate::river_bed::LakeCliff>);
+
+fn lake_cliffs(water: &Water) -> Option<LakeCliffs> {
+    let Water::Lake { outline, cliffs, .. } = water else { return None };
+    if cliffs.is_empty() {
+        return None;
+    }
+
+    let walk = crate::river_bed::lake_walk(&outline.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect::<Vec<_>>());
+    let length = crate::river_bed::walk_length(&walk);
+    Some((walk, length, cliffs.clone()))
+}
+
+/// A lake's cliff banks' pieces and end rocks, as a river's ([`cliff_pieces`], [`cliff_end_rocks`]) along its outline's walk: for each
+/// bank, the walk started halfway round from it (so that it lies within the walk, its ends where they are); all round, from anywhere,
+/// past both ends (no ramps, no end rocks).
+fn lake_cliff_pieces(out: &mut Shore, lake: &LakeCliffs, level: f32, keys: &ShoreKeys, height: &dyn Fn(f32, f32) -> f32, seed: u64) {
+    let (walk, length, cliffs) = lake;
+    for (n, c) in cliffs.iter().enumerate() {
+        let seed = seed ^ (n as u64).wrapping_mul(0x9e37_79b9);
+        let (start, bank) = if c.whole {
+            (
+                0.0,
+                crate::river_bed::CliffBank {
+                    from: -crate::river_bed::CLIFF_RAMP * 2.0,
+                    to: length + crate::river_bed::CLIFF_RAMP * 2.0,
+                    side: 1.0,
+                },
+            )
+        } else {
+            let span = (c.to - c.from).clamp(0.0, *length);
+            let start = c.from - (length - span) * 0.5;
+            (start, crate::river_bed::CliffBank { from: c.from - start, to: c.from - start + span, side: 1.0 })
+        };
+        let line = crate::river_bed::rotate_walk(walk, start).iter().map(|p| [p[0] as f32, p[1] as f32]).collect::<Vec<_>>();
+        let water = vec![level; line.len()];
+        let half = vec![0.0; line.len()];
+        out.cliffs.extend(cliff_pieces(&line, &water, &half, &bank, &keys.cliffs, seed));
+        out.bank_pieces.extend(cliff_end_rocks(&line, &water, &half, &bank, &keys.cliff_ends, height, seed));
     }
 }
 
@@ -1139,7 +1195,7 @@ impl Features for WaterFeatures<'_> {
         }
 
         // A cliff bank: its face stands at the water, nothing of the shore's under or over it.
-        if on_cliff(self.water, along, u, edge) {
+        if on_cliff(self.water, along, u, edge) || self.on_lake_cliff(c.x, c.z, edge) {
             return None;
         }
 
@@ -1186,7 +1242,9 @@ impl Features for WaterFeatures<'_> {
             let margin = f64::from(FORD_BANK_MARGIN).max(f.length * 0.5);
             f64::from(along) >= s0 - margin && f64::from(along) <= s1 + margin
         });
-        (!on_cliff(self.water, along, side, 0.0)).then_some(Flags { near_ford, ..Flags::default() })
+        let lake_cliff =
+            self.lake.as_ref().is_some_and(|(_, length, cliffs)| cliffs.iter().any(|c| c.holds(f64::from(along), *length, 2.0)));
+        (!on_cliff(self.water, along, side, 0.0) && !lake_cliff).then_some(Flags { near_ford, ..Flags::default() })
     }
 
     /// A ford's floor: clumps of mud and dirt over it (its water is shallow: the bed shows there most).
@@ -1257,7 +1315,7 @@ pub fn place_layers(
         a
     };
     let l = Lay { layers, keys: layer_keys, seed, height, blocked, amounts: &amounts, reach, step: BANK_STEP };
-    let features = WaterFeatures { water, s, keys, height, blocked, seed, reach };
+    let features = WaterFeatures { water, lake: lake_cliffs(water), s, keys, height, blocked, seed, reach };
     for item in lay(water, &features, &l) {
         match item.bucket.as_str() {
             "reeds" => out.reeds.push(item.placed),
@@ -1265,6 +1323,11 @@ pub fn place_layers(
             "decals" => out.decals.push(item.placed),
             _ => out.bank_pieces.push(item.placed),
         }
+    }
+
+    // A lake's cliff banks' pieces.
+    if let (Some(lake), Water::Lake { water: level, .. }) = (&features.lake, water) {
+        lake_cliff_pieces(&mut out, lake, *level, keys, height, seed);
     }
 
     // The cliff banks' pieces.
@@ -1536,7 +1599,7 @@ mod tests {
         let edge = |x: f32, z: f32| (x - 100.0).abs().max((z - 100.0).abs()) - 50.0;
         let mut counts = vec![];
         for outline in [square.clone(), square.iter().rev().copied().collect::<Vec<_>>()] {
-            let w = Water::Lake { outline, water: 0.0 };
+            let w = Water::Lake { outline, water: 0.0, cliffs: vec![] };
             let shore = place(&w, &s, &keys, &g, &|_, _| false, 4);
             let shore_decals = shore.decals.iter().filter(|d| keys.shore_decals.contains(&d.key)).collect::<Vec<_>>();
             let bed_decals = shore.decals.iter().filter(|d| keys.bed_decals.contains(&d.key)).collect::<Vec<_>>();
@@ -1558,6 +1621,48 @@ mod tests {
 
         // Either way round: the same banks.
         assert!(counts[0].0.abs_diff(counts[1].0) < counts[0].0 / 5, "{counts:?}");
+    }
+
+    #[test]
+    fn a_lakes_cliff_bank_lines_its_stretch_and_all_round_lines_all_of_it() {
+        use crate::river_bed::{CLIFF_PIECE_OUT, LakeCliff, lake_walk, walk_place};
+        // A square lake 100 m a side (counter-clockwise: walked the other way), its water at 0, the ground 2 m under it, 0.5 over.
+        let square = vec![[50.0, 50.0], [150.0, 50.0], [150.0, 150.0], [50.0, 150.0]];
+        let g = |x: f32, z: f32| if (x - 100.0).abs().max((z - 100.0).abs()) < 49.0 { -2.0 } else { 0.5 };
+        let keys = ShoreKeys { cliffs: vec!["cliff_a".into()], cliff_ends: vec!["end_a".into()], ..ShoreKeys::default() };
+        let walk = lake_walk(&square.iter().map(|p| [f64::from(p[0]), f64::from(p[1])]).collect::<Vec<_>>());
+        // The stretch of the side at z 50 (x 60 .. 140), wherever the walk has it.
+        let (a, _) = walk_place(&walk, 60.0, 50.0);
+        let (b, _) = walk_place(&walk, 140.0, 50.0);
+        let cliff = LakeCliff { from: a.min(b), to: a.max(b), whole: false };
+        let w = Water::Lake { outline: square.clone(), water: 0.0, cliffs: vec![cliff] };
+        let shore = place(&w, &ShoreSettings::of(0.85, 0.85), &keys, &g, &|_, _| false, 3);
+        assert!(shore.cliffs.len() >= 6, "{}", shore.cliffs.len());
+        for c in &shore.cliffs {
+            let p = &c.placed;
+            assert!(p.x > 55.0 && p.x < 145.0, "along its stretch: {p:?}");
+            assert!((p.z - (50.0 - CLIFF_PIECE_OUT as f32)).abs() < 0.5, "a few metres into the water: {p:?}");
+            // Its face (-z) to the water (+z here): turned half round.
+            assert!((p.yaw.rem_euclid(360.0) - 180.0).abs() < 1.0, "facing the water: {p:?}");
+        }
+
+        assert!(shore.bank_pieces.iter().any(|p| p.key == "end_a"), "rocks at its ends");
+        let reeds_there = shore.reeds.iter().filter(|r| r.x > 70.0 && r.x < 130.0 && r.z < 60.0).count();
+        assert_eq!(reeds_there, 0, "nothing of the shore's at its face");
+        assert!(shore.reeds.iter().any(|r| r.z > 140.0), "the other banks keep theirs");
+
+        let all = Water::Lake { outline: square, water: 0.0, cliffs: vec![LakeCliff::WHOLE] };
+        let shore = place(&all, &ShoreSettings::of(0.85, 0.85), &keys, &g, &|_, _| false, 3);
+        let sides = [
+            shore.cliffs.iter().any(|c| c.placed.z < 60.0),
+            shore.cliffs.iter().any(|c| c.placed.z > 140.0),
+            shore.cliffs.iter().any(|c| c.placed.x < 60.0),
+            shore.cliffs.iter().any(|c| c.placed.x > 140.0),
+        ];
+        assert!(sides.iter().all(|&s| s), "all round: {sides:?}");
+        assert!(shore.cliffs.iter().all(|c| c.up[1] > 0.999), "upright: no ends to lean down to");
+        assert!(!shore.bank_pieces.iter().any(|p| p.key == "end_a"), "no ends");
+        assert!(shore.reeds.is_empty(), "no shore under its faces: {}", shore.reeds.len());
     }
 
     #[test]
@@ -1671,7 +1776,7 @@ mod tests {
 
     #[test]
     fn a_lakes_shore_runs_round_its_outline() {
-        let w = Water::Lake { outline: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 60.0], [0.0, 60.0]], water: 0.0 };
+        let w = Water::Lake { outline: vec![[0.0, 0.0], [60.0, 0.0], [60.0, 60.0], [0.0, 60.0]], water: 0.0, cliffs: vec![] };
         // A bowl: 0.3 under the water a metre in from the outline, deeper further in, rising outside.
         let g = |x: f32, z: f32| {
             let e = x.min(60.0 - x).min(z).min(60.0 - z);
