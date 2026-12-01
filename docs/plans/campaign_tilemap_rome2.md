@@ -7,17 +7,15 @@ camera, compared pass by pass. Written 2026-12-01; the Attila plan's tools (the 
 
 Marks: **V** verified (data, disassembly, code), **H** hypothesis, to be checked.
 
-## Where it stands (2026-12-01)
+## Where it stands
 
-The map opens and draws with Attila's campaign path where it fits and Rome 2's battle renderer elsewhere. Known shortcuts:
-- The sea: Rome 2's battle ocean (`ocean.hlsl`, forward), the campaign water switched off for Rome 2 (`renderer/ocean.rs`, `campaign`).
-- The lighting: `light_grid.xml` is not read; the map takes `environment/<season>.lighting` (`wce_terrain_tool` `tool.rs`, the
-  lighting's fallback). No cubemap on Rome 2's campaign.
-- The world (z stretch), lens, camera limits, far ground, fog of war, shroud, borders, forests, settlements and armies: Attila's rules,
-  none checked on Rome 2.
-- Settlements: some sprawl models are missing from the packs; no aqueducts.
-- The campaign normal chunks: Rome 2 ships a campaign set and a battle set (`terrain/campaigns/main_rome_map/normals`); which one the
-  editor reads on the campaign map is not checked.
+2026-12-01, at the start: the map drew with Attila's campaign path where it fit and Rome 2's battle renderer elsewhere (the battle
+ocean, no `light_grid.xml`, Attila's rules for the rest, none checked on Rome 2).
+
+2026-12-02: captures A - W taken and read; at A's camera the frame lines up with the game's (lens, world, lighting, sea, Rome and its
+walls, forests by season, fog of war and its clouds, the sky in the fog, war borders), its colours within 3 - 13 % but for one land
+patch; done in detail under Progress, left under Open. Phases 1 - 3 and 5 - 7 are mostly done for A; 4 (ground), 8 (figures) and
+9 (weather) not compared; 10 not started.
 
 ## Phases
 
@@ -105,7 +103,27 @@ quietly as the game does, with the version check saying which.
 
 ## Open
 
-(Filled as the phases go.)
+Tools for what follows (2026-12-02): scripted runs only through `%TEMP%\wce_scratch\py\run_capped.ps1` (a job object, 20 GB); the
+scripts in `%TEMP%\wce_scratch\r2c` (`mk.py` writes one per capture camera: Rome's faction, the fog of war on, `wait_loaded`, 80
+frames, `gfx cloud_shade 0.55514,0.88579`, `gfx settled_exposure on`); an editor RenderDoc capture of A through
+`rd_capture_editor.py` (3.3 GB, 67 000 draws: read it with `rd_tonemap_inputs.py` / `rd_around_draw.py` / `rd_cb_range.py`, not the
+whole-frame reader).
+
+- **Brightness:** with the game's clouds A's HDR scene is 1.15 of the game's on land, 1.3 on the open sea before these fixes; the
+  final image within 3 - 13 % on the sea, the forests and the clouds, but one land patch south-east of Rome 34 % brighter. The G-buffer's
+  gloss (`gbuffer_channel_1.w`) is 0 in the editor where the game has 20 (ground) and 70 (forests).
+- **Trade routes:** Rome 2 colours them by the route's relation (capture A: the Etruscan League - Massilia route at war's (1, 0, 0),
+  17 draws of 96 indices) and draws them wider than Attila's 0.05; the editor's are Attila's yellow and thin (not seen in A). The
+  long red sea border across the Tyrrhenian (game A, top left) is missing.
+- **Fog of war:** figures inside it are drawn (the game hides what the player does not see); the shroud's clouds over the unexplored
+  land a little lighter than the game's.
+- **The coast past the rings:** north of Corsica (F1) the ground stands as land with a stepped edge where the game is under clouds;
+  not explained (the coast cells of land tiles are not it).
+- **Settlements:** Neapolis at F1 a dark blob; the sprawl's ground decals not compared; the slots' turns as Attila's (DEVIATION).
+- **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
+  the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`), the campaign normal
+  chunks, the camera limits (Rome 2's tilt follows the zoom: C 31.9, A 35.6, F1 49.9 degrees).
+- **Version 3 rigid models** (Phase 10): not started.
 
 ## Progress
 
@@ -129,3 +147,21 @@ quietly as the game does, with the version check saying which.
 - **Forests:** the tree list's last byte is the seasons mask; Rome 2's list holds every season's clumps.
 - **The faction list:** Rome 2's `FACTION_INFOS` has a text after the key; read as Attila's, its secession factions were playable and
   the default faction (the borders were `rom_athens_secession`'s).
+- **Memory (master too):** a campaign terrain's patch buffer was 257² vertices whatever its grid; Rome 2's far ground goes by tiles
+  (no blocks without the baked ground's pass), 124 000 terrains to the far plane: past the card's 24 GB and into the system's (93 GB).
+  The patch is its grid's side now (a power of two, at most 256): 10 GB for the whole run.
+- **Decals:** Rome 2's campaign draws them before any model, into the terrain's targets; the models take none (the sprawl's
+  footprints painted the houses dark).
+- **Fog of war:** the editor's texture against the game's `s_shroud` 98.5 % exact. The shroud plane's vertex shader reads the LF as
+  `s_low_res_height_map` through `lf_block_cb` around `camera_position`; its pixel shader takes `g_shroud_sun_colour` (the sun colour's
+  largest channel x (1.360, 1.4935, 1.781)), `g_shroud_alpha_multiplier` 0.5, the depth as `s_readable_depth_sampler`, one draw (Attila
+  two). The terrain resolve keeps the fog on a campaign map, with the campaign's detail, noise and slope. The models draw with the
+  `_shroud` variants (`ps30_gbuffer_shroud`, `ps30_gbuffer_alpha_test_shroud_fizzle_oblique_tris`).
+- **Sky and fog:** `battlefog`'s colour is mostly `s_sky` at the view ray clamped to the horizon. Rome 2's campaign sky cube ("Sky
+  Small CubeMap Only", 128) and environment cube (256) are the same in every capture (Rome, Egypt, winter); made by elevation from
+  capture A (DEVIATION: their source, the sky system's defaults, fn 0x11583560, not traced). The battle's sky generation over the
+  campaign's lighting files (no sky) made them black: the far land fogged black.
+- **Sea:** the reflection's base black on a campaign map (the game's 0.05 - 0.5; the mirrored sky lit the sea); `s_lf_height` a mask
+  the engine makes (0 over the Mediterranean), bound black (DEVIATION: its blobs at the map's edges); the light's cloud shade at the
+  campaign's scale 0.01 and w 0.998 (`gfx cloud_shade` sets a capture's offset).
+- **Stances:** Rome 2's startpos has `DIPLOMACY_MANAGER` / `DIPLOMACY_RELATIONSHIP` without the `OLD_`: war borders red again.
