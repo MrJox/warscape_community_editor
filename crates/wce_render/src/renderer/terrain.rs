@@ -142,9 +142,17 @@ pub const PATCH_CELLS: i32 = 64;
 /// near ring 3 000 draws a pass, CPU-bound on the draws alone).
 const CAMPAIGN_PATCH_CELLS: i32 = 256;
 
-/// The patch side a terrain's heights are cut into.
+/// The patch side a terrain's heights are cut into. A campaign terrain's is its grid's own (rounded up to a power of two: the pool keeps
+/// a 64 MB buffer per side), at most CAMPAIGN_PATCH_CELLS: a patch's buffer is (side + 1)² vertices whatever the grid, and at 256 every
+/// coarse tile (65 x 65) and piece of LF ground took 0.79 MB of video memory. Rome 2's campaign map, its far ground drawn by tiles,
+/// held 15 000 of them at Rome (11.5 GB) and 37 000 a view later, past the card's memory.
 fn patch_cells(t: &Terrain) -> i32 {
-    if t.material.as_ref().is_some_and(|m| m.campaign) { CAMPAIGN_PATCH_CELLS } else { PATCH_CELLS }
+    if t.material.as_ref().is_some_and(|m| m.campaign) {
+        let own = (t.nx.max(t.nz) - 1).max(1) as u32;
+        (own.next_power_of_two() as i32).min(CAMPAIGN_PATCH_CELLS)
+    } else {
+        PATCH_CELLS
+    }
 }
 
 /// The index format of a patch side's grid (16 bits while its vertices fit).
@@ -2044,6 +2052,47 @@ impl Renderer {
     }
 
     /// Brings the GPU materials and texture arrays up to date with the scene's terrains (dropping those no terrain uses).
+    /// The video memory the terrain materials and the caches hold (estimates, MB), for `mem`.
+    pub fn gpu_census(&self) -> String {
+        let mb = |b: u64| b / (1 << 20);
+        let tb = crate::texture::texture_bytes;
+        let mut maps = 0u64;
+        for g in self.terrain.mat.values() {
+            maps += [&g.blend, &g.index, &g.normal, &g.alpha].iter().map(|t| tb(t, 1)).sum::<u64>();
+        }
+        let arrays: u64 = self.terrain.arrays.values().map(|t| tb(t, 16)).sum();
+        let (tn, tbytes) = self.textures.census();
+        let (pool_bufs, pool_bytes) = {
+            let bufs = self.terrain.pool.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let n = bufs.iter().filter(|b| b.buffer.is_some()).count();
+            let bytes: u64 = bufs.iter().filter(|b| b.buffer.is_some()).map(|b| u64::from(b.slots) * ((b.cells + 1) * (b.cells + 1) * 12) as u64).sum();
+            (n, bytes)
+        };
+        let (mut patches, mut own_vb, mut own_bytes) = (0usize, 0usize, 0u64);
+        for g in self.terrain.hf.values() {
+            for p in &g.patches {
+                patches += 1;
+                if p.vb.is_some() && p.pooled.is_none() {
+                    own_vb += 1;
+                    own_bytes += ((g.cells + 1) * (g.cells + 1) * 12) as u64;
+                }
+            }
+        }
+        format!(
+            "gpu (estimates): height fields {} ({patches} patches; pool {pool_bufs} buffers {} MB; own buffers {own_vb} {} MB), terrain              materials {} (maps {} MB), texture arrays {} ({} MB), custom meshes {}, texture cache {} ({} MB)",
+            self.terrain.hf.len(),
+            mb(pool_bytes),
+            mb(own_bytes),
+            self.terrain.mat.len(),
+            mb(maps),
+            self.terrain.arrays.len(),
+            mb(arrays),
+            self.terrain.custom.len(),
+            tn,
+            mb(tbytes)
+        )
+    }
+
     fn update_terrain_materials(&mut self, ents: &[&wce_scene::render_scene::Entity]) {
         wce_prof!("terrain.update_materials");
         let ents = ents.to_vec();

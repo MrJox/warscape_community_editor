@@ -20,6 +20,28 @@ pub struct Texture {
     pub format: DXGI_FORMAT,
 }
 
+/// The video memory a texture of this size, format and mip count takes (an estimate for the census: block formats by their blocks,
+/// `layers` slices; formats not listed count 4 bytes a texel).
+pub fn texture_bytes(t: &Texture, layers: u32) -> u64 {
+    let (block, bytes) = match t.format {
+        DXGI_FORMAT_BC1_UNORM | DXGI_FORMAT_BC1_UNORM_SRGB | DXGI_FORMAT_BC4_UNORM => (4, 8),
+        DXGI_FORMAT_BC2_UNORM | DXGI_FORMAT_BC2_UNORM_SRGB | DXGI_FORMAT_BC3_UNORM | DXGI_FORMAT_BC3_UNORM_SRGB | DXGI_FORMAT_BC5_UNORM
+        | DXGI_FORMAT_BC7_UNORM | DXGI_FORMAT_BC7_UNORM_SRGB => (4, 16),
+        DXGI_FORMAT_R8_UNORM => (1, 1),
+        DXGI_FORMAT_R16_UNORM | DXGI_FORMAT_R16_FLOAT => (1, 2),
+        DXGI_FORMAT_R16G16B16A16_FLOAT | DXGI_FORMAT_R32G32_FLOAT => (1, 8),
+        DXGI_FORMAT_R32G32B32A32_FLOAT => (1, 16),
+        _ => (1, 4),
+    };
+    let (mut w, mut h, mut sum) = (u64::from(t.width.max(1)), u64::from(t.height.max(1)), 0u64);
+    for _ in 0..t.mips.max(1) {
+        sum += w.div_ceil(block) * h.div_ceil(block) * bytes;
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+    }
+    let faces = if t.cube { 6 } else { 1 };
+    sum * u64::from(layers.max(1)) * u64::from(t.depth.max(1)) * faces
+}
+
 const fn fourcc(s: &[u8; 4]) -> u32 {
     u32::from_le_bytes(*s)
 }

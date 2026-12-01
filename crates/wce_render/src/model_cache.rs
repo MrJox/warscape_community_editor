@@ -418,6 +418,22 @@ pub struct TextureCache {
 }
 
 impl TextureCache {
+    /// How many textures the cache holds and their estimated video memory (`texture::texture_bytes`).
+    pub fn census(&self) -> (usize, u64) {
+        let cache = self.inner.cache.lock().map(|c| c.values().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        let mut n = 0;
+        let mut bytes = 0;
+        for slot in cache {
+            if let Some(Some(t)) = slot.get()
+                && let Ok(t) = t.read()
+            {
+                n += 1;
+                bytes += crate::texture::texture_bytes(&t, 1);
+            }
+        }
+        (n, bytes)
+    }
+
     pub fn new(dev: &ID3D11Device, read: SharedReader) -> Self {
         let solid = |rgba| Arc::new(RwLock::new(make_solid_texture(dev, rgba)));
         Self {
