@@ -405,6 +405,8 @@ fn signature_of(bed: &RiverBed, texture: Option<usize>) -> u64 {
             v.to_bits().hash(&mut h);
         }
 
+        b.bank_paint.hash(&mut h);
+
         // Its cliff banks (they raise the ground behind them).
         for c in &b.cliffs {
             for v in [c.from, c.to] {
@@ -540,6 +542,9 @@ impl Tile {
                 cliffs: vec![],
                 walk: vec![],
                 vertical: unit,
+                // Its shore's texture rules paint its banks: its bed's texture stops at its water.
+                bank_paint: sc.get(e, super::shores::SHORES_ATTR).as_deref().map(str::trim) != Some("1")
+                    || self.shore_biome_of(e).rules.is_empty(),
             }
             .with_cliffs(self.lake_cliffs_on(e), unit);
             let bed = RiverBed { channel: None, joins: vec![], basin: Some(basin) };
