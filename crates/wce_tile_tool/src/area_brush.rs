@@ -64,6 +64,8 @@ impl TileTool {
     pub(crate) fn draft_paintable(&self) -> bool {
         self.draft.as_ref().is_some_and(|d| {
             paintable_kind(&d.kind, d.attrs.get("name").map(String::as_str), d.attrs.get("polygon_shape").map(String::as_str))
+                && (d.kind != "AI_HINT_POLYGON_INSTANCE"
+                    || wce_tile_editor::tile_document::ai_hint_closed(d.attrs.get("hint_type").map(String::as_str)))
         })
     }
 

@@ -42,8 +42,10 @@ impl Tile {
             return true;
         }
 
+        // An open line (an AI hint of a line type) has no area to paint.
         let sc = self.tscene();
         paintable_kind(sc.type_of(elem), sc.get(elem, "name").as_deref(), sc.get(elem, "polygon_shape").as_deref())
+            && sc.get(elem, "polygon_closed").is_none_or(|v| v != "0")
     }
 
     /// The polygons a stroke painting `kind` works on (shown ones; with `wce_biome` when `biome`, without it otherwise: a biome's brush
