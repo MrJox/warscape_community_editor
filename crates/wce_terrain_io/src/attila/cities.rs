@@ -464,12 +464,22 @@ pub struct DisplayTables {
     /// (sprawl piece type, level) -> (faction, subculture, culture, model id) rows (the same table's `sprawl_piece_type` rows).
     pub sprawl: HashMap<(String, u32), Vec<[String; 4]>>,
 
+    /// The sprawl rows that name a building level (`building_level_key`): they stand for the others only in a settlement holding that
+    /// building (Rome 2's `3c_rome_city_aurelian_walls_5`, 103 rows of `aurelian_sprawl_*`; Attila's 8 ruins rows). (sprawl piece type,
+    /// level) -> (building level, row).
+    pub sprawl_by_building: HashMap<(String, u32), Vec<(String, [String; 4])>>,
+
     /// model id -> model path (its normal state).
     pub models: HashMap<String, String>,
 
     /// The aqueducts by region (`campaign_settlement_display_aqueducts`), and the building levels with `has_aqueduct`.
     pub aqueducts: Vec<Aqueduct>,
     pub with_aqueduct: std::collections::HashSet<String>,
+
+    /// The building levels of a major settlement by the table (`building_levels.building_instance_key` `..._Settlement_Major`: Rome 2's
+    /// `<culture>_city_<n>` chains, `rom_Settlement_Major`, against its towns' and resource settlements' `rom_SettlementMinor`; Attila's
+    /// and Thrones' have none, their names say it: `is_major`).
+    pub majors: std::collections::HashSet<String>,
 }
 
 impl DisplayTables {
@@ -495,7 +505,12 @@ impl DisplayTables {
             // An abandoned settlement's pieces (Thrones' `wall_14_abandoned_generic_lvl_1`: ruins) are not a held one's: by faction and
             // culture as empty as the held one's row before them, the walls of every capital were ruins (capture V2: Aberffro).
             if !piece.is_empty() && !get(&r, "key").contains("abandoned") {
-                t.sprawl.entry((piece, get(&r, "sprawl_piece_level").parse().unwrap_or(0))).or_default().push(row.clone());
+                let at = (piece, get(&r, "sprawl_piece_level").parse().unwrap_or(0));
+                // A row for a building: Rome took Rome 2's Aurelian sprawl (the first of its culture's rows) for every Roman city.
+                match level.is_empty() {
+                    true => t.sprawl.entry(at).or_default().push(row.clone()),
+                    false => t.sprawl_by_building.entry(at).or_default().push((level.clone(), row.clone())),
+                }
             }
 
             if !level.is_empty() {
@@ -523,17 +538,31 @@ impl DisplayTables {
             });
         }
 
-        t.with_aqueduct = rows("building_levels_tables")
-            .into_iter()
-            .filter(|r| get(r, "has_aqueduct") == "true")
-            .map(|r| get(&r, "level_name"))
+        let levels = rows("building_levels_tables");
+        t.with_aqueduct = levels.iter().filter(|r| get(r, "has_aqueduct") == "true").map(|r| get(r, "level_name")).collect();
+        t.majors = levels
+            .iter()
+            .filter(|r| get(r, "building_instance_key").to_lowercase().ends_with("settlement_major"))
+            .map(|r| get(r, "level_name"))
             .collect();
         t
     }
 
-    /// The model of a building level for a faction: the row of its faction, else its subculture, else its culture, else for all.
-    pub fn sprawl_model(&self, piece: &str, level: u32, faction: &str) -> Option<&str> {
-        self.pick(self.sprawl.get(&(piece.to_owned(), level))?, faction)
+    /// A main slot's building of a major settlement: by its name (`is_major`) or by the table (`majors`; Rome 2's).
+    pub fn is_major(&self, building: &str) -> bool {
+        is_major(building) || self.majors.contains(building)
+    }
+
+    /// The model of a sprawl piece for a faction in a settlement holding `buildings`: the rows for one of its buildings first, then the
+    /// others; of those, the row of its faction, else its subculture, else its culture, else for all.
+    pub fn sprawl_model(&self, piece: &str, level: u32, faction: &str, buildings: &[&str]) -> Option<&str> {
+        let at = (piece.to_owned(), level);
+        let held: Vec<[String; 4]> = self
+            .sprawl_by_building
+            .get(&at)
+            .map(|rows| rows.iter().filter(|(b, _)| buildings.contains(&b.as_str())).map(|(_, r)| r.clone()).collect())
+            .unwrap_or_default();
+        (!held.is_empty()).then(|| self.pick(&held, faction)).flatten().or_else(|| self.pick(self.sprawl.get(&at)?, faction))
     }
 
     pub fn model(&self, building: &str, faction: &str) -> Option<&str> {
@@ -752,7 +781,8 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
             // by the step its slot was linked at, else 1); the building's tier plays no part. Not drawn: the cells the game's path
             // search between the slots adds (fn 0x10a4cfe0, not decoded; capture A: none to four a settlement).
             let faction = owner.clone();
-            let capital = kinds.iter().any(|(k, b, _)| k == "primary" && b.as_deref().is_some_and(is_major));
+            let held: Vec<&str> = kinds.iter().filter_map(|(_, b, _)| b.as_deref()).collect();
+            let capital = kinds.iter().any(|(k, b, _)| k == "primary" && b.as_deref().is_some_and(|b| tables.is_major(b)));
             // Per sprawl cell: the zones' slots, the map's road and river edges, their union.
             let mut cell_info: HashMap<(u16, u16), (i64, i64, i64, i64)> = HashMap::new();
             if let Some(blocks) = expansion.and_then(|d| child(d, "SPRAWL_BLOCK")) {
@@ -826,7 +856,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                     };
 
                     let cell = (c as u16, r as u16);
-                    let model = tables.sprawl_model(&piece, level, &faction).map(str::to_owned);
+                    let model = tables.sprawl_model(&piece, level, &faction, &held).map(str::to_owned);
                     cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell, world: centre(cell), piece, level, turn, model });
                 }
             }
@@ -844,7 +874,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 .map(|(i, _)| i)
                 .collect();
             for i in empty {
-                cities.slots[i].model = tables.sprawl_model("empty_slot", 1, &owner).map(str::to_owned);
+                cities.slots[i].model = tables.sprawl_model("empty_slot", 1, &owner, &held).map(str::to_owned);
             }
             let turns: Vec<(usize, u32)> = cities
                 .slots
@@ -869,7 +899,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 .iter()
                 .rev()
                 .take_while(|s| s.region == key)
-                .any(|s| s.index == 0 && s.building.as_deref().is_some_and(is_major));
+                .any(|s| s.index == 0 && s.building.as_deref().is_some_and(|b| tables.is_major(b)));
             let walks: Vec<Vec<(u16, u16)>> =
                 exp_slots.iter().filter(|s| ringed.contains(&s.index) && !s.walk.is_empty()).map(|s| s.walk.clone()).collect();
             let inside = |c: (u16, u16)| cell_info.get(&c).is_some_and(|i| (0..32).any(|k| i.0 & (1 << k) != 0 && ringed.contains(&k)));
@@ -917,8 +947,8 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         };
 
                         let model = tables
-                            .sprawl_model(&piece, level, &faction)
-                            .or_else(|| tables.sprawl_model(&piece.replacen(kind, "wall_", 1), level, &faction))
+                            .sprawl_model(&piece, level, &faction, &held)
+                            .or_else(|| tables.sprawl_model(&piece.replacen(kind, "wall_", 1), level, &faction, &held))
                             .map(str::to_owned);
                         cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell, world: centre(cell), piece, level, turn, model });
                     }
@@ -932,7 +962,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         let zone_mask = (0..6).filter(|&e| hex_neighbour(cell, e).is_some_and(inside)).fold(0u32, |m, e| m | (1 << e));
                         let turn = if zone_mask & (1 << ((d + 5) % 6)) == 0 { d } else { (d + 3) % 6 };
                         let (a, b) = (centre(cell), centre(next));
-                        let model = tables.sprawl_model("tower", level, &faction).map(str::to_owned);
+                        let model = tables.sprawl_model("tower", level, &faction, &held).map(str::to_owned);
                         cities.sprawl.push(SprawlPiece {
                             region: key.to_owned(),
                             cell,
@@ -951,7 +981,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                     let (shape, rot) = edge_piece((roads | wall) & 63);
                     p.piece = format!("sprawl_edge_{}", shape_digits(shape));
                     p.turn = rot;
-                    p.model = tables.sprawl_model(&p.piece, p.level, &faction).map(str::to_owned);
+                    p.model = tables.sprawl_model(&p.piece, p.level, &faction, &held).map(str::to_owned);
                 }
             }
         }

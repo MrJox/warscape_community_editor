@@ -33,7 +33,7 @@ fn main() {
             }
         }
 
-        let tex: Vec<String> = block.material().textures().iter().map(|t| t.path().clone()).collect();
+        let tex: Vec<String> = block.material().textures().iter().map(|t| format!("{:?} {}", t.tex_type(), t.path())).collect();
         if v.len() <= 32 {
             for p in v {
                 println!("   pos {:?} colour {:?} normal {:?}", p.position(), p.color(), p.normal());

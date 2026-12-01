@@ -8,11 +8,13 @@
 //! With them the campaign's forests, as the game draws them: `campaign_maps/<map>/display/trees/trees.campaign_tree_list` in the packs
 //! (BOB's; the kit has no source for it): u32 version (3), f32 bounds x0 z0 x1 z1 (the map: x east, z north, 678.5 x 556.1 on Attila's
 //! main map, not square to its cells), u32 models, per model a u16-length path and a u32 count of 15-byte trees (f32 x, y, z; u8 0 / 1,
-//! u8 0 .. 5, u8 15). Mapped by the bounds, all but 6 of 17 576 sampled trees stand on land (`campaign_tree_fit`; by the 0.32 a cell the
-//! `.terry` frame once took, a third in the sea or off the map). A tree stands at its y (the list's units, as a prop at its marker's y;
-//! 2026-11-16: on the ground instead, the rocks and cliff pieces sunk into the hills by their markers floated over them).
-//! ASSUMPTIONS: the second byte is the turn in sixths (its six values equally common); the first byte (1 on 5582) and the last (15: the
-//! seasons?) are not read.
+//! u8 0 .. 5, u8 seasons). Mapped by the bounds, all but 6 of 17 576 sampled trees stand on land (`campaign_tree_fit`; by the 0.32 a cell
+//! the `.terry` frame once took, a third in the sea or off the map). A tree stands at its y (the list's units, as a prop at its marker's
+//! y; 2026-11-16: on the ground instead, the rocks and cliff pieces sunk into the hills by their markers floated over them). The last
+//! byte is the seasons it shows in (spring 1, summer 2, autumn 4, winter 8): Attila's all 15; Rome 2's one list holds every season's
+//! clumps (its `autum_*` sets 4, the summer ones 3, `winter_*` and `snow_*` 8, palms and acacias 15; drawn all at once, the summer
+//! map showed autumn's and winter's trees among its own). ASSUMPTIONS: the second byte is the turn in sixths (its six values equally
+//! common); the first byte (1 on 5582) is not read.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -87,8 +89,9 @@ impl CampaignTrees {
             })
     }
 
-    /// The trees of a file on a map `w` x `h` cells; none for a file that does not read.
-    pub fn parse(b: &[u8], w: u32, h: u32) -> Option<Self> {
+    /// The trees of a file on a map `w` x `h` cells that show in a season (`season_bit`: spring 1, summer 2, autumn 4, winter 8); none
+    /// for a file that does not read.
+    pub fn parse(b: &[u8], w: u32, h: u32, season_bit: u32) -> Option<Self> {
         let u32_at = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
         let f32_at = |o: usize| u32_at(o).map(f32::from_bits);
         let (x1, z1) = (f32_at(12)?, f32_at(16)?);
@@ -105,6 +108,10 @@ impl CampaignTrees {
             at += 4;
             for k in 0..count {
                 let o = at + 15 * k;
+                if u32::from(*b.get(o + 14)?) & season_bit == 0 {
+                    continue;
+                }
+
                 let (x, z) = (f32_at(o)?, f32_at(o + 8)?);
                 trees.push((m as u16, x / x1 * w as f32, (1.0 - z / z1) * h as f32, *b.get(o + 13)?, f32_at(o + 4)?));
             }
@@ -328,8 +335,8 @@ pub struct PropModels {
     /// `.terry`); its props are not pickable.
     props: Option<(DocumentId, u64, Vec<Prop>)>,
 
-    /// The shown campaign's trees (its document; none: no list).
-    trees: Option<(DocumentId, Option<Arc<CampaignTrees>>)>,
+    /// The shown campaign's trees (its document and the season they were read for; none: no list).
+    trees: Option<(DocumentId, u32, Option<Arc<CampaignTrees>>)>,
 
     /// The shown campaign's settlements at its start (`wce_terrain_io::attila::cities`), read on a thread (the startpos and the db
     /// tables take seconds): none until they are, or when they can't be.
@@ -481,15 +488,15 @@ impl PropModels {
 
         let cities = self.cities.as_ref().and_then(|(_, c)| c.get().cloned().flatten());
 
-        if self.trees.as_ref().is_none_or(|(id, _)| *id != doc) {
+        if self.trees.as_ref().is_none_or(|(id, season, _)| *id != doc || *season != self.season_bit) {
             wce_foundation::wce_prof!("props.tree_list");
             let (_, name) = crate::tool::map_kind(&d.name);
             let list = e
                 .files()
                 .and_then(|f| f.read(&format!("campaign_maps/{name}/display/trees/trees.campaign_tree_list")).ok())
-                .and_then(|b| CampaignTrees::parse(&b, frame.map.width, frame.map.height))
+                .and_then(|b| CampaignTrees::parse(&b, frame.map.width, frame.map.height, self.season_bit))
                 .map(Arc::new);
-            self.trees = Some((doc, list));
+            self.trees = Some((doc, self.season_bit, list));
         }
 
         if self.props.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != key.1) {
@@ -663,7 +670,7 @@ impl PropModels {
         let mut trees_new: Vec<(u32, Float4x4, Payload)> = vec![];
         let mut trees_gone: Vec<u32> = vec![];
         let mut trees_all = again;
-        if let Some((_, Some(trees))) = &self.trees {
+        if let Some((_, _, Some(trees))) = &self.trees {
             let (cx, cy) = frame.cell_of(f64::from(cam.target.x), f64::from(cam.target.z));
             let rc = self.radius_cells as f32;
             let (a, b) = (frame.from_map.apply(0.0, 0.0), frame.from_map.apply(1.0, 0.0));
