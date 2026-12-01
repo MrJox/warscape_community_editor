@@ -306,13 +306,16 @@ pub enum Place {
     Edge(Edge),
 }
 
-/// A layer: its name, the list its things go to (`bucket`: the caller's), what they are, its keys (resolved: the caller's), its group.
+/// A layer: its name, the list its things go to (`bucket`: the caller's), what they are, its group, its keys.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
     pub name: String,
     pub bucket: String,
     pub kind: Kind,
     pub group: Group,
+
+    /// What it lays: a set by name, or keys of its own (resolved by the caller: [`Keys::of_props`]).
+    pub keys: crate::biomes::Props,
     pub place: Place,
 }
 
@@ -332,6 +335,12 @@ impl Keys {
     #[must_use]
     pub fn of_set(set: VegetationSet) -> Self {
         Self { list: set.entries.iter().map(|e| e.key.clone()).collect(), set }
+    }
+
+    /// A layer's keys: its set's among `sets`, or its own keys as a list (in their order, each once a time it is there).
+    #[must_use]
+    pub fn of_props(p: &crate::biomes::Props, sets: &[VegetationSet]) -> Self {
+        if p.set.is_empty() { Self::of_list(&p.keys) } else { Self::of_set(p.resolve(sets)) }
     }
 
     fn is_empty(&self) -> bool {
@@ -833,6 +842,376 @@ pub fn clump(
     }
 }
 
+// ---- Text (a biome file's `<layer>` elements; docs/plans/shore_biomes.md, step 5) ----
+
+/// A number as text, exactly (read back, the same `f32`).
+fn num_text(v: f32) -> String {
+    format!("{v}")
+}
+
+impl Num {
+    const NAMES: [&'static str; 8] = ["a", "b", "c", "d", "e", "f", "g", "h"];
+
+    fn text(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        const ALL: [Num; 8] = [Num::A, Num::B, Num::C, Num::D, Num::E, Num::F, Num::G, Num::H];
+        Self::NAMES.iter().position(|n| *n == s.trim()).map(|i| ALL[i])
+    }
+}
+
+impl Kind {
+    pub const NAMES: [&'static str; 4] = ["vegetation", "building", "decal", "vfx"];
+    const ALL: [Kind; 4] = [Kind::Vegetation, Kind::Building, Kind::Decal, Kind::Vfx];
+
+    #[must_use]
+    pub fn text(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::NAMES.iter().position(|n| *n == s.trim()).map(|i| Self::ALL[i])
+    }
+}
+
+impl Group {
+    pub const NAMES: [&'static str; GROUPS] = ["none", "reeds", "stones", "decals", "bed_decals"];
+    const ALL: [Group; GROUPS] = [Group::None, Group::Reeds, Group::Stones, Group::Decals, Group::BedDecals];
+
+    #[must_use]
+    pub fn text(self) -> &'static str {
+        Self::NAMES[self as usize]
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        Self::NAMES.iter().position(|n| *n == s.trim()).map(|i| Self::ALL[i])
+    }
+}
+
+impl Draw {
+    fn text(self) -> &'static str {
+        match self {
+            Draw::Low => "low",
+            Draw::High => "high",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        match s.trim() {
+            "low" => Some(Draw::Low),
+            "high" => Some(Draw::High),
+            _ => None,
+        }
+    }
+}
+
+impl Span {
+    /// `lo hi`: `-` for an open end, `(` before an excluded low end, `)` after an excluded high end.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let lo = self.lo.map_or_else(|| "-".to_owned(), |v| format!("{}{}", if self.lo_open { "(" } else { "" }, num_text(v)));
+        let hi = self.hi.map_or_else(|| "-".to_owned(), |v| format!("{}{}", num_text(v), if self.hi_open { ")" } else { "" }));
+        format!("{lo} {hi}")
+    }
+
+    #[must_use]
+    pub fn parse(s: &str) -> Option<Self> {
+        let mut p = s.split_whitespace();
+        let (lo, hi) = (p.next()?, p.next()?);
+        let mut out = Span::ANY;
+        if lo != "-" {
+            out.lo_open = lo.starts_with('(');
+            out.lo = Some(lo.trim_start_matches('(').parse().ok()?);
+        }
+
+        if hi != "-" {
+            out.hi_open = hi.ends_with(')');
+            out.hi = Some(hi.trim_end_matches(')').parse().ok()?);
+        }
+
+        Some(out)
+    }
+}
+
+impl Size {
+    fn text(&self) -> String {
+        format!("{} {} {}", num_text(self.base), num_text(self.spread), self.num.text())
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        let p = s.split_whitespace().collect::<Vec<_>>();
+        Some(Size { base: p.first()?.parse().ok()?, spread: p.get(1)?.parse().ok()?, num: Num::parse(p.get(2)?)? })
+    }
+}
+
+impl Pick {
+    fn text(&self) -> String {
+        match *self {
+            Pick::Index(n) => format!("index {}", n.text()),
+            Pick::Stride(n, s) => format!("stride {} {}", n.text(), num_text(s)),
+            Pick::Kinds { salt, size, keep, num, stride } => {
+                format!("kinds {salt:#x} {} {} {} {}", num_text(size), num_text(keep), num.text(), num_text(stride))
+            }
+            Pick::Weighted(n) => format!("weighted {}", n.text()),
+        }
+    }
+
+    fn parse(s: &str) -> Option<Self> {
+        let p = s.split_whitespace().collect::<Vec<_>>();
+        match *p.first()? {
+            "index" => Some(Pick::Index(Num::parse(p.get(1)?)?)),
+            "stride" => Some(Pick::Stride(Num::parse(p.get(1)?)?, p.get(2)?.parse().ok()?)),
+            "kinds" => Some(Pick::Kinds {
+                salt: hex(p.get(1)?)?,
+                size: p.get(2)?.parse().ok()?,
+                keep: p.get(3)?.parse().ok()?,
+                num: Num::parse(p.get(4)?)?,
+                stride: p.get(5)?.parse().ok()?,
+            }),
+            "weighted" => Some(Pick::Weighted(Num::parse(p.get(1)?)?)),
+            _ => None,
+        }
+    }
+}
+
+fn hex(s: &str) -> Option<u64> {
+    u64::from_str_radix(s.trim().trim_start_matches("0x"), 16).ok()
+}
+
+fn flag(b: bool) -> &'static str {
+    if b { "1" } else { "0" }
+}
+
+fn xml_escape(s: &str) -> String {
+    s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+impl Layer {
+    /// Its element's text (one line after `indent`).
+    #[must_use]
+    pub fn element_text(&self, indent: &str) -> String {
+        let mut a: Vec<(&str, String)> = vec![
+            ("name", self.name.clone()),
+            ("bucket", self.bucket.clone()),
+            ("kind", self.kind.text().to_owned()),
+            ("group", self.group.text().to_owned()),
+            ("keys", self.keys.text()),
+        ];
+        match &self.place {
+            Place::Grid(g) => {
+                a.push(("place", "grid".to_owned()));
+                a.push(("salt", format!("{:#x}", g.salt)));
+                a.push(("draw", g.draw.text().to_owned()));
+                a.push(("density", num_text(g.density)));
+                a.push(("by_amount", flag(g.by_amount).to_owned()));
+                a.push(("edge", g.edge.text()));
+                a.push(("depth", g.depth.text()));
+                a.push(("over", g.over.text()));
+                if let Some(c) = g.clump {
+                    let ford = c.ford.map_or(String::new(), |f| format!(" {}", num_text(f)));
+                    let t = format!(
+                        "{:#x} {} {} {} {}{ford}",
+                        c.salt,
+                        num_text(c.size),
+                        num_text(c.base),
+                        num_text(c.factor),
+                        num_text(c.soft)
+                    );
+                    a.push(("clump", t));
+                }
+
+                if let Some(t) = g.thin {
+                    a.push(("thin", num_text(t)));
+                }
+
+                if let Some(b) = g.band {
+                    a.push(("band", format!("{} {} {}", num_text(b.width), num_text(b.density), num_text(b.scale))));
+                }
+
+                a.push(("spacing", num_text(g.spacing)));
+                a.push(("pick", g.pick.text()));
+                a.push(("size", g.size.text()));
+                a.push(("yaw", g.yaw.text().to_owned()));
+                a.push((
+                    "stand",
+                    match g.stand {
+                        Stand::Ground(s) => format!("ground {}", num_text(s)),
+                        Stand::Water => "water".to_owned(),
+                    },
+                ));
+                a.push(("blocked_takes", flag(g.blocked_takes).to_owned()));
+                a.push(("off_ford_banks", flag(g.off_ford_banks).to_owned()));
+                if let Some((other, d)) = &g.clear_of {
+                    a.push(("clear_of", format!("{} {other}", num_text(*d))));
+                }
+            }
+
+            Place::Edge(e) => {
+                a.push(("place", "edge".to_owned()));
+                a.push(("salt", format!("{:#x}", e.salt)));
+                a.push(("ids", format!("{} {}", e.ids[0], e.ids[1])));
+                let c = &e.chance;
+                let cap = c.cap.map_or(String::new(), |v| format!(" {}", num_text(v)));
+                a.push(("chance", format!("{} {} {}{cap}", c.num.text(), c.draw.text(), num_text(c.factor))));
+                if let Some((salt, size, span)) = c.noise {
+                    a.push(("chance_noise", format!("{salt:#x} {} {}", num_text(size), span.text())));
+                }
+
+                let o = &e.offset;
+                a.push((
+                    "offset",
+                    format!(
+                        "{} {} {} {} {}",
+                        flag(o.waterline),
+                        num_text(o.base),
+                        num_text(o.size_frac),
+                        num_text(o.num_frac),
+                        o.num.text()
+                    ),
+                ));
+                a.push((
+                    "shape",
+                    match e.shape {
+                        Shape::Single { size, sink, turn } => {
+                            let turn = turn.map_or(String::new(), |(amp, n)| format!(" {} {}", num_text(amp), n.text()));
+                            format!("single {} {}{turn}", size.text(), num_text(sink))
+                        }
+                        Shape::Clump { radius } => format!("clump {}", num_text(radius)),
+                    },
+                ));
+                a.push(("pick", e.pick.text()));
+                a.push(("off_fords", flag(e.off_fords).to_owned()));
+            }
+        }
+
+        let attrs = a.iter().map(|(k, v)| format!("{k}=\"{}\"", xml_escape(v))).collect::<Vec<_>>().join(" ");
+        format!("{indent}<layer {attrs}/>\n")
+    }
+
+    /// A layer from its element's attributes (`get`); none when one it needs is missing or wrong.
+    #[must_use]
+    pub fn from_attrs(get: &dyn Fn(&str) -> Option<String>) -> Option<Self> {
+        let f = |k: &str| get(k).and_then(|v| v.trim().parse::<f32>().ok());
+        let span = |k: &str| get(k).map_or(Some(Span::ANY), |v| Span::parse(&v));
+        let place = match get("place")?.trim() {
+            "grid" => {
+                let clump = match get("clump") {
+                    Some(v) if !v.trim().is_empty() => {
+                        let p = v.split_whitespace().collect::<Vec<_>>();
+                        Some(Clump {
+                            salt: hex(p.first()?)?,
+                            size: p.get(1)?.parse().ok()?,
+                            base: p.get(2)?.parse().ok()?,
+                            factor: p.get(3)?.parse().ok()?,
+                            soft: p.get(4)?.parse().ok()?,
+                            ford: p.get(5).and_then(|v| v.parse().ok()),
+                        })
+                    }
+                    _ => None,
+                };
+                let band = get("band").and_then(|v| {
+                    let p = v.split_whitespace().map(str::parse::<f32>).collect::<Result<Vec<_>, _>>().ok()?;
+                    Some(Band { width: *p.first()?, density: *p.get(1)?, scale: *p.get(2)? })
+                });
+                let stand = match get("stand")?.trim() {
+                    "water" => Stand::Water,
+                    s => Stand::Ground(s.strip_prefix("ground")?.trim().parse().ok()?),
+                };
+                let clear_of = get("clear_of").and_then(|v| {
+                    let (d, name) = v.trim().split_once(' ')?;
+                    Some((name.to_owned(), d.parse().ok()?))
+                });
+                Place::Grid(Grid {
+                    salt: hex(&get("salt")?)?,
+                    draw: Draw::parse(&get("draw")?)?,
+                    density: f("density")?,
+                    by_amount: get("by_amount").as_deref().map(str::trim) == Some("1"),
+                    edge: span("edge")?,
+                    depth: span("depth")?,
+                    over: span("over")?,
+                    clump,
+                    thin: f("thin"),
+                    band,
+                    spacing: f("spacing").unwrap_or(0.0),
+                    pick: Pick::parse(&get("pick")?)?,
+                    size: Size::parse(&get("size")?)?,
+                    yaw: Num::parse(&get("yaw")?)?,
+                    stand,
+                    blocked_takes: get("blocked_takes").as_deref().map(str::trim) == Some("1"),
+                    off_ford_banks: get("off_ford_banks").as_deref().map(str::trim) == Some("1"),
+                    clear_of,
+                })
+            }
+
+            "edge" => {
+                let ids = get("ids")?.split_whitespace().map(str::parse::<i64>).collect::<Result<Vec<_>, _>>().ok()?;
+                let c = get("chance")?;
+                let c = c.split_whitespace().collect::<Vec<_>>();
+                let noise = match get("chance_noise") {
+                    Some(v) if !v.trim().is_empty() => {
+                        let p = v.split_whitespace().collect::<Vec<_>>();
+                        Some((hex(p.first()?)?, p.get(1)?.parse().ok()?, Span::parse(&p[2..].join(" "))?))
+                    }
+                    _ => None,
+                };
+                let chance = Chance {
+                    num: Num::parse(c.first()?)?,
+                    draw: Draw::parse(c.get(1)?)?,
+                    factor: c.get(2)?.parse().ok()?,
+                    cap: c.get(3).and_then(|v| v.parse().ok()),
+                    noise,
+                };
+                let o = get("offset")?;
+                let o = o.split_whitespace().collect::<Vec<_>>();
+                let offset = Offset {
+                    waterline: *o.first()? == "1",
+                    base: o.get(1)?.parse().ok()?,
+                    size_frac: o.get(2)?.parse().ok()?,
+                    num_frac: o.get(3)?.parse().ok()?,
+                    num: Num::parse(o.get(4)?)?,
+                };
+                let sh = get("shape")?;
+                let sh = sh.split_whitespace().collect::<Vec<_>>();
+                let shape = match *sh.first()? {
+                    "single" => Shape::Single {
+                        size: Size::parse(&sh.get(1..4)?.join(" "))?,
+                        sink: sh.get(4)?.parse().ok()?,
+                        turn: match (sh.get(5), sh.get(6)) {
+                            (Some(a), Some(n)) => Some((a.parse().ok()?, Num::parse(n)?)),
+                            _ => None,
+                        },
+                    },
+                    "clump" => Shape::Clump { radius: sh.get(1)?.parse().ok()? },
+                    _ => return None,
+                };
+                Place::Edge(Edge {
+                    salt: hex(&get("salt")?)?,
+                    ids: [*ids.first()?, *ids.get(1)?],
+                    chance,
+                    offset,
+                    shape,
+                    pick: Pick::parse(&get("pick")?)?,
+                    off_fords: get("off_fords").as_deref().map(str::trim) == Some("1"),
+                })
+            }
+
+            _ => return None,
+        };
+        Some(Layer {
+            name: get("name").unwrap_or_default(),
+            bucket: get("bucket").unwrap_or_default(),
+            kind: Kind::parse(&get("kind")?)?,
+            group: get("group").and_then(|g| Group::parse(&g)).unwrap_or_default(),
+            keys: crate::biomes::Props::parse(&get("keys").unwrap_or_default()),
+            place,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -843,6 +1222,7 @@ mod tests {
             bucket: "trees".into(),
             kind: Kind::Vegetation,
             group: Group::None,
+            keys: crate::biomes::Props::default(),
             place: Place::Grid(Grid {
                 salt: 0x7472_6565,
                 draw: Draw::Low,

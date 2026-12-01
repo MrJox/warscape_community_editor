@@ -156,17 +156,47 @@ impl Default for Rule {
 }
 
 /// An area a rule may be bound to: its polygon (metres from the map's corner, x and z) and its edge band (metres: the rule fades out
-/// over it towards the boundary).
+/// over it towards the boundary); or a band along a water (`water`: a shore biome's rules, docs/plans/shore_biomes.md), the rule
+/// fading out over `edge` metres to the band's outer side.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaMask {
     pub points: Vec<(f32, f32)>,
     pub edge: f32,
+    pub water: Option<WaterBand>,
+}
+
+/// A band along a water: the water (world metres), how far out from its edge the band reaches (metres), how far the map's corner is from
+/// the world's origin (the tile's border, metres), and the band's bounds (map metres: x0, z0, x1, z1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct WaterBand {
+    pub water: crate::shores::Water,
+    pub reach: f32,
+    pub border: f32,
+    pub bounds: [f32; 4],
+}
+
+impl WaterBand {
+    #[must_use]
+    pub fn new(water: crate::shores::Water, reach: f32, border: f32) -> Self {
+        let b = crate::layers::Region::bounds(&water, reach.max(0.0)).unwrap_or([0.0; 4]);
+        Self { water, reach, border, bounds: [b[0] + border, b[1] + border, b[2] + border, b[3] + border] }
+    }
 }
 
 impl AreaMask {
     /// 1 inside past the edge band, 0 outside, smoothly between.
     #[must_use]
     pub fn weight(&self, x: f32, z: f32) -> f64 {
+        if let Some(b) = &self.water {
+            let [x0, z0, x1, z1] = b.bounds;
+            if x < x0 || x > x1 || z < z0 || z > z1 {
+                return 0.0;
+            }
+
+            let d = crate::layers::Region::here(&b.water, x - b.border, z - b.border).edge;
+            return if self.edge <= 0.0 { f64::from(u8::from(d <= b.reach)) } else { smooth(f64::from((b.reach - d) / self.edge)) };
+        }
+
         if self.points.len() < 3 || !crate::placing::inside(&self.points, x, z) {
             return 0.0;
         }
@@ -1466,8 +1496,11 @@ mod tests {
 
     #[test]
     fn a_rule_bound_to_an_area_fades_out_at_its_edge() {
-        let f = field(64, |_, _| 0.0)
-            .with_areas(vec![AreaMask { points: vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 50.0)], edge: 8.0 }]);
+        let f = field(64, |_, _| 0.0).with_areas(vec![AreaMask {
+            points: vec![(10.0, 10.0), (50.0, 10.0), (50.0, 50.0), (10.0, 50.0)],
+            edge: 8.0,
+            water: None,
+        }]);
         let r = Rule { group: "forest".to_owned(), area: Some(0), ..Rule::default() };
         assert_eq!(r.weight(&f, 30.0, 30.0), 1.0, "inside past the edge band");
         assert_eq!(r.weight(&f, 5.0, 30.0), 0.0, "outside");
@@ -1545,6 +1578,26 @@ mod tests {
     }
 
     #[test]
+    fn a_band_along_a_water_holds_by_the_water_and_fades_out_past_it() {
+        // A river along x at z 50 (world), 10 m wide; the map's corner 4 m off; the band 6 m out, fading over 2.
+        let water = crate::shores::Water::River {
+            line: vec![[0.0, 50.0], [100.0, 50.0]],
+            water: vec![0.0, 0.0],
+            half: vec![5.0, 5.0],
+            fords: vec![],
+            cliffs: vec![],
+            stretches: vec![],
+        };
+        let m = AreaMask { points: vec![], edge: 2.0, water: Some(WaterBand::new(water, 6.0, 4.0)) };
+        let at = |z: f32| m.weight(54.0, z + 4.0);
+        assert_eq!(at(50.0), 1.0, "on the water");
+        assert_eq!(at(59.0), 1.0, "4 m out: inside, past the fade");
+        assert!((at(60.0) - 0.5).abs() < 1e-6, "5 m out: halfway");
+        assert_eq!(at(62.0), 0.0, "7 m out: outside");
+        assert_eq!(m.weight(54.0, 200.0), 0.0, "far");
+    }
+
+    #[test]
     fn what_changed_between_two_fields() {
         let a = field(32, |_, _| 0.0);
         assert_eq!(a.changed_area(&a.clone(), 3.0), None);
@@ -1554,7 +1607,7 @@ mod tests {
         assert_eq!(b.changed_area(&a, 3.0), Some([6.0, 16.0, 15.0, 25.0]));
 
         // An area drawn: its box; the main ground changed at one pixel: that pixel and one around.
-        let square = AreaMask { points: vec![(2.0, 2.0), (6.0, 2.0), (6.0, 5.0), (2.0, 5.0)], edge: 1.0 };
+        let square = AreaMask { points: vec![(2.0, 2.0), (6.0, 2.0), (6.0, 5.0), (2.0, 5.0)], edge: 1.0, water: None };
         assert_eq!(a.clone().with_areas(vec![square]).changed_area(&a, 3.0), Some([1.0, 1.0, 7.0, 6.0]));
         let mut share = vec![1.0; 32 * 32];
         let main = a.clone().with_main_ground(32, 32, (1.0, 1.0), share.clone());

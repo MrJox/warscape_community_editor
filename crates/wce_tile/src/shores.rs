@@ -15,6 +15,7 @@
 //! generator (`crate::layers`, docs/plans/shore_biomes.md); the fords, cliff banks and rapids are the river's own (`WaterFeatures`, and
 //! after the layers in [`place`]).
 
+use crate::biomes::Props;
 use crate::layers::{
     CELL, Cell, Chance, Clump, Draw, Edge, FULL, Features, Flags, Grid, Group, Here, Item, Keys, Kind, Lay, Layer, Num, Offset, Pick,
     Place, Region, Shape, Size, Span, Stand, Station, lay,
@@ -855,7 +856,7 @@ const BED_EDGE: f32 = 0.12;
 /// then walked along a river's banks: **shore decals** over the waterline, **bed decals** in clumps under the water by it, now and then a
 /// **bank rock** or a **mound** along the bank (none by a ford). Their buckets: `reeds`, `stones`, `decals`, `bank`.
 #[must_use]
-pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> (Vec<Layer>, Vec<Keys>) {
+pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> Vec<Layer> {
     let reach = s.wet_bank.max(WATERLINE).max(4.0);
     let grid = |draw: Draw, density: f32, edge: Span, depth: Span, over: Span| Grid {
         salt: 0,
@@ -877,11 +878,12 @@ pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> (Vec<Layer>, Vec<Key
         off_ford_banks: false,
         clear_of: None,
     };
-    let layer = |name: &str, bucket: &str, kind: Kind, group: Group, place: Place| Layer {
+    let layer = |name: &str, bucket: &str, kind: Kind, group: Group, keys: &[String], place: Place| Layer {
         name: name.to_owned(),
         bucket: bucket.to_owned(),
         kind,
         group,
+        keys: Props { set: String::new(), keys: keys.to_vec() },
         place,
     };
     let edge = |salt: u64, ids: [i64; 2], chance: Chance, offset: Offset, shape: Shape, pick: Pick| Edge {
@@ -952,29 +954,40 @@ pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> (Vec<Layer>, Vec<Key
         ..rocks.clone()
     };
 
-    let layers = vec![
-        layer("reeds", "reeds", Kind::Vegetation, Group::Reeds, Place::Grid(reeds)),
-        layer("lilies", "reeds", Kind::Vegetation, Group::Reeds, Place::Grid(lilies)),
-        layer("stones", "stones", Kind::Building, Group::Stones, Place::Grid(stones)),
-        layer("bank stones", "stones", Kind::Building, Group::Stones, Place::Grid(bank_stones)),
-        layer("shore decals", "decals", Kind::Decal, Group::Decals, Place::Edge(decals)),
-        layer("bed decals", "decals", Kind::Decal, Group::BedDecals, Place::Edge(bed)),
-        layer("bank rocks", "bank", Kind::Building, Group::Stones, Place::Edge(rocks)),
-        layer("mounds", "bank", Kind::Building, Group::Stones, Place::Edge(mounds)),
-    ];
-    let keys = [
-        &keys.reeds,
-        &keys.lilies,
-        &keys.stones,
-        &keys.bank_stones,
-        &keys.shore_decals,
-        &keys.bed_decals,
-        &keys.bank_rocks,
-        &keys.bank_mounds,
+    vec![
+        layer("reeds", "reeds", Kind::Vegetation, Group::Reeds, &keys.reeds, Place::Grid(reeds)),
+        layer("lilies", "reeds", Kind::Vegetation, Group::Reeds, &keys.lilies, Place::Grid(lilies)),
+        layer("stones", "stones", Kind::Building, Group::Stones, &keys.stones, Place::Grid(stones)),
+        layer("bank stones", "stones", Kind::Building, Group::Stones, &keys.bank_stones, Place::Grid(bank_stones)),
+        layer("shore decals", "decals", Kind::Decal, Group::Decals, &keys.shore_decals, Place::Edge(decals)),
+        layer("bed decals", "decals", Kind::Decal, Group::BedDecals, &keys.bed_decals, Place::Edge(bed)),
+        layer("bank rocks", "bank", Kind::Building, Group::Stones, &keys.bank_rocks, Place::Edge(rocks)),
+        layer("mounds", "bank", Kind::Building, Group::Stones, &keys.bank_mounds, Place::Edge(mounds)),
     ]
-    .map(|k| Keys::of_list(k))
-    .to_vec();
-    (layers, keys)
+}
+
+/// The built-in shore biomes' names: a river's and a lake's (a water without one of its own takes its kind's).
+pub const RIVER_SHORE: &str = "River shore";
+pub const LAKE_SHORE: &str = "Lake shore";
+
+/// How far from the water a built-in shore biome's texture rules reach (metres; the biome's `edge`).
+pub const SHORE_TEXTURE_REACH: f32 = 12.0;
+
+/// The built-in shore biomes, from the shores' table ([`keys`]): their layers [`shore_layers`] with the default reach.
+#[must_use]
+pub fn shore_presets() -> Vec<crate::biomes::Biome> {
+    let layers = shore_layers(keys(), &ShoreSettings::default());
+    [RIVER_SHORE, LAKE_SHORE]
+        .map(|name| crate::biomes::Biome {
+            name: name.to_owned(),
+            shore: true,
+            layers: layers.clone(),
+            tree_density: 0.0,
+            undergrowth_density: 0.0,
+            edge: SHORE_TEXTURE_REACH,
+            ..crate::biomes::Biome::default()
+        })
+        .to_vec()
 }
 
 impl Region for Water {
@@ -1138,9 +1151,26 @@ pub fn place(
     blocked: &dyn Fn(f32, f32) -> bool,
     seed: u64,
 ) -> Shore {
+    let layers = shore_layers(keys, s);
+    let layer_keys = layers.iter().map(|l| Keys::of_props(&l.keys, &[])).collect::<Vec<_>>();
+    place_layers(water, s, keys, &layers, &layer_keys, height, blocked, seed)
+}
+
+/// [`place`] with the shore's layers given (a shore biome's) and their keys (`layer_keys`, resolved: [`Keys::of_props`]); `keys`: the
+/// table's, for the river's own things (fords, cliffs, rapids).
+#[allow(clippy::too_many_arguments)]
+pub fn place_layers(
+    water: &Water,
+    s: &ShoreSettings,
+    keys: &ShoreKeys,
+    layers: &[Layer],
+    layer_keys: &[Keys],
+    height: &dyn Fn(f32, f32) -> f32,
+    blocked: &dyn Fn(f32, f32) -> bool,
+    seed: u64,
+) -> Shore {
     let mut out = Shore::default();
     let reach = s.wet_bank.max(WATERLINE).max(4.0);
-    let (layers, layer_keys) = shore_layers(keys, s);
     let amounts = |along: f32| {
         let s = water.settings_at(along, s);
         let mut a = FULL;
@@ -1150,7 +1180,7 @@ pub fn place(
         a[Group::BedDecals as usize] = s.bed_decals;
         a
     };
-    let l = Lay { layers: &layers, keys: &layer_keys, seed, height, blocked, amounts: &amounts, reach, step: BANK_STEP };
+    let l = Lay { layers, keys: layer_keys, seed, height, blocked, amounts: &amounts, reach, step: BANK_STEP };
     let features = WaterFeatures { water, s, keys, height, blocked, seed, reach };
     for item in lay(water, &features, &l) {
         match item.bucket.as_str() {

@@ -31,6 +31,9 @@ pub struct BiomesUi {
 
     /// The texture rule of the biome shown.
     pub rule: usize,
+
+    /// The layer of the shore biome shown (`shore_biome_ui.rs`).
+    pub layer: usize,
 }
 
 impl TileTool {
@@ -63,7 +66,8 @@ impl TileTool {
         if styled::inspector_header(
             &format!("{}  Biome (experimental)", icons::SHRUB),
             "Trees, undergrowth, rocks and a texture laid in areas. An area is a vegetation exclusion polygon: the game's own trees give way \
-             to the biome's there. Its contents are made again whenever it, its biome or the ground changes.",
+             to the biome's there. Its contents are made again whenever it, its biome or the ground changes. A shore biome is laid along \
+             a river's or a lake's water instead: given to the selected water.",
         ) {
             self.biomes.open = false;
             return;
@@ -72,6 +76,35 @@ impl TileTool {
         self.biome_preset_rows(e);
         let mut draft = self.biome_draft(e);
 
+        // A shore biome: given to a river or a lake, not drawn.
+        if draft.shore {
+            self.shore_lay_rows(e, &draft);
+        } else {
+            self.area_lay_rows(e, &draft);
+        }
+
+        gui::separator_text("Settings");
+        let row = styled::row("Show", "The plain choices, or every number");
+        if let Some(i) = styled::segmented("mode", &["Simple", "Advanced"], Some(usize::from(self.biomes.advanced)), row.width) {
+            self.biomes.advanced = i == 1;
+        }
+
+        let sets = self.vegetation_sets(e);
+        let swatches = self.ground_swatches(e);
+        let (groups, heights, no_water) = document(e)
+            .map(|d| (d.texture_group_slots(), crate::texture_rules_panel::tile_heights(d), d.tile().texture_rules_found_no_water()))
+            .unwrap_or((vec![], (0.0, 10.0), false));
+        let view =
+            RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced, unit: self.scene_unit, no_water };
+        let changed =
+            if draft.shore { self.shore_fields(e, &mut draft, &sets, &view) } else { self.biome_fields(e, &mut draft, &sets, &view) };
+        if changed {
+            self.biomes.draft = Some(draft.clone());
+        }
+    }
+
+    /// An area biome's "Lay it": Draw an area, Paint, the brush's radius, the selected area, the areas' counts.
+    fn area_lay_rows(&mut self, e: &mut Editor, draft: &Biome) {
         // Laying it first: the settings below are long.
         gui::separator_text("Lay it");
         let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
@@ -107,31 +140,13 @@ impl TileTool {
             }
         }
 
-        self.selected_area_rows(e, &draft);
+        self.selected_area_rows(e, draft);
 
         if let Some(d) = document(e) {
             let (trees, rocks) = d.tile().biome_item_counts();
             let areas = d.tile().biome_areas().len();
             gui::spacing();
             gui::text_disabled(&format!("{areas} area(s): {trees} tree(s) and plant(s), {rocks} rock(s)"));
-        }
-
-        gui::separator_text("Settings");
-        let row = styled::row("Show", "The plain choices, or every number");
-        if let Some(i) = styled::segmented("mode", &["Simple", "Advanced"], Some(usize::from(self.biomes.advanced)), row.width) {
-            self.biomes.advanced = i == 1;
-        }
-
-        let sets = self.vegetation_sets(e);
-        let swatches = self.ground_swatches(e);
-        let (groups, heights, no_water) = document(e)
-            .map(|d| (d.texture_group_slots(), crate::texture_rules_panel::tile_heights(d), d.tile().texture_rules_found_no_water()))
-            .unwrap_or((vec![], (0.0, 10.0), false));
-        let view =
-            RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced, unit: self.scene_unit, no_water };
-        let changed = self.biome_fields(e, &mut draft, &sets, &view);
-        if changed {
-            self.biomes.draft = Some(draft.clone());
         }
     }
 
@@ -143,6 +158,11 @@ impl TileTool {
         }
 
         let biome = self.biome_draft(e);
+        if biome.shore {
+            self.status = format!("'{}' is a shore biome: it is given to a river or a lake, not drawn", biome.name);
+            return;
+        }
+
         if let Some(d) = document(e) {
             d.adopt_biome(&biome);
         }
@@ -178,7 +198,11 @@ impl TileTool {
         gui::set_next_item_width((row.width - buttons).max(100.0));
         if gui::begin_combo("##biome", &shown) {
             for b in presets.iter() {
-                let text = if b.folder == BUILTIN_FOLDER { format!("{} (built in)", b.name) } else { label(b) };
+                let mut text = if b.folder == BUILTIN_FOLDER { format!("{} (built in)", b.name) } else { label(b) };
+                if b.shore {
+                    text = format!("{}  {text}", icons::WAVES);
+                }
+
                 if gui::selectable(&text, b.name == draft.name, 0) {
                     pick = Some(b.clone());
                 }
@@ -357,7 +381,7 @@ impl TileTool {
 }
 
 /// Whether two biomes have the same values (their files aside).
-fn same_values(a: &Biome, b: &Biome) -> bool {
+pub(crate) fn same_values(a: &Biome, b: &Biome) -> bool {
     Biome { folder: String::new(), path: None, ..a.clone() } == Biome { folder: String::new(), path: None, ..b.clone() }
 }
 
@@ -395,7 +419,7 @@ fn density_row(id: &str, label: &str, tip: &str, v: &mut f32, choices: &Choices,
 }
 
 /// A slider row of the advanced view.
-fn slider_row(id: &str, label: &str, tip: &str, v: &mut f32, lo: f32, hi: f32, format: &str) -> bool {
+pub(crate) fn slider_row(id: &str, label: &str, tip: &str, v: &mut f32, lo: f32, hi: f32, format: &str) -> bool {
     let row = styled::row(label, tip);
     gui::set_next_item_width(row.width);
     gui::slider_float(&format!("##{id}"), v, lo, hi, format)
@@ -403,7 +427,7 @@ fn slider_row(id: &str, label: &str, tip: &str, v: &mut f32, lo: f32, hi: f32, f
 
 /// [`slider_row`] of a length kept in the scene's units, shown in the game's metres (`lo`, `hi` in metres; `units.rs`).
 #[allow(clippy::too_many_arguments, reason = "slider_row's, and the unit")]
-fn metres_row(id: &str, label: &str, tip: &str, v: &mut f32, u: f32, lo: f32, hi: f32, format: &str) -> bool {
+pub(crate) fn metres_row(id: &str, label: &str, tip: &str, v: &mut f32, u: f32, lo: f32, hi: f32, format: &str) -> bool {
     let row = styled::row(label, tip);
     gui::set_next_item_width(row.width);
     crate::units::slider_m(&format!("##{id}"), v, u, lo, hi, format)
@@ -521,6 +545,20 @@ impl TileTool {
 
     /// What grows of one sort: a set (of its kind) or keys (picked from the game's, on lines of their own).
     fn props_row(&mut self, e: &mut Editor, label: &str, p: &mut Props, sets: &[VegetationSet], kind: SetKind) -> bool {
+        let what = if kind == SetKind::Building { "BUILDING_INSTANCE" } else { "VEGETATION_INSTANCE" };
+        self.props_row_of(e, label, p, sets, kind, what)
+    }
+
+    /// [`Self::props_row`] with the keys picked among an element type's (`what`: a decal's, an effect's too).
+    pub(crate) fn props_row_of(
+        &mut self,
+        e: &mut Editor,
+        label: &str,
+        p: &mut Props,
+        sets: &[VegetationSet],
+        kind: SetKind,
+        what: &str,
+    ) -> bool {
         let mut changed = false;
         gui::push_id(label);
         let row = styled::row(label, "A vegetation set of the projects, or keys of their own");
@@ -544,7 +582,6 @@ impl TileTool {
 
         if p.set.is_empty() {
             row.next_line();
-            let what = if kind == SetKind::Building { "BUILDING_INSTANCE" } else { "VEGETATION_INSTANCE" };
             changed |= self.key_list(e, label, what, &mut p.keys, row.width, "");
         }
 

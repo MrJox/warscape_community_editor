@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): steps 0 to 4 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-01): steps 0 to 4 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -124,12 +124,25 @@ with filters; full corpus runs only when the plan is done.
 - **Gate passed**: the real tiles' items and exports equal (the woods equal to step 2's, kept as `ref/gen_export_biomes_step2.ted`);
   the editor's and the tool's tests pass.
 
-### 5. The Inspector and the biomes window
+### 5. The Inspector and the biomes window (built)
 
-- A river's and a lake's Shores section: the shore preset (a choice of the shore biomes), then the amount rows as today.
-- The biomes window: shore presets in their own folder; a layer list in the advanced view (add, remove, reorder, each layer's fields);
-  the preset's texture rules bound to the water's band (`AreaMask` gains a band: a region and a range of distance to its edge).
-- Matches the styled panels (the biomes window's own look, `gui` wrappers, `theme` colours, Lucide icons).
+- **Model**: a biome has `shore` and `layers` (`<layer>` elements in its file, every field, numbers written exactly so a saved copy
+  lays the same; a biome of neither writes as before). Built-in *River shore* and *Lake shore* (`shores::shore_presets`, from the
+  table: the same layers as before, so the gate holds). A water's `wce_shore_biome` names its shore biome (missing: its kind's); the
+  shore job lays its layers (`shores::place_layers`), their keys resolved among the sets (`Keys::of_props`), and the water's signature
+  holds them.
+- **Inspector**: a river's or a lake's Shores section has a *shore biome* choice (the built-in ones and the tile's copies).
+- **Biomes window**: shore biomes are marked with waves in the list; for one, *Give the selected water this shore* (a changed one or a
+  preset becomes the tile's copy; a built-in one as it is stays the built-in one, following the table) replaces Draw and Paint (a
+  shore biome is never drawn as an area, nor offered in the Create panel). Simple: each layer's keys (decals' and effects' keys picked
+  among theirs). Advanced: the layer list (copy, remove, earlier, later) and the selected layer's name, keys, amount group, density,
+  zone (from the edge, depth, over the water), sizes, how it stands, clumps, spacing; an edge layer's chance, offset, size or radius.
+  The texture band (the biome's `edge`) and its texture rules.
+- **Texture rules along the water**: `AreaMask::water` (`WaterBand`): a shore biome's rules hold within its band of each water with
+  it, fading over the band's last half (4 m at most). Quickly nothing when no shore biome of the tile has rules.
+- `drop_unused_biomes` keeps the shore biomes the waters use. Script: `biomes window [simple | advanced] [preset]`.
+- Tests: a shore biome's text round trip, the water band's weights, a river laying the tile's shore biome it is given.
+- **Left for later**: layers of their own in area biomes (the window shows them for shore biomes only).
 
 ### 6. Lakes
 

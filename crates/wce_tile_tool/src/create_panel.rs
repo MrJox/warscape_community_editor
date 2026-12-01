@@ -485,8 +485,8 @@ impl TileTool {
             out.push(en);
         }
 
-        // The biomes (the built-in ones and the projects' presets), in the vegetation, to draw an area of.
-        for b in self.biome_presets(e).iter() {
+        // The biomes (the built-in ones and the projects' presets), in the vegetation, to draw an area of (not the shores': along waters).
+        for b in self.biome_presets(e).iter().filter(|b| !b.shore) {
             let mut en = entry(1, format!("biome: {}", b.name), Make::Biome { name: b.name.clone() }, "biome area forest wood grove");
             en.folder = "Biomes".to_owned();
             out.push(en);
