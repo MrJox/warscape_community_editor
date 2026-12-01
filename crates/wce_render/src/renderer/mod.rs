@@ -1324,6 +1324,11 @@ impl Renderer {
         self.draw_lists.meshes + self.draw_lists.terrain_meshes
     }
 
+    /// The cloud shade's offset (`g_cloud_shade_params.xy`, 0..1), which then moves on with the wind (scripts: a capture's clouds).
+    pub fn set_cloud_shade(&mut self, at: [f32; 2]) {
+        self.cloud_shade = [at[0].rem_euclid(1.0), at[1].rem_euclid(1.0)];
+    }
+
     pub fn draw_stats(&self) -> &DrawStats {
         &self.draw_stats
     }
