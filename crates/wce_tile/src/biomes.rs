@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 use wce_formats::xml_doc::XmlDoc;
 
 use crate::placing::Placed;
+use crate::scatter::Random;
 use crate::texture_rules::Rule;
 use crate::vegetation_sets::{SetEntry, VegetationSet};
 
@@ -401,26 +402,7 @@ pub fn scan_presets(root: &Path) -> Vec<Biome> {
     all
 }
 
-/// Whether a point is inside a polygon (x, z; closed implicitly).
-#[must_use]
-pub fn inside(poly: &[(f32, f32)], x: f32, z: f32) -> bool {
-    crate::placing::inside(poly, x, z)
-}
-
-/// Metres from a point to a polygon's boundary.
-#[must_use]
-pub fn boundary_distance(poly: &[(f32, f32)], x: f32, z: f32) -> f32 {
-    let n = poly.len();
-    (0..n)
-        .map(|i| {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            let (dx, dz) = (b.0 - a.0, b.1 - a.1);
-            let l2 = (dx * dx + dz * dz).max(1e-12);
-            let t = (((x - a.0) * dx + (z - a.1) * dz) / l2).clamp(0.0, 1.0);
-            (x - (a.0 + dx * t)).hypot(z - (a.1 + dz * t))
-        })
-        .fold(f32::INFINITY, f32::min)
-}
+pub use crate::scatter::{boundary_distance, inside};
 
 /// What an area holds.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -746,25 +728,6 @@ fn simplify(poly: &[(f32, f32)], tolerance: f32) -> Vec<(f32, f32)> {
     back.push(poly[0]);
     dp(&back, tolerance, &mut out);
     out
-}
-
-/// A small random sequence (xorshift, seeded through splitmix), as the ground coverage's.
-struct Random(u64);
-
-impl Random {
-    fn new(seed: u64) -> Self {
-        let mut z = seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-        Self((z ^ (z >> 31)) | 1)
-    }
-
-    fn unit(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 7;
-        self.0 ^= self.0 << 17;
-        (self.0 >> 40) as f32 / (1u64 << 24) as f32
-    }
 }
 
 /// The trees of a set by keys, each once (for tests and the caller's convenience).

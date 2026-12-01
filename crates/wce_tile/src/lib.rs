@@ -42,6 +42,7 @@ pub mod road_layout;
 pub mod road_pieces;
 pub mod road_route;
 pub mod roads;
+pub mod scatter;
 pub mod share;
 pub mod shores;
 pub mod sight;

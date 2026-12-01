@@ -80,21 +80,7 @@ pub struct Placed {
     pub yaw: f32,
 }
 
-/// Whether a point is inside a polygon (even-odd).
-pub fn inside(poly: &[(f32, f32)], x: f32, z: f32) -> bool {
-    let mut is = false;
-    let mut j = poly.len().wrapping_sub(1);
-    for i in 0..poly.len() {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.1 > z) != (b.1 > z) && x < (b.0 - a.0) * (z - a.1) / (b.1 - a.1) + a.0 {
-            is = !is;
-        }
-
-        j = i;
-    }
-
-    is
-}
+pub use crate::scatter::inside;
 
 #[cfg(test)]
 mod tests {
