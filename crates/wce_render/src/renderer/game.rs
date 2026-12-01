@@ -29,6 +29,13 @@ impl RenderGame {
         self == Self::Attila || kind == crate::model_cache::MeshKind::Standard
     }
 
+    /// Whether the game has the global snow normals (`SNOW_NORMALS`, `s_snow_normals`). Rome 2's packs have no
+    /// `commontextures/snow_normal.dds` and none of its pixel shaders binds a snow texture (its snow is a mask, `g_snow_mask`): nothing
+    /// asks for it there.
+    pub(crate) fn has_snow_normals(self) -> bool {
+        self == Self::Attila
+    }
+
     /// Whether the game has the campaign tree clumps' shaders (`rigidcampaignvegetation`, `MeshKind::CampaignVegetation`). Rome 2's
     /// packs have none (its campaign trees are `rigidcampaigntrees`, another vertex input, not drawn here): nothing asks for them there.
     pub(crate) fn has_campaign_vegetation(self) -> bool {
