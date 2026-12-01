@@ -148,8 +148,11 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         ok(r)
     });
 
-    c.add("mem", "mem [reset]", "the heap's live bytes and its peak (since the start or the last reset)", |_, a| {
-        let note = wce_foundation::heap::note();
+    c.add("mem", "mem [reset]", "the heap's live bytes and its peak (since the start or the last reset), and the renderer's video memory by kind", |e, a| {
+        let mut note = wce_foundation::heap::note();
+        if let Some(r) = e.renderer() {
+            note = format!("{note}; {}", r.gpu_census());
+        }
         if a.first().is_some_and(|v| v == "reset") {
             wce_foundation::heap::reset_peak();
         }
