@@ -155,7 +155,7 @@ impl Tile {
 
             let outline = super::lakes::lake_outline(&text).into_iter().map(|p| [p[0] as f32, p[1] as f32]).collect::<Vec<_>>();
             if outline.len() >= 3 {
-                let water = Water::Lake { outline, water: self.world_position(e).y };
+                let water = Water::Lake { outline, water: self.world_position(e).y, cliffs: self.lake_cliffs_on(e) };
                 out.push(ShoreWater {
                     elem: e,
                     water,

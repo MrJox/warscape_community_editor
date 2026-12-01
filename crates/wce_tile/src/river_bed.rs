@@ -706,9 +706,163 @@ pub struct Basin {
     /// The water plane's rectangle (x0, z0, x1, z1; empty: none): the shore holds over all of it outside the outline (water shows
     /// wherever the ground is under it), then fades over `shore` metres past it.
     pub plane: [f64; 4],
+
+    /// Its cliff banks (docs/plans/shore_biomes.md, step 6), along [`Self::walk`] ([`lake_walk`] of the outline: set them with
+    /// [`Self::with_cliffs`]), and the game's height units in a metre (the cliffs' heights are metres).
+    pub cliffs: Vec<LakeCliff>,
+    pub walk: Vec<[f64; 2]>,
+    pub vertical: f64,
+}
+
+/// A lake's cliff bank: a stretch of its outline as [`lake_walk`] walks it (metres along; `to` past the walk's length wraps round to its
+/// start), its face falling to the water over [`CLIFF_RAMP`] at its ends inside it; or all round (`whole`: no ends).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LakeCliff {
+    pub from: f64,
+    pub to: f64,
+    pub whole: bool,
+}
+
+impl LakeCliff {
+    /// All round.
+    pub const WHOLE: LakeCliff = LakeCliff { from: 0.0, to: 0.0, whole: true };
+
+    /// How much of its top its face stands at `along` the walk (of `length`; 0 .. 1).
+    #[must_use]
+    pub fn face(&self, along: f64, length: f64) -> f64 {
+        if self.whole {
+            return 1.0;
+        }
+
+        [along - length, along, along + length]
+            .iter()
+            .map(|&a| smooth(((a - self.from).min(self.to - a) / CLIFF_RAMP).clamp(0.0, 1.0)))
+            .fold(0.0, f64::max)
+    }
+
+    /// Whether `along` the walk (of `length`) is within the stretch or `margin` metres past its ends.
+    #[must_use]
+    pub fn holds(&self, along: f64, length: f64, margin: f64) -> bool {
+        self.whole || [along - length, along, along + length].iter().any(|&a| a >= self.from - margin && a <= self.to + margin)
+    }
+}
+
+/// A lake's outline walked with its water on the right (out of it to the left, as a river's left bank: [`CliffBank::side`] 1), closed
+/// (its first point again at the end); none for fewer than three points. The shores' stations walk it so (`crate::shores`).
+#[must_use]
+pub fn lake_walk(outline: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    if outline.len() < 3 {
+        return vec![];
+    }
+
+    // Counter-clockwise (x right, z up): its inside is on the left; walked the other way round.
+    let area2 = (0..outline.len())
+        .map(|i| {
+            let (a, b) = (outline[i], outline[(i + 1) % outline.len()]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f64>();
+    let mut walk = outline.to_vec();
+    if area2 > 0.0 {
+        walk.reverse();
+    }
+
+    walk.push(walk[0]);
+    walk
+}
+
+/// A walk's length (metres).
+#[must_use]
+pub fn walk_length(walk: &[[f64; 2]]) -> f64 {
+    walk.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
+}
+
+/// The place of a walk nearest a point: how far along it, and how far.
+#[must_use]
+pub fn walk_place(walk: &[[f64; 2]], x: f64, z: f64) -> (f64, f64) {
+    let (mut best, mut at, mut walked) = (f64::INFINITY, 0.0, 0.0);
+    for w in walk.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dz * dz;
+        let t = if l2 > 1e-12 { (((x - a[0]) * dx + (z - a[1]) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        let d = (x - a[0] - dx * t).hypot(z - a[1] - dz * t);
+        if d < best {
+            (best, at) = (d, walked + l2.sqrt() * t);
+        }
+
+        walked += l2.sqrt();
+    }
+
+    (at, best)
+}
+
+/// A closed walk started `at` metres along it (the same way round, closed again).
+#[must_use]
+pub fn rotate_walk(walk: &[[f64; 2]], at: f64) -> Vec<[f64; 2]> {
+    let length = walk_length(walk);
+    if walk.len() < 3 || length <= 0.0 {
+        return walk.to_vec();
+    }
+
+    let at = at.rem_euclid(length);
+    let mut walked = 0.0;
+    for i in 0..walk.len() - 1 {
+        let (a, b) = (walk[i], walk[i + 1]);
+        let l = (b[0] - a[0]).hypot(b[1] - a[1]);
+        if walked + l >= at && l > 1e-12 {
+            let t = (at - walked) / l;
+            let start = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            let mut out = vec![start];
+            out.extend_from_slice(&walk[i + 1..walk.len() - 1]);
+            out.extend_from_slice(&walk[..=i]);
+            out.push(start);
+            out.dedup_by(|p, q| (p[0] - q[0]).hypot(p[1] - q[1]) < 1e-9);
+            return out;
+        }
+
+        walked += l;
+    }
+
+    walk.to_vec()
 }
 
 impl Basin {
+    /// It with these cliff banks ([`LakeCliff`], along its outline's [`lake_walk`]) and the game's height units in a metre.
+    #[must_use]
+    pub fn with_cliffs(self, cliffs: Vec<LakeCliff>, vertical: f64) -> Self {
+        let walk = if cliffs.is_empty() { vec![] } else { lake_walk(&self.outline) };
+        Self { cliffs, walk, vertical, ..self }
+    }
+
+    /// What its cliff banks do to the ground at a place, as a river's ([`CliffBank::rise_and_hold_at`], [`CliffBank::front_at`]): the
+    /// height they raise it to (the game's units; minus infinity where none) and how much of it holds, and how much the bank in front
+    /// of a face is cut under the water. None where no cliff reaches.
+    #[must_use]
+    pub fn cliff_cell(&self, x: f64, z: f64) -> Option<(f64, f64, f64)> {
+        if self.cliffs.is_empty() || self.walk.len() < 2 {
+            return None;
+        }
+
+        let (along, near) = walk_place(&self.walk, x, z);
+        if near > CLIFF_REACH + 1.0 {
+            return None;
+        }
+
+        let (inside, _) = self.place(x, z)?;
+        let past = if inside { -near } else { near };
+        let length = walk_length(&self.walk);
+        let share = self.cliffs.iter().map(|c| c.face(along, length)).fold(0.0, f64::max);
+        if share <= 0.0 {
+            return None;
+        }
+
+        let (rise, hold) = CliffBank::rise_and_hold_at(past, share);
+        let cliff = if hold > 0.0 { self.water + CLIFF_TOP * self.vertical * rise } else { f64::NEG_INFINITY };
+        let front = CliffBank::front_at(past, share);
+        (hold > 0.0 || front > 0.0).then_some((cliff, hold, front))
+    }
+
     /// Whether a place is inside the outline, and how far the outline is.
     fn place(&self, x: f64, z: f64) -> Option<(bool, f64)> {
         let n = self.outline.len();
@@ -780,10 +934,11 @@ impl Basin {
     /// Whether it changes the ground at a place: inside its outline (with a basin) or on its shore.
     pub fn reaches(&self, x: f64, z: f64) -> bool {
         self.place(x, z).is_some_and(|(inside, near)| (inside && self.depth > 0.0) || (!inside && self.shore_weight(x, z, near) > 0.0))
+            || self.cliff_cell(x, z).is_some()
     }
 
     fn bounds(&self) -> Option<[f64; 4]> {
-        let m = self.shore.max(0.0);
+        let m = if self.cliffs.is_empty() { self.shore.max(0.0) } else { self.shore.max(CLIFF_REACH + 1.0) };
         let [x0, z0, x1, z1] = self.plane;
         let plane = (x1 > x0 && z1 > z0).then_some([x0 - m, z0 - m, x1 + m, z1 + m]);
         self.outline
@@ -834,6 +989,23 @@ impl RiverBed {
             if let Some((g, w)) = j.at(x, z) {
                 let base = out.unwrap_or(below);
                 out = Some(if w >= 1.0 { g } else { base + (g - base) * w });
+            }
+        }
+
+        // A lake's cliff banks, as a river's below.
+        if let Some(b) = self.basin.as_ref()
+            && let Some((cliff, hold, front)) = b.cliff_cell(x, z)
+        {
+            if hold > 0.0 {
+                let cut = out.unwrap_or(below).max(cliff);
+                let h = cut + (below.max(cliff) - cut) * hold;
+                out = (h != below).then_some(h);
+            }
+
+            let target = b.water - CLIFF_FRONT_DEPTH * b.vertical;
+            let base = out.unwrap_or(below);
+            if front > 0.0 && target < base {
+                out = Some(base + (target - base) * front);
             }
         }
 
@@ -1012,6 +1184,9 @@ mod tests {
             shore: 12.0,
             rim: 0.5,
             plane: [-8.0, -8.0, 108.0, 108.0],
+            cliffs: vec![],
+            walk: vec![],
+            vertical: 1.0,
         };
         let bed = RiverBed { basin: Some(b), ..Default::default() };
         let none = BedCell::default();
@@ -1020,6 +1195,36 @@ mod tests {
         assert_eq!(bed.water_ground(50.0, 50.0, none, -1.5), None, "an island over its water");
         assert_eq!(bed.water_ground(-5.0, 50.0, none, -3.0), Some(WaterGround::Shallow), "low ground under its plane, past the outline");
         assert_eq!(bed.water_ground(-20.0, 50.0, none, -6.0), None, "low ground past its plane: no water shows there");
+    }
+
+    #[test]
+    fn a_lakes_cliff_bank_raises_the_ground_behind_its_stretch_only() {
+        let outline = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
+        let walk = lake_walk(&outline);
+        let (a, _) = walk_place(&walk, 10.0, 0.0);
+        let (b, _) = walk_place(&walk, 90.0, 0.0);
+        let cliff = LakeCliff { from: a.min(b), to: a.max(b), whole: false };
+        let b = Basin {
+            outline,
+            water: 0.0,
+            depth: 2.0,
+            rise: 1.0,
+            shore: 12.0,
+            rim: 0.25,
+            plane: [0.0; 4],
+            cliffs: vec![],
+            walk: vec![],
+            vertical: 2.0,
+        }
+        .with_cliffs(vec![cliff], 2.0);
+        let bed = RiverBed { basin: Some(b), ..Default::default() };
+        let h = |x: f64, z: f64| bed.height_of(x, z, 0.5, BedCell::default()).unwrap_or(0.5);
+        // Behind the middle of its stretch, past its climb: its top over the water (metres times the vertical units).
+        let top = h(50.0, -(CLIFF_FOOT + CLIFF_CLIMB + 2.0).max(1.0));
+        assert!((top - CLIFF_TOP * 2.0).abs() < 1e-6, "{top}");
+        assert!(h(50.0, -40.0) < top, "eased back down further out");
+        assert!(h(50.0, 105.0) < 1.0, "not behind the other banks: {}", h(50.0, 105.0));
+        assert!(h(-20.0, 50.0) < 1.0, "nor at its ends' sides");
     }
 
     #[test]
@@ -1032,6 +1237,9 @@ mod tests {
             shore: 12.0,
             rim: 0.5,
             plane: [-8.0, -8.0, 108.0, 108.0],
+            cliffs: vec![],
+            walk: vec![],
+            vertical: 1.0,
         };
         assert_eq!(b.shape(50.0, 50.0, 3.0), Some(-6.0), "dug to its depth");
         assert_eq!(b.shape(50.0, 50.0, -10.0), None, "lower ground stays");

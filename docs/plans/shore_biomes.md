@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): steps 0 to 4 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-01): steps 0 to 4 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -148,17 +148,28 @@ with filters; full corpus runs only when the plan is done.
 - Tests: a shore biome's text round trip, the water band's weights, a river laying the tile's shore biome it is given.
 - **Left for later**: layers of their own in area biomes (the window shows them for shore biomes only).
 
-### 6. Lakes
+### 6. Lakes (built)
 
-- The edge walk on a lake's closed outline: shore decals, bed clumps, bank rocks and mounds (the outward normal for the river's side).
-- **Lake cliff banks**: `wce_lake_cliffs` = `none` (missing) / `steep` / `all`. `steep`: the stretches of outline where the ground a set
-  distance behind rises more than a threshold over the water (both measured on the kit's lakes and the user's tiles first), at least a
-  piece long, merged across short gaps. The lake's height patch raises the ground behind them as a river's bed does
-  (`river_bed::CliffShape` generalised to an outline); the pieces and end rocks along the outline offset, as `cliff_pieces` does along a
-  river's bank. Bridges and buildings part them as for rivers.
-- **Beaches**: a *Lake beach* preset (sand texture band by its texture rule, shingle stones on the waterline, few reeds, driftwood or
-  boats only if the survey of step 7 finds suitable keys).
-- Check in the editor: a lake of each cliff setting, a beach lake; the Problems (spills) still right with the raised banks.
+- **Banks walked**: a lake's stations walk its outline with its water on the right (`river_bed::lake_walk`: counter-clockwise outlines
+  the other way round), so the river's edge layers lay along it unchanged: shore decals over the waterline, bed decal clumps, bank
+  rocks and mounds. The reference's lakes changed on purpose (decals and bank pieces; the old hashes noted in it); the drawn lake's
+  harness reference re-recorded (`ref/lake_pre6.*` kept). Test: both windings, decals by the waterline, clumps under the water, rocks
+  on the bank.
+- **Lake beach** (built in): Lake shore's layers with a third of the reed and lily beds, a wider band of small stones along the
+  waterline (2 m out to 3 m up, long runs), twice the shore decals, no mounds, and a sand band 8 m wide (`sand|mud`: the kit's tiles
+  have sand in about half their texture groups; checked on plains 4x4, which has none: mud, 4.5 % of the blend map).
+- **Cliff banks** (`wce_lake_cliffs`: none, steep, all; with the height patch only; the Lake section's *cliff banks* row):
+  - `river_bed::LakeCliff` (a stretch of the walk, wrapping round its start, or all round) on the `Basin`; the ground raised behind and
+    cut in front as a river's cliff bank does (its profile: `rise_and_hold_at`, `front_at`); the bed's signature holds them.
+  - The pieces and end rocks: the river's `cliff_pieces` and `cliff_end_rocks` along the walk, started halfway round from each
+    stretch; all round, past both ends (upright, no end rocks). The grid and the walk keep off their faces.
+  - **Steep**: where the ground 12 m out stands 3 m or more over the water, looked at every 2 m on the ground under the lake's own
+    layer (its cliffs' raised ground makes no more); runs joined over gaps under 10 m, under 18 m left out, one round the start
+    wraps. The numbers are assumptions (the kit's lakes' shores are all gentle): to tune on the user's look.
+  - Checked in the editor: all round on plains (a rock rim, faces to the water, the ground held behind and eased down); steep on the
+    generated river tile's hillside (only the bank facing the rise, three pieces with end rocks; a 30 m stretch never stands whole: its
+    ramps, as a river's).
+- Left: bridges and buildings do not part a lake's cliff banks yet (a river's do); the spill check on the patched ground is as before.
 
 ### 7. Sea coasts
 
