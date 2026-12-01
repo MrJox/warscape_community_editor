@@ -119,6 +119,10 @@ with filters; full corpus runs only when the plan is done.
   shore again; now only the waters it reaches (test `an_edit_away_from_a_river_leaves_its_shore`). The shores' cheap gate (nothing
   changed: nothing looked at) and their rule of no remake during a drag stay.
 - A cleared scene shows the shores again as it does the biome areas (`biome_view_cleared`).
+- **Fixed after the user's report (2026-12-01)**: an edit that makes a water or an area again without changing its contents (a river's
+  *flow follows width*) dropped its part's entities with the element's (they are sourced to it) and the kept part was never shown
+  again: the shores vanished. `Parts::shifted` follows the element map as the scene does (`Tile::renumber`): a region made again shows
+  its part again, one renumbered takes its new number.
 - The export layers stay `WCE biomes` and `WCE shores`, in the same order; `river_bake.rs`, the counts and the scripted looks read the
   parts' items.
 - **Gate passed**: the real tiles' items and exports equal (the woods equal to step 2's, kept as `ref/gen_export_biomes_step2.ted`);
