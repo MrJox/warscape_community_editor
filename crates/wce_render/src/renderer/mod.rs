@@ -1993,10 +1993,14 @@ impl Renderer {
 
         // A campaign map: no sky cube, no environment cube (EnvMapGen does not run there): the engine's white cube and the map's
         // cubemap.dds.
+        // Rome 2's campaign (no cubemap.dds): its fixed sky and environment cubes (`rome2_campaign_cubes`).
         self.campaign_cubes = scene.campaign_sky.as_ref().map(|c| {
             let env = self.sky_texture(&c.environment, false);
             (self.sky_texture(WHITE_CUBE, false), env)
         });
+        if self.campaign_cubes.is_none() && scene.campaign && self.game == game::RenderGame::Rome2 {
+            self.campaign_cubes = Some(self.rome2_campaign_cubes());
+        }
         self.gpu_timer.mark("sky cube");
         if self.campaign_cubes.is_none() {
             self.pass_sky_cube(&env, time_s);

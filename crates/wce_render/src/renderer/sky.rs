@@ -502,6 +502,122 @@ impl Renderer {
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
     }
 
+    /// Rome 2's campaign sky cube (`s_sky`; "Sky Small CubeMap Only", fn 0x115bf020: 128 a side on a campaign map, R11G11B10) and
+    /// environment cube (`s_environment`, 256, R11G11B10), each made once. The game's are the same in every capture (Rome, Egypt,
+    /// winter: to the last digit), whatever the lighting: the sky a cloudy blue-grey over a pale horizon, the environment the sky dome's
+    /// shape (black below the horizon, a bright band at it, dimmer and warmer above). Where the engine takes them from (the sky system's
+    /// defaults, fn 0x11583560) is not traced (DEVIATION): the editor fills them by elevation from RenderDoc's capture A (the faces'
+    /// mean at each step of the direction's y; the clouds' variation around it, 10 - 30 %, and the sun's side left out). The fog reads
+    /// the sky at the view ray clamped to the horizon (`battlefog`: the fog's colour is mostly it), so the black cube the battle's sky
+    /// generation made of the campaign's lighting files (they have no sky) fogged the far land black.
+    pub(crate) fn rome2_campaign_cubes(&mut self) -> (Option<ID3D11ShaderResourceView>, Option<ID3D11ShaderResourceView>) {
+        // (the direction's y, colour), from straight down to straight up.
+        const SKY: [(f32, [f32; 3]); 16] = [
+            (-0.938, [27.0, 33.0, 28.0]),
+            (-0.812, [27.0, 33.0, 28.0]),
+            (-0.688, [25.88, 31.74, 26.97]),
+            (-0.562, [19.56, 24.17, 21.22]),
+            (-0.438, [12.51, 15.53, 14.88]),
+            (-0.312, [8.02, 10.02, 10.83]),
+            (-0.188, [5.37, 6.77, 8.45]),
+            (-0.062, [4.17, 5.3, 7.37]),
+            (0.062, [3.94, 5.0, 7.09]),
+            (0.188, [3.59, 4.57, 6.39]),
+            (0.312, [3.36, 4.25, 5.83]),
+            (0.438, [3.29, 4.12, 5.53]),
+            (0.562, [3.28, 4.07, 5.37]),
+            (0.688, [3.27, 4.02, 5.24]),
+            (0.812, [3.2, 3.93, 5.09]),
+            (0.938, [3.09, 3.81, 4.93]),
+        ];
+        const ENVIRONMENT: [(f32, [f32; 3]); 16] = [
+            (-1.0, [0.0, 0.0, 0.0]),
+            (-0.025, [0.0, 0.0, 0.0]),
+            (-0.01, [3.86, 4.87, 6.82]),
+            (0.01, [3.86, 4.89, 6.84]),
+            (0.035, [3.40, 4.20, 5.74]),
+            (0.075, [2.49, 2.91, 3.75]),
+            (0.125, [2.07, 2.34, 2.87]),
+            (0.175, [1.90, 2.15, 2.58]),
+            (0.25, [1.96, 2.23, 2.68]),
+            (0.35, [2.13, 2.39, 2.80]),
+            (0.45, [2.00, 2.10, 2.25]),
+            (0.55, [1.52, 1.52, 1.51]),
+            (0.65, [1.62, 1.60, 1.56]),
+            (0.75, [1.62, 1.53, 1.41]),
+            (0.85, [1.48, 1.32, 1.08]),
+            (0.95, [1.89, 1.60, 1.21]),
+        ];
+        (self.profile_cube("rome2 campaign sky cube", &SKY, 128), self.profile_cube("rome2 campaign environment cube", &ENVIRONMENT, 128))
+    }
+
+    /// A cube whose texels are a colour by their direction's y alone (interpolated in `profile`, sorted by y), made once by its key.
+    fn profile_cube(&mut self, key: &str, profile: &[(f32, [f32; 3])], n: usize) -> Option<ID3D11ShaderResourceView> {
+        if let Some(srv) = self.sky.textures.get(key) {
+            return srv.clone();
+        }
+
+        let colour = |y: f32| {
+            let k = profile.iter().position(|p| p.0 >= y).unwrap_or(profile.len() - 1);
+            if k == 0 {
+                return profile[0].1;
+            }
+
+            let ((y0, a), (y1, b)) = (profile[k - 1], profile[k]);
+            let t = ((y - y0) / (y1 - y0)).clamp(0.0, 1.0);
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
+        };
+
+        let faces: Vec<Vec<u8>> = (0..6)
+            .map(|f| {
+                let mut out = Vec::with_capacity(n * n * 16);
+                for row in 0..n {
+                    for col in 0..n {
+                        let (u, v) = ((col as f32 + 0.5) / n as f32 * 2.0 - 1.0, (row as f32 + 0.5) / n as f32 * 2.0 - 1.0);
+                        // The faces' directions in D3D's order (+x, -x, +y, -y, +z, -z; u right, v down).
+                        let d = match f {
+                            0 => [1.0, -v, -u],
+                            1 => [-1.0, -v, u],
+                            2 => [u, 1.0, v],
+                            3 => [u, -1.0, -v],
+                            4 => [u, -v, 1.0],
+                            _ => [-u, -v, -1.0],
+                        };
+                        let y = d[1] / (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                        let c = colour(y);
+                        for x in [c[0], c[1], c[2], 1.0f32] {
+                            out.extend_from_slice(&x.to_le_bytes());
+                        }
+                    }
+                }
+                out
+            })
+            .collect();
+
+        let td = D3D11_TEXTURE2D_DESC {
+            Width: n as u32,
+            Height: n as u32,
+            MipLevels: 1,
+            ArraySize: 6,
+            Format: DXGI_FORMAT_R32G32B32A32_FLOAT,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_IMMUTABLE,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: D3D11_RESOURCE_MISC_TEXTURECUBE as u32,
+        };
+        let subs: Vec<InitData> = faces.iter().map(|f| InitData::new(f, (n * 16) as u32)).collect();
+        let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
+            Format: td.Format,
+            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURECUBE),
+            ..Default::default()
+        };
+        sd.Anonymous.TextureCube.MipLevels = 1;
+        let srv = self.dev.create_texture_2d(&td, Some(&subs)).and_then(|tex| self.dev.create_shader_resource_view(&tex, Some(&sd))).ok();
+        self.sky.textures.insert(key.to_owned(), srv.clone());
+        srv
+    }
+
     /// A sky texture (cloud maps, the lens flare sprites), cached; `None` (reported once) when it can't be loaded.
     /// What the shaders' `s_sky` samples: the sky cube; on a campaign map the engine's default white cube (RenderDoc, camp_attila
     /// 2026-11-16: a 1 x 1 white cube in the fog, the shroud plane and the rivers; the campaign has no sky dome).
