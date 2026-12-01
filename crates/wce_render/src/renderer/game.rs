@@ -28,4 +28,10 @@ impl RenderGame {
     pub(crate) fn has_fire_shaders(self, kind: crate::model_cache::MeshKind) -> bool {
         self == Self::Attila || kind == crate::model_cache::MeshKind::Standard
     }
+
+    /// Whether the game has the campaign tree clumps' shaders (`rigidcampaignvegetation`, `MeshKind::CampaignVegetation`). Rome 2's
+    /// packs have none (its campaign trees are `rigidcampaigntrees`, another vertex input, not drawn here): nothing asks for them there.
+    pub(crate) fn has_campaign_vegetation(self) -> bool {
+        self == Self::Attila
+    }
 }

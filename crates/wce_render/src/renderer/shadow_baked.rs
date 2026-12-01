@@ -246,7 +246,7 @@ impl Renderer {
 
         // The trees, alpha-tested on their diffuse map, two-sided.
         self.ctx.set_rasterizer_state(self.states.rs_shadow_rome2.as_ref());
-        let tree_shaders = TREE_SHADOW_PASSES.map(|(kind, tvs, tps)| (kind, self.shader(tvs).zip(self.shader(tps))));
+        let tree_shaders = self.tree_shadow_shaders();
         let tree_layout = self.shader(TREE_BRANCH_VS).and_then(|tvs| self.layout(&tvs, "tree", &tree_layout(self.game)));
         let billboard_layout = self.shader(TREE_BILLBOARD_VS).and_then(|bvs| self.layout(&bvs, "tree_billboard", &billboard_layout()));
         for (kind, pair) in &tree_shaders {
