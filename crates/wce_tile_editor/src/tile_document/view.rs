@@ -1738,8 +1738,7 @@ impl Tile {
         self.wall_preview_cleared();
         self.road_entities.clear();
         self.road_items_shown = false;
-        self.biome_entities.clear();
-        self.biome_items_shown = false;
+        self.biome_view_cleared();
         self.building_splines_cleared();
         self.last_highlight = None;
         let pieces = self.instances.iter().filter_map(|&e| self.model_of(e).filter(|m| m.ok)).map(|m| m.pieces.len()).sum::<usize>();

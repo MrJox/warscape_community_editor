@@ -2980,6 +2980,39 @@ fn a_biome_area_is_filled_and_exported_with_its_contents() {
 }
 
 #[test]
+fn an_edit_away_from_a_biome_area_leaves_its_contents() {
+    use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR, builtin};
+
+    let (_dir, mut d) = open();
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    let pine = builtin().into_iter().find(|b| b.name == "Pine forest").unwrap();
+    d.adopt_biome(&pine);
+    let attrs = BTreeMap::from([(BIOME_ATTR.to_owned(), pine.name.clone()), (SEED_ATTR.to_owned(), "5".to_owned())]);
+    let square = |x0: f32, x1: f32| {
+        Create::Line(vec![Float3::new(x0, 0.0, 2.0), Float3::new(x1, 0.0, 2.0), Float3::new(x1, 0.0, 60.0), Float3::new(x0, 0.0, 60.0)])
+    };
+    d.create_with(AREA_TYPE, layer, &square(2.0, 60.0), "", &attrs).unwrap();
+    d.finish_biomes();
+    let first = d.tile().biome_parts_made();
+    let counts = d.tile().biome_item_counts();
+    assert_eq!(first.len(), 1);
+
+    // Another area away from it: the first keeps what it had, the new one alone is made.
+    let other = d.create_with(AREA_TYPE, layer, &square(200.0, 260.0), "", &attrs).unwrap();
+    d.finish_biomes();
+    let both = d.tile().biome_parts_made();
+    assert_eq!(both.len(), 2);
+    assert!(both.contains(&first[0]), "{first:?} kept in {both:?}");
+    assert!(d.tile().biome_item_counts().0 > counts.0);
+
+    // Taken away: the first is still as it was.
+    assert!(d.remove(other));
+    d.finish_biomes();
+    assert_eq!(d.tile().biome_parts_made(), first);
+    assert_eq!(d.tile().biome_item_counts(), counts);
+}
+
+#[test]
 fn a_biome_lays_its_texture_inside_its_area_only() {
     use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR, builtin};
 
