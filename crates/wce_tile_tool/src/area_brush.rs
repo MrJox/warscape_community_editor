@@ -29,6 +29,10 @@ pub struct AreaBrushUi {
     /// The radius (0: the default).
     pub radius: f32,
 
+    /// The selected lake's cliff banks are painted (docs/plans/shore_biomes.md, step 6: the cliff brush): a left drag along its shore
+    /// makes it a cliff, Ctrl + drag takes it off.
+    pub cliffs: bool,
+
     pub(crate) stroke: Option<AreaStroke>,
 }
 
@@ -36,6 +40,9 @@ pub struct AreaBrushUi {
 /// and what it shows: the area as the stroke leaves it, filled and outlined on the ground (made again as dabs come).
 pub(crate) struct AreaStroke {
     erase: bool,
+
+    /// A lake's cliff brush stroke (`area`: the lake), not an area's.
+    cliff: bool,
     area: Option<usize>,
     points: Vec<(f32, f32)>,
     dabs: Vec<(f32, f32)>,
@@ -86,9 +93,20 @@ impl TileTool {
         d.tile().paintable(sel).then_some(sel)
     }
 
+    /// The lake whose cliff banks are painted (Paint cliffs on, a lake alone selected, nothing drawn or placed).
+    pub(crate) fn cliff_lake(&self, e: &Editor) -> Option<usize> {
+        if !self.area_brush.cliffs || self.drawing || self.placing.is_some() || e.selection.items().len() != 1 {
+            return None;
+        }
+
+        let sel = primary(e)?;
+        let d = e.docs.find_as::<TileDocument>(document_id(e)?)?;
+        d.tile().is_lake(sel).then_some(sel)
+    }
+
     /// Whether a left drag in the viewport is the area brush's (Select mode).
     pub(crate) fn area_painting(&self, e: &Editor) -> bool {
-        self.mode == TileMode::Select && (self.painting_draft() || self.reshaped_area(e).is_some())
+        self.mode == TileMode::Select && (self.painting_draft() || self.reshaped_area(e).is_some() || self.cliff_lake(e).is_some())
     }
 
     /// A stroke begins at the cursor: on the selected polygon (Paint its shape), else on the area of the drawn kind under it (Ctrl: taking
@@ -96,6 +114,15 @@ impl TileTool {
     pub(crate) fn begin_area_stroke(&mut self, e: &mut Editor, erase: bool) {
         let at = (self.cursor.x, self.cursor.z);
         let r = self.area_radius();
+        // A lake's cliff brush: its shore under the brush.
+        if let Some(lake) = self.cliff_lake(e) {
+            let stroke = AreaStroke { erase, cliff: true, area: Some(lake), points: vec![], dabs: vec![at], fill: vec![], outline: vec![] };
+            self.area_brush.stroke = Some(stroke);
+            self.gesture = Some(Gesture::AreaStroke);
+            self.area_stroke_preview(e);
+            return;
+        }
+
         let reshaped = self.reshaped_area(e);
         let sel = primary(e);
         let Some(d) = document(e) else { return };
@@ -122,7 +149,7 @@ impl TileTool {
         }
 
         let (area, points) = target.map_or((None, vec![]), |(a, p)| (Some(a), p));
-        self.area_brush.stroke = Some(AreaStroke { erase, area, points, dabs: vec![at], fill: vec![], outline: vec![] });
+        self.area_brush.stroke = Some(AreaStroke { erase, cliff: false, area, points, dabs: vec![at], fill: vec![], outline: vec![] });
         self.gesture = Some(Gesture::AreaStroke);
         self.area_stroke_preview(e);
     }
@@ -156,6 +183,11 @@ impl TileTool {
     pub(crate) fn end_area_stroke(&mut self, e: &mut Editor) -> Result<String, String> {
         let Some(stroke) = self.area_brush.stroke.take() else { return Ok(String::new()) };
         let radius = self.area_radius();
+        if stroke.cliff {
+            let (Some(lake), Some(d)) = (stroke.area, document(e)) else { return Err("no lake".to_owned()) };
+            return d.lake_cliff_stroke(lake, &stroke.dabs, radius, stroke.erase);
+        }
+
         let reshaping = self.reshaped_area(e).is_some();
         let sel = primary(e);
         let id = document_id(e).ok_or("no tile is open")?;
@@ -199,6 +231,19 @@ impl TileTool {
         let Some(s) = self.area_brush.stroke.as_mut() else { return };
         let t = d.tile();
         let ground = |x: f32, z: f32| Float3::new(x, t.terrain_height(x, z) + LIFT, z);
+
+        // A cliff brush stroke: its path (red taking off), the cliffs' places drawn by the overlay.
+        if s.cliff {
+            s.fill.clear();
+            s.outline.clear();
+            let colour = if s.erase { overlay_colour(1.0, 0.35, 0.3, 1.0) } else { stroke_line() };
+            for w in s.dabs.windows(2) {
+                s.outline.push(OverlayVertex { p: ground(w[0].0, w[0].1), rgba: colour });
+                s.outline.push(OverlayVertex { p: ground(w[1].0, w[1].1), rgba: colour });
+            }
+
+            return;
+        }
 
         // The same grid as the stroke's end (`TileDocument::area_stroke`): its outlines, filled (their triangles cut until they follow the
         // ground).
@@ -285,6 +330,52 @@ impl TileTool {
         }
     }
 
+    /// The selected lake's cliff banks on its shore while its cliff brush is on: a short post at each place of them.
+    pub(crate) fn lake_cliff_overlay(&self, e: &Editor, t: &wce_tile_editor::tile_document::Tile, o: &mut Overlay) {
+        let Some(lake) = self.cliff_lake(e) else { return };
+        let colour = overlay_colour(1.0, 0.55, 0.15, 1.0);
+        for p in t.lake_cliff_places(lake) {
+            let (x, z) = (p[0] as f32, p[1] as f32);
+            let y = t.terrain_height(x, z);
+            o.line(Float3::new(x, y, z), Float3::new(x, y + 3.0, z), colour);
+        }
+    }
+
+    /// A lake alone selected (its height patch on): Paint cliffs (left drag along its shore makes it a cliff bank, Ctrl + drag takes it
+    /// off) and the brush's radius.
+    pub(crate) fn inspect_lake_cliffs(&mut self, e: &mut Editor) {
+        if self.drawing || self.placing.is_some() {
+            return;
+        }
+
+        let Some(sel) = primary(e) else { return };
+        let one = e.selection.items().len() == 1;
+        let Some(d) = document(e) else { return };
+        if !one || !d.tile().is_lake(sel) {
+            return;
+        }
+
+        gui::separator_text("Cliff banks");
+        let w = gui::content_region_avail().x;
+        if styled::toggle_chip(
+            "lake_cliffs",
+            &format!("{}  Paint cliffs", icons::BRUSH),
+            self.area_brush.cliffs,
+            w,
+            "Left drag along the lake's shore in the viewport (Select mode): makes it a cliff bank; Ctrl + drag takes it off. Its cliffs \
+             show as orange posts. The first stroke starts from where they stand now (its steep banks, or all round)",
+        ) {
+            self.area_brush.cliffs = !self.area_brush.cliffs;
+            if self.area_brush.cliffs {
+                self.area_brush.reshape = false;
+            }
+        }
+
+        if self.area_brush.cliffs {
+            self.area_radius_row(self.scene_unit);
+        }
+    }
+
     /// A selected closed polygon: Paint its shape (left drag grows it, Ctrl + drag cuts it) and the brush's radius.
     pub(crate) fn inspect_area_reshape(&mut self, e: &mut Editor) {
         if self.drawing || self.placing.is_some() {
@@ -308,6 +399,9 @@ impl TileTool {
             "Left drag in the viewport (Select mode): grows it under the brush; Ctrl + drag cuts it (what is cut off in pieces becomes copies of it)",
         ) {
             self.area_brush.reshape = !self.area_brush.reshape;
+            if self.area_brush.reshape {
+                self.area_brush.cliffs = false;
+            }
         }
 
         if self.area_brush.reshape {

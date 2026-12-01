@@ -170,6 +170,17 @@ with filters; full corpus runs only when the plan is done.
     generated river tile's hillside (only the bank facing the rise, three pieces with end rocks; a 30 m stretch never stands whole: its
     ramps, as a river's).
 - Left: bridges and buildings do not part a lake's cliff banks yet (a river's do); the spill check on the patched ground is as before.
+- **After the user's look (2026-12-01)**:
+  - **Cliff brush** (the user's choice): a lake alone selected has *Paint cliffs* (its Inspector's Cliff banks; the area brush's
+    stroke): a left drag along its shore makes it a cliff bank, Ctrl + drag takes it off, its cliffs shown as orange posts. Mode
+    `painted`; the marks are places on the shore (`wce_lake_cliff_marks`, every 2 m, world metres: they stay put when the outline is
+    edited), a look of the outline within 2.5 m of one a cliff, made stretches as the steep looks are. The first stroke starts from
+    where the cliffs stand (steep, all round). One undo entry a stroke. Script: `lake_cliff_brush on|off|add|erase`.
+  - **A beach's sand covered**: a lake's bed texture painted a band up its bank over its shore's texture rules. A lake whose shore
+    biome has texture rules now paints its bed under its water only (`Basin::bank_paint`).
+  - **Lake shore of its own** (it was River shore's copy): bigger, deeper reed beds (to 1 m), many more and larger lily patches out
+    to 2.5 m deep, half the waterline's stones, half the muddy rock decals, half again the mud clumps (`shores::lake_layers`). Lakes
+    without a shore biome of their own changed; the drawn lake's harness reference re-recorded.
 
 ### 7. Sea coasts
 

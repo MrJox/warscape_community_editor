@@ -2722,6 +2722,7 @@ impl TileTool {
         }
 
         self.area_brush_overlay(&mut o);
+        self.lake_cliff_overlay(e, t, &mut o);
         self.rules_overlay(d, &mut o);
 
         if t.display().show_border {
@@ -6669,6 +6670,7 @@ impl Tool for TileTool {
         self.inspect_holder(e);
         self.inspect_biome_area(e);
         self.inspect_area_reshape(e);
+        self.inspect_lake_cliffs(e);
         if let Some(id) = document_id(e) {
             self.ref_units.draw(e, id);
             self.inspect_measure(e, id);

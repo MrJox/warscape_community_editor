@@ -1142,6 +1142,58 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "lake_cliff_brush",
+        "lake_cliff_brush <on|off> | <add|erase> <radius m> <x m> <z m> [<x m> <z m>]...",
+        "the selected lake's cliff brush on or off; or one stroke of it through ground points (the tool's stroke: add makes its shore a \
+         cliff bank under the brush, erase takes it off)",
+        |e, a| {
+            let usage = "usage: lake_cliff_brush <on|off> | lake_cliff_brush <add|erase> <radius m> <x m> <z m> ...";
+            match a.first().map(String::as_str) {
+                Some(w @ ("on" | "off")) => {
+                    let on = w == "on";
+                    with_tile(e, |t, _| {
+                        t.area_brush.cliffs = on;
+                        ok(format!("lake cliff brush {w}"))
+                    })
+                }
+                Some(what @ ("add" | "erase")) => {
+                    let erase = what == "erase";
+                    let Some(radius) = a.get(1).and_then(|v| number(v)) else { return fail(usage) };
+                    let pts = a[2..].chunks(2).filter_map(|p| Some((number(p.first()?)?, number(p.get(1)?)?))).collect::<Vec<_>>();
+                    if pts.is_empty() {
+                        return fail(usage);
+                    }
+
+                    with_tile(e, |t, e| {
+                        t.area_brush.cliffs = true;
+                        if t.cliff_lake(e).is_none() {
+                            return fail("select a lake (alone) first");
+                        }
+
+                        t.area_brush.radius = radius;
+                        for (k, &(x, z)) in pts.iter().enumerate() {
+                            t.cursor.x = x;
+                            t.cursor.z = z;
+                            if k == 0 {
+                                t.begin_area_stroke(e, erase);
+                            } else {
+                                t.area_dab(e);
+                            }
+                        }
+
+                        t.gesture = None;
+                        match t.end_area_stroke(e) {
+                            Ok(m) => ok(m),
+                            Err(m) => fail(m),
+                        }
+                    })
+                }
+                _ => fail(usage),
+            }
+        },
+    );
+
+    c.add(
         "biome_brush",
         "biome_brush <add|erase> <biome|-> <radius m> <x m> <z m> [<x m> <z m>]... | held <add|erase> <radius m> <x m> <z m>...",
         "one stroke of the biome brush through ground points: add grows the area under the first point (else makes a new one of the biome), erase takes away from it",

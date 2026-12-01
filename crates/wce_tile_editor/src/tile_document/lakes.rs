@@ -27,7 +27,13 @@ pub const GROUND_ATTR: &str = "wce_lake_ground";
 /// A lake's cliff banks (docs/plans/shore_biomes.md, step 6): `none` (missing), `steep` (where its banks are: [`STEEP_RISE_M`]) or `all`
 /// (all round). With its height patch only (the ground is raised behind them).
 pub const CLIFFS_ATTR: &str = "wce_lake_cliffs";
-pub const LAKE_CLIFF_MODES: [&str; 3] = ["none", "steep", "all"];
+pub const LAKE_CLIFF_MODES: [&str; 4] = ["none", "steep", "all", "painted"];
+
+/// A lake's painted cliff banks (`painted`, the cliff brush: `TileDocument::lake_cliff_stroke`): places on its shore (`x,z;x,z;...`,
+/// world metres), one every [`STEEP_STEP_M`] or so; its outline is a cliff within [`MARK_REACH_M`] of one. Places, not lengths along it:
+/// they stay where they are when its outline is edited.
+pub const MARKS_ATTR: &str = "wce_lake_cliff_marks";
+const MARK_REACH_M: f64 = 2.5;
 
 /// A steep bank: the ground [`STEEP_BEHIND_M`] out from the outline at least [`STEEP_RISE_M`] over the water (metres; the kit's lakes'
 /// shores are gentle, 0.04 .. 0.13 a metre, docs/re/water.md: none of theirs is), looked at every [`STEEP_STEP_M`] along it; steep
@@ -144,9 +150,10 @@ impl super::Tile {
             return vec![];
         }
 
-        match self.lake_cliffs_mode(e) {
+        let mode = self.lake_cliffs_mode(e);
+        match mode {
             "all" => return vec![LakeCliff::WHOLE],
-            "steep" => {}
+            "steep" | "painted" => {}
             _ => return vec![],
         }
 
@@ -157,29 +164,40 @@ impl super::Tile {
             return vec![];
         }
 
-        let water = f64::from(self.world_position(e).y);
-        let ground = self.ground_under_river_layer(sc.get(e, super::river_links::RIVER_ID_ATTR).and_then(|v| v.trim().parse().ok()));
-        // Steep or not every few metres along the walk (out of it: its left).
-        let n = (length / STEEP_STEP_M).ceil().max(1.0) as usize;
-        let mut steep = Vec::with_capacity(n);
-        let mut walked = 0.0;
-        let mut seg = 0;
-        for k in 0..n {
-            let along = length * k as f64 / n as f64;
-            while seg + 2 < walk.len() && walked + seg_len(&walk, seg) < along {
-                walked += seg_len(&walk, seg);
-                seg += 1;
-            }
-
-            let (a, b) = (walk[seg], walk[seg + 1]);
-            let l = seg_len(&walk, seg).max(1e-9);
-            let t = ((along - walked) / l).clamp(0.0, 1.0);
-            let (dx, dz) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
-            let (x, z) = (a[0] + (b[0] - a[0]) * t - dz * STEEP_BEHIND_M, a[1] + (b[1] - a[1]) * t + dx * STEEP_BEHIND_M);
-            steep.push(ground(x, z) - water >= STEEP_RISE_M);
+        let looks = walk_looks(&walk, length);
+        if mode == "painted" {
+            let marks = lake_marks(sc.get(e, MARKS_ATTR).as_deref().unwrap_or_default());
+            let near = |p: [f64; 2]| marks.iter().any(|m| (m[0] - p[0]).hypot(m[1] - p[1]) <= MARK_REACH_M);
+            let painted = looks.iter().map(|&(p, _)| near(p)).collect::<Vec<_>>();
+            return steep_stretches(&painted, length);
         }
 
+        // Steep or not every few metres along the walk (out of it: its left).
+        let water = f64::from(self.world_position(e).y);
+        let ground = self.ground_under_river_layer(sc.get(e, super::river_links::RIVER_ID_ATTR).and_then(|v| v.trim().parse().ok()));
+        let steep = looks
+            .iter()
+            .map(|&(p, out)| ground(p[0] + out[0] * STEEP_BEHIND_M, p[1] + out[1] * STEEP_BEHIND_M) - water >= STEEP_RISE_M)
+            .collect::<Vec<_>>();
         steep_stretches(&steep, length)
+    }
+
+    /// A lake's cliff banks as places along its outline (world metres, every [`STEEP_STEP_M`]): where they stand now (painted or not), for
+    /// the overlay and the brush's first stroke.
+    #[must_use]
+    pub fn lake_cliff_places(&self, e: usize) -> Vec<[f64; 2]> {
+        use wce_tile::river_bed::{lake_walk, walk_length};
+        let cliffs = self.lake_cliffs_on(e);
+        let Some(text) = self.tscene().get(e, OUTLINE_ATTR) else { return vec![] };
+        let walk = lake_walk(&lake_outline(&text));
+        let length = walk_length(&walk);
+        let n = (length / STEEP_STEP_M).ceil().max(1.0) as usize;
+        walk_looks(&walk, length)
+            .into_iter()
+            .enumerate()
+            .filter(|&(k, _)| cliffs.iter().any(|c| c.holds(length * k as f64 / n as f64, length, 0.0)))
+            .map(|(_, (p, _))| p)
+            .collect()
     }
 
     /// The ground (metres) under a river's or a lake's own height layer (by its id), else the terrain as it is.
@@ -402,6 +420,91 @@ mod tests {
         let poly = lake_outline("0,0;10,0;10,10;0,10");
         assert_eq!(poly.len(), 4);
         assert!(inside(&poly, 5.0, 5.0) && !inside(&poly, 11.0, 5.0));
+    }
+}
+
+/// A closed walk looked at every [`STEEP_STEP_M`] or so, evenly round it (of `length`): each place and the way out of the lake there
+/// (its left, of length 1).
+fn walk_looks(walk: &[[f64; 2]], length: f64) -> Vec<([f64; 2], [f64; 2])> {
+    let n = (length / STEEP_STEP_M).ceil().max(1.0) as usize;
+    let mut out = Vec::with_capacity(n);
+    let (mut walked, mut seg) = (0.0, 0);
+    for k in 0..n {
+        let along = length * k as f64 / n as f64;
+        while seg + 2 < walk.len() && walked + seg_len(walk, seg) < along {
+            walked += seg_len(walk, seg);
+            seg += 1;
+        }
+
+        let (a, b) = (walk[seg], walk[seg + 1]);
+        let l = seg_len(walk, seg).max(1e-9);
+        let t = ((along - walked) / l).clamp(0.0, 1.0);
+        let (dx, dz) = ((b[0] - a[0]) / l, (b[1] - a[1]) / l);
+        out.push(([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t], [-dz, dx]));
+    }
+
+    out
+}
+
+/// A lake's painted cliff marks read ([`MARKS_ATTR`]).
+fn lake_marks(text: &str) -> Vec<[f64; 2]> {
+    lake_outline(text)
+}
+
+/// Marks as text (to a decimetre).
+fn marks_text(marks: &[[f64; 2]]) -> String {
+    marks.iter().map(|m| format!("{:.1},{:.1}", m[0], m[1])).collect::<Vec<_>>().join(";")
+}
+
+impl super::TileDocument {
+    /// A cliff brush stroke on a lake (`dabs`, world metres, `radius` metres): its shore under the brush made a cliff bank, or not
+    /// (`erase`). Its cliffs become painted ones first (from where they stand now: its steep banks, or all round). One undo entry.
+    ///
+    /// # Errors
+    ///
+    /// Not a lake, or its height patch is off (its cliffs raise the ground behind them).
+    pub fn lake_cliff_stroke(&mut self, lake: usize, dabs: &[(f32, f32)], radius: f32, erase: bool) -> Result<String, String> {
+        use wce_editor_core::document::Document;
+        use wce_tile::river_bed::{lake_walk, walk_length};
+        let t = self.tile();
+        let sc = t.tscene();
+        let Some(text) = sc.get(lake, OUTLINE_ATTR) else { return Err("not a lake".to_owned()) };
+        let basin = sc.get(lake, BASIN_ATTR).and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(0.0);
+        if !shapes_ground(sc.get(lake, GROUND_ATTR).as_deref(), basin) {
+            return Err("turn the lake's height patch on first: its cliffs raise the ground behind them".to_owned());
+        }
+
+        let mut marks = if t.lake_cliffs_mode(lake) == "painted" {
+            lake_marks(sc.get(lake, MARKS_ATTR).as_deref().unwrap_or_default())
+        } else {
+            t.lake_cliff_places(lake)
+        };
+        let under = |p: [f64; 2]| dabs.iter().any(|d| (f64::from(d.0) - p[0]).hypot(f64::from(d.1) - p[1]) <= f64::from(radius));
+        let before = marks.len();
+        if erase {
+            marks.retain(|&m| !under(m));
+        } else {
+            let walk = lake_walk(&lake_outline(&text));
+            for (p, _) in walk_looks(&walk, walk_length(&walk)) {
+                if under(p) && !marks.iter().any(|m| (m[0] - p[0]).hypot(m[1] - p[1]) < STEEP_STEP_M * 0.5) {
+                    marks.push(p);
+                }
+            }
+        }
+
+        let changed = marks.len() as i64 - before as i64;
+        let start = self.history().position();
+        self.set_attribute(lake, CLIFFS_ATTR, "painted");
+        self.set_attribute(lake, MARKS_ATTR, &marks_text(&marks));
+        let n = self.history().position() - start;
+        if n > 1 {
+            self.join_last(n, "Lake cliffs");
+        }
+
+        Ok(match (erase, changed) {
+            (true, c) => format!("cliff brush: {} place(s) of the shore taken off", -c),
+            (false, c) => format!("cliff brush: {c} place(s) of the shore made cliffs"),
+        })
     }
 }
 
