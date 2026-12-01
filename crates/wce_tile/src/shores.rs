@@ -966,28 +966,79 @@ pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> Vec<Layer> {
     ]
 }
 
-/// The built-in shore biomes' names: a river's and a lake's (a water without one of its own takes its kind's).
+/// The built-in shore biomes' names: a river's and a lake's (a water without one of its own takes its kind's), and a lake's sandy one.
 pub const RIVER_SHORE: &str = "River shore";
 pub const LAKE_SHORE: &str = "Lake shore";
+pub const LAKE_BEACH: &str = "Lake beach";
 
 /// How far from the water a built-in shore biome's texture rules reach (metres; the biome's `edge`).
 pub const SHORE_TEXTURE_REACH: f32 = 12.0;
 
-/// The built-in shore biomes, from the shores' table ([`keys`]): their layers [`shore_layers`] with the default reach.
+/// The built-in shore biomes, from the shores' table ([`keys`]): a river's and a lake's ([`shore_layers`] with the default reach), and
+/// a lake's beach ([`beach_layers`], a sand texture along the water).
 #[must_use]
 pub fn shore_presets() -> Vec<crate::biomes::Biome> {
     let layers = shore_layers(keys(), &ShoreSettings::default());
-    [RIVER_SHORE, LAKE_SHORE]
-        .map(|name| crate::biomes::Biome {
-            name: name.to_owned(),
-            shore: true,
-            layers: layers.clone(),
-            tree_density: 0.0,
-            undergrowth_density: 0.0,
-            edge: SHORE_TEXTURE_REACH,
-            ..crate::biomes::Biome::default()
-        })
-        .to_vec()
+    let biome = |name: &str, layers: Vec<Layer>, edge: f32, rules: Vec<crate::texture_rules::Rule>| crate::biomes::Biome {
+        name: name.to_owned(),
+        shore: true,
+        layers,
+        tree_density: 0.0,
+        undergrowth_density: 0.0,
+        edge,
+        rules,
+        ..crate::biomes::Biome::default()
+    };
+    let sand = crate::texture_rules::Rule {
+        name: "Beach sand".to_owned(),
+        group: "sand|mud".to_owned(),
+        variation: 0.0,
+        strength: 0.9,
+        ..crate::texture_rules::Rule::default()
+    };
+    vec![
+        biome(RIVER_SHORE, layers.clone(), SHORE_TEXTURE_REACH, vec![]),
+        biome(LAKE_SHORE, layers.clone(), SHORE_TEXTURE_REACH, vec![]),
+        biome(LAKE_BEACH, beach_layers(&layers), BEACH_REACH, vec![sand]),
+    ]
+}
+
+/// How far from the water a beach's sand reaches (metres).
+pub const BEACH_REACH: f32 = 8.0;
+
+/// A beach's layers, from a shore's ([`shore_layers`]): few reeds and lilies (their beds taking a third as much of the shore), a wider
+/// band of small stones along the waterline (shingle: from 2 m out on the water to 3 m up the beach, in long runs), the shore's decals
+/// twice as often, no mounds.
+#[must_use]
+pub fn beach_layers(shore: &[Layer]) -> Vec<Layer> {
+    let mut out = vec![];
+    for l in shore {
+        let mut l = l.clone();
+        match (l.name.as_str(), &mut l.place) {
+            ("reeds" | "lilies", Place::Grid(g)) => {
+                if let Some(c) = &mut g.clump {
+                    c.factor *= 0.35;
+                }
+            }
+            ("stones", Place::Grid(g)) => {
+                g.density = 0.8;
+                g.edge = Span::closed(-2.0, 3.0);
+                g.depth = Span::closed(-0.6, 0.6);
+                if let Some(c) = &mut g.clump {
+                    c.base = 0.95;
+                    c.factor = 0.9;
+                    c.size = STONE_RUN * 2.0;
+                }
+            }
+            ("shore decals", Place::Edge(e)) => e.chance.factor *= 2.0,
+            ("mounds", _) => continue,
+            _ => {}
+        }
+
+        out.push(l);
+    }
+
+    out
 }
 
 impl Region for Water {

@@ -220,9 +220,10 @@ impl Tile {
     }
 
     /// The bands along the waters with a shore whose biome has texture rules: each water's band (map metres, `AreaMask::water`) and its
-    /// biome's rules. Quickly none when no shore biome in the tile has rules (the built-in ones have none).
+    /// biome's rules. Quickly none when no shore biome a water names has rules (the kinds' defaults have none).
     pub(super) fn shore_texture_bands(&self) -> Vec<(wce_tile::texture_rules::AreaMask, Vec<wce_tile::texture_rules::Rule>)> {
-        if !self.project.biomes.iter().any(|b| b.shore && !b.rules.is_empty()) {
+        let used = self.used_shore_biomes();
+        if !used.iter().any(|n| self.biome_named(n).is_some_and(|b| b.shore && !b.rules.is_empty())) {
             return vec![];
         }
 
