@@ -120,6 +120,11 @@ renderer); slot names with the ones the engine looks up (example `slot_kinds`, d
 ship's definition drawn as the ship with its oars, weapons, sails and ropes (`ship.rs`, script command `unit_ships`); the stage's
 weather chips.
 
+Wardrobe (2026-12-01, a contribution ported from Unit Maker's dress-up wardrobe, decided with the user: try on in the preview, keep into
+the file; in the slot Inspector; by kind only, no eras since those are one mod's naming): the slot Inspector lists every part slots of its
+name hold in the game, by kind and words, most worn first; a click tries one on (`Pins::tries`), *Keep* / *Keep it alone* write it
+(`Structural::Wear`), *Put back* ends the trial. Script commands `unit_try`, `unit_keep`.
+
 ## What the build found
 
 - **A part's file** (a helmet's, a shield's: most definitions are parts, docs/re/units.md, "Assembly") worn alone floats in the air. `Pins::focus` names the file the paths are in, wherever it is referenced,

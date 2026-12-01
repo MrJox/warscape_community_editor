@@ -47,6 +47,7 @@ use crate::db::{LooksTables, Row, project_path};
 use crate::document::{Source, Structural, VmdDocument};
 use crate::problems::{Problem, WEAPON_POINTS, check};
 use crate::slot_kinds::{Field, SlotKinds};
+use crate::wardrobe::{Kind, Wardrobe};
 
 /// The Unit tool's id: the owner of its documents, its settings' table.
 pub const UNIT_TOOL_ID: &str = "unit";
@@ -245,7 +246,13 @@ pub struct UnitTool {
 
     /// What each slot name takes, read from the game's definitions on a thread.
     kinds: Option<Arc<SlotKinds>>,
-    kinds_rx: Option<Receiver<SlotKinds>>,
+
+    /// What each slot name holds in the game's definitions, part by part: the slot Inspector's wardrobe. Read with the kinds.
+    wardrobe: Option<Arc<Wardrobe>>,
+    kinds_rx: Option<Receiver<(SlotKinds, Wardrobe)>>,
+
+    /// The wardrobe shows parts of this kind only (`None`: all).
+    wardrobe_kind: Option<Kind>,
 
     // The filters of the lists and pickers.
     file_filter: String,
@@ -313,7 +320,9 @@ impl Default for UnitTool {
             pics: thumbs::ThumbState::new(),
             ship: ship::ShipState::default(),
             kinds: None,
+            wardrobe: None,
             kinds_rx: None,
+            wardrobe_kind: None,
             file_filter: String::new(),
             unit_filter: String::new(),
             combo_filters: BTreeMap::new(),
@@ -396,7 +405,7 @@ impl UnitTool {
         });
     }
 
-    /// What each slot name takes: every definition of the packs read once, on a thread.
+    /// What each slot name takes, and the wardrobe: every definition of the packs read once, on a thread.
     fn load_kinds(&mut self, e: &Editor) {
         if self.kinds.is_some() || self.kinds_rx.is_some() {
             return;
@@ -407,21 +416,25 @@ impl UnitTool {
         self.kinds_rx = Some(rx);
         std::thread::spawn(move || {
             let mut kinds = SlotKinds::default();
+            let mut wardrobe = Wardrobe::default();
             for p in vfs.list("variantmeshes/", ".variantmeshdefinition") {
                 if let Some(f) = vfs.read(p).ok().and_then(|b| VariantMeshFile::parse(b).ok()) {
                     kinds.add(&f);
+                    wardrobe.add(&f);
                 }
             }
 
-            let _ = tx.send(kinds);
+            wardrobe.finish();
+            let _ = tx.send((kinds, wardrobe));
         });
     }
 
     fn poll(&mut self) {
         if let Some(rx) = &self.kinds_rx
-            && let Ok(kinds) = rx.try_recv()
+            && let Ok((kinds, wardrobe)) = rx.try_recv()
         {
             self.kinds = Some(Arc::new(kinds));
+            self.wardrobe = Some(Arc::new(wardrobe));
             self.kinds_rx = None;
         }
 
@@ -787,6 +800,7 @@ impl UnitTool {
             self.doc,
             format!("{:?}", pins.slots.iter().collect::<BTreeMap<_, _>>()),
             format!("{:?}{:?}", pins.tints.iter().collect::<BTreeMap<_, _>>(), pins.decals.iter().collect::<BTreeMap<_, _>>()),
+            format!("{:?}", pins.tries.iter().map(|(p, a)| (p, tried_file(a))).collect::<BTreeMap<_, _>>()),
             &self.selected,
             self.isolate,
             &self.models_for,
@@ -2186,6 +2200,145 @@ impl UnitTool {
                 self.pins.slots.insert(path.clone(), SlotPin::Alternative(k));
             }
         }
+
+        self.draw_wardrobe(e, path, &slot.name, elem);
+    }
+
+    /// The wardrobe: every part slots of this name hold in the game's definitions, by kind, most worn first. A click tries one on (the
+    /// preview only); Keep writes it into the slot, Put back shows the slot's own parts again.
+    fn draw_wardrobe(&mut self, e: &mut Editor, path: &NodePath, name: &str, elem: usize) {
+        gui::separator_text("Wardrobe");
+        let Some(wardrobe) = self.wardrobe.clone() else {
+            gui::text_disabled("Reading the game's definitions...");
+            return;
+        };
+
+        let parts = wardrobe.parts(name);
+        if parts.is_empty() {
+            gui::push_text_wrap_pos(0.0);
+            gui::text_disabled(&format!(
+                "No slot named '{name}' holds a part in the game's definitions. A name the game uses (the button by the name lists them) \
+                 shows its parts here."
+            ));
+            gui::pop_text_wrap_pos();
+            return;
+        }
+
+        // The part on trial, and what to do with it.
+        if let Some(tried) = self.pins.tries.get(path).map(|a| tried_file(a).to_owned()) {
+            gui::push_text_wrap_pos(0.0);
+            gui::text_colored(
+                theme::palette().highlight,
+                &format!("{} Trying on {}: the file changes only when you keep it.", wce_editor::icons::EYE, file_name(&tried)),
+            );
+            gui::pop_text_wrap_pos();
+            let raw = parts.iter().find(|p| p.file == normalize(&tried)).map(|p| p.raw.clone());
+            let mut keep = None;
+            if gui::button(&format!("{} Keep", wce_editor::icons::CHECK)) {
+                keep = Some(false);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "Add it to the slot's alternatives, as the definition it comes from has it (tints, decals and slots with it).",
+                );
+            }
+
+            gui::same_line();
+            if gui::button("Keep it alone") {
+                keep = Some(true);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The slot's own alternatives go and every soldier wears this part.");
+            }
+
+            gui::same_line();
+            if gui::button(&format!("{} Put back", wce_editor::icons::UNDO_2)) {
+                self.pins.tries.remove(path);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The slot shows its own parts again; nothing was changed.");
+            }
+
+            if let (Some(only), Some(raw)) = (keep, raw) {
+                self.keep_tried(e, path, elem, raw, &tried, only);
+            }
+        }
+
+        // By kind, and words.
+        let mut counts: BTreeMap<Kind, usize> = BTreeMap::new();
+        for p in parts {
+            *counts.entry(p.kind).or_default() += 1;
+        }
+
+        let kind = self.wardrobe_kind.filter(|k| counts.contains_key(k));
+        let label = |k: Option<Kind>| match k {
+            None => format!("All ({})", parts.len()),
+            Some(k) => format!("{} ({})", k.label(), counts.get(&k).copied().unwrap_or_default()),
+        };
+        let items: Vec<String> =
+            std::iter::once(label(None)).chain(Kind::ALL.iter().filter(|k| counts.contains_key(k)).map(|k| label(Some(*k)))).collect();
+        gui::set_next_item_width(180.0);
+        if let Some(picked) = self.combo("##wardrobe_kind", "What the parts are, by their file names.", &label(kind), &items) {
+            self.wardrobe_kind = Kind::ALL.iter().copied().find(|k| label(Some(*k)) == picked);
+        }
+
+        gui::same_line();
+        let filter = self.combo_filters.entry("wardrobe#filter".to_owned()).or_default();
+        gui::set_next_item_width(-1.0);
+        gui::input_text("##wardrobe_filter", Some("filter: words in any order"), filter, 128, 0);
+        let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+        let shown: Vec<&crate::wardrobe::Part> =
+            parts.iter().filter(|p| kind.is_none_or(|k| p.kind == k) && wce_editor::pickers::matches(&p.file, &words)).collect();
+        gui::push_text_wrap_pos(0.0);
+        gui::text_disabled(&format!(
+            "{} of the {} parts slots named '{name}' hold in the game, most worn first. A click tries one on.",
+            shown.len(),
+            parts.len()
+        ));
+        gui::pop_text_wrap_pos();
+
+        let tried = self.pins.tries.get(path).map(|a| normalize(tried_file(a)));
+        let cells: Vec<(thumbs::Thing, String, bool)> = shown
+            .iter()
+            .map(|p| {
+                let thing = match p.alternative {
+                    Alternative::Mesh(_) => thumbs::Thing::Model(p.file.clone()),
+                    Alternative::Reference { .. } => thumbs::Thing::Definition(p.file.clone()),
+                };
+                (thing, format!("{} ({})", file_name(&p.file), p.count), tried.as_deref() == Some(p.file.as_str()))
+            })
+            .collect();
+        if let Some(i) = self.grid(e, &cells, "wardrobe") {
+            if tried.as_deref() == Some(shown[i].file.as_str()) {
+                self.pins.tries.remove(path);
+            } else {
+                self.pins.tries.insert(path.clone(), shown[i].alternative.clone());
+            }
+        }
+    }
+
+    /// The part on trial written into the slot (with `only`, in place of its own alternatives), and shown there.
+    fn keep_tried(&mut self, e: &mut Editor, path: &NodePath, elem: usize, raw: String, file: &str, only: bool) {
+        let Some(d) = document(e) else { return };
+        match d.structural(&Structural::Wear { raw, name: file_name(file).to_owned(), only }, elem) {
+            Ok(_) => {
+                let tree = d.tree();
+                self.pins.tries.remove(path);
+                // Pins name places, and with `only` the slot's places changed.
+                if only {
+                    self.pins.slots.retain(|p, _| !p.starts_with(path));
+                }
+
+                if let Some(Node::Slot(slot)) = tree.node(path) {
+                    self.pins.slots.insert(path.clone(), SlotPin::Alternative(slot.alternatives.len().saturating_sub(1)));
+                }
+            }
+
+            Err(error) => e.status(&error, true),
+        }
     }
 
     fn inspect_reference(&mut self, e: &mut Editor, path: &NodePath) -> Option<String> {
@@ -2217,6 +2370,14 @@ fn mesh_label(mesh: &VariantMesh, root: bool) -> String {
     }
 
     label
+}
+
+/// The file a tried part is: its model, or the definition it references.
+fn tried_file(a: &Alternative) -> &str {
+    match a {
+        Alternative::Mesh(m) => m.model.as_deref().unwrap_or_default(),
+        Alternative::Reference { definition, .. } => definition,
+    }
 }
 
 fn alternative_label(a: &Alternative) -> String {
@@ -2672,6 +2833,54 @@ fn register(c: &mut CommandRegistry<Editor>) {
             ok("")
         })
     });
+
+    c.add(
+        "unit_try",
+        "unit_try <slot path> <N|file|none>",
+        "try on a part of the slot's wardrobe (N counts from 1, most worn first; a file: its model or definition), or none",
+        |e, a| {
+            let (Some(path), Some(what)) = (a.first().and_then(|p| parse_path(p)), a.get(1).cloned()) else {
+                return fail("usage: unit_try <slot path> <N|file|none>");
+            };
+            with_unit(e, |t, e| {
+                if what == "none" {
+                    t.pins.tries.remove(&path);
+                    return ok("");
+                }
+
+                let Some(wardrobe) = t.wardrobe.clone() else { return fail("the wardrobe is still reading the game's definitions") };
+                let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
+                let Some(Node::Slot(slot)) = tree.node(&path) else { return fail("no slot there") };
+                let parts = wardrobe.parts(&slot.name);
+                let part = match what.parse::<usize>() {
+                    Ok(n) if n > 0 => parts.get(n - 1),
+                    _ => parts.iter().find(|p| p.file == normalize(&what)),
+                };
+                let Some(part) = part else { return fail(format!("no such part among the {} of '{}'", parts.len(), slot.name)) };
+                t.pins.tries.insert(path, part.alternative.clone());
+                ok(part.file.clone())
+            })
+        },
+    );
+
+    c.add(
+        "unit_keep",
+        "unit_keep <slot path> [alone]",
+        "keep the part tried on in the slot (alone: in place of the slot's own)",
+        |e, a| {
+            let Some(path) = a.first().and_then(|p| parse_path(p)) else { return fail("usage: unit_keep <slot path> [alone]") };
+            let only = a.get(1).is_some_and(|w| w == "alone");
+            with_unit(e, |t, e| {
+                let Some(tried) = t.pins.tries.get(&path).map(|a| normalize(tried_file(a))) else { return fail("nothing tried on there") };
+                let Some(tree) = document(e).map(VmdDocument::tree) else { return fail("no definition open") };
+                let Some(Node::Slot(slot)) = tree.node(&path) else { return fail("no slot there") };
+                let raw = t.wardrobe.as_ref().and_then(|w| w.parts(&slot.name).iter().find(|p| p.file == tried).map(|p| p.raw.clone()));
+                let Some(raw) = raw else { return fail("the tried part is not in the slot's wardrobe") };
+                t.keep_tried(e, &path, slot.element, raw, &tried, only);
+                ok("")
+            })
+        },
+    );
 
     c.add("unit_set", "unit_set <attribute> <value>", "set an attribute of the selected node (one undo entry)", |e, a| {
         let (Some(name), Some(value)) = (a.first().cloned(), a.get(1).cloned()) else { return fail("usage: unit_set <attribute> <value>") };

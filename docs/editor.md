@@ -510,6 +510,13 @@ reads it, with a warning, and Save writes that repaired text.
   `shield` and `weapon_1` to `weapon_4`, a ship piece's `<piece>_dm<state>`, `misc_99_dm1`, `night_lights_dm1`. The slot's name field lists
   the names the game uses (most used first) and says what the engine makes of one; a name that is nearly one of the soldiers'
   (`weapon_01`, `weapon_5`, `Shield`, `shield 1`) is a warning there and in Problems.
+- **Wardrobe** (`wardrobe.rs`, the slot Inspector below the alternatives): every part slots of the selected slot's name hold in the game's
+  definitions (a model, or a definition a slot references; read with the slot kinds, on the same thread), most worn first, as pictures,
+  filtered by kind (`wardrobe::kind_of`: words in the part's file name and folders, Helmets to Shields and Other) and by words. A click
+  tries one on: `Pins::tries` has the slot wear it, as the first definition found with it has it (tints, decals and own slots), whatever
+  the slot's probability and in place of its own alternatives; the file doesn't change. *Keep* writes that alternative's element into the
+  slot after its own (`Structural::Wear`, one undo entry, the text as the definition it comes from has it), *Keep it alone* in place of
+  them, *Put back* ends the trial. The kept part is pinned, so it stays on show.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out of
   range, attach points nothing has, references that come back to the file. A click selects the node.
 - **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear the
@@ -517,7 +524,7 @@ reads it, with a warning, and Save writes that repaired text.
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_try`, `unit_keep`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
   `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.
 
 ## Cinematic tool (`wce_cinematic_tool`)

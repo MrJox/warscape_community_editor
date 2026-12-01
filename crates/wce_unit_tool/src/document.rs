@@ -104,6 +104,14 @@ pub enum Structural {
 
     /// A reference to the definition, the last alternative of the slot.
     AddReference(String),
+
+    /// A part kept from the wardrobe: `raw` (one alternative's element, as another definition has it, tints and slots included) the last
+    /// alternative of the slot; with `only`, the slot's own alternatives go first. `name` labels the undo entry.
+    Wear {
+        raw: String,
+        name: String,
+        only: bool,
+    },
     AddTint,
     Remove,
     Duplicate,
@@ -275,6 +283,23 @@ impl VmdDocument {
             Structural::AddReference(definition) => {
                 let (next, e) = edit::add_reference(xml, elem, definition).map_err(err)?;
                 (next, Some(e), format!("Add reference to {path}"))
+            }
+
+            Structural::Wear { raw, name, only } => {
+                let mut next = xml.clone();
+                if *only {
+                    // The slot is before its children: its index stays as they go.
+                    while let Some(&alt) = next.elements()[elem]
+                        .children
+                        .iter()
+                        .find(|&&c| matches!(next.elements()[c].name.as_str(), "VARIANT_MESH" | "VARIANT_MESH_REFERENCE"))
+                    {
+                        next = next.removed_element(alt).map_err(err)?;
+                    }
+                }
+
+                let (next, e) = next.with_child_text(elem, raw.as_bytes()).map_err(err)?;
+                (next, Some(e), format!("{} {name} in {path}", if *only { "Wear only" } else { "Add" }))
             }
 
             Structural::AddTint => {
@@ -456,6 +481,32 @@ mod tests {
         let mesh = d.tree().node(&[0, 0]).expect("a mesh").element();
         d.remove_value(mesh, "mask0");
         assert_eq!(d.xml().save(), FILE.as_bytes());
+    }
+
+    #[test]
+    fn a_kept_part_is_written_whole_and_undone_in_one() {
+        let raw = "<VARIANT_MESH model=\"w\"><TINT red=\"1\" green=\"0\" blue=\"0\" /></VARIANT_MESH>";
+        let mut d = doc();
+        let a = d.tree().node(&[0]).expect("slot a").element();
+        let wear = |only| Structural::Wear { raw: raw.to_owned(), name: "w".to_owned(), only };
+        d.structural(&wear(false), a).expect("adds");
+        assert_eq!(
+            d.xml().save(),
+            FILE.replace("model=\"x\"/>\r\n", &format!("model=\"x\"/>\r\n\t\t{raw}\r\n")).as_bytes(),
+            "after the slot's own, on a line of its own"
+        );
+        assert!(matches!(d.tree().node(&[0, 1]), Some(Node::Mesh(m)) if m.model.as_deref() == Some("w") && m.tints.len() == 1));
+        d.history_mut().undo();
+        assert_eq!(d.xml().save(), FILE.as_bytes());
+
+        d.structural(&wear(true), a).expect("replaces");
+        let tree = d.tree();
+        let Some(Node::Slot(slot)) = tree.node(&[0]) else { panic!("slot a") };
+        assert_eq!(slot.alternatives.len(), 1, "the slot's own went");
+        assert!(matches!(tree.node(&[0, 0]), Some(Node::Mesh(m)) if m.model.as_deref() == Some("w")));
+        assert!(matches!(tree.node(&[1, 0]), Some(Node::Mesh(m)) if m.model.as_deref() == Some("y")), "other slots stay");
+        d.history_mut().undo();
+        assert_eq!(d.xml().save(), FILE.as_bytes(), "one undo");
     }
 
     #[test]
