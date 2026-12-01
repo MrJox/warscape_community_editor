@@ -1241,6 +1241,7 @@ mod tests {
             cliffs: vec![],
             walk: vec![],
             vertical: 2.0,
+            bank_paint: true,
         }
         .with_cliffs(vec![cliff], 2.0);
         let bed = RiverBed { basin: Some(b), ..Default::default() };
