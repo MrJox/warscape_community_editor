@@ -712,6 +712,10 @@ pub struct Basin {
     pub cliffs: Vec<LakeCliff>,
     pub walk: Vec<[f64; 2]>,
     pub vertical: f64,
+
+    /// Whether its bed's texture is painted over a bank round its outline (true), or only where the ground is under its water (false:
+    /// its shore's own texture rules paint its banks, `crate::shores`).
+    pub bank_paint: bool,
 }
 
 /// A lake's cliff bank: a stretch of its outline as [`lake_walk`] walks it (metres along; `to` past the walk's length wraps round to its
@@ -1062,7 +1066,28 @@ impl RiverBed {
         if let Some(b) = &self.basin
             && let Some((inside, near)) = b.place(x, z)
         {
-            w = w.max(if inside { 1.0 } else { paint_band(near, PAINT_BANK * 0.5) });
+            let by_height = || {
+                if !ground.is_finite() {
+                    return 0.0;
+                }
+
+                // Under its water only, fading over the first [`PAINT_ABOVE`] over it: its rim (just over the water) is its shore's.
+                let above = (ground - b.water) / if b.vertical > 0.0 { b.vertical } else { 1.0 };
+                if above <= 0.0 {
+                    1.0
+                } else if above >= PAINT_ABOVE {
+                    0.0
+                } else {
+                    1.0 - smooth(above / PAINT_ABOVE)
+                }
+            };
+            w = w.max(if b.bank_paint {
+                if inside { 1.0 } else { paint_band(near, PAINT_BANK * 0.5) }
+            } else if inside || near < PAINT_BANK {
+                by_height()
+            } else {
+                0.0
+            });
         }
 
         self.joins.iter().fold(w, |w, j| w.max(j.paint(x, z)))
@@ -1187,6 +1212,7 @@ mod tests {
             cliffs: vec![],
             walk: vec![],
             vertical: 1.0,
+            bank_paint: true,
         };
         let bed = RiverBed { basin: Some(b), ..Default::default() };
         let none = BedCell::default();
@@ -1240,6 +1266,7 @@ mod tests {
             cliffs: vec![],
             walk: vec![],
             vertical: 1.0,
+            bank_paint: true,
         };
         assert_eq!(b.shape(50.0, 50.0, 3.0), Some(-6.0), "dug to its depth");
         assert_eq!(b.shape(50.0, 50.0, -10.0), None, "lower ground stays");
