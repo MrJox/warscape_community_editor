@@ -18,7 +18,7 @@ placed and weather VFX. Out: the UI (masked out of the comparison), editing the 
 Armies and characters at the start were added on the way (Thrones' V2: banners, figures, the starting rebels).
 
 Games: Attila's `main_attila_map` and TDD's `rom_third_age_map` first, Thrones' `vik_attila_map` after with its own captures. Rome 2 (no
-cubemap, `light_grid.xml`, sprawl models missing from the packs, no aqueducts) is a later plan.
+cubemap, `light_grid.xml`, sprawl models missing from the packs, no aqueducts) has its own plan: docs/plans/campaign_tilemap_rome2.md.
 
 ## Decisions (user, 2026-11-19)
 
