@@ -80,6 +80,12 @@ impl ElementShift {
 }
 
 impl ElementMap {
+    /// A map of these new numbers (by old number; `None`: it went or is made again), none coming.
+    #[cfg(test)]
+    pub(crate) fn from_targets(to: Vec<Option<usize>>) -> Self {
+        Self { to, came: vec![] }
+    }
+
     /// No element takes another number; `went` go, `came` come (the same number can do both: it is made again).
     fn same_numbers(len: usize, went: &[usize], came: Vec<usize>) -> Self {
         let mut to = (0..len).map(Some).collect::<Vec<_>>();
@@ -152,6 +158,9 @@ impl Tile {
         self.tech_shifted(map);
         self.walls_shifted(map);
         self.generated_shifted(map);
+        // The biome areas' and the shores' contents: their entities are by their region (dropped when it is made again).
+        self.biome_parts.shifted(map);
+        self.shore_parts.shifted(map);
         self.fire_shifted(map);
     }
 
