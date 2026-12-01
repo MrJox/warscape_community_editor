@@ -62,8 +62,12 @@ impl Renderer {
         let tree_layout = self.shader(TREE_BRANCH_VS).and_then(|tvs| self.layout(&tvs, "tree", &tree_layout(self.game)));
         let billboard_layout = self.shader(TREE_BILLBOARD_VS).and_then(|bvs| self.layout(&bvs, "tree_billboard", &billboard_layout()));
         let rope_layout = self.optional_shader(ROPE_VS).and_then(|rvs| self.layout(&rvs, "rope", &rope_layout()));
-        let vegetation_layout =
-            self.shader(CAMPAIGN_VEGETATION_VS).and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout()));
+        let vegetation_layout = self
+            .game
+            .has_campaign_vegetation()
+            .then(|| self.shader(CAMPAIGN_VEGETATION_VS))
+            .flatten()
+            .and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout()));
         self.ctx.set_input_layout(Some(&layout));
         self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
@@ -118,6 +122,10 @@ impl Renderer {
         // With MSAA the coverage techniques where the game has them (else the one-sample shader).
         let ms = self.gbuffer.ms.is_some();
         let shaders = GBUFFER_PASSES.map(|(kind, alpha, fire, vs, ps, _)| {
+            if kind == MeshKind::CampaignVegetation && !game.has_campaign_vegetation() {
+                return None;
+            }
+
             let ms_ps = ms.then(|| gbuffer_ms_ps(kind, alpha, ps)).flatten().and_then(|name| self.shader(&name));
             // The ropes' shaders are not in every game's packs (Rome 2's): without them there are no ropes, quietly.
             if kind == MeshKind::Rope {
@@ -876,11 +884,15 @@ impl Renderer {
             // light-facing ones here): FRONT. Two-sided, or culling the other side, a roof's own top was in the map and shaded it in bands.
             let rs_shadow_rigid = if rome2 { self.states.rs_shadow_rome2_front.clone() } else { rs_shadow.clone() };
 
-            let tree_shaders = TREE_SHADOW_PASSES.map(|(kind, tvs, tps)| (kind, self.shader(tvs).zip(self.shader(tps))));
+            let tree_shaders = self.tree_shadow_shaders();
             let tree_layout = self.shader(TREE_BRANCH_VS).and_then(|tvs| self.layout(&tvs, "tree", &tree_layout(self.game)));
             let billboard_layout = self.shader(TREE_BILLBOARD_VS).and_then(|bvs| self.layout(&bvs, "tree_billboard", &billboard_layout()));
-            let vegetation_layout =
-                self.shader(CAMPAIGN_VEGETATION_VS).and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout()));
+            let vegetation_layout = self
+                .game
+                .has_campaign_vegetation()
+                .then(|| self.shader(CAMPAIGN_VEGETATION_VS))
+                .flatten()
+                .and_then(|cvs| self.layout(&cvs, "campaign_vegetation", &campaign_vegetation_layout()));
             let (terrain_draws, draws) = (std::mem::take(&mut self.draw_lists.terrain_draws), std::mem::take(&mut self.draw_lists.draws));
             let (mut vis_terrain, mut vis) = (std::mem::take(&mut self.draw_lists.vis_terrain), std::mem::take(&mut self.draw_lists.vis));
             let terrain_material = self.terrain.active && !self.env.active;

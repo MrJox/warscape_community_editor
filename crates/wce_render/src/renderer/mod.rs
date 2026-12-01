@@ -1484,6 +1484,16 @@ impl Renderer {
         }
     }
 
+    /// The tree casters' shader pairs (`TREE_SHADOW_PASSES`), each `None` when it can't be loaded; the campaign tree clumps' only in a game
+    /// that has them (`RenderGame::has_campaign_vegetation`).
+    pub(crate) fn tree_shadow_shaders(&mut self) -> [(MeshKind, Option<(Rc<GameShader>, Rc<GameShader>)>); 4] {
+        let game = self.game;
+        TREE_SHADOW_PASSES.map(|(kind, tvs, tps)| {
+            let wanted = kind != MeshKind::CampaignVegetation || game.has_campaign_vegetation();
+            (kind, wanted.then(|| self.shader(tvs).zip(self.shader(tps))).flatten())
+        })
+    }
+
     /// A game shader some games don't have (Rome 2's packs have no rope shaders): `None`, not reported, when no pack has it; reported as
     /// [`Self::shader`] when it is there but doesn't load.
     pub(crate) fn optional_shader(&mut self, name: &str) -> Option<Rc<GameShader>> {
