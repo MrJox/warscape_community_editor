@@ -15,6 +15,7 @@ are in [formats/](formats/); work in progress and its status is in [plans/](plan
 | Where game and kit data are read from | [vfs.md](vfs.md); root AGENTS.md, "Where data is read from" | `wce_vfs`, `wce_tile::sources` |
 | Rendering: a pass, a shader, a visual mismatch | [re/renderer.md](re/renderer.md) (grep `^## `), [re/terrain.md](re/terrain.md), [re/water.md](re/water.md), [re/vegetation.md](re/vegetation.md) | `wce_render` |
 | Rome 2 / Thrones differences | [plans/rome2.md](plans/rome2.md), [re/rome2_renderer.md](re/rome2_renderer.md), [re/thrones_renderer.md](re/thrones_renderer.md), [formats/rome2_tiles.md](formats/rome2_tiles.md) | `game.rs` / `rome2/` modules |
+| Three Kingdoms: what works, and what differs | [plans/three_kingdoms.md](plans/three_kingdoms.md) | `game.rs` |
 | Vegetation, grass, BOB ports | [re/vegetation.md](re/vegetation.md), [re/bob.md](re/bob.md), [tools/tile/vegetation.md](tools/tile/vegetation.md) | `wce_tile::vegetation` |
 | Rivers, shores, water | [tools/tile/rivers.md](tools/tile/rivers.md), [tools/tile/shores.md](tools/tile/shores.md), [re/water.md](re/water.md), [re/river_hints.md](re/river_hints.md) | `wce_tile`, `wce_tile_editor` |
 | Walls, siege AI, buildings | [plans/procedural_walls.md](plans/procedural_walls.md), [plans/kit_walls.md](plans/kit_walls.md), [re/siege_ai.md](re/siege_ai.md), [re/buildings.md](re/buildings.md), [re/platforms_and_bridges.md](re/platforms_and_bridges.md) | `wce_walls`, `wce_siege` |
@@ -240,6 +241,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [startpos_editing.md](plans/startpos_editing.md) (9 KB): Startpos editing: armies, agents and settlements on the campaign map
 - [terrain_editor.md](plans/terrain_editor.md) (31 KB): Terrain tool: Terry's replacement
 - [terrain_save_export.md](plans/terrain_save_export.md) (12 KB): Reliable Terrain Save and Export
+- [three_kingdoms.md](plans/three_kingdoms.md) (2 KB): Three Kingdoms support
 - [tile_editor_tools.md](plans/tile_editor_tools.md) (8 KB): Tile editor tools
 - [tile_roundtrip.md](plans/tile_roundtrip.md) (6 KB): Tile round trip: a game-neutral tile model with per-game readers and writers
 - [tile_ted_parity.md](plans/tile_ted_parity.md) (14 KB): Tile tool: TEd feature parity
