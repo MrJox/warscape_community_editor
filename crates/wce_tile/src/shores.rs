@@ -11,6 +11,8 @@
 //! Each place of a half-metre grid draws its own numbers from the seed and its cell, and the noises are of the place too, so a shore keeps
 //! what it has where nothing changed when its water is edited elsewhere. Everything is in the editor's metres.
 
+use crate::scatter::{cell_numbers, noise, segment_distance};
+
 /// What shores are made of (the app's `tables/<game>/shores.toml` and the mods' and the user's `shores_*.toml` over it, as the road
 /// fences: `user_files`): each list's keys, a place picking one.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -349,10 +351,7 @@ impl Water {
                         inside = !inside;
                     }
 
-                    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
-                    let l2 = dx * dx + dz * dz;
-                    let t = if l2 > 1e-9 { (((x - a[0]) * dx + (z - a[1]) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
-                    near = near.min((x - a[0] - dx * t).hypot(z - a[1] - dz * t));
+                    near = near.min(segment_distance([x, z], a, b));
                 }
 
                 (if inside { -near } else { near }, *water, f32::NAN, f32::NAN)
@@ -445,14 +444,6 @@ impl Cover {
             },
         }
     }
-}
-
-/// How far a point is from a segment.
-fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
-    let l2 = dx * dx + dz * dz;
-    let t = if l2 > 0.0 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
-    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dz)
 }
 
 impl Shore {
@@ -842,34 +833,6 @@ fn level_along(line: &[[f32; 2]], water: &[f32], along: f32) -> f32 {
     }
 
     water.last().copied().unwrap_or(0.0)
-}
-
-/// Four numbers in [0, 1) of a grid cell and a seed (a hash: the same cell gives the same numbers).
-fn cell_numbers(seed: u64, i: i64, j: i64) -> [f32; 4] {
-    let mut h = seed ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (j as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
-    let mut out = [0.0; 4];
-    for v in &mut out {
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        h ^= h >> 33;
-        h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
-        h ^= h >> 33;
-        *v = (h >> 40) as f32 / (1u64 << 24) as f32;
-    }
-
-    out
-}
-
-/// A smooth noise in [0, 1) over the ground, its features about `size` metres across (value noise: a lattice of the seed's numbers,
-/// smoothly interpolated).
-fn noise(seed: u64, x: f32, z: f32, size: f32) -> f32 {
-    let (u, v) = (x / size, z / size);
-    let (i, j) = (u.floor() as i64, v.floor() as i64);
-    let (fu, fv) = (u - u.floor(), v - v.floor());
-    let s = |t: f32| t * t * (3.0 - 2.0 * t);
-    let at = |di: i64, dj: i64| cell_numbers(seed ^ 0x5bd1_e995, i + di, j + dj)[0];
-    let (a, b) = (at(0, 0) + (at(1, 0) - at(0, 0)) * s(fu), at(0, 1) + (at(1, 1) - at(0, 1)) * s(fu));
-    a + (b - a) * s(fv)
 }
 
 /// The grid's cell, metres: one draw a cell.

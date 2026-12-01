@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): step 0 built (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-01): steps 0 and 1 built (1: `wce_tile::scatter`, outputs unchanged) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -76,10 +76,13 @@ with filters; full corpus runs only when the plan is done.
 - A harness in `~/wce_re/scratch/shore_biomes/` that dumps every shore item (`shore_items_in`, `WCE_SHORE_TEXT=1`) of a few real tiles
   (a kit river tile with a ford, one of the user's river tiles, a tile with a lake) into text files, for a diff after the port.
 
-### 1. The shared sampler
+### 1. The shared sampler (built)
 
-- `wce_tile::scatter`: `cell_numbers`, `noise`, the polygon helpers (point in polygon, distance to the boundary, now in three places:
-  `biomes`, `lakes`, `Water::edge`). Shores use it; outputs unchanged (step 0's hashes).
+- `wce_tile::scatter`: `cell_numbers`, `noise`, `Random`, `inside`, `boundary_distance`, `segment_distance`, moved from `shores`,
+  `biomes` and `placing` (which re-export theirs, so callers are unchanged). Step 0's hashes, the unrounded dumps and the real tiles'
+  items and exports are unchanged.
+- Left where they are: the editor's `lakes::inside` (f64, the lakes' own measures, not generated detail) and the other features' own
+  hashes and noises (roads, height field, the vegetation brush): not this plan's, and moving them would risk their outputs.
 
 ### 2. Layers and regions
 
