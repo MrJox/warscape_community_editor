@@ -11,7 +11,7 @@
 //!   `REGION_REBEL_MANAGER+1` abandoned (the game's region +0x628, fn 0x10951060: its settlement does not grow, fn 0x10a83260;
 //!   `main_attila`'s 11 ruins in the east at the start);
 //! - `CAMPAIGN_PREOPEN_MAP_INFO/FACTION_INFOS`: per faction its key, two flags (the second: playable), its order on the faction list and
-//!   the regions it holds at the start.
+//!   the regions it holds at the start (Rome 2's with a text between the key and the flags).
 
 use std::collections::HashMap;
 
@@ -289,8 +289,12 @@ pub fn faction_infos(root: &RecordNode) -> Vec<FactionInfo> {
     for r in records(info, "FACTION_INFOS") {
         for g in r.children() {
             let Some(key) = leaf(g, None, 1).and_then(str_of) else { continue };
-            let flag = |n: usize| matches!(leaf(g, None, n), Some(NodeType::Bool(b)) if *b.value());
-            let int = |n: usize| match leaf(g, None, n) {
+            // Rome 2's entries have a text after the key (empty on main_rome: `key, "", flag, playable, order, ...`); Attila's,
+            // TDD's and Thrones' go on with the flags. Read as Attila's, Rome 2's secession factions were playable and the most
+            // regions' default.
+            let k = if matches!(leaf(g, None, 2), Some(NodeType::Ascii(_))) { 1 } else { 0 };
+            let flag = |n: usize| matches!(leaf(g, None, n + k), Some(NodeType::Bool(b)) if *b.value());
+            let int = |n: usize| match leaf(g, None, n + k) {
                 Some(NodeType::I32(v)) => *v.value(),
                 Some(other) => u32_of(other).map_or(0, |v| v as i32),
                 None => 0,
