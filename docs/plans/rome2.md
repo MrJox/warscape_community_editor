@@ -16,8 +16,8 @@ Status legend: **done**, **partial**, **todo**.
 - `wce_foundation::game::GameProfile` (re-exported by `wce_vfs`): key, Steam folder and app id, preferences folder, rpfm's schema, the
   campaign battle map, the default environment, the vanilla packs (Attila's manifest; a list for Rome 2), the executable
   (`GameProfile::exe`), `GameFeatures` (`kit_tiles`, `civilians`, `escalation`, `lite_buildings`, `variation_db`, `kit_terry`, ...) and
-  `unsupported_tools` (the ids of built tools a game hides; empty for every game). `GameProfile::ALL` (Attila, Rome 2, Thrones),
-  `by_key`, `from_env` (`$WCE_GAME_KEY` for the examples and gates).
+  `unsupported_tools` (the ids of built tools a game hides). `GameProfile::ALL` (every game), `by_key`, `from_env` (`$WCE_GAME_KEY` for
+  the examples and gates).
 - Pack order: patch packs (header type 2) before release ones; an empty file in a pack removes the file below it. Rome 2's list is
   taken in name order (ASCII, case aside) inside each type, the first winning, as the engine loads them (`models3_rome2.pack` holds the
   soldiers' parts `models_rome2.pack` empties; 2026-11-12).

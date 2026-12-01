@@ -15,6 +15,7 @@ with **the game's own shaders**, so what you see in the editor is what you get i
 - Total War: ATTILA
 - Total War Saga: Thrones of Britannia
 - Total War: Rome II
+- Total War: THREE KINGDOMS, being added editor by editor ([what works](docs/plans/three_kingdoms.md))
 
 The editor runs on **Windows** and **Linux**.
 

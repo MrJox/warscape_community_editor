@@ -1267,7 +1267,7 @@ impl Renderer {
         let textures = Arc::new(TextureCache::new(dev, reader.clone()));
         let models = ModelCache::new(dev, reader, textures.clone());
         let particle_files = files.clone();
-        let supported = game::RenderGame::of(files.as_ref()) != game::RenderGame::Rome2;
+        let supported = game::RenderGame::of(files.as_ref()) != game::RenderGame::Rome2 && files.game().is_none_or(|g| g.draws_particles());
         let particles = ParticleSystem::new_for(dev, ctx, Box::new(move |path: &str| particle_files.read(path)), supported);
         let vfx_files = files.clone();
         let vfx_rome2 = crate::vfx_rome2::Rome2Vfx::new(dev, ctx, Box::new(move |path: &str| vfx_files.read(path)));

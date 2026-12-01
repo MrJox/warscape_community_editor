@@ -1,0 +1,43 @@
+# Three Kingdoms support
+
+**Status** (2026-12-22): the game is in the list; its packs, loose folders and preferences are read. The tools that don't read its
+files yet are hidden (`GameProfile::THREE_KINGDOMS`, `unsupported_tools`); the table below has the state of each. Next: a pull request
+per area.
+
+Total War: THREE KINGDOMS in the editor, alongside Attila: its packs and game profile, then each tool on 3K's own formats, checked
+against the game's files (byte-identical round trips, BOB's output, the game's rendering in RenderDoc captures).
+
+## Switching the editor to Three Kingdoms
+
+- In the editor: the game list at the toolbar's right, or Settings > Game, then the installation folder (the one with `data`).
+- In a script of the editor: `game three_kingdoms`, then `setup <installation folder>`.
+- Examples and gates: `WCE_GAME_KEY=three_kingdoms` and `WCE_GAME=<installation folder>`.
+
+## What works
+
+Each area is a pull request of its own, which shows its tool and fills in its row.
+
+| Area | On Three Kingdoms |
+|---|---|
+| Packs, loose folders, preferences | read |
+| Drawing (models, terrain, sky, light) | not yet |
+| Unit tool | hidden |
+| Terrain and Prefab tools | hidden |
+| VFX tool | hidden |
+| Tile tool | hidden |
+| UI tool | shown, as the editor needs one tool: opens one of the game's seven binary layouts (versions 129, 130, 133), not yet its 611 `.twui.xml` |
+| Weather tool | hidden |
+| Audio tool | hidden |
+| Cinematic tool | hidden |
+
+## What differs from Attila
+
+- Packs: PFH5; the manifest lists them all but the other languages'. The game's files name others with both separators in a row
+  (`RigidModels\buildings\/3k_...`; the paths of the packs never do): `wce_vfs::normalize` makes a run of them one `/`.
+- Assembly Kit: BOB and TWeak (Terry), no TEd, and no sources of the battle tiles: tiles come from the packs and go into mod packs, as
+  Rome 2's.
+- Battle maps: `tile_map.index` version 11 (three layers of cells), `tile_list.bin` (FASTBIN0), `battle_locations_map.bin` in place of
+  `locations.blm`.
+- Formats rpfm's `develop` does not read yet: BMD versions 29 to 35 and this game's layout of version 27, FXC containers version 5, the
+  asset variation database version 3, the tiles' terrain and river meshes, grass lists version 2 and tree lists version 3, XML element
+  text. The tile, drawing, terrain and weather areas wait for them.

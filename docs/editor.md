@@ -301,8 +301,9 @@ adds its page with `Tool::has_settings` / `draw_settings` (on the copy, its own 
 
 ### Games
 
-The supported games are `wce_foundation::game::GameProfile`s (`ATTILA`, `ROME_2`, `THRONES_OF_BRITANNIA`; docs/plans/rome2.md,
-docs/re/thrones_renderer.md): what the editor needs to know of each (Steam folder, preferences file, rpfm schema, campaign battle map,
+The supported games are `wce_foundation::game::GameProfile`s (`ATTILA`, `ROME_2`, `THRONES_OF_BRITANNIA`, `THREE_KINGDOMS`;
+docs/plans/rome2.md, docs/plans/three_kingdoms.md, docs/re/thrones_renderer.md): what the editor needs to know of each (Steam folder,
+preferences file, rpfm schema, campaign battle map,
 default environment, where its packs come from, whether its kit has the tiles). `game` in the settings names the current one
 (`Editor::game`). The toolbar's game list (at its right) and the Settings window's Game page switch it live (`Editor::switch_game`;
 command `game [key]`): the documents close (the unsaved-changes prompt asks first), each tool drops what was the old game's

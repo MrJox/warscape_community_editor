@@ -77,6 +77,13 @@ fn mounting_needs_the_game_folder() {
     assert_eq!(normalize("Data\\Fxc/A.FXC"), "data/fxc/a.fxc");
 }
 
+#[test]
+fn a_run_of_separators_is_one() {
+    // As Three Kingdoms' files name their models.
+    assert_eq!(normalize(r"RigidModels\buildings\/3k_Jar/a.rigid_model_v2"), "rigidmodels/buildings/3k_jar/a.rigid_model_v2");
+    assert_eq!(normalize(r"a//b\\c"), "a/b/c");
+}
+
 /// The first bytes of a pack of a type (`PFHFileType`: 1 release, 2 patch).
 fn pack_header(kind: u8) -> String {
     String::from_utf8(vec![b'P', b'F', b'H', b'4', kind, 0, 0, 0]).unwrap()

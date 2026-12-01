@@ -405,3 +405,46 @@ const ROME_2_TEXTURE_BY_MEMORY: &[(u64, i32)] = &[(600, 0), (800, 1), (1200, 2),
 /// Rome 2's.
 pub const ROME_2: GraphicsCatalogue =
     GraphicsCatalogue { options: ROME_2_OPTIONS, presets: ROME_2_PRESETS, texture_quality_by_memory: ROME_2_TEXTURE_BY_MEMORY };
+
+/// Three Kingdoms' levels: shadows go to Extreme (`0 - off, 4 - extreme`), the others to Ultra.
+const SHADOWS_3K: &[&str] = &["Off", "Low", "Medium", "High", "Extreme"];
+const AA_3K: &[&str] = &["Off", "FXAA", "TAA", "TAA High", "MSAA 2x", "MSAA 4x"];
+const FILTERING_3K: &[&str] = &["Trilinear", "Anisotropic 2x", "Anisotropic 4x", "Anisotropic 8x", "Anisotropic 16x"];
+const DOF_3K: &[&str] = &["Off", "Low", "High"];
+const LIGHTING_3K: &[&str] = &["Low", "High"];
+const POST_MODE_3K: &[&str] = &["Romance", "Records"];
+
+/// Three Kingdoms' options that change the battle renderer: the levels as its preferences file describes them (the comment after each
+/// line), the names from its options screen (`options_graphics.twui.xml` and the `gfx_*` texts); distortion, alpha blending and
+/// tessellation are not on the screen. The defaults are assumed, not read from the game. None is marked as applied: the renderer reads
+/// the numbers as Attila's, and no tool that draws is shown for this game yet (docs/plans/three_kingdoms.md).
+const THREE_KINGDOMS_OPTIONS: &[GfxOption] = &[
+    opt("gfx_aa", "Anti-aliasing", GfxKind::Levels(AA_3K), "2", false),
+    opt("gfx_texture_filtering", "Texture filtering", GfxKind::Levels(FILTERING_3K), "4", false),
+    opt("gfx_texture_quality", "Texture quality", GfxKind::Levels(TEXTURE_LEVELS), "3", false),
+    opt("gfx_shadow_quality", "Shadow detail", GfxKind::Levels(SHADOWS_3K), "4", false),
+    opt("gfx_tree_quality", "Tree detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_grass_quality", "Grass detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_terrain_quality", "Terrain detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_sky_quality", "Sky detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_building_quality", "Building detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_unit_quality", "Unit detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_effects_quality", "VFX detail", GfxKind::Levels(LEVELS), "3", false),
+    opt("gfx_lighting_quality", "Lighting quality", GfxKind::Levels(LIGHTING_3K), "1", false),
+    opt("gfx_screen_space_reflections", "Screen space reflections", GfxKind::Toggle, "true", false),
+    opt("gfx_screen_space_shadows", "Screen space shadows", GfxKind::Toggle, "true", false),
+    opt("gfx_ssao", "SSAO", GfxKind::Toggle, "true", false),
+    opt("gfx_depth_of_field", "Depth of field", GfxKind::Levels(DOF_3K), "0", false),
+    opt("gfx_distortion", "Distortion effects", GfxKind::Toggle, "true", false),
+    opt("gfx_vignette", "Vignette", GfxKind::Toggle, "true", false),
+    opt("gfx_sharpening", "Sharpening", GfxKind::Toggle, "true", false),
+    opt("gfx_post_mode", "Post Effects", GfxKind::Levels(POST_MODE_3K), "0", false),
+    opt("gfx_alpha_blend", "Alpha blending", GfxKind::Levels(ALPHA_BLEND_OIT), "0", false),
+    opt("gfx_tesselation", "Tessellation", GfxKind::Toggle, "false", false),
+    opt("gfx_gamma_setting", "Gamma", GfxKind::Float { min: 1.0, max: 3.0 }, "2.2", false),
+    opt("gfx_brightness_setting", "Brightness", GfxKind::Float { min: 0.5, max: 2.0 }, "1", false),
+];
+
+/// Three Kingdoms': its options, no presets yet (not traced in its engine), Attila's texture quality by video memory (not traced either).
+pub const THREE_KINGDOMS: GraphicsCatalogue =
+    GraphicsCatalogue { options: THREE_KINGDOMS_OPTIONS, presets: &[], texture_quality_by_memory: TEXTURE_BY_MEMORY };

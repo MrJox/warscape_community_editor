@@ -394,12 +394,75 @@ impl GameProfile {
         },
     };
 
+    /// Total War: THREE KINGDOMS: a later engine (PFH5 packs, 64-bit, the Warhammer-era battle tiles: `bmd_data.bin`, prefabs,
+    /// `compressed_map` heights, a binary tile database), other weather files (`environment_file` version 12) and other shaders
+    /// (docs/plans/three_kingdoms.md). Its Assembly Kit has BOB and TWeak (Terry) but no TEd and no tile sources.
+    pub const THREE_KINGDOMS: GameProfile = GameProfile {
+        key: "three_kingdoms",
+        display_name: "Total War: THREE KINGDOMS",
+        steam_folder: "Total War THREE KINGDOMS",
+        steam_app_id: 779_340,
+        appdata_folder: "ThreeKingdoms",
+        data_dir: "data",
+        exe: "Three_Kingdoms.exe",
+        used_mods_file: "used_mods.txt",
+        // The manifest lists every pack but the other languages' (`local_*.pack`; on an English install `local_en.pack` only).
+        vanilla: VanillaPacks::Manifest { file: "manifest.txt", extra: &[] },
+        rpfm_schema: "schema_3k.ron",
+        campaign_battle_map: "terrain/battles/3k_main_map",
+        default_environment: "weather/blue_01.environment",
+        // `variation_db`: the packs have `warscape_asset_variation_db/`, version 3 of the format, which is not read yet.
+        features: GameFeatures { kit_tiles: false, civilians: false, escalation: false, lite_buildings: false, variation_db: false },
+        // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
+        unsupported_tools: &["unit", "weather", "vfx", "terrain", "audio", "tile", "prefab", "cinematic"],
+        // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
+        // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
+        launch: LaunchFacts {
+            defender_faction: "3k_main_faction_cao_cao",
+            defender_unit: "3k_main_unit_metal_sabre_infantry",
+            attacker_faction: "3k_main_faction_yuan_shao",
+            attacker_unit: "3k_main_unit_wood_spear_warriors",
+            subculture: "3k_main_chinese",
+            alliance_indices: false,
+            tile_upgrades: false,
+            siege_extras: false,
+        },
+        graphics: &crate::graphics::THREE_KINGDOMS,
+        // Read from the game: the tile map's version (three layers of cells), the tile lists' (`tile_list.bin`, FASTBIN0), no
+        // `locations.blm` (it has `battle_locations_map.bin`), and the campaign camera's field of view, 0.638 rad
+        // (`camera.g_vertical_fov` 0.6374 and 0.6395 in two RenderDoc campaign captures at different zooms). The other values are
+        // Attila's, not checked for this game; `campaign_custom_albedo` names no file of this one: the campaign map's change sets it.
+        map: MapFacts {
+            cell_units: 256,
+            tile_map_version: 11,
+            tile_list_version: 1,
+            blm_version: 0,
+            kit_terry: true,
+            campaign_fov_mrad: 638,
+            campaign_all_trade_routes: false,
+            campaign_standard_banner: false,
+            campaign_ship_scale_milli: 1000,
+            campaign_camera_milli: None,
+            campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
+            campaign_custom_y_milli: 1000,
+            campaign_sea_pass: true,
+            campaign_camera_coupled: false,
+            campaign_weather_fold: false,
+        },
+    };
+
     /// Every supported game, the default first.
-    pub const ALL: [&'static GameProfile; 3] = [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA];
+    pub const ALL: [&'static GameProfile; 4] = [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA, &Self::THREE_KINGDOMS];
 
     /// False for a tool this game hides (`unsupported_tools`).
     pub fn supports_tool(&self, id: &str) -> bool {
         !self.unsupported_tools.contains(&id)
+    }
+
+    /// False for a game whose particle effects the editor doesn't draw yet: Three Kingdoms' compute shaders simulate them, which the
+    /// particle system doesn't run.
+    pub fn draws_particles(&self) -> bool {
+        self.key != Self::THREE_KINGDOMS.key
     }
 
     /// The game with a key, if it's supported.

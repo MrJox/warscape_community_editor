@@ -789,7 +789,8 @@ impl ParticleSystem {
         Self::new_for(dev, ctx, read, true)
     }
 
-    /// [`Self::new`]; `supported` false (a game whose effects this system can't draw, Rome 2's): disabled, without its GPU resources.
+    /// [`Self::new`]; `supported` false (a game whose effects this system can't draw, Rome 2's and Three Kingdoms'): disabled, without its
+    /// GPU resources.
     pub fn new_for(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, read: Box<VfxReader<'static>>, supported: bool) -> Self {
         let mut system = Self {
             dev: dev.clone(),

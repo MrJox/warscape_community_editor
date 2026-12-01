@@ -323,9 +323,20 @@ impl Vfs {
     }
 }
 
-/// Normalizes a path: lower-case ASCII and forward slashes.
+/// Normalizes a path: lower-case ASCII and forward slashes, a run of separators as one.
 pub fn normalize(path: &str) -> String {
-    path.chars().map(|char| if char == '\\' { '/' } else { char.to_ascii_lowercase() }).collect()
+    let mut out = String::with_capacity(path.len());
+    for char in path.chars() {
+        let char = if char == '\\' { '/' } else { char.to_ascii_lowercase() };
+        // Three Kingdoms' files name their models with both in a row (`RigidModels\buildings\/3k_...`); its packs' paths never do.
+        if char == '/' && out.ends_with('/') {
+            continue;
+        }
+
+        out.push(char);
+    }
+
+    out
 }
 
 /// Every file under a folder, as paths relative to it with forward slashes.
