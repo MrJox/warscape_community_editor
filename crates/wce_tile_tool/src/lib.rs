@@ -49,6 +49,7 @@ pub mod scene_panel;
 mod selection_tools;
 pub mod settings;
 mod share_prompt;
+mod shore_biome_ui;
 mod sight_ui;
 mod styled;
 mod tech_chip;

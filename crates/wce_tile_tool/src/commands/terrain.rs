@@ -1215,17 +1215,34 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "biomes",
-        "biomes window [simple | advanced] | pick <Trees | Undergrowth | Rocks> [search]",
-        "the biomes' window open, showing the plain choices or every number; pick: a row's key picker open (with a search)",
+        "biomes window [simple | advanced] [preset] | pick <Trees | Undergrowth | Rocks> [search]",
+        "the biomes' window open, showing the plain choices or every number (and a preset, by name); pick: a row's key picker open (with a \
+         search)",
         |e, a| match (a.first().map(String::as_str), a.get(1).map(String::as_str)) {
-            (Some("window"), mode @ (None | Some("simple" | "advanced"))) => with_tile(e, |t, _| {
-                t.open_biomes();
-                if let Some(m) = mode {
-                    t.biomes.advanced = m == "advanced";
-                }
+            (Some("window"), mode) => {
+                let (mode, rest) = match mode {
+                    Some(m @ ("simple" | "advanced")) => (Some(m == "advanced"), a.get(2..).unwrap_or_default()),
+                    _ => (None, a.get(1..).unwrap_or_default()),
+                };
+                let name = rest.join(" ");
+                with_tile(e, |t, e| {
+                    let preset = t.biome_presets(e).iter().find(|b| b.name == name).cloned();
+                    if !name.is_empty() && preset.is_none() {
+                        return fail(format!("no biome {name}"));
+                    }
 
-                ok("biomes' window open")
-            }),
+                    t.open_biomes();
+                    if let Some(m) = mode {
+                        t.biomes.advanced = m;
+                    }
+
+                    if let Some(b) = preset {
+                        t.biomes.draft = Some(b);
+                    }
+
+                    ok("biomes' window open")
+                })
+            }
             (Some("pick"), Some(row)) => {
                 let (row, search) = (row.to_owned(), a.get(2).cloned().unwrap_or_default());
                 with_tile(e, |t, _| {

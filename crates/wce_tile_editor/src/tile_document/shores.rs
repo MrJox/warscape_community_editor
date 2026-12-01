@@ -12,6 +12,10 @@ use super::biomes::{BiomeItem, item_text};
 use super::river_links::RIVER_ID_ATTR;
 use super::{Tile, TileDocument};
 
+/// The shore biome a river's or a lake's shore is (docs/plans/shore_biomes.md): a built-in one or the tile's copy, by name; missing or
+/// unknown: its kind's (`wce_tile::shores::RIVER_SHORE`, `LAKE_SHORE`).
+pub const SHORE_BIOME_ATTR: &str = "wce_shore_biome";
+
 /// A river or a lake has a shore (`1`), or not (`0`, missing).
 pub const SHORES_ATTR: &str = "wce_shores";
 
@@ -32,8 +36,9 @@ pub const RAPIDS_ATTR: &str = "wce_shore_rapids";
 const DEFAULT_RAPIDS: &str = "none";
 
 /// The attributes the Inspector shows as rows of their own.
-pub(crate) const SHORE_ROW_ATTRS: [&str; 11] = [
+pub(crate) const SHORE_ROW_ATTRS: [&str; 12] = [
     SHORES_ATTR,
+    SHORE_BIOME_ATTR,
     RAPIDS_ATTR,
     REEDS_ATTR,
     STONES_ATTR,
@@ -73,6 +78,10 @@ struct ShoreWater {
     settings: ShoreSettings,
     seed: u64,
     splashes: bool,
+
+    /// Its shore biome's layers and their keys (resolved among the tile's sets).
+    layers: Vec<wce_tile::layers::Layer>,
+    keys: Vec<wce_tile::layers::Keys>,
 }
 
 impl Tile {
@@ -135,7 +144,7 @@ impl Tile {
             }
 
             let splashes = sc.get(e, SPLASHES_ATTR).as_deref().map(str::trim) != Some("0");
-            out.push(ShoreWater { elem: e, water, settings, seed: seed(e), splashes });
+            out.push(ShoreWater { elem: e, water, settings, seed: seed(e), splashes, layers: vec![], keys: vec![] });
         }
 
         for e in sc.find_all("SIMPLE_MESH_INSTANCE") {
@@ -147,11 +156,89 @@ impl Tile {
             let outline = super::lakes::lake_outline(&text).into_iter().map(|p| [p[0] as f32, p[1] as f32]).collect::<Vec<_>>();
             if outline.len() >= 3 {
                 let water = Water::Lake { outline, water: self.world_position(e).y };
-                out.push(ShoreWater { elem: e, water, settings: settings(e), seed: seed(e), splashes: false });
+                out.push(ShoreWater {
+                    elem: e,
+                    water,
+                    settings: settings(e),
+                    seed: seed(e),
+                    splashes: false,
+                    layers: vec![],
+                    keys: vec![],
+                });
             }
         }
 
         out.sort_by_key(|w| w.elem);
+        for w in &mut out {
+            let biome = self.shore_biome_of(w.elem);
+            w.keys = biome.layers.iter().map(|l| wce_tile::layers::Keys::of_props(&l.keys, &self.biome_sets)).collect();
+            w.layers = biome.layers;
+        }
+
+        out
+    }
+
+    /// The shore biome of a river or a lake ([`SHORE_BIOME_ATTR`]): the tile's copy of that name, else the built-in one, else its kind's.
+    #[must_use]
+    pub fn shore_biome_of(&self, e: usize) -> wce_tile::biomes::Biome {
+        let sc = self.tscene();
+        let default = if sc.type_of(e) == "SplineRiverInstance" { wce_tile::shores::RIVER_SHORE } else { wce_tile::shores::LAKE_SHORE };
+        let name = sc.get(e, SHORE_BIOME_ATTR).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| default.to_owned());
+        self.biome_named(&name)
+            .filter(|b| b.shore)
+            .or_else(|| self.biome_named(default))
+            .unwrap_or_else(|| wce_tile::shores::shore_presets().remove(0))
+    }
+
+    /// The shore biomes a water may take in the Inspector: the built-in ones, then the tile's copies.
+    #[must_use]
+    pub fn shore_biome_names(&self) -> Vec<String> {
+        let mut out = wce_tile::biomes::builtin().into_iter().filter(|b| b.shore).map(|b| b.name).collect::<Vec<_>>();
+        for b in self.project.biomes.iter().filter(|b| b.shore) {
+            if !out.contains(&b.name) {
+                out.push(b.name.clone());
+            }
+        }
+
+        out
+    }
+
+    /// The names of the shore biomes the waters use (their [`SHORE_BIOME_ATTR`]).
+    #[must_use]
+    pub fn used_shore_biomes(&self) -> Vec<String> {
+        let sc = self.tscene();
+        let mut out = vec![];
+        for kind in ["SplineRiverInstance", "SIMPLE_MESH_INSTANCE"] {
+            for e in sc.find_all(kind) {
+                if let Some(n) = sc.get(e, SHORE_BIOME_ATTR).filter(|n| !n.trim().is_empty()) {
+                    out.push(n);
+                }
+            }
+        }
+
+        out
+    }
+
+    /// The bands along the waters with a shore whose biome has texture rules: each water's band (map metres, `AreaMask::water`) and its
+    /// biome's rules. Quickly none when no shore biome in the tile has rules (the built-in ones have none).
+    pub(super) fn shore_texture_bands(&self) -> Vec<(wce_tile::texture_rules::AreaMask, Vec<wce_tile::texture_rules::Rule>)> {
+        if !self.project.biomes.iter().any(|b| b.shore && !b.rules.is_empty()) {
+            return vec![];
+        }
+
+        let border = self.project.border_m() as f32;
+        let mut out = vec![];
+        for w in self.shore_waters() {
+            let biome = self.shore_biome_of(w.elem);
+            if biome.rules.is_empty() {
+                continue;
+            }
+
+            let band = wce_tile::texture_rules::WaterBand::new(w.water, biome.edge.max(0.0), border);
+            let fade = (biome.edge * 0.5).clamp(0.0, 4.0);
+            out.push((wce_tile::texture_rules::AreaMask { points: vec![], edge: fade, water: Some(band) }, biome.rules));
+        }
+
         out
     }
 
@@ -226,7 +313,7 @@ impl Tile {
                 let mut h = shared;
                 fnv(&mut h, &w.seed.to_le_bytes());
                 fnv(&mut h, &[u8::from(w.splashes)]);
-                fnv(&mut h, format!("{:?}{:?}", w.water, w.settings).as_bytes());
+                fnv(&mut h, format!("{:?}{:?}{:?}{:?}", w.water, w.settings, w.layers, w.keys).as_bytes());
                 let Some([x0, z0, x1, z1]) = wce_tile::layers::Region::bounds(&w.water, SHORE_REACH_M) else { return h };
                 let (x0, z0, x1, z1) = (f64::from(x0), f64::from(z0), f64::from(x1), f64::from(z1));
                 if let Some(hf) = p.height.as_ref() {
@@ -329,7 +416,8 @@ impl Tile {
             let mut made = vec![];
             for (w, signature) in &waters {
                 let mut out = vec![];
-                let mut shore = wce_tile::shores::place(&w.water, &w.settings, &keys, &height, &|x, z| keep_off.blocked(x, z), w.seed);
+                let blocked = |x: f32, z: f32| keep_off.blocked(x, z);
+                let mut shore = wce_tile::shores::place_layers(&w.water, &w.settings, &keys, &w.layers, &w.keys, &height, &blocked, w.seed);
                 // Nothing of the river's own under a bridge over it: its reeds, stones and rocks would poke through the deck.
                 shore.clear_under(&covers, BRIDGE_MARGIN);
                 // The bank's decals: projected on the ground, at their size (the kit's ford decals are freeform, as these).
@@ -532,6 +620,20 @@ impl TileDocument {
         }
 
         if shores {
+            let presets = self.tile().shore_biome_names();
+            let current = self.tile().shore_biome_of(e).name;
+            let mut idx = presets.iter().position(|n| *n == current).unwrap_or(0) as i32;
+            let before = idx;
+            ins.hint(
+                "The shore biome: what its reeds, stones and decals are and where they go. The built-in ones and the tile's own (the \
+                 Biomes window gives a water any preset, or one of your own).",
+            );
+            if ins.edit_choice(SHORE_BIOME_ATTR, "shore biome", &mut idx, &presets) && idx != before {
+                if let Some(name) = presets.get(idx.max(0) as usize) {
+                    self.set_attribute(e, SHORE_BIOME_ATTR, name);
+                }
+            }
+
             let names = AMOUNTS.iter().map(|a| a.0.to_owned()).collect::<Vec<_>>();
             for (attr, label, default, hint) in [
                 (REEDS_ATTR, "reeds", DEFAULT_REEDS, "How much of the shore reed beds take, with a few water lilies further out."),

@@ -3842,6 +3842,42 @@ fn an_edit_away_from_a_river_leaves_its_shore() {
     assert!(!after.contains(&both.iter().copied().find(|p| *p != first[0]).unwrap()), "the edited one made again");
 }
 
+/// A river takes a shore biome of the tile's (docs/plans/shore_biomes.md, step 5): its layers' keys are what its shore lays, and the
+/// tile keeps the biome while a water uses it.
+#[test]
+fn a_river_lays_the_shore_biome_it_is_given() {
+    use wce_tile_editor::tile_document::shores::SHORE_BIOME_ATTR;
+    let (_dir, mut d) = open_with_river_links();
+    let y = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let (a, b) = (Float3::new(60.0, y(&d, 60.0, 128.0), 128.0), Float3::new(200.0, y(&d, 200.0, 128.0), 128.0));
+    let r = d.create("SplineRiverInstance", graph, &Create::Line(vec![a, b]), "").unwrap();
+    d.tile_mut().finish_road_jobs();
+    d.finish_shores();
+    assert_eq!(d.tile().shore_biome_of(r).name, wce_tile::shores::RIVER_SHORE, "its kind's by default");
+    let reeds = |d: &TileDocument| {
+        d.tile().shore_items_in([0.0, 0.0, 256.0, 256.0]).into_iter().filter(|s| s.starts_with("VEGETATION_INSTANCE")).collect::<Vec<_>>()
+    };
+    assert!(!reeds(&d).iter().any(|s| s.contains("my.reed")));
+
+    let mut shore = wce_tile::shores::shore_presets().remove(0);
+    shore.name = "My shore".to_owned();
+    for l in shore.layers.iter_mut().filter(|l| l.name == "reeds") {
+        l.keys.keys = vec!["my.reed".to_owned()];
+    }
+
+    d.adopt_biome(&shore);
+    d.set_attribute(r, SHORE_BIOME_ATTR, "My shore");
+    d.finish_shores();
+    assert_eq!(d.tile().shore_biome_of(r).name, "My shore");
+    let now = reeds(&d);
+    assert!(now.iter().any(|s| s.contains("my.reed")), "its reeds: {:?}", &now[..now.len().min(5)]);
+    assert!(d.tile().shore_biome_names().contains(&"My shore".to_owned()));
+
+    d.drop_unused_biomes();
+    assert!(d.tile_biomes().iter().any(|b| b.name == "My shore"), "kept: a water uses it");
+}
+
 /// A road bridging a river with a shore: the river's reeds, stones and rocks are taken away under the bridge's deck (they would poke
 /// through it), and stay up and down the river; its decals stay under it.
 #[test]

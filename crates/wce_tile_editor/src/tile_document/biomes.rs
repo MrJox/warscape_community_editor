@@ -489,7 +489,8 @@ impl TileDocument {
 
     /// Takes the tile's biomes no area uses out (one undo entry, none when every one is used).
     pub fn drop_unused_biomes(&mut self) {
-        let used = self.tile().biome_areas().into_iter().map(|a| a.biome).collect::<std::collections::HashSet<_>>();
+        let mut used = self.tile().biome_areas().into_iter().map(|a| a.biome).collect::<std::collections::HashSet<_>>();
+        used.extend(self.tile().used_shore_biomes());
         let before = self.project().biomes.clone();
         let after = before.iter().filter(|b| used.contains(&b.name)).cloned().collect::<Vec<_>>();
         if after.len() != before.len() {

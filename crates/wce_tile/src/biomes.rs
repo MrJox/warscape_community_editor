@@ -52,7 +52,8 @@ impl Props {
     }
 
     /// `set:<name>`, `keys:<key> <key>...`, or empty.
-    fn text(&self) -> String {
+    #[must_use]
+    pub fn text(&self) -> String {
         if !self.set.is_empty() {
             format!("set:{}", self.set)
         } else if !self.keys.is_empty() {
@@ -62,7 +63,8 @@ impl Props {
         }
     }
 
-    fn parse(text: &str) -> Self {
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
         if let Some(set) = text.strip_prefix("set:") {
             Self { set: set.trim().to_owned(), keys: vec![] }
         } else {
@@ -114,8 +116,15 @@ pub struct Biome {
     pub tree_scale: (f32, f32),
     pub undergrowth_scale: (f32, f32),
 
-    /// Texture rules laid inside its areas.
+    /// Texture rules laid inside its areas (a shore biome: along its waters, `edge` metres out from them).
     pub rules: Vec<Rule>,
+
+    /// A shore biome (docs/plans/shore_biomes.md): laid along a river's, a lake's or the coast's water, its `layers` only (not drawn as
+    /// areas).
+    pub shore: bool,
+
+    /// Layers of its own (`crate::layers`): a shore biome's.
+    pub layers: Vec<Layer>,
 }
 
 impl Default for Biome {
@@ -138,6 +147,8 @@ impl Default for Biome {
             tree_scale: (0.85, 1.15),
             undergrowth_scale: (0.8, 1.2),
             rules: vec![],
+            shore: false,
+            layers: vec![],
         }
     }
 }
@@ -189,10 +200,18 @@ impl Biome {
             pair(self.tree_scale),
             pair(self.undergrowth_scale),
         );
-        if self.rules.is_empty() {
+        if self.shore {
+            out += " shore=\"1\"";
+        }
+
+        if self.rules.is_empty() && self.layers.is_empty() {
             out += "/>\n";
         } else {
             out += ">\n";
+            for l in &self.layers {
+                out += &l.element_text(&format!("{indent}    "));
+            }
+
             out += &crate::texture_rules::rule_lines(&self.rules, &format!("{indent}    "));
             out += &format!("{indent}</BIOME>\n");
         }
@@ -234,6 +253,8 @@ impl Biome {
             tree_scale: pair("tree_scale", d.tree_scale),
             undergrowth_scale: pair("undergrowth_scale", d.undergrowth_scale),
             rules: rules.collect(),
+            shore: doc.get(e, "shore").as_deref().map(str::trim) == Some("1"),
+            layers: (e + 1..end).filter(|&i| els[i].name == "layer").filter_map(|i| Layer::from_attrs(&|k: &str| doc.get(i, k))).collect(),
         }
     }
 
@@ -310,7 +331,7 @@ pub fn builtin() -> Vec<Biome> {
     let rocks = Props::keys("gaul_rock_01 gaul_rock_02");
     let forest_floor =
         |name: &str| Rule { name: name.to_owned(), group: "forest".to_owned(), variation: 1.0, strength: 0.8, ..Rule::default() };
-    vec![
+    let mut out = vec![
         Biome {
             name: "Broadleaf wood".to_owned(),
             trees: Props::keys("oak.oak_g oak.oak_f beech.beech_e beech.beech_f birch.birch_d birch.birch_e"),
@@ -375,7 +396,10 @@ pub fn builtin() -> Vec<Biome> {
             edge: 8.0,
             ..Biome::default()
         },
-    ]
+    ];
+    // The shores' (`crate::shores::shore_presets`): from the shores' table.
+    out.extend(crate::shores::shore_presets());
+    out
 }
 
 /// The built-in biomes, then every preset below `root` (`.wce` files) by folder and name; ones that don't read are left out.
@@ -443,6 +467,11 @@ impl Biome {
             bucket: name.to_owned(),
             kind,
             group: Group::None,
+            keys: match name {
+                "trees" => self.trees.clone(),
+                "undergrowth" => self.undergrowth.clone(),
+                _ => self.rocks.clone(),
+            },
             place: Place::Grid(g),
         };
         vec![
@@ -880,6 +909,23 @@ mod tests {
         assert!(stroke_outline(&sq, &[(10.0, 10.0)], 30.0, true, 1.0).is_empty());
         // A simplified square keeps about its corners.
         assert!(grown[0].len() < 60, "{}", grown[0].len());
+    }
+
+    #[test]
+    fn a_shore_biome_reads_back_from_its_text_with_its_layers() {
+        let presets = crate::shores::shore_presets();
+        assert_eq!(presets.len(), 2);
+        for b in presets {
+            assert!(b.shore && b.layers.len() == 8, "{}", b.name);
+            let back = parse(b.element_text("").as_bytes()).unwrap().remove(0);
+            assert_eq!(back.layers, b.layers, "{}", b.name);
+            assert_eq!(Biome { folder: String::new(), ..back }, Biome { folder: String::new(), ..b });
+        }
+
+        // A biome of no layers nor shore writes as it did.
+        let wood = Biome { name: "w".into(), ..Biome::default() };
+        let text = wood.element_text("");
+        assert!(!text.contains("shore=") && !text.contains("<layer"), "{text}");
     }
 
     #[test]

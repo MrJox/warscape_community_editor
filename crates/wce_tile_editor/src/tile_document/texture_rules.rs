@@ -126,8 +126,19 @@ impl Tile {
         for a in self.biome_areas() {
             let Some(b) = self.biome_named(&a.biome).filter(|b| !b.rules.is_empty()) else { continue };
             let i = masks.len();
-            masks.push(texture_rules::AreaMask { points: a.points.iter().map(|&(x, z)| (x + border, z + border)).collect(), edge: b.edge });
+            masks.push(texture_rules::AreaMask {
+                points: a.points.iter().map(|&(x, z)| (x + border, z + border)).collect(),
+                edge: b.edge,
+                water: None,
+            });
             rules.extend(b.rules.into_iter().map(|r| texture_rules::Rule { area: Some(i), seed: r.seed ^ (a.seed as u32), ..r }));
+        }
+
+        // The shore biomes' rules, along their waters (docs/plans/shore_biomes.md).
+        for (mask, biome_rules) in self.shore_texture_bands() {
+            let i = masks.len();
+            masks.push(mask);
+            rules.extend(biome_rules.into_iter().map(|r| texture_rules::Rule { area: Some(i), ..r }));
         }
         (rules, masks)
     }
@@ -264,6 +275,10 @@ impl Tile {
         eat(&texture_rules::text(&RuleSet { preset: String::new(), rules: rules.clone() }));
         for m in &masks {
             eat(&m.edge.to_le_bytes());
+            if let Some(w) = &m.water {
+                eat(format!("{w:?}").as_bytes());
+            }
+
             for &(x, z) in &m.points {
                 eat(&x.to_le_bytes());
                 eat(&z.to_le_bytes());
