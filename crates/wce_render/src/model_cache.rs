@@ -1034,6 +1034,11 @@ impl ModelInner {
             pose_first_frame(&mut model, stem, &self.read);
         }
 
+        // Versions 1 and 3 hold nothing the game draws (the Greek agora's untextured Uk54 / Uk56 / Uk57 blocks): nothing, quietly.
+        if wce_formats::rigid_model::placeholder_version(*model.version()) {
+            return Ok(None);
+        }
+
         if !wce_formats::rigid_model::drawn_version(*model.version()) {
             return Err(format!("rmv2: version {} (expected 5 or 6)", model.version()));
         }
