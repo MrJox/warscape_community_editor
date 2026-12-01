@@ -758,12 +758,13 @@ pub struct Tile {
     pub(crate) texture_rules_heights: ((usize, u64), u64),
     pub(crate) texture_rules_inputs: Option<(u64, texture_rules::Inputs)>,
 
-    /// The biome areas' contents (`biomes.rs`): made, being made, their entities, whether shown, the signature of what was made and of
-    /// what was last looked at, and the sets their named props are looked for in.
-    pub(crate) biome_items: Vec<biomes::BiomeItem>,
+    /// The biome areas' contents (`biomes.rs`): each area's, being made, the entities of contents gone (to take out of the scene), the
+    /// areas as last looked at, the signature of what was made and of what was last looked at, and the sets their named props are looked
+    /// for in.
+    pub(crate) biome_parts: Vec<biomes::BiomePart>,
     pub(crate) biome_job: Option<biomes::BiomeJob>,
-    pub(crate) biome_entities: Vec<wce_scene::render_scene::EntityId>,
-    pub(crate) biome_items_shown: bool,
+    pub(crate) biome_gone: Vec<wce_scene::render_scene::EntityId>,
+    pub(crate) biome_areas_seen: biomes::BiomeAreasSeen,
     pub(crate) biome_made: u64,
     pub(crate) biome_seen: u64,
 
@@ -1184,10 +1185,10 @@ impl TileDocument {
             texture_rules_seen: 0,
             texture_rules_heights: ((0, u64::MAX), 0),
             texture_rules_inputs: None,
-            biome_items: vec![],
+            biome_parts: vec![],
             biome_job: None,
-            biome_entities: vec![],
-            biome_items_shown: false,
+            biome_gone: vec![],
+            biome_areas_seen: biomes::BiomeAreasSeen::default(),
             biome_made: 0,
             biome_seen: 0,
             shore_items: vec![],
