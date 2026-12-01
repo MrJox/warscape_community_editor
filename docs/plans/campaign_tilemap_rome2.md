@@ -15,7 +15,7 @@ ocean, no `light_grid.xml`, Attila's rules for the rest, none checked on Rome 2)
 2026-12-02: captures A - W taken and read; at A's camera the frame lines up with the game's (lens, world, lighting, sea, Rome and its
 walls, forests by season, fog of war and its clouds, the sky in the fog, war borders), its colours within 3 - 13 % but for one land
 patch; done in detail under Progress, left under Open. Phases 1 - 3 and 5 - 7 are mostly done for A; 4 (ground), 8 (figures) and
-9 (weather) not compared; 10 not started.
+9 (weather) not compared; 10 done.
 
 ## Phases
 
@@ -123,7 +123,7 @@ whole-frame reader).
 - **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
   the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`), the campaign normal
   chunks, the camera limits (Rome 2's tilt follows the zoom: C 31.9, A 35.6, F1 49.9 degrees).
-- **Version 3 rigid models** (Phase 10): not started.
+- **Version 3 rigid models** (Phase 10): done (Progress).
 
 ## Progress
 
@@ -164,4 +164,8 @@ whole-frame reader).
 - **Sea:** the reflection's base black on a campaign map (the game's 0.05 - 0.5; the mirrored sky lit the sea); `s_lf_height` a mask
   the engine makes (0 over the Mediterranean), bound black (DEVIATION: its blobs at the map's edges); the light's cloud shade at the
   campaign's scale 0.01 and w 0.998 (`gfx cloud_shade` sets a capture's offset).
+- **Version 3 rigid models (Phase 10):** `greek_agora_main_hall_big_piece01_destruct01` is the same file in Rome 2's
+  `models2_rome2.pack` and Attila's `models2.pack`: version 3, Uk54 / Uk56 / Uk57 blocks without textures, which the game draws
+  nothing of (docs/re/renderer.md). Versions 1 and 3 are now nothing to draw, as a blank placeholder (`placeholder_version`), not an
+  error, in the model cache and the weather tool's sample map.
 - **Stances:** Rome 2's startpos has `DIPLOMACY_MANAGER` / `DIPLOMACY_RELATIONSHIP` without the `OLD_`: war borders red again.
