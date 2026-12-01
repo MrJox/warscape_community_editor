@@ -65,7 +65,7 @@ impl TileDocument {
 
             p.ok_or("the river is in no layer")?
         };
-        let mut texts = t.shore_items.iter().filter(|i| i.area == river).map(|i| i.text.clone()).collect::<Vec<_>>();
+        let mut texts = t.shore_items().filter(|i| i.area == river).map(|i| i.text.clone()).collect::<Vec<_>>();
         let (items, hints) = (texts.len(), t.river_hints_of(Some(river)));
         let exclusions = t.reed_exclusions(Some(river));
         let (hint_count, exclusion_count) = (hints.len(), exclusions.len());

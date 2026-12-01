@@ -51,6 +51,10 @@ const DEFAULT_DECALS: &str = "some";
 /// Every amount's default (a river's or a lake's without one).
 pub(crate) const DEFAULT_AMOUNT: &str = "some";
 
+/// How far round a water's drawn edge its shore reads the ground, the buildings and the roads (metres): its reach, the waterline's
+/// search, the decals and clumps past it, the cliff banks' end rocks.
+const SHORE_REACH_M: f32 = 24.0;
+
 /// The layer an export puts the shores in.
 pub const EXPORT_LAYER: &str = "WCE shores";
 
@@ -61,12 +65,6 @@ const REED_COVER_PAD_M: f64 = 1.5;
 
 const DEFAULT_REEDS: &str = "some";
 const DEFAULT_STONES: &str = "some";
-
-/// The shores being made off the editor's thread, and the signature of what they are made from.
-pub(crate) struct ShoreJob {
-    job: super::jobs::Job<Vec<BiomeItem>>,
-    signature: u64,
-}
 
 /// A water with a shore: its element, its water, its settings, its seed and whether its fords splash.
 struct ShoreWater {
@@ -206,40 +204,80 @@ impl Tile {
         (covers, hash)
     }
 
-    fn shore_signature(&mut self, waters: &[ShoreWater], covers_hash: u64) -> u64 {
+    /// Each water's signature: what its shore is made from, its own only (an edit elsewhere leaves it): the water (its line, widths,
+    /// fords, cliff banks, stretches, settings), its seed and splashes, the heights round it, the real buildings and bridges near it, the
+    /// roads' layers and the shores' table.
+    fn shore_signatures(&self, waters: &[ShoreWater], covers: &[Cover]) -> Vec<u64> {
         use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        for w in waters {
-            (w.elem, w.seed, w.splashes, format!("{:?}{:?}", w.water, w.settings)).hash(&mut h);
-        }
-
-        // The bridges over them: a bridge's model loading, or a road's bridge made, makes them again.
-        covers_hash.hash(&mut h);
-
-        // The ground (as the texture rules hash it) and the buildings and roads they keep off (any edit).
-        if let Some(hf) = self.project.height.as_ref() {
-            let version = hf.version();
-            if self.texture_rules_heights.0 != version {
-                self.texture_rules_heights = (version, hf.region_hash(0.0, 0.0, f64::from(hf.width()), f64::from(hf.height())));
+        let fnv = |h: &mut u64, bytes: &[u8]| {
+            for &b in bytes {
+                *h = (*h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3);
             }
+        };
+        let mut shared = 0xcbf2_9ce4_8422_2325u64;
+        fnv(&mut shared, &self.biome_roads_hash().to_le_bytes());
+        fnv(&mut shared, format!("{:?}", wce_tile::shores::keys()).as_bytes());
+        let buildings = if waters.is_empty() { vec![] } else { self.real_buildings(false) };
+        let p = &self.project;
+        let (mx, mz, border) = (p.mpp_x(), p.mpp_z(), p.border_m());
+        waters
+            .iter()
+            .map(|w| {
+                let mut h = shared;
+                fnv(&mut h, &w.seed.to_le_bytes());
+                fnv(&mut h, &[u8::from(w.splashes)]);
+                fnv(&mut h, format!("{:?}{:?}", w.water, w.settings).as_bytes());
+                let Some([x0, z0, x1, z1]) = wce_tile::layers::Region::bounds(&w.water, SHORE_REACH_M) else { return h };
+                let (x0, z0, x1, z1) = (f64::from(x0), f64::from(z0), f64::from(x1), f64::from(z1));
+                if let Some(hf) = p.height.as_ref() {
+                    // Two samples round it: the heights between samples read the neighbours.
+                    let region = hf.region_hash(
+                        (x0 + border) / mx - 2.0,
+                        (z0 + border) / mz - 2.0,
+                        (x1 + border) / mx + 2.0,
+                        (z1 + border) / mz + 2.0,
+                    );
+                    fnv(&mut h, &region.to_le_bytes());
+                }
 
-            self.texture_rules_heights.1.hash(&mut h);
-        }
+                for b in &buildings {
+                    let [bx, bz, r] = *b;
+                    let (dx, dz) = ((x0 - bx).max(bx - x1).max(0.0), (z0 - bz).max(bz - z1).max(0.0));
+                    if dx.hypot(dz) <= r + 2.0 {
+                        b.iter().for_each(|v| fnv(&mut h, &v.to_le_bytes()));
+                    }
+                }
 
-        (self.history_version, self.structure_version).hash(&mut h);
-        // What they are made of (a mod's table over the app's).
-        format!("{:?}", wce_tile::shores::keys()).hash(&mut h);
-        h.finish()
+                // The bridges over it.
+                let near = |q: &[f32; 2]| {
+                    let (x, z) = (f64::from(q[0]), f64::from(q[1]));
+                    x >= x0 - 20.0 && x <= x1 + 20.0 && z >= z0 - 20.0 && z <= z1 + 20.0
+                };
+                for c in covers {
+                    let reaches = match c {
+                        Cover::Quad(q) => q.iter().any(near),
+                        Cover::Band { line, .. } => line.iter().any(near),
+                    };
+                    if reaches {
+                        let mut d = std::collections::hash_map::DefaultHasher::new();
+                        format!("{c:?}").hash(&mut d);
+                        fnv(&mut h, &d.finish().to_le_bytes());
+                    }
+                }
+
+                h
+            })
+            .collect()
     }
 
-    /// Makes the shores again when what they are made from changed and stayed so for a look (not during a drag); `wait`: now, waiting (an
-    /// export).
+    /// Makes the shores of the waters whose own inputs changed again when the change stayed so for a look (not during a drag; the other
+    /// waters keep theirs, and their entities); `wait`: now, waiting (an export).
     pub(super) fn refresh_shores(&mut self, wait: bool) {
         if self.stroke_open || (self.drag_open && !wait) {
             return;
         }
 
-        self.take_shores(wait);
+        self.shore_parts.take(wait);
 
         // Nothing they are made from changed since they last settled (an edit, the ground, the water, the bridges, the tables): nothing to
         // look at (finding the waters and hashing them took 2 ms a frame on western_city_a). The variation shown is no edit: in it too.
@@ -252,50 +290,30 @@ impl Tile {
             std::ptr::from_ref(wce_tile::shores::keys()).addr().hash(&mut h);
             h.finish() | 1
         };
-        if !wait && self.shore_job.is_none() && gate == self.shore_gate {
+        if !wait && !self.shore_parts.busy() && gate == self.shore_gate {
             return;
         }
 
-        self.shore_gate = 0;
         let waters = self.shore_waters();
-        if waters.is_empty() {
-            if !self.shore_items.is_empty() {
-                self.shore_items.clear();
-                self.shore_items_shown = false;
+        let signatures = self.shore_signatures(&waters, &covers);
+        let order = waters.iter().zip(&signatures).map(|(w, &s)| (w.elem, s)).collect::<Vec<_>>();
+        let mut parts = std::mem::take(&mut self.shore_parts);
+        let settled = parts.refresh(order, wait, |missing| {
+            let mut todo = vec![];
+            for (w, s) in waters.into_iter().zip(signatures) {
+                if missing.contains(&(w.elem, s)) {
+                    todo.push((w, s));
+                }
             }
 
-            self.shore_made = 0;
-            self.shore_gate = gate;
-            return;
-        }
-
-        let signature = self.shore_signature(&waters, covers_hash);
-        if signature == self.shore_made {
-            self.shore_gate = gate;
-            return;
-        }
-
-        if signature != self.shore_seen && !wait {
-            self.shore_seen = signature;
-            return;
-        }
-
-        if self.shore_job.as_ref().is_some_and(|j| j.signature == signature) {
-            if wait {
-                self.take_shores(true);
-            }
-
-            return;
-        }
-
-        self.shore_seen = signature;
-        self.start_shores(waters, covers.as_ref().clone(), signature);
-        if wait {
-            self.take_shores(true);
-        }
+            self.start_shores(todo, covers.as_ref().clone())
+        });
+        self.shore_parts = parts;
+        self.shore_gate = if settled { gate } else { 0 };
     }
 
-    fn start_shores(&mut self, waters: Vec<ShoreWater>, covers: Vec<Cover>, signature: u64) {
+    /// The job making the shores of `waters` (each with its signature).
+    fn start_shores(&self, waters: Vec<(ShoreWater, u64)>, covers: Vec<Cover>) -> super::jobs::Job<Vec<(u64, Vec<BiomeItem>)>> {
         let unit = self.unit();
         let p = &self.project;
         let (mx, mz) = (p.mpp_x(), p.mpp_z());
@@ -305,11 +323,12 @@ impl Tile {
         let keep_off = self.keep_off_with(false);
         // What they are made of: the tables' (`tables/<game>/shores.toml`).
         let keys = wce_tile::shores::keys().clone();
-        let job = super::jobs::Job::spawn("shores", move || {
+        super::jobs::Job::spawn("shores", move || {
             wce_foundation::wce_prof!("tile.shores");
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
-            let mut out = vec![];
-            for w in &waters {
+            let mut made = vec![];
+            for (w, signature) in &waters {
+                let mut out = vec![];
                 let mut shore = wce_tile::shores::place(&w.water, &w.settings, &keys, &height, &|x, z| keep_off.blocked(x, z), w.seed);
                 // Nothing of the river's own under a bridge over it: its reeds, stones and rocks would poke through the deck.
                 shore.clear_under(&covers, BRIDGE_MARGIN);
@@ -360,55 +379,41 @@ impl Tile {
 
                     out.push(BiomeItem { area: w.elem, text, position: [at.x, at.y, at.z] });
                 }
+
+                made.push((*signature, out));
             }
 
-            out
-        });
-        self.shore_job = Some(ShoreJob { job, signature });
+            made
+        })
     }
 
-    fn take_shores(&mut self, wait: bool) {
-        let Some(j) = &self.shore_job else { return };
-        let made = match if wait { j.job.wait() } else { j.job.poll() } {
-            super::jobs::Poll::Running => return,
-            super::jobs::Poll::Done(m) => Some(m),
-            super::jobs::Poll::Failed => None,
-        };
-
-        let j = self.shore_job.take().expect("a job");
-        let Some(items) = made else {
-            wce_foundation::log::warn("shores: they could not be made");
-            return;
-        };
-
-        self.shore_items = items;
-        self.shore_made = j.signature;
-        self.shore_items_shown = false;
-    }
-
-    /// The shores in the viewport, again when they were made again (locked).
+    /// The shores in the viewport: those of the waters made again (or renumbered) only (locked).
     pub(super) fn show_shore_items(&mut self, scene: &mut RenderScene) {
-        if self.shore_items_shown {
-            return;
-        }
+        let mut parts = std::mem::take(&mut self.shore_parts);
+        self.show_parts(&mut parts, scene);
+        self.shore_parts = parts;
+    }
 
-        self.shore_items_shown = true;
-        for id in std::mem::take(&mut self.shore_entities) {
-            scene.remove(id);
-        }
+    /// Each water's shore as made: its element and the signature of what it was made from (which were made again).
+    #[must_use]
+    pub fn shore_parts_made(&self) -> Vec<(usize, u64)> {
+        self.shore_parts.made()
+    }
 
-        self.shore_entities = self.show_items(scene, &self.shore_items);
+    /// The shores' items, in the waters' order.
+    pub(crate) fn shore_items(&self) -> impl Iterator<Item = &BiomeItem> {
+        self.shore_parts.items()
     }
 
     /// The layer of the shores an export adds, as TEd and the game read it.
     pub(super) fn with_shore_items(&self, text: Vec<u8>) -> Result<Vec<u8>, String> {
-        if self.shore_items.is_empty() {
+        if self.shore_items().next().is_none() {
             return Ok(text);
         }
 
         let mut scene = TedScene::parse_any(text)?;
         let layer = scene.add_layer(scene.scene_graph(), EXPORT_LAYER)?;
-        let mut texts = self.shore_items.iter().map(|i| i.text.clone()).collect::<Vec<_>>();
+        let mut texts = self.shore_items().map(|i| i.text.clone()).collect::<Vec<_>>();
         texts.extend(self.reed_exclusions(None));
         scene.insert_elements_text(layer, &texts)?;
 
@@ -422,8 +427,7 @@ impl Tile {
         use wce_tile::new_instances::{NewInstance, NewPoint, element_text};
         let unit = self.unit();
         let reeds = self
-            .shore_items
-            .iter()
+            .shore_items()
             .filter(|i| i.text.starts_with(b"<VEGETATION_INSTANCE") && only.is_none_or(|o| i.area == o))
             .map(|i| [i.position[0], i.position[2]])
             .collect::<Vec<_>>();
@@ -447,8 +451,8 @@ impl Tile {
     /// How many reeds and stones the shores hold now.
     #[must_use]
     pub fn shore_counts(&self) -> (usize, usize) {
-        let reeds = self.shore_items.iter().filter(|i| i.text.starts_with(b"<VEGETATION_INSTANCE")).count();
-        let stones = self.shore_items.iter().filter(|i| i.text.starts_with(b"<BUILDING_INSTANCE")).count();
+        let reeds = self.shore_items().filter(|i| i.text.starts_with(b"<VEGETATION_INSTANCE")).count();
+        let stones = self.shore_items().filter(|i| i.text.starts_with(b"<BUILDING_INSTANCE")).count();
         (reeds, stones)
     }
 
@@ -462,8 +466,7 @@ impl Tile {
     #[must_use]
     pub fn shore_items_in(&self, b: [f32; 4]) -> Vec<String> {
         let unit = self.unit();
-        self.shore_items
-            .iter()
+        self.shore_items()
             .filter_map(|i| {
                 let (x, z) = ((i.position[0] / unit) as f32, (i.position[2] / unit) as f32);
                 if x < b[0] || x > b[2] || z < b[1] || z > b[3] {
@@ -486,13 +489,13 @@ impl Tile {
     /// How many decals the banks have now.
     #[must_use]
     pub fn shore_decals(&self) -> usize {
-        self.shore_items.iter().filter(|i| i.text.starts_with(b"<ProjectedDecalInstance")).count()
+        self.shore_items().filter(|i| i.text.starts_with(b"<ProjectedDecalInstance")).count()
     }
 
     /// How many splashes the fords have now.
     #[must_use]
     pub fn shore_splashes(&self) -> usize {
-        self.shore_items.iter().filter(|i| i.text.starts_with(b"<VFXInstance")).count()
+        self.shore_items().filter(|i| i.text.starts_with(b"<VFXInstance")).count()
     }
 }
 
