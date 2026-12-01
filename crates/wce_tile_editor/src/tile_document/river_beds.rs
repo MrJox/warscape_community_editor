@@ -90,7 +90,7 @@ pub(super) fn parse_owner(owner: &str) -> Option<Owner> {
 }
 
 /// A river's attributes the Inspector shows as rows of their own (or not at all).
-pub(crate) const RIVER_ROW_ATTRS: [&str; 12] = [
+pub(crate) const RIVER_ROW_ATTRS: [&str; 13] = [
     RIVER_ID_ATTR,
     PATCH_ATTR,
     super::lakes::GROUND_ATTR,
@@ -103,6 +103,7 @@ pub(crate) const RIVER_ROW_ATTRS: [&str; 12] = [
     super::lakes::OUTLINE_ATTR,
     super::lakes::BASIN_ATTR,
     super::lakes::CLIFFS_ATTR,
+    super::lakes::MARKS_ATTR,
 ];
 
 impl super::TileDocument {
@@ -197,13 +198,14 @@ impl super::TileDocument {
         let modes = super::lakes::LAKE_CLIFF_MODES;
         let mut idx = modes.iter().position(|m| *m == mode).unwrap_or(0) as i32;
         let before = idx;
-        let labels = ["none", "steep banks", "all round"].map(str::to_owned);
+        let labels = ["none", "steep banks", "all round", "painted"].map(str::to_owned);
         ins.hint(
             "Cliff banks: rock faces standing in the water, the ground raised behind them. Steep banks: where the ground 12 m out \
-             stands 3 m or more over the water. All round: the whole shore.",
+             stands 3 m or more over the water. All round: the whole shore. Painted: where the cliff brush (Paint cliffs, below) put \
+             them; its first stroke starts from where they stand now.",
         );
         if ins.edit_choice(super::lakes::CLIFFS_ATTR, "cliff banks", &mut idx, &labels) && idx != before {
-            self.set_attribute(e, super::lakes::CLIFFS_ATTR, modes[idx.clamp(0, 2) as usize]);
+            self.set_attribute(e, super::lakes::CLIFFS_ATTR, modes[idx.clamp(0, 3) as usize]);
         }
     }
 

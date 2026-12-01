@@ -3878,6 +3878,42 @@ fn a_river_lays_the_shore_biome_it_is_given() {
     assert!(d.tile_biomes().iter().any(|b| b.name == "My shore"), "kept: a water uses it");
 }
 
+/// The lake cliff brush (docs/plans/shore_biomes.md, step 6): a stroke along a side makes it a cliff bank, the lake's cliffs painted
+/// from then on; Ctrl (erase) takes part of it off; one undo entry each.
+#[test]
+fn a_lakes_cliff_brush_paints_and_takes_off_its_banks() {
+    use wce_tile_editor::tile_document::lakes::{CLIFFS_ATTR, GROUND_ATTR, MARKS_ATTR};
+    let (_dir, mut d) = open_with_river_links();
+    let y = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let outline = [(60.0, 60.0), (160.0, 60.0), (160.0, 140.0), (60.0, 140.0)].map(|(x, z)| Float3::new(x, y(&d, x, z), z));
+    let lake = d.create_lake(graph, &outline, None).unwrap();
+    d.set_attribute(lake, GROUND_ATTR, "1");
+    assert!(d.tile().lake_cliffs_on(lake).is_empty());
+    let len = |d: &TileDocument| d.tile().lake_cliffs_on(lake).iter().map(|c| c.to - c.from).sum::<f64>();
+
+    // Along the side at z 60, from x 70 to 150.
+    let dabs = (0..=16).map(|k| (70.0 + 5.0 * k as f32, 60.0)).collect::<Vec<_>>();
+    d.lake_cliff_stroke(lake, &dabs, 4.0, false).unwrap();
+    assert_eq!(d.tile().tscene().get(lake, CLIFFS_ATTR).as_deref(), Some("painted"));
+    let painted = len(&d);
+    assert!((80.0..=100.0).contains(&painted), "the side's length (80 m and the brush's reach): {painted}");
+    let places = d.tile().lake_cliff_places(lake);
+    assert!(places.iter().all(|p| (p[1] - 60.0).abs() < 1.0), "on that side only");
+
+    // Taken off over its middle: two stretches, shorter.
+    d.lake_cliff_stroke(lake, &[(100.0, 60.0), (110.0, 60.0)], 6.0, true).unwrap();
+    let cliffs = d.tile().lake_cliffs_on(lake);
+    assert_eq!(cliffs.len(), 2, "{cliffs:?}");
+    assert!(len(&d) < painted - 15.0);
+
+    // One undo entry each.
+    d.history_mut().undo();
+    assert!((len(&d) - painted).abs() < 1e-6);
+    d.history_mut().undo();
+    assert!(d.tile().tscene().get(lake, MARKS_ATTR).is_none_or(|m| m.is_empty()));
+}
+
 /// A road bridging a river with a shore: the river's reeds, stones and rocks are taken away under the bridge's deck (they would poke
 /// through it), and stay up and down the river; its decals stay under it.
 #[test]
