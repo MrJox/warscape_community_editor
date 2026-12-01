@@ -172,6 +172,28 @@ impl Parts {
         self.made = if complete { signature } else { 0 };
     }
 
+    /// The tile's elements took new numbers or were made again (`map`, as the scene's entities followed it: `Tile::renumber`). A part
+    /// whose region was made again (or went) lost its entities with the region's (they are its source, so that a click on one selects
+    /// the region): it is shown again (if the region went, the next refresh takes the part away). A part whose region moved takes its
+    /// new number, its entities kept (the scene renumbered them).
+    pub(crate) fn shifted(&mut self, map: &super::shift::ElementMap) {
+        for p in &mut self.parts {
+            match map.map(p.elem) {
+                None => {
+                    p.entities.clear();
+                    p.shown = false;
+                }
+                Some(n) if n != p.elem => {
+                    p.elem = n;
+                    for item in &mut p.items {
+                        item.area = n;
+                    }
+                }
+                Some(_) => {}
+            }
+        }
+    }
+
     /// The scene was cleared: every part shown again.
     pub(crate) fn cleared(&mut self) {
         self.gone.clear();
@@ -209,5 +231,29 @@ impl Tile {
             p.shown = true;
             p.entities = self.show_items(scene, &p.items);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tile_document::shift::ElementMap;
+
+    fn part(elem: usize, signature: u64) -> Part {
+        let item = BiomeItem { area: elem, text: b"<x/>".to_vec(), position: [0.0; 3] };
+        Part { signature, elem, items: vec![item], entities: vec![10, 11], shown: true }
+    }
+
+    #[test]
+    fn a_part_whose_region_was_made_again_is_shown_again_and_one_that_moved_follows() {
+        let mut parts = Parts::new("test");
+        parts.parts = vec![part(2, 1), part(5, 2), part(7, 3)];
+        // Element 2 made again (went and came: its entities dropped), 5 unchanged, 7 now 6.
+        let map = ElementMap::from_targets(vec![Some(0), Some(1), None, Some(3), Some(4), Some(5), None, Some(6)]);
+        parts.shifted(&map);
+        let p = &parts.parts;
+        assert!(!p[0].shown && p[0].entities.is_empty() && p[0].elem == 2, "made again: shown again");
+        assert!(p[1].shown && p[1].entities == [10, 11] && p[1].elem == 5, "untouched");
+        assert!(p[2].shown && p[2].entities == [10, 11] && p[2].elem == 6 && p[2].items[0].area == 6, "renumbered, kept");
     }
 }
