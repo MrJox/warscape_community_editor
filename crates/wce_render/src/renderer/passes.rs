@@ -121,6 +121,9 @@ impl Renderer {
         let game = self.game;
         // With MSAA the coverage techniques where the game has them (else the one-sample shader).
         let ms = self.gbuffer.ms.is_some();
+        let campaign_rome2 = self.camera.campaign && game == super::game::RenderGame::Rome2;
+        let shroud_srv = self.shroud_srv();
+        let shroud_on = self.shroud_enabled();
         let shaders = GBUFFER_PASSES.map(|(kind, alpha, fire, vs, ps, _)| {
             if kind == MeshKind::CampaignVegetation && !game.has_campaign_vegetation() {
                 return None;
@@ -132,7 +135,13 @@ impl Renderer {
                 return self.optional_shader(vs).zip(ms_ps.or_else(|| self.optional_shader(ps)));
             }
 
-            (!fire || game.has_fire_shaders(kind)).then(|| self.shader(vs).zip(ms_ps.or_else(|| self.shader(ps)))).flatten()
+            // Rome 2's campaign models: the fog of war's variants (RenderDoc, Rome 2's campaign capture A: `ps30_gbuffer_shroud`,
+            // `ps30_gbuffer_alpha_test_shroud_fizzle_oblique_tris`; the plain ones' inputs and `s_shroud`, `shroud_PS`): what the fog
+            // hides, they hide. Without them the forests and buildings stood lit through the shroud's clouds.
+            let shroud_ps = (campaign_rome2 && !fire)
+                .then(|| self.optional_shader(&format!("{ps}{}", if alpha { "_shroud_fizzle_oblique_tris" } else { "_shroud" })))
+                .flatten();
+            (!fire || game.has_fire_shaders(kind)).then(|| self.shader(vs).zip(shroud_ps.or(ms_ps).or_else(|| self.shader(ps)))).flatten()
         });
         let pass_in = |m: &GpuMesh, fire: bool| {
             let opaque = GBUFFER_PASSES.iter().position(|p| p.0 == m.kind && !p.1 && p.2 == fire)?;
@@ -241,6 +250,13 @@ impl Renderer {
                             }
 
                             r.bind(&ps);
+                            if campaign_rome2 {
+                                r.cbs.set_f("shroud_PS", "g_shroud_enabled", &[shroud_on]);
+                                r.upload();
+                                bind_srv(&r.ctx, &ps, "s_shroud", shroud_srv.as_ref());
+                                bind_sampler(&r.ctx, &ps, "s_shroud", r.states.s_clamp_linear.as_ref());
+                            }
+
                             // Linear, as the game's s_fire_map samplers (docs/re/samplers.tsv): its channels are masks, not a colour.
                             let fire_map = if fire {
                                 r.textures.get(FIRE_MAP, false).and_then(|t| t.read().ok().and_then(|t| t.srv.clone()))

@@ -337,12 +337,21 @@ impl Renderer {
         // the first 20 units and repeating every 400 (game units: the battle database's mid_distance_detail_near and _scale), strength 0.6;
         // its normal strength 1, the slope 0.96; the noise on: the albedo times 0.3 + 0.7 x terrain_noise at world xz / 1000. With the noise
         // off and the detail's distances doubled (scene units), the ground and the grass (which takes the ground's colour) came out too bright.
+        // A campaign map's (RenderDoc, Rome 2's campaign capture A, the resolve): the detail from 1000 units, the noise at world xz / 50,
+        // the slope (0.8, 1.5); and its fog of war, which darkens the ground it hides (the battle's has none).
+        let campaign = self.camera.campaign;
+        let (detail, noise, slope) = if campaign {
+            ([1000.0, 1000.0, 3.0, 0.6], [0.7, 0.3, 0.02, 0.0], [0.8, 1.5])
+        } else {
+            (ROME2_DETAIL, ROME2_NOISE, [0.96, 3.0])
+        };
+        let fog = if campaign { self.shroud_enabled() } else { 0.0 };
         let cbs = &mut self.cbs;
-        cbs.set_f("ps_height_map_cb", "g_mid_distance_details", &[ROME2_DETAIL[0], ROME2_DETAIL[1], ROME2_DETAIL[2], ROME2_DETAIL[3]]);
+        cbs.set_f("ps_height_map_cb", "g_mid_distance_details", &detail);
         cbs.set_f("ps_height_map_cb", "g_mid_distance_normal_strength", &[1.0]);
-        cbs.set_f("ps_height_map_cb", "g_mid_distance_slope", &[0.96, 3.0]);
-        cbs.set_f("ps_height_map_cb", "g_noise_params", &ROME2_NOISE);
-        cbs.set_f("shroud_PS", "g_shroud_enabled", &[0.0]);
+        cbs.set_f("ps_height_map_cb", "g_mid_distance_slope", &slope);
+        cbs.set_f("ps_height_map_cb", "g_noise_params", &noise);
+        cbs.set_f("shroud_PS", "g_shroud_enabled", &[fog]);
         self.upload();
         self.bind(&res_vs);
         self.bind(&res_ps);

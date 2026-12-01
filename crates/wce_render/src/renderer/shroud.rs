@@ -139,6 +139,10 @@ impl Renderer {
         let n = [dims[0] as f32, dims[1] as f32];
         cbs.set_f("vs_height_map_cb", "g_height_map_dimension", &[n[0], n[1], 1.0 / n[0], 1.0 / n[1]]);
         cbs.set_f("vs_height_map_cb", "g_world_dimensions", &world);
+        // Rome 2's vertex shader reads the LF through lf_block_cb (its own four-sample filter over the texture's size) and puts its grid
+        // around `camera_position` (RenderDoc, Rome 2's campaign capture G, the shroud plane's draw: the LF's size, the world's rectangle).
+        cbs.set_f("lf_block_cb", "g_height_map_dimension", &[n[0], n[1], 1.0 / n[0], 1.0 / n[1]]);
+        cbs.set_f("lf_block_cb", "g_ws_lf_aabb", &[0.0, 0.0, world[0], world[1]]);
         // Revealed: the shroud texture is white; the bounds are the map's, the uv offset the capture's (the shroud texture's padding).
         cbs.set_f("shroud_PS", "g_shroud_enabled", &[1.0]);
         cbs.set_f("shroud_PS", "g_campaign_world_bounds", &[0.0, 0.0, world[0], world[1]]);
@@ -166,6 +170,8 @@ impl Renderer {
         self.bind(&ps);
         let ctx = &self.ctx;
         bind_srv(ctx, &vs, "t_low_res_height_map", srv.as_ref());
+        bind_srv(ctx, &vs, "s_low_res_height_map", srv.as_ref());
+        bind_sampler(ctx, &vs, "s_low_res_height_map", self.states.s_clamp_point.as_ref());
         bind_srv(ctx, &ps, "s_shroud_cloud", cloud.as_ref().or(self.res.white_srv.as_ref()));
         let fog = self.shroud_srv();
         let ctx = &self.ctx;
