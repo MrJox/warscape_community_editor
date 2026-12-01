@@ -4,7 +4,8 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): planned, nothing built. Branch `feature/shore_biomes`.
+Status (2026-12-01): step 0 built (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+`~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
 
