@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): steps 0 to 3 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-01): steps 0 to 4 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -109,13 +109,20 @@ with filters; full corpus runs only when the plan is done.
   exports by layer for that.
 - Not yet presets: the water still takes its layers from `shore_layers`; choosing a shore biome per water is steps 4 and 5.
 
-### 4. One pipeline in the tile
+### 4. One pipeline in the tile (built)
 
-- The tile's generated contents become one list of parts, each a region (a biome area, a water, the coast) with its own signature:
-  only changed regions remade (shores today remake everything). The shore job, `shore_items` and their show / export code go; the
-  `WCE shores` and `WCE biomes` export layers stay as they are (what a region is decides its layer), and the reeds' exclusion polygons
-  stay for water regions. `river_bake.rs` and the scripted looks (`shore_items_in`, counts) read the new list.
-- Gate: an export of step 0's real tiles equal to before (the layers' contents, in order).
+- `tile_document/generated.rs`: `Parts`, a part a region with the signature of its own inputs, made off the editor's thread once a
+  change stayed so for a look, kept (items and entities) while its signature holds, renumbered when its element moves. The biome areas
+  (`biome_parts`) and the shores (`shore_parts`) both use it; the shores' old job, items list and their show and settle code are gone.
+- A water's signature (`shore_signatures`): its line, widths, fords, cliff banks, stretches and settings, its seed and splashes, the
+  heights within 24 m of it, the real buildings and bridges near it, the roads' layers, the table. Before, any edit anywhere made every
+  shore again; now only the waters it reaches (test `an_edit_away_from_a_river_leaves_its_shore`). The shores' cheap gate (nothing
+  changed: nothing looked at) and their rule of no remake during a drag stay.
+- A cleared scene shows the shores again as it does the biome areas (`biome_view_cleared`).
+- The export layers stay `WCE biomes` and `WCE shores`, in the same order; `river_bake.rs`, the counts and the scripted looks read the
+  parts' items.
+- **Gate passed**: the real tiles' items and exports equal (the woods equal to step 2's, kept as `ref/gen_export_biomes_step2.ted`);
+  the editor's and the tool's tests pass.
 
 ### 5. The Inspector and the biomes window
 

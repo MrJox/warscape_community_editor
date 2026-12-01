@@ -3813,6 +3813,35 @@ fn a_drawn_river_has_reeds_and_stones_along_its_shore() {
     assert_eq!(d.tile().shore_counts(), (0, 0), "off");
 }
 
+/// Each water's shore is made from its own inputs (docs/plans/shore_biomes.md, step 4): a river drawn elsewhere, and an edit of it,
+/// leave the first river's shore as it was (not made again).
+#[test]
+fn an_edit_away_from_a_river_leaves_its_shore() {
+    let (_dir, mut d) = open_with_river_links();
+    let y = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let (a, b) = (Float3::new(60.0, y(&d, 60.0, 180.0), 180.0), Float3::new(200.0, y(&d, 200.0, 180.0), 180.0));
+    d.create("SplineRiverInstance", graph, &Create::Line(vec![a, b]), "").unwrap();
+    d.tile_mut().finish_road_jobs();
+    d.finish_shores();
+    let first = d.tile().shore_parts_made();
+    assert_eq!(first.len(), 1, "{first:?}");
+
+    let (a, b) = (Float3::new(60.0, y(&d, 60.0, 40.0), 40.0), Float3::new(200.0, y(&d, 200.0, 40.0), 40.0));
+    let r2 = d.create("SplineRiverInstance", graph, &Create::Line(vec![a, b]), "").unwrap();
+    d.tile_mut().finish_road_jobs();
+    d.finish_shores();
+    let both = d.tile().shore_parts_made();
+    assert_eq!(both.len(), 2, "{both:?}");
+    assert!(both.contains(&first[0]), "the first river's shore kept: {first:?} in {both:?}");
+
+    d.set_attribute(r2, "wce_shore_reeds", "thick");
+    d.finish_shores();
+    let after = d.tile().shore_parts_made();
+    assert!(after.contains(&first[0]), "kept: {first:?} in {after:?}");
+    assert!(!after.contains(&both.iter().copied().find(|p| *p != first[0]).unwrap()), "the edited one made again");
+}
+
 /// A road bridging a river with a shore: the river's reeds, stones and rocks are taken away under the bridge's deck (they would poke
 /// through it), and stay up and down the river; its decals stay under it.
 #[test]

@@ -30,24 +30,6 @@ pub(crate) struct BiomeItem {
     pub(super) position: [f64; 3],
 }
 
-/// The contents of the areas that changed being made off the editor's thread (each with its area's signature), the signature of the
-/// whole, and the areas (element, signature) it is for, in the scene's order.
-pub(crate) struct BiomeJob {
-    job: super::jobs::Job<Vec<(u64, Vec<BiomeItem>)>>,
-    signature: u64,
-    order: Vec<(usize, u64)>,
-}
-
-/// One area's contents: the signature of what they were made from (`area_signatures`, the area's own inputs only: its points, biome
-/// and seed, the heights under it, the buildings near it, the roads, the sets), its element, its items and their entities.
-pub(crate) struct BiomePart {
-    signature: u64,
-    elem: usize,
-    items: Vec<BiomeItem>,
-    entities: Vec<EntityId>,
-    shown: bool,
-}
-
 /// The areas as last looked at: what was looked at (`Tile::biome_key`), the areas and their signatures.
 #[derive(Default)]
 pub(crate) struct BiomeAreasSeen {
@@ -137,7 +119,7 @@ impl Tile {
     }
 
     /// The roads' layers (their contents keep off the roads' texture): a road's layer is named by what it was made from (`roads.rs`).
-    fn biome_roads_hash(&self) -> u64 {
+    pub(super) fn biome_roads_hash(&self) -> u64 {
         let mut h = 0xcbf2_9ce4_8422_2325u64;
         if let Some(s) = self.project.layers.as_ref().and_then(|l| l.blend.as_ref()) {
             for l in s.layers.iter().filter(|l| l.owner.starts_with("road:")) {
@@ -236,75 +218,24 @@ impl Tile {
             return;
         }
 
-        self.take_biomes(wait);
         let order = self.seen_biome_areas().iter().map(|(a, s)| (a.elem, *s)).collect::<Vec<_>>();
-        if order.is_empty() {
-            if !self.biome_parts.is_empty() {
-                for mut p in std::mem::take(&mut self.biome_parts) {
-                    self.biome_gone.append(&mut p.entities);
-                }
-            }
-
-            self.biome_job = None;
-            self.biome_made = 0;
-            return;
-        }
-
-        let mut signature = 0xcbf2_9ce4_8422_2325u64;
-        for &(e, s) in &order {
-            for v in [e as u64, s] {
-                signature = (signature ^ v).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-
-        if signature == self.biome_made {
-            return;
-        }
-
-        if signature != self.biome_seen && !wait {
-            self.biome_seen = signature;
-            return;
-        }
-
-        if self.biome_job.as_ref().is_some_and(|j| j.signature == signature) {
-            if wait {
-                self.take_biomes(true);
-            }
-
-            return;
-        }
-
-        self.biome_seen = signature;
-        let missing = self
-            .biome_areas_seen
-            .areas
-            .iter()
-            .filter(|(_, s)| !self.biome_parts.iter().any(|p| p.signature == *s))
-            .cloned()
-            .collect::<Vec<_>>();
-        if missing.is_empty() {
-            // Only areas gone, or moved in the scene's order: nothing to make.
-            self.biome_job = None;
-            self.settle_biomes(&order, vec![], signature);
-            return;
-        }
-
-        self.start_biomes(missing, order, signature);
-        if wait {
-            self.take_biomes(true);
-        }
+        let mut parts = std::mem::take(&mut self.biome_parts);
+        parts.refresh(order, wait, |missing| self.start_biomes(&missing));
+        self.biome_parts = parts;
     }
 
-    fn start_biomes(&mut self, areas: Vec<(BiomeArea, u64)>, order: Vec<(usize, u64)>, signature: u64) {
+    /// The job making the areas `missing` (element, signature).
+    fn start_biomes(&self, missing: &[(usize, u64)]) -> super::jobs::Job<Vec<(u64, Vec<BiomeItem>)>> {
+        let areas = self.biome_areas_seen.areas.iter().filter(|(a, s)| missing.contains(&(a.elem, *s))).cloned().collect::<Vec<_>>();
         let unit = self.unit();
         let sets = self.biome_sets.clone();
         let biomes = areas.iter().map(|(a, _)| self.biome_named(&a.biome)).collect::<Vec<_>>();
-        let p = &mut self.project;
+        let p = &self.project;
         let (mx, mz) = (p.mpp_x(), p.mpp_z());
         let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, (mx, mz), unit));
         let border = p.border_m();
         let keep_off = self.keep_off();
-        let job = super::jobs::Job::spawn("biomes", move || {
+        super::jobs::Job::spawn("biomes", move || {
             wce_foundation::wce_prof!("tile.biomes");
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
             let mut out = vec![];
@@ -336,46 +267,7 @@ impl Tile {
             }
 
             out
-        });
-        self.biome_job = Some(BiomeJob { job, signature, order });
-    }
-
-    /// The parts as `order` has them: each area's kept part when its signature is unchanged (its element renumbered if it moved in the
-    /// scene), else the one just `made`; the parts of areas gone leave, their entities with them.
-    fn settle_biomes(&mut self, order: &[(usize, u64)], mut made: Vec<(u64, Vec<BiomeItem>)>, signature: u64) {
-        let mut old = std::mem::take(&mut self.biome_parts);
-        let mut parts = Vec::with_capacity(order.len());
-        let mut complete = true;
-        for &(elem, sig) in order {
-            if let Some(i) = old.iter().position(|p| p.signature == sig) {
-                let mut p = old.swap_remove(i);
-                if p.elem != elem {
-                    // Its items name the area (a click on one selects it): shown again with the new number.
-                    p.elem = elem;
-                    for item in &mut p.items {
-                        item.area = elem;
-                    }
-
-                    self.biome_gone.append(&mut p.entities);
-                    p.shown = false;
-                }
-
-                parts.push(p);
-            } else if let Some(i) = made.iter().position(|(s, _)| *s == sig) {
-                let (_, items) = made.swap_remove(i);
-                parts.push(BiomePart { signature: sig, elem, items, entities: vec![], shown: false });
-            } else {
-                complete = false;
-            }
-        }
-
-        for mut p in old {
-            self.biome_gone.append(&mut p.entities);
-        }
-
-        self.biome_parts = parts;
-        // An area neither kept nor made (it should not happen) is made at the next look.
-        self.biome_made = if complete { signature } else { 0 };
+        })
     }
 
     /// What generated contents keep off: the real buildings and the roads' texture.
@@ -398,55 +290,22 @@ impl Tile {
         KeepOff { buildings: self.real_buildings(bridges), roads }
     }
 
-    fn take_biomes(&mut self, wait: bool) {
-        let Some(j) = &self.biome_job else { return };
-        let made = match if wait { j.job.wait() } else { j.job.poll() } {
-            super::jobs::Poll::Running => return,
-            super::jobs::Poll::Done(m) => Some(m),
-            super::jobs::Poll::Failed => None,
-        };
-
-        let j = self.biome_job.take().expect("a job");
-        let Some(made) = made else {
-            wce_foundation::log::warn("biomes: the areas' contents could not be made");
-            return;
-        };
-
-        self.settle_biomes(&j.order, made, j.signature);
-    }
-
-    /// The areas' contents in the viewport: those of the areas made again (or renumbered) only, the others' entities stay (locked: they
-    /// are the areas', not tile.ted's).
+    /// The areas' contents in the viewport: those of the areas made again (or renumbered) only, the others' entities stay.
     pub(super) fn show_biome_items(&mut self, scene: &mut RenderScene) {
-        for id in std::mem::take(&mut self.biome_gone) {
-            scene.remove(id);
-        }
-
-        if self.biome_parts.iter().all(|p| p.shown) {
-            return;
-        }
-
         let mut parts = std::mem::take(&mut self.biome_parts);
-        for p in parts.iter_mut().filter(|p| !p.shown) {
-            p.shown = true;
-            p.entities = self.show_items(scene, &p.items);
-        }
-
+        self.show_parts(&mut parts, scene);
         self.biome_parts = parts;
     }
 
-    /// The scene was cleared: every area's contents shown again.
+    /// The scene was cleared: every area's and water's contents shown again.
     pub(super) fn biome_view_cleared(&mut self) {
-        self.biome_gone.clear();
-        for p in &mut self.biome_parts {
-            p.entities.clear();
-            p.shown = false;
-        }
+        self.biome_parts.cleared();
+        self.shore_parts.cleared();
     }
 
     /// The areas' contents, in the scene's order of the areas.
     fn biome_items(&self) -> impl Iterator<Item = &BiomeItem> {
-        self.biome_parts.iter().flat_map(|p| &p.items)
+        self.biome_parts.items()
     }
 
     /// Items of areas in the viewport, locked (they are the areas', not tile.ted's): their entities.
@@ -504,7 +363,7 @@ impl Tile {
     /// Each area's contents as made: its element and the signature of what they were made from (which were made again).
     #[must_use]
     pub fn biome_parts_made(&self) -> Vec<(usize, u64)> {
-        self.biome_parts.iter().map(|p| (p.elem, p.signature)).collect()
+        self.biome_parts.made()
     }
 
     /// How many trees, plants and rocks the areas hold now.
