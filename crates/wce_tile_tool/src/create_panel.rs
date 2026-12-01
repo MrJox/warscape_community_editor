@@ -771,6 +771,8 @@ impl TileTool {
         let closed = match kind {
             "SIEGE_AI_POLYGON_INSTANCE" => matches!(draft.attrs.get("name").map(String::as_str), Some("Bounding Box" | "Boundary")),
             wce_tile_editor::tile_document::LAKE => true,
+            // An AI hint is an area or a line by its type.
+            "AI_HINT_POLYGON_INSTANCE" => wce_tile_editor::tile_document::ai_hint_closed(draft.attrs.get("hint_type").map(String::as_str)),
             k => wce_tile_editor::tile_document::FILLED_TYPES.contains(&k),
         };
 

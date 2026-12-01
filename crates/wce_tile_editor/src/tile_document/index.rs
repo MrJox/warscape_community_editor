@@ -57,6 +57,19 @@ pub const FILLED_TYPES: [&str; 11] = [
     "ZONE_POLYGON_INSTANCE",
 ];
 
+/// The AI hint types that are areas (a closed polygon); every other type is an open line. As CA's tiles save them (Attila's kit, 904
+/// tiles: assault areas, forests, bridge crossings, defensive hills and the fort perimeter closed, all the other types open).
+pub const AI_HINT_AREAS: [&str; 5] =
+    ["AIH_AMBUSH_ASSAULT_AREA", "AIH_AMBUSH_FOREST", "AIH_BRIDGE_CROSSING", "AIH_DEFENSIVE_HILL", "AIH_FORT_PERIMETER"];
+
+/// An AI hint's type when it has none: the kit's template's.
+pub const AI_HINT_DEFAULT_TYPE: &str = "AIH_AMBUSH_FOREST";
+
+/// Whether an AI hint of this type (none: the default type) is a closed shape.
+pub fn ai_hint_closed(hint_type: Option<&str>) -> bool {
+    AI_HINT_AREAS.contains(&hint_type.unwrap_or(AI_HINT_DEFAULT_TYPE))
+}
+
 /// The look of a siege AI node's Boundary and a street edge's Street boundaries: what their holder walks over, unlike the node's
 /// Bounding Box and the edge's Street (the siege AI polygon's orange), so that a node and its Boundary tell apart.
 pub const SIEGE_BOUNDARY: &str = "WceSiegeBoundary";

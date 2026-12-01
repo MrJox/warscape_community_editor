@@ -1663,6 +1663,34 @@ fn a_drawn_ai_hint_is_closed() {
 }
 
 #[test]
+fn an_ai_hint_is_a_line_or_an_area_by_its_type() {
+    // CA's tiles: fort approaches, deployment lines, ambush lines are open lines; the fort perimeter, forests, hills, bridge crossings and
+    // assault areas closed. Drawn or retyped, a hint follows its type, and one undo takes a retype back whole.
+    let (_dir, mut d) = open();
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let closed = |d: &TileDocument, e: usize| d.tile().tscene().get(e, "polygon_closed");
+    let typed = |t: &str| BTreeMap::from([("hint_type".to_owned(), t.to_owned())]);
+    let line = Create::Line(vec![Float3::new(0.0, 0.0, 0.0), Float3::new(20.0, 0.0, 0.0)]);
+    let ring =
+        Create::Line(vec![Float3::new(0.0, 0.0, 0.0), Float3::new(8.0, 0.0, 0.0), Float3::new(8.0, 0.0, 8.0), Float3::new(0.0, 0.0, 8.0)]);
+
+    let approach = d.create_with("AI_HINT_POLYGON_INSTANCE", graph, &line, "", &typed("AIH_FORT_APPROACH")).unwrap();
+    assert_eq!(closed(&d, approach).as_deref(), Some("0"));
+    let perimeter = d.create_with("AI_HINT_POLYGON_INSTANCE", graph, &ring, "", &typed("AIH_FORT_PERIMETER")).unwrap();
+    assert_eq!(closed(&d, perimeter).as_deref(), Some("1"));
+
+    let prop = *wce_tile::properties::schema("AI_HINT_POLYGON_INSTANCE").unwrap().iter().find(|p| p.attr == "hint_type").unwrap();
+    assert!(d.set_property(perimeter, &prop, "AIH_DEFAULT_DEPLOYMENT_LINE", 0));
+    assert_eq!(closed(&d, perimeter).as_deref(), Some("0"));
+    d.history_mut().undo();
+    assert_eq!(closed(&d, perimeter).as_deref(), Some("1"));
+    assert_eq!(d.tile().tscene().get(perimeter, "hint_type").as_deref(), Some("AIH_FORT_PERIMETER"));
+
+    assert!(d.set_property_each(&[approach], &prop, &["AIH_DEFENSIVE_HILL".to_owned()], 0));
+    assert_eq!(closed(&d, approach).as_deref(), Some("1"));
+}
+
+#[test]
 fn shapes_go_only_into_their_holders() {
     let (_dir, mut d) = open();
     let original = text(&d);

@@ -1221,14 +1221,17 @@ impl TileDocument {
         let pairs = elems.iter().copied().zip(values.iter().cloned()).filter(|(e, _)| *e < n).collect::<Vec<_>>();
 
         // The attributes missing (an empty optional text stays out of the file, as `set_property` keeps it).
-        let doc = self.tile().tscene().doc();
+        let sc = self.tile().tscene();
+        let doc = sc.doc();
+        let writes =
+            |e: usize, v: &String| attrs.iter().map(|a| (*a, v.clone())).chain(linked_attrs(sc, e, prop.attr, v)).collect::<Vec<_>>();
         let missing = pairs
             .iter()
             .flat_map(|(e, v)| {
-                attrs
-                    .iter()
-                    .filter(move |a| doc.get(*e, a).is_none() && !(v.is_empty() && prop.kind == Kind::Text))
-                    .map(move |a| (*e, *a, v.clone()))
+                writes(*e, v)
+                    .into_iter()
+                    .filter(|(a, w)| doc.get(*e, a).is_none() && !(w.is_empty() && prop.kind == Kind::Text))
+                    .map(|(a, w)| (*e, a, w))
             })
             .collect::<Vec<_>>();
         if !missing.is_empty() {
@@ -1240,25 +1243,25 @@ impl TileDocument {
             let items = missing.iter().map(|(e, _, _)| item_of(*e)).collect::<Vec<_>>();
             let mut touched = missing.iter().map(|(e, _, _)| *e).collect::<Vec<_>>();
             touched.dedup();
-            self.push_splice_attrs(
-                format!("Set {} of {} items", prop.attr, pairs.len()),
-                mark,
-                items.clone(),
-                items,
-                touched,
-                &[prop.attr],
-            );
+            let mut written = vec![prop.attr];
+            written.extend(missing.iter().map(|(_, a, _)| *a).filter(|a| *a != prop.attr));
+            written.sort_unstable();
+            written.dedup();
+            self.push_splice_attrs(format!("Set {} of {} items", prop.attr, pairs.len()), mark, items.clone(), items, touched, &written);
             self.history.break_merge();
         }
 
-        let doc = self.tile().tscene().doc();
+        let sc = self.tile().tscene();
+        let doc = sc.doc();
         let edits = pairs
             .iter()
             .filter_map(|(e, v)| {
-                let tag = self.tile().tscene().type_of(*e);
+                let tag = sc.type_of(*e);
                 let steps = attrs
                     .iter()
-                    .filter_map(|a| doc.get(*e, a).filter(|old| old != v).map(|old| ((*a).to_owned(), old, v.clone())))
+                    .map(|a| (*a, v.clone()))
+                    .chain(linked_attrs(sc, *e, prop.attr, v))
+                    .filter_map(|(a, w)| doc.get(*e, a).filter(|old| *old != w).map(|old| (a.to_owned(), old, w)))
                     .collect::<Vec<_>>();
                 (!steps.is_empty()).then(|| TedAttrCommand {
                     name: String::new(),
@@ -1326,16 +1329,18 @@ impl TileDocument {
         let tag = sc.type_of(elem).to_owned();
         let mut steps = vec![];
         let mut missing = vec![];
-        for attr in std::iter::once(prop.attr).chain(prop.twin) {
+        let writes =
+            std::iter::once(prop.attr).chain(prop.twin).map(|a| (a, value.to_owned())).chain(linked_attrs(sc, elem, prop.attr, value));
+        for (attr, v) in writes {
             match sc.get(elem, attr) {
-                Some(old) if old == value => {}
-                Some(old) => steps.push((attr.to_owned(), old, value.to_owned())),
-                None => missing.push(attr),
+                Some(old) if old == v => {}
+                Some(old) => steps.push((attr.to_owned(), old, v)),
+                None => missing.push((attr, v)),
             }
         }
 
         // An empty optional text that is not in the file stays out of it (TEd writes `capture_location` only when it has one).
-        missing.retain(|_| !(value.is_empty() && matches!(prop.kind, Kind::Text)));
+        missing.retain(|(_, v)| !(v.is_empty() && matches!(prop.kind, Kind::Text)));
         let n = self.tile().tscene().name(elem);
         let name = format!("Set {} of {}", prop.attr, if n.is_empty() { tag.clone() } else { n });
 
@@ -1343,11 +1348,16 @@ impl TileDocument {
         // pair half set). Once it is there, the next steps of the gesture are attribute edits that merge.
         if !missing.is_empty() {
             let Ok(mark) = self.begin() else { return false };
-            for attr in missing.iter().copied().chain(steps.iter().map(|(a, ..)| a.as_str())) {
-                self.tscene_mut().set_attr(elem, attr, value);
+            let all = missing
+                .iter()
+                .map(|(a, v)| (*a, v.clone()))
+                .chain(steps.iter().map(|(a, _, v)| (a.as_str(), v.clone())))
+                .collect::<Vec<_>>();
+            for (attr, v) in &all {
+                self.tscene_mut().set_attr(elem, attr, v);
             }
 
-            let attrs = missing.iter().copied().chain(steps.iter().map(|(a, ..)| a.as_str())).collect::<Vec<_>>();
+            let attrs = all.iter().map(|(a, _)| *a).collect::<Vec<_>>();
             self.push_splice_attrs(name, mark, vec![item_of(elem)], vec![item_of(elem)], vec![elem], &attrs);
             return true;
         }
@@ -1528,4 +1538,15 @@ fn rotation_index(value: Option<&str>) -> i32 {
         Some("slope") => 2,
         _ => 0,
     }
+}
+
+/// What else an attribute's edit changes with it, in the same undo entry: an AI hint's type decides whether it is a closed area or an open
+/// line (`polygon_closed`), as CA's tiles have it.
+fn linked_attrs(sc: &wce_tile::ted_scene::TedScene, elem: usize, attr: &str, value: &str) -> Vec<(&'static str, String)> {
+    if attr == "hint_type" && sc.type_of(elem) == "AI_HINT_POLYGON_INSTANCE" {
+        let closed = super::super::ai_hint_closed(Some(value));
+        return vec![("polygon_closed", if closed { "1" } else { "0" }.to_owned())];
+    }
+
+    vec![]
 }

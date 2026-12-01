@@ -58,7 +58,6 @@ impl TileDocument {
                 "ZONE_POLYGON_INSTANCE"
                 | "CivilianDeploymentZone"
                 | "LiteBuildingZone"
-                | "AI_HINT_POLYGON_INSTANCE"
                 | "NOGO_REGION_POLYGON_INSTANCE"
                 | "GO_REGION_POLYGON_INSTANCE"
                 | "VegetationExclusionPolygonInstance",
@@ -66,6 +65,13 @@ impl TileDocument {
             ) => {
                 let (c, points) = line(pts)?;
                 new_polygon(kind, points, true).position(c)
+            }
+
+            // An AI hint: an area or a line by its type (a fort approach is a two-point line, a fort perimeter a closed ring).
+            ("AI_HINT_POLYGON_INSTANCE", Create::Line(pts)) => {
+                let (c, points) = line(pts)?;
+                let closed = super::super::ai_hint_closed(attrs.get("hint_type").map(String::as_str));
+                new_polygon(kind, points, closed).position(c)
             }
 
             // A shape of a siege AI node or edge or of a capture location: in the role named (a draft's `name`), else the first one the
