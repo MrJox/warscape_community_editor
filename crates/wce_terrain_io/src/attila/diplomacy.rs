@@ -4,7 +4,8 @@
 //! The startpos records (RPFM's leaf names: `^+n` the n-th leaf of a record's group before any record, `NAME+n` after the record):
 //! - `CAMPAIGN_ENV/CAMPAIGN_MODEL/WORLD/FACTION_ARRAY/FACTION`: `^+1` the faction's runtime id, its first text its key (`^+2`; Thrones'
 //!   after a record: `cities::faction_key`); its
-//!   `OLD_DIPLOMACY_MANAGER/DIPLOMACY_RELATIONSHIPS_ARRAY/OLD_DIPLOMACY_RELATIONSHIP`s: `^+1` the other faction's runtime id, `^+4` the
+//!   `OLD_DIPLOMACY_MANAGER/DIPLOMACY_RELATIONSHIPS_ARRAY/OLD_DIPLOMACY_RELATIONSHIP`s (Rome 2's without the `OLD_`): `^+1` the other
+//!   faction's runtime id, `^+4` the
 //!   stance (`war` 0, `neutral` 1, `defensive_allies` 2, `military_allies` 3, `protector` 4, `client_state` 5, `master` 6, `vassal` 7);
 //! - `WORLD/REBEL_FACTION/FACTION`: the rebels (an empty key: no `factions` record, the game's faction +0x800 null);
 //! - `WORLD/REGION_MANAGER/REGIONS_ARRAY/REGION`: `^+1` the region's runtime id, `^+2` its key, `SETTLEMENT+9` its owner's runtime id,
@@ -162,9 +163,14 @@ impl Diplomacy {
                 let Some(id) = leaf(g, None, 1).and_then(u32_of) else { continue };
                 let key = faction_key(g).unwrap_or_default().to_owned();
                 d.factions.push(StartFaction { id, key });
-                for m in g.iter().filter_map(as_record).filter(|r| r.name() == "OLD_DIPLOMACY_MANAGER") {
+                // Attila's, TDD's and Thrones' `OLD_DIPLOMACY_MANAGER` / `OLD_DIPLOMACY_RELATIONSHIP`; Rome 2's startpos has the same
+                // records without the `OLD_` (its stances were all neutral to the editor: no border at war red).
+                let old = g.iter().filter_map(as_record).any(|r| r.name() == "OLD_DIPLOMACY_MANAGER");
+                let (manager, relationship) =
+                    if old { ("OLD_DIPLOMACY_MANAGER", "OLD_DIPLOMACY_RELATIONSHIP") } else { ("DIPLOMACY_MANAGER", "DIPLOMACY_RELATIONSHIP") };
+                for m in g.iter().filter_map(as_record).filter(|r| r.name() == manager) {
                     for arr in records(m, "DIPLOMACY_RELATIONSHIPS_ARRAY") {
-                        for rel in records(arr, "OLD_DIPLOMACY_RELATIONSHIP") {
+                        for rel in records(arr, relationship) {
                             for rg in rel.children() {
                                 let other = leaf(rg, None, 1).and_then(u32_of);
                                 let stance = leaf(rg, None, 4).and_then(str_of).and_then(Stance::from_key);
