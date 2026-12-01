@@ -521,12 +521,10 @@ impl Renderer {
         // gfx_cloud_shadows (Thrones of Britannia; fn 0x117c3680; Rome 2 the same, a capture of a battle: cloud_shade.dds, scale 0.0005, w 1):
         // the clouds' shade over the sun; off: zero, the shade never applies.
         let shade = self.settings.cloud_shadows && !self.env.active && ps.textures.contains_key("cloud_shade_sampler");
+        // A campaign map's (Rome 2's capture A, the light: scale 0.01 a world unit, w 0.998, as its sea's).
         let [ox, oy] = self.cloud_shade;
-        self.cbs.set_f(
-            "directional_light_PS",
-            "g_cloud_shade_params",
-            &if shade { [ox, oy, CLOUD_SHADE_BATTLE_SCALE, 1.0] } else { [0.0; 4] },
-        );
+        let (scale, w) = if self.camera.campaign { (0.01, 0.998) } else { (CLOUD_SHADE_BATTLE_SCALE, 1.0) };
+        self.cbs.set_f("directional_light_PS", "g_cloud_shade_params", &if shade { [ox, oy, scale, w] } else { [0.0; 4] });
         if shade {
             let srv = self.sky_texture(CLOUD_SHADE_TEXTURE, false);
             bind_srv(&self.ctx, &ps, "cloud_shade_sampler", srv.as_ref());
