@@ -1,0 +1,180 @@
+# Tile editor: shore biomes, lakes, sea coasts and waterfalls (2026-12-01)
+
+The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_bridges.md](river_bridges.md) step 6.5) become biomes
+laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
+coasts get shores of their own. Rivers can have waterfalls.
+
+Status (2026-12-01): planned, nothing built. Branch `feature/shore_biomes`.
+
+## Decisions (user, 2026-12-01)
+
+| Question | Answer |
+|---|---|
+| Shores on the biome system | **Yes.** One generator and one pipeline for biome areas and shores |
+| Existing biome areas' contents changing (the new sampler) | **Accepted.** Woods reshuffle once after the update; nothing else about them changes |
+| Proof the port changes nothing for rivers | **Yes.** A reference of today's shore output is recorded first; rivers and lakes must match it exactly after the port (step 0) |
+| Lakes | **Everything rivers have but rapids, fords and surf**: shore and bed decals, bank rocks and mounds, cliff banks, beaches |
+| Lake cliff banks | **A per-lake setting**: none, steep banks (automatic, where the ground behind rises steeply), all round. No viewport editing |
+| Sea coasts | **Included.** One coast setting per tile (preset, amounts, seed) in the Tile panel, kept in the tile's `biomes.wce`. Sea, sea_coast, sea_coast_landing and river_mouth tiles |
+| Waterfalls | **Composed** (upper water, cliff, VFX curtain, plunge pool), made by **a river point mark** (falls, drop in metres) |
+| The rivers' amount rows (reeds, stones, decals, bed decals, rapids) and the point variations | **Kept, as multipliers** over the water's shore preset. Existing tiles keep working unchanged |
+
+## What is there now
+
+- **Shores** (`wce_tile::shores::place`): a half-metre grid round the water, a hash per cell (`cell_numbers`) and value noise
+  (`noise`) for beds and runs. Each cell places at most one thing, the first that applies, in order: ford end stones, reeds, lilies,
+  waterline stones or a bank stone. Conditions: signed distance to the water's edge, depth under the water, height over it. Then a
+  walk along the river's line every 4 m (shore decals, bed decal clumps, bank rocks, mounds), then the river features: cliff pieces and
+  end rocks, rapids, ford splashes, ford floor clumps. Lakes (`Water::Lake`) get only the grid part. Keys from `tables/<game>/shores.toml`
+  and the mods' `shores_*.toml`.
+- **Shores in the tile** (`tile_document/shores.rs`): one job remakes every water's shore after any edit; items are `BiomeItem`s, shown
+  locked, exported in the `WCE shores` layer with the reeds' exclusion polygons. `river_bake.rs` takes a river's items by `area`.
+- **Biomes** (`wce_tile::biomes::generate`): random darts over an area's bounding box from one sequence per area (`Random`), an edge
+  band by distance to the boundary, trees / undergrowth / rocks, texture rules bound to the area (`AreaMask`). In the tile
+  (`tile_document/biomes.rs`): per-area signatures, only changed areas remade, the `WCE biomes` export layer. Presets in
+  `raw_data/art/biomes`, built-in ones from the kit's vegetation, the tile's copies in `biomes.wce`.
+- **Texture rules** already have a water-distance condition fed by the tile's water map (rivers, planes, sea by tile set:
+  `roads.rs` `water_map`).
+- **Water rendering**: lakes are `water_plane` meshes drawn with `waterplane.hlsl`, which has no foam input: no surf on lakes (not in
+  this plan). The sea is `ocean.hlsl`, which foams along the shore itself (docs/re/water.md).
+- **Waterfall assets**: no battle waterfall model in Attila's packs. `vfx/campaign_vfx_waterfall.xml` and
+  `campaign_vfx_waterfall_splash.xml` exist (campaign effects: their size in a battle is unknown). The engine's rigid material list
+  names `decal_waterfall`; no model using it is known.
+
+## The model
+
+- **Layer**: what a biome lays, one kind each: its keys (a set or inline), the element kind (vegetation, building, decal, VFX), how
+  many (per square metre, or per metre for an edge layer), its **zone** (ranges of: signed distance to the region's edge, depth under
+  the water, height over the water, slope), its **clumping** (a noise size and how much of it is filled: the reed beds, the stone runs),
+  spacing, scale range, how it stands (on the ground; on the water; sunk by a depth; tilted to the ground or not), its edge band.
+  Layers are in order, and a layer may be **exclusive**: a cell it places in is taken for the exclusive layers after it (the shores'
+  "first that applies").
+- **Edge layers**: walked along the region's edge every N metres instead of over the grid, at an offset from the waterline (the shores'
+  decals, bed clumps, bank rocks and mounds), turned along the edge.
+- **Region**: what a biome is laid over. An **area** (a polygon: today's biome areas) or a **water's edge** (a river, a lake, the sea's
+  coastline). Each gives the signed distance to its edge, the water's height, and for a river how far along and where across.
+- **Sampler**: the shores' per-cell hash and noise, for every layer. Areas use it too (the accepted reshuffle).
+- **Biome** = its layers plus its texture rules. Today's trees / undergrowth / rocks fields become three layers; v1 files read into
+  them, files are written as v2 (`<layer>` elements).
+- **Shore presets**: built-in biomes made from `shores.toml` (so the per-game and mod tables keep working): *River shore*, *Lake shore*,
+  and the coast ones (step 7). A water picks one (`wce_shore_biome`; missing: the default for its kind). The amount rows scale its
+  layers by group (reeds, stones, decals, bed decals).
+- **River features stay river code**: fords (end stones, splashes, floor clumps), cliff banks (pieces, end rocks; for lakes too, step
+  6), rapids, waterfalls. They run after the biome's layers, on the same region.
+
+## Steps
+
+Each step ends with `cargo fmt --all`, the step's tests, a commit on the branch, and a short report to the user. Checks on a few tiles
+with filters; full corpus runs only when the plan is done.
+
+### 0. The reference
+
+- A test in `wce_tile` that runs today's `shores::place` on a set of synthetic waters (straight and bent rivers, a ford, cliff banks
+  each side, rapids, point stretches, a bridge cover, a lake, a lake with a bay) and keeps each output's hash and counts. The hashes are
+  written into the test now; the port must keep them.
+- A harness in `~/wce_re/scratch/shore_biomes/` that dumps every shore item (`shore_items_in`, `WCE_SHORE_TEXT=1`) of a few real tiles
+  (a kit river tile with a ford, one of the user's river tiles, a tile with a lake) into text files, for a diff after the port.
+
+### 1. The shared sampler
+
+- `wce_tile::scatter`: `cell_numbers`, `noise`, the polygon helpers (point in polygon, distance to the boundary, now in three places:
+  `biomes`, `lakes`, `Water::edge`). Shores use it; outputs unchanged (step 0's hashes).
+
+### 2. Layers and regions
+
+- The `Layer` and `Region` types and one `lay(biome, region, ...)` generator with the grid pass and the edge walk.
+- Biomes read v1 files into layers; written as v2. The built-in biomes as layers.
+- Biome areas use `lay` (contents change once: accepted). Tests: the existing biome tests' properties (inside, on the ground, edge band
+  sparser and smaller, spacing, keep-off) still hold.
+
+### 3. Shores ported
+
+- `River shore` and `Lake shore` built-in presets from `shores.toml`, their layers set to today's constants. `shores::place` becomes: the
+  preset's layers over the water's region, then the river features.
+- **Gate**: step 0's hashes equal, and the real tiles' dumps identical. Anything that differs is a bug of the port, not a new look.
+
+### 4. One pipeline in the tile
+
+- The tile's generated contents become one list of parts, each a region (a biome area, a water, the coast) with its own signature:
+  only changed regions remade (shores today remake everything). The shore job, `shore_items` and their show / export code go; the
+  `WCE shores` and `WCE biomes` export layers stay as they are (what a region is decides its layer), and the reeds' exclusion polygons
+  stay for water regions. `river_bake.rs` and the scripted looks (`shore_items_in`, counts) read the new list.
+- Gate: an export of step 0's real tiles equal to before (the layers' contents, in order).
+
+### 5. The Inspector and the biomes window
+
+- A river's and a lake's Shores section: the shore preset (a choice of the shore biomes), then the amount rows as today.
+- The biomes window: shore presets in their own folder; a layer list in the advanced view (add, remove, reorder, each layer's fields);
+  the preset's texture rules bound to the water's band (`AreaMask` gains a band: a region and a range of distance to its edge).
+- Matches the styled panels (the biomes window's own look, `gui` wrappers, `theme` colours, Lucide icons).
+
+### 6. Lakes
+
+- The edge walk on a lake's closed outline: shore decals, bed clumps, bank rocks and mounds (the outward normal for the river's side).
+- **Lake cliff banks**: `wce_lake_cliffs` = `none` (missing) / `steep` / `all`. `steep`: the stretches of outline where the ground a set
+  distance behind rises more than a threshold over the water (both measured on the kit's lakes and the user's tiles first), at least a
+  piece long, merged across short gaps. The lake's height patch raises the ground behind them as a river's bed does
+  (`river_bed::CliffShape` generalised to an outline); the pieces and end rocks along the outline offset, as `cliff_pieces` does along a
+  river's bank. Bridges and buildings part them as for rivers.
+- **Beaches**: a *Lake beach* preset (sand texture band by its texture rule, shingle stones on the waterline, few reeds, driftwood or
+  boats only if the survey of step 7 finds suitable keys).
+- Check in the editor: a lake of each cliff setting, a beach lake; the Problems (spills) still right with the raised banks.
+
+### 7. Sea coasts
+
+- **Survey first** (black box): the kit's `sea`, `sea_coast`, `sea_coast_landing`, `river_mouth` tiles: which buildings, decals,
+  vegetation and texture groups lie within 30 m of the 0 m contour, how far up and out. A report in the scratch folder; the coast presets
+  are built from it.
+- **The coastline region**: the 0 m contour of the heights (the sea is at 0 on those tiles), as a distance field (the texture rules'
+  `Distances`), water inside where the ground is under 0. Only on the tile sets above (`water_map`'s rule).
+- **The coast setting**: a `<COAST>` element in the tile's `biomes.wce` (preset, amounts, seed; none: no coast shore). The Tile panel's
+  row to turn it on and pick the preset; an undo entry as biomes have.
+- Presets from the survey: likely *Sandy beach*, *Shingle*, *Rocky coast*, *Marsh coast*. The ocean shader's own foam stays as it is.
+- Check in the editor on a sea_coast tile and one in a map context.
+
+### 8. Waterfalls
+
+- **Black-box test first**: `campaign_vfx_waterfall` and its splash as `VFXInstance`s in a scratch battle tile: their size and look in
+  the editor; then the user's look in game (a launch pack). If they are too small or too campaign-like, a scaled or tinted copy through
+  the VFX tool, shipped in the tile's mod pack (whether an export carries a project's loose `vfx/*.xml` is checked here, and added if
+  not).
+- **The mark**: a river point's `wce_falls` = the drop in metres (missing or 0: none). Its Inspector row; the long profile shows it.
+- **What it makes**:
+  - The river's file: two splines, above and below the point (the upper ending at the lip, the lower starting at the foot), at their
+    own heights. The editor's own element stays one river.
+  - The bed: a cliff step at the point across the bed and both banks; a plunge pool dug under the foot.
+  - The pieces: cliff pieces across the drop (the lip), the VFX curtain across the water's width (one or more effects by its width),
+    splashes and rapids rocks in the pool, rocks at the lip's ends.
+  - The Steps check skips the falls (it is the drop it reports).
+- Check in the editor, then the user's look in game: the two splines join the lip and the pool without a gap; units and the AI treat it
+  as impassable cliff and deep water.
+
+### 9. Docs and the corpus
+
+- docs/editor.md (Shores, biomes window, lakes, coast, waterfalls), docs/re/water.md (the VFX findings, the coast survey), this plan's
+  status; the README's user-facing lines for the released Tile tool.
+- The full checks: step 0's reference on every river and lake tile the corpus has, the gates.
+
+## Order
+
+0, 1, 2, 3 (the port is proved before anything new), 4, 5, then 6, 7, 8 in that order (each new look shown to the user before the
+next), 9.
+
+## Risks
+
+- **Exact equality in step 3**: the shores' cell order, the "first that applies" rule and float order must be reproduced exactly. The
+  exclusive layers exist for that; if a construct can't be expressed as a layer without changing results, it stays a river feature
+  rather than the reference being moved.
+- **Speed**: the grid pass is per half metre over a band; a whole coast is long. The coast region and biome areas need the band's
+  cells only (not the bounding box), and parts are remade per region.
+- **The coast in a map context**: the contour crosses the tile's edge; the coast shore stops at the tile, as the biomes do.
+- **Lake cliffs on a basin**: raising the ground behind a cliff may make the lake spill elsewhere; the spill check must run on the
+  patched ground.
+- **Waterfall VFX**: campaign effects may not scale or light well in a battle; the fallback is a copy edited in the VFX tool, which needs
+  the export to carry it.
+- **Two game splines from one river**: the river files' writer, the link checks and Flip all assume one spline per river element; each
+  must handle a split river.
+
+## Open
+
+- [ ] Whether any shipped model (TDD's included) uses the `decal_waterfall` material: a falls curtain model if one exists.
