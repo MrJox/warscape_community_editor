@@ -593,6 +593,10 @@ pub struct RenderSettings {
     /// LOD items smaller than this many pixels (radius) are not drawn.
     pub min_pixels: f32,
 
+    /// The auto exposure settles every frame (scripts: comparisons with a capture's settled frame; the game's capture A took 3.8 s a
+    /// frame, the editor's scripted 1/60 s, at the exposure's speed 0.02 still on its way from the map's first view).
+    pub settled_exposure: bool,
+
     /// LOD items smaller than this many shadow-map texels (radius) cast no shadow.
     pub shadow_min_texels: f32,
 
@@ -720,6 +724,7 @@ impl Default for RenderSettings {
         Self {
             lod_scale: 1.0,
             min_pixels: 0.75,
+            settled_exposure: false,
             shadow_min_texels: 2.0,
             deterministic: false,
             fog: true,

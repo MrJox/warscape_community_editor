@@ -1005,8 +1005,11 @@ impl Renderer {
             if rome2 {
                 let normal = srv(self.textures.get(R2_CAMPAIGN_SEA_NORMAL, false)).or_else(|| self.res.black_srv.clone());
                 let cloud = srv(self.textures.get(super::CLOUD_SHADE_TEXTURE, false)).or_else(|| self.res.white_srv.clone());
-                let lf = scene.campaign_shroud.as_ref().map(|s| s.lf.clone());
-                let height = lf.and_then(|lf| self.shroud_low_res(&lf)).and_then(|x| x.0).or_else(|| self.res.black_srv.clone());
+                // `s_lf_height` is not the LF: a mask the engine makes at load (4064 x 2882 R16), 0 over the whole Mediterranean, soft
+                // white blobs at the map's edges and specks over the land (capture A); the shader fades the water's colour out where its
+                // square root passes 0.45 - 0.68. Black: the sea everywhere (the raw LF, about 0.15, dimmed the sea to a sixth).
+                // DEVIATION: the edges' blobs are not made.
+                let height = self.res.black_srv.clone();
                 let (sky, reflection) = (self.sky_srv(), self.water_reflection_srv());
                 let ctx = &self.ctx;
                 for s in ["s_normal", "cloud_shade_sampler"] {

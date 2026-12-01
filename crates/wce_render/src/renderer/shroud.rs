@@ -185,12 +185,13 @@ impl Renderer {
         bind_sampler(ctx, &ps, "s_shroud", self.states.s_clamp_linear.as_ref());
         bind_sampler(ctx, &ps, "s_shroud_cloud", self.states.s_wrap_linear.as_ref());
 
-        // Twice, as the game draws it.
-        for _ in 0..2 {
+        // Twice, as Attila's game draws it; once on Rome 2 (its campaign captures: one draw, and twice its clouds doubled).
+        let passes = if self.game == super::game::RenderGame::Rome2 { 1 } else { 2 };
+        for _ in 0..passes {
             ctx.draw_indexed(self.shroud.index_count, 0, 0);
         }
 
-        self.draw_stats.draw_calls += 2;
+        self.draw_stats.draw_calls += passes;
         self.shift_camera_constants(Float3::default());
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
         null_ps_srvs(&self.ctx, 8);

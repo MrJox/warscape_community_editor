@@ -195,6 +195,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
             match a[0].as_str() {
                 "lod_scale" => r.settings.lod_scale = atof(&a[1]) as f32,
+                // The auto exposure settled every frame (on / off): comparisons with a capture's settled frame.
+                "settled_exposure" => r.settings.settled_exposure = a[1] == "on",
                 // The cloud shade's offset (x,y in 0..1), as a capture's `g_cloud_shade_params.xy`: comparisons at the game's clouds.
                 "cloud_shade" => {
                     let v: Vec<f32> = a[1].split(',').filter_map(|x| x.trim().parse().ok()).collect();
