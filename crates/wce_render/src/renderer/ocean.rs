@@ -43,6 +43,12 @@ const CAMPAIGN_SEA_VS: &str = "dx11_sm_3_0_waterplane.hlsl_vs_vs30_main_campaign
 /// Rome 2's (`sm_3_0`; a forward pass).
 const R2_OCEAN_VS: &str = "dx11_sm_3_0_ocean.hlsl_vs_vs30_main";
 
+/// The name prefix of Rome 2's shaders with the cascades' shadows (its DX11 path: hardware gather, shader model 5).
+const R2_SHADOWS_PREFIX: &str = "dx11_enable_shadows_shadows_hardware_gather_5_0_sm_5_0_";
+
+/// Rome 2's campaign sea's normal map (`s_normal`; RenderDoc, Rome 2's campaign capture A).
+const R2_CAMPAIGN_SEA_NORMAL: &str = "terrain/textures/common/campaign_water_lf_normal.dds";
+
 /// The sea's pixel shader at a gfx_water_quality level (`sm_4_0`; Rome 2's `sm_3_0`).
 fn ocean_ps(quality: i32, rome2: bool) -> String {
     format!("dx11_sm_{}_0_ocean.hlsl_ps_ps30_main_{}_water_quality", if rome2 { 3 } else { 4 }, super::water::water_level(quality))
@@ -639,11 +645,18 @@ impl Renderer {
             false => self.shader(&ocean_ps),
         };
         // A campaign map's sea: the game's campaign water (`waterplane.hlsl`, vs30_main_campaign / ps30_campaign_<quality>_water_quality),
-        // flat, coloured from the map's lf_sea_colour; on the same chunks (their rest positions).
-        let campaign = scene.campaign_sea.clone().filter(|_| !rome2).and_then(|c| {
+        // flat, coloured from the map's lf_sea_colour; on the same chunks (their rest positions). Rome 2's is a forward pass of its own
+        // (lit, fogged, the cascades and the baked shadows, the cloud shade, the LF's height; RenderDoc, Rome 2's campaign capture A,
+        // the sea's draw: `ps30_campaign_high_water_quality` at gfx_water_quality 5), the variant with shadows when they are on.
+        let campaign = scene.campaign_sea.clone().and_then(|c| {
             let vs = self.shader(CAMPAIGN_SEA_VS)?;
-            let ps =
-                self.shader(&format!("dx11_sm_3_0_waterplane.hlsl_ps_ps30_campaign_{}_water_quality", super::water::water_level(quality)))?;
+            let level = super::water::water_level(quality);
+            let ps = match rome2 {
+                true if self.rome2_shadows_on() => self
+                    .shader(&format!("{R2_SHADOWS_PREFIX}waterplane.hlsl_ps_ps30_campaign_{level}_water_quality"))
+                    .or_else(|| self.shader(&format!("dx11_sm_3_0_waterplane.hlsl_ps_ps30_campaign_{level}_water_quality")))?,
+                _ => self.shader(&format!("dx11_sm_3_0_waterplane.hlsl_ps_ps30_campaign_{level}_water_quality"))?,
+            };
             Some((c, vs, ps))
         });
         let (vs, ps) = match &campaign {
@@ -902,6 +915,9 @@ impl Renderer {
             cbs.set_f("OceanSharedConstants", "g_transparency_exponential_scale", &[35.0]);
             cbs.set_f("OceanSharedConstants", "g_ps_sea_info", &[0.0, 0.0, -3.482, 6.983]);
             cbs.set_f("shroud_PS", "g_shroud_enabled", &[if self.shroud.fog_on { 1.0 } else { 0.0 }]);
+            // Rome 2's cloud shade over the sea: uv = world (x, z) * 0.01 + the moving offset (the capture's (0.555, 0.886, 0.01,
+            // 0.998); the w no shader reads).
+            cbs.set_f("campaign_CB", "cloud_shade_params", &[self.cloud_shade[0], self.cloud_shade[1], 0.01, 0.998]);
             sea_shift = corner - self.camera.origin;
         }
 
@@ -983,6 +999,30 @@ impl Renderer {
             let ov = self.overlay.srv.clone().filter(|_| self.overlay.view_proj.is_some()).or_else(|| self.res.opaque_black_srv.clone());
             bind_srv(ctx, &ps, "s_overlay", ov.as_ref());
             bind_srv(ctx, &ps, "s_shroud", fog.as_ref());
+
+            // Rome 2's other inputs (its capture A's sea draw): the sea's normal map, the cloud shade, the reflection and refraction,
+            // the sky cube (`s_sky`) beside the environment cube, and the map's LF heights (`s_lf_height`, read at the colour map's uv).
+            if rome2 {
+                let normal = srv(self.textures.get(R2_CAMPAIGN_SEA_NORMAL, false)).or_else(|| self.res.black_srv.clone());
+                let cloud = srv(self.textures.get(super::CLOUD_SHADE_TEXTURE, false)).or_else(|| self.res.white_srv.clone());
+                let lf = scene.campaign_shroud.as_ref().map(|s| s.lf.clone());
+                let height = lf.and_then(|lf| self.shroud_low_res(&lf)).and_then(|x| x.0).or_else(|| self.res.black_srv.clone());
+                let (sky, reflection) = (self.sky_srv(), self.water_reflection_srv());
+                let ctx = &self.ctx;
+                for s in ["s_normal", "cloud_shade_sampler"] {
+                    bind_sampler(ctx, &ps, s, self.states.s_wrap_linear.as_ref());
+                }
+                for s in ["s_lf_height", "s_sky", "s_environment", "s_terrain_reflection"] {
+                    bind_sampler(ctx, &ps, s, self.states.s_clamp_linear.as_ref());
+                }
+                bind_sampler(ctx, &ps, "s_terrain_refraction", self.states.s_clamp_point.as_ref());
+                bind_srv(ctx, &ps, "s_normal", normal.as_ref());
+                bind_srv(ctx, &ps, "cloud_shade_sampler", cloud.as_ref());
+                bind_srv(ctx, &ps, "s_lf_height", height.as_ref());
+                bind_srv(ctx, &ps, "s_sky", sky.as_ref());
+                bind_srv(ctx, &ps, "s_terrain_reflection", reflection.as_ref());
+                bind_srv(ctx, &ps, "s_terrain_refraction", self.water.refr.srv.as_ref());
+            }
         }
 
         // The camera (and the cascades) in the sea's frame for its draws (a campaign sea's: the map corner's), the view's again after.

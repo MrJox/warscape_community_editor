@@ -217,7 +217,7 @@ impl Renderer {
 
     /// The LF's low-res height map: every k-th sample (k the fewest that keep it within `LOW_RES_MAX`), row 0 the north edge; made again
     /// when the LF's samples change.
-    fn shroud_low_res(&mut self, lf: &LfMap) -> Option<(Option<ID3D11ShaderResourceView>, [i32; 2], i32)> {
+    pub(crate) fn shroud_low_res(&mut self, lf: &LfMap) -> Option<(Option<ID3D11ShaderResourceView>, [i32; 2], i32)> {
         let revision = lf.values.revision();
         if let Some((id, rev, srv, dims, k)) = &self.shroud.low_res
             && *id == lf.id
