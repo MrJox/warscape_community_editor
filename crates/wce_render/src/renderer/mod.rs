@@ -1436,8 +1436,12 @@ impl Renderer {
         &mut self.cbs
     }
 
-    /// The global snow normals (black until loaded: the shaders read them only while it snows).
+    /// The global snow normals (black until loaded: the shaders read them only while it snows; black in a game without them).
     pub(crate) fn snow_normals_srv(&mut self) -> Option<ID3D11ShaderResourceView> {
+        if !self.game.has_snow_normals() {
+            return self.res.black_srv.clone();
+        }
+
         self.textures
             .get(SNOW_NORMALS, false)
             .and_then(|t| t.read().ok().and_then(|t| t.srv.clone()))
