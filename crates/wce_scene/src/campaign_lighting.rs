@@ -61,6 +61,73 @@ pub fn read_collection(doc: &XmlDoc) -> Option<EnvironmentCollection> {
     Some(EnvironmentCollection { global: doc.get(root, "global_lighting").map(path).unwrap_or_default(), spheres })
 }
 
+/// Rome 2's `light_grid.xml`: `ENV_GRID@width height`, a `SEASON` block per season (spring, summer, autumn, winter) of `width x height`
+/// `ENV@file`s, entry `y * width + x` (main_rome_map's names `<season>_<x><y>`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct LightGrid {
+    pub width: usize,
+    pub height: usize,
+    pub seasons: Vec<Vec<String>>,
+}
+
+/// Reads a `light_grid.xml` (None: no `ENV_GRID`, or a size of 0). A season block whose count is not `width x height` is dropped, as
+/// the loader (fn 0x11760e00) skips it. Paths as `read_collection`'s.
+pub fn read_light_grid(doc: &XmlDoc) -> Option<LightGrid> {
+    let els = doc.elements();
+    let root = els.iter().position(|e| e.name == "ENV_GRID")?;
+    let num = |n: &str| doc.get(root, n).and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(0);
+    let (width, height) = (num("width"), num("height"));
+    if width == 0 || height == 0 {
+        return None;
+    }
+
+    let mut seasons: Vec<Vec<String>> = vec![];
+    for e in 0..els.len() {
+        match els[e].name.as_str() {
+            "SEASON" => seasons.push(vec![]),
+            "ENV" => {
+                if let Some(s) = seasons.last_mut() {
+                    s.push(doc.get(e, "file").unwrap_or_default().replace('\\', "/").to_lowercase());
+                }
+            }
+            _ => {}
+        }
+    }
+    seasons.retain(|s| s.len() == width * height);
+    (!seasons.is_empty()).then_some(LightGrid { width, height, seasons })
+}
+
+impl LightGrid {
+    /// The season's files (`season` 0 to 3, wrapped by the blocks there are, as the lookup's `season % count`).
+    pub fn files(&self, season: usize) -> &[String] {
+        &self.seasons[season % self.seasons.len()]
+    }
+
+    /// The four entries around a point and their bilinear weights (fn 0x11791ea0, every frame at the camera's eye; RenderDoc, Rome 2's
+    /// ten campaign captures: the sun colour to 0.2 %): the grid's points at its cells' centres over `bounds` (the map's width and
+    /// height in `.terry` units, row 0 at the north edge), the point's index clamped to the grid and its fraction to 0 .. 1. `at` is in
+    /// the game's world (x, z north): its z stretched by `CAMPAIGN_Z_SCALE`, the bounds' not (as the engine has them), so the rows lie
+    /// a little south of the map's fifths.
+    pub fn weights(&self, at: [f64; 2], bounds: [f64; 2]) -> [(usize, f64); 4] {
+        let (w, h) = (self.width, self.height);
+        let cell = [bounds[0] / w as f64, bounds[1] / h as f64];
+        let f = [at[0] / cell[0] - 0.5, (bounds[1] - at[1]) / cell[1] - 0.5];
+        let axis = |f: f64, n: usize| {
+            let i0 = (f.floor().max(0.0) as usize).min(n - 1);
+            let i1 = (i0 + 1).min(n - 1);
+            (i0, i1, (f - i0 as f64).clamp(0.0, 1.0))
+        };
+        let (x0, x1, tx) = axis(f[0], w);
+        let (y0, y1, ty) = axis(f[1], h);
+        [
+            (y0 * w + x0, (1.0 - tx) * (1.0 - ty)),
+            (y0 * w + x1, tx * (1.0 - ty)),
+            (y1 * w + x0, (1.0 - tx) * ty),
+            (y1 * w + x1, tx * ty),
+        ]
+    }
+}
+
 /// The files the engine tries for a lighting name in a season (`season`: 0 to 3) and climate stage `n`, in order: stage 0 the season's
 /// own (`europe_sp`), stage n its numbered one (`europe_sp2`), as the snow masks (fn 0x118f6360; RenderDoc: `snow_mask_wi` at stage 0),
 /// then the season's own, then the name.
@@ -180,6 +247,33 @@ mod tests {
         // z counts 2 / sqrt 3 times: 15 along z is 17.3 away.
         let one = EnvironmentCollection { global: "g".into(), spheres: vec![c.spheres[0].clone()] };
         assert!(one.weights([0.0, 0.0, 15.0]).0[0] < one.weights([15.0, 0.0, 0.0]).0[0]);
+    }
+
+    #[test]
+    fn light_grid_read_and_weighed() {
+        let mut xml = String::from("<ENV_GRID width='2' height='5'>");
+        for s in ["spring", "summer", "autumn", "winter"] {
+            xml.push_str("<SEASON>");
+            for k in 0..10 {
+                xml.push_str(&format!("<ENV file='L/{s}_{}{}.lighting' />", k % 2, k / 2));
+            }
+            xml.push_str("</SEASON>");
+        }
+        xml.push_str("</ENV_GRID>");
+        let g = read_light_grid(&XmlDoc::parse(xml.into_bytes()).unwrap()).unwrap();
+        assert_eq!((g.width, g.height, g.seasons.len()), (2, 5, 4));
+        assert_eq!(g.files(1)[3], "l/summer_11.lighting");
+
+        // Rome 2's capture A (Rome, the eye at 209, 276.67 in a map 678.5 x 481.19): rows 1 and 2 (0.375, 0.625), a little east.
+        let w = g.weights([209.0, 276.67], [678.5, 481.19]);
+        let total: f64 = w.iter().map(|x| x.1).sum();
+        assert!((total - 1.0).abs() < 1e-12);
+        let row2: f64 = w.iter().filter(|x| x.0 / 2 == 2).map(|x| x.1).sum();
+        let east: f64 = w.iter().filter(|x| x.0 % 2 == 1).map(|x| x.1).sum();
+        assert!((row2 - 0.625).abs() < 0.01 && (east - 0.116).abs() < 0.01, "{w:?}");
+        // Past the edges: clamped to the corner entries.
+        let w = g.weights([-50.0, 900.0], [678.5, 481.19]);
+        assert!(w.iter().all(|x| x.0 == 0 || x.1 == 0.0) && w.iter().map(|x| x.1).sum::<f64>() > 0.999);
     }
 
     #[test]
