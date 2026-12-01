@@ -58,7 +58,14 @@ pub fn apply_environment(e: &EnvironmentParams, cbs: &mut ConstantBuffers) {
     // isn't applied), stored as lr = (left, right), tb = (top, bottom), fb = (front, back). With use_custom_ambient_cube_colours = false
     // the engine takes the cube from the environment cube map (its per-face averages, renderer/sky.rs).
     set3(cbs, "lighting_VS_PS", "sun_direction", -to_sun);
-    set3(cbs, "lighting_VS_PS", "sun_colour", colour_to_linear(e.sun_colour) * (e.sun_colour_scale * SUN_HDR_SCALE));
+    let sun = colour_to_linear(e.sun_colour) * (e.sun_colour_scale * SUN_HDR_SCALE);
+    set3(cbs, "lighting_VS_PS", "sun_colour", sun);
+    // Rome 2's shroud plane is lit by its own colour: the sun colour's largest channel times (1.360, 1.4935, 1.781) (RenderDoc, Rome 2's
+    // ten campaign captures, summer and winter, to 4 digits; where the engine keeps the factor was not traced). Attila's has none.
+    if cbs.has("shroud_PS", "g_shroud_sun_colour") {
+        let m = sun.x.max(sun.y).max(sun.z);
+        cbs.set_f("shroud_PS", "g_shroud_sun_colour", &[m * 1.360, m * 1.4935, m * 1.781]);
+    }
     let amb = e.ambient_hdr_scaler;
     set_pair(cbs, "ambient_cube_lr", [colour_to_linear(e.ambient_left) * amb, colour_to_linear(e.ambient_right) * amb]);
     set_pair(cbs, "ambient_cube_tb", [colour_to_linear(e.ambient_top) * amb, colour_to_linear(e.ambient_bottom) * amb]);
