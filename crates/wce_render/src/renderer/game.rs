@@ -5,7 +5,7 @@ use wce_vfs::files::Files;
 /// The renderer of a game.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum RenderGame {
-    /// Attila's (and a folder of extracted files, which says no game).
+    /// Attila's, and every game after it (Thrones of Britannia...), and a folder of extracted files, which says no game.
     #[default]
     Attila,
 
@@ -31,14 +31,15 @@ impl RenderGame {
 
     /// Whether the game has the global snow normals (`SNOW_NORMALS`, `s_snow_normals`). Rome 2's packs have no
     /// `commontextures/snow_normal.dds` and none of its pixel shaders binds a snow texture (its snow is a mask, `g_snow_mask`): nothing
-    /// asks for it there.
+    /// asks for it there. Attila and the games after it have them (Thrones of Britannia's data.pack).
     pub(crate) fn has_snow_normals(self) -> bool {
-        self == Self::Attila
+        self != Self::Rome2
     }
 
     /// Whether the game has the campaign tree clumps' shaders (`rigidcampaignvegetation`, `MeshKind::CampaignVegetation`). Rome 2's
     /// packs have none (its campaign trees are `rigidcampaigntrees`, another vertex input, not drawn here): nothing asks for them there.
+    /// Attila and the games after it have them (Thrones of Britannia's packs, the MSAA and z-prefill variants too).
     pub(crate) fn has_campaign_vegetation(self) -> bool {
-        self == Self::Attila
+        self != Self::Rome2
     }
 }
