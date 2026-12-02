@@ -267,3 +267,31 @@ along the shore (in-game capture of a coastal battle, 2026-10-19). What the game
     (-20, 25, -0.11762, 0.23985); `OceanSharedConstants` froth distortion speed 0.35 / amount 0.05, lowest wave trough y 0, g_ps_sea_info
     as the VS's, detail normal uv scales 15.8 / 5, speeds 7.8 / 6.8, g_transparency_exponential_scale 4, then 19, 20, 0.37.
   Read with `scripts/re/rd_ocean_dump.py` (run by `qrenderdoc --python`).
+
+## Shores, coasts and waterfalls (2026-12-02, docs/plans/shore_biomes.md)
+
+- **The way a river runs**: the game's battle river water flows from its first point to its last (its ripples, the editor's arrows),
+  whatever the points' heights. A kit river may be drawn uphill (river_crossing/2x2_riv_bl_lt_road_lb_rt: its first point is its
+  lowest); a waterfall picked by which end is higher dropped upstream there (the user's look in game). A waterfall drops towards the
+  last point.
+- **A waterfall in the river file**: the file is a `SEGMENTED_SPLINE`, a `SPLINE` of four points a segment, each segment's ends its
+  own; the segment after the falls' point starts at its foot (drop x the file's height factor), the one before ends at the lip, so one
+  river element and one file carry it. What the game draws in the step between the two segments (a gap, or nothing) is the user's
+  look still.
+- **Waterfall effects** (Attila's `vfx/campaign_vfx_waterfall.xml`, `campaign_vfx_waterfall_splash.xml`, campaign effects that play in
+  a battle; UTF-16 XML):
+  - The curtain's `water` emitter: EmitterRotation x = 90, SpawnSpread 89 to 90 (straight up before the turn), so its water leaves
+    along the effect's +z at 1 to 3 a second and falls (gravity 150 to 200, 2 s); its spawn box 3 across x (so x across the river,
+    +z downstream: the editor's yaw takes x to (cos, -sin), z to (sin, cos)); `topSplash` 1 behind it (z -1). The splash's emitters
+    are unturned and spread all round.
+  - As the editor draws them (its particles are the game's, docs/re/particles.md), at scale 2: a curtain is a column some 2.6 m wide,
+    a splash some 6.5 m. Several side by side overlapping (a curtain every 2.2 m at scale 2) read as one sheet; at 6 m they stood apart.
+  - Also used round a waterfall: `enviro_vfx_mist_area_15m_light` (mist, some 15 m), `campaign_vfx_watersplash_rocks` (water on a
+    rock), `enviro_vfx_watersplashes` (the fords' splash). No battle waterfall model in Attila's packs.
+- **The kit's coasts** (survey: `~/wce_re/scratch/coast_survey/README.md`; 76 variation folders of `sea_coast`, `sea_coast_landing`,
+  `river_mouth`, `river_mouth_shallow`): the 2 x 2 coasts are gentle beaches (0.8 m deep 5 m out, 1 m up 10 m in); sand is the ground
+  under the sea and most of it to 10 m up, half at 15; `global_terrain_beach_01` (24 m) along the coast under the water (2 to 10 m
+  out, turned along it); `sea_coast` tiles have some 20 rocks and 28 small ones a 100 m of coast (`attila_rock_*`) in clusters and 30
+  dirt decals, landings beach decals and a few stone clumps; the 4 x 3 / 6 x 4 cliff coasts (their sea's ground at 0 m) and
+  `river_mouth` next to nothing. A tile's land edges are at 0 m in the game's heights (BOB's export brings every land edge down to 0
+  within 2 m of it), so a coastline is traced where the ground is 5 cm or more under 0 m.
