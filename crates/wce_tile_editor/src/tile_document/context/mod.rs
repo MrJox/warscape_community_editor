@@ -429,21 +429,38 @@ fn derived_lf(
 /// the packs'; read at its second mip (two texels a cell, the LF view's) into `lf`'s normal image, texel by texel at the point
 /// `normal_texel` takes. Whether it was found; logs how its components follow the LF's own slopes (their correlation over the map).
 /// DEVIATION: an LF stroke's texels are made again from the heights (the renderer's `normal_texel`), not from the file.
+///
+/// Rome 2's campaign maps ship no `lf_normal.dds`: their normal map is in chunks, `terrain/campaigns/<map>/normals/normal_N.dds`
+/// ([`chunk_mosaic`]); without them the LF's own slopes stay, which lack the map's relief (Rome 2's capture A: the game's G-buffer normals
+/// show the ridges and valleys, the editor's then only the tiles' detail).
 fn game_lf_normals(lf: &mut LfMap, to_map: &Affine2, map: &PlacedMap, raw_root: &Path, files: Option<&dyn Files>) -> bool {
+    // The folder (a map of the packs is listed as `campaigns/<folder> (game files)`).
     let name = map.name.rsplit(['/', '\\']).next().unwrap_or(&map.name);
+    let name = name.split(" (").next().unwrap_or(name);
     let kit = raw_root.join("terrain/campaigns").join(name).join("normal.dds");
-    let (bytes, x_channel, from) = match std::fs::read(&kit) {
-        Ok(b) => (b, 0usize, kit.display().to_string()),
+    let read = |b: Vec<u8>| wce_formats::dds_decode::dds_decode_mip(&b, 1).ok();
+    let (img, x_channel, from) = match std::fs::read(&kit) {
+        Ok(b) => (read(b), 0usize, kit.display().to_string()),
         Err(_) => {
             let path = format!("terrain/campaigns/{name}/lf_normal.dds");
             match files.map(|f| f.read(&path)) {
-                Some(Ok(b)) => (b, 3usize, path),
-                _ => return false,
+                Some(Ok(b)) => (read(b.to_vec()), 3usize, path),
+                _ => {
+                    let Some((f, field)) = files.zip(map.lf.as_ref()) else { return false };
+                    let m = chunk_mosaic(f, name, field.w, field.h);
+                    if m.is_none() && f.read(&format!("terrain/campaigns/{name}/normals/normal_0.dds")).is_ok() {
+                        wce_foundation::log::warn(format!(
+                            "map context: {name}'s normal chunks are not a grid of 576-pixel chunks over its {} x {} LF",
+                            field.w, field.h
+                        ));
+                    }
+                    (m, 3usize, format!("terrain/campaigns/{name}/normals"))
+                }
             }
         }
     };
-    let Ok(img) = wce_formats::dds_decode::dds_decode_mip(&bytes, 1) else { return false };
-    drop(bytes);
+    let Some(img) = img else { return false };
+    wce_foundation::log::info(format!("map context: {name}'s LF normals from {from} ({} x {})", img.w, img.h));
     let (iw, ih) = (img.w as usize, img.h as usize);
     let (mw, mh) = (f64::from(map.width.max(1)), f64::from(map.height.max(1)));
     let (w, h) = lf.normal_size();
@@ -483,6 +500,38 @@ fn game_lf_normals(lf: &mut LfMap, to_map: &Affine2, map: &PlacedMap, raw_root: 
     }
     lf.normal = TerrainImage { w: w as u32, h: h as u32, rgba: Some(Arc::new(px)) };
     true
+}
+
+/// A campaign map's normal map put together from its chunks at their second mip (`normals/normal_N.dds`, docs/re/terry.md, "BOB_Terrain's
+/// outputs": 576 x 576 DXT5, N = row * columns + column over a grid of 256 pixels, each the window from (256 column - 32, 256 row - 32);
+/// R 255, G the normal's z, B 0, A its x), the LF's `w` x `h` grid at half its size, row 0 as the chunks have it. Rome 2's
+/// `main_rome_map`: 736 chunks over its 8128 x 5764 LF. None when a chunk is missing or not that size.
+fn chunk_mosaic(files: &dyn Files, name: &str, w: u32, h: u32) -> Option<wce_formats::dds_decode::Rgba8Image> {
+    const STEP: u32 = 128;
+    const MARGIN: u32 = 16;
+    let (cols, rows) = (w.div_ceil(2 * STEP), h.div_ceil(2 * STEP));
+    let (ow, oh) = (w / 2, h / 2);
+    let mut px = vec![0u8; (ow * oh * 4) as usize];
+    for n in 0..cols * rows {
+        let b = files.read(&format!("terrain/campaigns/{name}/normals/normal_{n}.dds")).ok()?;
+        let c = wce_formats::dds_decode::dds_decode_mip(&b, 1).ok()?;
+        if c.w != STEP * 2 + 2 * MARGIN || c.h != c.w {
+            return None;
+        }
+        let (x0, y0) = ((n % cols) * STEP, (n / cols) * STEP);
+        for sy in 0..STEP.min(oh.saturating_sub(y0)) {
+            let src = (((sy + MARGIN) * c.w + MARGIN) * 4) as usize;
+            let dst = (((y0 + sy) * ow + x0) * 4) as usize;
+            let len = (STEP.min(ow.saturating_sub(x0)) * 4) as usize;
+            px[dst..dst + len].copy_from_slice(&c.px[src..src + len]);
+            // The chunks' G is the normal's south-minus-north slope (docs/re/terry.md), the image's the other way: their z follows the
+            // LF's own slopes by -0.51 as they are, +0.51 turned (main_rome_map).
+            for p in px[dst..dst + len].chunks_mut(4) {
+                p[1] = 255 - p[1];
+            }
+        }
+    }
+    Some(wce_formats::dds_decode::Rgba8Image { w: ow, h: oh, px })
 }
 
 fn lf_normals(lf: &mut LfMap) {
