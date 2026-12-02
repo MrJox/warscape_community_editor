@@ -4827,3 +4827,33 @@ fn a_sea_tiles_coast_lays_its_shore_along_the_coastline_saves_and_undoes() {
     d.finish_shores();
     assert_eq!((d.tile().coast(), d.tile().coast_item_count()), (None, 0));
 }
+
+#[test]
+fn a_sea_tiles_land_edges_at_the_seas_level_are_no_coast() {
+    use wce_tile::biomes::Coast;
+    // All land, its edges brought down to 0 m (as the game's exported heights bring a land edge): no coastline along them.
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("battle/river_mouth/test/aa");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tile.ted"), TED).unwrap();
+    let (w, h) = (64u32, 64u32);
+    let pixels = (0..h)
+        .flat_map(|y| (0..w).flat_map(move |x| (if x == 0 || y == 0 || x == w - 1 || y == h - 1 { 0u16 } else { 20000 }).to_be_bytes()))
+        .collect();
+    let png = wce_formats::png_file::PngFile {
+        width: w,
+        height: h,
+        bit_depth: 16,
+        color_type: 0,
+        pixels,
+        pixels_edited: true,
+        ..Default::default()
+    };
+    let mut p = TileProject::open(&dir).unwrap();
+    p.height = Some(wce_tile::height_field::HeightField::from_png(&png, 0.0, 40.0).unwrap());
+    let mut d = TileDocument::new(p, None);
+    d.set_coast(Some(Coast::new(wce_tile::shores::ROCKY_COAST)));
+    d.finish_shores();
+    assert_eq!(d.tile().coastline_length(), None);
+    assert_eq!(d.tile().coast_item_count(), 0);
+}

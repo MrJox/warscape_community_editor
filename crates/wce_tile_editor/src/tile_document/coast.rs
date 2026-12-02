@@ -14,6 +14,12 @@ use wce_editor_core::command::Command;
 /// How far apart the heights are sampled to trace the coastline (metres).
 const TRACE_STEP_M: f32 = 1.0;
 
+/// How far under the sea's level the ground is the sea's (metres): ground at the level is land. A tile's land edges are at 0 m when its
+/// heights come from the game's (BOB's export brings every land edge down to 0 within 2 m of it: docs/re/battle_maps.md), and were
+/// traced as coast all along them (user, 2026-12-02); the sea's ground is metres under it (the kit's coast tiles: 0.8 m 5 m out).
+/// The kit's cliff coasts (`sea_coast` 4 x 3, 6 x 4), their sea's ground at 0 m, have no coastline so (nothing lies along theirs).
+const SEA_MARGIN_M: f32 = 0.05;
+
 impl Tile {
     /// The tile's set, by its location (`terrain\tiles\battle\<set>\<tile>`), lowercase; empty when it has none. Not by its folder:
     /// a project's folder need not hold its set.
@@ -72,7 +78,10 @@ impl Tile {
         }
 
         wce_foundation::wce_prof!("tile.coastline");
-        let line = Arc::new(Coastline::trace(&|x, z| self.terrain_height(x, z), [0.0, 0.0, ex, ez], TRACE_STEP_M, 0.0));
+        // Traced where the ground goes under the margin; its water's height still the sea's (the layers' depths are under it).
+        let mut line = Coastline::trace(&|x, z| self.terrain_height(x, z), [0.0, 0.0, ex, ez], TRACE_STEP_M, -SEA_MARGIN_M);
+        line.level = 0.0;
+        let line = Arc::new(line);
         *self.coastline_cache.borrow_mut() = Some((key, line.clone()));
         (!line.lines.is_empty()).then_some(line)
     }
@@ -83,6 +92,20 @@ impl Tile {
     #[must_use]
     pub fn coastline_length(&self) -> Option<f32> {
         self.coastline().map(|l| l.length())
+    }
+
+    /// The coastline's lines as traced: each one's length (metres), first and last point (a script's look).
+    #[must_use]
+    pub fn coastline_lines(&self) -> Vec<(f32, [f32; 2], [f32; 2])> {
+        self.coastline().map_or_else(Vec::new, |c| {
+            c.lines
+                .iter()
+                .map(|l| {
+                    let len = l.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum();
+                    (len, l[0], l[l.len() - 1])
+                })
+                .collect()
+        })
     }
 
     /// How many things the coast's shore holds now.
