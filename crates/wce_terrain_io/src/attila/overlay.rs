@@ -47,15 +47,17 @@ pub fn ptd_path(map: &str) -> String {
     format!("campaign_maps/{map}/trade_routes.ptd")
 }
 
-/// The hex grid of a map's `map_data.esf` (`REGIONS_DATA`'s world and `theatres/CAMPAIGN_THEATRE/HEX_MAP_DATA`'s size).
+/// The hex grid of a map's `map_data.esf` (`REGIONS_DATA`'s world width and `theatres/CAMPAIGN_THEATRE/HEX_MAP_DATA`'s size). Its
+/// height is the hexes' ([`Grid::hex_height`]), not the world's: on `main_attila_map` they are the same float, on Rome 2's
+/// `main_rome_map` the world is 555.09 high and the grid 556.14392 (capture A's 1114 border and 23 trade-route curves exact with it).
 #[must_use]
 pub fn grid_of(map_data: &[u8]) -> Option<Grid> {
-    let [_, _, x1, y1] = world_bounds(map_data)?;
+    let [_, _, x1, _] = world_bounds(map_data)?;
     let md = ESF::decode(&mut Cursor::new(map_data), &None).ok()?;
     let root = as_record(md.root_node())?;
     let hex = ["REGIONS_DATA", "theatres", "CAMPAIGN_THEATRE", "HEX_MAP_DATA"].iter().try_fold(root, |r, n| child(r, n))?;
     let v: Vec<u32> = hex.children().first()?.iter().filter_map(u32_of).take(2).collect();
-    (v.len() == 2).then(|| Grid::new(v[0], v[1], x1, y1))
+    (v.len() == 2).then(|| Grid::new(v[0], v[1], x1, Grid::hex_height(v[0], v[1], x1)))
 }
 
 /// The db's region -> province (`region_to_province_junctions`).
@@ -79,7 +81,8 @@ fn root_of(esf: &ESF) -> Result<&rpfm_lib::files::esf::RecordNode, String> {
 }
 
 /// From the files themselves: `map_data.esf`, `borders.pbd`, `trade_routes.ptd` (none: no trade routes), the startpos, the provinces;
-/// `faction` the chosen faction's key (none: [`default_faction`]).
+/// `faction` the chosen faction's key (none: [`default_faction`]); `all_routes` every faction's trade routes (Rome 2), else the chosen
+/// faction's (Attila; [`segments`]).
 ///
 /// # Errors
 ///
@@ -91,6 +94,7 @@ pub fn build(
     startpos: &[u8],
     provinces: &HashMap<String, String>,
     faction: Option<&str>,
+    all_routes: bool,
 ) -> Result<CampaignOverlay, String> {
     let grid = grid_of(map_data).ok_or("map_data.esf: no hex grid")?;
     let pbd = decode_pbd(pbd).map_err(|e| format!("borders.pbd: {e}"))?;
@@ -113,8 +117,9 @@ pub fn build(
     if let Some(ptd) = ptd {
         let ptd = decode_ptd(ptd).map_err(|e| format!("trade_routes.ptd: {e}"))?;
         let routes = start_routes(root);
-        let (s, missing) = segments(&ptd, &routes, &diplomacy, player, &grid);
-        notes.push(format!("{} trade-route segments of {} routes", s.len(), routes.iter().filter(|r| r.owner == player).count()));
+        let (s, missing) = segments(&ptd, &routes, &diplomacy, player, &grid, all_routes);
+        let n = routes.iter().filter(|r| all_routes || r.owner == player).count();
+        notes.push(format!("{} trade-route segments of {n} routes", s.len()));
         if !missing.is_empty() {
             notes.push(format!("trade-route legs not in the file: {}", missing.join(", ")));
         }
@@ -134,7 +139,7 @@ pub fn build(
 }
 
 /// The borders and trade routes of `map` for `faction` (none: the default), its startpos found as [`start::find`] does: `list` the
-/// paths under a prefix, `read` a path's bytes (the packs' files), `startpos` a startpos path's bytes.
+/// paths under a prefix, `read` a path's bytes (the packs' files), `startpos` a startpos path's bytes; `all_routes` as [`build`].
 ///
 /// # Errors
 ///
@@ -143,6 +148,7 @@ pub fn read(
     schema: &Schema,
     map: &str,
     faction: Option<&str>,
+    all_routes: bool,
     list: &dyn Fn(&str) -> Vec<String>,
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
     startpos: &dyn Fn(&str) -> Option<Vec<u8>>,
@@ -151,7 +157,7 @@ pub fn read(
     let map_data = read(&format!("campaign_maps/{map}/map_data.esf")).ok_or("no map_data.esf")?;
     let pbd = read(&pbd_path(map)).ok_or("no borders.pbd")?;
     let ptd = read(&ptd_path(map));
-    let mut o = build(&map_data, &pbd, ptd.as_deref(), &start.startpos, &provinces(schema, list, read), faction)?;
+    let mut o = build(&map_data, &pbd, ptd.as_deref(), &start.startpos, &provinces(schema, list, read), faction, all_routes)?;
     o.campaign = start.campaign;
     if ptd.is_none() {
         o.notes.push("no trade_routes.ptd".to_owned());

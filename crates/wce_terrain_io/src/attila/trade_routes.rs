@@ -18,7 +18,7 @@ use rpfm_lib::files::esf::{NodeType, RecordNode};
 use super::border_fit::{Cubic, Grid, curve_length, f, vertex_ts};
 use super::borders::{BorderCurve, Reader, crc32, curve};
 use super::cities::{as_record, child, leaf, u32_of};
-use super::diplomacy::Diplomacy;
+use super::diplomacy::{ColourClass, Diplomacy};
 
 const MAGIC: &[u8; 8] = b"\x89PTD\r\n\x1a\n";
 
@@ -191,23 +191,75 @@ pub struct TradeSegment {
     pub curves: Vec<BorderCurve>,
     /// The segment's length in world units.
     pub length: f32,
+    /// What its routes are to the chosen faction (the first of own, war, other that one of them is).
+    pub class: RouteClass,
 }
 
-/// The trade-route segments of the routes `player` holds in the startpos (each leg's table: the route's sea leg the sea table, the
-/// others the land table), each once, by index; drawn or not ([`TradeSegment::drawn`]). Also the legs not found in the file.
+/// What a trade route is to the chosen faction, its colour on Rome 2 (RenderDoc `campaign_border_PS.g_border_colour_a`: captures A,
+/// F1, L1, W of `main_rome` as Rome). Attila draws only the chosen faction's routes, all (240, 200, 20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RouteClass {
+    /// The chosen faction's own (its owner or partner): (240, 200, 20), F1's Rome - Syracuse.
+    Own,
+    /// Its owner or partner at war with the chosen faction: (255, 0, 0), the Etruscan League - Massilia in A, F1, W.
+    War,
+    /// Anything else: (255, 255, 255), L1's Ptolemaic Egypt - Athens.
+    Other,
+}
+
+impl RouteClass {
+    /// The colour, 0 to 1 (the game's bytes / 255).
+    #[must_use]
+    pub fn rgb(self) -> [f32; 3] {
+        let b: [u8; 3] = match self {
+            Self::Own => [240, 200, 20],
+            Self::War => [255, 0, 0],
+            Self::Other => [255, 255, 255],
+        };
+        b.map(|v| f32::from(v) / 255.0)
+    }
+}
+
+/// The trade-route segments of the startpos's routes (each leg's table: the route's sea leg the sea table, the others the land table),
+/// each once, by index; drawn or not ([`TradeSegment::drawn`]). `all`: every faction's routes (Rome 2: its captures draw the routes of
+/// factions the chosen one has not met, coloured by [`RouteClass`]), else the routes `player` holds (Attila). Also the legs not found in
+/// the file.
+///
+/// A route's partner is the owner of its path's last region at the start (Rome 2's `INTERNATIONAL_TRADE_ROUTE` `^+1` is not a faction's
+/// runtime id; on the captures' routes the last region's owner is the partner in `CAI_HISTORY_EVENT_TRADE_AGREEMENT_SIGNED`).
 #[must_use]
-pub fn segments(ptd: &Ptd, routes: &[StartRoute], diplomacy: &Diplomacy, player: u32, grid: &Grid) -> (Vec<TradeSegment>, Vec<String>) {
+pub fn segments(
+    ptd: &Ptd,
+    routes: &[StartRoute],
+    diplomacy: &Diplomacy,
+    player: u32,
+    grid: &Grid,
+    all: bool,
+) -> (Vec<TradeSegment>, Vec<String>) {
     let region: HashMap<u32, &str> = diplomacy.regions.iter().map(|r| (r.id, r.key.as_str())).collect();
-    let mut used: BTreeMap<usize, bool> = BTreeMap::new();
+    let region_owner: HashMap<u32, u32> = diplomacy.regions.iter().map(|r| (r.id, r.owner)).collect();
+    // Per segment: a sea leg, and the class of the routes naming it.
+    let mut used: BTreeMap<usize, (bool, RouteClass)> = BTreeMap::new();
     let mut missing = vec![];
-    for route in routes.iter().filter(|r| r.owner == player) {
+    for route in routes.iter().filter(|r| all || r.owner == player) {
+        let partner = route.path.last().and_then(|p| region_owner.get(p)).copied();
+        let ends = [Some(route.owner), partner];
+        let class = if ends.contains(&Some(player)) {
+            RouteClass::Own
+        } else if ends.iter().flatten().any(|&f| diplomacy.colour_class(player, f) == ColourClass::War) {
+            RouteClass::War
+        } else {
+            RouteClass::Other
+        };
         for k in 0..route.path.len().saturating_sub(1) {
             let sea = route.sea == Some((k, k + 1));
             let (a, b) = (region.get(&route.path[k]).copied().unwrap_or("?"), region.get(&route.path[k + 1]).copied().unwrap_or("?"));
             match ptd.leg(usize::from(sea), a, b) {
                 Some(refs) => {
                     for r in refs {
-                        *used.entry((r >> 1) as usize).or_default() |= sea;
+                        let e = used.entry((r >> 1) as usize).or_insert((false, class));
+                        e.0 |= sea;
+                        e.1 = e.1.min(class);
                     }
                 }
                 None => missing.push(format!("{a} -> {b}{}", if sea { " (sea)" } else { "" })),
@@ -218,7 +270,7 @@ pub fn segments(ptd: &Ptd, routes: &[StartRoute], diplomacy: &Diplomacy, player:
     let out = used
         .into_iter()
         .filter(|&(s, _)| s < ptd.segments.len())
-        .map(|(s, sea_leg)| {
+        .map(|(s, (sea_leg, class))| {
             let cps = ptd.curves(s, grid.trade_x, grid.trade_z);
             let lens: Vec<f64> = cps.iter().map(|c| curve_length(c, 0.0, 1.0)).collect();
             let total = lens.iter().fold(0.0, |a, l| f(a + l));
@@ -234,7 +286,7 @@ pub fn segments(ptd: &Ptd, routes: &[StartRoute], diplomacy: &Diplomacy, player:
                 })
                 .collect();
             let flags = ptd.segments[s].flags;
-            TradeSegment { segment: s, sea_leg, drawn: flags[0] == 0, flags, curves, length: total as f32 }
+            TradeSegment { segment: s, sea_leg, drawn: flags[0] == 0, flags, curves, length: total as f32, class }
         })
         .collect();
     (out, missing)

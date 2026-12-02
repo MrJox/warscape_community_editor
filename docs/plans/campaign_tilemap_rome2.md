@@ -112,9 +112,6 @@ whole-frame reader).
 - **Brightness:** with the game's clouds A's HDR scene is 1.15 of the game's on land, 1.3 on the open sea before these fixes; the
   final image within 3 - 13 % on the sea, the forests and the clouds, but one land patch south-east of Rome 34 % brighter. The G-buffer's
   gloss (`gbuffer_channel_1.w`) is 0 in the editor where the game has 20 (ground) and 70 (forests).
-- **Trade routes:** Rome 2 colours them by the route's relation (capture A: the Etruscan League - Massilia route at war's (1, 0, 0),
-  17 draws of 96 indices) and draws them wider than Attila's 0.05; the editor's are Attila's yellow and thin (not seen in A). The
-  long red sea border across the Tyrrhenian (game A, top left) is missing.
 - **Fog of war:** figures inside it are drawn (the game hides what the player does not see); the shroud's clouds over the unexplored
   land a little lighter than the game's.
 - **The coast past the rings:** north of Corsica (F1) the ground stands as land with a stepped edge where the game is under clouds;
@@ -169,3 +166,7 @@ whole-frame reader).
   nothing of (docs/re/renderer.md). Versions 1 and 3 are now nothing to draw, as a blank placeholder (`placeholder_version`), not an
   error, in the model cache and the weather tool's sample map.
 - **Stances:** Rome 2's startpos has `DIPLOMACY_MANAGER` / `DIPLOMACY_RELATIONSHIP` without the `OLD_`: war borders red again.
+- **Borders and trade routes (2026-12-02):** drawn on the hexes' height (a · √3 · (rows + 0.5), 556.14392), not `map_data.esf`'s
+  555.09: every border curve was 0.01 - 3.6 off, now A's 1114 exact. Rome 2 draws every faction's trade routes, yellow when the
+  player's, red at war, else white (A, F1, L1, W exact; docs/formats/campaign_borders.md); `MapFacts::campaign_all_trade_routes`. The
+  long red sea border across the Tyrrhenian (game A, top left) is drawn. `scripts/re/rd_draw_vertices.py`, `trade_routes_check`.

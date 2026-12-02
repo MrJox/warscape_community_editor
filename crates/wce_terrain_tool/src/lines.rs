@@ -12,12 +12,11 @@ use wce_terrain_io::attila::borders::BorderCurve;
 use wce_terrain_io::attila::diplomacy::FactionInfo;
 use wce_terrain_io::attila::overlay::CampaignOverlay;
 
-/// The game's constants (RenderDoc, camp_attila; docs/formats/campaign_borders.md): a border's half width and start / end fade lengths,
-/// a trade route's half width and colour (240, 200, 20).
+/// The game's constants (RenderDoc, camp_attila and camp_rome2; docs/formats/campaign_borders.md): a border's half width and start /
+/// end fade lengths, a trade route's half width (its colour [`RouteClass::rgb`]: Attila's are all the player's own).
 const BORDER_HALF_WIDTH: f32 = 0.225;
 const BORDER_FADE: f32 = 0.75;
 const ROUTE_HALF_WIDTH: f32 = 0.05;
-const ROUTE_COLOUR: [f32; 4] = [240.0 / 255.0, 200.0 / 255.0, 20.0 / 255.0, 1.0];
 
 /// What a worker read: the map's factions, the default, the overlay for the faction asked for, and its fog of war at the start when
 /// asked (`fog_on`).
@@ -50,6 +49,7 @@ impl CampaignLinesView {
         let install = e.settings_ref().game_dir();
         let map = map.to_owned();
         let fog_on = self.fog_on;
+        let all_routes = e.game().map.campaign_all_trade_routes;
         let (tx, rx) = channel();
         self.rx = Some(rx);
         std::thread::spawn(move || {
@@ -60,7 +60,7 @@ impl CampaignLinesView {
                 let startpos = crate::tool::startpos_reader(&files, install.as_deref());
                 let (infos, default) = wce_terrain_io::attila::overlay::factions(&schema, &map, &list, &read, &startpos)?;
                 let pick = faction.or_else(|| default.clone());
-                let o = wce_terrain_io::attila::overlay::read(&schema, &map, pick.as_deref(), &list, &read, &startpos)?;
+                let o = wce_terrain_io::attila::overlay::read(&schema, &map, pick.as_deref(), all_routes, &list, &read, &startpos)?;
                 let fog = if fog_on {
                     match wce_terrain_io::attila::shroud::read(&schema, &map, pick.as_deref(), &list, &read, &startpos) {
                         Ok(f) => Some(f),
@@ -157,7 +157,10 @@ fn scene_lines(o: &CampaignOverlay, map: &str, id: u64) -> CampaignLines {
         .filter(|s| s.drawn)
         .map(|s| OverlayLine {
             texture: format!("{dir}/trade/textures/dotted_line_trade.dds"),
-            colour: ROUTE_COLOUR,
+            colour: {
+                let [r, g, b] = s.class.rgb();
+                [r, g, b, 1.0]
+            },
             half_width: ROUTE_HALF_WIDTH,
             length: 0.0,
             fades: [0.0, 0.0],

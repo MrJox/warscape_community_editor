@@ -129,6 +129,10 @@ pub struct MapFacts {
     /// The campaign camera's vertical field of view, in milliradians (RenderDoc, `camera_VS_PS.g_vertical_fov` at every zoom: Attila's,
     /// TDD's and Thrones' 1.4 rad, Rome 2's 1.2).
     pub campaign_fov_mrad: u32,
+
+    /// The campaign map draws every faction's trade routes, coloured by what they are to the player (Rome 2: RenderDoc, the Etruscan
+    /// League's and Egypt's routes with Rome chosen); else only the player's (Attila).
+    pub campaign_all_trade_routes: bool,
 }
 
 /// A pack in the priority order.
@@ -184,7 +188,15 @@ impl GameProfile {
             tile_upgrades: true,
         },
         graphics: &crate::graphics::ATTILA,
-        map: MapFacts { cell_units: 256, tile_map_version: 9, tile_list_version: 11, blm_version: 8, kit_terry: true, campaign_fov_mrad: 1400 },
+        map: MapFacts {
+            cell_units: 256,
+            tile_map_version: 9,
+            tile_list_version: 11,
+            blm_version: 8,
+            kit_terry: true,
+            campaign_fov_mrad: 1400,
+            campaign_all_trade_routes: false,
+        },
     };
 
     /// Total War: Rome II. Its manifest lists neither the patch packs (`*_rome2.pack`) nor the right sizes, so the packs are rpfm's list.
@@ -264,7 +276,15 @@ impl GameProfile {
             tile_upgrades: false,
         },
         graphics: &crate::graphics::ROME_2,
-        map: MapFacts { cell_units: 256, tile_map_version: 6, tile_list_version: 9, blm_version: 7, kit_terry: false, campaign_fov_mrad: 1200 },
+        map: MapFacts {
+            cell_units: 256,
+            tile_map_version: 6,
+            tile_list_version: 9,
+            blm_version: 7,
+            kit_terry: false,
+            campaign_fov_mrad: 1200,
+            campaign_all_trade_routes: true,
+        },
     };
 
     /// Total War Saga: Thrones of Britannia: Attila's engine and Assembly Kit, other builds (docs/re/thrones_renderer.md). Its manifest
@@ -295,7 +315,15 @@ impl GameProfile {
             tile_upgrades: true,
         },
         graphics: &crate::graphics::THRONES_OF_BRITANNIA,
-        map: MapFacts { cell_units: 256, tile_map_version: 9, tile_list_version: 11, blm_version: 8, kit_terry: true, campaign_fov_mrad: 1400 },
+        map: MapFacts {
+            cell_units: 256,
+            tile_map_version: 9,
+            tile_list_version: 11,
+            blm_version: 8,
+            kit_terry: true,
+            campaign_fov_mrad: 1400,
+            campaign_all_trade_routes: false,
+        },
     };
 
     /// Every supported game, the default first.
