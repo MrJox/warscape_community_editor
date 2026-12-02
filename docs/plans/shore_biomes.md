@@ -251,7 +251,8 @@ with filters; full corpus runs only when the plan is done.
   wide a unit of scale and a splash some 3.2 m: now a curtain every 1.1 m and a splash every 2.5 m a unit of scale, one sheet. Script
   `river_reverse` added (the harness's river reversed to run downhill).
 - The user's third ask (2026-12-02): rocks breaking the curtain, less even. Now and then across the lip (every 6.5 m, three in four;
-  every 8 m, three in five, the user wanted more; none by the banks) a rapids' rock stands from the pool to 1 to 2 m over the lip, the curtain cut 2.8 m either side of it.
+  every 8 m, three in five, the user wanted more; none by the banks) a rapids' rock stands from the pool to 1 to 2 m over the lip,
+  the curtain cut 2.8 m either side of it. Spread evenly over the lip, each moved a little (taking some places bunched them).
 - Left: the user's look in game again; bridges over a falls are not looked at.
 
 ### 9. Docs and the corpus
