@@ -52,6 +52,15 @@ impl Grid {
         Self { cols: cols as i32, rows: rows as i32, colw, radius, rowh, half: f(rowh * 0.5), trade_x, trade_z }
     }
 
+    /// The height of a grid of `cols` x `rows` hexes over a world `world_w` wide (single precision): the column step a = width / (1.5
+    /// (columns - 1)) is the hexes' radius, a row √3 a, the grid rows + 0.5 rows high. `main_attila_map`: 556.14392, its world's height
+    /// to the bit; `main_rome_map`: 556.14392 too, where its world is 555.09 (the borders and trade routes as the game draws them).
+    #[must_use]
+    pub fn hex_height(cols: u32, rows: u32, world_w: f64) -> f64 {
+        let a = f(world_w / f(1.5 * f64::from(cols.saturating_sub(1).max(1))));
+        f(f(a * f(3f64.sqrt())) * f(f64::from(rows) + 0.5))
+    }
+
     /// A cell's centre (the column and row clamped to the grid's last).
     #[must_use]
     pub fn centre(&self, (c, r): Cell) -> Pt {
@@ -709,6 +718,14 @@ mod tests {
                 assert_eq!(neighbours(*n)[(k + 3) % 6], c);
             }
         }
+    }
+
+    #[test]
+    fn hex_height_is_the_maps() {
+        // main_attila_map's world height (map_data.esf) and the one main_rome_map's borders are drawn on (its world: 555.09).
+        assert_eq!(Grid::hex_height(1016, 720, 678.5), 556.1439208984375);
+        let g = Grid::new(1016, 720, 678.5, Grid::hex_height(1016, 720, 678.5));
+        assert_eq!(g.trade_z as f32, 0.38594303);
     }
 
     #[test]

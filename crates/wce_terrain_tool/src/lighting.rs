@@ -4,7 +4,9 @@
 
 use wce_editor::editor::Editor;
 use wce_formats::xml_doc::XmlDoc;
-use wce_scene::campaign_lighting::{CAMPAIGN_Z_SCALE, EnvironmentCollection, LightGrid, read_collection, read_light_grid, season_candidates};
+use wce_scene::campaign_lighting::{
+    CAMPAIGN_Z_SCALE, EnvironmentCollection, LightGrid, read_collection, read_light_grid, season_candidates,
+};
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_terrain_editor::document::TerryFrame;
 use wce_vfs::files::Files;
@@ -114,11 +116,7 @@ impl CampaignLighting {
             (true, _) => String::new(),
             (false, g) => format!(", global {}", g.map_or("(missing)", |k| self.files[k].0.rsplit('/').next().unwrap_or(""))),
         };
-        format!(
-            "{what}{global}; files {}{}",
-            names.join(", "),
-            if missing > 0 { format!("; {missing} not found") } else { String::new() }
-        )
+        format!("{what}{global}; files {}{}", names.join(", "), if missing > 0 { format!("; {missing} not found") } else { String::new() })
     }
 
     /// The files' weights at the camera's eye, the heaviest first (for `terrain_weather`).

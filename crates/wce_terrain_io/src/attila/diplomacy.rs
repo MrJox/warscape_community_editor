@@ -166,8 +166,11 @@ impl Diplomacy {
                 // Attila's, TDD's and Thrones' `OLD_DIPLOMACY_MANAGER` / `OLD_DIPLOMACY_RELATIONSHIP`; Rome 2's startpos has the same
                 // records without the `OLD_` (its stances were all neutral to the editor: no border at war red).
                 let old = g.iter().filter_map(as_record).any(|r| r.name() == "OLD_DIPLOMACY_MANAGER");
-                let (manager, relationship) =
-                    if old { ("OLD_DIPLOMACY_MANAGER", "OLD_DIPLOMACY_RELATIONSHIP") } else { ("DIPLOMACY_MANAGER", "DIPLOMACY_RELATIONSHIP") };
+                let (manager, relationship) = if old {
+                    ("OLD_DIPLOMACY_MANAGER", "OLD_DIPLOMACY_RELATIONSHIP")
+                } else {
+                    ("DIPLOMACY_MANAGER", "DIPLOMACY_RELATIONSHIP")
+                };
                 for m in g.iter().filter_map(as_record).filter(|r| r.name() == manager) {
                     for arr in records(m, "DIPLOMACY_RELATIONSHIPS_ARRAY") {
                         for rel in records(arr, relationship) {

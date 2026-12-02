@@ -221,7 +221,7 @@ fn main() {
     let (infos, default) = overlay::factions(&schema, map, &list, &read, &startpos).expect("factions");
     println!("{} factions, {} playable, default {default:?}", infos.len(), infos.iter().filter(|i| i.playable).count());
     let t = std::time::Instant::now();
-    let o = overlay::read(&schema, map, Some(faction), &list, &read, &startpos).expect("overlay");
+    let o = overlay::read(&schema, map, Some(faction), false, &list, &read, &startpos).expect("overlay");
     println!("campaign {}, faction {}, grid {:?}, built in {:.2?}", o.campaign, o.faction, o.grid, t.elapsed());
     for n in &o.notes {
         println!("  {n}");

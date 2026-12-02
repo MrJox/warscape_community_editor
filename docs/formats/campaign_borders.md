@@ -1,4 +1,4 @@
-# Campaign borders and trade routes (Attila)
+# Campaign borders and trade routes (Attila, Rome 2)
 
 What the campaign map's overlay draws at the start: the region borders coloured by the diplomacy of a chosen faction, and that faction's
 trade routes. Read by `wce_terrain_io::attila::{borders, border_fit, trade_routes, diplomacy, overlay}`; checked against a RenderDoc
@@ -7,9 +7,12 @@ empire.retail.dll's.
 
 ## Frame
 
-The hex grid of `map_data.esf` (`REGIONS_DATA/theatres/CAMPAIGN_THEATRE/HEX_MAP_DATA`: 1016 x 720 on `main_attila_map`) over the
-world's **height** (`REGIONS_DATA`'s second `Coord2d`, its y: 556.1439208984375). Flat-top hexes, odd columns half a row up
-(fn 0x10950410). In single precision:
+The hex grid of `map_data.esf` (`REGIONS_DATA/theatres/CAMPAIGN_THEATRE/HEX_MAP_DATA`: 1016 x 720 on `main_attila_map`) over a
+**height** of 556.1439208984375 on `main_attila_map`: the world's (`REGIONS_DATA`'s second `Coord2d`, its y) and the hexes', a ·
+√3 · (rows + 0.5) with a = width / (1.5 (columns - 1)), the same float. Rome 2's `main_rome_map` (1016 x 720, 678.5 wide) gives its
+world as 555.09 high, but its borders and trade routes are drawn on the hexes' height, 556.14392 (capture A: 1114 border and 23
+route curves exact with it, every one 0.01 - 3.6 off with 555.09); the editor takes the hexes' on every map. Flat-top hexes, odd
+columns half a row up (fn 0x10950410). In single precision:
 
 - `rowh` = height / (rows + 0.5) (0.77188605), R = `rowh` / √3 (the hexes' radius, 0.44564864), `colw` = 1.5 · R (0.66847295),
   half a row `rowh` / 2. (The width's 678.5 / 1015 = 0.668473 is 1 to 2 ulps off: enough to move a few fitted curves 0.15.)
@@ -148,6 +151,15 @@ file's direction. Only segments whose flag byte 0 is 0 are drawn (fn 0x10aba960 
 units scaled so the segment's total is a whole number (uv offset = length before · ⌈L⌉ / L, scale = length · ⌈L⌉ / L); 16 vertices a curve
 by arc length as the borders', the last curve 17. Half-width 0.05, colour (240, 200, 20).
 
+Rome 2 (`main_rome`, captures A, F1, L1, W with Rome chosen; the same file, point formula, flag byte and half-width) draws **every**
+faction's routes, not only the chosen one's: each segment once, coloured by what its routes are to the chosen faction, the first of
+own (the chosen faction is the route's owner or partner) (240, 200, 20), war (owner or partner at war with it, as the borders' war
+class) (255, 0, 0), else (255, 255, 255). F1: Rome - Syracuse yellow, the Etruscan League - Massilia red (31 draws); L1: Ptolemaic
+Egypt - Athens white, though Rome has met neither; in A and F1 every drawable segment in view is drawn. Rome 2's `INTERNATIONAL_TRADE_ROUTE`
+`^+1` is not a faction's runtime id (64, 16, 71...); the partner is taken as the owner of the path's last region at the start (each
+checked route's, and the startpos's `CAI_HISTORY_EVENT_TRADE_AGREEMENT_SIGNED` pairs, e.g. Rome - Syracuse). A segment named by routes
+of two classes (Rome - Syracuse and the Etruscan route share 1681 - 1686) takes the first in that order: not seen in a capture.
+
 ## Check (`borders_check`)
 
 Capture A (turn 1, the Western Roman Empire):
@@ -157,6 +169,10 @@ Capture A (turn 1, the Western Roman Empire):
 - trade routes: the 19 draws are segments 1707-1713, 1856-1859, 2100-2107, exact (uv 2.9e-6, t 4.4e-6).
 
 The later captures, all curves: B 555 + 12 sea, rain 67 + 7, w1 58 + 7.
+
+Rome 2 (`trade_routes_check`, the draws dumped by `scripts/re/rd_draw_vertices.py`): capture A's 1114 border curves and 23 route
+curves exact (control points), the routes' 20 draws segments 1695 - 1701, 1769, 1776 - 1781, 1861 - 1866; F1's 36, L1's 10 and W's 8
+route draws exact, their colours as above.
 
 ## Known gaps
 
