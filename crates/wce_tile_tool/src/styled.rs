@@ -152,6 +152,25 @@ pub fn toggle_chip(id: &str, label: &str, on: bool, width: f32, tip: &str) -> bo
     clicked
 }
 
+/// A toggle as a button: a chip over `width`, its label centred, lit while `on` (a mode the viewport is in, as a brush); true when
+/// clicked.
+pub fn toggle_button(id: &str, label: &str, on: bool, width: f32, tip: &str) -> bool {
+    let h = gui::frame_height();
+    let at = gui::cursor_screen_pos();
+    let clicked = gui::invisible_button(&format!("##{id}"), gui::v2(width.max(h), h), 0);
+    let (hovered, held) = (gui::is_item_hovered(), gui::is_item_active());
+    if hovered && !tip.is_empty() {
+        gui::set_tooltip(tip);
+    }
+
+    let max = gui::v2(at.x + width.max(h), at.y + h);
+    let (fill, text) = chip_colours(on, hovered, held);
+    let dl = gui::window_draw_list();
+    dl.rect_filled(at, max, theme::u32(fill), ROUNDING);
+    centred_text(dl, at, max, text, label);
+    clicked
+}
+
 /// Segmented chips: one of `options`, `current` lit (none: none is), over `width`; the one clicked.
 pub fn segmented(id: &str, options: &[&str], current: Option<usize>, width: f32) -> Option<usize> {
     let n = options.len().max(1);
