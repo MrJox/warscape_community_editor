@@ -136,6 +136,10 @@ pub struct Editor {
     tools: Vec<Option<Box<dyn Tool>>>,
     tool_info: Vec<ToolInfo>,
     active_tool: usize,
+
+    /// The tool whose camera settings the viewport has (its id; empty before the first tool): `apply_tool_switch` keeps the camera of
+    /// each tool apart.
+    camera_tool: String,
     pending_tool: Option<usize>,
     layout_pending_default: bool,
     layout_loaded: bool,
@@ -287,6 +291,7 @@ impl Editor {
             tools: vec![],
             tool_info: vec![],
             active_tool: 0,
+            camera_tool: String::new(),
             pending_tool: None,
             layout_pending_default: false,
             layout_loaded: false,
@@ -448,10 +453,16 @@ impl Editor {
         self.save_settings();
     }
 
-    /// The settings' camera: its mode and options into the viewport. The game's height limits are hidden until they are investigated: off
-    /// whatever the settings say (their value is left alone), and only the `camera limits` command turns them on, for its run.
+    /// The active tool's camera in the settings (each tool keeps its own; the defaults for a tool without one).
+    fn tool_camera(&self) -> wce_foundation::settings::CameraSettings {
+        self.settings.cameras.get(&self.camera_tool).cloned().unwrap_or_default()
+    }
+
+    /// The active tool's camera settings: its mode and options into the viewport. The game's height limits are hidden until they are
+    /// investigated: off whatever the settings say (their value is left alone), and only the `camera limits` command turns them on, for
+    /// its run.
     pub fn apply_camera_settings(&mut self) {
-        let c = &self.settings.camera;
+        let c = &self.tool_camera();
         self.viewport.camera_options = CameraOptions {
             smoothing: c.smoothing.clamp(0.0, 1.0),
             game_limits: false,
@@ -472,9 +483,11 @@ impl Editor {
         self.save_settings();
     }
 
-    /// The viewport's camera mode and options into the settings, not saved (scripts change them for their run only).
+    /// The viewport's camera mode and options into the active tool's camera settings, not saved (scripts change them for their run
+    /// only).
     pub fn sync_camera_settings(&mut self) {
-        let (o, c) = (self.viewport.camera_options, &mut self.settings.camera);
+        let o = self.viewport.camera_options;
+        let c = self.settings.cameras.entry(self.camera_tool.clone()).or_default();
         c.mode = self.viewport.mode().key().to_owned();
         (c.smoothing, c.respect_ground, c.ground_clearance, c.respect_collisions) =
             (o.smoothing, o.respect_ground, o.ground_clearance, o.respect_collisions);
@@ -482,9 +495,10 @@ impl Editor {
     }
 
     fn camera_settings_changed(&self) -> bool {
-        let (o, c) = (self.viewport.camera_options, &self.settings.camera);
+        let (o, c) = (self.viewport.camera_options, &self.tool_camera());
         (o.smoothing, o.respect_ground, o.ground_clearance, o.respect_collisions, self.viewport.edge_scroll)
             != (c.smoothing, c.respect_ground, c.ground_clearance, c.respect_collisions, c.edge_scroll)
+            || self.viewport.mode().key() != c.mode
     }
 
     /// Switches the camera mode, kept in the settings.
@@ -1334,6 +1348,18 @@ impl Editor {
 
         if let Some(t) = self.tool_info.get(self.active_tool) {
             self.docs.set_active_tool(&t.id);
+        }
+
+        // Each tool its own camera: the one the viewport had kept for the tool it was, the new tool's applied.
+        let id = self.tool_info.get(self.active_tool).map_or("", |t| t.id.as_str());
+        if id != self.camera_tool {
+            let id = id.to_owned();
+            if !self.camera_tool.is_empty() && self.camera_settings_changed() {
+                self.save_camera_settings();
+            }
+
+            self.camera_tool = id;
+            self.apply_camera_settings();
         }
     }
 

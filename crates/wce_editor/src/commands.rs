@@ -852,13 +852,25 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     c.add(
         "camera",
         "camera total_war|top_down|walk|fly|orbit | ground|collisions|limits|edge on|off | smoothing <0..1> | clearance <m>",
-        "the viewport camera's mode and options",
+        "the viewport camera's mode and options (each tool keeps its own); no argument: log them",
         |e, a| {
             const USAGE: &str =
                 "usage: camera total_war|top_down|walk|fly|orbit | ground|collisions|limits|edge on|off | smoothing <0..1> | clearance <m>";
-            let Some(which) = a.first() else { return fail(USAGE) };
+            let Some(which) = a.first() else {
+                let o = e.viewport.camera_options;
+                return ok(format!(
+                    "{}: ground {} clearance {} collisions {} smoothing {} edge {}",
+                    e.viewport.mode().key(),
+                    o.respect_ground,
+                    o.ground_clearance,
+                    o.respect_collisions,
+                    o.smoothing,
+                    e.viewport.edge_scroll
+                ));
+            };
             if let Some(mode) = CameraMode::from_key(which) {
                 e.viewport.set_mode(mode);
+                e.sync_camera_settings();
                 return ok("");
             }
 

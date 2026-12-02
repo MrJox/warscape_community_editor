@@ -411,7 +411,15 @@ pub struct Settings {
     pub db_schemas: Option<PathBuf>,
 
     pub appearance: Appearance,
+
+    /// The camera every tool shared before each kept its own (`cameras`): read no more, not written.
+    #[serde(skip_serializing)]
     pub camera: CameraSettings,
+
+    /// Each tool's camera, by the tool's id: its mode and options, kept apart so that one tool's (the campaign map's ground clearance, in
+    /// its units) does not carry into another's (the unit editor's). A tool without one starts from the defaults.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub cameras: BTreeMap<String, CameraSettings>,
     pub updates: UpdateSettings,
     pub autosave: AutosaveSettings,
 
@@ -512,6 +520,7 @@ impl Default for Settings {
             db_schemas: None,
             appearance: Appearance::default(),
             camera: CameraSettings::default(),
+            cameras: BTreeMap::new(),
             updates: UpdateSettings::default(),
             autosave: AutosaveSettings::default(),
             shortcuts: BTreeMap::new(),
