@@ -704,6 +704,10 @@ pub fn neighbour_tile(game: &Game, raw: &Path, location: &str, variation: &str) 
     if custom && wce_tile::sources::custom_mesh(&dir).is_none() && wce_tile::tile_project::has_tile(&dir) {
         stale = true;
     }
+    // One decompiled by an older decompile (no stamp, or another's) is decompiled again.
+    if dir.is_dir() && std::fs::read_to_string(dir.join(DECOMPILE_STAMP)).ok().as_deref() != Some(DECOMPILE_VERSION) {
+        stale = true;
+    }
 
     if (wce_tile::tile_project::has_tile(&dir) || (custom && wce_tile::sources::custom_mesh(&dir).is_some())) && !stale {
         return Ok(dir);
@@ -728,8 +732,17 @@ pub fn neighbour_tile(game: &Game, raw: &Path, location: &str, variation: &str) 
         }
     }
 
+    wce_foundation::files::write_replacing(dir.join(DECOMPILE_STAMP), DECOMPILE_VERSION.as_bytes())
+        .map_err(|e| format!("{}: {e}", dir.display()))?;
     Ok(dir)
 }
+
+/// The file in a tile decompiled for a map's neighbours that says which decompile made it ([`DECOMPILE_VERSION`]).
+const DECOMPILE_STAMP: &str = ".wce_decompile";
+
+/// Moves on when the decompile makes a tile's folder differently: the folders of older ones are made again. 2: a height map off its
+/// mesh takes the mesh's heights (Rome 2's campaign mountains), a mesh over half the height map's grid at half its spacing.
+const DECOMPILE_VERSION: &str = "2";
 
 /// [`save_exported_scene`] into a mod pack (created if missing): the exported tile's folder and the tile database's files, the pack's
 /// files below the tile's folder replaced. Returns the tile's folder in the pack and the compile's notes.
