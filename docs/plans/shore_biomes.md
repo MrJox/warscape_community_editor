@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-02): steps 0 to 7 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks; 7: sea coasts) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-02): steps 0 to 8 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks; 7: sea coasts; 8: waterfalls) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -215,22 +215,31 @@ with filters; full corpus runs only when the plan is done.
 - Left: the map context check (the coast stops at the tile's edge; the neighbours' coasts are theirs); Thrones' coast keys unchecked
   against its kit; the kit's `beach01blend` (24 x 12 m, not square) is not laid (the sand rule does its blend).
 
-### 8. Waterfalls
+### 8. Waterfalls (built)
 
-- **Black-box test first**: `campaign_vfx_waterfall` and its splash as `VFXInstance`s in a scratch battle tile: their size and look in
-  the editor; then the user's look in game (a launch pack). If they are too small or too campaign-like, a scaled or tinted copy through
-  the VFX tool, shipped in the tile's mod pack (whether an export carries a project's loose `vfx/*.xml` is checked here, and added if
-  not).
-- **The mark**: a river point's `wce_falls` = the drop in metres (missing or 0: none). Its Inspector row; the long profile shows it.
-- **What it makes**:
-  - The river's file: two splines, above and below the point (the upper ending at the lip, the lower starting at the foot), at their
-    own heights. The editor's own element stays one river.
-  - The bed: a cliff step at the point across the bed and both banks; a plunge pool dug under the foot.
-  - The pieces: cliff pieces across the drop (the lip), the VFX curtain across the water's width (one or more effects by its width),
-    splashes and rapids rocks in the pool, rocks at the lip's ends.
-  - The Steps check skips the falls (it is the drop it reports).
-- Check in the editor, then the user's look in game: the two splines join the lip and the pool without a gap; units and the AI treat it
-  as impassable cliff and deep water.
+- **The effects** (black box, 2026-12-02): `campaign_vfx_waterfall` (a curtain some 6 m wide: its emitters' spawn box 6 units across)
+  and `campaign_vfx_waterfall_splash` (a mist puff some 8 m across in the editor). The editor's particles draw the splash but not the
+  curtain (gravity 150 to 200 for 2 s: gone under the ground at once); the user's look in game: usable at their size, several side by
+  side across a wide river. No copy, nothing for the export to carry.
+- **The mark**: a river point's `wce_falls` (`river_files::FALLS_ATTR`, metres; 0 or missing: none). The water comes to the point at its
+  height (the lip) and leaves it that much lower (the foot), towards the river's lower end (`falls_downstream_forward`: a river whose
+  points run upstream drops on the segment before the point). The point's Inspector *Waterfall at this point* (drop, set when the drag
+  ends, one undo entry; the river's patch turned on); script `river_falls [<point> <drop>]`.
+- **One river, one file**: the game's river file is already a spline a segment (`SEGMENTED_SPLINE`), so the segment on the falls'
+  downstream side starts (or ends) at the foot: no second spline, nothing for the links, Flip or the writer to learn. (The plan had two
+  splines.) The kit's rivers write as before (`river_files_check`: the same numbers before and after). How the game joins the two
+  segments (a gap, or a sheet of water between them) is the user's look in game.
+- **The ribbon** has the lip and the foot at one place (two samples): the editor draws a sheet of water down the drop. The Steps check
+  skips it; *Make downhill* keeps the points after a falls under its foot.
+- **The bed**: a plunge pool (`river_bed::Pool`) under the foot, some way downstream, as wide as the water or the drop, dug past the
+  bed's depth by half the drop (4 m at most). The bed itself steps with the water where the river cuts its bed.
+- **The pieces** (`shores::falls_pieces`, the tables' new `falls` and `falls_splash`): curtains every 6 m across the water at the lip,
+  splashes every 8 m in the pool, rapids' rocks under the curtain (their tops a metre over the pool: over the lip they walled it off),
+  a rock at each end of the lip and either side of the pool; the shore's own things cleared round it (`Shore::clear_round`). Laid with
+  the river's shore pieces (its shore on or off).
+- Checked on the user's river crossing (a 4 m falls on a 55 m river: ten curtains, five splashes). Tests: the file both ways, the
+  pool, the pieces, the tile's falls set, laid and undone.
+- Left: the user's look in game (the step between the segments, the curtains in a row); bridges over a falls are not looked at.
 
 ### 9. Docs and the corpus
 

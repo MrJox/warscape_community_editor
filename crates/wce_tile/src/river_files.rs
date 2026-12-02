@@ -52,6 +52,24 @@ pub const FLOW_BY_WIDTH_ATTR: &str = "wce_flow_by_width";
 /// The flow at the river's mean width when it follows the widths ([`FLOW_BY_WIDTH_ATTR`]); [`DEFAULT_FLOW`] without it.
 pub const FLOW_BASE_ATTR: &str = "wce_flow_base";
 
+/// A river point's waterfall (docs/plans/shore_biomes.md, step 8): how far its water drops there (the editor's metres; missing or 0:
+/// none). The river comes to the point at the point's height (the lip) and leaves it that much lower (the foot), towards its lower end
+/// ([`falls_downstream_forward`]): in the file, the segment leaving the point there starts at the foot (the game's river is a spline per
+/// segment), the one coming in ends at the lip.
+pub const FALLS_ATTR: &str = "wce_falls";
+
+/// A point's drop ([`FALLS_ATTR`], metres; 0 for none).
+pub fn point_falls(scene: &TedScene, point: usize) -> f64 {
+    scene.doc().get(point, FALLS_ATTR).and_then(|v| strtod(&v)).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0)
+}
+
+/// Whether a river's water runs from its first point to its last (its first point as high as its last or higher): its falls drop on
+/// their points' far side; else on their near side.
+#[must_use]
+pub fn falls_downstream_forward(first_y: f64, last_y: f64) -> bool {
+    first_y >= last_y
+}
+
 /// TEd's flow speed, the game's own speed of a river's ripples (the editor's river shader).
 pub const DEFAULT_FLOW: f64 = 0.5;
 
@@ -147,6 +165,7 @@ pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bo
         foam: String,
         alpha: String,
         flow: String,
+        falls: f64,
     }
 
     let flows = width_flows(scene, river);
@@ -164,6 +183,7 @@ pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bo
                 foam: printf_g(num("foam_amount")),
                 alpha: printf_g(num("alpha_fade")),
                 flow: printf_g(flows.as_ref().and_then(|f| f.get(points.len()).copied()).unwrap_or_else(|| num("flow_speed"))),
+                falls: point_falls(scene, p),
             });
         }
     }
@@ -172,11 +192,17 @@ pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bo
         return b"<SEGMENTED_SPLINE/>\r\n".to_vec();
     }
 
+    // A falls: the segment on its downstream side starts (or, the points running upstream, ends) at its foot. Scene units: the drop
+    // in metres times the file's height factor and the scene's units a metre (as across).
+    let forward = falls_downstream_forward(points[0].pos.y, points[points.len() - 1].pos.y);
     let mut out = b"<SEGMENTED_SPLINE>\r\n".to_vec();
     for i in 0..points.len() - 1 {
         let (a, b) = (&points[i], &points[i + 1]);
+        let drop = |d: f64| Double3::new(0.0, d * factors.height * horizontal, 0.0);
+        let (lip_a, lip_b) = if forward { (drop(a.falls), Double3::ZERO) } else { (Double3::ZERO, drop(b.falls)) };
+        let (a_pos, a_cout, b_cin, b_pos) = (a.pos - lip_a, a.cout - lip_a, b.cin - lip_b, b.pos - lip_b);
         out.extend_from_slice(b"    <SPLINE>\r\n");
-        for (k, (q, alpha)) in [(a.pos, &a.alpha), (a.cout, &a.alpha), (b.cin, &b.alpha), (b.pos, &b.alpha)].into_iter().enumerate() {
+        for (k, (q, alpha)) in [(a_pos, &a.alpha), (a_cout, &a.alpha), (b_cin, &b.alpha), (b_pos, &b.alpha)].into_iter().enumerate() {
             out.extend_from_slice(
                 format!(
                     "        <POINT{k} width=\"{}\" x=\"{}\" y=\"{}\" foam_amount=\"{}\" z=\"{}\" alpha_fade=\"{alpha}\" flow_speed=\"{}\"/>\r\n", a.width,
@@ -223,6 +249,34 @@ mod flow_tests {
             .into_bytes(),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn a_falls_starts_the_segment_downstream_of_it_at_its_foot() {
+        // Running from x 0 (high) to x 40: the middle point falls 3 m; the river's height mark: the file's heights are the scene's.
+        let text = |ys: [f64; 3]| {
+            format!(
+                r#"<project version="16"><scene><SplineRiverInstance name="r" position="vector(0,0,0)" orientation="euler(0,0,0)" wce_river_height="game"><points>
+<point position="0,{a},0" controlIn="0,{a},0" controlOut="0,{a},0" width="40"/>
+<point position="20,{b},0" controlIn="20,{b},0" controlOut="20,{b},0" width="40" wce_falls="3"/>
+<point position="40,{c},0" controlIn="40,{c},0" controlOut="40,{c},0" width="40"/>
+</points></SplineRiverInstance></scene></project>"#,
+                a = ys[0],
+                b = ys[1],
+                c = ys[2]
+            )
+        };
+        let ys = |scene: &TedScene| {
+            let r = rivers(scene)[0];
+            let t = String::from_utf8(river_file(scene, r, Factors::of(scene, r, None), false)).unwrap();
+            t.split(" y=\"").skip(1).map(|v| v.split('"').next().unwrap().parse::<f64>().unwrap()).collect::<Vec<_>>()
+        };
+        // Scene heights 20, 20, 10 (metres x 2): the first segment ends at the lip (10 m), the second starts at the foot (7 m).
+        let down = TedScene::parse_any(text([20.0, 20.0, 10.0]).into_bytes()).unwrap();
+        assert_eq!(ys(&down), vec![20.0, 20.0, 20.0, 20.0, 14.0, 14.0, 10.0, 10.0]);
+        // Points running upstream (the last one highest): the segment before the point ends at its foot.
+        let up = TedScene::parse_any(text([10.0, 20.0, 20.0]).into_bytes()).unwrap();
+        assert_eq!(ys(&up), vec![10.0, 10.0, 14.0, 14.0, 20.0, 20.0, 20.0, 20.0]);
     }
 
     #[test]

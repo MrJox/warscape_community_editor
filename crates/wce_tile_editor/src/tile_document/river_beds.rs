@@ -419,6 +419,12 @@ fn signature_of(bed: &RiverBed, texture: Option<usize>) -> u64 {
         }
     }
 
+    for p in &bed.pools {
+        for v in [p.at[0], p.at[1], p.radius, p.bottom] {
+            v.to_bits().hash(&mut h);
+        }
+    }
+
     for j in &bed.joins {
         for v in [j.at[0], j.at[1], j.inward[0], j.inward[1], j.connection.water, j.connection.width] {
             v.to_bits().hash(&mut h);
@@ -486,6 +492,9 @@ impl Tile {
             let num = |a: &str| sc.get(e, a).and_then(|v| v.trim().parse::<f64>().ok());
             let ford_depth = num(FORD_DEPTH_ATTR).map_or(wce_tile::river_bed::FORD_DEPTH, |d| d * unit);
             let cliffs = ribbons.get(&e).map_or_else(Vec::new, |(_, samples)| self.river_cliffs_on(e, samples));
+            // Its waterfalls' pools.
+            let pools =
+                ribbons.get(&e).map_or_else(Vec::new, |(_, s)| super::river_falls::falls_in(s)).iter().map(|f| f.pool(unit)).collect();
             let channel = (cuts || !fords.is_empty() || !cliffs.is_empty()).then(|| ribbons.remove(&e)).flatten().map(|(_, samples)| {
                 let width = samples.iter().map(|s| s.width).sum::<f64>() / samples.len().max(1) as f64;
                 Channel {
@@ -500,7 +509,7 @@ impl Tile {
                     cliffs,
                 }
             });
-            let bed = RiverBed { channel, joins, basin: None };
+            let bed = RiverBed { channel, joins, basin: None, pools };
             if bed.bounds().is_none() {
                 continue;
             }
@@ -549,7 +558,7 @@ impl Tile {
                     || self.shore_biome_of(e).rules.is_empty(),
             }
             .with_cliffs(self.lake_cliffs_on(e), unit);
-            let bed = RiverBed { channel: None, joins: vec![], basin: Some(basin) };
+            let bed = RiverBed { channel: None, joins: vec![], basin: Some(basin), pools: vec![] };
             let texture = match sc.get(e, BED_TEXTURE_ATTR).as_deref().map(str::trim) {
                 Some("none") => None,
                 Some(v) => v.parse::<usize>().ok().map(|c| c.min(15)).or_else(|| self.default_bed_texture()),

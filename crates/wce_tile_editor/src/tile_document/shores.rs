@@ -82,6 +82,9 @@ struct ShoreWater {
     /// Its shore biome's layers and their keys (resolved among the tile's sets).
     layers: Vec<wce_tile::layers::Layer>,
     keys: Vec<wce_tile::layers::Keys>,
+
+    /// A river's waterfalls (`river_falls.rs`): their pieces, the shore cleared round them.
+    falls: Vec<wce_tile::shores::FallsSpot>,
 }
 
 impl Tile {
@@ -116,7 +119,17 @@ impl Tile {
             };
             let shore = on(e);
             let cliffs = if patch { self.river_cliffs_on(e, &samples) } else { vec![] };
-            if (!shore && fords.is_empty() && cliffs.is_empty())
+            let falls = super::river_falls::falls_in(&samples)
+                .iter()
+                .map(|f| wce_tile::shores::FallsSpot {
+                    at: [f.at[0] as f32, f.at[1] as f32],
+                    dir: [f.dir[0] as f32, f.dir[1] as f32],
+                    width: f.width as f32,
+                    lip: f.lip as f32,
+                    foot: f.foot as f32,
+                })
+                .collect::<Vec<_>>();
+            if (!shore && fords.is_empty() && cliffs.is_empty() && falls.is_empty())
                 || !self.shown(e)
                 || !self.of_tile_variation(e)
                 || !super::siege::exported(sc, e)
@@ -144,7 +157,7 @@ impl Tile {
             }
 
             let splashes = sc.get(e, SPLASHES_ATTR).as_deref().map(str::trim) != Some("0");
-            out.push(ShoreWater { elem: e, water, settings, seed: seed(e), splashes, layers: vec![], keys: vec![] });
+            out.push(ShoreWater { elem: e, water, settings, seed: seed(e), splashes, layers: vec![], keys: vec![], falls });
         }
 
         for e in sc.find_all("SIMPLE_MESH_INSTANCE") {
@@ -164,6 +177,7 @@ impl Tile {
                     splashes: false,
                     layers: vec![],
                     keys: vec![],
+                    falls: vec![],
                 });
             }
         }
@@ -180,6 +194,7 @@ impl Tile {
                 splashes: false,
                 layers: vec![],
                 keys: vec![],
+                falls: vec![],
             });
         }
 
@@ -334,7 +349,7 @@ impl Tile {
                 let mut h = shared;
                 fnv(&mut h, &w.seed.to_le_bytes());
                 fnv(&mut h, &[u8::from(w.splashes)]);
-                fnv(&mut h, format!("{:?}{:?}{:?}{:?}", w.water, w.settings, w.layers, w.keys).as_bytes());
+                fnv(&mut h, format!("{:?}{:?}{:?}{:?}{:?}", w.water, w.settings, w.layers, w.keys, w.falls).as_bytes());
                 let Some([x0, z0, x1, z1]) = wce_tile::layers::Region::bounds(&w.water, SHORE_REACH_M) else { return h };
                 let (x0, z0, x1, z1) = (f64::from(x0), f64::from(z0), f64::from(x1), f64::from(z1));
                 if let Some(hf) = p.height.as_ref() {
@@ -439,6 +454,17 @@ impl Tile {
                 let mut out = vec![];
                 let blocked = |x: f32, z: f32| keep_off.blocked(x, z);
                 let mut shore = wce_tile::shores::place_layers(&w.water, &w.settings, &keys, &w.layers, &w.keys, &height, &blocked, w.seed);
+                // Its waterfalls: the shore round them theirs (their curtains, rocks and pools).
+                if !w.falls.is_empty() {
+                    shore.clear_round(&w.falls.iter().map(|f| (f.at, f.reach())).collect::<Vec<_>>());
+                    for f in &w.falls {
+                        let p = wce_tile::shores::falls_pieces(f, &keys, &height, &blocked, w.seed);
+                        shore.falls.extend(p.falls);
+                        shore.rapids.extend(p.rapids);
+                        shore.bank_pieces.extend(p.bank_pieces);
+                    }
+                }
+
                 // Nothing of the river's own under a bridge over it: its reeds, stones and rocks would poke through the deck.
                 shore.clear_under(&covers, BRIDGE_MARGIN);
                 // The bank's decals: projected on the ground, at their size (the kit's ford decals are freeform, as these).
@@ -464,6 +490,7 @@ impl Tile {
                     ("BUILDING_INSTANCE", &shore.rapids),
                     ("VFXInstance", splashes),
                     ("VFXInstance", &shore.rapid_splashes),
+                    ("VFXInstance", &shore.falls),
                 ] {
                     for p in list {
                         let at = Double3::new(f64::from(p.x) * unit, f64::from(p.y) * unit, f64::from(p.z) * unit);

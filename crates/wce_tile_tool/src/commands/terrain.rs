@@ -300,6 +300,36 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "river_falls",
+        "river_falls [<point> <drop m>]",
+        "the selected river's point's waterfall drop (0: none; one undo entry); no argument: log its waterfalls (place, width, lip, foot)",
+        |e, a| {
+            let river = primary(e);
+            let Some(d) = document(e) else { return fail("no tile open") };
+            let Some(r) = river.filter(|&r| d.tile().tscene().type_of(r) == "SplineRiverInstance") else { return fail("select a river") };
+            if a.is_empty() {
+                let falls = d.tile().river_falls(r);
+                return ok(format!(
+                    "{} waterfall(s){}",
+                    falls.len(),
+                    falls
+                        .iter()
+                        .map(|f| format!(
+                            "\n  at ({:.1}, {:.1}) downstream ({:.2}, {:.2}) {:.1} m wide, lip {:.2} m, foot {:.2} m",
+                            f.at[0], f.at[1], f.dir[0], f.dir[1], f.width, f.lip, f.foot
+                        ))
+                        .collect::<String>()
+                ));
+            }
+
+            let (Some(p), Some(drop)) = (a.first().and_then(|v| v.parse::<usize>().ok()), a.get(1).and_then(|v| number(v))) else {
+                return fail("usage: river_falls [<point> <drop m>]");
+            };
+            if d.set_river_falls(r, &[p], (drop > 0.0).then_some(f64::from(drop))) { ok("set") } else { fail("no such point") }
+        },
+    );
+
+    c.add(
         "coast",
         "coast [off | <biome name> [seed <n>] [rocks|decals|dirt|plants <amount>]...]",
         "the sea tile's coast shore: off, or on with a shore biome (and its seed, amounts); no argument: log it, its coastline and its things",

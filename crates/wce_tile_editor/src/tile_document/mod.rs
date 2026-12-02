@@ -59,6 +59,7 @@ pub mod river_bake;
 mod river_beds;
 mod river_checks;
 pub mod river_cliffs;
+pub mod river_falls;
 pub mod river_fords;
 mod river_joins;
 pub mod river_links;

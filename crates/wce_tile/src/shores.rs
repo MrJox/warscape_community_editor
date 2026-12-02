@@ -67,6 +67,13 @@ pub struct ShoreKeys {
     pub coast_rock_decals: Vec<String>,
     #[serde(default)]
     pub beach_stones: Vec<String>,
+
+    /// A river's waterfall (docs/plans/shore_biomes.md, step 8; none: no curtain, no splash): its curtain (an effect, some 6 m wide:
+    /// several across a wide river) and its pool's splash (an effect).
+    #[serde(default)]
+    pub falls: Vec<String>,
+    #[serde(default)]
+    pub falls_splash: Vec<String>,
 }
 
 /// A rock of a river's rapids: its building and how far its top stands over its origin (metres).
@@ -118,6 +125,8 @@ struct Custom {
     coast_decals: Option<Vec<String>>,
     coast_rock_decals: Option<Vec<String>>,
     beach_stones: Option<Vec<String>>,
+    falls: Option<Vec<String>>,
+    falls_splash: Option<Vec<String>>,
 }
 
 /// Reads the vanilla shores file and the files over it, in order.
@@ -146,6 +155,8 @@ pub fn parse_with(vanilla: &str, extras: &[crate::user_files::Extra]) -> Result<
             (&mut k.coast_decals, c.coast_decals),
             (&mut k.coast_rock_decals, c.coast_rock_decals),
             (&mut k.beach_stones, c.beach_stones),
+            (&mut k.falls, c.falls),
+            (&mut k.falls_splash, c.falls_splash),
         ] {
             if let Some(over) = over {
                 *list = over;
@@ -194,6 +205,8 @@ pub fn parse_with(vanilla: &str, extras: &[crate::user_files::Extra]) -> Result<
         ("coast_decals", &k.coast_decals),
         ("coast_rock_decals", &k.coast_rock_decals),
         ("beach_stones", &k.beach_stones),
+        ("falls", &k.falls),
+        ("falls_splash", &k.falls_splash),
     ] {
         if list.iter().any(|v| v.trim().is_empty()) {
             return Err(format!("{FILE_NAME}: {name} has an empty key"));
@@ -454,6 +467,9 @@ pub struct Shore {
     /// table's `splash`, at the water's height).
     pub rapids: Vec<Placed>,
     pub rapid_splashes: Vec<Placed>,
+
+    /// A river's waterfalls ([`falls_pieces`]): their curtains and their pools' splashes (effects, at their heights).
+    pub falls: Vec<Placed>,
 }
 
 /// A cliff bank's piece: where it goes, and its up (x, y, z, of length 1; straight up but along its ends' ramps, where it leans along
@@ -513,6 +529,115 @@ impl Shore {
         clear(&mut self.rapids);
         clear(&mut self.rapid_splashes);
     }
+
+    /// Its reeds, stones, decals and bank pieces round waterfalls taken away (`round`: each falls' place and how far, metres): its
+    /// curtain, its rocks and its pool are the falls'.
+    pub fn clear_round(&mut self, round: &[([f32; 2], f32)]) {
+        let near = |p: &Placed| round.iter().any(|(c, r)| (p.x - c[0]).hypot(p.z - c[1]) < *r);
+        for list in [&mut self.reeds, &mut self.stones, &mut self.decals, &mut self.bank_pieces, &mut self.rapids, &mut self.rapid_splashes]
+        {
+            list.retain(|p| !near(p));
+        }
+
+        self.cliffs.retain(|c| !near(&c.placed));
+    }
+}
+
+/// A river's waterfall, for its pieces: where (x, z), the way downstream, the water's width, the lip's and the foot's water (metres).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FallsSpot {
+    pub at: [f32; 2],
+    pub dir: [f32; 2],
+    pub width: f32,
+    pub lip: f32,
+    pub foot: f32,
+}
+
+impl FallsSpot {
+    /// How far round it the shore is the falls' own (metres): the water's width, the pool's.
+    #[must_use]
+    pub fn reach(&self) -> f32 {
+        (self.width * 0.75).max((self.lip - self.foot) * 1.2).max(5.0)
+    }
+}
+
+/// How far apart a falls' curtains and its pool's splashes are across the water, and its lip's rocks (metres; the game's
+/// `campaign_vfx_waterfall` is some 6 m wide, its splash 8: user 2026-12-02, several across a wide river).
+const CURTAIN_STEP: f32 = 6.0;
+const FALLS_SPLASH_STEP: f32 = 8.0;
+const LIP_ROCK_STEP: f32 = 7.0;
+
+/// A waterfall's pieces (docs/plans/shore_biomes.md, step 8): its curtains across the water at the lip (the table's `falls`, their
+/// width across), its pool's splashes at the foot a little downstream (`falls_splash`), broken rock at its foot under the curtain
+/// (the rapids' rocks, their tops a metre over the pool), a rock at each end of the lip on the banks (`cliff_ends`) and one either side of the
+/// pool. Where a building or a road stands (`blocked`), nothing.
+#[must_use]
+pub fn falls_pieces(
+    f: &FallsSpot,
+    keys: &ShoreKeys,
+    height: &dyn Fn(f32, f32) -> f32,
+    blocked: &dyn Fn(f32, f32) -> bool,
+    seed: u64,
+) -> Shore {
+    let mut out = Shore::default();
+    let [dx, dz] = f.dir;
+    // Across: the left of downstream.
+    let (ax, az) = (-dz, dx);
+    let place = |along: f32, across: f32| (f.at[0] + dx * along + ax * across, f.at[1] + dz * along + az * across);
+    // Its x across the water (an effect's spawn box, a rock's long side).
+    let across_yaw = -az.atan2(ax).to_degrees();
+    let drop = (f.lip - f.foot).max(0.0);
+    let half = f.width * 0.5;
+    let n = |step: f32| ((f.width / step).ceil() as i32).max(1);
+    let row = |count: i32| (0..count).map(move |k| -half + f.width * (k as f32 + 0.5) / count as f32);
+    let [r0, r1, r2, r3] = cell_numbers(seed ^ 0x7a11_5eed, (f.at[0] * 4.0) as i64, (f.at[1] * 4.0) as i64);
+
+    for (k, off) in row(n(CURTAIN_STEP)).enumerate() {
+        let (x, z) = place(0.5, off);
+        if let (false, Some(key)) = (blocked(x, z), keys.falls.get(k % keys.falls.len().max(1))) {
+            out.falls.push(Placed { key: key.clone(), x, y: f.lip, z, scale: 1.0, yaw: across_yaw });
+        }
+    }
+
+    let out_to = (drop * 0.3 + 1.0).min(f.reach() * 0.6);
+    for (k, off) in row(n(FALLS_SPLASH_STEP)).enumerate() {
+        let (x, z) = place(out_to, off);
+        if let (false, Some(key)) = (blocked(x, z), keys.falls_splash.get(k % keys.falls_splash.len().max(1))) {
+            out.falls.push(Placed { key: key.clone(), x, y: f.foot, z, scale: 1.0, yaw: across_yaw });
+        }
+    }
+
+    // Broken rock at its foot: rapids' rocks along it under the curtain, every few metres (gaps where the number says), their tops a
+    // metre over the pool's water (over the lip's, they walled the curtain off seen from downstream).
+    if !keys.rapids.is_empty() {
+        for (k, off) in row(n(LIP_ROCK_STEP)).enumerate() {
+            let [a, b, c, _] = cell_numbers(seed ^ 0x1ed6_e5a1, k as i64, (f.at[0] * 4.0) as i64);
+            if a < 0.45 {
+                continue;
+            }
+
+            let r = &keys.rapids[(b * keys.rapids.len() as f32) as usize % keys.rapids.len()];
+            let (x, z) = place(1.0 + 1.5 * c, off + (c - 0.5) * 2.0);
+            if !blocked(x, z) {
+                out.rapids.push(Placed { key: r.key.clone(), x, y: f.foot + 0.6 + 0.6 * c - r.top, z, scale: 1.0, yaw: 360.0 * b });
+            }
+        }
+    }
+
+    // A rock at each end of the lip, on the bank; one either side of the pool.
+    let ends = |list: &[String], i: usize| list.get(i % list.len().max(1)).cloned();
+    for (i, (along, across)) in
+        [(0.0, half + 1.5), (0.0, -half - 1.5), (out_to + 2.0, half * 0.9 + 1.0), (out_to + 2.0, -half * 0.9 - 1.0)].into_iter().enumerate()
+    {
+        let (x, z) = place(along, across);
+        let Some(key) = ends(&keys.cliff_ends, i + (r0 * 7.0) as usize) else { break };
+        if !blocked(x, z) {
+            let yaw = 360.0 * [r0, r1, r2, r3][i];
+            out.bank_pieces.push(Placed { key, x, y: height(x, z) - 0.6, z, scale: 1.0, yaw });
+        }
+    }
+
+    out
 }
 
 /// How far apart along a bank its dressing is looked for (metres).
@@ -2169,5 +2294,31 @@ mod tests {
         let marsh = lay(MARSH_COAST);
         assert!(marsh.reeds.iter().all(|r| keys.reeds.contains(&r.key) && ground(r.x, r.z) >= -0.8), "reeds in the shallows and up");
         assert!(!marsh.reeds.is_empty() && !lay(SHINGLE_BEACH).stones.is_empty());
+    }
+
+    #[test]
+    fn a_waterfalls_pieces_span_its_water() {
+        let keys = ShoreKeys {
+            falls: vec!["curtain".into()],
+            falls_splash: vec!["splash".into()],
+            rapids: vec![RapidRock { key: "rock".into(), top: 5.0 }],
+            cliff_ends: vec!["end".into()],
+            ..ShoreKeys::default()
+        };
+        // Flowing along +x, 20 m wide, from 0 down to -4.
+        let f = FallsSpot { at: [50.0, 10.0], dir: [1.0, 0.0], width: 20.0, lip: 0.0, foot: -4.0 };
+        let p = falls_pieces(&f, &keys, &|_, _| -1.0, &|_, _| false, 3);
+        let curtains = p.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
+        assert_eq!(curtains.len(), 4, "one every 6 m across 20 m");
+        assert!(curtains.iter().all(|c| c.y == 0.0 && (c.z - 10.0).abs() <= 10.0 && c.x > 50.0 && c.x < 51.0), "at the lip, across");
+        // Turned across the water: their x along z.
+        assert!(curtains.iter().all(|c| (c.yaw.rem_euclid(180.0) - 90.0).abs() < 1e-3), "{:?}", curtains[0].yaw);
+        let splashes = p.falls.iter().filter(|q| q.key == "splash").collect::<Vec<_>>();
+        assert!(splashes.len() == 3 && splashes.iter().all(|s| s.y == -4.0 && s.x > 51.0), "in the pool");
+        assert!(p.rapids.iter().all(|r| r.y + 5.0 > -4.0 && r.y + 5.0 < -2.0), "rocks standing out of the pool, under the lip");
+        assert_eq!(p.bank_pieces.len(), 4, "the lip's ends and the pool's sides");
+        // Blocked everywhere: nothing.
+        let none = falls_pieces(&f, &keys, &|_, _| -1.0, &|_, _| true, 3);
+        assert!(none.falls.is_empty() && none.rapids.is_empty() && none.bank_pieces.is_empty());
     }
 }
