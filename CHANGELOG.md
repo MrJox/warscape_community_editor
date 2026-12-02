@@ -12,13 +12,12 @@ What changed in each version of Warscape Community Editor. The editor shows it i
 
 ### Fixed
 
-- **AI hint lines**: fort approaches, deployment lines and the other line types are saved open again; only the area types are closed, as in CA's tiles.
-- **Biome lag**: an edit away from a biome area no longer makes every area's trees, undergrowth and rocks again.
-- **Rome II exports**: an edited tile's ground is drawn in the game, no longer leaving its buildings over nothing.
-- **Imported height maps**: a picture's top edge is the tile's north, as Gaea and World Machine draw it; they came in mirrored.
-- **Texture rules**: the sea goes by the tile's coastal set, and the Water condition says when the tile has no water.
-- **Rome II warnings**: no more "not found in any pack" for snow normals and campaign tree shaders Rome II doesn't have.
-- **Flatpak build**: the build that failed for 0.1.1.
+- **AI hint lines**: line hints were saved as closed areas.
+- **Biome lag**: any edit made every biome area again.
+- **Rome II exports**: edited tiles had no ground in the game.
+- **Imported height maps**: came in mirrored north to south.
+- **Texture rules**: the sea and the Water condition on tiles without water.
+- **Rome II warnings**: missing-file warnings for files Rome II doesn't have.
 
 ## [0.1.1] - 2026-11-30
 
