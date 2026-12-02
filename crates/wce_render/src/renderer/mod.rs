@@ -2132,7 +2132,7 @@ impl Renderer {
         self.pass_water(scene, false);
 
         // Attila, as the game: the rivers with the other water, before the environment specular pass that adds their reflection (they are
-        // stencil 2: the fog pass leaves them, their shader fogs itself). Rome 2's are forward and come after the fog.
+        // stencil 2: the fog pass leaves them, their shader fogs itself). Rome 2's battle ones are forward and come after the fog.
         let rome2 = self.game == game::RenderGame::Rome2;
         // A campaign map's rivers are in its overlay (pass_campaign_overlay), not drawn as meshes.
         if !rome2 && self.overlay.view_proj.is_none() {
@@ -2144,7 +2144,9 @@ impl Renderer {
         self.pass_fog();
         // A campaign map's shroud plane, after the fog (RenderDoc, camp_attila: fog 18667, the plane 18699).
         self.pass_shroud_plane(scene);
-        if rome2 {
+        // Not on a campaign map: its rivers are only in the overlay (RenderDoc, Rome 2's captures A and L1: every `rigidriver` draw goes to
+        // the overlay's target, read by the light and the sea, none after the shroud plane; drawn here they stood over the fog's clouds).
+        if rome2 && self.overlay.view_proj.is_none() {
             self.gpu_timer.mark("rivers");
             self.pass_water(scene, true);
         }

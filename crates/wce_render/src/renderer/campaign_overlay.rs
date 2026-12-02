@@ -32,6 +32,9 @@ const OVERLAY_VS: &str = "dx11_sm_3_0_rigidriver.hlsl_vs_vs30_main_river";
 const OVERLAY_PS: &str = "dx11_sm_3_0_rigidriver.hlsl_ps_ps30_main_river";
 const OVERLAY_PS_SHADOWS: &str = "dx11_enable_shadows_shadows_hardware_gather_5_0_sm_5_0_rigidriver.hlsl_ps_ps30_main_river";
 const RIVER_NORMAL: &str = "battleterrain/river/river_normal.dds";
+
+/// Rome 2's (RenderDoc, its capture A: the rivers' `s_normal_map`).
+const RIVER_NORMAL_ROME2: &str = "terrain/textures/battle/default/river_normal.dds";
 const OVERLAY_MAX: u32 = 2048;
 
 /// The overlay camera's push (`overlay_camera_push`, 0.7) and the gap of the two heights its ray meets (world units; fitted, 8).
@@ -170,14 +173,19 @@ impl Renderer {
         let inst_vb = immutable_buffer(&self.dev, bytemuck::cast_slice(&inst), D3D11_BIND_VERTEX_BUFFER);
         self.set_camera(&view, &proj, ov.eye, size.0, size.1, time_s);
         self.shift_camera_constants(shift);
+        // Rome 2's shader takes the normal map as `s_normal_map` (Attila's `s_normal`), and the fog of war; its offset is 1 (capture A).
+        let rome2 = self.game == super::game::RenderGame::Rome2;
+        let on = self.shroud_enabled();
         let cbs = &mut self.cbs;
         cbs.set_f("river_CB", "g_world_size", &[sea.size[0] * u, sea.size[1] * u]);
         cbs.set_f("river_CB", "g_flow_rate", &[0.02]);
-        cbs.set_f("river_CB", "g_vertical_offset", &[0.0]);
+        cbs.set_f("river_CB", "g_vertical_offset", &[if rome2 { 1.0 } else { 0.0 }]);
+        cbs.set_f("shroud_PS", "g_shroud_enabled", &[on]);
         self.upload();
 
         let srv = |t: Option<crate::model_cache::SharedTexture>| t.and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
-        let normal = srv(self.textures.get(RIVER_NORMAL, false)).or_else(|| self.res.black_srv.clone());
+        let normal = srv(self.textures.get(if rome2 { RIVER_NORMAL_ROME2 } else { RIVER_NORMAL }, false)).or_else(|| self.res.black_srv.clone());
+        let shroud = self.shroud_srv();
         let colour = srv(self.textures.get(&sea.colour, false)).or_else(|| self.res.white_srv.clone());
         let (env, sky) = (self.env_srv(), self.sky_srv());
         let ctx = &self.ctx;
@@ -195,9 +203,12 @@ impl Renderer {
         // river took its top row: TDD's rivers drew 3.5 x too bright); the normals wrap, both 16 x anisotropic; the environment wraps.
         ps_samplers(ctx, &ps, &self.states.s_clamp_linear);
         bind_sampler(ctx, &ps, "s_normal", self.states.s_wrap_aniso.as_ref());
+        bind_sampler(ctx, &ps, "s_normal_map", self.states.s_wrap_aniso.as_ref());
         bind_sampler(ctx, &ps, "s_lf_colour", self.states.s_wrap_aniso.as_ref());
         bind_sampler(ctx, &ps, "s_environment", self.states.s_wrap_linear.as_ref());
         bind_srv(ctx, &ps, "s_normal", normal.as_ref());
+        bind_srv(ctx, &ps, "s_normal_map", normal.as_ref());
+        bind_srv(ctx, &ps, "s_shroud", shroud.as_ref());
         bind_srv(ctx, &ps, "s_lf_colour", colour.as_ref());
         bind_srv(ctx, &ps, "s_environment", env.as_ref());
         bind_srv(ctx, &ps, "s_sky", sky.as_ref());
