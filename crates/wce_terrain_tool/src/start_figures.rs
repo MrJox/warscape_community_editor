@@ -25,8 +25,9 @@ struct Placed {
     /// A navy, or an army at sea: afloat, on the sea's level.
     navy: bool,
 
-    /// An army's banner's models (`CampaignCatalog::banner`), none for the others.
-    banner: Vec<String>,
+    /// An army's banner's models (`CampaignCatalog::banner`, `standard`), each with how far over the banner's point it stands (world
+    /// units: a standard's piece over its pole's foot; 0 for Attila's, which [`BANNER_RISE`] lifts), none for the others.
+    banner: Vec<(String, f32)>,
 
     /// Its faction's key.
     faction: String,
@@ -39,12 +40,26 @@ const BANNER_OFFSET: (f64, f64) = (-0.40, -0.11);
 const BANNER_RISE: f32 = 0.80;
 const BANNER_SCALE: f32 = 0.65;
 
+/// Rome 2's standard (`MapFacts::campaign_standard_banner`, RenderDoc: captures A, C, F1, S, W, L1, six armies), unturned and unscaled:
+/// on land at the same point as Attila's banner (A: 0.403 west and 0.128 south of its army), at sea on the army's own; its pole's foot
+/// this far over the army's ground on land and over its transport at sea (rising and falling with it). Land: the pole's foot 0.463 and
+/// 0.467 under the general's instance (A, W), which stands about 0.90 over its ground (A: its feet 30 pixels under the instance's point
+/// through the capture's camera, on the ground the editor has there, 0.62); sea: the pole's instance 0.902 over the transport's (A, C,
+/// F1, S, L1), the pole's pivot 1.039 over its foot.
+const STANDARD_FOOT: (f32, f32) = (0.437, -0.137);
+
 /// What the read gives: the figures, the world's size, and what could not be drawn.
 struct Loaded {
     placed: Vec<Placed>,
 
     /// The armies at sea (their transports'), by world point.
     at_sea: Vec<(f64, f64)>,
+
+    /// The banners are Rome 2's standards (`MapFacts::campaign_standard_banner`, [`STANDARD_FOOT`]), unscaled.
+    standard: bool,
+
+    /// The ships' scale (`MapFacts::campaign_ship_scale_milli`).
+    ship_scale: f32,
     world: (f64, f64),
     notes: Vec<String>,
 }
@@ -101,6 +116,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
     let cell = Arc::new(OnceLock::new());
     let out = cell.clone();
     let game = e.game();
+    let (standard, ship_scale) = (game.map.campaign_standard_banner, game.map.campaign_ship_scale_milli as f32 / 1000.0);
     let (files, dir) = (e.files(), e.settings_ref().game_dir());
     std::thread::spawn(move || {
         let loaded = (|| {
@@ -185,9 +201,13 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                     };
                     let wanted =
                         Wanted { art_set: art, afloat, leader: c.leader, winter, faction: c.faction.clone(), seed: u64::from(c.id) };
-                    // A land army carries its banner; agents and fleets none.
+                    // A land army carries its banner, on Rome 2 at sea too (capture A: its transport carries the standard); agents and
+                    // fleets none.
                     let banner = match force {
-                        Some(f) if afloat == Afloat::Land => catalog.banner(&c.faction, &f.emblem, &exists),
+                        Some(_) if standard && afloat != Afloat::Navy => catalog.standard(&c.faction, afloat == Afloat::Sea, &exists),
+                        Some(f) if afloat == Afloat::Land => {
+                            catalog.banner(&c.faction, &f.emblem, &exists).into_iter().map(|m| (m, 0.0)).collect()
+                        }
                         _ => vec![],
                     };
                     match catalog.figure(&read, &wanted) {
@@ -206,7 +226,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                     }
                 })
                 .collect();
-            Some(Arc::new(Loaded { placed, at_sea, world: cities.world, notes }))
+            Some(Arc::new(Loaded { placed, at_sea, standard, ship_scale, world: cities.world, notes }))
         })();
         if let Some(l) = &loaded {
             wce_foundation::log::info(format!(
@@ -277,13 +297,17 @@ impl StartFigures {
             let (fx, fz) = frame.from_map.apply(x, y);
             let y = if p.navy { ground(fx, fz).max(frame.sea_y()) } else { ground(fx, fz) };
             if !p.banner.is_empty() {
-                let (bx, bz) = to_frame(p.world.0 + BANNER_OFFSET.0, p.world.1 + BANNER_OFFSET.1);
-                let s = k * BANNER_SCALE;
-                let mut world = translation(Float3::new(bx as f32, y + BANNER_RISE * k, bz as f32));
-                for row in 0..3 {
-                    world.m[row][row] = s;
-                }
-                for (j, model) in p.banner.iter().enumerate() {
+                let (offset, rise, scale) = match (loaded.standard, p.navy) {
+                    (false, _) => (BANNER_OFFSET, BANNER_RISE, BANNER_SCALE),
+                    (true, false) => (BANNER_OFFSET, STANDARD_FOOT.0, 1.0),
+                    (true, true) => ((0.0, 0.0), STANDARD_FOOT.1, 1.0),
+                };
+                let (bx, bz) = to_frame(p.world.0 + offset.0, p.world.1 + offset.1);
+                for (j, (model, own)) in p.banner.iter().enumerate() {
+                    let mut world = translation(Float3::new(bx as f32, y + (rise + own) * k, bz as f32));
+                    for row in 0..3 {
+                        world.m[row][row] = k * scale;
+                    }
                     // The army's faction's colours (V2: Gwined's standard takes its uniform colours and its banner's primary).
                     banners.push(((i, j), world, model.as_str(), p.figure.colours));
                 }
@@ -291,7 +315,7 @@ impl StartFigures {
             let place = translation(Float3::new(fx as f32, y, fz as f32)) * rotation_y(p.facing);
             for figure in p.figure.instances(time, true) {
                 let mut world = place;
-                let s = k * figure.scale;
+                let s = k * figure.scale * if p.navy { loaded.ship_scale } else { 1.0 };
                 for row in 0..3 {
                     for column in 0..3 {
                         world.m[row][column] *= s;
