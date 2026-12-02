@@ -1039,6 +1039,9 @@ pub struct Renderer {
     /// The cloud shade's offset (g_cloud_shade_params.xy): moved with the wind by seconds * cloud_shade_battle_speed / 4096, kept in 0..1.
     cloud_shade: [f32; 2],
 
+    /// Where the offset starts again at [`Self::restart_temporal`] (a capture's): 0, or what [`Self::set_cloud_shade`] set.
+    cloud_shade_start: [f32; 2],
+
     /// The effects quality the definitions were read with.
     effects_applied: Option<i32>,
     nis_failed: bool,
@@ -1252,6 +1255,7 @@ impl Renderer {
             effects_applied: None,
             grain: Grain::default(),
             cloud_shade: [0.0; 2],
+            cloud_shade_start: [0.0; 2],
             scaled: None,
             nis_failed: false,
             res: SharedResources::new(dev)?,
@@ -1329,9 +1333,11 @@ impl Renderer {
         self.draw_lists.meshes + self.draw_lists.terrain_meshes
     }
 
-    /// The cloud shade's offset (`g_cloud_shade_params.xy`, 0..1), which then moves on with the wind (scripts: a capture's clouds).
+    /// The cloud shade's offset (`g_cloud_shade_params.xy`, 0..1), which then moves on with the wind (scripts: a capture's clouds); also
+    /// where a capture starts it again (the `capture` command restarts the frame's clock, which put the clouds back at 0).
     pub fn set_cloud_shade(&mut self, at: [f32; 2]) {
         self.cloud_shade = [at[0].rem_euclid(1.0), at[1].rem_euclid(1.0)];
+        self.cloud_shade_start = self.cloud_shade;
     }
 
     pub fn draw_stats(&self) -> &DrawStats {
@@ -1426,7 +1432,7 @@ impl Renderer {
         self.env.valid = false;
         // What moves with every frame drawn: from the start too (a movie's first frame came after however many frames its loading took,
         // and its clouds' shade had drifted that far: movies differed between runs).
-        self.cloud_shade = [0.0; 2];
+        self.cloud_shade = self.cloud_shade_start;
         self.wind.reset(WindSim::DEFAULT_SEED);
     }
 

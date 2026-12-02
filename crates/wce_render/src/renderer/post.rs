@@ -197,7 +197,11 @@ impl Renderer {
 
         // 3. The black / white points with temporal adaptation (prev -> cur); the first frame snaps.
         let (prev, cur) = (self.tonemap.cur, 1 - self.tonemap.cur);
-        self.cbs.set_f("auto_exposure_buffer", "g_auto_exposure_dt", &[if self.clock.frame == 0 || self.settings.settled_exposure { 1000.0 } else { dt }]);
+        self.cbs.set_f(
+            "auto_exposure_buffer",
+            "g_auto_exposure_dt",
+            &[if self.clock.frame == 0 || self.settings.settled_exposure { 1000.0 } else { dt }],
+        );
         self.bind_post(&points, &self.states.s_clamp_point.clone());
         bind_srv(&self.ctx, &points, "g_prev_black_and_white_points_sampler", self.tonemap.points[prev].t.srv.as_ref());
         bind_srv(
