@@ -168,6 +168,21 @@ impl Tile {
             }
         }
 
+        // The sea's coast: its coastline traced on the ground at the sea's level, with the coast's own amounts and seed.
+        if let (Some(c), Some(line)) = (self.coast(), self.coastline()) {
+            let read = |v: &str| amount(v).unwrap_or_else(|| amount(DEFAULT_AMOUNT).unwrap_or(0.0));
+            let settings = ShoreSettings::of(read(&c.reeds), read(&c.stones)).with_decals(read(&c.decals), read(&c.bed_decals));
+            out.push(ShoreWater {
+                elem: super::generated::COAST_ELEM,
+                water: Water::Coast(line),
+                settings,
+                seed: c.seed,
+                splashes: false,
+                layers: vec![],
+                keys: vec![],
+            });
+        }
+
         out.sort_by_key(|w| w.elem);
         for w in &mut out {
             let biome = self.shore_biome_of(w.elem);
@@ -181,6 +196,10 @@ impl Tile {
     /// The shore biome of a river or a lake ([`SHORE_BIOME_ATTR`]): the tile's copy of that name, else the built-in one, else its kind's.
     #[must_use]
     pub fn shore_biome_of(&self, e: usize) -> wce_tile::biomes::Biome {
+        if e == super::generated::COAST_ELEM {
+            return self.coast_biome();
+        }
+
         let sc = self.tscene();
         let default = if sc.type_of(e) == "SplineRiverInstance" { wce_tile::shores::RIVER_SHORE } else { wce_tile::shores::LAKE_SHORE };
         let name = sc.get(e, SHORE_BIOME_ATTR).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| default.to_owned());
@@ -216,6 +235,7 @@ impl Tile {
             }
         }
 
+        out.extend(self.coast().map(|c| c.biome.clone()));
         out
     }
 

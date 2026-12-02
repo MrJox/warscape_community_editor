@@ -1202,15 +1202,19 @@ pub fn coast_layers(keys: &ShoreKeys, name: &str) -> Vec<Layer> {
         pick: Pick::Index(Num::D),
         off_fords: false,
     };
-    // Rocks from the shallows up the beach (sunk a little: they lie in the sand); small ones in clumps by the waterline.
+    // Rocks from the shallows up the beach (sunk a little: they lie in the sand), in clusters some 30 m across with open beach between
+    // (the kit's: a cluster or two along a tile's 256 m, outlined by a no-go region); small ones in and round the same clusters.
+    const CLUSTERS: u64 = 0x6a09_e667;
     let big = |density: f32| Grid {
-        spacing: 4.0,
+        clump: Some(Clump { salt: CLUSTERS, size: 30.0, base: 0.85, factor: 0.5, soft: 0.08, ford: None }),
+        by_amount: false,
+        spacing: 3.0,
         size: Size { base: 0.8, spread: 0.5, num: Num::E },
         stand: Stand::Ground(0.3),
         ..grid(0x6a09_e667, density, Span::closed(-17.0, 18.0))
     };
-    let small = |density: f32, edge: Span, run: f32| Grid {
-        clump: Some(Clump { salt: 0x3c6e_f372, size: run, base: 0.9, factor: 0.8, soft: 0.1, ford: None }),
+    let small = |density: f32, edge: Span, run: f32, base: f32| Grid {
+        clump: Some(Clump { salt: CLUSTERS, size: run, base, factor: 0.5, soft: 0.1, ford: None }),
         by_amount: false,
         size: Size { base: 0.8, spread: 0.6, num: Num::E },
         stand: Stand::Ground(0.1),
@@ -1242,14 +1246,14 @@ pub fn coast_layers(keys: &ShoreKeys, name: &str) -> Vec<Layer> {
 
         ROCKY_COAST => {
             out.push(layer("beach decals", "decals", Kind::Decal, Group::Decals, &keys.beach_decals, Place::Edge(beach(0.2))));
-            out.push(layer("rocks", "stones", Kind::Building, Group::Stones, &rocks, Place::Grid(big(0.032))));
+            out.push(layer("rocks", "stones", Kind::Building, Group::Stones, &rocks, Place::Grid(big(0.035))));
             out.push(layer(
                 "small rocks",
                 "stones",
                 Kind::Building,
                 Group::Stones,
                 &stones,
-                Place::Grid(small(0.06, Span::closed(-12.0, 14.0), 10.0)),
+                Place::Grid(small(0.05, Span::closed(-12.0, 14.0), 30.0, 0.8)),
             ));
             out.push(layer("dirt decals", "decals", Kind::Decal, Group::BedDecals, &dirt, Place::Grid(dirt_grid(0.02))));
             out.push(layer("rock decals", "decals", Kind::Decal, Group::Decals, &rock_decals, Place::Edge(rock_decal(0.08))));
@@ -1260,7 +1264,7 @@ pub fn coast_layers(keys: &ShoreKeys, name: &str) -> Vec<Layer> {
             // Pebbles and small rocks thick along the waterline, in long runs, from 3 m out to 5 m up.
             let shingle = Grid {
                 clump: Some(Clump { salt: 0x3c6e_f372, size: 14.0, base: 0.8, factor: 0.9, soft: 0.1, ford: None }),
-                ..small(0.6, Span::closed(-3.0, 5.0), 14.0)
+                ..small(0.6, Span::closed(-3.0, 5.0), 14.0, 0.9)
             };
             let mut pebbles = keys.stones.clone();
             pebbles.extend(stones.iter().cloned());
@@ -1288,7 +1292,7 @@ pub fn coast_layers(keys: &ShoreKeys, name: &str) -> Vec<Layer> {
                 Kind::Building,
                 Group::Stones,
                 &stones,
-                Place::Grid(small(0.02, Span::closed(-4.0, 6.0), 8.0)),
+                Place::Grid(small(0.02, Span::closed(-4.0, 6.0), 8.0, 0.9)),
             ));
         }
 
@@ -2119,7 +2123,7 @@ mod tests {
     fn a_coasts_presets_lay_along_its_coastline_as_the_kits_coasts_do() {
         // A beach along z = 100, the land rising a metre every ten (as the kit's coast tiles' beaches), the sea floor falling as much.
         let ground = |_x: f32, z: f32| (z - 100.0) * 0.1;
-        let line = crate::coast::Coastline::trace(&ground, [0.0, 0.0, 400.0, 200.0], 1.0, 0.0);
+        let line = crate::coast::Coastline::trace(&ground, [0.0, 0.0, 1000.0, 200.0], 1.0, 0.0);
         let w = Water::Coast(std::sync::Arc::new(line));
         let keys = ShoreKeys::default();
         let s = ShoreSettings::default();
@@ -2128,7 +2132,7 @@ mod tests {
             let lk = layers.iter().map(|l| Keys::of_list(&l.keys.keys)).collect::<Vec<_>>();
             place_layers(&w, &s, &keys, &layers, &lk, &ground, &|_, _| false, 7)
         };
-        let per_100m = |n: usize| n as f32 / 4.0;
+        let per_100m = |n: usize| n as f32 / 10.0;
 
         let rocky = lay(ROCKY_COAST);
         let beach = rocky.decals.iter().filter(|d| keys.beach_decals.contains(&d.key)).collect::<Vec<_>>();
@@ -2145,10 +2149,15 @@ mod tests {
             per_100m(dirt)
         );
         assert!((1.0..=4.0).contains(&per_100m(beach.len())), "about two beach decals a 100 m");
-        assert!((12.0..=40.0).contains(&per_100m(rocks)), "about 25 rocks a 100 m");
-        assert!((12.0..=50.0).contains(&per_100m(small)), "about 30 small rocks a 100 m");
+        // The kit's: some 20 rocks and 28 small ones a 100 m, in clusters (how much of a coast they cover goes with the seed).
+        assert!((5.0..=40.0).contains(&per_100m(rocks)), "some 20 rocks a 100 m");
+        assert!((8.0..=50.0).contains(&per_100m(small)), "some 28 small rocks a 100 m");
         assert!((15.0..=45.0).contains(&per_100m(dirt)), "about 30 dirt decals a 100 m");
         assert!(rocky.stones.iter().all(|r| r.z >= 100.0 - 17.5 && r.z <= 100.0 + 18.5), "within the coast's band");
+        // In clusters: open beach between them (a third of the coast or more, by 25 m stretches, has no rock).
+        let open = (0..40).filter(|&k| !rocky.stones.iter().any(|r| r.x >= k as f32 * 25.0 && r.x < (k + 1) as f32 * 25.0)).count();
+        println!("rocky: {open} of 40 stretches of 25 m open");
+        assert!(open >= 13, "open beach between the clusters: {open} of 40");
 
         let sandy = lay(SANDY_BEACH);
         let beach = sandy.decals.iter().filter(|d| keys.beach_decals.contains(&d.key)).count();

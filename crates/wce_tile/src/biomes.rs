@@ -316,13 +316,77 @@ pub fn parse(bytes: &[u8]) -> Result<Vec<Biome>, String> {
 /// A tile's file of biomes.
 #[must_use]
 pub fn text(biomes: &[Biome]) -> Vec<u8> {
+    text_with(biomes, None)
+}
+
+/// A tile's file of biomes and its sea coast's setting.
+#[must_use]
+pub fn text_with(biomes: &[Biome], coast: Option<&Coast>) -> Vec<u8> {
     let mut out = format!("<BIOMES {}=\"{}\">\n", crate::project_files::WCE_VERSION_ATTR, crate::project_files::WCE_VERSION);
+    if let Some(c) = coast {
+        out += &c.element_text("    ");
+    }
+
     for b in biomes {
         out += &b.element_text("    ");
     }
 
     out += "</BIOMES>\n";
     out.into_bytes()
+}
+
+/// A tile's sea coast (docs/plans/shore_biomes.md, step 7), kept in its [`FILE`]: the shore biome laid along its coastline (one of
+/// `crate::shores::COAST_PRESETS` or a tile's own), how much of each group (`crate::shores::AMOUNTS` names, as a river's rows) and its
+/// seed. None: no coast shore.
+///
+/// ```text
+/// <COAST biome="Rocky coast" reeds="some" stones="some" decals="some" bed_decals="some" seed="0"/>
+/// ```
+#[derive(Clone, Debug, PartialEq)]
+pub struct Coast {
+    pub biome: String,
+    pub reeds: String,
+    pub stones: String,
+    pub decals: String,
+    pub bed_decals: String,
+    pub seed: u64,
+}
+
+impl Coast {
+    /// A coast of a biome, every amount `some`, seed 0.
+    #[must_use]
+    pub fn new(biome: &str) -> Self {
+        let some = "some".to_owned();
+        Self { biome: biome.to_owned(), reeds: some.clone(), stones: some.clone(), decals: some.clone(), bed_decals: some, seed: 0 }
+    }
+
+    fn element_text(&self, indent: &str) -> String {
+        format!(
+            "{indent}<COAST biome=\"{}\" reeds=\"{}\" stones=\"{}\" decals=\"{}\" bed_decals=\"{}\" seed=\"{}\"/>\n",
+            escape(&self.biome),
+            escape(&self.reeds),
+            escape(&self.stones),
+            escape(&self.decals),
+            escape(&self.bed_decals),
+            self.seed
+        )
+    }
+}
+
+/// The sea coast's setting in a tile's file of biomes ([`Coast`]); none when it has none (or the file does not read).
+#[must_use]
+pub fn parse_coast(bytes: &[u8]) -> Option<Coast> {
+    let doc = XmlDoc::parse(bytes.to_vec()).ok()?;
+    let e = doc.elements().iter().position(|e| e.name == "COAST")?;
+    let get = |n: &str| doc.get(e, n).map(|v| v.trim().to_owned()).filter(|v| !v.is_empty()).unwrap_or_else(|| "some".to_owned());
+    Some(Coast {
+        biome: doc.get(e, "biome").map(|v| v.trim().to_owned()).filter(|v| !v.is_empty())?,
+        reeds: get("reeds"),
+        stones: get("stones"),
+        decals: get("decals"),
+        bed_decals: get("bed_decals"),
+        seed: doc.get(e, "seed").and_then(|v| v.trim().parse().ok()).unwrap_or(0),
+    })
 }
 
 /// The built-in biomes, from Attila's kit vegetation (keys as the kit's tiles use them; the editor converts them for a tile's climate).
@@ -909,6 +973,15 @@ mod tests {
         assert!(stroke_outline(&sq, &[(10.0, 10.0)], 30.0, true, 1.0).is_empty());
         // A simplified square keeps about its corners.
         assert!(grown[0].len() < 60, "{}", grown[0].len());
+    }
+
+    #[test]
+    fn a_tiles_coast_reads_back_beside_its_biomes() {
+        let coast = Coast { seed: 42, stones: "thick".to_owned(), ..Coast::new("Rocky coast & co") };
+        let file = text_with(&builtin()[..1], Some(&coast));
+        assert_eq!(parse_coast(&file), Some(coast));
+        assert_eq!(parse(&file).unwrap().len(), 1, "the biomes as they were");
+        assert_eq!(parse_coast(&text(&builtin()[..1])), None);
     }
 
     #[test]

@@ -4780,3 +4780,50 @@ fn the_deployment_zones_are_compared_each_against_the_other() {
     assert!((zones[0].2 - 3.5).abs() < 1.0 && (zones[1].2 - 25.0).abs() < 1.0, "{zones:?}");
     assert!(f.zones.iter().all(|(s, _)| s.sees_other > 0.9), "open ground: each sees the other");
 }
+
+#[test]
+fn a_sea_tiles_coast_lays_its_shore_along_the_coastline_saves_and_undoes() {
+    use wce_tile::biomes::Coast;
+    // A tile of the sea's sets (its location says so), its ground under the sea's level (0 m) towards one corner.
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("battle/sea_coast/test/aa");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("tile.ted"), TED).unwrap();
+    let (w, h) = (64u32, 64u32);
+    let pixels = (0..h).flat_map(|y| (0..w).flat_map(move |x| ((x * 300 + y * 200) as u16).to_be_bytes())).collect();
+    let png = wce_formats::png_file::PngFile {
+        width: w,
+        height: h,
+        bit_depth: 16,
+        color_type: 0,
+        pixels,
+        pixels_edited: true,
+        ..Default::default()
+    };
+    std::fs::write(dir.join("height_map_0.png"), png.write().unwrap()).unwrap();
+    let mut p = TileProject::open(&dir).unwrap();
+    p.height = Some(wce_tile::height_field::HeightField::from_png(&png, -10.0, 40.0).unwrap());
+    let land = TileDocument::new(TileProject::open(&dir).unwrap(), None);
+    assert!(!land.tile().is_sea_tile(), "no location: no sea, whatever its folder");
+    p.info.location = "terrain\\tiles\\battle\\sea_coast\\test".to_owned();
+    let mut d = TileDocument::new(p, None);
+    assert!(d.tile().is_sea_tile());
+    assert_eq!(d.tile().coast(), None);
+
+    d.set_coast(Some(Coast::new(wce_tile::shores::ROCKY_COAST)));
+    d.finish_shores();
+    let length = d.tile().coastline_length().expect("a coastline");
+    assert!(length > 20.0, "{length}");
+    let things = d.tile().coast_item_count();
+    assert!(things > 10, "{things} thing(s) along {length} m");
+
+    // Saved in the biomes' file, read back.
+    d.save(&wce_editor_core::document::SaveTarget { path: std::path::PathBuf::new() }).unwrap();
+    let file = std::fs::read(dir.join(wce_tile::biomes::FILE)).unwrap();
+    assert_eq!(wce_tile::biomes::parse_coast(&file), Some(Coast::new(wce_tile::shores::ROCKY_COAST)));
+
+    // Back: no coast, no shore.
+    d.history_mut().undo();
+    d.finish_shores();
+    assert_eq!((d.tile().coast(), d.tile().coast_item_count()), (None, 0));
+}

@@ -313,7 +313,7 @@ impl Tile {
         let unit = self.unit();
         let mut ids: Vec<EntityId> = vec![];
         for item in items {
-            let source = self.source(super::item_of(item.area));
+            let source = self.source(if item.area == super::generated::COAST_ELEM { super::TERRAIN } else { super::item_of(item.area) });
             let [x, y, z] = item.position;
             for (local, payload) in self.preview_payloads(&item.text) {
                 let mut world = local;

@@ -300,6 +300,63 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "coast",
+        "coast [off | <biome name> [seed <n>] [rocks|decals|dirt|plants <amount>]...]",
+        "the sea tile's coast shore: off, or on with a shore biome (and its seed, amounts); no argument: log it, its coastline and its things",
+        |e, a| {
+            let Some(d) = document(e) else { return fail("no tile open") };
+            if a.is_empty() {
+                let t = d.tile();
+                return ok(match t.coast() {
+                    None => format!("off (a sea tile: {})", t.is_sea_tile()),
+                    Some(c) => format!(
+                        "{c:?}; {:.0} m of coastline, {} thing(s)",
+                        t.coastline_length().unwrap_or(0.0),
+                        t.coast_item_count()
+                    ),
+                });
+            }
+
+            if a[0] == "off" {
+                d.set_coast(None);
+                return ok("coast off");
+            }
+
+            let mut words = vec![];
+            let mut c = d.tile().coast().cloned().unwrap_or_else(|| wce_tile::biomes::Coast::new(""));
+            let mut i = 0;
+            while i < a.len() {
+                let (k, v) = (a[i].as_str(), a.get(i + 1).cloned().unwrap_or_default());
+                match k {
+                    "seed" => c.seed = v.parse().unwrap_or(0),
+                    "rocks" => c.stones = v,
+                    "decals" => c.decals = v,
+                    "dirt" => c.bed_decals = v,
+                    "plants" => c.reeds = v,
+                    _ => {
+                        words.push(a[i].clone());
+                        i += 1;
+                        continue;
+                    }
+                }
+
+                i += 2;
+            }
+
+            if !words.is_empty() {
+                c.biome = words.join(" ");
+            }
+
+            if c.biome.is_empty() {
+                c.biome = d.tile().default_coast_biome().to_owned();
+            }
+
+            d.set_coast(Some(c.clone()));
+            ok(format!("{c:?}"))
+        },
+    );
+
+    c.add(
         "shores",
         "shores [list] [x0 z0 x1 z1]",
         "make the rivers' and lakes' shores now and log their reeds and stones (in a box: each one)",
