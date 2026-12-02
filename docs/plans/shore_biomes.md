@@ -239,7 +239,13 @@ with filters; full corpus runs only when the plan is done.
   the river's shore pieces (its shore on or off).
 - Checked on the user's river crossing (a 4 m falls on a 55 m river: ten curtains, five splashes). Tests: the file both ways, the
   pool, the pieces, the tile's falls set, laid and undone.
-- Left: the user's look in game (the step between the segments, the curtains in a row); bridges over a falls are not looked at.
+- The user's first look (2026-12-02): the curtains fell upstream and were too small, too few effects. The curtain falls along its
+  effect's +z (its emitter turned x = 90 sends the water out along +z): turned so +z runs downstream. Now as big as `falls_scale`
+  (1 + drop / 4, 1.5 to 3) and overlapping by half; the pool's splashes in two staggered rows; new `falls_mist`
+  (`enviro_vfx_mist_area_15m_light`) over the pool and `falls_rock_splash` (`campaign_vfx_watersplash_rocks`) on each foot rock; the
+  fords' splash as white water just past the pool; no effect on a bank over its water. The river crossing: 10 curtains at scale 2,
+  9 pool splashes, 5 rock splashes, 4 mists, 6 white water (15 effects before).
+- Left: the user's look in game again (the step between the segments, the new effects); bridges over a falls are not looked at.
 
 ### 9. Docs and the corpus
 
