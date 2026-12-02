@@ -27,6 +27,7 @@ Build the battlefields your battles are fought on, from a single field to a whol
 - Place and arrange buildings, props, trees, effects and lights, with snapping and multi-selection.
 - Sculpt and paint the ground with brushes, stamps and images.
 - Draw roads, rivers, walls and fences, and generate a city's siege AI in one click.
+- Give rivers, lakes and sea coasts their shores: reed beds, stones, beaches, rocky banks and cliffs, fords and waterfalls.
 - See your tile among its neighbours on the campaign map, in any of the game's weathers.
 - Keep every version of a tile (a city's sizes, its alternatives) in one project.
 - Open tiles from the Assembly Kit, or straight from the game.
