@@ -284,3 +284,5 @@ next), 9.
 ## Open
 
 - [ ] Whether any shipped model (TDD's included) uses the `decal_waterfall` material: a falls curtain model if one exists.
+- [ ] Whether a falls needs the protection map at export (its step and pool kept from the mesh's triangle merging): noted in
+  [editor_todo.md](editor_todo.md), "Protection maps".
