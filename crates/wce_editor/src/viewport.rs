@@ -570,8 +570,9 @@ pub fn surfaces_below(
     r.surfaces_below(scene, &params, center, size, res, &|id| scene.find(id).is_some_and(skip))
 }
 
-/// Offscreen: `frames` fixed-step frames of the scene at w x h, the last one written as PNG. No window is involved.
-pub fn capture(e: &mut Editor, w: u32, h: u32, frames: u32, path: &Path) -> bool {
+/// Offscreen: `frames` fixed-step frames of the scene at w x h from `start` seconds of its clock, the last one written as PNG. No window
+/// is involved.
+pub fn capture(e: &mut Editor, w: u32, h: u32, frames: u32, start: f64, path: &Path) -> bool {
     let outline_style = e.selection_outline_style();
     let selection = e.selection_entities();
     let tint = e.tint_entities();
@@ -602,7 +603,7 @@ pub fn capture(e: &mut Editor, w: u32, h: u32, frames: u32, path: &Path) -> bool
     (r.settings.selection_colour, r.settings.selection_outline_px) = outline_style;
     for _ in 0..frames {
         clock.tick();
-        let params = ViewParams { camera: e.viewport.camera(), time_s: clock.time() as f32 };
+        let params = ViewParams { camera: e.viewport.camera(), time_s: (start + clock.time()) as f32 };
         r.render(&e.scene, &params, &mut out);
     }
 

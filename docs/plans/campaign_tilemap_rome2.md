@@ -14,8 +14,9 @@ ocean, no `light_grid.xml`, Attila's rules for the rest, none checked on Rome 2)
 
 2026-12-02: captures A - W taken and read; at A's camera the frame lines up with the game's (lens, world, lighting, sea, Rome and its
 walls, forests by season, fog of war and its clouds, the sky in the fog, war borders, trade routes, cloud shadows); the final image's
-brightness 12 % over the game's at A (median of 60-pixel blocks; exposure and light constants the game's, the rest in the light
-buffer: the sea's glints from the capture's texture quality, the land's from the normals); done in detail under
+brightness 9 % over the game's at A (median of 60-pixel blocks; exposure and light constants the game's; the sea the game's at the
+capture's texture size and scene time; the land's light from the normals; at full texture quality, against a screenshot, the land is
+4 % under); done in detail under
 Progress, left under Open. Phases 1 - 3 and 5 - 7 are mostly done for A; 4 (ground), 8 (figures) and
 9 (weather) not compared; 10 done.
 
@@ -112,20 +113,32 @@ frames, `gfx cloud_shadows on` and the capture's own `gfx cloud_shade` offset fr
 draws: read it with `rd_tonemap_inputs.py` / `rd_around_draw.py` / `rd_cb_range.py` / `rd_draw_vertices.py`, not the whole-frame
 reader).
 
-- **Brightness (2026-12-02, fifth round):** the final image at A 12 % over the game's (median of 60-pixel blocks, cloud shadows on;
+- **Brightness (2026-12-02, fifth round):** the final image at A 9 % over the game's (median of 60-pixel blocks, cloud shadows on;
   17 % before this round's sea check). Split:
   - Exposure is the game's. In the capture's frame the editor's points are (-1, 0.1, 1.447, 28.0), the game's (-1, 0.097, 1.446,
     27.98) (`luma` logs the whole target now). The light's constants (sun colour, ambient cube, log Y limits) are within 0.5 %.
   - The difference is in the light buffer before the tone map (`hdr_dump`; block means +16 %, block medians +7.5 %).
-  - The sea's part is the capture's texture quality, not the editor. The game's capture binds `campaign_water_lf_normal.dds` at
-    256 x 256 (the file is 1024: texture quality 0 drops two mips) and the editor at 1024. Its glints are the game's in place but
-    far brighter (99th percentile of the near sea's luminance 25 against 2.5). With a 256 copy (a loose file in the scratch project
-    only) the near sea's mean is 1.83 against the game's 1.69 (2.80 before), and the final image's median goes from +17 % to +12 %.
-    Comparing the sea's glints needs captures at full texture quality. At quality 0 the model textures come out at 64 x 64; the
-    game's rule for which mips it drops is not known.
+  - The sea matches once two things match the capture.
+    - **The texture size.** These captures were taken at texture quality 0, so the game bound `campaign_water_lf_normal.dds` at
+      256 x 256 (the file is 1024: two mips dropped). The editor binds 1024. At quality 0 the model textures also come out at
+      64 x 64; the game's rule for which mips it drops is not known.
+    - **The scene time.** The sea's two normal samples scroll with `time_in_sec` (`waterplane.hlsl` campaign, disassembled), and how
+      much a frame glitters swings with it. In editor captures at A, the 99th percentile of the near sea's luminance is 16 from 0 to
+      0.13 s, 2.2 from 1 to 2 s and 4 at 4 s. `capture` started its clock at 0; it now takes a start time (`capture WxH file frames
+      start`), and the scratch `mk.py` passes each capture's own `time_in_sec` (A: 37.628 s).
+    - Result at A, with the 256 copy (a loose file in the scratch project only) and the game's time: the near sea's luminance
+      percentiles (50, 90, 99, 99.9) are 1.61, 1.78, 2.43, 4.14 against the game's 1.68, 1.90, 2.52, 4.14. The glints start to fall
+      on the game's pixels (correlation 0.20, against 0.01 at time 0). The final image's median is +9 %.
+    - Where the sea's light comes from at A (RenderDoc's shader debugger, the game's brightest near-sea pixel): the sun is behind the
+      camera, so the 1-degree sun disc term is 0. The pixel is the water's lit colour (sun times N.L times 0.4 times 0.004) plus the
+      ambient cube's reflection; the environment cube samples black there.
   - The land's albedo is within 8 %, its light 15 - 36 % over the game's. The cause is the normals: the game's shading normals lean
     west of its own geometry (mean x -0.085 over the land, from the depth buffer), as the normal chunks have it. The editor read the
     chunks' x the other way round (Progress, "LF normals' x").
+  - A screenshot at full texture quality (the user's, turn 1, 2026-12-02; its camera fitted from 8 features to 8.7 px RMS: eye
+    208.90, 9.82, 278.98; pitch 0.645 rad, yaw 0.021): the land 4 % under the game's (median of 60-pixel blocks, the UI left out). The
+    game's sea there is darker and its glints smaller than the editor's, but the screenshot's scene time and cloud shade are not
+    known, so the sea is not compared.
   - Left: the plain south-east of Rome, where the game's forest is wider and the road lies elsewhere (trees and roads, not light),
     and the town east of it (its layout, Settlements).
 - **Relief:** the terrain's LF normals come from the campaign chunks, both channels turned (Progress). At A, the editor's shading
