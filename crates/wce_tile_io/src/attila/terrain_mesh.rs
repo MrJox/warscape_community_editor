@@ -908,9 +908,15 @@ pub fn rmv2(
         }
     }
 
+    // Rome 2's terrain block (`RsTerrain`, type 0x42; the packs' meshes): Attila's header without the count of surface indices (0xa4),
+    // and each vertex Attila's four halfs followed by its normal (`calculate_normal`: across, along the rows, up; flat ground (0, 0, 1))
+    // and a 1, four halfs (fitted on atlantic_mountains/small_round's outfield mesh; its vertex shader declares the normal but never reads
+    // it, docs/re/rome2_renderer.md).
+    let rome2 = river.format == super::river::RiverFormat::Rome2;
+    let (block_type, header, stride) = if rome2 { (0x42, 0xa4, 16) } else { (0x61, 0xa8, 8) };
     let river = super::river::river_block(river);
     let (river_vb, river_ib) = river.as_ref().map_or((0, 0), |r| (r.vertex_bytes, r.index_bytes));
-    let vbytes = blocks.iter().map(|b| b.order.len() as u32 * 8).sum::<u32>() + river_vb;
+    let vbytes = blocks.iter().map(|b| b.order.len() as u32 * stride).sum::<u32>() + river_vb;
     let ibytes = blocks.iter().map(|b| b.indices.len() as u32 * 2).sum::<u32>() + river_ib;
     let mut o = b"RMV2".to_vec();
     let put = |o: &mut Vec<u8>, v: u32| o.extend_from_slice(&v.to_le_bytes());
@@ -923,8 +929,8 @@ pub fn rmv2(
     }
 
     for (k, b) in blocks.iter().enumerate() {
-        let (vb, ib) = (b.order.len() as u32 * 8, b.indices.len() as u32 * 2);
-        for v in [0x61, 0xa8 + vb + ib, 0xa8, b.order.len() as u32, 0xa8 + vb, b.indices.len() as u32] {
+        let (vb, ib) = (b.order.len() as u32 * stride, b.indices.len() as u32 * 2);
+        for v in [block_type, header + vb + ib, header, b.order.len() as u32, header + vb, b.indices.len() as u32] {
             put(&mut o, v);
         }
 
@@ -940,14 +946,24 @@ pub fn rmv2(
         name(&mut o, "rigid_default");
         name(&mut o, &format!("TerrainBase{k}"));
         o.resize(o.len() + 32, 0);
-        for v in [size.0, size.1, row, 1, 16, b.surface] {
+        for v in [size.0, size.1, row, 1, 16] {
             put(&mut o, v);
+        }
+
+        if !rome2 {
+            put(&mut o, b.surface);
         }
 
         for &i in &b.order {
             let v = &verts[i as usize];
             for c in [v.x, v.h, v.z, v.alpha] {
                 o.extend_from_slice(&f16_bits(c).to_le_bytes());
+            }
+
+            if rome2 {
+                for c in [v.normal[0], v.normal[1], v.normal[2], 1.0] {
+                    o.extend_from_slice(&f16_bits(c).to_le_bytes());
+                }
             }
         }
 
@@ -1301,6 +1317,31 @@ pub fn terrain_files(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rome_2_meshes_are_rs_terrain_blocks_with_the_normals() {
+        let v = |x: f32, z: f32, h: f32, normal: [f32; 3]| Vertex { x, h, z, normal, alpha: 0.5, fringe: false };
+        let verts = [v(0.0, 0.0, 0.0, [0.0, 0.0, 1.0]), v(1.0, 0.0, 2.0, [0.6, 0.0, 0.8]), v(0.0, 1.0, 0.0, [0.0, 0.0, 1.0])];
+        let tris = [[0, 2, 1]];
+        let block = |format| {
+            let river = super::super::river::RiverMesh { format, ..Default::default() };
+            let b = rmv2(&verts, &tris, |_| true, (1, 1), 2, &river);
+            let u = |at: usize| u32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+            (b.clone(), [u(0xa0), u(0xa8), u(0xa8 + 4), u(0xa8 + 8)])
+        };
+
+        // Attila: type 0x61, 0xa8 of header, 8 bytes a vertex (x, height, z, alpha).
+        let (_, [kind, header, count, index_at]) = block(super::super::river::RiverFormat::Attila);
+        assert_eq!((kind, header, count, index_at), (0x61, 0xa8, 3, 0xa8 + 3 * 8));
+
+        // Rome 2 (the packs' RsTerrain): type 0x42, 0xa4 of header (no surface count), 16 bytes a vertex, the normal and 1 after alpha.
+        let (b, [kind, header, count, index_at]) = block(super::super::river::RiverFormat::Rome2);
+        assert_eq!((kind, header, count, index_at), (0x42, 0xa4, 3, 0xa4 + 3 * 16));
+        // The block numbers its vertices by first use (0, 2, 1): vertex 1 is the third.
+        let second = 0xa0 + 0xa4 + 2 * 16;
+        let halfs = (0..8).map(|k| u16::from_le_bytes([b[second + 2 * k], b[second + 2 * k + 1]])).collect::<Vec<_>>();
+        assert_eq!(halfs, [1.0, 2.0, 0.0, 0.5, 0.6, 0.0, 0.8, 1.0].map(f16_bits));
+    }
 
     #[test]
     fn a_buildings_cs2_is_found_by_its_key_under_art() {

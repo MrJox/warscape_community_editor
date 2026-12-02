@@ -447,11 +447,29 @@ pub fn save_exported_with(
         written.folder.remove(*name);
     }
 
-    // The maps that are still the common textures the variation names (a sea tile's) are not written: the game takes the common ones.
-    for (name, path) in game.common_maps(&folder) {
-        let common = game.files.read(&wce_vfs::normalize(&path)).ok();
-        if written.folder.get(name).and_then(|b| b.bytes().ok()).is_some_and(|b| common.as_deref() == Some(&b[..])) {
-            written.folder.remove(name);
+    // The maps that are still the common textures the variation names (a sea tile's, a flat tile's normal) are not written: the game
+    // takes the common ones. A map edited away from its common texture is written and the entry stops naming the common one (else the
+    // game draws the common texture over the edit). The blend and index maps go together: the entry names both or neither.
+    let commons = game.common_maps(&folder);
+    let still_common = |name: &str| {
+        commons.iter().filter(|(n, _)| *n == name).all(|(_, path)| {
+            let common = game.files.read(&wce_vfs::normalize(path)).ok();
+            written.folder.get(name).and_then(|b| b.bytes().ok()).is_some_and(|b| common.as_deref() == Some(&b[..]))
+        })
+    };
+    let pairs = [&["blend.dds", "index.dds"][..], &["normal.dds"][..]]
+        .into_iter()
+        .filter(|pair| commons.iter().any(|(n, _)| pair.contains(n)))
+        .map(|pair| (pair, pair.iter().all(|n| still_common(n))))
+        .collect::<Vec<_>>();
+    let mut own_maps = vec![];
+    for (pair, common) in pairs {
+        if common {
+            for n in pair {
+                written.folder.remove(*n);
+            }
+        } else {
+            own_maps.extend_from_slice(pair);
         }
     }
 
@@ -486,6 +504,8 @@ pub fn save_exported_with(
             if super::stage_b::ground_unchanged(&raw) {
                 keep_height_range(&mut db, base, &folder);
             }
+
+            drop_common_maps(&mut db, &folder, &own_maps);
 
             let written = match game.data.xml_databases.get(&kind) {
                 // Rome 2: the tile's set file (and the settings, for a new texture group).
@@ -789,6 +809,26 @@ fn keep_height_range(db: &mut TileDatabase, base: &TileDatabase, folder: &str) {
         v.set_min_height(*old.min_height());
         v.set_scale(*old.scale());
         v.set_raw_data_tri_density(*old.raw_data_tri_density());
+    }
+}
+
+/// The folder's variation in `db` stops naming the common textures of the maps it now ships (`blend.dds` / `index.dds`, `normal.dds`).
+fn drop_common_maps(db: &mut TileDatabase, folder: &str, own_maps: &[&str]) {
+    if own_maps.is_empty() {
+        return;
+    }
+
+    let Some((location, variation)) = folder.rsplit_once('/') else { return };
+    let location = location.replace('/', "\\").to_lowercase();
+    let Some(t) = db.tiles_mut().iter_mut().find(|t| t.location().to_lowercase() == location) else { return };
+    let Some(v) = t.variations_mut().iter_mut().find(|v| v.location().eq_ignore_ascii_case(variation)) else { return };
+    if own_maps.contains(&"blend.dds") {
+        v.set_blend_common(String::new());
+        v.set_index_common(String::new());
+    }
+
+    if own_maps.contains(&"normal.dds") {
+        v.set_normal_common(String::new());
     }
 }
 
