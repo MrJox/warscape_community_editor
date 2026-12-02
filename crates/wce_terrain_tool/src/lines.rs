@@ -116,13 +116,14 @@ impl CampaignLinesView {
                 e.scene.campaign_lines = Some(Arc::new(scene_lines(&o, map, self.next_id)));
                 // The fog of war: the game's texture (row 0 south), into the scene's shroud.
                 self.sight = None;
-                self.fog = fog.map(|mut f| {
+                self.fog = fog.map(|f| {
                     log::info(format!(
                         "terrain: the fog of war at the start for {}{}",
                         f.faction,
                         if f.notes.is_empty() { String::new() } else { format!(" ({})", f.notes.join("; ")) }
                     ));
-                    let pixels = std::mem::take(&mut f.pixels);
+                    // Kept in the read too: the props' trees go by it (`CampaignShroud::explored`).
+                    let pixels = f.pixels.clone();
                     let (width, height) = (f.width as u32, f.height as u32);
                     self.sight = Some(Arc::new(f));
                     Arc::new(wce_scene::render_scene::ShroudMap { id: self.next_id, width, height, pixels })

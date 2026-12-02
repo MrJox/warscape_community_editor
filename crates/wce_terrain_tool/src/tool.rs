@@ -2656,6 +2656,7 @@ impl Tool for TerrainTool {
             e.scene.vegetation_season.clone_from(&self.season);
         }
         let view = &self.view;
+        self.props.sight = self.lines.sight.clone();
         self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), view.tiles_loaded());
         self.props.pose_animated(e, self.shown);
         wce_foundation::wce_prof!("terrain_tool.figures");
@@ -2751,6 +2752,7 @@ impl Tool for TerrainTool {
                     let max = std::time::Duration::from_secs(60);
                     let frame = t.view.frame();
                     let view = &t.view;
+                    t.props.sight = t.lines.sight.clone();
                     t.props.update(e, t.shown, frame.clone(), &|x, z| view.ground_at(x, z), view.tiles_loaded());
                     if !t.props.wait_cities(max) {
                         late.push("the settlements");

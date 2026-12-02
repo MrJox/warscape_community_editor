@@ -344,6 +344,11 @@ pub struct PropModels {
     pub city_count: usize,
     pub tree_count: usize,
 
+    /// With the fog of war on, the faction's shroud: no tree where it has not explored (RenderDoc: Rome 2's captures of unexplored land
+    /// only, E, G, L2 and M, draw no tree; A, C, F1, S and W, over explored land, 500 to 1 400). The one the trees were drawn with.
+    pub sight: Option<Arc<wce_terrain_io::attila::shroud::CampaignShroud>>,
+    trees_sight: Option<usize>,
+
     /// The shown map's placed effects (document, `.terry` revision), and the view's season as a bit of their `seasons` (spring 1,
     /// summer 2, autumn 4, winter 8; the tool sets it); those of the season near the camera are drawn.
     effects: Option<(DocumentId, u64, Vec<PlacedEffect>)>,
@@ -390,6 +395,8 @@ impl Default for PropModels {
             props: None,
             trees: None,
             tree_count: 0,
+            sight: None,
+            trees_sight: None,
             effects: None,
             snow: None,
             season_bit: 2,
@@ -451,6 +458,11 @@ impl PropModels {
                 let grid = e.files().and_then(|f| f.read(&m).ok()).and_then(|b| SnowGrid::parse(&b));
                 (m, grid)
             });
+            self.built = None;
+        }
+
+        // Another fog of war: the trees again (`sight`).
+        if self.sight.as_ref().map(|s| Arc::as_ptr(s) as usize) != self.trees_sight {
             self.built = None;
         }
 
@@ -669,7 +681,10 @@ impl PropModels {
         self.heights.clear();
         let mut trees_new: Vec<(u32, Float4x4, Payload)> = vec![];
         let mut trees_gone: Vec<u32> = vec![];
-        let mut trees_all = again;
+        // Another fog (or none): every tree again.
+        let sight_key = self.sight.as_ref().map(|s| Arc::as_ptr(s) as usize);
+        let mut trees_all = again || sight_key != self.trees_sight;
+        self.trees_sight = sight_key;
         if let Some((_, _, Some(trees))) = &self.trees {
             let (cx, cy) = frame.cell_of(f64::from(cam.target.x), f64::from(cam.target.z));
             let rc = self.radius_cells as f32;
@@ -707,15 +722,27 @@ impl PropModels {
                 (i, world, Payload::MeshInstance(mesh))
             };
 
+            // Where the faction has explored (the game's world: the `.terry`'s with z stretched, from the south-west corner).
+            let sight = self.sight.as_deref();
+            let explored = |i: &u32| {
+                sight.is_none_or(|s| {
+                    let (_, x, y, _, _) = trees.trees[*i as usize];
+                    let (fx, fz) = frame.from_map.apply(f64::from(x), f64::from(y));
+                    let (gx, gz) = tf.from_frame(fx, fz);
+                    s.explored(gx, gz * tf.z_stretch)
+                })
+            };
             match self.tree_disc.filter(|d| !trees_all && d.2 == reach) {
                 Some((ox, oy, _)) if (ox, oy) == (cx, cy) => {}
                 Some((ox, oy, _)) => {
-                    trees_new.extend(trees.near_not((cx, cy), (ox, oy), reach).filter(|i| !self.trees_drawn.contains_key(i)).map(tree));
+                    trees_new.extend(
+                        trees.near_not((cx, cy), (ox, oy), reach).filter(|i| !self.trees_drawn.contains_key(i)).filter(explored).map(tree),
+                    );
                     trees_gone.extend(trees.near_not((ox, oy), (cx, cy), reach));
                 }
                 None => {
                     trees_all = true;
-                    trees_new.extend(trees.near(cx, cy, reach).map(tree));
+                    trees_new.extend(trees.near(cx, cy, reach).filter(explored).map(tree));
                 }
             }
 
