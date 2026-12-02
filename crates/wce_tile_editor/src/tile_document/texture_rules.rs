@@ -178,6 +178,16 @@ impl Tile {
         inputs
     }
 
+    /// Whether the rules' last look at the tile found no water for the Water condition to measure to: no river, no lake's water plane,
+    /// and no sea (not a coastal set: its ground under 0 m is dry in the game, though the viewport's sea plane covers it). Every place is
+    /// then endlessly far from water. `false` until a rule with the condition has been laid.
+    pub fn texture_rules_found_no_water(&self) -> bool {
+        self.texture_rules_inputs
+            .as_ref()
+            .and_then(|(_, i)| i.water.as_ref())
+            .is_some_and(|w| w.rivers.is_empty() && w.planes.is_empty() && !w.sea)
+    }
+
     /// The real buildings (`BUILDING_CATEGORIES`, by the kits' tables) outside the ground coverage's layer: x, z and the radius of their
     /// model across (0 until it loads), world metres.
     fn rule_buildings(&self) -> Vec<[f64; 3]> {

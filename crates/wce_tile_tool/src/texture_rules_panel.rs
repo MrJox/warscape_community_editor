@@ -321,8 +321,9 @@ impl TileTool {
     /// The list of rules (each with its texture's swatch) and the selected one's fields.
     fn rules_list_and_editor(&mut self, e: &mut Editor) {
         let swatches = self.ground_swatches(e);
-        let (groups, heights, unit) =
-            document(e).map(|d| (d.texture_group_slots(), tile_heights(d), d.tile().unit() as f32)).unwrap_or((vec![], (0.0, 10.0), 1.0));
+        let (groups, heights, unit, no_water) = document(e)
+            .map(|d| (d.texture_group_slots(), tile_heights(d), d.tile().unit() as f32, d.tile().texture_rules_found_no_water()))
+            .unwrap_or((vec![], (0.0, 10.0), 1.0, false));
         let ui = &mut self.rules_ui;
         let advanced = ui.advanced;
         let Some((_, Some(set))) = ui.draft.as_mut() else { return };
@@ -343,7 +344,7 @@ impl TileTool {
                 ui.show_area = !ui.show_area;
             }
 
-            let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced, unit };
+            let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced, unit, no_water };
             edited |= rule_fields("selected", r, &view);
         }
 
@@ -535,6 +536,9 @@ pub(crate) struct RuleView<'a> {
 
     /// The game's metres in a scene unit (`units.rs`): the rules keep the scene's units, the rows show the game's metres.
     pub unit: f32,
+
+    /// The rules found no water on the tile (`Tile::texture_rules_found_no_water`): the Water condition says so.
+    pub no_water: bool,
 }
 
 /// The tile's lowest and highest ground, metres (the database entry's heights), at least 10 m apart.
@@ -735,6 +739,16 @@ pub(crate) fn rule_fields(id: &str, r: &mut Rule, view: &RuleView) -> bool {
         edited |= condition_rows(r, &c, view.advanced, view.unit);
         let now = *range_of(r, c.key);
         *range_of(r, c.key) = if now == shown { kept } else { now.map(|g| scaled(&g, 1.0 / k)) };
+        if c.key == "water" && view.no_water && r.water.is_some_and(|w| w.hi.is_some()) {
+            gui::push_text_wrap_pos(0.0);
+            gui::text_colored(
+                theme::warning(),
+                "No water on this tile for the rules: no river, no lake's water plane, and no sea (not a coastal tile set: the game \
+                 leaves its ground under 0 m dry, though the viewport's sea covers it). Every place is endlessly far from water, so a \
+                 range with an upper end holds nowhere.",
+            );
+            gui::pop_text_wrap_pos();
+        }
     }
 
     gui::separator_text("Edges and ground");
