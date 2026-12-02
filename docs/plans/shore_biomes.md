@@ -208,6 +208,10 @@ with filters; full corpus runs only when the plan is done.
 - Checked in the editor on `sea_coast/2x2_bb_straight` (261 m of coastline): Rocky coast in two clusters with open beach between,
   Sandy beach's decals and sand, nothing laid outside the tile, off leaves nothing. Tests: the tracing (sides, closed islands, edge,
   stations), the presets' densities against the survey on a 1 km beach, the tile's coast on, saved, undone.
+- **After the user's look (2026-12-02)**: a coastal tile's land edges were traced as coast and painted (its heights the game's export,
+  every land edge brought down to 0 m). The sea is now ground 5 cm or more under its level (`SEA_MARGIN_M`): on the user's river
+  mouth, 774 m of coastline along its two banks instead of 1332 m along its edges too. The kit's cliff coasts (sea ground at 0 m) have
+  none so. `coast` (script) lists the traced lines.
 - Left: the map context check (the coast stops at the tile's edge; the neighbours' coasts are theirs); Thrones' coast keys unchecked
   against its kit; the kit's `beach01blend` (24 x 12 m, not square) is not laid (the sand rule does its blend).
 

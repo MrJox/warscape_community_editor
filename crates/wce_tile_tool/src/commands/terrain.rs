@@ -309,11 +309,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let t = d.tile();
                 return ok(match t.coast() {
                     None => format!("off (a sea tile: {})", t.is_sea_tile()),
-                    Some(c) => format!(
-                        "{c:?}; {:.0} m of coastline, {} thing(s)",
-                        t.coastline_length().unwrap_or(0.0),
-                        t.coast_item_count()
-                    ),
+                    Some(c) => {
+                        let lines = t.coastline_lines().iter().map(|(l, a, b)| format!("\n  {l:.0} m from ({:.1}, {:.1}) to ({:.1}, {:.1})", a[0], a[1], b[0], b[1])).collect::<String>();
+                        format!("{c:?}; {:.0} m of coastline, {} thing(s){lines}", t.coastline_length().unwrap_or(0.0), t.coast_item_count())
+                    }
                 });
             }
 
