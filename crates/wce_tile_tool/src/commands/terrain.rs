@@ -488,6 +488,15 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         }
     });
 
+    c.add("river_reverse", "river_reverse", "reverse the selected river's points: its first is its last (one undo entry)", |e, _| {
+        let sel = primary(e);
+        let (Some(d), Some(r)) = (document(e), sel) else { return fail("select a river") };
+        match d.flip_spline(r) {
+            Ok(()) => ok("reversed"),
+            Err(why) => fail(why),
+        }
+    });
+
     c.add(
         "river_ramp",
         "river_ramp <width|flow_speed|foam_amount|terrain_offset> <from point> <to point> <from value> <to value>",

@@ -572,13 +572,11 @@ impl FallsSpot {
     }
 }
 
-/// How far apart a falls' curtains are across the water, as a share of their width (the game's `campaign_vfx_waterfall` is some 6 m
-/// wide at scale 1: overlapping, so the water reads as one sheet), its pool's splashes (the same, of their 8 m), its mist's (its
-/// effect 15 m), the white water's below the pool and its foot's rocks (metres).
-const CURTAIN_WIDTH: f32 = 6.0;
-const CURTAIN_OVERLAP: f32 = 0.5;
-const FALLS_SPLASH_WIDTH: f32 = 8.0;
-const FALLS_SPLASH_OVERLAP: f32 = 0.6;
+/// How far apart a falls' curtains and its pool's splashes are across the water, a metre of their scale (metres): as the editor draws
+/// them, a curtain (`campaign_vfx_waterfall`) is a column some 1.3 m wide a unit of scale, a splash some 3.2 m; so they overlap into
+/// one sheet (at 6 m and 9.6 m apart at scale 2 they stood apart: user, 2026-12-02).
+const CURTAIN_STEP: f32 = 1.1;
+const FALLS_SPLASH_STEP: f32 = 2.5;
 const FALLS_MIST_STEP: f32 = 12.0;
 const WHITE_WATER_STEP: f32 = 7.0;
 const LIP_ROCK_STEP: f32 = 7.0;
@@ -630,13 +628,13 @@ pub fn falls_pieces(
         }
     };
 
-    for (k, off) in row(n(CURTAIN_WIDTH * scale * CURTAIN_OVERLAP)).enumerate() {
+    for (k, off) in row(n(CURTAIN_STEP * scale)).enumerate() {
         effect(pick(&keys.falls, k), place(0.5, off), f.lip, scale);
     }
 
     // The pool: two rows of splashes, the second between the first's, and its mist.
     let out_to = (drop * 0.3 + 1.0).min(f.reach() * 0.6);
-    let splash_step = FALLS_SPLASH_WIDTH * scale * FALLS_SPLASH_OVERLAP;
+    let splash_step = FALLS_SPLASH_STEP * scale;
     for (k, off) in row(n(splash_step)).enumerate() {
         effect(pick(&keys.falls_splash, k), place(out_to, off), f.foot, scale);
     }
@@ -2363,8 +2361,8 @@ mod tests {
         let f = FallsSpot { at: [50.0, 10.0], dir: [1.0, 0.0], width: 20.0, lip: 0.0, foot: -4.0 };
         let p = falls_pieces(&f, &keys, &|_, _| -6.0, &|_, _| false, 3);
         let curtains = p.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
-        // A 4 m drop: scale 2, a curtain every 6 m (half its 12 m) across 20 m.
-        assert_eq!(curtains.len(), 4, "overlapping across 20 m");
+        // A 4 m drop: scale 2, a curtain every 2.2 m across 20 m.
+        assert_eq!(curtains.len(), 10, "overlapping across 20 m");
         assert!(curtains.iter().all(|c| c.scale == 2.0), "bigger with the drop");
         assert!(curtains.iter().all(|c| c.y == 0.0 && (c.z - 10.0).abs() <= 10.0 && c.x > 50.0 && c.x < 51.0), "at the lip, across");
         // Turned so their fall (the effect's +z: the yaw takes it to (sin, cos)) runs downstream (+x).
@@ -2373,7 +2371,7 @@ mod tests {
             assert!((yaw.sin() - 1.0).abs() < 1e-4 && yaw.cos().abs() < 1e-4, "{}", c.yaw);
         }
         let splashes = p.falls.iter().filter(|q| q.key == "splash").collect::<Vec<_>>();
-        assert!(splashes.len() == 5 && splashes.iter().all(|s| s.y == -4.0 && s.x > 51.0), "two rows in the pool: {}", splashes.len());
+        assert!(splashes.len() == 7 && splashes.iter().all(|s| s.y == -4.0 && s.x > 51.0), "two rows in the pool: {}", splashes.len());
         assert!(p.falls.iter().any(|q| q.key == "mist") && p.falls.iter().any(|q| q.key == "white"), "mist and white water");
         let past = p.falls.iter().filter(|q| q.key == "white").map(|q| q.x).fold(f32::MAX, f32::min);
         assert!(splashes.iter().all(|s| s.x < past), "white water past the pool");

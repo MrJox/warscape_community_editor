@@ -222,8 +222,8 @@ with filters; full corpus runs only when the plan is done.
   curtain (gravity 150 to 200 for 2 s: gone under the ground at once); the user's look in game: usable at their size, several side by
   side across a wide river. No copy, nothing for the export to carry.
 - **The mark**: a river point's `wce_falls` (`river_files::FALLS_ATTR`, metres; 0 or missing: none). The water comes to the point at its
-  height (the lip) and leaves it that much lower (the foot), towards the river's lower end (`falls_downstream_forward`: a river whose
-  points run upstream drops on the segment before the point). The point's Inspector *Waterfall at this point* (drop, set when the drag
+  height (the lip) and leaves it that much lower (the foot), towards the river's last point: the game's water runs first to last
+  whatever the heights (by the lower end at first, it dropped upstream on the user's river, whose points rose). The point's Inspector *Waterfall at this point* (drop, set when the drag
   ends, one undo entry; the river's patch turned on); script `river_falls [<point> <drop>]`.
 - **One river, one file**: the game's river file is already a spline a segment (`SEGMENTED_SPLINE`), so the segment on the falls'
   downstream side starts (or ends) at the foot: no second spline, nothing for the links, Flip or the writer to learn. (The plan had two
@@ -245,7 +245,12 @@ with filters; full corpus runs only when the plan is done.
   (`enviro_vfx_mist_area_15m_light`) over the pool and `falls_rock_splash` (`campaign_vfx_watersplash_rocks`) on each foot rock; the
   fords' splash as white water just past the pool; no effect on a bank over its water. The river crossing: 10 curtains at scale 2,
   9 pool splashes, 5 rock splashes, 4 mists, 6 white water (15 effects before).
-- Left: the user's look in game again (the step between the segments, the new effects); bridges over a falls are not looked at.
+- The user's second look (2026-12-02): still dropping upstream, effects too far apart. The game's water runs from a river's first
+  point to its last whatever their heights (its ripples, the editor's arrows), and the user's river's points rose: the falls now drops
+  towards the last point always (Make downhill, with a falls, walks the points in order). As drawn, a curtain is a column some 1.3 m
+  wide a unit of scale and a splash some 3.2 m: now a curtain every 1.1 m and a splash every 2.5 m a unit of scale, one sheet. Script
+  `river_reverse` added (the harness's river reversed to run downhill).
+- Left: the user's look in game again; bridges over a falls are not looked at.
 
 ### 9. Docs and the corpus
 

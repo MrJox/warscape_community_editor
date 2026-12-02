@@ -795,13 +795,12 @@ impl Tile {
                 s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d
             };
 
-            // A falls: the segment on its downstream side starts (or ends, the points running upstream) at its foot, as the file has
-            // it; the ribbon has both the lip and the foot there (two samples at one place).
-            let forward = wce_tile::river_files::falls_downstream_forward(pts[0].y, pts[pts.len() - 1].y);
+            // A falls: the segment after it (towards the last point, the way the water runs) starts at its foot, as the file has it;
+            // the ribbon has both the lip and the foot there (two samples at one place).
             let mut samples = vec![];
             for i in 0..pts.len() - 1 {
                 let (a, b) = (&pts[i], &pts[i + 1]);
-                let (drop_a, drop_b) = if forward { (a.falls, 0.0) } else { (0.0, b.falls) };
+                let (drop_a, drop_b) = (a.falls, 0.0);
                 let chord = (b.x - a.x).hypot(b.z - a.z);
                 let n = ((chord / 2.0f64.max(a.width.min(b.width) * 0.2)).ceil() as i32).clamp(2, 40);
                 for k in (if i == 0 || a.falls > 0.0 { 0 } else { 1 })..=n {

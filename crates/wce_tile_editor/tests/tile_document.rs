@@ -4874,12 +4874,14 @@ fn a_rivers_waterfall_steps_its_water_and_file_lays_its_pieces_and_undoes() {
     assert_eq!(falls.len(), 1, "{falls:?}");
     assert!((falls[0].drop() - 3.0).abs() < 1e-6 && (falls[0].at[0] - 130.0).abs() < 1.0, "{falls:?}");
 
-    // The game's file: 3 m (6 scene units) between one segment's end and the next one's start (this river runs from its last point to
-    // its first, the ground rising along x: the segment before the point ends at the foot).
+    // Downstream: towards the last point (+x), the way the game's water runs, though the ground rises along x.
+    assert!(falls[0].dir[0] > 0.99, "{falls:?}");
+
+    // The game's file: the next segment starts 3 m (6 scene units) under the one before's end.
     let files = wce_tile::river_files::river_files(d.tile().tscene(), None, false);
     let text = String::from_utf8(files[0].1.clone()).unwrap();
     let ys = text.split(" y=\"").skip(1).map(|v| v.split('"').next().unwrap().parse::<f64>().unwrap()).collect::<Vec<_>>();
-    assert!(ys.len() >= 8 && ((ys[4] - ys[3]) - 6.0).abs() < 1e-3, "{ys:?}");
+    assert!(ys.len() >= 8 && ((ys[3] - ys[4]) - 6.0).abs() < 1e-3, "{ys:?}");
 
     // Its pieces: curtains across its water and its pool's splashes.
     d.tile_mut().finish_road_jobs();
