@@ -147,6 +147,20 @@ pub struct MapFacts {
     /// `_MAXIMUM_DISTANCE_HIGHER` 68: the captures' setting, `_MINIMUM_TILT_ANGLE` / `_MAXIMUM_TILT_ANGLE` 0.15 / 1.15 from straight down,
     /// docs/re/rome2_renderer.md "Campaign camera").
     pub campaign_camera_milli: Option<[u32; 4]>,
+
+    /// The campaign map's custom-mesh tiles' albedo (its normal map beside it, `_normal`): Rome 2's
+    /// `terrain/textures/campaign/cliff/0_su` (RenderDoc, captures A and F1: every `custom_geom_mat` draw, the cliffs' and the sea tiles'),
+    /// Attila's `campaign/default/rock_b/3_su`.
+    pub campaign_custom_albedo: &'static str,
+
+    /// The campaign map's custom-mesh tiles' height: scene units per unit of their model's y, in thousandths (Rome 2: 2000, RenderDoc F1,
+    /// the cliffs' instance rows scale y as x, which the shader's doubling makes twice x: a coast's cliff drops 51 m, from the land's LF
+    /// to the sea's bed; at 1 the cliffs stopped 25 m short and the far coasts showed the sky through the gap; Attila: 1000).
+    pub campaign_custom_y_milli: u32,
+
+    /// The campaign map draws its sea tiles in a sea pass of their own (`rigidterrain` `ps_sea_geom`, on the sea's LF: Attila); else they
+    /// are terrain as the rest (Rome 2: no `ps_sea_geom` in its packs) and the far ground runs on from the land to the sea's bed unbroken.
+    pub campaign_sea_pass: bool,
 }
 
 /// A pack in the priority order.
@@ -213,6 +227,9 @@ impl GameProfile {
             campaign_standard_banner: false,
             campaign_ship_scale_milli: 1000,
             campaign_camera_milli: None,
+            campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
+            campaign_custom_y_milli: 1000,
+            campaign_sea_pass: true,
         },
     };
 
@@ -304,6 +321,9 @@ impl GameProfile {
             campaign_standard_banner: true,
             campaign_ship_scale_milli: 450,
             campaign_camera_milli: Some([8000, 68000, 421, 1421]),
+            campaign_custom_albedo: "terrain/textures/campaign/cliff/0_su_diffuse.dds",
+            campaign_custom_y_milli: 2000,
+            campaign_sea_pass: false,
         },
     };
 
@@ -346,6 +366,9 @@ impl GameProfile {
             campaign_standard_banner: false,
             campaign_ship_scale_milli: 1000,
             campaign_camera_milli: None,
+            campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
+            campaign_custom_y_milli: 1000,
+            campaign_sea_pass: true,
         },
     };
 

@@ -703,8 +703,10 @@ pub fn load_custom_template(dir: &Path, look: &TerrainLook, files: Option<Arc<dy
     let (nx, nz) = (((ex + 2.0 * o) / step).round() as i32 + 1, ((ez + 2.0 * o) / step).round() as i32 + 1);
 
     let files = files.ok_or("no game files (the ground's textures)")?;
-    let albedo = if entry.kind() == "campaign" && files.exists(super::custom_mesh::CAMPAIGN_CLIFF_ALBEDO) {
-        super::custom_mesh::CAMPAIGN_CLIFF_ALBEDO.to_owned()
+    // A campaign map's: its game's (`MapFacts::campaign_custom_albedo`).
+    let campaign_albedo = files.game().map_or(super::custom_mesh::CAMPAIGN_CLIFF_ALBEDO, |g| g.map.campaign_custom_albedo);
+    let albedo = if entry.kind() == "campaign" && files.exists(campaign_albedo) {
+        campaign_albedo.to_owned()
     } else {
         super::custom_mesh::albedo(super::custom_mesh::CLIFF_TEXTURE, &look.climate, files.as_ref())
     };
@@ -724,6 +726,11 @@ pub fn load_custom_template(dir: &Path, look: &TerrainLook, files: Option<Arc<dy
             super::custom_mesh::from_model(&bytes, albedo, next_id(&MATERIAL_IDS), ez as f32)
                 .map_err(|e| format!("{}: {e}", model.display()))?
         }
+    };
+    // A campaign map's at its game's height (`MapFacts::campaign_custom_y_milli`).
+    let mesh = match files.game().filter(|_| entry.kind() == "campaign") {
+        Some(g) => mesh.with_y_scale(wce_scene::render_scene::CUSTOM_TERRAIN_Y * g.map.campaign_custom_y_milli as f32 / 1000.0),
+        None => mesh,
     };
     let height = |_: f64, _: f64| 0.0f32;
     let own = Grid::sample(nx, nz, -o, -o, step, &height);
