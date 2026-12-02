@@ -112,8 +112,8 @@ whole-frame reader).
 - **Brightness:** with the game's clouds A's HDR scene is 1.15 of the game's on land, 1.3 on the open sea before these fixes; the
   final image within 3 - 13 % on the sea, the forests and the clouds, but one land patch south-east of Rome 34 % brighter. The G-buffer's
   gloss (`gbuffer_channel_1.w`) is 0 in the editor where the game has 20 (ground) and 70 (forests).
-- **Fog of war:** figures inside it are drawn (the game hides what the player does not see); the shroud's clouds over the unexplored
-  land a little lighter than the game's.
+- **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
+  of Rome's characters on Rome 2 (`visible: 0 characters'`); the texture still matched the game's 98.5 %.
 - **The coast past the rings:** north of Corsica (F1) the ground stands as land with a stepped edge where the game is under clouds;
   not explained (the coast cells of land tiles are not it).
 - **Settlements:** Neapolis at F1 a dark blob; the sprawl's ground decals not compared; the slots' turns as Attila's (DEVIATION).
@@ -170,3 +170,6 @@ whole-frame reader).
   555.09: every border curve was 0.01 - 3.6 off, now A's 1114 exact. Rome 2 draws every faction's trade routes, yellow when the
   player's, red at war, else white (A, F1, L1, W exact; docs/formats/campaign_borders.md); `MapFacts::campaign_all_trade_routes`. The
   long red sea border across the Tyrrhenian (game A, top left) is drawn. `scripts/re/rd_draw_vertices.py`, `trade_routes_check`.
+- **Figures in the fog (2026-12-02):** with the fog of war on, a character the player does not see (its point outside the fog's
+  visible bitmap) is not drawn, the player's own always (A, F1: the armies under the clouds gone). Attila's figures too (its game
+  hides them the same way).

@@ -11,6 +11,7 @@ use wce_scene::render_scene::{CampaignLines, DocumentId, OverlayCurve, OverlayLi
 use wce_terrain_io::attila::borders::BorderCurve;
 use wce_terrain_io::attila::diplomacy::FactionInfo;
 use wce_terrain_io::attila::overlay::CampaignOverlay;
+use wce_terrain_io::attila::shroud::CampaignShroud;
 
 /// The game's constants (RenderDoc, camp_attila and camp_rome2; docs/formats/campaign_borders.md): a border's half width and start /
 /// end fade lengths, a trade route's half width (its colour [`RouteClass::rgb`]: Attila's are all the player's own).
@@ -20,10 +21,7 @@ const ROUTE_HALF_WIDTH: f32 = 0.05;
 
 /// What a worker read: the map's factions, the default, the overlay for the faction asked for, and its fog of war at the start when
 /// asked (`fog_on`).
-type Read = (
-    DocumentId,
-    Result<(Vec<FactionInfo>, Option<String>, CampaignOverlay, Option<wce_terrain_io::attila::shroud::CampaignShroud>), String>,
-);
+type Read = (DocumentId, Result<(Vec<FactionInfo>, Option<String>, CampaignOverlay, Option<CampaignShroud>), String>);
 
 #[derive(Default)]
 pub(crate) struct CampaignLinesView {
@@ -34,6 +32,9 @@ pub(crate) struct CampaignLinesView {
 
     /// The faction's fog of war at the start, when it is shown (the Terrain panel's switch); none: revealed.
     pub fog: Option<Arc<wce_scene::render_scene::ShroudMap>>,
+
+    /// The fog's read without its texture: what the faction sees ([`CampaignShroud::sees`]: the start's figures it hides).
+    pub sight: Option<Arc<CampaignShroud>>,
 
     /// The Terrain panel's switch: the faction's fog of war at the start (docs/formats/campaign_shroud.md), else revealed (decision 2).
     pub fog_on: bool,
@@ -114,18 +115,17 @@ impl CampaignLinesView {
                 self.next_id += 1;
                 e.scene.campaign_lines = Some(Arc::new(scene_lines(&o, map, self.next_id)));
                 // The fog of war: the game's texture (row 0 south), into the scene's shroud.
-                self.fog = fog.map(|f| {
+                self.sight = None;
+                self.fog = fog.map(|mut f| {
                     log::info(format!(
                         "terrain: the fog of war at the start for {}{}",
                         f.faction,
                         if f.notes.is_empty() { String::new() } else { format!(" ({})", f.notes.join("; ")) }
                     ));
-                    Arc::new(wce_scene::render_scene::ShroudMap {
-                        id: self.next_id,
-                        width: f.width as u32,
-                        height: f.height as u32,
-                        pixels: f.pixels,
-                    })
+                    let pixels = std::mem::take(&mut f.pixels);
+                    let (width, height) = (f.width as u32, f.height as u32);
+                    self.sight = Some(Arc::new(f));
+                    Arc::new(wce_scene::render_scene::ShroudMap { id: self.next_id, width, height, pixels })
                 });
                 if let Some(s) = e.scene.campaign_shroud.as_mut() {
                     s.fog.clone_from(&self.fog);
@@ -139,6 +139,7 @@ impl CampaignLinesView {
     pub fn clear(&mut self, e: &mut Editor) {
         e.scene.campaign_lines = None;
         self.shown = None;
+        self.sight = None;
         self.rx = None;
     }
 }
