@@ -1382,11 +1382,17 @@ impl Renderer {
     /// A target of the last frame, for comparing with a capture's: `hdr`, the lit HDR image before the tone map (the light
     /// accumulation: the lighting, the water, the fog, the shroud and the effects added; RGBA half floats), or `zw`, the scene's depth
     /// as the passes read it without MSAA (channel 4's z / w as f32; with MSAA none: the depth lives in the D24S8, which doesn't copy
-    /// out). Width, height, the bytes a texel and the texels row by row.
+    /// out), or `g0` / `g1` / `g2`, the G-buffer's first three channels without MSAA. Width, height, the bytes a texel and the texels
+    /// row by row.
     pub fn read_target(&self, which: &str) -> Option<(u32, u32, u32, Vec<u8>)> {
         let (src, format, bytes) = match which {
             "hdr" => (self.gbuffer.hdr.tex.clone()?, DXGI_FORMAT_R16G16B16A16_FLOAT, 8u32),
             "zw" if self.gbuffer.ms.is_none() => (self.gbuffer.channels[3].tex.clone()?, DXGI_FORMAT_R32_FLOAT, 4),
+            // The G-buffer's first three channels (normal and gloss, sqrt albedo, specular), without MSAA only.
+            "g0" | "g1" | "g2" if self.gbuffer.ms.is_none() => {
+                let i = usize::from(which.as_bytes()[1] - b'0');
+                (self.gbuffer.channels[i].tex.clone()?, DXGI_FORMAT_R8G8B8A8_UNORM, 4)
+            }
             _ => return None,
         };
         let (w, h) = (self.gbuffer.w, self.gbuffer.h);

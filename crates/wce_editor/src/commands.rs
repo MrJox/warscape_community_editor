@@ -1076,21 +1076,21 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     c.add(
         "luma",
         "luma",
-        "log the auto exposure's black and white points as the GPU last computed them (the game's: its 1x1 points target)",
+        "log the auto exposure's black and white points as the GPU last computed them (the game's: its 1x1 points target), and the whole target as read back",
         |e, _| {
             let Some(r) = e.renderer() else { return fail("no renderer") };
-            ok(format!("luma black {} white {}", r.luma_black(), r.luma_white()))
+            ok(format!("luma black {} white {} (target {:?})", r.luma_black(), r.luma_white(), r.points_readback().0))
         },
     );
 
     c.add(
         "hdr_dump",
-        "hdr_dump <file> [hdr|zw]",
+        "hdr_dump <file> [hdr|zw|g0|g1|g2]",
         "test: write a target of the last frame (`Renderer::read_target`; default the lit HDR image before the tone map): \"WCEHDR\", u32 \
          width and height (and with `zw` the bytes a texel, 4), then the texels row by row (HDR: RGBA half floats; zw, without \
-         MSAA only: f32 z / w)",
+         MSAA only: f32 z / w; g0 / g1 / g2, without MSAA only: the G-buffer's channels, RGBA8)",
         |e, a| {
-            let Some(path) = a.first() else { return fail("usage: hdr_dump <file> [hdr|zw]") };
+            let Some(path) = a.first() else { return fail("usage: hdr_dump <file> [hdr|zw|g0|g1|g2]") };
             let which = a.get(1).map_or("hdr", String::as_str);
             let Some(r) = e.renderer() else { return fail("no renderer") };
             let Some((w, h, bytes, px)) = r.read_target(which) else { return fail(format!("no {which} target to read")) };
