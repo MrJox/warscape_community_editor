@@ -2,6 +2,24 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [0.1.2] - 2026-12-02
+
+### Changed
+
+- **Cameras per tool**: each tool keeps its own camera mode and options; the campaign map's ground clearance no longer carries into the other tools.
+- **Assets panel**: starts hidden; View > Assets shows it.
+- **Import height map**: the Gaea / World Machine option is a checkbox of its own, on by default.
+
+### Fixed
+
+- **AI hint lines**: fort approaches, deployment lines and the other line types are saved open again; only the area types are closed, as in CA's tiles.
+- **Biome lag**: an edit away from a biome area no longer makes every area's trees, undergrowth and rocks again.
+- **Rome II exports**: an edited tile's ground is drawn in the game, no longer leaving its buildings over nothing.
+- **Imported height maps**: a picture's top edge is the tile's north, as Gaea and World Machine draw it; they came in mirrored.
+- **Texture rules**: the sea goes by the tile's coastal set, and the Water condition says when the tile has no water.
+- **Rome II warnings**: no more "not found in any pack" for snow normals and campaign tree shaders Rome II doesn't have.
+- **Flatpak build**: the build that failed for 0.1.1.
+
 ## [0.1.1] - 2026-11-30
 
 ### Added
