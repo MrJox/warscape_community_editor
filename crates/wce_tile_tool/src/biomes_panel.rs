@@ -124,9 +124,11 @@ impl TileTool {
 
         let sets = self.vegetation_sets(e);
         let swatches = self.ground_swatches(e);
-        let (groups, heights) =
-            document(e).map(|d| (d.texture_group_slots(), crate::texture_rules_panel::tile_heights(d))).unwrap_or((vec![], (0.0, 10.0)));
-        let view = RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced, unit: self.scene_unit };
+        let (groups, heights, no_water) = document(e)
+            .map(|d| (d.texture_group_slots(), crate::texture_rules_panel::tile_heights(d), d.tile().texture_rules_found_no_water()))
+            .unwrap_or((vec![], (0.0, 10.0), false));
+        let view =
+            RuleView { groups: &groups, swatches: &swatches, heights, advanced: self.biomes.advanced, unit: self.scene_unit, no_water };
         let changed = self.biome_fields(e, &mut draft, &sets, &view);
         if changed {
             self.biomes.draft = Some(draft.clone());

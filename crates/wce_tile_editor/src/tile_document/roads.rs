@@ -590,14 +590,14 @@ impl Tile {
         Plan { line, at_point, heights, gaps: p.gaps, fords: p.fords, decks: p.decks, widths }
     }
 
-    /// The highest water surface over a point (world units), if any: a river, a lake's water plane, the sea in a tile of the sea's sets. It
+    /// The highest water surface over a point (world units), if any: a river, a lake's water plane, the sea in a tile of a coastal set. It
     /// goes over the tile's rivers and planes: not for every frame.
     pub fn water_level(&self, x: f32, z: f32) -> Option<f32> {
         self.water_map().level(f64::from(x), f64::from(z)).map(|y| y as f32)
     }
 
     /// The tile's water, as a road crossing it finds it (world metres): its rivers' ribbons as they are drawn, its lakes' water planes, and
-    /// the sea at 0 m in a tile of the sea's sets (`sea`, `sea_coast`, `sea_coast_landing`, `river_mouth`: docs/re/water.md).
+    /// the sea at 0 m in a tile of a coastal set (`has_sea`: `sea*`, `river_mouth*`, the ports; docs/re/water.md).
     pub(super) fn water_map(&self) -> WaterMap {
         let rivers =
             self.river_ribbons().into_iter().map(|(_, samples)| samples.iter().map(|s| [s.x, s.z, s.y, s.width * 0.5]).collect()).collect();
@@ -618,10 +618,9 @@ impl Tile {
             })
             .collect();
 
-        let dir = self.project.dir.to_string_lossy().replace('\\', "/").to_lowercase();
-        let set = dir.split("/battle/").nth(1).and_then(|r| r.split('/').next()).unwrap_or_default().to_owned();
-        let sea = matches!(set.as_str(), "sea" | "sea_coast" | "sea_coast_landing" | "river_mouth");
-        WaterMap { rivers, planes, sea }
+        // The sea where the game draws one (`has_sea`, as the minimap and the radar): by the tile's location, not its folder (a project's
+        // folder need not hold its set), the ports' sets among them.
+        WaterMap { rivers, planes, sea: self.has_sea() }
     }
 
     /// Starts making the roads' layers off the editor's thread (`road_terrain`): on copies of the stacks (their samples shared, cheap),
