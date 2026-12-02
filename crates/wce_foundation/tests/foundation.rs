@@ -77,6 +77,26 @@ fn settings_file() {
 }
 
 #[test]
+fn each_tool_keeps_its_own_camera() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    // A file of before: one camera for every tool, read no more.
+    std::fs::write(paths.settings_file(), "[camera]\nground_clearance = 9.0\n").unwrap();
+    let mut settings = Settings::load(paths.clone());
+    assert!(settings.cameras.is_empty());
+
+    let campaign = wce_foundation::settings::CameraSettings { ground_clearance: 40.0, mode: "total_war".to_owned(), ..Default::default() };
+    settings.cameras.insert("terrain".to_owned(), campaign.clone());
+    settings.save().unwrap();
+    let text = std::fs::read_to_string(paths.settings_file()).unwrap();
+    assert!(text.contains("[cameras.terrain]") && !text.contains("[camera]"), "{text}");
+
+    let loaded = Settings::load(paths.clone());
+    assert_eq!(loaded.cameras.get("terrain"), Some(&campaign));
+    assert_eq!(loaded.cameras.get("unit"), None);
+}
+
+#[test]
 fn assembly_kits() {
     let dir = tempfile::tempdir().unwrap();
     let make = |name: &str| {
