@@ -261,6 +261,27 @@ impl CampaignCatalog {
             .collect()
     }
 
+    /// An army's standard, as Rome 2's campaign draws it (RenderDoc, captures A, C, F1, S, W, L1: every piece unturned and unscaled, its
+    /// instance at the standard's point plus the piece's pivot): the pole, the general's straps, the crossbar and the top (`_general` on
+    /// land, `_generic` at sea: A's army in Rome, whose general is not the faction leader, has the general's, the army at sea the other),
+    /// each the faction's skin's model, else the default skin's, with how far over the pole's foot its pivot's origin is (world units;
+    /// the same at sea and on land). The wind-blown cloth over the crossbar (`army_banner_flag_<weight>`, a `TextureComboVertexWind`
+    /// material, at the crossbar's height) is not drawn: DEVIATION, no such material yet.
+    pub fn standard(&self, faction: &str, at_sea: bool, exists: &dyn Fn(&str) -> bool) -> Vec<(String, f32)> {
+        let skin = self.skins.get(faction).map_or("default", String::as_str);
+        let top = if at_sea { ("army_banner_standard_top_generic", 0.738) } else { ("army_banner_standard_top_general", 0.634) };
+        [("army_banner_flagpole", 0.0), ("army_banner_general_straps", 0.538), ("army_banner_flagpole_crossbar", 0.538), top]
+            .iter()
+            .filter_map(|(name, rise)| {
+                [skin, "default"]
+                    .iter()
+                    .map(|s| format!("ui/3dui/models/{s}/{name}.rigid_model_v2"))
+                    .find(|p| exists(p))
+                    .map(|p| (p, *rise))
+            })
+            .collect()
+    }
+
     /// The factions' keys (`factions`).
     pub fn faction_keys(&self) -> impl Iterator<Item = &str> {
         self.subcultures.keys().map(String::as_str)

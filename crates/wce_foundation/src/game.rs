@@ -133,6 +133,14 @@ pub struct MapFacts {
     /// The campaign map draws every faction's trade routes, coloured by what they are to the player (Rome 2: RenderDoc, the Etruscan
     /// League's and Egypt's routes with Rome chosen); else only the player's (Attila).
     pub campaign_all_trade_routes: bool,
+
+    /// An army's banner on the campaign map is the battle-style standard, at the army's own point, unscaled, and armies at sea carry
+    /// it too (Rome 2: RenderDoc, capture A); else the campaign flagpole and the emblem's decorator, beside the army (Attila).
+    pub campaign_standard_banner: bool,
+
+    /// The campaign map's ships (fleets, armies' transports) are drawn at this scale, in thousandths (Rome 2: 0.45, RenderDoc, every
+    /// skinned instance at the sea's level in captures A, S and L1; Attila: 1).
+    pub campaign_ship_scale_milli: u32,
 }
 
 /// A pack in the priority order.
@@ -196,6 +204,8 @@ impl GameProfile {
             kit_terry: true,
             campaign_fov_mrad: 1400,
             campaign_all_trade_routes: false,
+            campaign_standard_banner: false,
+            campaign_ship_scale_milli: 1000,
         },
     };
 
@@ -284,6 +294,8 @@ impl GameProfile {
             kit_terry: false,
             campaign_fov_mrad: 1200,
             campaign_all_trade_routes: true,
+            campaign_standard_banner: true,
+            campaign_ship_scale_milli: 450,
         },
     };
 
@@ -323,6 +335,8 @@ impl GameProfile {
             kit_terry: true,
             campaign_fov_mrad: 1400,
             campaign_all_trade_routes: false,
+            campaign_standard_banner: false,
+            campaign_ship_scale_milli: 1000,
         },
     };
 

@@ -130,11 +130,8 @@ reader).
   right), but another layout. The editor draws the brown `slot_town_underlay` (paving, gardens, the plaza circle) over a wide
   footprint south-east of the town; the game's town is more compact, its plaza about 70 pixels further north, its paving grey (the
   grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION).
-- **Army banners:** Rome 2's are the battle-style standard, five pieces at the army's own point, unscaled (capture A, an army at sea
-  and one near Velathri: `army_banner_flagpole` +0.90 over the ground, `army_banner_general_straps` x 2 at +-0.387 and +2.14,
-  `army_banner_flagpole_crossbar` +2.64, `army_banner_standard_top_generic` / `_general` +3.16 / +3.21) and a wind-animated cloth
-  (`army_banner_flag_*`, `TextureComboVertexWind`, drawn by another shader: not traced). The editor draws Attila's flagpole and
-  decorator, offset and scaled 0.65, and none on an army at sea (Rome 2 draws it there too).
+- **Army banners' cloth:** the standard's wind-blown flag (`army_banner_flag_<weight>`, `TextureComboVertexWind`, no textures of its
+  own: the faction's flag, 3456 indices at the crossbar's height) is not drawn; the rest of the standard is (Progress).
 - **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
   the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426
   draws at A, its normals from a runtime cache), the camera limits (Rome 2's tilt follows the zoom: C 31.9, A 35.6, F1 49.9 degrees).
@@ -200,3 +197,11 @@ reader).
   slopes, without the map's relief (A: the game's G-buffer normals show the ridges and valleys, the editor's only the tiles' detail).
   Now put together at their second mip (4064 x 2882), G turned (the chunks' z is south minus north: it followed the LF's slopes by
   -0.51, now +0.51; x +0.46). The map context also looked for the file under the list's label (`main_rome_map (game files)`).
+- **Army standards and ships (2026-12-02):** Rome 2's army banner is its standard (`MapFacts::campaign_standard_banner`): the pole, the
+  general's straps, the crossbar and the top, unturned and unscaled, each instance at the standard's point plus the piece's pivot
+  (captures A, C, F1, S, W, L1: six armies). On land at Attila's banner point (0.403 west, 0.128 south of the army), the pole's foot
+  0.437 over the army's ground (the general's instance stands about 0.90 over its ground: through A's camera its feet are 30 pixels under
+  that point); at sea on the army's own point, the pole's foot 0.137 under the transport, and armies at sea carry it too. The top is
+  `_general` on land, `_generic` at sea (A's army in Rome is not the faction leader's and has the general's top). The campaign's ships
+  are drawn at 0.45 (`campaign_ship_scale_milli`: every skinned instance at the sea's level in A, S and L1); the editor drew them at 1,
+  twice the game's size. At A the standards' crossbars and tops now stand where the game's do.
