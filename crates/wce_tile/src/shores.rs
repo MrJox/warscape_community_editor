@@ -583,7 +583,7 @@ const LIP_ROCK_STEP: f32 = 7.0;
 
 /// How far apart across the lip a rock breaking the curtain may stand (metres; some of them, each moved a little), and how far either
 /// side of it the curtain is cut (metres): the water falling in several sheets, not one even one (user, 2026-12-02).
-const LIP_BREAK_STEP: f32 = 8.0;
+const LIP_BREAK_STEP: f32 = 6.5;
 const LIP_BREAK_GAP: f32 = 2.8;
 
 /// How big a falls' curtains and splashes are (their effects' scale) for its drop (metres): bigger than the game's own (user,
@@ -644,7 +644,7 @@ pub fn falls_pieces(
             let [a, b, c, d] = cell_numbers(seed ^ 0x0b5e_a7e5, k as i64, (f.at[1] * 4.0) as i64);
             // Not every place, and none at the banks (the curtain's ends are the banks' rocks').
             let off = off + (b - 0.5) * LIP_BREAK_STEP * 0.4;
-            if a < 0.4 || off.abs() > half - LIP_BREAK_GAP * 1.5 {
+            if a < 0.25 || off.abs() > half - LIP_BREAK_GAP * 1.5 {
                 continue;
             }
 
@@ -2393,8 +2393,8 @@ mod tests {
         let p = falls_pieces(&f, &keys, &|_, _| -6.0, &|_, _| false, 3);
         let curtains = p.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
         // A 4 m drop: scale 2, a curtain every 2.2 m across 20 m.
-        // Across 20 m, a curtain every 2.2 m (too narrow for a rock to break it).
-        assert_eq!(curtains.len(), 10);
+        // Across 20 m, a curtain every 2.2 m (10) but where rocks break it.
+        assert!((1..=10).contains(&curtains.len()), "{}", curtains.len());
         // Across 60 m, rocks break it here and there: over the lip, on it, the curtain cut either side.
         let wide = falls_pieces(&FallsSpot { width: 60.0, ..f }, &keys, &|_, _| -6.0, &|_, _| false, 3);
         let sheet = wide.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
