@@ -17,6 +17,8 @@ pub(crate) struct HeightImportDialog {
     low: f32,
     high: f32,
     add: bool,
+    /// The picture's rows as height_map_0.png stores them (from the south edge up), not as a map (top row north).
+    stored: bool,
     error: String,
 }
 
@@ -24,7 +26,7 @@ impl TileTool {
     /// Opens the dialog on the next frame, black and white at the tile's lowest and highest heights now.
     pub fn open_height_import_dialog(&mut self, e: &mut Editor) {
         let (low, high) = document(e).and_then(|d: &mut TileDocument| d.height_span()).unwrap_or((0.0, 50.0));
-        self.height_import = Some(HeightImportDialog { path: String::new(), low, high, add: false, error: String::new() });
+        self.height_import = Some(HeightImportDialog { path: String::new(), low, high, add: false, stored: false, error: String::new() });
         self.height_import_open = true;
     }
 
@@ -45,8 +47,8 @@ impl TileTool {
         };
 
         gui::text_wrapped(
-            "A picture's brightness as the tile's heights, stretched over the whole height map (the tile with its border, as height_map_0.png: an \\
-             edited copy of it comes back where it was). Grey or colour PNG, 8 or 16 bit, or DDS.",
+            "A picture's brightness as the tile's heights, stretched over the whole height map (the tile with its border), its top edge the \
+             tile's north as the top view shows it (as Gaea and World Machine draw theirs). Grey or colour PNG, 8 or 16 bit, or DDS.",
         );
         gui::set_next_item_width(360.0);
         gui::input_text("##heightfile", Some("picture"), &mut d.path, 1024, 0);
@@ -90,6 +92,15 @@ impl TileTool {
             gui::set_tooltip("Off: the picture's heights replace the tile's. On: they are added to them (black and white as offsets).");
         }
 
+        gui::checkbox("rows as height_map_0.png", &mut d.stored);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "Off: the picture is a map, its top edge the tile's north (Gaea, World Machine, any picture drawn as seen from above). On: \
+                 its rows as a tile's height_map_0.png stores them, from the south edge up (an edited copy of a tile's own height map \
+                 comes back where it was).",
+            );
+        }
+
         if !d.error.is_empty() {
             gui::text_colored(theme::warning(), &d.error);
         }
@@ -104,7 +115,7 @@ impl TileTool {
         if import {
             let result = document(e)
                 .ok_or_else(|| "no tile open".to_owned())
-                .and_then(|t| t.import_height_map(Path::new(&d.path), d.low, d.high, d.add));
+                .and_then(|t| t.import_height_map(Path::new(&d.path), d.low, d.high, d.add, !d.stored));
             match result {
                 Ok(n) => {
                     e.status(&format!("height map imported: {n} samples changed (one undo step)"), false);

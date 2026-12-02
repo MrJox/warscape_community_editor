@@ -445,15 +445,17 @@ impl Tile {
     }
 
     /// The heights from a picture (`BrushImage`: grey or colour PNG, 8 or 16 bit, or DDS; its brightness 0..1) stretched over the whole height
-    /// map (the bordered tile, `height_map_0.png`'s layout: an edited copy of it comes back where it was): black at `low_m`, white at
-    /// `high_m` (metres as the editor shows them), replacing the heights or added to them. The landscape instances move with the ground. One
-    /// undo entry; returns the samples changed.
+    /// map (the bordered tile): black at `low_m`, white at `high_m` (metres as the editor shows them), replacing the heights or added to
+    /// them. `north_up`: the picture is a map, its top row the tile's north edge (+z), as Gaea and World Machine show and write theirs;
+    /// else `height_map_0.png`'s own layout, its rows running along +z from the south edge (an edited copy of it comes back where it was).
+    /// The landscape instances move with the ground. One undo entry; returns the samples changed.
     pub(crate) fn import_heights(
         &mut self,
         image: &wce_tile::brush_image::BrushImage,
         low_m: f32,
         high_m: f32,
         add: bool,
+        north_up: bool,
     ) -> Result<(usize, Vec<Follow>), String> {
         let unit = self.project.unit_scale;
         let cands = self.ground_followers(None);
@@ -464,7 +466,8 @@ impl Tile {
         let mut changed = 0;
         for y in 0..h {
             for x in 0..w {
-                let g = image.sample((f64::from(x) + 0.5) / f64::from(w), (f64::from(y) + 0.5) / f64::from(h));
+                let v = (f64::from(y) + 0.5) / f64::from(h);
+                let g = image.sample((f64::from(x) + 0.5) / f64::from(w), if north_up { 1.0 - v } else { v });
                 let m = (f64::from(low_m) + g * f64::from(high_m - low_m)) * unit;
                 let target = if add { hf.metres(x, y) + m } else { m };
                 if (target - hf.metres(x, y)).abs() > 1e-9 {

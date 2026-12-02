@@ -399,7 +399,7 @@ impl TileDocument {
     /// The tile has no height map.
     pub fn import_height_image(&mut self, image: &wce_tile::brush_image::BrushImage, low_m: f32, high_m: f32) -> Result<usize, String> {
         self.end_stroke();
-        let (changed, moved) = self.tile_mut().import_heights(image, low_m, high_m, false)?;
+        let (changed, moved) = self.tile_mut().import_heights(image, low_m, high_m, false, false)?;
         if changed == 0 && moved.is_empty() {
             return Ok(0);
         }

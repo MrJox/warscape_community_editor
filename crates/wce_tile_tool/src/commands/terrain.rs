@@ -815,14 +815,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "import_heights",
-        "import_heights <picture> <black m> <white m> [add]",
-        "a picture's brightness as the tile's heights over the whole height map, replacing them (or added); one undo entry",
+        "import_heights <picture> <black m> <white m> [add] [stored]",
+        "a picture's brightness as the tile's heights over the whole height map, replacing them (or added); its top row the north \
+         edge, as a map (stored: height_map_0.png's rows, from the south); one undo entry",
         |e, a| {
             let parsed = (a.len() >= 3).then(|| Some((number(&a[1])?, number(&a[2])?))).flatten();
             let (Some(d), Some((lo, hi))) = (document(e), parsed) else {
-                return fail("usage: import_heights <picture> <black m> <white m> [add]");
+                return fail("usage: import_heights <picture> <black m> <white m> [add] [stored]");
             };
-            match d.import_height_map(Path::new(&a[0]), lo, hi, a.get(3).is_some_and(|x| x == "add")) {
+            let flag = |f: &str| a.iter().skip(3).any(|x| x == f);
+            match d.import_height_map(Path::new(&a[0]), lo, hi, flag("add"), !flag("stored")) {
                 Ok(n) => ok(format!("{n} samples changed")),
                 Err(why) => fail(why),
             }
