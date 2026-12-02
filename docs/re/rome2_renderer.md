@@ -182,6 +182,26 @@ HDR target), with the planar reflection `s_terrain_reflection` (the mirrored sky
 `t_low_res_height_map`, `vs_height_map_cb`); `vs_height_map_cb` keeps the LF / HF scales and offset, so the renderer's LF scale 0 leaves
 the ribbon at its mesh height (+ 0.4, the shader's).
 
+## Campaign camera
+
+Rome 2's campaign camera has no `campaign_variables` rows: its limits are the DLL's tweakables (`CampaignCamera.cpp`, registered in
+static initialisers at RVA 0x32170 .. 0x32490, each value 0x48 into its object; Ghidra project `rome2`): `CAMPAIGN_CAMERA_FOV` 1.2,
+`_MINIMUM_DISTANCE` 8, `_MAXIMUM_DISTANCE` 50 (`_LOWER` 50, `_HIGHER` 68, by the option "campaign camera can go up even more"),
+`_MINIMUM_TILT_ANGLE` 0.15 and `_MAXIMUM_TILT_ANGLE` 1.15 ("relative to -y": from straight down), `_HEIGHTMAP_ENABLED`. Campaign scripts
+can change the tilt and distance (`SetCameraMaxTiltAngle`, `SetCameraMinDistance`); the vanilla ones only zoom (`SetCameraZoom`).
+
+The eye (fn 0x107979f0): one zoom fraction f couples the tilt and the distance, tilt t = MIN_TILT + f (MAX_TILT - MIN_TILT) from straight
+down, distance d = MAX_DIST + f (MIN_DIST - MAX_DIST); the target moves forward 4 f; the eye is the target - sin t d along the heading
+and cos t d up. With `CAMPAIGN_CAMERA_HEIGHTMAP_ENABLED` and the map's `camera_heightmap.png` (fn 0x10799ab0: 8-bit, over the map's world
+rectangle), its value (bilinear, times a scale of the map's) is added to the eye's height (fn 0x10799790). A helper on f (fn 0x116c4710,
+shared by many callers) was not identified.
+
+Against the captures (MAX_DIST 68, no heightmap): F1's distance to the sea's level 35.04 (35.06 by the rule at its tilt), E's 24.02
+(24.02), A's 19.19 (20.07), S's 14.26 (15.1), C's 11.55 (16.15: C, fully zoomed in over Rome, fits no reading tried; the heightmap and
+the forward move change it). The editor gives Rome 2 the distances 8 .. 68 and the tilts as limits (`MapFacts::campaign_camera_milli`),
+not the coupling. Open: whether Attila's `camera_minimum_tilt_angle` / `_maximum_` (0.35 / 1.15) are from straight down as Rome 2's
+(the editor reads them as below the horizon).
+
 ## Not drawn yet
 
 - The effects' other views and classes. The billboards are simulated and drawn (docs/re/rome2_vfx.md, `vfx_rome2`) in the DeferredAlpha

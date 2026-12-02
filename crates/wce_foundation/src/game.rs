@@ -141,6 +141,12 @@ pub struct MapFacts {
     /// The campaign map's ships (fleets, armies' transports) are drawn at this scale, in thousandths (Rome 2: 0.45, RenderDoc, every
     /// skinned instance at the sea's level in captures A, S and L1; Attila: 1).
     pub campaign_ship_scale_milli: u32,
+
+    /// The campaign camera's limits when the game's `campaign_variables` have none, in thousandths: distance (world units) in, out, tilt
+    /// below the horizon (radians) least, most. Rome 2's are its DLL's tweakables (`CAMPAIGN_CAMERA_MINIMUM_DISTANCE` 8,
+    /// `_MAXIMUM_DISTANCE_HIGHER` 68: the captures' setting, `_MINIMUM_TILT_ANGLE` / `_MAXIMUM_TILT_ANGLE` 0.15 / 1.15 from straight down,
+    /// docs/re/rome2_renderer.md "Campaign camera").
+    pub campaign_camera_milli: Option<[u32; 4]>,
 }
 
 /// A pack in the priority order.
@@ -206,6 +212,7 @@ impl GameProfile {
             campaign_all_trade_routes: false,
             campaign_standard_banner: false,
             campaign_ship_scale_milli: 1000,
+            campaign_camera_milli: None,
         },
     };
 
@@ -296,6 +303,7 @@ impl GameProfile {
             campaign_all_trade_routes: true,
             campaign_standard_banner: true,
             campaign_ship_scale_milli: 450,
+            campaign_camera_milli: Some([8000, 68000, 421, 1421]),
         },
     };
 
@@ -337,6 +345,7 @@ impl GameProfile {
             campaign_all_trade_routes: false,
             campaign_standard_banner: false,
             campaign_ship_scale_milli: 1000,
+            campaign_camera_milli: None,
         },
     };
 

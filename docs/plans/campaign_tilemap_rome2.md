@@ -149,10 +149,8 @@ reader).
 - **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
   the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426
   draws at A, its normals from a runtime cache).
-- **Camera limits:** Rome 2's `campaign_variables` have no camera rows, so the editor gives Rome 2 no campaign limits. The game's tilt
-  follows the zoom, but not as a function of the distance alone (eye height over the sea, tilt: C 6.10 / 31.9, S 7.32 / 30.9, A
-  11.18 / 35.6, L1 13.95 / 40.0, E 15.25 / 39.4, L2 15.78 / 40.4, M 15.93 / 43.7, G 16.85 / 45.4, W 17.36 / 43.1, F1 26.83 / 49.9
-  degrees: C is lower than S and tilted more), so the rule is the DLL's, not traced (no Ghidra project of Rome 2's DLL yet).
+- **Camera:** the rule is the DLL's (docs/re/rome2_renderer.md, "Campaign camera"): the editor has Rome 2's limits from it, not its
+  coupling of tilt and distance, nor `camera_heightmap.png`; C does not fit the rule yet.
 - **Version 3 rigid models** (Phase 10): done (Progress).
 
 ## Progress
