@@ -32,6 +32,10 @@
 #   coast_rock_decals  decals: rocks up the beach, now and then.
 #   beach_stones       vegetation: stones in small clumps on a sandy beach.
 
+# A river's waterfall (a river point's falls; none: no curtain, no splash).
+#   falls          effects (vfx): the falling water's curtain, some 6 m wide (several side by side across a wide river).
+#   falls_splash   effects (vfx): the splash and mist in its pool.
+
 reeds = ["shrubs.shrub_bulrusha", "shrubs.calamus_a", "shrub_calamus.shrub_calamus_a", "shrubs_med.water_a", "shrubs_med.water_b"]
 lilies = ["shrubs.shrub_waterlilya", "shrub_waterlilly.shrub_waterlilly"]
 stones = [
@@ -82,3 +86,5 @@ beach_stones = [
     "stones_atlantic.stonee",
     "stones_atlantic.stonef",
 ]
+falls = ["campaign_vfx_waterfall"]
+falls_splash = ["campaign_vfx_waterfall_splash"]

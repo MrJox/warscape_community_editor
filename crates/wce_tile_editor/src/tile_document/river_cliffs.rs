@@ -273,10 +273,13 @@ impl Tile {
 impl TileDocument {
     /// Turns a river's terrain patch on (its cliffs raise the ground through it) and gives it an id if it has none, when it has a cliff.
     pub(super) fn patch_for_cliffs(&mut self, river: usize) {
-        if !self.tile().river_has_cliffs(river) {
-            return;
+        if self.tile().river_has_cliffs(river) {
+            self.patch_for(river);
         }
+    }
 
+    /// Turns a river's terrain patch on (and gives it an id) when it is not: what it does to the ground needs its layer.
+    pub(super) fn patch_for(&mut self, river: usize) {
         let sc = self.tile().tscene();
         let (patch, bed) = (sc.get(river, PATCH_ATTR), sc.get(river, super::river_beds::BED_ATTR));
         let has_id = sc.get(river, RIVER_ID_ATTR).is_some_and(|v| !v.is_empty());

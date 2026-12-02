@@ -62,6 +62,9 @@ pub(super) struct RiverPoint {
     /// Control handles as world positions (x, z metres, y local metres).
     cin: [f64; 3],
     cout: [f64; 3],
+
+    /// Its waterfall's drop (metres; 0: none; `wce_tile::river_files::FALLS_ATTR`).
+    pub(super) falls: f64,
 }
 
 /// A river's points from BOB's `river_spline<n>.xml` (game units across; a `SPLINE` per segment, POINT0 .. POINT3 the point, its
@@ -82,12 +85,12 @@ fn file_river_points(text: &[u8], height: f64, up: f64) -> Option<Vec<RiverPoint
             Some(last) => (last.cout, last.width, last.foam, last.flow) = (at(p1), width, foam, flow),
             None => {
                 let [x, y, z] = at(p0);
-                pts.push(RiverPoint { x, y, z, width, foam, fade: num(p0, "alpha_fade"), flow, cin: at(p0), cout: at(p1) });
+                pts.push(RiverPoint { x, y, z, width, foam, fade: num(p0, "alpha_fade"), flow, cin: at(p0), cout: at(p1), falls: 0.0 });
             }
         }
 
         let [x, y, z] = at(p3);
-        pts.push(RiverPoint { x, y, z, width, foam, fade: num(p3, "alpha_fade"), flow, cin: at(p2), cout: at(p3) });
+        pts.push(RiverPoint { x, y, z, width, foam, fade: num(p3, "alpha_fade"), flow, cin: at(p2), cout: at(p3), falls: 0.0 });
     }
 
     (pts.len() >= 2).then_some(pts)
@@ -778,6 +781,7 @@ impl Tile {
                         foam: num("foam_amount", 0.1),
                         fade: num("alpha_fade", 1.0),
                         flow: flows.as_ref().and_then(|f| f.get(pts.len()).copied()).unwrap_or_else(|| num("flow_speed", 0.5)),
+                        falls: wce_tile::river_files::point_falls(sc, p),
                     });
                 }
             }
@@ -791,16 +795,20 @@ impl Tile {
                 s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d
             };
 
+            // A falls: the segment on its downstream side starts (or ends, the points running upstream) at its foot, as the file has
+            // it; the ribbon has both the lip and the foot there (two samples at one place).
+            let forward = wce_tile::river_files::falls_downstream_forward(pts[0].y, pts[pts.len() - 1].y);
             let mut samples = vec![];
             for i in 0..pts.len() - 1 {
                 let (a, b) = (&pts[i], &pts[i + 1]);
+                let (drop_a, drop_b) = if forward { (a.falls, 0.0) } else { (0.0, b.falls) };
                 let chord = (b.x - a.x).hypot(b.z - a.z);
                 let n = ((chord / 2.0f64.max(a.width.min(b.width) * 0.2)).ceil() as i32).clamp(2, 40);
-                for k in (if i == 0 { 0 } else { 1 })..=n {
+                for k in (if i == 0 || a.falls > 0.0 { 0 } else { 1 })..=n {
                     let t = f64::from(k) / f64::from(n);
                     let x = bez(a.x, a.cout[0], b.cin[0], b.x, t);
                     let z = bez(a.z, a.cout[2], b.cin[2], b.z, t);
-                    let y = bez(a.y, a.cout[1], b.cin[1], b.y, t);
+                    let y = bez(a.y - drop_a, a.cout[1] - drop_a, b.cin[1] - drop_b, b.y - drop_b, t);
                     samples.push(RiverSample {
                         x,
                         z,

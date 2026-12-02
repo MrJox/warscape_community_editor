@@ -91,7 +91,8 @@ impl TileDocument {
                 } else if i + 1 < samples.len() {
                     let n = &samples[i + 1];
                     let (drop, run) = ((n.y - s.y).abs(), (n.x - s.x).hypot(n.z - s.z));
-                    if drop > STEP_LEAST_M && drop > run * STEP_GRADE {
+                    // A falls: its lip and its foot, two samples at one place (`wce_tile::river_files::FALLS_ATTR`): the drop meant.
+                    if run > 1e-6 && drop > STEP_LEAST_M && drop > run * STEP_GRADE {
                         flags[i] = Some((Kind::Step, drop));
                     }
                 }

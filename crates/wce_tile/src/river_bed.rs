@@ -960,13 +960,37 @@ impl Basin {
     }
 }
 
+/// A waterfall's plunge pool (docs/plans/shore_biomes.md, step 8): a round bowl dug under its foot, its middle (x, z), its radius
+/// (metres) and its bottom (the game's units), easing up to the ground round it. It only digs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pool {
+    pub at: [f64; 2],
+    pub radius: f64,
+    pub bottom: f64,
+}
+
+impl Pool {
+    /// How much of its bottom a place takes (0 .. 1).
+    #[must_use]
+    pub fn weight(&self, x: f64, z: f64) -> f64 {
+        let d = (x - self.at[0]).hypot(z - self.at[1]);
+        if self.radius <= 0.0 || d >= self.radius { 0.0 } else { 1.0 - smooth(d / self.radius) }
+    }
+
+    fn bounds(&self) -> [f64; 4] {
+        let r = self.radius;
+        [self.at[0] - r, self.at[1] - r, self.at[0] + r, self.at[1] + r]
+    }
+}
+
 /// What a river does to the ground: the bed it cuts along its line (when it has one) and its joins to the tile's river links, laid over
-/// the bed; or a lake's basin.
+/// the bed; or a lake's basin; and its waterfalls' pools.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RiverBed {
     pub channel: Option<Channel>,
     pub joins: Vec<Join>,
     pub basin: Option<Basin>,
+    pub pools: Vec<Pool>,
 }
 
 impl RiverBed {
@@ -1034,6 +1058,15 @@ impl RiverBed {
             let target = cell.water - CLIFF_FRONT_DEPTH * v;
             if target < base {
                 out = Some(base + (target - base) * cell.cliff_front);
+            }
+        }
+
+        // A waterfall's pool, dug under its foot.
+        for p in &self.pools {
+            let w = p.weight(x, z);
+            let base = out.unwrap_or(below);
+            if w > 0.0 && p.bottom < base {
+                out = Some(base + (p.bottom - base) * w);
             }
         }
 
@@ -1138,6 +1171,7 @@ impl RiverBed {
             .map(Join::bounds)
             .chain(self.channel.as_ref().and_then(Channel::bounds))
             .chain(self.basin.as_ref().and_then(Basin::bounds))
+            .chain(self.pools.iter().map(Pool::bounds))
             .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
     }
 }
@@ -1259,6 +1293,17 @@ mod tests {
         assert!(h(50.0, -40.0) < top, "eased back down further out");
         assert!(h(50.0, 105.0) < 1.0, "not behind the other banks: {}", h(50.0, 105.0));
         assert!(h(-20.0, 50.0) < 1.0, "nor at its ends' sides");
+    }
+
+    #[test]
+    fn a_waterfalls_pool_digs_a_bowl_under_its_foot() {
+        let bed = RiverBed { pools: vec![Pool { at: [10.0, 0.0], radius: 6.0, bottom: -8.0 }], ..Default::default() };
+        assert_eq!(bed.height_at(10.0, 0.0, -2.0), Some(-8.0), "its bottom in the middle");
+        let half = bed.height_at(13.0, 0.0, -2.0).unwrap();
+        assert!(half < -2.0 && half > -8.0, "easing up: {half}");
+        assert_eq!(bed.height_at(17.0, 0.0, -2.0), None, "past it");
+        assert_eq!(bed.height_at(10.0, 0.0, -9.0), None, "lower ground stays");
+        assert_eq!(bed.bounds(), Some([4.0, -6.0, 16.0, 6.0]));
     }
 
     #[test]

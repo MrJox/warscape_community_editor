@@ -826,6 +826,9 @@ pub struct TileTool {
     /// The selected wall's summary in the Inspector (its lines, warnings marked) and what it was made for: the document, the wall, its
     /// history's and terrain's versions. Laying a wall and finding its doors walks the tile's buildings: once per edit, not per frame.
     pub(crate) wall_rows: Option<((DocumentId, usize, u64, u64), Vec<(String, bool)>)>,
+
+    /// A river point's waterfall drop being dragged in the Inspector (set when the drag ends: one undo entry).
+    pub(crate) falls_drag: Option<f32>,
 }
 
 /// The Tiles panel (the tile browser): its kit, filter, rows and marks, the packs' and the extracted tiles, the tile asked for.
@@ -1190,6 +1193,7 @@ impl Default for TileTool {
             game_preload: None,
             game_preload_tried: false,
             wall_rows: None,
+            falls_drag: None,
         }
     }
 }
@@ -4886,12 +4890,48 @@ impl TileTool {
         }
     }
 
+    /// A river point's waterfall: its drop (metres; 0: none), set into `targets` when the drag ends (one undo entry).
+    fn river_point_falls_row(&mut self, d: &mut TileDocument, s: usize, shown: usize, targets: &[usize]) {
+        gui::separator_text("Waterfall at this point");
+        let current = d.tile().river_point_falls(s, shown) as f32;
+        let mut v = self.falls_drag.unwrap_or(current);
+        gui::set_next_item_width(gui::content_region_avail().x * 0.55);
+        let format = if v > 0.0 { "%.1f m" } else { "none" };
+        if gui::drag_float("drop##river_falls", &mut v, 0.05, 0.0, 60.0, format) {
+            self.falls_drag = Some(v.max(0.0));
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "The water falls this far here (0: no waterfall): it comes to the point at the point's height and leaves it that much lower, \
+                 towards the river's lower end (the points after it lower still). A curtain of falling water across it (several on a wide \
+                 river), a ledge of rocks along its lip, a pool dug under its foot with its splashes. Turns the river's terrain patch on.",
+            );
+        }
+
+        if gui::is_item_deactivated_after_edit()
+            && let Some(v) = self.falls_drag.take()
+        {
+            d.set_river_falls(s, targets, (v > 0.0).then_some(f64::from(v)));
+        }
+
+        let falls = d.tile().river_falls(s);
+        if !falls.is_empty() {
+            gui::text_disabled(&format!(
+                "{} waterfall(s) on the river: {}",
+                falls.len(),
+                falls.iter().map(|f| format!("{:.1} m", f.drop())).collect::<Vec<_>>().join(", ")
+            ));
+        }
+    }
+
     /// A spline's per-point values (a river's width, foam, flow...): `shown`'s, edited into `targets`. False when its kind has none.
     fn spline_value_rows(&mut self, d: &mut TileDocument, s: usize, shown: usize, targets: &[usize]) -> bool {
         let points = d.tile().tscene().polygon_points(s);
         let kind = d.tile().tscene().type_of(s).to_owned();
         if kind == "SplineRiverInstance" {
             self.river_point_shore_rows(d, s, shown, targets);
+            self.river_point_falls_row(d, s, shown, targets);
         }
 
         let Some(t) = wce_tile::instance_templates::template(&kind) else { return false };

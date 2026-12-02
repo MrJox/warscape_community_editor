@@ -4857,3 +4857,43 @@ fn a_sea_tiles_land_edges_at_the_seas_level_are_no_coast() {
     assert_eq!(d.tile().coastline_length(), None);
     assert_eq!(d.tile().coast_item_count(), 0);
 }
+
+#[test]
+fn a_rivers_waterfall_steps_its_water_and_file_lays_its_pieces_and_undoes() {
+    let (_dir, mut d) = open_with_river_links();
+    let y = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let pts = [60.0, 130.0, 200.0].map(|x| Float3::new(x, y(&d, x, 128.0), 128.0)).to_vec();
+    let r = d.create("SplineRiverInstance", graph, &Create::Line(pts), "").unwrap();
+    d.tile_mut().finish_road_jobs();
+    assert!(d.tile().river_falls(r).is_empty());
+
+    assert!(d.set_river_falls(r, &[1], Some(3.0)));
+    assert_eq!(d.tile().river_point_falls(r, 1), 3.0);
+    let falls = d.tile().river_falls(r);
+    assert_eq!(falls.len(), 1, "{falls:?}");
+    assert!((falls[0].drop() - 3.0).abs() < 1e-6 && (falls[0].at[0] - 130.0).abs() < 1.0, "{falls:?}");
+
+    // The game's file: 3 m (6 scene units) between one segment's end and the next one's start (this river runs from its last point to
+    // its first, the ground rising along x: the segment before the point ends at the foot).
+    let files = wce_tile::river_files::river_files(d.tile().tscene(), None, false);
+    let text = String::from_utf8(files[0].1.clone()).unwrap();
+    let ys = text.split(" y=\"").skip(1).map(|v| v.split('"').next().unwrap().parse::<f64>().unwrap()).collect::<Vec<_>>();
+    assert!(ys.len() >= 8 && ((ys[4] - ys[3]) - 6.0).abs() < 1e-3, "{ys:?}");
+
+    // Its pieces: curtains across its water and its pool's splashes.
+    d.tile_mut().finish_road_jobs();
+    d.finish_shores();
+    let vfx = |d: &TileDocument, key: &str| {
+        d.tile().shore_items_in([0.0, 0.0, 256.0, 256.0]).into_iter().filter(|s| s.starts_with("VFXInstance") && s.contains(key)).count()
+    };
+    let (all, splashes) = (vfx(&d, "campaign_vfx_waterfall"), vfx(&d, "campaign_vfx_waterfall_splash"));
+    assert!(splashes >= 1 && all - splashes >= 1, "{all} effect(s), {splashes} splash(es)");
+
+    // Back: no falls, no pieces.
+    d.history_mut().undo();
+    d.tile_mut().finish_road_jobs();
+    d.finish_shores();
+    assert!(d.tile().river_falls(r).is_empty());
+    assert_eq!(vfx(&d, "campaign_vfx_waterfall"), 0);
+}

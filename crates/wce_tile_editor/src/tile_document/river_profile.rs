@@ -173,17 +173,18 @@ impl TileDocument {
             return Ok(0);
         }
 
-        // Along the flow: from the higher end.
+        // Along the flow: from the higher end. A point's waterfall drops the water after it by its drop (`river_falls.rs`).
+        let falls = (0..n).map(|i| self.tile().river_point_falls(river, p.points[i].index)).collect::<Vec<_>>();
         let order = if y[0] >= y[n - 1] { (0..n).collect::<Vec<_>>() } else { (0..n).rev().collect() };
         for w in order.windows(2) {
             if !locked[w[1]] {
-                y[w[1]] = y[w[1]].min(y[w[0]]);
+                y[w[1]] = y[w[1]].min(y[w[0]] - falls[w[0]]);
             }
         }
 
         for w in order.windows(2).rev() {
             if !locked[w[0]] {
-                y[w[0]] = y[w[0]].max(y[w[1]]);
+                y[w[0]] = y[w[0]].max(y[w[1]] + falls[w[0]]);
             }
         }
 
