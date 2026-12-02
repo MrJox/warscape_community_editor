@@ -116,6 +116,9 @@ reader).
   map's black and white points: the game's (-1, 0.097, 1.446, 27.98), the editor's not read since settled exposure) and light. The
   earlier "3 - 13 %" was measured with the cloud shade at 0 in the game's offset's place (the `capture` command reset it). The land's
   G-buffer matches: albedo within 5 % (F1: grass, sand), gloss 0 in both (A: 0 and 2 in both, a few models 20 - 70).
+- **Relief:** the terrain's LF normals now come from the campaign chunks (Progress), but the editor's G-buffer relief is softer than the
+  game's (A: the game's ridges and valleys crisp, the editor's broad bands) and the lit land shows little of it; the editor reads the
+  chunks at their second mip (two texels a cell, as Attila's `lf_normal.dds`), the game through its virtual texture.
 - **Sea floor in the G-buffer:** under the far sea the game's G-buffer holds the sea floor (normal up, gloss 240, albedo 61), the
   editor's nothing (F1); the forward sea covers it, its effect not seen.
 - **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
@@ -133,8 +136,8 @@ reader).
   (`army_banner_flag_*`, `TextureComboVertexWind`, drawn by another shader: not traced). The editor draws Attila's flagpole and
   decorator, offset and scaled 0.65, and none on an army at sea (Rome 2 draws it there too).
 - **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
-  the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`), the campaign normal
-  chunks, the camera limits (Rome 2's tilt follows the zoom: C 31.9, A 35.6, F1 49.9 degrees).
+  the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426
+  draws at A, its normals from a runtime cache), the camera limits (Rome 2's tilt follows the zoom: C 31.9, A 35.6, F1 49.9 degrees).
 - **Version 3 rigid models** (Phase 10): done (Progress).
 
 ## Progress
@@ -192,3 +195,8 @@ reader).
   captures' game had it on), and the `capture` command's restart put the cloud shade's offset back to 0 after `gfx cloud_shade`.
   `gfx cloud_shadows on|off`; the offset `gfx cloud_shade` sets is where a capture starts it again. A's land darkens in patches as the
   game's.
+- **LF normals from the chunks (2026-12-02):** Rome 2's campaign ships no `lf_normal.dds`; its normal map is in 736 chunks
+  (`terrain/campaigns/main_rome_map/normals/normal_N.dds`, Attila's battle layout over the 8128 x 5764 LF). The editor drew the LF's own
+  slopes, without the map's relief (A: the game's G-buffer normals show the ridges and valleys, the editor's only the tiles' detail).
+  Now put together at their second mip (4064 x 2882), G turned (the chunks' z is south minus north: it followed the LF's slopes by
+  -0.51, now +0.51; x +0.46). The map context also looked for the file under the list's label (`main_rome_map (game files)`).
