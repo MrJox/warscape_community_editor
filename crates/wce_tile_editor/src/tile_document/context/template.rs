@@ -453,6 +453,76 @@ fn blended(blend: &[u8], index: &[u8], slots: &[[f32; 3]; 16]) -> [f32; 3] {
     out
 }
 
+/// A decompiled tile's own normal map (BOB's `normal.dds`, carried from the packs: R 255, G the normal's z, B 0, A its x, as the material's)
+/// over the tile in `m`'s normal map, the border kept as the heights make it. The game binds that file as the tile's `s_normal_map`; the
+/// heights' normals are weaker (Rome 2's `mediterranean_mountains/large_short_30_l`: its file's x and z spread over the whole range, the
+/// mountain's slopes dark in the game and lit in the editor, capture A). Which way its rows and its z run is taken from how it follows the
+/// heights' normals (the orientation whose x follows them best, z turned if it goes against them); kept as it is when its x does not
+/// follow them (correlation under 0.3) or it does not read.
+fn carried_normal(m: &mut TerrainMaterial, path: &Path, (ex, ez): (f64, f64)) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    let Ok(img) = wce_formats::dds_decode::dds_decode_mip(&bytes, 0) else { return };
+    let Some(old) = m.normal.rgba.clone() else { return };
+    let (w, h) = (m.normal.w as usize, m.normal.h as usize);
+    let (iw, ih) = (img.w as usize, img.h as usize);
+    if w == 0 || h == 0 || iw == 0 || ih == 0 || old.len() < w * h * 4 {
+        return;
+    }
+
+    // Pixel (i, j) of the material's normal map: its tile point, row j along +z.
+    let at = |i: usize, j: usize| {
+        let x = m.x0 + (i as f64 + 0.5) / w as f64 * (m.x1 - m.x0);
+        let z = m.z0 + (j as f64 + 0.5) / h as f64 * (m.z1 - m.z0);
+        (x, z)
+    };
+    let texel = |x: f64, z: f64, flip: bool| -> Option<usize> {
+        if !(0.0..ex).contains(&x) || !(0.0..ez).contains(&z) {
+            return None;
+        }
+        let u = ((x / ex * iw as f64) as usize).min(iw - 1);
+        let v = ((z / ez * ih as f64) as usize).min(ih - 1);
+        Some(((if flip { ih - 1 - v } else { v }) * iw + u) * 4)
+    };
+    let corr = |pairs: &[(f64, f64)]| {
+        let n = pairs.len().max(1) as f64;
+        let (ma, mb) = (pairs.iter().map(|p| p.0).sum::<f64>() / n, pairs.iter().map(|p| p.1).sum::<f64>() / n);
+        let cov: f64 = pairs.iter().map(|p| (p.0 - ma) * (p.1 - mb)).sum();
+        let va: f64 = pairs.iter().map(|p| (p.0 - ma).powi(2)).sum();
+        let vb: f64 = pairs.iter().map(|p| (p.1 - mb).powi(2)).sum();
+        cov / (va * vb).sqrt().max(1e-9)
+    };
+    // (x's correlation, z's) for each row order, over every fourth pixel inside the tile.
+    let score = |flip: bool| {
+        let (mut xs, mut zs) = (vec![], vec![]);
+        for j in (0..h).step_by(4) {
+            for i in (0..w).step_by(4) {
+                let (x, z) = at(i, j);
+                let Some(t) = texel(x, z, flip) else { continue };
+                let o = (j * w + i) * 4;
+                xs.push((f64::from(img.px[t + 3]), f64::from(old[o + 3])));
+                zs.push((f64::from(img.px[t + 1]), f64::from(old[o + 1])));
+            }
+        }
+        (corr(&xs), corr(&zs))
+    };
+    let (straight, flipped) = (score(false), score(true));
+    let (flip, (cx, cz)) = if flipped.0 > straight.0 { (true, flipped) } else { (false, straight) };
+    if cx < 0.3 {
+        return;
+    }
+
+    let mut px = old.to_vec();
+    for j in 0..h {
+        for i in 0..w {
+            let (x, z) = at(i, j);
+            let Some(t) = texel(x, z, flip) else { continue };
+            let g = img.px[t + 1];
+            px[(j * w + i) * 4..(j * w + i) * 4 + 4].copy_from_slice(&[255, if cz < 0.0 { 255 - g } else { g }, 0, img.px[t + 3]]);
+        }
+    }
+    m.normal.rgba = Some(Arc::new(px));
+}
+
 /// The material of a tile over `[x0, z0, x1, z1]` (its border cropped off past what the heights cover), with its normal map from the
 /// heights, its alpha map (the game's, `game_alpha`, when the rectangle is the tile with its whole border; else 1 over the tile) and its
 /// box; new ids.
@@ -800,7 +870,9 @@ pub fn load_template_with(
                 .as_deref()
                 .zip(project.entry.as_ref())
                 .and_then(|(f, e)| game_alpha(e, (project.info.cells_x.max(1), project.info.cells_y.max(1)), f));
-            Arc::new(context_material(&m, (-border, -border, ex + border, ez + border), (ex, ez), &own, &height, alpha))
+            let mut m = context_material(&m, (-border, -border, ex + border, ez + border), (ex, ez), &own, &height, alpha);
+            carried_normal(&mut m, &project.own_dir().join(TERRAIN_CARRIED_DIR).join("normal.dds"), (ex, ez));
+            Arc::new(m)
         });
 
     let mut entities: Vec<(Float4x4, Payload)> = scratch

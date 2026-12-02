@@ -27,7 +27,8 @@ const MAGIC: &[u8; 6] = b"WCECTX";
 // 14: a decompiled tile whose height map lacks blocks has its mesh's heights.
 // 15: the generated trees waited for (a template was taken before its tree job ended, and cached without them).
 // 16: a decompiled tile whose height map is off its mesh (Rome 2's campaign mountains: blocks of 0 under the mesh) has the mesh's heights.
-const VERSION: u16 = 16;
+// 17: a decompiled tile's own normal map (its carried `normal.dds`) over the tile.
+const VERSION: u16 = 17;
 
 /// The folder of the cache.
 pub fn cache_dir() -> PathBuf {
