@@ -108,6 +108,16 @@ the project's.
   Rome 2's `battlefield_buildings` has no `height_map_mesh`: no building stamps its height into `hf_height_map.data`. No `tile.agf`
   (`TileConventions::not_shipped`). Known difference: the shipped meshes are decimated less than the port's (roman_city_a/small: 74,719
   vertices in the game's mesh, 22,590 in ours, from the same `CONVERSION_PARAMS`); no Rome 2 BOB to check against.
+  The meshes are written in Rome 2's terrain block (2026-12-02; before, an edited tile shipped Attila's block, which Rome 2 does not
+  draw: the buildings stood in the game over no ground): RMV2 version 6, block type 0x42 (`RsTerrain`), its header 0xa4 (Attila's
+  0x61 block's without the last u32, the count of surface indices), and 16 bytes a vertex: Attila's four halfs (x, height, z, alpha)
+  then the normal as four halfs, BOB's `calculate_normal` of the final heights (across, along the rows, up; flat ground (0, 0, 1)) and 1.
+  The packs' `atlantic_mountains/small_round` outfield mesh made again matches its normals at every shared vertex (median 0.0002).
+  The vertex shader declares the normal but never reads it (docs/re/rome2_renderer.md).
+- A variation that names common maps (`blend_common` / `index_common`, `normal_common`: the sea tiles', and a flat tile's
+  `terrain/textures/common/flat_normal.dds`) ships none of them while they are still the common textures; one edited away from them is
+  written and the entry stops naming the common ones (the blend and index maps as a pair), else the game drew the common texture over
+  the edit (`workflow::drop_common_maps`).
 - Stage C (vegetation): Rome 2 has no vegetation parameters, so the generated trees can't be made again. Its lists hold only generated
   trees (every one on the generator's grid, in the tiles looked at). When the project changed, each carried `<list>.tree_list` keeps its
   generated trees and gets the project's static trees (the `VEGETATION_INSTANCE`s inside an exclusion polygon, as BOB collects them; the
