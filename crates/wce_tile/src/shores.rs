@@ -581,6 +581,11 @@ const FALLS_MIST_STEP: f32 = 12.0;
 const WHITE_WATER_STEP: f32 = 7.0;
 const LIP_ROCK_STEP: f32 = 7.0;
 
+/// How far apart across the lip a rock breaking the curtain may stand (metres; some of them, each moved a little), and how far either
+/// side of it the curtain is cut (metres): the water falling in several sheets, not one even one (user, 2026-12-02).
+const LIP_BREAK_STEP: f32 = 8.0;
+const LIP_BREAK_GAP: f32 = 2.8;
+
 /// How big a falls' curtains and splashes are (their effects' scale) for its drop (metres): bigger than the game's own (user,
 /// 2026-12-02), more so the higher it falls.
 #[must_use]
@@ -590,7 +595,7 @@ pub fn falls_scale(drop: f32) -> f32 {
 
 /// A waterfall's pieces (docs/plans/shore_biomes.md, step 8), across the water:
 /// - its curtains at the lip (the table's `falls`), as big as [`falls_scale`] and overlapping, turned with their fall (the effect's +z)
-///   downstream;
+///   downstream; broken here and there by a rock across the lip (the rapids' rocks), the curtain cut either side of it;
 /// - its pool's splashes at the foot (`falls_splash`), two staggered rows, and its mist (`falls_mist`) over the pool;
 /// - broken rock at its foot under the curtain (the rapids' rocks, their tops a metre over the pool), splashing (`falls_rock_splash`);
 /// - white water past the pool (the fords' `splash`);
@@ -628,8 +633,34 @@ pub fn falls_pieces(
         }
     };
 
+    // Rocks across the lip breaking its curtain, now and then: standing from the pool to a little over the lip (the shortest rapids'
+    // rock that reaches, else the tallest), the curtain cut either side of each.
+    let mut breaks = vec![];
+    if !keys.rapids.is_empty() && f.width > 2.0 * LIP_BREAK_STEP * 0.5 {
+        let tall = |r: &&RapidRock| r.top >= drop + 1.5;
+        let reach = keys.rapids.iter().filter(tall).min_by(|a, b| a.top.total_cmp(&b.top));
+        let tallest = keys.rapids.iter().max_by(|a, b| a.top.total_cmp(&b.top));
+        for (k, off) in row(n(LIP_BREAK_STEP)).enumerate() {
+            let [a, b, c, d] = cell_numbers(seed ^ 0x0b5e_a7e5, k as i64, (f.at[1] * 4.0) as i64);
+            // Not every place, and none at the banks (the curtain's ends are the banks' rocks').
+            let off = off + (b - 0.5) * LIP_BREAK_STEP * 0.4;
+            if a < 0.4 || off.abs() > half - LIP_BREAK_GAP * 1.5 {
+                continue;
+            }
+
+            let Some(r) = reach.or(tallest).filter(|_| keys.rapids.len() == 1 || d < 0.75).or(tallest) else { break };
+            let (x, z) = place(0.3 + 0.6 * c, off);
+            if !blocked(x, z) {
+                out.rapids.push(Placed { key: r.key.clone(), x, y: f.lip + 0.8 + 1.2 * c - r.top, z, scale: 1.0, yaw: 360.0 * d });
+                breaks.push(off);
+            }
+        }
+    }
+
     for (k, off) in row(n(CURTAIN_STEP * scale)).enumerate() {
-        effect(pick(&keys.falls, k), place(0.5, off), f.lip, scale);
+        if breaks.iter().all(|b| (off - b).abs() >= LIP_BREAK_GAP) {
+            effect(pick(&keys.falls, k), place(0.5, off), f.lip, scale);
+        }
     }
 
     // The pool: two rows of splashes, the second between the first's, and its mist.
@@ -2362,7 +2393,15 @@ mod tests {
         let p = falls_pieces(&f, &keys, &|_, _| -6.0, &|_, _| false, 3);
         let curtains = p.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
         // A 4 m drop: scale 2, a curtain every 2.2 m across 20 m.
-        assert_eq!(curtains.len(), 10, "overlapping across 20 m");
+        // Across 20 m, a curtain every 2.2 m (too narrow for a rock to break it).
+        assert_eq!(curtains.len(), 10);
+        // Across 60 m, rocks break it here and there: over the lip, on it, the curtain cut either side.
+        let wide = falls_pieces(&FallsSpot { width: 60.0, ..f }, &keys, &|_, _| -6.0, &|_, _| false, 3);
+        let sheet = wide.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
+        let breaks = wide.rapids.iter().filter(|r| r.y + 5.0 > -0.1).collect::<Vec<_>>();
+        assert!(!breaks.is_empty() && sheet.len() < 28, "{} curtain(s), {} break(s)", sheet.len(), breaks.len());
+        assert!(breaks.iter().all(|r| r.y + 5.0 < 2.1 && r.x < 51.0), "over the lip, on it");
+        assert!(sheet.iter().all(|c| breaks.iter().all(|r| (c.z - r.z).abs() >= LIP_BREAK_GAP - 1e-3)), "the curtain cut by them");
         assert!(curtains.iter().all(|c| c.scale == 2.0), "bigger with the drop");
         assert!(curtains.iter().all(|c| c.y == 0.0 && (c.z - 10.0).abs() <= 10.0 && c.x > 50.0 && c.x < 51.0), "at the lip, across");
         // Turned so their fall (the effect's +z: the yaw takes it to (sin, cos)) runs downstream (+x).
@@ -2375,8 +2414,9 @@ mod tests {
         assert!(p.falls.iter().any(|q| q.key == "mist") && p.falls.iter().any(|q| q.key == "white"), "mist and white water");
         let past = p.falls.iter().filter(|q| q.key == "white").map(|q| q.x).fold(f32::MAX, f32::min);
         assert!(splashes.iter().all(|s| s.x < past), "white water past the pool");
-        assert_eq!(p.falls.iter().filter(|q| q.key == "rock_splash").count(), p.rapids.len(), "a splash on each foot rock");
-        assert!(p.rapids.iter().all(|r| r.y + 5.0 > -4.0 && r.y + 5.0 < -2.0), "rocks standing out of the pool, under the lip");
+        let foot = p.rapids.iter().filter(|r| r.y + 5.0 <= -0.1).collect::<Vec<_>>();
+        assert!(foot.iter().all(|r| r.y + 5.0 > -4.0 && r.y + 5.0 < -2.0), "rocks standing out of the pool, under the lip");
+        assert_eq!(p.falls.iter().filter(|q| q.key == "rock_splash").count(), foot.len(), "a splash on each foot rock");
         assert_eq!(p.bank_pieces.len(), 4, "the lip's ends and the pool's sides");
         // Blocked everywhere: nothing.
         let none = falls_pieces(&f, &keys, &|_, _| -6.0, &|_, _| true, 3);
