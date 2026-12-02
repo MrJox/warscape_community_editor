@@ -244,15 +244,23 @@ impl TileDocument {
         Some(((lo / p.unit_scale) as f32, ((lo + scale) / p.unit_scale) as f32))
     }
 
-    /// Imports a height map picture (`Tile::import_heights`): one undo entry; returns the samples changed.
+    /// Imports a height map picture (`Tile::import_heights`; `north_up`: its top row is the north edge, as a map, else `height_map_0.png`'s
+    /// rows from the south): one undo entry; returns the samples changed.
     ///
     /// # Errors
     ///
     /// The picture does not read, or the tile has no height map.
-    pub fn import_height_map(&mut self, path: &std::path::Path, low_m: f32, high_m: f32, add: bool) -> Result<usize, String> {
+    pub fn import_height_map(
+        &mut self,
+        path: &std::path::Path,
+        low_m: f32,
+        high_m: f32,
+        add: bool,
+        north_up: bool,
+    ) -> Result<usize, String> {
         let image = wce_tile::brush_image::BrushImage::read(path)?;
         self.end_stroke();
-        let (changed, moved) = self.tile_mut().import_heights(&image, low_m, high_m, add)?;
+        let (changed, moved) = self.tile_mut().import_heights(&image, low_m, high_m, add, north_up)?;
         if changed == 0 && moved.is_empty() {
             return Ok(0);
         }
