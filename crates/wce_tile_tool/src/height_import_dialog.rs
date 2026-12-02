@@ -17,8 +17,9 @@ pub(crate) struct HeightImportDialog {
     low: f32,
     high: f32,
     add: bool,
-    /// The picture's rows as height_map_0.png stores them (from the south edge up), not as a map (top row north).
-    stored: bool,
+    /// The picture is a map, its top edge the tile's north (Gaea's and World Machine's); off: its rows as height_map_0.png stores them
+    /// (from the south edge up).
+    north_up: bool,
     error: String,
 }
 
@@ -26,7 +27,7 @@ impl TileTool {
     /// Opens the dialog on the next frame, black and white at the tile's lowest and highest heights now.
     pub fn open_height_import_dialog(&mut self, e: &mut Editor) {
         let (low, high) = document(e).and_then(|d: &mut TileDocument| d.height_span()).unwrap_or((0.0, 50.0));
-        self.height_import = Some(HeightImportDialog { path: String::new(), low, high, add: false, stored: false, error: String::new() });
+        self.height_import = Some(HeightImportDialog { path: String::new(), low, high, add: false, north_up: true, error: String::new() });
         self.height_import_open = true;
     }
 
@@ -92,12 +93,12 @@ impl TileTool {
             gui::set_tooltip("Off: the picture's heights replace the tile's. On: they are added to them (black and white as offsets).");
         }
 
-        gui::checkbox("rows as height_map_0.png", &mut d.stored);
+        gui::checkbox("Gaea / World Machine height map (top = north)", &mut d.north_up);
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Off: the picture is a map, its top edge the tile's north (Gaea, World Machine, any picture drawn as seen from above). On: \
-                 its rows as a tile's height_map_0.png stores them, from the south edge up (an edited copy of a tile's own height map \
-                 comes back where it was).",
+                "On: the picture is a map seen from above, its top edge the tile's north, as Gaea, World Machine and most terrain tools \
+                 export them. Off: its rows as a tile's own height_map_0.png stores them, from the south edge up (for an edited copy of \
+                 a tile's height map, so that it comes back where it was).",
             );
         }
 
@@ -115,7 +116,7 @@ impl TileTool {
         if import {
             let result = document(e)
                 .ok_or_else(|| "no tile open".to_owned())
-                .and_then(|t| t.import_height_map(Path::new(&d.path), d.low, d.high, d.add, !d.stored));
+                .and_then(|t| t.import_height_map(Path::new(&d.path), d.low, d.high, d.add, d.north_up));
             match result {
                 Ok(n) => {
                     e.status(&format!("height map imported: {n} samples changed (one undo step)"), false);
