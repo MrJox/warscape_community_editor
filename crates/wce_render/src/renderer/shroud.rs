@@ -91,11 +91,11 @@ impl Renderer {
             cbs.set_f("shroud_PS", "g_campaign_world_bounds", &[0.0, 0.0, world[0], world[1]]);
             cbs.set_f("shroud_PS", "g_campaign_playable_area_bounds", &[0.0, 0.0, world[0], world[1]]);
             cbs.set_f("shroud_PS", "g_uv_offset", &FOG_UV_OFFSET);
-        // Rome 2's (its captures: 0.5 and 0 in all ten); its colour (`g_shroud_sun_colour`) is the lighting's (`apply_environment`).
-        if cbs.has("shroud_PS", "g_shroud_alpha_multiplier") {
-            cbs.set_f("shroud_PS", "g_shroud_alpha_multiplier", &[0.5]);
-            cbs.set_f("shroud_PS", "g_enable_outer_shroud_fadeout", &[0.0]);
-        }
+            // Rome 2's (its captures: 0.5 and 0 in all ten); its colour (`g_shroud_sun_colour`) is the lighting's (`apply_environment`).
+            if cbs.has("shroud_PS", "g_shroud_alpha_multiplier") {
+                cbs.set_f("shroud_PS", "g_shroud_alpha_multiplier", &[0.5]);
+                cbs.set_f("shroud_PS", "g_enable_outer_shroud_fadeout", &[0.0]);
+            }
             self.shroud.world = Some(world);
         } else {
             self.shroud.world = None;

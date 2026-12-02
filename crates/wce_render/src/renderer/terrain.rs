@@ -2065,7 +2065,8 @@ impl Renderer {
         let (pool_bufs, pool_bytes) = {
             let bufs = self.terrain.pool.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             let n = bufs.iter().filter(|b| b.buffer.is_some()).count();
-            let bytes: u64 = bufs.iter().filter(|b| b.buffer.is_some()).map(|b| u64::from(b.slots) * ((b.cells + 1) * (b.cells + 1) * 12) as u64).sum();
+            let bytes: u64 =
+                bufs.iter().filter(|b| b.buffer.is_some()).map(|b| u64::from(b.slots) * ((b.cells + 1) * (b.cells + 1) * 12) as u64).sum();
             (n, bytes)
         };
         let (mut patches, mut own_vb, mut own_bytes) = (0usize, 0usize, 0u64);

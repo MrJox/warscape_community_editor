@@ -148,17 +148,22 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         ok(r)
     });
 
-    c.add("mem", "mem [reset]", "the heap's live bytes and its peak (since the start or the last reset), and the renderer's video memory by kind", |e, a| {
-        let mut note = wce_foundation::heap::note();
-        if let Some(r) = e.renderer() {
-            note = format!("{note}; {}", r.gpu_census());
-        }
-        if a.first().is_some_and(|v| v == "reset") {
-            wce_foundation::heap::reset_peak();
-        }
+    c.add(
+        "mem",
+        "mem [reset]",
+        "the heap's live bytes and its peak (since the start or the last reset), and the renderer's video memory by kind",
+        |e, a| {
+            let mut note = wce_foundation::heap::note();
+            if let Some(r) = e.renderer() {
+                note = format!("{note}; {}", r.gpu_census());
+            }
+            if a.first().is_some_and(|v| v == "reset") {
+                wce_foundation::heap::reset_peak();
+            }
 
-        CommandResult::success(note)
-    });
+            CommandResult::success(note)
+        },
+    );
 
     c.add("profile", "profile [reset]", "the CPU scope timers (total, calls, worst) sorted by time", |_, a| {
         let r = profile::report(a.first().is_some_and(|x| x == "reset"), 0.01);
@@ -186,7 +191,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "gfx", "gfx <shadows|ssao|fog|clouds|lens_flare|vignette|depth_of_field|distortion|god_rays> on|off | gfx lod_scale <x> | gfx min_pixels <x> | gfx <shadow_quality|water_quality|sky_quality|effects_quality|building_quality|aa|texture_filtering> <level> | gfx view <final|hdr|albedo|normal|specular|depth|ao>",
+        "gfx", "gfx <shadows|ssao|fog|clouds|cloud_shadows|lens_flare|vignette|depth_of_field|distortion|god_rays> on|off | gfx lod_scale <x> | gfx min_pixels <x> | gfx <shadow_quality|water_quality|sky_quality|effects_quality|building_quality|aa|texture_filtering> <level> | gfx view <final|hdr|albedo|normal|specular|depth|ao>",
         "renderer features and the detail settings of the tile views (speed against quality)", |e, a| {
             let Some(r) = e.renderer() else { return fail("no renderer") };
             if a.len() != 2 {
@@ -239,6 +244,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
                         "depth_of_field" => &mut r.settings.depth_of_field,
                         "distortion" => &mut r.settings.distortion,
                         "god_rays" => &mut r.settings.god_rays,
+                        // gfx_cloud_shadows (Rome 2's and Thrones' option, off by default; the captures' game had it on).
+                        "cloud_shadows" => &mut r.settings.cloud_shadows,
                         _ => return fail(format!("unknown feature '{}'", a[0])),
                     };
 

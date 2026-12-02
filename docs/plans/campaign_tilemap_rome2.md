@@ -13,8 +13,9 @@ Marks: **V** verified (data, disassembly, code), **H** hypothesis, to be checked
 ocean, no `light_grid.xml`, Attila's rules for the rest, none checked on Rome 2).
 
 2026-12-02: captures A - W taken and read; at A's camera the frame lines up with the game's (lens, world, lighting, sea, Rome and its
-walls, forests by season, fog of war and its clouds, the sky in the fog, war borders), its colours within 3 - 13 % but for one land
-patch; done in detail under Progress, left under Open. Phases 1 - 3 and 5 - 7 are mostly done for A; 4 (ground), 8 (figures) and
+walls, forests by season, fog of war and its clouds, the sky in the fog, war borders, trade routes, cloud shadows); the final image's
+brightness 19 % over the game's at A (median of 60-pixel blocks; the land south-east of Rome 20 - 70 %); done in detail under
+Progress, left under Open. Phases 1 - 3 and 5 - 7 are mostly done for A; 4 (ground), 8 (figures) and
 9 (weather) not compared; 10 done.
 
 ## Phases
@@ -105,18 +106,32 @@ quietly as the game does, with the version check saying which.
 
 Tools for what follows (2026-12-02): scripted runs only through `%TEMP%\wce_scratch\py\run_capped.ps1` (a job object, 20 GB); the
 scripts in `%TEMP%\wce_scratch\r2c` (`mk.py` writes one per capture camera: Rome's faction, the fog of war on, `wait_loaded`, 80
-frames, `gfx cloud_shade 0.55514,0.88579`, `gfx settled_exposure on`); an editor RenderDoc capture of A through
-`rd_capture_editor.py` (3.3 GB, 67 000 draws: read it with `rd_tonemap_inputs.py` / `rd_around_draw.py` / `rd_cb_range.py`, not the
-whole-frame reader).
+frames, `gfx cloud_shadows on` and the capture's own `gfx cloud_shade` offset from its constants, `gfx settled_exposure on`;
+`ratio.py` the block ratios of two images); an editor RenderDoc capture through `rd_capture_editor.py` (3.2 GB, 67 000 - 100 000
+draws: read it with `rd_tonemap_inputs.py` / `rd_around_draw.py` / `rd_cb_range.py` / `rd_draw_vertices.py`, not the whole-frame
+reader).
 
-- **Brightness:** with the game's clouds A's HDR scene is 1.15 of the game's on land, 1.3 on the open sea before these fixes; the
-  final image within 3 - 13 % on the sea, the forests and the clouds, but one land patch south-east of Rome 34 % brighter. The G-buffer's
-  gloss (`gbuffer_channel_1.w`) is 0 in the editor where the game has 20 (ground) and 70 (forests).
+- **Brightness:** the final image at A 19 % over the game's (median of 60-pixel blocks, cloud shadows on), the land south-east of
+  Rome 20 - 70 %, the open sea 10 - 30 % (its sun glints whiter and denser than the game's). Not yet split into exposure (the tone
+  map's black and white points: the game's (-1, 0.097, 1.446, 27.98), the editor's not read since settled exposure) and light. The
+  earlier "3 - 13 %" was measured with the cloud shade at 0 in the game's offset's place (the `capture` command reset it). The land's
+  G-buffer matches: albedo within 5 % (F1: grass, sand), gloss 0 in both (A: 0 and 2 in both, a few models 20 - 70).
+- **Sea floor in the G-buffer:** under the far sea the game's G-buffer holds the sea floor (normal up, gloss 240, albedo 61), the
+  editor's nothing (F1); the forward sea covers it, its effect not seen.
 - **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
   of Rome's characters on Rome 2 (`visible: 0 characters'`); the texture still matched the game's 98.5 %.
-- **The coast past the rings:** north of Corsica (F1) the ground stands as land with a stepped edge where the game is under clouds;
-  not explained (the coast cells of land tiles are not it).
-- **Settlements:** Neapolis at F1 a dark blob; the sprawl's ground decals not compared; the slots' turns as Attila's (DEVIATION).
+- **The coast past the rings:** north of Corsica (F1, the Gulf of Genoa) and along Venetia and Dalmatia (A, top right) the far
+  ground stands into the sea with a stepped edge, and under the fog the sea along that edge shows white; within the rings the coast
+  is smooth. Not explained (the coast cells of land tiles are not it).
+- **Settlements:** Neapolis at F1 a dark blob: not a wrong colour (the editor's G-buffer after the decals is the texture's, the light
+  right), but another layout. The editor draws the brown `slot_town_underlay` (paving, gardens, the plaza circle) over a wide
+  footprint south-east of the town; the game's town is more compact, its plaza about 70 pixels further north, its paving grey (the
+  grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION).
+- **Army banners:** Rome 2's are the battle-style standard, five pieces at the army's own point, unscaled (capture A, an army at sea
+  and one near Velathri: `army_banner_flagpole` +0.90 over the ground, `army_banner_general_straps` x 2 at +-0.387 and +2.14,
+  `army_banner_flagpole_crossbar` +2.64, `army_banner_standard_top_generic` / `_general` +3.16 / +3.21) and a wind-animated cloth
+  (`army_banner_flag_*`, `TextureComboVertexWind`, drawn by another shader: not traced). The editor draws Attila's flagpole and
+  decorator, offset and scaled 0.65, and none on an army at sea (Rome 2 draws it there too).
 - **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
   the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`), the campaign normal
   chunks, the camera limits (Rome 2's tilt follows the zoom: C 31.9, A 35.6, F1 49.9 degrees).
@@ -173,3 +188,7 @@ whole-frame reader).
 - **Figures in the fog (2026-12-02):** with the fog of war on, a character the player does not see (its point outside the fog's
   visible bitmap) is not drawn, the player's own always (A, F1: the armies under the clouds gone). Attila's figures too (its game
   hides them the same way).
+- **Cloud shadows (2026-12-02):** the comparison runs had none: Rome 2's `gfx_cloud_shadows` is off by default in the editor (the
+  captures' game had it on), and the `capture` command's restart put the cloud shade's offset back to 0 after `gfx cloud_shade`.
+  `gfx cloud_shadows on|off`; the offset `gfx cloud_shade` sets is where a capture starts it again. A's land darkens in patches as the
+  game's.
