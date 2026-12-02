@@ -1081,12 +1081,23 @@ impl Frame {
             for i in 0..nx {
                 let (x, z) = (b[0] + f64::from(i) * step, b[1] + f64::from(j) * step * k);
                 let (mx, my) = self.to_map.apply(x, z);
-                let (cx, cy) = ((mx.floor() as i32).clamp(r[0], r[2] - 1), (my.floor() as i32).clamp(r[1], r[3] - 1));
-                heights[(j * nx + i) as usize] = if sea && on_sea[((cy - r[1]) * rw + (cx - r[0])) as usize] {
-                    bed - self.lift(x, z)
-                } else {
-                    (source.relief)(mx, my).unwrap_or(0.0)
+                // At the bed only when every cell the point touches is the sea, those past the rectangle too: two grounds side by side
+                // then agree along their edge (each took its own edge cells, and the land's edge stood on the LF over the sea's bed beside
+                // it: wedges of sky down the far coasts, F1).
+                let cell_sea = |cx: i32, cy: i32| {
+                    if cx >= r[0] && cx < r[2] && cy >= r[1] && cy < r[3] {
+                        on_sea[((cy - r[1]) * rw + (cx - r[0])) as usize]
+                    } else {
+                        self.cell_on_sea(cx, cy, source.is_custom)
+                    }
                 };
+                const E: f64 = 1e-6;
+                let at_sea = sea
+                    && [(-E, -E), (E, -E), (-E, E), (E, E)]
+                        .iter()
+                        .all(|(dx, dy)| cell_sea((mx + dx).floor() as i32, (my + dy).floor() as i32));
+                heights[(j * nx + i) as usize] =
+                    if at_sea { bed - self.lift(x, z) } else { (source.relief)(mx, my).unwrap_or(0.0) };
             }
         }
         Some(heights)
@@ -1467,6 +1478,12 @@ impl Frame {
                 (frame, Payload::Terrain(Terrain { lf: None, ..t }))
             }
         }
+    }
+
+    /// Whether the game draws a campaign map's sea tiles in a sea pass of their own (`MapFacts::campaign_sea_pass`; without game files,
+    /// as Attila).
+    fn sea_pass(&self) -> bool {
+        self.files.as_ref().and_then(|f| f.game()).is_none_or(|g| g.map.campaign_sea_pass)
     }
 
     /// The sea material's first texture (`sea_material`; empty without one).
@@ -2057,8 +2074,10 @@ impl Frame {
                 {
                     self.place(i, &t, Lod::Far, &mut out);
                     cut.push(p.rect());
-                } else if self.on_sea_lf(i) {
-                    // A sea tile's ground on the sea's LF (`place`): on the land's, next to a cliff it rose out of the sea.
+                } else if self.on_sea_lf(i) && self.sea_pass() {
+                    // A sea tile's ground on the sea's LF (`place`): on the land's, next to a cliff it rose out of the sea. Without a sea pass
+                    // (Rome 2) the tiles' ground below takes it, its points over the sea at the bed: a ground of its own at the bed left a
+                    // gap down from the land's edge, which the far coasts showed as stepped bands of sky (F1).
                     let c = if self.map.climate_of(p).is_some() { p.climate } else { NO_CLIMATE };
                     let (world, ground) = self.ground(p.rect(), true, c);
                     if let Payload::Terrain(t) = ground {

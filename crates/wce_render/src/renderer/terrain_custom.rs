@@ -13,7 +13,7 @@
 //! ASSUMPTION: the game's instance rows scale y by half of x and z (see `CUSTOM_TERRAIN_Y`).
 //! Not drawn: their shadows (the game's custom geometry has no shadow entry of its own; not traced).
 
-use wce_scene::render_scene::{CUSTOM_TERRAIN_Y, CustomTerrainMesh, Entity, Payload};
+use wce_scene::render_scene::{CustomTerrainMesh, Entity, Payload};
 
 use super::terrain::box_in_frustum;
 use super::*;
@@ -167,12 +167,13 @@ impl Renderer {
                 .sqrt();
             let lod = g.lods.iter().position(|l| d <= l.distance).unwrap_or(g.lods.len().saturating_sub(1));
 
-            // The rows take the shader's (x, 2 y, -z) to the world of the scene's (x, Y y, depth + z): y's column halved and times Y, z's
+            // The rows take the shader's (x, 2 y, -z) to the world of the scene's (x, Y y, depth + z): y's column halved and times Y (the
+            // mesh's `y_scale`), z's
             // turned over and moved by the depth; game units, in the group's frame.
             let mut row = [0.0f32; 12];
             for r in 0..3 {
                 row[r * 4..r * 4 + 4].copy_from_slice(
-                    &[w[r][0], w[r][1] * CUSTOM_TERRAIN_Y * 0.5, -w[r][2], w[r][3] + w[r][2] * m.depth].map(|v| v * units),
+                    &[w[r][0], w[r][1] * m.y_scale * 0.5, -w[r][2], w[r][3] + w[r][2] * m.depth].map(|v| v * units),
                 );
             }
 

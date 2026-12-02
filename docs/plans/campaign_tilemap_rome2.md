@@ -148,14 +148,15 @@ reader).
   x = +A, z = -G; the chunks' A follows the LF's own slopes; the editor's own LF normals from the heights (`normal_texel`: A = nx,
   G = -nz) follow that reading. Yet the editor's G-buffer x follows the game's only with the chunks' A turned. If the cause is in the
   editor's Rome 2 path, an LF edit on Rome 2 (normals made from the heights) would be lit turned in x too. Not checked on Attila.
-- **Sea floor in the G-buffer:** under the far sea the game's G-buffer holds the sea floor (normal up, gloss 240, albedo 61), the
-  editor's nothing (F1); the forward sea covers it, its effect not seen.
+- **Sea floor in the G-buffer (2026-12-03):** the editor does draw it: its sea tiles' ground at the bed, through Rome 2's terrain path
+  (F1: where the game has a floor, the editor's depth is within 0.0001 of it). Rome 2 has no sea pass (`ps_sea_geom` is not in its
+  packs). Where the game has none, the far open sea (its depth at 1 there), the editor still has its bed; left as it is (the forward sea
+  covers it).
 - **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
   of Rome's characters on Rome 2 (`visible: 0 characters'`); the texture still matched the game's 98.5 %.
-- **The coast in the fog (F1, 2026-12-02):** the bright stepped band north of Corsica (the Gulf of Genoa) is shallow sea (`terrain_ray`
-  at its pixels: the sea, its bed 4 - 31 m under), whose blocky shape is the coast cells' sea bed; the game's fog covers it, and the
-  land under it, where the editor's shroud lets both show through (the land's forests visible under the clouds). So it is the fog's
-  opacity (Fog of war above), not the far ground.
+- **The coast in the fog (F1):** mostly fixed (Progress, "Far coasts"): the stepped bands were the sky, seen through a gap in the far
+  ring's ground, not the sea. Left: a few wedges beside cliffs (2 428 pixels at F1, 13 127 before), and the fogged land's coast is
+  stepped by cells where the game's is smooth.
 - **Settlements:** Neapolis at F1 a dark blob: not a wrong colour (the editor's G-buffer after the decals is the texture's, the light
   right), but another layout. The editor draws the brown `slot_town_underlay` (paving, gardens, the plaza circle) over a wide
   footprint south-east of the town; the game's town is more compact, its plaza about 70 pixels further north, its paving grey (the
@@ -253,6 +254,19 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **Far coasts (2026-12-03):** the stepped bands along F1's fogged coasts were holes in the ground: nothing was drawn, and the sky
+  showed through. Three causes:
+  - Past the nearer rings (37 units), the far ring laid a sea tile's ground as a flat rectangle on the bed. It was cut out of the
+    land's ground, whose edge stayed on the LF, 50 m higher: a gap at every coast. Without a sea pass (`MapFacts::campaign_sea_pass`:
+    Rome 2) the land's ground takes the sea tiles, its points over them at the bed.
+  - Each ground rectangle judged a point on its edge by its own edge cells, so two neighbours disagreed. A point is now at the bed only
+    when every cell it touches is the sea, those past the rectangle too.
+  - Rome 2's cliffs (`custom_geom_mat`) are twice as tall as the editor drew them. The game's instance rows scale y as x, and the shader
+    doubles it, so a coast's cliff drops 51 m from the land's LF to the sea's bed (`MapFacts::campaign_custom_y_milli`: 2000; Attila
+    1000). Their albedo is the game's `campaign/cliff/0_su` (`MapFacts::campaign_custom_albedo`; the editor had Attila's
+    `rock_b/3_su`).
+  The holes at F1: 13 127 pixels -> 2 428. The coasts' cliff meshes are the `cliff_custom` placements (F1's 1 745 instances line up with
+  them at whole-cell offsets by turn); the `sea` tiles' models are flat patches (y 0, a skirt to -10).
 - **LF normals' x (2026-12-02):** Rome 2's normal chunks are read with their A turned as well as their G. At A, the game's G-buffer
   normals less its geometry's (from the depth buffer) follow the chunks' A by +0.56 and their G by -0.48, best at the chunks' own place
   (no offset within 12 units closer). The editor's followed A by -0.30. Tried against the game's residual: both channels turned 0.57 x,

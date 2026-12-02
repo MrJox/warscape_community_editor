@@ -84,7 +84,7 @@ pub fn from_cs2(cs2: &Cas2File, albedo: String, id: u64, depth: f32) -> Result<C
         return Err("the CS2 has no mesh with triangles".to_owned());
     }
 
-    Ok(CustomTerrainMesh { id, lods, albedo, depth, bounds: [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]] })
+    Ok(CustomTerrainMesh { id, lods, albedo, depth, bounds: [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]], y_scale: CUSTOM_TERRAIN_Y })
 }
 
 /// An IEEE half's value.
@@ -160,7 +160,7 @@ pub fn from_model(bytes: &[u8], albedo: String, id: u64, depth: f32) -> Result<C
         return Err("the model has no level with triangles".to_owned());
     }
 
-    Ok(CustomTerrainMesh { id, lods, albedo, depth, bounds: [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]] })
+    Ok(CustomTerrainMesh { id, lods, albedo, depth, bounds: [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]], y_scale: CUSTOM_TERRAIN_Y })
 }
 
 /// The mesh's heights from above (its finest level) on a grid of `nx` x `nz` samples from (`ox`, `oz`) every `step` (scene units of the
@@ -173,7 +173,7 @@ fn heights_from_above(mesh: &CustomTerrainMesh, nx: i32, nz: i32, ox: f64, oz: f
     let Some(l) = mesh.lods.first() else { return vec![low; h.len()] };
     let at = |k: u32| {
         let p = l.vertices[k as usize].position;
-        (f64::from(p[0]), f64::from(CUSTOM_TERRAIN_Y * p[1]), f64::from(mesh.depth + p[2]))
+        (f64::from(p[0]), f64::from(mesh.y_scale * p[1]), f64::from(mesh.depth + p[2]))
     };
 
     for t in l.indices.chunks_exact(3) {

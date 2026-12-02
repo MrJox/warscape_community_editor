@@ -467,6 +467,22 @@ pub struct CustomTerrainMesh {
 
     /// The drawn mesh's box in the tile's frame (scene units, before the LF): min x y z, max x y z.
     pub bounds: [f32; 6],
+
+    /// Scene units per unit of a vertex's stored y ([`CUSTOM_TERRAIN_Y`]; Rome 2's campaign cliffs twice that,
+    /// `MapFacts::campaign_custom_y_milli`).
+    pub y_scale: f32,
+}
+
+impl CustomTerrainMesh {
+    /// The mesh with its stored y taken `y_scale` scene units a unit (its box's y too).
+    #[must_use]
+    pub fn with_y_scale(mut self, y_scale: f32) -> Self {
+        let k = y_scale / self.y_scale;
+        let (lo, hi) = (self.bounds[1] * k, self.bounds[4] * k);
+        (self.bounds[1], self.bounds[4]) = (lo.min(hi), lo.max(hi));
+        self.y_scale = y_scale;
+        self
+    }
 }
 
 /// Scene units per unit of a custom terrain vertex's stored y. ASSUMPTION: the stored x, z are scene units (a 2 x 2 tile's mesh spans
