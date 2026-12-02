@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-01): steps 0 to 4 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-02): steps 0 to 7 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks; 7: sea coasts) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -186,17 +186,30 @@ with filters; full corpus runs only when the plan is done.
   on a hill bank of the harness lake). Its side now goes on up out of the water at the same rise, higher land cut down to it and eased
   back into the land over the shore's 12 m, lower ground raised up it to the rim (`Basin::shape`). A drawn outline's corners stay.
 
-### 7. Sea coasts
+### 7. Sea coasts (built)
 
-- **Survey first** (black box): the kit's `sea`, `sea_coast`, `sea_coast_landing`, `river_mouth` tiles: which buildings, decals,
-  vegetation and texture groups lie within 30 m of the 0 m contour, how far up and out. A report in the scratch folder; the coast presets
-  are built from it.
-- **The coastline region**: the 0 m contour of the heights (the sea is at 0 on those tiles), as a distance field (the texture rules'
-  `Distances`), water inside where the ground is under 0. Only on the tile sets above (`water_map`'s rule).
-- **The coast setting**: a `<COAST>` element in the tile's `biomes.wce` (preset, amounts, seed; none: no coast shore). The Tile panel's
-  row to turn it on and pick the preset; an undo entry as biomes have.
-- Presets from the survey: likely *Sandy beach*, *Shingle*, *Rocky coast*, *Marsh coast*. The ocean shader's own foam stays as it is.
-- Check in the editor on a sea_coast tile and one in a map context.
+- **Survey** (`~/wce_re/scratch/coast_survey/README.md`; 76 variation folders of `sea_coast`, `sea_coast_landing`, `river_mouth`,
+  `river_mouth_shallow`): the 2 x 2 coasts are gentle beaches (0.8 m deep 5 m out, 1 m up 10 m in); sand is the ground's texture under
+  the sea and most of it to 10 m up, half at 15; `global_terrain_beach_01` (24 m) lies along the coast under the water (2 to 10 m out,
+  turned along it); `sea_coast` tiles have some 20 rocks and 28 small ones a 100 m (`attila_rock_*`) in clusters, 30 dirt decals,
+  landings beach decals and a few stone clumps only; the 4 x 3 / 6 x 4 cliff tiles and `river_mouth` have next to nothing.
+- **The coastline** (`wce_tile::coast::Coastline`): the heights' 0 m contour traced by marching squares every metre over the tile (not
+  its border), chained into polylines with the land on their left (as a lake's outline is walked), a signed distance by an 8 m bucket
+  index (capped at 40 m), stations along each line; `shores::Water::Coast`, its grid reaching 24 m either side and kept within the tile.
+  In the tile (`tile_document/coast.rs`): traced again when the heights change; on the sea's sets only (`SEA_SETS`, as `water_map`).
+- **The setting**: `<COAST biome=... reeds stones decals bed_decals seed/>` in `biomes.wce` (`biomes::Coast`, `parse_coast`,
+  `text_with`); `TileDocument::set_coast`, one undo entry. The Tile panel's **Sea coast** section on a sea tile: Coast shore on or off
+  (a landing tile starts with Sandy beach, others Rocky coast), its biome (the coast presets, then any shore biome), Rocks, Decals, Dirt
+  and Plants (the amounts), its seed (New). Script: `coast [off | <biome> [seed n] [rocks|decals|dirt|plants amount]]`.
+- **Presets** (`shores::coast_presets`, from the tables' new coast lists, the river's stones and decals in a game without them):
+  *Sandy beach* (beach decals, beach rock decals, stone clumps, sand), *Rocky coast* (beach decals, rocks and small rocks in ~30 m
+  clusters, dirt decals, rock decals, sand), *Shingle beach* (a thick band of pebbles along the waterline, a few rocks), *Marsh coast*
+  (reed beds in the shallows, mud decals, mud). The ocean's own foam is as it was.
+- Checked in the editor on `sea_coast/2x2_bb_straight` (261 m of coastline): Rocky coast in two clusters with open beach between,
+  Sandy beach's decals and sand, nothing laid outside the tile, off leaves nothing. Tests: the tracing (sides, closed islands, edge,
+  stations), the presets' densities against the survey on a 1 km beach, the tile's coast on, saved, undone.
+- Left: the map context check (the coast stops at the tile's edge; the neighbours' coasts are theirs); Thrones' coast keys unchecked
+  against its kit; the kit's `beach01blend` (24 x 12 m, not square) is not laid (the sand rule does its blend).
 
 ### 8. Waterfalls
 
