@@ -1185,9 +1185,9 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         ok("")
     });
 
-    c.add("capture", "capture WxH <file.png> [frames]", "render the scene offscreen (no window) and save a PNG", |e, a| {
+    c.add("capture", "capture WxH <file.png> [frames] [start seconds]", "render the scene offscreen (no window) and save a PNG; its clock from start seconds (default 0: what moves with time, as the sea's waves, where it is at that time of a game capture's `time_in_sec`)", |e, a| {
         if a.len() < 2 {
-            return fail("usage: capture WxH <file.png> [frames]");
+            return fail("usage: capture WxH <file.png> [frames] [start seconds]");
         }
 
         let w = atoi(&a[0]);
@@ -1197,7 +1197,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
             return fail("capture failed");
         }
 
-        if viewport::capture(e, w as u32, h as u32, frames as u32, std::path::Path::new(&a[1])) { ok("") } else { fail("capture failed") }
+        let start = a.get(3).map_or(0.0, |s| atof(s).max(0.0));
+        if viewport::capture(e, w as u32, h as u32, frames as u32, start, std::path::Path::new(&a[1])) { ok("") } else { fail("capture failed") }
     });
 
     c.add("pick_pixel", "pick_pixel x y", "log the entity under a viewport pixel (of the last frame)", |e, a| {
