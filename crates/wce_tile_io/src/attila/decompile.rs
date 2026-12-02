@@ -223,11 +223,20 @@ fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut 
     let mut max = doc.root.get("max").and_then(Value::as_f64).unwrap_or(1.0) as f32;
     let missing = doc.root.children.iter().find(|c| c.class == "region").and_then(|r| r.get("missing_blocks")).and_then(Value::as_int);
     let spacing = doc.root.get("spacing").and_then(Value::as_int).unwrap_or(1).max(1) as f64;
-    let filled = missing.and_then(|n| {
-        let (samples, lo, hi) = mesh_filled(binary, src, (w, h), spacing, (min, max))?;
-        losses.note(format!(
-            "height map: {n} blocks missing from hf_height_map.data: the heights from mesh.rigid_model_v2, which the game draws"
-        ));
+    // The game draws the tile's mesh (Rome 2's campaign, capture A: the terrain draw over `mediterranean_mountains/large_short_30_l`
+    // has its mesh's 10 502 triangles), so where the height map is not the mesh's ground it is the mesh's heights: a height map missing
+    // blocks, or one whose samples under the mesh are off it by more than `MESH_DISAGREES` on average (that tile's: its blocks there all
+    // there but 0, 2 630 of 423 936 samples set, the mesh a 28 m mountain).
+    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max)).and_then(|(samples, lo, hi, off)| {
+        match missing {
+            Some(n) => losses.note(format!(
+                "height map: {n} blocks missing from hf_height_map.data: the heights from mesh.rigid_model_v2, which the game draws"
+            )),
+            None if off > MESH_DISAGREES => losses.note(format!(
+                "height map: hf_height_map.data {off:.1} m off mesh.rigid_model_v2 on average under it: the heights from the mesh, which                  the game draws"
+            )),
+            None => return None,
+        }
         (min, max) = (lo, hi);
         Some(samples)
     });
@@ -260,13 +269,25 @@ fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut 
     Some((Raster { width: ow, height: oh, channels: 1, samples: Samples::U16(out) }, min, max - min))
 }
 
+/// How far (metres, on average over the samples the mesh covers) a height map may be off its tile's mesh before the mesh's heights are
+/// taken instead. BOB's mesh is a simplification of the same ground: off by centimetres where both are the tile's.
+const MESH_DISAGREES: f32 = 1.0;
+
 /// A height map's samples with the tile's mesh where it covers them (`terrain_heights::mesh_heights`, its rows from the far edge), in a range
-/// that holds both; the samples, min and max. None without a mesh.
-fn mesh_filled(binary: &Tile, src: &[u16], (w, h): (u32, u32), spacing: f64, (min, max): (f32, f32)) -> Option<(Vec<u16>, f32, f32)> {
+/// that holds both; the samples, min and max, and how far the height map is off the mesh on average where the mesh covers it (metres). None
+/// without a mesh.
+fn mesh_filled(binary: &Tile, src: &[u16], (w, h): (u32, u32), spacing: f64, (min, max): (f32, f32)) -> Option<(Vec<u16>, f32, f32, f32)> {
     use rpfm_lib::files::rigidmodel::RigidModel;
     let file = binary.files.iter().find(|f| f.path.eq_ignore_ascii_case("mesh.rigid_model_v2"))?;
     let bytes = file.data.bytes().ok()?;
     let model = RigidModel::decode(&mut std::io::Cursor::new(&bytes[..]), &Some(rpfm_lib::files::DecodeableExtraData::default())).ok()?;
+    // The samples' spacing in the mesh's units: the height map's, but half that where the mesh spans half its grid (Rome 2's campaign
+    // tiles: `mediterranean_mountains/large_short_30_l`'s 576 x 736 samples at spacing 8, its mesh 2304 x 2944, the game's instance 0.00261
+    // world units a mesh unit, 128 a cell: 4 a sample; at 8 the mesh went into a quarter of the tile, its mountain in a corner).
+    let reach =
+        model.lods().first()?.mesh_blocks().first()?.mesh().vertices().iter().map(|v| f64::from(v.position().x)).fold(0.0, f64::max);
+    let grid = f64::from(w.saturating_sub(1).max(1)) * spacing;
+    let spacing = if (reach / grid - 0.5).abs() < 0.05 { spacing / 2.0 } else { spacing };
     let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, true)?;
     let metres = |s: u16| min + (max - min) * f32::from(s) / 65535.0;
     // A sample no triangle covers keeps the height map's, but one of a missing block (read as 0, the map's minimum) is none of the
@@ -274,9 +295,15 @@ fn mesh_filled(binary: &Tile, src: &[u16], (w, h): (u32, u32), spacing: f64, (mi
     // TDD's Rauros: the 47 samples along the lake tile's west edge the mesh leaves out drew a 36 m trench at the lake's bed; the game's
     // ground there is the LF's, 226.7 m against the LF's 230).
     let heights: Vec<f32> = src.iter().zip(&mesh).map(|(&s, m)| m.unwrap_or_else(|| if s == 0 { 0.0 } else { metres(s) })).collect();
+    let (sum, n) = src
+        .iter()
+        .zip(&mesh)
+        .filter_map(|(&s, m)| m.map(|m| (m - metres(s)).abs()))
+        .fold((0.0f64, 0usize), |(a, n), d| (a + f64::from(d), n + 1));
+    let off = (sum / n.max(1) as f64) as f32;
     let (lo, hi) = heights.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
     let range = (hi - lo).max(1e-6);
-    Some((heights.iter().map(|&v| ((v - lo) / range * 65535.0).round().clamp(0.0, 65535.0) as u16).collect(), lo, hi))
+    Some((heights.iter().map(|&v| ((v - lo) / range * 65535.0).round().clamp(0.0, 65535.0) as u16).collect(), lo, hi, off))
 }
 
 /// TEd's blend map (`blend_map.tif`: 16 weights per pixel, channel 4 g + v = texture group g, variation v, summing to 65535) from BOB's

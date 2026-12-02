@@ -116,14 +116,11 @@ reader).
   map's black and white points: the game's (-1, 0.097, 1.446, 27.98), the editor's not read since settled exposure) and light. The
   earlier "3 - 13 %" was measured with the cloud shade at 0 in the game's offset's place (the `capture` command reset it). The land's
   G-buffer matches: albedo within 5 % (F1: grass, sand), gloss 0 in both (A: 0 and 2 in both, a few models 20 - 70).
-  Where (2026-12-02, a map of the ratio over A in 20-pixel blocks, the land +22 %, the sea +16 %): the forests east of Rome and the
-  ridge north-east of it, whose shaded slopes are dark in the game and lit in the editor; the open fields around Rome are near the
-  game's. Ruled out: the tiles' own normal maps (the blend's `s_normal_map` made flat: the same normals and the same +19 %) and the
-  blend's normal weights (`g_normal_scales` 1, 1, 1 in the game's A, C, F1 as in the editor). The two G-buffers' normals over the
-  land east of Rome have the same spread (the game's x / z deviation 0.25 / 0.27, the editor's 0.29 / 0.32). The ridge is grey rock
-  in the game's albedo and forest and grass in the editor's, and its heights do not follow the game's (`terrain_ray` against the
-  game's depth at the same pixels: 21.6 m for 0.35, 53.3 m for 1.07, 119.7 m for 1.52 world units): another surface there, to be
-  traced (the game's 58 `custom_geom` draws at A are the first suspects).
+  Where (2026-12-02, a map of the ratio over A in 20-pixel blocks): the forests east of Rome, land +21 %, sea +15 % (after the
+  mountains' fix below: +17 % in all). Ruled out: the tiles' own normal maps (the blend's `s_normal_map` made flat: the same normals
+  and brightness), the blend's normal weights (`g_normal_scales` 1, 1, 1 in the game's A, C, F1 as in the editor), the trees' places
+  (every summer tree of the list near the ridge is one of the game's instances, at the list's height, which is the editor's ground)
+  and their scale (0.4, the game's for 1110 of 1488 instances). Next: the trees' light (their shadows, SSAO).
 - **Relief:** the terrain's LF normals now come from the campaign chunks (Progress). Over the open land the editor's G-buffer
   normals now look like the game's (A, 2026-12-02); what still differs is the ridge north-east of Rome (Brightness). The editor reads
   the chunks at their second mip (two texels a cell, as Attila's `lf_normal.dds`), the game through its virtual texture.
@@ -217,3 +214,11 @@ reader).
   `_general` on land, `_generic` at sea (A's army in Rome is not the faction leader's and has the general's top). The campaign's ships
   are drawn at 0.45 (`campaign_ship_scale_milli`: every skinned instance at the sea's level in A, S and L1); the editor drew them at 1,
   twice the game's size. At A the standards' crossbars and tops now stand where the game's do.
+- **Mountains (2026-12-02):** the game draws a campaign tile's terrain from its `mesh.rigid_model_v2` (A: the draw over the ridge north-east
+  of Rome has `mediterranean_mountains/large_short_30_l`'s 10 502 triangles; its instance 0.00261 world units a mesh unit across, 0.01304
+  up: the mesh's y in metres; `vs_height_map_cb` LF scale 9.2868, offset 0.4826). That tile's `hf_height_map.data` has every block, but
+  0 under the mountain (2 630 of 423 936 samples set): the decompile now takes the mesh's heights wherever the height map is off the mesh
+  by more than 1 m on average, and rasterises a mesh that spans half the height map's grid at half its spacing (Rome 2's: 576 x 736
+  samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
+  (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
+  0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
