@@ -128,15 +128,24 @@ reader).
   editor's nothing (F1); the forward sea covers it, its effect not seen.
 - **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
   of Rome's characters on Rome 2 (`visible: 0 characters'`); the texture still matched the game's 98.5 %.
-- **The coast past the rings:** north of Corsica (F1, the Gulf of Genoa) and along Venetia and Dalmatia (A, top right) the far
-  ground stands into the sea with a stepped edge, and under the fog the sea along that edge shows white; within the rings the coast
-  is smooth. Not explained (the coast cells of land tiles are not it).
+- **The coast in the fog (F1, 2026-12-02):** the bright stepped band north of Corsica (the Gulf of Genoa) is shallow sea (`terrain_ray`
+  at its pixels: the sea, its bed 4 - 31 m under), whose blocky shape is the coast cells' sea bed; the game's fog covers it, and the
+  land under it, where the editor's shroud lets both show through (the land's forests visible under the clouds). So it is the fog's
+  opacity (Fog of war above), not the far ground.
 - **Settlements:** Neapolis at F1 a dark blob: not a wrong colour (the editor's G-buffer after the decals is the texture's, the light
   right), but another layout. The editor draws the brown `slot_town_underlay` (paving, gardens, the plaza circle) over a wide
   footprint south-east of the town; the game's town is more compact, its plaza about 70 pixels further north, its paving grey (the
   grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION).
 - **Army banners' cloth:** the standard's wind-blown flag (`army_banner_flag_<weight>`, `TextureComboVertexWind`, no textures of its
-  own: the faction's flag, 3456 indices at the crossbar's height) is not drawn; the rest of the standard is (Progress).
+  own) is not drawn; the rest of the standard is (Progress). The game (capture A, events 8623 / 8631, after the tone map, and a shadow
+  pass): `rigidtextureblendwind` `vs30_main` + `ps30_3dui_dynamic_hdr` (its own lighting, fog, the tone map's black and white points and
+  S-curve), `texture_blend_PS` layers 0 .. 5 + a normal map (`scripts/re/rd_save_textures.py`): 0 the cloth (`flag_<weight>_diffuse`,
+  most likely) times `colour0` (Rome's primary, linear 0.389 0.013 0.005), 1 the faction's emblem (Rome's eagle) at
+  `g_texture1_output_offset_scale` (0.15, 0.2, 0.6, 0.3), 2 a band of stripes at the bottom times `colour2` (gold) to
+  `texture2_blend_height`.y (0.0675 and 0.225 for the two armies: the army's strength, `army_banner_strength.dds` most likely), 3 the
+  cloth's outline (alpha, `army_banner_border_<weight>`), 4 / 5 status icons (skull, eye) at `global_alpha` 0, the normal
+  `flag_<weight>_normal` with `commontextures/flag_normal_1` / `_2` (the wind's ripples). Needs a material path the renderer has not
+  (a model's textures given at run time).
 - **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
   the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426
   draws at A, its normals from a runtime cache).
