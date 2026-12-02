@@ -898,8 +898,9 @@ impl Basin {
         (inside && self.depth > 0.0).then(|| self.water - self.depth.min(near * self.rise))
     }
 
-    /// The lake's ground at a place over `below` (what lies under it): dug to the floor inside, raised to the rim on the shore; none
-    /// where it leaves the ground as it is.
+    /// The lake's ground at a place over `below` (what lies under it): dug to the floor inside; on the shore, its side going on up out of
+    /// the water at the same rise (lower ground raised up it to the rim, higher ground cut down to it, easing back into the land over
+    /// `shore` metres: no wall where the land stands over the water); none where it leaves the ground as it is.
     pub fn shape(&self, x: f64, z: f64, below: f64) -> Option<f64> {
         let (inside, near) = self.place(x, z)?;
         if inside {
@@ -907,7 +908,13 @@ impl Basin {
             return (f < below).then_some(f);
         }
 
-        let top = self.water + self.rim;
+        let bank = self.water + near * self.rise;
+        if below > bank {
+            let w = if self.shore > 0.0 && near < self.shore { 1.0 - smooth(near / self.shore) } else { 0.0 };
+            return (w > 0.0).then(|| below + (bank - below) * w);
+        }
+
+        let top = (self.water + self.rim).min(bank);
         let w = self.shore_weight(x, z, near);
         if w <= 0.0 || below >= top {
             return None;
@@ -1272,7 +1279,13 @@ mod tests {
         assert_eq!(b.shape(50.0, 50.0, 3.0), Some(-6.0), "dug to its depth");
         assert_eq!(b.shape(50.0, 50.0, -10.0), None, "lower ground stays");
         assert_eq!(b.shape(2.0, 50.0, 3.0), Some(-4.0), "its side climbs to the outline");
-        assert_eq!(b.shape(100.0001, 50.0, -5.0).map(|h| (h * 1e3).round() / 1e3), Some(-1.5), "the shore at the rim");
+        assert_eq!(b.shape(100.0001, 50.0, -5.0).map(|h| (h * 1e3).round() / 1e3), Some(-2.0), "the shore up from the water");
+        assert_eq!(b.shape(101.0, 50.0, -5.0).map(|h| (h * 1e3).round() / 1e3), Some(-1.5), "the shore at the rim");
+        // Higher land: its side goes on up out of the water (no wall at the outline), easing back into the land.
+        let cut = |x: f64| b.shape(x, 50.0, 3.0).unwrap_or(3.0);
+        assert!((cut(100.0001) + 2.0).abs() < 1e-3, "at the water: {}", cut(100.0001));
+        assert!(cut(101.0) < cut(103.0) && cut(103.0) < cut(104.0) && cut(104.0) < 3.0, "climbing to the land");
+        assert_eq!(b.shape(113.0, 50.0, 3.0), None, "past the shore, the land as it is");
         assert!(b.shape(112.0, 50.0, -5.0).is_some_and(|h| h > -5.0 && h < -1.5), "fading out past the plane");
         assert_eq!(b.shape(125.0, 50.0, -5.0), None, "past the shore");
         assert_eq!(b.shape(107.0, 107.0, -5.0).map(|h| (h * 1e3).round() / 1e3), Some(-1.5), "over the plane's corner, held");
