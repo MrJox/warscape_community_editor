@@ -50,6 +50,23 @@ pub struct ShoreKeys {
     /// out of the water); none: no rapids.
     #[serde(default)]
     pub rapids: Vec<RapidRock>,
+
+    /// A sea coast's (docs/plans/shore_biomes.md, step 7; none: the coast's presets take the river's stones and decals instead): its
+    /// rocks (buildings, a few metres big, from the shallows up the beach), its small rocks (buildings, in clumps by the waterline), the
+    /// beach decals laid along it under the water (big: 24 m), the dirt decals strewn over its beach and shallows, the rock decals up its
+    /// beach and the stones (vegetation) in clumps on a sandy beach.
+    #[serde(default)]
+    pub coast_rocks: Vec<String>,
+    #[serde(default)]
+    pub coast_stones: Vec<String>,
+    #[serde(default)]
+    pub beach_decals: Vec<String>,
+    #[serde(default)]
+    pub coast_decals: Vec<String>,
+    #[serde(default)]
+    pub coast_rock_decals: Vec<String>,
+    #[serde(default)]
+    pub beach_stones: Vec<String>,
 }
 
 /// A rock of a river's rapids: its building and how far its top stands over its origin (metres).
@@ -95,6 +112,12 @@ struct Custom {
     shore_decals: Option<Vec<String>>,
     bed_decals: Option<Vec<String>>,
     splash: Option<String>,
+    coast_rocks: Option<Vec<String>>,
+    coast_stones: Option<Vec<String>>,
+    beach_decals: Option<Vec<String>>,
+    coast_decals: Option<Vec<String>>,
+    coast_rock_decals: Option<Vec<String>>,
+    beach_stones: Option<Vec<String>>,
 }
 
 /// Reads the vanilla shores file and the files over it, in order.
@@ -117,6 +140,12 @@ pub fn parse_with(vanilla: &str, extras: &[crate::user_files::Extra]) -> Result<
             (&mut k.bed_decals, c.bed_decals),
             (&mut k.cliffs, c.cliffs),
             (&mut k.cliff_ends, c.cliff_ends),
+            (&mut k.coast_rocks, c.coast_rocks),
+            (&mut k.coast_stones, c.coast_stones),
+            (&mut k.beach_decals, c.beach_decals),
+            (&mut k.coast_decals, c.coast_decals),
+            (&mut k.coast_rock_decals, c.coast_rock_decals),
+            (&mut k.beach_stones, c.beach_stones),
         ] {
             if let Some(over) = over {
                 *list = over;
@@ -159,6 +188,12 @@ pub fn parse_with(vanilla: &str, extras: &[crate::user_files::Extra]) -> Result<
         ("bed_decals", &k.bed_decals),
         ("cliffs", &k.cliffs),
         ("cliff_ends", &k.cliff_ends),
+        ("coast_rocks", &k.coast_rocks),
+        ("coast_stones", &k.coast_stones),
+        ("beach_decals", &k.beach_decals),
+        ("coast_decals", &k.coast_decals),
+        ("coast_rock_decals", &k.coast_rock_decals),
+        ("beach_stones", &k.beach_stones),
     ] {
         if list.iter().any(|v| v.trim().is_empty()) {
             return Err(format!("{FILE_NAME}: {name} has an empty key"));
@@ -264,7 +299,16 @@ pub enum Water {
 
     /// A lake: its outline (x, z), its water's height and its cliff banks (along its outline's walk, `crate::river_bed::lake_walk`).
     Lake { outline: Vec<[f32; 2]>, water: f32, cliffs: Vec<crate::river_bed::LakeCliff> },
+
+    /// A sea's coast (docs/plans/shore_biomes.md, step 7): its coastline, traced on the ground at the sea's level (walked with the sea on
+    /// its right, as a lake's outline).
+    Coast(std::sync::Arc<crate::coast::Coastline>),
 }
+
+/// How far up from a coast's waterline its shore reaches and how far out to sea (metres): the kit's coast tiles' rocks and decals lie
+/// 17 m either side of it (`~/wce_re/scratch/coast_survey`).
+pub const COAST_REACH: f32 = 24.0;
+pub const COAST_DEEP: f32 = 24.0;
 
 /// A stretch of a river (metres along its line) whose shore has its own settings (a river point's, from halfway to the point before to
 /// halfway to the one after).
@@ -365,14 +409,21 @@ impl Water {
 
                 (if inside { -near } else { near }, *water, f32::NAN, f32::NAN)
             }
+
+            Water::Coast(c) => (c.edge(x, z), c.level, f32::NAN, f32::NAN),
         }
     }
 
     /// Its bounds (x0, z0, x1, z1), grown by `m` metres.
     fn bounds(&self, m: f32) -> Option<[f32; 4]> {
+        if let Water::Coast(c) = self {
+            return c.bounds(m);
+        }
+
         let pts: Box<dyn Iterator<Item = ([f32; 2], f32)>> = match self {
             Water::River { line, half, .. } => Box::new(line.iter().copied().zip(half.iter().copied())),
             Water::Lake { outline, .. } => Box::new(outline.iter().map(|&p| (p, 0.0))),
+            Water::Coast(_) => return None,
         };
         pts.map(|(p, h)| [p[0] - h - m, p[1] - h - m, p[0] + h + m, p[1] + h + m])
             .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
@@ -1001,6 +1052,9 @@ pub fn shore_presets() -> Vec<crate::biomes::Biome> {
         biome(LAKE_SHORE, lake_layers(&layers), SHORE_TEXTURE_REACH, vec![]),
         biome(LAKE_BEACH, beach_layers(&layers), BEACH_REACH, vec![sand]),
     ]
+    .into_iter()
+    .chain(coast_presets())
+    .collect()
 }
 
 /// A lake's layers, from a river's shore's ([`shore_layers`]): still water, so bigger reed beds standing deeper (to 1 m), many more and
@@ -1077,6 +1131,205 @@ pub fn beach_layers(shore: &[Layer]) -> Vec<Layer> {
     out
 }
 
+/// The built-in coast biomes (docs/plans/shore_biomes.md, step 7): the kit's landing beaches' and rocky coasts' (from the survey of its
+/// `sea_coast` and `sea_coast_landing` tiles: `~/wce_re/scratch/coast_survey`), and a shingle beach and a marsh made of the same pieces.
+pub const SANDY_BEACH: &str = "Sandy beach";
+pub const ROCKY_COAST: &str = "Rocky coast";
+pub const SHINGLE_BEACH: &str = "Shingle beach";
+pub const MARSH_COAST: &str = "Marsh coast";
+
+/// The coast biomes' names, in the Tile panel's order.
+pub const COAST_PRESETS: [&str; 4] = [SANDY_BEACH, ROCKY_COAST, SHINGLE_BEACH, MARSH_COAST];
+
+/// How far up a coast's beach its sand reaches (metres; the kit's: most of the ground's texture to 10 m, half of it at 15).
+pub const COAST_SAND_REACH: f32 = 14.0;
+
+/// A coast preset's layers (`name`: one of [`COAST_PRESETS`]), from the table's coast lists (a game without them: its river's stones
+/// and decals). The kit's coasts, per 100 m of coastline: on a landing beach, six 24 m beach decals along the water 2 to 10 m out and a
+/// few stone clumps; on a rocky coast, two beach decals, some 25 rocks and 30 small ones from 17 m out to 18 m up (the small ones in
+/// clumps), 30 dirt decals over the same band and a rock decal or so up the beach.
+#[must_use]
+pub fn coast_layers(keys: &ShoreKeys, name: &str) -> Vec<Layer> {
+    let or = |list: &[String], instead: &[String]| if list.is_empty() { instead.to_vec() } else { list.to_vec() };
+    let rocks = or(&keys.coast_rocks, &keys.bank_stones);
+    let stones = or(&keys.coast_stones, &keys.stones);
+    let dirt = or(&keys.coast_decals, &keys.bed_decals);
+    let rock_decals = or(&keys.coast_rock_decals, &keys.shore_decals);
+    let grid = |salt: u64, density: f32, edge: Span| Grid {
+        salt,
+        draw: Draw::Low,
+        density,
+        by_amount: true,
+        edge,
+        depth: Span::ANY,
+        over: Span::ANY,
+        clump: None,
+        thin: None,
+        band: None,
+        spacing: 0.0,
+        pick: Pick::Index(Num::D),
+        size: Size::ONE,
+        yaw: Num::C,
+        stand: Stand::Ground(0.0),
+        blocked_takes: false,
+        off_ford_banks: false,
+        clear_of: None,
+    };
+    let layer = |name: &str, bucket: &str, kind: Kind, group: Group, keys: &[String], place: Place| Layer {
+        name: name.to_owned(),
+        bucket: bucket.to_owned(),
+        kind,
+        group,
+        keys: Props { set: String::new(), keys: keys.to_vec() },
+        place,
+    };
+    // Along the coast: the beach under the water (turned along it, a little either way), and rock decals up the beach.
+    let beach = |factor: f32| Edge {
+        salt: 0x51ed_270b,
+        ids: [21, 22],
+        chance: Chance { num: Num::A, draw: Draw::Low, factor, cap: Some(1.0), noise: None },
+        offset: Offset { waterline: false, base: -9.5, size_frac: 0.0, num_frac: 8.0, num: Num::B },
+        shape: Shape::Single { size: Size { base: 24.0, spread: 0.0, num: Num::D }, sink: 0.0, turn: Some((10.0, Num::C)) },
+        pick: Pick::Index(Num::D),
+        off_fords: false,
+    };
+    let rock_decal = |factor: f32| Edge {
+        salt: 0x2f6b_3a19,
+        ids: [23, 24],
+        chance: Chance { num: Num::A, draw: Draw::Low, factor, cap: Some(1.0), noise: None },
+        offset: Offset { waterline: false, base: -2.0, size_frac: 0.0, num_frac: 20.0, num: Num::B },
+        shape: Shape::Single { size: Size { base: 5.0, spread: 10.0, num: Num::C }, sink: 0.0, turn: Some((360.0, Num::E)) },
+        pick: Pick::Index(Num::D),
+        off_fords: false,
+    };
+    // Rocks from the shallows up the beach (sunk a little: they lie in the sand); small ones in clumps by the waterline.
+    let big = |density: f32| Grid {
+        spacing: 4.0,
+        size: Size { base: 0.8, spread: 0.5, num: Num::E },
+        stand: Stand::Ground(0.3),
+        ..grid(0x6a09_e667, density, Span::closed(-17.0, 18.0))
+    };
+    let small = |density: f32, edge: Span, run: f32| Grid {
+        clump: Some(Clump { salt: 0x3c6e_f372, size: run, base: 0.9, factor: 0.8, soft: 0.1, ford: None }),
+        by_amount: false,
+        size: Size { base: 0.8, spread: 0.6, num: Num::E },
+        stand: Stand::Ground(0.1),
+        ..grid(0xbb67_ae85, density, edge)
+    };
+    let dirt_grid =
+        |density: f32| Grid { size: Size { base: 4.0, spread: 0.0, num: Num::D }, ..grid(0xa54f_f53a, density, Span::closed(-13.0, 17.0)) };
+
+    let beach_stones = |density: f32| Grid {
+        clump: Some(Clump { salt: 0x510e_527f, size: 4.0, base: 0.95, factor: 0.5, soft: 0.05, ford: None }),
+        by_amount: false,
+        size: Size { base: 0.8, spread: 0.5, num: Num::E },
+        ..grid(0x9b05_688c, density, Span::closed(-10.0, 8.0))
+    };
+
+    let mut out = vec![];
+    match name {
+        SANDY_BEACH => {
+            out.push(layer("beach decals", "decals", Kind::Decal, Group::Decals, &keys.beach_decals, Place::Edge(beach(0.48))));
+            let beachrocks = rock_decals.iter().filter(|k| k.contains("beachrocks")).cloned().collect::<Vec<_>>();
+            let beachrocks = if beachrocks.is_empty() { rock_decals.clone() } else { beachrocks };
+            let r = Edge {
+                shape: Shape::Single { size: Size { base: 5.0, spread: 0.0, num: Num::C }, sink: 0.0, turn: Some((360.0, Num::E)) },
+                ..rock_decal(0.12)
+            };
+            out.push(layer("rock decals", "decals", Kind::Decal, Group::Decals, &beachrocks, Place::Edge(r)));
+            out.push(layer("beach stones", "reeds", Kind::Vegetation, Group::Stones, &keys.beach_stones, Place::Grid(beach_stones(0.05))));
+        }
+
+        ROCKY_COAST => {
+            out.push(layer("beach decals", "decals", Kind::Decal, Group::Decals, &keys.beach_decals, Place::Edge(beach(0.2))));
+            out.push(layer("rocks", "stones", Kind::Building, Group::Stones, &rocks, Place::Grid(big(0.032))));
+            out.push(layer(
+                "small rocks",
+                "stones",
+                Kind::Building,
+                Group::Stones,
+                &stones,
+                Place::Grid(small(0.06, Span::closed(-12.0, 14.0), 10.0)),
+            ));
+            out.push(layer("dirt decals", "decals", Kind::Decal, Group::BedDecals, &dirt, Place::Grid(dirt_grid(0.02))));
+            out.push(layer("rock decals", "decals", Kind::Decal, Group::Decals, &rock_decals, Place::Edge(rock_decal(0.08))));
+        }
+
+        SHINGLE_BEACH => {
+            out.push(layer("beach decals", "decals", Kind::Decal, Group::Decals, &keys.beach_decals, Place::Edge(beach(0.3))));
+            // Pebbles and small rocks thick along the waterline, in long runs, from 3 m out to 5 m up.
+            let shingle = Grid {
+                clump: Some(Clump { salt: 0x3c6e_f372, size: 14.0, base: 0.8, factor: 0.9, soft: 0.1, ford: None }),
+                ..small(0.6, Span::closed(-3.0, 5.0), 14.0)
+            };
+            let mut pebbles = keys.stones.clone();
+            pebbles.extend(stones.iter().cloned());
+            out.push(layer("shingle", "stones", Kind::Building, Group::Stones, &pebbles, Place::Grid(shingle)));
+            out.push(layer("rocks", "stones", Kind::Building, Group::Stones, &rocks, Place::Grid(big(0.004))));
+        }
+
+        MARSH_COAST => {
+            // Reed beds in the shallows and on the wet beach, mud under the water, a few small rocks.
+            let reeds = Grid {
+                clump: Some(Clump { salt: 0x1f83_d9ab, size: BED_SIZE * 1.5, base: 1.0, factor: 1.0, soft: BED_EDGE, ford: None }),
+                by_amount: false,
+                pick: Pick::Kinds { salt: 0x2545_f491, size: BED_SIZE * 1.6, keep: 0.85, num: Num::D, stride: 97.0 },
+                size: Size { base: 0.85, spread: 0.4, num: Num::D },
+                blocked_takes: true,
+                depth: Span::at_most(0.8),
+                ..grid(0x5be0_cd19, BED_DENSITY, Span::closed(-8.0, 4.0))
+            };
+            out.push(layer("reeds", "reeds", Kind::Vegetation, Group::Reeds, &keys.reeds, Place::Grid(reeds)));
+            let mud = Grid { depth: Span::over(0.0, None), ..dirt_grid(0.03) };
+            out.push(layer("mud decals", "decals", Kind::Decal, Group::BedDecals, &keys.bed_decals, Place::Grid(mud)));
+            out.push(layer(
+                "small rocks",
+                "stones",
+                Kind::Building,
+                Group::Stones,
+                &stones,
+                Place::Grid(small(0.02, Span::closed(-4.0, 6.0), 8.0)),
+            ));
+        }
+
+        _ => {}
+    }
+
+    out
+}
+
+/// The coast biomes ([`COAST_PRESETS`], [`coast_layers`]) and their texture: sand up the beach (mud on a marsh's).
+#[must_use]
+pub fn coast_presets() -> Vec<crate::biomes::Biome> {
+    let rule = |name: &str, group: &str, strength: f32| crate::texture_rules::Rule {
+        name: name.to_owned(),
+        group: group.to_owned(),
+        variation: 0.0,
+        strength,
+        ..crate::texture_rules::Rule::default()
+    };
+    COAST_PRESETS
+        .iter()
+        .map(|&name| {
+            let rules = match name {
+                MARSH_COAST => vec![rule("Marsh mud", "mud|sand", 0.8)],
+                SHINGLE_BEACH => vec![rule("Shingle", "sand|mud", 0.7)],
+                _ => vec![rule("Beach sand", "sand|mud", 0.9)],
+            };
+            crate::biomes::Biome {
+                name: name.to_owned(),
+                shore: true,
+                layers: coast_layers(keys(), name),
+                tree_density: 0.0,
+                undergrowth_density: 0.0,
+                edge: COAST_SAND_REACH,
+                rules,
+                ..crate::biomes::Biome::default()
+            }
+        })
+        .collect()
+}
+
 impl Region for Water {
     fn bounds(&self, grow: f32) -> Option<[f32; 4]> {
         Water::bounds(self, grow)
@@ -1091,6 +1344,11 @@ impl Region for Water {
     /// to the left, the side its stations lay on).
     fn stations(&self, step: f32) -> Vec<Station> {
         let (line, half) = match self {
+            // Each of its lines walked so, the land on their left.
+            Water::Coast(c) => {
+                return c.stations(step).into_iter().map(|(k, along, p, dir)| Station { k, along, at: Some((p, dir, 0.0)) }).collect();
+            }
+
             Water::River { line, half, .. } => (line.clone(), half.clone()),
             Water::Lake { outline, .. } => {
                 if outline.len() < 3 {
@@ -1130,7 +1388,7 @@ impl Region for Water {
     fn sides(&self) -> &[f32] {
         match self {
             Water::River { .. } => &[-1.0, 1.0],
-            Water::Lake { .. } => &[1.0],
+            Water::Lake { .. } | Water::Coast(_) => &[1.0],
         }
     }
 }
@@ -1146,6 +1404,9 @@ struct WaterFeatures<'a> {
     blocked: &'a dyn Fn(f32, f32) -> bool,
     seed: u64,
     reach: f32,
+
+    /// How far out on the water the grid lays (metres): 12 on a river or a lake, [`COAST_DEEP`] at sea.
+    deep: f32,
 }
 
 impl WaterFeatures<'_> {
@@ -1226,7 +1487,7 @@ impl Features for WaterFeatures<'_> {
             });
 
         // Inside a river or a lake further than a lily floats from its edge (but on a ford), or out past the bank: nothing.
-        if edge > self.reach || (edge < -12.0 && !on_ford) {
+        if edge > self.reach || (edge < -self.deep && !on_ford) {
             return None;
         }
 
@@ -1340,7 +1601,8 @@ pub fn place_layers(
     seed: u64,
 ) -> Shore {
     let mut out = Shore::default();
-    let reach = s.wet_bank.max(WATERLINE).max(4.0);
+    let coast = matches!(water, Water::Coast(_));
+    let reach = if coast { COAST_REACH } else { s.wet_bank.max(WATERLINE).max(4.0) };
     let amounts = |along: f32| {
         let s = water.settings_at(along, s);
         let mut a = FULL;
@@ -1351,7 +1613,8 @@ pub fn place_layers(
         a
     };
     let l = Lay { layers, keys: layer_keys, seed, height, blocked, amounts: &amounts, reach, step: BANK_STEP };
-    let features = WaterFeatures { water, lake: lake_cliffs(water), s, keys, height, blocked, seed, reach };
+    let deep = if coast { COAST_DEEP } else { 12.0 };
+    let features = WaterFeatures { water, lake: lake_cliffs(water), s, keys, height, blocked, seed, reach, deep };
     for item in lay(water, &features, &l) {
         match item.bucket.as_str() {
             "reeds" => out.reeds.push(item.placed),
@@ -1850,5 +2113,52 @@ mod tests {
         assert_eq!(amount("thick"), Some(0.85));
         assert_eq!(amount(" none "), Some(0.0));
         assert_eq!(amount("lots"), None);
+    }
+
+    #[test]
+    fn a_coasts_presets_lay_along_its_coastline_as_the_kits_coasts_do() {
+        // A beach along z = 100, the land rising a metre every ten (as the kit's coast tiles' beaches), the sea floor falling as much.
+        let ground = |_x: f32, z: f32| (z - 100.0) * 0.1;
+        let line = crate::coast::Coastline::trace(&ground, [0.0, 0.0, 400.0, 200.0], 1.0, 0.0);
+        let w = Water::Coast(std::sync::Arc::new(line));
+        let keys = ShoreKeys::default();
+        let s = ShoreSettings::default();
+        let lay = |name: &str| {
+            let layers = coast_layers(&keys, name);
+            let lk = layers.iter().map(|l| Keys::of_list(&l.keys.keys)).collect::<Vec<_>>();
+            place_layers(&w, &s, &keys, &layers, &lk, &ground, &|_, _| false, 7)
+        };
+        let per_100m = |n: usize| n as f32 / 4.0;
+
+        let rocky = lay(ROCKY_COAST);
+        let beach = rocky.decals.iter().filter(|d| keys.beach_decals.contains(&d.key)).collect::<Vec<_>>();
+        assert!(beach.iter().all(|d| d.z >= 100.0 - 10.0 && d.z <= 100.0 - 1.0), "the beach decals under the water, 1 to 10 m out");
+        assert!(beach.iter().all(|d| (d.yaw.rem_euclid(180.0) - 0.0).min(180.0 - d.yaw.rem_euclid(180.0)) <= 5.5), "along the coast");
+        let rocks = rocky.stones.iter().filter(|r| keys.coast_rocks.contains(&r.key)).count();
+        let small = rocky.stones.iter().filter(|r| keys.coast_stones.contains(&r.key)).count();
+        let dirt = rocky.decals.iter().filter(|d| keys.coast_decals.contains(&d.key)).count();
+        println!(
+            "rocky per 100 m: beach {} rocks {} small {} dirt {}",
+            per_100m(beach.len()),
+            per_100m(rocks),
+            per_100m(small),
+            per_100m(dirt)
+        );
+        assert!((1.0..=4.0).contains(&per_100m(beach.len())), "about two beach decals a 100 m");
+        assert!((12.0..=40.0).contains(&per_100m(rocks)), "about 25 rocks a 100 m");
+        assert!((12.0..=50.0).contains(&per_100m(small)), "about 30 small rocks a 100 m");
+        assert!((15.0..=45.0).contains(&per_100m(dirt)), "about 30 dirt decals a 100 m");
+        assert!(rocky.stones.iter().all(|r| r.z >= 100.0 - 17.5 && r.z <= 100.0 + 18.5), "within the coast's band");
+
+        let sandy = lay(SANDY_BEACH);
+        let beach = sandy.decals.iter().filter(|d| keys.beach_decals.contains(&d.key)).count();
+        println!("sandy per 100 m: beach {} stones {}", per_100m(beach), per_100m(sandy.reeds.len()));
+        assert!((4.0..=8.0).contains(&per_100m(beach)), "about six beach decals a 100 m");
+        assert!(sandy.stones.is_empty(), "no rocks on a landing beach");
+        assert!((1.0..=10.0).contains(&per_100m(sandy.reeds.len())), "a few stones in clumps");
+
+        let marsh = lay(MARSH_COAST);
+        assert!(marsh.reeds.iter().all(|r| keys.reeds.contains(&r.key) && ground(r.x, r.z) >= -0.8), "reeds in the shallows and up");
+        assert!(!marsh.reeds.is_empty() && !lay(SHINGLE_BEACH).stones.is_empty());
     }
 }

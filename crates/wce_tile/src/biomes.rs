@@ -914,9 +914,10 @@ mod tests {
     #[test]
     fn a_shore_biome_reads_back_from_its_text_with_its_layers() {
         let presets = crate::shores::shore_presets();
-        assert_eq!(presets.len(), 3);
+        assert_eq!(presets.len(), 3 + crate::shores::COAST_PRESETS.len());
         for b in presets {
-            assert!(b.shore && b.layers.len() >= 7, "{}", b.name);
+            let coast = crate::shores::COAST_PRESETS.contains(&b.name.as_str());
+            assert!(b.shore && b.layers.len() >= if coast { 3 } else { 7 }, "{}", b.name);
             let back = parse(b.element_text("").as_bytes()).unwrap().remove(0);
             assert_eq!(back.layers, b.layers, "{}", b.name);
             assert_eq!(Biome { folder: String::new(), ..back }, Biome { folder: String::new(), ..b });
