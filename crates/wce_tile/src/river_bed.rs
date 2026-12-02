@@ -911,7 +911,7 @@ impl Basin {
         let bank = self.water + near * self.rise;
         if below > bank {
             let w = if self.shore > 0.0 && near < self.shore { 1.0 - smooth(near / self.shore) } else { 0.0 };
-            return (w > 0.0).then(|| below + (bank - below) * w);
+            return (w > 0.0).then_some(below + (bank - below) * w);
         }
 
         let top = (self.water + self.rim).min(bank);

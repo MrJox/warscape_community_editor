@@ -33,8 +33,12 @@
 #   beach_stones       vegetation: stones in small clumps on a sandy beach.
 
 # A river's waterfall (a river point's falls; none: no curtain, no splash).
-#   falls          effects (vfx): the falling water's curtain, some 6 m wide (several side by side across a wide river).
-#   falls_splash   effects (vfx): the splash and mist in its pool.
+#   falls              effects (vfx): the falling water's curtain, some 6 m wide at scale 1 (bigger with the drop, overlapping
+#                      across the river; its fall along the effect's +z).
+#   falls_splash       effects (vfx): the splash in its pool (two rows across it).
+#   falls_mist         effects (vfx): the mist over its pool (some 15 m across).
+#   falls_rock_splash  effects (vfx): the water splashing on the rocks at its foot.
+#   (the white water past the pool is the fords' splash)
 
 reeds = ["shrubs.shrub_bulrusha", "shrubs.calamus_a", "shrub_calamus.shrub_calamus_a", "shrubs_med.water_a", "shrubs_med.water_b"]
 lilies = ["shrubs.shrub_waterlilya", "shrub_waterlilly.shrub_waterlilly"]
@@ -88,3 +92,5 @@ beach_stones = [
 ]
 falls = ["campaign_vfx_waterfall"]
 falls_splash = ["campaign_vfx_waterfall_splash"]
+falls_mist = ["enviro_vfx_mist_area_15m_light"]
+falls_rock_splash = ["campaign_vfx_watersplash_rocks"]
