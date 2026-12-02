@@ -156,8 +156,9 @@ reader).
   L2, M) have no tree draw, those over explored land (A, C, F1, S, W) 500 - 1 400 instances, whatever the camera's height (F1 at 26.8
   draws 1 427). The fizzle shader (`ps30_gbuffer_alpha_test_shroud_fizzle_oblique_tris`, disassembled) only darkens by the shroud, never
   discards: the trees are left out before drawing. The editor now does the same (Progress). Left:
-  - L1: the editor's rivers (cyan, over the clouds), a few trees and a settlement show through the fog where the game's covers them
-    (it draws 1 267 tree instances there, so its fog hides them).
+  - L1: a settlement and a few trees on land the editor's texture has explored show through the fog, where the game's covers them (it
+    draws 1 267 tree instances there, so its fog hides them); the far coast at the top is clear in the editor, fogged to the horizon in
+    the game. (Its rivers no longer stand over the clouds: Progress, "Rivers".)
   - F1: rows of white dots over the fogged land (not the props, not the figures; not identified), and the fog over the land 5 - 12 %
     bluer, its contrast higher.
   - The shroud's texture matched the game's 98.5 %. The fog's read finds no line of sight of Rome's characters (`visible: 0
@@ -262,6 +263,11 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
+  overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
+  fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,
+  left unbound), the game's `terrain/textures/battle/default/river_normal.dds`; it also takes `s_shroud`, and `g_vertical_offset` 1.
+  The Tiber at A is now as bright as the game's.
 - **Trees under the fog (2026-12-03):** with the fog of war on, the props leave out a tree where the faction's shroud texture is under
   halfway from hidden to explored (`CampaignShroud::explored`), as the game does (Open, "Fog of war"). M: 65 357 trees near the camera ->
   1 680, the image's median 11 % under the game's -> 0 %.
