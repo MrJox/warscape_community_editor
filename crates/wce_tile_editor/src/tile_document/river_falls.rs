@@ -63,7 +63,6 @@ pub(super) fn falls_in(samples: &[super::view::RiverSample]) -> Vec<Falls> {
         return vec![];
     }
 
-    let forward = wce_tile::river_files::falls_downstream_forward(samples[0].y, samples[samples.len() - 1].y);
     let mut out = vec![];
     for i in 0..samples.len() - 1 {
         let (a, b) = (&samples[i], &samples[i + 1]);
@@ -71,12 +70,11 @@ pub(super) fn falls_in(samples: &[super::view::RiverSample]) -> Vec<Falls> {
             continue;
         }
 
-        // The way along the ribbon there (from the sample before to the one after), downstream.
+        // The way along the ribbon there (from the sample before to the one after): downstream, the water running first to last.
         let (p, n) = (&samples[i.saturating_sub(1)], &samples[(i + 2).min(samples.len() - 1)]);
         let (dx, dz) = (n.x - p.x, n.z - p.z);
         let len = dx.hypot(dz).max(1e-9);
-        let s = if forward { 1.0 } else { -1.0 };
-        out.push(Falls { at: [a.x, a.z], dir: [dx / len * s, dz / len * s], width: a.width, lip: a.y.max(b.y), foot: a.y.min(b.y) });
+        out.push(Falls { at: [a.x, a.z], dir: [dx / len, dz / len], width: a.width, lip: a.y.max(b.y), foot: a.y.min(b.y) });
     }
 
     out

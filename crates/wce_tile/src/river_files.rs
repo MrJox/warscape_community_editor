@@ -53,21 +53,14 @@ pub const FLOW_BY_WIDTH_ATTR: &str = "wce_flow_by_width";
 pub const FLOW_BASE_ATTR: &str = "wce_flow_base";
 
 /// A river point's waterfall (docs/plans/shore_biomes.md, step 8): how far its water drops there (the editor's metres; missing or 0:
-/// none). The river comes to the point at the point's height (the lip) and leaves it that much lower (the foot), towards its lower end
-/// ([`falls_downstream_forward`]): in the file, the segment leaving the point there starts at the foot (the game's river is a spline per
-/// segment), the one coming in ends at the lip.
+/// none). The river comes to the point at the point's height (the lip) and leaves it that much lower (the foot), towards its last point:
+/// the game's water runs from a river's first point to its last, whatever their heights (its ripples; the editor's arrows). In the
+/// file, the segment leaving the point starts at the foot (the game's river is a spline per segment), the one coming in ends at the lip.
 pub const FALLS_ATTR: &str = "wce_falls";
 
 /// A point's drop ([`FALLS_ATTR`], metres; 0 for none).
 pub fn point_falls(scene: &TedScene, point: usize) -> f64 {
     scene.doc().get(point, FALLS_ATTR).and_then(|v| strtod(&v)).filter(|d| d.is_finite() && *d > 0.0).unwrap_or(0.0)
-}
-
-/// Whether a river's water runs from its first point to its last (its first point as high as its last or higher): its falls drop on
-/// their points' far side; else on their near side.
-#[must_use]
-pub fn falls_downstream_forward(first_y: f64, last_y: f64) -> bool {
-    first_y >= last_y
 }
 
 /// TEd's flow speed, the game's own speed of a river's ripples (the editor's river shader).
@@ -192,15 +185,15 @@ pub fn river_file(scene: &TedScene, river: usize, factors: Factors, campaign: bo
         return b"<SEGMENTED_SPLINE/>\r\n".to_vec();
     }
 
-    // A falls: the segment on its downstream side starts (or, the points running upstream, ends) at its foot. Scene units: the drop
-    // in metres times the file's height factor and the scene's units a metre (as across).
-    let forward = falls_downstream_forward(points[0].pos.y, points[points.len() - 1].pos.y);
+    // A falls: the segment after it (towards the last point, the way the game's water runs) starts at its foot. Scene units: the drop
+    // in metres times the file's height factor and the scene's units a metre (as across). Picking the way by which end was higher
+    // dropped it upstream on a river whose points rose (user, 2026-12-02).
     let mut out = b"<SEGMENTED_SPLINE>\r\n".to_vec();
     for i in 0..points.len() - 1 {
         let (a, b) = (&points[i], &points[i + 1]);
         let drop = |d: f64| Double3::new(0.0, d * factors.height * horizontal, 0.0);
-        let (lip_a, lip_b) = if forward { (drop(a.falls), Double3::ZERO) } else { (Double3::ZERO, drop(b.falls)) };
-        let (a_pos, a_cout, b_cin, b_pos) = (a.pos - lip_a, a.cout - lip_a, b.cin - lip_b, b.pos - lip_b);
+        let lip = drop(a.falls);
+        let (a_pos, a_cout, b_cin, b_pos) = (a.pos - lip, a.cout - lip, b.cin, b.pos);
         out.extend_from_slice(b"    <SPLINE>\r\n");
         for (k, (q, alpha)) in [(a_pos, &a.alpha), (a_cout, &a.alpha), (b_cin, &b.alpha), (b_pos, &b.alpha)].into_iter().enumerate() {
             out.extend_from_slice(
@@ -274,9 +267,9 @@ mod flow_tests {
         // Scene heights 20, 20, 10 (metres x 2): the first segment ends at the lip (10 m), the second starts at the foot (7 m).
         let down = TedScene::parse_any(text([20.0, 20.0, 10.0]).into_bytes()).unwrap();
         assert_eq!(ys(&down), vec![20.0, 20.0, 20.0, 20.0, 14.0, 14.0, 10.0, 10.0]);
-        // Points running upstream (the last one highest): the segment before the point ends at its foot.
+        // Points rising (the last one highest): the water still runs first to last, the segment after the point starts at its foot.
         let up = TedScene::parse_any(text([10.0, 20.0, 20.0]).into_bytes()).unwrap();
-        assert_eq!(ys(&up), vec![10.0, 10.0, 14.0, 14.0, 20.0, 20.0, 20.0, 20.0]);
+        assert_eq!(ys(&up), vec![10.0, 10.0, 20.0, 20.0, 14.0, 14.0, 20.0, 20.0]);
     }
 
     #[test]
