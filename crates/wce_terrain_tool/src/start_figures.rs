@@ -27,6 +27,9 @@ struct Placed {
 
     /// An army's banner's models (`CampaignCatalog::banner`), none for the others.
     banner: Vec<String>,
+
+    /// Its faction's key.
+    faction: String,
 }
 
 /// An army's banner, as the game places it (captures A and T0: four armies facing pi, Roman, Frankish, Gothmog's): its pieces at
@@ -57,6 +60,11 @@ pub struct StartFigures {
     /// start are drawn too (Thrones' starting rebels).
     pub player: Option<String>,
 
+    /// With the fog of war on, what the player sees (the lines' read): the game draws no character the player does not see (captures
+    /// A, F1 of Rome 2: the armies under the clouds are not drawn); the player's own always (Rome 2's startpos gives the fog's read no
+    /// line of sight of Rome's characters).
+    pub sight: Option<Arc<wce_terrain_io::attila::shroud::CampaignShroud>>,
+
     /// The read of a document, for a season (winter or not: the art sets' `winter` rows) and a player.
     loaded: Option<((DocumentId, bool, Option<String>), Arc<OnceLock<Option<Arc<Loaded>>>>)>,
     layer: LayerId,
@@ -76,6 +84,7 @@ impl Default for StartFigures {
             on: true,
             radius_cells: 160.0,
             player: None,
+            sight: None,
             loaded: None,
             layer: 0,
             entities: vec![],
@@ -182,7 +191,14 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                         _ => vec![],
                     };
                     match catalog.figure(&read, &wanted) {
-                        Ok(figure) => Some(Placed { world: c.world, facing: c.facing, figure, navy: afloat != Afloat::Land, banner }),
+                        Ok(figure) => Some(Placed {
+                            world: c.world,
+                            facing: c.facing,
+                            figure,
+                            navy: afloat != Afloat::Land,
+                            banner,
+                            faction: c.faction.clone(),
+                        }),
                         Err(err) => {
                             notes.push(format!("{} {} ({}): {err}", c.kind, c.id, c.faction));
                             None
@@ -253,7 +269,9 @@ impl StartFigures {
         let to_frame = |wx: f64, wy: f64| frame.from_map.apply(wx / loaded.world.0 * w, (1.0 - wy / loaded.world.1) * h);
         for (i, p) in loaded.placed.iter().enumerate() {
             let (x, y) = (p.world.0 / loaded.world.0 * w, (1.0 - p.world.1 / loaded.world.1) * h);
-            if (x - cx).hypot(y - cy) > self.radius_cells {
+            let unseen =
+                self.sight.as_ref().is_some_and(|s| !s.sees(p.world.0, p.world.1)) && self.player.as_deref().is_none_or(|f| f != p.faction);
+            if (x - cx).hypot(y - cy) > self.radius_cells || unseen {
                 continue;
             }
             let (fx, fz) = frame.from_map.apply(x, y);

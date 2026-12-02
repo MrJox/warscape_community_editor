@@ -2658,6 +2658,7 @@ impl Tool for TerrainTool {
         wce_foundation::wce_prof!("terrain_tool.figures");
         // The player: the faction the lines are for (the panel's pick, else the map's default).
         self.figures.player = self.lines.shown.as_ref().filter(|(d, f)| *d == self.shown && !f.is_empty()).map(|(_, f)| f.clone());
+        self.figures.sight = self.lines.sight.clone();
         self.figures.update(e, self.shown, frame, &|x, z| view.ground_at(x, z), self.season == "wi");
     }
 
@@ -2752,6 +2753,7 @@ impl Tool for TerrainTool {
                         late.push("the settlements");
                     }
                     t.figures.player = t.lines.shown.as_ref().filter(|(d, f)| *d == t.shown && !f.is_empty()).map(|(_, f)| f.clone());
+                    t.figures.sight = t.lines.sight.clone();
                     t.figures.update(e, t.shown, frame.clone(), &|x, z| view.ground_at(x, z), t.season == "wi");
                     if !t.figures.wait(max) {
                         late.push("the start's figures");

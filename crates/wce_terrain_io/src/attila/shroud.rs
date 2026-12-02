@@ -59,6 +59,8 @@ pub struct CampaignShroud {
     pub padding: usize,
     /// The world bounds' far corner the shaders map the content to (x east, z north; the near corner (0, 0)).
     pub world: (f32, f32),
+    /// What the faction sees (the content's texels): the characters the game draws (it hides those the player does not see).
+    pub visible: Option<Bitmap>,
     /// What was read, missing or left out.
     pub notes: Vec<String>,
 }
@@ -69,6 +71,15 @@ impl CampaignShroud {
     pub fn revealed(content: (usize, usize), world: (f32, f32)) -> Self {
         let (width, height) = (content.0 + 2 * PADDING, content.1 + 2 * PADDING);
         Self { width, height, pixels: vec![VISIBLE; width * height], content, padding: PADDING, world, ..Self::default() }
+    }
+
+    /// The faction sees the world point (x east, z north): its texel of [`Self::visible`] (2 a world unit). Everything when the map
+    /// has no visible bitmap; nothing off the content.
+    #[must_use]
+    pub fn sees(&self, x: f64, z: f64) -> bool {
+        let Some(v) = &self.visible else { return true };
+        let (tx, tz) = ((x * 2.0).floor(), (z * 2.0).floor());
+        tx >= 0.0 && tz >= 0.0 && (tx as usize) < v.width && (tz as usize) < v.height && v.get(tx as usize, tz as usize)
     }
 
     /// The `g_uv_offset` the game's shaders take: the padding as a fraction of the texture.
@@ -536,6 +547,7 @@ pub fn build(map_data: &[u8], startpos: &[u8], faction: Option<&str>) -> Result<
     }
 
     let raw = fill(&explored, &visible, third.map(|_| &cleared));
+
     let (width, height) = (content.0 + 2 * PADDING, content.1 + 2 * PADDING);
     Ok(CampaignShroud {
         campaign: String::new(),
@@ -546,6 +558,7 @@ pub fn build(map_data: &[u8], startpos: &[u8], faction: Option<&str>) -> Result<
         content,
         padding: PADDING,
         world,
+        visible: Some(visible),
         notes,
     })
 }
