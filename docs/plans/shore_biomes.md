@@ -181,6 +181,10 @@ with filters; full corpus runs only when the plan is done.
   - **Lake shore of its own** (it was River shore's copy): bigger, deeper reed beds (to 1 m), many more and larger lily patches out
     to 2.5 m deep, half the waterline's stones, half the muddy rock decals, half again the mud clumps (`shores::lake_layers`). Lakes
     without a shore biome of their own changed; the drawn lake's harness reference re-recorded.
+- **After the user's look (2026-12-02)**: *sharp edges where there's a shore*. The basin's side started at the water at the outline and
+  the land past it was left as it was: where the land stood over the water the ground fell straight down at the outline (2.8 m in 1 m
+  on a hill bank of the harness lake). Its side now goes on up out of the water at the same rise, higher land cut down to it and eased
+  back into the land over the shore's 12 m, lower ground raised up it to the rim (`Basin::shape`). A drawn outline's corners stay.
 
 ### 7. Sea coasts
 
