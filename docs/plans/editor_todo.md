@@ -83,3 +83,17 @@ Options raised, none chosen:
 - The Terrain tool draws an open tile at its placements on the map, in place of the map's copy (towards "click a tile, edit it in the
   Tile tool"); the Tile tool's Map context already does the reverse.
 - A camera per tool or the shared one; a weather per scene tool or the shared one.
+
+## Protection maps
+
+TEd's painted `protection_map.dds` (R32F 0 / 1 over the tile without its border) locks the terrain mesh's vertices where it is over
+0.5, so the export's triangle merging (up to 20 degrees between normals, 3 m of height) does not flatten the ground there
+(docs/formats/tile_compile.md, "Terrain mesh"). The editor reads it at export, shows it (the ground views' and the minimap's
+*protection*) and keeps one per variation, but has no brush for it and makes none itself.
+
+To look at (user, 2026-12-02), as one piece of work on protection maps:
+- **Waterfalls** ([shore_biomes.md](shore_biomes.md) step 8): whether the merging softens a falls' step, its lip and its plunge pool
+  in the exported mesh (an exported tile with a falls, its `mesh.rigid_model_v2` against the heights). If it does, the export protects
+  a strip round each falls by itself (as it locks the edges), with no painting needed.
+- Other sharp shapes the editor makes may want the same: cliff banks, lake cliffs, fords' ramps, road cuts.
+- A brush for it (the Terrain tool's, as the ground types'), if hand painting turns out to be wanted.
