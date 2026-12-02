@@ -25,6 +25,14 @@
 #   rapids        buildings: a river's rapids' rocks, out on its water in clumps with a splash each, and how tall each stands over its
 #                 origin (metres; `top`: it is sunk by it, to stand a metre or two out of the water). None: no rapids.
 
+# A sea coast's (the Tile panel's Coast; none: its presets take the stones and decals above instead).
+#   coast_rocks        buildings: rocks a few metres big, from the shallows up the beach.
+#   coast_stones       buildings: small rocks, in clumps by the waterline.
+#   beach_decals       decals: the beach laid along the coast under the water (the kit's are 24 m, turned along it).
+#   coast_decals       decals: dirt strewn over the beach and the shallows.
+#   coast_rock_decals  decals: rocks up the beach, now and then.
+#   beach_stones       vegetation: stones in small clumps on a sandy beach.
+
 reeds = ["shrubs.shrub_bulrusha", "shrubs.calamus_a", "shrub_calamus.shrub_calamus_a", "shrubs_med.water_a", "shrubs_med.water_b"]
 lilies = ["shrubs.shrub_waterlilya", "shrub_waterlilly.shrub_waterlilly"]
 stones = [
@@ -61,4 +69,25 @@ rapids = [
     { key = "rock_01_large", top = 9.5 },
     { key = "rock_02_med", top = 11.4 },
     { key = "rock01_wall", top = 11.5 },
+]
+coast_rocks = ["attila_rock_01", "attila_rock_02", "attila_rock_03", "attila_rock_04", "attila_rock_05", "attila_rock_06", "attila_rock_07"]
+coast_stones = [
+    "attila_rock_small_01",
+    "attila_rock_small_02",
+    "attila_rock_small_03",
+    "attila_rock_small_04",
+    "attila_rock_small_05",
+    "attila_rock_small_06",
+    "attila_rock_small_07",
+]
+beach_decals = ['rigidmodels\decals\battle\global_terrain_beach_01.rigid_model_v2']
+coast_decals = ['rigidmodels\decals\battle\dirt_1.rigid_model_v2', 'rigidmodels\decals\battle\dirt_2.rigid_model_v2']
+coast_rock_decals = ['rigidmodels\decals\battle\rocks_cliff_1.rigid_model_v2', 'rigidmodels\decals\battle\beachrocks01.rigid_model_v2']
+beach_stones = [
+    "stones_atlantic.stonea",
+    "stones_atlantic.stoneb",
+    "stones_atlantic.stonec",
+    "stones_atlantic.stoned",
+    "stones_atlantic.stonee",
+    "stones_atlantic.stonef",
 ]

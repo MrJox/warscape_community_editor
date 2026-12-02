@@ -24,6 +24,7 @@ fn keys() -> ShoreKeys {
         cliffs: list("cliff", 3),
         cliff_ends: list("cliff_end", 3),
         rapids: vec![RapidRock { key: "rapid_0".into(), top: 7.5 }, RapidRock { key: "rapid_1".into(), top: 5.0 }],
+        ..ShoreKeys::default()
     }
 }
 
