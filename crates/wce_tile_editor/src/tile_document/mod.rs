@@ -20,6 +20,7 @@ pub mod biomes;
 pub mod brush;
 pub mod building_splines;
 pub mod checks;
+pub mod coast;
 mod collapse;
 mod columns;
 mod commands;
@@ -768,6 +769,9 @@ pub struct Tile {
     /// The shores along the rivers and lakes (`shores.rs`): as the biome areas' contents, a part a water.
     pub(crate) shore_parts: generated::Parts,
 
+    /// The sea's coastline as last traced (`coast.rs`), and what it was traced from (the heights' version and the tile's extent).
+    pub(crate) coastline_cache: RefCell<Option<(u64, Arc<wce_tile::coast::Coastline>)>>,
+
     /// What the shores were last found settled for (`refresh_shores`'s gate): nothing it depends on changed, nothing to look at.
     pub(crate) shore_gate: u64,
     pub(crate) biome_sets: std::sync::Arc<Vec<wce_tile::vegetation_sets::VegetationSet>>,
@@ -1180,6 +1184,7 @@ impl TileDocument {
             biome_parts: generated::Parts::new("biomes"),
             biome_areas_seen: biomes::BiomeAreasSeen::default(),
             shore_parts: generated::Parts::new("shores"),
+            coastline_cache: RefCell::new(None),
             shore_gate: 0,
             biome_sets: Default::default(),
             history_version: 0,

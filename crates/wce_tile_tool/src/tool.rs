@@ -3719,6 +3719,7 @@ impl TileTool {
         self.reference.draw_section(e);
         gui::separator();
         self.draw_layers_section(e, id);
+        self.draw_coast_section(e, id);
         gui::separator();
         self.draw_links_section(e, id);
         gui::separator();

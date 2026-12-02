@@ -239,6 +239,9 @@ pub struct TileProject {
 
     /// The biomes the tile's areas use (`biomes`, their own file); `biomes_dirty`: changed since saved.
     pub biomes: Vec<crate::biomes::Biome>,
+
+    /// Its sea coast's setting (`biomes::Coast`, in the biomes' file; none: no coast shore), saved with them (`biomes_dirty`).
+    pub coast: Option<crate::biomes::Coast>,
     pub biomes_dirty: bool,
     pub height_png: Option<PngFile>,
     pub height: Option<HeightField>,
@@ -486,6 +489,7 @@ impl TileProject {
             texture_rules: None,
             texture_rules_dirty: false,
             biomes: vec![],
+            coast: None,
             biomes_dirty: false,
         };
 
@@ -494,6 +498,7 @@ impl TileProject {
             project.biomes = std::fs::read(&biomes_file)
                 .map_err(|error| format!("{}: {error}", biomes_file.display()))
                 .and_then(|b| crate::biomes::parse(&b).map_err(|e| format!("{}: {e}", biomes_file.display())))?;
+            project.coast = std::fs::read(&biomes_file).ok().and_then(|b| crate::biomes::parse_coast(&b));
         }
 
         let rules_file = project.dir.join(crate::texture_rules::FILE);
@@ -979,12 +984,13 @@ impl TileProject {
 
         // The biomes, as the rules.
         let biomes_file = out_dir.join(crate::biomes::FILE);
-        if !self.biomes.is_empty() && (self.biomes_dirty || elsewhere) {
-            wce_foundation::files::write_replacing(&biomes_file, crate::biomes::text(&self.biomes))
+        let has_biomes = !self.biomes.is_empty() || self.coast.is_some();
+        if has_biomes && (self.biomes_dirty || elsewhere) {
+            wce_foundation::files::write_replacing(&biomes_file, crate::biomes::text_with(&self.biomes, self.coast.as_ref()))
                 .map_err(|_| format!("could not write {}", biomes_file.display()))?;
             msg += "biomes saved. ";
             wrote = true;
-        } else if self.biomes.is_empty() && self.biomes_dirty && biomes_file.exists() {
+        } else if !has_biomes && self.biomes_dirty && biomes_file.exists() {
             std::fs::remove_file(&biomes_file).map_err(|_| format!("could not remove {}", biomes_file.display()))?;
             wrote = true;
         }

@@ -231,14 +231,18 @@ impl Coastline {
         self.lines.iter().map(|l| l.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum::<f32>()).sum()
     }
 
-    /// Its points' bounds (x0, z0, x1, z1), grown by `grow` metres; none without a line.
+    /// Its points' bounds (x0, z0, x1, z1), grown by `grow` metres but kept within the traced box (a coast laid along it stops at the
+    /// box's edge: a tile's, where its lines leave it); none without a line.
     #[must_use]
     pub fn bounds(&self, grow: f32) -> Option<[f32; 4]> {
+        let [x0, z0] = self.origin;
+        let (x1, z1) = (x0 + (self.size.0 - 1) as f32 * self.step, z0 + (self.size.1 - 1) as f32 * self.step);
         self.lines
             .iter()
             .flatten()
             .map(|p| [p[0] - grow, p[1] - grow, p[0] + grow, p[1] + grow])
             .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+            .map(|b| [b[0].max(x0), b[1].max(z0), b[2].min(x1), b[3].min(z1)])
     }
 
     /// The ground over the level at a place, as traced (bilinear; clamped to the traced box).
@@ -389,6 +393,7 @@ mod tests {
         assert!((c.edge(70.0, 45.0) + 5.0).abs() < 0.1, "5 m out to sea: {}", c.edge(70.0, 45.0));
         assert!((c.edge(40.0, 20.0) - 8.0).abs() < 0.1, "the island's top, 8 m in: {}", c.edge(40.0, 20.0));
         assert!((c.edge(90.0, 5.0) + FAR).abs() < 1e-3, "far out: as far as it measures");
+        assert_eq!(c.bounds(24.0).map(|b| b.map(f32::round)), Some([0.0, 0.0, 100.0, 74.0]), "within the traced box");
     }
 
     #[test]

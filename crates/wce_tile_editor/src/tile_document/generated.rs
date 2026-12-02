@@ -37,6 +37,10 @@ pub(crate) struct Parts {
     seen: u64,
 }
 
+/// The element a sea coast's part stands for (it has none: docs/plans/shore_biomes.md, step 7). Its items' entities are the terrain's
+/// (a click on one selects nothing of the tile's), and renumbering the elements leaves it.
+pub(crate) const COAST_ELEM: usize = usize::MAX;
+
 /// What a job's closure is given: the regions to make (element, signature), those whose parts are not kept.
 pub(crate) type Missing = Vec<(usize, u64)>;
 
@@ -177,7 +181,7 @@ impl Parts {
     /// the region): it is shown again (if the region went, the next refresh takes the part away). A part whose region moved takes its
     /// new number, its entities kept (the scene renumbered them).
     pub(crate) fn shifted(&mut self, map: &super::shift::ElementMap) {
-        for p in &mut self.parts {
+        for p in self.parts.iter_mut().filter(|p| p.elem != COAST_ELEM) {
             match map.map(p.elem) {
                 None => {
                     p.entities.clear();
