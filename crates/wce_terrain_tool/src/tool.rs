@@ -616,11 +616,13 @@ fn lf_field(f: &wce_terrain::paged::PagedU16) -> LfField {
 const CAMPAIGN_PROP_REACH: f64 = 64.0;
 
 /// The game's campaign camera limits (`campaign_variables`: `camera_minimum_distance`, `camera_maximum_distance`,
-/// `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle`), read on a worker; none when the table or a value is missing.
+/// `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle`), read on a worker; the game's own when the table has none
+/// (`MapFacts::campaign_camera_milli`: Rome 2's), else none.
 fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Option<[f32; 4]>>> {
     let cell = Arc::new(std::sync::OnceLock::new());
+    let fallback = e.game().map.campaign_camera_milli.map(|v| v.map(|x| x as f32 / 1000.0));
     let (Some(files), Some(schema_path)) = (e.files(), wce_foundation::settings::rpfm_schema_path(e.game())) else {
-        let _ = cell.set(None);
+        let _ = cell.set(fallback);
         return cell;
     };
     let out = cell.clone();
@@ -639,7 +641,8 @@ fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Option<[f32; 4]
                 value("camera_minimum_tilt_angle")?,
                 value("camera_maximum_tilt_angle")?,
             ])
-        })();
+        })()
+        .or(fallback);
         wce_foundation::log::info(format!("terrain: the campaign camera's limits (distance, tilt): {limits:?}"));
         let _ = out.set(limits);
     });
