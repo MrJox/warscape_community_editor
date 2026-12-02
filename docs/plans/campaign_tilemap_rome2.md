@@ -152,8 +152,16 @@ reader).
   (F1: where the game has a floor, the editor's depth is within 0.0001 of it). Rome 2 has no sea pass (`ps_sea_geom` is not in its
   packs). Where the game has none, the far open sea (its depth at 1 there), the editor still has its bed; left as it is (the forward sea
   covers it).
-- **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
-  of Rome's characters on Rome 2 (`visible: 0 characters'`); the texture still matched the game's 98.5 %.
+- **Fog of war (2026-12-03):** the game draws no tree on land the player has not explored: Rome 2's captures of unexplored land only (E, G,
+  L2, M) have no tree draw, those over explored land (A, C, F1, S, W) 500 - 1 400 instances, whatever the camera's height (F1 at 26.8
+  draws 1 427). The fizzle shader (`ps30_gbuffer_alpha_test_shroud_fizzle_oblique_tris`, disassembled) only darkens by the shroud, never
+  discards: the trees are left out before drawing. The editor now does the same (Progress). Left:
+  - L1: the editor's rivers (cyan, over the clouds), a few trees and a settlement show through the fog where the game's covers them
+    (it draws 1 267 tree instances there, so its fog hides them).
+  - F1: rows of white dots over the fogged land (not the props, not the figures; not identified), and the fog over the land 5 - 12 %
+    bluer, its contrast higher.
+  - The shroud's texture matched the game's 98.5 %. The fog's read finds no line of sight of Rome's characters (`visible: 0
+    characters'`).
 - **The coast in the fog (F1):** mostly fixed (Progress, "Far coasts"): the stepped bands were the sky, seen through a gap in the far
   ring's ground, not the sea. Left: a few wedges beside cliffs (2 428 pixels at F1, 13 127 before), and the fogged land's coast is
   stepped by cells where the game's is smooth.
@@ -171,9 +179,9 @@ reader).
   cloth's outline (alpha, `army_banner_border_<weight>`), 4 / 5 status icons (skull, eye) at `global_alpha` 0, the normal
   `flag_<weight>_normal` with `commontextures/flag_normal_1` / `_2` (the wind's ripples). Needs a material path the renderer has not
   (a model's textures given at run time).
-- **Not looked at yet:** C close up (walls' pieces, ports, flags), L1 (lakes, the Nile), M (cliffs, snow), S (ships), W (winter:
-  the season's files are read, the view not compared), the virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426
-  draws at A, its normals from a runtime cache).
+- **Compared (2026-12-03), C, L1, M, S** (final image, median of 60-pixel blocks): C +9 %, L1 +7 %, M 0 % (-11 % before the trees),
+  S +10 %. C's camera is not the game's (Camera). S's ships carry no cloth (Army banners' cloth). Not compared yet: W (winter), the
+  virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426 draws at A, its normals from a runtime cache).
 - **Camera:** the rule is the DLL's (docs/re/rome2_renderer.md, "Campaign camera"): the editor has Rome 2's limits from it, not its
   coupling of tilt and distance, nor `camera_heightmap.png`; C does not fit the rule yet.
 - **Version 3 rigid models** (Phase 10): done (Progress).
@@ -254,6 +262,9 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **Trees under the fog (2026-12-03):** with the fog of war on, the props leave out a tree where the faction's shroud texture is under
+  halfway from hidden to explored (`CampaignShroud::explored`), as the game does (Open, "Fog of war"). M: 65 357 trees near the camera ->
+  1 680, the image's median 11 % under the game's -> 0 %.
 - **Far coasts (2026-12-03):** the stepped bands along F1's fogged coasts were holes in the ground: nothing was drawn, and the sky
   showed through. Three causes:
   - Past the nearer rings (37 units), the far ring laid a sea tile's ground as a flat rectangle on the bed. It was cut out of the

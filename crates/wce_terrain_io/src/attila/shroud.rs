@@ -82,6 +82,17 @@ impl CampaignShroud {
         tx >= 0.0 && tz >= 0.0 && (tx as usize) < v.width && (tz as usize) < v.height && v.get(tx as usize, tz as usize)
     }
 
+    /// The faction has explored the world point (x east, z north): its texel of the shroud texture (blurred) at least halfway from
+    /// hidden to explored. Everything off the content is not.
+    #[must_use]
+    pub fn explored(&self, x: f64, z: f64) -> bool {
+        let (tx, tz) = ((x * 2.0).floor() + self.padding as f64, (z * 2.0).floor() + self.padding as f64);
+        if tx < 0.0 || tz < 0.0 || tx as usize >= self.width || tz as usize >= self.height {
+            return false;
+        }
+        self.pixels[tz as usize * self.width + tx as usize] >= (HIDDEN + EXPLORED) / 2
+    }
+
     /// The `g_uv_offset` the game's shaders take: the padding as a fraction of the texture.
     #[must_use]
     pub fn uv_offset(&self) -> (f32, f32) {
