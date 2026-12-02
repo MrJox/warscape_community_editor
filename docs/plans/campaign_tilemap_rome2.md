@@ -222,3 +222,7 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **Tile normals (2026-12-02):** a decompiled tile's own `normal.dds` (BOB's, carried from the packs; the game binds it as the tile's
+  `s_normal_map`) is its material's normal map over the tile, where the editor made one from the heights: the mountains' slopes are
+  shaded as the game's (A: the G-buffer normals over the ridge north-east of Rome now as strong as the game's). Its rows and z sign are
+  taken from how it follows the heights' normals.
