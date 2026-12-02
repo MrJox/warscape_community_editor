@@ -581,9 +581,11 @@ const FALLS_MIST_STEP: f32 = 12.0;
 const WHITE_WATER_STEP: f32 = 7.0;
 const LIP_ROCK_STEP: f32 = 7.0;
 
-/// How far apart across the lip a rock breaking the curtain may stand (metres; some of them, each moved a little), and how far either
+/// How far apart across the lip a rock breaking the curtain may stand (metres) and how many of those places have one (spread evenly,
+/// each moved a little), and how far either
 /// side of it the curtain is cut (metres): the water falling in several sheets, not one even one (user, 2026-12-02).
 const LIP_BREAK_STEP: f32 = 6.5;
+const LIP_BREAK_SHARE: f32 = 0.75;
 const LIP_BREAK_GAP: f32 = 2.8;
 
 /// How big a falls' curtains and splashes are (their effects' scale) for its drop (metres): bigger than the game's own (user,
@@ -640,14 +642,14 @@ pub fn falls_pieces(
         let tall = |r: &&RapidRock| r.top >= drop + 1.5;
         let reach = keys.rapids.iter().filter(tall).min_by(|a, b| a.top.total_cmp(&b.top));
         let tallest = keys.rapids.iter().max_by(|a, b| a.top.total_cmp(&b.top));
-        for (k, off) in row(n(LIP_BREAK_STEP)).enumerate() {
-            let [a, b, c, d] = cell_numbers(seed ^ 0x0b5e_a7e5, k as i64, (f.at[1] * 4.0) as i64);
-            // Not every place, and none at the banks (the curtain's ends are the banks' rocks').
-            let off = off + (b - 0.5) * LIP_BREAK_STEP * 0.4;
-            if a < 0.25 || off.abs() > half - LIP_BREAK_GAP * 1.5 {
-                continue;
-            }
-
+        // As many as three in four places a step apart would have, spread evenly over the lip but by its banks (the curtain's ends
+        // are the banks' rocks'), each moved a little: taking some places only bunched them (user, 2026-12-02).
+        let inner = half - LIP_BREAK_GAP;
+        let count = if inner > 0.0 { ((2.0 * inner / LIP_BREAK_STEP) * LIP_BREAK_SHARE).round().max(1.0) as i32 } else { 0 };
+        for k in 0..count {
+            let [_, b, c, d] = cell_numbers(seed ^ 0x0b5e_a7e5, i64::from(k), (f.at[1] * 4.0) as i64);
+            let gap = 2.0 * inner / count as f32;
+            let off = -inner + gap * (k as f32 + 0.5) + (b - 0.5) * gap * 0.3;
             let Some(r) = reach.or(tallest).filter(|_| keys.rapids.len() == 1 || d < 0.75).or(tallest) else { break };
             let (x, z) = place(0.3 + 0.6 * c, off);
             if !blocked(x, z) {
