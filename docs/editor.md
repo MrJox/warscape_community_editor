@@ -46,7 +46,7 @@ The **Inspector** of an `.environment` / `.lighting` file groups its settings by
 
 | Old weather_editor feature (`docs/plans/weather_current_state.md`) | Where it is now |
 |---|---|
-| Files browser with filter and categories | **Files** panel (and the shared Assets panel, filtered to the tool's types) |
+| Files browser with filter and categories | **Files** panel (and the shared Assets panel, filtered to the tool's types; hidden by default, View > Assets) |
 | Properties tree with typed editors, search, per-attribute revert, add / remove | **Properties** panel (tree) and the shared **Inspector** (typed editors for bool, int, float, colour, variance, euler, string) |
 | Structural edits with snapshot undo | context menu in Properties; `xml_op`; Ctrl+Z / Ctrl+Y, History panel |
 | Changes tab | **Changes** tab of Properties (every modified attribute of the file, revert) |
