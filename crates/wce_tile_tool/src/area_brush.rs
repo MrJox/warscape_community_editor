@@ -357,7 +357,7 @@ impl TileTool {
 
         gui::separator_text("Cliff banks");
         let w = gui::content_region_avail().x;
-        if styled::toggle_chip(
+        if styled::toggle_button(
             "lake_cliffs",
             &format!("{}  Paint cliffs", icons::BRUSH),
             self.area_brush.cliffs,
@@ -391,7 +391,7 @@ impl TileTool {
 
         gui::separator_text("Shape");
         let w = gui::content_region_avail().x;
-        if styled::toggle_chip(
+        if styled::toggle_button(
             "area_reshape",
             &format!("{}  Paint its shape", icons::BRUSH),
             self.area_brush.reshape,
