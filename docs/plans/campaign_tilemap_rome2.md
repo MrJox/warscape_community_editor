@@ -14,7 +14,8 @@ ocean, no `light_grid.xml`, Attila's rules for the rest, none checked on Rome 2)
 
 2026-12-02: captures A - W taken and read; at A's camera the frame lines up with the game's (lens, world, lighting, sea, Rome and its
 walls, forests by season, fog of war and its clouds, the sky in the fog, war borders, trade routes, cloud shadows); the final image's
-brightness 19 % over the game's at A (median of 60-pixel blocks; the land south-east of Rome 20 - 70 %); done in detail under
+brightness 12 % over the game's at A (median of 60-pixel blocks; exposure and light constants the game's, the rest in the light
+buffer: the sea's glints from the capture's texture quality, the land's from the normals); done in detail under
 Progress, left under Open. Phases 1 - 3 and 5 - 7 are mostly done for A; 4 (ground), 8 (figures) and
 9 (weather) not compared; 10 done.
 
@@ -111,19 +112,29 @@ frames, `gfx cloud_shadows on` and the capture's own `gfx cloud_shade` offset fr
 draws: read it with `rd_tonemap_inputs.py` / `rd_around_draw.py` / `rd_cb_range.py` / `rd_draw_vertices.py`, not the whole-frame
 reader).
 
-- **Brightness:** the final image at A 19 % over the game's (median of 60-pixel blocks, cloud shadows on), the land south-east of
-  Rome 20 - 70 %, the open sea 10 - 30 % (its sun glints whiter and denser than the game's). Not yet split into exposure (the tone
-  map's black and white points: the game's (-1, 0.097, 1.446, 27.98), the editor's not read since settled exposure) and light. The
-  earlier "3 - 13 %" was measured with the cloud shade at 0 in the game's offset's place (the `capture` command reset it). The land's
-  G-buffer matches: albedo within 5 % (F1: grass, sand), gloss 0 in both (A: 0 and 2 in both, a few models 20 - 70).
-  Where (2026-12-02, a map of the ratio over A in 20-pixel blocks): the forests east of Rome, land +21 %, sea +15 % (after the
-  mountains' fix below: +17 % in all). Ruled out: the tiles' own normal maps (the blend's `s_normal_map` made flat: the same normals
-  and brightness), the blend's normal weights (`g_normal_scales` 1, 1, 1 in the game's A, C, F1 as in the editor), the trees' places
-  (every summer tree of the list near the ridge is one of the game's instances, at the list's height, which is the editor's ground)
-  and their scale (0.4, the game's for 1110 of 1488 instances). Next: the trees' light (their shadows, SSAO).
-- **Relief:** the terrain's LF normals now come from the campaign chunks (Progress). Over the open land the editor's G-buffer
-  normals now look like the game's (A, 2026-12-02); what still differs is the ridge north-east of Rome (Brightness). The editor reads
-  the chunks at their second mip (two texels a cell, as Attila's `lf_normal.dds`), the game through its virtual texture.
+- **Brightness (2026-12-02, fifth round):** the final image at A 12 % over the game's (median of 60-pixel blocks, cloud shadows on;
+  17 % before this round's sea check). Split:
+  - Exposure is the game's. In the capture's frame the editor's points are (-1, 0.1, 1.447, 28.0), the game's (-1, 0.097, 1.446,
+    27.98) (`luma` logs the whole target now). The light's constants (sun colour, ambient cube, log Y limits) are within 0.5 %.
+  - The difference is in the light buffer before the tone map (`hdr_dump`; block means +16 %, block medians +7.5 %).
+  - The sea's part is the capture's texture quality, not the editor. The game's capture binds `campaign_water_lf_normal.dds` at
+    256 x 256 (the file is 1024: texture quality 0 drops two mips) and the editor at 1024. Its glints are the game's in place but
+    far brighter (99th percentile of the near sea's luminance 25 against 2.5). With a 256 copy (a loose file in the scratch project
+    only) the near sea's mean is 1.83 against the game's 1.69 (2.80 before), and the final image's median goes from +17 % to +12 %.
+    Comparing the sea's glints needs captures at full texture quality. At quality 0 the model textures come out at 64 x 64; the
+    game's rule for which mips it drops is not known.
+  - The land's albedo is within 8 %, its light 15 - 36 % over the game's. The cause is the normals: the game's shading normals lean
+    west of its own geometry (mean x -0.085 over the land, from the depth buffer), as the normal chunks have it. The editor read the
+    chunks' x the other way round (Progress, "LF normals' x").
+  - Left: the plain south-east of Rome, where the game's forest is wider and the road lies elsewhere (trees and roads, not light),
+    and the town east of it (its layout, Settlements).
+- **Relief:** the terrain's LF normals come from the campaign chunks, both channels turned (Progress). At A, the editor's shading
+  normals less its geometry's follow the game's by 0.57 in x and 0.59 in z. The editor responds to the chunks about half as strongly
+  as the game: its G-buffer follows the chunks' A by 0.22 where the game's follows them by 0.58. It reads them at their second mip, the
+  game through its virtual texture. Open: why x needs turning. The blend shader (`ps30_blend`, disassembled) reads the LF map as
+  x = +A, z = -G; the chunks' A follows the LF's own slopes; the editor's own LF normals from the heights (`normal_texel`: A = nx,
+  G = -nz) follow that reading. Yet the editor's G-buffer x follows the game's only with the chunks' A turned. If the cause is in the
+  editor's Rome 2 path, an LF edit on Rome 2 (normals made from the heights) would be lit turned in x too. Not checked on Attila.
 - **Sea floor in the G-buffer:** under the far sea the game's G-buffer holds the sea floor (normal up, gloss 240, albedo 61), the
   editor's nothing (F1); the forward sea covers it, its effect not seen.
 - **Fog of war:** the shroud's clouds over the unexplored land a little lighter than the game's. The fog's read finds no line of sight
@@ -229,6 +240,11 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **LF normals' x (2026-12-02):** Rome 2's normal chunks are read with their A turned as well as their G. At A, the game's G-buffer
+  normals less its geometry's (from the depth buffer) follow the chunks' A by +0.56 and their G by -0.48, best at the chunks' own place
+  (no offset within 12 units closer). The editor's followed A by -0.30. Tried against the game's residual: both channels turned 0.57 x,
+  0.59 z; only G turned (before) 0.13, 0.58; only A turned 0.57, 0.18; neither 0.12, 0.18. The land's mean shading x is now -0.056
+  (game -0.131, geometry -0.046; before -0.016). `hdr_dump` writes the G-buffer's channels (`g0` - `g2`) for this comparison.
 - **Tile normals (2026-12-02):** a decompiled tile's own `normal.dds` (BOB's, carried from the packs; the game binds it as the tile's
   `s_normal_map`) is its material's normal map over the tile, where the editor made one from the heights: the mountains' slopes are
   shaded as the game's (A: the G-buffer normals over the ridge north-east of Rome now as strong as the game's). Its rows and z sign are

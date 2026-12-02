@@ -524,10 +524,14 @@ fn chunk_mosaic(files: &dyn Files, name: &str, w: u32, h: u32) -> Option<wce_for
             let dst = (((y0 + sy) * ow + x0) * 4) as usize;
             let len = (STEP.min(ow.saturating_sub(x0)) * 4) as usize;
             px[dst..dst + len].copy_from_slice(&c.px[src..src + len]);
-            // The chunks' G is the normal's south-minus-north slope (docs/re/terry.md), the image's the other way: their z follows the
-            // LF's own slopes by -0.51 as they are, +0.51 turned (main_rome_map).
+            // Both channels turned, as the game's G-buffer has them (Rome 2's capture A, the shading normals less the geometry's from the
+            // depth, over the land: they follow the chunks' A by +0.56 and their G by -0.48 at the chunks' own place, no other offset
+            // closer). Turned, the editor's follow the game's by 0.57 in x and 0.59 in z; G alone turned 0.13 and 0.58, A alone 0.57 and
+            // 0.18, neither 0.12 and 0.18. Why x is turned is not known: the chunks' A follows the LF's own slopes by +0.46 (the heights'
+            // normal_texel convention, which the blend shader reads as the game's); the G-buffer's x still follows the game's only turned.
             for p in px[dst..dst + len].chunks_mut(4) {
                 p[1] = 255 - p[1];
+                p[3] = 255 - p[3];
             }
         }
     }
