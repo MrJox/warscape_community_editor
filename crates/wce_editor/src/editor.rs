@@ -77,9 +77,10 @@ pub struct Panels {
     pub history: bool,
 }
 
+/// The Assets panel starts hidden (little used; View > Assets shows it).
 impl Default for Panels {
     fn default() -> Self {
-        Self { viewport: true, inspector: true, assets: true, log: true, history: true }
+        Self { viewport: true, inspector: true, assets: false, log: true, history: true }
     }
 }
 
