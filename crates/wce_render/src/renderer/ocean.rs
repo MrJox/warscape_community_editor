@@ -185,27 +185,26 @@ fn chunk_indices(cells: u32) -> Vec<u32> {
 }
 
 /// A chunk's vertices (P0 displaced, P1 at rest, TEXCOORD0.x 0): `height` at each, except on an edge next to a coarser chunk, where a
-/// vertex between two of the neighbour's lies on the line between their heights.
+/// vertex between two of the neighbour's is moved onto the first of them (its triangles there collapse): the edge is then the
+/// neighbour's segments exactly. A vertex left between them, even on their line, was a T-junction, and its pixels a dashed crack the
+/// sea bed showed through (Rome 2's capture A: a white line over the sea west of Neapolis).
 fn chunk_vertices(job: &ChunkJob, out: &mut [f32], height: &(dyn Fn(f32, f32) -> f32 + Sync)) {
     let cells = job.cells;
     let at = |i: u32, j: u32| (job.x0 + i as f32 * job.sx, job.z0 + j as f32 * job.sz);
-    let along = |on: bool, k: u32, r: u32, point: &dyn Fn(u32) -> (f32, f32)| -> Option<f32> {
-        (on && r > 1 && !k.is_multiple_of(r)).then(|| {
-            let lo = k - k % r;
-            let (a, b) = (point(lo), point(lo + r));
-            let w = (k % r) as f32 / r as f32;
-            height(a.0, a.1) * (1.0 - w) + height(b.0, b.1) * w
-        })
+    let snap = |on: bool, k: u32, r: u32| {
+        let r = r.min(cells);
+        (on && r > 1 && !k.is_multiple_of(r)).then(|| k - k % r)
     };
 
     for j in 0..=cells {
         for i in 0..=cells {
-            let (x, z) = at(i, j);
-            let h = along(i == 0, j, job.edges[0], &|j| at(0, j))
-                .or_else(|| along(i == cells, j, job.edges[1], &|j| at(cells, j)))
-                .or_else(|| along(j == 0, i, job.edges[2], &|i| at(i, 0)))
-                .or_else(|| along(j == cells, i, job.edges[3], &|i| at(i, cells)))
-                .unwrap_or_else(|| height(x, z));
+            let (si, sj) = snap(i == 0, j, job.edges[0])
+                .or_else(|| snap(i == cells, j, job.edges[1]))
+                .map(|j| (i, j))
+                .or_else(|| snap(j == 0, i, job.edges[2]).or_else(|| snap(j == cells, i, job.edges[3])).map(|i| (i, j)))
+                .unwrap_or((i, j));
+            let (x, z) = at(si, sj);
+            let h = height(x, z);
             let v = ((j * (cells + 1) + i) * 9) as usize;
             out[v..v + 9].copy_from_slice(&[x, job.y + h, z, 1.0, x, job.y, z, 1.0, 0.0]);
         }

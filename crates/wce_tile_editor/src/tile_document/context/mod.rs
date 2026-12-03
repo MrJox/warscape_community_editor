@@ -2124,11 +2124,17 @@ impl Frame {
 
     /// The ground of cells no tile covers. On a campaign map those are its open sea (the tile map's deep sea, no tile of its own): on the
     /// sea's LF as a sea tile is (`on_sea`). The land LF there holds what its painters left under the water: south of Rome a dome of
-    /// sand stood out of the sea where the game has open water.
+    /// sand stood out of the sea where the game has open water. With a skirt, as a tile's ground has, at full detail: where its edge
+    /// met a sea tile's at the same height, rounding left single pixels to neither, and the sea over them showed the sky (Rome 2's
+    /// capture A: a dashed white line along a sea tile's west edge, cell x 606).
     fn uncovered_ground(&self, r: [i32; 4], far: bool, c: u8) -> (Float4x4, Payload) {
         let (world, ground) = self.ground(r, far, c);
         match ground {
-            Payload::Terrain(t) if self.climates.kind == "campaign" => self.on_sea(world, t),
+            Payload::Terrain(t) if self.climates.kind == "campaign" => {
+                let g = Grid { nx: t.nx, nz: t.nz, ox: t.origin_x, oz: t.origin_z, step: t.step, heights: t.heights.clone() }.skirted();
+                let t = Terrain { nx: g.nx, nz: g.nz, origin_x: g.ox, origin_z: g.oz, heights: g.heights, lod: false, ..t };
+                self.on_sea(world, t)
+            }
             g => (world, g),
         }
     }

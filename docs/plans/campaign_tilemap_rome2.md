@@ -178,8 +178,6 @@ reader).
   Attila's 0x10a7cda0: state at +0x1bec, `n * (x >> 16) / 0xffff`, one step a secondary building; candidates fn 0x109d5040), so a
   new campaign differs and no rule from the data gives the game's choice. Across the captures the game took the higher candidate in
   both regions with a choice (Samnium, Calabria): a coincidence (one in four). Left as Attila's seeded draw (DEVIATION).
-- **Army standards:** the cloth is drawn (Progress, "Standards' cloth"). Left: a thin white line over
-  the sea beside the ships (A, C: their rigging, not identified).
 - **Compared (2026-12-03), C, L1, M, S** (final image, median of 60-pixel blocks): C +9 %, L1 +7 %, M 0 % (-11 % before the trees),
   S +10 %, W +6 % (`mk.py`'s `w1`: winter, its capture's camera). C's camera is not the game's (Camera). W was taken later in the
   campaign: an army of Rome's stands there and the land round it is revealed, where the editor's start has it under the fog; its fog
@@ -289,6 +287,11 @@ reader).
   land, `rome_emblem_army_17`), each instance 0.538 over the pole's foot plus the model's pivot (the old 0.738 and 0.634 were the
   wrong models' pivots taken off). Rome 2's startpos holds the emblem at `MILITARY_FORCE_LEGACY` [3] (Attila's [5]): every army read
   none.
+- **The white line over the sea (2026-12-03):** not the ships' rigging but a crack in the sea bed, the editor's alone (A, C): the open
+  sea's ground (`uncovered_ground`, cells no tile covers) had no skirt, and along a sea tile's west edge (cell x 606, both at the
+  same depth) rounding left single pixels to neither; the sea over them showed the sky. It is skirted now, at full detail (A: 72
+  one-pixel holes in the line's box -> 0). The sea's own chunks also lose their T-junctions (`ocean.rs` `chunk_vertices`: a vertex
+  between two of a coarser neighbour's is moved onto the first; flat, nothing else moves); that alone did not close this line.
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,
