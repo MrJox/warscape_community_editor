@@ -112,7 +112,8 @@ impl TileDocument {
                 return None;
             }
 
-            wce_tile::new_instances::NewInstance::new(&d.kind).attr("key", d.key.as_str()).attr("name", d.key.as_str())
+            let n = wce_tile::new_instances::NewInstance::new(&d.kind).attr("key", d.key.as_str()).attr("name", d.key.as_str());
+            if self.tile().is_rome2() { n.attr("burn_amount", wce_tile::new_instances::ROME2_BURN_AMOUNT) } else { n }
         } else {
             point_instance(&d.kind, wce_foundation::math::Double3::ZERO, &d.key, self.tile().unit()).ok()?
         };

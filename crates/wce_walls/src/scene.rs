@@ -277,7 +277,7 @@ const INSTANCE_ATTRS: [(&str, &str); 15] = [
 ];
 
 /// Replaces a wall by the buildings of its pieces (`place_pieces`) in the wall's layer, or in the top layer named `into` (made when there
-/// is none), the wall removed. Returns the new elements' count.
+/// is none), the wall removed; `rome2`: the pieces take Rome 2's burn amount (`place_pieces`). Returns the new elements' count.
 ///
 /// # Errors
 ///
@@ -288,13 +288,14 @@ pub fn lower(
     placed: &[(String, Piece)],
     into: Option<&str>,
     captures: &[crate::towers::TowerCapture],
+    rome2: bool,
 ) -> Result<usize, String> {
     let layer = match into {
         Some(name) => top_layer(scene, name)?,
         None => holder(scene, wall).or(scene.scene_graph()).ok_or("the wall is in no layer")?,
     };
     let name = scene.name(wall);
-    place_pieces(scene, layer, &name, placed, captures)?;
+    place_pieces(scene, layer, &name, placed, captures, rome2)?;
 
     // The layer comes after the wall (it is made at the end): its index stays.
     scene.remove(wall)?;
@@ -309,8 +310,8 @@ pub fn holder(scene: &TedScene, elem: usize) -> Option<usize> {
 
 /// A `BUILDING_INSTANCE` per piece of a wall named `name` (key, the piece's frame as its world transform: scene units, its yaw) in `layer`
 /// (a layer or a group), as a placed fort wall is (breachable, dockable, intact, freeform), and its towers' capture locations
-/// (`towers::tower_captures`: each tower naming its own, `capture_location`). The new elements, in order (the buildings, then the
-/// captures).
+/// (`towers::tower_captures`: each tower naming its own, `capture_location`); `rome2`: the buildings take Rome 2's burn amount
+/// (`wce_tile::new_instances::ROME2_BURN_AMOUNT`, not TEd's 1). The new elements, in order (the buildings, then the captures).
 ///
 /// # Errors
 ///
@@ -321,10 +322,12 @@ pub fn place_pieces(
     name: &str,
     placed: &[(String, Piece)],
     captures: &[crate::towers::TowerCapture],
+    rome2: bool,
 ) -> Result<Vec<usize>, String> {
     let mut out = vec![];
     for (i, (key, piece)) in placed.iter().enumerate() {
-        let mut attrs = INSTANCE_ATTRS.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect::<Vec<_>>();
+        let value = |k: &str, v: &str| if rome2 && k == "burn_amount" { wce_tile::new_instances::ROME2_BURN_AMOUNT } else { v }.to_owned();
+        let mut attrs = INSTANCE_ATTRS.iter().map(|(k, v)| ((*k).to_owned(), value(k, v))).collect::<Vec<_>>();
         attrs.push(("key".to_owned(), key.clone()));
         attrs.push(("name".to_owned(), format!("{name}: {key}")));
         if let Some(c) = captures.iter().find(|c| c.piece == i) {

@@ -79,6 +79,12 @@ The f32 is 0 in 159,320 buildings, 1 in 137 and between in a few, never with `on
 writes ` burn_amount='` right after ` dockable='`. It is TEd's `burn_amount` of the building instance. Every version is a TEd
 list of Rome 2 (decompiled to instances); the compiler writes the decompiled file's version (else 12) with the game's layout.
 
+The game chars a building by this amount even when it is not burning: TEd's default 1 (Attila's TEd, the only one at hand; Attila's
+list has no such field) showed new buildings burnt in Rome 2 (user, 2026-12-03). Rome 2's EmpireUtility starts the field at 0 (both
+`BATTLEFIELD_BUILDING` constructors, the field at +0x78). So in a Rome 2 tile the editor gives new buildings 0
+(`wce_tile::new_instances::ROME2_BURN_AMOUNT`): the ones added in the editor, a wall's pieces, and what an export generates
+(roads, biomes, shores, building splines, walls and their bridges). Buildings already in a tile keep their value.
+
 Rome 2's TEd wrote each building's `scale` as the length of each axis of its matrix in memory: 1 within a few ulps, which the
 project's text cannot carry (the compile writes 1; `tile_decompile_check` counts it apart).
 

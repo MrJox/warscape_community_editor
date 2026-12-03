@@ -697,8 +697,12 @@ impl Tile {
     /// map has its own river shader (its flow and fade drawn here); Attila's battle river shader reads only the position and uv
     /// (docs/re/water.md), so in an Attila battle tile they are kept as TEd stores them and change nothing.
     pub fn river_point_values_drawn(&self) -> bool {
-        let rome2 = self.files.as_ref().and_then(|f| f.game()).is_some_and(|g| g.key == "rome_2");
-        rome2 || wce_tile::tile_project::is_campaign_tile(&self.project.dir)
+        self.is_rome2() || wce_tile::tile_project::is_campaign_tile(&self.project.dir)
+    }
+
+    /// Whether the tile's game is Rome 2.
+    pub fn is_rome2(&self) -> bool {
+        self.files.as_ref().and_then(|f| f.game()).is_some_and(|g| g.key == "rome_2")
     }
 
     /// What a river's point widths are multiplied by in its file, which is the width the game draws it (`river_files::Factors`: today's
@@ -849,7 +853,7 @@ impl Tile {
         }
 
         let u = self.unit();
-        let rome2 = self.files.as_ref().and_then(|f| f.game()).is_some_and(|g| g.key == "rome_2");
+        let rome2 = self.is_rome2();
         let campaign = wce_tile::tile_project::is_campaign_tile(&self.project.dir);
         let (mut rivers, mut ribbons) = (0, 0);
         let mut new_water = vec![];
