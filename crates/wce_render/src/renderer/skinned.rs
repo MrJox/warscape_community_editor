@@ -422,13 +422,18 @@ impl Renderer {
             self.skinned.palette = Some(texture);
             self.skinned.palette_lines = height;
             self.skinned.palette_width = width;
-            if self.game == super::game::RenderGame::Rome2 {
-                // Read as (.y, .w): 1 / height and 1 / width.
-                self.cbs.set_f("variant_animation_size", "g_animation_texture_height", &[height as f32, 1.0 / height as f32]);
-                self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[width as f32, 1.0 / width as f32]);
-            } else {
-                self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[PALETTE_WIDTH as f32, height as f32]);
-            }
+        }
+
+        // Its size every frame, not only when it is made: a value is dropped while no loaded shader declares its buffer, and the texture
+        // made on the first frame with a skinned model, before the weighted shaders loaded, kept zeros there for good (Rome 2's
+        // main_emperor: every bone read texel 0, the horses of its props drawn as sticks across the map).
+        let height = self.skinned.palette_lines;
+        if self.game == super::game::RenderGame::Rome2 {
+            // Read as (.y, .w): 1 / height and 1 / width.
+            self.cbs.set_f("variant_animation_size", "g_animation_texture_height", &[height as f32, 1.0 / height as f32]);
+            self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[width as f32, 1.0 / width as f32]);
+        } else {
+            self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[PALETTE_WIDTH as f32, height as f32]);
         }
 
         let Some(texture) = self.skinned.palette.clone() else { return false };

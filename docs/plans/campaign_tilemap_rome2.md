@@ -324,6 +324,11 @@ reader).
   Capture A's view within 0.43 of 255 of before. `terrain_settle` waits for the borders before the figures (they are read for the
   borders' faction: a script's shot after `terrain_faction` missed them). The Tile and Cinematic tools' Rome 2 contexts bake too
   (not checked against a battle).
+- **The lines across the map (2026-12-03):** the props' horses (`rigidmodels/campaign/fauna/campaign_default_horse_*`, two-bone
+  `Weighted`), drawn as sticks. The skinned pass set the bone palette's size (`variant_animation_size`) only when it made the texture, and a
+  constant is dropped while no loaded shader declares its buffer: made on the first frame with a skinned model (the fauna, before any
+  figure), before the weighted shaders loaded, it kept zeros, every bone read texel 0 and each vertex lay between two bones' points. Set
+  every frame now. `examples/animated_prop_check.rs` poses an animated prop on the CPU.
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,
