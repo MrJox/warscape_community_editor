@@ -189,7 +189,13 @@ reader).
   its normals from a runtime cache).
 - **Camera:** the Total War camera now follows Rome 2's rule (Progress, "Camera's tilt and distance"). Left: C (fully zoomed in over Rome)
   fits no reading: its tilt 0.556 below the horizon gives by the rule an eye 8.5 over the ground, the capture's is 6.1, and the
-  `camera_heightmap.png` only adds height; the helper on f (fn 0x116c4710) is not identified; the height map not drawn from.
+  `camera_heightmap.png` only adds height; the height map not drawn from. Traced 2026-12-03 (fn 0x107979f0's disassembly): the helper
+  fn 0x116c4710 is the CRT's `pow`; the fraction is `g = pow(t, 0.7)` of the zoom state t (constant at 0x1179f344), the tilt and the
+  distance both linear in g (so the tilt-distance pairing the editor uses holds whatever the exponent; the exponent is how fast a
+  scroll zooms), and the pivot moves forward along the heading by 4 g (0x117979f8) as it zooms in. None of it explains C: by the look
+  point at the screen's centre (the game's depth) C's distance is 10.64 at tilt 0.557, where the rule's 16.2 would put the pivot 2.9
+  under the ground; the other captures sit 0 - 4.7 under. Not explained: one guess is a frame taken while the camera still eased
+  toward its pose (the editor's `shown_pitch` eases too).
 - **Version 3 rigid models** (Phase 10): done (Progress).
 
 ## Progress
