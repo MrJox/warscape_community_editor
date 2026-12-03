@@ -493,6 +493,32 @@ Not built yet, by worth:
 Not for the scene: terrain and vegetation painting, building placement and destruction, links, kits, flips: map authoring, which
 stays in the Tile and Terrain tools (a map made there is then picked as "a whole battle map").
 
+## Tester feedback, round 1 (user, 2026-12-03)
+
+Fixed on `fix/cinematic-feedback-1`: the keyed focal length reset every frame by the battle map's lens (seen only in playback); a
+transition that moves (WALK_TO_STAND) sliding the man back (now keeps its travel, the next clips from where it ends); the Timeline's
+ruler and transport kept in sight over scrolling tracks, zoom buttons; a typed box on integer sliders (Men); each man of a command
+group on or off in a movie. **done**
+
+Decided for what is left:
+
+1. **Movement transitions** (first). The game's start, stop and gait-change clips (STAND_TO_WALK, WALK_TO_STAND, WALK_TO_RUN,
+   RUN_TO_WALK, RUN_TO_STAND, the riders' RIDER_* ones) play on their own wherever a unit's path starts, stops or changes gait; no
+   sections are added. A path key has a toggle to leave its transition out (per key only, no unit-wide switch). The stop ends
+   **exactly on the keyed spot**: the transition begins before the key, so its ground is the path's last stretch. Any stop is a
+   stop: a pause mid-path (two keys at one spot) plays the stop and then the start; a pause shorter than the two clips only slows
+   down. A start in a direction other than the unit's facing plays the nearest turning clip (TURN_LEFT/RIGHT_TO_WALK_45/90/180),
+   else STAND_TO_WALK. The men are slightly out of step (a fraction of a second apart, as their walk cycles are), all on their
+   spots by the end. **todo**
+2. **Export discoverability**: MP4, ProRes and PNG export exist (File > Export); the tester did not find them. An Export button
+   on the Timeline or Movie panel. **todo**
+3. **Matched combat coverage**: audit every matched pair in the game's tables against what the picker offers, report the gap by
+   weapon and kind, then build. **todo**
+4. **Dismounting**: as the game does it, a swap at a key: the unit becomes its dismounted version on the spot (horses gone), and
+   back for mounting; no climbing-down animation. **todo**
+5. **Cavalry weapons** (lance vs sword, cavalry matched combat): waiting on the tester for an example unit and what they saw.
+   **open**
+
 ## Open questions and risks
 
 - Units in battle follow the engine's pathing: arrival times drift from the preview. Teleports under a camera cut are exact.
