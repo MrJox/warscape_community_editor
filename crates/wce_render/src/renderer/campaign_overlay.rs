@@ -184,7 +184,8 @@ impl Renderer {
         self.upload();
 
         let srv = |t: Option<crate::model_cache::SharedTexture>| t.and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
-        let normal = srv(self.textures.get(if rome2 { RIVER_NORMAL_ROME2 } else { RIVER_NORMAL }, false)).or_else(|| self.res.black_srv.clone());
+        let normal =
+            srv(self.textures.get(if rome2 { RIVER_NORMAL_ROME2 } else { RIVER_NORMAL }, false)).or_else(|| self.res.black_srv.clone());
         let shroud = self.shroud_srv();
         let colour = srv(self.textures.get(&sea.colour, false)).or_else(|| self.res.white_srv.clone());
         let (env, sky) = (self.env_srv(), self.sky_srv());
