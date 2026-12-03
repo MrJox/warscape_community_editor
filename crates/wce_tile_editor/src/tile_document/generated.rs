@@ -131,7 +131,7 @@ impl Parts {
 
         let j = self.job.take().expect("a job");
         let Some(made) = made else {
-            wce_foundation::log::warn(&format!("{}: they could not be made", self.what));
+            wce_foundation::log::warn(format!("{}: they could not be made", self.what));
             return;
         };
 
