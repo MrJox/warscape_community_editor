@@ -25,9 +25,10 @@ pub struct LaunchArmy {
     /// tile_upgrades.xml keys of a settlement battle in a map (`level1 escalation3`); empty: none.
     pub tile_upgrades: String,
 
-    /// Three reinforcing armies a side, each from its own angle round the map ([`launch::reinforcement_angles`]), to see how reinforcements
-    /// arrive in a battle that came from the campaign. Off by default (`tile_launch_game --reinforcements`).
-    pub reinforcements: bool,
+    /// Three reinforcing armies for a side, each from its own angle round the map ([`launch::reinforcement_angles`]), to see how
+    /// reinforcements arrive in a battle that came from the campaign. Off by default; chosen in the dialog Launch in game opens.
+    pub defender_reinforcements: bool,
+    pub attacker_reinforcements: bool,
 }
 
 impl LaunchArmy {
@@ -41,7 +42,8 @@ impl LaunchArmy {
             attacker_unit: or(&self.attacker_unit, game.attacker_unit),
             subculture: or(&self.subculture, game.subculture),
             tile_upgrades: self.tile_upgrades.trim().to_owned(),
-            reinforcements: self.reinforcements && game.reinforcements,
+            defender_reinforcements: self.defender_reinforcements && game.reinforcements,
+            attacker_reinforcements: self.attacker_reinforcements && game.reinforcements,
         }
     }
 }

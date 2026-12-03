@@ -430,8 +430,8 @@ impl TileTool {
         let tile_settings = e.tool_settings::<TileSettings>(SETTINGS_ID);
         let proton = tile_settings.launch.proton.clone();
         let (mut settings, mut army) = (tile_settings.launch, tile_settings.launch_army.clone());
-        if let Some(on) = self.launch.reinforcements.take() {
-            army.reinforcements = on;
+        if let Some((defender, attacker)) = self.launch.reinforcements.take() {
+            (army.defender_reinforcements, army.attacker_reinforcements) = (defender, attacker);
         }
 
         let army = army.resolved(&profile.launch);
@@ -839,6 +839,82 @@ impl TileTool {
         }
 
         gui::end_popup();
+    }
+
+    /// The dialog Tile > Launch in game opens: what to test in this launch (the map, the reinforcements), kept in the settings for the
+    /// next one. Launch starts it (the question about stray packs, if any, follows); the command takes the same from the settings and its
+    /// flags.
+    pub(crate) fn draw_launch_options(&mut self, e: &mut Editor) {
+        const TITLE: &str = "Launch in game##options";
+        if std::mem::take(&mut self.launch.options_open) {
+            gui::open_popup(TITLE);
+        }
+
+        if !gui::begin_popup_modal(TITLE, None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+            return;
+        }
+
+        let facts = e.game().launch;
+        let before: TileSettings = e.tool_settings(SETTINGS_ID);
+        let mut s = before.clone();
+        gui::text_disabled("Map");
+        if gui::radio_button("The tile alone, in the editor's climate", s.launch.map == LaunchMap::Tile) {
+            s.launch.map = LaunchMap::Tile;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The tile on its own, drawn in the climate and season the editor draws its ground with.");
+        }
+
+        if gui::radio_button("The Map context's placement", s.launch.map == LaunchMap::MapContext) {
+            s.launch.map = LaunchMap::MapContext;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The tile where the Map context places it in the game's campaign map, with its neighbours.");
+        }
+
+        if facts.reinforcements {
+            gui::spacing();
+            gui::text_disabled("Reinforcements");
+            let a = &mut s.launch_army;
+            gui::checkbox("Defender: three armies, from 0, 120 and 240 degrees", &mut a.defender_reinforcements);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Three reinforcing armies of one unit join the defender, each arriving from its own side of the map.");
+            }
+
+            gui::checkbox("Attacker: three armies, from 60, 180 and 300 degrees", &mut a.attacker_reinforcements);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Three reinforcing armies of one unit join the attacker, each arriving from its own side of the map.");
+            }
+        }
+
+        if s != before {
+            e.update_tool_settings::<TileSettings>(SETTINGS_ID, |t| *t = s);
+        }
+
+        gui::separator();
+        let mut close = false;
+        let mut launch = false;
+        if gui::button("Launch") {
+            launch = true;
+            close = true;
+        }
+
+        gui::same_line();
+        if gui::button("Cancel") {
+            close = true;
+        }
+
+        if close {
+            gui::close_current_popup();
+        }
+
+        gui::end_popup();
+        if launch {
+            let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
+            e.status(&msg, false);
+        }
     }
 
     /// The question when stray movie-type packs are in `data\`: launch anyway, or not.

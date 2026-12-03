@@ -30,8 +30,8 @@ does, in detail: docs/editor.md, "Launch in game".
   the Map context's placement (the launch note says so). Rome 2 not launched yet.
 - Seen in game: vanilla tiles, TDD tiles, a new settlement tile with procedural walls launched alone (Amon Calen, 2026-11-01; its crash
   was the siege AI over steep ground, [siege_ai.md](siege_ai.md)).
-- **Reinforcements** (2026-12-03): Settings > Tile, *Reinforcements* (`tile_launch_game --reinforcements`): three `reinforcement_army` a side, each
-  from its own angle, six directions 60 degrees apart ([re/battle_reinforcements.md](../re/battle_reinforcements.md)). Built and unit
+- **Reinforcements** (2026-12-03): the dialog Tile > Launch in game opens (the map, and *Reinforcements* for each side; `tile_launch_game --reinforcements
+  [defender|attacker|both]`): three `reinforcement_army` a side, each from its own angle, six directions 60 degrees apart ([re/battle_reinforcements.md](../re/battle_reinforcements.md)). Built and unit
   tested; **not yet launched in game**.
 - The wait for the game runs in the Tile tool's update: with another tool active the launch's files are removed when the Tile tool is
   next active (or at the next start).

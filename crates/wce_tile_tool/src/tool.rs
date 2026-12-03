@@ -932,8 +932,11 @@ pub(crate) struct Launch {
     /// The map of the next launch instead of the settings' (`tile_launch_game --map`).
     pub(crate) map: Option<crate::settings::LaunchMap>,
 
-    /// Reinforcements in the next launch instead of the settings' (`tile_launch_game --reinforcements`).
-    pub(crate) reinforcements: Option<bool>,
+    /// Reinforcements (defender, attacker) in the next launch instead of the settings' (`tile_launch_game --reinforcements`).
+    pub(crate) reinforcements: Option<(bool, bool)>,
+
+    /// The dialog Tile > Launch in game opens (what to test), and whether it opens on the next frame.
+    pub(crate) options_open: bool,
 }
 
 /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
@@ -5867,16 +5870,6 @@ impl Tool for TileTool {
             }
         }
 
-        if facts.reinforcements {
-            settings_window::label("Reinforcements");
-            gui::checkbox("Three reinforcing armies a side##launch reinforcements", &mut s.launch_army.reinforcements);
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Each side also gets three reinforcing armies of one unit, each arriving from its own side of the map (approach angles 0, 60, 120, 180, 240 and 300 degrees), to see how reinforcements enter a battle.",
-                );
-            }
-        }
-
         settings_window::help(&format!(
             "{}'s armies: one unit a side; empty keys are the game's vanilla ones (the hints). Vanilla keys are safest: a mod's units may need packs that are not enabled.",
             game.display_name
@@ -6225,6 +6218,7 @@ impl Tool for TileTool {
         self.draw_flip_tile_busy(e);
         self.draw_import_prompt(e);
         self.draw_share_notice();
+        self.draw_launch_options(e);
         self.draw_launch_prompt(e);
         self.draw_launch_progress(e);
         self.draw_quick_add(e);
@@ -6282,15 +6276,13 @@ impl Tool for TileTool {
         if launch_vars.is_empty() {
             if gui::menu_item(label, None, false, can_launch) {
                 self.launch.variation = None;
-                let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
-                e.status(&msg, false);
+                self.launch.options_open = true;
             }
         } else if gui::begin_menu_enabled(label, can_launch) {
             for v in &launch_vars {
                 if gui::menu_item(&format!("Launch {v}"), None, false, true) {
                     self.launch.variation = Some(v.clone());
-                    let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
-                    e.status(&msg, false);
+                    self.launch.options_open = true;
                 }
             }
 
@@ -6299,7 +6291,7 @@ impl Tool for TileTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Exports the tile into a launch pack (data\\wce_launch.pack, removed when the game exits) and starts the game straight into a battle on it, with the mod packs chosen in the editor; used_mods.txt is not touched. The map and the armies: Settings > Tile.",
+                "Exports the tile into a launch pack (data\\wce_launch.pack, removed when the game exits) and starts the game straight into a battle on it, with the mod packs chosen in the editor; used_mods.txt is not touched. Opens a dialog to choose what to test (the map, reinforcements); the armies' keys: Settings > Tile.",
             );
         }
 

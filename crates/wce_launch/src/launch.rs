@@ -260,7 +260,7 @@ pub fn battle_xml(b: &Battle) -> String {
 
         let mut a = format!("\t<alliance id=\"{id}\">\n");
         a += &army("army", name, 0.0, None);
-        if s.reinforcements {
+        if if id == 0 { s.defender_reinforcements } else { s.attacker_reinforcements } {
             for (k, angle) in reinforcement_angles(id).into_iter().enumerate() {
                 a += &army("reinforcement_army", &format!("{name}_r{}", k + 1), (k as f64 + 1.0) * 80.0, Some(angle));
             }
@@ -803,8 +803,8 @@ mod tests {
         assert!(!x.contains("sea_surface_name"), "no sea surface given: none written");
     }
 
-    /// Reinforcements: three `reinforcement_army` a side after the army, each with its own angle (the sides' six 60 degrees apart); none by
-    /// default, and none in a game whose engine was not checked for them.
+    /// Reinforcements: three `reinforcement_army` for a side after its army, each with its own angle (the sides' six 60 degrees apart); none
+    /// by default, and none in a game whose engine was not checked for them.
     #[test]
     fn reinforcements_come_from_six_angles() {
         let facts = wce_vfs::GameProfile::ATTILA.launch;
@@ -821,7 +821,8 @@ mod tests {
         };
         assert!(!xml(&attila_army()).contains("reinforcement_army"), "off by default");
 
-        let s = LaunchArmy { reinforcements: true, ..LaunchArmy::default() }.resolved(&facts);
+        let both = LaunchArmy { defender_reinforcements: true, attacker_reinforcements: true, ..LaunchArmy::default() };
+        let s = both.resolved(&facts);
         let x = xml(&s);
         assert_eq!(x.matches("<reinforcement_army>").count(), 6);
         assert_eq!(x.matches("</reinforcement_army>").count(), 6);
@@ -834,8 +835,16 @@ mod tests {
         assert!(defender.find("</army>").unwrap() < defender.find("<reinforcement_army>").unwrap());
         assert_eq!(defender.matches("<reinforcement_army>").count(), 3);
         assert!(defender.contains("script_name=\"wce_defender_r3\""));
+
+        // One side only: the other has none.
+        let one = LaunchArmy { attacker_reinforcements: true, ..LaunchArmy::default() }.resolved(&facts);
+        let x = xml(&one);
+        assert_eq!(x.matches("<reinforcement_army>").count(), 3);
+        assert!(!x[..x.find("<alliance id=\"1\">").unwrap()].contains("reinforcement_army"));
+
         let rome = wce_vfs::GameProfile::ROME_2.launch;
-        assert!(!LaunchArmy { reinforcements: true, ..LaunchArmy::default() }.resolved(&rome).reinforcements, "Rome 2 not checked");
+        let r = both.resolved(&rome);
+        assert!(!r.defender_reinforcements && !r.attacker_reinforcements, "Rome 2 not checked");
     }
 
     #[test]

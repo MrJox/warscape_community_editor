@@ -30,8 +30,8 @@ Isen, the Battle of the Five Armies) spawn their reinforcements from Lua (`enabl
 
 ## What Launch in game writes
 
-With **Settings > Tile > Launch in game > Reinforcements** ticked (or `tile_launch_game --reinforcements`), each alliance gets three
-`<reinforcement_army>` after its `<army>`: the side's unit key, a unit of its own (`wce_defender_r1`..`r3`, `wce_attacker_r1`..`r3`)
+With a side's **Reinforcements** ticked in the dialog Tile > Launch in game opens (or `tile_launch_game --reinforcements [defender|attacker|both]`),
+the alliance gets three `<reinforcement_army>` after its `<army>`: the side's unit key, a unit of its own (`wce_defender_r1`..`r3`, `wce_attacker_r1`..`r3`)
 80, 160 and 240 metres along the army's line inside its deployment zone, and an `<approach_angle>`: the defender's 0, 120 and 240
 degrees, the attacker's 60, 180 and 300, so the six arrive from six directions 60 degrees apart (`launch::reinforcement_angles`).
 Games whose engine was not checked (Rome 2) ignore the setting (`LaunchFacts::reinforcements`).

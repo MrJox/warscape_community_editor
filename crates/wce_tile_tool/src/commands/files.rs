@@ -52,12 +52,13 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--reinforcements|--no-reinforcements] [--dry-run] [--ignore-movie-packs] [--async]",
+        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--reinforcements [defender|attacker|both]|--no-reinforcements] [--dry-run] [--ignore-movie-packs] [--async]",
         "Launch in game (docs/plans/launch_in_game.md): export the open tile into data\\wce_launch.pack with a battle on it and start the game \
          straight into that battle, with the editor's mod packs (used_mods.txt untouched; the pack is removed when the game exits). --dry-run: \
          the pack and the battle's XML into <output>/launch, the command line in the log, no game. --async: as the menu, on a thread with the \
          progress window (the command returns at once). --variation: a combined project's variation (else the first shown). --map: the \
-         battle map instead of Settings > Tile's (the tile alone in the editor's climate, the Map context's placement). --reinforcements / --no-reinforcements: three \n         reinforcing armies a side, each from its own side of the map, instead of Settings' choice",
+         battle map instead of Settings > Tile's (the tile alone in the editor's climate, the Map context's placement). --reinforcements [defender|attacker|both] / --no-reinforcements: \
+         three reinforcing armies for a side (both is the default word), each from its own side of the map, instead of the dialog's choice",
         |e, a| {
             // A combined project's variation: `--variation <v>` (else the first shown).
             let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
@@ -70,11 +71,17 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 Some("context") => Some(crate::settings::LaunchMap::MapContext),
                 Some(other) => return fail(format!("--map {other}: tile or context")),
             };
-            let reinforcements = match (a.iter().any(|x| x == "--reinforcements"), a.iter().any(|x| x == "--no-reinforcements")) {
-                (true, true) => return fail("--reinforcements or --no-reinforcements, not both"),
-                (true, false) => Some(true),
-                (false, true) => Some(false),
-                (false, false) => None,
+            let on = a.iter().position(|x| x == "--reinforcements");
+            let reinforcements = match (on, a.iter().any(|x| x == "--no-reinforcements")) {
+                (Some(_), true) => return fail("--reinforcements or --no-reinforcements, not both"),
+                (Some(i), false) => match a.get(i + 1).map(String::as_str).filter(|w| !w.starts_with("--")) {
+                    None | Some("both") => Some((true, true)),
+                    Some("defender") => Some((true, false)),
+                    Some("attacker") => Some((false, true)),
+                    Some(other) => return fail(format!("--reinforcements {other}: defender, attacker or both")),
+                },
+                (None, true) => Some((false, false)),
+                (None, false) => None,
             };
             with_tile(e, |t, e| {
                 t.launch.variation = variation;
