@@ -70,7 +70,7 @@ pub struct Viewport {
     pub snap_scale: f32,
 
     /// The gizmo's handles in points on screen (the settings' `appearance.gizmo_size` times the display's scale), and the part of the
-    /// clip space that made them last frame (ImGuizmo's size).
+    /// clip space they took last frame as drawn (ImGuizmo's size over the scene's `game_units`: a battle tile's gizmo is drawn at half).
     pub gizmo_points: f32,
     pub gizmo_clip: f32,
     pub show_grid: bool,
@@ -995,6 +995,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
 
     let mut using_gizmo = false;
     let mut over_gizmo_handle = false;
+    let mut inside_gizmo = false;
     let vp_gizmo = e.viewport.gizmo;
 
     // The move gizmo's centre is the tool's (`Tool::can_centre_drag`): a drag there moves the selection over the surface under the cursor,
@@ -1049,6 +1050,12 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
         let mut m = to_gizmo(&(to_game * frame * to_scene));
         let mode = if tools || parent.is_some() || vp.gizmo == GizmoMode::Scale && vp.local_coordinates { gz::LOCAL } else { gz::WORLD };
         let gizmo_clip = (2.0 * vp.gizmo_points / size.y.max(1.0)).clamp(0.02, 1.5);
+
+        // The gizmo as ImGuizmo draws it: it measures its size with the camera's right vector from the inverse of the view it is given,
+        // which is `game_units` long in its world (the view takes the game's units), so it is drawn that many times smaller than
+        // `gizmo_clip`. Its handles are found (`gizmo_reach`) at that size: measured at `gizmo_clip`, a click inside the gizmo was shown a
+        // point beyond its handles, ImGuizmo took nothing, and the press went to what was under the gizmo (the item's drag, the camera).
+        let drawn_clip = gizmo_clip / e.scene.game_units.max(1e-6);
         let mut snap_values = [vp.snap_move; 3];
         if vp.gizmo == GizmoMode::Rotate {
             snap_values[0] = vp.snap_angle;
@@ -1085,7 +1092,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
             right,
             forward,
             orthographic: cam.is_ortho(),
-            size: gizmo_clip,
+            size: drawn_clip,
         };
 
         let held_offset = vp.gizmo_offset;
@@ -1113,6 +1120,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
                 None if hovered && !dragging && !greyed => crate::gizmo_reach::snap(handles, [mouse_x, mouse_y], &shape),
                 None => None,
             };
+            inside_gizmo = shown.is_some();
 
             // Greyed out: drawn half transparent, its handles taking no mouse (a click there selects, as off the gizmo).
             gz::ImGuizmo_Enable(!greyed);
@@ -1142,7 +1150,7 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
 
         // ImGuizmo does not change these ids itself: back to what Dear ImGui had.
         gui::set_context_ids(ids);
-        e.viewport.gizmo_clip = gizmo_clip;
+        e.viewport.gizmo_clip = drawn_clip;
         if using_gizmo {
             if !e.viewport.gizmo_was_using {
                 e.viewport.gesture += 1;
@@ -1217,7 +1225,9 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     }
 
     e.viewport.gizmo_was_using = using_gizmo;
-    let over_gizmo = using_gizmo || (gizmo_target.is_some() && over_gizmo_handle);
+    // Inside the gizmo's reach the press is the gizmo's, whatever ImGuizmo's own pixel test said: it never falls through to the item under
+    // the gizmo (its drag, its selection) or the camera.
+    let over_gizmo = using_gizmo || (gizmo_target.is_some() && (over_gizmo_handle || inside_gizmo));
 
     // ---- the active tool's mouse events (hover every frame, the left button's press / drag / release)
     let event = |kind| ViewportEvent {

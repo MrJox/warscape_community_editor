@@ -2,6 +2,12 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [Unreleased]
+
+### Fixed
+
+- **Gizmo clicks**: fixed clicks on the rotate and scale gizmos of a battle tile, like the rings and the axis tips, moving or unselecting the item under the gizmo instead, including items below the ground.
+
 ## [0.1.2] - 2026-12-02
 
 ### Changed
