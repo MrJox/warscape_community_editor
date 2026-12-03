@@ -172,10 +172,13 @@ reader).
   grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION). Measured 2026-12-03 (F1, both
   depths): the editor's plaza 2.66 world units (about 7 rows of cells) south of the game's, x the same; Rome's own layout (walled, A)
   matches. Not the slot's anchor cell: Rome 2's `SLOT_POSITIONS_BLOCK`s hold several cells for some slots (899 for 633), but
-  Neapolis's take one (its first or last cell drew the same town). Next: Rome 2's settlement layout code (Ghidra project `rome2`), or
-  the game's instances at F1 (its main building's place) against `map_data.esf`'s slots for the region.
-- **Army standards:** the cloth is drawn (Progress, "Standards' cloth"). Left: the top of a standard at sea is a thin spike where the
-  game's is a crescent (A), which weight of cloth an army takes (A's two are `heavy`; the rule not traced), and a thin white line over
+  Neapolis's take one (its first or last cell drew the same town). The cause (2026-12-03): the temple's slot. Neapolis
+  (`rom_italia_samnium`) has two secondary slots its first slots' masks name, 2 at (328, 364) and 3 at (328, 367); the game's temple
+  stands at 3, the editor's at 2. Rome 2 links them as Attila does, a draw from the campaign's shared random state (fn 0x109d89f0,
+  Attila's 0x10a7cda0: state at +0x1bec, `n * (x >> 16) / 0xffff`, one step a secondary building; candidates fn 0x109d5040), so a
+  new campaign differs and no rule from the data gives the game's choice. Across the captures the game took the higher candidate in
+  both regions with a choice (Samnium, Calabria): a coincidence (one in four). Left as Attila's seeded draw (DEVIATION).
+- **Army standards:** the cloth is drawn (Progress, "Standards' cloth"). Left: a thin white line over
   the sea beside the ships (A, C: their rigging, not identified).
 - **Compared (2026-12-03), C, L1, M, S** (final image, median of 60-pixel blocks): C +9 %, L1 +7 %, M 0 % (-11 % before the trees),
   S +10 %, W +6 % (`mk.py`'s `w1`: winter, its capture's camera). C's camera is not the game's (Camera). W was taken later in the
@@ -276,7 +279,16 @@ reader).
   0.225); the startpos reader now finds `UNIT_CONTAINER` by its name (Rome 2's is not [6]: every army read 0 units). The cloth stands
   0.538 over its standard's foot, as the crossbar. Its model's vertices (`TextureComboVertexWind`) as rpfm_lib decodes them, the byte
   vectors back to 0 .. 1 (A's first vertex matches). `fake_ui_light_direction` is the camera's forward turned 0.733 rad about y
-  (ASSUMPTION: one capture's value). `MapFacts`: none (the standards are `campaign_standard_banner`'s).
+  (ASSUMPTION: one capture's value). `MapFacts`: none (the standards are `campaign_standard_banner`'s). Every army's cloth is
+  `heavy`: the campaign's cloth (fn 0x10b380c0) loads `army_banner_flag_heavy` whatever the army, its layers by fns 0x10b36e30 /
+  0x10b36f60 (the light, medium and general models are another table's, fn 0x112b8b30); its wind offset is a draw on the army's
+  seed (`(seed * 0x343fd + 0x269ec3) >> 16` / 65535).
+- **Standards' tops (2026-12-03):** the top is the army's legacy emblem's decorator (`military_force_legacy_emblems`, Attila's banner
+  rule: fn 0x112b8b30 takes the force's model name, else `army_banner_standard_top_general`), not `_generic` at sea and `_general` on
+  land: capture A's tops are `rome_emblem_12` (774 indices; the force at sea, `rome_emblem_navy_12`) and `rome_emblem_17` (6096; on
+  land, `rome_emblem_army_17`), each instance 0.538 over the pole's foot plus the model's pivot (the old 0.738 and 0.634 were the
+  wrong models' pivots taken off). Rome 2's startpos holds the emblem at `MILITARY_FORCE_LEGACY` [3] (Attila's [5]): every army read
+  none.
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,

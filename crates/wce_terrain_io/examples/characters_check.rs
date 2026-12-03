@@ -35,7 +35,7 @@ fn main() {
     for c in all.into_iter().take(rows) {
         let f = start.force_of(c);
         println!(
-            "  {} {} {} art {} at ({:.2}, {:.2}) cell {:?} facing {:.3}; force {:?} navy {:?} units {}",
+            "  {} {} {} art {} at ({:.2}, {:.2}) cell {:?} facing {:.3}; force {:?} navy {:?} units {} emblem {:?}",
             c.id,
             c.faction,
             c.kind,
@@ -46,7 +46,8 @@ fn main() {
             c.facing,
             c.force,
             f.map(|f| f.navy),
-            f.map_or(0, |f| f.units.len())
+            f.map_or(0, |f| f.units.len()),
+            f.map(|f| f.emblem.as_str())
         );
     }
 }

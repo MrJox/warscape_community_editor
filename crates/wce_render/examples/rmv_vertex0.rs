@@ -14,7 +14,14 @@ fn main() {
     let model = RigidModel::decode(&mut Cursor::new(&bytes), &Some(DecodeableExtraData::default())).expect("decodes");
     let block = &model.lods()[0].mesh_blocks()[0];
     let (mesh, material) = (block.mesh(), block.material());
-    println!("material {:?} format {:?} vertices {} indices {}", mesh.material_type(), material.vertex_format(), mesh.vertices().len(), mesh.indices().len());
+    println!(
+        "material {:?} format {:?} vertices {} indices {} pivot {:?}",
+        mesh.material_type(),
+        material.vertex_format(),
+        mesh.vertices().len(),
+        mesh.indices().len(),
+        material.v_pivot()
+    );
     for v in mesh.vertices().iter().take(n) {
         println!("{v:?}");
     }

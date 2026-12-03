@@ -288,15 +288,15 @@ impl CampaignCatalog {
     }
 
     /// An army's standard, as Rome 2's campaign draws it (RenderDoc, captures A, C, F1, S, W, L1: every piece unturned and unscaled, its
-    /// instance at the standard's point plus the piece's pivot): the pole, the general's straps, the crossbar and the top (`_general` on
-    /// land, `_generic` at sea: A's army in Rome, whose general is not the faction leader, has the general's, the army at sea the other),
-    /// each the faction's skin's model, else the default skin's, with how far over the pole's foot its pivot's origin is (world units;
-    /// the same at sea and on land). The wind-blown cloth over the crossbar (`army_banner_flag_<weight>`, a `TextureComboVertexWind`
-    /// material, at the crossbar's height) is not drawn: DEVIATION, no such material yet.
-    pub fn standard(&self, faction: &str, at_sea: bool, exists: &dyn Fn(&str) -> bool) -> Vec<(String, f32)> {
+    /// instance at the standard's point plus the piece's pivot): the pole, the general's straps, the crossbar and the top, each the
+    /// faction's skin's model, else the default skin's, with how far over the pole's foot its pivot's origin is (world units; the same
+    /// at sea and on land). The top is the army's legacy emblem's decorator (`military_force_legacy_emblems`, as Attila's banner: fn
+    /// 0x112b8b30 in Rome 2's DLL takes the force's model name, else `army_banner_standard_top_general`), at the crossbar's height
+    /// (capture A: `rome_emblem_12` at sea, `rome_emblem_17` on land, both 0.538 over the foot). The cloth: [`Self::cloth`].
+    pub fn standard(&self, faction: &str, emblem: &str, exists: &dyn Fn(&str) -> bool) -> Vec<(String, f32)> {
         let skin = self.skins.get(faction).map_or("default", String::as_str);
-        let top = if at_sea { ("army_banner_standard_top_generic", 0.738) } else { ("army_banner_standard_top_general", 0.634) };
-        [("army_banner_flagpole", 0.0), ("army_banner_general_straps", 0.538), ("army_banner_flagpole_crossbar", 0.538), top]
+        let top = self.decorators.get(emblem).filter(|d| !d.is_empty()).map_or("army_banner_standard_top_general", String::as_str);
+        [("army_banner_flagpole", 0.0), ("army_banner_general_straps", 0.538), ("army_banner_flagpole_crossbar", 0.538), (top, 0.538)]
             .iter()
             .filter_map(|(name, rise)| {
                 [skin, "default"]
@@ -310,7 +310,8 @@ impl CampaignCatalog {
 
     /// Rome 2's standard's cloth for a faction's army (RenderDoc, its capture A: two armies of Rome's, both `heavy`): the model and
     /// textures of the 3D UI's default skin, the faction's emblem (`<flags_path>/mon_banner.dds`) and banner colours. None without its
-    /// model. ASSUMPTION: every army's cloth is `heavy` (which weight an army takes was not traced).
+    /// model. Every army's cloth is `heavy`: the campaign's cloth (fn 0x10b380c0 in Rome 2's DLL) loads `army_banner_flag_heavy`
+    /// whatever the army (the light, medium and general models are another table's, fn 0x112b8b30).
     pub fn cloth(&self, faction: &str, exists: &dyn Fn(&str) -> bool) -> Option<StandardCloth> {
         let weight = "heavy";
         let model = format!("ui/3dui/models/default/army_banner_flag_{weight}.rigid_model_v2");

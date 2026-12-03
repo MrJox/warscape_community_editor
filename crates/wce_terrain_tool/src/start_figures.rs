@@ -215,7 +215,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                     // A land army carries its banner, on Rome 2 at sea too (capture A: its transport carries the standard); agents and
                     // fleets none.
                     let banner = match force {
-                        Some(_) if standard && afloat != Afloat::Navy => catalog.standard(&c.faction, afloat == Afloat::Sea, &exists),
+                        Some(f) if standard && afloat != Afloat::Navy => catalog.standard(&c.faction, &f.emblem, &exists),
                         Some(f) if afloat == Afloat::Land => {
                             catalog.banner(&c.faction, &f.emblem, &exists).into_iter().map(|m| (m, 0.0)).collect()
                         }
