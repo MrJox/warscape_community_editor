@@ -120,7 +120,8 @@ pub struct ContextRequest {
     /// tool's ground). Off in the editing views, where it is the open tile's alone.
     pub grass: bool,
 
-    /// The ground ring's material is baked (`Template::bake_far`): the renderer has a blend pass for it (not Rome 2's).
+    /// The ground ring's material is baked (`Template::bake_far`), and blocks draw the far ground (both games' renderers have a pass
+    /// for baked materials).
     pub bake_ground: bool,
 
     /// The material the LF ground's plain one is made from (the open tile's; else the first neighbour's), and its tile's texture groups

@@ -230,7 +230,7 @@ impl Ground {
         let game_dir = e.game().campaign_battle_map;
         let raw_root = database_root(&roots);
         let game_kit = wce_tile::vegetation::params_kit(&kits);
-        let bake_ground = e.game().key != wce_vfs::GameProfile::ROME_2.key;
+        let bake_ground = true;
         let rings = self.rings;
         self.status = "reading the battle map's ground...".to_owned();
         let (tx, rx) = channel();

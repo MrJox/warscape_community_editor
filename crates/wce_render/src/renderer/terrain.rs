@@ -672,7 +672,7 @@ pub(crate) struct TerrainMatGpu {
     pub(crate) normals: Texture,
     normal_id: u64,
     blend_id: u64,
-    light_params: Option<ID3D11ShaderResourceView>,
+    pub(crate) light_params: Option<ID3D11ShaderResourceView>,
 
     /// The blend and index maps as textures written in place (`TerrainMaterial::blend_dirty`), and the normal map (`normal_dirty`).
     patchable: Option<crate::texture::PatchableMaps>,
