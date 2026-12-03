@@ -33,6 +33,7 @@ mod lights;
 mod ropes;
 mod skinned;
 pub use self::editor::{SurfaceGrid, SurfaceHit};
+mod banner_cloth;
 mod blend_mesh;
 mod campaign_overlay;
 mod dof;
@@ -1094,6 +1095,9 @@ pub struct Renderer {
 
     /// A campaign map's overlay (the rivers drawn flat, read by the lighting and the sea).
     pub(crate) overlay: campaign_overlay::OverlayGpu,
+
+    /// Rome 2's standards' cloths' models (`RenderScene::banner_cloths`).
+    pub(crate) cloth: banner_cloth::ClothGpu,
     pub(crate) particles: ParticleSystem,
 
     /// Rome 2's effects (its own particle system and per-effect shaders).
@@ -1288,6 +1292,7 @@ impl Renderer {
             unlit_bound: false,
             shroud: shroud::ShroudGpu::default(),
             overlay: campaign_overlay::OverlayGpu::default(),
+            cloth: banner_cloth::ClothGpu::default(),
             particles,
             vfx_rome2,
             vfx_scene: (0, u64::MAX, 0, 0, 0, 0),
@@ -2169,6 +2174,8 @@ impl Renderer {
         }
         if self.settings.view == View::Final {
             self.pass_to_screen(&env);
+            // The 3D UI's standards' cloths, over the final image (Rome 2: after its tone map).
+            self.pass_banner_cloths(scene);
             if self.settings.lens_flare {
                 self.pass_lens_flare(&env, (cam.eye - o) * self.camera.units, time_s);
             }

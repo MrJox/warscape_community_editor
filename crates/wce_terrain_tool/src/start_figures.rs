@@ -29,9 +29,20 @@ struct Placed {
     /// units: a standard's piece over its pole's foot; 0 for Attila's, which [`BANNER_RISE`] lifts), none for the others.
     banner: Vec<(String, f32)>,
 
+    /// Rome 2's standard's cloth (`CampaignCatalog::cloth`), its strength's band (`BannerCloth::strength`) and its wind's phase.
+    cloth: Option<(wce_render::campaign_character::StandardCloth, f32, f32)>,
+
     /// Its faction's key.
     faction: String,
 }
+
+/// How far up a standard's cloth its strength's band reaches a unit of its army (RenderDoc, Rome 2's capture A: 0.0675 and 0.225 for
+/// armies of 3 and 10 units), at most a full army's 20.
+const STRENGTH_PER_UNIT: f32 = 0.0225;
+const STRENGTH_UNITS: usize = 20;
+
+/// A standard's cloth over its pole's foot (world units): the crossbar's (capture A: both cloths' instances 0.537 over their feet).
+const CLOTH_RISE: f32 = 0.538;
 
 /// An army's banner, as the game places it (captures A and T0: four armies facing pi, Roman, Frankish, Gothmog's): its pieces at
 /// one point, this far west and south of the army's (world units, not turned with it) and this far over its feet, at this scale
@@ -210,6 +221,13 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                         }
                         _ => vec![],
                     };
+                    let cloth = force.filter(|_| standard && !banner.is_empty()).and_then(|f| {
+                        let cloth = catalog.cloth(&c.faction, &exists)?;
+                        let strength = f.units.len().min(STRENGTH_UNITS) as f32 * STRENGTH_PER_UNIT;
+                        // Each army its own phase (the game's look random: 0.68 and 0.08 in capture A).
+                        let wind = (u64::from(c.id).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
+                        Some((cloth, strength, wind))
+                    });
                     match catalog.figure(&read, &wanted) {
                         Ok(figure) => Some(Placed {
                             world: c.world,
@@ -217,6 +235,7 @@ fn load(e: &Editor, name: String, frame: Arc<Frame>, winter: bool, player: Optio
                             figure,
                             navy: afloat != Afloat::Land,
                             banner,
+                            cloth,
                             faction: c.faction.clone(),
                         }),
                         Err(err) => {
@@ -285,6 +304,7 @@ impl StartFigures {
         let time = e.clock.time() as f32;
         let mut placed: Vec<(Float4x4, wce_scene::render_scene::SkinnedInstance)> = vec![];
         let mut banners: Vec<((usize, usize), Float4x4, &str, [[f32; 3]; 4])> = vec![];
+        let mut cloths: Vec<wce_scene::render_scene::BannerCloth> = vec![];
         let mut count = 0;
         let to_frame = |wx: f64, wy: f64| frame.from_map.apply(wx / loaded.world.0 * w, (1.0 - wy / loaded.world.1) * h);
         for (i, p) in loaded.placed.iter().enumerate() {
@@ -311,6 +331,22 @@ impl StartFigures {
                     // The army's faction's colours (V2: Gwined's standard takes its uniform colours and its banner's primary).
                     banners.push(((i, j), world, model.as_str(), p.figure.colours));
                 }
+                if let Some((cloth, strength, wind)) = &p.cloth {
+                    let mut world = translation(Float3::new(bx as f32, y + (rise + CLOTH_RISE) * k, bz as f32));
+                    for row in 0..3 {
+                        world.m[row][row] = k * scale;
+                    }
+                    let (a, b) = (cloth.primary, cloth.secondary);
+                    cloths.push(wce_scene::render_scene::BannerCloth {
+                        world,
+                        model: cloth.model.clone(),
+                        layers: cloth.layers.clone(),
+                        normal: cloth.normal.clone(),
+                        colours: [a, [1.0; 3], b, [1.0; 3], b, b],
+                        strength: *strength,
+                        wind_offset: *wind,
+                    });
+                }
             }
             let place = translation(Float3::new(fx as f32, y, fz as f32)) * rotation_y(p.facing);
             for figure in p.figure.instances(time, true) {
@@ -326,6 +362,9 @@ impl StartFigures {
             count += 1;
         }
         self.count = count;
+        if e.scene.banner_cloths != cloths {
+            e.scene.banner_cloths = cloths;
+        }
 
         if self.layer == 0 || e.scene.layer(self.layer).is_none() {
             self.layer = e.scene.add_layer(doc, "start figures");
@@ -399,5 +438,6 @@ impl StartFigures {
         (self.layer, self.count) = (0, 0);
         self.entities.clear();
         self.banners.clear();
+        e.scene.banner_cloths.clear();
     }
 }

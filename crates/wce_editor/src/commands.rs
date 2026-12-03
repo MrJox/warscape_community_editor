@@ -507,6 +507,23 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "game_list",
+        "game_list <prefix> <text> <file>",
+        "test: write the paths of the mounted game files under a prefix (`/`: all) that contain a text, one a line, to a file on disk",
+        |e, a| {
+            let (Some(prefix), Some(text), Some(to)) = (a.first(), a.get(1), a.get(2)) else {
+                return fail("usage: game_list <prefix> <text> <file>");
+            };
+            let Some(files) = e.files() else { return fail("the game packs are not mounted") };
+            let prefix = if prefix == "/" { "" } else { prefix.as_str() };
+            let text = text.to_lowercase();
+            let found: Vec<String> = files.list(prefix, "").into_iter().filter(|p| p.to_lowercase().contains(&text)).collect();
+            std::fs::write(to, found.join("
+")).map_or_else(|err| fail(format!("{to}: {err}")), |()| ok(format!("{} paths", found.len())))
+        },
+    );
+
     c.add("documents", "documents", "list the open documents (id, tool, kind, title, unsaved, visible)", |e, _| {
         let mut s = String::new();
         for &id in e.docs.order() {

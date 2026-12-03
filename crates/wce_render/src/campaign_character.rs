@@ -105,6 +105,22 @@ pub struct CampaignCatalog {
 
     /// `factions`: a faction's subculture (a scripted army's art set: Thrones' rebels have no art sets of their own).
     subcultures: HashMap<String, String>,
+
+    /// `factions`: a faction's flags' folder (`flags_path`: `ui/flags/<it>/mon_banner.dds` its standard's emblem); `faction_banners`: its
+    /// banner's primary and secondary colours, linear.
+    flags: HashMap<String, String>,
+    banner_colours: HashMap<String, [[f32; 3]; 2]>,
+}
+
+/// What a Rome 2 standard's cloth is made of ([`CampaignCatalog::cloth`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct StandardCloth {
+    pub model: String,
+    pub layers: [String; 6],
+    pub normal: String,
+    /// The banner's primary (the cloth's) and secondary (the band's and the icons') colours, linear.
+    pub primary: [f32; 3],
+    pub secondary: [f32; 3],
 }
 
 /// The rows of a db table (every file of it, in `files`' order), the columns as text in `columns`' order; an empty column where the
@@ -189,8 +205,18 @@ impl CampaignCatalog {
         .into_iter()
         .map(|r| (r[0].clone(), [r[1].clone(), r[2].clone(), r[3].clone()]))
         .collect();
-        let banners: HashMap<String, String> =
-            rows(files, schema, "faction_banners", &["key", "primary_hex"]).into_iter().map(|r| (r[0].clone(), r[1].clone())).collect();
+        let banner_rows = rows(files, schema, "faction_banners", &["key", "primary_hex", "secondary_hex"]);
+        for r in &banner_rows {
+            c.banner_colours.entry(r[0].clone()).or_insert([hex_colour(&r[1]), hex_colour(&r[2])]);
+        }
+        let banners: HashMap<String, String> = banner_rows.into_iter().map(|r| (r[0].clone(), r[1].clone())).collect();
+        for r in rows(files, schema, "factions", &["key", "flags_path"]) {
+            c.flags.entry(r[0].clone()).or_insert_with(|| {
+                let p = r[1].replace('\\', "/").to_lowercase();
+                // Rome 2's name the data folder: `data/ui/flags/rome`.
+                p.trim_matches('/').trim_start_matches("data/").to_owned()
+            });
+        }
         for r in rows(
             files,
             schema,
@@ -280,6 +306,37 @@ impl CampaignCatalog {
                     .map(|p| (p, *rise))
             })
             .collect()
+    }
+
+    /// Rome 2's standard's cloth for a faction's army (RenderDoc, its capture A: two armies of Rome's, both `heavy`): the model and
+    /// textures of the 3D UI's default skin, the faction's emblem (`<flags_path>/mon_banner.dds`) and banner colours. None without its
+    /// model. ASSUMPTION: every army's cloth is `heavy` (which weight an army takes was not traced).
+    pub fn cloth(&self, faction: &str, exists: &dyn Fn(&str) -> bool) -> Option<StandardCloth> {
+        let weight = "heavy";
+        let model = format!("ui/3dui/models/default/army_banner_flag_{weight}.rigid_model_v2");
+        if !exists(&model) {
+            return None;
+        }
+        let d = "ui/3dui/textures/default";
+        let emblem = self.flags.get(faction).map(|f| format!("{f}/mon_banner.dds")).filter(|p| exists(p)).unwrap_or_default();
+        let [primary, secondary] = self.banner_colours.get(faction).copied().unwrap_or_else(|| {
+            let c = self.colours.get(faction).copied().unwrap_or([[1.0; 3]; 4]);
+            [c[3], c[1]]
+        });
+        Some(StandardCloth {
+            model,
+            layers: [
+                format!("{d}/flag_{weight}_diffuse.dds"),
+                emblem,
+                format!("{d}/army_banner_strength.dds"),
+                format!("{d}/army_banner_border_{weight}.dds"),
+                format!("{d}/army_banner_attrition.dds"),
+                format!("{d}/army_banner_stance_ambush.dds"),
+            ],
+            normal: format!("{d}/flag_{weight}_normal.dds"),
+            primary,
+            secondary,
+        })
     }
 
     /// The factions' keys (`factions`).

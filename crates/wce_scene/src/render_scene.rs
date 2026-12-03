@@ -1173,6 +1173,32 @@ impl Clone for SceneUid {
     }
 }
 
+/// The wind-blown cloth of a Rome 2 army's standard (`army_banner_flag_<weight>`, a `TextureComboVertexWind` model of the 3D UI), as the
+/// game draws it after its tone map (RenderDoc, capture A, events 8623 and 8631: `rigidtextureblendwind` `vs30_main` /
+/// `ps30_3dui_dynamic_hdr`): its layers blended over each other by `texture_blend_PS`, lit, fogged and tone mapped by the shader itself.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BannerCloth {
+    /// Its instance (scene units, unturned: the model's units are the world's).
+    pub world: Float4x4,
+    pub model: String,
+
+    /// The layers 0 .. 5: the cloth (`flag_<weight>_diffuse`), the faction's emblem (`mon_banner`), the strength's band
+    /// (`army_banner_strength`), the outline (`army_banner_border_<weight>`), two status icons (unseen: their alpha 0).
+    pub layers: [String; 6],
+
+    /// The cloth's normal map (`flag_<weight>_normal`).
+    pub normal: String,
+
+    /// The layers' colours (linear): the faction's banner's primary for the cloth, its secondary for the band and the icons.
+    pub colours: [[f32; 3]; 6],
+
+    /// How far up the cloth the strength's band reaches (`texture2_blend_height.y`: 0.0225 a unit).
+    pub strength: f32,
+
+    /// The wind's phase (`texture_scale.wind_offset`, the army's own).
+    pub wind_offset: f32,
+}
+
 /// The scene.
 #[derive(Clone, Debug)]
 pub struct RenderScene {
@@ -1261,6 +1287,9 @@ pub struct RenderScene {
 
     /// A campaign map's lines in its overlay (the borders, the trade routes), drawn after its rivers.
     pub campaign_lines: Option<Arc<CampaignLines>>,
+
+    /// Rome 2's armies' standards' cloths ([`BannerCloth`]), drawn after the tone map as the game's 3D UI.
+    pub banner_cloths: Vec<BannerCloth>,
 
     /// A campaign map's sea colour (its `lf_sea_colour.dds`): the sea planes are drawn with the game's campaign water shader, which
     /// colours the water from it. None: the battle's ocean.
@@ -1463,6 +1492,7 @@ impl Default for RenderScene {
             campaign_sky: None,
             campaign_shroud: None,
             campaign_lines: None,
+            banner_cloths: vec![],
             campaign_sea: None,
             campaign_snow: None,
             campaign_far: None,
