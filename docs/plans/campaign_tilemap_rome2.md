@@ -148,6 +148,11 @@ reader).
   x = +A, z = -G; the chunks' A follows the LF's own slopes; the editor's own LF normals from the heights (`normal_texel`: A = nx,
   G = -nz) follow that reading. Yet the editor's G-buffer x follows the game's only with the chunks' A turned. If the cause is in the
   editor's Rome 2 path, an LF edit on Rome 2 (normals made from the heights) would be lit turned in x too. Not checked on Attila.
+  Measured 2026-12-03 (A, the shading normals less the depth's geometry, 16-pixel blocks of land, against the game's): the LF's own
+  slopes (no chunks) +0.24 in x, the chunks with A as shipped +0.26, A turned +0.46 (z 0.44 - 0.47 in all three). So the shipped A
+  and the heights' x (`normal_texel`: A = nx, G = -nz, the shader's x = +A, z = -G) agree with each other and both trail the game:
+  the turn is not the chunks' but somewhere on the editor's side that both share, or in the measure (the geometry from the depth).
+  The game's side has nothing more to give: its blend shader reads x = +A.
 - **Sea floor in the G-buffer (2026-12-03):** the editor does draw it: its sea tiles' ground at the bed, through Rome 2's terrain path
   (F1: where the game has a floor, the editor's depth is within 0.0001 of it). Rome 2 has no sea pass (`ps_sea_geom` is not in its
   packs). Where the game has none, the far open sea (its depth at 1 there), the editor still has its bed; left as it is (the forward sea
