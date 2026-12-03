@@ -762,6 +762,7 @@ impl super::TileDocument {
             wce_walls::towers::tower_captures(&key, &placed, &read)
         };
         let w = wce_tile::world_transform::world_transform(sc, elem);
+        let rome2 = t.is_rome2();
 
         // The scene: the hidden layer, the wall into it (its place kept), the buildings where it was.
         let before = self.history.size();
@@ -777,7 +778,7 @@ impl super::TileDocument {
                 wce_tile::world_transform::set_world_rotation(sc, moved, &w.rotation);
             }
 
-            wce_walls::scene::place_pieces(sc, holder, &name, &placed, &captures)
+            wce_walls::scene::place_pieces(sc, holder, &name, &placed, &captures, rome2)
         })();
         let made = match made {
             Ok(m) => m,

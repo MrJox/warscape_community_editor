@@ -99,6 +99,7 @@ pub fn lower_walls(
     kit: &[KitWall],
 ) -> Result<LoweredWalls, String> {
     let mut out = LoweredWalls::default();
+    let rome2 = files.game().is_some_and(|g| g.key == "rome_2");
     // A wall in a layer that is not exported (one converted to buildings) goes, with nothing in its place.
     let walls = scene::walls(scene).into_iter().filter(|&e| scene::exported(scene, e)).collect::<Vec<_>>();
     let kit_walls =
@@ -325,7 +326,7 @@ pub fn lower_walls(
             out.notes.push(format!("wall {}: {} tower capture location(s)", scene.name(wall), captures.len()));
         }
 
-        scene::lower(scene, wall, &placed, into, &captures)?;
+        scene::lower(scene, wall, &placed, into, &captures, rome2)?;
     }
 
     // Each bridge's element gives way to its pieces, in its layer, the last first (found again: the walls moved the indices).
@@ -335,12 +336,15 @@ pub fn lower_walls(
         let els = scene.doc().elements();
         let Some(layer) = els[e].parent.and_then(|c| els[c].parent) else { continue };
         for (key, at) in &placed {
-            let instance = wce_tile::new_instances::NewInstance::new("BUILDING_INSTANCE")
+            let mut instance = wce_tile::new_instances::NewInstance::new("BUILDING_INSTANCE")
                 .position(wce_foundation::math::Double3::new(at[0], at[1], at[2]))
                 .attr("key", key.as_str())
                 .attr("name", key.as_str())
                 .attr("surface_mode", "MSM_FREEFORM")
                 .attr("lf_offset", wce_tile::ted_scene::format_number(at[1]));
+            if rome2 {
+                instance = instance.attr("burn_amount", wce_tile::new_instances::ROME2_BURN_AMOUNT);
+            }
             scene.insert_element_text(layer, &wce_tile::new_instances::element_text(&instance)?)?;
         }
 

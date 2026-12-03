@@ -369,6 +369,10 @@ impl Tile {
             scene.insert_element_text(layer, &item.text)?;
         }
 
+        if self.is_rome2() {
+            wce_tile::new_instances::rome2_burn_amounts(&mut scene, layer);
+        }
+
         Ok(scene.save())
     }
 }

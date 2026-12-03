@@ -265,6 +265,19 @@ pub const EDITOR_TEMPLATES: &[InstanceTemplate] = &[
     },
 ];
 
+/// A new Rome 2 building's `burn_amount`. Rome 2's building list keeps the amount (docs/formats/rome2_tiles.md) and the game chars the
+/// building by it even when it is not burning, so TEd's default 1 (Attila's TEd: Attila's list has no such field) showed new buildings
+/// burnt in game (user 2026-12-03). Rome 2's own buildings have 0, as Rome 2's EmpireUtility starts the field.
+pub const ROME2_BURN_AMOUNT: &str = "0";
+
+/// Gives the buildings under `layer` (the generated ones an export adds) Rome 2's [`ROME2_BURN_AMOUNT`].
+pub fn rome2_burn_amounts(scene: &mut crate::ted_scene::TedScene, layer: usize) {
+    let under = scene.find_all("BUILDING_INSTANCE").into_iter().filter(|&b| scene.is_descendant(b, layer)).collect::<Vec<_>>();
+    for b in under {
+        scene.set_attr(b, "burn_amount", ROME2_BURN_AMOUNT);
+    }
+}
+
 /// The defaults of a type: the kit's, else the editor's own.
 pub fn template(kind: &str) -> Option<&'static InstanceTemplate> {
     crate::instance_templates::template(kind).or_else(|| EDITOR_TEMPLATES.iter().find(|t| t.kind == kind))
@@ -426,6 +439,33 @@ pub fn element_text(n: &NewInstance) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rome2_burn_amounts_reach_only_the_layer_s_buildings() {
+        let text = "<project version=\"16\">
+    <scene>
+        <SCENE_GRAPH name=\"root\" position=\"vector(0,0,0)\">
+            <children>
+            </children>
+        </SCENE_GRAPH>
+    </scene>
+</project>
+";
+        let mut scene = crate::ted_scene::TedScene::parse(text.as_bytes().to_vec()).unwrap();
+        let building = |key: &str| element_text(&NewInstance::new("BUILDING_INSTANCE").attr("key", key).attr("name", key)).unwrap();
+        let root = scene.scene_graph();
+        let user = scene.add_layer(root, "user").unwrap();
+        scene.insert_element_text(user, &building("mine")).unwrap();
+        let made = scene.add_layer(root, "generated").unwrap();
+        scene.insert_element_text(made, &building("rock")).unwrap();
+
+        rome2_burn_amounts(&mut scene, made);
+        let amount = |key: &str| {
+            let b = scene.find_all("BUILDING_INSTANCE").into_iter().find(|&b| scene.get(b, "key").as_deref() == Some(key)).unwrap();
+            scene.get(b, "burn_amount").unwrap()
+        };
+        assert_eq!((amount("mine").as_str(), amount("rock").as_str()), ("1", ROME2_BURN_AMOUNT));
+    }
 
     #[test]
     fn a_new_wall_is_written_with_its_points_and_defaults() {
