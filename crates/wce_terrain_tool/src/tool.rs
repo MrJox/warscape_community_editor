@@ -1025,7 +1025,7 @@ impl TerrainTool {
             mid: self.rings.mid,
             ground: self.rings.ground,
             far: self.view.far_ring(self.rings.far),
-            bake_ground: e.game().key != wce_vfs::GameProfile::ROME_2.key,
+            bake_ground: true,
             raw_root: database_root(e).or_else(|| self.packs.as_ref().and_then(|p| p.raw().ok()))?,
             tile_roots: roots,
             game_kit: wce_tile::vegetation::params_kit(&wce_tile::sources::kit_raw_roots(e.settings_ref())),
@@ -2766,14 +2766,16 @@ impl Tool for TerrainTool {
                     if !t.props.wait_cities(max) {
                         late.push("the settlements");
                     }
+                    // The borders first: the figures are for their faction (read with the old one, they were read again for the new one
+                    // a few frames after the wait, and a script's shot missed them).
+                    if !t.lines.wait(e, t.shown, &name, max) {
+                        late.push("the borders");
+                    }
                     t.figures.player = t.lines.shown.as_ref().filter(|(d, f)| *d == t.shown && !f.is_empty()).map(|(_, f)| f.clone());
                     t.figures.sight = t.lines.sight.clone();
                     t.figures.update(e, t.shown, frame.clone(), &|x, z| view.ground_at(x, z), t.season == "wi");
                     if !t.figures.wait(max) {
                         late.push("the start's figures");
-                    }
-                    if !t.lines.wait(e, t.shown, &name, max) {
-                        late.push("the borders");
                     }
                     t.props.update(e, t.shown, frame, &|x, z| view.ground_at(x, z), view.tiles_loaded());
                 }

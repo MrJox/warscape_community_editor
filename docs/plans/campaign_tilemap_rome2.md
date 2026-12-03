@@ -315,6 +315,15 @@ reader).
   ground is 258 cells, past the campaign patch's 256, and split in four patches it doubled the draws (main_emperor from 49 units up:
   102 000 -> 200 000, the shadows 30 ms more). The open sea's skirt (the white line by the ships) is kept in the rings only: past them
   its large grounds at full detail cost the terrain blend 22 ms. That view: 139 ms a frame -> 100 ms on the GPU.
+- **Baked ground on Rome 2 (2026-12-03):** the map context's ground ring and blocks (`ContextRequest::bake_ground`) were off on Rome 2,
+  its renderer having no pass for a baked material: its far ground went by tiles to the far plane, each material with a full-screen
+  composite, and past the rings the LF ground took one plain colour a climate (whichever tile loaded first: brown or green by the run).
+  `terrain_rome2.rs` draws the baked boxes straight into the composite's targets behind Rome 2's own `vs30_blend` (`BAKED_BOX_PS`: its
+  `ps30_blend` up to the maps, the LF normal through `lf_block_cb`; the gloss the first slot's, as Attila's baked pass). main_emperor
+  from 49 units up: 102 000 draws -> 9 900, the GPU 100 ms -> 40 ms (25 ms live, about 6 fps -> 27); the far land the tiles' colours.
+  Capture A's view within 0.43 of 255 of before. `terrain_settle` waits for the borders before the figures (they are read for the
+  borders' faction: a script's shot after `terrain_faction` missed them). The Tile and Cinematic tools' Rome 2 contexts bake too
+  (not checked against a battle).
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,
