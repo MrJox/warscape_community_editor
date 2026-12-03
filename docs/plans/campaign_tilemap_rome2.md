@@ -170,16 +170,9 @@ reader).
   right), but another layout. The editor draws the brown `slot_town_underlay` (paving, gardens, the plaza circle) over a wide
   footprint south-east of the town; the game's town is more compact, its plaza about 70 pixels further north, its paving grey (the
   grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION).
-- **Army banners' cloth:** the standard's wind-blown flag (`army_banner_flag_<weight>`, `TextureComboVertexWind`, no textures of its
-  own) is not drawn; the rest of the standard is (Progress). The game (capture A, events 8623 / 8631, after the tone map, and a shadow
-  pass): `rigidtextureblendwind` `vs30_main` + `ps30_3dui_dynamic_hdr` (its own lighting, fog, the tone map's black and white points and
-  S-curve), `texture_blend_PS` layers 0 .. 5 + a normal map (`scripts/re/rd_save_textures.py`): 0 the cloth (`flag_<weight>_diffuse`,
-  most likely) times `colour0` (Rome's primary, linear 0.389 0.013 0.005), 1 the faction's emblem (Rome's eagle) at
-  `g_texture1_output_offset_scale` (0.15, 0.2, 0.6, 0.3), 2 a band of stripes at the bottom times `colour2` (gold) to
-  `texture2_blend_height`.y (0.0675 and 0.225 for the two armies: the army's strength, `army_banner_strength.dds` most likely), 3 the
-  cloth's outline (alpha, `army_banner_border_<weight>`), 4 / 5 status icons (skull, eye) at `global_alpha` 0, the normal
-  `flag_<weight>_normal` with `commontextures/flag_normal_1` / `_2` (the wind's ripples). Needs a material path the renderer has not
-  (a model's textures given at run time).
+- **Army standards:** the cloth is drawn (Progress, "Standards' cloth"). Left: the top of a standard at sea is a thin spike where the
+  game's is a crescent (A), which weight of cloth an army takes (A's two are `heavy`; the rule not traced), and a thin white line over
+  the sea beside the ships (A, C: their rigging, not identified).
 - **Compared (2026-12-03), C, L1, M, S** (final image, median of 60-pixel blocks): C +9 %, L1 +7 %, M 0 % (-11 % before the trees),
   S +10 %. C's camera is not the game's (Camera). S's ships carry no cloth (Army banners' cloth). Not compared yet: W (winter), the
   virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426 draws at A, its normals from a runtime cache).
@@ -263,6 +256,16 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **Standards' cloth (2026-12-03):** drawn as the game's 3D UI after the tone map (`renderer/banner_cloth.rs`: `rigidtextureblendwind`
+  `vs30_main` / `ps30_3dui_dynamic_hdr` into the final image, the scene's depth LessEqual). Its layers, matched in the packs by their mips'
+  hashes against capture A's: `ui/3dui/textures/default/flag_heavy_diffuse`, the faction's `<flags_path>/mon_banner` (Rome 2's paths
+  start `data/`), `army_banner_strength`, `army_banner_border_heavy` (no mips in the packs), `army_banner_attrition`,
+  `army_banner_stance_ambush`, the normal `flag_heavy_normal` with `commontextures/flag_normal_1` / `_2`. Its colours the faction's
+  banner's primary and secondary (`faction_banners`). The band's height is 0.0225 a unit (A: Rome's armies of 3 and 10 units, 0.0675 and
+  0.225); the startpos reader now finds `UNIT_CONTAINER` by its name (Rome 2's is not [6]: every army read 0 units). The cloth stands
+  0.538 over its standard's foot, as the crossbar. Its model's vertices (`TextureComboVertexWind`) as rpfm_lib decodes them, the byte
+  vectors back to 0 .. 1 (A's first vertex matches). `fake_ui_light_direction` is the camera's forward turned 0.733 rad about y
+  (ASSUMPTION: one capture's value). `MapFacts`: none (the standards are `campaign_standard_banner`'s).
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,

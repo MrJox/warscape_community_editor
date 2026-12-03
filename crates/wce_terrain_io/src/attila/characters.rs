@@ -179,9 +179,11 @@ fn character(c: &RecordNode, faction: &str) -> Option<StartCharacter> {
 
 fn force(f: &RecordNode, faction: &str) -> Option<StartForce> {
     let g = f.children().first()?;
+    // `UNIT_CONTAINER` by its name: [6] on Attila, elsewhere on Rome 2.
     let units = g
-        .get(6)
-        .and_then(as_record)
+        .iter()
+        .filter_map(as_record)
+        .find(|r| r.name() == "UNIT_CONTAINER")
         .and_then(|c| child(c, "UNITS_ARRAY"))
         .map(|a| {
             records(a)
