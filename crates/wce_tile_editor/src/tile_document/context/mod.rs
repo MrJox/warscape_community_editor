@@ -1146,15 +1146,8 @@ impl Frame {
                 })
                 .clone()
         });
-        // With heights of its own (a campaign's far ring: the far relief, the sea bed) a skirt, as the tiles' and the blocks' have: where
-        // two of them met, rounding left single pixels to neither, the sky through them (Rome 2's capture F1: rows of white dots over
-        // the fogged land, 1 359 one-pixel holes -> 64).
-        let (nx, nz, origin, heights) = if lod {
-            (nx, nz, 0.0, heights)
-        } else {
-            let g = Grid { nx, nz, ox: 0.0, oz: 0.0, step: step as f32, heights }.skirted();
-            (g.nx, g.nz, g.ox, g.heights)
-        };
+        // No skirt with heights of its own: it closed F1's one-pixel holes where two of them meet (1 359 -> 64), but a 256-cell ground
+        // grew to 258 and its campaign patch (at most 256) split in four: twice the draws, the shadows 30 ms more a frame from high up.
         // With heights of its own its box reaches them: the plain box stands 30 units over the LF, and the far relief's mountains (40
         // to 90 m over it) came out of it, black (capture G: a sawtooth across a mountain tile's far strips).
         let material = match (&material, lod) {
@@ -1170,8 +1163,8 @@ impl Frame {
         let t = Terrain {
             nx,
             nz,
-            origin_x: origin,
-            origin_z: origin,
+            origin_x: 0.0,
+            origin_z: 0.0,
             step: step as f32,
             heights,
             lod,
@@ -2133,12 +2126,14 @@ impl Frame {
 
     /// The ground of cells no tile covers. On a campaign map those are its open sea (the tile map's deep sea, no tile of its own): on the
     /// sea's LF as a sea tile is (`on_sea`). The land LF there holds what its painters left under the water: south of Rome a dome of
-    /// sand stood out of the sea where the game has open water. With a skirt, as a tile's ground has, at full detail: where its edge
-    /// met a sea tile's at the same height, rounding left single pixels to neither, and the sea over them showed the sky (Rome 2's
-    /// capture A: a dashed white line along a sea tile's west edge, cell x 606).
+    /// sand stood out of the sea where the game has open water. In the rings with a skirt, as a tile's ground has, at full detail:
+    /// where its edge met a sea tile's at the same height, rounding left single pixels to neither, and the sea over them showed the sky
+    /// (Rome 2's capture A: a dashed white line along a sea tile's west edge, cell x 606). Not past them: there its grounds are large,
+    /// and at full detail they cost the terrain blend 22 ms a frame from high up (main_emperor, 49 game units up).
     fn uncovered_ground(&self, r: [i32; 4], far: bool, c: u8) -> (Float4x4, Payload) {
         let (world, ground) = self.ground(r, far, c);
         match ground {
+            Payload::Terrain(t) if self.climates.kind == "campaign" && far => self.on_sea(world, t),
             Payload::Terrain(t) if self.climates.kind == "campaign" => {
                 let g = Grid { nx: t.nx, nz: t.nz, ox: t.origin_x, oz: t.origin_z, step: t.step, heights: t.heights.clone() }.skirted();
                 let t = Terrain { nx: g.nx, nz: g.nz, origin_x: g.ox, origin_z: g.oz, heights: g.heights, lod: false, ..t };
