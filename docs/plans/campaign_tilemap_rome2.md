@@ -176,8 +176,9 @@ reader).
 - **Compared (2026-12-03), C, L1, M, S** (final image, median of 60-pixel blocks): C +9 %, L1 +7 %, M 0 % (-11 % before the trees),
   S +10 %. C's camera is not the game's (Camera). S's ships carry no cloth (Army banners' cloth). Not compared yet: W (winter), the
   virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426 draws at A, its normals from a runtime cache).
-- **Camera:** the rule is the DLL's (docs/re/rome2_renderer.md, "Campaign camera"): the editor has Rome 2's limits from it, not its
-  coupling of tilt and distance, nor `camera_heightmap.png`; C does not fit the rule yet.
+- **Camera:** the Total War camera now follows Rome 2's rule (Progress, "Camera's tilt and distance"). Left: C (fully zoomed in over Rome)
+  fits no reading: its tilt 0.556 below the horizon gives by the rule an eye 8.5 over the ground, the capture's is 6.1, and the
+  `camera_heightmap.png` only adds height; the helper on f (fn 0x116c4710) is not identified; the height map not drawn from.
 - **Version 3 rigid models** (Phase 10): done (Progress).
 
 ## Progress
@@ -256,6 +257,10 @@ reader).
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
   0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+- **Camera's tilt and distance (2026-12-03):** with the game's limits on, the Total War camera ties its tilt to its height on Rome 2
+  (`MapFacts::campaign_camera_coupled`, `Lens::campaign_coupled`): the height above the ground decides the zoom fraction f, the
+  distance 68 + f (8 - 68) and the tilt 1.421 + f (0.421 - 1.421) below the horizon (fn 0x107979f0). At F1's height (26.8) it gives
+  F1's tilt (0.872); `editor_check` checks both ends and F1.
 - **Standards' cloth (2026-12-03):** drawn as the game's 3D UI after the tone map (`renderer/banner_cloth.rs`: `rigidtextureblendwind`
   `vs30_main` / `ps30_3dui_dynamic_hdr` into the final image, the scene's depth LessEqual). Its layers, matched in the packs by their mips'
   hashes against capture A's: `ui/3dui/textures/default/flag_heavy_diffuse`, the faction's `<flags_path>/mon_banner` (Rome 2's paths

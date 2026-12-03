@@ -279,9 +279,11 @@ impl Viewport {
     /// (`campaign_fov_y`: the game's, `MapFacts::campaign_fov_mrad`; near 1 world unit: `game_units` world units a scene unit, and its far plane at least
     /// [`Lens::CAMPAIGN_FAR`] world units, which the far ring streams to), else the battle camera's ([`Lens::default`]).
     /// A campaign map's camera limits for every mode's lens (`Lens::campaign_limits`); none on a battle map.
-    pub fn set_campaign_limits(&mut self, limits: Option<[f32; 4]>) {
+    /// `coupled`: the tilt follows the distance (`Lens::campaign_coupled`).
+    pub fn set_campaign_limits(&mut self, limits: Option<[f32; 4]>, coupled: bool) {
         for lens in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
             lens.campaign_limits = limits;
+            lens.campaign_coupled = coupled && limits.is_some();
         }
     }
 

@@ -169,6 +169,10 @@ pub struct Lens {
     /// units, `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle` in radians below the horizon; Attila 9 / 45 / 0.35 / 1.15,
     /// Thrones 7 / 23 / 0.75 / 1.15): with the game's limits on, the Total War camera keeps to them instead of the battle's heights.
     pub campaign_limits: Option<[f32; 4]>,
+
+    /// The tilt follows the distance, as Rome 2's campaign camera has it (`MapFacts::campaign_camera_coupled`): one zoom fraction f
+    /// takes the distance from the limits' far to near and the tilt below the horizon from their most to least.
+    pub campaign_coupled: bool,
 }
 
 impl Lens {
@@ -185,7 +189,7 @@ impl Lens {
 impl Default for Lens {
     /// The game's battle camera.
     fn default() -> Self {
-        Self { fov_y: 1.13446, znear: 1.0, zfar: 13000.0, campaign_limits: None }
+        Self { fov_y: 1.13446, znear: 1.0, zfar: 13000.0, campaign_limits: None, campaign_coupled: false }
     }
 }
 
@@ -408,6 +412,24 @@ impl CameraController for TotalWarCamera {
             match self.lens.campaign_limits {
                 // The campaign's: the tilt below the horizon in its range, the eye's distance along the view to the ground at its
                 // height (the ground taken level) in its range.
+                // Coupled (Rome 2's fn 0x107979f0): the height decides the zoom fraction f, which decides the tilt (distance d = far + f
+                // (near - far), tilt high + f (low - high), the eye d sin tilt over the ground).
+                Some([near, far, low, high]) if self.lens.campaign_coupled => {
+                    let at = |f: f32| {
+                        let (d, tilt) = (far + f * (near - far), high + f * (low - high));
+                        (d * tilt.sin(), tilt)
+                    };
+                    let h = (self.eye.y - g) * units;
+                    let (mut lo, mut hi) = (0.0f32, 1.0f32);
+                    for _ in 0..30 {
+                        let mid = 0.5 * (lo + hi);
+                        if at(mid).0 > h { lo = mid } else { hi = mid }
+                    }
+                    let (height, tilt) = at(0.5 * (lo + hi));
+                    self.pitch = -tilt;
+                    self.eye.y = g + height / units;
+                }
+
                 Some([near, far, low, high]) => {
                     let tilt = (-self.pitch).clamp(low, high);
                     self.pitch = -tilt;
