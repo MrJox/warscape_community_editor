@@ -29,6 +29,7 @@ jobs:
           pacman -Syu --noconfirm --needed base-devel git rustup cmake ninja meson glslang autoconf automake libtool bison flex perl wine \
             sdl3 vulkan-headers vulkan-icd-loader
           rustup default stable
+          rustup component add clippy
           git config --global --add safe.directory '*'
 
       - uses: actions/checkout@v7
@@ -44,6 +45,10 @@ jobs:
 
       - name: Build DXVK-native and vkd3d
         run: cmake -S . -B build -G Ninja
+
+      # The same lints as the Windows job: some code only builds on one of the two.
+      - name: Clippy
+        run: cargo clippy --workspace --all-features --locked -- -D warnings
 
       - name: Build
         run: cargo build --workspace --all-targets --all-features --locked
