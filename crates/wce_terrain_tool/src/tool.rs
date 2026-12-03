@@ -2776,13 +2776,15 @@ impl Tool for TerrainTool {
 
         c.add(
             "terrain_ray",
-            "terrain_ray <x> <y> [width height]",
+            "terrain_ray <x> <y> [width height] [bed]",
             "the Terrain tool: what the camera's ray through a pixel of an image of that size (default 1920 x 1080) meets first, the drawn \
-             ground (the LF and the tiles' own heights) or the sea: its map cell and height (metres)",
+             ground (the LF and the tiles' own heights) or the sea (with `bed`: through the sea to its bed): its map cell and height \
+             (metres)",
             |e, a| {
+                let bed = a.last().is_some_and(|x| x == "bed");
                 let v: Vec<f32> = a.iter().filter_map(|x| x.parse().ok()).collect();
                 if v.len() != 2 && v.len() != 4 {
-                    return CommandResult::fail("usage: terrain_ray <x> <y> [width height]");
+                    return CommandResult::fail("usage: terrain_ray <x> <y> [width height] [bed]");
                 }
                 let (w, h) = if v.len() == 4 { (v[2], v[3]) } else { (1920.0, 1080.0) };
                 let (o, d) = e.viewport.camera().ray(2.0 * (v[0] + 0.5) / w - 1.0, 1.0 - 2.0 * (v[1] + 0.5) / h, w / h);
@@ -2796,7 +2798,7 @@ impl Tool for TerrainTool {
                         let q = o + d * k;
                         let ground = s.ground_at(&frame, f64::from(q.x), f64::from(q.z));
                         let (cx, cy) = frame.cell_of(f64::from(q.x), f64::from(q.z));
-                        if q.y <= ground.max(frame.sea_y()) {
+                        if q.y <= if bed { ground } else { ground.max(frame.sea_y()) } {
                             let what = if ground >= frame.sea_y() { "ground" } else { "sea" };
                             return CommandResult::success(format!(
                                 "{what} at cell {cx:.2}, {cy:.2}: ground {:.1} m, ray {:.1} m",
