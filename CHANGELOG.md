@@ -2,11 +2,21 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
-## [Unreleased]
+## [0.1.3] - 2026-12-03
+
+### Added
+
+- **Shore biomes**: presets for the shores of rivers and lakes, picked in the Inspector, with their own texture rules along the water.
+- **Lake shores**: lakes get banks, rocks and decals like rivers, and cliff banks painted with a brush.
+- **Sea coasts**: a sea tile's coast gets a shore of its own, set in the Tile panel.
+- **Waterfalls**: a drop on a river point makes a waterfall, with a pool, splashes and rocks.
+- **Height map size check**: a height map of the wrong size for the tile is listed in Problems.
 
 ### Fixed
 
 - **Gizmo clicks**: fixed clicks on the rotate and scale gizmos of a battle tile, like the rings and the axis tips, moving or unselecting the item under the gizmo instead, including items below the ground.
+- **Rome II buildings**: fixed buildings added in the editor showing burnt in the game.
+- **Model errors**: fixed errors in the log about some models of Rome II and Attila.
 
 ## [0.1.2] - 2026-12-02
 
