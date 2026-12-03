@@ -41,3 +41,8 @@ Games whose engine was not checked (Rome 2) ignore the setting (`LaunchFacts::re
 - [ ] A launch in game: does the game accept `reinforcement_army` in the XML, do the six armies arrive after the start (is it timed, or
       at once), from which sides, and which way is 0 degrees. Check what the reinforcing armies' own `<unit>` positions and
       `<deployment_area>` do (the parser is shared: they may be ignored, or the units may stand there at the start).
+- [ ] **2026-12-03, two launches of the plains 8x8 tile alone with both sides' reinforcements (the XML of `launch::battle_xml`, TDD 1.2.0
+      packs) crashed the game at the same place** while the battle loaded (an access violation reading 0x104 at `Empire.Retail.dll+0x17f270`,
+      called from `+0x2f0759`: a getter on the object a lookup (`+0x307c00`, a walk over a list) returned null). Not yet known whether the
+      reinforcing armies cause it: the same tile with no reinforcements was not launched in the same session. To check: launch with and
+      without them (the dialog's checkboxes), one side only, and a `reinforcement_army` with no `deployment_area`.
