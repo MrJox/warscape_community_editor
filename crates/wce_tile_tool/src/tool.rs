@@ -931,6 +931,9 @@ pub(crate) struct Launch {
 
     /// The map of the next launch instead of the settings' (`tile_launch_game --map`).
     pub(crate) map: Option<crate::settings::LaunchMap>,
+
+    /// Reinforcements in the next launch instead of the settings' (`tile_launch_game --reinforcements`).
+    pub(crate) reinforcements: Option<bool>,
 }
 
 /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
@@ -5861,6 +5864,16 @@ impl Tool for TileTool {
                     "The {} Launch in game uses (the game's keys); empty: the game's own, the grey hint.",
                     label.to_lowercase()
                 ));
+            }
+        }
+
+        if facts.reinforcements {
+            settings_window::label("Reinforcements");
+            gui::checkbox("Three reinforcing armies a side##launch reinforcements", &mut s.launch_army.reinforcements);
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "Each side also gets three reinforcing armies of one unit, each arriving from its own side of the map (approach angles 0, 60, 120, 180, 240 and 300 degrees), to see how reinforcements enter a battle.",
+                );
             }
         }
 

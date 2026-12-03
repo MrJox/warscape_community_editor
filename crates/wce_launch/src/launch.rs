@@ -177,6 +177,17 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
+/// The reinforcing armies a side can have: the game's custom battle lobby has an approach angle for three (`sp_lobby_reinforcement_<0..2>_
+/// angle_deg`), and its battle XML reads `reinforcement_army` after `army` (docs/re/battle_reinforcements.md).
+pub const REINFORCING_ARMIES: usize = 3;
+
+/// The approach angles (degrees) of an alliance's reinforcing armies: the two sides' six spread evenly round the map, 60 degrees apart (the
+/// defender's 0, 120 and 240, the attacker's 60, 180 and 300), so each arrives from its own side.
+pub fn reinforcement_angles(alliance: u32) -> [f64; REINFORCING_ARMIES] {
+    let first = 60.0 * f64::from(alliance.min(1));
+    [first, first + 120.0, first + 240.0]
+}
+
 /// The battle's XML (the benchmarks' format, as `benchmarks/londinium.benchmark` points at; docs/re/game_command_line.md): one unit a side
 /// across the tile's centre, both deployment areas over the tile, no deployment phase, an hour long, no script. The sizes are those of the
 /// tested 8 x 8 tile (2048 units: playable area 1800, deployment 950 from the centre, units 400 from it) scaled to the tile. The elements
@@ -199,43 +210,62 @@ pub fn battle_xml(b: &Battle) -> String {
     };
 
     let alliance = |id: u32, faction: &str, unit: &str, name: &str, y: f64, attacker: bool| {
-        let mut a = format!("\t<alliance id=\"{id}\">\n\t\t<army>\n\t\t\t<faction>{}</faction>\n", esc(faction));
-        if b.facts.alliance_indices {
-            a += &format!("\t\t\t<deployment_area_alliance_index>{}</deployment_area_alliance_index>\n", 1 - id);
-        }
-
         // The tile's zone of the army's index, when it has one: its polygons as they are, the unit in it (where it would stand without).
         let zone = b.zones.iter().find(|z| z.alliance == 1 - id).filter(|z| z.polygons.iter().any(|(k, _)| *k == "standard additive"));
-        let at = zone.and_then(|z| z.spot([0.0, y], (dx, dy), 25.0)).unwrap_or([0.0, y]);
-        a += "\t\t\t<deployment_area>\n";
-        match zone {
-            Some(z) => {
-                for (kind, pts) in &z.polygons {
-                    a += &format!("\t\t\t\t<boundary type='{kind}'>\n");
-                    for p in pts {
-                        a += &format!("\t\t\t\t\t<position x='{:.0}' y='{:.0}'/>\n", p[0], p[1]);
-                    }
 
-                    a += "\t\t\t\t\t<orientation radians=\"0.00\"/>\n\t\t\t\t</boundary>\n";
+        // An army (`army`) or a reinforcing army (`reinforcement_army` with its `approach_angle` in degrees, docs/re/battle_reinforcements.md),
+        // its unit `near_x` along the army's line.
+        let army = |tag: &str, name: &str, near_x: f64, angle: Option<f64>| {
+            let mut a = format!("\t\t<{tag}>\n\t\t\t<faction>{}</faction>\n", esc(faction));
+            if b.facts.alliance_indices {
+                a += &format!("\t\t\t<deployment_area_alliance_index>{}</deployment_area_alliance_index>\n", 1 - id);
+            }
+
+            let at = zone.and_then(|z| z.spot([near_x, y], (dx, dy), 25.0)).unwrap_or([near_x, y]);
+            a += "\t\t\t<deployment_area>\n";
+            match zone {
+                Some(z) => {
+                    for (kind, pts) in &z.polygons {
+                        a += &format!("\t\t\t\t<boundary type='{kind}'>\n");
+                        for p in pts {
+                            a += &format!("\t\t\t\t\t<position x='{:.0}' y='{:.0}'/>\n", p[0], p[1]);
+                        }
+
+                        a += "\t\t\t\t\t<orientation radians=\"0.00\"/>\n\t\t\t\t</boundary>\n";
+                    }
+                }
+                None => {
+                    a += &boundary("standard additive");
+                    a += &boundary("guerrilla exclusion additive");
+                    if attacker {
+                        a += &boundary("guerrilla exclusion subtractive");
+                    }
                 }
             }
-            None => {
-                a += &boundary("standard additive");
-                a += &boundary("guerrilla exclusion additive");
-                if attacker {
-                    a += &boundary("guerrilla exclusion subtractive");
-                }
+
+            a += "\t\t\t</deployment_area>\n";
+            a += &format!(
+                "\t\t\t<unit script_name=\"{name}\">\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\t\t\t\t<orientation radians=\"0\"/>\n\
+                 \t\t\t\t<width metres=\"20\"/>\n\t\t\t\t<unit_experience level=\"0\"/>\n\t\t\t</unit>\n",
+                esc(unit),
+                at[0],
+                at[1]
+            );
+            if let Some(degrees) = angle {
+                a += &format!("\t\t\t<approach_angle>{degrees:.0}</approach_angle>\n");
+            }
+
+            a + &format!("\t\t</{tag}>\n")
+        };
+
+        let mut a = format!("\t<alliance id=\"{id}\">\n");
+        a += &army("army", name, 0.0, None);
+        if s.reinforcements {
+            for (k, angle) in reinforcement_angles(id).into_iter().enumerate() {
+                a += &army("reinforcement_army", &format!("{name}_r{}", k + 1), (k as f64 + 1.0) * 80.0, Some(angle));
             }
         }
 
-        a += "\t\t\t</deployment_area>\n";
-        a += &format!(
-            "\t\t\t<unit script_name=\"{name}\">\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\t\t\t\t<orientation radians=\"0\"/>\n\
-             \t\t\t\t<width metres=\"20\"/>\n\t\t\t\t<unit_experience level=\"0\"/>\n\t\t\t</unit>\n\t\t</army>\n",
-            esc(unit),
-            at[0],
-            at[1]
-        );
         a += "\t\t<victory_condition>\n\t\t\t<kill_or_rout_enemy></kill_or_rout_enemy>\n\t\t</victory_condition>\n";
         if attacker && settlement {
             a += "\t\t<victory_condition>\n\t\t\t<capture_settlement></capture_settlement>\n\t\t</victory_condition>\n";
@@ -771,6 +801,41 @@ mod tests {
         );
         assert_eq!(x.matches("<alliance id=").count(), 2);
         assert!(!x.contains("sea_surface_name"), "no sea surface given: none written");
+    }
+
+    /// Reinforcements: three `reinforcement_army` a side after the army, each with its own angle (the sides' six 60 degrees apart); none by
+    /// default, and none in a game whose engine was not checked for them.
+    #[test]
+    fn reinforcements_come_from_six_angles() {
+        let facts = wce_vfs::GameProfile::ATTILA.launch;
+        let xml = |s: &LaunchArmy| {
+            battle_xml(&Battle {
+                map: BattleMap::Tile("terrain/tiles/battle/plains/8x8/8x8_aa".to_owned()),
+                cells: (8, 8),
+                weather: weather(),
+                sea_surface: String::new(),
+                army: s,
+                facts: &facts,
+                zones: &[],
+            })
+        };
+        assert!(!xml(&attila_army()).contains("reinforcement_army"), "off by default");
+
+        let s = LaunchArmy { reinforcements: true, ..LaunchArmy::default() }.resolved(&facts);
+        let x = xml(&s);
+        assert_eq!(x.matches("<reinforcement_army>").count(), 6);
+        assert_eq!(x.matches("</reinforcement_army>").count(), 6);
+        let mut angles: Vec<u32> = x.split("<approach_angle>").skip(1).map(|t| t.split('<').next().unwrap().parse().unwrap()).collect();
+        angles.sort_unstable();
+        assert_eq!(angles, [0, 60, 120, 180, 240, 300]);
+
+        // The reinforcing armies follow their army inside the same alliance, with units of their own.
+        let defender = &x[x.find("<alliance id=\"0\">").unwrap()..x.find("<alliance id=\"1\">").unwrap()];
+        assert!(defender.find("</army>").unwrap() < defender.find("<reinforcement_army>").unwrap());
+        assert_eq!(defender.matches("<reinforcement_army>").count(), 3);
+        assert!(defender.contains("script_name=\"wce_defender_r3\""));
+        let rome = wce_vfs::GameProfile::ROME_2.launch;
+        assert!(!LaunchArmy { reinforcements: true, ..LaunchArmy::default() }.resolved(&rome).reinforcements, "Rome 2 not checked");
     }
 
     #[test]

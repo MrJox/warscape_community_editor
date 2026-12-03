@@ -429,7 +429,12 @@ impl TileTool {
 
         let tile_settings = e.tool_settings::<TileSettings>(SETTINGS_ID);
         let proton = tile_settings.launch.proton.clone();
-        let (mut settings, army) = (tile_settings.launch, tile_settings.launch_army.resolved(&profile.launch));
+        let (mut settings, mut army) = (tile_settings.launch, tile_settings.launch_army.clone());
+        if let Some(on) = self.launch.reinforcements.take() {
+            army.reinforcements = on;
+        }
+
+        let army = army.resolved(&profile.launch);
         if let Some(map) = self.launch.map.take() {
             settings.map = map;
         }
