@@ -159,8 +159,7 @@ reader).
   - L1: a settlement and a few trees on land the editor's texture has explored show through the fog, where the game's covers them (it
     draws 1 267 tree instances there, so its fog hides them); the far coast at the top is clear in the editor, fogged to the horizon in
     the game. (Its rivers no longer stand over the clouds: Progress, "Rivers".)
-  - F1: rows of white dots over the fogged land (not the props, not the figures; not identified), and the fog over the land 5 - 12 %
-    bluer, its contrast higher.
+  - F1: the fog over the land 5 - 12 % bluer, its contrast higher.
   - The shroud's texture matched the game's 98.5 %. The fog's read finds no line of sight of Rome's characters (`visible: 0
     characters'`).
 - **The coast in the fog (F1):** mostly fixed (Progress, "Far coasts"): the stepped bands were the sky, seen through a gap in the far
@@ -292,6 +291,9 @@ reader).
   same depth) rounding left single pixels to neither; the sea over them showed the sky. It is skirted now, at full detail (A: 72
   one-pixel holes in the line's box -> 0). The sea's own chunks also lose their T-junctions (`ocean.rs` `chunk_vertices`: a vertex
   between two of a coarser neighbour's is moved onto the first; flat, nothing else moves); that alone did not close this line.
+- **F1's white dots (2026-12-03):** the same, over the land: the far ring's grounds with heights of their own (`ground_with`: the far
+  relief, the sea bed) had no skirt, and the sky showed through single pixels where two met. Skirted: F1's one-pixel holes in the
+  depth 1 359 -> 64 (every dot was one), A's 97 -> 34.
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,

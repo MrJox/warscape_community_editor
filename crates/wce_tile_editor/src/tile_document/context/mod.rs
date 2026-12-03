@@ -1146,6 +1146,15 @@ impl Frame {
                 })
                 .clone()
         });
+        // With heights of its own (a campaign's far ring: the far relief, the sea bed) a skirt, as the tiles' and the blocks' have: where
+        // two of them met, rounding left single pixels to neither, the sky through them (Rome 2's capture F1: rows of white dots over
+        // the fogged land, 1 359 one-pixel holes -> 64).
+        let (nx, nz, origin, heights) = if lod {
+            (nx, nz, 0.0, heights)
+        } else {
+            let g = Grid { nx, nz, ox: 0.0, oz: 0.0, step: step as f32, heights }.skirted();
+            (g.nx, g.nz, g.ox, g.heights)
+        };
         // With heights of its own its box reaches them: the plain box stands 30 units over the LF, and the far relief's mountains (40
         // to 90 m over it) came out of it, black (capture G: a sawtooth across a mountain tile's far strips).
         let material = match (&material, lod) {
@@ -1161,8 +1170,8 @@ impl Frame {
         let t = Terrain {
             nx,
             nz,
-            origin_x: 0.0,
-            origin_z: 0.0,
+            origin_x: origin,
+            origin_z: origin,
             step: step as f32,
             heights,
             lod,
