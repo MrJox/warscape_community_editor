@@ -119,12 +119,7 @@ impl LightGrid {
         };
         let (x0, x1, tx) = axis(f[0], w);
         let (y0, y1, ty) = axis(f[1], h);
-        [
-            (y0 * w + x0, (1.0 - tx) * (1.0 - ty)),
-            (y0 * w + x1, tx * (1.0 - ty)),
-            (y1 * w + x0, (1.0 - tx) * ty),
-            (y1 * w + x1, tx * ty),
-        ]
+        [(y0 * w + x0, (1.0 - tx) * (1.0 - ty)), (y0 * w + x1, tx * (1.0 - ty)), (y1 * w + x0, (1.0 - tx) * ty), (y1 * w + x1, tx * ty)]
     }
 }
 

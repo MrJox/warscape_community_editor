@@ -1096,8 +1096,7 @@ impl Frame {
                     && [(-E, -E), (E, -E), (-E, E), (E, E)]
                         .iter()
                         .all(|(dx, dy)| cell_sea((mx + dx).floor() as i32, (my + dy).floor() as i32));
-                heights[(j * nx + i) as usize] =
-                    if at_sea { bed - self.lift(x, z) } else { (source.relief)(mx, my).unwrap_or(0.0) };
+                heights[(j * nx + i) as usize] = if at_sea { bed - self.lift(x, z) } else { (source.relief)(mx, my).unwrap_or(0.0) };
             }
         }
         Some(heights)

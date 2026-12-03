@@ -519,8 +519,14 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
             let prefix = if prefix == "/" { "" } else { prefix.as_str() };
             let text = text.to_lowercase();
             let found: Vec<String> = files.list(prefix, "").into_iter().filter(|p| p.to_lowercase().contains(&text)).collect();
-            std::fs::write(to, found.join("
-")).map_or_else(|err| fail(format!("{to}: {err}")), |()| ok(format!("{} paths", found.len())))
+            std::fs::write(
+                to,
+                found.join(
+                    "
+",
+                ),
+            )
+            .map_or_else(|err| fail(format!("{to}: {err}")), |()| ok(format!("{} paths", found.len())))
         },
     );
 

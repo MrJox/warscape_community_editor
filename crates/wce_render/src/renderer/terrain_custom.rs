@@ -172,9 +172,8 @@ impl Renderer {
             // turned over and moved by the depth; game units, in the group's frame.
             let mut row = [0.0f32; 12];
             for r in 0..3 {
-                row[r * 4..r * 4 + 4].copy_from_slice(
-                    &[w[r][0], w[r][1] * m.y_scale * 0.5, -w[r][2], w[r][3] + w[r][2] * m.depth].map(|v| v * units),
-                );
+                row[r * 4..r * 4 + 4]
+                    .copy_from_slice(&[w[r][0], w[r][1] * m.y_scale * 0.5, -w[r][2], w[r][3] + w[r][2] * m.depth].map(|v| v * units));
             }
 
             (row[3], row[7], row[11]) = (row[3] - shift[0] * units, row[7] - origin.y * units, row[11] - shift[1] * units);
