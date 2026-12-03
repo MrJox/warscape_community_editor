@@ -200,8 +200,9 @@ Against the captures (MAX_DIST 68, no heightmap): F1's distance to the sea's lev
 (24.02), A's 19.19 (20.07), S's 14.26 (15.1), C's 11.55 (16.15: C, fully zoomed in over Rome, fits no reading tried; the heightmap and
 the forward move change it). The editor gives Rome 2 the distances 8 .. 68 and the tilts as limits (`MapFacts::campaign_camera_milli`),
 and the coupling (`MapFacts::campaign_camera_coupled`: its Total War camera's tilt follows its height).
-Open: whether Attila's `camera_minimum_tilt_angle` / `_maximum_` (0.35 / 1.15) are from straight down as Rome 2's
-(the editor reads them as below the horizon).
+Attila's `campaign_variables` tilts (`camera_minimum_tilt_angle` / `_maximum_`, 0.35 / 1.15) are from straight down too: its capture
+F1, zoomed out, is 0.349 from straight down (1.222 below the horizon), F 0.963; the editor reads the table so (it read them as below
+the horizon, and held F1's view at 1.15).
 
 ## Not drawn yet
 

@@ -616,8 +616,8 @@ fn lf_field(f: &wce_terrain::paged::PagedU16) -> LfField {
 const CAMPAIGN_PROP_REACH: f64 = 64.0;
 
 /// The game's campaign camera limits (`campaign_variables`: `camera_minimum_distance`, `camera_maximum_distance`,
-/// `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle`), read on a worker; the game's own when the table has none
-/// (`MapFacts::campaign_camera_milli`: Rome 2's), else none.
+/// `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle`, the tilts from straight down, given as below the horizon), read on a
+/// worker; the game's own when the table has none (`MapFacts::campaign_camera_milli`: Rome 2's), else none.
 fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Option<[f32; 4]>>> {
     let cell = Arc::new(std::sync::OnceLock::new());
     let fallback = e.game().map.campaign_camera_milli.map(|v| v.map(|x| x as f32 / 1000.0));
@@ -635,12 +635,11 @@ fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Option<[f32; 4]
             let value = |key: &str| {
                 rows.iter().find(|r| r.get("variable_key").is_some_and(|v| v == key)).and_then(|r| r.get("value")?.parse::<f32>().ok())
             };
-            Some([
-                value("camera_minimum_distance")?,
-                value("camera_maximum_distance")?,
-                value("camera_minimum_tilt_angle")?,
-                value("camera_maximum_tilt_angle")?,
-            ])
+            // The tilts are from straight down (Attila's capture F1: 0.349 from it at its least, the table's 0.35), the limits' below the
+            // horizon: the most below it is a quarter turn less the least from down.
+            let (least, most) = (value("camera_minimum_tilt_angle")?, value("camera_maximum_tilt_angle")?);
+            let quarter = std::f32::consts::FRAC_PI_2;
+            Some([value("camera_minimum_distance")?, value("camera_maximum_distance")?, quarter - most, quarter - least])
         })()
         .or(fallback);
         wce_foundation::log::info(format!("terrain: the campaign camera's limits (distance, tilt): {limits:?}"));

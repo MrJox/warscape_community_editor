@@ -165,9 +165,10 @@ pub struct Lens {
     pub znear: f32,
     pub zfar: f32,
 
-    /// A campaign map's camera limits (the game's `campaign_variables`: `camera_minimum_distance`, `camera_maximum_distance` in world
-    /// units, `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle` in radians below the horizon; Attila 9 / 45 / 0.35 / 1.15,
-    /// Thrones 7 / 23 / 0.75 / 1.15): with the game's limits on, the Total War camera keeps to them instead of the battle's heights.
+    /// A campaign map's camera limits: distance in and out in world units, tilt below the horizon least and most in radians (the game's
+    /// `campaign_variables` `camera_minimum_distance`, `camera_maximum_distance`, and a quarter turn less `camera_maximum_tilt_angle`,
+    /// `camera_minimum_tilt_angle`, which are from straight down: Attila 9 / 45 / 0.35 / 1.15 (its capture F1 at 0.349 from straight
+    /// down), Thrones 7 / 23 / 0.75 / 1.15): with the game's limits on, the Total War camera keeps to them instead of the battle's heights.
     pub campaign_limits: Option<[f32; 4]>,
 
     /// The tilt follows the distance, as Rome 2's campaign camera has it (`MapFacts::campaign_camera_coupled`): one zoom fraction f
