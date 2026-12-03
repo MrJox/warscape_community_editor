@@ -1356,6 +1356,7 @@ pub fn add_unit(e: &mut Editor, lists: &GameLists, key: &str, army: usize, at: O
             seed: id,
             general: false,
             command: true,
+            command_hidden: vec![],
             character: String::new(),
         });
         made = id;

@@ -330,6 +330,21 @@ impl SceneUi {
             gui::set_tooltip("The clip plays from the playhead; fly the viewport and the camera is keyed every half second");
         }
         gui::same_line();
+        let len = clip.length.max(0.001);
+        let (v0, v1) = self.tl.view.unwrap_or((0.0, len));
+        for (label, k, tip) in [("-##zoomout", 1.0 / 0.7, "Zoom out (Ctrl+wheel)"), ("+##zoomin", 0.7, "Zoom in (Ctrl+wheel)")] {
+            if gui::small_button(label) {
+                // About the playhead when it is in view, else the view's middle.
+                let at = if (v0..=v1).contains(&self.time) { self.time } else { (v0 + v1) * 0.5 };
+                let w = ((v1 - v0) * k).clamp(3.0 / fps, len * 4.0);
+                let a = at - (at - v0) * (w / (v1 - v0).max(1e-9));
+                self.tl.view = Some((a, a + w));
+            }
+            if gui::is_item_hovered() {
+                gui::set_tooltip(tip);
+            }
+            gui::same_line();
+        }
         if gui::small_button("Fit##zoom") {
             self.tl.view = None;
         }
@@ -408,7 +423,8 @@ impl SceneUi {
         let row_h = gui::frame_height() + 4.0;
         let origin = gui::cursor_screen_pos();
         let area_x = origin.x + names_w;
-        let area_w = (avail.x - names_w - 8.0).max(50.0);
+        // Room on the right for the tracks' scrollbar, so that the ruler and the lanes line up.
+        let area_w = (avail.x - names_w - 8.0 - gui::style_scrollbar_size()).max(50.0);
         let span = (v1 - v0).max(1e-3);
         // The times inside the lanes, a key's width in from each edge (keys at 0 and at the clip's end whole).
         let (inner_x, inner_w) = (area_x + LANE_PAD, (area_w - 2.0 * LANE_PAD).max(10.0));
@@ -458,9 +474,15 @@ impl SceneUi {
                 (from_x(mouse.x) * fps).round()
             ));
         }
-        // The time under the clip's end and its start drawn darker.
+        // The tracks scroll under the ruler, which stays in sight (the playhead's head on it).
+        let head = draw;
+        let ruler_bottom = origin.y + ruler_h + 2.0;
+        gui::set_cursor_screen_pos(v2(origin.x, ruler_bottom));
+        let tracks_h = (avail.y - ruler_h - 2.0).max(row_h);
+        gui::begin_child("##tracks", v2(0.0, tracks_h), 0, gui::WINDOW_NO_SCROLL_WITH_MOUSE);
+        let draw = gui::window_draw_list();
         let rows = self.rows(clip);
-        let lanes_top = origin.y + ruler_h + 2.0;
+        let lanes_top = gui::cursor_screen_pos().y;
         let lanes_h = rows.len() as f32 * row_h;
 
         // The drag as it is now: how far the grabbed keys have moved (snapped to frames, then to the playhead).
@@ -740,16 +762,17 @@ impl SceneUi {
         // The playhead over the ruler and the lanes, its frame on its head.
         let px = to_x(self.time);
         if px >= area_x - 1.0 && px <= area_x + area_w + 1.0 {
-            draw.line(v2(px, origin.y), v2(px, lanes_top + lanes_h), gui::col32(255, 90, 70, 255), 2.0);
+            draw.line(v2(px, lanes_top), v2(px, lanes_top + lanes_h), gui::col32(255, 90, 70, 255), 2.0);
+            head.line(v2(px, origin.y), v2(px, ruler_bottom), gui::col32(255, 90, 70, 255), 2.0);
             let label = format!("{}", (self.time * fps).round() as i64);
             let tw = gui::calc_text_width(&label);
-            draw.rect_filled(
+            head.rect_filled(
                 v2(px - tw * 0.5 - 4.0, origin.y),
                 v2(px + tw * 0.5 + 4.0, origin.y + 15.0),
                 gui::col32(255, 90, 70, 255),
                 3.0,
             );
-            draw.text(v2(px - tw * 0.5, origin.y), 0xFFFF_FFFF, &label);
+            head.text(v2(px - tw * 0.5, origin.y), 0xFFFF_FFFF, &label);
         }
 
         // The mouse on the lanes.
@@ -762,7 +785,10 @@ impl SceneUi {
             hits.iter().filter(|h| m.x >= h.min.x && m.x <= h.max.x && m.y >= h.min.y && m.y < h.max.y).max_by_key(|h| h.prio).cloned()
         };
         let under = if hovered { hit_at(mouse) } else { None };
-        // Wheel: Ctrl zooms about the mouse, Shift pans.
+        // Wheel: Ctrl zooms about the mouse, Shift pans (on the ruler too); alone over the tracks, it scrolls them.
+        if !ctrl && !shift && !ruler_hovered && io.MouseWheel != 0.0 && gui::is_window_hovered_with_children() {
+            gui::set_scroll_y((gui::scroll_y() - io.MouseWheel * row_h * 2.0).clamp(0.0, gui::scroll_max_y()));
+        }
         if (hovered || ruler_hovered) && io.MouseWheel != 0.0 {
             let wheel = f64::from(io.MouseWheel);
             if ctrl {
@@ -960,6 +986,7 @@ impl SceneUi {
 
         gui::set_cursor_screen_pos(v2(origin.x, lanes_top + lanes_h + 4.0));
         gui::dummy(v2(1.0, 1.0));
+        gui::end_child();
         if let Some((name, f)) = pending {
             edit(e, &name, f);
         }

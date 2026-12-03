@@ -1228,6 +1228,13 @@ impl Tool for CinematicTool {
         "cinematic"
     }
 
+    /// The viewport's lens goes back to the game camera's: a keyed focal length is this tool's own.
+    fn deactivated(&mut self, e: &mut Editor) {
+        let fov = e.game().map.campaign_fov_mrad as f32 / 1000.0;
+        e.viewport.set_campaign_lens(e.scene.campaign, e.scene.game_units, fov);
+        self.preview.reapply();
+    }
+
     fn reloads(&self, e: &Editor) -> bool {
         e.docs.of_tool("cinematic").is_some_and(|id| e.docs.find_as::<SceneDocument>(id).is_some())
     }

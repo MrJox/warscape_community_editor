@@ -616,6 +616,7 @@ mod tests {
             seed: 7,
             general: false,
             command: true,
+            command_hidden: vec![],
             character: String::new(),
         });
         (p, id)

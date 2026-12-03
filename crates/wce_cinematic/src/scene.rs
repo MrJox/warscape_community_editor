@@ -114,6 +114,9 @@ pub struct SceneUnit {
     /// Its command group (officers, standard bearer, musician: the unit's `land_units_officers`) drawn at their places in a movie.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub command: bool,
+    /// The command group's men left out (their places in `CommandGroup::men`'s order): a unit without its standard bearer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub command_hidden: Vec<u32>,
     /// A character alone in its place, its men aside, in a movie ([`CHARACTER_PERSONALITY`] or [`CHARACTER_UNIFORM`] and the key);
     /// empty: the unit's men. A battle has the unit.
     #[serde(default, skip_serializing_if = "String::is_empty")]

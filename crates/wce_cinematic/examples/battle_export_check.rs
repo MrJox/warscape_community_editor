@@ -41,6 +41,7 @@ pub fn sample() -> Project {
             seed: id,
             general: false,
             command: true,
+            command_hidden: vec![],
             character: String::new(),
         });
         id
