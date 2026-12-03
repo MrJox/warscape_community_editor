@@ -29,6 +29,37 @@ pub struct LaunchArmy {
     /// reinforcements arrive in a battle that came from the campaign. Off by default; chosen in the dialog Launch in game opens.
     pub defender_reinforcements: bool,
     pub attacker_reinforcements: bool,
+
+    /// How much a reinforcing army says in the XML (a test option: `tile_launch_game --reinforcement-xml`).
+    pub reinforcement_style: ReinforcementStyle,
+}
+
+/// What a `reinforcement_army` holds. The game crashed loading a battle whose reinforcing armies had the main army's deployment area
+/// (2026-12-03, docs/re/battle_reinforcements.md), so the default says less; the others are for finding what the game wants.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReinforcementStyle {
+    /// The faction, a unit with its place and the angle: no deployment area, no deployment index.
+    #[default]
+    Minimal,
+
+    /// The faction, a unit's type and the angle.
+    Bare,
+
+    /// As an army: the deployment index and area too.
+    Full,
+}
+
+impl ReinforcementStyle {
+    /// The words of the command's flag.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "minimal" => Some(Self::Minimal),
+            "bare" => Some(Self::Bare),
+            "full" => Some(Self::Full),
+            _ => None,
+        }
+    }
 }
 
 impl LaunchArmy {
@@ -44,6 +75,7 @@ impl LaunchArmy {
             tile_upgrades: self.tile_upgrades.trim().to_owned(),
             defender_reinforcements: self.defender_reinforcements && game.reinforcements,
             attacker_reinforcements: self.attacker_reinforcements && game.reinforcements,
+            reinforcement_style: self.reinforcement_style,
         }
     }
 }

@@ -52,13 +52,13 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--reinforcements [defender|attacker|both]|--no-reinforcements] [--dry-run] [--ignore-movie-packs] [--async]",
+        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--reinforcements [defender|attacker|both]|--no-reinforcements] [--reinforcement-xml minimal|bare|full] [--dry-run] [--ignore-movie-packs] [--async]",
         "Launch in game (docs/plans/launch_in_game.md): export the open tile into data\\wce_launch.pack with a battle on it and start the game \
          straight into that battle, with the editor's mod packs (used_mods.txt untouched; the pack is removed when the game exits). --dry-run: \
          the pack and the battle's XML into <output>/launch, the command line in the log, no game. --async: as the menu, on a thread with the \
          progress window (the command returns at once). --variation: a combined project's variation (else the first shown). --map: the \
          battle map instead of Settings > Tile's (the tile alone in the editor's climate, the Map context's placement). --reinforcements [defender|attacker|both] / --no-reinforcements: \
-         three reinforcing armies for a side (both is the default word), each from its own side of the map, instead of the dialog's choice",
+         three reinforcing armies for a side (both is the default word), each from its own side of the map, instead of the dialog's choice. --reinforcement-xml minimal|bare|full: how much a reinforcing army says in the battle XML (a test option, default minimal)",
         |e, a| {
             // A combined project's variation: `--variation <v>` (else the first shown).
             let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
@@ -83,7 +83,15 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 (None, true) => Some((false, false)),
                 (None, false) => None,
             };
+            let style = match a.iter().position(|x| x == "--reinforcement-xml").and_then(|i| a.get(i + 1)) {
+                None => None,
+                Some(w) => match wce_launch::ReinforcementStyle::parse(w) {
+                    Some(s) => Some(s),
+                    None => return fail(format!("--reinforcement-xml {w}: minimal, bare or full")),
+                },
+            };
             with_tile(e, |t, e| {
+                t.launch.reinforcement_style = style;
                 t.launch.variation = variation;
                 t.launch.map = map;
                 t.launch.reinforcements = reinforcements;

@@ -46,3 +46,12 @@ Games whose engine was not checked (Rome 2) ignore the setting (`LaunchFacts::re
       called from `+0x2f0759`: a getter on the object a lookup (`+0x307c00`, a walk over a list) returned null). Not yet known whether the
       reinforcing armies cause it: the same tile with no reinforcements was not launched in the same session. To check: launch with and
       without them (the dialog's checkboxes), one side only, and a `reinforcement_army` with no `deployment_area`.
+      What the crash site is (static): `FUN_102f00f0` (called from `+0x16f8ef`) walks the battle setup's teams (0x1c bytes each, an
+      alliance's armies) and their 0x54-byte slot records, and `+0x2f0730` asks each slot for an army with `+0x307c00`, which skips the
+      armies already taken and the ones flagged at +0x29 and returns null when none is left; `+0x17f270` then reads `[army+0x104]`. So a
+      slot that finds no army crashes: the extra armies of the alliance changed the count of slots or of armies they can take. `BATTLE_SETUP_ARMY`
+      has `m_alliance_reinforcement`, `m_approach_angle(_provided)`, `m_reinforcements` (the army's own list) and
+      `m_deployment_area_from_bmd_army_index`; the engine's `REINFORCEMENT_ARMY` has a parent army (`m_parent`).
+- [ ] Next launch: `reinforcement_army` that says less (`--reinforcement-xml minimal`, the default since 2026-12-03: no `deployment_area`, no
+      `deployment_area_alliance_index`; `bare`: no unit place either; `full`: the first version, which crashed). Which one the game takes,
+      if any.

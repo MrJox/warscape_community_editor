@@ -434,6 +434,10 @@ impl TileTool {
             (army.defender_reinforcements, army.attacker_reinforcements) = (defender, attacker);
         }
 
+        if let Some(style) = self.launch.reinforcement_style.take() {
+            army.reinforcement_style = style;
+        }
+
         let army = army.resolved(&profile.launch);
         if let Some(map) = self.launch.map.take() {
             settings.map = map;

@@ -216,14 +216,19 @@ pub fn battle_xml(b: &Battle) -> String {
         // An army (`army`) or a reinforcing army (`reinforcement_army` with its `approach_angle` in degrees, docs/re/battle_reinforcements.md),
         // its unit `near_x` along the army's line.
         let army = |tag: &str, name: &str, near_x: f64, angle: Option<f64>| {
+            use crate::ReinforcementStyle::{Bare, Full};
+            let style = if angle.is_some() { s.reinforcement_style } else { Full };
             let mut a = format!("\t\t<{tag}>\n\t\t\t<faction>{}</faction>\n", esc(faction));
-            if b.facts.alliance_indices {
+            if b.facts.alliance_indices && style == Full {
                 a += &format!("\t\t\t<deployment_area_alliance_index>{}</deployment_area_alliance_index>\n", 1 - id);
             }
 
             let at = zone.and_then(|z| z.spot([near_x, y], (dx, dy), 25.0)).unwrap_or([near_x, y]);
-            a += "\t\t\t<deployment_area>\n";
-            match zone {
+            if style == Full {
+                a += "\t\t\t<deployment_area>\n";
+            }
+
+            match zone.filter(|_| style == Full) {
                 Some(z) => {
                     for (kind, pts) in &z.polygons {
                         a += &format!("\t\t\t\t<boundary type='{kind}'>\n");
@@ -234,23 +239,32 @@ pub fn battle_xml(b: &Battle) -> String {
                         a += "\t\t\t\t\t<orientation radians=\"0.00\"/>\n\t\t\t\t</boundary>\n";
                     }
                 }
-                None => {
+                None if style == Full => {
                     a += &boundary("standard additive");
                     a += &boundary("guerrilla exclusion additive");
                     if attacker {
                         a += &boundary("guerrilla exclusion subtractive");
                     }
                 }
+
+                None => {}
             }
 
-            a += "\t\t\t</deployment_area>\n";
-            a += &format!(
-                "\t\t\t<unit script_name=\"{name}\">\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\t\t\t\t<orientation radians=\"0\"/>\n\
-                 \t\t\t\t<width metres=\"20\"/>\n\t\t\t\t<unit_experience level=\"0\"/>\n\t\t\t</unit>\n",
-                esc(unit),
-                at[0],
-                at[1]
-            );
+            if style == Full {
+                a += "\t\t\t</deployment_area>\n";
+            }
+
+            if style == Bare {
+                a += &format!("\t\t\t<unit script_name=\"{name}\">\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t</unit>\n", esc(unit));
+            } else {
+                a += &format!(
+                    "\t\t\t<unit script_name=\"{name}\">\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\t\t\t\t<orientation radians=\"0\"/>\n\
+                     \t\t\t\t<width metres=\"20\"/>\n\t\t\t\t<unit_experience level=\"0\"/>\n\t\t\t</unit>\n",
+                    esc(unit),
+                    at[0],
+                    at[1]
+                );
+            }
             if let Some(degrees) = angle {
                 a += &format!("\t\t\t<approach_angle>{degrees:.0}</approach_angle>\n");
             }
@@ -829,6 +843,18 @@ mod tests {
         let mut angles: Vec<u32> = x.split("<approach_angle>").skip(1).map(|t| t.split('<').next().unwrap().parse().unwrap()).collect();
         angles.sort_unstable();
         assert_eq!(angles, [0, 60, 120, 180, 240, 300]);
+
+        // The default says little: no deployment area nor index (the main armies keep theirs); `full` repeats the army's; `bare` has no place.
+        assert_eq!(x.matches("<deployment_area>").count(), 2);
+        assert_eq!(x.matches("<deployment_area_alliance_index>").count(), 2);
+        assert_eq!(x.matches("<position x=\"").count(), 8, "the units' places");
+        let full = xml(&LaunchArmy { reinforcement_style: crate::ReinforcementStyle::Full, ..both.clone() }.resolved(&facts));
+        assert_eq!(full.matches("<deployment_area>").count(), 8);
+        assert_eq!(full.matches("<deployment_area_alliance_index>").count(), 8);
+        let bare = xml(&LaunchArmy { reinforcement_style: crate::ReinforcementStyle::Bare, ..both.clone() }.resolved(&facts));
+        assert_eq!(bare.matches("<deployment_area>").count(), 2);
+        assert_eq!(bare.matches("<unit script_name=").count(), 8);
+        assert!(!bare.contains("wce_defender_r1\">\n\t\t\t\t<unit_type type=\"att_rom_legio_comitatenses\"/>\n\t\t\t\t<position"));
 
         // The reinforcing armies follow their army inside the same alliance, with units of their own.
         let defender = &x[x.find("<alliance id=\"0\">").unwrap()..x.find("<alliance id=\"1\">").unwrap()];

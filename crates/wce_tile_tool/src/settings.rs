@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-pub use wce_launch::{LaunchArmy, TileWeather};
+pub use wce_launch::{LaunchArmy, ReinforcementStyle, TileWeather};
 
 /// The table's name.
 pub const SETTINGS_ID: &str = "tile";

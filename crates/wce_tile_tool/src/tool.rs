@@ -935,6 +935,9 @@ pub(crate) struct Launch {
     /// Reinforcements (defender, attacker) in the next launch instead of the settings' (`tile_launch_game --reinforcements`).
     pub(crate) reinforcements: Option<(bool, bool)>,
 
+    /// How much a reinforcing army says in the XML, for the next launch (`tile_launch_game --reinforcement-xml`).
+    pub(crate) reinforcement_style: Option<crate::settings::ReinforcementStyle>,
+
     /// The dialog Tile > Launch in game opens (what to test), and whether it opens on the next frame.
     pub(crate) options_open: bool,
 }
