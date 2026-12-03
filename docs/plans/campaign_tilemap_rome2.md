@@ -311,7 +311,10 @@ reader).
   settlement is not hidden whole: its main slot can be explored where its other slots are not.
 - **F1's white dots (2026-12-03):** the same, over the land: the far ring's grounds with heights of their own (`ground_with`: the far
   relief, the sea bed) had no skirt, and the sky showed through single pixels where two met. Skirted: F1's one-pixel holes in the
-  depth 1 359 -> 64 (every dot was one), A's 97 -> 34.
+  depth 1 359 -> 64 (every dot was one), A's 97 -> 34. Taken back the same day (DEVIATION, the dots are back): a skirted 256-cell
+  ground is 258 cells, past the campaign patch's 256, and split in four patches it doubled the draws (main_emperor from 49 units up:
+  102 000 -> 200 000, the shadows 30 ms more). The open sea's skirt (the white line by the ships) is kept in the rings only: past them
+  its large grounds at full detail cost the terrain blend 22 ms. That view: 139 ms a frame -> 100 ms on the GPU.
 - **Rivers (2026-12-03):** Rome 2's campaign rivers are only in the overlay: every `rigidriver` draw of captures A and L1 goes to the
   overlay's target (read by the light and the sea), none after the shroud plane. The editor drew them forward again after it, over the
   fog's clouds (L1). The overlay's own rivers were dark: Rome 2's shader reads its normal map as `s_normal_map` (Attila's `s_normal`,
