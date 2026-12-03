@@ -3,7 +3,7 @@
 //! panel's Problems section asks (its Check button, `tile_check`); never while editing. The report stays with the document until the next pass: after an edit it is stale, not
 //! made again.
 //!
-//! The checks, in the report's order: TEd's scene integrity errors (`Tile::integrity_errors`), the tile's links (`link_problems`), the
+//! The checks, in the report's order: the height map's size against the tile's entry (`TileProject::height_map_size_problem`), TEd's scene integrity errors (`Tile::integrity_errors`), the tile's links (`link_problems`), the
 //! rivers against their link targets, their water and, in a map context, the neighbours' rivers at the seams (`river_links.rs`,
 //! `river_checks.rs`), the manual trees BOB leaves out (`trees_outside_exclusions`), the bridges and wall walks (`Tile::check_platforms`)
 //! and the AI hints (`ai_hint_checks.rs`).
@@ -17,6 +17,7 @@ use super::river_links::{NeighbourEnd, RiverFix};
 /// Which check found a problem; the report's groups, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CheckKind {
+    Maps,
     Integrity,
     Links,
     Rivers,
@@ -26,11 +27,12 @@ pub enum CheckKind {
 }
 
 impl CheckKind {
-    pub const ALL: [CheckKind; 6] = [Self::Integrity, Self::Links, Self::Rivers, Self::Trees, Self::Platforms, Self::AiHints];
+    pub const ALL: [CheckKind; 7] = [Self::Maps, Self::Integrity, Self::Links, Self::Rivers, Self::Trees, Self::Platforms, Self::AiHints];
 
     /// Its name in the log and the panel.
     pub fn label(self) -> &'static str {
         match self {
+            Self::Maps => "terrain maps",
             Self::Integrity => "scene integrity",
             Self::Links => "tile links",
             Self::Rivers => "rivers",
@@ -112,6 +114,9 @@ impl TileDocument {
         let mut problems = vec![];
         let mut notes = vec![];
         let push = |problems: &mut Vec<CheckProblem>, kind, message, pick| problems.push(CheckProblem { kind, message, pick, fix: None });
+        if let Some(message) = self.project().height_map_size_problem() {
+            push(&mut problems, CheckKind::Maps, message, CheckPick::None);
+        }
 
         {
             let t = self.tile();

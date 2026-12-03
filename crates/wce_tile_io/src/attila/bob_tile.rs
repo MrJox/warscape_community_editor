@@ -453,6 +453,14 @@ pub fn final_heights(
         return Err(format!("a height map of {w} x {h} is not a tile of {t} samples per subtile with a border subtile"));
     }
 
+    // The map at another density than the entry's would build a tile of another size (the editor shows it by the map's own size).
+    if let Some((cx, cy)) = n.cells
+        && let Some(problem) =
+            wce_tile::tile_project::map_size_problem("height_map_0.png", (cx as u32, cy as u32), t as u32, (w as u32, h as u32))
+    {
+        return Err(problem);
+    }
+
     let (cw, ch) = (w / t - 2, h / t - 2);
     let (fw, fh) = (cw * t + 1, ch * t + 1);
     let alpha = influence(t, cw, ch, links);
@@ -590,6 +598,8 @@ pub struct HeightNumbers {
     pub normal_strength: f32,
     /// `raw_data_tri_density`: the height map's samples per subtile (BOB's tile size; 128, the kit's mountains 32).
     pub tri_density: usize,
+    /// The entry's `width` and `height` (cells), when it has them: the height map must be `(cells + 2) * tri_density` a side.
+    pub cells: Option<(usize, usize)>,
 }
 
 impl HeightNumbers {
@@ -606,11 +616,19 @@ impl HeightNumbers {
                 .map_or(d, |v| v as f32)
         };
         let density = num("raw_data_tri_density", CELL as f32) as usize;
+        let side = |k: &str| {
+            entry
+                .and_then(|e| e.get(k))
+                .and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|t| t.parse().ok())))
+                .filter(|&v| v >= 1.0)
+                .map(|v| v as usize)
+        };
         Self {
             scale: num("scale", 1.0),
             min_height: num("min_height", 0.0),
             normal_strength: num("normal_strength", 1.0),
             tri_density: density.max(1),
+            cells: side("width").zip(side("height")),
         }
     }
 }
@@ -697,5 +715,17 @@ mod tests {
         let (h, w, hh) = half(&[1, 0, 0, 0, 2, 1, 1, 1, 9, 9, 9, 9], 3, 1);
         assert_eq!((w, hh), (1, 1));
         assert_eq!(h, [2, 1, 1, 1]);
+    }
+
+    #[test]
+    fn a_height_map_at_another_density_than_the_entry_is_refused() {
+        // A 2 x 2 tile at density 32: 128 x 128 samples. Made at 64 (256 x 256), it would build twice as wide.
+        let n = HeightNumbers { scale: 1.0, min_height: 0.0, normal_strength: 1.0, tri_density: 32, cells: Some((2, 2)) };
+        let links = InfluenceLinks::default();
+        assert!(final_heights(&vec![0; 128 * 128], 128, 128, &n, &links).is_ok());
+        let e = final_heights(&vec![0; 256 * 256], 256, 256, &n, &links).unwrap_err();
+        assert!(e.contains("fits density 64"), "{e}");
+        // Without the entry's size, the map's own goes.
+        assert!(final_heights(&vec![0; 256 * 256], 256, 256, &HeightNumbers { cells: None, ..n }, &links).is_ok());
     }
 }

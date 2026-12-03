@@ -75,6 +75,42 @@ impl Default for TileInfo {
     }
 }
 
+/// Whether a battle tile's map of `map` pixels fits its entry: `(cells + 2) * raw_data_tri_density` a side (one cell of border all round;
+/// every tile of the Assembly Kits does). The editor places the map by its own size, BOB and the compiler by the density, so a map made at
+/// another density opens right and builds the wrong size (twice the density: twice as wide each way). `None` when it fits or the entry gives
+/// no size; otherwise what is wrong and, when the map fits another density, that one.
+#[must_use]
+pub fn map_size_problem(file: &str, cells: (u32, u32), density: u32, map: (u32, u32)) -> Option<String> {
+    let (cx, cy) = (cells.0 + 2, cells.1 + 2);
+    if cells.0 == 0 || cells.1 == 0 || density == 0 || map == (cx * density, cy * density) {
+        return None;
+    }
+
+    let fits = (map.0.is_multiple_of(cx) && map.1.is_multiple_of(cy) && map.0 / cx == map.1 / cy).then_some(map.0 / cx);
+    let mut out = format!(
+        "{file} is {} x {}, but the entry's {} x {} cells at raw_data_tri_density {density} want {} x {} (one border cell each side)",
+        map.0,
+        map.1,
+        cells.0,
+        cells.1,
+        cx * density,
+        cy * density
+    );
+    match fits {
+        Some(d) if d != 0 && 128u32.is_multiple_of(d) => out.push_str(&format!(
+            "; the map fits density {d}: with {density} the game builds the terrain {} times as wide as the editor shows it, so set \
+             raw_data_tri_density='{d}' in the tile's entry",
+            f64::from(d) / f64::from(density)
+        )),
+        Some(d) if d != 0 => {
+            out.push_str(&format!("; the map fits density {d}, which does not divide 128 (BOB's subtile): resize the map"))
+        }
+        _ => out.push_str("; no density fits the map: resize it"),
+    }
+
+    Some(out)
+}
+
 /// The line `baked = a + b * map` through (map metres with the entry's numbers, baked metres) samples, or `None` when no line fits 60 % of
 /// them within 5 cm, with a relief (not only on flat ground), and clearly better than the identity (the entry's own numbers). The baked heights
 /// differ from the map where the bake blended neighbours or carved rivers, so this is a robust line (RANSAC over pairs of samples, then a
@@ -1524,6 +1560,24 @@ impl TileProject {
         self.scene.modified()
     }
 
+    /// [`map_size_problem`] for the project's height map (a battle tile's, with its entry found).
+    #[must_use]
+    pub fn height_map_size_problem(&self) -> Option<String> {
+        let h = self.height.as_ref()?;
+        let campaign = self.entry.as_ref().is_some_and(|e| e.kind() == "campaign")
+            || self.dir.to_string_lossy().replace('\\', "/").contains("/tiles/campaign/");
+        if !self.info.found || campaign {
+            return None;
+        }
+
+        map_size_problem(
+            "height_map_0.png",
+            (self.info.cells_x, self.info.cells_y),
+            self.info.raw_data_tri_density,
+            (h.width(), h.height()),
+        )
+    }
+
     /// Tile side in metres along x.
     pub fn extent_m(&self) -> f64 {
         if self.info.found { f64::from(self.info.cells_x) * 128.0 } else { 256.0 }
@@ -1770,5 +1824,23 @@ mod tests {
         p.save(&dir, false, false).unwrap();
         let e = wce_formats::tile_entry::TileEntry::load(&entry_file).unwrap();
         assert!((e.variations()[0].min_height - 10.0).abs() < 1e-3 && (e.variations()[0].scale - 70.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_map_at_another_density_than_the_entry_is_named() {
+        use super::map_size_problem;
+        // The kit's sizes: 8 x 8 at 128, a 27 x 32 mountain at 32, a 2 x 2 at 127.
+        assert_eq!(map_size_problem("h", (8, 8), 128, (1280, 1280)), None);
+        assert_eq!(map_size_problem("h", (27, 32), 32, (928, 1088)), None);
+        assert_eq!(map_size_problem("h", (2, 2), 127, (508, 508)), None);
+        // No entry size: nothing to check.
+        assert_eq!(map_size_problem("h", (0, 0), 128, (1280, 1280)), None);
+
+        // A shared 10 x 10 tile whose entry says 64 and whose maps are at 128: the game built it twice as wide.
+        let p = map_size_problem("height_map_0.png", (10, 10), 64, (1536, 1536)).unwrap();
+        assert!(p.contains("want 768 x 768") && p.contains("fits density 128") && p.contains("2 times as wide"), "{p}");
+        assert!(map_size_problem("h", (10, 10), 128, (768, 768)).unwrap().contains("0.5 times as wide"));
+        assert!(map_size_problem("h", (10, 10), 64, (1000, 1000)).unwrap().contains("no density fits"));
+        assert!(map_size_problem("h", (10, 10), 64, (1440, 1440)).unwrap().contains("does not divide 128"));
     }
 }
