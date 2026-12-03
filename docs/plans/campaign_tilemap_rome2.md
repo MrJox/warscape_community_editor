@@ -152,7 +152,9 @@ reader).
   slopes (no chunks) +0.24 in x, the chunks with A as shipped +0.26, A turned +0.46 (z 0.44 - 0.47 in all three). So the shipped A
   and the heights' x (`normal_texel`: A = nx, G = -nz, the shader's x = +A, z = -G) agree with each other and both trail the game:
   the turn is not the chunks' but somewhere on the editor's side that both share, or in the measure (the geometry from the depth).
-  The game's side has nothing more to give: its blend shader reads x = +A.
+  The game's side has nothing more to give: its blend shader reads x = +A. At A the turned chunks also shade a dark diagonal band
+  across the plain south-east of Rome that the game's frame has not, and the shipped A does not draw: the residual favours the turn,
+  this plain does not.
 - **Sea floor in the G-buffer (2026-12-03):** the editor does draw it: its sea tiles' ground at the bed, through Rome 2's terrain path
   (F1: where the game has a floor, the editor's depth is within 0.0001 of it). Rome 2 has no sea pass (`ps_sea_geom` is not in its
   packs). Where the game has none, the far open sea (its depth at 1 there), the editor still has its bed; left as it is (the forward sea
@@ -161,9 +163,8 @@ reader).
   L2, M) have no tree draw, those over explored land (A, C, F1, S, W) 500 - 1 400 instances, whatever the camera's height (F1 at 26.8
   draws 1 427). The fizzle shader (`ps30_gbuffer_alpha_test_shroud_fizzle_oblique_tris`, disassembled) only darkens by the shroud, never
   discards: the trees are left out before drawing. The editor now does the same (Progress). Left:
-  - L1: a settlement and a few trees on land the editor's texture has explored show through the fog, where the game's covers them (it
-    draws 1 267 tree instances there, so its fog hides them); the far coast at the top is clear in the editor, fogged to the horizon in
-    the game. (Its rivers no longer stand over the clouds: Progress, "Rivers".)
+  - L1: the far coast at the top is clear in the editor, fogged to the horizon in the game. (Its rivers no longer stand over the
+    clouds: Progress, "Rivers"; its town and palms are gone: Progress, "Models under the fog".)
   - F1: the fog over the land 5 - 12 % bluer, its contrast higher.
   - The shroud's texture matched the game's 98.5 %. The fog's read finds no line of sight of Rome's characters (`visible: 0
     characters'`).
@@ -302,6 +303,12 @@ reader).
   same depth) rounding left single pixels to neither; the sea over them showed the sky. It is skirted now, at full detail (A: 72
   one-pixel holes in the line's box -> 0). The sea's own chunks also lose their T-junctions (`ocean.rs` `chunk_vertices`: a vertex
   between two of a coarser neighbour's is moved onto the first; flat, nothing else moves); that alone did not close this line.
+- **Models under the fog (2026-12-03):** the town, palms and piers L1 showed through the clouds were not forest trees but a settlement's
+  slot buildings and sprawl (a resource's grove, a port's piers, the walls) and the props list's palms
+  (`rigidmodels/campaign/vegetation/palm_light`), all on shroud texels at 64 (hidden); the game's instances there are the terrain's,
+  the lakes' and the rivers' only. With the fog of war on, the props, the settlements' slots, sprawl and aqueducts and the tiles' own
+  models (`MapView::set_hidden_models`) are now left out where the faction has not explored, each at its own point, as the trees. A
+  settlement is not hidden whole: its main slot can be explored where its other slots are not.
 - **F1's white dots (2026-12-03):** the same, over the land: the far ring's grounds with heights of their own (`ground_with`: the far
   relief, the sea bed) had no skirt, and the sky showed through single pixels where two met. Skirted: F1's one-pixel holes in the
   depth 1 359 -> 64 (every dot was one), A's 97 -> 34.

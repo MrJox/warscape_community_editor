@@ -2654,6 +2654,16 @@ impl Tool for TerrainTool {
         if e.scene.campaign && e.scene.vegetation_season != self.season {
             e.scene.vegetation_season.clone_from(&self.season);
         }
+        // The tiles' models where the faction has not explored: none, as its trees (`MapView::set_hidden_models`).
+        let sight = self.lines.sight.clone();
+        let tf = e.docs.find_as::<MapDocument>(self.shown).map(|d| d.terry_frame);
+        self.view.set_hidden_models(e, sight.as_ref().map(|s| Arc::as_ptr(s) as usize), || {
+            let (s, tf) = (sight?, tf?);
+            Some(Arc::new(move |x: f32, z: f32| {
+                let (gx, gz) = tf.from_frame(f64::from(x), f64::from(z));
+                !s.explored(gx, gz * tf.z_stretch)
+            }))
+        });
         let view = &self.view;
         self.props.sight = self.lines.sight.clone();
         self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_at(x, z), view.tiles_loaded());
