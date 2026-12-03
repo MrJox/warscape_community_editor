@@ -52,13 +52,13 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--reinforcements [defender|attacker|both]|--no-reinforcements] [--reinforcement-xml minimal|bare|full] [--dry-run] [--ignore-movie-packs] [--async]",
+        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--reinforcements [defender|attacker|both] [count 1-3]|--no-reinforcements] [--reinforcement-xml minimal|bare|full] [--dry-run] [--ignore-movie-packs] [--async]",
         "Launch in game (docs/plans/launch_in_game.md): export the open tile into data\\wce_launch.pack with a battle on it and start the game \
          straight into that battle, with the editor's mod packs (used_mods.txt untouched; the pack is removed when the game exits). --dry-run: \
          the pack and the battle's XML into <output>/launch, the command line in the log, no game. --async: as the menu, on a thread with the \
          progress window (the command returns at once). --variation: a combined project's variation (else the first shown). --map: the \
          battle map instead of Settings > Tile's (the tile alone in the editor's climate, the Map context's placement). --reinforcements [defender|attacker|both] / --no-reinforcements: \
-         three reinforcing armies for a side (both is the default word), each from its own side of the map, instead of the dialog's choice. --reinforcement-xml minimal|bare|full: how much a reinforcing army says in the battle XML (a test option, default minimal)",
+         reinforcing armies for a side (both is the default word; the count after it, 1 to 3, is three by default), each from its own side of the map, instead of the dialog's choice. --reinforcement-xml minimal|bare|full: how much a reinforcing army says in the battle XML (a test option, default minimal)",
         |e, a| {
             // A combined project's variation: `--variation <v>` (else the first shown).
             let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
@@ -74,13 +74,23 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let on = a.iter().position(|x| x == "--reinforcements");
             let reinforcements = match (on, a.iter().any(|x| x == "--no-reinforcements")) {
                 (Some(_), true) => return fail("--reinforcements or --no-reinforcements, not both"),
-                (Some(i), false) => match a.get(i + 1).map(String::as_str).filter(|w| !w.starts_with("--")) {
-                    None | Some("both") => Some((true, true)),
-                    Some("defender") => Some((true, false)),
-                    Some("attacker") => Some((false, true)),
-                    Some(other) => return fail(format!("--reinforcements {other}: defender, attacker or both")),
-                },
-                (None, true) => Some((false, false)),
+                (Some(i), false) => {
+                    let side = a.get(i + 1).map(String::as_str).filter(|w| !w.starts_with("--"));
+                    let count = match a.get(i + 2).map(String::as_str).filter(|w| !w.starts_with("--")) {
+                        None => 3,
+                        Some(w) => match w.parse::<u8>() {
+                            Ok(n @ 0..=3) => n,
+                            _ => return fail(format!("--reinforcements {} {w}: a count from 0 to 3", side.unwrap_or("both"))),
+                        },
+                    };
+                    match side {
+                        None | Some("both") => Some((count, count)),
+                        Some("defender") => Some((count, 0)),
+                        Some("attacker") => Some((0, count)),
+                        Some(other) => return fail(format!("--reinforcements {other}: defender, attacker or both")),
+                    }
+                }
+                (None, true) => Some((0, 0)),
                 (None, false) => None,
             };
             let style = match a.iter().position(|x| x == "--reinforcement-xml").and_then(|i| a.get(i + 1)) {

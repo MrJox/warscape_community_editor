@@ -431,7 +431,7 @@ impl TileTool {
         let proton = tile_settings.launch.proton.clone();
         let (mut settings, mut army) = (tile_settings.launch, tile_settings.launch_army.clone());
         if let Some((defender, attacker)) = self.launch.reinforcements.take() {
-            (army.defender_reinforcements, army.attacker_reinforcements) = (defender, attacker);
+            (army.defender_reinforcement_armies, army.attacker_reinforcement_armies) = (defender, attacker);
         }
 
         if let Some(style) = self.launch.reinforcement_style.take() {
@@ -881,15 +881,24 @@ impl TileTool {
         if facts.reinforcements {
             gui::spacing();
             gui::text_disabled("Reinforcements");
+            const COUNTS: [&str; 4] = ["None", "1 army", "2 armies", "3 armies"];
             let a = &mut s.launch_army;
-            gui::checkbox("Defender: three armies, from 0, 120 and 240 degrees", &mut a.defender_reinforcements);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Three reinforcing armies of one unit join the defender, each arriving from its own side of the map.");
+            let mut defender = i32::from(a.defender_reinforcement_armies.min(3));
+            if gui::combo("Defender##reinforcements", &mut defender, &COUNTS) {
+                a.defender_reinforcement_armies = defender as u8;
             }
 
-            gui::checkbox("Attacker: three armies, from 60, 180 and 300 degrees", &mut a.attacker_reinforcements);
             if gui::is_item_hovered() {
-                gui::set_tooltip("Three reinforcing armies of one unit join the attacker, each arriving from its own side of the map.");
+                gui::set_tooltip("Reinforcing armies of one unit that join the defender, spread evenly round the map (three: from 0, 120 and 240 degrees).");
+            }
+
+            let mut attacker = i32::from(a.attacker_reinforcement_armies.min(3));
+            if gui::combo("Attacker##reinforcements", &mut attacker, &COUNTS) {
+                a.attacker_reinforcement_armies = attacker as u8;
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Reinforcing armies of one unit that join the attacker, spread evenly round the map (three: from 60, 180 and 300 degrees).");
             }
         }
 

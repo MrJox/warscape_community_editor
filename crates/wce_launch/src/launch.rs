@@ -181,11 +181,12 @@ fn esc(s: &str) -> String {
 /// angle_deg`), and its battle XML reads `reinforcement_army` after `army` (docs/re/battle_reinforcements.md).
 pub const REINFORCING_ARMIES: usize = 3;
 
-/// The approach angles (degrees) of an alliance's reinforcing armies: the two sides' six spread evenly round the map, 60 degrees apart (the
-/// defender's 0, 120 and 240, the attacker's 60, 180 and 300), so each arrives from its own side.
-pub fn reinforcement_angles(alliance: u32) -> [f64; REINFORCING_ARMIES] {
+/// The approach angles (degrees) of an alliance's `count` reinforcing armies: spread evenly round the map, the attacker's turned 60 degrees
+/// from the defender's. With three each, the six are 60 degrees apart (the defender's 0, 120 and 240, the attacker's 60, 180 and 300).
+pub fn reinforcement_angles(alliance: u32, count: usize) -> Vec<f64> {
     let first = 60.0 * f64::from(alliance.min(1));
-    [first, first + 120.0, first + 240.0]
+    let count = count.min(REINFORCING_ARMIES);
+    (0..count).map(|k| first + 360.0 * k as f64 / count as f64).collect()
 }
 
 /// The battle's XML (the benchmarks' format, as `benchmarks/londinium.benchmark` points at; docs/re/game_command_line.md): one unit a side
@@ -274,10 +275,9 @@ pub fn battle_xml(b: &Battle) -> String {
 
         let mut a = format!("\t<alliance id=\"{id}\">\n");
         a += &army("army", name, 0.0, None);
-        if if id == 0 { s.defender_reinforcements } else { s.attacker_reinforcements } {
-            for (k, angle) in reinforcement_angles(id).into_iter().enumerate() {
-                a += &army("reinforcement_army", &format!("{name}_r{}", k + 1), (k as f64 + 1.0) * 80.0, Some(angle));
-            }
+        let count = if id == 0 { s.defender_reinforcement_armies } else { s.attacker_reinforcement_armies };
+        for (k, angle) in reinforcement_angles(id, usize::from(count)).into_iter().enumerate() {
+            a += &army("reinforcement_army", &format!("{name}_r{}", k + 1), (k as f64 + 1.0) * 80.0, Some(angle));
         }
 
         a += "\t\t<victory_condition>\n\t\t\t<kill_or_rout_enemy></kill_or_rout_enemy>\n\t\t</victory_condition>\n";
@@ -835,7 +835,7 @@ mod tests {
         };
         assert!(!xml(&attila_army()).contains("reinforcement_army"), "off by default");
 
-        let both = LaunchArmy { defender_reinforcements: true, attacker_reinforcements: true, ..LaunchArmy::default() };
+        let both = LaunchArmy { defender_reinforcement_armies: 3, attacker_reinforcement_armies: 3, ..LaunchArmy::default() };
         let s = both.resolved(&facts);
         let x = xml(&s);
         assert_eq!(x.matches("<reinforcement_army>").count(), 6);
@@ -863,14 +863,25 @@ mod tests {
         assert!(defender.contains("script_name=\"wce_defender_r3\""));
 
         // One side only: the other has none.
-        let one = LaunchArmy { attacker_reinforcements: true, ..LaunchArmy::default() }.resolved(&facts);
+        let one = LaunchArmy { attacker_reinforcement_armies: 3, ..LaunchArmy::default() }.resolved(&facts);
         let x = xml(&one);
         assert_eq!(x.matches("<reinforcement_army>").count(), 3);
         assert!(!x[..x.find("<alliance id=\"1\">").unwrap()].contains("reinforcement_army"));
 
+        // Any number from one to three, spread evenly; more than three is cut to three.
+        for (n, angles) in [(1, vec!["0"]), (2, vec!["0", "180"]), (3, vec!["0", "120", "240"])] {
+            let x = xml(&LaunchArmy { defender_reinforcement_armies: n, ..LaunchArmy::default() }.resolved(&facts));
+            let got: Vec<&str> = x.split("<approach_angle>").skip(1).map(|t| t.split('<').next().unwrap()).collect();
+            assert_eq!(got, angles, "{n} armies");
+            assert!(x.contains(&format!("wce_defender_r{n}\"")) && !x.contains(&format!("wce_defender_r{}\"", n + 1)));
+        }
+
+        let x = xml(&LaunchArmy { defender_reinforcement_armies: 9, ..LaunchArmy::default() }.resolved(&facts));
+        assert_eq!(x.matches("<reinforcement_army>").count(), 3);
+
         let rome = wce_vfs::GameProfile::ROME_2.launch;
         let r = both.resolved(&rome);
-        assert!(!r.defender_reinforcements && !r.attacker_reinforcements, "Rome 2 not checked");
+        assert!(r.defender_reinforcement_armies == 0 && r.attacker_reinforcement_armies == 0, "Rome 2 not checked");
     }
 
     #[test]

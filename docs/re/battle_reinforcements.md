@@ -30,7 +30,7 @@ Isen, the Battle of the Five Armies) spawn their reinforcements from Lua (`enabl
 
 ## What Launch in game writes
 
-With a side's **Reinforcements** ticked in the dialog Tile > Launch in game opens (or `tile_launch_game --reinforcements [defender|attacker|both]`),
+With a side's **Reinforcements** set to 1, 2 or 3 armies in the dialog Tile > Launch in game opens (or `tile_launch_game --reinforcements [defender|attacker|both] [1-3]`; the count rules out whether the number of armies matters to the crash below),
 the alliance gets three `<reinforcement_army>` after its `<army>`: the side's unit key, a unit of its own (`wce_defender_r1`..`r3`, `wce_attacker_r1`..`r3`)
 80, 160 and 240 metres along the army's line inside its deployment zone, and an `<approach_angle>`: the defender's 0, 120 and 240
 degrees, the attacker's 60, 180 and 300, so the six arrive from six directions 60 degrees apart (`launch::reinforcement_angles`).
@@ -55,3 +55,4 @@ Games whose engine was not checked (Rome 2) ignore the setting (`LaunchFacts::re
 - [ ] Next launch: `reinforcement_army` that says less (`--reinforcement-xml minimal`, the default since 2026-12-03: no `deployment_area`, no
       `deployment_area_alliance_index`; `bare`: no unit place either; `full`: the first version, which crashed). Which one the game takes,
       if any.
+- [ ] Still crashing with `minimal` (2026-12-03). Next: the count per side (0 to 3, a dropdown in the dialog): one army on one side first.

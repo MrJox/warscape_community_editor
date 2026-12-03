@@ -25,10 +25,11 @@ pub struct LaunchArmy {
     /// tile_upgrades.xml keys of a settlement battle in a map (`level1 escalation3`); empty: none.
     pub tile_upgrades: String,
 
-    /// Three reinforcing armies for a side, each from its own angle round the map ([`launch::reinforcement_angles`]), to see how
-    /// reinforcements arrive in a battle that came from the campaign. Off by default; chosen in the dialog Launch in game opens.
-    pub defender_reinforcements: bool,
-    pub attacker_reinforcements: bool,
+    /// How many reinforcing armies (0 to [`launch::REINFORCING_ARMIES`]) each side gets, spread round the map from their own angles
+    /// ([`launch::reinforcement_angles`]), to see how reinforcements arrive in a battle that came from the campaign. None by default;
+    /// chosen in the dialog Launch in game opens.
+    pub defender_reinforcement_armies: u8,
+    pub attacker_reinforcement_armies: u8,
 
     /// How much a reinforcing army says in the XML (a test option: `tile_launch_game --reinforcement-xml`).
     pub reinforcement_style: ReinforcementStyle,
@@ -73,8 +74,8 @@ impl LaunchArmy {
             attacker_unit: or(&self.attacker_unit, game.attacker_unit),
             subculture: or(&self.subculture, game.subculture),
             tile_upgrades: self.tile_upgrades.trim().to_owned(),
-            defender_reinforcements: self.defender_reinforcements && game.reinforcements,
-            attacker_reinforcements: self.attacker_reinforcements && game.reinforcements,
+            defender_reinforcement_armies: if game.reinforcements { self.defender_reinforcement_armies.min(launch::REINFORCING_ARMIES as u8) } else { 0 },
+            attacker_reinforcement_armies: if game.reinforcements { self.attacker_reinforcement_armies.min(launch::REINFORCING_ARMIES as u8) } else { 0 },
             reinforcement_style: self.reinforcement_style,
         }
     }

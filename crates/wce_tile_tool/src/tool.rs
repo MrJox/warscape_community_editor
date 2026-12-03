@@ -932,8 +932,8 @@ pub(crate) struct Launch {
     /// The map of the next launch instead of the settings' (`tile_launch_game --map`).
     pub(crate) map: Option<crate::settings::LaunchMap>,
 
-    /// Reinforcements (defender, attacker) in the next launch instead of the settings' (`tile_launch_game --reinforcements`).
-    pub(crate) reinforcements: Option<(bool, bool)>,
+    /// How many reinforcing armies (defender, attacker) in the next launch instead of the settings' (`tile_launch_game --reinforcements`).
+    pub(crate) reinforcements: Option<(u8, u8)>,
 
     /// How much a reinforcing army says in the XML, for the next launch (`tile_launch_game --reinforcement-xml`).
     pub(crate) reinforcement_style: Option<crate::settings::ReinforcementStyle>,
