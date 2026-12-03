@@ -676,10 +676,11 @@ impl TileDocument {
                 "The shore biome: what its reeds, stones and decals are and where they go. The built-in ones and the tile's own (the \
                  Biomes window gives a water any preset, or one of your own).",
             );
-            if ins.edit_choice(SHORE_BIOME_ATTR, "shore biome", &mut idx, &presets) && idx != before {
-                if let Some(name) = presets.get(idx.max(0) as usize) {
-                    self.set_attribute(e, SHORE_BIOME_ATTR, name);
-                }
+            if ins.edit_choice(SHORE_BIOME_ATTR, "shore biome", &mut idx, &presets)
+                && idx != before
+                && let Some(name) = presets.get(idx.max(0) as usize)
+            {
+                self.set_attribute(e, SHORE_BIOME_ATTR, name);
             }
 
             let names = AMOUNTS.iter().map(|a| a.0.to_owned()).collect::<Vec<_>>();
