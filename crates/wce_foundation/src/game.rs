@@ -161,6 +161,10 @@ pub struct MapFacts {
     /// The campaign map draws its sea tiles in a sea pass of their own (`rigidterrain` `ps_sea_geom`, on the sea's LF: Attila); else they
     /// are terrain as the rest (Rome 2: no `ps_sea_geom` in its packs) and the far ground runs on from the land to the sea's bed unbroken.
     pub campaign_sea_pass: bool,
+
+    /// The campaign camera's tilt follows its distance (Rome 2's fn 0x107979f0, docs/re/rome2_renderer.md "Campaign camera": captures F1
+    /// and E fit it); else the two are free within their limits (Attila).
+    pub campaign_camera_coupled: bool,
 }
 
 /// A pack in the priority order.
@@ -230,6 +234,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
+            campaign_camera_coupled: false,
         },
     };
 
@@ -324,6 +329,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/cliff/0_su_diffuse.dds",
             campaign_custom_y_milli: 2000,
             campaign_sea_pass: false,
+            campaign_camera_coupled: true,
         },
     };
 
@@ -369,6 +375,7 @@ impl GameProfile {
             campaign_custom_albedo: "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds",
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
+            campaign_camera_coupled: false,
         },
     };
 

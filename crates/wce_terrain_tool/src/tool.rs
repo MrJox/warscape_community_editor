@@ -2564,7 +2564,7 @@ impl Tool for TerrainTool {
 
         // The campaign camera's limits while its map shows (the battle's otherwise).
         let limits = self.camera_limits.as_ref().filter(|(d, _)| *d == self.shown).and_then(|(_, c)| c.get().copied().flatten());
-        e.viewport.set_campaign_limits(limits);
+        e.viewport.set_campaign_limits(limits, e.game().map.campaign_camera_coupled);
 
         // The map closed: its view goes with it.
         if self.shown != 0 && e.docs.find(self.shown).is_none() {

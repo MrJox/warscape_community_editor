@@ -617,6 +617,29 @@ fn cameras() {
     g.update(&CameraInput { dt: 0.01, ..Default::default() }, &CameraOptions { game_limits: true, ..opts }, &mut HalfScaleWorld);
     assert!((g.camera().eye.y - GAME_MAX_HEIGHT / 2.0).abs() < 1e-3, "the limits are in game units: half as many in a half-scale scene");
 
+    // Rome 2's coupled campaign camera (`Lens::campaign_coupled`): the height decides the tilt, the distance in its limits.
+    let rome2 = [8.0f32, 68.0, 0.421, 1.421];
+    for (h, d, tilt) in [(400.0f32, 68.0f32, 1.421f32), (0.5, 8.0, 0.421)] {
+        let mut r = TotalWarCamera::default();
+        r.lens.campaign_limits = Some(rome2);
+        r.lens.campaign_coupled = true;
+        r.set_camera(&Camera { eye: Float3::new(0.0, h, 0.0), target: Float3::new(0.0, 0.0, 10.0), ..Camera::default() });
+        r.update(&CameraInput { dt: 0.01, ..Default::default() }, &CameraOptions { game_limits: true, ..opts }, &mut FlatWorld);
+        assert!((r.pitch + tilt).abs() < 1e-3, "height {h}: tilt {} below the horizon, {tilt} wanted", -r.pitch);
+        assert!((r.eye.y - d * tilt.sin()).abs() < 1e-3, "height {h}: the eye {} over the ground, {} wanted", r.eye.y, d * tilt.sin());
+    }
+    // In between (capture F1: 35.04 to the sea's level along the view): the fraction's tilt and distance.
+    let mut r = TotalWarCamera::default();
+    r.lens.campaign_limits = Some(rome2);
+    r.lens.campaign_coupled = true;
+    r.set_camera(&Camera { eye: Float3::new(0.0, 26.8, 0.0), target: Float3::new(0.0, 0.0, 10.0), ..Camera::default() });
+    r.update(&CameraInput { dt: 0.01, ..Default::default() }, &CameraOptions { game_limits: true, ..opts }, &mut FlatWorld);
+    let f = (1.421 + r.pitch) / 1.0;
+    let d = 68.0 + f * (8.0 - 68.0);
+    assert!((r.eye.y - 26.8).abs() < 1e-3 && (d * (-r.pitch).sin() - 26.8).abs() < 1e-3, "the height kept, the tilt its fraction's");
+    // F1's own view: its forward's y -0.7655, a tilt of 0.872 below the horizon.
+    assert!((-r.pitch - 0.7655f32.asin()).abs() < 3e-3, "F1's tilt: {} for {}", -r.pitch, 0.7655f32.asin());
+
     // The orbit camera at an obstacle: it stops there, looking the same way (pushed out sideways, it turned).
     for (yaw, pitch) in [(0.3, 0.1), (1.2, 0.2), (2.6, 0.05), (4.0, 0.15), (5.5, 0.3)] {
         let (solid, target) = (CameraOptions { respect_collisions: true, ..opts }, Float3::new(46.0, 5.0, 0.0));
