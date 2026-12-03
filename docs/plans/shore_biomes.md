@@ -4,7 +4,7 @@ The rivers' shores (`wce_tile::shores`, [rivers.md](rivers.md) step 10, [river_b
 laid along a water's edge instead of a separate generator. Lakes get the shore features rivers have (rapids and fords excepted). Sea
 coasts get shores of their own. Rivers can have waterfalls.
 
-Status (2026-12-02): steps 0 to 8 built (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks; 7: sea coasts; 8: waterfalls) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
+Status (2026-12-02): built, steps 0 to 9 (1: `wce_tile::scatter`; 2: `wce_tile::layers`, biome areas laid by it; 3: the shores laid by it, equal to the reference; 4: one pipeline of parts in the tile; 5: shore presets, their Inspector row and window, layers in files; 6: lakes' banks, Lake beach, lake cliff banks; 7: sea coasts; 8: waterfalls) (the unit reference `crates/wce_tile/tests/shore_reference.rs`; the real tiles' harness in
 `~/wce_re/scratch/shore_biomes`: a generated river tile and a drawn lake, `compare.sh` against `ref/`). Branch `feature/shore_biomes`.
 
 ## Decisions (user, 2026-12-01)
@@ -260,6 +260,22 @@ with filters; full corpus runs only when the plan is done.
 - docs/editor.md (Shores, biomes window, lakes, coast, waterfalls), docs/re/water.md (the VFX findings, the coast survey), this plan's
   status; the README's user-facing lines for the released Tile tool.
 - The full checks: step 0's reference on every river and lake tile the corpus has, the gates.
+- **Done (2026-12-02)**: docs/editor.md (Shore biomes, a lake's shore and cliff banks, Sea coast, Waterfalls, in the water section;
+  the biomes' layers), docs/re/water.md (*Shores, coasts and waterfalls*: the way a river runs, a falls in the file, the effects, the
+  coast survey), the README's shores line. The protection map question for waterfalls noted in
+  [editor_todo.md](editor_todo.md).
+- **The corpus** (`~/wce_re/scratch/shore_corpus`: `run.sh`, `compare.sh`): every Attila kit tile with a river (107), its first
+  river's shores turned on, every shore item dumped by master (2bff1b0b, before the plan) and by the branch: the same on all 107
+  (831 941 log lines). The kit's lakes (58 tiles) are `water_plane`s without an outline: no shore on either side; the drawn lake's
+  changes are on purpose (step 6), checked on the harness.
+- **The gates** (`scripts/gates.sh --corpus --render`, outputs in `~/wce_re/scratch/shore_corpus/gates`): 39 pass, 12 fail, none
+  from this branch: this machine's kit is `assembly_kit` (the gates' `assembly_kit_battle_tilemap` paths, the TDD and Osgiliath test
+  tiles missing: perf_check, xml_splice_check, tile_entry_check, weather_check, terrain_check, tdb_build, tile_entry_script), `tests`'
+  `pack_samples` names a TDD pack renamed since (`tdd_pack2_battles_1.1.0-rc1`), and `tile_tool_check` (the water captures, the
+  placement script's height), `app_check` (its shot) fail the same with master's binary (2bff1b0b); `tile_decompile_all` (11
+  projects, 133 values) is code the branch does not touch; `cinematic_tool_check` cannot decode its movie here.
+
+Status: the plan is built. Left for the user: the waterfalls' look in game (and the step between the two segments).
 
 ## Order
 
