@@ -169,7 +169,11 @@ reader).
 - **Settlements:** Neapolis at F1 a dark blob: not a wrong colour (the editor's G-buffer after the decals is the texture's, the light
   right), but another layout. The editor draws the brown `slot_town_underlay` (paving, gardens, the plaza circle) over a wide
   footprint south-east of the town; the game's town is more compact, its plaza about 70 pixels further north, its paving grey (the
-  grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION).
+  grey `edge_<shape>_lvl<n>` decals). The slots' places and turns are Attila's rule (DEVIATION). Measured 2026-12-03 (F1, both
+  depths): the editor's plaza 2.66 world units (about 7 rows of cells) south of the game's, x the same; Rome's own layout (walled, A)
+  matches. Not the slot's anchor cell: Rome 2's `SLOT_POSITIONS_BLOCK`s hold several cells for some slots (899 for 633), but
+  Neapolis's take one (its first or last cell drew the same town). Next: Rome 2's settlement layout code (Ghidra project `rome2`), or
+  the game's instances at F1 (its main building's place) against `map_data.esf`'s slots for the region.
 - **Army standards:** the cloth is drawn (Progress, "Standards' cloth"). Left: the top of a standard at sea is a thin spike where the
   game's is a crescent (A), which weight of cloth an army takes (A's two are `heavy`; the rule not traced), and a thin white line over
   the sea beside the ships (A, C: their rigging, not identified).
