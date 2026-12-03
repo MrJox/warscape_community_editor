@@ -586,9 +586,13 @@ impl PropModels {
         let mut animated: Vec<(u64, Float4x4, String)> = vec![];
         let files = e.files();
         let props = self.props.as_ref().map_or(&[][..], |(_, _, l)| l.as_slice());
+        // With the fog of war on, none where the faction has not explored (Rome 2's L1: the palms of the props under the clouds,
+        // which the game draws nothing of).
+        let sight = self.sight.clone();
+        let unexplored = |x: f64, z: f64| sight.as_deref().is_some_and(|s| !s.explored(x, z * tf.z_stretch));
         for prop in props.iter().filter(|p| p.seasons & self.season_bit != 0) {
             let (w, m) = (prop.at, prop.matrix);
-            if (w[0] - tx).hypot(w[2] - tz) > r {
+            if (w[0] - tx).hypot(w[2] - tz) > r || unexplored(w[0], w[2]) {
                 continue;
             }
 
@@ -769,10 +773,17 @@ impl PropModels {
             // Frame units a model unit: the frame's per world unit times the models' world units a unit (their footprint decal, 0.405).
             let k = ((b.0 - a.0).hypot(b.1 - a.1) * w / c.world.0 * c.model_scale) as f32;
             let (cx, cy) = frame.cell_of(f64::from(cam.target.x), f64::from(cam.target.z));
+            // None where the faction has not explored, each model at its own point, as the trees (RenderDoc, Rome 2's L1: a walled
+            // town, a resource's grove and a port's piers under the clouds that the game draws nothing of; its instances there are the
+            // terrain's, the lakes' and the rivers'). A settlement whose main slot is explored can have slots that are not.
+            let hidden = |at: (f64, f64)| self.sight.as_deref().is_some_and(|s| !s.explored(at.0, at.1));
             for (i, slot) in c.slots.iter().enumerate() {
                 let Some(model) = &slot.model else { continue };
                 let (x, y) = (slot.world.0 / c.world.0 * w, (1.0 - slot.world.1 / c.world.1) * h);
                 if (x - cx).hypot(y - cy) > self.radius_cells {
+                    continue;
+                }
+                if hidden(slot.world) {
                     continue;
                 }
 
@@ -804,7 +815,7 @@ impl PropModels {
             // The aqueducts of the regions with an aqueduct building, turned clockwise (seen from above) by their rotation, on the ground.
             for (i, aq) in c.aqueducts.iter().enumerate() {
                 let (x, y) = (aq.world.0 / c.world.0 * w, (1.0 - aq.world.1 / c.world.1) * h);
-                if (x - cx).hypot(y - cy) > self.radius_cells {
+                if (x - cx).hypot(y - cy) > self.radius_cells || hidden(aq.world) {
                     continue;
                 }
 
@@ -835,7 +846,7 @@ impl PropModels {
             for (i, sp) in c.sprawl.iter().enumerate() {
                 let Some(model) = &sp.model else { continue };
                 let (x, y) = (sp.world.0 / c.world.0 * w, (1.0 - sp.world.1 / c.world.1) * h);
-                if (x - cx).hypot(y - cy) > self.radius_cells {
+                if (x - cx).hypot(y - cy) > self.radius_cells || hidden(sp.world) {
                     continue;
                 }
 

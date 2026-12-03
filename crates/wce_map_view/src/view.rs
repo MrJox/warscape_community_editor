@@ -71,6 +71,24 @@ fn add_range(scene: &mut RenderScene, layer: LayerId, doc: DocumentId, entities:
     first..scene.next_id()
 }
 
+/// Whether a tile's models at a scene point (x, z) are hidden ([`MapView::set_hidden_models`]).
+pub type HiddenAt = Arc<dyn Fn(f32, f32) -> bool + Send + Sync>;
+
+/// Shows or hides the models (`MeshInstance`s) of a range of the view's entities by `hidden` (none: all shown). Whether any changed.
+fn hide_models(scene: &mut RenderScene, range: std::ops::Range<EntityId>, hidden: Option<&HiddenAt>) -> bool {
+    let mut changed = false;
+    for id in range {
+        if let Some(en) = scene.find_mut(id)
+            && matches!(en.payload, Payload::MeshInstance(_))
+        {
+            let on = hidden.is_none_or(|h| !h(en.world.m[0][3], en.world.m[2][3]));
+            changed |= en.visible != on;
+            en.visible = on;
+        }
+    }
+    changed
+}
+
 static APPLY_COMING: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
 
 /// The longest a change waits for its neighbours (`MapView::apply`): past it, a chunk goes on and a removed one off whatever comes. Long:
@@ -102,6 +120,9 @@ pub struct MapView {
     /// every frame, 2 ms of it).
     terrains_ok: std::collections::HashSet<ChunkKey>,
     gone: Vec<(ChunkKey, i32, std::ops::Range<EntityId>, std::time::Instant)>,
+
+    /// Where the tiles' models are not drawn, and which test that is (`set_hidden_models`).
+    hidden: Option<(usize, HiddenAt)>,
     sea: Option<EntityId>,
     sea_at: (f64, f64),
 
@@ -491,6 +512,7 @@ impl MapView {
         scene.reserve(ready.iter().map(|(_, _, v)| v.len()).sum());
         for (key, side, entities) in ready {
             let ids = add_range(scene, self.layer, self.doc, entities);
+            hide_models(scene, ids.clone(), self.hidden.as_ref().map(|h| &h.1));
             self.chunks.insert(key, (ids, side));
         }
 
@@ -506,6 +528,24 @@ impl MapView {
     /// Where north is in the world for the compass: the map's while the view shows, else +z.
     pub fn north(&self) -> [f32; 2] {
         self.streamer.as_ref().map_or([0.0, 1.0], |s| s.frame().north())
+    }
+
+    /// Where the tiles' models are not drawn (a scene point's x and z; `None`: everywhere drawn), `key` telling one test from another:
+    /// a new one goes over the models on the scene now, and every chunk to come takes it. The terrain tool's fog of war: none where
+    /// the faction has not explored (RenderDoc, Rome 2's L1: a swamp tile's trees under the clouds, which the game draws nothing of).
+    pub fn set_hidden_models(&mut self, e: &mut Editor, key: Option<usize>, hidden: impl FnOnce() -> Option<HiddenAt>) {
+        if self.hidden.as_ref().map(|h| h.0) == key {
+            return;
+        }
+        self.hidden = key.zip(hidden());
+        let ranges: Vec<_> = self.chunks.values().map(|(r, _)| r.clone()).chain(self.gone.iter().map(|g| g.2.clone())).collect();
+        let mut changed = false;
+        for r in ranges {
+            changed |= hide_models(&mut e.scene, r, self.hidden.as_ref().map(|h| &h.1));
+        }
+        if changed {
+            e.scene.touch();
+        }
     }
 
     /// Shows or hides the view's sea.
