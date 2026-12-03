@@ -32,6 +32,7 @@ const SHOWN_PER_KIND: usize = 200;
 /// A kind's icon in its rows.
 fn icon(kind: CheckKind) -> &'static str {
     match kind {
+        CheckKind::Maps => icons::MOUNTAIN,
         CheckKind::Integrity => icons::TRIANGLE_ALERT,
         CheckKind::Links => icons::ROUTE,
         CheckKind::Rivers => icons::WAVES,
@@ -44,6 +45,10 @@ fn icon(kind: CheckKind) -> &'static str {
 /// A kind's heading: what its problems mean.
 fn heading(kind: CheckKind, n: usize) -> String {
     match kind {
+        CheckKind::Maps => format!(
+            "{n} map problem(s): the terrain maps' size does not fit the tile's entry. The editor places them by their own size, the \
+                 game by the entry's density, so it builds the terrain another size than the editor shows."
+        ),
         CheckKind::Integrity => format!("{n} scene integrity error(s), TEd's checks (it lists them when it saves):"),
         CheckKind::Links => {
             format!("{n} link problem(s): the tile's links (Tile links) as the game would not use them, or as the kit never makes them.")
