@@ -580,6 +580,7 @@ impl SceneView {
                             seed: 0,
                             general: false,
                             command: true,
+                            command_hidden: vec![],
                             character: String::new(),
                         };
                         let corners = footprint(&ghost, g, f);

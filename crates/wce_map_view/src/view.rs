@@ -130,6 +130,10 @@ pub struct MapView {
     snow_map: Option<(PathBuf, String, Option<Arc<SnowMap>>)>,
     snow_key: Option<(String, bool, u32)>,
 
+    /// The lens the viewport was given (campaign, game units): set again only when the map changes, so that a tool's own lens (the
+    /// Cinematic tool's keyed focal length) is not reset every frame.
+    lens_of: Option<(bool, u32, u32)>,
+
     /// The overview map's picture: the map it is of (its name).
     overview_of: String,
 
@@ -332,7 +336,11 @@ impl MapView {
         e.viewport.set_far_plane(r.view_distance.max(GAME_FAR_PLANE));
         // A campaign map's lens is the game's campaign camera's; a battle map's the battle camera's.
         let fov = e.game().map.campaign_fov_mrad as f32 / 1000.0;
-        e.viewport.set_campaign_lens(e.scene.campaign, e.scene.game_units, fov);
+        let lens = (e.scene.campaign, e.scene.game_units.to_bits(), fov.to_bits());
+        if self.lens_of != Some(lens) {
+            e.viewport.set_campaign_lens(e.scene.campaign, e.scene.game_units, fov);
+            self.lens_of = Some(lens);
+        }
         let Some(focus) = self.focus(e, r.follow) else { return false };
         let widened = self.follow_view(e, focus, r);
         let reach = self.sea_reach(r);
@@ -563,6 +571,7 @@ impl MapView {
     pub fn clear(&mut self, e: &mut Editor) {
         e.viewport.set_far_plane(GAME_FAR_PLANE);
         e.viewport.set_campaign_lens(false, 1.0, 0.0);
+        self.lens_of = None;
         if self.layer != 0 {
             e.scene.remove_layer(self.layer);
             self.layer = 0;

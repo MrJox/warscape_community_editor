@@ -529,6 +529,7 @@ impl Create {
                         seed: id,
                         general: d.general,
                         command: true,
+                        command_hidden: vec![],
                         character: String::new(),
                     });
                     made = id;

@@ -397,6 +397,7 @@ mod tests {
             seed: 1,
             general: false,
             command: true,
+            command_hidden: vec![],
             character: String::new(),
         }
     }

@@ -183,6 +183,28 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
         r.ins.hint(&tip);
         let c = r.ins.edit_bool("command", "Command group", &mut u.command);
         r.note("command", c);
+        // Each of its men on or off (a unit without its standard bearer); numbered where a kind repeats.
+        if u.command
+            && let Some(men) = &group
+            && men.len() > 1
+        {
+            let names: Vec<String> = men
+                .iter()
+                .enumerate()
+                .map(|(i, (_, kind))| {
+                    let same = men.iter().filter(|(_, k)| k == kind).count();
+                    let nth = men[..=i].iter().filter(|(_, k)| k == kind).count();
+                    if same > 1 { format!("{kind} {nth}") } else { kind.clone() }
+                })
+                .collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let mut on: Vec<bool> = (0..men.len()).map(|i| !u.command_hidden.contains(&(i as u32))).collect();
+            r.ins.hint("Which of the command group are drawn in a movie (a battle has the game's)");
+            if r.ins.edit_checks("commandmen", "Its men", &refs, &mut on) {
+                u.command_hidden = (0..men.len() as u32).filter(|&i| !on[i as usize]).collect();
+                r.picked = Some("command group men".into());
+            }
+        }
     }
     // The unit's own command group first, then everyone.
     let mut characters: Vec<crate::pickers::Item> = group

@@ -600,9 +600,17 @@ impl Inspector for ImGuiInspector {
     fn edit_int_slider(&mut self, field: &str, label: &str, v: &mut i64, lo: i64, hi: i64) -> bool {
         self.label(field, label, false);
         let mut small = (*v).clamp(lo, hi) as i32;
+        // A box to type the number in (double-click), as `edit_slider` has, then the slider.
+        gui::set_next_item_width(72.0);
+        let speed = ((hi - lo) as f32 * 0.005).max(0.1);
+        let mut changed = gui::drag_int_range(&format!("##{}.box", self.path(field)), &mut small, speed, lo as i32, hi as i32, "%d");
+        let mut ended = gui::is_item_deactivated_after_edit();
+        gui::same_line();
         gui::set_next_item_width(-1.0);
-        let changed = gui::slider_int(&self.id(field), &mut small, lo as i32, hi as i32);
-        self.finish_widget();
+        changed |= gui::slider_int(&format!("##{}.slider", self.path(field)), &mut small, lo as i32, hi as i32);
+        ended |= gui::is_item_deactivated_after_edit();
+        self.ended = ended;
+        self.show_hint();
         if changed {
             *v = i64::from(small);
         }

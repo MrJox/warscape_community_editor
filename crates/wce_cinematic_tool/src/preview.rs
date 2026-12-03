@@ -420,7 +420,9 @@ impl Preview {
                         && s.men > 1
                         && let Some(g) = catalog.command_of(&u.unit)
                     {
-                        let men: Vec<&String> = g.men().collect();
+                        // Without the men left out, the others closing up.
+                        let men: Vec<&String> =
+                            g.men().enumerate().filter(|(i, _)| !u.command_hidden.contains(&(*i as u32))).map(|(_, k)| k).collect();
                         let places = command_places(men.len(), ranks.clamp(1, s.men.max(1)), land.spacing[1], g.front);
                         for (key, at) in men.into_iter().zip(places) {
                             let who = format!("{}{key}", wce_cinematic::scene::CHARACTER_PERSONALITY);

@@ -629,6 +629,34 @@ impl Figure {
     }
 }
 
+/// Ground (metres) a clip played once must cover for its travel to be kept: a transition that moves (`WALK_TO_STAND`).
+const MOVING_ONCE: f32 = 0.05;
+
+/// A sequence's clips played once that cover ground (a transition: `WALK_TO_STAND` slows down over 0.7 m) keep their travel, and the
+/// clips after them stand where they ended. Taken out at an even speed, the slowing down pulled the man back on planted feet. A looped
+/// clip (a walk on the spot, the unit's movement carrying it) stays in place.
+fn carry_travel(segments: &mut [Segment]) {
+    let mut carry = [0.0f32; 2];
+    for s in segments.iter_mut() {
+        s.root[0] += carry[0];
+        s.root[1] += carry[1];
+        if s.travel || s.looped {
+            continue;
+        }
+        let end = s.clip_time(s.length).min(s.clip.anim.duration());
+        let [x, z] = s.clip.travel(end);
+        if x.hypot(z) < MOVING_ONCE {
+            continue;
+        }
+        // Its root as made (at its start where an in-place clip's is), turned and placed by the segment's root; the next clips from
+        // where it ends.
+        s.travel = true;
+        let (sin, cos) = s.root[2].sin_cos();
+        carry[0] += x * cos + z * sin;
+        carry[1] += -x * sin + z * cos;
+    }
+}
+
 /// Who a model shows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Who {
@@ -779,6 +807,7 @@ impl UnitModel {
             return false;
         }
 
+        carry_travel(&mut segments);
         let lengths: Vec<f32> = segments.iter().map(|s| s.length).collect();
         let roots: Vec<([f32; 3], bool, f32)> = segments.iter().map(|s| (s.root, s.travel, s.blend_in)).collect();
         let timing: Vec<(bool, f32, f32)> = segments.iter().map(|s| (s.looped, s.offset, s.rate)).collect();
