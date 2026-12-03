@@ -174,8 +174,10 @@ reader).
   game's is a crescent (A), which weight of cloth an army takes (A's two are `heavy`; the rule not traced), and a thin white line over
   the sea beside the ships (A, C: their rigging, not identified).
 - **Compared (2026-12-03), C, L1, M, S** (final image, median of 60-pixel blocks): C +9 %, L1 +7 %, M 0 % (-11 % before the trees),
-  S +10 %. C's camera is not the game's (Camera). S's ships carry no cloth (Army banners' cloth). Not compared yet: W (winter), the
-  virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426 draws at A, its normals from a runtime cache).
+  S +10 %, W +6 % (`mk.py`'s `w1`: winter, its capture's camera). C's camera is not the game's (Camera). W was taken later in the
+  campaign: an army of Rome's stands there and the land round it is revealed, where the editor's start has it under the fog; its fog
+  and figures are not comparable. Not compared: the virtual-texture terrain path (`ps30_geom_vtex`: the game's terrain, 426 draws at A,
+  its normals from a runtime cache).
 - **Camera:** the Total War camera now follows Rome 2's rule (Progress, "Camera's tilt and distance"). Left: C (fully zoomed in over Rome)
   fits no reading: its tilt 0.556 below the horizon gives by the rule an eye 8.5 over the ground, the capture's is 6.1, and the
   `camera_heightmap.png` only adds height; the helper on f (fn 0x116c4710) is not identified; the height map not drawn from.
