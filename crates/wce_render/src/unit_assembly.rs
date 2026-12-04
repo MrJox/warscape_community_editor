@@ -82,6 +82,10 @@ pub struct Pins {
 
     pub slots: HashMap<NodePath, SlotPin>,
 
+    /// A part tried on in a slot (the Unit tool's wardrobe: a part some other definition's slot holds): the slot wears it instead of its
+    /// own alternatives, filled whatever its probability. Nothing of the file changes.
+    pub tries: HashMap<NodePath, Alternative>,
+
     /// A mesh's tint, by its index.
     pub tints: HashMap<NodePath, usize>,
 
@@ -255,6 +259,13 @@ impl Assembler<'_> {
     }
 
     fn slot(&mut self, slot: &Slot, at: &At, parent: Option<&str>, attach: &Attach, depth: u32) {
+        // A part tried on: worn whatever the slot holds and its probability, under a place none of the slot's own alternatives has.
+        if let Some(tried) = at.pin(&self.pins.tries).cloned() {
+            let attach = self.slot_attach(slot, parent, attach);
+            self.alternative(&tried, &at.child(slot.alternatives.len()), parent, &attach, depth);
+            return;
+        }
+
         if slot.alternatives.is_empty() || (self.ship && damaged(&slot.name)) {
             return;
         }
@@ -296,25 +307,31 @@ impl Assembler<'_> {
             (None, None) => {}
         }
 
-        // A person's slot names one point.
-        let attach = match slot.attach_point.as_deref().and_then(|a| a.split(',').next()).map(str::trim) {
+        let attach = self.slot_attach(slot, parent, attach);
+        self.alternative(&slot.alternatives[pick], &at.child(pick), parent, &attach, depth);
+    }
+
+    /// What a slot's part hangs from: a person's slot names one point.
+    fn slot_attach(&self, slot: &Slot, parent: Option<&str>, attach: &Attach) -> Attach {
+        match slot.attach_point.as_deref().and_then(|a| a.split(',').next()).map(str::trim) {
             None | Some("") => attach.clone(),
             Some(point) if point.starts_with("weapon_") => Attach::Bone(format!("bn_{point}")),
             Some(point) => match parent.and_then(|model| attachment_point(self.read, model, point)) {
                 Some((bone, matrix)) => Attach::Point { bone, matrix },
                 None => attach.clone(),
             },
-        };
+        }
+    }
 
-        let at = at.child(pick);
-        match &slot.alternatives[pick] {
-            Alternative::Mesh(mesh) => self.mesh(mesh, &at, parent, &attach, depth),
+    fn alternative(&mut self, alternative: &Alternative, at: &At, parent: Option<&str>, attach: &Attach, depth: u32) {
+        match alternative {
+            Alternative::Mesh(mesh) => self.mesh(mesh, at, parent, attach, depth),
             Alternative::Reference { definition, .. } => {
                 if depth < 32
                     && let Some(file) = self.file(definition)
                 {
                     let focus = self.pins.focus.clone();
-                    self.mesh(&file.root, &at.into(&normalize(definition), focus.as_deref()), parent, &attach, depth + 1);
+                    self.mesh(&file.root, &at.clone().into(&normalize(definition), focus.as_deref()), parent, attach, depth + 1);
                 }
             }
         }
@@ -499,6 +516,39 @@ mod tests {
             assert_eq!(models(&pinned), expected, "seed {seed}");
             pins.slots.insert(vec![1], SlotPin::Off);
             assert!(!assemble_with(&read, &file, seed, &pins).parts.iter().any(|p| p.node.as_ref().and_then(|n| n.first()) == Some(&1)));
+        }
+    }
+
+    #[test]
+    fn a_part_tried_on_is_worn_in_its_slot_alone() {
+        let mut f = files();
+        f.insert(
+            "c.variantmeshdefinition".to_owned(),
+            br#"<VARIANT_MESH>
+            <SLOT name="head"><VARIANT_MESH model="h1"/><VARIANT_MESH model="h2"/></SLOT>
+            <SLOT name="cape" probability="0"><VARIANT_MESH model="c1"/></SLOT>
+            <SLOT name="empty"/>
+        </VARIANT_MESH>"#
+                .to_vec(),
+        );
+        let read = |p: &str| f.get(p).cloned();
+        let file = VariantMeshFile::parse(f["c.variantmeshdefinition"].clone()).expect("parses");
+        let part = |text: &str| {
+            let other = VariantMeshFile::parse(format!("<VARIANT_MESH><SLOT name=\"x\">{text}</SLOT></VARIANT_MESH>").into_bytes())
+                .expect("parses");
+            other.root.slots[0].alternatives[0].clone()
+        };
+        for seed in 0..16 {
+            let free = assemble_with(&read, &file, seed, &Pins::default());
+            let mut pins = Pins::default();
+            pins.tries.insert(vec![0], part(r#"<VARIANT_MESH model="tried_helmet"/>"#));
+            pins.tries.insert(vec![1], part(r#"<VARIANT_MESH_REFERENCE definition="b.variantmeshdefinition"/>"#));
+            pins.tries.insert(vec![2], part(r#"<VARIANT_MESH model="in_an_empty_slot"/>"#));
+            let tried = assemble_with(&read, &file, seed, &pins);
+            let models: Vec<&str> = tried.parts.iter().map(|p| p.model.as_str()).collect();
+            assert_eq!(models, ["tried_helmet", "shield.rigid_model_v2", "in_an_empty_slot"], "seed {seed}: a slot's own parts give way");
+            assert_eq!(tried.parts[0].node, Some(vec![0, 2]), "a place none of the slot's own alternatives has");
+            assert_eq!(assemble_with(&read, &file, seed, &Pins::default()), free, "nothing of the file changed");
         }
     }
 
