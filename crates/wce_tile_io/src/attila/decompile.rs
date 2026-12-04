@@ -650,9 +650,7 @@ fn bmd_buildings(bmd: &Node) -> Vec<BattlefieldBuilding> {
 /// of its pieces (TEd's export divides by the last level: roman_fort_straight, pieces of 3, 2 and 2 destructs, has levels 0 to 2).
 pub fn destruction_levels(cs2_parsed: &[u8]) -> Option<u32> {
     let c = Cs2Parsed::decode(&mut Cursor::new(cs2_parsed), &None).ok()?;
-    // rpfm's Cs2Parsed has no public getters: through serde.
-    let v = serde_json::to_value(&c).ok()?;
-    v["pieces"].as_array()?.iter().map(|p| p["destructs"].as_array().map_or(0, Vec::len) as u32).max()
+    c.pieces().iter().map(|p| p.destructs().len() as u32).max()
 }
 
 /// TEd's destruction level of a building of the binary, the inverse of its export (`Ted::BMDExporter::export_`): with
