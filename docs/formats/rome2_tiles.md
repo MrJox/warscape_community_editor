@@ -45,7 +45,7 @@ as rpfm's `TileDatabase`, which the decompiler and the editor read, and writes a
   x, y, z times w unless w is 0; its writer divided back): the alpha runs 0 to 0.988 (0 on the edges and the skirt), so those positions
   sat up to 1.2 % nearer the origin, up to 12 m off on an 8 x 8 tile. rpfm_lib now reads `RsTerrain`, and up to model version 6 `ProjectedDecalV4` and `WeightedTextureBlend` (since its bcb6733fd: Attila's
   `RS_TERRAIN` and `RS_TERRAIN_depreciated2`, 825 tile blocks; Warhammer III uses those ids for decals and texture blends), unscaled (`ProjectedDecalV4` is BOB's
-  block: two of Attila's kit meshes checked, every vertex on the grid read raw) unscaled. The game draws the raw halfs: in the RenderDoc capture of a battle at Carthage
+  block: two of Attila's kit meshes checked, every vertex on the grid read raw). The game draws the raw halfs: in the RenderDoc capture of a battle at Carthage
   (`D:\renderdoc\rome2_carthage.rdc`, `scripts/re/rd_terrain_pairs.py`), `greek_carthage/medium`'s four draws are the file's blocks
   (the same index counts, 384,084 / 386,067 / 386,064 / 171,750), each vertex placed at world x = 2 x - 1024, z = 1024 - 2 z from its raw
   halfs (16,135 of 16,135 sampled, rpfm's positions = raw x w within the capture's rounding), every one on the 1 m grid and at the tile's
