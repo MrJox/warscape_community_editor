@@ -1,6 +1,6 @@
 //! A unit's part as triangles in the world, on the CPU, as `renderer/skinned.rs` places it on the GPU: what an editor picks with a click
 //! and outlines. LOD 0 only. A weighted mesh (Weighted and Cinematic vertices) is skinned by the instance's palette, two or four bones
-//! (`anim_pose::vertex_weights`), and left out when its part hangs from a bone (the renderer draws only static meshes there); a static
+//! (rpfm_lib's `Vertex::skinning_weights`), and left out when its part hangs from a bone (the renderer draws only static meshes there); a static
 //! mesh (weapons, shields, bosses) is carried by its part's bone or its material's matrix index, its part's offset and its material's
 //! pivot. Collision shapes, ropes and the other formats are left out.
 
@@ -11,8 +11,6 @@ use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_scene::render_scene::SkinnedPart;
-
-use crate::anim_pose::vertex_weights;
 
 /// One mesh block of a part's model.
 #[derive(Clone, Debug, Default)]
@@ -58,7 +56,6 @@ impl PartGeometry {
                 _ => continue,
             };
             let mesh = block.mesh();
-            let two_bones = format == VertexFormat::Weighted;
             let mut b = Block {
                 skinned,
                 bone: *material.i_matrix_index(),
@@ -72,7 +69,7 @@ impl PartGeometry {
                 if skinned {
                     let idx = *v.bone_indices();
                     b.bones.push([idx[0], idx[1], idx[2], idx[3]]);
-                    b.weights.push(vertex_weights(two_bones, (*v.weights()).into()));
+                    b.weights.push(v.skinning_weights(format).into());
                 }
             }
 

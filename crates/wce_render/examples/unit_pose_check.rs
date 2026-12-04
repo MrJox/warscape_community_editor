@@ -20,7 +20,7 @@ use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_formats::anim::{Animation, BoneLocal};
 use wce_foundation::math::{Float3, Float4x4};
-use wce_render::anim_pose::{inverse_binds, vertex_weights};
+use wce_render::anim_pose::inverse_binds;
 
 fn local(t: [f32; 3], q: [f32; 4]) -> Float4x4 {
     let [x, y, z, w] = q;
@@ -85,7 +85,7 @@ fn add_part(pic: &mut Picture, path: &str, f: &Figure, rigid: Option<Float4x4>) 
                 } else if *format == VertexFormat::Static {
                     p
                 } else {
-                    let (idx, w) = (*v.bone_indices(), vertex_weights(*format == VertexFormat::Weighted, (*v.weights()).into()));
+                    let (idx, w) = (*v.bone_indices(), <[f32; 4]>::from(v.skinning_weights(*format)));
                     let mut q = Float3::new(0.0, 0.0, 0.0);
                     for k in 0..4 {
                         if w[k] > 0.0 {

@@ -49,8 +49,7 @@ fn main() {
             for v in mesh.vertices() {
                 let p = v.position();
                 let p = [p.x, p.y, p.z];
-                let two = *block.material().vertex_format() == rpfm_lib::files::rigidmodel::vertices::VertexFormat::Weighted;
-                let w = wce_render::anim_pose::vertex_weights(two, (*v.weights()).into());
+                let w: [f32; 4] = v.skinning_weights(*block.material().vertex_format()).into();
                 let mut q = [0.0f32; 3];
                 for (b, wk) in v.bone_indices().iter().zip(w) {
                     let Some(m) = inst.palette.get(usize::from(*b)) else { continue };
