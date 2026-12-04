@@ -22,7 +22,7 @@ use wce_formats::anim::Animation;
 use wce_formats::xml_doc::XmlDoc;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::settings::{Settings, rpfm_schema_path};
-use wce_render::anim_pose::{inverse_binds, palette, vertex_weights};
+use wce_render::anim_pose::{inverse_binds, palette};
 use wce_render::files::Files;
 use wce_render::gpu_adapter::choose_adapter;
 use wce_render::render_target::RenderTarget;
@@ -134,7 +134,7 @@ fn cpu_vertices(vfs: &Vfs, model: &str, skin: &[Float4x4]) -> Vec<Float3> {
         for v in block.mesh().vertices() {
             let p = v.position();
             let p = Float3::new(p.x, p.y, p.z);
-            let (idx, w) = (*v.bone_indices(), vertex_weights(format == VertexFormat::Weighted, (*v.weights()).into()));
+            let (idx, w) = (*v.bone_indices(), <[f32; 4]>::from(v.skinning_weights(format)));
             let mut q = Float3::new(0.0, 0.0, 0.0);
             for k in 0..4 {
                 if w[k] > 0.0 {
