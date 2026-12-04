@@ -317,7 +317,7 @@ pub(super) fn write_collision(c: &mut Value, polys: &[Vec<[f32; 3]>]) -> Vec<usi
                 o[format!("edge_{}_vertex_1", k + 1)] = json!(a);
                 o[format!("edge_{}_vertex_2", k + 1)] = json!(b);
                 o[format!("face_index_{}", k + 1)] = json!(f);
-                o[format!("zero_{}", k + 1)] = json!(k);
+                o[format!("edge_index_{}", k + 1)] = json!(k);
                 o[format!("across_face_index_{}", k + 1)] = json!(across);
             }
 
