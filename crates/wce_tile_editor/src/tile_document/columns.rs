@@ -125,21 +125,8 @@ fn emitter_effect(key: &str) -> Option<&str> {
     Some(key.splitn(4, '_').nth(3)?.rsplit_once('_')?.0)
 }
 
-/// [`matrix_of`] from a transform's serde form (`tech.rs` still reads the logic file's serde form).
-pub(super) fn transform_of(t: &serde_json::Value) -> Option<Float4x4> {
-    let g = |r: usize, c: usize| t.get(format!("m{r}{c}")).and_then(serde_json::Value::as_f64).map(|v| v as f32);
-    let mut m = Float4x4::IDENTITY;
-    for r in 0..4 {
-        for c in 0..4 {
-            m.m[c][r] = g(r, c)?;
-        }
-    }
-
-    Some(m)
-}
-
 /// A row-vector transform of the logic file (translation in m30..m32) as the editor's column-vector matrix.
-fn matrix_of(t: &Transform4x4) -> Float4x4 {
+pub(super) fn matrix_of(t: &Transform4x4) -> Float4x4 {
     let rows = [
         [t.m00(), t.m01(), t.m02(), t.m03()],
         [t.m10(), t.m11(), t.m12(), t.m13()],
