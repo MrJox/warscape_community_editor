@@ -20,15 +20,16 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::Arc;
 
-use rpfm_lib::files::cs2_parsed::Cs2Parsed;
+use rpfm_lib::files::bmd::common::{Cube, Point2d, Point3d};
+use rpfm_lib::files::cs2_collision::Collision3d;
+use rpfm_lib::files::cs2_parsed::{Cs2Parsed, Destruct};
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
-use serde_json::Value;
 use wce_formats::anim_meta::{MetaEffect, meta_effects};
 use wce_foundation::math::{Float3, Float4x4, dot, translation};
 use wce_foundation::{log, wce_prof};
 use wce_scene::render_scene::{EntityId, LayerId, Overlay, Payload, RenderScene, overlay_colour};
 
-use super::columns::{piece_name, quat_matrix, shown_effect, transform_of};
+use super::columns::{matrix_of, piece_name, quat_matrix, shown_effect};
 use super::view::piece_local;
 use super::{BuildingModel, Tile};
 
@@ -370,48 +371,6 @@ pub(crate) struct TechModel {
     building: Vec<Item>,
 }
 
-fn num(v: &Value) -> f32 {
-    v.as_f64().unwrap_or(0.0) as f32
-}
-
-fn p3(v: &Value) -> Float3 {
-    Float3::new(num(&v["x"]), num(&v["y"]), num(&v["z"]))
-}
-
-fn list(v: &Value) -> &[Value] {
-    v.as_array().map_or(&[][..], Vec::as_slice)
-}
-
-fn matrix(v: &Value) -> Float4x4 {
-    transform_of(v).unwrap_or(Float4x4::IDENTITY)
-}
-
-fn cube(v: &Value) -> Option<(Float3, Float3)> {
-    let (lo, hi) = (
-        Float3::new(num(&v["min_x"]), num(&v["min_y"]), num(&v["min_z"])),
-        Float3::new(num(&v["max_x"]), num(&v["max_y"]), num(&v["max_z"])),
-    );
-    (hi.x >= lo.x && hi.y >= lo.y && hi.z >= lo.z && (hi.x > lo.x || hi.y > lo.y || hi.z > lo.z)).then_some((lo, hi))
-}
-
-/// The edges of a collision mesh's triangles, each once.
-fn mesh_edges(c: &Value) -> Vec<Float3> {
-    let verts: Vec<Float3> = list(&c["vertices"]).iter().map(p3).collect();
-    let (mut seen, mut out) = (HashSet::new(), vec![]);
-    for t in list(&c["triangles"]) {
-        let idx = ["vertex_1", "vertex_2", "vertex_3"].map(|k| t[k].as_i64().filter(|&i| i >= 0 && (i as usize) < verts.len()));
-        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
-            let (Some(i), Some(j)) = (idx[a], idx[b]) else { continue };
-            if seen.insert((i.min(j), i.max(j))) {
-                out.push(verts[i as usize]);
-                out.push(verts[j as usize]);
-            }
-        }
-    }
-
-    out
-}
-
 fn pipe_rgb(kind: &str) -> [f32; 3] {
     if kind.contains("Ladder") || kind.contains("Rope") {
         [0.2, 0.9, 0.85]
@@ -442,20 +401,47 @@ fn ef_rgb(action: &str) -> [f32; 3] {
     }
 }
 
-fn parse_level(d: &Value) -> TechLevel {
-    let mut level = TechLevel { index: d["index"].as_u64().unwrap_or(0) as u32, ..Default::default() };
+fn p3(q: &Point3d) -> Float3 {
+    Float3::new(*q.x(), *q.y(), *q.z())
+}
+
+fn cube(c: &Cube) -> Option<(Float3, Float3)> {
+    let (lo, hi) = (Float3::new(*c.min_x(), *c.min_y(), *c.min_z()), Float3::new(*c.max_x(), *c.max_y(), *c.max_z()));
+    (hi.x >= lo.x && hi.y >= lo.y && hi.z >= lo.z && (hi.x > lo.x || hi.y > lo.y || hi.z > lo.z)).then_some((lo, hi))
+}
+
+/// The edges of a collision mesh's triangles, each once.
+fn mesh_edges(c: &Collision3d) -> Vec<Float3> {
+    let verts: Vec<Float3> = c.vertices().iter().map(p3).collect();
+    let (mut seen, mut out) = (HashSet::new(), vec![]);
+    for t in c.triangles() {
+        let idx = [*t.vertex_1(), *t.vertex_2(), *t.vertex_3()].map(|i| usize::try_from(i).ok().filter(|&i| i < verts.len()));
+        for (a, b) in [(0, 1), (1, 2), (2, 0)] {
+            let (Some(i), Some(j)) = (idx[a], idx[b]) else { continue };
+            if seen.insert((i.min(j), i.max(j))) {
+                out.push(verts[i]);
+                out.push(verts[j]);
+            }
+        }
+    }
+
+    out
+}
+
+fn parse_level(d: &Destruct) -> TechLevel {
+    let mut level = TechLevel { index: *d.index(), ..Default::default() };
     let mut push = |kind: TechKind, rgb: Option<[f32; 3]>, shape: Shape| {
         level.items.push(Item { kind, rgb: rgb.unwrap_or_else(|| kind.info().rgb), shape })
     };
 
-    let hull = mesh_edges(&d["collision_3d"]);
+    let hull = mesh_edges(d.collision_3d());
     if !hull.is_empty() {
         push(TechKind::Collision, None, Shape::Segments(hull));
     }
 
-    for g in list(&d["gates"]) {
-        for k in ["collision_1", "collision_2"] {
-            let edges = mesh_edges(&g[k]);
+    for g in d.gates() {
+        for c in [g.collision_1(), g.collision_2()] {
+            let edges = mesh_edges(c);
             if !edges.is_empty() {
                 push(TechKind::Gates, None, Shape::Segments(edges));
             }
@@ -463,9 +449,9 @@ fn parse_level(d: &Value) -> TechLevel {
     }
 
     let (mut rings, mut platforms, mut plain_outlines) = (vec![], vec![], vec![]);
-    for o in list(&d["collision_outlines"]) {
-        let pts: Vec<Float3> = list(&o["vertices"]["outline"]).iter().map(p3).collect();
-        let name = o["name"].as_str().unwrap_or_default().to_ascii_lowercase();
+    for o in d.collision_outlines() {
+        let pts: Vec<Float3> = o.vertices().outline().iter().map(p3).collect();
+        let name = o.name().to_ascii_lowercase();
         if pts.len() >= 2 && !name.contains("outline") && !name.contains("gate") {
             plain_outlines.push(pts.clone());
         }
@@ -479,76 +465,76 @@ fn parse_level(d: &Value) -> TechLevel {
         }
     }
 
-    for ring in list(&d["footprints"]) {
-        let pts: Vec<Float3> = list(ring).iter().map(|q| Float3::new(num(&q["vertex"]["x"]), 0.05, num(&q["vertex"]["y"]))).collect();
+    for ring in d.footprints() {
+        let pts: Vec<Float3> = ring.iter().map(|q| Float3::new(*q.vertex().x(), 0.05, *q.vertex().y())).collect();
         if pts.len() >= 2 {
             push(TechKind::Footprints, None, Shape::Lines { pts, closed: true });
         }
     }
 
-    for s in list(&d["soft_collisions"]) {
-        let (radius, height) = (num(&s["point_1"]["x"]), num(&s["point_1"]["y"]));
+    for s in d.soft_collisions() {
+        let (radius, height) = (*s.point_1().x(), *s.point_1().y());
         if radius > 0.0 {
-            push(TechKind::SoftCollisions, None, Shape::Circle { at: matrix(&s["transform"]), radius, height });
+            push(TechKind::SoftCollisions, None, Shape::Circle { at: matrix_of(s.transform()), radius, height });
         }
     }
 
-    for p in list(&d["platforms"]) {
-        let pts: Vec<Float3> = list(&p["vertices"]["outline"]).iter().map(p3).collect();
+    for p in d.platforms() {
+        let pts: Vec<Float3> = p.vertices().outline().iter().map(p3).collect();
         if pts.len() < 3 {
             continue;
         }
 
-        let rgb = if p["flag_3"].as_bool() == Some(true) {
+        let rgb = if *p.flag_3() {
             [1.0, 0.6, 0.2]
-        } else if p["flag_2"].as_bool() == Some(true) {
+        } else if *p.flag_2() {
             [0.3, 0.9, 0.4]
         } else {
             [0.3, 0.55, 1.0]
         };
 
-        platforms.push((pts.clone(), p["flag_2"].as_bool() == Some(true)));
+        platforms.push((pts.clone(), *p.flag_2()));
         push(TechKind::Platforms, Some(rgb), Shape::Fill(pts.clone()));
         push(TechKind::Platforms, Some(rgb), Shape::Lines { pts, closed: true });
     }
 
-    for p in list(&d["pipes"]) {
-        let pts: Vec<Float3> = list(&p["line"]["outline"]).iter().map(p3).collect();
+    for p in d.pipes() {
+        let pts: Vec<Float3> = p.line().outline().iter().map(p3).collect();
         if pts.len() >= 2 {
-            push(TechKind::Pipes, Some(pipe_rgb(p["line_type"].as_str().unwrap_or_default())), Shape::Lines { pts, closed: false });
+            push(TechKind::Pipes, Some(pipe_rgb(&format!("{:?}", p.line_type()))), Shape::Lines { pts, closed: false });
         }
     }
 
-    for l in list(&d["ef_lines"]) {
-        let (a, b, dir) = (p3(&l["start"]), p3(&l["end"]), p3(&l["direction"]));
+    for l in d.ef_lines() {
+        let (a, b, dir) = (p3(l.start()), p3(l.end()), p3(l.direction()));
         let mid = (a + b) * 0.5;
-        let action = l["action"].as_str().unwrap_or_default();
-        push(TechKind::EfLines, Some(ef_rgb(action)), Shape::Segments(vec![a, b, mid, mid + dir * 1.5]));
-        if FIRING_ACTIONS.contains(&action) {
+        let action = format!("{:?}", l.action());
+        push(TechKind::EfLines, Some(ef_rgb(&action)), Shape::Segments(vec![a, b, mid, mid + dir * 1.5]));
+        if FIRING_ACTIONS.contains(&action.as_str()) {
             level.firing.push((a, b, dir));
         }
     }
 
-    for l in list(&d["docking_lines"]) {
-        let pt = |v: &Value| Float3::new(num(&v["x"]), 0.2, num(&v["y"]));
-        let (a, b) = (pt(&l["start"]), pt(&l["end"]));
-        let (mid, dir) = ((a + b) * 0.5, Float3::new(num(&l["direction"]["x"]), 0.0, num(&l["direction"]["y"])));
+    for l in d.docking_lines() {
+        let pt = |v: &Point2d| Float3::new(*v.x(), 0.2, *v.y());
+        let (a, b) = (pt(l.start()), pt(l.end()));
+        let (mid, dir) = ((a + b) * 0.5, Float3::new(*l.direction().x(), 0.0, *l.direction().y()));
         push(TechKind::DockingLines, None, Shape::Segments(vec![a, b, mid, mid + dir * 1.5]));
     }
 
-    for e in list(&d["arrow_emitters"]) {
-        push(TechKind::ArrowEmitters, None, Shape::Axes(matrix(&e["transform"]), 1.5));
+    for e in d.arrow_emitters() {
+        push(TechKind::ArrowEmitters, None, Shape::Axes(matrix_of(e.transform()), 1.5));
     }
 
-    for v in list(&d["action_vfx"]).iter().chain(list(&d["action_vfx_attachments"])) {
-        push(TechKind::ActionVfx, None, Shape::Axes(matrix(&v["matrix_1"]), 1.2));
+    for v in d.action_vfx().iter().chain(d.action_vfx_attachments()) {
+        push(TechKind::ActionVfx, None, Shape::Axes(matrix_of(v.matrix_1()), 1.2));
     }
 
-    for f in list(&d["file_refs"]) {
-        push(TechKind::FileRefs, None, Shape::Axes(matrix(&f["transform"]), 2.0));
+    for f in d.file_refs() {
+        push(TechKind::FileRefs, None, Shape::Axes(matrix_of(f.transform()), 2.0));
     }
 
-    if let Some((lo, hi)) = cube(&d["bounding_box"]) {
+    if let Some((lo, hi)) = cube(d.bounding_box()) {
         push(TechKind::Bounds, Some([0.55, 0.55, 0.6]), Shape::Box(lo, hi));
         if rings.is_empty() {
             rings.push(vec![
@@ -568,35 +554,23 @@ fn parse_level(d: &Value) -> TechLevel {
 
 fn parse(bytes: &[u8]) -> Result<TechModel, String> {
     let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).map_err(|e| e.to_string())?;
-    let v = serde_json::to_value(&parsed).map_err(|e| e.to_string())?;
     let mut model = TechModel::default();
-    if let Some((lo, hi)) = cube(&v["bounding_box"]) {
+    if let Some((lo, hi)) = cube(parsed.bounding_box()) {
         model.building.push(Item { kind: TechKind::Bounds, rgb: [1.0, 1.0, 1.0], shape: Shape::Box(lo, hi) });
     }
 
-    let flag = &v["ui_flag"];
-    if flag["transform"].is_object() {
-        let at = matrix(&flag["transform"]);
-        let rgb = TechKind::Flag.info().rgb;
-        model.building.push(Item { kind: TechKind::Flag, rgb, shape: Shape::Axes(at, 1.5) });
-        let pole = [Float3::new(0.0, 0.0, 0.0), Float3::new(0.0, 6.0, 0.0)];
-        model.building.push(Item {
-            kind: TechKind::Flag,
-            rgb,
-            shape: Shape::Segments(pole.iter().map(|&p| at.transform_point(p)).collect()),
-        });
-        let cloth = [Float3::new(0.0, 6.0, 0.0), Float3::new(0.0, 4.5, 0.0), Float3::new(2.5, 5.25, 0.0)].map(|p| at.transform_point(p));
-        model.building.push(Item { kind: TechKind::Flag, rgb, shape: Shape::Lines { pts: cloth.to_vec(), closed: true } });
-    }
+    let at = matrix_of(parsed.ui_flag().transform());
+    let rgb = TechKind::Flag.info().rgb;
+    model.building.push(Item { kind: TechKind::Flag, rgb, shape: Shape::Axes(at, 1.5) });
+    let pole = [Float3::new(0.0, 0.0, 0.0), Float3::new(0.0, 6.0, 0.0)];
+    model.building.push(Item { kind: TechKind::Flag, rgb, shape: Shape::Segments(pole.iter().map(|&p| at.transform_point(p)).collect()) });
+    let cloth = [Float3::new(0.0, 6.0, 0.0), Float3::new(0.0, 4.5, 0.0), Float3::new(2.5, 5.25, 0.0)].map(|p| at.transform_point(p));
+    model.building.push(Item { kind: TechKind::Flag, rgb, shape: Shape::Lines { pts: cloth.to_vec(), closed: true } });
 
-    for p in list(&v["pieces"]) {
-        let mut levels: Vec<TechLevel> = list(&p["destructs"]).iter().map(parse_level).collect();
+    for p in parsed.pieces() {
+        let mut levels: Vec<TechLevel> = p.destructs().iter().map(parse_level).collect();
         levels.sort_by_key(|l| l.index);
-        model.pieces.push(TechPiece {
-            name: p["name"].as_str().unwrap_or_default().to_lowercase(),
-            local: matrix(&p["node_transform"]),
-            levels,
-        });
+        model.pieces.push(TechPiece { name: p.name().to_lowercase(), local: matrix_of(p.node_transform()), levels });
     }
 
     Ok(model)

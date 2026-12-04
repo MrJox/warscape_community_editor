@@ -9,9 +9,9 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::Arc;
 
+use rpfm_lib::files::bmd::common::{Matrix, Transform4x4};
 use rpfm_lib::files::cs2_parsed::Cs2Parsed;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
-use serde_json::Value;
 use wce_foundation::math::Double3;
 use wce_siege::{Capture, Input, Layout, P, WallPiece};
 use wce_tile::ted_scene::TedScene;
@@ -61,16 +61,14 @@ pub struct LogicSummary {
 /// A logic file summed up; `None` when it doesn't read.
 pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
     let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).ok()?;
-    let v = serde_json::to_value(&parsed).ok()?;
-    let f = |x: &Value| x.as_f64().unwrap_or(0.0);
-    let bb = &v["bounding_box"];
+    let f = |x: f32| f64::from(x);
     let mut out = LogicSummary::default();
-    let (mut orange, mut outlines) = (vec![], vec![]);
+    let (mut footprints, mut outlines) = (vec![], vec![]);
 
     // Platforms on top: (mean y, their points).
     let mut tops: Vec<(f64, Vec<[f64; 3]>)> = vec![];
-    for piece in v["pieces"].as_array().into_iter().flatten() {
-        let m = piece_matrix(&piece["node_transform"]);
+    for piece in parsed.pieces() {
+        let m = matrix_rows(piece.node_transform());
         let at = |x: f64, y: f64, z: f64| -> [f64; 3] {
             [
                 x * m[0][0] + y * m[1][0] + z * m[2][0] + m[3][0],
@@ -78,30 +76,28 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
                 x * m[0][2] + y * m[1][2] + z * m[2][2] + m[3][2],
             ]
         };
-        let ds = piece["destructs"].as_array().map_or(&[][..], Vec::as_slice);
-        let Some(d) = ds.iter().find(|d| d["index"].as_u64() == Some(0)).or(ds.first()) else { continue };
-        for ring in d["footprints"].as_array().into_iter().flatten() {
+        let ds = piece.destructs();
+        let Some(d) = ds.iter().find(|d| *d.index() == 0).or(ds.first()) else { continue };
+        for ring in d.footprints() {
             let r: Vec<P> = ring
-                .as_array()
-                .into_iter()
-                .flatten()
+                .iter()
                 .map(|q| {
-                    let p = at(f(&q["vertex"]["x"]), 0.0, f(&q["vertex"]["y"]));
+                    let p = at(f(*q.vertex().x()), 0.0, f(*q.vertex().y()));
                     [p[0], p[2]]
                 })
                 .collect();
             if r.len() >= 3 {
-                orange.push(r);
+                footprints.push(r);
             }
         }
 
-        for o in d["collision_outlines"].as_array().into_iter().flatten() {
-            let r: Vec<P> = o["vertices"]["outline"]
-                .as_array()
-                .into_iter()
-                .flatten()
+        for o in d.collision_outlines() {
+            let r: Vec<P> = o
+                .vertices()
+                .outline()
+                .iter()
                 .map(|q| {
-                    let p = at(f(&q["x"]), f(&q["y"]), f(&q["z"]));
+                    let p = at(f(*q.x()), f(*q.y()), f(*q.z()));
                     [p[0], p[2]]
                 })
                 .collect();
@@ -110,11 +106,10 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
             }
         }
 
-        let c3 = &d["collision_3d"];
-        let verts: Vec<[f64; 3]> =
-            c3["vertices"].as_array().into_iter().flatten().map(|q| at(f(&q["x"]), f(&q["y"]), f(&q["z"]))).collect();
-        for t in c3["triangles"].as_array().into_iter().flatten() {
-            let idx = ["vertex_1", "vertex_2", "vertex_3"].map(|k| t[k].as_u64().map(|i| i as usize).filter(|&i| i < verts.len()));
+        let c3 = d.collision_3d();
+        let verts: Vec<[f64; 3]> = c3.vertices().iter().map(|q| at(f(*q.x()), f(*q.y()), f(*q.z()))).collect();
+        for t in c3.triangles() {
+            let idx = [*t.vertex_1(), *t.vertex_2(), *t.vertex_3()].map(|i| usize::try_from(i).ok().filter(|&i| i < verts.len()));
             let [Some(a), Some(b), Some(c)] = idx else { continue };
             let [a, b, c] = [verts[a], verts[b], verts[c]];
             if a[1].max(b[1]).max(c[1]) >= 1.5 {
@@ -122,18 +117,20 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
             }
         }
 
-        out.gate |= d["gates"].as_array().is_some_and(|g| !g.is_empty());
-        out.fort |= d["ef_lines"].as_array().into_iter().flatten().any(|l| {
-            let a = l["action"].as_str().unwrap_or_default();
-            a.starts_with("Crenel") || a == "HighWall" || a == "LowWall"
+        out.gate |= !d.gates().is_empty();
+        out.fort |= d.ef_lines().iter().any(|l| {
+            use rpfm_lib::files::cs2_parsed::EFLineType as T;
+            matches!(
+                l.action(),
+                T::CrenelLeftOuter | T::CrenelLeftInner | T::CrenelRightInner | T::CrenelRightOuter | T::HighWall | T::LowWall
+            )
         });
-        for p in d["platforms"].as_array().into_iter().flatten() {
-            if f(&p["normal"]["y"]) < 0.8 {
+        for p in d.platforms() {
+            if f(*p.normal().y()) < 0.8 {
                 continue;
             }
 
-            let pts: Vec<[f64; 3]> =
-                p["vertices"]["outline"].as_array().into_iter().flatten().map(|q| at(f(&q["x"]), f(&q["y"]), f(&q["z"]))).collect();
+            let pts: Vec<[f64; 3]> = p.vertices().outline().iter().map(|q| at(f(*q.x()), f(*q.y()), f(*q.z()))).collect();
             if pts.len() >= 3 {
                 let y = pts.iter().map(|q| q[1]).sum::<f64>() / pts.len() as f64;
                 if y >= 3.0 {
@@ -146,29 +143,22 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
     }
 
     out.hard = outlines;
-    out.footprint = orange;
+    out.footprint = footprints;
 
     let top = tops.iter().map(|t| t.0).fold(f64::MIN, f64::max);
     let (z0, z1) =
         tops.iter().filter(|t| t.0 >= top - 1.0).flat_map(|t| &t.1).fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q[2]), b.max(q[2])));
     let z = if top >= 3.0 && z1 >= z0 { (z0 + z1) / 2.0 } else { 0.0 };
-    out.ends = (f(&bb["min_x"]), f(&bb["max_x"]), z);
+    let bb = parsed.bounding_box();
+    out.ends = (f(*bb.min_x()), f(*bb.max_x()), z);
 
     Some(out)
 }
 
-/// A piece's `node_transform` (row vectors, translation in row 3); the identity when there is none.
-fn piece_matrix(t: &Value) -> [[f64; 3]; 4] {
-    let mut m = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [0.0, 0.0, 0.0]];
-    for (r, row) in m.iter_mut().enumerate() {
-        for (c, x) in row.iter_mut().enumerate() {
-            if let Some(v) = t.get(format!("m{r}{c}")).and_then(Value::as_f64) {
-                *x = v;
-            }
-        }
-    }
-
-    m
+/// A transform's rows (row vectors, translation in row 3) as f64.
+fn matrix_rows(t: &Transform4x4) -> [[f64; 3]; 4] {
+    [[t.m00(), t.m01(), t.m02()], [t.m10(), t.m11(), t.m12()], [t.m20(), t.m21(), t.m22()], [t.m30(), t.m31(), t.m32()]]
+        .map(|r| r.map(f64::from))
 }
 
 /// The bounding box of points.
