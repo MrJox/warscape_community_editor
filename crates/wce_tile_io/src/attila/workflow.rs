@@ -277,25 +277,8 @@ fn merge_entry(old: &[u8], fresh: &[u8], variation: &str) -> Option<Vec<u8>> {
 ///
 /// An entry or the settings don't read.
 pub fn merge_entries(base: &TileDatabase, settings: &str, entries: &[&str]) -> Result<TileDatabase, String> {
-    // Only the tiles and tile sets are taken: an attribute rpfm wants that the kit's settings lack (the campaign kit's has no
-    // `campaign_sea_transparency_scale`) is given 0.
-    let mut settings = settings.to_owned();
-    let mut tries = 0;
-    let built = loop {
-        match TileDatabase::from_assembly_kit(&settings, entries, None, false) {
-            Ok(db) => break db,
-            Err(e) => {
-                let text = e.to_string();
-                let missing = text
-                    .split_once("missing attribute '")
-                    .and_then(|(_, r)| r.split_once("' on <"))
-                    .and_then(|(a, r)| Some((a.to_owned(), r.split_once('>')?.0.to_owned())));
-                let Some((attr, element)) = missing.filter(|_| tries < 64) else { return Err(text) };
-                tries += 1;
-                settings = with_attribute(&settings, &element, &attr);
-            }
-        }
-    };
+    // Only the tiles and tile sets are taken (the campaign kits' settings are older versions, which rpfm_lib reads since d22c360b9).
+    let built = TileDatabase::from_assembly_kit(settings, entries, None, false).map_err(|e| e.to_string())?;
     let mut out = base.clone();
     for set in built.tile_sets() {
         if !out.tile_sets().iter().any(|s| s.name().eq_ignore_ascii_case(set.name())) {
@@ -316,27 +299,6 @@ pub fn merge_entries(base: &TileDatabase, settings: &str, entries: &[&str]) -> R
     }
 
     Ok(out)
-}
-
-/// Every `<element ...>` of an XML text that lacks `attr` gets `attr="0"`.
-fn with_attribute(xml: &str, element: &str, attr: &str) -> String {
-    let open = format!("<{element}");
-    let mut out = String::with_capacity(xml.len());
-    let mut rest = xml;
-    while let Some(at) = rest.find(&open) {
-        let after = &rest[at + open.len()..];
-        out.push_str(&rest[..at + open.len()]);
-        let is_element = after.starts_with([' ', '>', '/', '\t', '\r', '\n']);
-        let tag_end = after.find('>').unwrap_or(after.len());
-        if is_element && !after[..tag_end].contains(&format!("{attr}=")) {
-            out.push_str(&format!(" {attr}=\"0\""));
-        }
-
-        rest = after;
-    }
-
-    out.push_str(rest);
-    out
 }
 
 /// Compiles a project (a variation folder under a `raw_data` tree with its entry, the workspace's or a kit's) into an exported tile under
@@ -875,12 +837,6 @@ mod tests {
         let fresh = entry(("-20.000000", "26.000000"), ("-20.000000", "26.798322"), " x='1'");
         let merged = merge_entry(old.as_bytes(), fresh.as_bytes(), "2x2_AB").expect("merged");
         assert_eq!(String::from_utf8(merged).unwrap(), entry(("-20.000000", "25.958466"), ("-20.000000", "26.798322"), " x='1'"));
-    }
-
-    #[test]
-    fn missing_attributes_are_added_to_every_element() {
-        let xml = "<A><B x=\"1\"/><B/><BC/><B y=\"0\">t</B></A>";
-        assert_eq!(with_attribute(xml, "B", "y"), "<A><B y=\"0\" x=\"1\"/><B y=\"0\"/><BC/><B y=\"0\">t</B></A>");
     }
 
     #[test]
