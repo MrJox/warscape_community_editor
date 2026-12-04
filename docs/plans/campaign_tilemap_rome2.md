@@ -274,7 +274,9 @@ reader).
   by more than 1 m on average, and rasterises a mesh that spans half the height map's grid at half its spacing (Rome 2's: 576 x 736
   samples at spacing 8, the mesh 2304 x 2944; at 8 the mountain went into a quarter of the tile). The decompiled tiles carry a stamp
   (`.wce_decompile`): older ones are made again. Against the game's terrain depth at A (136 points around the ridge): mean difference
-  0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed).
+  0.23 -> 0.08 world units, worst 1.18 -> 0.82 (the rest at the coast, the game's sea bed). Narrowed 2026-12-04: also more than
+  0.5 % of the covered samples left at 0 off the mesh (the same 349 campaign tiles), since the rule had caught the big battle cities,
+  whose meshes lie 1 % off their complete height maps (docs/formats/rome2_tiles.md, "Heights"); the mesh is read from all its blocks.
 - **Camera's tilt and distance (2026-12-03):** with the game's limits on, the Total War camera ties its tilt to its height on Rome 2
   (`MapFacts::campaign_camera_coupled`, `Lens::campaign_coupled`): the height above the ground decides the zoom fraction f, the
   distance 68 + f (8 - 68) and the tilt 1.421 + f (0.421 - 1.421) below the horizon (fn 0x107979f0). At F1's height (26.8) it gives

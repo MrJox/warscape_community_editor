@@ -5,10 +5,10 @@
 
 use rpfm_lib::files::rigidmodel::RigidModel;
 
-/// The heights of the mesh's first LOD and block on a grid of `w` x `h` samples `spacing` apart (the height map's), row j at mesh z = j *
-/// spacing, or at (h - j) * spacing when `flip` (the mesh's z runs from the tile's far edge, as its markers': the height map's row j is at
-/// h - j, `lakes/22x32_rauros`' mesh covers 669 of its 682 cells as its mask has them so, 511 the other way); None where no triangle covers a
-/// sample (the mask's left-out squares). None when the model has no such block.
+/// The heights of the mesh's ground (`ground_triangles`: its first LOD's terrain blocks) on a grid of `w` x `h` samples `spacing` apart
+/// (the height map's), row j at mesh z = j * spacing, or at (h - j) * spacing when `flip` (the mesh's z runs from the tile's far edge, as
+/// its markers': the height map's row j is at h - j, `lakes/22x32_rauros`' mesh covers 669 of its 682 cells as its mask has them so, 511
+/// the other way); None where no triangle covers a sample (the mask's left-out squares). None when the model has no block.
 ///
 /// The meshes hold long triangles fanning from a few vertices across the tile (Rauros' 943, Thrones' `vik_snowdonia_01` alike): not
 /// ground the game shows (over Rauros' lake they lie at the land's height; taking the lowest of every triangle, Snowdonia's plateau sank
@@ -22,11 +22,7 @@ const LONGEST_EDGE: f64 = 512.0;
 const FILL_PASSES: usize = 64;
 
 pub fn mesh_heights(model: &RigidModel, w: u32, h: u32, spacing: f64, flip: bool) -> Option<Vec<Option<f32>>> {
-    let block = model.lods().first()?.mesh_blocks().first()?;
-    let mesh = block.mesh();
-    let verts: Vec<[f64; 3]> =
-        mesh.vertices().iter().map(|v| v.position()).map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)]).collect();
-    let idx: Vec<usize> = mesh.indices().iter().map(|&i| i as usize).collect();
+    let (verts, idx) = ground_triangles(model)?;
     let (w, h) = (w as usize, h as usize);
     let mut out = vec![None; w * h];
     let s = spacing.max(1e-9);
@@ -108,6 +104,26 @@ pub fn mesh_heights(model: &RigidModel, w: u32, h: u32, spacing: f64, flip: bool
 
     fill_from_neighbours(&mut out, w, h, FILL_PASSES);
     Some(out)
+}
+
+/// The ground's vertices (x, height, z) and triangles (indices into them): every block of the first LOD with its first block's material.
+/// A big mesh is split into blocks of at most 65,000 vertices, each a strip of the tile (Rome 2's `roman_city_rome_8x8/medium`:
+/// `TerrainBase0` to `TerrainBase5`, its first block only the 290 m at the far edge, then a `RiverOutfield` block, not ground). None when
+/// the model has no block.
+fn ground_triangles(model: &RigidModel) -> Option<(Vec<[f64; 3]>, Vec<usize>)> {
+    let blocks = model.lods().first()?.mesh_blocks();
+    let ground = *blocks.first()?.mesh().material_type();
+    let (mut verts, mut idx) = (vec![], vec![]);
+    for block in blocks.iter().filter(|b| *b.mesh().material_type() == ground) {
+        let mesh = block.mesh();
+        let base = verts.len();
+        verts.extend(mesh.vertices().iter().map(|v| v.position()).map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)]));
+        // An index past its block's vertices leaves its triangle out (as `verts.get` did for one block), not into the next block.
+        let n = mesh.vertices().len();
+        idx.extend(mesh.indices().iter().map(|&i| if (i as usize) < n { base + i as usize } else { usize::MAX }));
+    }
+
+    Some((verts, idx))
 }
 
 /// Fills the samples with none next to ones with a value, a layer at a time (each the mean of its neighbours with one), `passes` layers.

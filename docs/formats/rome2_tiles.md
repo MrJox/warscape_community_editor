@@ -38,6 +38,14 @@ as rpfm's `TileDatabase`, which the decompiler and the editor read, and writes a
   (`group<n>`) to `_settings.xml`.
 - The workspace of a decompiled tile gets the settings in the kit's format (`rome2::kit_settings`), the tile's entry as the kit
   writes it, like an Attila tile.
+- Heights (2026-12-04): a big tile's `mesh.rigid_model_v2` is split into `RsTerrain` blocks of at most 65,000 vertices, each a strip
+  across the tile (`settlement_roman_cities/roman_city_rome_8x8/medium`: `TerrainBase0` .. `TerrainBase5`, the first only the 290 m at
+  the far edge, then a `RiverOutfield` block). The big battle tiles' meshes lie about 1 % off their height maps' grid (that tile: the
+  mesh's features 2 m from the height map's near one corner, 11 m near the opposite one; `roman_city_a/large`, `roman_city_rome_8x8/large`
+  alike), 1.7 to 2.3 m off on average, while their buildings stand on the height map (13,200 buildings: median 3 cm off it, 0.44 m
+  off the mesh). The decompile keeps such a height map: it takes the mesh's heights (from all its terrain blocks) only for a height map
+  left at 0 under the mesh (`decompile::UNSET_UNDER_MESH`, the campaign mountains: 1.07 % to 54 % of the samples). Not traced: how the
+  game places the mesh against the height map.
 
 ## The tile folders
 
