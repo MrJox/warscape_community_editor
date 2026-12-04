@@ -1,5 +1,7 @@
 //! A piece's ends (`ends`): the end caps of its logic, paired across the piece.
 
+use rpfm_lib::files::cs2_parsed::Piece;
+
 use super::*;
 
 /// One end of a fort piece where another joins it: the middle of the joint (the outer side of the end's cap platform, piece frame), the
@@ -22,36 +24,31 @@ pub struct PieceEnd {
 ///
 /// The file doesn't read.
 pub fn ends(bytes: &[u8]) -> Result<Vec<PieceEnd>, String> {
-    let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("cs2.parsed: {e}"))?;
-    let v = serde_json::to_value(&parsed).map_err(|e| e.to_string())?;
-    let pt =
-        |p: &Value| [p["x"].as_f64().unwrap_or(0.0) as f32, p["y"].as_f64().unwrap_or(0.0) as f32, p["z"].as_f64().unwrap_or(0.0) as f32];
+    let v = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("cs2.parsed: {e}"))?;
     // The intact level: index 0 (a piece's levels are not always listed in order).
-    let level0 = |piece: &Value| {
-        let levels = piece["destructs"].as_array().cloned().unwrap_or_default();
-        levels.iter().find(|d| d["index"].as_u64() == Some(0)).or(levels.first()).cloned().unwrap_or(Value::Null)
-    };
-    let platforms = |level: &Value| -> Vec<Vec<[f32; 3]>> {
-        level["platforms"].as_array().map_or(vec![], |ps| {
-            ps.iter().map(|p| p["vertices"]["outline"].as_array().map_or(vec![], |o| o.iter().map(pt).collect())).collect()
-        })
+    fn level0(piece: &Piece) -> Option<&Destruct> {
+        let levels = piece.destructs();
+        levels.iter().find(|d| *d.index() == 0).or(levels.first())
+    }
+    let platforms = |level: Option<&Destruct>| -> Vec<Vec<[f32; 3]>> {
+        level.map_or(vec![], |d| d.platforms().iter().map(|p| outline(p.vertices())).collect())
     };
 
-    let pieces = v["pieces"].as_array().cloned().unwrap_or_default();
+    let pieces = v.pieces();
     let Some(main) = pieces.first() else { return Ok(vec![]) };
-    let body: Vec<[f32; 3]> = platforms(&level0(main)).into_iter().flatten().collect();
+    let body: Vec<[f32; 3]> = platforms(level0(main)).into_iter().flatten().collect();
     if body.is_empty() {
         return Ok(vec![]);
     }
 
     let centre = body.iter().fold([0.0f32; 2], |c, p| [c[0] + p[0], c[1] + p[2]]).map(|c| c / body.len() as f32);
     let flat: Vec<[f32; 2]> = body.iter().map(|p| [p[0], p[2]]).collect();
-    let edges = platforms(&level0(main))
+    let edges = platforms(level0(main))
         .iter()
         .flat_map(|r| (0..r.len()).map(|i| ([r[i][0], r[i][2]], [r[(i + 1) % r.len()][0], r[(i + 1) % r.len()][2]])).collect::<Vec<_>>())
         .collect::<Vec<_>>();
     // Every platform's corners (the caps' too): what a joint's line has on one side.
-    let caps = pieces.iter().skip(1).flat_map(|piece| platforms(&level0(piece))).collect::<Vec<_>>();
+    let caps = pieces.iter().skip(1).flat_map(|piece| platforms(level0(piece))).collect::<Vec<_>>();
     let all = flat.iter().copied().chain(caps.iter().flatten().map(|p| [p[0], p[2]])).collect::<Vec<_>>();
     // A piece with two caps (a wall piece: a straight, a corner, a joiner): the pair of joints, one a side of each cap on the piece's
     // boundary, the farthest apart that does not turn back on itself. Every wrong pair of the game's and TDD's pieces is shorter (a 45
@@ -96,7 +93,7 @@ pub fn ends(bytes: &[u8]) -> Result<Vec<PieceEnd>, String> {
 
     let mut out = vec![];
     for piece in pieces.iter().skip(1) {
-        for cap in platforms(&level0(piece)).into_iter().filter(|c| c.len() == 4) {
+        for cap in platforms(level0(piece)).into_iter().filter(|c| c.len() == 4) {
             out.extend(cap_end(&cap, centre, &flat, &edges, &all, None));
         }
     }

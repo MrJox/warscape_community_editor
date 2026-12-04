@@ -6,25 +6,22 @@ use super::*;
 /// an edge gives the same point to both triangles on it (worked out from the edge's ends in one order), so the hull stays closed. Under
 /// each `sinks` stair (its x range, the heights lowered) inside `sink_z`, the hull goes down by `SINK` from `SINK_IN` in from its ends.
 pub(super) fn collision_polygons(
-    c: &Value,
+    c: &Collision3d,
     warp: &dyn Warp,
     cuts: &Cuts,
     planes: &[[f32; 3]],
     sinks: &[((f32, f32), (f32, f32))],
     sink_z: Option<(f32, f32)>,
 ) -> Vec<(usize, Vec<[f32; 3]>)> {
-    let verts = c["vertices"].as_array().map(|a| a.iter().map(p3).collect::<Vec<_>>()).unwrap_or_default();
-    let tris = c["triangles"]
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|t| {
-                    let i = |k: &str| t[k].as_u64().map(|v| v as usize).filter(|&v| v < verts.len());
-                    Some([verts[i("vertex_1")?], verts[i("vertex_2")?], verts[i("vertex_3")?]])
-                })
-                .collect::<Vec<_>>()
+    let verts = c.vertices().iter().map(p3).collect::<Vec<_>>();
+    let tris = c
+        .triangles()
+        .iter()
+        .filter_map(|t| {
+            let i = |v: i32| usize::try_from(v).ok().filter(|&v| v < verts.len());
+            Some([verts[i(*t.vertex_1())?], verts[i(*t.vertex_2())?], verts[i(*t.vertex_3())?]])
         })
-        .unwrap_or_default();
+        .collect::<Vec<_>>();
     if tris.is_empty() {
         return vec![];
     }
@@ -260,7 +257,7 @@ pub(super) const HULL_WELD: f32 = 0.006;
 
 /// A collision hull written from polygons (triangle fans; degenerate triangles left out): its vertices shared (within `HULL_WELD`), every triangle's edges and the triangles across them (-1 on an open edge), as the game's files have them. Per triangle
 /// written, the polygon it is part of.
-pub(super) fn write_collision(c: &mut Value, polys: &[Vec<[f32; 3]>]) -> Vec<usize> {
+pub(super) fn write_collision(c: &mut Collision3d, polys: &[Vec<[f32; 3]>]) -> Vec<usize> {
     // One point for points within `HULL_WELD` (a cut along a hull's own end left cracks of a few millimetres): the first met stands for
     // them, found through the cells around.
     let cell = |p: [f32; 3]| p.map(|v| (v / (2.0 * HULL_WELD)).floor() as i64);
@@ -310,42 +307,51 @@ pub(super) fn write_collision(c: &mut Value, polys: &[Vec<[f32; 3]>]) -> Vec<usi
         .iter()
         .enumerate()
         .map(|(f, t)| {
-            let mut o = json!({ "face_index": f, "padding": 0, "vertex_1": t[0], "vertex_2": t[1], "vertex_3": t[2], "zero_4": 0 });
-            for k in 0..3 {
+            let mut o = CollisionTriangle::default();
+            o.set_face_index(f as i32);
+            o.set_padding(0);
+            o.set_vertex_1(t[0] as i32);
+            o.set_vertex_2(t[1] as i32);
+            o.set_vertex_3(t[2] as i32);
+            o.set_zero_4(0);
+            let edge = |k: usize| {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
-                let across = edges.get(&(a.min(b), a.max(b))).and_then(|fs| fs.iter().find(|&&g| g != f)).map_or(-1, |&g| g as i64);
-                o[format!("edge_{}_vertex_1", k + 1)] = json!(a);
-                o[format!("edge_{}_vertex_2", k + 1)] = json!(b);
-                o[format!("face_index_{}", k + 1)] = json!(f);
-                o[format!("edge_index_{}", k + 1)] = json!(k);
-                o[format!("across_face_index_{}", k + 1)] = json!(across);
-            }
-
+                let across = edges.get(&(a.min(b), a.max(b))).and_then(|fs| fs.iter().find(|&&g| g != f)).map_or(-1, |&g| g as i32);
+                (a as i32, b as i32, f as i32, k as i32, across)
+            };
+            let (a, b, face, index, across) = edge(0);
+            o.set_edge_1_vertex_1(a).set_edge_1_vertex_2(b).set_face_index_1(face).set_edge_index_1(index).set_across_face_index_1(across);
+            let (a, b, face, index, across) = edge(1);
+            o.set_edge_2_vertex_1(a).set_edge_2_vertex_2(b).set_face_index_2(face).set_edge_index_2(index).set_across_face_index_2(across);
+            let (a, b, face, index, across) = edge(2);
+            o.set_edge_3_vertex_1(a).set_edge_3_vertex_2(b).set_face_index_3(face).set_edge_index_3(index).set_across_face_index_3(across);
             o
         })
         .collect::<Vec<_>>();
 
     // The box: kept empty when the game's is (a hull's box is all zero in the files seen), else around the hull.
-    let empty = ["min_x", "min_y", "min_z", "max_x", "max_y", "max_z"].iter().all(|k| c["bounding_box"][*k].as_f64().unwrap_or(0.0) == 0.0);
+    let b = c.bounding_box();
+    let empty = [b.min_x(), b.min_y(), b.min_z(), b.max_x(), b.max_y(), b.max_z()].iter().all(|&&v| v == 0.0);
     if !empty && !verts.is_empty() {
         let (lo, hi) = verts.iter().fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| {
             ([lo[0].min(p[0]), lo[1].min(p[1]), lo[2].min(p[2])], [hi[0].max(p[0]), hi[1].max(p[1]), hi[2].max(p[2])])
         });
-        c["bounding_box"] = json!({ "min_x": lo[0], "min_y": lo[1], "min_z": lo[2], "max_x": hi[0], "max_y": hi[1], "max_z": hi[2] });
+        let b = c.bounding_box_mut();
+        b.set_min_x(lo[0]).set_min_y(lo[1]).set_min_z(lo[2]).set_max_x(hi[0]).set_max_y(hi[1]).set_max_z(hi[2]);
     }
 
-    c["vertices"] = Value::Array(verts.into_iter().map(point3).collect());
-    c["triangles"] = Value::Array(triangles);
+    c.set_vertices(verts.into_iter().map(point3).collect());
+    c.set_triangles(triangles);
     from
 }
 
 /// A box (`min_x` .. `max_z`) grown to hold these points.
-pub(super) fn grow_box(b: &mut Value, pts: &[[f32; 3]]) {
-    for (i, (lo, hi)) in [("min_x", "max_x"), ("min_y", "max_y"), ("min_z", "max_z")].into_iter().enumerate() {
-        let (a, z) = pts
-            .iter()
-            .fold((b[lo].as_f64().unwrap_or(0.0) as f32, b[hi].as_f64().unwrap_or(0.0) as f32), |(a, z), p| (a.min(p[i]), z.max(p[i])));
-        b[lo] = json!(a);
-        b[hi] = json!(z);
-    }
+pub(super) fn grow_box(b: &mut Cube, pts: &[[f32; 3]]) {
+    let range = |i: usize, lo: f32, hi: f32| pts.iter().fold((lo, hi), |(a, z), p| (a.min(p[i]), z.max(p[i])));
+    let (a, z) = range(0, *b.min_x(), *b.max_x());
+    b.set_min_x(a).set_max_x(z);
+    let (a, z) = range(1, *b.min_y(), *b.max_y());
+    b.set_min_y(a).set_max_y(z);
+    let (a, z) = range(2, *b.min_z(), *b.max_z());
+    b.set_min_z(a).set_max_z(z);
 }

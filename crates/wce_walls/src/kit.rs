@@ -13,8 +13,8 @@
 use std::io::Cursor;
 
 use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::cs2_parsed::Cs2Parsed;
-use serde_json::Value;
+use rpfm_lib::files::bmd::common::Point3d;
+use rpfm_lib::files::cs2_parsed::{Cs2Parsed, Destruct, Piece, Platform};
 
 use crate::logic::PieceEnd;
 
@@ -282,21 +282,7 @@ pub struct JointEdge {
 #[must_use]
 pub fn joint_edges(bytes: &[u8], joints: &[PieceEnd]) -> Vec<Vec<JointEdge>> {
     let Ok(v) = parsed(bytes) else { return vec![vec![]; joints.len()] };
-    let rings = v["pieces"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|piece| {
-            level0(piece)["platforms"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .iter()
-                .map(|p| p["vertices"]["outline"].as_array().cloned().unwrap_or_default().iter().map(point).collect::<Vec<_>>())
-                .collect::<Vec<_>>()
-        })
-        .filter(|r| r.len() >= 3)
-        .collect::<Vec<_>>();
+    let rings = v.pieces().iter().flat_map(|piece| platforms_of(level0(piece)).map(corners)).filter(|r| r.len() >= 3).collect::<Vec<_>>();
     joints
         .iter()
         .map(|j| {
@@ -344,18 +330,28 @@ pub fn joints(bytes: &[u8]) -> Vec<PieceEnd> {
     }
 }
 
-fn parsed(bytes: &[u8]) -> Result<Value, String> {
-    let p = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("cs2.parsed: {e}"))?;
-    serde_json::to_value(&p).map_err(|e| e.to_string())
+fn parsed(bytes: &[u8]) -> Result<Cs2Parsed, String> {
+    Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("cs2.parsed: {e}"))
 }
 
-fn level0(piece: &Value) -> Value {
-    let levels = piece["destructs"].as_array().cloned().unwrap_or_default();
-    levels.iter().find(|d| d["index"].as_u64() == Some(0)).or(levels.first()).cloned().unwrap_or(Value::Null)
+/// A piece's intact level: index 0, else its first.
+fn level0(piece: &Piece) -> Option<&Destruct> {
+    let levels = piece.destructs();
+    levels.iter().find(|d| *d.index() == 0).or(levels.first())
 }
 
-fn point(p: &Value) -> [f32; 3] {
-    [p["x"].as_f64().unwrap_or(0.0) as f32, p["y"].as_f64().unwrap_or(0.0) as f32, p["z"].as_f64().unwrap_or(0.0) as f32]
+/// A level's platforms (none without the level).
+fn platforms_of(level: Option<&Destruct>) -> impl Iterator<Item = &Platform> {
+    level.into_iter().flat_map(|d| d.platforms())
+}
+
+/// A platform's corners.
+fn corners(p: &Platform) -> Vec<[f32; 3]> {
+    p.vertices().outline().iter().map(point).collect()
+}
+
+fn point(p: &Point3d) -> [f32; 3] {
+    [*p.x(), *p.y(), *p.z()]
 }
 
 /// The joints of a piece without end caps (the 8 m pieces, the curves): the ends of its wall-walk. An end is an edge of a flat platform of
@@ -369,15 +365,8 @@ fn point(p: &Value) -> [f32; 3] {
 /// The file doesn't read.
 pub fn walkway_ends(bytes: &[u8]) -> Result<Vec<PieceEnd>, String> {
     let v = parsed(bytes)?;
-    let Some(main) = v["pieces"].as_array().and_then(|p| p.first()).cloned() else { return Ok(vec![]) };
-    let platforms = level0(&main)["platforms"]
-        .as_array()
-        .cloned()
-        .unwrap_or_default()
-        .iter()
-        .map(|p| p["vertices"]["outline"].as_array().cloned().unwrap_or_default().iter().map(point).collect::<Vec<_>>())
-        .filter(|r| r.len() >= 3)
-        .collect::<Vec<_>>();
+    let Some(main) = v.pieces().first() else { return Ok(vec![]) };
+    let platforms = platforms_of(level0(main)).map(corners).filter(|r| r.len() >= 3).collect::<Vec<_>>();
     let flat = |r: &Vec<[f32; 3]>| r.iter().all(|q| (q[1] - r[0][1]).abs() < 0.05);
     let same = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).abs() < 0.02 && (a[2] - b[2]).abs() < 0.02 && (a[1] - b[1]).abs() < 0.05;
     let mut found = vec![];
@@ -449,9 +438,9 @@ pub fn walkway_ends(bytes: &[u8]) -> Result<Vec<PieceEnd>, String> {
 pub fn base_area(bytes: &[u8], footprint: &[Vec<[f32; 2]>]) -> Vec<[f32; 2]> {
     let mut pts = footprint.iter().flatten().copied().collect::<Vec<_>>();
     if let Ok(v) = parsed(bytes) {
-        for piece in v["pieces"].as_array().into_iter().flatten() {
-            for p in level0(piece)["platforms"].as_array().into_iter().flatten() {
-                pts.extend(p["vertices"]["outline"].as_array().into_iter().flatten().map(point).map(|q| [q[0], q[2]]));
+        for piece in v.pieces() {
+            for p in platforms_of(level0(piece)) {
+                pts.extend(p.vertices().outline().iter().map(|q| [*q.x(), *q.z()]));
             }
         }
     }
@@ -498,27 +487,16 @@ fn hull(mut pts: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
 pub fn footprint(bytes: &[u8]) -> Result<Vec<Vec<[f32; 2]>>, String> {
     let v = parsed(bytes)?;
     let (mut rings, mut outlines) = (vec![], vec![]);
-    for piece in v["pieces"].as_array().into_iter().flatten() {
-        let d = level0(piece);
-        for ring in d["footprints"].as_array().into_iter().flatten() {
-            let r = ring
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|q| [q["vertex"]["x"].as_f64().unwrap_or(0.0) as f32, q["vertex"]["y"].as_f64().unwrap_or(0.0) as f32])
-                .collect::<Vec<_>>();
+    for d in v.pieces().iter().filter_map(level0) {
+        for ring in d.footprints() {
+            let r = ring.iter().map(|q| [*q.vertex().x(), *q.vertex().y()]).collect::<Vec<_>>();
             if r.len() >= 3 {
                 rings.push(r);
             }
         }
 
-        for o in d["collision_outlines"].as_array().into_iter().flatten() {
-            let r = o["vertices"]["outline"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|q| [q["x"].as_f64().unwrap_or(0.0) as f32, q["z"].as_f64().unwrap_or(0.0) as f32])
-                .collect::<Vec<_>>();
+        for o in d.collision_outlines() {
+            let r = o.vertices().outline().iter().map(|q| [*q.x(), *q.z()]).collect::<Vec<_>>();
             if r.len() >= 3 {
                 outlines.push(r);
             }

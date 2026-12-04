@@ -9,8 +9,9 @@
 use std::cell::RefCell;
 use std::io::Cursor;
 
-use rpfm_lib::files::{Decodeable, Encodeable, cs2_parsed::Cs2Parsed};
-use serde_json::Value;
+use rpfm_lib::files::bmd::common::Point3d;
+use rpfm_lib::files::cs2_parsed::{Cs2Parsed, FootprintCorner, Platform};
+use rpfm_lib::files::{Decodeable, Encodeable};
 
 use crate::building::{BuildingFiles, is_piece_mesh};
 use crate::warp::{Cuts, Warp};
@@ -265,28 +266,28 @@ pub struct Prepared {
     pub made_platform: bool,
 }
 
-fn decode(bytes: &[u8]) -> Result<Value, String> {
-    let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("cs2.parsed: {e}"))?;
-    serde_json::to_value(&parsed).map_err(|e| e.to_string())
+fn decode(bytes: &[u8]) -> Result<Cs2Parsed, String> {
+    Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| format!("cs2.parsed: {e}"))
 }
 
-fn encode(v: Value) -> Result<Vec<u8>, String> {
-    let mut parsed: Cs2Parsed = serde_json::from_value(v).map_err(|e| e.to_string())?;
+fn encode(mut v: Cs2Parsed) -> Result<Vec<u8>, String> {
     let mut out = vec![];
-    parsed.encode(&mut out, &None).map_err(|e| format!("cs2.parsed: {e}"))?;
+    v.encode(&mut out, &None).map_err(|e| format!("cs2.parsed: {e}"))?;
     Ok(out)
 }
 
+/// A point's coordinates, widened.
+fn pt(q: &Point3d) -> [f64; 3] {
+    [f64::from(*q.x()), f64::from(*q.y()), f64::from(*q.z())]
+}
+
 /// Every platform of a logic file's intact levels (each destruct 0's), as their outlines' points.
-fn intact_platform_points(v: &Value) -> Vec<[f64; 3]> {
+fn intact_platform_points(v: &Cs2Parsed) -> Vec<[f64; 3]> {
     let mut out = vec![];
-    for piece in v["pieces"].as_array().into_iter().flatten() {
-        let Some(d) = piece["destructs"].as_array().and_then(|d| d.first()) else { continue };
-        for p in d["platforms"].as_array().into_iter().flatten() {
-            for q in p["vertices"]["outline"].as_array().into_iter().flatten() {
-                let f = |k: &str| q[k].as_f64().unwrap_or(0.0);
-                out.push([f("x"), f("y"), f("z")]);
-            }
+    for piece in v.pieces() {
+        let Some(d) = piece.destructs().first() else { continue };
+        for p in d.platforms() {
+            out.extend(p.vertices().outline().iter().map(pt));
         }
     }
 
@@ -294,9 +295,9 @@ fn intact_platform_points(v: &Value) -> Vec<[f64; 3]> {
 }
 
 /// One platform (a quad over x and z at height y, its corners round as the game's: clockwise from above).
-fn platform(x: (f64, f64), z: (f64, f64), y: f64) -> Value {
-    serde_json::json!({ "flag_1": false, "flag_2": false, "flag_3": false, "normal": { "x": 0.0, "y": 1.0, "z": 0.0 }, "vertices": { "outline": [
-        { "x": x.0, "y": y, "z": z.1 }, { "x": x.1, "y": y, "z": z.1 }, { "x": x.1, "y": y, "z": z.0 }, { "x": x.0, "y": y, "z": z.0 } ] } })
+fn platform(x: (f64, f64), z: (f64, f64), y: f64) -> Platform {
+    let (x, z, y) = ((x.0 as f32, x.1 as f32), (z.0 as f32, z.1 as f32), y as f32);
+    crate::logic::platform([0.0, 1.0, 0.0], [[x.0, y, z.1], [x.1, y, z.1], [x.1, y, z.0], [x.0, y, z.0]], [false; 3])
 }
 
 /// Turns a base to run along x and measures it; a base without platforms gets one over its deck (the widest upward face along its
@@ -357,20 +358,10 @@ pub fn prepare(base: &BuildingFiles) -> Result<Prepared, String> {
             let half = (z.1 - z.0) * 0.4;
             let mid = (z.0 + z.1) * 0.5;
             // On the first piece's intact level.
-            let first = v["pieces"]
-                .as_array_mut()
-                .and_then(|p| p.first_mut())
-                .and_then(|piece| piece["destructs"].as_array_mut())
-                .and_then(|d| d.first_mut());
+            let first = v.pieces_mut().first_mut().and_then(|piece| piece.destructs_mut().first_mut());
             if let Some(d) = first {
-                if !d["platforms"].is_array() {
-                    d["platforms"] = Value::Array(vec![]);
-                }
-
-                if let Some(ps) = d["platforms"].as_array_mut() {
-                    ps.push(platform(x, (mid - half, mid + half), deck));
-                    made_platform = true;
-                }
+                d.platforms_mut().push(platform(x, (mid - half, mid + half), deck));
+                made_platform = true;
             }
 
             *bytes = encode(v)?;
@@ -549,18 +540,9 @@ fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode:
         if zs.is_empty() { base.z } else { (zs.iter().copied().fold(f64::MAX, f64::min), zs.iter().copied().fold(f64::MIN, f64::max)) };
 
     let mut v = decode(logic)?;
-    let Some(d) = v["pieces"]
-        .as_array_mut()
-        .and_then(|p| p.first_mut())
-        .and_then(|piece| piece["destructs"].as_array_mut())
-        .and_then(|d| d.first_mut())
-    else {
+    let Some(d) = v.pieces_mut().first_mut().and_then(|piece| piece.destructs_mut().first_mut()) else {
         return Ok(logic.to_vec());
     };
-
-    if !d["platforms"].is_array() {
-        d["platforms"] = Value::Array(vec![]);
-    }
 
     for (s, out) in ends.into_iter().flatten() {
         let (c, t) = warp.deck.at(s);
@@ -587,13 +569,13 @@ fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode:
         // The building's footprint over the ramp too (an end piece has its own), as the kit's runs over its ramps and stops at its ground
         // platforms (bridge_wood_complete's to z +-52: its deck's 50 and its ramps' 2). Its corners at this end of the deck go out by the
         // ramp's length.
-        for o in d["collision_outlines"].as_array_mut().into_iter().flatten().filter(|_| ramps) {
-            for q in o["vertices"]["outline"].as_array_mut().into_iter().flatten() {
-                let (x, z) = (q["x"].as_f64().unwrap_or(0.0) + warp.origin[0], q["z"].as_f64().unwrap_or(0.0) + warp.origin[2]);
+        for o in d.collision_outlines_mut().iter_mut().filter(|_| ramps) {
+            for q in o.vertices_mut().outline_mut() {
+                let (x, z) = (f64::from(*q.x()) + warp.origin[0], f64::from(*q.z()) + warp.origin[2]);
                 let along = ((x - c[0]) * t[0] + (z - c[2]) * t[1]) * out;
                 if along > -0.5 {
-                    q["x"] = serde_json::json!((x + t[0] * out * END_RAMP - warp.origin[0]) as f32);
-                    q["z"] = serde_json::json!((z + t[1] * out * END_RAMP - warp.origin[2]) as f32);
+                    q.set_x((x + t[0] * out * END_RAMP - warp.origin[0]) as f32);
+                    q.set_z((z + t[1] * out * END_RAMP - warp.origin[2]) as f32);
                 }
             }
         }
@@ -601,14 +583,14 @@ fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode:
         // And the footprint the game also keeps beside it (`footprints`: the same ring, x and z as `vertex.x` and `vertex.y`; the
         // kit's has the outline's corners): left as the deck's, the two disagreed and units kept off the ramps' ground too (user
         // 2026-11-08).
-        for ring in d["footprints"].as_array_mut().into_iter().flatten().filter(|_| ramps) {
-            for q in ring.as_array_mut().into_iter().flatten() {
-                let v = &mut q["vertex"];
-                let (x, z) = (v["x"].as_f64().unwrap_or(0.0) + warp.origin[0], v["y"].as_f64().unwrap_or(0.0) + warp.origin[2]);
+        for ring in d.footprints_mut().iter_mut().filter(|_| ramps) {
+            for q in ring {
+                let v = q.vertex_mut();
+                let (x, z) = (f64::from(*v.x()) + warp.origin[0], f64::from(*v.y()) + warp.origin[2]);
                 let along = ((x - c[0]) * t[0] + (z - c[2]) * t[1]) * out;
                 if along > -0.5 {
-                    v["x"] = serde_json::json!((x + t[0] * out * END_RAMP - warp.origin[0]) as f32);
-                    v["y"] = serde_json::json!((z + t[1] * out * END_RAMP - warp.origin[2]) as f32);
+                    v.set_x((x + t[0] * out * END_RAMP - warp.origin[0]) as f32);
+                    v.set_y((z + t[1] * out * END_RAMP - warp.origin[2]) as f32);
                 }
             }
         }
@@ -628,14 +610,10 @@ fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode:
             let l = (nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]).sqrt().max(1e-12);
             let up = if nrm[1] < 0.0 { -1.0 } else { 1.0 };
             nrm = [nrm[0] * up / l, nrm[1] * up / l, nrm[2] * up / l];
-            let point = |p: [f64; 3]| serde_json::json!({ "x": p[0] as f32, "y": p[1] as f32, "z": p[2] as f32 });
-            let mut platform = serde_json::json!({ "flag_1": false, "flag_2": ground, "flag_3": false,
-                "normal": { "x": nrm[0] as f32, "y": nrm[1] as f32, "z": nrm[2] as f32 },
-                "vertices": { "outline": pts.iter().map(|&p| point(p)).collect::<Vec<_>>() } });
+            let narrow = |p: [f64; 3]| p.map(|v| v as f32);
+            let mut platform = crate::logic::platform(narrow(nrm), pts.map(narrow), [false, ground, false]);
             crate::logic::wind_as_the_game(&mut platform);
-            if let Some(ps) = d["platforms"].as_array_mut() {
-                ps.push(platform);
-            }
+            d.platforms_mut().push(platform);
         }
     }
 
@@ -651,11 +629,10 @@ const INLINE: f64 = 0.02;
 /// units crossed by one side of each end).
 fn without_inline_corners(logic: &[u8]) -> Result<Vec<u8>, String> {
     let mut v = decode(logic)?;
-    for piece in v["pieces"].as_array_mut().into_iter().flatten() {
-        for d in piece["destructs"].as_array_mut().into_iter().flatten() {
-            for p in d["platforms"].as_array_mut().into_iter().flatten() {
-                let Some(o) = p["vertices"]["outline"].as_array().cloned() else { continue };
-                let pt = |q: &Value| [q["x"].as_f64().unwrap_or(0.0), q["y"].as_f64().unwrap_or(0.0), q["z"].as_f64().unwrap_or(0.0)];
+    for piece in v.pieces_mut() {
+        for d in piece.destructs_mut() {
+            for p in d.platforms_mut() {
+                let o = p.vertices().outline().clone();
                 let mut kept = o.clone();
                 loop {
                     let n = kept.len();
@@ -685,7 +662,7 @@ fn without_inline_corners(logic: &[u8]) -> Result<Vec<u8>, String> {
                 }
 
                 if kept.len() != o.len() {
-                    p["vertices"]["outline"] = Value::Array(kept);
+                    p.vertices_mut().set_outline(kept);
                 }
             }
         }
@@ -701,30 +678,28 @@ fn without_inline_corners(logic: &[u8]) -> Result<Vec<u8>, String> {
 /// no ground (user 2026-11-08: units got on only by its sides).
 fn footprint_from_platform(logic: &[u8]) -> Result<Vec<u8>, String> {
     let mut v = decode(logic)?;
-    for piece in v["pieces"].as_array_mut().into_iter().flatten() {
-        for d in piece["destructs"].as_array_mut().into_iter().flatten() {
-            let Some(corners) = d["platforms"]
-                .as_array()
-                .and_then(|p| p.iter().find(|p| p["flag_2"].as_bool() != Some(true)))
-                .and_then(|p| p["vertices"]["outline"].as_array().cloned())
-            else {
+    for piece in v.pieces_mut() {
+        for d in piece.destructs_mut() {
+            let Some(corners) = d.platforms().iter().find(|p| !*p.flag_2()).map(|p| p.vertices().outline().clone()) else {
                 continue;
             };
-            let xz = corners.iter().rev().map(|q| (q["x"].as_f64().unwrap_or(0.0), q["z"].as_f64().unwrap_or(0.0))).collect::<Vec<_>>();
-            for o in d["collision_outlines"].as_array_mut().into_iter().flatten() {
-                let y = o["vertices"]["outline"].as_array().and_then(|a| a.first()).and_then(|q| q["y"].as_f64()).unwrap_or(0.0);
-                o["vertices"]["outline"] = serde_json::Value::Array(
-                    xz.iter().map(|&(x, z)| serde_json::json!({ "x": x as f32, "y": y as f32, "z": z as f32 })).collect(),
-                );
+            let xz = corners.iter().rev().map(|q| (*q.x(), *q.z())).collect::<Vec<_>>();
+            for o in d.collision_outlines_mut() {
+                let y = o.vertices().outline().first().map_or(0.0, |q| *q.y());
+                o.vertices_mut().set_outline(xz.iter().map(|&(x, z)| Point3d::new(x, y, z)).collect());
             }
 
-            for ring in d["footprints"].as_array_mut().into_iter().flatten() {
-                let kind = ring.as_array().and_then(|a| a.first()).map_or(serde_json::json!(2), |q| q["vertex_type"].clone());
-                *ring = serde_json::Value::Array(
-                    xz.iter()
-                        .map(|&(x, z)| serde_json::json!({ "vertex": { "x": x as f32, "y": z as f32 }, "vertex_type": kind }))
-                        .collect(),
-                );
+            for ring in d.footprints_mut() {
+                let kind = ring.first().map_or(2, |q| *q.vertex_type());
+                *ring = xz
+                    .iter()
+                    .map(|&(x, z)| {
+                        let mut q = FootprintCorner::default();
+                        q.vertex_mut().set_x(x).set_y(z);
+                        q.set_vertex_type(kind);
+                        q
+                    })
+                    .collect();
             }
         }
     }

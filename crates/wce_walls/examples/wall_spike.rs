@@ -70,7 +70,7 @@ fn run() -> Result<(), String> {
         let logic_bytes = source.files.get(&source.logic_name()).ok_or_else(|| format!("{base}: no logic file"))?.clone();
         let (x0, x1) = logic::extent_x(&logic_bytes)?;
         println!("{key}: from {base} ({from}), x {x0} .. {x1}, {} files", source.files.len());
-        println!("  logic file round trip through serde: {}", logic::round_trips(&logic_bytes)?);
+        println!("  logic file round trip: {}", logic::round_trips(&logic_bytes)?);
 
         let mut b = source.renamed(key);
         if let Some(a) = bend {

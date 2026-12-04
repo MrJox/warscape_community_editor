@@ -12,6 +12,8 @@
 //!   and size; lengthened along the wall when the step is longer), brought in over the step's length; it replaces the base's walkway and
 //!   palisade there (8 m: the base's bank stays, sloped) or is laid on the base's gently sloped walkway (15 m: the bastion's wooden stair).
 
+use rpfm_lib::files::cs2_parsed::Platform;
+
 use crate::building::{BuildingFiles, is_piece_mesh};
 use crate::profile::Profile;
 use crate::solver::{Plan, STEP, Sample, wall_level};
@@ -1061,13 +1063,7 @@ const TREAD_BAND: f32 = 0.4;
 /// (measured on the wall: `stretch` is the wall's length per unit of the stair's frame) on the lower tread, at most nine tenths of it;
 /// where there is no lower tread in the part (the walkway's own level beyond its ends), on the upper one. From the walkway's height at
 /// the part's start to its height at its end (`ends`), over `z`. Without treads, one slope from end to end.
-fn stepped_platforms(
-    treads: &[(f32, f32, f32)],
-    part: (f32, f32),
-    ends: (f32, f32),
-    z: (f32, f32),
-    stretch: f32,
-) -> Vec<serde_json::Value> {
+fn stepped_platforms(treads: &[(f32, f32, f32)], part: (f32, f32), ends: (f32, f32), z: (f32, f32), stretch: f32) -> Vec<Platform> {
     if !STEPPED_STAIRS {
         return vec![stair_quad((part.0, ends.0), (part.1, ends.1), z)];
     }
@@ -1133,9 +1129,8 @@ fn stepped_platforms(
 
 /// One platform of a stair (its frame): from (x, y) to (x, y) along it, over `z`; its corners round the way the game's go (clockwise
 /// from above, as the stepped bastion's stair: `logic::wind_as_the_game`).
-fn stair_quad((xa, ya): (f32, f32), (xb, yb): (f32, f32), z: (f32, f32)) -> serde_json::Value {
-    serde_json::json!({ "flag_1": false, "flag_2": false, "flag_3": false, "normal": { "x": 0.0, "y": 1.0, "z": 0.0 }, "vertices": { "outline": [
-        { "x": xa, "y": ya, "z": z.1 }, { "x": xb, "y": yb, "z": z.1 }, { "x": xb, "y": yb, "z": z.0 }, { "x": xa, "y": ya, "z": z.0 } ] } })
+fn stair_quad((xa, ya): (f32, f32), (xb, yb): (f32, f32), z: (f32, f32)) -> Platform {
+    logic::platform([0.0, 1.0, 0.0], [[xa, ya, z.1], [xb, yb, z.1], [xb, yb, z.0], [xa, ya, z.0]], [false; 3])
 }
 
 /// If two piece files are of the same piece (`..._pieceNN_...`).
@@ -1322,14 +1317,7 @@ mod tests {
     /// the walkway after, flat on every tread at its height, a slope at each riser no steeper than the bastion's stair; both ways.
     #[test]
     fn a_stairs_platforms_follow_its_treads() {
-        let outline_of = |p: &serde_json::Value| {
-            p["vertices"]["outline"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|q| (q["x"].as_f64().unwrap() as f32, q["y"].as_f64().unwrap() as f32))
-                .collect::<Vec<_>>()
-        };
+        let outline_of = |p: &Platform| p.vertices().outline().iter().map(|q| (*q.x(), *q.y())).collect::<Vec<_>>();
         let down = [(15.002, 0.0, 0.62), (14.752, 0.62, 1.24), (14.502, 1.24, 1.86), (14.252, 1.86, 2.48), (14.002, 2.48, 3.0)];
         let up = down.iter().map(|&(y, a, b)| (30.0 - y, a, b)).collect::<Vec<_>>();
         // Amon Calen's wall 6 step: its last tread runs to the part's end, 8 cm above the walkway after it.
@@ -1348,14 +1336,7 @@ mod tests {
                 continue;
             }
 
-            let outline = |p: &serde_json::Value| {
-                p["vertices"]["outline"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|q| (q["x"].as_f64().unwrap() as f32, q["y"].as_f64().unwrap() as f32))
-                    .collect::<Vec<_>>()
-            };
+            let outline = |p: &Platform| p.vertices().outline().iter().map(|q| (*q.x(), *q.y())).collect::<Vec<_>>();
             let segs = ps
                 .iter()
                 .map(|p| {

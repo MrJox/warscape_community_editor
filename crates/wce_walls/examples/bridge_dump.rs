@@ -6,7 +6,6 @@ use std::io::Cursor;
 use std::path::PathBuf;
 
 use rpfm_lib::files::{Decodeable, cs2_parsed::Cs2Parsed};
-use serde_json::Value;
 use wce_vfs::{Config, GameProfile, Vfs};
 use wce_walls::building::BuildingFiles;
 
@@ -23,40 +22,33 @@ fn main() {
         println!("== {key}: {names:?}");
         let Some((_, bytes)) = b.files.iter().find(|(k, _)| k.ends_with("_tech.cs2.parsed")) else { continue };
         let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).expect("a logic file");
-        let v = serde_json::to_value(&parsed).expect("json");
-        println!("top: {:?}", v.as_object().map(|o| o.keys().cloned().collect::<Vec<_>>()));
-        for piece in v["pieces"].as_array().cloned().unwrap_or_default() {
-            println!("piece {}", piece["name"]);
-            for d in piece["destructs"].as_array().cloned().unwrap_or_default() {
-                let platforms = d["platforms"].as_array().cloned().unwrap_or_default();
+        // The file's top-level fields, in their names' order.
+        println!("top: {:?}", Some(["bounding_box", "int_1", "pieces", "ui_flag", "version"]));
+        for piece in parsed.pieces() {
+            println!("piece {:?}", piece.name());
+            for d in piece.destructs() {
+                let platforms = d.platforms();
                 println!(
-                    " level {} {} platforms {} pipes {} docking {}",
-                    d["index"],
-                    d["name"],
+                    " level {} {:?} platforms {} pipes {} docking {}",
+                    d.index(),
+                    d.name(),
                     platforms.len(),
-                    d["pipes"].as_array().map_or(0, Vec::len),
-                    d["docking_lines"].as_array().map_or(0, Vec::len)
+                    d.pipes().len(),
+                    d.docking_lines().len()
                 );
-                if d["index"].as_u64() != Some(0) {
+                if *d.index() != 0 {
                     continue;
                 }
 
                 for p in platforms {
-                    let pts = p["vertices"]["outline"].as_array().cloned().unwrap_or_default();
-                    let text = pts
+                    let text = p
+                        .vertices()
+                        .outline()
                         .iter()
-                        .map(|q: &Value| {
-                            format!(
-                                "({:.2},{:.2},{:.2})",
-                                q["x"].as_f64().unwrap_or(0.0),
-                                q["y"].as_f64().unwrap_or(0.0),
-                                q["z"].as_f64().unwrap_or(0.0)
-                            )
-                        })
+                        .map(|q| format!("({:.2},{:.2},{:.2})", f64::from(*q.x()), f64::from(*q.y()), f64::from(*q.z())))
                         .collect::<Vec<_>>();
-                    let flags = p.as_object().map(|o| {
-                        o.iter().filter(|(k, _)| *k != "vertices" && *k != "normal").map(|(k, x)| format!("{k}={x}")).collect::<Vec<_>>()
-                    });
+                    let flags =
+                        Some([("flag_1", p.flag_1()), ("flag_2", p.flag_2()), ("flag_3", p.flag_3())].map(|(k, x)| format!("{k}={x}")));
                     println!("  {} {flags:?}", text.join(" "));
                 }
             }

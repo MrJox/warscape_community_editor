@@ -48,25 +48,21 @@ fn main() {
             let parsed =
                 <rpfm_lib::files::cs2_parsed::Cs2Parsed as rpfm_lib::files::Decodeable>::decode(&mut std::io::Cursor::new(&bytes), &None)
                     .expect("cs2.parsed");
-            let v = serde_json::to_value(&parsed).expect("json");
-            println!("   {} piece(s)", v["pieces"].as_array().map_or(0, Vec::len));
-            for (i, piece) in v["pieces"].as_array().into_iter().flatten().enumerate() {
-                let levels = piece["destructs"].as_array().cloned().unwrap_or_default();
+            println!("   {} piece(s)", parsed.pieces().len());
+            for (i, piece) in parsed.pieces().iter().enumerate() {
+                let levels = piece.destructs();
                 println!(
                     "   piece {i}: {} level(s) {:?}, platforms per level {:?}",
                     levels.len(),
-                    levels.iter().map(|d| d["index"].as_u64()).collect::<Vec<_>>(),
-                    levels.iter().map(|d| d["platforms"].as_array().map_or(0, Vec::len)).collect::<Vec<_>>()
+                    levels.iter().map(|d| Some(u64::from(*d.index()))).collect::<Vec<_>>(),
+                    levels.iter().map(|d| d.platforms().len()).collect::<Vec<_>>()
                 );
-                let d = levels.iter().find(|d| d["index"].as_u64() == Some(0)).or(levels.first()).cloned().unwrap_or_default();
-                for (k, p) in d["platforms"].as_array().into_iter().flatten().enumerate() {
-                    let pts = p["vertices"]["outline"].as_array().cloned().unwrap_or_default();
-                    let ys = pts.iter().map(|q| q["y"].as_f64().unwrap_or(0.0)).collect::<Vec<_>>();
-                    let xz = pts
-                        .iter()
-                        .map(|q| format!("({:.1},{:.1})", q["x"].as_f64().unwrap_or(0.0), q["z"].as_f64().unwrap_or(0.0)))
-                        .collect::<Vec<_>>()
-                        .join(" ");
+                let Some(d) = levels.iter().find(|d| *d.index() == 0).or(levels.first()) else { continue };
+                for (k, p) in d.platforms().iter().enumerate() {
+                    let pts = p.vertices().outline();
+                    let ys = pts.iter().map(|q| f64::from(*q.y())).collect::<Vec<_>>();
+                    let xz =
+                        pts.iter().map(|q| format!("({:.1},{:.1})", f64::from(*q.x()), f64::from(*q.z()))).collect::<Vec<_>>().join(" ");
                     println!(
                         "   piece {i} platform {k}: {} corners, y {:.2}..{:.2}: {xz}",
                         pts.len(),

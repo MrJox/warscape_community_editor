@@ -10,7 +10,7 @@ use std::io::Cursor;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use rpfm_lib::files::cs2_parsed::Cs2Parsed;
+use rpfm_lib::files::cs2_parsed::{Cs2Parsed, Destruct};
 use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_vfs::{Config, GameProfile, Vfs};
@@ -123,20 +123,18 @@ fn run() -> Result<(), String> {
 
             let logic = b.files.get(&b.logic_name()).ok_or("no logic file")?;
             let parsed = Cs2Parsed::decode(&mut Cursor::new(logic), &None).map_err(|e| format!("logic: {e}"))?;
-            let v = serde_json::to_value(&parsed).map_err(|e| e.to_string())?;
             let (mut plats, mut lines, mut orphans, mut feet) = (0, 0, 0, 0);
             let piece = ps[i];
             let (s, c) = piece.yaw.sin_cos();
-            for d in v["pieces"].as_array().into_iter().flatten().flat_map(|p| p["destructs"].as_array().into_iter().flatten()) {
-                let n = d["platforms"].as_array().map_or(0, Vec::len);
+            for d in parsed.pieces().iter().flat_map(|p| p.destructs()) {
+                let n = d.platforms().len();
                 plats += n;
 
                 // A door's foot (a pipe's lowest point) must be on the ground.
-                for pipe in d["pipes"].as_array().into_iter().flatten() {
-                    let pts = pipe["line"]["outline"].as_array().cloned().unwrap_or_default();
-                    let low = pts.iter().min_by(|a, b| a["y"].as_f64().unwrap_or(0.0).total_cmp(&b["y"].as_f64().unwrap_or(0.0)));
+                for pipe in d.pipes() {
+                    let low = pipe.line().outline().iter().min_by(|a, b| a.y().total_cmp(b.y()));
                     if let Some(q) = low {
-                        let (lx, ly, lz) = (q["x"].as_f64().unwrap_or(0.0), q["y"].as_f64().unwrap_or(0.0), q["z"].as_f64().unwrap_or(0.0));
+                        let (lx, ly, lz) = (f64::from(*q.x()), f64::from(*q.y()), f64::from(*q.z()));
                         let (wx, wz) = (piece.origin[0] + lx * c - lz * s, piece.origin[2] + lx * s + lz * c);
                         if (piece.origin[1] + ly - ground(wx, wz)).abs() > 0.01 {
                             orphans += 1;
@@ -144,9 +142,9 @@ fn run() -> Result<(), String> {
                         feet += 1;
                     }
                 }
-                for l in d["ef_lines"].as_array().into_iter().flatten() {
+                for l in d.ef_lines() {
                     lines += 1;
-                    orphans += usize::from(l["parent_index"].as_u64().is_none_or(|k| k as usize >= n));
+                    orphans += usize::from(*l.parent_index() as usize >= n);
                 }
             }
 
@@ -157,10 +155,9 @@ fn run() -> Result<(), String> {
                     [&up, &down].iter().flat_map(|f| f.files.keys()).filter(|n| is_piece_mesh(n)).map(|n| level_of(n)).max().unwrap_or(0);
                 let warp = PieceWarp::new(&plan, p, piece, ground);
                 let bare = make_piece(&base, &format!("wce_check_{i}"), &warp, StepFiles { up: None, down: None }, true, None)?;
-                let destructs = |f: &BuildingFiles| -> Result<Vec<serde_json::Value>, String> {
+                let destructs = |f: &BuildingFiles| -> Result<Vec<Destruct>, String> {
                     let l = Cs2Parsed::decode(&mut Cursor::new(&f.files[&f.logic_name()]), &None).map_err(|e| e.to_string())?;
-                    let v = serde_json::to_value(&l).map_err(|e| e.to_string())?;
-                    Ok(v["pieces"][0]["destructs"].as_array().cloned().unwrap_or_default())
+                    Ok(l.pieces().first().map(|p| p.destructs().clone()).unwrap_or_default())
                 };
                 let (with, without) = (destructs(b)?, destructs(&bare)?);
                 let mut wrong = 0;
@@ -172,7 +169,7 @@ fn run() -> Result<(), String> {
 
                 let step_logic = [&up, &down].iter().any(|f| f.files.contains_key(&f.logic_name()));
                 for (k, (a, z)) in with.iter().zip(&without).enumerate().filter(|_| step_logic) {
-                    let same = a["platforms"] == z["platforms"];
+                    let same = a.platforms() == z.platforms();
                     wrong += usize::from(same == ((k as u32) < levels));
                 }
 

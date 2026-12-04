@@ -13,11 +13,11 @@ pub(super) struct Strip {
 /// Platforms less the boxes the steps replace (`drops`: their x ranges; `zy`: the cross-section, z then y; none: all of it), as the
 /// pieces of each platform outside them (x before the range, after it, and within it the z on either side of the box). A platform wholly
 /// outside every box is kept as it is. Per platform, its pieces.
-pub(super) fn carve_platforms(old: &[Value], drops: &[(f32, f32)], zy: Option<((f32, f32), (f32, f32))>) -> Vec<Vec<Value>> {
+pub(super) fn carve_platforms(old: &[Platform], drops: &[(f32, f32)], zy: Option<((f32, f32), (f32, f32))>) -> Vec<Vec<Platform>> {
     let ((z0, z1), (y0, y1)) = zy.unwrap_or(((f32::MIN, f32::MAX), (f32::MIN, f32::MAX)));
     let mut out = vec![];
     for p in old {
-        let mut pieces = vec![outline(&p["vertices"])];
+        let mut pieces = vec![outline(p.vertices())];
         for &(a, b) in drops {
             let mut next = vec![];
             for poly in pieces {
@@ -44,7 +44,7 @@ pub(super) fn carve_platforms(old: &[Value], drops: &[(f32, f32)], zy: Option<((
                 .into_iter()
                 .map(|poly| {
                     let mut q = p.clone();
-                    q["vertices"] = json!({ "outline": poly.iter().map(|&v| point3(v)).collect::<Vec<_>>() });
+                    set_outline(q.vertices_mut(), poly);
                     q
                 })
                 .collect(),
@@ -88,20 +88,20 @@ pub(super) fn area_xz(poly: &[[f32; 3]]) -> f32 {
 /// Platforms (each given as its pieces) cut along x and warped, the strips whose middle `keep` refuses left out; per original platform,
 /// the strips of all its pieces (indices from `offset`).
 pub(super) fn platform_strips(
-    old: &[Vec<Value>],
+    old: &[Vec<Platform>],
     warp: &dyn Warp,
     cuts: &Cuts,
     keep: &dyn Fn([f32; 3]) -> bool,
     offset: usize,
     notes: &mut LogicNotes,
-) -> (Vec<Value>, Vec<Vec<Strip>>) {
+) -> (Vec<Platform>, Vec<Vec<Strip>>) {
     let mut new = vec![];
     let mut strips = vec![];
     for group in old {
         let mut mine = vec![];
         for p in group {
-            let points = outline(&p["vertices"]);
-            let normal = p3(&p["normal"]);
+            let points = outline(p.vertices());
+            let normal = p3(p.normal());
             let planes = warp.clip_planes();
             let mut slabs = slice_along_x(&points, cuts);
             if slabs.is_empty() {
@@ -126,8 +126,8 @@ pub(super) fn platform_strips(
                 }
 
                 let mut q = p.clone();
-                q["vertices"] = json!({ "outline": w.iter().map(|&v| point3(v)).collect::<Vec<_>>() });
-                q["normal"] = point3(nn);
+                set_outline(q.vertices_mut(), w);
+                q.set_normal(point3(nn));
                 mine.push(Strip { index: offset + new.len(), x, ground: s.iter().map(|q| [q[0], q[2]]).collect() });
                 new.push(q);
             }
@@ -207,16 +207,16 @@ pub(super) fn on_face_grid(s: &[[f32; 3]], w: &[[f32; 3]], faces: &[CornerFace])
 /// walkway; user 2026-11-04), moved and turned, each part on the strip of its platform that is under it; those whose middle `keep`
 /// refuses, or whose platform kept no strip, left out.
 pub(super) fn place_lines(
-    old: &[Value],
+    old: &[EFLine],
     warp: &dyn Warp,
     cuts: &Cuts,
     strips: &[Vec<Strip>],
     keep: &dyn Fn([f32; 3]) -> bool,
     notes: &mut LogicNotes,
-) -> Vec<Value> {
+) -> Vec<EFLine> {
     let mut parts = vec![];
     for l in old {
-        let (s, e) = (p3(&l["start"]), p3(&l["end"]));
+        let (s, e) = (p3(l.start()), p3(l.end()));
         let bounds = cuts.bounds(s[0].min(e[0]), s[0].max(e[0]));
         if bounds.len() <= 2 || (e[0] - s[0]).abs() < 1e-4 {
             parts.push(l.clone());
@@ -235,8 +235,8 @@ pub(super) fn place_lines(
             }
 
             let mut q = l.clone();
-            set_p3(&mut q["start"], at(w[0]));
-            set_p3(&mut q["end"], at(w[1]));
+            q.set_start(point3(at(w[0])));
+            q.set_end(point3(at(w[1])));
             parts.push(q);
         }
     }
@@ -247,7 +247,7 @@ pub(super) fn place_lines(
     let parts = parts
         .into_iter()
         .filter_map(|mut l| {
-            let (mut s, mut e) = (p3(&l["start"]), p3(&l["end"]));
+            let (mut s, mut e) = (p3(l.start()), p3(l.end()));
             for &[a, b, c] in &planes {
                 let (fs, fe) = (a * s[0] + b * s[2] - c, a * e[0] + b * e[2] - c);
                 if fs > 1e-4 && fe > 1e-4 {
@@ -265,21 +265,21 @@ pub(super) fn place_lines(
                 return None;
             }
 
-            set_p3(&mut l["start"], s);
-            set_p3(&mut l["end"], e);
+            l.set_start(point3(s));
+            l.set_end(point3(e));
             Some(l)
         })
         .collect::<Vec<_>>();
 
     let mut out = vec![];
     for l in &parts {
-        let (s, e) = (p3(&l["start"]), p3(&l["end"]));
+        let (s, e) = (p3(l.start()), p3(l.end()));
         let mid = [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0];
         if !keep(mid) {
             continue;
         }
 
-        let parent = l["parent_index"].as_u64().unwrap_or(0) as usize;
+        let parent = *l.parent_index() as usize;
         let Some(mine) = strips.get(parent).filter(|m| !m.is_empty()) else {
             notes.orphan_lines += 1;
             continue;
@@ -297,12 +297,12 @@ pub(super) fn place_lines(
 
         let a = warp.yaw(mid);
         let mut q = l.clone();
-        set_p3(&mut q["start"], warp.point(s));
-        set_p3(&mut q["end"], warp.point(e));
-        let dir = p3(&l["direction"]);
+        q.set_start(point3(warp.point(s)));
+        q.set_end(point3(warp.point(e)));
+        let dir = p3(l.direction());
         let t = turn([dir[0], dir[2]], a);
-        set_p3(&mut q["direction"], [t[0], dir[1], t[1]]);
-        q["parent_index"] = json!(strip.index);
+        q.set_direction(point3([t[0], dir[1], t[1]]));
+        q.set_parent_index(strip.index as u32);
         out.push(q);
     }
 
@@ -333,38 +333,35 @@ pub(super) fn gap(s: &Strip, x: f32) -> f32 {
     (s.x.0 - x).max(x - s.x.1).max(0.0)
 }
 
-/// A 3D outline (`{"outline": [...]}`) with points along its edges, warped; closed when it has more than two points.
-pub(super) fn warp_outline(o: &mut Value, warp: &dyn Warp, step: f32, planes: &[[f32; 3]]) {
+/// A 3D outline with points along its edges, warped; closed when it has more than two points.
+pub(super) fn warp_outline(o: &mut Outline3d, warp: &dyn Warp, step: f32, planes: &[[f32; 3]]) {
     let points = outline(o);
     let closed = points.len() > 2;
     let points = clip_to(&points, planes, closed);
-    let out = subdivide(&points, closed, step).into_iter().map(|(p, _)| point3(warp.point(p))).collect::<Vec<_>>();
-    o["outline"] = Value::Array(out);
+    set_outline(o, subdivide(&points, closed, step).into_iter().map(|(p, _)| warp.point(p)));
 }
 
-/// A footprint ring (`[{"vertex": {x, y}, "vertex_type"}]`, y being z) with points along its edges, warped; an added point takes the type
-/// of the point that starts its edge.
-pub(super) fn warp_footprint(ring: &mut Value, warp: &dyn Warp, step: f32, planes: &[[f32; 3]]) {
-    let Some(old) = ring.as_array().cloned() else { return };
+/// A footprint ring (its corners' `vertex`: x, and z as y) with points along its edges, warped; an added point takes the type of the
+/// point that starts its edge.
+pub(super) fn warp_footprint(ring: &mut Vec<FootprintCorner>, warp: &dyn Warp, step: f32, planes: &[[f32; 3]]) {
+    let old = std::mem::take(ring);
     let points = old
         .iter()
         .map(|v| {
-            let p = p2(&v["vertex"]);
+            let p = p2(v.vertex());
             [p[0], 0.0, p[1]]
         })
         .collect::<Vec<_>>();
     let points = clip_to(&points, planes, points.len() > 2);
-    let kind = old.first().cloned().unwrap_or(Value::Null);
-    let out = subdivide(&points, points.len() > 2, step)
+    *ring = subdivide(&points, points.len() > 2, step)
         .into_iter()
         .map(|(p, from)| {
             let q = warp.point(p);
-            let mut v = old.get(from).cloned().unwrap_or_else(|| kind.clone());
-            v["vertex"] = json!({ "x": q[0], "y": q[2] });
+            let mut v = old.get(from).or(old.first()).cloned().unwrap_or_default();
+            v.set_vertex(point2(q[0], q[2]));
             v
         })
         .collect();
-    *ring = Value::Array(out);
 }
 
 /// How near two platform corners are one, and a corner is on another platform's edge.
@@ -374,8 +371,8 @@ pub(super) const WELD: f32 = 0.01;
 /// shares its top edge's two corners with the landing; ours met the walkway's pieces partway along their edges, and units did not go
 /// from one to the other; user 2026-11-05): corners within `WELD` of each other become one point, and a corner on another platform's
 /// edge becomes a corner of that edge too. Their order, their count and everything else is kept.
-pub(super) fn weld_platforms(platforms: &mut [Value]) {
-    let mut outlines = platforms.iter().map(|p| outline(&p["vertices"])).collect::<Vec<_>>();
+pub(super) fn weld_platforms(platforms: &mut [Platform]) {
+    let mut outlines = platforms.iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
 
     // One point for corners that are one (the first met stands for them).
     let mut points: Vec<[f32; 3]> = vec![];
@@ -425,7 +422,7 @@ pub(super) fn weld_platforms(platforms: &mut [Value]) {
 
     // A sliver the snap folded into a line stays so (`drop_folded` takes it out): its neighbours' corners are one now, their edges shared.
     for (p, o) in platforms.iter_mut().zip(outlines) {
-        p["vertices"] = json!({ "outline": o.into_iter().map(point3).collect::<Vec<_>>() });
+        set_outline(p.vertices_mut(), o);
     }
 }
 
@@ -433,13 +430,13 @@ pub(super) fn weld_platforms(platforms: &mut [Value]) {
 /// first, their firing lines renumbered. The game's pieces have few, solid, convex platforms (2530 in the fort pieces: none concave, 11
 /// under 0.2 across); cutting along a wall left hundreds of strips and slivers, and at a corner soldiers spun from one to another or
 /// fell where they were thinnest (user 2026-11-05). Corners on the outline stay, even in a straight line: other platforms share them.
-pub(super) fn merge_platforms(d: &mut Value) {
-    let Some(mut list) = d["platforms"].as_array().cloned() else { return };
+pub(super) fn merge_platforms(d: &mut Destruct) {
+    let mut list = std::mem::take(d.platforms_mut());
     let n0 = list.len();
     let mut map: Vec<usize> = (0..n0).collect();
-    let mut outlines = list.iter().map(|p| outline(&p["vertices"])).collect::<Vec<_>>();
+    let mut outlines = list.iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
     let mut alive = vec![true; n0];
-    let flags = |p: &Value| (p["flag_1"].as_bool(), p["flag_2"].as_bool(), p["flag_3"].as_bool());
+    let flags = |p: &Platform| (*p.flag_1(), *p.flag_2(), *p.flag_3());
     let width = |o: &[[f32; 3]]| {
         let per = (0..o.len())
             .map(|i| {
@@ -479,17 +476,17 @@ pub(super) fn merge_platforms(d: &mut Value) {
     for i in (0..n0).filter(|&i| alive[i]) {
         index[i] = kept.len();
         let mut p = std::mem::take(&mut list[i]);
-        p["vertices"] = json!({ "outline": outlines[i].iter().map(|&v| point3(v)).collect::<Vec<_>>() });
+        set_outline(p.vertices_mut(), outlines[i].iter().copied());
         kept.push(p);
     }
 
-    for l in array_mut(d, "ef_lines") {
-        if let Some(&m) = map.get(l["parent_index"].as_u64().unwrap_or(0) as usize) {
-            l["parent_index"] = json!(index[m]);
+    for l in d.ef_lines_mut() {
+        if let Some(&m) = map.get(*l.parent_index() as usize) {
+            l.set_parent_index(index[m] as u32);
         }
     }
 
-    d["platforms"] = Value::Array(kept);
+    d.set_platforms(kept);
 }
 
 /// Two platforms' outline as one, when they lie in one plane, share one run of edges (each the other way round) and the result is convex.
@@ -550,8 +547,8 @@ pub(super) const CONVEX: f32 = 2e-3;
 /// A platform's corners in the order the game's go round (every platform of the game's pieces, its stairs too: clockwise seen from
 /// above, a negative area over x and z). Two neighbours then run their shared edge opposite ways; the stairs, made the other way round,
 /// were the only platforms that did not, and units never stepped onto them (user 2026-11-05).
-pub(crate) fn wind_as_the_game(p: &mut Value) {
-    let o = outline(&p["vertices"]);
+pub(crate) fn wind_as_the_game(p: &mut Platform) {
+    let o = outline(p.vertices());
     let area = (0..o.len())
         .map(|i| {
             let (a, b) = (o[(i + o.len() - 1) % o.len()], o[i]);
@@ -559,15 +556,14 @@ pub(crate) fn wind_as_the_game(p: &mut Value) {
         })
         .sum::<f32>();
     if area > 0.0 {
-        p["vertices"] = json!({ "outline": o.into_iter().rev().map(point3).collect::<Vec<_>>() });
+        set_outline(p.vertices_mut(), o.into_iter().rev());
     }
 }
 
 /// A level's platforms the weld folded (a sliver: fewer than 3 corners, or no area) taken out, its firing lines' platforms renumbered
 /// (a line on a folded one goes to the platform under its middle, else the nearest). Pipes name no platforms (a polyline and its type).
-pub(super) fn drop_folded(d: &mut Value) {
-    let Some(platforms) = d["platforms"].as_array().cloned() else { return };
-    let outlines = platforms.iter().map(|p| outline(&p["vertices"])).collect::<Vec<_>>();
+pub(super) fn drop_folded(d: &mut Destruct) {
+    let outlines = d.platforms().iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
     let folded = |o: &[[f32; 3]]| o.len() < 3 || area_xz(o) < 1e-4;
     if !outlines.iter().any(|o| folded(o)) {
         return;
@@ -575,14 +571,14 @@ pub(super) fn drop_folded(d: &mut Value) {
 
     let mut new_index = vec![None; outlines.len()];
     let mut kept = vec![];
-    for (i, (p, o)) in platforms.into_iter().zip(&outlines).enumerate() {
+    for (i, (p, o)) in std::mem::take(d.platforms_mut()).into_iter().zip(&outlines).enumerate() {
         if !folded(o) {
             new_index[i] = Some(kept.len());
             kept.push(p);
         }
     }
 
-    let kept_outlines = kept.iter().map(|p| outline(&p["vertices"])).collect::<Vec<_>>();
+    let kept_outlines = kept.iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
     let under = |m: [f32; 3]| {
         let ring = |o: &[[f32; 3]]| o.iter().map(|q| [q[0], q[2]]).collect::<Vec<_>>();
         kept_outlines.iter().position(|o| in_ring(&ring(o), [m[0], m[2]])).or_else(|| {
@@ -593,14 +589,14 @@ pub(super) fn drop_folded(d: &mut Value) {
         })
     };
 
-    for l in array_mut(d, "ef_lines") {
-        let old = l["parent_index"].as_u64().unwrap_or(0) as usize;
-        let (s, e) = (p3(&l["start"]), p3(&l["end"]));
+    for l in d.ef_lines_mut() {
+        let old = *l.parent_index() as usize;
+        let (s, e) = (p3(l.start()), p3(l.end()));
         let mid = [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0];
         if let Some(n) = new_index.get(old).copied().flatten().or_else(|| under(mid)) {
-            l["parent_index"] = json!(n);
+            l.set_parent_index(n as u32);
         }
     }
 
-    d["platforms"] = Value::Array(kept);
+    d.set_platforms(kept);
 }
