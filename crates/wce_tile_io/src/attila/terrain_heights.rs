@@ -108,7 +108,7 @@ pub fn mesh_heights(model: &RigidModel, w: u32, h: u32, spacing: f64, flip: bool
 
 /// The ground's vertices (x, height, z) and triangles (indices into them): every block of the first LOD with its first block's material.
 /// A big mesh is split into blocks of at most 65,000 vertices, each a strip of the tile (Rome 2's `roman_city_rome_8x8/medium`:
-/// `TerrainBase0` to `TerrainBase5`, its first block only the 290 m at the far edge, then a `RiverOutfield` block, not ground). None when
+/// `TerrainBase0` to `TerrainBase5`, its first block only the 290 m at the far edge, then a `RsRiverDeprecated` block, not ground). None when
 /// the model has no block.
 fn ground_triangles(model: &RigidModel) -> Option<(Vec<[f64; 3]>, Vec<usize>)> {
     let blocks = model.lods().first()?.mesh_blocks();
