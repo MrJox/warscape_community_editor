@@ -41,15 +41,15 @@ as rpfm's `TileDatabase`, which the decompiler and the editor read, and writes a
 - Heights (2026-12-04): a big tile's `mesh.rigid_model_v2` is split into `RsTerrain` blocks of at most 65,000 vertices, each a strip
   across the tile (`settlement_roman_cities/roman_city_rome_8x8/medium`: `TerrainBase0` .. `TerrainBase5`, the first only the 290 m at
   the far edge, then a `RiverOutfield` block). Its vertices are four halfs x, height, z, alpha (Attila's packed meshes alike), and
-  **rpfm reads them scaled by the alpha** (`read_vector_4_f32_normal_from_vector_4_f16`: x, y, z times w unless w is 0; its writer
-  divides back): the alpha runs 0 to 0.988 (0 on the edges and the skirt), so rpfm's positions sit up to 1.2 % nearer the origin, up to
-  12 m off on an 8 x 8 tile. The game draws the raw halfs: in the RenderDoc capture of a battle at Carthage
+  **rpfm read them scaled by the alpha** until its commit d92f64b03 on develop (2026-12-04; `read_vector_4_f32_normal_from_vector_4_f16`:
+  x, y, z times w unless w is 0; its writer divided back): the alpha runs 0 to 0.988 (0 on the edges and the skirt), so those positions
+  sat up to 1.2 % nearer the origin, up to 12 m off on an 8 x 8 tile. rpfm_lib now reads `RsTerrain` and `ProjectedDecalV4` (BOB's
+  block: two of Attila's kit meshes checked, every vertex on the grid read raw) unscaled. The game draws the raw halfs: in the RenderDoc capture of a battle at Carthage
   (`D:\renderdoc\rome2_carthage.rdc`, `scripts/re/rd_terrain_pairs.py`), `greek_carthage/medium`'s four draws are the file's blocks
   (the same index counts, 384,084 / 386,067 / 386,064 / 171,750), each vertex placed at world x = 2 x - 1024, z = 1024 - 2 z from its raw
   halfs (16,135 of 16,135 sampled, rpfm's positions = raw x w within the capture's rounding), every one on the 1 m grid and at the tile's
   `hf_height_map.data` heights, row 1024 - z (median 4 mm, 99 % within 4 cm). Attila's `attila_steppes_impass/small_oval_45_l/aa`: 100 %
-  of the raw positions on the grid, 46 % of rpfm's. `wce_tile_io::attila::terrain_heights::terrain_position` reads a terrain vertex as
-  the game does. With it, where a battle tile's mesh has ground it is the height map (Rome 2's settlements: median 1 mm); off it are
+  of the raw positions on the grid, 46 % of the scaled ones. Read so, where a battle tile's mesh has ground it is the height map (Rome 2's settlements: median 1 mm); off it are
   the skirt (alpha 0, 10 m and more down) and the parts of a height map a narrower mesh leaves out (the minor ports: 768 of 1024 m).
   The decompile takes the mesh's heights (from all its terrain blocks) only for a height map left at 0 under the mesh
   (`decompile::UNSET_UNDER_MESH`: Rome 2's campaign mountains, 1.07 % to 54 % of the samples; battle tiles at most 0.15 %). Before

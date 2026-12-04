@@ -309,8 +309,8 @@ fn mesh_filled(
     // The samples' spacing in the mesh's units: the height map's, but half that where the mesh spans half its grid (Rome 2's campaign
     // tiles: `mediterranean_mountains/large_short_30_l`'s 576 x 736 samples at spacing 8, its mesh 2304 x 2944, the game's instance 0.00261
     // world units a mesh unit, 128 a cell: 4 a sample; at 8 the mesh went into a quarter of the tile, its mountain in a corner).
-    let first = model.lods().first()?.mesh_blocks().first()?.mesh();
-    let reach = first.vertices().iter().map(|v| super::terrain_heights::terrain_position(*first.material_type(), v)[0]).fold(0.0, f64::max);
+    let reach =
+        model.lods().first()?.mesh_blocks().first()?.mesh().vertices().iter().map(|v| f64::from(v.position().x)).fold(0.0, f64::max);
     let grid = f64::from(w.saturating_sub(1).max(1)) * spacing;
     let spacing = if (reach / grid - 0.5).abs() < 0.05 { spacing / 2.0 } else { spacing };
     let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, true)?;
