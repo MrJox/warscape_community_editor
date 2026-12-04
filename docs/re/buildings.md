@@ -77,18 +77,19 @@ destroy one wall of a straight run, then its neighbour, and compare the joint wi
 ## Logic file fields to decode properly in rpfm (2026-11-05)
 
 Found while generating wall pieces (`wce_walls`); rpfm_lib (`cs2_parsed`, `cs2_collision`) reads and writes them, but under placeholder
-names or with wrong descriptions. To rename and document in rpfm (`~/Proyectos/rpfm`, develop) when it is next worked on.
+names or with wrong descriptions. Renamed in rpfm's develop on 2026-12-04 (08396e2af, 7f7b6471f): `bin_data` is `action_vfx_triangles`,
+  `orange_thingies` `footprints`, `zero_1..3` `edge_index_1..3`; the rest below is still unnamed.
 
 - **`bin_data`** (per destruction state, `Vec<Vec<i16>>`, rpfm: "unknown binary data, correlates with VFX count"): lists of indices
   into the state's `collision_3d.triangles`. Together they cover every hull triangle exactly once, and there are always as many lists
   as `action_vfx` entries (the 15 m straight wall: 7 and 7 over its 104 triangles; the stepped bastion: 3 and 3 over 293; each end
   strip: 1 and 1, all its triangles). Read: list N is the hull triangles of `action_vfx` N (which effect a hit on that part of the
-  hull plays). ASSUMPTION: the pairing by index was not traced in the exe. Name to give: something like `action_vfx_triangles`. A
+  hull plays). ASSUMPTION: the pairing by index was not traced in the exe. rpfm's name now: `action_vfx_triangles`. A
   rewritten hull must keep it in step (each new triangle in its source triangle's lists): with stale lists the cursor and selection
   over the wall misbehaved. Indices are i16: a hull of more than 32 767 triangles cannot be described.
 - **`bin_data_2`** (`Vec<Vec<i16>>`): empty in every wall piece seen (rpfm: "present in some Three Kingdoms gates"); probably the same
   for another list of effects.
-- **`collision_3d` triangles** (`CollisionTriangle`): `zero_1`, `zero_2`, `zero_3` are not zero: they are the edge's number in the
+- **`collision_3d` triangles** (`CollisionTriangle`): `zero_1`, `zero_2`, `zero_3` (now `edge_index_1..3`) are not zero: they are the edge's number in the
   triangle (0, 1, 2) in every file seen; `face_index_1..3` repeat `face_index`; `across_face_index_N` is the triangle across edge N
   (-1 on an open edge; the walls' hulls are closed, none). `zero_4` is 0.
 - **Hull winding and closure**: hull triangles face out ((v2 - v1) x (v3 - v1), a positive volume). Most hulls are closed, not all: the
@@ -106,7 +107,7 @@ names or with wrong descriptions. To rename and document in rpfm (`~/Proyectos/r
   made the other way round, were the only platforms that did not follow it. Worth a doc comment on rpfm's `Platform`.
 - **Platform shapes**: in the fort pieces (TDD's pack, 2530 platforms) every platform is convex, has at most 6 corners (3 or 4 nearly
   all), and only 11 are under 0.2 across (median area 8.6). Whether the game needs that was not traced.
-- **`orange_thingies`** (rpfm's name, given only for their colour in Terry; to be renamed in rpfm, user 2026-11-08): a level's
+- **`orange_thingies`** (rpfm's old name, given only for their colour in Terry; `footprints` since rpfm's 7f7b6471f): a level's
   footprint ring beside its collision outlines, in x and z (`vertex.x`, `vertex.y`) with a `vertex_type` per corner (2 on every corner
   of `bridge_wood_complete`'s, which has the outline's corners). The game reads it with the outlines: extended apart from them, units
   kept off what only one covered.

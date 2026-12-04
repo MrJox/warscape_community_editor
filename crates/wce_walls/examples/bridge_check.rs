@@ -38,7 +38,7 @@ fn outlines(bytes: &[u8]) -> Vec<(Vec<[f64; 3]>, bool)> {
         }
 
         // The footprint ring beside it, as points on the ground (y 0).
-        for ring in d["orange_thingies"].as_array().into_iter().flatten() {
+        for ring in d["footprints"].as_array().into_iter().flatten() {
             out.push((
                 ring.as_array()
                     .into_iter()

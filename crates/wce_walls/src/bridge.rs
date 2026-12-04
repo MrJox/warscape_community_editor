@@ -145,7 +145,7 @@ pub enum Ends {
     /// platform added past each end piece, the hulls lowered and the outlines put on the terrain, ours was not (user 2026-11-08).
     Plain,
 
-    /// An end piece with end pieces: as `Plain`, its footprint (collision outlines, `orange_thingies`) made again from its platform's
+    /// An end piece with end pieces: as `Plain`, its footprint (collision outlines, `footprints`) made again from its platform's
     /// corners (`footprint_from_platform`).
     EndPiece,
 }
@@ -598,10 +598,10 @@ fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode:
             }
         }
 
-        // And the footprint the game also keeps beside it (`orange_thingies`: the same ring, x and z as `vertex.x` and `vertex.y`; the
+        // And the footprint the game also keeps beside it (`footprints`: the same ring, x and z as `vertex.x` and `vertex.y`; the
         // kit's has the outline's corners): left as the deck's, the two disagreed and units kept off the ramps' ground too (user
         // 2026-11-08).
-        for ring in d["orange_thingies"].as_array_mut().into_iter().flatten().filter(|_| ramps) {
+        for ring in d["footprints"].as_array_mut().into_iter().flatten().filter(|_| ramps) {
             for q in ring.as_array_mut().into_iter().flatten() {
                 let v = &mut q["vertex"];
                 let (x, z) = (v["x"].as_f64().unwrap_or(0.0) + warp.origin[0], v["y"].as_f64().unwrap_or(0.0) + warp.origin[2]);
@@ -694,7 +694,7 @@ fn without_inline_corners(logic: &[u8]) -> Result<Vec<u8>, String> {
     encode(v)
 }
 
-/// An end piece's footprint made from its platform: each collision outline and `orange_thingies` ring becomes the platform's corners in the
+/// An end piece's footprint made from its platform: each collision outline and `footprints` ring becomes the platform's corners in the
 /// other order (at the outline's own height), as the kit's `bridge_wood_2_end` has them. The game links a platform edge to the ground only
 /// where a ground edge has the same two corners, run the other way, and the ground's edges along a building are its outline's
 /// (docs/re/platforms_and_bridges.md). Bent, the end piece's ramp foot got a middle corner its outline did not have, and the foot linked to
@@ -718,7 +718,7 @@ fn footprint_from_platform(logic: &[u8]) -> Result<Vec<u8>, String> {
                 );
             }
 
-            for ring in d["orange_thingies"].as_array_mut().into_iter().flatten() {
+            for ring in d["footprints"].as_array_mut().into_iter().flatten() {
                 let kind = ring.as_array().and_then(|a| a.first()).map_or(serde_json::json!(2), |q| q["vertex_type"].clone());
                 *ring = serde_json::Value::Array(
                     xz.iter()

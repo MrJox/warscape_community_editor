@@ -68,11 +68,11 @@ pub struct KitPiece {
     /// Per joint, its platforms' edges on it (`joint_edges`): two pieces join where an edge of each has the same corners.
     pub edges: Vec<Vec<JointEdge>>,
 
-    /// Where it stands (level 0, x / z): its `orange_thingies` rings, else its collision outlines.
+    /// Where it stands (level 0, x / z): its `footprints` rings, else its collision outlines.
     pub footprint: Vec<Vec<[f32; 2]>>,
 
     /// The ground it stands over (x / z, a convex ring): the hull of its level 0 platforms' corners and its footprint (the 8 m sets'
-    /// `orange_thingies` are a strip along the outer face only, their earth bank is 14 units deep). Empty when there is nothing to read.
+    /// `footprints` are a strip along the outer face only, their earth bank is 14 units deep). Empty when there is nothing to read.
     pub area: Vec<[f32; 2]>,
 }
 
@@ -490,7 +490,7 @@ fn hull(mut pts: Vec<[f32; 2]>) -> Vec<[f32; 2]> {
     lower
 }
 
-/// A piece's footprint (level 0, x / z): its `orange_thingies` rings, else its collision outlines: where the ground is shaped under it.
+/// A piece's footprint (level 0, x / z): its `footprints` rings, else its collision outlines: where the ground is shaped under it.
 ///
 /// # Errors
 ///
@@ -500,7 +500,7 @@ pub fn footprint(bytes: &[u8]) -> Result<Vec<Vec<[f32; 2]>>, String> {
     let (mut rings, mut outlines) = (vec![], vec![]);
     for piece in v["pieces"].as_array().into_iter().flatten() {
         let d = level0(piece);
-        for ring in d["orange_thingies"].as_array().into_iter().flatten() {
+        for ring in d["footprints"].as_array().into_iter().flatten() {
             let r = ring
                 .as_array()
                 .into_iter()
