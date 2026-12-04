@@ -87,22 +87,6 @@ pub fn from_cs2(cs2: &Cas2File, albedo: String, id: u64, depth: f32) -> Result<C
     Ok(CustomTerrainMesh { id, lods, albedo, depth, bounds: [lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]], y_scale: CUSTOM_TERRAIN_Y })
 }
 
-/// An IEEE half's value.
-fn half(bits: u16) -> f32 {
-    let (sign, exp, frac) = (if bits & 0x8000 == 0 { 1.0 } else { -1.0 }, i32::from((bits >> 10) & 0x1f), f32::from(bits & 0x3ff));
-    match exp {
-        0 => sign * frac * 2f32.powi(-24),
-        31 => {
-            if frac == 0.0 {
-                sign * f32::INFINITY
-            } else {
-                f32::NAN
-            }
-        }
-        _ => sign * (1.0 + frac / 1024.0) * 2f32.powi(exp - 15),
-    }
-}
-
 /// The bytes a vector rpfm read with `read_vector_4_f32_normal_from_vector_4_u8` came from: each `b / 255 * 2 - 1`, x, y and z then
 /// times w when w > 0 (w itself as read). Exact: the bytes are what the game's vertex holds.
 fn byte4([x, y, z, w]: [f32; 4]) -> [u8; 4] {
@@ -112,9 +96,8 @@ fn byte4([x, y, z, w]: [f32; 4]) -> [u8; 4] {
 }
 
 /// The mesh of the packs' model (BOB's `custom_mesh.rigid_model_v2`, docs/re/battle_maps.md, "Custom-mesh tiles"), the form a tile no
-/// kit has comes in: its levels and their distances, each vertex's position and N0 bytes (rpfm's `uk_1`) as they are, its uv from the
-/// half2 rpfm reads as the bits of an f32 (the next f32 is the 4 zero bytes), the triangles as the model winds them (from_cs2 winds the
-/// CS2's so).
+/// kit has comes in: its levels and their distances, each vertex's position, N0 bytes (rpfm's `uk_1`) and uv as they are, the triangles
+/// as the model winds them (from_cs2 winds the CS2's so).
 ///
 /// # Errors
 ///
@@ -131,7 +114,7 @@ pub fn from_model(bytes: &[u8], albedo: String, id: u64, depth: f32) -> Result<C
             let mesh = block.mesh();
             let base = vertices.len() as u32;
             for v in mesh.vertices() {
-                let (p, n, t) = (v.position(), v.uk_1(), v.texture_coordinate().x.to_bits());
+                let (p, n, t) = (v.position(), v.uk_1(), v.texture_coordinate());
                 let position = [p.x, p.y, p.z];
                 for (a, q) in [p.x, CUSTOM_TERRAIN_Y * p.y, depth + p.z].into_iter().enumerate() {
                     (lo[a], hi[a]) = (lo[a].min(q), hi[a].max(q));
@@ -141,7 +124,7 @@ pub fn from_model(bytes: &[u8], albedo: String, id: u64, depth: f32) -> Result<C
                 let (a, b) = (v.normal(), v.tangent());
                 let (a, b) = (byte4([a.x, a.y, a.z, a.w]), byte4([b.x, b.y, b.z, b.w]));
                 let frame = [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3]];
-                let uv = [half(t as u16), half((t >> 16) as u16)];
+                let uv = [t.x, t.y];
                 vertices.push(CustomTerrainVertex { position, normal: [n.x, n.y, n.z, n.w], frame, uv });
             }
 
