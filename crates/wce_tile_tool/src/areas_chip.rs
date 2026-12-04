@@ -1,6 +1,6 @@
-//! The Areas chip (docs/editor.md): beside the building technology chip at the top right of the viewport, a popup with how the polygons are
-//! drawn: one opacity for every outline, one for every fill, and a factor per type of area that multiplies the fill. Kept in the tool's
-//! settings, so it holds for every tile and the next session; the tool hands it to the document on show.
+//! The Areas chip (docs/tools/tile/editing_and_controls.md): beside the building technology chip at the top right of the viewport, a popup
+//! with how the polygons are drawn: one opacity for every outline, one for every fill, and a factor per type of area that multiplies the
+//! fill. Kept in the tool's settings, so it holds for every tile and the next session; the tool hands it to the document on show.
 
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};

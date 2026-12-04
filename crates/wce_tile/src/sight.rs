@@ -1,6 +1,6 @@
-//! Line of sight from the tile's sight points (`new_instances::SIGHT_POINT`, docs/editor.md, "Sight points"): what an eye at a point sees
-//! of the tile, as a grid of cells over it, each seen whole (a man standing there, from his shins to his head), partly (his head only) or
-//! not at all.
+//! Line of sight from the tile's sight points (`new_instances::SIGHT_POINT`, docs/tools/tile/sight_and_battle_checks.md, "Sight points"):
+//! what an eye at a point sees of the tile, as a grid of cells over it, each seen whole (a man standing there, from his shins to his head),
+//! partly (his head only) or not at all.
 //!
 //! What hides: the ground and the buildings as one solid surface (the terrain under the highest point of a building's top in each cell),
 //! and the trees as foliage, a column over each tree's footprint from its foot to its top that a ray passes through

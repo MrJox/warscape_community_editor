@@ -1,4 +1,4 @@
-# Attila: what the rivers' and lakes' shores are made of (the Inspector's Shores; docs/editor.md, Shores).
+# Attila: what the rivers' and lakes' shores are made of (the Inspector's Shores; docs/tools/tile/shores.md, Shores).
 #
 # This file comes with the editor (its tables folder) and an update replaces it: do not edit it. Put changes in a file beside it named
 # shores_<anything>.toml that starts with a mod_key: the start of a mod pack's name, the file then read only while such a pack is loaded

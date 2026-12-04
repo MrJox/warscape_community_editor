@@ -4,7 +4,7 @@
 render, terrain did not look like the game, some buildings stood at the wrong height, and "what else does TEd have". Every phase is
 done (2026-10-31), and so is the list of leftovers worked through on the branch `ingame-checks` (2026-10-29 .. 31, "In-game checks"
 below). What remains are small renderer details and things to confirm in game, listed there. The editor itself is described in
-`docs/editor.md` ("Tile tool"); what each `tile.ted` element type can do (create / edit / draw / export) is in
+`docs/tools/tile/README.md` ("Tile tool"); what each `tile.ted` element type can do (create / edit / draw / export) is in
 `docs/tile_entity_types.md`. Findings are in `docs/formats/tile_ted.md` (placement, layer flags, TEd's modules, Property Editor),
 `docs/formats/tile_database.md` (the entry), `docs/re/terrain.md`, `docs/re/water.md`, `docs/re/buildings.md` ("Look properties") and
 `docs/re/tile_links.md`; TEd's tools and the stacked crates: `docs/formats/tile_ted.md` ("TEd's tools"), `docs/re/ted_export.md`.
@@ -12,22 +12,22 @@ below). What remains are small renderer details and things to confirm in game, l
 | Area | State | Where |
 |---|---|---|
 | 0 Repros, oracle, TEd probes | done: repro scripts, `placement_check` (`crates/wce_tile_editor/examples/placement_check.rs`, TEd's `building_list.xml` as the oracle), the flag / placement probes in TEd, the link-semantics spike | `docs/formats/tile_ted.md` |
-| 0b Tile entry as the root | done: `TileEntry`, `TileIndex`, Tiles panel, open by entry / folder / `tile.ted` | `docs/formats/tile_database.md`, `docs/editor.md` |
-| 1 Layers and scene graph | done: Scene panel (eye = `OIF_VISIBLE`, cursor arrow = `OIF_ACTIVE`), structure commands, export type, gizmo fix and constant screen size, W / E / R, snap toggle. The Scene panel is the only tile tree since the Outliner went (`outliner_removal.md`) | `docs/editor.md` ("Scene panel") |
-| 2 Placement and heights | done: landscape / freeform rules, strokes carry landscape instances, oracle exact; stale entries fixed by `TileProject::calibrate_from_final_heights`; Tint freeform instances (wce's view filter) | `docs/formats/tile_ted.md`, `docs/editor.md` ("Placement") |
+| 0b Tile entry as the root | done: `TileEntry`, `TileIndex`, Tiles panel, open by entry / folder / `tile.ted` | `docs/formats/tile_database.md`, `docs/tools/tile/README.md` |
+| 1 Layers and scene graph | done: Scene panel (eye = `OIF_VISIBLE`, cursor arrow = `OIF_ACTIVE`), structure commands, export type, gizmo fix and constant screen size, W / E / R, snap toggle. The Scene panel is the only tile tree since the Outliner went (`outliner_removal.md`) | `docs/tools/tile/scene_panel.md` ("Scene panel") |
+| 2 Placement and heights | done: landscape / freeform rules, strokes carry landscape instances, oracle exact; stale entries fixed by `TileProject::calibrate_from_final_heights`; Tint freeform instances (wce's view filter) | `docs/formats/tile_ted.md`, `docs/tools/tile/placement.md` ("Placement") |
 | 3 Terrain | done with the game's shaders (3a-3e; 3e settled in game: one season's ground, the battle map's cell climate) | `docs/re/terrain.md`; map-level terrain: `map_context_todo.md` |
 | 4 Water | done: 4a-4d (4c river editing: flip a spline, river ends against the link targets; 4d the water depth view and Paint water ground types); the battle sea from a RenderDoc capture | `docs/re/water.md`, `rivers.md`; rendering leftovers: `rendering_remaining.md` |
 | 5a Terrain painting | done: height brushes (with TEd's Spline Road, and noise, stamp, height map import), blend brush, ground type brush, falloff curve editor, image brush, stroke along a line, Normal (Grouped) and blur, TEd's Blendmap Filters, Auto-Flange and Rock-painting; Paint the whole tile (2026-11-11) | `workflow_review.md` (section 3), `docs/re/terrain.md` |
 | 5b-5f Tools | done: vegetation brush and sets, procedural trees / grass, decals, Create panel with preview and thumbnails, prefabs, props, VFX, point lights (radius gizmo), every zone type, shelter targets, siege AI edges' nodes, the buildings' look properties (opacity, burn, the fire preview) | `docs/tile_entity_types.md`; walls: `procedural_walls.md`; siege AI generation: `siege_ai.md` |
-| 5g Selection | done: multi-item gizmo, type filters, box select and selections, copy / paste, align / distribute, snapping (grid tolerance, points, edges, heights, angle, pieces), camera bookmarks | `docs/editor.md` |
+| 5g Selection | done: multi-item gizmo, type filters, box select and selections, copy / paste, align / distribute, snapping (grid tolerance, points, edges, heights, angle, pieces), camera bookmarks | `docs/tools/tile/editing_and_controls.md` |
 | 6a Links | done: editors for links and targets, the validator, the tiles that can follow | `docs/re/tile_links.md` |
-| 6b Tile module | done: New tile, Save tile as, Resize tile, Tile properties, Tile database management, Integrity errors, Stats | `workflow_review.md`, `docs/editor.md` |
+| 6b Tile module | done: New tile, Save tile as, Resize tile, Tile properties, Tile database management, Integrity errors, Stats | `workflow_review.md`, `docs/tools/tile/README.md` |
 | 7 Export | done (`save_exported`, stages A-C; To mod pack) | `tile_roundtrip.md` |
 
 ## As built, per phase
 
 Each item has a script under `scripts/` (named in its first line after the phase) and its tooltips; the detail is in the git history
-and docs/editor.md.
+and docs/tools/tile/.
 
 ### Phase 0 / 3 / 4 gate
 - The in-game references: a winter battle on a river map (the river is not frozen, docs/re/water.md), a burning building (Phase 5d),
@@ -66,13 +66,15 @@ and docs/editor.md.
   (`BrushKind::Stamp`) and Tile > Import height map... (`TileDocument::import_height_map`, `import_heights`) are wce's, asked for by the user (2026-10-27).
 - TEd's Normal (Grouped) (`PaintMode::Grouped`, `grouped_pixel`, `grouped_gate`) and blur (`PaintMode::Blur`), 2026-10-27 / 30
   (docs/re/terrain.md). Auto-Flange, Rock-painting and the Blendmap Filters: `workflow_review.md`, section 3.
-- Paint the whole tile (2026-11-11, wce's): `TileDocument::paint_whole_tile`, `paint_whole_tile [g v]`. Flip the whole tile: docs/editor.md.
+- Paint the whole tile (2026-11-11, wce's): `TileDocument::paint_whole_tile`, `paint_whole_tile [g v]`. Flip the whole tile:
+  docs/tools/tile/buildings_and_flip.md.
 - Closed (user, 2026-10-27): **nogo map and LF-influence map painting**, not needed: nothing the game reads depends on them
   (docs/re/terrain.md, "`lf_influence_map.png` and `nogo.png`"). **No-go areas are handled as polygons** (user): the
   NOGO_REGION_POLYGON_INSTANCEs.
 
 ### Phase 5b
-- Painting polygons with a brush (not a TEd feature): done 2026-11-21 as the area brush (`wce_tile_tool::area_brush`, docs/editor.md).
+- Painting polygons with a brush (not a TEd feature): done 2026-11-21 as the area brush (`wce_tile_tool::area_brush`,
+  docs/tools/tile/biomes_and_area_brush.md).
 
 ### Phase 5d: building catalogue
 - The Create panel searches every valid key by words; thumbnails from the models (wce's): `wce_editor::thumbnails`, made on hover or for

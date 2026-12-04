@@ -6,8 +6,8 @@ tile, a prefab's height layer shows in the reference's own settings (the Inspect
 prefabs that stop needing hand-made meshes that fake the terrain.
 
 State (2026-11-22): planned 2026-11-07, decisions taken with the user (the list at the end); steps 1 to 8 and the follow-ups built
-2026-11-07 / 08, in master; `prefab` is a default feature and in the `release` set. How it works now: docs/editor.md (the Prefab tool).
-What is left: "Open" below.
+2026-11-07 / 08, in master; `prefab` is a default feature and in the `release` set. How it works now: docs/tools/prefab.md (the Prefab
+tool). What is left: "Open" below.
 
 ## Why
 

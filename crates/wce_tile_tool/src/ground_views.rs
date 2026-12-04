@@ -1,7 +1,7 @@
-//! The ground views (docs/editor.md): what the ground shows, picked from a chip at the top right of the viewport, as the weather chips at
-//! its top left: the view (`TerrainLook::view`: the colour or a debug view of the tile's maps), the water depth
-//! view's tools, the water, the sea, the procedural trees, the grass and the automatic no-go areas. The Minimap has a chip of its own with
-//! the same views and its own (minimap_panel.rs). The blended ground switch, what the ground shows (or why the plain tiled texture is
+//! The ground views (docs/tools/tile/view_ground_and_minimap.md): what the ground shows, picked from a chip at the top right of the
+//! viewport, as the weather chips at its top left: the view (`TerrainLook::view`: the colour or a debug view of the tile's maps), the water
+//! depth view's tools, the water, the sea, the procedural trees, the grass and the automatic no-go areas. The Minimap has a chip of its own
+//! with the same views and its own (minimap_panel.rs). The blended ground switch, what the ground shows (or why the plain tiled texture is
 //! used) and the game shaders that did not load are in the popup too (the Tile panel had a Ground section for them). The climate and season
 //! are not here: the climate and season chips at the top left set them (weather_panel.rs), for the ground and the weather at once. The
 //! climate is not stored in the tile (a map's climate map says it), so it is a setting; a wrong guess looks different, not broken.

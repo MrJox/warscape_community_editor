@@ -1,4 +1,4 @@
-//! The Weather tool's visual editing of an .environment / .lighting file (docs/editor.md, "Weather tool"):
+//! The Weather tool's visual editing of an .environment / .lighting file (docs/tools/weather.md):
 //! - the sun moved in the viewport: its disc dragged in the sky, or Ctrl+L held and the mouse moved anywhere (Unreal's "move the sun");
 //! - the depth of field's focus picked with a click on what should be sharp;
 //! - the saved file shown in place of the edits (compare: the check box, or C held over the viewport);

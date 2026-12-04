@@ -1,4 +1,5 @@
-//! The sight points' views shaded on the ground (`wce_tile::sight`, docs/editor.md, "Sight points"), and the firing positions' check.
+//! The sight points' views shaded on the ground (`wce_tile::sight`, docs/tools/tile/sight_and_battle_checks.md, "Sight points"), and the
+//! firing positions' check.
 //!
 //! A sight point without a unit shows what it sees (green: a man there is seen whole, amber: his head only, red: not at all; nothing past
 //! its range). With a unit (`sight_unit`, one that shoots) it shows what the unit can shoot from there, within its projectile's range:

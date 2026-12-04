@@ -99,7 +99,7 @@ hole: an outline has none), a metre past the tile's edges. The rest of the tile 
 from the project's seeds (not the shipped ones: the generated trees differ from the packs'). 7 polygons on farm_western/1x1 (the kit's
 tile.ted has 16), 125 on middle_men_port_a/minor; regenerating the source list from the decompiled project brings back every static tree
 within 1 mm (2,400 and 4,285). Until 2026-11-12 the layer had one polygon over the whole tile (no generated trees at all); the editor
-converts such a project when it opens it (docs/editor.md, "Procedural trees").
+converts such a project when it opens it (docs/tools/tile/vegetation.md, "Procedural trees").
 
 Every vegetation file (tree, grass and procedural BMD files, the older lists, the per-climate emitter markers) is carried in
 `decompiled_vegetation/`, and BOB's terrain files in `decompiled_terrain/`, with the fingerprints of what they come from: the compile

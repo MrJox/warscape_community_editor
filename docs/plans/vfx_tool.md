@@ -5,7 +5,7 @@ spawn shapes and references are handles in the viewport, its curves and colours 
 were a category of the Weather tool's Files panel, edited as a raw XML tree (docs/plans/weather.md, "Open" item 1).
 
 State: planned and built 2026-11-18 with the user (decisions below), in master; user review pending. Behind the `vfx` feature of
-`wce_app`: in the default features, not in the `release` set. What the tool does: [docs/editor.md](../editor.md), "VFX tool".
+`wce_app`: in the default features, not in the `release` set. What the tool does: [docs/tools/vfx.md](../tools/vfx.md).
 
 ## Decisions (user, 2026-11-18)
 

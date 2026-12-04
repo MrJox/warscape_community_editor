@@ -1,6 +1,7 @@
-//! Checks a game's tables (`tables/<game key>`: walls, bridges, road fences and road types; docs/editor.md, "Tables in files") against the
-//! game's own files: every building they name is in its packs (its logic file), every wall base's straight has its family's frame, depth
-//! and walkway, every fence runs about a fence piece's 5 m along the axis its table says, and the dirt road types' decals are there.
+//! Checks a game's tables (`tables/<game key>`: walls, bridges, road fences and road types; docs/tools/tile/saving_and_launch.md, "Tables
+//! in files") against the game's own files: every building they name is in its packs (its logic file), every wall base's straight has its
+//! family's frame, depth and walkway, every fence runs about a fence piece's 5 m along the axis its table says, and the dirt road types'
+//! decals are there.
 //!
 //!   WCE_GAME_KEY=rome_2 cargo run --release -p wce_walls --example tables_check -- <game folder>
 //!

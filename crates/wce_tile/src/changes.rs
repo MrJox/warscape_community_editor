@@ -1,5 +1,6 @@
-//! What changed in a tile against another copy of it (the last save, docs/editor.md, "Changes since saved"): the scene's elements added,
-//! removed, moved to another layer or group, put in another order, or with other values, and the ground's maps' regions that differ.
+//! What changed in a tile against another copy of it (the last save, docs/tools/tile/saving_and_launch.md, "Changes since saved"): the
+//! scene's elements added, removed, moved to another layer or group, put in another order, or with other values, and the ground's maps'
+//! regions that differ.
 //!
 //! Elements carry no identity of their own, so the two scenes are matched container by container (the scene graph's layers and groups):
 //! first the children whose text is the same (whitespace aside: an element moved into a deeper group is indented again), then those of the

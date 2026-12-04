@@ -1,4 +1,4 @@
-//! The Weather gallery (docs/editor.md, "Weather tool"): the .environment files the Files panel lists, each drawn on the editor's scene
+//! The Weather gallery (docs/tools/weather.md): the .environment files the Files panel lists, each drawn on the editor's scene
 //! from the camera of when the gallery was opened or refreshed, as thumbnails; a click opens one. One thumbnail is drawn per frame by a
 //! preview renderer of its own (`preview.rs`): its temporal state starts over for each, and a few frames a quarter of a second apart let
 //! the exposure settle and the precipitation fall.

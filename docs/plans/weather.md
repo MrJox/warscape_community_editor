@@ -7,9 +7,9 @@ a preview that runs the game's own shaders; game data through the VFS, loose fil
 
 Done: the battle weather pipeline (Phases 0 and 1), wind, precipitation and the VFX runtime (Phase 2 items 1 to 3), the weather
 selection database (Phase 4: `warscape_asset_variation_db` picker and XML / FASTBIN conversion), more materials (Phase 5), real battle tiles
-(Phase 6: the Tile tool), the visual editing pass (2026-11-13, item 3 below). The weather tool in `wce.exe` (docs/editor.md); `.lighting`
-files open and light the scene. VFX files moved to the VFX tool (2026-11-18). Engine leftovers of the weather and particle code:
-docs/plans/weather_current_state.md.
+(Phase 6: the Tile tool), the visual editing pass (2026-11-13, item 3 below). The weather tool in `wce.exe` (docs/tools/weather.md);
+`.lighting` files open and light the scene. VFX files moved to the VFX tool (2026-11-18). Engine leftovers of the weather and particle
+code: docs/plans/weather_current_state.md.
 
 ## Decisions
 
@@ -29,9 +29,9 @@ docs/plans/weather_current_state.md.
 3. **Visual editing** (UX pass, 2026-11-13): done. The sun handle, the focus pick, the split compare, the tone curve and histogram,
    Mix with another file, the wind arrow, the fog rings and the Inspector's fog curve, the preview switches, the sky strips, the gallery,
    the reference screenshot with its colour comparison (`wce_weather_tool` `visual.rs`, `mix.rs`, `preview.rs`, `sky_strip.rs`,
-   `gallery.rs`, `reference.rs`; docs/editor.md). Left as they are: the colour eyedropper writes nothing into the file (the files'
-   colours are lit and tone-mapped inputs; the comparison guides the edit instead); fog_distance_start is an offset, not a distance
-   (docs/re/renderer.md, "Battle fog").
+   `gallery.rs`, `reference.rs`; docs/tools/weather.md). Left as they are: the colour eyedropper writes nothing into the file (the
+   files' colours are lit and tone-mapped inputs; the comparison guides the edit instead); fog_distance_start is an offset, not a
+   distance (docs/re/renderer.md, "Battle fog").
 4. **One panel: everything from the Inspector** (user, 2026-11-13; how to do it is for later). Every edit the Properties panel makes
    reachable from the Inspector, each Inspector section collapsible, so the Properties panel can go. Today only Properties has: the tree
    of `weather_definitions.xml` (picking the element the Inspector edits), structural edits (add, duplicate, move, delete

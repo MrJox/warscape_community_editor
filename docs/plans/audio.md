@@ -8,7 +8,7 @@ reuse it.
 
 State (2026-11-22): decided with the user 2026-11-19 (the decisions below); built 2026-11-19 .. 11-20, steps 1 to 10 below, in master
 (feature `audio`, in the `release` set). Left: the in-game checks and the items under "Open". How the tool works for a user:
-docs/editor.md.
+docs/tools/audio.md.
 
 ## Decisions (user, 2026-11-19)
 

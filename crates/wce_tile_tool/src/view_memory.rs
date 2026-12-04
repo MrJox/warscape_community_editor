@@ -1,8 +1,8 @@
-//! Each tile's viewport settings (docs/editor.md, *Viewport settings per tile*): what the ground views, Areas and building technology
-//! chips show (the ground's view, the water, sea and sea state, the trees and grass, the checks, the contour lines, the polygons and their
-//! look, the technology overlays) are kept in the settings by the tile (`[tools.tile] views`, by its folder, as its weather is), and
-//! come back when the tile is opened again. A tile never seen opens as the last one was left (the global settings). Scripted runs
-//! leave them alone.
+//! Each tile's viewport settings (docs/tools/tile/view_ground_and_minimap.md, *Viewport settings per tile*): what the ground views, Areas
+//! and building technology chips show (the ground's view, the water, sea and sea state, the trees and grass, the checks, the contour lines,
+//! the polygons and their look, the technology overlays) are kept in the settings by the tile (`[tools.tile] views`, by its folder, as its
+//! weather is), and come back when the tile is opened again. A tile never seen opens as the last one was left (the global settings).
+//! Scripted runs leave them alone.
 
 use std::collections::BTreeMap;
 

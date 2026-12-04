@@ -6,7 +6,7 @@ Use RPFM to read game and mod data from packs. Use only the game's shaders. Keep
 
 For Total War development and modding in Claude Code, it is recommended to install the [Attila Modding Marketplace](https://github.com/MrJox/attila-modding-marketplace).
 
-Build with `cargo build -p wce_app` (on Linux, run the CMake configure step from the README once first: it builds DXVK-native and vkd3d-utils). Run tests on demand with `cargo test --workspace`; do not run tests after every change. Leave routine test runs to a human, or run them occasionally after major changes. The gates are Cargo examples (`scripts/gates.sh` runs them). Launch with `cargo run -p wce_app`, or use VS Code's WCE launch configuration.
+Build with `cargo build -p wce_app` (on Linux, run the CMake configure step from the README once first: it builds DXVK-native and vkd3d-utils). Run tests on demand with `cargo test --workspace`; do not run tests after every change. Leave routine test runs to a human, or run them occasionally after major changes. The gates are Cargo examples (`scripts/gates.sh` runs them). Launch with `cargo run -p wce_app`, or use VS Code's WCE launch configuration. Claude Code skills: `build` (build/test/commit with filtered output) and `scripted-run` (unattended `wce --script` runs).
 
 Use "grill me" technique when a feature implementation request is submitted.
 
@@ -38,3 +38,19 @@ Use "grill me" technique when a feature implementation request is submitted.
   theme's named colours (`theme::palette()`, `theme::error()` and the rest, never fixed colours), Lucide icons from `icons` in labels, and
   the existing patterns for tooltips, chips and right-click menus. When unsure which part is the reference, ask.
 - **Shell:** Bash heredocs mangle backslash escapes, so write code and scripts containing `\n` or `\\` with the file tools.
+- **TEd-incompatible tile data:** tiles are saved as `tile.wce` (an XML superset of TEd's format) in the projects folder, never into the
+  Assembly Kit. New data TEd doesn't know goes in `wce_*` attributes or `Wce*` elements, with a polyfill in `project_files::to_ted` (Save
+  for Assembly Kit).
+
+## Finding things and keeping context small
+
+- **Start from the map:** [docs/README.md](docs/README.md) lists every crate and doc and says which to read for a task. Read the one
+  section you need, not whole files.
+- **Big files:** don't read a doc or source file over ~40 KB whole. `grep -n` for the symbol or heading, then read that range by offset.
+- **Broad searches** ("where is X handled", "which crates touch Y") go to an Explore agent, which returns the answer without the file dumps.
+- **Command output:** filter builds, tests and scripted runs (errors only, `head`); never paste whole logs. The `build` and
+  `scripted-run` skills have the filters.
+- **Docs layout:** a doc describes what the code does *now*. History, investigations and dead ends go in `docs/plans/` or
+  `docs/investigations/`. Hard-wrap prose at 135 columns; one topic per `##` section.
+- **Progress:** each plan in `docs/plans/` starts with a short **Status** block (date, branch, steps done, next step, harness). Update it at
+  the end of a session; that, not agent memory, is where the state of a feature lives.
