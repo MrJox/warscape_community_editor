@@ -1354,8 +1354,8 @@ impl ModelInner {
                 [p.x, p.y, p.z]
             })
             .collect();
-        let vs: Vec<f32> = rope.nodes().iter().map(|n| *n.uk_1()).collect();
-        let (vertices, indices, lo, hi) = rope_geometry(&nodes, &vs, *rope.uk_1())?;
+        let vs: Vec<f32> = rope.nodes().iter().map(|n| *n.texture_v()).collect();
+        let (vertices, indices, lo, hi) = rope_geometry(&nodes, &vs, *rope.half_width())?;
         let vb = immutable_buffer(self.dev.device(), &vertices, D3D11_BIND_VERTEX_BUFFER)?;
         let ib = immutable_buffer(
             self.dev.device(),

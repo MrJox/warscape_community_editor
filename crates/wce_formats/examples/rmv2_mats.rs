@@ -67,10 +67,10 @@ fn main() {
 
         if !mat.rope().nodes().is_empty() {
             println!(
-                "   rope: {} nodes, uk_1 {}, uk_2 {}, attachments {:?}, first {:?}",
+                "   rope: {} nodes, half width {}, break node {}, attachments {:?}, first {:?}",
                 mat.rope().nodes().len(),
-                mat.rope().uk_1(),
-                mat.rope().uk_2(),
+                mat.rope().half_width(),
+                mat.rope().break_node(),
                 mat.rope().attachments(),
                 mat.rope().nodes().first().map(|n| *n.position())
             );
