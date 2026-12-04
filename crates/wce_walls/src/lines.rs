@@ -150,22 +150,15 @@ pub fn action_codes(row: &[u8], logic: &[u8], codes: &mut std::collections::Hash
 fn logic_ef_lines(logic: &[u8]) -> Result<Vec<(String, String, [f32; 3], [f32; 3], [f32; 3])>, String> {
     use rpfm_lib::files::{Decodeable, cs2_parsed::Cs2Parsed};
     let parsed = Cs2Parsed::decode(&mut std::io::Cursor::new(logic), &None).map_err(|e| format!("cs2.parsed: {e}"))?;
-    let v = serde_json::to_value(&parsed).map_err(|e| e.to_string())?;
-    let p3 = |v: &serde_json::Value| ["x", "y", "z"].map(|k| v[k].as_f64().unwrap_or(0.0) as f32);
-    Ok(v["pieces"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .flat_map(|p| p["destructs"].as_array().into_iter().flatten())
-        .flat_map(|d| d["ef_lines"].as_array().into_iter().flatten())
+    let p3 = |p: &rpfm_lib::files::bmd::common::Point3d| [*p.x(), *p.y(), *p.z()];
+    Ok(parsed
+        .pieces()
+        .iter()
+        .flat_map(|p| p.destructs())
+        .flat_map(|d| d.ef_lines())
         .map(|l| {
-            (
-                l["name"].as_str().unwrap_or_default().to_owned(),
-                l["action"].as_str().unwrap_or_default().to_owned(),
-                p3(&l["start"]),
-                p3(&l["end"]),
-                p3(&l["direction"]),
-            )
+            // The action's name as rpfm names it (its serde name, the variant's).
+            (l.name().clone(), format!("{:?}", l.action()), p3(l.start()), p3(l.end()), p3(l.direction()))
         })
         .collect())
 }

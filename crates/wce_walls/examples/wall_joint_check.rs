@@ -12,6 +12,7 @@
 
 use std::io::Cursor;
 
+use rpfm_lib::files::bmd::common::Matrix;
 use rpfm_lib::files::{Decodeable, cs2_parsed::Cs2Parsed};
 use wce_foundation::math::Double3;
 use wce_tile::tile_project::TileProject;
@@ -62,21 +63,15 @@ fn run() -> Result<(), String> {
 
         let path = format!("rigidmodels/buildings/{key}/{key}_tech.cs2.parsed");
         let bytes = generated.get(&path).ok_or_else(|| format!("{key}: no logic file"))?;
-        let j = serde_json::to_value(Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
+        let j = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).map_err(|e| e.to_string())?;
         let w = world_transform(&scene, e);
-        for d in j["pieces"].as_array().into_iter().flatten().flat_map(|p| p["destructs"].as_array().into_iter().flatten()) {
-            for f in d["file_refs"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|f| f["name"].as_str().unwrap_or_default().contains("bridgingcolumn"))
-            {
-                let t = &f["transform"];
-                let g = |k: &str| t[k].as_f64().unwrap_or(0.0);
+        for d in j.pieces().iter().flat_map(|p| p.destructs()) {
+            for f in d.file_refs().iter().filter(|f| f.name().contains("bridgingcolumn")) {
+                let t = f.transform();
+                let g = |m: f32| f64::from(m);
                 let (p, x) = (
-                    w.position + w.rotation * Double3::new(g("m30"), g("m31"), g("m32")),
-                    w.rotation * Double3::new(g("m00"), g("m01"), g("m02")),
+                    w.position + w.rotation * Double3::new(g(t.m30()), g(t.m31()), g(t.m32())),
+                    w.rotation * Double3::new(g(t.m00()), g(t.m01()), g(t.m02())),
                 );
                 ends.push((e, key.clone(), p, [x.x, x.z]));
             }

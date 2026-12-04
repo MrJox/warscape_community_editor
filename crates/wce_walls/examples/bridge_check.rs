@@ -9,6 +9,7 @@
 use std::io::Cursor;
 use std::path::PathBuf;
 
+use rpfm_lib::files::bmd::common::Point3d;
 use rpfm_lib::files::{Decodeable, cs2_parsed::Cs2Parsed};
 use wce_vfs::{Config, GameProfile, Vfs};
 use wce_walls::bridge::{BridgeWarp, Deck, bases, make_piece, prepare};
@@ -18,59 +19,35 @@ use wce_walls::building::BuildingFiles;
 /// footprint ring beside them, without).
 fn outlines(bytes: &[u8]) -> Vec<(Vec<[f64; 3]>, bool)> {
     let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).expect("a logic file");
-    let v = serde_json::to_value(&parsed).expect("json");
     let mut out = vec![];
-    for piece in v["pieces"].as_array().into_iter().flatten() {
-        let Some(d) = piece["destructs"].as_array().and_then(|d| d.first()) else { continue };
-        for o in d["collision_outlines"].as_array().into_iter().flatten() {
-            out.push((
-                o["vertices"]["outline"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|q| {
-                        let f = |k: &str| q[k].as_f64().unwrap_or(0.0);
-                        [f("x"), f("y"), f("z")]
-                    })
-                    .collect(),
-                true,
-            ));
+    for piece in parsed.pieces() {
+        let Some(d) = piece.destructs().first() else { continue };
+        for o in d.collision_outlines() {
+            out.push((o.vertices().outline().iter().map(pt).collect(), true));
         }
 
         // The footprint ring beside it, as points on the ground (y 0).
-        for ring in d["footprints"].as_array().into_iter().flatten() {
-            out.push((
-                ring.as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|q| [q["vertex"]["x"].as_f64().unwrap_or(0.0), 0.0, q["vertex"]["y"].as_f64().unwrap_or(0.0)])
-                    .collect(),
-                false,
-            ));
+        for ring in d.footprints() {
+            out.push((ring.iter().map(|q| [f64::from(*q.vertex().x()), 0.0, f64::from(*q.vertex().y())]).collect(), false));
         }
     }
 
     out
 }
 
+/// A point's coordinates, widened.
+fn pt(q: &Point3d) -> [f64; 3] {
+    [f64::from(*q.x()), f64::from(*q.y()), f64::from(*q.z())]
+}
+
 /// The intact platforms of a logic file, as their corners, and whether each is a ground one (`flag_2`).
 fn platforms(bytes: &[u8]) -> Vec<(Vec<[f64; 3]>, bool)> {
     let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).expect("a logic file");
-    let v = serde_json::to_value(&parsed).expect("json");
     let mut out = vec![];
-    for piece in v["pieces"].as_array().into_iter().flatten() {
-        let Some(d) = piece["destructs"].as_array().and_then(|d| d.first()) else { continue };
-        for p in d["platforms"].as_array().into_iter().flatten() {
-            let pts = p["vertices"]["outline"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .map(|q| {
-                    let f = |k: &str| q[k].as_f64().unwrap_or(0.0);
-                    [f("x"), f("y"), f("z")]
-                })
-                .collect::<Vec<_>>();
-            out.push((pts, p["flag_2"].as_bool() == Some(true)));
+    for piece in parsed.pieces() {
+        let Some(d) = piece.destructs().first() else { continue };
+        for p in d.platforms() {
+            out.push((p.vertices().outline().iter().map(pt).collect::<Vec<_>>(), *p.flag_2()));
         }
     }
 
