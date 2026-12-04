@@ -6,7 +6,7 @@ rendering in [units.md](units.md); that plan's decision "Unit tool viewer: dev-o
 
 State (2026-11-22): planned 2026-11-14, decisions taken with the user (the list at the end); steps 1 to 7 built 2026-11-14 .. 15, in
 master (feature `unit`, in the default features; kept out of the `release` set 2026-11-21, "not ready for production"). What is left
-is under "Left". How it works for a user: [editor.md, Unit tool](../editor.md#unit-tool-wce_unit_tool).
+is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
 
 ## What it builds on
 

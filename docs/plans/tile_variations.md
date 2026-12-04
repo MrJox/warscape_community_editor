@@ -8,8 +8,9 @@ catchment layers.
 
 State (2026-11-22): planned and settled 2026-11-15 (the user's answers in "Decisions"), built the same day on
 `feature/tile_variations` (steps 1 to 9), then **revised** after the user tried it ("Revision 1: one tile": no viewed variation, the
-user works on the tile itself; R1 to R4 done 2026-11-15); in master. How it works now: docs/editor.md, "Tile variations"; the format:
-[formats/tile_wce.md](../formats/tile_wce.md). The open items are under "Open" at the end of the as-built summary.
+user works on the tile itself; R1 to R4 done 2026-11-15); in master. How it works now: docs/tools/tile/variations.md, "Tile
+variations"; the format: [formats/tile_wce.md](../formats/tile_wce.md). The open items are under "Open" at the end of the as-built
+summary.
 
 ## What the games and kits do
 
@@ -133,7 +134,7 @@ migration's backup keeps the originals. The check below does not compare them.
 
 ## Working in the editor
 
-As built after Revision 1 (below); the full description is docs/editor.md, "Tile variations".
+As built after Revision 1 (below); the full description is docs/tools/tile/variations.md, "Tile variations".
 
 - **The view**: every variation shown at once, each element once; the Scene panel's "Show:" checkboxes (Tile > Variations > Show;
   `tile_variations_shown <list|all>`) filter it. An element whose variations differ in a value is drawn as its display variation (the

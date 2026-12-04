@@ -11,7 +11,7 @@ nearest layer above it with an export type says (`LayerExportType_Normal`: the t
 
 | Type | In the kit | Create | Edit | Drawn | Exported |
 |---|---:|---|---|---|---|
-| `BUILDING_INSTANCE` | 1,896,156 | yes (Create panel) | properties | the building's model pieces (a wire box when the key has no model) | building lists, escalation BMDs, outlines; with Export as prop, prop markers (docs/editor.md) |
+| `BUILDING_INSTANCE` | 1,896,156 | yes (Create panel) | properties | the building's model pieces (a wire box when the key has no model) | building lists, escalation BMDs, outlines; with Export as prop, prop markers (docs/tools/tile/buildings_and_flip.md) |
 | `VEGETATION_INSTANCE` | 1,404,435 | yes (Create: click; a tree key) | properties | the tree model, as a list tree of the shown climate | through the tree lists (vegetation generator) |
 | `ProjectedDecalInstance` | 1,921,915 | yes (Create: click; a decal key) | properties | the decal | `prop_marker.markers` |
 | `POINT_LIGHT_INSTANCE` | 166,054 | yes (Create: click) | properties | the light (and a cross marker) | `point_light_marker.markers` |
@@ -41,11 +41,11 @@ nearest layer above it with an export type says (`LayerExportType_Normal`: the t
 | `LAYER_INSTANCE_GROUP` | 1 | no | none | (a group) | its contents |
 
 The editor's own elements, kept in `tile.wce` only ([formats/tile_wce.md](formats/tile_wce.md); made in the Create panel, described in
-[editor.md](editor.md), Tile tool): `WceRoadSpline` (procedural roads), `WceWallSpline` (procedural walls), `WceBuildingSpline`
-(buildings along a line), `WceRefHuman`, `WceRefUnit`, `WceRefShip` (references to measure the scale against), `WceMeasureLine` and
-`WceAngleFinder` (TEd's tape measure and angle finder, whose own elements never reach a file). The references and the measuring tools are
-dropped from what TEd and the game read; the roads, walls and building lines are written as the pieces they generate (`TileDocument::save_for_kit`,
-the game export likewise).
+[tools/tile/README.md](tools/tile/README.md)): `WceRoadSpline` (procedural roads), `WceWallSpline` (procedural walls),
+`WceBuildingSpline` (buildings along a line), `WceRefHuman`, `WceRefUnit`, `WceRefShip` (references to measure the scale against),
+`WceMeasureLine` and `WceAngleFinder` (TEd's tape measure and angle finder, whose own elements never reach a file). The references and
+the measuring tools are dropped from what TEd and the game read; the roads, walls and building lines are written as the pieces they generate
+(`TileDocument::save_for_kit`, the game export likewise).
 
 Not instances (no position of their own): `SCENE_GRAPH` (the root layer; `exportable` on 430 of them), `point` / `points` (a polygon's or a
 spline's points), `children`, `camera`, and the modules (`Vegetation`, `Grass`, `Particle_Effects_VFX`).

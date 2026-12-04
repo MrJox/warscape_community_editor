@@ -2,14 +2,15 @@
 
 Branch `tile-editor-tools` (from master `04e85095`, 2026-11-29). One item per commit, in this order: the small UI changes first,
 then the tools, the pinch brush last. Each item: code, its tests where it has logic, a check in the app on a kit tile, a line in
-docs/editor.md, clippy as CI runs it.
+docs/tools/tile/, clippy as CI runs it.
 
 ## Status (2026-11-29)
 
 Done: 1 (minimap note), 2 (Areas resets), 3 (hint and boundary colours), 4 (chip pins), 5 (eyedropper), 6 (terrace), 8 (contour
 lines), 13 (pinch). Along the way: Shift held smooths (Ctrl + Shift + click the straight stroke), the scene tree header and the
 coordinates readout aligned, the sight and battle checks in the game's metres, and the Tile tool's lengths shown in the game's metres
-(docs/editor.md, *Units*). Left: 7 (decal brush), 9 (command palette), 10 (x-ray), 11 (cutaway), 12 (settle).
+(docs/tools/tile/view_ground_and_minimap.md, *Units*). Left: 7 (decal brush), 9 (command palette), 10 (x-ray), 11 (cutaway), 12
+(settle).
 
 Dropped: a **soften brush** for ground paint exists already (the *Blur* paint mode, TEd's 5 x 5 Gaussian, and the *Smooth
 textures* tool, `PaintMode::Blur` / `PaintMode::Smooth` in `wce_tile/src/blend_field.rs`).

@@ -1,6 +1,6 @@
-//! The viewport's own chips at its top right (docs/editor.md), for every tool: the camera's (the editor or game view, the camera mode and
-//! its options, and the tool's part: the Tile tool's camera views) and the snapping's (the gizmo's steps, and the tool's part: the Tile
-//! tool's grid and points). A tool's chips go left of them (`Viewport::chips_width`, `Viewport::chips_top`).
+//! The viewport's own chips at its top right (docs/tools/tile/editing_and_controls.md), for every tool: the camera's (the editor or game
+//! view, the camera mode and its options, and the tool's part: the Tile tool's camera views) and the snapping's (the gizmo's steps, and the
+//! tool's part: the Tile tool's grid and points). A tool's chips go left of them (`Viewport::chips_width`, `Viewport::chips_top`).
 
 use crate::editor::Editor;
 use crate::{gui, icons, theme};

@@ -4,7 +4,8 @@ A wall drawn as a spline between gates and bastions placed by hand. The editor g
 along its curves, mitred at its sharp corners, stepped on slopes, their foot on the terrain. Siege battles must work on them: units on the
 walls, ladders and towers, breaching. What a wall piece is (frame, platforms, levels, the `models_building` row's `EFLines` and
 `DockingLines`, the families, the docking rule): [docs/re/buildings.md](../re/buildings.md), "Wall pieces". The editor side (panel,
-Inspector rows, commands, Save for Assembly Kit): [docs/editor.md](../editor.md), procedural walls row.
+Inspector rows, commands, Save for Assembly Kit): [docs/tools/tile/editing_and_controls.md](../tools/tile/editing_and_controls.md),
+procedural walls row.
 
 ## Decisions (user, 2026-10-24 unless dated)
 

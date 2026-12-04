@@ -1,4 +1,4 @@
-//! A reference screenshot for matching a look (docs/editor.md, "Weather tool"): a PNG (a game screenshot) shown in a corner of the
+//! A reference screenshot for matching a look (docs/tools/weather.md): a PNG (a game screenshot) shown in a corner of the
 //! viewport or over it at an opacity, fitted to the viewport keeping its proportions; and a colour comparison: a click picks the same
 //! spot of the screenshot and of the render and says how they differ (brightness, warmth). It assumes the two are framed alike (the
 //! camera put where the screenshot was taken): the editor cannot know where that was. The files' colours are inputs that are lit and

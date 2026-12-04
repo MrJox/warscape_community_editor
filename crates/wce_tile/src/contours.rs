@@ -1,5 +1,6 @@
-//! Contour lines (docs/editor.md, *Contour lines*): the heights' lines every `interval` metres, by marching squares over a grid of samples,
-//! as segments in the caller's coordinates; every `major_every`-th level is a major one (drawn stronger, labelled).
+//! Contour lines (docs/tools/tile/view_ground_and_minimap.md, *Contour lines*): the heights' lines every `interval` metres, by marching
+//! squares over a grid of samples, as segments in the caller's coordinates; every `major_every`-th level is a major one (drawn stronger,
+//! labelled).
 
 /// The segments of one level.
 #[derive(Clone, Debug, Default)]

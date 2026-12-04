@@ -1,6 +1,6 @@
-//! What changed since the tile was last saved (`wce_tile::changes`; docs/editor.md, "Changes since saved"): the scene's elements added,
-//! removed, moved or with other values, and the regions of the height, blend and ground type maps that differ, listed in the Tile panel,
-//! marked in the viewport and each put back as it was saved (one undo entry each).
+//! What changed since the tile was last saved (`wce_tile::changes`; docs/tools/tile/saving_and_launch.md, "Changes since saved"): the
+//! scene's elements added, removed, moved or with other values, and the regions of the height, blend and ground type maps that differ,
+//! listed in the Tile panel, marked in the viewport and each put back as it was saved (one undo entry each).
 //!
 //! What is compared against is the tile as saved: its scene as last saved (kept at each save; before the first, the scene as it was
 //! read when the tile opened, its prefab references filled: `TedScene::origin_shared`) and its maps on disk, compared on a thread of

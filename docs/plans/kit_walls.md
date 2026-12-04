@@ -1,7 +1,7 @@
 # Tile editor: walls of kit pieces (2026-11-12)
 
-A `WceWallSpline` with *Procedural* off (`wall_procedural`, docs/editor.md) is laid with the game's own fort pieces instead of pieces
-made on the fly. *Procedural* on: the wall as it works today (procedural_walls.md), unchanged.
+A `WceWallSpline` with *Procedural* off (`wall_procedural`, docs/tools/tile/editing_and_controls.md) is laid with the game's own fort
+pieces instead of pieces made on the fly. *Procedural* on: the wall as it works today (procedural_walls.md), unchanged.
 
 This replaces the first attempt (`feature/combined_walls`, shelved 2026-11-12: walls sank on slopes, steps without ramps, switching kinds
 lost the pieces, ends left open). Nothing of it is merged; what it learned is kept here as rules, and the code was written again phase by

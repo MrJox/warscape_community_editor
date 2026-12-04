@@ -1,6 +1,7 @@
-//! Contour lines on the ground (docs/editor.md, *Contour lines*): the heights' lines every `TileDisplay::contour_interval_m`, every fifth
-//! stronger and labelled (the labels drawn by the tool, `contour_labels`), worked out from the height map (`wce_tile::contours`) once the
-//! heights settle (not during a stroke), drawn by an overlay entity of the tile's layer; the minimap draws the same lines.
+//! Contour lines on the ground (docs/tools/tile/view_ground_and_minimap.md, *Contour lines*): the heights' lines every
+//! `TileDisplay::contour_interval_m`, every fifth stronger and labelled (the labels drawn by the tool, `contour_labels`), worked out from
+//! the height map (`wce_tile::contours`) once the heights settle (not during a stroke), drawn by an overlay entity of the tile's layer; the
+//! minimap draws the same lines.
 
 use std::sync::Arc;
 

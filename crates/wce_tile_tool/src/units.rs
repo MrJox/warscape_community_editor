@@ -1,7 +1,7 @@
-//! The game's metres in the Tile tool's rows and texts (docs/editor.md, *Units*). The tile's scene is TEd's tile frame: on a battle tile
-//! a scene unit is two of the game's metres (`Tile::unit`, the tile database's `unit_scale`), and what TEd and the game show is the
-//! game's. The tool keeps its values in the scene's units (the brushes, the snapping, the contours, the measures) and shows and takes
-//! them in the game's metres: times the unit shown, divided by it typed.
+//! The game's metres in the Tile tool's rows and texts (docs/tools/tile/view_ground_and_minimap.md, *Units*). The tile's scene is TEd's
+//! tile frame: on a battle tile a scene unit is two of the game's metres (`Tile::unit`, the tile database's `unit_scale`), and what TEd and
+//! the game show is the game's. The tool keeps its values in the scene's units (the brushes, the snapping, the contours, the measures) and
+//! shows and takes them in the game's metres: times the unit shown, divided by it typed.
 
 use wce_editor::editor::Editor;
 use wce_editor::gui;

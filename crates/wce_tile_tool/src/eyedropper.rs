@@ -1,6 +1,7 @@
-//! The eyedropper (docs/editor.md): hold its key (`tile.eyedropper`, I) and click, or right click > Pick this. On an element, what it is
-//! becomes what is placed or drawn next, with its values (a placed prefab's part: the prefab); in a brush mode, the ground under the cursor
-//! becomes the brush's: the strongest texture (Paint), the ground type (Ground types), the height (the sculpt brushes: Flatten's height).
+//! The eyedropper (docs/tools/tile/placement.md): hold its key (`tile.eyedropper`, I) and click, or right click > Pick this. On an element,
+//! what it is becomes what is placed or drawn next, with its values (a placed prefab's part: the prefab); in a brush mode, the ground under
+//! the cursor becomes the brush's: the strongest texture (Paint), the ground type (Ground types), the height (the sculpt brushes: Flatten's
+//! height).
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::{ViewportEvent, ViewportEventKind};

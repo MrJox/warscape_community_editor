@@ -6,9 +6,10 @@ the shared scene (to discuss). Done: the minimap, autosave, share errors, the In
 
 ## Minimap with views
 
-Done (2026-10-25): the Tile tool's Minimap panel (docs/editor.md, "Minimap"): the colour, height or no base, with the siege AI, the deployment
-zones and the camera as layers. Done (2026-10-28): the ground views unified (a chip on the viewport and one on the minimap, docs/editor.md,
-"Ground"), every view on the minimap as its own base, the tile's cells and the automatic no-go areas as layers.
+Done (2026-10-25): the Tile tool's Minimap panel (docs/tools/tile/view_ground_and_minimap.md, "Minimap"): the colour, height or no base, with
+the siege AI, the deployment zones and the camera as layers. Done (2026-10-28): the ground views unified (a chip on the viewport and one on
+the minimap, docs/tools/tile/view_ground_and_minimap.md, "Ground"), every view on the minimap as its own base, the tile's cells and the
+automatic no-go areas as layers.
 
 ## Save: log the siege AI's problems
 
@@ -23,7 +24,7 @@ When a tile is saved or exported, write a short error to the log for each broken
 - walls, separators and no-go regions not closing the ring.
 
 These are only problems: the save still goes ahead. The natural place is the check pass (`tile_document/checks.rs`), as one more check
-(docs/editor.md, "Problems").
+(docs/tools/tile/checks.md, "Problems").
 
 ## Autosave
 
@@ -55,10 +56,10 @@ User, 2026-11-12, after the Rome 2 reference fixes (feature/rome2_refs):
 
 User, 2026-11-12: a video report of units getting stuck on the barbarian_fort palisade of TDD's middle_men_city_b/medium (the wall around
 (490, 270)), waiting for more information (where exactly they stop: the walk, the inner ramp, a gate, the wall's foot; attackers or
-defenders; which escalation). Checked with the editor (`wall_pairs`, `on_walks`, `siege_check`, docs/editor.md "Check platforms"): every
-pair of its pieces joins (5 edges each), the terrain over the ramps is as on the vanilla tiles, the siege AI graph has no problems. The one
-lead: four `vik_small_rocks_group_06` of category generic (vanilla's rocks there are incidentals) on rampart and gateway walks, at (379,
-485), (368, 482), (667, 307) and (575, 280). Not for this branch.
+defenders; which escalation). Checked with the editor (`wall_pairs`, `on_walks`, `siege_check`, docs/tools/tile/checks.md "Check
+platforms"): every pair of its pieces joins (5 edges each), the terrain over the ramps is as on the vanilla tiles, the siege AI graph has
+no problems. The one lead: four `vik_small_rocks_group_06` of category generic (vanilla's rocks there are incidentals) on rampart and
+gateway walks, at (379, 485), (368, 482), (667, 307) and (575, 280). Not for this branch.
 
 ## Check platforms: piers
 

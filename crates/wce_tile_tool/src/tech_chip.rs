@@ -1,8 +1,8 @@
-//! The building technology chip (docs/editor.md): beside the ground views' chip at the top right of the viewport, a popup that picks what of
-//! the buildings' logic files (`*_tech.cs2.parsed`) and `.meta` files is drawn over them: collision hulls, hard outlines, platforms, pipes,
-//! formation lines, emitters, attached buildings, bounding boxes, and the buildings whose footprints overlap (wce_tile_editor's `tech.rs`).
-//! Nothing is drawn until something is ticked, so the viewport stays clean; the settings last for the session (they are a view setting of
-//! the tile, like the polygons', not kept in the settings file).
+//! The building technology chip (docs/tools/tile/buildings_and_flip.md): beside the ground views' chip at the top right of the viewport, a
+//! popup that picks what of the buildings' logic files (`*_tech.cs2.parsed`) and `.meta` files is drawn over them: collision hulls, hard
+//! outlines, platforms, pipes, formation lines, emitters, attached buildings, bounding boxes, and the buildings whose footprints overlap
+//! (wce_tile_editor's `tech.rs`). Nothing is drawn until something is ticked, so the viewport stays clean; the settings last for the
+//! session (they are a view setting of the tile, like the polygons', not kept in the settings file).
 
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons};

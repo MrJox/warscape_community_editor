@@ -108,8 +108,8 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
 - The Map panel (2D): the LF shaded, the placements in their tile set's colour, a kit map's cell layers; painting there edits the same
   layers; the hovered cell named from the tile database.
 - DEVIATIONS (kept): a battle map is lit by the first day, dry weather of the climate at its centre (`weather/<climate>/`), not the Tile
-  tool's weather choice; the fog is an editor view option, "Fog (editor view)" in the camera chip (`view_fog`; docs/editor.md, view
-  modes).
+  tool's weather choice; the fog is an editor view option, "Fog (editor view)" in the camera chip (`view_fog`;
+  docs/tools/tile/editing_and_controls.md, view modes).
 
 ## Editing
 

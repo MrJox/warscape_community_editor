@@ -1,4 +1,4 @@
-//! Mix the open .environment file with another one into a new file (docs/editor.md, "Weather tool"): the game's cross-fade
+//! Mix the open .environment file with another one into a new file (docs/tools/weather.md): the game's cross-fade
 //! (`blend_environments`, verified: (b - a) * t + a on every number) previewed live in the viewport while the Mix section is open, then
 //! written as a file of the project's loose folder. The new file starts from the nearer of the two (its switches, texts and cloud layers,
 //! as the cross-fade takes them) with every number the mix's (`XmlFileDocument::write_numbers_of`).

@@ -2,7 +2,7 @@
 
 Tile > **Launch in game**: the open tile, exported, in a battle that the game starts straight into, with the mod packs it needs. The
 command line it relies on, and the launches that settled it: [docs/re/game_command_line.md](../re/game_command_line.md). What the editor
-does, in detail: docs/editor.md, "Launch in game".
+does, in detail: docs/tools/tile/saving_and_launch.md, "Launch in game".
 
 ## Status (2026-11-22)
 
