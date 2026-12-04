@@ -277,11 +277,11 @@ fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut 
 const MESH_DISAGREES: f32 = 1.0;
 
 /// The share of the samples the mesh covers that a height map may leave at 0 (unset, its minimum) more than `MESH_DISAGREES` under or
-/// over the mesh, before the mesh's heights are taken instead: a height map off its mesh with its ground there is kept. Rome 2's big battle
-/// tiles' meshes lie about 1 % off their height maps' grid (`settlement_roman_cities/roman_city_rome_8x8/medium`: the mesh's features 2 m
-/// from the height map's near one corner, 11 m near the opposite one), 1.7 to 2.3 m off on average, but their buildings stand on the
-/// height map (that tile's 13,200: median 3 cm off it, 0.44 m off the mesh), and it is set nearly everywhere (227 of its 1,050,625
-/// samples at 0). Rome 2's 349 campaign tiles off their meshes on average leave 1.07 % to 54 % of those samples at 0 (their mountains).
+/// over the mesh, before the mesh's heights are taken instead: a height map with its ground there is kept. Where a battle tile's mesh has
+/// ground it is its height map's (Rome 2's settlements: median 1 mm), but its skirt (the vertices of alpha 0 along its edges, 10 m and more
+/// down) and a mesh narrower than its height map (the minor ports: 768 of 1024 m, the rest filled from its edge) put 12 of Rome 2's 206
+/// settlement tiles 3.5 to 8.8 m off on average, with at most 0.15 % of their samples at 0. Rome 2's 348 campaign tiles off their meshes
+/// on average leave 1.07 % to 54 % of those samples at 0 (their mountains: the height map has no ground there).
 const UNSET_UNDER_MESH: f64 = 0.005;
 
 /// How a height map stands against its tile's mesh where the mesh covers it.
@@ -309,8 +309,8 @@ fn mesh_filled(
     // The samples' spacing in the mesh's units: the height map's, but half that where the mesh spans half its grid (Rome 2's campaign
     // tiles: `mediterranean_mountains/large_short_30_l`'s 576 x 736 samples at spacing 8, its mesh 2304 x 2944, the game's instance 0.00261
     // world units a mesh unit, 128 a cell: 4 a sample; at 8 the mesh went into a quarter of the tile, its mountain in a corner).
-    let reach =
-        model.lods().first()?.mesh_blocks().first()?.mesh().vertices().iter().map(|v| f64::from(v.position().x)).fold(0.0, f64::max);
+    let first = model.lods().first()?.mesh_blocks().first()?.mesh();
+    let reach = first.vertices().iter().map(|v| super::terrain_heights::terrain_position(*first.material_type(), v)[0]).fold(0.0, f64::max);
     let grid = f64::from(w.saturating_sub(1).max(1)) * spacing;
     let spacing = if (reach / grid - 0.5).abs() < 0.05 { spacing / 2.0 } else { spacing };
     let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, true)?;
