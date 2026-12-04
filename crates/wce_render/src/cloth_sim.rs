@@ -270,8 +270,15 @@ impl ClothRig {
                 .collect();
             let rests = rope.links().iter().map(|l| l.length() * stiffness).collect();
             let v = rope.nodes().iter().map(|nd| *nd.texture_v()).collect();
-            let mut r =
-                RopeRig { nodes, rests, mass: ROPE_MASS * param(2, 1.0), radius: *rope.half_width(), v, node: usize::MAX, particle: usize::MAX };
+            let mut r = RopeRig {
+                nodes,
+                rests,
+                mass: ROPE_MASS * param(2, 1.0),
+                radius: *rope.half_width(),
+                v,
+                node: usize::MAX,
+                particle: usize::MAX,
+            };
 
             // Tied to a cloth particle: `attachments` = [v0, b0, v1, b1] (node 0 to particle v0 of block b0, the last node to v1 of b1).
             let at = rope.attachments();
