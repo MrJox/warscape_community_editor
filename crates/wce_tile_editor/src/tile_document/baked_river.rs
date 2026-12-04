@@ -3,7 +3,7 @@
 //! a vertex, u16 triangles, in the tile's metres with z the other way (z' = extent - z; 4x4_y_l1_r0_b3: the water 6.2 m
 //! above a bed 11.9 m down, under the ground at 66 of 210 vertices, the bank edges, against 188 the other way). Attila's block is type 90 (x, y, z, flow speed, the width
 //! across in metres, the distance along, alpha fade, the position across 0 .. 1; `wce_tile_io::attila::river`); Rome 2's type 48 (rpfm's
-//! `RiverOutfield`), its last five floats in another order (river/4x4_y_l1_r0_b3: 0.1, then 0 / 0.25 .. along, 0 / 0.034 across, 1, 0.1).
+//! `RsRiverDeprecated`), its last five floats in another order (river/4x4_y_l1_r0_b3: 0.1, then 0 / 0.25 .. along, 0 / 0.034 across, 1, 0.1).
 //! The game's river shaders read the vertex as two float4s: the floats after the position go to them as they are (`WaterVertex`'s
 //! across, u, v, flow, fade are the shader's P0.w and P1).
 

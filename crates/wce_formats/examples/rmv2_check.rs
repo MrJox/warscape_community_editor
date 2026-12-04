@@ -41,7 +41,7 @@ fn standard_layout(t: MaterialType) -> bool {
         M::RsTerrain
             | M::BowWave
             | M::DebugGeometry
-            | M::RiverOutfield
+            | M::RsRiverDeprecated
             | M::RsRiver
             | M::WeightedTextureBlend
             | M::ProjectedDecal
