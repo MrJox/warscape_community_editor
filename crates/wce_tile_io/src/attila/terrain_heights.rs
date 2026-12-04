@@ -4,8 +4,6 @@
 //! 8988 vertices from -38.7 to 1.35 with the lake's shores).
 
 use rpfm_lib::files::rigidmodel::RigidModel;
-use rpfm_lib::files::rigidmodel::materials::MaterialType;
-use rpfm_lib::files::rigidmodel::vertices::Vertex;
 
 /// The heights of the mesh's ground (`ground_triangles`: its first LOD's terrain blocks) on a grid of `w` x `h` samples `spacing` apart
 /// (the height map's), row j at mesh z = j * spacing, or at (h - j) * spacing when `flip` (the mesh's z runs from the tile's far edge, as
@@ -119,26 +117,15 @@ fn ground_triangles(model: &RigidModel) -> Option<(Vec<[f64; 3]>, Vec<usize>)> {
     for block in blocks.iter().filter(|b| *b.mesh().material_type() == ground) {
         let mesh = block.mesh();
         let base = verts.len();
-        verts.extend(mesh.vertices().iter().map(|v| terrain_position(ground, v)));
+        // A terrain vertex is four halfs x, height, z, alpha, the position the game draws the raw halfs (rpfm_lib reads them so since
+        // it stopped scaling them by the alpha: docs/formats/rome2_tiles.md, "Heights").
+        verts.extend(mesh.vertices().iter().map(|v| v.position()).map(|p| [f64::from(p.x), f64::from(p.y), f64::from(p.z)]));
         // An index past its block's vertices leaves its triangle out (as `verts.get` did for one block), not into the next block.
         let n = mesh.vertices().len();
         idx.extend(mesh.indices().iter().map(|&i| if (i as usize) < n { base + i as usize } else { usize::MAX }));
     }
 
     Some((verts, idx))
-}
-
-/// A terrain mesh vertex's position (x, height, z) as the file holds it and the game draws it. The terrain blocks (`RsTerrain`, the packs'
-/// meshes; type 0x61, rpfm's `ProjectedDecalV4`, BOB's) hold four halfs x, height, z, alpha, and rpfm reads them as a position scaled by
-/// its fourth half (x, y, z times w unless w is 0). The alpha (0 to 0.988 in the packs, 0 at the edges) is no scale: a RenderDoc capture
-/// of a Rome 2 battle (`greek_carthage/medium`) has the vertex shader place every vertex at the raw halfs (world x = 2 x - 1024,
-/// z = 1024 - 2 z), the very index buffers of the file, all 16,135 sampled vertices on the 1 m grid and at the tile's
-/// `hf_height_map.data` heights (median 4 mm); rpfm's positions sat up to 1.2 % nearer the origin (1 / 0.988), up to 12 m off
-/// (docs/formats/rome2_tiles.md, "Heights").
-pub fn terrain_position(kind: MaterialType, v: &Vertex) -> [f64; 3] {
-    let p = v.position();
-    let w = if matches!(kind, MaterialType::RsTerrain | MaterialType::ProjectedDecalV4) && p.w != 0.0 { f64::from(p.w) } else { 1.0 };
-    [f64::from(p.x) / w, f64::from(p.y) / w, f64::from(p.z) / w]
 }
 
 /// Fills the samples with none next to ones with a value, a layer at a time (each the mean of its neighbours with one), `passes` layers.
