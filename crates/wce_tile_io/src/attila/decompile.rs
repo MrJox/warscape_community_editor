@@ -1816,7 +1816,7 @@ struct BuildingLosses {
 
 /// A tile database with one tile for a location no database has (the assembly_kit battles of mods, tiles left out of the game's): the
 /// size from the CHMF (samples x spacing, 128 m cells), one variation, the rest of the fields their defaults. A row of `databases` is the
-/// template (rpfm's tile types can only be had through a database).
+/// template: it carries the game's serialise versions of the tile and its variation, which rpfm's `Default` leaves at 0.
 fn fallback_database(databases: &[TileDatabase], binary: &Tile, location: &str, variation: &str) -> Result<TileDatabase, String> {
     let template = databases
         .iter()
