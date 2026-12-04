@@ -4,7 +4,7 @@
 //! Per piece and destruction level:
 //! - **platforms** (the walkable surfaces) are cut into strips along x, warped, and get their normal back from their new outline;
 //! - **firing lines** (`ef_lines`) are moved and turned; their `parent_index` (the platform they stand on) follows the strip under them;
-//! - **collision outlines**, the **footprint** (`orange_thingies`, x / z) and **docking lines** get points along their long edges first;
+//! - **collision outlines**, the **footprint** (`footprints`, x / z) and **docking lines** get points along their long edges first;
 //! - **pipes** (door and ladder links) are moved point by point;
 //! - every **transform** (attached buildings, emitters, the map flag) is moved and turned; the pieces' own `node_transform` is not;
 //! - **boxes** are recomputed around the warped box.
@@ -217,14 +217,14 @@ pub fn warp_logic_framed(
                 warp_outline(&mut o["vertices"], warp, step, &planes);
             }
 
-            for ring in array_mut(d, "orange_thingies") {
+            for ring in array_mut(d, "footprints") {
                 warp_footprint(ring, warp, step, &planes);
             }
 
             // The collision hull bent with the piece (and the corner's copies' hulls with them): it stayed the base's, straight and
             // flat over steps and half a piece off (user 2026-11-04: the stairs showed as not walkable, the hull over their platform).
             let sinks = splices.iter().filter_map(|sp| Some((sp.replaces?, sp.sink?))).collect::<Vec<_>>();
-            // `bin_data` groups the hull's triangles by their indices (the straight wall's 7 groups cover its 104 triangles once each;
+            // `action_vfx_triangles` groups the hull's triangles by their indices (the straight wall's 7 groups cover its 104 triangles once each;
             // a piece's single group, all of them): each new triangle goes into the groups of the triangle it was cut from (user
             // 2026-11-05: the remade hull kept the base's groups, 440 of 544 triangles in none, the 104 named others).
             let groups_of = |bins: &Value| {
@@ -238,8 +238,8 @@ pub fn warp_logic_framed(
                 of
             };
             let group_count = |bins: &Value| bins.as_array().map_or(0, Vec::len);
-            let mut groups = group_count(&d["bin_data"]);
-            let base_of = groups_of(&d["bin_data"]);
+            let mut groups = group_count(&d["action_vfx_triangles"]);
+            let base_of = groups_of(&d["action_vfx_triangles"]);
             let (mut hull, mut hull_groups) = (vec![], vec![]);
             for (t, poly) in collision_polygons(&d["collision_3d"], warp, cuts, &planes, &sinks, drop_zy.map(|(z, _)| z)) {
                 hull_groups.push(base_of.get(&t).cloned().unwrap_or_default());
@@ -247,8 +247,8 @@ pub fn warp_logic_framed(
             }
 
             for (sp, sd) in &shapes {
-                let of = groups_of(&sd["bin_data"]);
-                groups = groups.max(group_count(&sd["bin_data"]));
+                let of = groups_of(&sd["action_vfx_triangles"]);
+                groups = groups.max(group_count(&sd["action_vfx_triangles"]));
                 for (t, poly) in collision_polygons(&sd["collision_3d"], sp.warp, cuts, &sp.warp.clip_planes(), &[], None) {
                     hull_groups.push(of.get(&t).cloned().unwrap_or_default());
                     hull.push(poly);
@@ -265,7 +265,7 @@ pub fn warp_logic_framed(
                         }
                     }
 
-                    d["bin_data"] = json!(bins);
+                    d["action_vfx_triangles"] = json!(bins);
                 }
             }
 
@@ -275,12 +275,12 @@ pub fn warp_logic_framed(
                     warp_outline(&mut o["vertices"], sp.warp, step, &part_planes);
                 }
 
-                for ring in array_mut(&mut sd, "orange_thingies") {
+                for ring in array_mut(&mut sd, "footprints") {
                     warp_footprint(ring, sp.warp, step, &part_planes);
                 }
 
                 let kept = |v: &Value, min: usize| v.as_array().is_some_and(|a| a.len() >= min);
-                for (key, inner) in [("collision_outlines", true), ("orange_thingies", false)] {
+                for (key, inner) in [("collision_outlines", true), ("footprints", false)] {
                     let more = sd[key]
                         .as_array()
                         .into_iter()
@@ -1042,7 +1042,7 @@ mod tests {
         d["platforms"] =
             json!([{ "normal": point3([0.0, 1.0, 0.0]), "vertices": ring(&walk), "flag_1": true, "flag_2": false, "flag_3": true }]);
         d["collision_outlines"] = json!([{ "name": "outline_0", "vertices": ring(&[[-10.0, 0.0, 0.0], [10.0, 0.0, 0.0], [10.0, 0.0, 9.0], [-10.0, 0.0, 9.0]]), "uk_1": 7 }]);
-        d["orange_thingies"] = json!([[
+        d["footprints"] = json!([[
             { "vertex": { "x": -10.0, "y": 0.0 }, "vertex_type": 1 },
             { "vertex": { "x": 10.0, "y": 0.0 }, "vertex_type": 0 },
             { "vertex": { "x": 10.0, "y": 9.0 }, "vertex_type": 0 },

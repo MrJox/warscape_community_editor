@@ -38,7 +38,7 @@ pub struct LogicSummary {
     /// What blocks units (x, z): its hard collision outlines.
     pub hard: Vec<Vec<P>>,
 
-    /// What it stands on (x, z): its `orange_thingies` (a plaza's floor, a road: walked on).
+    /// What it stands on (x, z): its `footprints` (a plaza's floor, a road: walked on).
     pub footprint: Vec<Vec<P>>,
 
     /// Its raised surfaces (x, z): the platforms 3 units up or more (walkways, tower floors).
@@ -80,7 +80,7 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
         };
         let ds = piece["destructs"].as_array().map_or(&[][..], Vec::as_slice);
         let Some(d) = ds.iter().find(|d| d["index"].as_u64() == Some(0)).or(ds.first()) else { continue };
-        for ring in d["orange_thingies"].as_array().into_iter().flatten() {
+        for ring in d["footprints"].as_array().into_iter().flatten() {
             let r: Vec<P> = ring
                 .as_array()
                 .into_iter()

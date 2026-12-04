@@ -479,7 +479,7 @@ fn parse_level(d: &Value) -> TechLevel {
         }
     }
 
-    for ring in list(&d["orange_thingies"]) {
+    for ring in list(&d["footprints"]) {
         let pts: Vec<Float3> = list(ring).iter().map(|q| Float3::new(num(&q["vertex"]["x"]), 0.05, num(&q["vertex"]["y"]))).collect();
         if pts.len() >= 2 {
             push(TechKind::Footprints, None, Shape::Lines { pts, closed: true });
