@@ -1,4 +1,4 @@
-//! A tile's `hf_height_map.data` against its terrain mesh (`mesh.rigid_model_v2`, LOD 0, block 0) rasterised on the height map's grid:
+//! A tile's `hf_height_map.data` against its terrain mesh (`mesh.rigid_model_v2`, LOD 0, its terrain blocks) rasterised on the height map's grid:
 //! where the height map has its samples (non-zero ones: a missing block reads as 0), how far the mesh is from them, with the mesh's z as
 //! the height map's rows and turned the other way.
 //!

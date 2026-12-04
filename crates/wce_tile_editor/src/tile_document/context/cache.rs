@@ -31,7 +31,9 @@ const MAGIC: &[u8; 6] = b"WCECTX";
 // 18: Rome 2's campaign normal chunks with their x turned too (the LF normals).
 // 19: a campaign custom mesh at its game's height (`MapFacts::campaign_custom_y_milli`: Rome 2's cliffs twice as tall), its albedo the game's.
 // 20: without a sea pass (Rome 2) the far ring's sea tiles are in the tiles' ground, at the bed.
-const VERSION: u16 = 20;
+// 21: a decompiled tile takes its mesh's heights (all its terrain blocks) only when its height map is left at 0 under the mesh (Rome 2's
+//     big battle tiles keep their height maps).
+const VERSION: u16 = 21;
 
 /// The folder of the cache.
 pub fn cache_dir() -> PathBuf {

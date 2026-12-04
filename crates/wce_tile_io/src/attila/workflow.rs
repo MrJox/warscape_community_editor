@@ -741,8 +741,9 @@ pub fn neighbour_tile(game: &Game, raw: &Path, location: &str, variation: &str) 
 const DECOMPILE_STAMP: &str = ".wce_decompile";
 
 /// Moves on when the decompile makes a tile's folder differently: the folders of older ones are made again. 2: a height map off its
-/// mesh takes the mesh's heights (Rome 2's campaign mountains), a mesh over half the height map's grid at half its spacing.
-const DECOMPILE_VERSION: &str = "2";
+/// mesh takes the mesh's heights (Rome 2's campaign mountains), a mesh over half the height map's grid at half its spacing. 3: only a
+/// height map left at 0 under its mesh takes the mesh's heights (Rome 2's big battle tiles keep theirs), from all its terrain blocks.
+const DECOMPILE_VERSION: &str = "3";
 
 /// [`save_exported_scene`] into a mod pack (created if missing): the exported tile's folder and the tile database's files, the pack's
 /// files below the tile's folder replaced. Returns the tile's folder in the pack and the compile's notes.
