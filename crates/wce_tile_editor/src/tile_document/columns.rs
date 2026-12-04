@@ -33,7 +33,8 @@ use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
 use std::sync::Arc;
 
-use rpfm_lib::files::cs2_parsed::Cs2Parsed;
+use rpfm_lib::files::bmd::common::{Matrix, Transform4x4};
+use rpfm_lib::files::cs2_parsed::{Cs2Parsed, Vfx};
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_formats::anim_meta::{MetaEffect, meta_effects};
 use wce_foundation::math::{Float3, Float4x4, translation};
@@ -124,11 +125,42 @@ fn emitter_effect(key: &str) -> Option<&str> {
     Some(key.splitn(4, '_').nth(3)?.rsplit_once('_')?.0)
 }
 
+/// [`matrix_of`] from a transform's serde form (`tech.rs` still reads the logic file's serde form).
+pub(super) fn transform_of(t: &serde_json::Value) -> Option<Float4x4> {
+    let g = |r: usize, c: usize| t.get(format!("m{r}{c}")).and_then(serde_json::Value::as_f64).map(|v| v as f32);
+    let mut m = Float4x4::IDENTITY;
+    for r in 0..4 {
+        for c in 0..4 {
+            m.m[c][r] = g(r, c)?;
+        }
+    }
+
+    Some(m)
+}
+
+/// A row-vector transform of the logic file (translation in m30..m32) as the editor's column-vector matrix.
+fn matrix_of(t: &Transform4x4) -> Float4x4 {
+    let rows = [
+        [t.m00(), t.m01(), t.m02(), t.m03()],
+        [t.m10(), t.m11(), t.m12(), t.m13()],
+        [t.m20(), t.m21(), t.m22(), t.m23()],
+        [t.m30(), t.m31(), t.m32(), t.m33()],
+    ];
+    let mut m = Float4x4::IDENTITY;
+    for (r, row) in rows.iter().enumerate() {
+        for (c, &v) in row.iter().enumerate() {
+            m.m[c][r] = v;
+        }
+    }
+
+    m
+}
+
 /// An entry of `vfx_emitters` as an effect, untagged. The game takes a place and an up from its matrix, and turns the effect only if that
 /// tilts it a lot; these all stand up, so only the place is read.
-fn logic_emitter(entry: &serde_json::Value) -> Option<MetaEffect> {
-    let effect = emitter_effect(entry.get("key")?.as_str()?)?.to_owned();
-    let m = transform_of(entry.get("matrix_1")?)?.m;
+fn vfx_emitter(vfx: &Vfx) -> Option<MetaEffect> {
+    let effect = emitter_effect(vfx.key())?.to_owned();
+    let m = matrix_of(vfx.matrix_1()).m;
     Some(MetaEffect {
         tag: String::new(),
         effect,
@@ -142,56 +174,31 @@ fn logic_emitter(entry: &serde_json::Value) -> Option<MetaEffect> {
     })
 }
 
-/// A row-vector transform of the logic file (translation in m30..m32) as the editor's column-vector matrix.
-pub(super) fn transform_of(t: &serde_json::Value) -> Option<Float4x4> {
-    let g = |r: usize, c: usize| t.get(format!("m{r}{c}")).and_then(serde_json::Value::as_f64).map(|v| v as f32);
-    let mut m = Float4x4::IDENTITY;
-    for r in 0..4 {
-        for c in 0..4 {
-            m.m[c][r] = g(r, c)?;
-        }
-    }
-
-    Some(m)
-}
-
 /// What the editor takes from a logic file.
 fn parse_logic(bytes: &[u8]) -> Result<Logic, String> {
     let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).map_err(|e| e.to_string())?;
-
-    // rpfm_lib keeps the fields private; their serde form is public.
-    let v = serde_json::to_value(&parsed).map_err(|e| e.to_string())?;
     let mut out = Logic::default();
-    for piece in v.get("pieces").and_then(serde_json::Value::as_array).into_iter().flatten() {
-        let Some(name) = piece.get("name").and_then(serde_json::Value::as_str) else { continue };
+    for piece in parsed.pieces() {
         let mut states: Vec<Vec<ColumnRef>> = vec![];
-        for d in piece.get("destructs").and_then(serde_json::Value::as_array).into_iter().flatten() {
-            let index = d.get("index").and_then(serde_json::Value::as_u64).unwrap_or(states.len() as u64) as usize;
+        for d in piece.destructs() {
+            let index = *d.index() as usize;
             if states.len() <= index {
                 states.resize(index + 1, vec![]);
             }
 
-            for f in d.get("file_refs").and_then(serde_json::Value::as_array).into_iter().flatten() {
-                let key = f.get("key").and_then(serde_json::Value::as_str).unwrap_or_default();
-                let Some((_, building)) = key.split_once("_file:") else { continue };
-                let Some(local) = f.get("transform").and_then(transform_of) else { continue };
-                states[index].push(ColumnRef { key: building.to_lowercase(), local });
+            for f in d.file_refs() {
+                let Some((_, building)) = f.key().split_once("_file:") else { continue };
+                states[index].push(ColumnRef { key: building.to_lowercase(), local: matrix_of(f.transform()) });
             }
 
-            let emitters = d
-                .get("vfx_emitters")
-                .and_then(serde_json::Value::as_array)
-                .into_iter()
-                .flatten()
-                .filter_map(logic_emitter)
-                .collect::<Vec<_>>();
-            if let (false, Some(destruct)) = (emitters.is_empty(), d.get("name").and_then(serde_json::Value::as_str)) {
-                out.emitters.insert(destruct.to_lowercase(), Arc::new(emitters));
+            let emitters = d.vfx_emitters().iter().filter_map(vfx_emitter).collect::<Vec<_>>();
+            if !emitters.is_empty() {
+                out.emitters.insert(d.name().to_lowercase(), Arc::new(emitters));
             }
         }
 
         if states.iter().any(|s| !s.is_empty()) {
-            out.columns.insert(name.to_lowercase(), states);
+            out.columns.insert(piece.name().to_lowercase(), states);
         }
     }
 
