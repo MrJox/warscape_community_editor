@@ -24,7 +24,7 @@ particles stay where the file puts them and the ship's motion reaches the cloth 
 - Two kinds of cloth: sails (`sim_dm1_misc_*`, tens to 170 particles) and **rigid blocks** (`sim_dm1_rigid_*`, one triangle, 3 particles, one
   of them pinned: pulley blocks and the like hanging on ropes).
 
-### Cloth material (rpfm `uk_7`, `uk_8`, `uk_9`)
+### Cloth material (rpfm `uk_7`, `uk_8`, `uk_9`; named `cloth_links`, `cloth_triangle_counts`, `cloth_triangles` since its commit c110c8bf4, with the rope's `half_width`, `break_node`, `texture_v` and the cloth bone's `free`)
 The sim mesh is two-sided: vertices `0..n-1` are the particles, `n..2n-1` repeat them for the back faces (checked: identical positions in every
 model). `n` = the length of `uk_8`. The index buffer's first half uses only the particles.
 - **Particle state** comes from the vertex: position = the `Static` position's xyz (w is 1.0 in every sim vertex), weight `w` = colour alpha / 255;

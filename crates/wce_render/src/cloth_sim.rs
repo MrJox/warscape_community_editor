@@ -269,9 +269,9 @@ impl ClothRig {
                 })
                 .collect();
             let rests = rope.links().iter().map(|l| l.length() * stiffness).collect();
-            let v = rope.nodes().iter().map(|nd| *nd.uk_1()).collect();
+            let v = rope.nodes().iter().map(|nd| *nd.texture_v()).collect();
             let mut r =
-                RopeRig { nodes, rests, mass: ROPE_MASS * param(2, 1.0), radius: *rope.uk_1(), v, node: usize::MAX, particle: usize::MAX };
+                RopeRig { nodes, rests, mass: ROPE_MASS * param(2, 1.0), radius: *rope.half_width(), v, node: usize::MAX, particle: usize::MAX };
 
             // Tied to a cloth particle: `attachments` = [v0, b0, v1, b1] (node 0 to particle v0 of block b0, the last node to v1 of b1).
             let at = rope.attachments();
@@ -295,10 +295,10 @@ impl ClothRig {
     }
 }
 
-/// A `Cloth` block's particles (its first `uk_8.len()` vertices), links and triangle fans.
+/// A `Cloth` block's particles (its first `cloth_triangle_counts.len()` vertices), links and triangle fans.
 fn cloth_of(block: &rpfm_lib::files::rigidmodel::MeshBlock, bones: Vec<usize>, palette_base: usize) -> Option<CloRig> {
     let (mesh, material) = (block.mesh(), block.material());
-    let n = material.uk_8().len();
+    let n = material.cloth_triangle_counts().len();
     if n == 0 || mesh.vertices().len() < n || bones.iter().any(|&b| b >= n) {
         return None;
     }
@@ -312,21 +312,21 @@ fn cloth_of(block: &rpfm_lib::files::rigidmodel::MeshBlock, bones: Vec<usize>, p
         })
         .collect();
     let links = material
-        .uk_7()
+        .cloth_links()
         .iter()
-        .filter(|l| (*l.uk1() as usize) < n && (*l.uk2() as usize) < n)
-        .map(|l| (*l.uk1() as usize, *l.uk2() as usize, *l.uk3()))
+        .filter(|l| (*l.particle_a() as usize) < n && (*l.particle_b() as usize) < n)
+        .map(|l| (*l.particle_a() as usize, *l.particle_b() as usize, *l.rest_length()))
         .collect();
     let mut fans = Vec::with_capacity(n);
     let mut at = 0;
-    for count in material.uk_8() {
-        let count = *count.uk1() as usize;
+    for count in material.cloth_triangle_counts() {
+        let count = *count.count() as usize;
         fans.push(
             material
-                .uk_9()
+                .cloth_triangles()
                 .get(at..at + count)?
                 .iter()
-                .map(|t| [*t.uk1() as usize, *t.uk2() as usize, *t.uk3() as usize])
+                .map(|t| [*t.index_0() as usize, *t.index_1() as usize, *t.index_2() as usize])
                 .filter(|t| t.iter().all(|&i| i < n))
                 .collect(),
         );
