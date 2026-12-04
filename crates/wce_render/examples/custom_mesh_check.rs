@@ -3,8 +3,8 @@
 //!
 //!   cargo run --release -p wce_render --example custom_mesh_check -- <custom_mesh.cs2> <custom_mesh.rigid_model_v2>
 //!
-//! `$WCE_SAMPLES` set: the first corners of LOD 0 side by side. rpfm reads the CustomTerrain vertex's uv as two f32 where the game has a
-//! half2 (then 4 zero bytes): its uvs and normals here are not the drawn ones (`docs/re/battle_maps.md`, custom-mesh tiles).
+//! `$WCE_SAMPLES` set: the first corners of LOD 0 side by side. The uv is the game's half2 (then two halfs at 0; rpfm_lib reads it so
+//! since its commit 9e8960db1): corner by corner within 0.0007 of the CS2's on `cliff_custom/2x2_bl_rt/aa` (`docs/re/battle_maps.md`).
 
 use std::collections::HashMap;
 use std::io::Cursor;

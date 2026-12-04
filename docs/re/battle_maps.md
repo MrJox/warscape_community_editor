@@ -238,8 +238,8 @@ plains (aa .. ad) elsewhere.
   from above, 2 y, over its rectangle, 1 sample a unit) and an empty `terrain_outlines.xml`.
   - BOB's mesh is the CS2's (checked on `2x2_lb_rb/aa`, `custom_mesh_check`): the same positions (identical bounds per level), the same
     triangles in another order and wound the other way; per vertex (36 bytes) P0 float4, N0 u8 x 4 = the CS2 normal (z, y, x bytes, read
-    as B8G8R8A8) and its colour alpha (0 on the plateau, 255 on the faces), N1 / N2 its tangent frame, T0 half2 = the CS2's uv channel 0
-    (rpfm reads the uv as two f32: wrong). BOB keeps a few more vertices apart than the bytes differ by (3501 against 3482), by N1.
+    as B8G8R8A8) and its colour alpha (0 on the plateau, 255 on the faces), N1 / N2 its tangent frame, T0 = four halfs: the CS2's uv channel 0
+    and two at 0 in every file, which `vs30_custom_geom_mat` passes on (rpfm_lib read the 8 bytes as two f32 until its commit 9e8960db1). BOB keeps a few more vertices apart than the bytes differ by (3501 against 3482), by N1.
   - The game (findings of a Ghidra spike, `empire.retail.dll`): the tile loader takes `custom_mesh.rigid_model_v2` as the tile's only
     geometry (no patches); `vs30_custom_geom` (the surface's `vs30_geom` with the position made (x, 2 y, -z, 1), on the LF) draws it into
     the terrain's depth passes, so the tile's blend box projects its material onto it, and `vs30_custom_geom_mat` + `ps30_custom_geom_mat`
