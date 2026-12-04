@@ -16,7 +16,8 @@ disassembly are in `~/wce_re/scratch/units`, the screenshots in `~/wce_re/scratc
 - The instance's offset is the first `TEXCOORD` after its world rows: `v9.x` in the 2-bone shader, `v10.x` in the 4-bone one, because the
   4-bone vertex has one input more (POSITION0..6 against POSITION0..5). The world matrix is the three instance rows before it.
 - 2-bone vertex: bone indices in bytes 0 and 1, the first bone's weight in byte 2, the second bone's `1 - w`. rpfm_lib's second weight is
-  byte 3, always 0 (sums down to 0.5): `anim_pose::vertex_weights` is the rule, and the raw bytes go to the GPU as stored. A 4-bone vertex
+  byte 3, 0 in the games' own files (Attila's mod packs: 1.46 million vertices 255 - byte 2, 38,140 other values; 2026-12-04), which the
+  shader never reads: rpfm_lib's `Vertex::skinning_weights` (since its commit 14338d24d) is the rule, and the raw bytes go to the GPU as stored. A 4-bone vertex
   has four indices and three weights in the shader, the last `1 - sum`; as stored, the four add up to 1.
   Position, normal and both tangent vectors are all skinned with the same blend.
 - The palette holds skin matrices (`pose * inverse bind`). The engine's `WEIGHTED_MESH_ANIMATION_TEXTURE_CACHE` confirms it: each
