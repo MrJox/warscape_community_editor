@@ -84,6 +84,30 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_in_tile_maps",
+        "tile_in_tile_maps",
+        "the tile maps of the mounted packs that place any variation of the open tile (tile_maps.rs: custom battle maps left out); none: To mod pack gives it a custom battle map",
+        |e, _| {
+            let Some(d) = document(e) else { return no_tile() };
+            let location = d.project().info.location.clone();
+            let Some(files) = e.files() else { return fail("no game files are mounted") };
+            let t = std::time::Instant::now();
+            let maps = crate::tile_maps::scan(files.as_ref());
+            let found = maps.maps_of(&location);
+            let unread = maps.unreadable.iter().map(|(f, why)| format!("{f} ({why})")).collect::<Vec<_>>();
+            let listed = found.iter().map(|(m, v)| format!("{m} ({})", v.join(", "))).collect::<Vec<_>>();
+            ok(format!(
+                "{location}: in {} of {} tile maps{}{} ({:.2} s)",
+                found.len(),
+                maps.maps.len(),
+                if listed.is_empty() { String::new() } else { format!(": {}", listed.join("; ")) },
+                if unread.is_empty() { String::new() } else { format!("; unreadable: {}", unread.join(", ")) },
+                t.elapsed().as_secs_f64()
+            ))
+        },
+    );
+
+    c.add(
         "tile_fix_density",
         "tile_fix_density",
         "the Tile panel's Set the density: the open tile's entry gets the raw_data_tri_density its height map was made at (the old entry kept as .bak), so stage B builds the terrain",
