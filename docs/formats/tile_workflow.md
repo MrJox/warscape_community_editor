@@ -50,8 +50,23 @@ thresholds the compile uses for it.
 scratch folder, then its files (the tile's folder, the tile database's: Attila's `tile_database.bin`, Rome 2's tile set file and
 `_settings.xml` when a texture group was added) into the pack, created if missing; the pack's files below the tile's folder go first.
 A game whose kit has no tiles (Rome 2) saves only so. An extracted tile is read without its extracted mark, as it was fingerprinted.
-To mod pack writes no custom battle map of the tile: what the game needs to list and to load one is in
-[re/custom_battle_maps.md](../re/custom_battle_maps.md).
+
+A tile in no tile map of the mounted packs (`wce_tile_tool::tile_maps`: every built battle map of the packs but custom battle maps, by
+the tile names they place; any variation of the tile counts) gets a custom battle map with it, unless the dialog's checkbox says otherwise
+(`wce_tile_tool::pack_export`): the form seen loading and playing in game ([re/custom_battle_maps.md](../re/custom_battle_maps.md)),
+
+- the tile's entry file as XML in `terrain/tiles/battle/_ak_bf_tile_database/tiles/` and no `tile_database.bin` (the pack's earlier one
+  is taken out: the database changes of tiles exported with it are lost in that pack);
+- per exported variation `terrain/battles/<key>/` (a combined project's others `<key>_<variation>`): `map_info.xml` (the name, the type
+  `land`, `siege` or `naval`, 4 a side) and the built files of `wce_terrain_io::attila::custom_map` (64 x 64 cells, the variation at
+  `32 - size / 2` as the game's preview places a tile, the other cells empty; flat LF at 436, 0 m; the sea LF at 436 when the tile has a sea,
+  `Tile::has_sea`, else 0; `locations.blm` without battle locations, its masks), written by the Terrain tool's build code
+  (`attila::build::{tile_map_files, battle_lf_files, sea_lf_file, locations_files}`); the folder is replaced whole;
+- out of the pack: the first trial's `db/battles_tables/wce_tile_*` and `text/db/wce_tile_*.loc` (a row of the map's key hides it) and the
+  maps an earlier export of the tile wrote under another key.
+
+Seen in game (2026-12-05): dragonstone_help exported so, a land map, loads and plays. Not tried: `siege` and `naval` maps, a map without a
+sea (its sea LF at 0). `custom_map_check` compares a map with TEd's of the same tile.
 
 ## Checks
 
