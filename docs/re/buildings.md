@@ -351,9 +351,11 @@ walls (`crates/wce_walls`, docs/plans/procedural_walls.md).
   (10.0, 3.6, 4.2)): the logic file's frame is vertex + pivot, and `min_bb` / `max_bb` are in it. The walls are long triangles (20 m
   along x; 24 m in the 15 m rubble).
 - **Walkway = platforms** (flags `false, true, false`). Barbarian straight: flat at y = 8, z -2.4..2.3; the inner earth bank in four
-  sloped strips down to y = 4 at z = 11.5 (units walk onto it from the ground, in game). `_step_up_a`: flat 0..2 at 8 m, a ramp 2..5 to
-  10.5 m, flat 5..15, a ramp 15..18 to 13 m, flat 18..20 (about 40 degrees); **the stairs are only visual**, the pathfinding surface is
-  a slope.
+  sloped strips down to y = 4 at z = 11.5 (units walk onto it from the ground, in game). Vanilla `barbarian_fort_straight`'s bank
+  platforms end at z = 11, y = 3, short of and under its mesh (z 11.57, y 4.0); the western and eastern sets' meet it. The step pieces'
+  back edge is not straight over the walk's line: barbarian's 2.3 to 4.2 over it (2026-12-05, `kit_pieces` KIT_DETAIL).
+  `_step_up_a`: flat 0..2 at 8 m, a ramp 2..5 to 10.5 m, flat 5..15, a ramp 15..18 to 13 m, flat 18..20 (about 40 degrees); **the
+  stairs are only visual**, the pathfinding surface is a slope.
 - **Joining:** no pipes, docking lines or docking points in the logic files of the 8 m pieces; pieces join because their platforms meet
   at the ends (x = 0 and 20). In game (2026-10-24) units walk from a bent piece onto vanilla neighbours.
 - **Firing lines** (`ef_lines`): 8 m, per metre a `HighWall` line on the walkway (0.5 m, facing -z) and two `Overflow` (60 intact, 58
