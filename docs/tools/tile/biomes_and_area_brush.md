@@ -14,6 +14,12 @@ rules' layer, inside the area only. The tile keeps the biomes its areas use in `
 projects' `raw_data/art/biomes`. A biome's contents are laid by `wce_tile::layers` (its trees, undergrowth and rocks are its three
 standard layers); shore biomes have layers of their own (the water's section below, *Shore biomes*).
 
+An edit of the Inspector's settings goes to the tile once no field is being edited (a drag is one undo entry), when the tile keeps a
+biome of that name: its areas and waters follow, and it is saved with the tile. A biome the tile does not keep stays a draft until it is
+drawn, given to an area or a water, or saved as a preset. `biomes set <field> <value>` edits the draft the same way (a `<BIOME>`
+attribute: `trees`, `undergrowth`, `rocks` as `set:<name>` or `keys:<key> <key>...`; `tree_density`, `undergrowth_density`,
+`rock_density`, `tree_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`, `edge_undergrowth`).
+
 ## Area brush
 
 (`tile_document/area_brush.rs`, `area_brush.rs`; `area_brush <paint|points>`, `area_brush reshape <on|off>`, `area_brush <add|erase>
