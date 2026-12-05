@@ -14,7 +14,7 @@ use crate::tool::{TileTool, document, document_id};
 #[derive(Clone, Debug)]
 pub(crate) enum Then {
     Launch,
-    Pack(PathBuf),
+    Pack(crate::pack_export::PackExport, Vec<String>),
     Exported(PathBuf),
 }
 
@@ -134,8 +134,8 @@ impl TileTool {
                 e.status(&msg, false);
             }
 
-            Then::Pack(pack) => {
-                let msg = self.save_to_pack(e, &pack, None).unwrap_or_else(|m| format!("export failed: {m}"));
+            Then::Pack(export, gone) => {
+                let msg = self.save_to_pack_export(e, &export, &gone, None).unwrap_or_else(|m| format!("export failed: {m}"));
                 e.status(&msg, false);
             }
 

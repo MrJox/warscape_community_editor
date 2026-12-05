@@ -714,6 +714,14 @@ pub struct TileTool {
     pub(crate) terrain_prompt: Option<crate::terrain_prompt::TerrainPrompt>,
     pub(crate) terrain_prompt_open: bool,
 
+    /// File > Export > To mod pack's dialog (`pack_export.rs`), and whether to open it this frame.
+    pub(crate) pack_dialog: Option<crate::pack_export::PackDialog>,
+    pub(crate) pack_dialog_open: bool,
+
+    /// The tile maps of the mounted packs (`tile_maps.rs`), and their scan running for a mount.
+    pub(crate) tile_maps: Option<Arc<crate::tile_maps::TileMaps>>,
+    pub(crate) tile_maps_job: Option<(u64, std::sync::mpsc::Receiver<crate::tile_maps::TileMaps>)>,
+
     /// The river whose baking is being asked about (`river_ui::draw_bake_prompt`), and whether the question opens on the next frame.
     pub(crate) bake_prompt: Option<usize>,
     pub(crate) bake_prompt_open: bool,
@@ -1165,6 +1173,10 @@ impl Default for TileTool {
             extract_prompt_open: false,
             terrain_prompt: None,
             terrain_prompt_open: false,
+            pack_dialog: None,
+            pack_dialog_open: false,
+            tile_maps: None,
+            tile_maps_job: None,
             bake_prompt: None,
             bake_prompt_open: false,
             kit_prompt: None,
@@ -2120,6 +2132,25 @@ impl TileTool {
     ///
     /// No tile is open, the project can't be saved, the compile fails, or the pack can't be written.
     pub fn save_to_pack(&mut self, e: &mut Editor, pack: &Path, only: Option<&[String]>) -> Result<String, String> {
+        let export = crate::pack_export::PackExport { pack: pack.display().to_string(), map: Some(false), ..Default::default() };
+        self.save_to_pack_export(e, &export, &[], only)
+    }
+
+    /// [`TileTool::save_to_pack`] with To mod pack's values (`pack_export.rs`): with `export.map` (resolved: `Some(true)`) the tile's
+    /// custom battle map, its entry as XML and no `tile_database.bin`; `gone`: an earlier export's maps under another key, taken out.
+    ///
+    /// # Errors
+    ///
+    /// No tile is open, the project can't be saved, the compile fails, a map can't be built, or the pack can't be written.
+    pub(crate) fn save_to_pack_export(
+        &mut self,
+        e: &mut Editor,
+        export: &crate::pack_export::PackExport,
+        gone: &[String],
+        only: Option<&[String]>,
+    ) -> Result<String, String> {
+        let pack = PathBuf::from(&export.pack);
+        let pack = pack.as_path();
         let game = self.exported_game(e)?;
         let only = match only {
             Some(l) => Some(l.to_vec()),
@@ -2165,12 +2196,22 @@ impl TileTool {
             folders.push(folder);
         }
 
+        // A tile in no tile map: its custom battle maps, its entry as XML, no tile_database.bin (pack_export.rs).
+        let mut note = String::new();
+        if export.map == Some(true) {
+            let inputs = self.map_inputs(e)?;
+            let rows = crate::pack_export::map_rows(export, &folders);
+            crate::pack_export::write_maps(&game.profile, pack, &rows, &inputs, gone)?;
+            let maps = rows.iter().map(|r| format!("{} ({})", r.key, r.map_type)).collect::<Vec<_>>();
+            note = format!("; custom battle map {}", maps.join(", "));
+        }
+
         let key = e.game().key.to_owned();
         let path = pack.display().to_string();
         e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| {
             s.mod_packs.insert(key, path);
         });
-        Ok(format!("saved {} into {} ({count} notes in the log)", folders.join(", "), pack.display()))
+        Ok(format!("saved {} into {}{note} ({count} notes in the log)", folders.join(", "), pack.display()))
     }
 
     /// Where the map context's neighbours come from (`wce_tile::sources`): the projects and the kits (looked up again every two seconds),
@@ -2243,7 +2284,7 @@ impl TileTool {
     }
 
     /// The pack "Save to mod pack" offers: the last one of the game, else `<data>/wce_tiles.pack`.
-    fn default_mod_pack(e: &Editor) -> PathBuf {
+    pub(crate) fn default_mod_pack(e: &Editor) -> PathBuf {
         let game = e.game();
         let last = e.tool_settings::<TileSettings>(SETTINGS_ID).mod_packs.get(game.key).cloned();
         last.map(PathBuf::from)
@@ -6280,6 +6321,7 @@ impl Tool for TileTool {
         self.draw_flip_tile_busy(e);
         self.draw_import_prompt(e);
         self.draw_share_notice();
+        self.draw_pack_dialog(e);
         self.draw_terrain_prompt(e);
         self.draw_launch_prompt(e);
         self.draw_launch_progress(e);
@@ -6959,17 +7001,13 @@ impl Tool for TileTool {
             );
         }
 
-        if gui::menu_item("To mod pack...", None, false, has)
-            && let Some(pack) = file_dialog(true, &Self::default_mod_pack(e), &[("Mod pack".to_owned(), "*.pack".to_owned())])
-            && !self.terrain_blocked(e, crate::terrain_prompt::Then::Pack(pack.clone()))
-        {
-            let msg = self.save_to_pack(e, &pack, None).unwrap_or_else(|m| format!("export failed: {m}"));
-            e.status(&msg, false);
+        if gui::menu_item("To mod pack...", None, false, has) {
+            self.open_pack_dialog(e);
         }
 
         if gui::is_item_hovered_allow_disabled() {
             gui::set_tooltip(
-                "Writes the tile as the game reads it (its folder and the tile database) into a mod pack; the pack's files of the tile's folder are replaced.",
+                "Writes the tile as the game reads it into a mod pack (the pack's files of the tile's folder are replaced): with the tile database, or, for a tile in no tile map, with a custom battle map of it.",
             );
         }
 
@@ -7235,7 +7273,7 @@ impl TileTool {
 /// # Errors
 ///
 /// None is found, or it doesn't read.
-fn walls_schema(e: &Editor) -> Result<rpfm_lib::schema::Schema, String> {
+pub(crate) fn walls_schema(e: &Editor) -> Result<rpfm_lib::schema::Schema, String> {
     let path = walls_schema_path(e)?;
     rpfm_lib::schema::Schema::load(&path, None).map_err(|err| format!("{}: {err}", path.display()))
 }

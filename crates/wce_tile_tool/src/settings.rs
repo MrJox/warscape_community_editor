@@ -11,8 +11,18 @@ pub const SETTINGS_ID: &str = "tile";
 
 /// The fields about the game's files, kept per game: tiles, weathers and Create entries are one game's (the same tile path can be in two
 /// games), and so are the sea states (keys of the game's wind table), the packs written and Launch in game's armies (keys of its tables).
-pub const GAME_FIELDS: &[&str] =
-    &["sea_state", "weathers", "views", "favourites", "recent", "create_favourites", "create_recent", "mod_packs", "launch_army"];
+pub const GAME_FIELDS: &[&str] = &[
+    "sea_state",
+    "weathers",
+    "views",
+    "favourites",
+    "recent",
+    "create_favourites",
+    "create_recent",
+    "mod_packs",
+    "launch_army",
+    "pack_exports",
+];
 
 /// The source of the game's exported tiles in a [`TileRef`] (the Tiles panel's "game packs").
 pub const PACKS_SOURCE: &str = "packs";
@@ -119,6 +129,9 @@ pub struct TileSettings {
 
     /// The mod pack "Save to mod pack" wrote last, by game key.
     pub mod_packs: BTreeMap<String, String>,
+
+    /// Tile > Export > To mod pack's dialog, by the tile's folder (`pack_export.rs`).
+    pub pack_exports: BTreeMap<String, crate::pack_export::PackExport>,
 }
 
 /// Where Launch in game puts the tile.
@@ -355,6 +368,7 @@ impl Default for TileSettings {
             reference_images: BTreeMap::new(),
             screenshot_folder: None,
             mod_packs: BTreeMap::new(),
+            pack_exports: BTreeMap::new(),
             launch: LaunchSettings::default(),
             launch_army: LaunchArmy::default(),
         }

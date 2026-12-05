@@ -3,7 +3,8 @@
 //!
 //! - [`CELLS`] x [`CELLS`] cells, the tile's variation at `CELLS / 2 - size / 2` (the origin the game's preview gives a battle on a tile,
 //!   `FUN_1181e380`; TEd's maps alike), rotation 0, an explicit tile; every other cell empty;
-//! - flat land and sea LF at [`LF_ZERO`] (TEd's maps), [`LF_PER_CELL`] samples a cell;
+//! - flat land LF at [`LF_ZERO`] (TEd's maps), [`LF_PER_CELL`] samples a cell; the sea LF at [`LF_ZERO`] too when the tile has a sea
+//!   (TEd's maps, and the one tested in game), else at [`SEA_LF_NONE`], its lowest (not seen in game);
 //! - `locations.blm` without battle locations (the climate table from `environment_map.xml`) and its masks.
 //!
 //! Not seen in game: the empty cells (the map tested in game had TEd's filler around the tile).
@@ -24,6 +25,9 @@ pub const LF_PER_CELL: u32 = 4;
 /// The LF sample of TEd's maps, land and sea alike: `436 / 65535 * 3000 - 20`, 0 m by the battle LF's formula (docs/re/battle_maps.md).
 pub const LF_ZERO: u16 = 436;
 
+/// The sea LF of a map without a sea: the lowest sample, the sea as far down as the field reaches. Not seen in game.
+pub const SEA_LF_NONE: u16 = 0;
+
 /// What the map is made of.
 pub struct CustomMap<'a> {
     /// The battle tile database's tile sets and climates (its tiles are not used).
@@ -38,6 +42,9 @@ pub struct CustomMap<'a> {
 
     /// The kit's `warscape_asset_variation_db/environment_map.xml` (the climate table of `locations.blm`); empty: no environments.
     pub environment_map: &'a [u8],
+
+    /// Whether the map has the sea at 0 m (the tile's `has_sea`): its sea LF at [`LF_ZERO`], else at [`SEA_LF_NONE`].
+    pub sea: bool,
 }
 
 /// The tile's origin cell along a side of `cells` (the game's `0x20 - (cells >> 1)`).
@@ -96,7 +103,8 @@ pub fn build(m: &CustomMap) -> Result<(Vec<(String, Vec<u8>)>, Vec<String>), Str
 
     let field = PagedU16::filled(lf_side, lf_side, LF_ZERO);
     files.extend(battle_lf_files(&field, (CELLS, CELLS)));
-    files.push(sea_lf_file(&field));
+    let sea = PagedU16::filled(lf_side, lf_side, if m.sea { LF_ZERO } else { SEA_LF_NONE });
+    files.push(sea_lf_file(&sea));
     let no_images = MaskInputs { snow: None, culture: None, culture_colours: vec![], nogo: None, seasons: [None, None, None, None] };
     files.extend(locations_files(&db, &tile_map, None, m.environment_map, &no_images).map_err(|e| e.to_string())?);
     Ok((files, messages))
@@ -157,7 +165,8 @@ mod tests {
     #[test]
     fn a_tile_alone_at_the_centre() {
         let db = db();
-        let m = CustomMap { db: &db, tile: tile(10, 8), variation: "bb", climate: Some("ROME_Continental"), environment_map: b"" };
+        let m =
+            CustomMap { db: &db, tile: tile(10, 8), variation: "bb", climate: Some("ROME_Continental"), environment_map: b"", sea: true };
         let (files, _) = build(&m).unwrap();
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
         let expected = [
@@ -199,6 +208,26 @@ mod tests {
         assert_eq!(&file(&files, "locations.blm")[..4], b"BLMF");
     }
 
+    /// Without a sea: the land as with one, the sea LF at its lowest.
+    #[test]
+    fn no_sea_lowers_only_the_sea_lf() {
+        let db = db();
+        let with = |sea: bool| {
+            let m = CustomMap { db: &db, tile: tile(8, 8), variation: "aa", climate: None, environment_map: b"", sea };
+            build(&m).unwrap().0
+        };
+        let (a, b) = (with(true), with(false));
+        for (x, y) in a.iter().zip(&b) {
+            assert_eq!(x.0, y.0);
+            if x.0 != "lf_sea_height_map.dds" {
+                assert_eq!(x.1, y.1, "{}", x.0);
+            }
+        }
+
+        let sea = file(&b, "lf_sea_height_map.dds");
+        assert!((0..256 * 256).all(|i| u16_at(&sea[128..], i) == SEA_LF_NONE));
+    }
+
     /// The game's origin for an odd size: `32 - (cells >> 1)`.
     #[test]
     fn odd_sizes_round_as_the_game() {
@@ -216,7 +245,7 @@ mod tests {
         ]
         .map(|((t, v, c), why)| (t, v, c, why))
         {
-            let e = build(&CustomMap { db: &db, tile: t, variation: v, climate: c, environment_map: b"" }).unwrap_err();
+            let e = build(&CustomMap { db: &db, tile: t, variation: v, climate: c, environment_map: b"", sea: true }).unwrap_err();
             assert!(e.contains(why), "{e}");
         }
     }
