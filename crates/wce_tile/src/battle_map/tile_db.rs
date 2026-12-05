@@ -374,6 +374,15 @@ impl TileDatabase {
         sa.is_some() && sa == sb
     }
 
+    /// A database of these tiles alone, with this one's tile sets and climates, the tiles sorted and numbered as `load` does
+    /// (`post_load_fixup`): what a fill of chosen tiles reads.
+    #[must_use]
+    pub fn with_tiles(&self, tiles: Vec<Tile>) -> Self {
+        let mut db = Self { sets: self.sets.clone(), climates: self.climates.clone(), tiles };
+        db.fix_up();
+        db
+    }
+
     pub fn tile_location_of(&self, tile: usize, variation: usize) -> String {
         format!("{}\\{}", self.tiles[tile].location, self.tiles[tile].variations[variation].location)
     }
