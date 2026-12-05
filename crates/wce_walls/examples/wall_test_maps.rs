@@ -31,7 +31,6 @@ use wce_tile::tile_project::TileProject;
 use wce_tile::world_transform::{euler_matrix, set_world_position, set_world_rotation, world_transform};
 use wce_tile_io::attila::building_list::read;
 use wce_tile_io::attila::workflow::{Game, open_exported, save_exported_with};
-use wce_walls::pack;
 
 /// The tiles of the test: the 8 m one, then the 15 m one.
 const TDD_TILES: [&str; 2] =
@@ -117,7 +116,7 @@ fn run() -> Result<(), String> {
     files.extend(pack_files(Path::new(spike))?);
     let out = PathBuf::from(out);
     let count = files.len();
-    pack::write_pack(&out, "attila", files, vec![])?;
+    wce_vfs::mod_pack::write_pack(&out, "attila", files, vec![])?;
     println!("wrote {} ({n_tile} tile files, {} spike files)", out.display(), count - n_tile);
     Ok(())
 }

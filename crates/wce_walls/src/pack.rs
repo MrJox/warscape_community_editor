@@ -3,79 +3,8 @@
 use std::path::Path;
 
 use rpfm_lib::files::db::DB;
-use rpfm_lib::files::pack::Pack;
-use rpfm_lib::files::{Container, EncodeableExtraData, FileType, RFile, RFileDecoded};
 use rpfm_lib::games::pfh_file_type::PFHFileType;
-use rpfm_lib::games::supported_games::SupportedGames;
-
-/// Writes a mod pack for `game` (rpfm's key: the game profile's) with the files (path, bytes) and the tables (`<name>_tables` -> rows), each table
-/// as `db/<name>_tables/<file stem of the pack>`.
-///
-/// # Errors
-///
-/// The game is unknown, a file can't be added or the pack can't be written.
-pub fn write_pack(path: &Path, game: &str, files: Vec<(String, Vec<u8>)>, tables: Vec<(String, DB)>) -> Result<(), String> {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("no pack name")?;
-    let stem = name.trim_end_matches(".pack").to_owned();
-    write_pack_as(path, game, PFHFileType::Mod, files, tables, &stem)
-}
-
-/// [`write_pack`] of a type, each table as `db/<name>_tables/<table_file>`.
-///
-/// # Errors
-///
-/// As [`write_pack`].
-pub fn write_pack_as(
-    path: &Path,
-    game: &str,
-    kind: PFHFileType,
-    files: Vec<(String, Vec<u8>)>,
-    tables: Vec<(String, DB)>,
-    table_file: &str,
-) -> Result<(), String> {
-    let games = SupportedGames::default();
-    let info = games.game(game).ok_or_else(|| format!("rpfm knows no {game}"))?;
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("no pack name")?;
-
-    let mut pack = Pack::new_with_name_and_version(&name, info.pfh_version_by_file_type(kind));
-    pack.set_pfh_file_type(kind);
-    for (p, bytes) in files {
-        // Raw bytes: written as they are, not decoded again.
-        pack.insert(RFile::new_from_vec(&bytes, FileType::Unknown, 0, &p)).map_err(|e| format!("{p}: {e}"))?;
-    }
-
-    for (table, db) in tables {
-        let p = format!("db/{table}/{table_file}");
-        pack.insert(RFile::new_from_decoded(&RFileDecoded::DB(db), 0, &p)).map_err(|e| format!("{p}: {e}"))?;
-    }
-
-    let mut extra = EncodeableExtraData::default();
-    extra.set_nullify_dates(true);
-    extra.set_game_info(Some(info));
-    pack.save(Some(path), info, &Some(extra)).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-/// The files of a pack (its tables too), as they are, sorted by path.
-///
-/// # Errors
-///
-/// The game is unknown, or the pack or a file in it doesn't read.
-pub fn read_pack_files(path: &Path, game: &str) -> Result<Vec<(String, Vec<u8>)>, String> {
-    let games = SupportedGames::default();
-    let info = games.game(game).ok_or_else(|| format!("rpfm knows no {game}"))?;
-    let mut pack = Pack::read_and_merge(&[path.to_path_buf()], info, true, false, false).map_err(|e| format!("{}: {e}", path.display()))?;
-    let mut names = pack.files().keys().cloned().collect::<Vec<_>>();
-    names.sort();
-    let mut out = vec![];
-    for n in names {
-        let Some(Ok(Some(bytes))) = pack.files_mut().get_mut(&n).map(|f| f.encode(&None, false, false, true)) else {
-            return Err(format!("{}: {n}: no bytes", path.display()));
-        };
-        out.push((n, bytes));
-    }
-
-    Ok(out)
-}
+use wce_vfs::mod_pack::{read_pack_files, write_pack_as};
 
 /// The editor's pack of generated buildings for TEd, in the game's `data` (a movie pack: the game and TEd always load it). Every tile saved
 /// for the Assembly Kit with procedural walls has its pieces in it: their folders and its own file of each table (`db/<table>/<prefix>`).

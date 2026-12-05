@@ -175,6 +175,6 @@ pub fn write_battle_pack(
     language: &str,
 ) -> Result<Vec<String>, String> {
     let (out, warnings) = battle_files(project, files, schema, language)?;
-    wce_walls::pack::write_pack(path, &project.game, out, vec![])?;
+    wce_vfs::mod_pack::write_pack(path, &project.game, out, vec![])?;
     Ok(warnings)
 }

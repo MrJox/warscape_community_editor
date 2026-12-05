@@ -163,7 +163,7 @@ fn main() {
                         }
                         match new_movie_pack_files("wce_imported", &m, sound.as_ref(), &lib, &vfs, &schema) {
                             Ok(files) => {
-                                let _ = wce_walls::pack::write_pack(&out.join("wce_imported.pack"), "attila", files, vec![]);
+                                let _ = wce_vfs::mod_pack::write_pack(&out.join("wce_imported.pack"), "attila", files, vec![]);
                             }
                             Err(e) => failed.push(format!("the imported movie's files: {e}")),
                         }

@@ -115,7 +115,7 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
     let folder = wce_tile_io::attila::workflow::tile_folder(&exported.dir)
         .ok_or_else(|| format!("{} is not under terrain/tiles/", exported.dir.display()))?;
     let mut files = match &exported.pack {
-        Some(p) => wce_walls::pack::read_pack_files(p, plan.game.key)?,
+        Some(p) => wce_vfs::mod_pack::read_pack_files(p, plan.game.key)?,
         None => wce_walls::export::exported_pack_files(&plan.staging, &folder)?,
     };
 

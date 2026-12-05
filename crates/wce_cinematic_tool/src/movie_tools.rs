@@ -39,7 +39,7 @@ fn schema_of(files: &dyn Files) -> Result<Schema, String> {
 
 fn write_pack(path: &Path, game: &str, files: Vec<(String, Vec<u8>)>) -> Done {
     let n = files.len();
-    wce_walls::pack::write_pack(path, game, files, vec![])?;
+    wce_vfs::mod_pack::write_pack(path, game, files, vec![])?;
     Ok(format!("wrote {} ({n} files)", path.display()))
 }
 

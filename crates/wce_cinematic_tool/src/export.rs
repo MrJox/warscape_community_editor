@@ -270,7 +270,7 @@ impl MovieJob {
         let mf = movie_files(&self.name, if silent { None } else { Some(&sound) }, &subs, &self.language, lib, files.as_ref(), &schema)?;
         let mut out = mf.files;
         out.push((format!("movies/{}.ca_vp8", self.name), bytes));
-        wce_walls::pack::write_pack(&self.path, &self.project.game, out, vec![])?;
+        wce_vfs::mod_pack::write_pack(&self.path, &self.project.game, out, vec![])?;
         let mut warnings = mf.warnings;
         warnings.extend(missing.into_iter().map(|m| format!("no sound event {m}: left out of the mix")));
         Ok((

@@ -476,7 +476,7 @@ impl CinematicTool {
     fn export_battle(&mut self, e: &mut Editor, path: &std::path::Path) -> Result<String, String> {
         let p = scene_doc(e).map(|d| d.project().clone()).ok_or("no scene open")?;
         let (out, warnings) = self.battle_pack_files(e, true)?;
-        wce_walls::pack::write_pack(path, &p.game, out, vec![])?;
+        wce_vfs::mod_pack::write_pack(path, &p.game, out, vec![])?;
         for w in &warnings {
             e.status(&format!("Cinematic: {w}"), true);
         }

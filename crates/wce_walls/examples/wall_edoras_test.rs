@@ -144,7 +144,7 @@ fn run() -> Result<(), String> {
             }
         }
 
-        wce_walls::pack::write_pack(&named, "attila", files, vec![])?;
+        wce_vfs::mod_pack::write_pack(&named, "attila", files, vec![])?;
         std::fs::remove_file(&pack).map_err(|e| format!("{}: {e}", pack.display()))?;
     }
 

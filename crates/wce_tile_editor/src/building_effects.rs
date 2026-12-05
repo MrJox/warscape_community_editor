@@ -286,7 +286,7 @@ pub fn build(files: &Vfs) -> Result<Built, String> {
 /// Writes one pack by way of a file beside it, so that a failure leaves the old one.
 fn replace(path: &Path, kind: PFHFileType, files: Vec<(String, Vec<u8>)>, table_file: &str) -> Result<(), String> {
     let new = path.with_extension("new.pack");
-    wce_walls::pack::write_pack_as(&new, "attila", kind, files, vec![], table_file)?;
+    wce_vfs::mod_pack::write_pack_as(&new, "attila", kind, files, vec![], table_file)?;
     std::fs::rename(&new, path).map_err(|e| {
         let _ = std::fs::remove_file(&new);
         format!("{}: {e}", path.display())
