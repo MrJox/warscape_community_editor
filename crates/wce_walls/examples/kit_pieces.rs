@@ -5,7 +5,7 @@
 //!
 //! `WCE_MODS` (packs, comma separated) mounts mods (TDD's packs for its cultures); `WCE_GAME_KEY` picks the game (default attila).
 //! Exits non-zero when a base's culture has no straight. `KIT_DETAIL=key,...` prints those pieces' joints, and their pieces' platforms (level
-//! 0: corners, height range), instead. `KIT_LAY=1` lays test lines with each culture (a straight, an L each way, a quarter arc, an S) and
+//! 0: corners, height range) and its earth bank (`kit::bank`), instead. `KIT_LAY=1` lays test lines with each culture (a straight, an L each way, a quarter arc, an S) and
 //! prints the pieces, how far the wall strays from the line at most and how short of its end it stops. `KIT_ENDS=1` prints every fort
 //! key's `logic::ends` instead.
 
@@ -45,6 +45,8 @@ fn main() {
             };
             println!("== {key}: joints {:?}", wce_walls::kit::joints(&bytes));
             println!("   logic::ends {:?}; walkway_ends {:?}", wce_walls::logic::ends(&bytes), wce_walls::kit::walkway_ends(&bytes));
+            let (bank, rise) = wce_walls::kit::bank(&bytes, &wce_walls::kit::joints(&bytes));
+            println!("   bank: {} platform(s), the ground meets it {rise:.2} over the piece's level", bank.len());
             let parsed =
                 <rpfm_lib::files::cs2_parsed::Cs2Parsed as rpfm_lib::files::Decodeable>::decode(&mut std::io::Cursor::new(&bytes), &None)
                     .expect("cs2.parsed");
