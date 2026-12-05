@@ -58,6 +58,7 @@ mod terrain_prompt;
 pub mod texture_rules_panel;
 pub(crate) use wce_editor::thumbnails;
 mod tile_database;
+pub mod tile_maps;
 mod tile_properties;
 mod tile_stats;
 pub mod tool;
