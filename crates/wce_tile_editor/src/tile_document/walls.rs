@@ -49,6 +49,9 @@ pub(crate) struct WallPreview {
 
     /// The fort pieces' ends from their logic files (`Tile::piece_ends`), read once.
     ends: std::cell::RefCell<HashMap<String, Vec<wce_walls::logic::PieceEnd>>>,
+
+    /// The fort pieces' joints as the kit reads them (`Tile::anchor_joints`: `wce_walls::kit::joints`), read once.
+    joints: std::cell::RefCell<HashMap<String, Vec<wce_walls::logic::PieceEnd>>>,
     pub(super) entities: HashMap<usize, Vec<EntityId>>,
 
     /// The signature of each wall's pieces on the scene, and the pieces made by signature.
@@ -247,9 +250,25 @@ impl Tile {
         best.map(|b| b.1)
     }
 
-    /// The ends of the fort buildings (`wce_walls::scene::anchors`), their frames from [`Tile::frame_extent`].
+    /// The ends of the fort buildings (`wce_walls::scene::anchors`), their frames from [`Tile::frame_extent`], a corner's from its
+    /// joints ([`Tile::anchor_joints`]).
     pub fn wall_anchors(&self) -> Vec<Anchor> {
-        wce_walls::scene::anchors(self.tscene(), &|k| self.frame_extent(k))
+        wce_walls::scene::anchors(self.tscene(), &|k| self.frame_extent(k), &|k| self.anchor_joints(k))
+    }
+
+    /// A fort piece's joints as the kit reads them (`wce_walls::kit::joints`: its end caps, else its walk's ends), read once; empty
+    /// without its logic file.
+    pub fn anchor_joints(&self, key: &str) -> Vec<wce_walls::logic::PieceEnd> {
+        if let Some(v) = self.wall_preview.joints.borrow().get(key) {
+            return v.clone();
+        }
+
+        let Some(logic) = self.files.as_deref().and_then(|f| f.read(&format!("{}{key}_tech.cs2.parsed", folder(key))).ok()) else {
+            return vec![];
+        };
+        let joints = wce_walls::kit::joints(&logic);
+        self.wall_preview.joints.borrow_mut().insert(key.to_owned(), joints.clone());
+        joints
     }
 
     /// The wall's layout (`wce_walls::scene::layout`), `None` for an element that is not a wall or has fewer than 2 points.

@@ -31,7 +31,10 @@ procedural walls row.
   turned the mitre's cut 2 degrees: Amon Calen's prow had the inner side of each arm 0.4 m into the other's.
 - **A wall attaches on its building's walkway ends** (`logic::joint_extent_x`: the platforms' x extent, else the logic box when they
   differ by over 0.5 m), and an attached end goes onto the joint exactly (2026-11-04: the gondor tower's box is -10.53..10.76, its
-  walkways end at +-10.5; walls left a slit of light against it).
+  walkways end at +-10.5; walls left a slit of light against it). A building with a joint that does not face along its x axis (a
+  corner, a corner tower, a turn) attaches on its joints instead (`kit::joints`, `scene::anchors`): each on the frame line as a
+  straight's (as far across as its joint along x is from z = 0), along its own way out (2026-12-05: TDD's gondorean corner tower's
+  second arm had no end to attach to; its box's x extent put both on one axis).
 - **A 15 m step is one stair across the whole walkway** (`Profile::step_across`, user 2026-11-04: units walked around a stair on the
   inner half beside a ramp on the outer one): the bastion's stair spread over the base's walkway width, one platform; the base's
   platforms (every piece's, its end caps' too) and firing lines over that width give way to it.
