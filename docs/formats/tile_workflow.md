@@ -50,6 +50,8 @@ thresholds the compile uses for it.
 scratch folder, then its files (the tile's folder, the tile database's: Attila's `tile_database.bin`, Rome 2's tile set file and
 `_settings.xml` when a texture group was added) into the pack, created if missing; the pack's files below the tile's folder go first.
 A game whose kit has no tiles (Rome 2) saves only so. An extracted tile is read without its extracted mark, as it was fingerprinted.
+To mod pack writes no custom battle map of the tile: what the game needs to list one, and why a map naming the tile in a `battle.xml`
+crashes the setup screen, is in [re/custom_battle_maps.md](../re/custom_battle_maps.md).
 
 ## Checks
 
