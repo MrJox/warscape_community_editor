@@ -9,7 +9,7 @@ use std::any::Any;
 
 use wce_editor_core::command::Command;
 
-use wce_tile::terrain_layers::{AnyState, Stack, TerrainLayers};
+use wce_tile::terrain_layers::{AnyState, Stack, Synced, TerrainLayers};
 
 use super::{Tile, TileDocument};
 
@@ -171,25 +171,35 @@ impl Tile {
 
         let p = &mut self.project;
         let Some(l) = p.layers.as_mut() else { return };
-        let mut changed = false;
-        if let (Some(s), Some(f)) = (l.height.as_mut(), p.height.as_mut())
-            && s.sync(f)
-        {
-            changed = true;
+        // The heights: the polygons and walls over the edit's region follow (all of them when a state was put back); the textures:
+        // only the terrain.
+        let mut heights = Synced::Nothing;
+        if let (Some(s), Some(f)) = (l.height.as_mut(), p.height.as_mut()) {
+            heights = s.sync_region(f);
+        }
+
+        let mut painted = false;
+        if let (Some(s), Some(f)) = (l.blend.as_mut(), p.blend.as_mut()) {
+            painted |= s.sync(f);
+        }
+
+        if let (Some(s), Some(f)) = (l.ground.as_mut(), p.ground.as_mut()) {
+            painted |= s.sync(f);
+        }
+
+        l.dirty |= painted || heights != Synced::Nothing;
+        if heights != Synced::Nothing {
             self.roads_stale = true;
             self.rivers_stale = true;
         }
 
-        if let (Some(s), Some(f)) = (l.blend.as_mut(), p.blend.as_mut()) {
-            changed |= s.sync(f);
+        match heights {
+            Synced::Region(r) => self.layers_written((r[0], r[1], r[2], r[3])),
+            Synced::All => self.layers_shown = true,
+            Synced::Nothing => {}
         }
 
-        if let (Some(s), Some(f)) = (l.ground.as_mut(), p.ground.as_mut()) {
-            changed |= s.sync(f);
-        }
-
-        l.dirty |= changed;
-        self.layers_shown |= changed;
+        self.layers_painted |= painted;
     }
 
     fn put_layer_state(&mut self, state: &AnyState) {

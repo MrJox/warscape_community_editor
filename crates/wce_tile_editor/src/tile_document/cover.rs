@@ -27,6 +27,10 @@ const MAX_SAMPLES: f32 = 1_000_000.0;
 /// How far (metres) a building's bump spreads before it falls off.
 const SMOOTH_M: f32 = 4.0;
 
+/// How far from a wall's line the ground and buildings it is laid on reach (metres): its pieces' depth (the 8 m banks: 6), its height
+/// layer's feather (4) and an attached end's building, with room to spare.
+const WALL_GROUND_REACH: f64 = 30.0;
+
 /// Over the surface: the fill, and the edges over the fill.
 const FILL_LIFT: f32 = 0.25;
 const EDGE_LIFT: f32 = 0.35;
@@ -724,6 +728,51 @@ impl Tile {
             .map(|(&e, _)| e)
             .collect::<Vec<_>>();
         self.covers_dirty.extend(hit);
+    }
+
+    /// The ground changed over a rectangle of the height map's samples (`HeightField::touched_rect`: a stroke): the polygons' covers over
+    /// it are built again and the walls near it laid again, as a moved building's are, instead of every polygon and wall of the tile (a
+    /// siege layout's thousand polygons, each frame of a stroke).
+    pub(crate) fn ground_changed(&mut self, rect: (u32, u32, u32, u32)) {
+        let p = &self.project;
+        let world = |x: u32, y: u32| [(f64::from(x) * p.mpp_x() - p.border_m()) as f32, (f64::from(y) * p.mpp_z() - p.border_m()) as f32];
+        let (lo, hi) = (world(rect.0.saturating_sub(1), rect.1.saturating_sub(1)), world(rect.2 + 1, rect.3 + 1));
+        let hit = self
+            .covers
+            .iter()
+            .filter(|(_, c)| {
+                let (a, b) = c.rect();
+                a[0] <= hi[0] && b[0] >= lo[0] && a[1] <= hi[1] && b[1] >= lo[1]
+            })
+            .map(|(&e, _)| e)
+            .collect::<Vec<_>>();
+        self.covers_dirty.extend(hit);
+        self.walls_near_changed(lo, hi);
+    }
+
+    /// A wall's height layer wrote the height map over a rectangle of samples ([`Tile::layers_rect`]).
+    pub(crate) fn layers_written(&mut self, r: (u32, u32, u32, u32)) {
+        self.layers_rect = Some(self.layers_rect.map_or(r, |c| (c.0.min(r.0), c.1.min(r.1), c.2.max(r.2), c.3.max(r.3))));
+    }
+
+    /// The walls whose points come within [`WALL_GROUND_REACH`] of a rectangle (world x, z) are laid again (their height layers and
+    /// ends follow the ground and the buildings there).
+    pub(crate) fn walls_near_changed(&mut self, lo: [f32; 2], hi: [f32; 2]) {
+        let u = self.unit();
+        let r = WALL_GROUND_REACH as f32;
+        let near = wce_walls::scene::all_walls(self.tscene())
+            .into_iter()
+            .filter(|&e| {
+                let (pts, _) = wce_walls::scene::wall_points(self.tscene(), e);
+                let w = pts.iter().map(|q| [(q[0] / u) as f32, (q[1] / u) as f32]).collect::<Vec<_>>();
+                let a = w.iter().fold([f32::MAX; 2], |m, q| [m[0].min(q[0]), m[1].min(q[1])]);
+                let b = w.iter().fold([f32::MIN; 2], |m, q| [m[0].max(q[0]), m[1].max(q[1])]);
+                !w.is_empty() && a[0] - r <= hi[0] && b[0] + r >= lo[0] && a[1] - r <= hi[1] && b[1] + r >= lo[1]
+            })
+            .collect::<Vec<_>>();
+        for e in near {
+            self.wall_changed(e);
+        }
     }
 
     /// Where a polygon point is drawn: on its cover (the point's own position until the cover is built).

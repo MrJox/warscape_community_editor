@@ -325,6 +325,14 @@ impl Kind for Ground {
     }
 }
 
+/// What [`Stack::sync_region`] changed: nothing, a region of the field (x0, y0, x1, y1; ends excluded), or all of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Synced {
+    Nothing,
+    Region([u32; 4]),
+    All,
+}
+
 /// Samples by block, those of a block nobody touched left out. Most of a layer is empty, and a whole blend layer is 50 MB.
 #[derive(Clone, Debug, PartialEq)]
 struct Blocks<T> {
@@ -644,7 +652,12 @@ impl<K: Kind> Stack<K> {
     /// Follows the field: a new edit goes into the stack, and coming back to an edit it knows puts that state back (an undo, a redo; the
     /// working layer stays the one chosen). Whether anything changed. Not while an edit is open: its record does not exist yet.
     pub fn sync(&mut self, field: &mut K::Field) -> bool {
-        let Some(r) = K::take_edited(field) else { return false };
+        self.sync_region(field) != Synced::Nothing
+    }
+
+    /// [`Stack::sync`], saying what changed: nothing, the edit's region (a new edit taken in), or all of it (a state put back).
+    pub fn sync_region(&mut self, field: &mut K::Field) -> Synced {
+        let Some(r) = K::take_edited(field) else { return Synced::Nothing };
         let id = K::top_id(field);
         if id != self.seen
             && let Some(state) = self.states.get(&id).cloned()
@@ -654,13 +667,13 @@ impl<K: Kind> Stack<K> {
             (self.base, self.layers) = (state.base, state.layers);
             self.working = working.filter(|&w| self.index_of(w).is_some());
             self.apply_all(field);
-            return true;
+            return Synced::All;
         }
 
         self.seen = id;
         let changed = self.absorb(field, [r.0, r.1, r.2, r.3]);
         self.remember();
-        changed
+        if changed { Synced::Region([r.0, r.1, r.2, r.3]) } else { Synced::Nothing }
     }
 
     /// The base's pixel (under every layer), zeros where it holds nothing.

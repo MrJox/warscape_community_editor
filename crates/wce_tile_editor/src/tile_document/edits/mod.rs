@@ -551,7 +551,7 @@ impl Tile {
             return;
         }
 
-        let heights = self.project.height.as_ref().is_some_and(HeightField::is_editing);
+        let touched = self.project.height.as_ref().and_then(HeightField::touched_rect);
         if let Some(h) = &mut self.project.height {
             h.end_edit();
         }
@@ -566,8 +566,10 @@ impl Tile {
 
         self.stroke_open = false;
 
-        // The walls' layouts and the polygons' covers follow the ground.
-        self.polygons_dirty |= heights;
+        // The walls' layouts and the polygons' covers follow the ground: those over what the stroke changed.
+        if let Some(rect) = touched {
+            self.ground_changed(rect);
+        }
     }
 
     pub(crate) fn height_modified(&self) -> bool {

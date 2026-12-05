@@ -689,11 +689,14 @@ impl Tile {
             return;
         }
 
-        // What changed of each map: where the roads' layers were and are.
+        // What changed of each map: where the roads' layers that changed were and are (a layer's owner has its inputs' signature: one
+        // on both sides is the same; every road's extent made a stroke anywhere lay every wall again).
         fn roads_rect<K: wce_tile::terrain_layers::Kind>(old: &Stack<K>, new: &Stack<K>) -> Option<[u32; 4]> {
+            let kept = |l: &wce_tile::terrain_layers::Layer<K::Sample>, other: &Stack<K>| other.layers.iter().any(|o| o.owner == l.owner);
             old.layers
                 .iter()
-                .chain(&new.layers)
+                .filter(|l| !kept(l, new))
+                .chain(new.layers.iter().filter(|l| !kept(l, old)))
                 .filter(|l| l.owner.starts_with("road:"))
                 .filter_map(|l| l.extent())
                 .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
@@ -736,7 +739,13 @@ impl Tile {
         self.road_items_stale = true;
         self.roads_stale = false;
         self.roads_due = false;
-        self.layers_shown = true;
+        // What the roads changed of the heights: the polygons and walls over it follow (not every one of the tile: a stroke anywhere made
+        // the roads again, and every wall with them); of the textures, the terrain only.
+        if let Some(r) = rects.0 {
+            self.layers_written((r[0], r[1], r[2], r[3]));
+        }
+
+        self.layers_painted |= rects.1.is_some() || rects.2.is_some();
 
         // Grass and trees stand by the blend map and on the heights, and neither is what it was: a generated list is made again from them,
         // a packed one leaves out what stands on a road (`add_list_trees`), as grass does (user 2026-11-08: the grass followed, the trees not).

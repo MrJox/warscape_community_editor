@@ -680,6 +680,12 @@ impl HeightField {
         self.editing
     }
 
+    /// The samples the open edit changed so far (x0, y0, x1, y1; ends excluded); `None` when it changed none or none is open.
+    #[must_use]
+    pub fn touched_rect(&self) -> Option<(u32, u32, u32, u32)> {
+        (self.editing && self.touched).then_some((self.tx0, self.ty0, self.tx1, self.ty1))
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

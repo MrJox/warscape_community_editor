@@ -564,7 +564,8 @@ impl Tile {
         // The game and the compile read the map, not the layers.
         p.blend_dirty |= rect.is_some();
         self.texture_rules_basis = Some(RulesBasis { key: j.key, owner: owner_of(j.signature), fields, part: made_part });
-        self.layers_shown = true;
+        // The textures only: the terrain follows, nothing laid on the heights (every polygon and wall was rebuilt after each stroke).
+        self.layers_painted = true;
         if rect.is_some() {
             self.reload_grass();
         }
@@ -596,7 +597,7 @@ impl Tile {
 
         s.remember();
         layers.dirty = true;
-        self.layers_shown = true;
+        self.layers_painted = true;
         self.reload_grass();
     }
 }
