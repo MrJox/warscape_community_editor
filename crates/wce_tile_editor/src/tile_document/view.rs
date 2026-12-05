@@ -2604,7 +2604,9 @@ impl Tile {
             return None;
         }
 
-        let e = elem_of(item.item)?;
+        // An element the scene no longer has: an undo of a structural edit shrank it, and the selection it leaves is only put in place by
+        // the tool's next update (the viewport draws once with the old one in between).
+        let e = elem_of(item.item).filter(|&e| e < self.tscene().doc().elements().len())?;
         let group = matches!(self.tscene().type_of(e), "UserInstanceGroup" | "INSTANCE_GROUP") && self.tscene().position(e).is_some();
         if !(self.is_instance(e) || group) || !self.shown(e) || !self.selectable(e) {
             return None;
