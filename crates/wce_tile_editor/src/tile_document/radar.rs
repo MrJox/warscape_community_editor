@@ -187,7 +187,7 @@ impl RadarRequest {
                 .into_par_iter()
                 .map(|k| height_at(x0 + ((k % w) as f64 + 0.5) * cx, z0 + ((k / w) as f64 + 0.5) * cz) as f32)
                 .collect();
-            // The sea only where the game draws one (a coastal set's tile): another's low ground is dry.
+            // The sea only when the tile has one (`has_sea`: its Has sea, else its tile set): else its low ground is dry.
             input.sea = sea && v.iter().any(|&h| h < wce_siege::Sea::WATER as f32);
             input.height = Field { x0, z0, w_m, h_m, w, h, v };
         }

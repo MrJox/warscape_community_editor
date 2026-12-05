@@ -427,7 +427,15 @@ impl TileDocument {
         let t = self.tile_mut();
         t.idx.valid = false;
         let name = format!("Flip the tile along {}", if axis == TileFlipAxis::X { "x" } else { "z" });
-        let splice = TedSpliceCommand { name, record, sel_before: vec![], sel_after: vec![], first: true, effect: SpliceEffect::Structure };
+        let splice = TedSpliceCommand {
+            name,
+            record,
+            sel_before: vec![],
+            sel_after: vec![],
+            first: true,
+            effect: SpliceEffect::Structure,
+            keep_selection: false,
+        };
 
         // The maps: each one's layers first, then the map as an edit of its own, which the layers already agree with.
         let across_x = axis == TileFlipAxis::X;

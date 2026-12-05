@@ -825,6 +825,29 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_has_sea",
+        "tile_has_sea [on|off]",
+        "the Tile panel's Has sea: tick or clear the tile's own (one undo entry; cleared, its tile set says); without an argument, whether the tile has the sea and why",
+        |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
+            let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else { return no_tile() };
+            match a.first().map(String::as_str) {
+                None => {
+                    let t = d.tile();
+                    let why = if t.has_sea_set() { "its Has sea" } else if t.has_sea() { "its tile set" } else { "no" };
+                    ok(format!("has sea: {} ({why})", t.has_sea()))
+                }
+
+                Some(w @ ("on" | "off")) => {
+                    if d.set_has_sea(w == "on") { ok(format!("has sea: {}", d.tile().has_sea())) } else { fail("not set") }
+                }
+
+                Some(_) => fail("usage: tile_has_sea [on|off]"),
+            }
+        },
+    );
+
+    c.add(
         "tile_vfx_boxes",
         "tile_vfx_boxes on|off",
         "show or hide the VFX boxes (the VFXInstance markers; the effects still play; kept in the settings)",

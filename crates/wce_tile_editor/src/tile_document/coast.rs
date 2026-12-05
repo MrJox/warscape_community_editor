@@ -27,7 +27,7 @@ impl Tile {
         wce_tile::tile_sets::set_of_location(&self.project.info.location).to_lowercase()
     }
 
-    /// Whether the tile has the sea at 0 m round it, where the game draws one ([`Tile::has_sea`], as the minimap, the radar and the
+    /// Whether the tile has the sea at 0 m round it ([`Tile::has_sea`]: its *Has sea*, else its tile set; as the minimap, the radar and the
     /// roads): a coast shore is laid on these only.
     #[must_use]
     pub fn is_sea_tile(&self) -> bool {

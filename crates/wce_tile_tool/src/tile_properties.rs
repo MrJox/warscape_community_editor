@@ -30,6 +30,8 @@ const FLAGS: [(&str, &str, &str); 4] = [
     ("requires_infield_lodding", "Infield lodding", "TEd turns it on for a new tile (583 of the kit's 626 have it). Not traced."),
 ];
 
+const HAS_SEA_TIP: &str = "The tile has the sea at 0 m round it: the minimap, the radar, the coast and the water level draw it, and a custom battle map of the tile (To mod pack) has it. The editor's own (kept in tile.wce, not in TEd's files). Unticked, the tile set says: the coastal sets' tiles (sea*, river_mouth*, *_ports) have it.";
+
 const NORMAL_TIP: &str = "The strength of the tile's exported normal map (the export bakes tile_normal from the heights with it; TEd's slider, 0.01 .. 50; the kit: 1, 2 or 0.25). The editor's view does not use it.";
 const COLOUR_TIP: &str = "The tile's colour in the battle maps' pictures (a map paints a cell with it to ask for this tile): it must differ from every other tile's.";
 const MASK_TIP: &str = "The tile's valid cells (TEd's subtile grid): a click turns a cell on or off. The map fill only puts the tile where its valid cells fit, and only those count as the tile's (an irregular tile: a coast, a wonder). All on: no mask.";
@@ -55,6 +57,7 @@ impl TileTool {
         let v = d.project().variation.unwrap_or(0);
         let mut normal = num(entry.variation_attr(v, "normal_strength"), 1.0);
         let flags = FLAGS.map(|(a, ..)| entry.tile_attr(a).is_some_and(|x| x == "true"));
+        let (mut has_sea, sea_by_set) = (d.tile().has_sea_set(), d.tile().has_sea() && !d.tile().has_sea_set());
         let mask = entry.tile_attr("mask").unwrap_or_default();
 
         // Under the variations' table: it is this variation's.
@@ -150,6 +153,13 @@ impl TileTool {
             }
         }
 
+        // The tile's own, not the entry's (`tile.wce`'s root): unticked, its tile set says.
+        let sea_clicked = gui::checkbox("Has sea##wce_has_sea", &mut has_sea);
+        if gui::is_item_hovered() {
+            let tip = if sea_by_set { format!("{HAS_SEA_TIP}\n\nThis tile has it by its tile set.") } else { HAS_SEA_TIP.to_owned() };
+            gui::set_tooltip(&tip);
+        }
+
         gui::set_next_item_width(-1.0);
         gui::slider_float("##maskground", &mut self.cells_ground, 0.0, 1.0, "Ground %.2f");
         if gui::is_item_hovered() {
@@ -170,6 +180,10 @@ impl TileTool {
         }
 
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+        if sea_clicked {
+            d.set_has_sea(has_sea);
+        }
+
         for (variation, attr, value, g) in edits {
             self.prop_typing |= g != 0;
             let g = if g != 0 { g ^ (u64::from(id) << 8) } else { 0 };

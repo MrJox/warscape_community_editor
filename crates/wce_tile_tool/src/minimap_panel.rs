@@ -146,7 +146,7 @@ struct GroundPicture {
     baked: Option<(GroundKey, BakedColour)>,
     failed: Option<(GroundKey, String)>,
     picture: Picture,
-    picture_of: Option<(GroundKey, bool)>,
+    picture_of: Option<(GroundKey, bool, bool)>,
 }
 
 impl GroundPicture {
@@ -194,7 +194,8 @@ impl GroundPicture {
         let sea = view == TerrainView::Colour && d.tile().display().show_sea;
         let made = match &self.baked {
             Some((k, b)) if k.doc == id && k.view == view => {
-                let of = (k.clone(), sea);
+                // The sea drawn over it follows the tile's *Has sea* too.
+                let of = (k.clone(), sea, d.tile().has_sea());
                 (self.picture_of.as_ref() != Some(&of)).then(|| {
                     let rgba = if sea { d.tile().minimap_sea_over(b) } else { b.rgba.clone() };
                     (b.w, b.h, rgba, [b.x0, b.z0, b.w_m, b.h_m], of)
@@ -266,7 +267,7 @@ pub struct MinimapUi {
 
     /// The heights' picture: the terrain version it is of (`None`: not made), when it was made, the ground's range.
     heights: Picture,
-    height_for: Option<u64>,
+    height_for: Option<(u64, bool)>,
     height_time: f64,
     height_range: (f64, f64),
 
@@ -835,7 +836,8 @@ impl MinimapUi {
 
     fn refresh_heights(&mut self, e: &mut Editor, id: DocumentId, now: f64) {
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
-        let version = d.tile().terrain_version();
+        // The ground under 0 m is blue when the tile has the sea (`has_sea`, its *Has sea* too).
+        let version = (d.tile().terrain_version(), d.tile().has_sea());
         if self.height_for != Some(version) && (self.height_for.is_none() || now - self.height_time >= HEIGHT_EVERY) {
             wce_foundation::wce_prof!("tile.minimap.heights");
             match d.tile().minimap_heights(HEIGHT_DIM) {

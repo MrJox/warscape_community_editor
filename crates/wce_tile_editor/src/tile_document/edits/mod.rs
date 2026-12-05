@@ -605,7 +605,23 @@ impl TileDocument {
             self.tile_mut().idx.valid = false;
         }
 
-        self.history.push(Box::new(TedSpliceCommand { name, record, sel_before, sel_after, first: true, effect }));
+        self.history.push(Box::new(TedSpliceCommand { name, record, sel_before, sel_after, first: true, effect, keep_selection: false }));
+    }
+
+    /// `push_splice` of a tile-wide setting kept in attributes of `elems` (not instances: nothing is published again): the selection
+    /// stays as it is, doing and undoing.
+    pub(crate) fn push_splice_setting(&mut self, name: String, mark: usize, elems: Vec<usize>) {
+        let record = self.tscene_mut().end_edit(mark).unwrap_or_default();
+        let effect = SpliceEffect::Touched { elems, tree: false };
+        self.history.push(Box::new(TedSpliceCommand {
+            name,
+            record,
+            sel_before: vec![],
+            sel_after: vec![],
+            first: true,
+            effect,
+            keep_selection: true,
+        }));
     }
 
     /// `push_splice` of an edit of attributes of `elems` alone: the elements keep their indices, only they are published again.

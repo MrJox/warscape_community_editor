@@ -352,6 +352,9 @@ pub(crate) struct TedSpliceCommand {
     pub sel_after: Vec<u64>,
     pub first: bool,
     pub effect: SpliceEffect,
+
+    /// A tile-wide setting (*Has sea*): doing and undoing it leave the selection as it is (no hint), where an edit of items selects them.
+    pub keep_selection: bool,
 }
 
 /// What a splice edit did to the elements, which says how little has to follow it.
@@ -411,14 +414,18 @@ impl Command<Tile> for TedSpliceCommand {
         }
 
         self.changed(t, true);
-        t.hint = Some(self.sel_after.clone());
+        if !self.keep_selection {
+            t.hint = Some(self.sel_after.clone());
+        }
     }
 
     fn revert(&mut self, t: &mut Tile) {
         wce_foundation::wce_prof!("tile.splice_revert");
         let _ = t.project.scene.unapply(&self.record);
         self.changed(t, false);
-        t.hint = Some(self.sel_before.clone());
+        if !self.keep_selection {
+            t.hint = Some(self.sel_before.clone());
+        }
     }
 
     fn dirty_items(&self) -> Vec<u64> {

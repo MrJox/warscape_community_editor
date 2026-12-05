@@ -76,11 +76,14 @@ map's area (its border too; the tile's edge is the white frame), with a north ar
 tooltip says what the base shows (the climate and season, the heights' range) or why it does not yet (being baked, no height map), with
 nothing written over the map, independent of the viewport's view: the ground views (the *colour*, the game-look colour of the look's
 climate and season, the CPU stand-in of the blend, `bake_terrain_colour`, with the sea over the ground under 0 m while *sea at 0 m* is
-on and the tile has a sea (a coastal set's tile, `tile_sets::coastal_set`: the game draws no sea on another's low ground); *blend
-groups*, *ground types*, *protection*, *water depth*), each baked on a thread at 1024 pixels from the maps in memory
-(`Tile::minimap_ground_bake`; again when the look or the map it reads changed, the last picture shown meanwhile), the *height* (a
-colour ramp from the lowest to the highest ground, shaded from the north-west, the ground under 0 m blue on a coastal set's tile; made
-again at most every 0.3 s while the heights change), the *radar* (the tile drawn as CA's hand-made `loading_screen_radar.jpg` are,
+on and the tile has a sea (`Tile::has_sea`: the Tile panel's **Has sea**, `tile_has_sea [on|off]`, the editor's own `wce_has_sea` on
+`tile.wce`'s root, one undo entry, dropped from TEd's files; unticked, a coastal set's tile, `tile_sets::coastal_set`. The same answer
+for the radar, the coast, the water level, the roads and the texture rules' Water condition, and a custom battle map of the tile has its
+sea; whether the game draws a sea depends on the map the tile is in, not its set: a custom battle map with its sea at 0 m has one round
+an `assembly_kit` tile, 2026-12-05); *blend groups*, *ground types*, *protection*, *water depth*), each baked on a thread at 1024 pixels
+from the maps in memory (`Tile::minimap_ground_bake`; again when the look or the map it reads changed, the last picture shown
+meanwhile), the *height* (a colour ramp from the lowest to the highest ground, shaded from the north-west, the ground under 0 m blue when
+the tile has a sea; made again at most every 0.3 s while the heights change), the *radar* (the tile drawn as CA's hand-made `loading_screen_radar.jpg` are,
 [plans/radar.md](../../plans/radar.md): redrawn at most every second after an edit; every export and launch draws it into the exported
 tile, each variation of a combined project its own, unless the project has a hand-made one; `radar_save [path.png]` writes it, a
 combined project's into the viewed variation's own folder) or *none*. The layers: the **siege AI** (what `wce_siege::svg` draws, in its

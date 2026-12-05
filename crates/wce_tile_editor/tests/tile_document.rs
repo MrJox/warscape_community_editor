@@ -4916,3 +4916,24 @@ fn an_undone_item_has_no_transform() {
     assert!(d.item_transform(end).is_none());
     assert!(d.item_parent_transform(end).is_none());
 }
+
+/// *Has sea*: the tile's own tick on `tile.wce`'s root, one undo entry; cleared, its tile set says (this tile has none: no sea).
+#[test]
+fn has_sea_is_the_tiles_own_and_undoes() {
+    let (_dir, mut d) = open();
+    let _ = d.take_selection_hint();
+    assert!(!d.tile().has_sea() && !d.tile().has_sea_set(), "no set, not ticked: no sea");
+    assert!(d.set_has_sea(true));
+    assert!(d.tile().has_sea() && d.tile().has_sea_set());
+    assert!(String::from_utf8_lossy(&text(&d)).contains("wce_has_sea=\"true\""));
+    // A tile-wide setting: the selection stays (a hint sent the user to the Inspector, on the file's root element, 2026-12-05).
+    assert_eq!(d.take_selection_hint(), None, "doing it leaves the selection");
+    d.history_mut().undo();
+    assert!(!d.tile().has_sea(), "undone");
+    assert_eq!(d.take_selection_hint(), None, "undoing it leaves the selection");
+    d.history_mut().redo();
+    assert!(d.tile().has_sea(), "redone");
+    assert_eq!(d.take_selection_hint(), None, "redoing it leaves the selection");
+    assert!(d.set_has_sea(false));
+    assert!(!d.tile().has_sea() && !d.tile().has_sea_set(), "cleared: the tile set says");
+}

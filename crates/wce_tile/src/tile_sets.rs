@@ -20,7 +20,9 @@ pub struct TileSetInfo {
 }
 
 /// Whether a battle tile set lies on the sea (`sea`, `sea_coast`, `sea_coast_landing`, the `settlement_*_ports`, `river_mouth*`): the
-/// game draws the sea only on these (at a placement on a map whose sea it is); another set's ground under 0 m is dry ground.
+/// editor's default for a tile's sea when the tile's own *Has sea* is not ticked (`Tile::has_sea`). Not a rule of the game's: whether
+/// it draws a sea depends on the map the tile is in (a custom battle map with its sea at 0 m has one round an `assembly_kit` tile,
+/// 2026-12-05; a tile launched alone has none, docs/re/game_command_line.md).
 pub fn coastal_set(set: &str) -> bool {
     let set = set.to_ascii_lowercase();
     set.starts_with("sea") || set.starts_with("river_mouth") || set.ends_with("_ports")
