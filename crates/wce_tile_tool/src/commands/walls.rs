@@ -154,7 +154,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("wall_levels", "wall_levels", "log the selected kit wall's pieces with their levels at their joints, the ground at their middle below the wall's height layer and as it shows (scene y), and their joints (metres)", |e, _| {
+    c.add("wall_levels", "wall_levels", "log the selected kit wall's pieces with their levels at their joints, the ground at their middle below the wall's height layer and as it shows (scene y), and their joints (metres), and how high over its level the ground meets its earth bank (8 m sets; scene y)", |e, _| {
         let el = primary(e);
         let Some(d) = document(e) else { return no_tile() };
         let Some(el) = el else { return fail("no wall selected") };
@@ -163,7 +163,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             return fail("no kit wall selected");
         }
 
-        ok(rows.iter().map(|(k, l, below, shown, j)| format!("{k}: {:.2} -> {:.2}, ground {below:.2} below, {shown:.2} shown; joints ({:.2}, {:.2}) -> ({:.2}, {:.2})", l[0], l[1], j[0][0], j[0][1], j[1][0], j[1][1])).collect::<Vec<_>>().join("\n"))
+        ok(rows.iter().map(|(k, l, below, shown, j, bank)| format!("{k}: {:.2} -> {:.2}, ground {below:.2} below, {shown:.2} shown; joints ({:.2}, {:.2}) -> ({:.2}, {:.2}); bank {bank:.2}", l[0], l[1], j[0][0], j[0][1], j[1][0], j[1][1])).collect::<Vec<_>>().join("\n"))
     });
 
     c.add(

@@ -74,6 +74,11 @@ pub struct KitPiece {
     /// The ground it stands over (x / z, a convex ring): the hull of its level 0 platforms' corners and its footprint (the 8 m sets'
     /// `footprints` are a strip along the outer face only, their earth bank is 14 units deep). Empty when there is nothing to read.
     pub area: Vec<[f32; 2]>,
+
+    /// The earth bank behind the wall (the 8 m sets, [`bank`]): its platforms (x / z rings), and how high over the ground the piece
+    /// stands on its lowest corner is (`bank_rise`, model units): where the ground behind it meets it. Empty and 0 without one.
+    pub bank: Vec<Vec<[f32; 2]>>,
+    pub bank_rise: f32,
 }
 
 /// A culture's pieces, and the keys of its prefix that are not laid, each with why.
@@ -191,6 +196,7 @@ pub fn measure(key: &str, bytes: &[u8]) -> Result<KitPiece, String> {
     let m = classify(key, &joints)?;
     let edges = joint_edges(bytes, &joints);
     let area = base_area(bytes, &footprint);
+    let (bank, bank_rise) = bank(bytes, &joints);
     Ok(KitPiece {
         key: key.to_owned(),
         role: m.role,
@@ -203,6 +209,8 @@ pub fn measure(key: &str, bytes: &[u8]) -> Result<KitPiece, String> {
         footprint,
         edges,
         area,
+        bank,
+        bank_rise,
     })
 }
 
@@ -430,6 +438,42 @@ pub fn walkway_ends(bytes: &[u8]) -> Result<Vec<PieceEnd>, String> {
             PieceEnd { at: mid, out: o, side }
         })
         .collect())
+}
+
+/// The earth bank behind a wall piece of the 8 m sets (docs/re/buildings.md: the walk at 8, the bank sloping down to 3 or 4 at its back
+/// edge, where units walk onto it from the ground): of a two-jointed piece whose joints have an outer side (`walkway_ends`: platforms
+/// more than a unit under the walk), the level 0 platforms (all its pieces) with a corner more than a unit under the walk there, as x / z
+/// rings, and the height over the ground the piece stands on of their lowest corner. The walk there is followed between the joints (a
+/// step's climbs), and so is the ground: the walk less the lower joint's. Empty and 0 for a piece without a bank.
+#[must_use]
+pub fn bank(bytes: &[u8], joints: &[PieceEnd]) -> (Vec<Vec<[f32; 2]>>, f32) {
+    let ([a, b], Ok(v)) = (joints, parsed(bytes)) else { return (vec![], 0.0) };
+    if a.side == [0.0, 0.0] && b.side == [0.0, 0.0] {
+        return (vec![], 0.0);
+    }
+
+    // The walk's height over a point, between the joints.
+    let ab = [b.at[0] - a.at[0], b.at[2] - a.at[2]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let walk = |q: [f32; 3]| {
+        let t = if len2 > 1e-9 { (((q[0] - a.at[0]) * ab[0] + (q[2] - a.at[2]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        a.at[1] + (b.at[1] - a.at[1]) * t
+    };
+    let low_walk = a.at[1].min(b.at[1]);
+    let mut rings = vec![];
+    let mut rise = f32::MAX;
+    for piece in v.pieces() {
+        for r in platforms_of(level0(piece)).map(corners).filter(|r| r.len() >= 3) {
+            if r.iter().all(|q| q[1] >= walk(*q) - 1.0) {
+                continue;
+            }
+
+            rise = r.iter().map(|q| q[1] - (walk(*q) - low_walk)).fold(rise, f32::min);
+            rings.push(r.iter().map(|q| [q[0], q[2]]).collect());
+        }
+    }
+
+    if rings.is_empty() { (vec![], 0.0) } else { (rings, rise.max(0.0)) }
 }
 
 /// The convex hull (x / z, counter-clockwise from +x towards +z) of a piece's level 0 platforms' corners (all its pieces) and its
@@ -1352,6 +1396,8 @@ mod tests {
                 footprint: vec![],
                 edges: vec![],
                 area: vec![],
+                bank: vec![],
+                bank_rise: 0.0,
             }
         };
         let straight = vec![j([-10.0, 15.0, 0.0], [-1.0, 0.0]), j([10.0, 15.0, 0.0], [1.0, 0.0])];
@@ -1527,6 +1573,8 @@ mod tests {
                 footprint: vec![],
                 edges,
                 area: vec![],
+                bank: vec![],
+                bank_rise: 0.0,
             }
         };
         c.pieces.push(curve("x_fort_curve_wide", vec![e(3.0), e(3.0)]));
@@ -1575,6 +1623,8 @@ mod tests {
             footprint: vec![],
             edges: vec![],
             area: vec![],
+            bank: vec![],
+            bank_rise: 0.0,
         });
         c
     }
@@ -1636,6 +1686,8 @@ mod tests {
             footprint: vec![],
             edges: vec![],
             area: vec![],
+            bank: vec![],
+            bank_rise: 0.0,
         };
         let w = ways(&step);
         assert_eq!(w.len(), 2);

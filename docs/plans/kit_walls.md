@@ -99,7 +99,8 @@ building of its own; `wall_info` reports the pieces, the stray and how short of 
   or more off (`STEP_DETOUR`). Each piece records its level at its joints (`Placed::levels`).
 - **One source of truth** (rule 1): the layout reads the ground below the wall's own height layer (`Tile::ground_below`).
 - **The height layer** (`Tile::kit_wall_ground`): owned `wall:<key>#<signature>` (the key its `wall_id`, given when a wall is made and to
-  an older one on load); under each piece's base the ground is set to the piece's level, ramped along a step, feathered over 4 m; written
+  an older one on load); under each piece's base the ground is set to the piece's level, ramped along a step, feathered over 4 m (an 8 m
+  piece's earth bank, `kit::bank`: under the bank and behind it, the bank's back edge, 2026-12-05); written
   only when it would change; over the roads' layers; taken out when the wall goes, hides or turns procedural (`sweep_wall_ground`). A
   move of the ground over 5 m is logged (cut and fill). Commands: `wall_levels`, `wall_layers`, `ground_profile`.
 

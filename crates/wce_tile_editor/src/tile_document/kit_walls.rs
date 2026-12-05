@@ -295,22 +295,26 @@ impl Tile {
     }
 
     /// Per piece of a kit wall's last layout: its key, its levels at its joints, the ground below the wall's layer and as it shows (with
-    /// the layer) halfway between its joints (scene y), and its joints (x, z metres), for `wall_levels`.
+    /// the layer) halfway between its joints (scene y), its joints (x, z metres) and how high over its level the ground meets its earth
+    /// bank (`KitPiece::bank_rise`, scene y; 0: no bank), for `wall_levels`.
     pub fn kit_wall_levels(&self, elem: usize) -> Vec<PieceLevels> {
         let Some(l) = self.wall_preview.kit_layouts.get(&elem) else { return vec![] };
         let key = self.wall_layer_key(elem);
         let below = self.ground_below(key.as_deref());
         let u = self.unit();
+        let cat = wce_walls::scene::wall_profile(self.tscene(), elem).and_then(|p| self.wall_preview.kits.get(p.key).cloned().flatten());
         l.placed
             .iter()
             .map(|p| {
                 let m = [(p.joints[0][0] + p.joints[1][0]) / 2.0, (p.joints[0][1] + p.joints[1][1]) / 2.0];
+                let bank = cat.as_ref().and_then(|c| c.pieces.iter().find(|k| k.key == p.key)).map_or(0.0, |k| f64::from(k.bank_rise));
                 (
                     p.key.clone(),
                     p.levels,
                     below(m[0], m[1]),
                     self.project.height_at(m[0] / u, m[1] / u),
                     p.joints.map(|j| [j[0] / u, j[1] / u]),
+                    bank,
                 )
             })
             .collect()
@@ -428,16 +432,22 @@ impl Tile {
         for pl in &layout.placed {
             let Some(piece) = cat.pieces.iter().find(|k| k.key == pl.key) else { continue };
             let (sn, cs) = pl.yaw.sin_cos();
-            if piece.area.len() >= 3 {
-                let world = piece
-                    .area
-                    .iter()
+            let world = |ring: &[[f32; 2]]| {
+                ring.iter()
                     .map(|q| {
                         let (x, z) = (f64::from(q[0]), f64::from(q[1]));
                         [pl.origin[0] + x * cs - z * sn, pl.origin[2] + x * sn + z * cs]
                     })
-                    .collect();
-                pads.push((world, pl.joints, pl.levels));
+                    .collect::<Vec<_>>()
+            };
+            if piece.area.len() >= 3 {
+                pads.push(Pad {
+                    area: world(&piece.area),
+                    joints: pl.joints,
+                    levels: pl.levels,
+                    bank: piece.bank.iter().map(|r| world(r)).collect(),
+                    bank_rise: f64::from(piece.bank_rise),
+                });
             }
         }
 
@@ -445,8 +455,8 @@ impl Tile {
         let (w, h) = (hf.width(), hf.height());
         let p = &self.project;
         let feather = FEATHER_M * u;
-        let lo = pads.iter().flat_map(|r| r.0.iter()).fold([f64::MAX; 2], |a, q| [a[0].min(q[0]), a[1].min(q[1])]);
-        let hi = pads.iter().flat_map(|r| r.0.iter()).fold([f64::MIN; 2], |a, q| [a[0].max(q[0]), a[1].max(q[1])]);
+        let lo = pads.iter().flat_map(|r| r.area.iter()).fold([f64::MAX; 2], |a, q| [a[0].min(q[0]), a[1].min(q[1])]);
+        let hi = pads.iter().flat_map(|r| r.area.iter()).fold([f64::MIN; 2], |a, q| [a[0].max(q[0]), a[1].max(q[1])]);
         let px = |x: f64, z: f64| (p.pixel_x(x / u), p.pixel_z(z / u));
         let rect = if pads.is_empty() {
             [0, 0, 0, 0]
@@ -457,17 +467,21 @@ impl Tile {
         };
 
         // Each pixel's level and weight: the pad it is in, else the nearest within the feather; of pads alike (overlapping areas), the one
-        // whose joints it is nearest the line between.
+        // whose joints it is nearest the line between. Under an earth bank and behind it the level is the bank's back edge's: the ground
+        // meets the bank there (the 8 m sets', `Pad::rise_at`).
         let world_of = |x: u32, y: u32| [(f64::from(x) * p.mpp_x() - p.border_m()) * u, (f64::from(y) * p.mpp_z() - p.border_m()) * u];
+        let slack = p.mpp_x().max(p.mpp_z()) * u;
         let mut wants = vec![];
         for y in rect[1]..rect[3] {
             for x in rect[0]..rect[2] {
                 let q = world_of(x, y);
                 let best = pads
                     .iter()
-                    .filter_map(|(ring, joints, levels)| {
+                    .filter_map(|pad| {
+                        let (ring, joints, levels) = (&pad.area, &pad.joints, &pad.levels);
                         let d = if inside(q, ring) { 0.0 } else { ring_distance(q, ring) };
                         (d < feather).then(|| {
+                            let rise = pad.rise_at(q, d, slack);
                             let (a, b) = (joints[0], joints[1]);
                             let ab = [b[0] - a[0], b[1] - a[1]];
                             let len2 = ab[0] * ab[0] + ab[1] * ab[1];
@@ -475,7 +489,7 @@ impl Tile {
                                 if len2 > 1e-9 { (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
                             let s = 1.0 - d / feather;
                             let off = (q[0] - a[0] - ab[0] * t).hypot(q[1] - a[1] - ab[1] * t);
-                            (s * s * (3.0 - 2.0 * s), -off, levels[0] + (levels[1] - levels[0]) * t)
+                            (s * s * (3.0 - 2.0 * s), -off, levels[0] + (levels[1] - levels[0]) * t + rise)
                         })
                     })
                     .max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
@@ -643,11 +657,36 @@ impl Tile {
     }
 }
 
-/// A kit wall's piece as `wall_levels` reports it: its key, its levels, the ground below the wall's layer and as it shows, its joints.
-pub type PieceLevels = (String, [f64; 2], f64, f64, [[f64; 2]; 2]);
+/// A kit wall's piece as `wall_levels` reports it: its key, its levels, the ground below the wall's layer and as it shows, its joints, its bank.
+pub type PieceLevels = (String, [f64; 2], f64, f64, [[f64; 2]; 2], f64);
 
-/// A piece's ground in a wall's height layer: its area (x, z, the world), its joints and its levels at them.
-type Pad = (Vec<[f64; 2]>, [[f64; 2]; 2], [f64; 2]);
+/// A piece's ground in a wall's height layer (x, z, the world): its area, its joints and its levels at them, and its earth bank's
+/// platforms with how high over its level the ground meets the bank (`wce_walls::kit::KitPiece::bank`; none: no bank).
+struct Pad {
+    area: Vec<[f64; 2]>,
+    joints: [[f64; 2]; 2],
+    levels: [f64; 2],
+    bank: Vec<Vec<[f64; 2]>>,
+    bank_rise: f64,
+}
+
+impl Pad {
+    /// How high over its level the ground is wanted at `q`, `d` from its area (0 inside): the bank's height under the bank and where
+    /// the bank is the nearest of the area (behind it, the feather starts there), else 0. `slack`: how much nearer the area's edge may
+    /// be than the bank's and still count as the bank's (a pixel).
+    fn rise_at(&self, q: [f64; 2], d: f64, slack: f64) -> f64 {
+        if self.bank_rise <= 0.0 {
+            return 0.0;
+        }
+
+        let on_bank = if d <= 0.0 {
+            self.bank.iter().any(|r| inside(q, r))
+        } else {
+            self.bank.iter().map(|r| ring_distance(q, r)).fold(f64::MAX, f64::min) <= d + slack
+        };
+        if on_bank { self.bank_rise } else { 0.0 }
+    }
+}
 
 /// The owner prefix of the walls' height layers.
 pub(super) const OWNER: &str = "wall:";
@@ -815,5 +854,31 @@ impl super::TileDocument {
             "{name}: {} element(s) made{towers}; the wall is in the hidden, not exported layer \"{CONVERTED_LAYER} {name}\"{ground}",
             made.len()
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pad;
+
+    /// A 20 x 14 piece along x, outer face at z 0, its bank from z 4 to 14 meeting the ground 3 over its level.
+    fn pad() -> Pad {
+        Pad {
+            area: vec![[0.0, 0.0], [20.0, 0.0], [20.0, 14.0], [0.0, 14.0]],
+            joints: [[0.0, 2.0], [20.0, 2.0]],
+            levels: [0.0, 0.0],
+            bank: vec![vec![[0.0, 4.0], [20.0, 4.0], [20.0, 14.0], [0.0, 14.0]]],
+            bank_rise: 3.0,
+        }
+    }
+
+    #[test]
+    fn the_ground_meets_an_earth_bank_at_its_back_edge() {
+        let p = pad();
+        assert_eq!(p.rise_at([10.0, 1.0], 0.0, 0.5), 0.0, "under the walk and the outer face: the level");
+        assert_eq!(p.rise_at([10.0, 10.0], 0.0, 0.5), 3.0, "under the bank");
+        assert_eq!(p.rise_at([10.0, 16.0], 2.0, 0.5), 3.0, "behind it, the feather starts at the bank's edge");
+        assert_eq!(p.rise_at([10.0, -2.0], 2.0, 0.5), 0.0, "in front of the wall");
+        assert_eq!(Pad { bank_rise: 0.0, ..pad() }.rise_at([10.0, 10.0], 0.0, 0.5), 0.0, "no bank");
     }
 }
