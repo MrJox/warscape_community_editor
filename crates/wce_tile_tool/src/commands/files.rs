@@ -141,11 +141,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "save_to_pack", "save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--name <name, to the next --option>]] [--async]",
+        "save_to_pack", "save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--15m-walls <variation,...|all>] [--name <name, to the next --option>]] [--async]",
         "save the open tile, then write it as an exported tile into the mod pack (created if missing; the pack's files of the tile's folder replaced): with the tile database's files, or with --map a custom battle map of it (pack_export.rs: terrain/battles/<key>/, the tile's entry as XML, no tile_database.bin); a combined project's variations ticked in the menu, or those of --variations",
         |e, a| {
             let (a, only) = variations_arg(a);
-            let usage = "usage: save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--name <name>]]";
+            let usage = "usage: save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--15m-walls <variation,...|all>] [--name <name>]]";
             let Some(pack) = a.first().filter(|p| !p.starts_with("--")) else { return fail(usage) };
             let value = |flag: &str| a.iter().position(|x| x == flag).and_then(|i| a.get(i + 1)).filter(|v| !v.starts_with("--")).cloned();
             let name = a.iter().position(|x| x == "--name").map(|i| a[i + 1..].iter().take_while(|w| !w.starts_with("--")).cloned().collect::<Vec<_>>().join(" "));
@@ -158,8 +158,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     key,
                     map_type: value("--type").unwrap_or_else(|| "land".to_owned()),
                     name: name.unwrap_or_default(),
+                    walls_15m: Default::default(),
                 },
             };
+            // --15m-walls: the variations whose siege map has 15 m walls (`all`: every one of the tile's).
+            let mut export = export;
+            if let Some(list) = value("--15m-walls") {
+                let Some(d) = document(e) else { return no_tile() };
+                let all = if d.tile().variations().is_empty() { vec![d.project().info.variation.clone()] } else { d.tile().variations().to_vec() };
+                export.walls_15m = if list == "all" { all.into_iter().collect() } else { list.split(',').map(|v| v.trim().to_owned()).collect() };
+            } else if a.iter().any(|x| x == "--15m-walls") {
+                return fail(usage);
+            }
             // --async: as the dialog, on a thread behind the progress window.
             if a.iter().any(|x| x == "--async") {
                 return with_tile(e, |t, e| match t.start_pack_export(e, &export, &[], only.as_deref()) {
