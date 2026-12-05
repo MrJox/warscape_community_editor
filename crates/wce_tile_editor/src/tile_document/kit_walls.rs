@@ -487,7 +487,8 @@ impl Tile {
         for y in rect[1]..rect[3] {
             for x in rect[0]..rect[2] {
                 let q = world_of(x, y);
-                let best = pads
+                // Per pad near it: its weight, how far from its joints' line, its level there and its bank's height there.
+                let near = pads
                     .iter()
                     .filter_map(|pad| {
                         let (ring, joints, levels) = (&pad.area, &pad.joints, &pad.levels);
@@ -501,12 +502,16 @@ impl Tile {
                                 if len2 > 1e-9 { (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
                             let s = 1.0 - d / feather;
                             let off = (q[0] - a[0] - ab[0] * t).hypot(q[1] - a[1] - ab[1] * t);
-                            (s * s * (3.0 - 2.0 * s), -off, levels[0] + (levels[1] - levels[0]) * t + rise)
+                            (s * s * (3.0 - 2.0 * s), -off, levels[0] + (levels[1] - levels[0]) * t, rise, d)
                         })
                     })
-                    .max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
-                if let Some((weight, _, level)) = best {
-                    wants.push((x, y, weight, level));
+                    .collect::<Vec<_>>();
+                let best = near.iter().max_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)));
+                if let Some(&(weight, _, level, _, d)) = best {
+                    // The bank's height from any pad about as near (where two pieces meet, the one whose level it takes may have its bank
+                    // start a little further on than its neighbour's ends, or end lower than its neighbour's starts: a hole between them).
+                    let rise = near.iter().filter(|n| n.4 <= d + BANK_GAP).map(|n| n.3).fold(0.0, f64::max);
+                    wants.push((x, y, weight, level + rise));
                 }
             }
         }
@@ -694,11 +699,14 @@ impl Pad {
             return 0.0;
         }
 
-        let on_bank = if d <= 0.0 {
-            self.bank.iter().any(|r| inside(q, r))
+        // Under it: by the bank's outlines within a gap (the seams between pieces, a step's triangles' slivers, the wedges a turn
+        // leaves between its neighbours' banks are inside none of them, and would be holes).
+        let to_bank = if self.bank.iter().any(|r| inside(q, r)) {
+            0.0
         } else {
-            self.bank.iter().map(|r| ring_distance(q, r)).fold(f64::MAX, f64::min) <= d + slack
+            self.bank.iter().map(|r| ring_distance(q, r)).fold(f64::MAX, f64::min)
         };
+        let on_bank = if d <= 0.0 { to_bank <= BANK_GAP + slack } else { to_bank <= d + slack };
         if !on_bank {
             return 0.0;
         }
@@ -719,6 +727,11 @@ const MOVED_WARN_M: f64 = 5.0;
 
 /// How far a wall's height layer feathers into the ground outside its pieces' footprints (metres).
 const FEATHER_M: f64 = 4.0;
+
+/// How far from an earth bank's outlines the ground under a piece is still the bank's, and how much farther than the nearest a
+/// piece's area may be from a pixel and still give it its bank's height (scene units, as the pieces': the walk and the palisade's
+/// outer face are 1.7 or more from the bank).
+const BANK_GAP: f64 = 1.0;
 
 /// The wall's key and signature in a layer's owner.
 pub(super) fn parse_owner(owner: &str) -> Option<(&str, u64)> {
