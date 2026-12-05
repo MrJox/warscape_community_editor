@@ -1,9 +1,10 @@
 //! A custom battle map (`attila::custom_map`) against TEd's for the same tile (a TEd custom battle map pack's `terrain/battles/<map>/`):
 //! the files with nothing around the tile byte for byte, and in the others every cell of the tile as TEd's (but the LF floats of cells
 //! that are not its origin, which BOB leaves uninitialised), every other cell empty (TEd's has its filler there). The tile list's bounds
-//! are printed, not compared: they follow the placements (TEd's reach its filler). Exit 1 on any other difference.
+//! are printed, not compared: they follow the placements (TEd's reach its filler). Exit 1 on any other difference. Without TEd's folder,
+//! the map is only built. `WCE_OUT=<folder>`: our files written there.
 //!
-//!   cargo run --release -p wce_terrain_io --example custom_map_check -- <kit raw_data> <tile entry .xml> <variation> <climate> <TEd's map folder>
+//!   cargo run --release -p wce_terrain_io --example custom_map_check -- <kit raw_data> <tile entry .xml> <variation> <climate> [TEd's map folder]
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -16,12 +17,16 @@ use wce_tile::battle_map::tile_map::TileMap;
 
 fn main() -> ExitCode {
     let a: Vec<String> = std::env::args().skip(1).collect();
-    let [raw, entry, variation, climate, teds] = a.as_slice() else {
-        eprintln!("custom_map_check <kit raw_data> <tile entry .xml> <variation> <climate> <TEd's map folder>");
-        return ExitCode::from(2);
+    let (raw, entry, variation, climate, teds) = match a.as_slice() {
+        [r, e, v, c] => (r, e, v, c, None),
+        [r, e, v, c, t] => (r, e, v, c, Some(t)),
+        _ => {
+            eprintln!("custom_map_check <kit raw_data> <tile entry .xml> <variation> <climate> [TEd's map folder]");
+            return ExitCode::from(2);
+        }
     };
 
-    let (raw, teds) = (Path::new(raw), Path::new(teds));
+    let raw = Path::new(raw);
     let db = TileDatabase::load(&raw.join("terrain/tiles/battle/_tile_database")).expect("tile database");
     let tile = db.tile_from_entry(&TileEntry::load(Path::new(entry)).expect("entry"));
     let env = std::fs::read(raw.join("warscape_asset_variation_db/environment_map.xml")).unwrap_or_default();
@@ -31,6 +36,17 @@ fn main() -> ExitCode {
         println!("fill: {msg}");
     }
 
+    if let Some(out) = std::env::var_os("WCE_OUT") {
+        let out = Path::new(&out);
+        std::fs::create_dir_all(out).expect("WCE_OUT");
+        for (name, bytes) in &files {
+            std::fs::write(out.join(name), bytes).expect("WCE_OUT");
+        }
+
+        println!("{} files written to {}", files.len(), out.display());
+    }
+
+    let Some(teds) = teds.map(Path::new) else { return ExitCode::SUCCESS };
     let ours = |n: &str| files.iter().find(|(k, _)| k == n).map(|(_, b)| b.clone()).unwrap_or_else(|| panic!("ours: no {n}"));
     let theirs = |n: &str| std::fs::read(teds.join(n)).unwrap_or_else(|e| panic!("TEd's {n}: {e}"));
     let mut bad = 0;
