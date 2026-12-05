@@ -15,6 +15,7 @@ pub mod build;
 pub mod campaign;
 pub mod characters;
 pub mod cities;
+pub mod custom_map;
 pub mod diplomacy;
 pub mod heights;
 pub mod normals;
