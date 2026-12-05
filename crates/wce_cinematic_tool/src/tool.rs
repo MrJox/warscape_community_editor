@@ -279,7 +279,7 @@ impl CinematicTool {
                     for_track(p, clip, id, |tr| {
                         if let TrackContent::Unit { path, .. } = &mut tr.content {
                             path.retain(|k| (k.t - t).abs() > 1e-6);
-                            path.push(PathKey { t, position: [x, z], interp: Interp::Linear, gait: None });
+                            path.push(PathKey { t, position: [x, z], interp: Interp::Linear, gait: None, no_transition: false });
                         }
                     });
                     track = Some(id);
@@ -420,6 +420,29 @@ impl CinematicTool {
     }
 
     /// The viewport behind the player's army's zone, looking over it (on the ground when it is shown).
+    /// The motions of the transitions of every unit with a path, into the speed table the evaluation reads.
+    fn path_motions(&mut self, p: &Project) {
+        let Ok(mut d) = self.preview.durations.lock() else { return };
+        let moved: Vec<u32> = p
+            .clips
+            .iter()
+            .flat_map(|c| &c.tracks)
+            .filter_map(|tr| match &tr.content {
+                wce_cinematic::scene::TrackContent::Unit { unit, path, .. } if path.len() > 1 => Some(*unit),
+                _ => None,
+            })
+            .collect();
+        for u in p.units.iter().filter(|u| moved.contains(&u.id)) {
+            for slot in wce_cinematic::path_motion::MOTION_SLOTS {
+                if !self.scene.speeds.has_motion(u.slots_key(), slot)
+                    && let Some(m) = d.motion(u, slot)
+                {
+                    self.scene.speeds.set_motion(u.slots_key(), slot, m);
+                }
+            }
+        }
+    }
+
     fn frame_player_zone(&mut self, e: &mut Editor) {
         let Some(p) = scene_doc(e).map(|d| d.project().clone()) else { return };
         let Some(a) = p.armies.iter().find(|a| a.player).or(p.armies.first()) else { return };
@@ -2211,6 +2234,10 @@ impl Tool for CinematicTool {
         // The Timeline asks the preview how long animations are (the preview loads the men).
         if !std::sync::Arc::ptr_eq(&self.scene.durations, &self.preview.durations) {
             self.scene.durations = self.preview.durations.clone();
+        }
+        // A path's transitions follow how the units' animations move their men, as they load.
+        if let Some(p) = &project {
+            self.path_motions(p);
         }
         self.scene.timeline_panel(e);
         self.scene.timeline_keys(e);

@@ -141,6 +141,10 @@ pub struct Segment {
     /// Its travel kept: the root moves as the clip has it (a matched combat's clips, authored in one space for both men). Else taken out.
     pub travel: bool,
 
+    /// Its root held where it starts on the ground (its whole travel taken out, as made): the unit's place follows the clip instead
+    /// (a path's start or stop, [`Clip::root_offset`]). Else its travel is taken out at an even speed.
+    pub locked: bool,
+
     /// A sequence's clip played over and over for its length (else once, its last frame held), from `offset` seconds in, at `rate`
     /// times its speed (0: as made).
     pub looped: bool,
@@ -149,6 +153,17 @@ pub struct Segment {
 }
 
 impl Segment {
+    /// The travel taken out of its root at clip time `t`: none when kept, all of it when locked, else an even share.
+    fn removed(&self, t: f32) -> [f32; 2] {
+        if self.travel {
+            [0.0; 2]
+        } else if self.locked {
+            self.clip.root_offset(t)
+        } else {
+            self.clip.travel(t)
+        }
+    }
+
     /// The time in the clip `inside` seconds into the segment: its offset and rate applied, wrapped when looped.
     pub fn clip_time(&self, inside: f32) -> f32 {
         let rate = if self.rate > 0.0 { self.rate } else { 1.0 };
@@ -166,6 +181,8 @@ pub struct SequenceClip {
     pub length: f32,
     pub root: [f32; 3],
     pub travel: bool,
+    /// Its root held on the ground ([`Segment::locked`]).
+    pub locked: bool,
     pub blend_in: f32,
     /// Played over and over for its length (else once, its last frame held), from `offset` seconds in, at `rate` times its speed.
     pub looped: bool,
@@ -427,6 +444,17 @@ fn pick<'a>(lines: &'a [FragmentEntry], rng: &mut Rng) -> Option<&'a FragmentEnt
 }
 
 impl Clip {
+    /// Where its root is on the ground plane at `t` from where it starts (metres of the clip, frames interpolated).
+    pub fn root_offset(&self, t: f32) -> [f32; 2] {
+        let frames = &self.anim.frames;
+        let Some(a) = frames.first().and_then(|f| f.first()) else { return [0.0; 2] };
+        let at = (t.max(0.0) * self.anim.fps.max(1.0)).min(frames.len().saturating_sub(1) as f32);
+        let (k, w) = (at.floor() as usize, at.fract());
+        let p = |k: usize| frames.get(k).and_then(|f| f.first()).map_or(a.0, |l| l.0);
+        let (p0, p1) = (p(k), p(k + 1));
+        [p0[0] + (p1[0] - p0[0]) * w - a.0[0], p0[2] + (p1[2] - p0[2]) * w - a.0[2]]
+    }
+
     /// How far the clip has travelled on the ground plane at `t`, evenly along it.
     pub fn travel(&self, t: f32) -> [f32; 2] {
         let (Some(first), Some(last)) = (self.anim.frames.first(), self.anim.frames.last()) else { return [0.0; 2] };
@@ -521,7 +549,7 @@ impl Figure {
         let in_place = |seg: &Segment, t: f32| {
             let clip = &seg.clip;
             let mut locals = self.rig.locals(clip, t);
-            let [x, z] = if seg.travel { [0.0; 2] } else { clip.travel(t) };
+            let [x, z] = seg.removed(t);
             let [ox, oz, turn] = seg.root;
             let (sin, cos) = turn.sin_cos();
             let q_turn = [0.0, (turn * 0.5).sin(), 0.0, (turn * 0.5).cos()];
@@ -614,7 +642,7 @@ impl Figure {
             };
 
             // A clip of its own is authored in the figure's space, as the figure's are: the bone only says what it replaces.
-            let [x, z] = if self.segments[k].travel { [0.0; 2] } else { clip.travel(inside) };
+            let [x, z] = self.segments[k].removed(inside);
             let carrier = if prop.anim.is_some() {
                 translation(Float3::new(-x, 0.0, -z))
             } else {
@@ -640,7 +668,7 @@ fn carry_travel(segments: &mut [Segment]) {
     for s in segments.iter_mut() {
         s.root[0] += carry[0];
         s.root[1] += carry[1];
-        if s.travel || s.looped {
+        if s.travel || s.looped || s.locked {
             continue;
         }
         let end = s.clip_time(s.length).min(s.clip.anim.duration());
@@ -798,6 +826,7 @@ impl UnitModel {
             };
             s.root = c.root;
             s.travel = c.travel;
+            s.locked = c.locked;
             s.blend_in = if k == 0 { 0.0 } else { s.blend_in.max(c.blend_in) };
             (s.looped, s.offset, s.rate) = (c.looped, c.offset, c.rate);
             segments.push(s);
@@ -809,7 +838,7 @@ impl UnitModel {
 
         carry_travel(&mut segments);
         let lengths: Vec<f32> = segments.iter().map(|s| s.length).collect();
-        let roots: Vec<([f32; 3], bool, f32)> = segments.iter().map(|s| (s.root, s.travel, s.blend_in)).collect();
+        let roots: Vec<([f32; 3], bool, bool, f32)> = segments.iter().map(|s| (s.root, s.travel, s.locked, s.blend_in)).collect();
         let timing: Vec<(bool, f32, f32)> = segments.iter().map(|s| (s.looped, s.offset, s.rate)).collect();
         let slots: Vec<String> = segments.iter().map(|s| s.slot.clone()).collect();
         self.man.segments = segments;
@@ -826,8 +855,8 @@ impl UnitModel {
                 })
                 .collect();
             mount.play(read, &of_mount, &lengths, &mut rng);
-            for ((s, (root, travel, blend)), (looped, offset, rate)) in mount.segments.iter_mut().zip(roots).zip(timing) {
-                (s.root, s.travel, s.blend_in) = (root, travel, blend);
+            for ((s, (root, travel, locked, blend)), (looped, offset, rate)) in mount.segments.iter_mut().zip(roots).zip(timing) {
+                (s.root, s.travel, s.locked, s.blend_in) = (root, travel, locked, blend);
                 (s.looped, s.offset, s.rate) = (looped, offset, rate);
             }
             mount.held = true;
@@ -842,6 +871,28 @@ impl UnitModel {
     pub fn slot_duration(&mut self, read: &Reader, slot: &str) -> Option<f32> {
         let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
         self.man.segment(read, slot, &mut rng, 0.0).map(|s| s.clip.anim.duration())
+    }
+
+    /// How a slot's clip moves its man over the ground, for a path to follow it: its length (seconds), where its root is from its
+    /// start at `samples` even times (metres at his size, x and z of his frame) and how far it turns him (radians about y, as a
+    /// facing): the way he goes over its last 40 %, when he covers 20 cm or more there (the hips' own yaw swings 15 degrees with
+    /// each stride, so it does not say).
+    pub fn slot_motion(&mut self, read: &Reader, slot: &str, samples: usize) -> Option<(f32, Vec<[f32; 2]>, f32)> {
+        let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
+        let s = self.man.segment(read, slot, &mut rng, 0.0)?;
+        let d = s.clip.anim.duration();
+        let n = samples.max(2);
+        let track = (0..n)
+            .map(|i| {
+                let [x, z] = s.clip.root_offset(d * i as f32 / (n - 1) as f32);
+                [x * self.scale, z * self.scale]
+            })
+            .collect();
+        let [ax, az] = s.clip.root_offset(d * 0.6);
+        let [bx, bz] = s.clip.root_offset(d);
+        let (dx, dz) = (bx - ax, bz - az);
+        let turn = if dx.hypot(dz) * self.scale >= 0.2 { dx.atan2(dz) } else { 0.0 };
+        Some((d, track, turn))
     }
 
     /// What the scene draws at `t` (seconds). A man and his mount share one frame and one origin: their clips are made so.

@@ -248,7 +248,13 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
                 for_track(q, c.id, tid, |tr| {
                     if let TrackContent::Unit { path, .. } = &mut tr.content {
                         path.retain(|k| (k.t - t).abs() > 1e-6);
-                        path.push(wce_cinematic::scene::PathKey { t, position: at, interp: Interp::Linear, gait: None });
+                        path.push(wce_cinematic::scene::PathKey {
+                            t,
+                            position: at,
+                            interp: Interp::Linear,
+                            gait: None,
+                            no_transition: false,
+                        });
                     }
                 });
             }

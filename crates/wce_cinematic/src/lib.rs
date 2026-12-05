@@ -3,7 +3,7 @@
 //! - [`movies`]: the game's movies, their sound events and subtitles.
 //! - [`scene`]: the keyed scene (project, units, clips, tracks, keys) and its `project.json`.
 //! - [`camera`]: a camera's keyed channels (location, rotation, lens) and its look-at.
-//! - [`curves`], [`eval`]: a clip's scene at a time, a pure function of the keys.
+//! - [`curves`], [`eval`]: a clip's scene at a time, a pure function of the keys; [`path_motion`]: a path's transitions.
 //! - [`support`]: what a historical battle can reproduce of each track.
 //! - [`movie_export`]: a clip as a game-ready movie (pictures, sound event, videos and subtitle rows, loc).
 //! - [`battle_export`], [`logic`], [`battle_tables`]: the project as a historical battle (XML, Lua, DB rows, loc, a pack).
@@ -19,6 +19,7 @@ pub mod movie_edit;
 pub mod movie_export;
 pub mod movies;
 pub mod music;
+pub mod path_motion;
 pub mod scene;
 pub mod speeds;
 pub mod support;
