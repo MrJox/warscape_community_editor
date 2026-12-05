@@ -73,6 +73,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             with_tile(e, |t, e| {
                 t.launch.variation = variation;
                 t.launch.map = map;
+                // As the menu does: a tile whose terrain can't be compiled opens the question instead.
+                if menu && t.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
+                    return ok("the terrain can't be compiled: the question is open");
+                }
+
                 t.launch_in_game(e, dry, ignore, menu).map_or_else(fail, ok)
             })
         },

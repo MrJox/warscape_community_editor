@@ -710,6 +710,10 @@ pub struct TileTool {
     pub(crate) extract_prompt: Option<crate::extract_prompt::ExtractPrompt>,
     pub(crate) extract_prompt_open: bool,
 
+    /// The question when a launch or an export meets a height map at another density than its entry's (`terrain_prompt.rs`).
+    pub(crate) terrain_prompt: Option<crate::terrain_prompt::TerrainPrompt>,
+    pub(crate) terrain_prompt_open: bool,
+
     /// The river whose baking is being asked about (`river_ui::draw_bake_prompt`), and whether the question opens on the next frame.
     pub(crate) bake_prompt: Option<usize>,
     pub(crate) bake_prompt_open: bool,
@@ -1159,6 +1163,8 @@ impl Default for TileTool {
             height_import_open: false,
             extract_prompt: None,
             extract_prompt_open: false,
+            terrain_prompt: None,
+            terrain_prompt_open: false,
             bake_prompt: None,
             bake_prompt_open: false,
             kit_prompt: None,
@@ -6274,6 +6280,7 @@ impl Tool for TileTool {
         self.draw_flip_tile_busy(e);
         self.draw_import_prompt(e);
         self.draw_share_notice();
+        self.draw_terrain_prompt(e);
         self.draw_launch_prompt(e);
         self.draw_launch_progress(e);
         self.draw_quick_add(e);
@@ -6331,15 +6338,19 @@ impl Tool for TileTool {
         if launch_vars.is_empty() {
             if gui::menu_item(label, None, false, can_launch) {
                 self.launch.variation = None;
-                let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
-                e.status(&msg, false);
+                if !self.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
+                    let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
+                    e.status(&msg, false);
+                }
             }
         } else if gui::begin_menu_enabled(label, can_launch) {
             for v in &launch_vars {
                 if gui::menu_item(&format!("Launch {v}"), None, false, true) {
                     self.launch.variation = Some(v.clone());
-                    let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
-                    e.status(&msg, false);
+                    if !self.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
+                        let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
+                        e.status(&msg, false);
+                    }
                 }
             }
 
@@ -6936,6 +6947,7 @@ impl Tool for TileTool {
                 EXPORTED_TILE_KEY,
                 "Folder for the exported tile (its terrain/tiles/... and the tile database go under it)",
             )
+            && !self.terrain_blocked(e, crate::terrain_prompt::Then::Exported(out.clone()))
         {
             let msg = self.save_exported(e, &out, None).unwrap_or_else(|m| format!("export failed: {m}"));
             e.status(&msg, false);
@@ -6949,6 +6961,7 @@ impl Tool for TileTool {
 
         if gui::menu_item("To mod pack...", None, false, has)
             && let Some(pack) = file_dialog(true, &Self::default_mod_pack(e), &[("Mod pack".to_owned(), "*.pack".to_owned())])
+            && !self.terrain_blocked(e, crate::terrain_prompt::Then::Pack(pack.clone()))
         {
             let msg = self.save_to_pack(e, &pack, None).unwrap_or_else(|m| format!("export failed: {m}"));
             e.status(&msg, false);
