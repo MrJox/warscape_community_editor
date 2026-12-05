@@ -141,7 +141,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "save_to_pack", "save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--name <name, to the next --option>]]",
+        "save_to_pack", "save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--name <name, to the next --option>]] [--async]",
         "save the open tile, then write it as an exported tile into the mod pack (created if missing; the pack's files of the tile's folder replaced): with the tile database's files, or with --map a custom battle map of it (pack_export.rs: terrain/battles/<key>/, the tile's entry as XML, no tile_database.bin); a combined project's variations ticked in the menu, or those of --variations",
         |e, a| {
             let (a, only) = variations_arg(a);
@@ -160,6 +160,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     name: name.unwrap_or_default(),
                 },
             };
+            // --async: as the dialog, on a thread behind the progress window.
+            if a.iter().any(|x| x == "--async") {
+                return with_tile(e, |t, e| match t.start_pack_export(e, &export, &[], only.as_deref()) {
+                    Ok(()) => ok("started"),
+                    Err(m) => fail(m),
+                });
+            }
+
             with_tile(e, |t, e| t.save_to_pack_export(e, &export, &[], only.as_deref()).map_or_else(fail, ok))
         },
     );

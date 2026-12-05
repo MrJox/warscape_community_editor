@@ -894,7 +894,7 @@ impl TileTool {
 }
 
 /// What the step going on is doing: the pieces going on (several at once on the thread pool), then the last ones done with their times.
-fn draw_activity(line: f32) {
+pub(crate) fn draw_activity(line: f32) {
     const RECENT: usize = 6;
     let s = activity::snapshot();
     let indent = line * 1.6;
