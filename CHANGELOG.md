@@ -2,6 +2,25 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [0.1.4] - 2026-12-05
+
+### Added
+
+- **Custom battle maps**: File > Export > To mod pack is now configurable, so you can export packs that will display the custom battle maps you've created in the correct game category.
+- **Export progress**: "Export To Mod Pack" runs in the background behind a progress window that shows each step, and the result appears in the
+  status line.
+- **Has sea**: a checkbox in the Tile panel's database entry section to give any tile the sea around it. The minimap, the radar, the
+  coast, the water level and the custom battle map follow it. Tiles from coastal tile sets have the sea as before.
+
+### Fixed
+
+- **Crash on undo**: fixed a crash when undoing while an item was selected.
+- **Tiles without terrain**: fixed Launch in game and the exports sending a tile to the game with flat, empty ground when its terrain
+  could not be built. They now stop and tell you why. When the cause is a height map made at a different density than the tile's
+  entry, a dialog offers to set the right density and carry on, keeping the old entry as a backup.
+- **Ground from the game's packs**: fixed the ground of tiles opened from the game's packs being slightly off from where the game
+  draws it, by up to several metres on large tiles.
+
 ## [0.1.3] - 2026-12-03
 
 ### Added
