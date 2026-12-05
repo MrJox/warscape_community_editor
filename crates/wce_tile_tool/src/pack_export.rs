@@ -76,6 +76,9 @@ pub struct PackExport {
 
     /// The map's name in the custom battle list; empty: the key.
     pub name: String,
+
+    /// The variations whose siege map has 15 m walls (`map_info.xml`'s `has_15m_walls`; a map of another type writes 0).
+    pub walls_15m: BTreeSet<String>,
 }
 
 /// `map_info.xml`'s type of a kept value (another: `land`).
@@ -105,6 +108,9 @@ pub struct MapRow {
     pub map_type: &'static str,
     pub folder: String,
     pub name: String,
+
+    /// `has_15m_walls`: a siege map whose variation is ticked.
+    pub walls_15m: bool,
 }
 
 /// The maps of an export's variation folders: the first takes the key and the name, the others `<key>_<variation>` and
@@ -122,7 +128,9 @@ pub fn map_rows(export: &PackExport, folders: &[String]) -> Vec<MapRow> {
             } else {
                 (format!("{key}_{}", key_part(variation)), format!("{name} ({variation})"))
             };
-            MapRow { key, map_type: map_type(&export.map_type), folder: folder.clone(), name }
+            let map_type = map_type(&export.map_type);
+            let walls_15m = map_type == "siege" && export.walls_15m.contains(variation);
+            MapRow { key, map_type, folder: folder.clone(), name, walls_15m }
         })
         .collect()
 }
@@ -136,10 +144,11 @@ pub fn map_info_xml(row: &MapRow) -> String {
     format!(
         "<map_info>\n    <display_name>{}</display_name>\n    <description>{}</description>\n    <author></author>\n    <type>{}</type>\n    \
          <team_size_1>{TEAM_SIZE}</team_size_1>\n    <team_size_2>{TEAM_SIZE}</team_size_2>\n    <defender_funds_ratio>1</defender_funds_ratio>\n    \
-         <historical>0</historical>\n    <large_settlement>0</large_settlement>\n    <has_15m_walls>0</has_15m_walls>\n</map_info>\n",
+         <historical>0</historical>\n    <large_settlement>0</large_settlement>\n    <has_15m_walls>{}</has_15m_walls>\n</map_info>\n",
         esc(&row.name),
         esc(&format!("The tile {}, exported by the Warscape Community Editor.", row.folder)),
         row.map_type,
+        u8::from(row.walls_15m),
     )
 }
 
@@ -301,6 +310,9 @@ pub(crate) struct PackDialog {
     location: String,
     variations: Vec<String>,
 
+    /// The variations that get a map: a combined project's, else the tile's own.
+    map_variations: Vec<String>,
+
     /// The loaded `battles_tables` keys (lower case): a map of one of them would not be added. Empty without rpfm's schema.
     row_keys: BTreeSet<String>,
 
@@ -389,6 +401,7 @@ impl TileTool {
             key: format!("wce_{}", key_part(&name.to_lowercase())),
             map_type: "land".to_owned(),
             name,
+            walls_15m: BTreeSet::new(),
         });
         Some((key, values, kept))
     }
@@ -399,13 +412,14 @@ impl TileTool {
         let Some(d) = document(e) else { return };
         let location = d.project().info.location.clone();
         let variations = d.tile().variations().to_vec();
+        let map_variations = if variations.is_empty() { vec![d.project().info.variation.clone()] } else { variations.clone() };
         let row_keys = e
             .files()
             .zip(crate::tool::walls_schema(e).ok())
             .map(|(files, schema)| battle_row_keys(files.as_ref(), &schema))
             .unwrap_or_default();
         let _ = self.tile_maps_for(e);
-        self.pack_dialog = Some(PackDialog { tile, values, kept, location, variations, row_keys, bin: None });
+        self.pack_dialog = Some(PackDialog { tile, values, kept, location, variations, map_variations, row_keys, bin: None });
         self.pack_dialog_open = true;
     }
 
@@ -518,6 +532,29 @@ impl TileTool {
 
             if shown == "naval" {
                 gui::text_colored(theme::error(), &format!("{}  Naval maps are untested.", icons::TRIANGLE_ALERT));
+            }
+
+            // A siege map's walls: 15 m or not, per variation.
+            if shown == "siege" {
+                let one = d.map_variations.len() == 1;
+                for v in &d.map_variations {
+                    let mut on = d.values.walls_15m.contains(v);
+                    let label = if one { "15 m walls##pack_export_15m".to_owned() } else { format!("15 m walls: {v}##pack_export_15m") };
+                    if gui::checkbox(&label, &mut on) {
+                        if on {
+                            d.values.walls_15m.insert(v.clone());
+                        } else {
+                            d.values.walls_15m.remove(v);
+                        }
+                    }
+
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip(
+                            "The map's walls are 15 m (stone) walls, not 8 m ones: map_info.xml's has_15m_walls, which the game reads to \
+                             choose the siege equipment. Kept for this tile.",
+                        );
+                    }
+                }
             }
 
             if d.variations.len() > 1 {
@@ -709,7 +746,20 @@ mod tests {
     use super::*;
 
     fn export(key: &str, name: &str, t: &str) -> PackExport {
-        PackExport { pack: "x.pack".into(), map: Some(true), key: key.into(), map_type: t.into(), name: name.into() }
+        PackExport { pack: "x.pack".into(), map: Some(true), key: key.into(), map_type: t.into(), name: name.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn walls_15m_per_variation_and_for_sieges_only() {
+        let folders = ["terrain/tiles/battle/_ak/fort/minor".to_owned(), "terrain/tiles/battle/_ak/fort/major".to_owned()];
+        let mut siege = export("wce_fort", "Fort", "siege");
+        siege.walls_15m.insert("major".into());
+        let rows = map_rows(&siege, &folders);
+        assert_eq!((rows[0].walls_15m, rows[1].walls_15m), (false, true));
+        assert!(map_info_xml(&rows[0]).contains("<has_15m_walls>0</has_15m_walls>"));
+        assert!(map_info_xml(&rows[1]).contains("<has_15m_walls>1</has_15m_walls>"));
+        let land = PackExport { map_type: "land".into(), ..siege };
+        assert!(map_rows(&land, &folders).iter().all(|r| !r.walls_15m), "a land map never has them");
     }
 
     #[test]
@@ -725,7 +775,13 @@ mod tests {
 
     #[test]
     fn map_info_reads_as_teds() {
-        let row = MapRow { key: "k".into(), map_type: "siege", folder: "terrain/tiles/battle/a/b/c".into(), name: "A & B".into() };
+        let row = MapRow {
+            key: "k".into(),
+            map_type: "siege",
+            folder: "terrain/tiles/battle/a/b/c".into(),
+            name: "A & B".into(),
+            walls_15m: false,
+        };
         let x = map_info_xml(&row);
         assert!(x.contains("<display_name>A &amp; B</display_name>") && x.contains("<type>siege</type>"));
         assert!(x.contains("<team_size_1>4</team_size_1>"));
