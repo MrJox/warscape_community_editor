@@ -19,7 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::mpsc::channel;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Instant;
 
 use rpfm_lib::files::db::DB;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
@@ -29,7 +30,7 @@ use wce_editor::editor::Editor;
 use wce_editor::steam_detect::file_dialog;
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
-use wce_foundation::log;
+use wce_foundation::{activity, log};
 use wce_terrain_io::attila::custom_map::{self, CustomMap};
 use wce_tile::battle_map::tile_db::{Tile, TileDatabase};
 use wce_tile_editor::tile_document::TileDocument;
@@ -38,7 +39,8 @@ use wce_vfs::files::Files;
 
 use crate::settings::{SETTINGS_ID, TileSettings};
 use crate::tile_maps::TileMaps;
-use crate::tool::{TileTool, document, document_id};
+use crate::tool::{ExportInputs, TileTool, document, document_id};
+use wce_tile_io::attila::workflow::Game;
 
 /// The map types `map_info.xml` takes (the game drops a map of any other), and what the dialog says of each.
 pub const MAP_TYPES: [(&str, &str); 3] = [
@@ -233,6 +235,60 @@ pub fn write_maps(game: &GameProfile, pack: &Path, rows: &[MapRow], inputs: &Map
     replace.dedup();
     let replace: Vec<&str> = replace.iter().map(String::as_str).collect();
     wce_vfs::mod_pack::write_files_removing(game, pack, &replace, &|p| p == TILE_DATABASE_BIN || legacy_battle_file(p), &files)
+}
+
+/// A To mod pack's work, made on the editor's thread ([`TileTool::pack_job`]) and run there (the command) or on a thread (the dialog).
+pub struct PackJob {
+    pub(crate) inputs: ExportInputs,
+    pub export: PackExport,
+
+    /// An earlier export's maps under another key, taken out.
+    pub gone: Vec<String>,
+
+    /// What the maps are built from; `None`: no custom battle map.
+    pub map_inputs: Option<MapInputs>,
+}
+
+impl PackJob {
+    /// Compiles the tile into the pack, then writes its maps, telling `step` what it starts (what, steps done, steps). Returns the status
+    /// line and the game's tile data, to keep.
+    ///
+    /// # Errors
+    ///
+    /// The compile fails or makes no terrain, a map can't be built, or the pack can't be written.
+    pub fn run(self, step: &dyn Fn(String, usize, usize)) -> Result<(String, Arc<Game>), String> {
+        let Self { inputs, export, gone, map_inputs } = self;
+        let pack = Path::new(&export.pack).to_path_buf();
+        let extra = usize::from(map_inputs.is_some());
+        let (folders, count, game) = inputs.run_into_pack(&pack, &|what, done, total| step(what, done, total + extra))?;
+        let mut note = String::new();
+        if let Some(inputs) = &map_inputs {
+            step("Writing the custom battle map".to_owned(), folders.len(), folders.len() + 1);
+            let rows = map_rows(&export, &folders);
+            write_maps(&game.profile, &pack, &rows, inputs, &gone)?;
+            let maps = rows.iter().map(|r| format!("{} ({})", r.key, r.map_type)).collect::<Vec<_>>();
+            note = format!("; custom battle map {}", maps.join(", "));
+        }
+
+        Ok((format!("saved {} into {}{note} ({count} notes in the log)", folders.join(", "), pack.display()), game))
+    }
+}
+
+/// What the export's thread sends back.
+enum Msg {
+    Step(String, usize, usize),
+    Done(Result<(String, Arc<Game>), String>),
+}
+
+/// A To mod pack running on its thread, and what its window shows.
+pub(crate) struct PackRunning {
+    rx: Receiver<Msg>,
+    pack: String,
+    step: String,
+    done: usize,
+    total: usize,
+    started: Instant,
+    step_started: Instant,
 }
 
 /// The dialog's state while it is open.
@@ -505,9 +561,10 @@ impl TileTool {
             // What is exported: the map resolved.
             let values = PackExport { map: Some(map), ..d.values.clone() };
             let gone = if map { gone_maps(d.kept.as_ref(), &values, &d.variations) } else { vec![] };
-            if !self.terrain_blocked(e, crate::terrain_prompt::Then::Pack(values.clone(), gone.clone())) {
-                let msg = self.save_to_pack_export(e, &values, &gone, None).unwrap_or_else(|m| format!("export failed: {m}"));
-                e.status(&msg, false);
+            if !self.terrain_blocked(e, crate::terrain_prompt::Then::Pack(values.clone(), gone.clone()))
+                && let Err(m) = self.start_pack_export(e, &values, &gone, None)
+            {
+                e.status(&format!("export failed: {m}"), false);
             }
         }
 
@@ -517,6 +574,132 @@ impl TileTool {
             self.pack_dialog = Some(d);
         }
 
+        gui::end_popup();
+    }
+}
+
+impl TileTool {
+    /// Starts To mod pack on a thread (the tile saved and its parts taken here first) behind its progress window.
+    ///
+    /// # Errors
+    ///
+    /// As [`TileTool::pack_job`]; or an export to a mod pack is running already.
+    pub(crate) fn start_pack_export(
+        &mut self,
+        e: &mut Editor,
+        export: &PackExport,
+        gone: &[String],
+        only: Option<&[String]>,
+    ) -> Result<(), String> {
+        if self.pack_running.is_some() {
+            return Err("an export to a mod pack is running already".to_owned());
+        }
+
+        let job = self.pack_job(e, export, gone, only)?;
+        let (tx, rx) = channel();
+        activity::clear();
+        let progress = tx.clone();
+        std::thread::Builder::new()
+            .name("wce-pack-export".to_owned())
+            .spawn(move || {
+                let r = job.run(&|what, done, total| {
+                    let _ = progress.send(Msg::Step(what, done, total));
+                });
+                let _ = tx.send(Msg::Done(r));
+            })
+            .map_err(|err| format!("the export's thread: {err}"))?;
+        let now = Instant::now();
+        self.pack_running = Some(PackRunning {
+            rx,
+            pack: export.pack.clone(),
+            step: "Starting".to_owned(),
+            done: 0,
+            total: 1,
+            started: now,
+            step_started: now,
+        });
+        self.pack_progress_open = true;
+        Ok(())
+    }
+
+    /// The window while To mod pack runs: the step (a variation compiled, the map written) with what the compile is doing
+    /// (`wce_foundation::activity`), the time taken and a bar of the steps done; the result goes to the status line when it ends.
+    pub(crate) fn draw_pack_progress(&mut self, e: &mut Editor) {
+        const TITLE: &str = "Exporting to mod pack";
+        let Some(job) = self.pack_running.as_mut() else { return };
+        let mut finished = None;
+        loop {
+            match job.rx.try_recv() {
+                Ok(Msg::Step(what, done, total)) => {
+                    (job.step, job.done, job.total) = (what, done, total.max(1));
+                    job.step_started = Instant::now();
+                }
+
+                Ok(Msg::Done(r)) => {
+                    finished = Some(r);
+                    break;
+                }
+
+                Err(std::sync::mpsc::TryRecvError::Empty) => break,
+
+                // The thread gone without a word: it panicked.
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    finished = Some(Err("the export's thread stopped (see the log)".to_owned()));
+                    break;
+                }
+            }
+        }
+
+        if let Some(r) = finished {
+            let took = job.started.elapsed().as_secs_f32();
+            let pack = job.pack.clone();
+            self.pack_running = None;
+            let msg = match r {
+                Ok((msg, game)) => {
+                    self.pack_done(e, &pack, game);
+                    format!("{msg} in {took:.0} s")
+                }
+
+                Err(m) => format!("export failed: {m}"),
+            };
+            log::info(format!("to mod pack: {msg}"));
+            e.status(&msg, false);
+            return;
+        }
+
+        if std::mem::take(&mut self.pack_progress_open) {
+            gui::open_popup(TITLE);
+        }
+
+        if !gui::begin_popup_modal(TITLE, None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+            return;
+        }
+
+        let Some(job) = self.pack_running.as_ref() else {
+            gui::close_current_popup();
+            gui::end_popup();
+            return;
+        };
+
+        gui::text_disabled(&job.pack);
+        gui::separator();
+        let line = gui::text_line_height();
+        gui::spinner(line * 0.5, 2.0, theme::text());
+        gui::same_line();
+        gui::text(&format!("{}...  {:.1} s", job.step, job.step_started.elapsed().as_secs_f32()));
+        crate::launch_prompt::draw_activity(line);
+        gui::spacing();
+
+        // The steps done, and the current one creeping on (never quite full) so that the bar moves.
+        let within = 1.0 - 1.0 / (1.0 + job.step_started.elapsed().as_secs_f32() / 8.0);
+        let fraction = (job.done as f32 + within * 0.9) / job.total as f32;
+        let elapsed = job.started.elapsed().as_secs_f32();
+        let overlay = if job.total > 1 {
+            format!("step {} of {}, {elapsed:.0} s", (job.done + 1).min(job.total), job.total)
+        } else {
+            format!("{elapsed:.0} s")
+        };
+        gui::progress_bar(fraction, 520.0, &overlay);
         gui::end_popup();
     }
 }

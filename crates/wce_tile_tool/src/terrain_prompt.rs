@@ -135,8 +135,9 @@ impl TileTool {
             }
 
             Then::Pack(export, gone) => {
-                let msg = self.save_to_pack_export(e, &export, &gone, None).unwrap_or_else(|m| format!("export failed: {m}"));
-                e.status(&msg, false);
+                if let Err(m) = self.start_pack_export(e, &export, &gone, None) {
+                    e.status(&format!("export failed: {m}"), false);
+                }
             }
 
             Then::Exported(out) => {

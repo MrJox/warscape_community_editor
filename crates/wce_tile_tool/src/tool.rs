@@ -349,6 +349,59 @@ impl ExportInputs {
 
         Ok((done, game))
     }
+
+    /// Compiles the tile into a mod pack (To mod pack), each part (a combined project's variations) into its folder of the pack, telling
+    /// `step` what it starts (what, parts done, parts). Returns the parts' folders in the pack, the compile's notes counted, and the
+    /// game's tile data, to keep.
+    ///
+    /// # Errors
+    ///
+    /// The game's data or the project doesn't read, the compile fails or makes no terrain, or the pack can't be written.
+    pub(crate) fn run_into_pack(
+        mut self,
+        pack: &Path,
+        step: &dyn Fn(String, usize, usize),
+    ) -> Result<(Vec<String>, usize, Arc<wce_tile_io::attila::workflow::Game>), String> {
+        let parts = std::mem::take(&mut self.parts);
+        if self.game.is_none() {
+            step("Reading the game's tile data".to_owned(), 0, parts.len());
+        }
+
+        let game = self.game()?;
+        let schema = match &self.walls {
+            Some((_, schema)) => Some(rpfm_lib::schema::Schema::load(schema, None).map_err(|err| format!("{}: {err}", schema.display()))?),
+            None => None,
+        };
+
+        let (total, mut folders, mut count) = (parts.len(), vec![], 0);
+        for (i, (dir, text, kit_walls, generated)) in parts.into_iter().enumerate() {
+            let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            step(format!("Compiling {name} (stages A, B and C)"), i, total);
+
+            // A tile with procedural walls: lowered to buildings of their own, whose pieces and rows go into the pack with the tile.
+            let (folder, notes) = if let (true, Some((files, _)), Some(schema)) = (generated, &self.walls, &schema) {
+                let (folder, notes) = wce_walls::export::save_walls_to_pack(&game, files.as_ref(), schema, &dir, text, pack, &kit_walls)?;
+                no_terrain(&folder, &notes)?;
+                (folder, notes)
+            } else {
+                // Compiled first, written only with its terrain.
+                let (scene, _) = wce_tile::project_files::to_ted_for_compile(text)?;
+                let (folder, files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
+                no_terrain(&folder, &notes.notes)?;
+                wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
+                (folder, notes.notes)
+            };
+
+            for n in &notes {
+                log::info(format!("{folder}: {n}"));
+            }
+
+            count += notes.len();
+            folders.push(folder);
+        }
+
+        Ok((folders, count, game))
+    }
 }
 
 /// Refuses a compile whose stage B made nothing (the reason in its notes): the tile would reach the game without terrain.
@@ -717,6 +770,10 @@ pub struct TileTool {
     /// File > Export > To mod pack's dialog (`pack_export.rs`), and whether to open it this frame.
     pub(crate) pack_dialog: Option<crate::pack_export::PackDialog>,
     pub(crate) pack_dialog_open: bool,
+
+    /// A To mod pack running on its thread (`pack_export.rs`), and whether its window opens this frame.
+    pub(crate) pack_running: Option<crate::pack_export::PackRunning>,
+    pub(crate) pack_progress_open: bool,
 
     /// The tile maps of the mounted packs (`tile_maps.rs`), and their scan running for a mount.
     pub(crate) tile_maps: Option<Arc<crate::tile_maps::TileMaps>>,
@@ -1175,6 +1232,8 @@ impl Default for TileTool {
             terrain_prompt_open: false,
             pack_dialog: None,
             pack_dialog_open: false,
+            pack_running: None,
+            pack_progress_open: false,
             tile_maps: None,
             tile_maps_job: None,
             bake_prompt: None,
@@ -2149,69 +2208,43 @@ impl TileTool {
         gone: &[String],
         only: Option<&[String]>,
     ) -> Result<String, String> {
-        let pack = PathBuf::from(&export.pack);
-        let pack = pack.as_path();
-        let game = self.exported_game(e)?;
+        let job = self.pack_job(e, export, gone, only)?;
+        let (msg, game) = job.run(&|_, _, _| {})?;
+        self.pack_done(e, &export.pack, game);
+        Ok(msg)
+    }
+
+    /// To mod pack's work, made here (the tile saved, its parts taken, what its maps are built from) to run here or on a thread
+    /// (`pack_export::PackJob`).
+    ///
+    /// # Errors
+    ///
+    /// No tile is open, the terrain can't be compiled, the project can't be saved, or the maps' inputs can't be made.
+    pub(crate) fn pack_job(
+        &mut self,
+        e: &mut Editor,
+        export: &crate::pack_export::PackExport,
+        gone: &[String],
+        only: Option<&[String]>,
+    ) -> Result<crate::pack_export::PackJob, String> {
         let only = match only {
             Some(l) => Some(l.to_vec()),
             None => self.export_variations(e)?,
         };
-        let id = document_id(e).ok_or("no tile is open")?;
-        e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?.tile_mut().finish_road_jobs();
-        if let Some(problem) = e.docs.find_as::<TileDocument>(id).and_then(|d| d.project().height_map_size_problem()) {
-            return Err(format!("the terrain can't be compiled (stage B): {problem}; the Tile panel's Set the density fixes the entry"));
-        }
-
-        if e.docs.find(id).is_some_and(|d| d.modified()) {
-            e.docs.save_one(id)?;
-        }
-
         // A combined project's variations, each written as a project of its own, each into its folder of the pack.
-        let parts = self.export_parts(e, id, only.as_deref().unwrap_or_default())?;
+        let inputs = self.export_inputs(e, only.as_deref())?;
+        let map_inputs = if export.map == Some(true) { Some(self.map_inputs(e)?) } else { None };
+        Ok(crate::pack_export::PackJob { inputs, export: export.clone(), gone: gone.to_vec(), map_inputs })
+    }
 
-        let mut folders = vec![];
-        let mut count = 0;
-        for (dir, text, kit_walls, generated) in parts {
-            // A tile with procedural walls: lowered to buildings of their own, whose pieces and rows go into the pack with the tile.
-            let (folder, notes) = if generated {
-                let files = e.files().ok_or("no game files are mounted")?;
-                let schema = walls_schema(e)?;
-                let (folder, notes) = wce_walls::export::save_walls_to_pack(&game, files.as_ref(), &schema, &dir, text, pack, &kit_walls)?;
-                no_terrain(&folder, &notes)?;
-                (folder, notes)
-            } else {
-                // Compiled first, written only with its terrain.
-                let (scene, _) = wce_tile::project_files::to_ted_for_compile(text)?;
-                let (folder, files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
-                no_terrain(&folder, &notes.notes)?;
-                wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
-                (folder, notes.notes)
-            };
-
-            for n in &notes {
-                log::info(format!("{folder}: {n}"));
-            }
-
-            count += notes.len();
-            folders.push(folder);
-        }
-
-        // A tile in no tile map: its custom battle maps, its entry as XML, no tile_database.bin (pack_export.rs).
-        let mut note = String::new();
-        if export.map == Some(true) {
-            let inputs = self.map_inputs(e)?;
-            let rows = crate::pack_export::map_rows(export, &folders);
-            crate::pack_export::write_maps(&game.profile, pack, &rows, &inputs, gone)?;
-            let maps = rows.iter().map(|r| format!("{} ({})", r.key, r.map_type)).collect::<Vec<_>>();
-            note = format!("; custom battle map {}", maps.join(", "));
-        }
-
+    /// After a To mod pack: the game's tile data kept for the next export, the pack remembered for the game.
+    pub(crate) fn pack_done(&mut self, e: &mut Editor, pack: &str, game: Arc<wce_tile_io::attila::workflow::Game>) {
+        self.exported_game = Some(game);
         let key = e.game().key.to_owned();
-        let path = pack.display().to_string();
+        let path = pack.to_owned();
         e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| {
             s.mod_packs.insert(key, path);
         });
-        Ok(format!("saved {} into {}{note} ({count} notes in the log)", folders.join(", "), pack.display()))
     }
 
     /// Where the map context's neighbours come from (`wce_tile::sources`): the projects and the kits (looked up again every two seconds),
@@ -6322,6 +6355,7 @@ impl Tool for TileTool {
         self.draw_import_prompt(e);
         self.draw_share_notice();
         self.draw_pack_dialog(e);
+        self.draw_pack_progress(e);
         self.draw_terrain_prompt(e);
         self.draw_launch_prompt(e);
         self.draw_launch_progress(e);
