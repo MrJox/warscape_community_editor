@@ -31,6 +31,10 @@ pub const WCE_VERSION_ATTR: &str = "wce_version";
 /// The root attribute of an extracted tile's `tile.wce`.
 pub const EXTRACTED_ATTR: &str = "wce_extracted_tile";
 
+/// The root attribute that says the tile has the sea at 0 m round it (`"true"`); absent or another value: its tile set says
+/// (`tile_sets::coastal_set`). The editor's own: TEd has nothing like it, the conversion drops it without a word.
+pub const HAS_SEA_ATTR: &str = "wce_has_sea";
+
 /// The old mark of an extracted tile's folder and location (`migrate_extracted`).
 const OLD_EXTRACTED: &str = "_extracted";
 
@@ -602,7 +606,8 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str]) -> Result<(Vec<u8>, TedReport), S
 
             if a.name.starts_with("wce_") && !keep.contains(&a.name.as_str()) {
                 let unset_mark = a.name == crate::export_as_prop::EXPORT_AS_PROP_ATTR && fresh.get(e, &a.name).as_deref() != Some("true");
-                if a.name != WCE_VERSION_ATTR && a.name != EXTRACTED_ATTR && !POLYFILLED_ATTRS.contains(&a.name.as_str()) && !unset_mark {
+                let silent = [WCE_VERSION_ATTR, EXTRACTED_ATTR, HAS_SEA_ATTR].contains(&a.name.as_str());
+                if !silent && !POLYFILLED_ATTRS.contains(&a.name.as_str()) && !unset_mark {
                     report.dropped.push(format!("{} of {} '{}'", a.name, el.name, fresh.get(e, "name").unwrap_or_default()));
                 }
 
@@ -669,6 +674,18 @@ mod tests {
         assert!(!ted.contains("wce_"), "{ted}");
         let compile = String::from_utf8(to_ted_for_compile(wce).unwrap().0).unwrap();
         assert!(compile.contains("wce_river_height=\"game\"") && !compile.contains("wce_shores"), "{compile}");
+    }
+
+    /// *Has sea* is the editor's own: TEd's file and the compile's lose it, and nothing is reported dropped.
+    #[test]
+    fn has_sea_stays_out_of_teds_files_quietly() {
+        let wce = b"<project version=\"16\" wce_version=\"1\" wce_has_sea=\"true\">\n    <scene/>\n</project>\n".to_vec();
+        let (ted, report) = to_ted(wce.clone()).unwrap();
+        assert!(!String::from_utf8(ted).unwrap().contains("wce_"));
+        assert!(report.dropped.is_empty(), "{:?}", report.dropped);
+        let (compile, report) = to_ted_for_compile(wce).unwrap();
+        assert!(!String::from_utf8(compile).unwrap().contains("wce_has_sea"));
+        assert!(report.dropped.is_empty(), "{:?}", report.dropped);
     }
 
     #[test]

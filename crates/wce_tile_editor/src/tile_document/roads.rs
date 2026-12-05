@@ -540,7 +540,8 @@ impl Tile {
                 .collect::<Vec<_>>();
             ranks.windows(2).all(|w| w[0] < w[1])
         });
-        let stale = self.roads_stale || !on_top || !in_order || roads.iter().any(|r| made(r.id) != Some(r.signature));
+        let sea_changed = self.roads_sea.is_some_and(|s| s != self.has_sea());
+        let stale = self.roads_stale || sea_changed || !on_top || !in_order || roads.iter().any(|r| made(r.id) != Some(r.signature));
         // Gone: a road's of this variation that it no longer has; in a combined project, any made for no variation (before it was one).
         let gone = stacks.is_some_and(|s| {
             s.layers
@@ -590,14 +591,14 @@ impl Tile {
         Plan { line, at_point, heights, gaps: p.gaps, fords: p.fords, decks: p.decks, widths }
     }
 
-    /// The highest water surface over a point (world units), if any: a river, a lake's water plane, the sea in a tile of a coastal set. It
+    /// The highest water surface over a point (world units), if any: a river, a lake's water plane, the sea when the tile has one. It
     /// goes over the tile's rivers and planes: not for every frame.
     pub fn water_level(&self, x: f32, z: f32) -> Option<f32> {
         self.water_map().level(f64::from(x), f64::from(z)).map(|y| y as f32)
     }
 
     /// The tile's water, as a road crossing it finds it (world metres): its rivers' ribbons as they are drawn, its lakes' water planes, and
-    /// the sea at 0 m in a tile of a coastal set (`has_sea`: `sea*`, `river_mouth*`, the ports; docs/re/water.md).
+    /// the sea at 0 m when the tile has one (`has_sea`: its *Has sea*, else a coastal set's tile: `sea*`, `river_mouth*`, the ports).
     pub(super) fn water_map(&self) -> WaterMap {
         let rivers =
             self.river_ribbons().into_iter().map(|(_, samples)| samples.iter().map(|s| [s.x, s.z, s.y, s.width * 0.5]).collect()).collect();
@@ -618,8 +619,8 @@ impl Tile {
             })
             .collect();
 
-        // The sea where the game draws one (`has_sea`, as the minimap and the radar): by the tile's location, not its folder (a project's
-        // folder need not hold its set), the ports' sets among them.
+        // The sea when the tile has one (`has_sea`, as the minimap and the radar): its Has sea, else its set by the tile's location, not
+        // its folder (a project's folder need not hold its set), the ports' sets among them.
         WaterMap { rivers, planes, sea: self.has_sea() }
     }
 
@@ -627,6 +628,7 @@ impl Tile {
     /// with what the roads need taken now. `all`: what the roads are made from, to know the job when it is asked for again.
     fn start_road_terrain(&mut self, roads: &[Road], all: u64) -> Result<(), String> {
         let water = self.water_map();
+        self.roads_sea = Some(water.sea);
         let p = &mut self.project;
         p.load_blend()?;
         p.load_ground()?;

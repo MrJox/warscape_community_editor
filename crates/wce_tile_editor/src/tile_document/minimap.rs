@@ -84,10 +84,17 @@ impl Tile {
         [-b, -b, self.extent_x() + 2.0 * b, self.extent_z() + 2.0 * b]
     }
 
-    /// Whether the game draws a sea over the tile's low ground: a tile of a coastal set's (`tile_sets::coastal_set`); another's ground
-    /// under 0 m is dry ground, which the minimap and the radar draw as such.
+    /// Whether the tile has the sea at 0 m round it (the minimap, the radar, the coast, the water level and the roads draw it; a custom
+    /// battle map of the tile has it): the tile's own *Has sea* (`project_files::HAS_SEA_ATTR`, [`Tile::has_sea_set`]), else a tile of
+    /// a coastal set's (`tile_sets::coastal_set`).
     pub fn has_sea(&self) -> bool {
-        wce_tile::tile_sets::coastal_set(wce_tile::tile_sets::set_of_location(&self.project.info.location))
+        self.has_sea_set() || wce_tile::tile_sets::coastal_set(wce_tile::tile_sets::set_of_location(&self.project.info.location))
+    }
+
+    /// Whether the tile's own *Has sea* is ticked (`wce_has_sea="true"` on `tile.wce`'s root).
+    pub fn has_sea_set(&self) -> bool {
+        let sc = self.tscene();
+        sc.doc().roots().first().is_some_and(|&r| sc.get(r, wce_tile::project_files::HAS_SEA_ATTR).as_deref() == Some("true"))
     }
 
     /// Changes whenever the terrain is published again (a height stroke, a new look).

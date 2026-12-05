@@ -727,6 +727,10 @@ pub struct Tile {
     /// The ground under the roads changed: they are made again (`refresh_roads`).
     pub(crate) roads_stale: bool,
 
+    /// Whether the sea was there (`has_sea`) when the roads were last made (none: not made since the tile opened): made again when it
+    /// changes, an undo of *Has sea* too.
+    pub(crate) roads_sea: Option<bool>,
+
     /// The rivers' terrain being made off the editor's thread, whether the ground under them changed, and their signature when last
     /// looked at (`river_beds.rs`).
     pub(crate) river_terrain_job: Option<river_beds::RiverTerrainJob>,
@@ -1168,6 +1172,7 @@ impl TileDocument {
             bridge_bases: HashMap::new(),
             layers_shown: false,
             roads_stale: false,
+            roads_sea: None,
             river_terrain_job: None,
             rivers_stale: false,
             rivers_seen: 0,

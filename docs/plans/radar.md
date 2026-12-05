@@ -14,8 +14,8 @@ carries the file from the project's folder (`wce_tile_io::attila::compile::carri
 - `wce_tile_editor::radar` (pure): `RadarInput` (rasters and outlines in the tile's metres) -> `render(input, RadarStyle)` -> 512 x 512
   RGBA. Drawn at 1024 and averaged down. No assets: the paper is procedural noise (user's choice, 2026-11-11).
 - `Tile::radar_input(water)` (`tile_document/radar.rs`) gathers:
-  - heights (the height map, every 2 m), the sea (ground under -0.5 m, on a coastal set's tile only: `tile_sets::coastal_set`, the
-    sets the game draws a sea on; another's low ground is dry ground), rivers and lakes: stage B's water depth and the tile's own
+  - heights (the height map, every 2 m), the sea (ground under -0.5 m, when the tile has a sea: `Tile::has_sea`, the Tile panel's
+    *Has sea*, else a coastal set's tile, `tile_sets::coastal_set`; another's low ground is dry ground), rivers and lakes: stage B's water depth and the tile's own
     water planes (their footprints from the model file's mesh headers when the viewport has not loaded the model: hidden
     layers, far from the camera) and river ribbons (`Tile::water_map`; its heights are the scene's, metres / unit), still water: no ripples or
     streaks. Any water from 1 cm deep shows (a plane barely over mud, a marsh's puddles: middle_men_port_a's town and stream),

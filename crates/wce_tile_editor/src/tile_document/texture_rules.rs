@@ -190,7 +190,7 @@ impl Tile {
     }
 
     /// Whether the rules' last look at the tile found no water for the Water condition to measure to: no river, no lake's water plane,
-    /// and no sea (not a coastal set: its ground under 0 m is dry in the game, though the viewport's sea plane covers it). Every place is
+    /// and no sea (`has_sea` false: its ground under 0 m is dry, though the viewport's sea plane covers it). Every place is
     /// then endlessly far from water. `false` until a rule with the condition has been laid.
     pub fn texture_rules_found_no_water(&self) -> bool {
         self.texture_rules_inputs

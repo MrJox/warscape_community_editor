@@ -365,6 +365,20 @@ impl TileDocument {
         true
     }
 
+    /// Ticks or clears the tile's own *Has sea* (`project_files::HAS_SEA_ATTR` on `tile.wce`'s root), one undo entry that leaves the
+    /// selection as it is; cleared, the tile set says (`Tile::has_sea`).
+    pub fn set_has_sea(&mut self, on: bool) -> bool {
+        let Some(root) = self.tile().tscene().doc().roots().first().copied() else { return false };
+        if self.tile().has_sea_set() == on {
+            return true;
+        }
+
+        let Ok(mark) = self.begin() else { return false };
+        self.tscene_mut().set_attr(root, wce_tile::project_files::HAS_SEA_ATTR, if on { "true" } else { "false" });
+        self.push_splice_setting("Set Has sea".to_owned(), mark, vec![root]);
+        true
+    }
+
     pub fn rename(&mut self, elem: usize, name: &str) -> bool {
         self.set_attribute(elem, "name", name)
     }
