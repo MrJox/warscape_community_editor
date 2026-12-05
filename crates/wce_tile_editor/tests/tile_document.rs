@@ -4899,3 +4899,20 @@ fn a_rivers_waterfall_steps_its_water_and_file_lays_its_pieces_and_undoes() {
     assert!(d.tile().river_falls(r).is_empty());
     assert_eq!(vfx(&d, "campaign_vfx_waterfall"), 0);
 }
+
+/// Undoing a duplicate with the copy selected: the viewport draws once with that selection before the tool takes the undo's, and asks
+/// for the copy's transform, which the scene no longer has (it panicked: an undone Generate SiegeAI, user 2026-12-05).
+#[test]
+fn an_undone_item_has_no_transform() {
+    let (_dir, mut d) = open();
+    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    let copies = d.duplicate_all(&[b], None).unwrap();
+    let last = d.tile().tscene().doc().elements().len() - 1;
+    let at = |e: usize| SourceRef { doc: d.id(), item: item_of(e) };
+    let (copy, end) = (at(copies[0]), at(last));
+    assert!(d.item_transform(copy).is_some());
+    d.history_mut().undo();
+    assert!(last >= d.tile().tscene().doc().elements().len(), "the undo shrank the scene");
+    assert!(d.item_transform(end).is_none());
+    assert!(d.item_parent_transform(end).is_none());
+}
