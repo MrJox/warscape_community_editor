@@ -54,6 +54,7 @@ mod shore_biome_ui;
 mod sight_ui;
 mod styled;
 mod tech_chip;
+mod terrain_prompt;
 pub mod texture_rules_panel;
 pub(crate) use wce_editor::thumbnails;
 mod tile_database;
