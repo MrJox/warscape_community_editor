@@ -1,5 +1,20 @@
 {
+  "extraKnownMarketplaces": {
+    "claude-plugins-official": {
+      "source": {
+        "source": "github",
+        "repo": "anthropics/claude-plugins-official"
+      }
+    },
+    "total-war-modding": {
+      "source": {
+        "source": "github",
+        "repo": "MrJox/total-war-modding"
+      }
+    }
+  },
   "enabledPlugins": {
-    "rust-analyzer-lsp@claude-plugins-official": true
+    "rust-analyzer-lsp@claude-plugins-official": true,
+    "total-war-modding@total-war-modding": true
   }
 }
