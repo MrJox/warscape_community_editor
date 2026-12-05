@@ -11,9 +11,13 @@
 //! - `normals/normal_N.dds`, the LF normal chunks an LF edit reaches ([`super::normals`]; the others stay the game's).
 
 use wce_terrain::locations::{Image, MaskInputs};
+use wce_terrain::paged::PagedU16;
+use wce_terrain::terry::TerryProject;
 use wce_terrain::{LayerRole, LfRole, MapModel};
 use wce_tile::battle_map::fill::MapImages;
+use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::tile_db::TileDatabase;
+use wce_tile::battle_map::tile_map::TileMap;
 
 use super::heights;
 
@@ -65,6 +69,60 @@ fn dds32(b: &[u8]) -> Option<(u32, u32, Vec<[u8; 4]>)> {
     Some((w, h, px.as_chunks::<4>().0.iter().map(|c| [c[2], c[1], c[0], c[3]]).collect()))
 }
 
+/// BOB's `Tilemap` of a map's images: `tile_map.index`, `tile_map.tiles` and `terrain.tile_list`, the final tile map (the masks read it)
+/// and BOB's messages.
+pub fn tile_map_files(db: &TileDatabase, images: &MapImages) -> (Vec<(String, Vec<u8>)>, TileMap, Vec<String>) {
+    let (tile_map, tile_list, messages) = wce_tile::battle_map::build_images(db, images);
+    let (index, tiles_file) = tile_map.write();
+    let files = vec![
+        ("tile_map.index".to_owned(), index),
+        ("tile_map.tiles".to_owned(), tiles_file),
+        ("terrain.tile_list".to_owned(), tile_list.write()),
+    ];
+    (files, tile_map, messages)
+}
+
+/// A battle map's `lf_height_map.dds` and `lf_height_map.data` from its land LF (`cells`: the map's size in cells).
+pub fn battle_lf_files(land: &PagedU16, cells: (u32, u32)) -> Vec<(String, Vec<u8>)> {
+    vec![
+        ("lf_height_map.dds".to_owned(), heights::lf_height_dds(land)),
+        ("lf_height_map.data".to_owned(), heights::lf_height_data(land, cells)),
+    ]
+}
+
+/// A map's `lf_sea_height_map.dds` from its sea LF.
+pub fn sea_lf_file(sea: &PagedU16) -> (String, Vec<u8>) {
+    ("lf_sea_height_map.dds".to_owned(), heights::lf_sea_height_dds(sea))
+}
+
+/// A battle map's `locations.blm`, `.mask0` and `.mask1`: the battle locations of the project's BCAs (none without a project), the
+/// climate table from `environment_map.xml`, and the masks from the final tile map and `masks`' images.
+///
+/// # Errors
+///
+/// A BLM name/count cannot be encoded.
+pub fn locations_files(
+    db: &TileDatabase,
+    tile_map: &TileMap,
+    project: Option<&TerryProject>,
+    environment_map: &[u8],
+    masks: &MaskInputs,
+) -> crate::Result<Vec<(String, Vec<u8>)>> {
+    let (w, h) = (tile_map.width, tile_map.height);
+    let climates = wce_terrain::locations::climate_environments(db, environment_map);
+    let blm = match project {
+        Some(p) => wce_terrain::locations::build(p, w, h, &climates),
+        None => BattleLocations { version: 8, width: w, height: h, types: vec![], tail: wce_terrain::locations::tail(w, h, &climates) },
+    };
+    let locations = blm.write().map_err(|e| crate::file_error("locations.blm", e))?;
+    let (m0, m1) = wce_terrain::locations::masks(db, tile_map, masks);
+    Ok(vec![
+        ("locations.blm".to_owned(), locations),
+        ("locations.blm.mask0".to_owned(), wce_terrain::locations::mask_bytes(&m0)),
+        ("locations.blm.mask1".to_owned(), wce_terrain::locations::mask_bytes(&m1)),
+    ])
+}
+
 /// The built files of a battle map's model.
 ///
 /// # Errors
@@ -90,12 +148,7 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
         campaign: m.kind == wce_terrain::MapKind::Campaign,
     };
 
-    let (tile_map, tile_list, mut messages) = wce_tile::battle_map::build_images(inputs.db, &images);
-    let mut files = vec![];
-    let (index, tiles_file) = tile_map.write();
-    files.push(("tile_map.index".to_owned(), index));
-    files.push(("tile_map.tiles".to_owned(), tiles_file));
-    files.push(("terrain.tile_list".to_owned(), tile_list.write()));
+    let (mut files, tile_map, mut messages) = tile_map_files(inputs.db, &images);
     if let Some(f) = land {
         if m.kind == wce_terrain::MapKind::Campaign {
             // The campaign's LF halved (and halved again for the low-quality one).
@@ -103,8 +156,7 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
             files.push(("lf_height_map_lq.dds".to_owned(), heights::campaign_lf_dds(f, 2)));
             files.push(("lf_height_map.data".to_owned(), heights::campaign_lf_data(f, (w, h))));
         } else {
-            files.push(("lf_height_map.dds".to_owned(), heights::lf_height_dds(f)));
-            files.push(("lf_height_map.data".to_owned(), heights::lf_height_data(f, (w, h))));
+            files.extend(battle_lf_files(f, (w, h)));
         }
     }
 
@@ -121,7 +173,7 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
     }
 
     if let Some(f) = m.lf(LfRole::Sea) {
-        files.push(("lf_sea_height_map.dds".to_owned(), heights::lf_sea_height_dds(f.get())));
+        files.push(sea_lf_file(f.get()));
     }
 
     // A campaign map (BOB's Tilemap skips its masks and climates when the path names the campaigns): an empty locations.blm and masks,
@@ -157,10 +209,6 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
             }
         }
     } else if let Some(p) = m.project.as_ref().map(|p| p.get()) {
-        let climates = wce_terrain::locations::climate_environments(inputs.db, inputs.environment_map);
-        let locations = wce_terrain::locations::build(p, w, h, &climates).write().map_err(|e| crate::file_error("locations.blm", e))?;
-        files.push(("locations.blm".to_owned(), locations));
-
         let layer = |r: LayerRole| m.layer(&r).map(|l| rgba(l.get()));
         let snow = layer(LayerRole::Snow(String::new()));
         let seasons: Vec<_> = ["sp", "su", "au", "wi"].iter().map(|s| layer(LayerRole::Snow((*s).to_owned()))).collect();
@@ -178,9 +226,7 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
             nogo: img(&nogo),
             seasons: [img(&seasons[0]), img(&seasons[1]), img(&seasons[2]), img(&seasons[3])],
         };
-        let (m0, m1) = wce_terrain::locations::masks(inputs.db, &tile_map, &mask_inputs);
-        files.push(("locations.blm.mask0".to_owned(), wce_terrain::locations::mask_bytes(&m0)));
-        files.push(("locations.blm.mask1".to_owned(), wce_terrain::locations::mask_bytes(&m1)));
+        files.extend(locations_files(inputs.db, &tile_map, Some(p), inputs.environment_map, &mask_inputs)?);
         for (name, bytes) in wce_terrain::deployment::build(p) {
             files.push((format!("deployment/{name}"), bytes));
         }
