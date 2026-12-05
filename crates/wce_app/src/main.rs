@@ -16,6 +16,10 @@
 //!                           interactive run does. These flags (or WCE_FOREGROUND=1/0) override either default.
 //!   --<name> args...        any other flag runs the command `name args...` (the old weather_editor and Tile Studio flags)
 
+// Windows releases are GUI-subsystem programs: no console window comes up with them (the log goes to the Log panel and last_run.log).
+// Scripted runs attach to the console they were started from, if any (`attach_parent_console`). Development builds keep the console.
+#![cfg_attr(all(windows, feature = "release"), windows_subsystem = "windows")]
+
 mod tools;
 
 /// The heap counted (`mem`, the memory notes of slow steps): two relaxed atomics an allocation.
@@ -197,6 +201,7 @@ fn parse_args(argv: &[String]) -> Options {
 /// Scripted runs echo the log to stderr; an interactive run keeps it in <log folder>/last_run.log.
 fn open_log(opt: &Options) {
     if !opt.shot.is_empty() || !opt.capture_path.is_empty() || !opt.script_text.is_empty() {
+        attach_parent_console();
         log::echo_to_stderr(true);
         return;
     }
@@ -207,6 +212,30 @@ fn open_log(opt: &Options) {
         eprintln!("WCE could not create its interactive log at {}", path.display());
     }
 }
+
+/// A Windows release has no console of its own (`windows_subsystem` above): a scripted run started from a terminal, with stderr not
+/// redirected, attaches to that terminal's console so its log echo shows there. Redirected handles are inherited and left alone.
+#[cfg(all(windows, feature = "release"))]
+fn attach_parent_console() {
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut core::ffi::c_void;
+        fn AttachConsole(process: u32) -> i32;
+    }
+
+    // SAFETY: plain Win32 calls without pointers; failing (no parent console) leaves the process as it was.
+    unsafe {
+        let err = GetStdHandle(STD_ERROR_HANDLE);
+        if err.is_null() || err as isize == -1 {
+            AttachConsole(ATTACH_PARENT_PROCESS);
+        }
+    }
+}
+
+#[cfg(not(all(windows, feature = "release")))]
+fn attach_parent_console() {}
 
 /// Scripted and screenshot runs are unattended: their window must not take the focus from whatever the user is doing (a game, say).
 fn window_takes_focus(opt: &Options) -> bool {
