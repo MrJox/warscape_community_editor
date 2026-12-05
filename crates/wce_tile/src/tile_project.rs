@@ -111,6 +111,19 @@ pub fn map_size_problem(file: &str, cells: (u32, u32), density: u32, map: (u32, 
     Some(out)
 }
 
+/// The `raw_data_tri_density` a battle tile's map of `map` pixels fits ([`map_size_problem`]): one BOB can build (a divisor of 128, its
+/// subtile), `None` when there is none or the entry gives no size.
+#[must_use]
+pub fn fitting_density(cells: (u32, u32), map: (u32, u32)) -> Option<u32> {
+    let (cx, cy) = (cells.0 + 2, cells.1 + 2);
+    if cells.0 == 0 || cells.1 == 0 || !map.0.is_multiple_of(cx) || !map.1.is_multiple_of(cy) || map.0 / cx != map.1 / cy {
+        return None;
+    }
+
+    let d = map.0 / cx;
+    (d != 0 && 128u32.is_multiple_of(d)).then_some(d)
+}
+
 /// The line `baked = a + b * map` through (map metres with the entry's numbers, baked metres) samples, or `None` when no line fits 60 % of
 /// them within 5 cm, with a relief (not only on flat ground), and clearly better than the identity (the entry's own numbers). The baked heights
 /// differ from the map where the bake blended neighbours or carved rivers, so this is a robust line (RANSAC over pairs of samples, then a
@@ -1578,6 +1591,48 @@ impl TileProject {
         )
     }
 
+    /// The height map's size in pixels, if the tile has one.
+    #[must_use]
+    pub fn height_size(&self) -> Option<(u32, u32)> {
+        self.height.as_ref().map(|h| (h.width(), h.height()))
+    }
+
+    /// Sets the entry's `raw_data_tri_density` to the one the height map fits ([`fitting_density`]), in the entry and its file (the entry's
+    /// copy next to the tile; the old file kept as `.bak`). Returns what was done.
+    ///
+    /// # Errors
+    ///
+    /// The map fits its entry already, fits no density BOB builds, the entry is not the tile's own (no file to write), or the file can't be
+    /// written.
+    pub fn fix_map_density(&mut self) -> Result<String> {
+        if self.height_map_size_problem().is_none() {
+            return Err("the height map fits its entry's density already".to_owned());
+        }
+
+        let h = self.height.as_ref().ok_or("the tile has no height map")?;
+        let d = fitting_density((self.info.cells_x, self.info.cells_y), (h.width(), h.height()))
+            .ok_or("no density BOB builds fits the height map: resize it")?;
+        let v = self.variation.ok_or("the tile's variation is not in its entry")?;
+        let target = self.range_home(&self.dir.clone()).ok_or("the tile's entry does not point to its folder: no entry file to fix")?;
+        let entry = self.entry.as_mut().ok_or("the tile has no database entry")?;
+        entry.set_density(v, d);
+
+        // Only this variation's density changes in the file there.
+        let mut there = if target.is_file() { TileEntry::load(&target).map_err(|error| error.to_string())? } else { entry.clone() };
+        let name = entry.variations().get(v).map(|x| x.location.clone()).unwrap_or_default();
+        there.set_density(there.find_variation(&name).unwrap_or(v), d);
+        if target.is_file() {
+            let mut bak = target.clone().into_os_string();
+            bak.push(".bak");
+            std::fs::copy(&target, &bak).map_err(|error| format!("{}: {error}", target.display()))?;
+        }
+
+        std::fs::write(&target, there.save()).map_err(|error| format!("{}: {error}", target.display()))?;
+        let old = self.info.raw_data_tri_density;
+        self.info.raw_data_tri_density = d;
+        Ok(format!("raw_data_tri_density {old} -> {d} in {} (the old file kept as .bak)", target.display()))
+    }
+
     /// Tile side in metres along x.
     pub fn extent_m(&self) -> f64 {
         if self.info.found { f64::from(self.info.cells_x) * 128.0 } else { 256.0 }
@@ -1839,6 +1894,10 @@ mod tests {
         // A shared 10 x 10 tile whose entry says 64 and whose maps are at 128: the game built it twice as wide.
         let p = map_size_problem("height_map_0.png", (10, 10), 64, (1536, 1536)).unwrap();
         assert!(p.contains("want 768 x 768") && p.contains("fits density 128") && p.contains("2 times as wide"), "{p}");
+        assert_eq!(super::fitting_density((10, 10), (1536, 1536)), Some(128));
+        assert_eq!(super::fitting_density((10, 10), (768, 768)), Some(64));
+        assert_eq!(super::fitting_density((10, 10), (1000, 1000)), None);
+        assert_eq!(super::fitting_density((10, 10), (1200, 1200)), None, "100 does not divide 128");
         assert!(map_size_problem("h", (10, 10), 128, (768, 768)).unwrap().contains("0.5 times as wide"));
         assert!(map_size_problem("h", (10, 10), 64, (1000, 1000)).unwrap().contains("no density fits"));
         assert!(map_size_problem("h", (10, 10), 64, (1440, 1440)).unwrap().contains("does not divide 128"));

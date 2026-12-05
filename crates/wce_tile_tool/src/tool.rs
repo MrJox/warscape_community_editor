@@ -328,6 +328,7 @@ impl ExportInputs {
             if let (true, Some((files, _)), Some(schema)) = (generated, &self.walls, &schema) {
                 let (pack, saved, notes) =
                     wce_walls::export::save_exported_walls(&game, files.as_ref(), schema, &project_dir, text, out, &kit_walls)?;
+                no_terrain(&saved.display().to_string(), &notes)?;
                 for n in &notes {
                     log::info(format!("{}: {n}", saved.display()));
                 }
@@ -338,6 +339,7 @@ impl ExportInputs {
 
             let (scene, _) = wce_tile::project_files::to_ted_for_compile(text)?;
             let (saved, notes) = wce_tile_io::attila::workflow::save_exported_scene(&game, &project_dir, Some(scene), out)?;
+            no_terrain(&saved.display().to_string(), &notes.notes)?;
             for n in &notes.notes {
                 log::info(format!("{}: {n}", saved.display()));
             }
@@ -346,6 +348,18 @@ impl ExportInputs {
         }
 
         Ok((done, game))
+    }
+}
+
+/// Refuses a compile whose stage B made nothing (the reason in its notes): the tile would reach the game without terrain.
+///
+/// # Errors
+///
+/// The notes say stage B was not compiled.
+fn no_terrain(what: &str, notes: &[String]) -> Result<(), String> {
+    match notes.iter().find(|n| n.starts_with("stage B not compiled (")) {
+        Some(n) => Err(format!("{what}: {n}: the tile would have no terrain")),
+        None => Ok(()),
     }
 }
 
@@ -2077,6 +2091,10 @@ impl TileTool {
         // The roads being made finished first: what they change is in the maps the save writes and the compile reads.
         e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?.tile_mut().finish_road_jobs();
         let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
+        if let Some(problem) = d.project().height_map_size_problem() {
+            return Err(format!("the terrain can't be compiled (stage B): {problem}; the Tile panel's Set the density fixes the entry"));
+        }
+
         if d.modified() {
             e.docs.save_one(id)?;
         }
@@ -2103,6 +2121,10 @@ impl TileTool {
         };
         let id = document_id(e).ok_or("no tile is open")?;
         e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?.tile_mut().finish_road_jobs();
+        if let Some(problem) = e.docs.find_as::<TileDocument>(id).and_then(|d| d.project().height_map_size_problem()) {
+            return Err(format!("the terrain can't be compiled (stage B): {problem}; the Tile panel's Set the density fixes the entry"));
+        }
+
         if e.docs.find(id).is_some_and(|d| d.modified()) {
             e.docs.save_one(id)?;
         }
@@ -2117,10 +2139,15 @@ impl TileTool {
             let (folder, notes) = if generated {
                 let files = e.files().ok_or("no game files are mounted")?;
                 let schema = walls_schema(e)?;
-                wce_walls::export::save_walls_to_pack(&game, files.as_ref(), &schema, &dir, text, pack, &kit_walls)?
+                let (folder, notes) = wce_walls::export::save_walls_to_pack(&game, files.as_ref(), &schema, &dir, text, pack, &kit_walls)?;
+                no_terrain(&folder, &notes)?;
+                (folder, notes)
             } else {
+                // Compiled first, written only with its terrain.
                 let (scene, _) = wce_tile::project_files::to_ted_for_compile(text)?;
-                let (folder, notes) = wce_tile_io::attila::workflow::save_exported_to_pack(&game, &dir, Some(scene), pack)?;
+                let (folder, files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
+                no_terrain(&folder, &notes.notes)?;
+                wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
                 (folder, notes.notes)
             };
 
@@ -4510,6 +4537,33 @@ impl TileTool {
             gui::end_table();
         }
 
+        // A height map made at another density than its entry's: stage B refuses it (the exports stop), the fix sets the entry's.
+        let density_fix = {
+            let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
+            d.project().height_map_size_problem().map(|problem| {
+                let h = d.project().height_size();
+                let fits = h.and_then(|h| wce_tile::tile_project::fitting_density((d.project().info.cells_x, d.project().info.cells_y), h));
+                (problem, fits)
+            })
+        };
+        let mut fix_density = false;
+        if let Some((problem, fits)) = density_fix {
+            gui::push_text_wrap_pos(0.0);
+            gui::text_colored(theme::error(), &format!("{}  The terrain can't be compiled: {problem}", icons::TRIANGLE_ALERT));
+            gui::pop_text_wrap_pos();
+            if let Some(d) = fits
+                && gui::button(&format!("{}  Set the density to {d}", icons::RULER))
+            {
+                fix_density = true;
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "Writes the density the height map was made at into the tile's database entry (the old entry kept as .bak), so stage B builds the terrain at the size the editor shows. Launch in game and the exports stop until this fits.",
+                );
+            }
+        }
+
         if let Some((slot, name)) = set_group {
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             if let Err(m) = d.set_texture_group(slot, &name) {
@@ -4522,6 +4576,14 @@ impl TileTool {
         if let Some(i) = reopen {
             let file = en.file().display().to_string();
             let msg = self.open_tile(e, &file, &i.to_string()).unwrap_or_else(|m| format!("open failed: {m}"));
+            e.status(&msg, false);
+            return;
+        }
+
+        if fix_density {
+            let r = e.docs.find_as_mut::<TileDocument>(id).expect("a tile").fix_map_density();
+            let msg = r.unwrap_or_else(|m| format!("density not set: {m}"));
+            log::info(&msg);
             e.status(&msg, false);
             return;
         }

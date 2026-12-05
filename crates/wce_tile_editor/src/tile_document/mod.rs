@@ -1312,6 +1312,18 @@ impl TileDocument {
         &self.tile().project
     }
 
+    /// Sets the entry's `raw_data_tri_density` to the one the height map fits (`TileProject::fix_map_density`): a file fix of the entry,
+    /// not an edit of the tile (no undo); the checks run again.
+    ///
+    /// # Errors
+    ///
+    /// As `fix_map_density`.
+    pub fn fix_map_density(&mut self) -> Result<String, String> {
+        let msg = self.history.model_mut().project.fix_map_density()?;
+        self.run_checks();
+        Ok(msg)
+    }
+
     /// After a structural command the element indices moved: the selection the command wants (undo gives the selection before it).
     pub fn take_selection_hint(&mut self) -> Option<Vec<u64>> {
         self.tile_mut().hint.take()

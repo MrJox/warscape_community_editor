@@ -79,6 +79,13 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_fix_density",
+        "tile_fix_density",
+        "the Tile panel's Set the density: the open tile's entry gets the raw_data_tri_density its height map was made at (the old entry kept as .bak), so stage B builds the terrain",
+        |e, _| with_doc(e, |_, e| document(e).map_or_else(no_tile, |d| d.fix_map_density().map_or_else(fail, ok))),
+    );
+
+    c.add(
         "save_exported", "save_exported [folder] [--variations a,b]",
         "File > Export > As exported tile: save the open tile, then write it as an exported tile (stages A, B and C) and the tile database under the folder (default: its last one, else the projects folder); a combined project's variations ticked in the menu, or those of --variations",
         |e, a| {

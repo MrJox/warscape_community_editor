@@ -9,9 +9,12 @@ never while editing. A map context loaded after the opening adds the rivers' sea
 A save always goes ahead: each problem is a warning in the log (50 per check, the rest counted), their count by check at the front of
 the save's message, and the list in the Problems section, kept with the tile until the next pass (after an edit it says it is out of
 date; it is not made again until Check or a save). The checks, grouped in that order: the terrain maps (the height map's size against
-the tile's entry, `TileProject::height_map_size_problem`: `(cells + 2) * raw_data_tri_density` a side, as every kit tile has it; the
-editor places the map by its own size, BOB and the compiler by the density, so a map made at another density opens right and builds
-another size: the compiler refuses it too), TEd's scene integrity errors (`Tile::integrity_errors`), the tile's links
+the tile's entry, `TileProject::height_map_size_problem`: `(cells + 2) * raw_data_tri_density` a side, as every kit tile has it (stage
+B refuses another, so Launch in game and the exports stop on it, with the reason, instead of shipping a tile without terrain; the Tile
+panel shows it under the variations with **Set the density to N** when the map fits a density BOB builds, `tile_fix_density`: the
+entry's `raw_data_tri_density` set to it in the entry file, the old one kept as `.bak`, `TileProject::fix_map_density`; any compile
+whose stage B made nothing is refused too, `no_terrain`); the editor places the map by its own size, BOB and the compiler by the
+density, so a map made at another density opens right and builds another size: the compiler refuses it too), TEd's scene integrity errors (`Tile::integrity_errors`), the tile's links
 (`link_problems`), the rivers against their link targets and their water (with each problem's fix, and in a map context the neighbours'
 rivers at the seams: the tool keeps their ends with the document for a save's pass), the manual trees BOB leaves out, the bridges and
 wall walks (*Check platforms* below, its edges in the viewport), and the AI hints (below). A row's click selects what it is about and

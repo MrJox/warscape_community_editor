@@ -234,6 +234,19 @@ impl TileEntry {
         changed
     }
 
+    /// Sets a variation's `raw_data_tri_density` (only that attribute's text changes); false when there is no such variation or it has
+    /// that value already.
+    pub fn set_density(&mut self, variation: usize, density: u32) -> bool {
+        let Some(elem) = self.items("VARIATIONS", "VARIATION").get(variation).copied() else { return false };
+        let text = density.to_string();
+        if self.doc.get(elem, "raw_data_tri_density").as_deref() == Some(text.as_str()) {
+            return false;
+        }
+
+        self.doc.set(elem, "raw_data_tri_density", &text);
+        true
+    }
+
     /// The `TILE` element.
     pub fn root(&self) -> usize {
         self.root
