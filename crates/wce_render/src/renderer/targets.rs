@@ -86,7 +86,7 @@ impl DepthStencil {
         };
         let srv = |format| {
             let dim = if ms { D3D11_SRV_DIMENSION_TEXTURE2DMS } else { D3D11_SRV_DIMENSION_TEXTURE2D };
-            let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: format, ViewDimension: D3D11_SRV_DIMENSION(dim), ..Default::default() };
+            let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: format, ViewDimension: dim, ..Default::default() };
             if !ms {
                 sd.Anonymous.Texture2D.MipLevels = 1;
             }
@@ -370,7 +370,7 @@ impl ShadowMap {
         };
         let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT_R32_FLOAT,
-            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2D),
+            ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
             ..Default::default()
         };
         sd.Anonymous.Texture2D.MipLevels = 1;
@@ -431,11 +431,7 @@ impl OitBuffers {
             Anonymous: D3D11_UNORDERED_ACCESS_VIEW_DESC_0 { Buffer: D3D11_BUFFER_UAV { FirstElement: 0, NumElements: n, Flags: flags } },
         };
         let srv = |format, n| {
-            let mut d = D3D11_SHADER_RESOURCE_VIEW_DESC {
-                Format: format,
-                ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_BUFFER),
-                ..Default::default()
-            };
+            let mut d = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: format, ViewDimension: D3D11_SRV_DIMENSION_BUFFER, ..Default::default() };
             d.Anonymous.Buffer =
                 D3D11_BUFFER_SRV { Anonymous: D3D11_BUFFER_SRV_0 { FirstElement: 0 }, Anonymous2: D3D11_BUFFER_SRV_1 { NumElements: n } };
             d

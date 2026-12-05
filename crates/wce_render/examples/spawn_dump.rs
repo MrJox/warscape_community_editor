@@ -23,6 +23,7 @@ fn main() {
             HMODULE::default(),
             0,
             None,
+            0,
             D3D11_SDK_VERSION as u32,
             Some(&mut dev),
             None,

@@ -230,11 +230,11 @@ unsafe fn output_window(window: *mut SDL_Window) -> HWND {
     {
         use sdl3_sys::properties::SDL_GetPointerProperty;
         // SAFETY: a live window's property set.
-        unsafe { HWND(SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, std::ptr::null_mut())) }
+        unsafe { SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, std::ptr::null_mut()).cast() }
     }
 
     #[cfg(not(windows))]
-    HWND(window.cast())
+    window.cast()
 }
 
 /// The device and swap chain on the chosen adapter. None when D3D11 is not available.
@@ -246,7 +246,7 @@ unsafe fn create_device(window: HWND) -> Option<(IDXGISwapChain, ID3D11Device, I
     let sd = DXGI_SWAP_CHAIN_DESC {
         BufferDesc: DXGI_MODE_DESC { Format: DXGI_FORMAT_R8G8B8A8_UNORM, ..Default::default() },
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-        BufferUsage: DXGI_USAGE(DXGI_USAGE_RENDER_TARGET_OUTPUT),
+        BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
         BufferCount: 2,
         OutputWindow: window,
         Windowed: true.into(),
@@ -277,7 +277,8 @@ unsafe fn create_device(window: HWND) -> Option<(IDXGISwapChain, ID3D11Device, I
             driver,
             HMODULE::default(),
             flags,
-            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            Some([D3D_FEATURE_LEVEL_11_0].as_ptr()),
+            1,
             D3D11_SDK_VERSION as u32,
             Some(&sd),
             Some(&mut swap),
@@ -435,7 +436,7 @@ unsafe fn run_editor(
 
             if let Some((w, h)) = state.resize.take() {
                 // Nothing may hold the back buffer: the context binds it until told not to, and the view's release is deferred without a flush.
-                ctx.OMSetRenderTargets(Some(&[None]), None);
+                ctx.set_render_targets(&[None], None);
                 rtv = None;
                 ctx.Flush();
                 if let Err(error) = swap.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0).ok() {
@@ -464,9 +465,9 @@ unsafe fn run_editor(
             }
 
             let pending = imgui.render(renderer.consumer());
-            ctx.OMSetRenderTargets(Some(&[rtv.clone()]), None);
+            ctx.set_render_targets(&[rtv.clone()], None);
             if let Some(rtv) = &rtv {
-                ctx.ClearRenderTargetView(rtv, &[0.08, 0.08, 0.09, 1.0]);
+                ctx.clear_render_target_view(rtv, [0.08, 0.08, 0.09, 1.0]);
             }
 
             if let Err(e) = renderer.render(pending) {

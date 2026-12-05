@@ -1,4 +1,4 @@
-//! Regenerates src/bindings.rs: `cargo run -p wce_d3d11 --example generate_bindings`. Add what the editor needs to `names`;
+//! Regenerates wce_d3d11's src/bindings.rs: `cargo run -p wce_d3d11_bindgen`. Add what the editor needs to `names`;
 //! windows-bindgen adds what they depend on.
 
 fn main() {
@@ -124,7 +124,7 @@ fn main() {
         "IDXGIFactory4",
         "IDXGIFactory5",
     ];
-    let mut args = vec!["--out", concat!(env!("CARGO_MANIFEST_DIR"), "/src/bindings.rs"), "--flat", "--filter"];
+    let mut args = vec!["--out", concat!(env!("CARGO_MANIFEST_DIR"), "/../wce_d3d11/src/bindings.rs"), "--full", "--filter"];
     args.extend(names);
     windows_bindgen::bindgen(args);
 }

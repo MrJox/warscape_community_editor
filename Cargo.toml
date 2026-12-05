@@ -21,9 +21,9 @@ needless_range_loop = "allow"
 chunks_exact_to_as_chunks = "allow"
 
 [workspace.dependencies]
-windows-core = "0.100"
-windows-link = "0.100"
-windows-bindgen = "0.100"
+windows-core = "0.101"
+windows-link = "0.101"
+windows-bindgen = "0.102"
 
 # rpfm_lib from rpfm's develop branch (ahead of its releases). The path line is for working against a local checkout next to this repo
 # (`../rpfm`) while an rpfm change is not on develop yet.

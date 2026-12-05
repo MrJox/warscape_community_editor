@@ -16,9 +16,9 @@ slots as `fxc_dump`), compiles a helper vertex shader with `D3DCompile` and draw
 reading the pixels back. On Linux this runs on DXVK-native and vkd3d-utils (the same builds as the C++ app).
 
 How: the `windows` crate does not build for Linux (its mandatory `windows-future` dependency is Windows-only), but `windows-core` does.
-`crates/wce_d3d11` holds bindings generated with windows-bindgen for exactly the API the editor uses (`examples/generate_bindings.rs`
-lists it); on Linux they link DXVK-native and vkd3d-utils from `build/_deps/prefix` (`WCE_DEPS_PREFIX`), with an RPATH so DXVK's two
-libraries find each other. COM methods are `extern "system"`, the native ABI on Linux, which DXVK-native and the patched vkd3d use.
+`crates/wce_d3d11` holds bindings generated with windows-bindgen (0.102, `--full`) for exactly the API the editor uses
+(`wce_d3d11_bindgen` lists it); on Linux they link DXVK-native and vkd3d-utils from `build/_deps/prefix` (`WCE_DEPS_PREFIX`), with an
+RPATH so DXVK's two libraries find each other. COM methods are `extern "system"`, the native ABI on Linux, which DXVK-native and the patched vkd3d use.
 
 Layout: a Cargo workspace at the repo root, one crate per layer under `crates/` (same dependency direction as the C++ libs: d3d11/foundation,
 vfs, formats, assets, scene, render, editor, tools, app). The C++ tree was the reference for the differential checks below; with those done

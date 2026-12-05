@@ -48,7 +48,7 @@ fn rows(f: DXGI_FORMAT, h: u32) -> u32 {
 unsafe fn readback(dev: &ID3D11Device, ctx: &ID3D11DeviceContext, srv: Option<&ID3D11ShaderResourceView>) -> String {
     let Some(srv) = srv else { return "nosrv".to_owned() };
     unsafe {
-        let Ok(resource) = srv.GetResource() else { return "unknown".to_owned() };
+        let Ok(resource) = srv.resource() else { return "unknown".to_owned() };
         let mut h = 0xCBF2_9CE4_8422_2325u64;
         if let Ok(t2) = resource.cast::<ID3D11Texture2D>() {
             let mut d = D3D11_TEXTURE2D_DESC::default();
@@ -155,6 +155,7 @@ fn main() {
             HMODULE::default(),
             0,
             None,
+            0,
             D3D11_SDK_VERSION as u32,
             Some(&mut dev),
             None,

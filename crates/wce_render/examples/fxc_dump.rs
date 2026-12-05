@@ -86,12 +86,12 @@ unsafe fn create(dev: &ID3D11Device, ty: u32, code: &[u8]) -> bool {
     // SAFETY: the caller's contract.
     unsafe {
         match ty {
-            0 => dev.CreatePixelShader(code, None, Some(&mut None)).is_ok(),
-            1 => dev.CreateVertexShader(code, None, Some(&mut None)).is_ok(),
-            2 => dev.CreateGeometryShader(code, None, Some(&mut None)).is_ok(),
-            3 => dev.CreateHullShader(code, None, Some(&mut None)).is_ok(),
-            4 => dev.CreateDomainShader(code, None, Some(&mut None)).is_ok(),
-            5 => dev.CreateComputeShader(code, None, Some(&mut None)).is_ok(),
+            0 => dev.create_pixel_shader(code).is_ok(),
+            1 => dev.create_vertex_shader(code).is_ok(),
+            2 => dev.create_geometry_shader(code).is_ok(),
+            3 => dev.create_hull_shader(code).is_ok(),
+            4 => dev.create_domain_shader(code).is_ok(),
+            5 => dev.create_compute_shader(code).is_ok(),
             _ => false,
         }
     }
@@ -161,7 +161,7 @@ unsafe fn shader_row(
         let ty = sd.Version >> 16;
         let created = create(dev, ty, code);
         if let Some(dir) = asm_dir
-            && let Ok(text) = D3DDisassemble(code.as_ptr().cast(), code.len(), 0, PCSTR::null())
+            && let Some(text) = disassemble(code)
         {
             let t = std::slice::from_raw_parts(text.GetBufferPointer().cast::<u8>(), text.GetBufferSize());
             let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
@@ -235,7 +235,8 @@ fn main() {
             D3D_DRIVER_TYPE_HARDWARE,
             HMODULE::default(),
             0,
-            Some(&[D3D_FEATURE_LEVEL_11_0]),
+            Some([D3D_FEATURE_LEVEL_11_0].as_ptr()),
+            1,
             D3D11_SDK_VERSION as u32,
             Some(&mut dev),
             None,
@@ -313,4 +314,16 @@ fn main() {
     // Released before the exit: DXVK may still be compiling the shaders in the background.
     drop(dev);
     std::process::exit(i32::from(failed != 0));
+}
+
+/// D3DDisassemble's text of a shader, or none when it fails.
+///
+/// # Safety
+///
+/// D3DCompiler is loaded.
+unsafe fn disassemble(code: &[u8]) -> Option<ID3D10Blob> {
+    let mut out = None;
+    // SAFETY: the code is a slice (pointer and length from it); the blob is written into a local.
+    unsafe { D3DDisassemble(code.as_ptr().cast(), code.len(), 0, PCSTR::null(), &mut out) }.ok().ok()?;
+    out
 }

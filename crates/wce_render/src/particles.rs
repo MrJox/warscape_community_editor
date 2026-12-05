@@ -160,7 +160,7 @@ impl TextureArrayBuilder {
 
         let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: first.format,
-            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2DARRAY),
+            ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY,
             ..Default::default()
         };
         sd.Anonymous.Texture2DArray.MipLevels = mips;
@@ -915,11 +915,11 @@ impl ParticleSystem {
             let Ok(tex) = dev.create_texture_2d(&td, None) else { return t };
             let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: fmt, ..Default::default() };
             if slices > 1 {
-                sd.ViewDimension = D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2DARRAY);
+                sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
                 sd.Anonymous.Texture2DArray.MipLevels = 1;
                 sd.Anonymous.Texture2DArray.ArraySize = slices;
             } else {
-                sd.ViewDimension = D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2D);
+                sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
                 sd.Anonymous.Texture2D.MipLevels = 1;
             }
 
@@ -960,11 +960,8 @@ impl ParticleSystem {
             MiscFlags: 0,
         };
 
-        let mut vd = D3D11_SHADER_RESOURCE_VIEW_DESC {
-            Format: td.Format,
-            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2DARRAY),
-            ..Default::default()
-        };
+        let mut vd =
+            D3D11_SHADER_RESOURCE_VIEW_DESC { Format: td.Format, ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY, ..Default::default() };
         vd.Anonymous.Texture2DArray.MipLevels = 1;
         vd.Anonymous.Texture2DArray.ArraySize = 1;
         self.flat_normal_srv = dev
@@ -1861,11 +1858,8 @@ impl ParticleSystem {
             MiscFlags: 0,
         };
 
-        let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
-            Format: td.Format,
-            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2DARRAY),
-            ..Default::default()
-        };
+        let mut sd =
+            D3D11_SHADER_RESOURCE_VIEW_DESC { Format: td.Format, ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY, ..Default::default() };
         sd.Anonymous.Texture2DArray.MipLevels = 1;
         sd.Anonymous.Texture2DArray.ArraySize = layers as u32;
         self.curves_srv =
