@@ -461,9 +461,19 @@ pub fn bank(bytes: &[u8], joints: &[PieceEnd]) -> (Vec<Vec<[f32; 2]>>, Vec<[f32;
     let (walk, along) = (walk_between(a, b), along_between(a, b));
     let mut rings = vec![];
     let mut bins = [f32::MAX; BANK_PROFILE_BINS];
+    // How far behind the walk a point is (x / z, towards the inside of the wall): from the farther of the joints' lines (a kink's
+    // halves are shifted across the wall).
+    let behind =
+        |c: [f32; 2]| [a, b].iter().map(|j| (c[0] - j.at[0]) * -j.side[0] + (c[1] - j.at[2]) * -j.side[1]).fold(f32::MIN, f32::max);
     for piece in v.pieces() {
         for r in platforms_of(level0(piece)).map(corners).filter(|r| r.len() >= 3) {
             if r.iter().all(|q| q[1] >= walk(*q) + walk_ground(a, b) - 1.0) {
+                continue;
+            }
+
+            // Behind the walk: a step's walk climbs in flats and ramps, under the line between its joints' walks in places.
+            let n = r.len() as f32;
+            if behind([r.iter().map(|q| q[0]).sum::<f32>() / n, r.iter().map(|q| q[2]).sum::<f32>() / n]) < BANK_BEHIND {
                 continue;
             }
 
@@ -501,6 +511,10 @@ fn profile_of(bins: &[f32; BANK_PROFILE_BINS]) -> Vec<[f32; 2]> {
         .map(|(k, v)| [(k as f32 + 0.5) / BANK_PROFILE_BINS as f32, v.max(0.0)])
         .collect()
 }
+
+/// How far behind its joints' line (towards the inside of the wall) a platform's middle must be to be the bank's (model units: the
+/// walk's middle is at about 0, the bank's first strips at 2.4).
+const BANK_BEHIND: f32 = 1.5;
 
 /// How much higher than its lowest a bank's back edge may be elsewhere along the piece (model units; barbarian's step: 1.9).
 const BANK_SPREAD: f32 = 2.5;
@@ -628,7 +642,13 @@ pub fn bank_from_mesh(piece: &mut KitPiece, mesh: &[u8]) {
     let along = along_between(a, b);
     // The mesh past the platforms, behind them (where it overhangs them: the bank's back edge), not over them nor beside them (a
     // kink's palisade crosses the piece by its bank).
-    let inner = [-a.side[0], -a.side[1]];
+    // The inside of the wall there: from the first joint's to the second's along the piece (a curve turns it).
+    let inner = |q: [f32; 2]| {
+        let t = along([q[0], 0.0, q[1]]);
+        let v = [-(a.side[0] + (b.side[0] - a.side[0]) * t), -(a.side[1] + (b.side[1] - a.side[1]) * t)];
+        let l = v[0].hypot(v[1]).max(1e-6);
+        [v[0] / l, v[1] / l]
+    };
     let past = |q: [f32; 2]| {
         if piece.bank.iter().any(|r| inside_f32(q, r)) {
             return false;
@@ -641,7 +661,8 @@ pub fn bank_from_mesh(piece: &mut KitPiece, mesh: &[u8]) {
             .min_by(|x, y| x.1.total_cmp(&y.1));
         let Some((c, d)) = c else { return false };
         let o = [q[0] - c[0], q[1] - c[1]];
-        d > BANK_MESH_ON && d <= BANK_MESH_REACH && o[0] * inner[0] + o[1] * inner[1] >= BANK_MESH_BEHIND * d
+        let i = inner(q);
+        d > BANK_MESH_ON && d <= BANK_MESH_REACH && o[0] * i[0] + o[1] * i[1] >= BANK_MESH_BEHIND * d
     };
     // The overhang's vertices (x, z, how far along, how high over the ground), and its lowest per fine stretch.
     let mut past_v = vec![];
