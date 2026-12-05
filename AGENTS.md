@@ -6,7 +6,7 @@ Use RPFM to read game and mod data from packs. Use only the game's shaders. Keep
 
 For Total War development and modding in Claude Code, it is recommended to install the [Attila Modding Marketplace](https://github.com/MrJox/attila-modding-marketplace).
 
-Build with `cargo build -p wce_app` (on Linux, run the CMake configure step from the README once first: it builds DXVK-native and vkd3d-utils). Run tests on demand with `cargo test --workspace`; do not run tests after every change. Leave routine test runs to a human, or run them occasionally after major changes. The gates are Cargo examples (`scripts/gates.sh` runs them). Launch with `cargo run -p wce_app`, or use VS Code's WCE launch configuration. Claude Code skills: `build` (build/test/commit with filtered output) and `scripted-run` (unattended `wce --script` runs).
+Build with `cargo build -p wce_app` (on Linux, run the CMake configure step from the README once first: it builds DXVK-native and vkd3d-utils). Run tests on demand with `cargo test --workspace`; do not run tests after every change. Leave routine test runs to a human, or run them occasionally after major changes. The gates are Cargo examples (`scripts/gates.sh` runs them). Launch with `cargo run -p wce_app`, or use VS Code's WCE launch configuration. Claude Code skills: `build` (build/test/commit with filtered output) and `scripted-run` (unattended `wce --script` runs). The project enables Claude Code's `rust-analyzer-lsp` plugin (`.claude/settings.json`) for go-to-definition, references and call hierarchy; it needs the binary on each machine: `rustup component add rust-analyzer`.
 
 Use "grill me" technique when a feature implementation request is submitted.
 
