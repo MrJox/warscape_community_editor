@@ -84,6 +84,22 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "save_to_pack_dialog",
+        "save_to_pack_dialog",
+        "open File > Export > To mod pack's dialog for the open tile (pack_export.rs)",
+        |e, _| {
+            if document(e).is_none() {
+                return no_tile();
+            }
+
+            with_tile(e, |t, e| {
+                t.open_pack_dialog(e);
+                ok("")
+            })
+        },
+    );
+
+    c.add(
         "tile_in_tile_maps",
         "tile_in_tile_maps",
         "the tile maps of the mounted packs that place any variation of the open tile (tile_maps.rs: custom battle maps left out); none: To mod pack gives it a custom battle map",
@@ -125,13 +141,26 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "save_to_pack", "save_to_pack <mod pack> [--variations a,b]",
-        "save the open tile, then write it as an exported tile with the tile database's files into the mod pack (created if missing; the pack's files of the tile's folder replaced); a combined project's variations ticked in the menu, or those of --variations",
+        "save_to_pack", "save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--name <name, to the next --option>]]",
+        "save the open tile, then write it as an exported tile into the mod pack (created if missing; the pack's files of the tile's folder replaced): with the tile database's files, or with --map a custom battle map of it (pack_export.rs: terrain/battles/<key>/, the tile's entry as XML, no tile_database.bin); a combined project's variations ticked in the menu, or those of --variations",
         |e, a| {
             let (a, only) = variations_arg(a);
-            let Some(pack) = a.first() else { return fail("usage: save_to_pack <mod pack> [--variations a,b]") };
-            let pack = PathBuf::from(pack);
-            with_tile(e, |t, e| t.save_to_pack(e, &pack, only.as_deref()).map_or_else(fail, ok))
+            let usage = "usage: save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--name <name>]]";
+            let Some(pack) = a.first().filter(|p| !p.starts_with("--")) else { return fail(usage) };
+            let value = |flag: &str| a.iter().position(|x| x == flag).and_then(|i| a.get(i + 1)).filter(|v| !v.starts_with("--")).cloned();
+            let name = a.iter().position(|x| x == "--name").map(|i| a[i + 1..].iter().take_while(|w| !w.starts_with("--")).cloned().collect::<Vec<_>>().join(" "));
+            let export = match value("--map") {
+                None if a.iter().any(|x| x == "--map") => return fail(usage),
+                None => crate::pack_export::PackExport { pack: pack.clone(), map: Some(false), ..Default::default() },
+                Some(key) => crate::pack_export::PackExport {
+                    pack: pack.clone(),
+                    map: Some(true),
+                    key,
+                    map_type: value("--type").unwrap_or_else(|| "land".to_owned()),
+                    name: name.unwrap_or_default(),
+                },
+            };
+            with_tile(e, |t, e| t.save_to_pack_export(e, &export, &[], only.as_deref()).map_or_else(fail, ok))
         },
     );
 

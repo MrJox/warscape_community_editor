@@ -30,7 +30,8 @@ fn main() -> ExitCode {
     let db = TileDatabase::load(&raw.join("terrain/tiles/battle/_tile_database")).expect("tile database");
     let tile = db.tile_from_entry(&TileEntry::load(Path::new(entry)).expect("entry"));
     let env = std::fs::read(raw.join("warscape_asset_variation_db/environment_map.xml")).unwrap_or_default();
-    let m = CustomMap { db: &db, tile, variation, climate: Some(climate), environment_map: &env };
+    // TEd's maps have the sea at 0 m.
+    let m = CustomMap { db: &db, tile, variation, climate: Some(climate), environment_map: &env, sea: true };
     let (files, messages) = build(&m).unwrap_or_else(|e| panic!("{e}"));
     for msg in &messages {
         println!("fill: {msg}");

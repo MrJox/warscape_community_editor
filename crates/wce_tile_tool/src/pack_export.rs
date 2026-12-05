@@ -1,0 +1,568 @@
+//! File > Export > To mod pack's dialog, and the custom battle map a tile in no tile map gets with it (docs/re/custom_battle_maps.md,
+//! "Summary: a map that loads and plays", seen in game 2026-12-05).
+//!
+//! The dialog: the pack (kept per tile, `[games.<id>.tools.tile] pack_exports`), and for a tile in no tile map of the mounted packs
+//! (`tile_maps.rs`, scanned on a thread when the dialog opens, kept for the mount; the dialog's checkbox overrides it) its custom battle
+//! map: the key (its folder's name), its name in the list, its type. A tile in a tile map is written as before: the tile and the
+//! `tile_database.bin`.
+//!
+//! With a custom battle map the pack gets, besides the tile's compiled files:
+//! - the tile's entry as XML, `terrain/tiles/battle/_ak_bf_tile_database/tiles/<the entry's file name>` (the game loads that folder's
+//!   entries into its tile database, `FUN_11902ff0`), and **no** `tile_database.bin`: an earlier export's is taken out (the dialog warns:
+//!   the database changes of tiles exported with it are lost in this pack);
+//! - per exported variation `terrain/battles/<key>/`: `map_info.xml` and the built map of `wce_terrain_io::attila::custom_map` (the tile
+//!   at the centre, every other cell empty; its sea at 0 m when the tile has one, `Tile::has_sea`), replaced whole on every export;
+//! - out: the first trial's `battles_tables` rows and loc (`db/battles_tables/wce_tile_*`, `text/db/wce_tile_*.loc`, whose keys hide a
+//!   map of the same name), and the maps an earlier export of the tile wrote into the pack under another key.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Cursor;
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::channel;
+
+use rpfm_lib::files::db::DB;
+use rpfm_lib::files::{Decodeable, DecodeableExtraData};
+use rpfm_lib::schema::Schema;
+use serde::{Deserialize, Serialize};
+use wce_editor::editor::Editor;
+use wce_editor::steam_detect::file_dialog;
+use wce_editor::{gui, icons, theme};
+use wce_editor_core::document::Document;
+use wce_foundation::log;
+use wce_terrain_io::attila::custom_map::{self, CustomMap};
+use wce_tile::battle_map::tile_db::{Tile, TileDatabase};
+use wce_tile_editor::tile_document::TileDocument;
+use wce_vfs::GameProfile;
+use wce_vfs::files::Files;
+
+use crate::settings::{SETTINGS_ID, TileSettings};
+use crate::tile_maps::TileMaps;
+use crate::tool::{TileTool, document, document_id};
+
+/// The map types `map_info.xml` takes (the game drops a map of any other), and what the dialog says of each.
+pub const MAP_TYPES: [(&str, &str); 3] = [
+    ("land", "A land battle (seen in game)"),
+    ("siege", "A siege: the defender holds the settlement (not tried in game yet)"),
+    ("naval", "A naval battle (not tried in game yet)"),
+];
+
+/// The team sizes the maps offer (TEd's custom battle maps have 4 a side).
+const TEAM_SIZE: u32 = 4;
+
+/// The tile database the export writes for a tile in a tile map, which a pack with a custom battle map must not have.
+pub const TILE_DATABASE_BIN: &str = "terrain/tiles/battle/tile_database.bin";
+
+/// The folder of the tile entries the game adds to its tile database.
+const ENTRIES: &str = "terrain/tiles/battle/_ak_bf_tile_database/tiles";
+
+/// A tile's To mod pack, kept per tile by its folder (`Document::source_key`).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PackExport {
+    /// The mod pack.
+    pub pack: String,
+
+    /// Whether the tile gets a custom battle map; `None`: when it is in no tile map of the mounted packs.
+    pub map: Option<bool>,
+
+    /// The map's folder name (`terrain/battles/<key>/`); a combined project's other variations get `<key>_<variation>`.
+    pub key: String,
+
+    /// `map_info.xml`'s type ([`MAP_TYPES`]).
+    pub map_type: String,
+
+    /// The map's name in the custom battle list; empty: the key.
+    pub name: String,
+}
+
+/// `map_info.xml`'s type of a kept value (another: `land`).
+pub fn map_type(t: &str) -> &'static str {
+    MAP_TYPES.iter().map(|(k, _)| *k).find(|k| k.eq_ignore_ascii_case(t.trim())).unwrap_or("land")
+}
+
+/// `s` as a part of a key: letters, digits and `_`.
+pub fn key_part(s: &str) -> String {
+    s.trim().chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect()
+}
+
+/// A battle map's folder in the pack.
+pub fn map_folder(key: &str) -> String {
+    format!("terrain/battles/{key}")
+}
+
+/// The variation of a tile's variation folder (its last folder).
+fn variation_of(folder: &str) -> &str {
+    folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default()
+}
+
+/// One custom battle map: its key, type, the tile's variation folder in the pack and its name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MapRow {
+    pub key: String,
+    pub map_type: &'static str,
+    pub folder: String,
+    pub name: String,
+}
+
+/// The maps of an export's variation folders: the first takes the key and the name, the others `<key>_<variation>` and
+/// `<name> (<variation>)`.
+pub fn map_rows(export: &PackExport, folders: &[String]) -> Vec<MapRow> {
+    let key = export.key.trim();
+    let name = if export.name.trim().is_empty() { key } else { export.name.trim() };
+    folders
+        .iter()
+        .enumerate()
+        .map(|(i, folder)| {
+            let variation = variation_of(folder);
+            let (key, name) = if i == 0 {
+                (key.to_owned(), name.to_owned())
+            } else {
+                (format!("{key}_{}", key_part(variation)), format!("{name} ({variation})"))
+            };
+            MapRow { key, map_type: map_type(&export.map_type), folder: folder.clone(), name }
+        })
+        .collect()
+}
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// A map's `map_info.xml`, in the form of TEd's custom battle maps.
+pub fn map_info_xml(row: &MapRow) -> String {
+    format!(
+        "<map_info>\n    <display_name>{}</display_name>\n    <description>{}</description>\n    <author></author>\n    <type>{}</type>\n    \
+         <team_size_1>{TEAM_SIZE}</team_size_1>\n    <team_size_2>{TEAM_SIZE}</team_size_2>\n    <defender_funds_ratio>1</defender_funds_ratio>\n    \
+         <historical>0</historical>\n    <large_settlement>0</large_settlement>\n    <has_15m_walls>0</has_15m_walls>\n</map_info>\n",
+        esc(&row.name),
+        esc(&format!("The tile {}, exported by the Warscape Community Editor.", row.folder)),
+        row.map_type,
+    )
+}
+
+/// Whether a pack's file is one the first trial of this export wrote (a `battles_tables` row and its loc, which hide a map of the same
+/// key). `path`: normalized.
+pub fn legacy_battle_file(path: &str) -> bool {
+    path.starts_with("db/battles_tables/wce_tile_") || (path.starts_with("text/db/wce_tile_") && path.ends_with(".loc"))
+}
+
+/// The keys of the loaded `battles_tables` rows (lower case), but the trial's: a map of one of these keys is not added by the game.
+pub fn battle_row_keys(files: &dyn Files, schema: &Schema) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for path in files.list("db/battles_tables/", "") {
+        if legacy_battle_file(&wce_vfs::normalize(&path)) {
+            continue;
+        }
+
+        let Ok(bytes) = files.read(&path) else { continue };
+        let mut extra = DecodeableExtraData::default();
+        extra.set_schema(Some(schema));
+        extra.set_table_name(Some("battles_tables"));
+        let Ok(db) = DB::decode(&mut Cursor::new(&bytes), &Some(extra)) else { continue };
+        let Some(i) = db.definition().fields_processed().iter().position(|f| f.name() == "key") else { continue };
+        keys.extend(db.data().iter().filter_map(|r| r.get(i).map(|c| c.data_to_string().to_lowercase())));
+    }
+
+    keys
+}
+
+/// The maps an earlier export of the tile (`kept`) wrote into the same pack under another key: taken out with the new export.
+pub fn gone_maps(kept: Option<&PackExport>, now: &PackExport, variations: &[String]) -> Vec<String> {
+    let Some(k) = kept.filter(|k| k.pack.trim() == now.pack.trim() && !k.key.trim().is_empty()) else { return vec![] };
+    if k.key.trim() == now.key.trim() {
+        return vec![];
+    }
+
+    let mut out = vec![k.key.trim().to_owned()];
+    out.extend(variations.iter().map(|v| format!("{}_{}", k.key.trim(), key_part(v))));
+    out
+}
+
+/// What the maps are built from: the tile as the battle tile database reads its entry and the database's sets and climates, the climate
+/// the editor draws it in, the kit's `environment_map.xml`, whether it has a sea, and its entry file (name, bytes).
+pub struct MapInputs {
+    pub db: Arc<TileDatabase>,
+    pub tile: Tile,
+    pub climate: String,
+    pub environment_map: Vec<u8>,
+    pub sea: bool,
+    pub entry: (String, Vec<u8>),
+}
+
+/// The files of the maps of `rows` and the tile's entry, and the paths they replace.
+///
+/// # Errors
+///
+/// A map can't be built (`custom_map::build`).
+pub fn map_files(rows: &[MapRow], inputs: &MapInputs) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let mut files = vec![(format!("{ENTRIES}/{}", inputs.entry.0), inputs.entry.1.clone())];
+    for row in rows {
+        let climate = (!inputs.climate.is_empty()).then_some(inputs.climate.as_str());
+        let (built, messages) = custom_map::build(&CustomMap {
+            db: &inputs.db,
+            tile: inputs.tile.clone(),
+            variation: variation_of(&row.folder),
+            climate,
+            environment_map: &inputs.environment_map,
+            sea: inputs.sea,
+        })
+        .map_err(|m| format!("map {}: {m}", row.key))?;
+        let dir = map_folder(&row.key);
+        for m in messages {
+            log::info(format!("{dir}: {m}"));
+        }
+
+        files.push((format!("{dir}/map_info.xml"), map_info_xml(row).into_bytes()));
+        files.extend(built.into_iter().map(|(name, bytes)| (format!("{dir}/{name}"), bytes)));
+    }
+
+    Ok(files)
+}
+
+/// Puts the maps and the entry into the pack: the maps' folders and `gone`'s replaced whole, the `tile_database.bin` and the trial's rows
+/// taken out (module doc).
+///
+/// # Errors
+///
+/// A map can't be built, or the pack can't be written.
+pub fn write_maps(game: &GameProfile, pack: &Path, rows: &[MapRow], inputs: &MapInputs, gone: &[String]) -> Result<(), String> {
+    let files = map_files(rows, inputs)?;
+    let mut replace: Vec<String> = rows.iter().map(|r| map_folder(&r.key)).chain(gone.iter().map(|k| map_folder(k))).collect();
+    replace.sort();
+    replace.dedup();
+    let replace: Vec<&str> = replace.iter().map(String::as_str).collect();
+    wce_vfs::mod_pack::write_files_removing(game, pack, &replace, &|p| p == TILE_DATABASE_BIN || legacy_battle_file(p), &files)
+}
+
+/// The dialog's state while it is open.
+pub(crate) struct PackDialog {
+    /// The open tile's key in the settings, its values, those kept before (their maps go when the key changed), the tile's location and
+    /// variations.
+    tile: String,
+    values: PackExport,
+    kept: Option<PackExport>,
+    location: String,
+    variations: Vec<String>,
+
+    /// The loaded `battles_tables` keys (lower case): a map of one of them would not be added. Empty without rpfm's schema.
+    row_keys: BTreeSet<String>,
+
+    /// Whether the pack has a `tile_database.bin`, for the pack path it was read for.
+    bin: Option<(String, bool)>,
+}
+
+impl TileTool {
+    /// The tile maps of the mounted packs (`tile_maps.rs`), when scanned for this mount; else starts the scan on a thread.
+    pub(crate) fn tile_maps_for(&mut self, e: &Editor) -> Option<Arc<TileMaps>> {
+        let files = e.files()?;
+        let mount = files.mount_id();
+        if let Some(m) = self.tile_maps.as_ref().filter(|m| m.mount == mount) {
+            return Some(m.clone());
+        }
+
+        if let Some((for_mount, rx)) = &self.tile_maps_job
+            && *for_mount == mount
+        {
+            if let Ok(m) = rx.try_recv() {
+                for (f, why) in &m.unreadable {
+                    log::warn(format!("tile maps: {f} could not be read: {why}"));
+                }
+
+                let m = Arc::new(m);
+                self.tile_maps = Some(m.clone());
+                self.tile_maps_job = None;
+                return Some(m);
+            }
+
+            return None;
+        }
+
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::tile_maps::scan(files.as_ref()));
+        });
+        self.tile_maps_job = Some((mount, rx));
+        None
+    }
+
+    /// What the open tile's custom battle maps are built from (`MapInputs`): its entry as the battle tile database reads it, with the
+    /// database's sets and climates (the Map context's: the projects', the kits' and the packs'), the climate the editor draws it in, the
+    /// first kit's `environment_map.xml`, `has_sea`, its entry file.
+    ///
+    /// # Errors
+    ///
+    /// No tile, no database entry or entry file, no tile database, or a game without kit tiles.
+    pub(crate) fn map_inputs(&mut self, e: &mut Editor) -> Result<MapInputs, String> {
+        if !e.game().features.kit_tiles {
+            return Err(format!("{}: a custom battle map is made for a game whose kit has battle tiles", e.game().display_name));
+        }
+
+        self.prepare_neighbours(e);
+        let id = document_id(e).ok_or("no tile is open")?;
+        let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
+        let raw = self.context.raw_of(d).ok_or("the tile is not in an assembly kit layout: no tile database")?;
+        let entry = d.project().entry.clone().ok_or("the tile has no database entry")?;
+        let name = entry.file().file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("the tile's entry has no file name")?;
+        let climate = d.tile().terrain_look().climate.clone();
+        let sea = d.tile().has_sea();
+        let db = crate::context_panel::database(&mut self.context, &raw)?;
+        let tile = db.tile_from_entry(&entry);
+        let environment_map = self
+            .kit_roots(e)
+            .iter()
+            .find_map(|r| std::fs::read(r.join("warscape_asset_variation_db/environment_map.xml")).ok())
+            .unwrap_or_else(|| {
+                log::warn("to mod pack: no kit has warscape_asset_variation_db/environment_map.xml: the map's climates list no weather");
+                vec![]
+            });
+        Ok(MapInputs { db, tile, climate, environment_map, sea, entry: (name, entry.save()) })
+    }
+
+    /// The open tile's To mod pack values: those kept for it, else the game's last pack, a key and name from the tile's name (its
+    /// location's last folder), `land`, the map by the tile maps.
+    fn pack_export_values(e: &mut Editor) -> Option<(String, PackExport, Option<PackExport>)> {
+        let doc = document(e)?;
+        let key = doc.source_key();
+        let location = doc.project().info.location.replace('\\', "/");
+        let name = location.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
+        let kept = e.tool_settings::<TileSettings>(SETTINGS_ID).pack_exports.get(&key).cloned();
+        let values = kept.clone().unwrap_or_else(|| PackExport {
+            pack: Self::default_mod_pack(e).display().to_string(),
+            map: None,
+            key: format!("wce_{}", key_part(&name.to_lowercase())),
+            map_type: "land".to_owned(),
+            name,
+        });
+        Some((key, values, kept))
+    }
+
+    /// Opens the dialog for the open tile, and starts the tile maps' scan when it is not there.
+    pub(crate) fn open_pack_dialog(&mut self, e: &mut Editor) {
+        let Some((tile, values, kept)) = Self::pack_export_values(e) else { return };
+        let Some(d) = document(e) else { return };
+        let location = d.project().info.location.clone();
+        let variations = d.tile().variations().to_vec();
+        let row_keys = e
+            .files()
+            .zip(crate::tool::walls_schema(e).ok())
+            .map(|(files, schema)| battle_row_keys(files.as_ref(), &schema))
+            .unwrap_or_default();
+        let _ = self.tile_maps_for(e);
+        self.pack_dialog = Some(PackDialog { tile, values, kept, location, variations, row_keys, bin: None });
+        self.pack_dialog_open = true;
+    }
+
+    pub(crate) fn draw_pack_dialog(&mut self, e: &mut Editor) {
+        const TITLE: &str = "Export to mod pack";
+        const WIDTH: f32 = 440.0;
+        if std::mem::take(&mut self.pack_dialog_open) {
+            gui::open_popup(TITLE);
+        }
+
+        if !gui::begin_popup_modal(TITLE, None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+            return;
+        }
+
+        let Some(mut d) = self.pack_dialog.take() else {
+            gui::close_current_popup();
+            gui::end_popup();
+            return;
+        };
+
+        // The pack.
+        gui::text("Mod pack");
+        gui::set_next_item_width(WIDTH);
+        gui::input_text("##pack_export_pack", Some("the .pack file"), &mut d.values.pack, 1024, 0);
+        gui::same_line();
+        if gui::button(&format!("{}  Browse##pack_export", icons::FOLDER_OPEN))
+            && let Some(p) = file_dialog(true, Path::new(&d.values.pack), &[("Mod pack".to_owned(), "*.pack".to_owned())])
+        {
+            d.values.pack = p.display().to_string();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "The pack the tile goes into (created if missing; the pack's files of the tile's folder are replaced). Kept for this tile.",
+            );
+        }
+
+        // The map: by the tile maps, unless ticked or cleared here.
+        gui::spacing();
+        let maps = self.tile_maps_for(e);
+        let placed = maps.as_ref().map(|m| m.maps_of(&d.location));
+        let by_scan = placed.as_ref().map(BTreeMap::is_empty);
+        let mut map = d.values.map.or(by_scan).unwrap_or(false);
+        gui::begin_disabled(d.values.map.is_none() && by_scan.is_none());
+        if gui::checkbox("Custom battle map##pack_export", &mut map) {
+            d.values.map = Some(map);
+        }
+
+        gui::end_disabled();
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(
+                "A map of the tile in the game's custom battle list (terrain/battles/<key>/: the tile at the centre, as TEd's custom battle maps). By default for a tile in no tile map of the loaded packs; a tile in one is fought on where the map has it.",
+            );
+        }
+
+        match &placed {
+            None => gui::text_colored(theme::dim(), "Looking for the tile in the packs' tile maps..."),
+            Some(p) if p.is_empty() => gui::text_colored(theme::dim(), "The tile is in no tile map of the loaded packs."),
+            Some(p) => {
+                let list = p.iter().map(|(m, v)| format!("{} ({})", m.rsplit('/').next().unwrap_or(m), v.join(", "))).collect::<Vec<_>>();
+                gui::push_text_wrap_pos(WIDTH + 80.0);
+                gui::text_colored(theme::dim(), &format!("The tile is in the tile map(s): {}.", list.join("; ")));
+                gui::pop_text_wrap_pos();
+            }
+        }
+
+        if d.values.map.is_some() && by_scan.is_some_and(|b| b != map) {
+            gui::same_line();
+            if gui::small_button("Reset##pack_export_map") {
+                d.values.map = None;
+            }
+        }
+
+        let key = d.values.key.trim().to_owned();
+        let bad_key = map && (key.is_empty() || key_part(&key) != key || d.row_keys.contains(&key.to_lowercase()));
+        if map {
+            gui::set_next_item_width(WIDTH);
+            gui::input_text("Key##pack_export", Some("the map's folder"), &mut d.values.key, 256, 0);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The map's folder in the pack (terrain/battles/<this>/). Kept for this tile.");
+            }
+
+            if key.is_empty() || key_part(&key) != key {
+                gui::text_colored(theme::warning(), "A map's folder name has letters, digits and _ only.");
+            } else if d.row_keys.contains(&key.to_lowercase()) {
+                gui::text_colored(theme::error(), "A battles table row has this key: the game would not add the map. Choose another.");
+            }
+
+            gui::set_next_item_width(WIDTH);
+            gui::input_text("Name##pack_export", Some("the key"), &mut d.values.name, 256, 0);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The map's name in the game's custom battle list (map_info.xml's display_name).");
+            }
+
+            gui::set_next_item_width(WIDTH);
+            let shown = map_type(&d.values.map_type);
+            if gui::begin_combo("Type##pack_export", shown) {
+                for (t, what) in MAP_TYPES {
+                    if gui::selectable(&format!("{t}##pack_export_type"), shown == t, 0) {
+                        d.values.map_type = t.to_owned();
+                    }
+
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip(what);
+                    }
+                }
+
+                gui::end_combo();
+            }
+
+            if shown != "land" {
+                gui::text_colored(theme::warning(), "Only land maps of this form have been tried in game.");
+            }
+
+            if d.variations.len() > 1 {
+                gui::text_colored(theme::dim(), "A combined project: each other exported variation gets <key>_<variation>.");
+            }
+
+            // The pack's tile_database.bin goes (the form that plays has none).
+            let pack = d.values.pack.trim().to_owned();
+            if d.bin.as_ref().is_none_or(|(p, _)| *p != pack) {
+                let has = Path::new(&pack).is_file()
+                    && wce_vfs::mod_pack::files_in(e.game(), Path::new(&pack)).is_ok_and(|f| f.iter().any(|p| p == TILE_DATABASE_BIN));
+                d.bin = Some((pack, has));
+            }
+
+            if d.bin.as_ref().is_some_and(|(_, has)| *has) {
+                gui::push_text_wrap_pos(WIDTH + 80.0);
+                gui::text_colored(
+                    theme::warning(),
+                    &format!(
+                        "{}  The pack has a tile_database.bin (from exports of tiles in tile maps): it is taken out, and those tiles' database changes in this pack are lost.",
+                        icons::TRIANGLE_ALERT
+                    ),
+                );
+                gui::pop_text_wrap_pos();
+            }
+        }
+
+        gui::separator();
+        gui::begin_disabled(d.values.pack.trim().is_empty() || bad_key || (d.values.map.is_none() && by_scan.is_none()));
+        let export = gui::button(&format!("{}  Export", icons::PACKAGE));
+        gui::end_disabled();
+        gui::same_line();
+        let cancel = gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, true);
+        if export {
+            d.values.pack = d.values.pack.trim().to_owned();
+            d.values.key = key;
+            let kept = d.values.clone();
+            e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| {
+                s.pack_exports.insert(d.tile.clone(), kept.clone());
+            });
+            // What is exported: the map resolved.
+            let values = PackExport { map: Some(map), ..d.values.clone() };
+            let gone = if map { gone_maps(d.kept.as_ref(), &values, &d.variations) } else { vec![] };
+            if !self.terrain_blocked(e, crate::terrain_prompt::Then::Pack(values.clone(), gone.clone())) {
+                let msg = self.save_to_pack_export(e, &values, &gone, None).unwrap_or_else(|m| format!("export failed: {m}"));
+                e.status(&msg, false);
+            }
+        }
+
+        if export || cancel {
+            gui::close_current_popup();
+        } else {
+            self.pack_dialog = Some(d);
+        }
+
+        gui::end_popup();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn export(key: &str, name: &str, t: &str) -> PackExport {
+        PackExport { pack: "x.pack".into(), map: Some(true), key: key.into(), map_type: t.into(), name: name.into() }
+    }
+
+    #[test]
+    fn maps_per_variation() {
+        let folders = ["terrain/tiles/battle/_ak/hill/aa".to_owned(), "terrain/tiles/battle/_ak/hill/b-2".to_owned()];
+        let rows = map_rows(&export("wce_hill", "Hill", "siege"), &folders);
+        assert_eq!(rows.len(), 2);
+        assert_eq!((rows[0].key.as_str(), rows[0].name.as_str(), rows[0].map_type), ("wce_hill", "Hill", "siege"));
+        assert_eq!((rows[1].key.as_str(), rows[1].name.as_str()), ("wce_hill_b_2", "Hill (b-2)"));
+        assert_eq!(map_rows(&export("k", "", "classic"), &folders[..1])[0].name, "k");
+        assert_eq!(map_rows(&export("k", "", "classic"), &folders[..1])[0].map_type, "land");
+    }
+
+    #[test]
+    fn map_info_reads_as_teds() {
+        let row = MapRow { key: "k".into(), map_type: "siege", folder: "terrain/tiles/battle/a/b/c".into(), name: "A & B".into() };
+        let x = map_info_xml(&row);
+        assert!(x.contains("<display_name>A &amp; B</display_name>") && x.contains("<type>siege</type>"));
+        assert!(x.contains("<team_size_1>4</team_size_1>"));
+    }
+
+    #[test]
+    fn legacy_rows_are_the_trials_only() {
+        assert!(legacy_battle_file("db/battles_tables/wce_tile_battle_assembly_kit_x_battlefield"));
+        assert!(legacy_battle_file("text/db/wce_tile_battle_assembly_kit_x_battlefield.loc"));
+        assert!(!legacy_battle_file("db/battles_tables/battles"));
+        assert!(!legacy_battle_file("text/db/wce_tile_notes.txt"));
+    }
+
+    #[test]
+    fn a_changed_key_takes_the_old_maps_out() {
+        let kept = export("old", "", "land");
+        assert_eq!(gone_maps(Some(&kept), &export("new", "", "land"), &["aa".into()]), ["old", "old_aa"]);
+        assert!(gone_maps(Some(&kept), &export("old", "", "land"), &[]).is_empty());
+        let mut elsewhere = export("new", "", "land");
+        elsewhere.pack = "y.pack".into();
+        assert!(gone_maps(Some(&kept), &elsewhere, &[]).is_empty());
+    }
+}

@@ -19,6 +19,18 @@ pub fn write_file(game: &GameProfile, pack_path: &Path, inside: &str, data: &[u8
     write_files(game, pack_path, &[], &[(inside.to_owned(), data.to_vec())])
 }
 
+/// The files of a mod pack of `game` (paths normalized), read without their contents.
+///
+/// # Errors
+///
+/// rpfm doesn't know the game, or the pack can't be read.
+pub fn files_in(game: &GameProfile, pack_path: &Path) -> Result<Vec<String>, String> {
+    let games = SupportedGames::default();
+    let info = games.game(game.key).ok_or_else(|| format!("rpfm does not know {}", game.key))?;
+    let pack = Pack::read_and_merge(std::slice::from_ref(&pack_path.to_path_buf()), info, true, false, false).map_err(|e| e.to_string())?;
+    Ok(pack.files().keys().map(|p| crate::normalize(p)).collect())
+}
+
 /// Puts files into a mod pack of `game` (paths inside the pack, `/` separated), creating the pack if it does not exist; first the
 /// pack's files below each of `replace` (folders) go, so that what the files replace leaves nothing behind.
 ///
@@ -26,6 +38,21 @@ pub fn write_file(game: &GameProfile, pack_path: &Path, inside: &str, data: &[u8
 ///
 /// rpfm doesn't know the game, or the pack can't be read or written.
 pub fn write_files(game: &GameProfile, pack_path: &Path, replace: &[&str], files: &[(String, Vec<u8>)]) -> Result<(), String> {
+    write_files_removing(game, pack_path, replace, &|_| false, files)
+}
+
+/// [`write_files`], also taking out the pack's files for which `remove` (given the path, normalized) is true.
+///
+/// # Errors
+///
+/// As [`write_files`].
+pub fn write_files_removing(
+    game: &GameProfile,
+    pack_path: &Path,
+    replace: &[&str],
+    remove: &dyn Fn(&str) -> bool,
+    files: &[(String, Vec<u8>)],
+) -> Result<(), String> {
     let games = SupportedGames::default();
     let info = games.game(game.key).ok_or_else(|| format!("rpfm does not know {}", game.key))?;
     let mut pack = if pack_path.exists() {
@@ -43,6 +70,11 @@ pub fn write_files(game: &GameProfile, pack_path: &Path, replace: &[&str], files
         for path in gone {
             pack.remove(&ContainerPath::File(path));
         }
+    }
+
+    let gone = pack.files().keys().filter(|p| remove(&crate::normalize(p))).cloned().collect::<Vec<_>>();
+    for path in gone {
+        pack.remove(&ContainerPath::File(path));
     }
 
     for (inside, data) in files {
