@@ -130,7 +130,7 @@ pub fn convert(xml: &str) -> Result<Vec<u8>, String> {
                     Kind::TopLevel => {
                         saw_root = true;
                         let v = attr("version").ok_or_else(|| fail(format!("<{}> needs a version attribute", name)))?;
-                        let v = int(v).map_err(&fail)?;
+                        let v = int(v).map_err(fail)?;
                         if !(0..=999).contains(&v) {
                             return Err(fail(format!("version {} out of range", v)));
                         }
@@ -139,12 +139,12 @@ pub fn convert(xml: &str) -> Result<Vec<u8>, String> {
                     }
                     Kind::Array => {
                         let c = attr("count").ok_or_else(|| fail(format!("<{}> needs a count attribute", name)))?;
-                        out.extend_from_slice(&count(c).map_err(&fail)?.to_le_bytes());
+                        out.extend_from_slice(&count(c).map_err(fail)?.to_le_bytes());
                     }
                     Kind::Events => {
                         if ver > 54 {
                             let c = attr("count").ok_or_else(|| fail("<events> needs a count attribute".into()))?;
-                            out.extend_from_slice(&count(c).map_err(&fail)?.to_le_bytes());
+                            out.extend_from_slice(&count(c).map_err(fail)?.to_le_bytes());
                         }
                     }
                     Kind::Uientry => {
@@ -159,7 +159,7 @@ pub fn convert(xml: &str) -> Result<Vec<u8>, String> {
                             can_nest = false;
                         } else {
                             out.push(1);
-                            put_str(&mut out, t).map_err(&fail)?;
+                            put_str(&mut out, t).map_err(fail)?;
                         }
                     }
                     Kind::Text(_) | Kind::Yes | Kind::No => can_nest = false,

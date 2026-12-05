@@ -253,6 +253,9 @@ pub struct PathKey {
     pub interp: Interp,
     #[serde(default)]
     pub gait: Option<Gait>,
+    /// No start, stop or gait-change animation here: the unit sets off, stops or changes gait at once.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub no_transition: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

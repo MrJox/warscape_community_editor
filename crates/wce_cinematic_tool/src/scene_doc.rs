@@ -201,7 +201,13 @@ impl SceneDocument {
                             {
                                 match path.iter_mut().find(|k| (k.t - t).abs() < 1e-3) {
                                     Some(k) => k.position = [at[0], at[2]],
-                                    None => path.push(PathKey { t, position: [at[0], at[2]], interp: Interp::Linear, gait: None }),
+                                    None => path.push(PathKey {
+                                        t,
+                                        position: [at[0], at[2]],
+                                        interp: Interp::Linear,
+                                        gait: None,
+                                        no_transition: false,
+                                    }),
                                 }
                             }
                         }
@@ -431,7 +437,7 @@ mod tests {
         for c in &mut p.clips {
             for t in &mut c.tracks {
                 if let TrackContent::Unit { path, .. } = &mut t.content {
-                    path.push(PathKey { t: 0.0, position: [0.0, 0.0], interp: Interp::Linear, gait: None });
+                    path.push(PathKey { t: 0.0, position: [0.0, 0.0], interp: Interp::Linear, gait: None, no_transition: false });
                 }
             }
         }

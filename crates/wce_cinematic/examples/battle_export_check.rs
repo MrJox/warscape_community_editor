@@ -68,8 +68,8 @@ pub fn sample() -> Project {
         TrackContent::Unit {
             unit: cohors,
             path: vec![
-                PathKey { t: 0.0, position: [20.0, -340.0], interp: Interp::Linear, gait: None },
-                PathKey { t: 8.0, position: [20.0, -300.0], interp: Interp::Linear, gait: None },
+                PathKey { t: 0.0, position: [20.0, -340.0], interp: Interp::Linear, gait: None, no_transition: false },
+                PathKey { t: 8.0, position: [20.0, -300.0], interp: Interp::Linear, gait: None, no_transition: false },
             ],
             actions: vec![ActionKey::new(8.5, "TAUNT", 1.5), ActionKey::new(10.0, "CELEBRATE", 2.0)],
             men: vec![MenKey { t: 0.0, men: 120 }],

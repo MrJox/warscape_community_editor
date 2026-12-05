@@ -462,7 +462,7 @@ impl SceneUi {
                     Some("visible") => visible.push(VisibleKey { t, visible: true }),
                     _ => {
                         let pos = unit_pos(*unit).unwrap_or([0.0, 0.0]);
-                        path.push(PathKey { t, position: pos, interp: Interp::Linear, gait: None });
+                        path.push(PathKey { t, position: pos, interp: Interp::Linear, gait: None, no_transition: false });
                     }
                 },
                 TrackContent::Sound { events } => events.push(SoundEvent { t, event: String::new(), position: None, volume: 1.0 }),
@@ -625,6 +625,15 @@ impl SceneUi {
                         if gui::combo("##gait", &mut g, &["From speed", "Walk", "Run", "Charge"]) {
                             c.gait = [None, Some(Gait::Walk), Some(Gait::Run), Some(Gait::Charge)][g as usize];
                             changed = true;
+                        }
+                        let mut smooth = !c.no_transition;
+                        gui::row("Transition");
+                        if gui::checkbox("##transition", &mut smooth) {
+                            c.no_transition = !smooth;
+                            changed = true;
+                        }
+                        if gui::is_item_hovered() {
+                            gui::set_tooltip("The game's start, stop or gait-change animation here (off: at once)");
                         }
                     }
                 }
@@ -1226,7 +1235,7 @@ impl SceneUi {
                     for_track(p, clip, id, |tr| {
                         if let TrackContent::Unit { path, .. } = &mut tr.content {
                             path.retain(|k| (k.t - t).abs() > 1e-6);
-                            path.push(PathKey { t, position: w, interp: Interp::Linear, gait: None });
+                            path.push(PathKey { t, position: w, interp: Interp::Linear, gait: None, no_transition: false });
                         }
                     });
                     track = Some(id);

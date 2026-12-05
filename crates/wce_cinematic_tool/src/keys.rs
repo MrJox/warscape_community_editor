@@ -263,7 +263,8 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
         }),
         (TrackContent::Unit { path, .. }, "path") => path.get(i).map_or_else(String::new, |k| {
             let gait = k.gait.map_or("gait from speed".to_owned(), |g| format!("{g:?}").to_lowercase());
-            format!("Move to {:.1}, {:.1} ({gait})", k.position[0], k.position[1])
+            let abrupt = if k.no_transition { ", no transition" } else { "" };
+            format!("Move to {:.1}, {:.1} ({gait}{abrupt})", k.position[0], k.position[1])
         }),
         (TrackContent::Unit { actions, .. }, "actions") => actions.get(i).map_or_else(String::new, |a| {
             let mut s = format!("{}: {:.2} s", slot_label(&a.slot), a.length);

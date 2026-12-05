@@ -2,9 +2,11 @@
 //! movie render it frame by frame. The renderer, the audio player and the exporters all read a `SceneFrame`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::camera::{CameraRig, LOOK_AT_HEIGHT, LookAt};
 use crate::curves::{around, point, scalar, smoothstep};
+use crate::path_motion::{Motion, path_run};
 use crate::scene::{Clip, Gait, Interp, PathKey, Project, TrackContent};
 
 /// A unit type's speeds, metres per second (`battle_entities` walk, run and charge speed of its man entity).
@@ -22,8 +24,45 @@ impl Default for Speeds {
     }
 }
 
-/// Speeds by `main_units` key.
-pub type SpeedTable = HashMap<String, Speeds>;
+/// Speeds by `main_units` key, and how the units' animations move them (by a unit's [`crate::scene::SceneUnit::slots_key`] and a
+/// slot of [`crate::path_motion::MOTION_SLOTS`], as its men load): a path's transitions follow them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SpeedTable {
+    speeds: HashMap<String, Speeds>,
+    motions: HashMap<(String, String), Arc<Motion>>,
+}
+
+impl SpeedTable {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn get(&self, unit: &str) -> Option<&Speeds> {
+        self.speeds.get(unit)
+    }
+
+    pub fn insert(&mut self, unit: String, speeds: Speeds) {
+        self.speeds.insert(unit, speeds);
+    }
+
+    pub fn motion(&self, kind: &str, slot: &str) -> Option<&Motion> {
+        self.motions.get(&(kind.to_owned(), slot.to_owned())).map(Arc::as_ref)
+    }
+
+    pub fn has_motion(&self, kind: &str, slot: &str) -> bool {
+        self.motions.contains_key(&(kind.to_owned(), slot.to_owned()))
+    }
+
+    pub fn set_motion(&mut self, kind: &str, slot: &str, m: Motion) {
+        self.motions.insert((kind.to_owned(), slot.to_owned()), Arc::new(m));
+    }
+}
+
+impl FromIterator<(String, Speeds)> for SpeedTable {
+    fn from_iter<I: IntoIterator<Item = (String, Speeds)>>(iter: I) -> Self {
+        Self { speeds: iter.into_iter().collect(), motions: HashMap::new() }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CameraState {
@@ -60,6 +99,10 @@ pub struct UnitState {
     /// The run of animation sections playing now (from `slot_start`): each section's animation for its time, one after the other,
     /// blending.
     pub run: Vec<RunClip>,
+    /// The run is its path's (its transitions), not its sections.
+    pub path_run: bool,
+    /// Each man turned this much from the unit's facing (radians): a turning start turns the formation as its men turn themselves.
+    pub figure_turn: f32,
 }
 
 /// A section in its run: its animation, how long it plays (to its end, or to the next section's start where they overlap), where
@@ -72,6 +115,8 @@ pub struct RunClip {
     pub looped: bool,
     pub offset: f32,
     pub rate: f32,
+    /// Its root held on the ground: the unit's place follows the clip (a path's transition).
+    pub locked: bool,
 }
 
 /// Where each section (sorted by start) stops playing: its end, or the next one's start where they overlap; never past `end`.
@@ -109,6 +154,7 @@ pub fn action_run(actions: &[crate::scene::ActionKey], t: f64, end: f64) -> Opti
                 looped: a.looped,
                 offset: a.offset,
                 rate: if a.rate > 0.0 { a.rate } else { 1.0 },
+                locked: false,
             }
         })
         .collect();
@@ -198,6 +244,14 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                     state.slot_start = start;
                     state.slot_distance = 0.0;
                     state.run = run;
+                } else if let Some(r) = path_run(path, su.facing, sp, speeds, su.slots_key(), clip.length, t) {
+                    // Its path with the start, stop and gait-change animations.
+                    (state.position, state.facing, state.speed) = (r.position, r.facing, r.speed);
+                    state.figure_turn = r.figure_turn;
+                    state.slot = r.slot.into();
+                    (state.slot_start, state.slot_distance) = (r.start, 0.0);
+                    state.run = r.clips;
+                    state.path_run = true;
                 }
                 state.men = men.iter().rev().find(|k| k.t <= t).map_or(su.men, |k| k.men);
                 state.visible = visible.iter().rev().find(|k| k.t <= t).is_none_or(|k| k.visible);
@@ -275,6 +329,8 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             men: su.men,
             visible: true,
             run: vec![],
+            path_run: false,
+            figure_turn: 0.0,
         });
     }
     f.units.sort_by_key(|u| u.unit);
@@ -364,9 +420,9 @@ fn scalar_track(keys: impl Iterator<Item = (f64, f32, Interp)>, t: f64) -> Optio
 }
 
 /// Samples per path segment for its length and direction.
-const SAMPLES: usize = 16;
+pub(crate) const SAMPLES: usize = 16;
 /// Slower than this, a unit stands.
-const STANDING: f32 = 0.05;
+pub(crate) const STANDING: f32 = 0.05;
 
 struct Segment {
     t0: f64,
@@ -414,6 +470,8 @@ fn unit_on_path(id: u32, start: [f32; 2], start_facing: f32, path: &[PathKey], s
         men: 0,
         visible: true,
         run: vec![],
+        path_run: false,
+        figure_turn: 0.0,
     };
     if path.is_empty() {
         return state;
@@ -506,6 +564,12 @@ pub fn evaluate_battle(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f
         let Some(state) = f.units.iter_mut().find(|s| s.unit == *unit) else { continue };
         let sp = speeds.get(&su.unit).copied().unwrap_or_default();
         let ordered = ordered_move(su.start, su.facing, path, sp, t.max(0.0));
+        // The engine moves it: its own transitions, not the preview's.
+        if state.path_run {
+            state.run.clear();
+            state.path_run = false;
+            state.figure_turn = 0.0;
+        }
         state.position = ordered.position;
         state.facing = ordered.facing;
         state.speed = ordered.speed;
@@ -727,8 +791,8 @@ mod tests {
     fn walk_then_stand() {
         let (mut p, unit) = project_with_unit();
         let path = vec![
-            PathKey { t: 1.0, position: [0.0, 0.0], interp: Interp::Linear, gait: None },
-            PathKey { t: 6.0, position: [0.0, 7.5], interp: Interp::Linear, gait: None },
+            PathKey { t: 1.0, position: [0.0, 0.0], interp: Interp::Linear, gait: None, no_transition: false },
+            PathKey { t: 6.0, position: [0.0, 7.5], interp: Interp::Linear, gait: None, no_transition: false },
         ];
         let track = p.new_id();
         let clip_id = p.clips[0].id;
@@ -785,8 +849,8 @@ mod tests {
         let track = p.new_id();
         // 10 m in 10 s: a 1 m/s walk keyed; the unit walks at 1.6 m/s in battle, so it arrives at 6.25 s and stands.
         let path = vec![
-            PathKey { t: 0.0, position: [0.0, 0.0], interp: Interp::Linear, gait: None },
-            PathKey { t: 10.0, position: [0.0, 10.0], interp: Interp::Linear, gait: None },
+            PathKey { t: 0.0, position: [0.0, 0.0], interp: Interp::Linear, gait: None, no_transition: false },
+            PathKey { t: 10.0, position: [0.0, 10.0], interp: Interp::Linear, gait: None, no_transition: false },
         ];
         p.clip_mut(clip_id).unwrap().tracks.push(Track {
             id: track,

@@ -29,7 +29,7 @@ fn encode_run(run: &[wce_cinematic::eval::RunClip]) -> String {
     for c in run {
         let [x, z, turn] = c.place.unwrap_or([0.0; 3]);
         s.push_str(&format!(
-            "\u{1f}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}",
+            "\u{1f}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}",
             c.slot,
             c.length,
             x,
@@ -37,7 +37,8 @@ fn encode_run(run: &[wce_cinematic::eval::RunClip]) -> String {
             turn,
             u8::from(c.looped),
             c.offset,
-            c.rate
+            c.rate,
+            u8::from(c.locked)
         ));
     }
     s
@@ -60,6 +61,7 @@ fn decode_run(key: &str) -> Option<Vec<wce_cinematic::eval::RunClip>> {
                     looped: n(5) != 0.0,
                     offset: n(6),
                     rate: if n(7) > 0.0 { n(7) } else { 1.0 },
+                    locked: n(8) != 0.0,
                 })
             })
             .collect(),
@@ -123,6 +125,7 @@ fn command_places(count: usize, ranks: u32, rank_spacing: f32, front: bool) -> V
 pub struct Durations {
     models: HashMap<(String, String), UnitModel>,
     known: HashMap<(String, String), Option<f32>>,
+    motions: HashMap<(String, String), Option<wce_cinematic::path_motion::Motion>>,
     vfs: Option<Arc<wce_vfs::Vfs>>,
 }
 
@@ -150,7 +153,29 @@ impl Durations {
         self.known.insert(key, d);
         d
     }
+
+    /// How a unit's animation moves its man over the ground (a path's transitions follow it): None while its men load, or when it
+    /// hasn't the animation.
+    pub fn motion(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<wce_cinematic::path_motion::Motion> {
+        let key = (unit.slots_key().to_owned(), slot.to_owned());
+        if let Some(m) = self.motions.get(&key) {
+            return m.clone();
+        }
+        let vfs = self.vfs.clone()?;
+        let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
+        let read = |p: &str| vfs.read(p).ok();
+        let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
+        let played = wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some()).first().map(|s| (*s).to_owned());
+        let motion = played
+            .and_then(|s| m.slot_motion(&read, &s, MOTION_SAMPLES))
+            .map(|(duration, track, turn)| wce_cinematic::path_motion::Motion { duration, track, turn });
+        self.motions.insert(key, motion.clone());
+        motion
+    }
 }
+
+/// Points of an animation's root over its length, for a path to follow it.
+const MOTION_SAMPLES: usize = 32;
 
 #[derive(Default)]
 pub struct Preview {
@@ -291,6 +316,7 @@ impl Preview {
                                 looped: c.looped,
                                 offset: c.offset,
                                 rate: c.rate,
+                                locked: c.locked,
                             })
                             .collect();
                         let _ = m.play_sequence(&read, &clips);
@@ -468,7 +494,7 @@ impl Preview {
                         let offset = if alone { 0 } else { ((h >> 32) % offsets.len() as u64) as usize };
                         let t = if s.run.is_empty() { anim_t + offsets[offset] } else { (anim_t - offsets[offset]).max(0.0) };
                         let pose = poses.entry((used.clone(), variation, offset)).or_insert_with(|| models[variation].instances(t, true));
-                        let mut man = place * translation(Float3::new(x / units, 0.0, z / units));
+                        let mut man = place * translation(Float3::new(x / units, 0.0, z / units)) * rotation_y(s.figure_turn);
                         if let Some(h) = ground {
                             man.m[1][3] = h(man.m[0][3] * units, man.m[2][3] * units) / units;
                         }

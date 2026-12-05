@@ -10,6 +10,9 @@ layer, the movie viewer, the scene editor and its preview, both exports, the log
 UX pass on the Tile tool's model and Launch in game. Left: every in-game check, the items each step lists, and the Tile tool's other
 tools below (3 to 8).
 
+Status (2026-12-05, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes and the
+movement transitions done. Next: the Export button, the matched combat audit, dismounting; cavalry weapons wait on the tester.
+
 ## Decisions (user, 2026-11-20)
 
 | Area | Decision |
@@ -509,7 +512,14 @@ Decided for what is left:
    stop: a pause mid-path (two keys at one spot) plays the stop and then the start; a pause shorter than the two clips only slows
    down. A start in a direction other than the unit's facing plays the nearest turning clip (TURN_LEFT/RIGHT_TO_WALK_45/90/180),
    else STAND_TO_WALK. The men are slightly out of step (a fraction of a second apart, as their walk cycles are), all on their
-   spots by the end. **todo**
+   spots by the end. **done** (2026-12-05, `fix/cinematic-feedback-1`): `wce_cinematic::path_motion`. Each stretch between rests is
+   one run (start, the gaits' loops at the path's speed, gait changes, stop, standing) blending clip to clip. While a transition
+   plays, its root is held (`Segment::locked`) and the unit's place follows the clip's root over the ground (`Motion`, measured
+   from the loaded men through `Durations::motion` into the `SpeedTable`); the path between transitions is retimed to meet them.
+   A turning clip's turn is the way he walks off over its last 40 % (the hips' yaw swings 15 degrees a stride); the formation turns
+   with the men (`UnitState::figure_turn`). The Battle preview drops these runs (the engine moves the units). Checked: unit tests
+   and a scripted walk (eases off, stops on the key, never goes back). Left: riders' transitions (their `RIDER_` slots resolve,
+   their horse's motion is not followed apart); a look at the feet in motion by the user.
 2. **Export discoverability**: MP4, ProRes and PNG export exist (File > Export); the tester did not find them. An Export button
    on the Timeline or Movie panel. **todo**
 3. **Matched combat coverage**: audit every matched pair in the game's tables against what the picker offers, report the gap by
