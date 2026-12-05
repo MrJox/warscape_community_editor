@@ -12,7 +12,10 @@ Use "grill me" technique when a feature implementation request is submitted.
 
 ## Working rules
 
-- **Formatting:** after any change to Rust code, run `cargo fmt --all` before committing, and commit the formatted result.
+- **Formatting and lints (CI requires both):** after any change to Rust code and before committing, run `cargo fmt --all` and
+  `cargo clippy --workspace --all-features --locked -- -D warnings` (CI's exact command), fix every issue clippy reports, and commit the
+  formatted, warning-free result. Fix the code rather than adding `#[allow(...)]`, unless the lint is wrong for the case; then allow it on
+  the item, with a comment saying why. CI also lints on Windows, so keep `cfg(windows)` code clippy-clean even though it isn't linted here.
 
 - **Byte-identical round trips are absolute**, unless the user explicitly says otherwise for a case (for example float precision in
   TEd files): a round trip and a minimal edit (only the edited spans change) never regress, BOB equivalence never regresses, unknown
