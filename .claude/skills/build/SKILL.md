@@ -23,6 +23,9 @@ description: Build, test, format and commit in this workspace without flooding t
 - Gates are Cargo examples, run by `scripts/gates.sh`. Corpus-wide checks only when a plan is done; mid-plan, use a few tiles (`--filter`).
 ## Commit (mandatory steps; CI fails without 2 and 3)
 
+Steps 2 and 3 belong here only: never run `cargo fmt` or clippy after a change, while iterating, testing or reporting; only just before a
+commit (user, 2026-12-05: it wastes a lot of time).
+
 1. `git branch --show-current`: never commit on `master`. Use one branch per feature; a follow-up of the current task stays on its branch.
 2. `cargo fmt --all`.
 3. Clippy with CI's exact command, keeping the disk-safe environment and showing only the findings:
