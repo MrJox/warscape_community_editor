@@ -65,8 +65,9 @@ the tile names they place; any variation of the tile counts) gets a custom battl
 - out of the pack: the first trial's `db/battles_tables/wce_tile_*` and `text/db/wce_tile_*.loc` (a row of the map's key hides it) and the
   maps an earlier export of the tile wrote under another key.
 
-Seen in game (2026-12-05): dragonstone_help exported so, a land map, loads and plays. Not tried: `siege` and `naval` maps, a map without a
-sea (its sea LF at 0). `custom_map_check` compares a map with TEd's of the same tile.
+Seen in game (2026-12-05): dragonstone_help exported so, a land map, loads and plays; a `siege` map loads; the sea shows in the battle,
+not in the setup screen's preview. **Naval maps are untested** (the dialog warns). Not tried: a map without a sea (its sea LF at 0). A pack keeping a `tile_database.bin` beside the entry also loads (a test pack; the export takes it out all the same).
+`custom_map_check` compares a map with TEd's of the same tile.
 
 ## Checks
 

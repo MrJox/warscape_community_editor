@@ -45,8 +45,8 @@ use wce_tile_io::attila::workflow::Game;
 /// The map types `map_info.xml` takes (the game drops a map of any other), and what the dialog says of each.
 pub const MAP_TYPES: [(&str, &str); 3] = [
     ("land", "A land battle (seen in game)"),
-    ("siege", "A siege: the defender holds the settlement (not tried in game yet)"),
-    ("naval", "A naval battle (not tried in game yet)"),
+    ("siege", "A siege: the defender holds the settlement (seen loading in game)"),
+    ("naval", "A naval battle (untested)"),
 ];
 
 /// The team sizes the maps offer (TEd's custom battle maps have 4 a side).
@@ -516,8 +516,8 @@ impl TileTool {
                 gui::end_combo();
             }
 
-            if shown != "land" {
-                gui::text_colored(theme::warning(), "Only land maps of this form have been tried in game.");
+            if shown == "naval" {
+                gui::text_colored(theme::error(), &format!("{}  Naval maps are untested.", icons::TRIANGLE_ALERT));
             }
 
             if d.variations.len() > 1 {
