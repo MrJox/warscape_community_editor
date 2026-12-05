@@ -15,7 +15,7 @@ is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
 - `wce_render::unit_assembly` (`assemble`, and `assemble_with` from step 2), `unit_catalog::UnitCatalog`, `unit_animation::UnitModel`.
 - The tile's references (`wce_tile_tool::ref_units`) as the working example; the Weather tool's `XmlFileDocument` as the document model
   (`CommandStack<XmlDoc>`, saved to `<projects>/loose/<vfs path>`, mounted above the packs).
-- `wce_walls::pack::write_pack_as` and `wce_walls::db` for packs and DB rows; `wce_launch::battle_xml` for a later Launch in game.
+- `wce_vfs::mod_pack::write_pack_as` and `wce_walls::db` for packs and DB rows; `wce_launch::battle_xml` for a later Launch in game.
 
 ## Design
 

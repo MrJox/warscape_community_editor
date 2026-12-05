@@ -14,7 +14,7 @@ fn main() {
         std::process::exit(2);
     }
     let bytes = if a[0].ends_with(".pack") {
-        let files = wce_walls::pack::read_pack_files(Path::new(&a[0]), "attila").expect("the pack");
+        let files = wce_vfs::mod_pack::read_pack_files(Path::new(&a[0]), "attila").expect("the pack");
         files.into_iter().find(|(p, _)| p.ends_with(".ca_vp8")).map(|(_, b)| b).expect("a movie in the pack")
     } else {
         std::fs::read(&a[0]).expect("the movie")

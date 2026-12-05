@@ -196,7 +196,7 @@ fn main() {
     std::fs::create_dir_all(&out).unwrap();
     let mut pack_files = mf.files.clone();
     pack_files.push(("movies/wce_test_movie.ca_vp8".into(), bytes));
-    if let Err(e) = wce_walls::pack::write_pack(&out.join("wce_test_movie.pack"), "attila", pack_files, vec![]) {
+    if let Err(e) = wce_vfs::mod_pack::write_pack(&out.join("wce_test_movie.pack"), "attila", pack_files, vec![]) {
         failed.push(format!("pack: {e}"));
     }
     if failed.is_empty() {

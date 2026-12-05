@@ -549,7 +549,7 @@ pub fn write_launch_pack(path: &Path, game: &str, mut files: Vec<(String, Vec<u8
     files.retain(|(p, _)| !p.eq_ignore_ascii_case(BATTLE_XML) && !p.eq_ignore_ascii_case(MARKER));
     files.push((BATTLE_XML.to_owned(), xml.as_bytes().to_vec()));
     files.push((MARKER.to_owned(), MARKER_TEXT.to_vec()));
-    wce_walls::pack::write_pack(path, game, files, vec![])
+    wce_vfs::mod_pack::write_pack(path, game, files, vec![])
 }
 
 /// Removes the launch pack of `data` (a game's data folder; `game` its rpfm key), if there is one and it is the editor's (it has the
@@ -564,7 +564,7 @@ pub fn remove_launch_pack(data: &Path, game: &str) -> Result<Option<String>, Str
         return Ok(None);
     }
 
-    let files = wce_walls::pack::read_pack_files(&path, game).map_err(|e| format!("{} left in place: {e}", path.display()))?;
+    let files = wce_vfs::mod_pack::read_pack_files(&path, game).map_err(|e| format!("{} left in place: {e}", path.display()))?;
     if !files.iter().any(|(p, _)| p.eq_ignore_ascii_case(MARKER)) {
         return Err(format!("{} is not the editor's launch pack: left in place", path.display()));
     }
@@ -871,7 +871,7 @@ mod tests {
         assert!(!pack.exists());
 
         // A pack of that name without the marker is left alone.
-        wce_walls::pack::write_pack(&pack, "attila", vec![("a/b.txt".to_owned(), vec![0])], vec![]).unwrap();
+        wce_vfs::mod_pack::write_pack(&pack, "attila", vec![("a/b.txt".to_owned(), vec![0])], vec![]).unwrap();
         assert!(remove_launch_pack(&dir, "attila").is_err());
         assert!(pack.exists());
         let _ = std::fs::remove_dir_all(&dir);

@@ -1879,7 +1879,6 @@ dependencies = [
  "wce_foundation",
  "wce_vfs",
  "wce_video",
- "wce_walls",
 ]
 
 [[package]]
@@ -1905,7 +1904,6 @@ dependencies = [
  "wce_ui_model",
  "wce_vfs",
  "wce_video",
- "wce_walls",
 ]
 
 [[package]]
@@ -2293,7 +2291,6 @@ dependencies = [
  "thiserror",
  "wce_formats",
  "wce_vfs",
- "wce_walls",
 ]
 
 [[package]]

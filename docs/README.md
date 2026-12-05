@@ -140,9 +140,9 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `wce_ui_format`, `wce_video`, `wce_d3d11` have no normal wce deps.
 - `wce_tile_io` depends on `wce_tile` (the editing model), and `wce_terrain` / `wce_terrain_io` / `wce_walls` depend on `wce_tile` and
   `wce_tile_io`; `wce_tile_editor` depends on `wce_walls` and `wce_siege` but not on `wce_tile_io`.
-- `wce_cinematic` (headless) depends on `wce_walls` for one call (`wce_walls::pack::write_pack` in `src/battle_tables.rs`).
+- `wce_cinematic` (headless) writes its packs with `wce_vfs::mod_pack`, not through `wce_walls`: it builds without the tile crates.
 - `wce_map_view` and `wce_launch` sit between domain and tools (map_view needs `wce_editor`; launch needs `wce_tile_editor`).
-- `wce_render` dev-depends on `wce_terrain_io` and `wce_weather` (examples only); `wce_video` dev-depends on `wce_walls`.
+- `wce_render` dev-depends on `wce_terrain_io` and `wce_weather` (examples only).
 
 ## How the games work (reverse engineering) (`re/`)
 

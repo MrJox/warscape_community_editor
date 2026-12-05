@@ -8,7 +8,7 @@ use wce_video::{Decoder, Movie};
 
 fn load(p: &str) -> Movie {
     let bytes = if p.ends_with(".pack") {
-        let files = wce_walls::pack::read_pack_files(Path::new(p), "attila").expect("pack");
+        let files = wce_vfs::mod_pack::read_pack_files(Path::new(p), "attila").expect("pack");
         files.into_iter().find(|(p, _)| p.ends_with(".ca_vp8")).map(|(_, b)| b).expect("movie")
     } else {
         std::fs::read(p).expect("movie")

@@ -462,7 +462,7 @@ pub fn save_exported_walls(
     let walls = lowered.bases.len();
     pack_files.extend(lowered.files);
     let pack = out.join(pack_name(&folder));
-    crate::pack::write_pack(&pack, game.profile.key, pack_files, lowered.tables.into_iter().collect())?;
+    wce_vfs::mod_pack::write_pack(&pack, game.profile.key, pack_files, lowered.tables.into_iter().collect())?;
     notes.push(format!("{walls} wall piece(s) generated"));
     Ok((pack, dir, notes))
 }

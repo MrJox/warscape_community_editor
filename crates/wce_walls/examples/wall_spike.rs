@@ -17,7 +17,7 @@ use rpfm_lib::schema::Schema;
 use wce_vfs::{Config, GameProfile, Vfs};
 use wce_walls::building::{BuildingFiles, is_piece_mesh};
 use wce_walls::warp::{Bend, Cuts, Warp};
-use wce_walls::{db, lines, logic, mesh, pack, zones};
+use wce_walls::{db, lines, logic, mesh, zones};
 
 /// Points are added to long outlines every this many metres before bending.
 const STEP: f32 = 1.0;
@@ -142,7 +142,7 @@ fn run() -> Result<(), String> {
 
     let out = PathBuf::from(out);
     let count = files.len();
-    pack::write_pack(&out, "attila", files, rows.tables.into_iter().collect())?;
+    wce_vfs::mod_pack::write_pack(&out, "attila", files, rows.tables.into_iter().collect())?;
     println!("wrote {} ({count} files)", out.display());
     Ok(())
 }
