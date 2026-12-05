@@ -46,6 +46,7 @@ fn main() -> windows_core::Result<()> {
             HMODULE::default(),
             0,
             None,
+            0,
             D3D11_SDK_VERSION as u32,
             Some(&mut device),
             None,
@@ -55,10 +56,8 @@ fn main() -> windows_core::Result<()> {
         let (device, context) = (device.unwrap(), context.unwrap());
 
         let vs_code = compile(FULLSCREEN_VS, "vs_4_0")?;
-        let mut vs = None;
-        device.CreateVertexShader(blob_bytes(&vs_code), None, Some(&mut vs)).ok()?;
-        let mut ps = None;
-        device.CreatePixelShader(dxbc, None, Some(&mut ps)).ok()?;
+        let vs = device.create_vertex_shader(blob_bytes(&vs_code))?;
+        let ps = device.create_pixel_shader(dxbc)?;
 
         // camera_VS_PS (cb0): identity matrices are enough for the sky generation. skydome_PS (cb1): a blue sky, a warm sun up and ahead.
         let mut camera = [0f32; 576 / 4];
@@ -98,19 +97,19 @@ fn main() -> windows_core::Result<()> {
         let mut rtv = None;
         device.CreateRenderTargetView(&target, None, Some(&mut rtv)).ok()?;
 
-        context.OMSetRenderTargets(Some(&[rtv.clone()]), None);
-        context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+        context.set_render_targets(&[rtv.clone()], None);
+        context.set_viewports(&[D3D11_VIEWPORT {
             TopLeftX: 0.0,
             TopLeftY: 0.0,
             Width: WIDTH as f32,
             Height: HEIGHT as f32,
             MinDepth: 0.0,
             MaxDepth: 1.0,
-        }]));
-        context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST));
-        context.VSSetShader(vs.as_ref(), None);
-        context.PSSetShader(ps.as_ref(), None);
-        context.PSSetConstantBuffers(0, Some(&[Some(cb0), Some(cb1)]));
+        }]);
+        context.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context.vs_set_shader(Some(&vs));
+        context.ps_set_shader(Some(&ps));
+        context.ps_set_constant_buffers(0, &[Some(cb0), Some(cb1)]);
         context.Draw(3, 0);
 
         desc.Usage = D3D11_USAGE_STAGING;

@@ -338,7 +338,7 @@ fn whitecap_array(dev: &ID3D11Device, n: u32, slices: &[u8]) -> Option<ID3D11Sha
     let init = slices.chunks_exact(size).map(|s| InitData::new(s, n * 2)).collect::<Vec<_>>();
     let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
         Format: DXGI_FORMAT_R8G8_UNORM,
-        ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2DARRAY),
+        ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY,
         ..Default::default()
     };
     sd.Anonymous.Texture2DArray.MipLevels = 1;
@@ -588,7 +588,7 @@ impl Renderer {
 
             let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
                 Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2DARRAY),
+                ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY,
                 ..Default::default()
             };
             sd.Anonymous.Texture2DArray.MipLevels = 1;

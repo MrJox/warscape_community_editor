@@ -90,7 +90,7 @@ impl BakedShadow {
         };
         let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT_R32_FLOAT,
-            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURE2D),
+            ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2D,
             ..Default::default()
         };
         sd.Anonymous.Texture2D.MipLevels = 1;

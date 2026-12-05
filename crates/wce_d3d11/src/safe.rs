@@ -215,8 +215,10 @@ macro_rules! view_ext {
     ($($ty:ty),*) => {$(
         impl ViewExt for $ty {
             fn resource(&self) -> windows_core::Result<ID3D11Resource> {
-                // SAFETY: a getter with no arguments.
-                unsafe { self.GetResource() }
+                let mut out = None;
+                // SAFETY: a getter writing one interface pointer into a local.
+                unsafe { self.GetResource(&mut out) };
+                out.ok_or_else(windows_core::Error::empty)
             }
         }
     )*};
@@ -450,43 +452,43 @@ impl DeviceExt for ID3D11Device {
 
     fn create_vertex_shader(&self, bytecode: &[u8]) -> windows_core::Result<ID3D11VertexShader> {
         let mut out = None;
-        // SAFETY: the bytecode is a slice; the runtime validates it.
-        let hr = unsafe { self.CreateVertexShader(bytecode, None, Some(&mut out)) };
+        // SAFETY: the bytecode is a slice (pointer and length from it); the runtime validates it.
+        let hr = unsafe { self.CreateVertexShader(bytecode.as_ptr().cast(), bytecode.len(), None, Some(&mut out)) };
         created(hr, out)
     }
 
     fn create_pixel_shader(&self, bytecode: &[u8]) -> windows_core::Result<ID3D11PixelShader> {
         let mut out = None;
-        // SAFETY: the bytecode is a slice; the runtime validates it.
-        let hr = unsafe { self.CreatePixelShader(bytecode, None, Some(&mut out)) };
+        // SAFETY: the bytecode is a slice (pointer and length from it); the runtime validates it.
+        let hr = unsafe { self.CreatePixelShader(bytecode.as_ptr().cast(), bytecode.len(), None, Some(&mut out)) };
         created(hr, out)
     }
 
     fn create_geometry_shader(&self, bytecode: &[u8]) -> windows_core::Result<ID3D11GeometryShader> {
         let mut out = None;
-        // SAFETY: the bytecode is a slice; the runtime validates it.
-        let hr = unsafe { self.CreateGeometryShader(bytecode, None, Some(&mut out)) };
+        // SAFETY: the bytecode is a slice (pointer and length from it); the runtime validates it.
+        let hr = unsafe { self.CreateGeometryShader(bytecode.as_ptr().cast(), bytecode.len(), None, Some(&mut out)) };
         created(hr, out)
     }
 
     fn create_hull_shader(&self, bytecode: &[u8]) -> windows_core::Result<ID3D11HullShader> {
         let mut out = None;
-        // SAFETY: the bytecode is a slice; the runtime validates it.
-        let hr = unsafe { self.CreateHullShader(bytecode, None, Some(&mut out)) };
+        // SAFETY: the bytecode is a slice (pointer and length from it); the runtime validates it.
+        let hr = unsafe { self.CreateHullShader(bytecode.as_ptr().cast(), bytecode.len(), None, Some(&mut out)) };
         created(hr, out)
     }
 
     fn create_domain_shader(&self, bytecode: &[u8]) -> windows_core::Result<ID3D11DomainShader> {
         let mut out = None;
-        // SAFETY: the bytecode is a slice; the runtime validates it.
-        let hr = unsafe { self.CreateDomainShader(bytecode, None, Some(&mut out)) };
+        // SAFETY: the bytecode is a slice (pointer and length from it); the runtime validates it.
+        let hr = unsafe { self.CreateDomainShader(bytecode.as_ptr().cast(), bytecode.len(), None, Some(&mut out)) };
         created(hr, out)
     }
 
     fn create_compute_shader(&self, bytecode: &[u8]) -> windows_core::Result<ID3D11ComputeShader> {
         let mut out = None;
-        // SAFETY: the bytecode is a slice; the runtime validates it.
-        let hr = unsafe { self.CreateComputeShader(bytecode, None, Some(&mut out)) };
+        // SAFETY: the bytecode is a slice (pointer and length from it); the runtime validates it.
+        let hr = unsafe { self.CreateComputeShader(bytecode.as_ptr().cast(), bytecode.len(), None, Some(&mut out)) };
         created(hr, out)
     }
 
@@ -504,8 +506,9 @@ impl DeviceExt for ID3D11Device {
     fn create_input_layout(&self, elements: &[InputElement], bytecode: &[u8]) -> windows_core::Result<ID3D11InputLayout> {
         let descs = elements.iter().map(|e| e.0).collect::<Vec<_>>();
         let mut out = None;
-        // SAFETY: the semantics are static strings and the bytecode is a slice.
-        let hr = unsafe { self.CreateInputLayout(&descs, bytecode, Some(&mut out)) };
+        // SAFETY: the semantics are static strings; the descriptions and the bytecode are slices (pointers and lengths from them).
+        let hr =
+            unsafe { self.CreateInputLayout(descs.as_ptr(), descs.len() as u32, bytecode.as_ptr().cast(), bytecode.len(), Some(&mut out)) };
         created(hr, out)
     }
 
@@ -709,8 +712,8 @@ pub trait ContextExt {
 
 impl ContextExt for ID3D11DeviceContext {
     fn set_render_targets(&self, rtvs: &[Option<ID3D11RenderTargetView>], dsv: Option<&ID3D11DepthStencilView>) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.OMSetRenderTargets((!rtvs.is_empty()).then_some(rtvs), dsv) };
+        // SAFETY: a binding call with a slice (pointer and length from it; none when empty).
+        unsafe { self.OMSetRenderTargets(rtvs.len() as u32, (!rtvs.is_empty()).then_some(rtvs.as_ptr()), dsv) };
     }
 
     fn set_render_targets_and_uavs(
@@ -724,7 +727,8 @@ impl ContextExt for ID3D11DeviceContext {
         // SAFETY: a binding call with slices; the UAVs and their counts have the same length (checked above).
         unsafe {
             self.OMSetRenderTargetsAndUnorderedAccessViews(
-                (!rtvs.is_empty()).then_some(rtvs),
+                rtvs.len() as u32,
+                (!rtvs.is_empty()).then_some(rtvs.as_ptr()),
                 dsv,
                 rtvs.len() as u32,
                 uavs.len() as u32,
@@ -736,17 +740,17 @@ impl ContextExt for ID3D11DeviceContext {
 
     fn clear_unordered_access_view_uint(&self, uav: &ID3D11UnorderedAccessView, values: [u32; 4]) {
         // SAFETY: a clear call with a view and four values.
-        unsafe { self.ClearUnorderedAccessViewUint(uav, &values) };
+        unsafe { self.ClearUnorderedAccessViewUint(uav, values.as_ptr()) };
     }
 
     fn set_viewports(&self, viewports: &[D3D11_VIEWPORT]) {
-        // SAFETY: a state call with a slice.
-        unsafe { self.RSSetViewports(Some(viewports)) };
+        // SAFETY: a state call with a slice (pointer and length from it).
+        unsafe { self.RSSetViewports(viewports.len() as u32, Some(viewports.as_ptr())) };
     }
 
     fn set_scissor_rects(&self, rects: &[D3D11_RECT]) {
-        // SAFETY: a state call with a slice.
-        unsafe { self.RSSetScissorRects(Some(rects)) };
+        // SAFETY: a state call with a slice (pointer and length from it).
+        unsafe { self.RSSetScissorRects(rects.len() as u32, Some(rects.as_ptr())) };
     }
 
     fn set_blend_state(&self, state: Option<&ID3D11BlendState>) {
@@ -756,7 +760,7 @@ impl ContextExt for ID3D11DeviceContext {
 
     fn set_blend_state_factor(&self, state: Option<&ID3D11BlendState>, factor: [f32; 4], sample_mask: u32) {
         // SAFETY: a binding call; the factor is a local.
-        unsafe { self.OMSetBlendState(state, Some(&factor), sample_mask) };
+        unsafe { self.OMSetBlendState(state, Some(factor.as_ptr()), sample_mask) };
     }
 
     fn set_depth_stencil_state(&self, state: Option<&ID3D11DepthStencilState>, stencil_ref: u32) {
@@ -775,13 +779,15 @@ impl ContextExt for ID3D11DeviceContext {
     }
 
     fn input_layout(&self) -> Option<ID3D11InputLayout> {
-        // SAFETY: a state query (none bound: an error, read as none).
-        unsafe { self.IAGetInputLayout() }.ok()
+        let mut out = None;
+        // SAFETY: a state query writing one interface pointer into a local (none bound: none).
+        unsafe { self.IAGetInputLayout(&mut out) };
+        out
     }
 
     fn set_topology(&self, topology: D3D_PRIMITIVE_TOPOLOGY) {
         // SAFETY: a state call.
-        unsafe { self.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY(topology)) };
+        unsafe { self.IASetPrimitiveTopology(topology) };
     }
 
     fn set_vertex_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>], strides: &[u32], offsets: &[u32]) {
@@ -799,122 +805,122 @@ impl ContextExt for ID3D11DeviceContext {
 
     fn vs_set_shader(&self, shader: Option<&ID3D11VertexShader>) {
         // SAFETY: a binding call without class instances.
-        unsafe { self.VSSetShader(shader, None) };
+        unsafe { self.VSSetShader(shader, None, 0) };
     }
 
     fn ps_set_shader(&self, shader: Option<&ID3D11PixelShader>) {
         // SAFETY: a binding call without class instances.
-        unsafe { self.PSSetShader(shader, None) };
+        unsafe { self.PSSetShader(shader, None, 0) };
     }
 
     fn gs_set_shader(&self, shader: Option<&ID3D11GeometryShader>) {
         // SAFETY: a binding call without class instances.
-        unsafe { self.GSSetShader(shader, None) };
+        unsafe { self.GSSetShader(shader, None, 0) };
     }
 
     fn hs_set_shader(&self, shader: Option<&ID3D11HullShader>) {
         // SAFETY: a binding call without class instances.
-        unsafe { self.HSSetShader(shader, None) };
+        unsafe { self.HSSetShader(shader, None, 0) };
     }
 
     fn ds_set_shader(&self, shader: Option<&ID3D11DomainShader>) {
         // SAFETY: a binding call without class instances.
-        unsafe { self.DSSetShader(shader, None) };
+        unsafe { self.DSSetShader(shader, None, 0) };
     }
 
     fn cs_set_shader(&self, shader: Option<&ID3D11ComputeShader>) {
         // SAFETY: a binding call without class instances.
-        unsafe { self.CSSetShader(shader, None) };
+        unsafe { self.CSSetShader(shader, None, 0) };
     }
 
     fn vs_set_constant_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.VSSetConstantBuffers(start, Some(buffers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.VSSetConstantBuffers(start, buffers.len() as u32, Some(buffers.as_ptr())) };
     }
 
     fn ps_set_constant_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.PSSetConstantBuffers(start, Some(buffers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.PSSetConstantBuffers(start, buffers.len() as u32, Some(buffers.as_ptr())) };
     }
 
     fn gs_set_constant_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.GSSetConstantBuffers(start, Some(buffers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.GSSetConstantBuffers(start, buffers.len() as u32, Some(buffers.as_ptr())) };
     }
 
     fn hs_set_constant_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.HSSetConstantBuffers(start, Some(buffers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.HSSetConstantBuffers(start, buffers.len() as u32, Some(buffers.as_ptr())) };
     }
 
     fn ds_set_constant_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.DSSetConstantBuffers(start, Some(buffers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.DSSetConstantBuffers(start, buffers.len() as u32, Some(buffers.as_ptr())) };
     }
 
     fn cs_set_constant_buffers(&self, start: u32, buffers: &[Option<ID3D11Buffer>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.CSSetConstantBuffers(start, Some(buffers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.CSSetConstantBuffers(start, buffers.len() as u32, Some(buffers.as_ptr())) };
     }
 
     fn vs_set_shader_resources(&self, start: u32, views: &[Option<ID3D11ShaderResourceView>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.VSSetShaderResources(start, Some(views)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.VSSetShaderResources(start, views.len() as u32, Some(views.as_ptr())) };
     }
 
     fn ps_set_shader_resources(&self, start: u32, views: &[Option<ID3D11ShaderResourceView>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.PSSetShaderResources(start, Some(views)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.PSSetShaderResources(start, views.len() as u32, Some(views.as_ptr())) };
     }
 
     fn gs_set_shader_resources(&self, start: u32, views: &[Option<ID3D11ShaderResourceView>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.GSSetShaderResources(start, Some(views)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.GSSetShaderResources(start, views.len() as u32, Some(views.as_ptr())) };
     }
 
     fn hs_set_shader_resources(&self, start: u32, views: &[Option<ID3D11ShaderResourceView>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.HSSetShaderResources(start, Some(views)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.HSSetShaderResources(start, views.len() as u32, Some(views.as_ptr())) };
     }
 
     fn ds_set_shader_resources(&self, start: u32, views: &[Option<ID3D11ShaderResourceView>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.DSSetShaderResources(start, Some(views)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.DSSetShaderResources(start, views.len() as u32, Some(views.as_ptr())) };
     }
 
     fn cs_set_shader_resources(&self, start: u32, views: &[Option<ID3D11ShaderResourceView>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.CSSetShaderResources(start, Some(views)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.CSSetShaderResources(start, views.len() as u32, Some(views.as_ptr())) };
     }
 
     fn vs_set_samplers(&self, start: u32, samplers: &[Option<ID3D11SamplerState>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.VSSetSamplers(start, Some(samplers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.VSSetSamplers(start, samplers.len() as u32, Some(samplers.as_ptr())) };
     }
 
     fn ps_set_samplers(&self, start: u32, samplers: &[Option<ID3D11SamplerState>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.PSSetSamplers(start, Some(samplers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.PSSetSamplers(start, samplers.len() as u32, Some(samplers.as_ptr())) };
     }
 
     fn gs_set_samplers(&self, start: u32, samplers: &[Option<ID3D11SamplerState>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.GSSetSamplers(start, Some(samplers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.GSSetSamplers(start, samplers.len() as u32, Some(samplers.as_ptr())) };
     }
 
     fn hs_set_samplers(&self, start: u32, samplers: &[Option<ID3D11SamplerState>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.HSSetSamplers(start, Some(samplers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.HSSetSamplers(start, samplers.len() as u32, Some(samplers.as_ptr())) };
     }
 
     fn ds_set_samplers(&self, start: u32, samplers: &[Option<ID3D11SamplerState>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.DSSetSamplers(start, Some(samplers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.DSSetSamplers(start, samplers.len() as u32, Some(samplers.as_ptr())) };
     }
 
     fn cs_set_samplers(&self, start: u32, samplers: &[Option<ID3D11SamplerState>]) {
-        // SAFETY: a binding call with a slice.
-        unsafe { self.CSSetSamplers(start, Some(samplers)) };
+        // SAFETY: a binding call with a slice (pointer and length from it).
+        unsafe { self.CSSetSamplers(start, samplers.len() as u32, Some(samplers.as_ptr())) };
     }
 
     fn cs_set_unordered_access_views(&self, start: u32, views: &[Option<ID3D11UnorderedAccessView>]) {
@@ -949,7 +955,7 @@ impl ContextExt for ID3D11DeviceContext {
 
     fn clear_render_target_view(&self, rtv: &ID3D11RenderTargetView, colour: [f32; 4]) {
         // SAFETY: the colour is a local.
-        unsafe { self.ClearRenderTargetView(rtv, &colour) };
+        unsafe { self.ClearRenderTargetView(rtv, colour.as_ptr()) };
     }
 
     fn clear_depth_stencil_view(&self, dsv: &ID3D11DepthStencilView, flags: D3D11_CLEAR_FLAG, depth: f32, stencil: u8) {

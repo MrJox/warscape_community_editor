@@ -241,7 +241,7 @@ fn mip_size(l: &DdsLayout, w: u32, h: u32) -> Result<(usize, usize), RenderError
 }
 
 fn srv_desc(format: DXGI_FORMAT, dimension: D3D_SRV_DIMENSION, mips: u32, array: u32) -> D3D11_SHADER_RESOURCE_VIEW_DESC {
-    let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: format, ViewDimension: D3D11_SRV_DIMENSION(dimension), ..Default::default() };
+    let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC { Format: format, ViewDimension: dimension, ..Default::default() };
     match dimension {
         D3D11_SRV_DIMENSION_TEXTURE3D => sd.Anonymous.Texture3D.MipLevels = mips,
         D3D11_SRV_DIMENSION_TEXTURECUBE => sd.Anonymous.TextureCube.MipLevels = mips,

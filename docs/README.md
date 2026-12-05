@@ -46,6 +46,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/files.rs`, `src/mod_pack.rs`
 - `wce_d3d11` — generated D3D11/DXGI/D3DCompiler bindings; Windows native, DXVK-native + vkd3d-utils on Linux; `src/bindings.rs`,
   `src/safe.rs`, `build.rs`
+- `wce_d3d11_bindgen` — regenerates `wce_d3d11/src/bindings.rs` (`cargo run -p wce_d3d11_bindgen`; the API list is in `src/main.rs`);
+  a crate of its own so it builds while the bindings don't
 - `wce_updater` — self-updater (GitHub releases), rpfm schema download, art-resources git repo sync, changelog; `src/lib.rs`,
   `src/schemas.rs`, `src/art.rs`
 

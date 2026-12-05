@@ -1,0 +1,13 @@
+[package]
+name = "wce_d3d11_bindgen"
+description = "Regenerates wce_d3d11's bindings (src/bindings.rs) with windows-bindgen. A crate of its own so that it builds while the bindings don't (a windows-core update)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+windows-bindgen.workspace = true
+
+[lints]
+workspace = true

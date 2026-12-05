@@ -607,11 +607,8 @@ impl Renderer {
             MiscFlags: D3D11_RESOURCE_MISC_TEXTURECUBE as u32,
         };
         let subs: Vec<InitData> = faces.iter().map(|f| InitData::new(f, (n * 16) as u32)).collect();
-        let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
-            Format: td.Format,
-            ViewDimension: D3D11_SRV_DIMENSION(D3D11_SRV_DIMENSION_TEXTURECUBE),
-            ..Default::default()
-        };
+        let mut sd =
+            D3D11_SHADER_RESOURCE_VIEW_DESC { Format: td.Format, ViewDimension: D3D11_SRV_DIMENSION_TEXTURECUBE, ..Default::default() };
         sd.Anonymous.TextureCube.MipLevels = 1;
         let srv = self.dev.create_texture_2d(&td, Some(&subs)).and_then(|tex| self.dev.create_shader_resource_view(&tex, Some(&sd))).ok();
         self.sky.textures.insert(key.to_owned(), srv.clone());
