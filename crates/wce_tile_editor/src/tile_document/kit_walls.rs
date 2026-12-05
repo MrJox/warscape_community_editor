@@ -196,11 +196,11 @@ impl Tile {
             log::warn(format!("kit wall {}: {n}", self.tscene().name(elem)));
         }
 
-        // Its height layer: the ground to its pieces' levels (made again only when it or the ground below it changed); the other walls
-        // stand on what it changed.
+        // Its height layer: the ground to its pieces' levels (made again only when it or the ground below it changed); the walls near what
+        // it changed are laid again (`layers_written`), not every wall of the tile.
         // Its ground layer is the tile's variation's (the first shown): another variation's wall shows, laid, without making one.
-        if self.of_tile_variation(elem) && self.kit_wall_ground(elem, &layout) {
-            self.walls_changed();
+        if self.of_tile_variation(elem) {
+            self.kit_wall_ground(elem, &layout);
         }
 
         let placed = layout
@@ -329,6 +329,44 @@ impl Tile {
             .collect()
     }
 
+    /// Per piece of a kit wall's last layout with an earth bank: its key, and how far the edge of its bank's mesh
+    /// (`wce_walls::kit::bank_boundary`) is over the ground as it shows, the most and the least (scene y: over 0, a gap under the bank's
+    /// edge; under 0, buried), and where the most is (x, z metres; and in the piece's frame), for `wall_bank_gaps`.
+    pub fn kit_wall_bank_gaps(&self, elem: usize) -> Vec<(String, f64, f64, [f64; 2], [f32; 3])> {
+        let Some(l) = self.wall_preview.kit_layouts.get(&elem) else { return vec![] };
+        let Some(cat) =
+            wce_walls::scene::wall_profile(self.tscene(), elem).and_then(|p| self.wall_preview.kits.get(p.key).cloned().flatten())
+        else {
+            return vec![];
+        };
+        let Some(files) = self.files.as_deref() else { return vec![] };
+        let u = self.unit();
+        let mut out = vec![];
+        for pl in &l.placed {
+            let Some(piece) = cat.pieces.iter().find(|k| k.key == pl.key).filter(|k| !k.bank.is_empty()) else { continue };
+            let mesh = format!("{}{}_piece01_destruct01.rigid_model_v2", wce_walls::building::folder(&pl.key), pl.key);
+            let Ok(bytes) = files.read(&mesh) else { continue };
+            let (sn, cs) = pl.yaw.sin_cos();
+            let (mut most, mut least, mut at, mut local) = (f64::MIN, f64::MAX, [0.0; 2], [0.0f32; 3]);
+            for v in wce_walls::kit::bank_boundary(piece, &bytes) {
+                let (x, z) = (f64::from(v[0]), f64::from(v[2]));
+                let w = [pl.origin[0] + x * cs - z * sn, pl.origin[2] + x * sn + z * cs];
+                let gap = pl.origin[1] + f64::from(v[1]) - self.project.height_at(w[0] / u, w[1] / u);
+                if gap > most {
+                    (most, at, local) = (gap, [w[0] / u, w[1] / u], v);
+                }
+
+                least = least.min(gap);
+            }
+
+            if most > f64::MIN {
+                out.push((pl.key.clone(), most, least, at, local));
+            }
+        }
+
+        out
+    }
+
     /// An id for a new wall (`WALL_ID`): after the highest.
     pub(super) fn next_wall_id(&self) -> u32 {
         let sc = self.tscene();
@@ -453,11 +491,13 @@ impl Tile {
                 let axis = world(&wce_walls::kit::bank_axis(piece));
                 pads.push(Pad {
                     area: world(&piece.area),
+                    parts: piece.area_parts.iter().map(|r| world(r)).collect(),
                     joints: pl.joints,
                     levels: pl.levels,
                     bank: piece.bank.iter().map(|r| world(r)).collect(),
-                    bank_rise: piece.bank_rise,
-                    bank_profile: piece.bank_profile.clone(),
+                    // A metre over the bank's edge: its back is a platform, no precise fit needed (user 2026-12-06).
+                    bank_rise: piece.bank_rise + if piece.bank.is_empty() { 0.0 } else { BANK_LIFT },
+                    bank_profile: piece.bank_profile.iter().map(|q| [q[0], q[1] + BANK_LIFT]).collect(),
                     bank_axis: [axis.first().copied().unwrap_or_default(), axis.last().copied().unwrap_or_default()],
                 });
             }
@@ -491,8 +531,8 @@ impl Tile {
                 let near = pads
                     .iter()
                     .filter_map(|pad| {
-                        let (ring, joints, levels) = (&pad.area, &pad.joints, &pad.levels);
-                        let d = if inside(q, ring) { 0.0 } else { ring_distance(q, ring) };
+                        let (joints, levels) = (&pad.joints, &pad.levels);
+                        let d = pad.distance(q);
                         (d < feather).then(|| {
                             let rise = pad.rise_at(q, d, slack);
                             let (a, b) = (joints[0], joints[1]);
@@ -527,6 +567,7 @@ impl Tile {
             }
             f64::from(v[0])
         };
+        let wants = smoothed(&wants, rect, (SMOOTH_M / p.mpp_x().max(1e-6)).ceil() as i64);
         let writes = wants.iter().map(|&(x, y, weight, level)| (x, y, ((level - below(x, y)) * weight) as f32)).collect::<Vec<_>>();
 
         // How far the ground under the pieces is moved (metres): cut where it was higher, filled where lower.
@@ -608,7 +649,10 @@ impl Tile {
 
         height.remember();
         p.height_dirty = true;
-        self.layers_shown = true;
+        match changed {
+            Some(r) => self.layers_written((r[0], r[1], r[2], r[3])),
+            None => self.layers_shown = true,
+        }
         if cut.max(fill) > MOVED_WARN_M {
             let u = self.unit();
             log::warn(format!(
@@ -682,6 +726,9 @@ pub type PieceLevels = (String, [f64; 2], f64, f64, [[f64; 2]; 2], f64);
 /// the piece, `bank_axis`: `wce_walls::kit::bank_axis` from its own first joint, whichever way the layout runs it).
 struct Pad {
     area: Vec<[f64; 2]>,
+
+    /// A curve's area as its parts (`KitPiece::area_parts`): its hull takes in its chord; empty: `area`.
+    parts: Vec<Vec<[f64; 2]>>,
     joints: [[f64; 2]; 2],
     levels: [f64; 2],
     bank: Vec<Vec<[f64; 2]>>,
@@ -691,6 +738,15 @@ struct Pad {
 }
 
 impl Pad {
+    /// How far `q` is from the ground the piece stands over (0 on it): its area, or a curve's parts.
+    fn distance(&self, q: [f64; 2]) -> f64 {
+        if self.parts.is_empty() {
+            return if inside(q, &self.area) { 0.0 } else { ring_distance(q, &self.area) };
+        }
+
+        if self.parts.iter().any(|r| inside(q, r)) { 0.0 } else { self.parts.iter().map(|r| ring_distance(q, r)).fold(f64::MAX, f64::min) }
+    }
+
     /// How high over its level the ground is wanted at `q`, `d` from its area (0 inside): the bank's back edge's height there under
     /// the bank and where the bank is the nearest of the area (behind it, the feather starts there), else 0. `slack`: how much nearer
     /// the area's edge may be than the bank's and still count as the bank's (a pixel).
@@ -706,8 +762,17 @@ impl Pad {
         } else {
             self.bank.iter().map(|r| ring_distance(q, r)).fold(f64::MAX, f64::min)
         };
-        let on_bank = if d <= 0.0 { to_bank <= BANK_GAP + slack } else { to_bank <= d + slack };
-        if !on_bank {
+        // Under the piece: the bank's height up to BANK_GAP from it (the walkway's inner posts stand on it), easing to the piece's level
+        // by BANK_RAMP (the palisade's inner face): the ground under the walkway smooth. Outside it, behind the bank: its height.
+        let share = if d <= 0.0 {
+            let x = ((BANK_RAMP - to_bank) / (BANK_RAMP - BANK_GAP - slack)).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        } else if to_bank <= d + slack {
+            1.0
+        } else {
+            0.0
+        };
+        if share <= 0.0 {
             return 0.0;
         }
 
@@ -715,7 +780,7 @@ impl Pad {
         let ab = [b[0] - a[0], b[1] - a[1]];
         let len2 = ab[0] * ab[0] + ab[1] * ab[1];
         let t = if len2 > 1e-12 { (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
-        f64::from(wce_walls::kit::bank_rise_at(&self.bank_profile, self.bank_rise, t as f32))
+        share * f64::from(wce_walls::kit::bank_rise_at(&self.bank_profile, self.bank_rise, t as f32))
     }
 }
 
@@ -725,13 +790,75 @@ pub(super) const OWNER: &str = "wall:";
 /// How far the ground under a kit wall's pieces is moved before it says so (metres).
 const MOVED_WARN_M: f64 = 5.0;
 
+/// How much higher than an earth bank's edge the ground behind it is (model units, metres): its back is a platform.
+const BANK_LIFT: f32 = 1.0;
+
+/// Over how far the levels a wall's height layer wants are averaged (metres): the steps between its pieces' and platforms' pixels smooth.
+const SMOOTH_M: f64 = 1.5;
+
+/// The levels wanted (x, y, weight, level; `rect`: their pixels' bounds) averaged over a square of `r` pixels each way among those wanted
+/// (a box blur, rows then columns), none lower than it was; the weights kept.
+fn smoothed(wants: &[(u32, u32, f64, f64)], rect: [u32; 4], r: i64) -> Vec<(u32, u32, f64, f64)> {
+    if r <= 0 || wants.is_empty() {
+        return wants.to_vec();
+    }
+
+    let (w, h) = ((rect[2] - rect[0]) as usize, (rect[3] - rect[1]) as usize);
+    let at = |x: u32, y: u32| (y - rect[1]) as usize * w + (x - rect[0]) as usize;
+    let mut level = vec![0.0f64; w * h];
+    let mut has = vec![0.0f64; w * h];
+    for &(x, y, _, l) in wants {
+        level[at(x, y)] = l;
+        has[at(x, y)] = 1.0;
+    }
+
+    // Sums along rows, then columns, of the levels and of the pixels that have one.
+    let pass = |v: &[f64], along_x: bool| -> Vec<f64> {
+        let mut out = vec![0.0; v.len()];
+        let (n, m) = if along_x { (h, w) } else { (w, h) };
+        for i in 0..n {
+            let idx = |j: usize| if along_x { i * w + j } else { j * w + i };
+            let mut acc = 0.0;
+            let lo = |j: i64| j - r;
+            for j in 0..(r as usize).min(m) {
+                acc += v[idx(j)];
+            }
+            for j in 0..m {
+                let add = j as i64 + r;
+                if (add as usize) < m {
+                    acc += v[idx(add as usize)];
+                }
+                let drop = lo(j as i64) - 1;
+                if drop >= 0 {
+                    acc -= v[idx(drop as usize)];
+                }
+                out[idx(j)] = acc;
+            }
+        }
+        out
+    };
+    let (sum, count) = (pass(&pass(&level, true), false), pass(&pass(&has, true), false));
+    wants
+        .iter()
+        .map(|&(x, y, weight, l)| {
+            let i = at(x, y);
+            // Never under its own level: the dips between pieces and platforms fill, a bank's edge is not pulled under (a free end's).
+            (x, y, weight, if count[i] > 0.0 { (sum[i] / count[i]).max(l) } else { l })
+        })
+        .collect()
+}
+
 /// How far a wall's height layer feathers into the ground outside its pieces' footprints (metres).
 const FEATHER_M: f64 = 4.0;
 
 /// How far from an earth bank's outlines the ground under a piece is still the bank's, and how much farther than the nearest a
 /// piece's area may be from a pixel and still give it its bank's height (scene units, as the pieces': the walk and the palisade's
 /// outer face are 1.7 or more from the bank).
-const BANK_GAP: f64 = 1.0;
+const BANK_GAP: f64 = 1.5;
+
+/// How far from an earth bank's outlines the ground under a piece has eased down to the piece's level (scene units: the palisade's inner
+/// face is 5.8 from the barbarian bank).
+const BANK_RAMP: f64 = 5.0;
 
 /// The wall's key and signature in a layer's owner.
 pub(super) fn parse_owner(owner: &str) -> Option<(&str, u64)> {
@@ -901,6 +1028,7 @@ mod tests {
     fn pad() -> Pad {
         Pad {
             area: vec![[0.0, 0.0], [20.0, 0.0], [20.0, 14.0], [0.0, 14.0]],
+            parts: vec![],
             joints: [[0.0, 2.0], [20.0, 2.0]],
             levels: [0.0, 0.0],
             bank: vec![vec![[0.0, 4.0], [20.0, 4.0], [20.0, 14.0], [0.0, 14.0]]],
@@ -913,7 +1041,7 @@ mod tests {
     #[test]
     fn the_ground_meets_an_earth_bank_at_its_back_edge() {
         let p = pad();
-        assert_eq!(p.rise_at([10.0, 1.0], 0.0, 0.5), 0.0, "under the walk and the outer face: the level");
+        assert_eq!(p.rise_at([10.0, -1.0], 0.0, 0.5), 0.0, "by the palisade: the level");
         assert_eq!(p.rise_at([10.0, 10.0], 0.0, 0.5), 3.0, "under the bank");
         assert_eq!(p.rise_at([10.0, 16.0], 2.0, 0.5), 3.0, "behind it, the feather starts at the bank's edge");
         assert_eq!(p.rise_at([10.0, -2.0], 2.0, 0.5), 0.0, "in front of the wall");

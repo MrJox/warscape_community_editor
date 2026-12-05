@@ -692,6 +692,13 @@ pub struct Tile {
     /// The layers wrote the height, blend or ground map: the terrain on the scene follows.
     pub(crate) layers_shown: bool,
 
+    /// A wall's height layer wrote the height map over these samples (x0, y0, x1, y1; their union): the terrain follows, and the
+    /// polygons' covers and the walls over them (not every one, as `layers_shown` asks).
+    pub(crate) layers_rect: Option<(u32, u32, u32, u32)>,
+
+    /// The layers wrote the blend or ground map only: the terrain follows, nothing laid on it.
+    pub(crate) layers_painted: bool,
+
     /// The instances along the roads, their entities, and what is out of date of them (`roads.rs`).
     pub(crate) road_items: Vec<roads::RoadItem>,
     pub(crate) road_entities: Vec<wce_scene::render_scene::EntityId>,
@@ -1171,6 +1178,8 @@ impl TileDocument {
             road_making: 0,
             bridge_bases: HashMap::new(),
             layers_shown: false,
+            layers_rect: None,
+            layers_painted: false,
             roads_stale: false,
             roads_sea: None,
             river_terrain_job: None,

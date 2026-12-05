@@ -167,6 +167,27 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add(
+        "wall_bank_gaps",
+        "wall_bank_gaps",
+        "log the selected kit wall's pieces with an earth bank (the 8 m sets): how far the edge of the bank's mesh is over the ground, the most and the least (scene y: over 0 a gap under it, under 0 buried), and where the most is (metres)",
+        |e, _| {
+            let el = primary(e);
+            let Some(d) = document(e) else { return no_tile() };
+            let Some(el) = el else { return fail("no wall selected") };
+            let rows = d.tile().kit_wall_bank_gaps(el);
+            if rows.is_empty() {
+                return fail("no kit wall with an earth bank selected");
+            }
+
+            let worst = rows.iter().map(|r| r.1).fold(f64::MIN, f64::max);
+            let lines = rows.iter().map(|(k, most, least, at, l)| {
+                format!("{k}: {most:.2} most at ({:.1}, {:.1}; piece {:.1}, {:.1}, {:.1}), {least:.2} least", at[0], at[1], l[0], l[1], l[2])
+            });
+            ok(format!("worst gap {worst:.2}\n{}", lines.collect::<Vec<_>>().join("\n")))
+        },
+    );
+
+    c.add(
         "wall_convert",
         "wall_convert",
         "the selected kit wall's Bake walls (the Inspector's button): its pieces made buildings, the wall kept hidden and not exported",

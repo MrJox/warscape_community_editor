@@ -1960,9 +1960,14 @@ impl Tile {
             self.water_dirty = true;
         }
 
-        // A moved building can be what a wall's end is attached to, and under polygons' covers.
+        // A moved building can be what a wall's end is attached to (the walls near it are laid again), and under polygons' covers (those
+        // over it are built again: not every polygon of the tile, at each frame of a drag).
         if self.tscene().type_of(elem) == "BUILDING_INSTANCE" {
-            self.polygons_dirty |= self.has_walls();
+            if self.has_walls() {
+                let p = self.world_position(elem);
+                self.walls_near_changed([p.x, p.z], [p.x, p.z]);
+            }
+
             self.building_moved(elem);
         }
 
@@ -2143,9 +2148,17 @@ impl Tile {
 
         // What the layers wrote is no edit of the history's, which is what the terrain follows otherwise.
         // The polygons lie on it too (a kit wall's own layer raised the ground over its line, which was left under it).
+        let painted = std::mem::take(&mut self.layers_painted);
         if std::mem::take(&mut self.layers_shown) {
+            self.layers_rect = None;
             self.update_terrain(scene, false);
             self.polygons_dirty = true;
+        } else if let Some(r) = self.layers_rect.take() {
+            // A region of the heights (a wall's layer, a stroke taken into the layers): the polygons and walls over it.
+            self.update_terrain(scene, false);
+            self.ground_changed(r);
+        } else if painted {
+            self.update_terrain(scene, false);
         }
 
         {

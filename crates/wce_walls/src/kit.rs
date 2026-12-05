@@ -75,6 +75,10 @@ pub struct KitPiece {
     /// `footprints` are a strip along the outer face only, their earth bank is 14 units deep). Empty when there is nothing to read.
     pub area: Vec<[f32; 2]>,
 
+    /// Of a curve, the ground it stands over as its parts (x / z rings: its footprint's and its level 0 platforms'), which `area` is
+    /// the hull of: the hull also takes in the curve's chord, ground the piece does not stand on. Empty: `area` is it.
+    pub area_parts: Vec<Vec<[f32; 2]>>,
+
     /// The earth bank behind the wall (the 8 m sets, [`bank`], [`bank_from_mesh`]): its platforms and its mesh's overhang (x / z
     /// rings), and how high over the ground the piece stands on its back edge is, where the ground behind it meets it (model units):
     /// the lowest (`bank_rise`), and along the piece (`bank_profile`: from the first joint to the second, 0 to 1, and the height
@@ -199,6 +203,7 @@ pub fn measure(key: &str, bytes: &[u8]) -> Result<KitPiece, String> {
     let m = classify(key, &joints)?;
     let edges = joint_edges(bytes, &joints);
     let area = base_area(bytes, &footprint);
+    let area_parts = if m.role == Role::Curve { base_parts(bytes, &footprint) } else { vec![] };
     let (bank, bank_profile) = bank(bytes, &joints);
     let bank_rise = lowest(&bank_profile);
     Ok(KitPiece {
@@ -213,6 +218,7 @@ pub fn measure(key: &str, bytes: &[u8]) -> Result<KitPiece, String> {
         footprint,
         edges,
         area,
+        area_parts,
         bank,
         bank_rise,
         bank_profile,
@@ -643,27 +649,7 @@ pub fn bank_from_mesh(piece: &mut KitPiece, mesh: &[u8]) {
     // The mesh past the platforms, behind them (where it overhangs them: the bank's back edge), not over them nor beside them (a
     // kink's palisade crosses the piece by its bank).
     // The inside of the wall there: from the first joint's to the second's along the piece (a curve turns it).
-    let inner = |q: [f32; 2]| {
-        let t = along([q[0], 0.0, q[1]]);
-        let v = [-(a.side[0] + (b.side[0] - a.side[0]) * t), -(a.side[1] + (b.side[1] - a.side[1]) * t)];
-        let l = v[0].hypot(v[1]).max(1e-6);
-        [v[0] / l, v[1] / l]
-    };
-    let past = |q: [f32; 2]| {
-        if piece.bank.iter().any(|r| inside_f32(q, r)) {
-            return false;
-        }
-
-        let c = piece
-            .bank
-            .iter()
-            .flat_map(|r| (0..r.len()).map(move |i| closest(q, r[i], r[(i + 1) % r.len()])))
-            .min_by(|x, y| x.1.total_cmp(&y.1));
-        let Some((c, d)) = c else { return false };
-        let o = [q[0] - c[0], q[1] - c[1]];
-        let i = inner(q);
-        d > BANK_MESH_ON && d <= BANK_MESH_REACH && o[0] * i[0] + o[1] * i[1] >= BANK_MESH_BEHIND * d
-    };
+    let past = |q: [f32; 2]| matches!(bank_side(piece, a, b, q), BankSide::Past);
     // The overhang's vertices (x, z, how far along, how high over the ground), and its lowest per fine stretch.
     let mut past_v = vec![];
     let mut fine = [(0.0f32, f32::MAX); BANK_MESH_BINS];
@@ -712,6 +698,100 @@ pub fn bank_from_mesh(piece: &mut KitPiece, mesh: &[u8]) {
     }
 }
 
+/// The edge of a piece's bank as its mesh shows it (`<key>_piece01_destruct01.rigid_model_v2`, lod 0, vertex + pivot; the piece's
+/// frame): the vertices on the boundary of its mesh (an edge of one triangle only) more than a unit under the walk and over
+/// [`BANK_MESH_FLOOR`] (not the palisade's foot): its back edge and its ends, where the ground must meet it (`wall_bank_gaps`). Empty
+/// without a bank or a mesh that reads.
+#[must_use]
+pub fn bank_boundary(piece: &KitPiece, mesh: &[u8]) -> Vec<[f32; 3]> {
+    let [a, b] = piece.joints.as_slice() else { return vec![] };
+    if piece.bank.is_empty() {
+        return vec![];
+    }
+
+    let Ok(model) = rpfm_lib::files::rigidmodel::RigidModel::decode(
+        &mut std::io::Cursor::new(mesh),
+        &Some(rpfm_lib::files::DecodeableExtraData::default()),
+    ) else {
+        return vec![];
+    };
+    let Some(lod) = model.lods().first() else { return vec![] };
+    let walk = walk_between(a, b);
+    let along = along_between(a, b);
+    let top = walk_ground(a, b);
+    let mut out = vec![];
+    for block in lod.mesh_blocks() {
+        let pivot = block.material().v_pivot();
+        let (v, ix) = (block.mesh().vertices(), block.mesh().indices());
+        // Its back edge's height there, and a little over it: the top of the bank, where it meets the walk, is a boundary too.
+        let edge = |s: [f32; 3]| bank_rise_at(&piece.bank_profile, piece.bank_rise, along(s)) + 0.5;
+        // On the bank or past it, behind (the palisade's outer face has a ledge at the bank's height; a kink's crosses by its bank).
+        let behind = |s: [f32; 3]| matches!(bank_side(piece, a, b, [s[0], s[2]]), BankSide::On | BankSide::Past);
+        let mut edges = std::collections::HashMap::<(u32, u32), u32>::new();
+        for t in ix.chunks_exact(3) {
+            for (p, q) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                *edges.entry((u32::from(p.min(q)), u32::from(p.max(q)))).or_default() += 1;
+            }
+        }
+
+        let mut seen = std::collections::HashSet::new();
+        for ((p, q), n) in edges {
+            if n != 1 {
+                continue;
+            }
+
+            for i in [p, q] {
+                let Some(vx) = v.get(i as usize) else { continue };
+                let pos = vx.position();
+                let s = [pos.x + pivot.x, pos.y + pivot.y, pos.z + pivot.z];
+                let over = s[1] - walk(s);
+                if over >= BANK_MESH_FLOOR && over < top - 1.0 && over <= edge(s) && behind(s) && seen.insert(i) {
+                    out.push(s);
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Where a point (x / z, the piece's frame) is from a piece's bank platforms ([`bank_side`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum BankSide {
+    /// Over them (or within [`BANK_MESH_ON`]).
+    On,
+
+    /// Past them by up to [`BANK_MESH_REACH`], towards the inside of the wall: the mesh's overhang, its back edge.
+    Past,
+
+    /// Beside or in front of them, or farther.
+    Off,
+}
+
+/// [`BankSide`] of a point: the way from the platforms' nearest edge to it against the inside of the wall there (from the first
+/// joint's to the second's along the piece: a curve turns it).
+fn bank_side(piece: &KitPiece, a: &PieceEnd, b: &PieceEnd, q: [f32; 2]) -> BankSide {
+    if piece.bank.iter().any(|r| inside_f32(q, r)) {
+        return BankSide::On;
+    }
+
+    let c = piece
+        .bank
+        .iter()
+        .flat_map(|r| (0..r.len()).map(move |i| closest(q, r[i], r[(i + 1) % r.len()])))
+        .min_by(|x, y| x.1.total_cmp(&y.1));
+    let Some((c, d)) = c else { return BankSide::Off };
+    if d <= BANK_MESH_ON {
+        return BankSide::On;
+    }
+
+    let t = along_between(a, b)([q[0], 0.0, q[1]]);
+    let v = [-(a.side[0] + (b.side[0] - a.side[0]) * t), -(a.side[1] + (b.side[1] - a.side[1]) * t)];
+    let l = v[0].hypot(v[1]).max(1e-6);
+    let o = [q[0] - c[0], q[1] - c[1]];
+    if d <= BANK_MESH_REACH && (o[0] * v[0] + o[1] * v[1]) / l >= BANK_MESH_BEHIND * d { BankSide::Past } else { BankSide::Off }
+}
+
 fn inside_f32(p: [f32; 2], ring: &[[f32; 2]]) -> bool {
     let mut c = false;
     for i in 0..ring.len() {
@@ -747,6 +827,23 @@ pub fn base_area(bytes: &[u8], footprint: &[Vec<[f32; 2]>]) -> Vec<[f32; 2]> {
     }
 
     hull(pts)
+}
+
+/// A piece's footprint's rings and its level 0 platforms' (all its pieces; x / z): what [`base_area`] is the hull of.
+#[must_use]
+pub fn base_parts(bytes: &[u8], footprint: &[Vec<[f32; 2]>]) -> Vec<Vec<[f32; 2]>> {
+    let mut out = footprint.iter().filter(|r| r.len() >= 3).cloned().collect::<Vec<_>>();
+    if let Ok(v) = parsed(bytes) {
+        for piece in v.pieces() {
+            out.extend(
+                platforms_of(level0(piece))
+                    .map(|p| p.vertices().outline().iter().map(|q| [*q.x(), *q.z()]).collect::<Vec<_>>())
+                    .filter(|r| r.len() >= 3),
+            );
+        }
+    }
+
+    out
 }
 
 /// The convex hull of points (Andrew's monotone chain), without the last point repeated.
@@ -1653,6 +1750,7 @@ mod tests {
                 footprint: vec![],
                 edges: vec![],
                 area: vec![],
+                area_parts: vec![],
                 bank: vec![],
                 bank_rise: 0.0,
                 bank_profile: vec![],
@@ -1831,6 +1929,7 @@ mod tests {
                 footprint: vec![],
                 edges,
                 area: vec![],
+                area_parts: vec![],
                 bank: vec![],
                 bank_rise: 0.0,
                 bank_profile: vec![],
@@ -1882,6 +1981,7 @@ mod tests {
             footprint: vec![],
             edges: vec![],
             area: vec![],
+            area_parts: vec![],
             bank: vec![],
             bank_rise: 0.0,
             bank_profile: vec![],
@@ -1955,6 +2055,7 @@ mod tests {
             footprint: vec![],
             edges: vec![],
             area: vec![],
+            area_parts: vec![],
             bank: vec![],
             bank_rise: 0.0,
             bank_profile: vec![],
