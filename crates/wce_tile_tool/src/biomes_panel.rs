@@ -23,6 +23,9 @@ pub struct BiomesUi {
 
     /// The biome being worked with: a copy of a preset's (or the tile's), its values as edited.
     pub draft: Option<Biome>,
+
+    /// The draft was edited since the tile last took it (`give_tile_edited_biome`).
+    edited: bool,
     save_as: Option<String>,
     delete_ask: bool,
 
@@ -44,7 +47,7 @@ impl TileTool {
     }
 
     /// The biome being worked with: the draft, else the first preset.
-    fn biome_draft(&mut self, e: &mut Editor) -> Biome {
+    pub(crate) fn biome_draft(&mut self, e: &mut Editor) -> Biome {
         if self.biomes.draft.is_none() {
             self.biomes.draft = self.biome_presets(e).first().cloned();
         }
@@ -60,7 +63,13 @@ impl TileTool {
 
         if document_id(e).is_none() {
             self.biomes.open = false;
+            self.biomes.edited = false;
             return;
+        }
+
+        // An edit is given to the tile once no field is being edited (a drag: one undo entry).
+        if !gui::is_any_item_active() {
+            self.give_tile_edited_biome(e);
         }
 
         if styled::inspector_header(
@@ -99,7 +108,29 @@ impl TileTool {
         let changed =
             if draft.shore { self.shore_fields(e, &mut draft, &sets, &view) } else { self.biome_fields(e, &mut draft, &sets, &view) };
         if changed {
-            self.biomes.draft = Some(draft.clone());
+            self.biome_draft_edited(draft);
+        }
+    }
+
+    /// A setting of the biome being worked with changed (the Inspector's rows, `biomes set`): the tile takes it once no field is being
+    /// edited (`give_tile_edited_biome`).
+    pub(crate) fn biome_draft_edited(&mut self, draft: Biome) {
+        self.biomes.draft = Some(draft);
+        self.biomes.edited = true;
+    }
+
+    /// An edited draft given to the tile when the tile keeps a biome of its name (its areas, or its waters' shores, use it): one undo
+    /// entry, the areas made again and the biome saved with the tile. A biome the tile does not keep stays a draft until it is drawn,
+    /// given to an area or a water, or saved as a preset.
+    pub(crate) fn give_tile_edited_biome(&mut self, e: &mut Editor) {
+        if !std::mem::take(&mut self.biomes.edited) {
+            return;
+        }
+
+        if let (Some(b), Some(d)) = (self.biomes.draft.as_ref(), document(e))
+            && d.tile_biomes().iter().any(|t| t.name == b.name)
+        {
+            d.adopt_biome(b);
         }
     }
 
@@ -383,6 +414,31 @@ impl TileTool {
 /// Whether two biomes have the same values (their files aside).
 pub(crate) fn same_values(a: &Biome, b: &Biome) -> bool {
     Biome { folder: String::new(), path: None, ..a.clone() } == Biome { folder: String::new(), path: None, ..b.clone() }
+}
+
+/// A biome's number by its file attribute's name (`biomes set`).
+pub(crate) fn number_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut f32> {
+    Some(match name {
+        "tree_density" => &mut b.tree_density,
+        "undergrowth_density" => &mut b.undergrowth_density,
+        "rock_density" => &mut b.rock_density,
+        "tree_spacing" => &mut b.tree_spacing,
+        "edge" => &mut b.edge,
+        "edge_tree_scale" => &mut b.edge_tree_scale,
+        "edge_tree_density" => &mut b.edge_tree_density,
+        "edge_undergrowth" => &mut b.edge_undergrowth,
+        _ => return None,
+    })
+}
+
+/// What a biome grows of one sort by its file attribute's name (`biomes set`).
+pub(crate) fn props_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut Props> {
+    Some(match name {
+        "trees" => &mut b.trees,
+        "undergrowth" => &mut b.undergrowth,
+        "rocks" => &mut b.rocks,
+        _ => return None,
+    })
 }
 
 /// A density's plain choices, per 100 square metres.

@@ -1398,7 +1398,28 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     ok("biomes' key picker asked for")
                 })
             }
-            _ => fail("usage: biomes window [simple | advanced] | pick <Trees | Undergrowth | Rocks> [search]"),
+            (Some("set"), Some(field)) => {
+                let field = field.to_owned();
+                let value = a.get(2..).unwrap_or_default().join(" ");
+                with_tile(e, |t, e| {
+                    let mut b = t.biome_draft(e);
+                    if let Some(p) = crate::biomes_panel::props_field(&mut b, &field) {
+                        *p = wce_tile::biomes::Props::parse(&value);
+                    } else if let Some(slot) = crate::biomes_panel::number_field(&mut b, &field) {
+                        let Some(v) = number(&value) else { return fail("usage: biomes set <field> <value>") };
+                        *slot = v;
+                    } else {
+                        return fail(format!("no biome field {field}"));
+                    }
+
+                    t.biome_draft_edited(b);
+                    t.give_tile_edited_biome(e);
+                    ok(format!("biome draft: {field} {value}"))
+                })
+            }
+            _ => fail(
+                "usage: biomes window [simple | advanced] [preset] | pick <Trees | Undergrowth | Rocks> [search] | set <field> <value>",
+            ),
         },
     );
 
