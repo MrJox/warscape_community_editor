@@ -151,3 +151,16 @@ fn index_with_cache() {
     let after = TileIndex::build(raw.path(), Some(&cache));
     assert_eq!((after.entries().len(), after.removed), (0, 1));
 }
+
+/// The density fix changes only that attribute's text: every other byte of the entry stays.
+#[test]
+fn set_density_is_a_minimal_edit() {
+    let mut t = TileEntry::parse(ENTRY.as_bytes().to_vec()).unwrap();
+    let before = String::from_utf8(t.save()).unwrap();
+    assert!(!t.set_density(9, 128), "no such variation");
+    assert!(!t.set_density(1, 4_294_967_295), "the same value is no change");
+    assert!(t.set_density(1, 128));
+    assert_eq!(t.variations()[1].raw_data_tri_density, 128);
+    let after = String::from_utf8(t.save()).unwrap();
+    assert_eq!(before.replacen("raw_data_tri_density='4294967295'", "raw_data_tri_density='128'", 1), after);
+}
