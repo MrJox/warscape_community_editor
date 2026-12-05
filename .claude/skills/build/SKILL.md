@@ -21,10 +21,13 @@ description: Build, test, format and commit in this workspace without flooding t
   after major changes or when asked. `cargo test --workspace` is for the user or for the end of a plan.
 - Show failures only: `cargo test -p <crate> 2>&1 | grep -E '^(test .* FAILED|failures:|---- |thread .* panicked)' -A 4 | head -80`.
 - Gates are Cargo examples, run by `scripts/gates.sh`. Corpus-wide checks only when a plan is done; mid-plan, use a few tiles (`--filter`).
-- Avoid clippy over many crates at once.
-
-## Commit
+## Commit (mandatory steps; CI fails without 2 and 3)
 
 1. `git branch --show-current`: never commit on `master`. Use one branch per feature; a follow-up of the current task stays on its branch.
-2. `cargo fmt --all`, then commit the formatted result.
-3. Commits are GPG-signed. If signing fails, see the user's memory on the signing fallback; don't commit unsigned.
+2. `cargo fmt --all`.
+3. Clippy with CI's exact command, keeping the disk-safe environment and showing only the findings:
+   `CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=line-tables-only cargo clippy --workspace --all-features --locked -- -D warnings 2>&1 | grep -E '^(error|warning)' -A 8 | head -120`
+   Fix every finding in the code (no blanket `#[allow]`; an item-level allow needs a comment saying why), then rerun until clean, and
+   run `cargo fmt --all` again if the fixes changed code.
+4. Commit the formatted, clippy-clean result. Commits are GPG-signed. If signing fails, see the user's memory on the signing fallback;
+   don't commit unsigned.
