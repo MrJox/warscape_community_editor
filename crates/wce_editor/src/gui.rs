@@ -855,16 +855,22 @@ pub fn window_draw_list() -> DrawList {
 }
 
 impl DrawList {
+    /// The stroke is centred on the outline (the markers' radii are their stroke's middle); Dear ImGui strokes closed shapes inside.
     pub fn ellipse(&self, c: Vec2, radius: Vec2, col: u32, segments: i32, thickness: f32) {
-        call!(sys::ImDrawList_AddEllipse(self.0, c, radius, col, 0.0, segments, thickness))
+        let flags = sys::ImDrawFlags_StrokeCenter;
+        call!(sys::ImDrawList_AddEllipse(self.0, c, radius, col, 0.0, segments, thickness, flags))
     }
 
     pub fn circle_filled(&self, c: Vec2, radius: f32, col: u32) {
         call!(sys::ImDrawList_AddCircleFilled(self.0, c, radius, col, 0))
     }
 
+    /// A line from `a` to `b` given on pixel corners, as the callers place them: moved half a pixel onto the pixels' centres, where
+    /// Dear ImGui (since 1.93) wants a crisp line's ends. Before 1.93 AddLine added that half pixel itself.
     pub fn line(&self, a: Vec2, b: Vec2, col: u32, thickness: f32) {
-        call!(sys::ImDrawList_AddLine(self.0, a, b, col, thickness))
+        let a = Vec2 { x: a.x + 0.5, y: a.y + 0.5 };
+        let b = Vec2 { x: b.x + 0.5, y: b.y + 0.5 };
+        call!(sys::ImDrawList_AddLine(self.0, a, b, col, thickness, 0))
     }
 
     /// Lines through `pts`, back to the first one when `closed`.
@@ -887,10 +893,12 @@ impl DrawList {
     }
 
     pub fn rect_filled(&self, min: Vec2, max: Vec2, col: u32, rounding: f32) {
+        let (min, max) = ordered(min, max);
         call!(sys::ImDrawList_AddRectFilled(self.0, min, max, col, rounding, 0))
     }
 
     pub fn rect(&self, min: Vec2, max: Vec2, col: u32, rounding: f32, thickness: f32) {
+        let (min, max) = ordered(min, max);
         call!(sys::ImDrawList_AddRect(self.0, min, max, col, rounding, thickness, 0))
     }
 
@@ -934,6 +942,12 @@ impl DrawList {
     pub fn pop_clip_rect(&self) {
         call!(sys::ImDrawList_PopClipRect(self.0))
     }
+}
+
+/// A rectangle's corners as min and max: since Dear ImGui 1.93 a rectangle given max before min draws nothing (callers drag boxes
+/// either way).
+fn ordered(a: Vec2, b: Vec2) -> (Vec2, Vec2) {
+    (Vec2 { x: a.x.min(b.x), y: a.y.min(b.y) }, Vec2 { x: a.x.max(b.x), y: a.y.max(b.y) })
 }
 
 // ---- drag and drop (payloads of element indices)

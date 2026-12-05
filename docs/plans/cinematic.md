@@ -139,8 +139,8 @@ tools below (3 to 8).
   look-ahead), `I420` <-> RGBA (BT.601 video range, **ASSUMPTION** for the game's movies), `Movie` (rpfm_lib's `Video`; new movies
   go through IVF, and 30 fps is written as vanilla's 33.333 ms).
 - `wce_cinematic_tool`: the UI (timeline, viewport, node canvas, movie viewer), publishing into the shared scene like every tool.
-  The node canvas: `dear-imnodes` 0.20.0 (MIT OR Apache-2.0; imnodes itself MIT), the same project and version as the
-  `dear-imgui-rs` 0.20 the editor uses; added when step 7 starts.
+  The node canvas: `dear-imnodes` (MIT OR Apache-2.0; imnodes itself MIT), the same project and version as the
+  `dear-imgui-rs` the editor uses (0.23 since 2026-12-05); added when step 7 starts.
 - Reused: `wce_audio` (the timeline player, mixdown, bank writer), `wce_render` (units, weather, the frame), Map context, Launch in
   game, `wce_weather` (environments).
 

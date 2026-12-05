@@ -405,6 +405,8 @@ impl D3D11Renderer {
                     DrawCmd::ResetRenderState => self.setup_state(dd, &vb, &ib),
                     DrawCmd::SetSamplerLinear => self.ctx.ps_set_samplers(0, &[Some(self.linear.clone())]),
                     DrawCmd::SetSamplerNearest => self.ctx.ps_set_samplers(0, &[Some(self.nearest.clone())]),
+                    // Textures keep no sampler of their own here (Dear ImGui's OpenGL and SDLRenderer3 backends do): the default one.
+                    DrawCmd::SetSamplerFromTexture => self.ctx.ps_set_samplers(0, &[Some(self.linear.clone())]),
                     // The editor installs no draw callbacks: one is skipped.
                     DrawCmd::RawCallback(raw) => drop(raw),
                 }

@@ -23,7 +23,7 @@ libraries find each other. COM methods are `extern "system"`, the native ABI on 
 Layout: a Cargo workspace at the repo root, one crate per layer under `crates/` (same dependency direction as the C++ libs: d3d11/foundation,
 vfs, formats, assets, scene, render, editor, tools, app). The C++ tree was the reference for the differential checks below; with those done
 it was removed (2026-10-19), and only `cmake/linux_deps.cmake` is left of the CMake build. rpfm_lib was a path dependency on the `wce_formats` worktree then; it now comes from rpfm's develop branch (the root `Cargo.toml`).
-UI: dear-imgui-rs (Dear ImGui 1.92.9 docking) with dear-imguizmo and the SDL3 platform backend; the D3D11 renderer backend is ours.
+UI: dear-imgui-rs 0.23 (Dear ImGui 1.93.1 docking) with dear-imguizmo and the SDL3 platform backend; the D3D11 renderer backend is ours.
 ImGuizmo is upstream's (dear-imguizmo-sys); instead of the local `SetAllowedItem` change, the viewport clears its button from Dear ImGui's hovered and active ids while `Manipulate` runs.
 
 Ported so far (each checked against the C++ code on the same inputs):
