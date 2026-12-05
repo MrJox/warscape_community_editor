@@ -330,9 +330,9 @@ dependencies = [
 
 [[package]]
 name = "dear-imgui-build-support"
-version = "0.20.0"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0bff148165e992f47c6bc3b2764bd055e2c6bf9ca4a18e305dd0fa5e91d2424c"
+checksum = "f9b6f9397ddc6d4f900d56814b7015a93b5dd389a2e3a03f37b102d6098e167d"
 dependencies = [
  "cc",
  "serde",
@@ -341,9 +341,9 @@ dependencies = [
 
 [[package]]
 name = "dear-imgui-rs"
-version = "0.20.0"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d3ae4d9ce4f0db445356274388cf20a6b0e449898c6036ab13f64f96fcb170b2"
+checksum = "262df86c99f316a4bc451946cb43a60c8783acdfec7520d71794a958789ab66a"
 dependencies = [
  "bitflags",
  "dear-imgui-sys",
@@ -353,9 +353,9 @@ dependencies = [
 
 [[package]]
 name = "dear-imgui-sys"
-version = "0.20.0"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8cf94308fb2b8d19ee855e9548186ec92645ebd321354e78f9df926fc6ed3b0a"
+checksum = "d0720bb68e5c57787f094f8d71400cdbfccdae684cdadd686a3aa76ad03fe50e"
 dependencies = [
  "cc",
  "dear-imgui-build-support",
@@ -364,9 +364,9 @@ dependencies = [
 
 [[package]]
 name = "dear-imguizmo-sys"
-version = "0.20.0"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22598be8db9d5daf7d0df028ea96b02b2ec0d22ed88c310c1eca287bb8d6fa10"
+checksum = "b749f11163120d7bfccd8753c5c682e9010cd60693f05b38697d41e5cde92cdb"
 dependencies = [
  "cc",
  "dear-imgui-build-support",
@@ -376,9 +376,9 @@ dependencies = [
 
 [[package]]
 name = "dear-imnodes-sys"
-version = "0.20.0"
+version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14845ded816cb110f1f4ff54ccf4f01065e4890dfa194c0b1c06916acb2b869e"
+checksum = "0215c334094650912790224c61593a118a81262278ab0cb044f6e5ee3c1b5502"
 dependencies = [
  "cc",
  "dear-imgui-build-support",
@@ -784,9 +784,9 @@ checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
 
 [[package]]
 name = "lock_api"
-version = "0.4.14"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "224399e74b87b5f3557511d98dff8b14089b3dadafcab6bb93eab67d3aace965"
+checksum = "65d91b22da179613dcf4d6ec8349563f52a363f6849e03b00dd0a185ec4a59af"
 dependencies = [
  "scopeguard",
 ]
@@ -1039,9 +1039,9 @@ checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
 name = "parking_lot"
-version = "0.12.5"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93857453250e3077bd71ff98b6a65ea6621a19bb0f559a85248955ac12c45a1a"
+checksum = "a9cf937ca4e1d0b7578784559063422fc39ae7c5a00f02471f2614d5486fd226"
 dependencies = [
  "lock_api",
  "parking_lot_core",
@@ -1049,11 +1049,10 @@ dependencies = [
 
 [[package]]
 name = "parking_lot_core"
-version = "0.9.12"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2621685985a2ebf1c516881c026032ac7deafcda1a2c9b7850dc81e3dfcb64c1"
+checksum = "9cfff060068cc18aa7815010fcaf80c68c7fb9e85fc7f5c0f9bf142c21d19826"
 dependencies = [
- "cfg-if",
  "libc",
  "redox_syscall",
  "smallvec",
@@ -1216,9 +1215,9 @@ dependencies = [
 
 [[package]]
 name = "redox_syscall"
-version = "0.5.18"
+version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed2bf2547551a7053d6fdfafda3f938979645c44812fbfcda098faae3f1a362d"
+checksum = "580c875845b41ecb1564ad1ae4703044cef774145e3d7a94dc2b3fa7c97868fd"
 dependencies = [
  "bitflags",
 ]

@@ -60,7 +60,7 @@ The crates.io dependencies are listed in `Cargo.lock` (MIT, Apache-2.0 or zlib l
 Apache-2.0) for the settings file and the system's folders; rpfm_lib (MIT) for the packs and
 game formats, windows-core / windows-bindgen (MIT or Apache-2.0) for the D3D11 bindings, and libz-sys (MIT or Apache-2.0) building its bundled
 classic zlib (zlib licence) statically for the kit's PNG encoder. The UI uses dear-imgui-rs / dear-imgui-sys (MIT or Apache-2.0; they build
-Dear ImGui 1.92.9b docking and cimgui, MIT) and sdl3-sys (zlib licence), linked against the system SDL3 (the one DXVK-native presents through);
+Dear ImGui 1.93.1 docking and cimgui, MIT) and sdl3-sys (zlib licence), linked against the system SDL3 (the one DXVK-native presents through);
 the SDL3 platform backend is a port of Dear ImGui's `imgui_impl_sdl3.cpp` and the D3D11 renderer one of `imgui_impl_dx11.cpp` (both MIT).
 The Cinematic tool's logic graph is drawn by dear-imnodes-sys (MIT or Apache-2.0), which builds imnodes (MIT) and cimnodes (MIT) against
 the same dear-imgui-sys. The gizmos come from dear-imguizmo-sys (MIT or Apache-2.0), which builds upstream ImGuizmo (MIT) without the local `SetAllowedItem`
