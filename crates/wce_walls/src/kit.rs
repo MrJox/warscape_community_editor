@@ -75,10 +75,13 @@ pub struct KitPiece {
     /// `footprints` are a strip along the outer face only, their earth bank is 14 units deep). Empty when there is nothing to read.
     pub area: Vec<[f32; 2]>,
 
-    /// The earth bank behind the wall (the 8 m sets, [`bank`]): its platforms (x / z rings), and how high over the ground the piece
-    /// stands on its lowest corner is (`bank_rise`, model units): where the ground behind it meets it. Empty and 0 without one.
+    /// The earth bank behind the wall (the 8 m sets, [`bank`], [`bank_from_mesh`]): its platforms and its mesh's overhang (x / z
+    /// rings), and how high over the ground the piece stands on its back edge is, where the ground behind it meets it (model units):
+    /// the lowest (`bank_rise`), and along the piece (`bank_profile`: from the first joint to the second, 0 to 1, and the height
+    /// there; empty: `bank_rise` all along, [`bank_rise_at`]). Empty and 0 without one.
     pub bank: Vec<Vec<[f32; 2]>>,
     pub bank_rise: f32,
+    pub bank_profile: Vec<[f32; 2]>,
 }
 
 /// A culture's pieces, and the keys of its prefix that are not laid, each with why.
@@ -196,7 +199,8 @@ pub fn measure(key: &str, bytes: &[u8]) -> Result<KitPiece, String> {
     let m = classify(key, &joints)?;
     let edges = joint_edges(bytes, &joints);
     let area = base_area(bytes, &footprint);
-    let (bank, bank_rise) = bank(bytes, &joints);
+    let (bank, bank_profile) = bank(bytes, &joints);
+    let bank_rise = lowest(&bank_profile);
     Ok(KitPiece {
         key: key.to_owned(),
         role: m.role,
@@ -211,6 +215,7 @@ pub fn measure(key: &str, bytes: &[u8]) -> Result<KitPiece, String> {
         area,
         bank,
         bank_rise,
+        bank_profile,
     })
 }
 
@@ -443,37 +448,268 @@ pub fn walkway_ends(bytes: &[u8]) -> Result<Vec<PieceEnd>, String> {
 /// The earth bank behind a wall piece of the 8 m sets (docs/re/buildings.md: the walk at 8, the bank sloping down to 3 or 4 at its back
 /// edge, where units walk onto it from the ground): of a two-jointed piece whose joints have an outer side (`walkway_ends`: platforms
 /// more than a unit under the walk), the level 0 platforms (all its pieces) with a corner more than a unit under the walk there, as x / z
-/// rings, and the height over the ground the piece stands on of their lowest corner. The walk there is followed between the joints (a
-/// step's climbs), and so is the ground: the walk less the lower joint's. Empty and 0 for a piece without a bank.
+/// rings, and how high over the ground the piece stands on their lowest corner is per stretch along the piece (the bank slopes down
+/// to its back edge: the lowest is the back edge's; `KitPiece::bank_profile`). The walk there is followed between the joints (a step's
+/// climbs), and so is the ground: the walk less the lower joint's. Empty for a piece without a bank.
 #[must_use]
-pub fn bank(bytes: &[u8], joints: &[PieceEnd]) -> (Vec<Vec<[f32; 2]>>, f32) {
-    let ([a, b], Ok(v)) = (joints, parsed(bytes)) else { return (vec![], 0.0) };
+pub fn bank(bytes: &[u8], joints: &[PieceEnd]) -> (Vec<Vec<[f32; 2]>>, Vec<[f32; 2]>) {
+    let ([a, b], Ok(v)) = (joints, parsed(bytes)) else { return (vec![], vec![]) };
     if a.side == [0.0, 0.0] && b.side == [0.0, 0.0] {
-        return (vec![], 0.0);
+        return (vec![], vec![]);
     }
 
-    // The walk's height over a point, between the joints.
-    let ab = [b.at[0] - a.at[0], b.at[2] - a.at[2]];
-    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
-    let walk = |q: [f32; 3]| {
-        let t = if len2 > 1e-9 { (((q[0] - a.at[0]) * ab[0] + (q[2] - a.at[2]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
-        a.at[1] + (b.at[1] - a.at[1]) * t
-    };
-    let low_walk = a.at[1].min(b.at[1]);
+    let (walk, along) = (walk_between(a, b), along_between(a, b));
     let mut rings = vec![];
-    let mut rise = f32::MAX;
+    let mut bins = [f32::MAX; BANK_PROFILE_BINS];
     for piece in v.pieces() {
         for r in platforms_of(level0(piece)).map(corners).filter(|r| r.len() >= 3) {
-            if r.iter().all(|q| q[1] >= walk(*q) - 1.0) {
+            if r.iter().all(|q| q[1] >= walk(*q) + walk_ground(a, b) - 1.0) {
                 continue;
             }
 
-            rise = r.iter().map(|q| q[1] - (walk(*q) - low_walk)).fold(rise, f32::min);
+            // Along its edges (its corners alone miss the back edge of a stretch with none: a step's, a kink's).
+            for i in 0..r.len() {
+                let (p, q) = (r[i], r[(i + 1) % r.len()]);
+                let n = ((p[0] - q[0]).hypot(p[2] - q[2]) / BANK_EDGE_STEP).ceil().max(1.0) as usize;
+                for j in 0..=n {
+                    let f = j as f32 / n as f32;
+                    let s = [p[0] + (q[0] - p[0]) * f, p[1] + (q[1] - p[1]) * f, p[2] + (q[2] - p[2]) * f];
+                    let k = bin_of(along(s));
+                    bins[k] = bins[k].min(s[1] - walk(s));
+                }
+            }
+
             rings.push(r.iter().map(|q| [q[0], q[2]]).collect());
         }
     }
 
-    if rings.is_empty() { (vec![], 0.0) } else { (rings, rise.max(0.0)) }
+    (rings, profile_of(&bins))
+}
+
+/// The stretch (of [`BANK_PROFILE_BINS`]) a point `t` along a piece is in.
+fn bin_of(t: f32) -> usize {
+    ((t * BANK_PROFILE_BINS as f32) as usize).min(BANK_PROFILE_BINS - 1)
+}
+
+/// The stretches sampled (their middles along the piece, and the heights, none under 0); not those more than [`BANK_SPREAD`] over the
+/// lowest (a stretch with no back edge in it: only the top of the bank, by the walk).
+fn profile_of(bins: &[f32; BANK_PROFILE_BINS]) -> Vec<[f32; 2]> {
+    let low = bins.iter().copied().fold(f32::MAX, f32::min);
+    bins.iter()
+        .enumerate()
+        .filter(|(_, v)| **v < f32::MAX && **v <= low + BANK_SPREAD)
+        .map(|(k, v)| [(k as f32 + 0.5) / BANK_PROFILE_BINS as f32, v.max(0.0)])
+        .collect()
+}
+
+/// How much higher than its lowest a bank's back edge may be elsewhere along the piece (model units; barbarian's step: 1.9).
+const BANK_SPREAD: f32 = 2.5;
+
+/// The lowest height of a profile (0 when empty).
+fn lowest(profile: &[[f32; 2]]) -> f32 {
+    if profile.is_empty() { 0.0 } else { profile.iter().map(|p| p[1]).fold(f32::MAX, f32::min) }
+}
+
+/// Between two joints, how much higher the walk is over a point (x, y, z) than at the lower joint, followed along the line between
+/// them: the ground the piece stands on there over its level (0 but along a step).
+fn walk_between(a: &PieceEnd, b: &PieceEnd) -> impl Fn([f32; 3]) -> f32 {
+    let along = along_between(a, b);
+    let (ya, yb) = (a.at[1], b.at[1]);
+    let low = ya.min(yb);
+    move |q: [f32; 3]| ya + (yb - ya) * along(q) - low
+}
+
+/// How far along from the first joint to the second a point (x, y, z) is, 0 to 1: projected on [`bank_axis`].
+fn along_between(a: &PieceEnd, b: &PieceEnd) -> impl Fn([f32; 3]) -> f32 {
+    let [p, q] = axis_between(a, b);
+    let ab = [q[0] - p[0], q[1] - p[1]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    move |s: [f32; 3]| if len2 > 1e-9 { (((s[0] - p[0]) * ab[0] + (s[2] - p[1]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 }
+}
+
+/// The line a piece's bank profile is read along (x / z). Of a piece whose joints are in parallel (a straight, a step, a kink): from its
+/// first joint the way the wall comes in (against the joint's way out), as far as its second joint is along that way (a kink's joints
+/// are shifted across the wall: along the line between them, its back edge would never be near its ends). Of one that turns (a curve,
+/// a corner): the line between its joints, which an arc spreads along evenly (along the way in, a quarter circle's far half would not).
+#[must_use]
+pub fn bank_axis(piece: &KitPiece) -> [[f32; 2]; 2] {
+    match piece.joints.as_slice() {
+        [a, b] => axis_between(a, b),
+        _ => [[0.0; 2]; 2],
+    }
+}
+
+fn axis_between(a: &PieceEnd, b: &PieceEnd) -> [[f32; 2]; 2] {
+    let w = [-a.out[0], -a.out[1]];
+    if signed_angle(w, b.out).abs() > IN_LINE {
+        return [[a.at[0], a.at[2]], [b.at[0], b.at[2]]];
+    }
+
+    let span = (b.at[0] - a.at[0]) * w[0] + (b.at[2] - a.at[2]) * w[1];
+    [[a.at[0], a.at[2]], [a.at[0] + w[0] * span, a.at[2] + w[1] * span]]
+}
+
+/// How high over the ground a piece's bank's back edge is `t` along it (0: its first joint, 1: its second): its `bank_profile`
+/// between its samples (the end ones held), else its `bank_rise`.
+#[must_use]
+pub fn bank_rise_at(profile: &[[f32; 2]], rise: f32, t: f32) -> f32 {
+    match profile {
+        [] => rise,
+        [only] => only[1],
+        _ => {
+            let i = profile.iter().position(|p| p[0] >= t).unwrap_or(profile.len());
+            match i {
+                0 => profile[0][1],
+                i if i == profile.len() => profile[i - 1][1],
+                i => {
+                    let (p, q) = (profile[i - 1], profile[i]);
+                    p[1] + (q[1] - p[1]) * ((t - p[0]) / (q[0] - p[0]).max(1e-6))
+                }
+            }
+        }
+    }
+}
+
+/// The walk's height at the lower of two joints.
+fn walk_ground(a: &PieceEnd, b: &PieceEnd) -> f32 {
+    a.at[1].min(b.at[1])
+}
+
+/// How far out of a piece's bank platforms its mesh's vertices are still the bank's (model units): the mesh ends past them (vanilla
+/// barbarian: 0.5).
+const BANK_MESH_REACH: f32 = 1.0;
+
+/// Mesh vertices lower than this over the ground there are not the bank's: the palisade's foot, buried to -2.2 (a kink's palisade
+/// crosses the piece near its bank).
+const BANK_MESH_FLOOR: f32 = 0.5;
+
+/// Mesh vertices nearer the bank's platforms than this (model units) are over them, not past them: on a step, the bank's platforms
+/// are triangles, and the mesh's vertices on their shared edges are inside neither.
+const BANK_MESH_ON: f32 = 0.05;
+
+/// How many stretches along a piece its bank's back edge is sampled in (`KitPiece::bank_profile`).
+const BANK_PROFILE_BINS: usize = 12;
+
+/// How much of a mesh vertex's way out of the platforms must be towards the inside of the wall (the cosine) for it to be the bank's
+/// overhang, behind them, and not beside them.
+const BANK_MESH_BEHIND: f32 = 0.7;
+
+/// How far apart the bank's platforms' edges are sampled (model units).
+const BANK_EDGE_STEP: f32 = 0.25;
+
+/// How many stretches along a piece its mesh's overhang is sampled in before it is read at the profile's stretches.
+const BANK_MESH_BINS: usize = 48;
+
+/// How much higher than the platforms' back edge a stretch's mesh overhang may be and still be the bank's (vanilla barbarian: 1). A
+/// stretch whose mesh ends with its platforms has no overhang; the vertices past them there are the walk's or the palisade's.
+const BANK_MESH_ABOVE: f32 = 1.5;
+
+/// A piece's bank as its mesh shows it (`<key>_piece01_destruct01.rigid_model_v2`, lod 0, vertex + pivot). The bank's platforms, the
+/// walking surface, can end short of the mesh and under it (vanilla `barbarian_fort_straight`: to z 11 at y 3, its mesh to z 11.5 at
+/// 4), so the ground laid to them stays under the bank's back edge. Per stretch along the piece, the lowest of the mesh's vertices
+/// past the platforms, within [`BANK_MESH_REACH`] (the overhang, its back edge; a step's stairs over the platforms are only visual),
+/// over the ground there (a step's followed), when it is above the platforms' back edge there by up to [`BANK_MESH_ABOVE`], is where
+/// the ground meets it (`bank_profile`; `bank_rise` the lowest); those vertices' hull, but on a curve (a hull would take in its chord),
+/// is the bank's too and widens the piece's area. Nothing without a bank or a mesh that reads.
+pub fn bank_from_mesh(piece: &mut KitPiece, mesh: &[u8]) {
+    let [a, b] = piece.joints.as_slice() else { return };
+    if piece.bank.is_empty() {
+        return;
+    }
+
+    let Ok(model) = rpfm_lib::files::rigidmodel::RigidModel::decode(
+        &mut std::io::Cursor::new(mesh),
+        &Some(rpfm_lib::files::DecodeableExtraData::default()),
+    ) else {
+        return;
+    };
+    let Some(lod) = model.lods().first() else { return };
+    let walk = walk_between(a, b);
+    let along = along_between(a, b);
+    // The mesh past the platforms, behind them (where it overhangs them: the bank's back edge), not over them nor beside them (a
+    // kink's palisade crosses the piece by its bank).
+    let inner = [-a.side[0], -a.side[1]];
+    let past = |q: [f32; 2]| {
+        if piece.bank.iter().any(|r| inside_f32(q, r)) {
+            return false;
+        }
+
+        let c = piece
+            .bank
+            .iter()
+            .flat_map(|r| (0..r.len()).map(move |i| closest(q, r[i], r[(i + 1) % r.len()])))
+            .min_by(|x, y| x.1.total_cmp(&y.1));
+        let Some((c, d)) = c else { return false };
+        let o = [q[0] - c[0], q[1] - c[1]];
+        d > BANK_MESH_ON && d <= BANK_MESH_REACH && o[0] * inner[0] + o[1] * inner[1] >= BANK_MESH_BEHIND * d
+    };
+    // The overhang's vertices (x, z, how far along, how high over the ground), and its lowest per fine stretch.
+    let mut past_v = vec![];
+    let mut fine = [(0.0f32, f32::MAX); BANK_MESH_BINS];
+    for block in lod.mesh_blocks() {
+        let pivot = block.material().v_pivot();
+        for v in block.mesh().vertices() {
+            let p = v.position();
+            let q = [p.x + pivot.x, p.y + pivot.y, p.z + pivot.z];
+            let over = q[1] - walk(q);
+            if past([q[0], q[2]]) && over >= BANK_MESH_FLOOR {
+                let t = along(q);
+                let k = ((t * BANK_MESH_BINS as f32) as usize).min(BANK_MESH_BINS - 1);
+                if over < fine[k].1 {
+                    fine[k] = (t, over);
+                }
+
+                past_v.push(([q[0], q[2]], t, over));
+            }
+        }
+    }
+
+    let mesh_profile = fine.iter().filter(|f| f.1 < f32::MAX).map(|f| [f.0, f.1]).collect::<Vec<_>>();
+    if mesh_profile.is_empty() {
+        return;
+    }
+
+    // Per stretch: the mesh's overhang (read between its samples) where it is one, else the platforms'.
+    let low = lowest(&piece.bank_profile);
+    for s in &mut piece.bank_profile {
+        let m = bank_rise_at(&mesh_profile, 0.0, s[0]);
+        if m > s[1] && m <= s[1] + BANK_MESH_ABOVE && m <= low + BANK_SPREAD {
+            s[1] = m;
+        }
+    }
+
+    piece.bank_rise = lowest(&piece.bank_profile);
+    let found = past_v
+        .iter()
+        .filter(|(_, t, over)| (over - bank_rise_at(&piece.bank_profile, piece.bank_rise, *t)).abs() <= BANK_MESH_REACH)
+        .map(|(q, _, _)| *q)
+        .collect::<Vec<_>>();
+    if found.len() >= 3 && piece.role != Role::Curve {
+        let ring = hull(found);
+        piece.area = hull(piece.area.iter().chain(&ring).copied().collect());
+        piece.bank.push(ring);
+    }
+}
+
+fn inside_f32(p: [f32; 2], ring: &[[f32; 2]]) -> bool {
+    let mut c = false;
+    for i in 0..ring.len() {
+        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            c = !c;
+        }
+    }
+
+    c
+}
+
+/// The point of a segment nearest `p`, and how far it is.
+fn closest(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> ([f32; 2], f32) {
+    let ab = [b[0] - a[0], b[1] - a[1]];
+    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+    let t = if len2 > 1e-12 { (((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+    let c = [a[0] + ab[0] * t, a[1] + ab[1] * t];
+    (c, (p[0] - c[0]).hypot(p[1] - c[1]))
 }
 
 /// The convex hull (x / z, counter-clockwise from +x towards +z) of a piece's level 0 platforms' corners (all its pieces) and its
@@ -1398,6 +1634,7 @@ mod tests {
                 area: vec![],
                 bank: vec![],
                 bank_rise: 0.0,
+                bank_profile: vec![],
             }
         };
         let straight = vec![j([-10.0, 15.0, 0.0], [-1.0, 0.0]), j([10.0, 15.0, 0.0], [1.0, 0.0])];
@@ -1575,6 +1812,7 @@ mod tests {
                 area: vec![],
                 bank: vec![],
                 bank_rise: 0.0,
+                bank_profile: vec![],
             }
         };
         c.pieces.push(curve("x_fort_curve_wide", vec![e(3.0), e(3.0)]));
@@ -1625,8 +1863,18 @@ mod tests {
             area: vec![],
             bank: vec![],
             bank_rise: 0.0,
+            bank_profile: vec![],
         });
         c
+    }
+
+    #[test]
+    fn a_banks_back_edge_is_read_between_its_samples() {
+        let profile = [[0.25, 4.0], [0.75, 2.0]];
+        assert_eq!(bank_rise_at(&profile, 2.0, 0.0), 4.0, "held before the first sample");
+        assert_eq!(bank_rise_at(&profile, 2.0, 0.5), 3.0);
+        assert_eq!(bank_rise_at(&profile, 2.0, 1.0), 2.0, "held after the last");
+        assert_eq!(bank_rise_at(&[], 3.5, 0.5), 3.5, "no profile: the lowest all along");
     }
 
     #[test]
@@ -1688,6 +1936,7 @@ mod tests {
             area: vec![],
             bank: vec![],
             bank_rise: 0.0,
+            bank_profile: vec![],
         };
         let w = ways(&step);
         assert_eq!(w.len(), 2);

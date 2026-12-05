@@ -45,8 +45,18 @@ fn main() {
             };
             println!("== {key}: joints {:?}", wce_walls::kit::joints(&bytes));
             println!("   logic::ends {:?}; walkway_ends {:?}", wce_walls::logic::ends(&bytes), wce_walls::kit::walkway_ends(&bytes));
-            let (bank, rise) = wce_walls::kit::bank(&bytes, &wce_walls::kit::joints(&bytes));
-            println!("   bank: {} platform(s), the ground meets it {rise:.2} over the piece's level", bank.len());
+            let (bank, profile) = wce_walls::kit::bank(&bytes, &wce_walls::kit::joints(&bytes));
+            let along = |p: &[[f32; 2]]| p.iter().map(|q| format!("{:.2}: {:.2}", q[0], q[1])).collect::<Vec<_>>().join(", ");
+            println!("   bank: {} platform(s); the ground meets its platforms along it {}", bank.len(), along(&profile));
+            let mesh = vfs.read(&format!("{}{key}_piece01_destruct01.rigid_model_v2", wce_walls::building::folder(key)));
+            if let (Ok(mut p), Ok(mesh)) = (wce_walls::kit::measure(key, &bytes), mesh) {
+                wce_walls::kit::bank_from_mesh(&mut p, &mesh);
+                println!(
+                    "   bank as its mesh shows it: the ground meets it {:.2} over the piece's level at least; along it {}",
+                    p.bank_rise,
+                    along(&p.bank_profile)
+                );
+            }
             let parsed =
                 <rpfm_lib::files::cs2_parsed::Cs2Parsed as rpfm_lib::files::Decodeable>::decode(&mut std::io::Cursor::new(&bytes), &None)
                     .expect("cs2.parsed");

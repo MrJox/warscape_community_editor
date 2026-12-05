@@ -48,7 +48,16 @@ impl Tile {
 
         let keys = culture_keys(base, all.iter().map(String::as_str));
         let read = |k: &str| files.read(&format!("{}{k}_tech.cs2.parsed", wce_walls::building::folder(k))).ok();
-        let c = catalogue(base, &keys, &read);
+        let mut c = catalogue(base, &keys, &read);
+
+        // An 8 m piece's bank as its mesh shows it: the ground meets the mesh's back edge, not its walking surface's.
+        for p in c.pieces.iter_mut().filter(|p| !p.bank.is_empty()) {
+            let mesh = format!("{}{}_piece01_destruct01.rigid_model_v2", wce_walls::building::folder(&p.key), p.key);
+            if let Ok(bytes) = files.read(&mesh) {
+                wce_walls::kit::bank_from_mesh(p, &bytes);
+            }
+        }
+
         let c = if c.pieces.is_empty() {
             log::warn(format!("kit wall: the game's files have no pieces of {base}"));
             None
@@ -441,12 +450,15 @@ impl Tile {
                     .collect::<Vec<_>>()
             };
             if piece.area.len() >= 3 {
+                let axis = world(&wce_walls::kit::bank_axis(piece));
                 pads.push(Pad {
                     area: world(&piece.area),
                     joints: pl.joints,
                     levels: pl.levels,
                     bank: piece.bank.iter().map(|r| world(r)).collect(),
-                    bank_rise: f64::from(piece.bank_rise),
+                    bank_rise: piece.bank_rise,
+                    bank_profile: piece.bank_profile.clone(),
+                    bank_axis: [axis.first().copied().unwrap_or_default(), axis.last().copied().unwrap_or_default()],
                 });
             }
         }
@@ -660,22 +672,25 @@ impl Tile {
 /// A kit wall's piece as `wall_levels` reports it: its key, its levels, the ground below the wall's layer and as it shows, its joints, its bank.
 pub type PieceLevels = (String, [f64; 2], f64, f64, [[f64; 2]; 2], f64);
 
-/// A piece's ground in a wall's height layer (x, z, the world): its area, its joints and its levels at them, and its earth bank's
-/// platforms with how high over its level the ground meets the bank (`wce_walls::kit::KitPiece::bank`; none: no bank).
+/// A piece's ground in a wall's height layer (x, z, the world): its area, its joints and its levels at them, and its earth bank
+/// (`wce_walls::kit::KitPiece::bank`; none: no bank): its rings, how high over its level the ground meets it (the lowest, and along
+/// the piece, `bank_axis`: `wce_walls::kit::bank_axis` from its own first joint, whichever way the layout runs it).
 struct Pad {
     area: Vec<[f64; 2]>,
     joints: [[f64; 2]; 2],
     levels: [f64; 2],
     bank: Vec<Vec<[f64; 2]>>,
-    bank_rise: f64,
+    bank_rise: f32,
+    bank_profile: Vec<[f32; 2]>,
+    bank_axis: [[f64; 2]; 2],
 }
 
 impl Pad {
-    /// How high over its level the ground is wanted at `q`, `d` from its area (0 inside): the bank's height under the bank and where
-    /// the bank is the nearest of the area (behind it, the feather starts there), else 0. `slack`: how much nearer the area's edge may
-    /// be than the bank's and still count as the bank's (a pixel).
+    /// How high over its level the ground is wanted at `q`, `d` from its area (0 inside): the bank's back edge's height there under
+    /// the bank and where the bank is the nearest of the area (behind it, the feather starts there), else 0. `slack`: how much nearer
+    /// the area's edge may be than the bank's and still count as the bank's (a pixel).
     fn rise_at(&self, q: [f64; 2], d: f64, slack: f64) -> f64 {
-        if self.bank_rise <= 0.0 {
+        if self.bank.is_empty() {
             return 0.0;
         }
 
@@ -684,7 +699,15 @@ impl Pad {
         } else {
             self.bank.iter().map(|r| ring_distance(q, r)).fold(f64::MAX, f64::min) <= d + slack
         };
-        if on_bank { self.bank_rise } else { 0.0 }
+        if !on_bank {
+            return 0.0;
+        }
+
+        let [a, b] = self.bank_axis;
+        let ab = [b[0] - a[0], b[1] - a[1]];
+        let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+        let t = if len2 > 1e-12 { (((q[0] - a[0]) * ab[0] + (q[1] - a[1]) * ab[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+        f64::from(wce_walls::kit::bank_rise_at(&self.bank_profile, self.bank_rise, t as f32))
     }
 }
 
@@ -869,6 +892,8 @@ mod tests {
             levels: [0.0, 0.0],
             bank: vec![vec![[0.0, 4.0], [20.0, 4.0], [20.0, 14.0], [0.0, 14.0]]],
             bank_rise: 3.0,
+            bank_profile: vec![],
+            bank_axis: [[0.0, 2.0], [20.0, 2.0]],
         }
     }
 
@@ -879,6 +904,16 @@ mod tests {
         assert_eq!(p.rise_at([10.0, 10.0], 0.0, 0.5), 3.0, "under the bank");
         assert_eq!(p.rise_at([10.0, 16.0], 2.0, 0.5), 3.0, "behind it, the feather starts at the bank's edge");
         assert_eq!(p.rise_at([10.0, -2.0], 2.0, 0.5), 0.0, "in front of the wall");
-        assert_eq!(Pad { bank_rise: 0.0, ..pad() }.rise_at([10.0, 10.0], 0.0, 0.5), 0.0, "no bank");
+        assert_eq!(Pad { bank: vec![], ..pad() }.rise_at([10.0, 10.0], 0.0, 0.5), 0.0, "no bank");
+    }
+
+    #[test]
+    fn a_banks_back_edge_is_followed_along_the_piece_whichever_way_it_is_laid() {
+        // From 4 at the piece's first joint down to 2 at its second; laid the other way round (its first joint at x 20).
+        let p = Pad { bank_profile: vec![[0.0, 4.0], [1.0, 2.0]], bank_axis: [[20.0, 2.0], [0.0, 2.0]], ..pad() };
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+        assert!(near(p.rise_at([19.0, 10.0], 0.0, 0.5), 3.9), "near its first joint");
+        assert!(near(p.rise_at([10.0, 10.0], 0.0, 0.5), 3.0));
+        assert!(near(p.rise_at([1.0, 16.0], 2.0, 0.5), 2.1), "behind it, near its second joint");
     }
 }
