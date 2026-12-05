@@ -212,7 +212,9 @@ fn rebuild_wall(project: &mut TileProject, vfs: &Vfs) -> Result<(), String> {
         let bytes = vfs.read(&format!("{}{key}_tech.cs2.parsed", folder(key))).ok()?;
         wce_walls::logic::extent_x(&bytes).ok().map(|(a, b)| (f64::from(a), f64::from(b))).filter(|(a, b)| b > a)
     };
-    let all = anchors(&project.scene, &extent);
+    let joints =
+        |key: &str| vfs.read(&format!("{}{key}_tech.cs2.parsed", folder(key))).map(|b| wce_walls::kit::joints(&b)).unwrap_or_default();
+    let all = anchors(&project.scene, &extent, &joints);
     let gate = nearest(&all, GATE_END)
         .filter(|a| a.key.to_lowercase().contains("_fort_gateway_"))
         .ok_or("no gate end at the run's start")?

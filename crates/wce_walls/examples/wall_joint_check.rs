@@ -86,9 +86,11 @@ fn run() -> Result<(), String> {
         wce_walls::logic::extent_x(&b).ok().map(|(a, b)| (f64::from(a), f64::from(b)))
     };
     ends.extend(
-        wce_walls::scene::anchors(&scene, &extent)
-            .into_iter()
-            .map(|a| (a.elem, a.key.clone(), Double3::new(a.at[0], a.at[1], a.at[2]), a.axis)),
+        wce_walls::scene::anchors(&scene, &extent, &|k| {
+            vfs.read(&format!("rigidmodels/buildings/{k}/{k}_tech.cs2.parsed")).map(|b| wce_walls::kit::joints(&b)).unwrap_or_default()
+        })
+        .into_iter()
+        .map(|a| (a.elem, a.key.clone(), Double3::new(a.at[0], a.at[1], a.at[2]), a.axis)),
     );
 
     // Each generated end's nearest end of another piece.

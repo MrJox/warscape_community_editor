@@ -65,9 +65,16 @@ pub fn is_procedural(scene: &TedScene, elem: usize) -> bool {
     wce_tile::new_instances::wall_procedural(scene.get(elem, wce_tile::new_instances::WALL_PROCEDURAL).as_deref())
 }
 
-/// The ends of the fort buildings (`*_fort_*` keys, not generated ones): their frame's x extent (`extent(key)`: the logic file's box)
-/// at z = 0, through the instance's transform.
-pub fn anchors(scene: &TedScene, extent: &dyn Fn(&str) -> Option<(f64, f64)>) -> Vec<Anchor> {
+/// The ends of the fort buildings (`*_fort_*` keys, not generated ones), through the instance's transform: their frame's x extent
+/// (`extent(key)`: the logic file's box) at z = 0; but a building with a joint that does not face along its x axis (a corner, a corner
+/// tower, a turn: `joints(key)`, `kit::joints`) has its joints, each with its own way out and outer side, set on the frame line as a
+/// straight's are (as far across from its joint as the joint facing along x is from z = 0). A corner's ends are on two arms: its box's
+/// x extent put one end on neither, and a wall coming in along the other arm could not reach its joint.
+pub fn anchors(
+    scene: &TedScene,
+    extent: &dyn Fn(&str) -> Option<(f64, f64)>,
+    joints: &dyn Fn(&str) -> Vec<crate::logic::PieceEnd>,
+) -> Vec<Anchor> {
     let mut out = vec![];
     for e in scene.find_all("BUILDING_INSTANCE") {
         let key = scene.get(e, "key").unwrap_or_default();
@@ -76,8 +83,14 @@ pub fn anchors(scene: &TedScene, extent: &dyn Fn(&str) -> Option<(f64, f64)>) ->
             continue;
         }
 
-        let Some((lo, hi)) = extent(&key) else { continue };
         let w = world_transform(scene, e);
+        let ends = joints(&key);
+        if ends.len() >= 2 && ends.iter().any(|j| j.out[0].abs() < ALONG_X) {
+            out.extend(turn_anchors(e, &key, &ends, &w));
+            continue;
+        }
+
+        let Some((lo, hi)) = extent(&key) else { continue };
         let x_axis = w.rotation * Double3::new(1.0, 0.0, 0.0);
         let outer = w.rotation * Double3::new(0.0, 0.0, -1.0);
         for x in [lo, hi] {
@@ -93,6 +106,35 @@ pub fn anchors(scene: &TedScene, extent: &dyn Fn(&str) -> Option<(f64, f64)>) ->
     }
 
     out
+}
+
+/// A joint faces along a piece's x axis when its way out's x is at least this (the cosine of about 8 degrees).
+const ALONG_X: f32 = 0.99;
+
+/// The anchors of a building with a joint off its x axis ([`anchors`]): each joint on the frame line, through the instance's transform.
+fn turn_anchors(elem: usize, key: &str, ends: &[crate::logic::PieceEnd], w: &wce_tile::world_transform::WorldTransform) -> Vec<Anchor> {
+    // How far a joint is from the frame line, towards the inside (against its outer side): the joint along x's z over z = 0, its outer
+    // side being -z (a straight's: 1.75 for the roman set).
+    let across = ends.iter().find(|j| j.out[0].abs() >= ALONG_X && j.side != [0.0, 0.0]).map_or(0.0, |j| f64::from(-j.at[2] * j.side[1]));
+    let flat = |x: f64, z: f64| {
+        let r = w.rotation * Double3::new(x, 0.0, z);
+        let l = r.x.hypot(r.z);
+        if l > 1e-9 { [r.x / l, r.z / l] } else { [0.0, 0.0] }
+    };
+    ends.iter()
+        .map(|j| {
+            let (sx, sz) = (f64::from(j.side[0]), f64::from(j.side[1]));
+            let local = Double3::new(f64::from(j.at[0]) + sx * across, 0.0, f64::from(j.at[2]) + sz * across);
+            let p = w.position + w.rotation * local;
+            Anchor {
+                elem,
+                key: key.to_owned(),
+                at: [p.x, w.position.y, p.z],
+                axis: flat(f64::from(j.out[0]), f64::from(j.out[1])),
+                outer: flat(sx, sz),
+            }
+        })
+        .collect()
 }
 
 /// A wall's points (x, z) and their `sharp` marks.
@@ -378,5 +420,30 @@ pub fn top_layer(scene: &mut TedScene, name: &str) -> Result<usize, String> {
     match scene.children(graph).into_iter().find(|&c| scene.is_layer(c) && scene.name(c) == name) {
         Some(l) => Ok(l),
         None => scene.add_layer(Some(graph), name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wce_foundation::math::{Double3, Double3x3};
+    use wce_tile::world_transform::WorldTransform;
+
+    use super::turn_anchors;
+    use crate::logic::PieceEnd;
+
+    #[test]
+    fn a_corners_anchors_are_its_joints_on_its_frame_line() {
+        // TDD's gondorean_fort_tower_b_corner_with_extension: an arm out along +x, the other out along +z, the outer face -z then -x.
+        let ends = [
+            PieceEnd { at: [0.0, 15.0, 1.75], out: [1.0, 0.0], side: [0.0, -1.0] },
+            PieceEnd { at: [-18.25, 15.0, 20.0], out: [0.0, 1.0], side: [-1.0, 0.0] },
+        ];
+        let w = WorldTransform { position: Double3::new(100.0, 5.0, 200.0), rotation: Double3x3::IDENTITY };
+        let a = turn_anchors(7, "corner", &ends, &w);
+        let near = |p: [f64; 3], q: [f64; 3]| (p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6 && (p[2] - q[2]).abs() < 1e-6;
+        assert!(near(a[0].at, [100.0, 5.0, 200.0]), "{:?}", a[0]);
+        assert!(near(a[1].at, [80.0, 5.0, 220.0]), "the other arm's end, as far out as the first's: {:?}", a[1]);
+        assert_eq!((a[0].axis, a[1].axis), ([1.0, 0.0], [0.0, 1.0]));
+        assert_eq!((a[0].outer, a[1].outer), ([0.0, -1.0], [-1.0, 0.0]));
     }
 }
