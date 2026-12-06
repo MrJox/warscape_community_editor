@@ -543,6 +543,16 @@ Decided for what is left:
      ca_vp8 with its wem), `burn.rs` (subtitles in the game's `subtitle` font, laid out as the viewport draws them),
      `wce_updater::ffmpeg` (BtbN's newest release-branch static GPL build; only `bin/ffmpeg` kept, in `<data>/ffmpeg`).
      `movie_edit::find_ffmpeg` looks at `WCE_FFMPEG`, then the settings' ffmpeg, then the PATH (Movie from video uses it too).
+   - User's round on it (2026-12-06), **done**: the menu item is File > Export > Render video...; ca_vp8 starts as vanilla (Low,
+     5.5 Mbit/s; 30 fps, which all 153 of `movies.pack` are, marked "vanilla" in the lists; sound, subtitles, fade and bars off),
+     each format keeping its own choices (`[tools.cinematic]` `mp4`, `ca_vp8`, `format`); the custom size works (it was lost the next
+     frame); the size estimate under the options (the rate times the length; MP4 at a quality from typical bits a pixel); a modal
+     "Rendering video" window with the frame last rendered, the progress, the time taken and left, Cancel.
+   - Flicker in live renders (user, 2026-12-06), **fixed**: the viewport rendered between the export's frames at the editor's time,
+     so the renderer's clock went back and forth: the wind reset (grass), the cloud shade jumped (lighting, -10 / +9 grey levels in
+     two frames, measured), the exposure and environment mixed in the viewport's frames. The viewport now holds still while a render
+     runs (`Viewport::held`); a live render then matches a scripted one in its frame-to-frame change (`scene_export_video ... live`).
+     Left: particles (a smoke plume) still differ between a live and a scripted render.
    - Quality presets (x264 CRF; x265's four above): Best 16, High 19, Balanced 23, Small 28; Bitrate: `-b:v`, max 1.5x.
    - A movie pack's subtitles stay the game's (its rows); the other outputs burn them in. A movie pack is the clip whole (no file per
      shot); its movie and sound event keep the `<battle>_<clip>` key, the file's name names only the pack (and the loose files). Scripted: `scene_export_video` (`scene_export_clip` removed); gate: per-shot ca_vp8 files in `cinematic_cameras.txt`.

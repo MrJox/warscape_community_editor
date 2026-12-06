@@ -99,6 +99,10 @@ pub struct Viewport {
     pub tool_mode_on: bool,
     pub tool_chips_width: f32,
 
+    /// The viewport keeps its last picture and does not render: a tool's offscreen render (a movie) owns the renderer's frame-to-frame
+    /// state (its clock, wind, cloud shade, exposure), which the viewport's own frames, at the editor's time, would disturb.
+    pub held: bool,
+
     /// The coordinates readout (crate::coords), the map a tool places the scene in (cells, height above the sea), the ground point under
     /// the cursor (while it is over the image).
     pub show_coords: bool,
@@ -186,6 +190,7 @@ impl Default for Viewport {
             show_compass: true,
             chips_width: 0.0,
             tool_mode_on: false,
+            held: false,
             chips_top: 6.0,
             tool_chips_width: 0.0,
             show_coords: true,
@@ -462,6 +467,9 @@ fn render(e: &mut Editor, w: u32, h: u32) {
     (r.settings.tinted, r.settings.tint_colour) = tint;
     (r.settings.selection_colour, r.settings.selection_outline_px) = outline_style;
     e.clock.tick();
+    if vp.held {
+        return;
+    }
     r.settings.deterministic = e.clock.fixed_step();
     if !vp.target.resize(&e.dev, w, h) {
         log::error("cannot create the viewport surface");

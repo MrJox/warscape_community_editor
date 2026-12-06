@@ -27,31 +27,68 @@ pub const SETTINGS: &str = "cinematic";
 pub struct Settings {
     /// The ffmpeg picked or downloaded (none: `WCE_FFMPEG` or the PATH).
     pub ffmpeg: Option<PathBuf>,
-    /// The video export's last choices.
-    pub video: Output,
+    /// The format last exported, and each format's last choices (none: its first ones, `Output::for_format`).
+    pub format: Format,
+    pub mp4: Option<Output>,
+    pub ca_vp8: Option<Output>,
 }
 
-/// The export's choices: the clip, its frame rate and motion blur (written into the clip exported), and the output's.
+impl Settings {
+    fn output(&self, format: Format) -> Output {
+        let kept = if format == Format::Mp4 { &self.mp4 } else { &self.ca_vp8 };
+        let mut out = kept.clone().unwrap_or_else(|| Output::for_format(format));
+        out.format = format;
+        out
+    }
+}
+
+/// The export's choices: the clip, its motion blur (written into the clip exported), each format's output, and the one chosen.
 #[derive(Clone, Debug)]
 pub struct Options {
     pub clip: u32,
-    pub fps: u32,
     pub blur: bool,
-    pub out: Output,
+    pub format: Format,
+    pub mp4: Output,
+    pub ca_vp8: Output,
+    /// The size is typed rather than one of `RESOLUTIONS`.
+    custom: bool,
+}
+
+impl Options {
+    /// The chosen format's output.
+    pub fn out(&self) -> &Output {
+        if self.format == Format::Mp4 { &self.mp4 } else { &self.ca_vp8 }
+    }
+
+    fn out_mut(&mut self) -> &mut Output {
+        if self.format == Format::Mp4 { &mut self.mp4 } else { &mut self.ca_vp8 }
+    }
 }
 
 /// The sizes offered (the game's movies are 1920 x 1080).
 const RESOLUTIONS: &[(&str, u32, u32)] = &[
     ("3840 x 2160 (4K)", 3840, 2160),
     ("2560 x 1440", 2560, 1440),
-    ("1920 x 1080 (the game's)", 1920, 1080),
+    ("1920 x 1080 (vanilla)", 1920, 1080),
     ("1280 x 720", 1280, 720),
     ("960 x 540", 960, 540),
 ];
 const FRAME_RATES: &[u32] = &[24, 25, 30, 50, 60];
 /// ca_vp8's rate cap, kbit/s.
 const VP8_RATES: &[(&str, u32)] =
-    &[("Low (5.5 Mbit/s, as vanilla)", 5500), ("Medium (10 Mbit/s)", 10000), ("High (20 Mbit/s)", 20000), ("Best (40 Mbit/s)", 40000)];
+    &[("Low (5.5 Mbit/s, vanilla)", 5500), ("Medium (10 Mbit/s)", 10000), ("High (20 Mbit/s)", 20000), ("Best (40 Mbit/s)", 40000)];
+
+/// A size in bytes for people: kB, MB or GB.
+fn bytes_text(b: u64) -> String {
+    let b = b as f64;
+    if b >= 1e9 {
+        format!("{:.1} GB", b / 1e9)
+    } else if b >= 1e6 {
+        format!("{:.0} MB", b / 1e6)
+    } else {
+        format!("{:.0} kB", (b / 1e3).max(1.0))
+    }
+}
 
 /// ffmpeg as the window knows it.
 #[derive(Default)]
@@ -210,10 +247,13 @@ pub struct VideoExport {
 }
 
 impl VideoExport {
-    /// Opens the window on `clip`, with the last export's choices.
+    /// Opens the window on `clip`, with the last export's format and each format's last choices.
     pub fn open(&mut self, e: &Editor, clip: &Clip) {
         let s: Settings = e.tool_settings(SETTINGS);
-        self.options = Some(Options { clip: clip.id, fps: clip.fps.max(1), blur: clip.motion_blur, out: s.video });
+        let (mp4, ca_vp8) = (s.output(Format::Mp4), s.output(Format::CaVp8));
+        let mut o = Options { clip: clip.id, blur: clip.motion_blur, format: s.format, mp4, ca_vp8, custom: false };
+        o.custom = !RESOLUTIONS.iter().any(|r| (r.1, r.2) == (o.out().width, o.out().height));
+        self.options = Some(o);
         self.ffmpeg.refresh(e);
     }
 
@@ -223,7 +263,7 @@ impl VideoExport {
         gui::set_next_window_size(v2(460.0, 0.0), gui::COND_APPEARING);
         let mut open = true;
         let mut go = false;
-        if gui::begin("Export video###cin_video_export", Some(&mut open), gui::WINDOW_NO_COLLAPSE | gui::WINDOW_NO_DOCKING) {
+        if gui::begin("Render video###cin_video_export", Some(&mut open), gui::WINDOW_NO_COLLAPSE | gui::WINDOW_NO_DOCKING) {
             let clips: Vec<String> = p.clips.iter().map(|c| format!("{} ({:.1} s)", c.name, c.length)).collect();
             let refs: Vec<&str> = clips.iter().map(String::as_str).collect();
             let mut ci = p.clips.iter().position(|c| c.id == o.clip).unwrap_or(0) as i32;
@@ -232,14 +272,15 @@ impl VideoExport {
             if gui::combo("##vclip", &mut ci, &refs)
                 && let Some(c) = p.clips.get(ci as usize)
             {
-                (o.clip, o.fps, o.blur) = (c.id, c.fps.max(1), c.motion_blur);
+                (o.clip, o.blur) = (c.id, c.motion_blur);
             }
             gui::row("Format");
             gui::set_next_item_width(-1.0);
-            if gui::begin_combo("##vformat", o.out.format.label()) {
+            if gui::begin_combo("##vformat", o.format.label()) {
                 for f in Format::ALL {
-                    if gui::selectable(f.label(), f == o.out.format, 0) {
-                        o.out.format = f;
+                    if gui::selectable(f.label(), f == o.format, 0) {
+                        o.format = f;
+                        o.custom = !RESOLUTIONS.iter().any(|r| (r.1, r.2) == (o.out().width, o.out().height));
                     }
                     if gui::is_item_hovered() {
                         gui::set_tooltip(f.tip());
@@ -247,17 +288,18 @@ impl VideoExport {
                 }
                 gui::end_combo();
             }
-            match o.out.format {
+            let mut out = o.out().clone();
+            match out.format {
                 Format::Mp4 => {
                     self.ffmpeg.ui(e);
                     gui::row("Codec");
                     gui::set_next_item_width(-1.0);
-                    if gui::begin_combo("##vcodec", o.out.codec.label()) {
+                    if gui::begin_combo("##vcodec", out.codec.label()) {
                         for c in Codec::ALL {
                             let usable = self.ffmpeg.has(c);
                             gui::begin_disabled(!usable);
-                            if gui::selectable(c.label(), c == o.out.codec, 0) {
-                                o.out.codec = c;
+                            if gui::selectable(c.label(), c == out.codec, 0) {
+                                out.codec = c;
                             }
                             gui::end_disabled();
                             if gui::is_item_hovered_allow_disabled() {
@@ -268,10 +310,10 @@ impl VideoExport {
                     }
                     gui::row("Quality");
                     gui::set_next_item_width(-1.0);
-                    if gui::begin_combo("##vquality", o.out.quality.label()) {
+                    if gui::begin_combo("##vquality", out.quality.label()) {
                         for q in Quality::ALL {
-                            if gui::selectable(q.label(), q == o.out.quality, 0) {
-                                o.out.quality = q;
+                            if gui::selectable(q.label(), q == out.quality, 0) {
+                                out.quality = q;
                             }
                             if gui::is_item_hovered() {
                                 gui::set_tooltip(q.tip());
@@ -279,10 +321,10 @@ impl VideoExport {
                         }
                         gui::end_combo();
                     }
-                    if o.out.quality == Quality::Bitrate {
+                    if out.quality == Quality::Bitrate {
                         gui::row("Bitrate");
                         gui::set_next_item_width(-1.0);
-                        gui::drag_float("##vmbps", &mut o.out.mbps, 0.1, 0.5, 200.0, "%.1f Mbit/s");
+                        gui::drag_float("##vmbps", &mut out.mbps, 0.1, 0.5, 200.0, "%.1f Mbit/s");
                         if gui::is_item_hovered() {
                             gui::set_tooltip("The video's average rate: 8 to 16 Mbit/s suits 1080p, 35 to 60 suits 4K");
                         }
@@ -291,10 +333,10 @@ impl VideoExport {
                 Format::CaVp8 => {
                     gui::row("Write as");
                     gui::set_next_item_width(-1.0);
-                    if gui::begin_combo("##vinto", o.out.vp8_into.label()) {
+                    if gui::begin_combo("##vinto", out.vp8_into.label()) {
                         for v in [Vp8Into::Pack, Vp8Into::Files] {
-                            if gui::selectable(v.label(), v == o.out.vp8_into, 0) {
-                                o.out.vp8_into = v;
+                            if gui::selectable(v.label(), v == out.vp8_into, 0) {
+                                out.vp8_into = v;
                             }
                             if gui::is_item_hovered() {
                                 gui::set_tooltip(v.tip());
@@ -305,9 +347,9 @@ impl VideoExport {
                     gui::row("Quality");
                     gui::set_next_item_width(-1.0);
                     let qrefs: Vec<&str> = VP8_RATES.iter().map(|q| q.0).collect();
-                    let mut qi = VP8_RATES.iter().position(|q| q.1 == o.out.vp8_kbps).unwrap_or(2) as i32;
+                    let mut qi = VP8_RATES.iter().position(|q| q.1 == out.vp8_kbps).unwrap_or(0) as i32;
                     if gui::combo("##vkbps", &mut qi, &qrefs) {
-                        o.out.vp8_kbps = VP8_RATES[qi.clamp(0, VP8_RATES.len() as i32 - 1) as usize].1;
+                        out.vp8_kbps = VP8_RATES[qi.clamp(0, VP8_RATES.len() as i32 - 1) as usize].1;
                     }
                     if gui::is_item_hovered() {
                         gui::set_tooltip("The video's rate: vanilla's movies run at about 5.5 Mbit/s, the community's at 20");
@@ -318,32 +360,51 @@ impl VideoExport {
             gui::row("Size");
             gui::set_next_item_width(-1.0);
             let names: Vec<&str> = RESOLUTIONS.iter().map(|r| r.0).chain(["Custom"]).collect();
-            let mut ri = RESOLUTIONS.iter().position(|r| (r.1, r.2) == (o.out.width, o.out.height)).unwrap_or(RESOLUTIONS.len()) as i32;
-            if gui::combo("##vres", &mut ri, &names)
-                && let Some(r) = RESOLUTIONS.get(ri as usize)
-            {
-                (o.out.width, o.out.height) = (r.1, r.2);
+            let mut ri = if o.custom {
+                RESOLUTIONS.len()
+            } else {
+                RESOLUTIONS.iter().position(|r| (r.1, r.2) == (out.width, out.height)).unwrap_or(RESOLUTIONS.len())
+            } as i32;
+            if gui::combo("##vres", &mut ri, &names) {
+                match RESOLUTIONS.get(ri as usize) {
+                    Some(r) => {
+                        (out.width, out.height) = (r.1, r.2);
+                        o.custom = false;
+                    }
+                    None => o.custom = true,
+                }
             }
-            if ri as usize == RESOLUTIONS.len() {
-                let (mut w, mut h) = (o.out.width as i32, o.out.height as i32);
+            if o.custom {
+                let (mut w, mut h) = (out.width as i32, out.height as i32);
                 gui::row("Width");
                 gui::set_next_item_width(-1.0);
                 if gui::drag_int_range("##vw", &mut w, 2.0, 16, 7680, "%d px") {
-                    o.out.width = (w.max(16) as u32) & !1;
+                    out.width = (w.clamp(16, 7680) as u32) & !1;
+                }
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Drag, or double-click to type (rounded down to an even number)");
                 }
                 gui::row("Height");
                 gui::set_next_item_width(-1.0);
                 if gui::drag_int_range("##vh", &mut h, 2.0, 16, 4320, "%d px") {
-                    o.out.height = (h.max(16) as u32) & !1;
+                    out.height = (h.clamp(16, 4320) as u32) & !1;
+                }
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Drag, or double-click to type (rounded down to an even number)");
                 }
             }
             gui::row("Frame rate");
             gui::set_next_item_width(-1.0);
-            let mut fi = FRAME_RATES.iter().position(|&f| f == o.fps).unwrap_or(2) as i32;
-            let frefs: Vec<String> = FRAME_RATES.iter().map(|f| format!("{f} frames a second")).collect();
+            let mut fi = FRAME_RATES.iter().position(|&f| f == out.fps).unwrap_or(2) as i32;
+            let frefs: Vec<String> = FRAME_RATES
+                .iter()
+                .map(|&f| {
+                    if f == crate::export::VANILLA_FPS { format!("{f} frames a second (vanilla)") } else { format!("{f} frames a second") }
+                })
+                .collect();
             let frefs: Vec<&str> = frefs.iter().map(String::as_str).collect();
             if gui::combo("##vfps", &mut fi, &frefs) {
-                o.fps = FRAME_RATES[fi.clamp(0, FRAME_RATES.len() as i32 - 1) as usize];
+                out.fps = FRAME_RATES[fi.clamp(0, FRAME_RATES.len() as i32 - 1) as usize];
             }
             gui::row("Motion blur");
             gui::checkbox("##vblur", &mut o.blur);
@@ -351,17 +412,17 @@ impl VideoExport {
                 gui::set_tooltip("Four moments of a 180 degree shutter each frame (slower to render)");
             }
             gui::row("Sound");
-            gui::checkbox("##vaudio", &mut o.out.audio);
+            gui::checkbox("##vaudio", &mut out.audio);
             if gui::is_item_hovered() {
-                gui::set_tooltip(match (o.out.format, o.out.vp8_into) {
+                gui::set_tooltip(match (out.format, out.vp8_into) {
                     (Format::Mp4, _) => "The clip's sounds mixed into the video",
                     (Format::CaVp8, Vp8Into::Pack) => "The clip's sounds mixed, as a sound event the movie plays",
                     (Format::CaVp8, Vp8Into::Files) => "The clip's sounds mixed into a .wem beside the movie",
                 });
             }
-            let pack = o.out.pack();
+            let pack = out.pack();
             gui::row("Subtitles");
-            gui::checkbox("##vsubs", &mut o.out.subtitles);
+            gui::checkbox("##vsubs", &mut out.subtitles);
             if gui::is_item_hovered() {
                 gui::set_tooltip(if pack {
                     "The subtitle lines as the movie's subtitle rows and loc: the game draws them"
@@ -369,21 +430,21 @@ impl VideoExport {
                     "The subtitle lines drawn into the pictures, in the game's subtitle font"
                 });
             }
-            if o.out.subtitles {
+            if out.subtitles {
                 gui::same_line();
                 gui::set_next_item_width(-1.0);
-                let mut li = crate::scene_ui::LANGUAGES.iter().position(|l| *l == o.out.language).unwrap_or(0) as i32;
+                let mut li = crate::scene_ui::LANGUAGES.iter().position(|l| *l == out.language).unwrap_or(0) as i32;
                 if gui::combo("##vlang", &mut li, crate::scene_ui::LANGUAGES) {
-                    o.out.language = crate::scene_ui::LANGUAGES[li.max(0) as usize].to_owned();
+                    out.language = crate::scene_ui::LANGUAGES[li.max(0) as usize].to_owned();
                 }
             }
             if !pack {
                 let shots = p.clip(o.clip).map_or(0, |c| wce_cinematic::eval::shots(c).len());
                 gui::row("A file a shot");
-                let mut per = o.out.per_shot && shots > 1;
+                let mut per = out.per_shot && shots > 1;
                 gui::begin_disabled(shots < 2);
                 if gui::checkbox("##vpershot", &mut per) {
-                    o.out.per_shot = per;
+                    out.per_shot = per;
                 }
                 gui::end_disabled();
                 if gui::is_item_hovered_allow_disabled() {
@@ -396,9 +457,9 @@ impl VideoExport {
                 if per {
                     gui::row("Handles");
                     gui::set_next_item_width(-1.0);
-                    let mut hnd = o.out.handles as i32;
+                    let mut hnd = out.handles as i32;
                     if gui::drag_int_range("##vhandles", &mut hnd, 0.2, 0, 120, "%d frames") {
-                        o.out.handles = hnd.max(0) as usize;
+                        out.handles = hnd.max(0) as usize;
                     }
                     if gui::is_item_hovered() {
                         gui::set_tooltip("Frames more before and after each shot, through its own camera, for trimming in a video editor");
@@ -406,26 +467,43 @@ impl VideoExport {
                 }
             }
             gui::row("Fade");
-            gui::checkbox("##vfade", &mut o.out.fade);
+            gui::checkbox("##vfade", &mut out.fade);
             if gui::is_item_hovered() {
                 gui::set_tooltip("The Fade track laid over the pictures");
             }
             gui::row("Bars");
-            gui::checkbox("##vbars", &mut o.out.bars);
+            gui::checkbox("##vbars", &mut out.bars);
             if gui::is_item_hovered() {
                 gui::set_tooltip("The Letterbox track's cinematic bars laid over the pictures");
             }
-            let frames = p.clip(o.clip).map_or(0.0, |c| c.length * f64::from(o.fps));
-            gui::text_disabled(&format!("{frames:.0} frames of {} x {}", o.out.width, o.out.height));
+            let seconds = p.clip(o.clip).map_or(0.0, |c| c.length);
+            gui::text_disabled(&format!(
+                "{:.0} frames of {} x {}, about {}",
+                seconds * f64::from(out.fps),
+                out.width,
+                out.height,
+                bytes_text(out.estimate(seconds))
+            ));
+            if gui::is_item_hovered() {
+                gui::set_tooltip(match (out.format, out.quality) {
+                    (Format::Mp4, Quality::Bitrate) | (Format::CaVp8, _) => "The rate times the length: close to what is written",
+                    _ => "A guess: at a quality the size depends on the picture (busy, moving scenes take more)",
+                });
+            }
+            *o.out_mut() = out;
             gui::separator();
-            let ready = o.out.format != Format::Mp4 || self.ffmpeg.has(o.out.codec);
+            let ready = o.format != Format::Mp4 || self.ffmpeg.has(o.out().codec);
             gui::begin_disabled(!ready);
-            if gui::button("Export...") {
+            if gui::button("Render...") {
                 go = true;
             }
             gui::end_disabled();
-            if !ready && gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("MP4 needs an ffmpeg with this codec: download one or pick it");
+            if gui::is_item_hovered_allow_disabled() {
+                gui::set_tooltip(if ready {
+                    "Pick the file, then render"
+                } else {
+                    "MP4 needs an ffmpeg with this codec: download one or pick it"
+                });
             }
             gui::same_line();
             if gui::button("Cancel") {
@@ -440,16 +518,21 @@ impl VideoExport {
             return None;
         }
         let o = self.options.take()?;
-        e.update_tool_settings(SETTINGS, |s: &mut Settings| s.video = o.out.clone());
+        e.update_tool_settings(SETTINGS, |s: &mut Settings| {
+            s.format = o.format;
+            s.mp4 = Some(o.mp4.clone());
+            s.ca_vp8 = Some(o.ca_vp8.clone());
+        });
+        let out = o.out();
         let clip = p.clip(o.clip)?;
-        let default = format!("{}_{}.{}", sanitize_key(&p.battle.key), sanitize_key(&clip.name), o.out.extension());
-        let kind = match (o.out.format, o.out.vp8_into) {
+        let default = format!("{}_{}.{}", sanitize_key(&p.battle.key), sanitize_key(&clip.name), out.extension());
+        let kind = match (out.format, out.vp8_into) {
             (Format::Mp4, _) => "MP4 video",
             (Format::CaVp8, Vp8Into::Pack) => "Mod pack",
             (Format::CaVp8, Vp8Into::Files) => "Game movie",
         };
-        let filters = [(kind.to_owned(), format!("*.{}", o.out.extension()))];
-        let path = e.pick_export_file(&format!("cinematic_video_{}", o.out.extension()), &default, &filters)?;
+        let filters = [(kind.to_owned(), format!("*.{}", out.extension()))];
+        let path = e.pick_export_file(&format!("cinematic_video_{}", out.extension()), &default, &filters)?;
         Some((path, o))
     }
 }

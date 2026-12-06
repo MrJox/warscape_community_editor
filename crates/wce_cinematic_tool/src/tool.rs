@@ -88,8 +88,12 @@ pub struct CinematicTool {
     launched: Option<wce_launch::launch::Running>,
     /// The battle's real ground under the scene.
     ground: crate::ground::Ground,
-    /// File > Export > Video's window and ffmpeg.
+    /// File > Export > Render video's window and ffmpeg.
     video: crate::video_export::VideoExport,
+    /// The render's progress window is open.
+    render_shown: bool,
+    /// A scripted render goes a few frames per editor frame, as from the window (`scene_export_video ... live`).
+    live_render: bool,
     /// The output of the next scripted export (`scene_export_video`, `scene_export_movie`).
     next_output: crate::export::Output,
     /// Listening to a pick: its rendering and the player.
@@ -556,7 +560,7 @@ impl CinematicTool {
         }
     }
 
-    /// File > Export > Video's window; Export starts the job on the file picked.
+    /// File > Export > Render video's window; Render starts the job on the file picked.
     fn video_window(&mut self, e: &mut Editor) {
         if self.video.options.is_none() {
             return;
@@ -566,12 +570,13 @@ impl CinematicTool {
             return;
         };
         let Some((path, o)) = self.video.window(e, &p) else { return };
+        let out = o.out().clone();
         let mut q = p;
         if let Some(c) = q.clip_mut(o.clip) {
-            c.fps = o.fps;
+            c.fps = out.fps.max(1);
             c.motion_blur = o.blur;
         }
-        self.start_job(e, path, q, o.clip, o.out);
+        self.start_job(e, path, q, o.clip, out);
     }
 
     /// Starts rendering `clip` of `project` to `path`.
@@ -651,7 +656,7 @@ impl CinematicTool {
     /// The movie export's frames: a few per editor frame live, all at once in a scripted run; then the pack.
     fn step_movie(&mut self, e: &mut Editor) {
         let Some(mut job) = self.movie_job.take() else { return };
-        let budget = if e.scripted_input() { None } else { Some(3) };
+        let budget = if e.scripted_input() && !self.live_render { None } else { Some(3) };
         match job.step(e, &mut self.preview, &mut self.ground, &self.scene.speeds, budget) {
             Ok(false) => {
                 let (n, total) = job.progress();
@@ -672,6 +677,76 @@ impl CinematicTool {
             }
             Err(err) => e.status(&format!("Cinematic: the movie: {err}"), true),
         }
+    }
+
+    /// The render's window while a video is rendered (live only): the frame last rendered, the progress with the time taken and left,
+    /// Cancel. Modal: the editor waits for it.
+    fn render_progress(&mut self, e: &mut Editor) {
+        const TITLE: &str = "Rendering video";
+        const PREVIEW: &str = "cinematic:render_preview";
+        // While it renders the viewport holds still (its frames would disturb the render's wind, clouds and exposure: flicker).
+        e.viewport.held = self.movie_job.is_some();
+        if e.scripted_input() {
+            return;
+        }
+        if self.movie_job.is_some() && !self.render_shown {
+            gui::open_popup(TITLE);
+            self.render_shown = true;
+            e.images.forget(PREVIEW);
+        }
+        if !self.render_shown || !gui::begin_popup_modal(TITLE, None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+            return;
+        }
+        let Some(job) = &mut self.movie_job else {
+            // Done (or failed): the window goes.
+            self.render_shown = false;
+            e.images.forget(PREVIEW);
+            gui::close_current_popup();
+            gui::end_popup();
+            return;
+        };
+        if let Some((w, h, rgba)) = job.take_preview() {
+            match e.images.get(PREVIEW) {
+                Some(img) if (img.w, img.h) == (w, h) => e.images.patch(PREVIEW, Arc::new(rgba), [0, 0, w, h]),
+                Some(_) => {
+                    e.images.forget(PREVIEW);
+                    e.images.submit_patchable(PREVIEW, w, h, rgba);
+                }
+                None => e.images.submit_patchable(PREVIEW, w, h, rgba),
+            }
+        }
+        let out = job.output();
+        let file = job.path.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+        gui::text(&format!("{file}  ({} x {}, {} frames a second)", out.width, out.height, out.fps));
+        let (pw, ph) = (512.0, 512.0 * out.height as f32 / out.width.max(1) as f32);
+        match e.images.get(PREVIEW) {
+            Some(img) => gui::image(img.id, v2(pw, ph)),
+            None => gui::dummy(v2(pw, ph)),
+        }
+        let (n, total) = job.progress();
+        let elapsed = job.elapsed();
+        let clock = |s: f64| {
+            let s = s.max(0.0).round() as u64;
+            format!("{}:{:02}", s / 60, s % 60)
+        };
+        // The time left from the frames so far (the first few include loading the units: no guess yet).
+        let left = (n >= 5).then(|| elapsed / n as f64 * total.saturating_sub(n) as f64);
+        let overlay = match left {
+            Some(l) => format!("frame {n} of {total}   {} taken, about {} left", clock(elapsed), clock(l)),
+            None => format!("frame {n} of {total}   {} taken", clock(elapsed)),
+        };
+        gui::progress_bar(n as f32 / total.max(1) as f32, pw, &overlay);
+        gui::separator();
+        if gui::button("Cancel##render") {
+            if let Some(job) = self.movie_job.take() {
+                job.cancel();
+            }
+            e.status("Cinematic: the render was cancelled", false);
+        }
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Stops the render; nothing is written (an MP4 begun is removed)");
+        }
+        gui::end_popup();
     }
 
     fn new_scene_popup(&mut self, e: &mut Editor) {
@@ -1249,7 +1324,7 @@ impl Tool for CinematicTool {
         if gui::is_item_hovered() {
             gui::set_tooltip("The battle XML, Lua, menu rows, subtitles and loc as one mod pack");
         }
-        if gui::menu_item("Video...", None, false, has && self.movie_job.is_none()) {
+        if gui::menu_item("Render video...", None, false, has && self.movie_job.is_none()) {
             let p = scene_doc(e).map(|d| d.project().clone());
             if let Some(c) = p.as_ref().and_then(|p| self.scene.current_clip(p)) {
                 self.video.open(e, c);
@@ -1926,7 +2001,7 @@ impl Tool for CinematicTool {
         c.add(
             "scene_export_video",
             "scene_export_video <mp4|ca_vp8> <file> [width height] [h265] [best|high|balanced|small|<n>mbps] [kbps <n>] [shots [handles]] \
-             [noaudio] [nosubs] [nofade] [nobars]",
+             [noaudio] [nosubs] [nofade] [nobars] [live]",
             "Renders the clip as File > Export > Video does: MP4 (ffmpeg), or ca_vp8 (a .pack file: a movie pack; else loose files)",
             |e, a| {
                 use crate::file_export::{Codec, Format, Quality, Vp8Into};
@@ -1964,7 +2039,11 @@ impl Tool for CinematicTool {
                     bars: !has("nobars"),
                     ..Default::default()
                 };
-                e.with_tool::<CinematicTool, _>(|t, _| t.next_output = out);
+                let live = has("live");
+                e.with_tool::<CinematicTool, _>(|t, _| {
+                    t.next_output = out;
+                    t.live_render = live;
+                });
                 queue(e, Pending::ExportMovie(path.clone(), n(2, 1920), n(3, 1080)))
             },
         );
@@ -1977,7 +2056,10 @@ impl Tool for CinematicTool {
                         vp8_into: crate::file_export::Vp8Into::Pack,
                         ..Default::default()
                     };
-                    e.with_tool::<CinematicTool, _>(|t, _| t.next_output = out);
+                    e.with_tool::<CinematicTool, _>(|t, _| {
+                        t.next_output = out;
+                        t.live_render = false;
+                    });
                     queue(e, Pending::ExportMovie(p.clone(), n(1, 1920), n(2, 1080)))
                 }
                 None => CommandResult::fail("usage: scene_export_movie <file.pack> [width height]"),
@@ -2130,6 +2212,7 @@ impl Tool for CinematicTool {
             gui::end_popup();
         }
         self.video_window(e);
+        self.render_progress(e);
         if self.scene.launch_request.take().is_some() {
             self.launch_asked(e, false);
         }
