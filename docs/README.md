@@ -201,6 +201,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 ## Plans and status (`plans/`)
 
 - [audio.md](plans/audio.md) (12 KB): Audio: the Audio tool and the shared audio layer
+- [audio_thrones.md](plans/audio_thrones.md) (4 KB): Audio: Thrones of Britannia support
 - [auto_detail.md](plans/auto_detail.md) (12 KB): Tile editor: automatic detail
 - [auto_detail_2.md](plans/auto_detail_2.md) (5 KB): Tile editor: automatic detail, second round
 - [autosave.md](plans/autosave.md) (8 KB): Autosave
