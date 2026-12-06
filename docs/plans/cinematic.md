@@ -12,7 +12,7 @@ tools below (3 to 8).
 
 Status (2026-12-06, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes, the
 movement transitions, matched combat (the audit, the jumps fixed, riders and dogs) and dismounting done. Next: the export remake (to
-discuss with the user); cavalry weapons wait on the tester. In game: the battle's `dismount` behaviour is untried.
+build, decided with the user: item 2 below); cavalry weapons wait on the tester. In game: the battle's `dismount` behaviour is untried.
 
 ## Decisions (user, 2026-11-20)
 
@@ -521,8 +521,20 @@ Decided for what is left:
    with the men (`UnitState::figure_turn`). The Battle preview drops these runs (the engine moves the units). Checked: unit tests
    and a scripted walk (eases off, stops on the key, never goes back). Left: riders' transitions (their `RIDER_` slots resolve,
    their horse's motion is not followed apart); a look at the feet in motion by the user.
-2. **Export discoverability**: MP4, ProRes and PNG export exist (File > Export); the tester did not find them. An Export button
-   on the Timeline or Movie panel. **todo**
+2. **Export remake** (decided with the user, 2026-12-06; was "an Export button": the tester did not find the video export, which
+   hid under File > Export > Movie pack..., its window opening on the game's pack). **todo**
+   - File > Export > Video... opens a new window (the File menu only: no Timeline or viewport button). It replaces Movie pack....
+   - Formats: MP4 and ca_vp8, for now. PNG sequence and ProRes are deleted.
+   - MP4: the ffmpeg to use (any recent one, checked by asking it for its encoders), the codec (H.264 or H.265), a quality preset
+     (quality against size, as CRF) or a target bitrate (Mbit/s).
+   - ffmpeg: it is LGPL/GPL, so WCE does not ship it. A Download button fetches a build from BtbN's GitHub releases
+     (`github.com/BtbN/FFmpeg-Builds`: Windows and Linux) into WCE's data folder and finds it; the user can decline and give the
+     path of an ffmpeg already installed (macOS: that path, BtbN has no macOS builds).
+   - ca_vp8: as a movie pack (the game's movie in a mod pack with its sound event and subtitles' rows, as now) or as loose files.
+   - Shared options: output resolution, frame rate, with or without audio (ca_vp8: a .wem beside it), and the output path and
+     name (one save dialog).
+   - Contents: the scene's sounds and music mixed in; subtitles burned into the picture (optional); a file per camera cut
+     (optional, behind a checkbox).
 3. **Matched combat coverage**: audit every matched pair in the game's tables against what the picker offers, report the gap by
    weapon and kind, then build. Also (user, 2026-12-06): men in matched combat jumped (their root moved for no reason while the
    animation played). **done** (2026-12-06):
