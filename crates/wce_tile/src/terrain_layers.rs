@@ -437,6 +437,49 @@ pub struct Layer<T> {
     samples: Blocks<T>,
 }
 
+impl<T: Copy + Default + PartialEq> Layer<T> {
+    /// Whether it holds what `other` holds, its id aside (a road made again the same gets new ids for its layers).
+    #[must_use]
+    pub fn same_as(&self, other: &Self) -> bool {
+        self.owner == other.owner
+            && self.name == other.name
+            && self.visible == other.visible
+            && self.opacity == other.opacity
+            && self.depends == other.depends
+            && self.variations == other.variations
+            && self.replace == other.replace
+            && self.samples == other.samples
+    }
+
+    /// Where its samples differ from `other`'s (`channels` a pixel) by more than `close` allows: their pixels' bounds (x0, y0, x1, y1;
+    /// ends excluded), none where they hold the same. A block one holds and the other not is the default there. Its id and settings
+    /// aside: compare those first ([`Layer::same_as`]).
+    pub fn differs_from(&self, other: &Self, channels: usize, close: &dyn Fn(T, T) -> bool) -> Option<[u32; 4]> {
+        let across = self.samples.across;
+        let n = (BLOCK * BLOCK) as usize * channels;
+        let mut out: Option<[u32; 4]> = None;
+        for (b, (x, y)) in self.samples.blocks.iter().zip(&other.samples.blocks).enumerate() {
+            let (x, y) = match (x, y) {
+                (None, None) => continue,
+                (Some(a), Some(c)) if Arc::ptr_eq(a, c) => continue,
+                (a, c) => (a.as_deref(), c.as_deref()),
+            };
+            let get = |s: Option<&Vec<T>>, i: usize| s.map_or_else(T::default, |v| v[i]);
+            for i in 0..n {
+                if close(get(x, i), get(y, i)) {
+                    continue;
+                }
+
+                let p = (i / channels) as u32;
+                let (px, py) = ((b as u32 % across) * BLOCK + p % BLOCK, (b as u32 / across) * BLOCK + p / BLOCK);
+                out = Some(out.map_or([px, py, px + 1, py + 1], |r| [r[0].min(px), r[1].min(py), r[2].max(px + 1), r[3].max(py + 1)]));
+            }
+        }
+
+        out
+    }
+}
+
 impl<T: Copy + Default> Layer<T> {
     /// Whether it belongs to a variation by its own list (its `depends` layer's is the scene's to say).
     #[must_use]

@@ -163,39 +163,87 @@ fn blending_links(entry: &wce_formats::tile_entry::TileEntry, settings: Option<&
         .collect()
 }
 
-/// The generator's inputs from a raw tile.
+/// The generator's inputs from a raw tile ([`tile_input_source`], then [`TileInputSource::build`]).
 pub fn tile_inputs(project: &TileProject) -> Result<TileInputs, String> {
+    tile_input_source(project)?.build()
+}
+
+/// What a raw tile's generator inputs are made from, copied out of the project as they are ([`tile_input_source`]): made into the
+/// inputs ([`TileInputSource::build`]) elsewhere, on a job's thread (the blend map's 16 values a pixel made floats took 40 ms of the
+/// editor's frame at each start of the grass or the trees).
+pub struct TileInputSource {
+    entry: wce_formats::tile_entry::TileEntry,
+    variation: usize,
+    raw: Vec<u16>,
+    size: (usize, usize),
+    blend: BlendSource,
+    exclusions: Vec<Vec<(f32, f32)>>,
+    settings: Option<std::path::PathBuf>,
+}
+
+/// The blend map of a [`TileInputSource`]: the painted one's weights, or the file to read.
+enum BlendSource {
+    Painted(usize, usize, Vec<u16>),
+    File(std::path::PathBuf),
+}
+
+/// A raw tile's [`TileInputSource`]: its entry (refitted to the heights' range, as the next save writes it), the heights quantized so,
+/// the painted blend map's weights (else its file), its exclusion polygons and the tile database's `_settings.xml`.
+///
+/// # Errors
+///
+/// No entry, variation or height map, or the scene does not read.
+pub fn tile_input_source(project: &TileProject) -> Result<TileInputSource, String> {
     let entry = project.entry.as_ref().ok_or("no tile database entry")?;
     let variation = project.variation.ok_or("no tile variation")?;
     let hf = project.height.as_ref().ok_or("no height map")?;
-    let (map_w, map_h) = (hf.width() as usize, hf.height() as usize);
+    let size = (hf.width() as usize, hf.height() as usize);
 
     // The heights as the next save writes them: in the range they are fitted to, which the entry then has.
     let (min, scale) = hf.fit_range();
     let raw = hf.quantized(min, scale);
-    let refitted;
-    let entry = if (min, scale) == (hf.min_height(), hf.scale()) {
-        entry
-    } else {
-        let mut e = entry.clone();
-        e.set_height_range(variation, min, scale);
-        refitted = e;
-        &refitted
-    };
+    let mut entry = entry.clone();
+    if (min, scale) != (hf.min_height(), hf.scale()) {
+        entry.set_height_range(variation, min, scale);
+    }
 
     // The painted blend map when the tile has one in memory (as the next save writes it).
-    let (bw, bh, blend) = match &project.blend {
-        Some(b) => (b.width() as usize, b.height() as usize, b.weights().iter().map(|&v| f32::from(v) * (1.0 / 65535.0)).collect()),
-        None => read_blend_map(&project.dir.join("blend_map.tif"))?,
+    let blend = match &project.blend {
+        Some(b) => BlendSource::Painted(b.width() as usize, b.height() as usize, b.weights().to_vec()),
+        None => BlendSource::File(project.dir.join("blend_map.tif")),
     };
-
-    if (bw, bh) != (map_w, map_h) {
-        return Err(format!("blend_map.tif is {bw}x{bh}, the height map {map_w}x{map_h}"));
-    }
 
     // The tile database's `_settings.xml`, next to the entry's TILES folder.
     let settings = entry.file().parent().and_then(Path::parent).map(|d| d.join("_settings.xml"));
-    tile_inputs_from(entry, variation, &raw, (map_w, map_h), blend, exclusions(&*project.variation_scene()?), settings.as_deref())
+    let exclusions = exclusions(&*project.variation_scene()?);
+    Ok(TileInputSource { entry, variation, raw, size, blend, exclusions, settings })
+}
+
+impl TileInputSource {
+    /// The tile's exclusion polygons (x, z).
+    #[must_use]
+    pub fn exclusions(&self) -> &[Vec<(f32, f32)>] {
+        &self.exclusions
+    }
+
+    /// The generator's inputs.
+    ///
+    /// # Errors
+    ///
+    /// The blend map does not read or is not the height map's size, or [`tile_inputs_from`]'s.
+    pub fn build(self) -> Result<TileInputs, String> {
+        let (map_w, map_h) = self.size;
+        let (bw, bh, blend) = match self.blend {
+            BlendSource::Painted(w, h, v) => (w, h, v.iter().map(|&v| f32::from(v) * (1.0 / 65535.0)).collect()),
+            BlendSource::File(path) => read_blend_map(&path)?,
+        };
+
+        if (bw, bh) != (map_w, map_h) {
+            return Err(format!("blend_map.tif is {bw}x{bh}, the height map {map_w}x{map_h}"));
+        }
+
+        tile_inputs_from(&self.entry, self.variation, &self.raw, self.size, blend, self.exclusions, self.settings.as_deref())
+    }
 }
 
 /// The generator's inputs from a raw tile's parts: its entry and variation, `height_map_0`'s samples (`size` = width, height), the blend
@@ -398,6 +446,11 @@ pub fn trees_outside_exclusions(scene: &TedScene) -> Vec<usize> {
 /// (hidden ones too) whose world position is inside one of the exclusion polygons, the first one at a position; in the order of that
 /// position map (a CA map), which is the order BOB adds them to each list in.
 pub fn static_trees(scene: &TedScene, inputs: &TileInputs) -> Vec<StaticTree> {
+    static_trees_for(scene, &inputs.exclusions)
+}
+
+/// [`static_trees`] by the exclusion polygons alone ([`TileInputSource::exclusions`]: before the inputs are made).
+pub fn static_trees_for(scene: &TedScene, exclusions: &[Vec<(f32, f32)>]) -> Vec<StaticTree> {
     let doc = scene.doc();
     if !doc.elements().iter().any(|e| e.name == "VegetationExclusionPolygonInstance") {
         return vec![];
@@ -410,7 +463,7 @@ pub fn static_trees(scene: &TedScene, inputs: &TileInputs) -> Vec<StaticTree> {
         }
 
         let [x, y, z] = ted_world_position(scene, elem);
-        if !inputs.exclusions.iter().any(|poly| generate::point_in(poly, x, z)) {
+        if !exclusions.iter().any(|poly| generate::point_in(poly, x, z)) {
             continue;
         }
 
