@@ -11,3 +11,13 @@ replaced from WAV, Ogg or WEM, variations added and removed, properties, music p
 document, "Audio edits": Edit > Undo / Redo, History, File > Save (the edited banks and files under the project's loose folder, the
 names given in the editor in `audio/names.txt`), File > Revert. Commands: `audio_bank`, `audio_search`, `audio_select`, `audio_expand`,
 `audio_show`, `audio_volume`, `audio_animation`.
+
+## Games
+
+Attila and Rome 2 (bank version 112, files under `audio/`) and Thrones of Britannia (CA's version 126 of Wwise 2017.1, banks, WEMs
+and `event_data.dat` under `audio/wwise/`; the triggers CSV and campaign `.amb` under `audio/`): the same panels and edits on each,
+the property names, action delay and fade following the bank's layout (docs/formats/wwise_bank.md). Thrones' voices are dialogue
+events on `vo_subculture`, `vo_actor` and `vo_battle_unit_selection`, chosen by the DB (docs/re/audio.md, "Thrones of Britannia's
+voices"); Audio Game Data shows its subculture and faction voices. The library's recipes for a new voice culture and a new selection
+line (`wce_audio::recipes::new_voice_culture`, `unit_voices::EditSet::add_selection_line`) are checked by `audio_recipes_check` and
+have no panel yet. Thrones' mod rules are assumed to be Attila's, not checked in game.
