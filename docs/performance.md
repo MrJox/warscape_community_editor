@@ -72,8 +72,11 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
 * After a structural edit the element index is rebuilt in full (the model keys and rotation matrices are made in its parallel pass, runs of one
   element type skip the name's hash; 15.6 -> 7.5 ms on `wildmen_city_a/medium`, 50 723 instances), and the scene follows by renumbering
   (`tile_document/shift.rs`). The selection highlight has a GPU buffer of its own and the renderer ignores changes of selection-mask
-  overlays, so an edit no longer collects every overlay of the scene again (30 ms there). A duplicate or delete is one frame of about
-  100 ms on the iGPU (a move: 75 ms; idle: 44 ms).
+  overlays, so an edit no longer collects every overlay of the scene again (30 ms there). The Scene panel's tree pairs an open layer's
+  shown children with all of them in one walk (10-15 -> 6.5 ms). With the live clock (`wce --live --script`), a delete or undo there is
+  one frame of 65-85 ms CPU (idle: 10 ms CPU, GPU-bound on the iGPU): the index with the scene following it, `update_view`, the tree and
+  the draw lists made again, about 10-15 ms each. Fixed-step runs cost more (about 100 ms): their draw sets also sort each batch's
+  instances (`DrawSet::stable`, `drawset.order_stably`), which interactive sessions never do.
 
 **Vfs**: extraction requests from many threads combined into one pack tool call, 130 single-file calls became about 10 (gone with the
 server: the packs are read in-process now, [vfs.md](vfs.md)).
