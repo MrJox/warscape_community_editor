@@ -14,7 +14,7 @@ path = "src/main.rs"
 [features]
 default = ["weather", "prefab", "tile", "terrain", "ui", "audio", "cinematic", "unit", "vfx"]
 # The editors stable enough to ship.
-release = ["weather", "prefab", "tile", "ui", "audio"]
+release = ["weather", "prefab", "tile", "ui", "audio", "cinematic"]
 weather = ["dep:wce_weather_tool"]
 tile = ["dep:wce_tile_tool"]
 # The Prefab tool (docs/plans/prefab_tool.md): a Tile tool on a stage of its own.
@@ -22,7 +22,7 @@ prefab = ["tile"]
 ui = ["dep:wce_ui_tool"]
 # The Audio tool (docs/plans/audio.md): sound banks, names, search, playback.
 audio = ["dep:wce_audio_tool"]
-# The Cinematic tool (docs/plans/cinematic.md): the movie viewer, then keyed scenes, movies and historical battles. Not in releases yet.
+# The Cinematic tool (docs/plans/cinematic.md): the movie viewer, then keyed scenes, movies and historical battles.
 cinematic = ["dep:wce_cinematic_tool"]
 # The Terrain tool (docs/plans/terrain_editor.md): battle maps shown whole, streamed around the camera. Not in releases yet.
 terrain = ["dep:wce_terrain_tool"]

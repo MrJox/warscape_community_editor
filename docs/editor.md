@@ -38,9 +38,9 @@ Each tool has its own page:
 
 Registered by `wce_app::tools::all_tools`, one Cargo feature of `wce_app` per tool, in the switcher's order: Weather, VFX, Prefab,
 Tile, Terrain, UI, Audio, Unit, Cinematic (each in [tools/](tools/)). The default build has them all; the `release` feature (the CI
-release, nightly and Flatpak builds) has Weather, Prefab, Tile, UI and Audio: `cargo build --release -p wce_app --no-default-features
---features release`, the build the README gives. `--no-default-features --features tile` builds one tool alone (`prefab` turns on
-`tile`); the scripts build with `--all-features`, which adds `placeholders` (the tabs of tools still to come; none at present).
+release, nightly and Flatpak builds) has Weather, Prefab, Tile, UI, Audio and Cinematic: `cargo build --release -p wce_app
+--no-default-features --features release`, the build the README gives. `--no-default-features --features tile` builds one tool alone
+(`prefab` turns on `tile`); the scripts build with `--all-features`, which adds `placeholders` (the tabs of tools still to come; none at present).
 **Ctrl+1..9** switch tools (Settings > Shortcuts).
 
 To add a tool: implement `Tool` (an id and title, the file extensions it opens in `opens`, `open` returning a `Document`, panels in

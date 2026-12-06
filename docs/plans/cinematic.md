@@ -5,7 +5,7 @@ the editor, and a **historical battle** (battle XML, Lua, DB rows, loc, sounds) 
 the game's own movies. Everything on a timeline is keyed: moving the timeline gives the same picture every time.
 
 State (2026-11-22): decided with the user 2026-11-20 (the grilling, decisions below); static spikes done the same day (findings
-below). Built 2026-11-20 .. 11-21 in master (feature `cinematic`, in the default features, not in the `release` set): the video
+below). Built 2026-11-20 .. 11-21 in master (feature `cinematic`, in the default features and the `release` set): the video
 layer, the movie viewer, the scene editor and its preview, both exports, the logic graph and movie editing (steps 1.10 to 9), then a
 UX pass on the Tile tool's model and Launch in game. Left: every in-game check, the items each step lists, and the Tile tool's other
 tools below (3 to 8).
