@@ -83,7 +83,7 @@ fn run() -> Result<(), String> {
     // The game's pieces' frame ends.
     let extent = |k: &str| {
         let b = vfs.read(&format!("rigidmodels/buildings/{k}/{k}_tech.cs2.parsed")).ok()?;
-        wce_walls::logic::extent_x(&b).ok().map(|(a, b)| (f64::from(a), f64::from(b)))
+        wce_walls::logic::joint_extent_x(&b).ok().map(|(a, b)| (f64::from(a), f64::from(b)))
     };
     ends.extend(
         wce_walls::scene::anchors(&scene, &extent, &|k| {

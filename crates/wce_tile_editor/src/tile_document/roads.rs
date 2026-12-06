@@ -263,6 +263,17 @@ impl Plan {
     }
 }
 
+/// What an item along a road is, for keeping its entities when it is made again the same: its road, text, place and models.
+fn item_key(item: &RoadItem) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    item.road.hash(&mut h);
+    item.text.hash(&mut h);
+    item.position.map(f64::to_bits).hash(&mut h);
+    item.meshes.hash(&mut h);
+    h.finish()
+}
+
 /// An instance generated along a road: a prefab's part or a bridge's piece.
 pub(crate) struct RoadItem {
     road: usize,
@@ -340,7 +351,12 @@ impl Tile {
         }
 
         let pieces = pieces.iter().map(|(k, n)| format!("{k} x{n}")).collect::<Vec<_>>().join(", ");
-        format!("{} instances, road layers {owned:?}, pieces: {pieces}; {bridge} bridge pieces: {}", self.road_items.len(), list.join("; "))
+        let entities = self.road_entities.values().map(Vec::len).sum::<usize>();
+        format!(
+            "{} instances ({entities} entities shown), road layers {owned:?}, pieces: {pieces}; {bridge} bridge pieces: {}",
+            self.road_items.len(),
+            list.join("; ")
+        )
     }
 
     /// An id for a new road.
@@ -1124,15 +1140,41 @@ impl Tile {
         }
 
         self.road_items_shown = true;
-        for id in std::mem::take(&mut self.road_entities) {
-            scene.remove(id);
+        // The items as they were made again: those the same (their road, text, place, models) keep their entities; the others' go, the
+        // new ones' are made (every item's every time, its text read again, was a second's freeze after an edit under a road).
+        let mut old = std::mem::take(&mut self.road_entities);
+        let keys = self.road_items.iter().map(item_key).collect::<Vec<_>>();
+        let wanted = keys.iter().copied().collect::<std::collections::HashSet<_>>();
+        for (k, ids) in old.iter_mut() {
+            if !wanted.contains(k) {
+                for id in ids.drain(..) {
+                    scene.remove(id);
+                }
+            }
         }
 
+        old.retain(|_, ids| !ids.is_empty());
         let unit = self.unit();
-        let mut ids = vec![];
+        let mut shown: HashMap<u64, Vec<wce_scene::render_scene::EntityId>> = HashMap::new();
         // Each road's bridge pieces, played at its destruction level (collapse.rs); the roads that had some and have none now too.
         let mut generated: HashMap<usize, Vec<_>> = self.generated_elems().into_iter().map(|e| (e, vec![])).collect();
-        for item in &self.road_items {
+        for (item, &key) in self.road_items.iter().zip(&keys) {
+            // The same as before: its entities stay (a bridge's pieces are shown again below, as they were).
+            if let Some(kept) = old.remove(&key) {
+                if !item.meshes.is_empty() {
+                    let [x, y, z] = item.position;
+                    let wt = wce_tile::world_transform::WorldTransform { position: Double3::new(x, y, z), rotation: Double3x3::default() };
+                    let world = super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit)));
+                    for (id, model) in kept.iter().zip(&item.meshes) {
+                        generated.entry(item.road).or_default().push((*id, world, model.clone()));
+                    }
+                }
+
+                shown.entry(key).or_default().extend(kept);
+                continue;
+            }
+
+            let ids = shown.entry(key).or_default();
             let source = self.source(super::item_of(item.road));
             let [x, y, z] = item.position;
             if !item.meshes.is_empty() {
@@ -1162,7 +1204,14 @@ impl Tile {
             }
         }
 
-        self.road_entities = ids;
+        // A key twice (two items the same): the second's entities were made beside the first's; what is left of the old ones goes.
+        for (_, ids) in old {
+            for id in ids {
+                scene.remove(id);
+            }
+        }
+
+        self.road_entities = shown;
         // (A wall's are its own: walls.rs.)
         let generated = generated.into_iter().filter(|(e, _)| self.is_road(*e)).collect::<Vec<_>>();
         for (road, pieces) in generated {

@@ -701,7 +701,8 @@ pub struct Tile {
 
     /// The instances along the roads, their entities, and what is out of date of them (`roads.rs`).
     pub(crate) road_items: Vec<roads::RoadItem>,
-    pub(crate) road_entities: Vec<wce_scene::render_scene::EntityId>,
+    /// The entities of the instances along the roads by what they are (`roads::item_key`): an item made again the same keeps them.
+    pub(crate) road_entities: HashMap<u64, Vec<wce_scene::render_scene::EntityId>>,
     pub(crate) road_items_stale: bool,
     pub(crate) road_items_shown: bool,
 
@@ -1164,7 +1165,7 @@ impl TileDocument {
             hint: None,
             stroke_open: false,
             road_items: vec![],
-            road_entities: vec![],
+            road_entities: HashMap::new(),
             road_items_stale: true,
             road_items_shown: false,
             road_bridges: vec![],
