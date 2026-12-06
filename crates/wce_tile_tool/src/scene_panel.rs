@@ -5,6 +5,7 @@
 //! Open layers are remembered by their name path, which survives the index shifts of structural edits (a node id made of the element index
 //! would not).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use wce_editor::editor::Editor;
@@ -292,6 +293,24 @@ fn opens(sc: &TedScene, e: usize) -> bool {
     sc.is_layer(e) || sc.type_of(e) == wce_tile::variations::FOLDER || wce_tile::parents::child_kind(sc.type_of(e)).is_some()
 }
 
+/// [`label_of`] without a copy where the name needs no decoding (plain UTF-8 without entities): the tree reads the label of every item of
+/// an open layer, thousands in a big one.
+fn label_cow<'a>(sc: &'a TedScene, e: usize) -> Cow<'a, str> {
+    let doc = sc.doc();
+    let raw = doc.find_attr(e, "name").map_or(&[][..], |a| doc.attr_raw(e, a));
+    if sc.type_of(e) != wce_tile::variations::FOLDER && !raw.contains(&b'&') {
+        if raw.is_empty() {
+            return Cow::Borrowed(sc.type_of(e));
+        }
+
+        if let Ok(name) = std::str::from_utf8(raw) {
+            return Cow::Borrowed(name);
+        }
+    }
+
+    Cow::Owned(label_of(sc, e))
+}
+
 /// The name shown for an element: its name, else its type; a variation folder by its variations.
 fn label_of(sc: &TedScene, e: usize) -> String {
     if sc.type_of(e) == wce_tile::variations::FOLDER {
@@ -340,30 +359,32 @@ impl TileTool {
             kids.retain(|&k| sc.is_layer(k) || !hidden.contains(sc.type_of(k)));
 
             let open = depth == 0 || (branch && !kids.is_empty() && (opened.contains(&e) || self.tree.open.contains(&key)));
-            self.tree.rows.push(TreeRow { elem: e, depth, key: key.clone(), layer, branch, open, kids: kids.len() });
+            let row = TreeRow { elem: e, depth, key: String::new(), layer, branch, open, kids: kids.len() };
             if !open {
+                self.tree.rows.push(TreeRow { key, ..row });
                 continue;
             }
 
             // The keys count every child, shown or not: a filtered row keeps the key it has unfiltered. The children shown are those of
             // all of them in the same order, so one walk pairs them (a search of the shown ones per child was quadratic in a big layer).
-            let mut seen: HashMap<String, usize> = HashMap::new();
+            // Only a row that opens has a key (the open state is all it is for): the items of a big layer cost their label only, read
+            // from the file's text where it needs no decoding.
+            let mut seen: HashMap<Cow<str>, usize> = HashMap::new();
             let mut children = Vec::with_capacity(kids.len());
             let mut shown = kids.iter().peekable();
             for k in all_kids {
-                let nm = label_of(sc, k);
-                let is_shown = shown.next_if_eq(&&k).is_some();
-                let ordinal = match seen.get_mut(&nm) {
-                    Some(o) => o,
-                    None => seen.entry(nm.clone()).or_default(),
-                };
-                if is_shown {
-                    children.push((k, depth + 1, format!("{key}/{nm}#{ordinal}")));
+                // A borrowed label's clone is a reference; only a decoded one is copied.
+                let nm = label_cow(sc, k);
+                let count = seen.entry(nm.clone()).or_default();
+                let ordinal = *count;
+                *count += 1;
+                if shown.next_if_eq(&&k).is_some() {
+                    let child_key = if opens(sc, k) { format!("{key}/{nm}#{ordinal}") } else { String::new() };
+                    children.push((k, depth + 1, child_key));
                 }
-
-                *ordinal += 1;
             }
 
+            self.tree.rows.push(TreeRow { key, ..row });
             stack.extend(children.into_iter().rev());
         }
 
