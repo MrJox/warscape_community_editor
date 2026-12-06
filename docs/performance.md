@@ -52,9 +52,14 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   the normals read) changed; terrain has its own draw set, so a brush stroke does not touch the 36 000 building items.
 * Picking draws the visible items of both sets with an id stream (`TEXCOORD0` per instance) instead of one draw per entity.
 * The scene overlays (markers, polygons) are transformed to world space once and reused until the scene changes; the grid and selection outline are added per frame.
-* A polygon's fill on its cover (`tile_document/cover.rs`) is cut at blocks of up to 32 cells where the cover is flat within 10 cm, and a block
-  no edge crosses is one quad: the polygons of `wildmen_city_a/medium` went from 1.66 to 0.78 million triangles, the overlays from 6.1 to
-  3.4 ms of GPU a frame on the iGPU (`editor overlays` in `perf full`; the editor's passes after the image have timers of their own).
+* The shadows' depth analysis without MSAA reads the G-buffer's depth back on the CPU (`analyse_depth`): the rows it samples are copied
+  out of the mapped staging texture whole before they are read (under DXVK on the iGPU that memory is uncached: a read per texel was 28
+  ms a frame, the copy about 11 ms), and live runs read the oldest of a ring of 4 copies, which the GPU has finished (fixed-step runs
+  the previous frame's, waiting for it).
+* A polygon's fill on its cover (`tile_document/cover.rs`) is cut at blocks of up to 32 cells where the cover is flat within 10 cm, and
+  a block no edge crosses is one quad: the polygons of `wildmen_city_a/medium` went from 1.66 to 0.78 million triangles, the overlays
+  from 6.1 to 3.4 ms of GPU a frame on the iGPU (`editor overlays` in `perf full`; the editor's passes after the image have timers of
+  their own).
 * `RenderScene`: dense id index (ids are sequential), `reserve`, a log of entities whose matrix changed (`moved_since`) so a dragged building patches one item, and revisions that tell structure
   changes from terrain and overlay payload updates.
 * `ModelCache` / `TextureCache` are thread safe and asynchronous: `try_get` queues a load on the io pool, nearest model first, and returns nothing until it is ready (the renderer keeps

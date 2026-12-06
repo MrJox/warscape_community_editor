@@ -94,10 +94,10 @@ impl ToneMap {
 }
 
 /// The Depth Buffer Analysis Shadow Map View equivalent: the min / max view depth of the visible geometry, read back from the G-buffer's
-/// depth channel through two alternating staging textures.
+/// depth channel through a ring of staging textures (`DepthRange::slots`).
 #[derive(Clone, Debug)]
 pub(crate) struct DepthRange {
-    pub staging: [Option<ID3D11Texture2D>; 2],
+    pub staging: [Option<ID3D11Texture2D>; READBACK_RING],
     pub w: u32,
     pub h: u32,
     pub frame: u64,
@@ -108,13 +108,29 @@ pub(crate) struct DepthRange {
     /// The staging holds the resolved D24S8 depth (MSAA) rather than channel 4's R32F z / w.
     pub d24: bool,
 
+    /// A row of the staging copy, read out of the mapped memory.
+    pub row: Vec<u8>,
+
     /// With MSAA, the game's reduction (`shadow_map_depth_buffer_analysis`): its R32G32 targets (min, max view depth, game units) of
-    /// 256, 64, 16, 4 and 1 texels a side, and the 1 x 1 result's two staging copies.
+    /// 256, 64, 16, 4 and 1 texels a side, and the 1 x 1 result's staging copies.
     pub chain: Vec<super::targets::SizedTarget>,
-    pub chain_staging: [Option<ID3D11Texture2D>; 2],
+    pub chain_staging: [Option<ID3D11Texture2D>; READBACK_RING],
 
     /// The shadow range's far end (game units: the camera's near and the quality row), the reduction's hard limit; set by the shadow pass.
     pub far: f32,
+}
+
+impl DepthRange {
+    /// The staging copy this frame's depth goes to, and the one read back (none yet), then the next frame. Fixed-step runs read the previous
+    /// frame's, waiting for it (the same frame every run); live ones the oldest of the ring, which the GPU has finished: the previous
+    /// frame's is still being drawn when the GPU is the slower, and reading it waited for the GPU every frame (28 ms of a 31 ms frame
+    /// on an integrated GPU under DXVK, the CPU idle meanwhile).
+    fn slots(&mut self, deterministic: bool) -> (usize, Option<usize>) {
+        let (f, ring) = (self.frame, READBACK_RING as u64);
+        self.frame += 1;
+        let read = if deterministic { f.checked_sub(1) } else { (f + 1).checked_sub(ring).map(|_| f + 1) };
+        ((f % ring) as usize, read.map(|r| (r % ring) as usize))
+    }
 }
 
 impl Default for DepthRange {
@@ -128,6 +144,7 @@ impl Default for DepthRange {
             min: 1.0,
             max: 781.0,
             d24: false,
+            row: vec![],
             chain: vec![],
             chain_staging: Default::default(),
             far: 781.0,
@@ -696,21 +713,22 @@ impl Renderer {
         }
 
         let source = if d24 { self.gbuffer.depth.tex.clone() } else { self.gbuffer.channels[3].tex.clone() };
-        if let (Some(staging), Some(depth)) = (&self.depth_range.staging[(self.depth_range.frame & 1) as usize], &source) {
+        let (copy, read) = self.depth_range.slots(self.settings.deterministic);
+        if let (Some(staging), Some(depth)) = (&self.depth_range.staging[copy], &source) {
             self.ctx.copy_resource(staging, depth);
         }
 
-        let first = self.depth_range.frame == 0;
-        self.depth_range.frame += 1;
-        if first {
-            return;
-        }
-
-        let Some(src) = self.depth_range.staging[(self.depth_range.frame & 1) as usize].clone() else { return };
+        let Some(src) = read.and_then(|r| self.depth_range.staging[r].clone()) else { return };
         let Some(ms) = map_read(&self.ctx, &src, 0, self.settings.deterministic) else { return };
         let (mut lo, mut hi) = (3.4e38f32, 0.0f32);
+        let row = &mut self.depth_range.row;
         for y in (0..self.gbuffer.h as usize).step_by(2) {
-            let Some(row) = ms.row(y, self.gbuffer.w as usize * 4) else { break };
+            let Some(mapped) = ms.row(y, self.gbuffer.w as usize * 4) else { break };
+
+            // The row is copied out whole first: a staging texture's memory may be uncached (DXVK on an integrated GPU), where a read per
+            // texel cost about 80 ns, 28 ms a frame at 1600 x 900; a copy reads it a cache line at a time.
+            row.clear();
+            row.extend_from_slice(mapped);
             for texel in row.as_chunks::<4>().0.iter().step_by(2) {
                 let d = if d24 { (u32::from_ne_bytes(*texel) & 0x00ff_ffff) as f32 / 16_777_215.0 } else { f32::from_ne_bytes(*texel) };
                 if d.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || d >= 1.0 {
@@ -798,16 +816,12 @@ impl Renderer {
         self.upload();
 
         let last = self.depth_range.chain.last().and_then(|t| t.t.tex.clone());
-        if let (Some(staging), Some(src)) = (&self.depth_range.chain_staging[(self.depth_range.frame & 1) as usize], &last) {
+        let (copy, read) = self.depth_range.slots(self.settings.deterministic);
+        if let (Some(staging), Some(src)) = (&self.depth_range.chain_staging[copy], &last) {
             self.ctx.copy_resource(staging, src);
         }
-        let first = self.depth_range.frame == 0;
-        self.depth_range.frame += 1;
-        if first {
-            return;
-        }
 
-        let Some(src) = self.depth_range.chain_staging[(self.depth_range.frame & 1) as usize].clone() else { return };
+        let Some(src) = read.and_then(|r| self.depth_range.chain_staging[r].clone()) else { return };
         let Some([lo, hi]) = map_read(&self.ctx, &src, 0, self.settings.deterministic).and_then(|ms| ms.read::<[f32; 2]>()) else {
             return;
         };
