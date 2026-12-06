@@ -90,7 +90,8 @@ impl Names {
     /// added when the banks are read, `SoundLibrary::load`).
     pub fn from_game(files: &dyn Files) -> Self {
         let mut names = Self::built_in();
-        if let Ok(bytes) = files.read("audio/event_data.dat")
+        let folder = crate::library::sound_folder(files);
+        if let Ok(bytes) = files.read(&format!("{folder}event_data.dat"))
             && let Ok(data) = EventData::read(&bytes)
         {
             data.names().for_each(|n| names.add(n, NameSource::EventData));
@@ -104,7 +105,7 @@ impl Names {
             }
         }
 
-        for path in files.list("audio/", ".bnk") {
+        for path in files.list(folder, ".bnk") {
             let stem = path.rsplit('/').next().unwrap_or(&path).trim_end_matches(".bnk");
             names.add(stem, NameSource::Bank);
         }

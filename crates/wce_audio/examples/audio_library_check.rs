@@ -5,16 +5,19 @@
 //!
 //!   audio_library_check <game folder> [mod pack...]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
 use wce_audio::library::{MediaRef, PlayNode, SoundLibrary};
 use wce_vfs::{Config, GameProfile, Vfs};
 
-fn walk(node: &PlayNode, sounds: &mut usize, media: &mut BTreeMap<&'static str, usize>) {
+fn walk(node: &PlayNode, sounds: &mut usize, media: &mut BTreeMap<&'static str, usize>, missing: &mut BTreeSet<u32>) {
     if let Some(m) = &node.media {
         *sounds += 1;
+        if let MediaRef::Missing { id } = m {
+            missing.insert(*id);
+        }
         *media
             .entry(match m {
                 MediaRef::InBank { .. } => "in a bank",
@@ -23,7 +26,7 @@ fn walk(node: &PlayNode, sounds: &mut usize, media: &mut BTreeMap<&'static str, 
             })
             .or_default() += 1;
     }
-    node.children.iter().for_each(|c| walk(c, sounds, media));
+    node.children.iter().for_each(|c| walk(c, sounds, media, missing));
 }
 
 fn print(node: &PlayNode, depth: usize, lines: &mut usize) {
@@ -74,13 +77,13 @@ fn main() {
 
     let t = Instant::now();
     let (mut events, mut sounds, mut media, mut silent) = (0usize, 0usize, BTreeMap::new(), 0usize);
-    let mut samples = vec![];
+    let (mut samples, mut missing) = (vec![], BTreeSet::new());
     for b in &lib.banks {
         for o in b.bank.objects().iter().filter(|o| o.kind == 4) {
             events += 1;
             let tree = lib.resolve(o.id, &vfs);
             let before = sounds;
-            walk(&tree, &mut sounds, &mut media);
+            walk(&tree, &mut sounds, &mut media, &mut missing);
             if sounds == before {
                 silent += 1;
             }
@@ -93,6 +96,8 @@ fn main() {
         "{events} events resolved in {:.1} s: {sounds} sound leaves {media:?}; {silent} events reach no sound (stop, set state...)",
         t.elapsed().as_secs_f64()
     );
+    let shown: Vec<String> = missing.iter().take(5).map(|id| lib.wem_path(*id)).collect();
+    println!("{} distinct media missing, e.g. {shown:?}", missing.len());
     for tree in &samples {
         let mut lines = 0;
         print(tree, 0, &mut lines);

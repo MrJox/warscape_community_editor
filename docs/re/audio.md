@@ -1,4 +1,4 @@
-# Sound in the game: the files and what mods can change (Attila, Rome 2; 2026-11-19 / 20)
+# Sound in the game: the files and what mods can change (Attila, Rome 2, Thrones of Britannia; 2026-11-19 / 20, 2026-12-06)
 
 Where the game's sound files are and what a mod can change, from the packs, the DB, the scripts and `empire.retail.dll`. The file
 layouts: [wwise_bank.md](../formats/wwise_bank.md), [wem.md](../formats/wem.md), [sound_data.md](../formats/sound_data.md). The
@@ -27,11 +27,19 @@ empty `animation_data.bnk`, which removes it) and `music_rome2.pack` (4) overrid
 `sound.pack`, 112 KB in `sound_rome2.pack`, same layout as Attila's) and eight campaign `.amb` + `.xml` pairs in `data.pack`
 (`main_emperor`, `main_gaul`, `main_greek`, `main_invasion`, `main_punic`, `main_rome_map`, `prologue_map_01`...).
 
+Thrones of Britannia (checked 2026-12-06): every bank is `BKHD` version `0x8000007E` (CA's Wwise 2017.1, laid out as 125; the
+differences: [wwise_bank.md](../formats/wwise_bank.md), "Version 126"). Banks, streamed WEMs and `event_data.dat` are in
+`audio/wwise/`: `sound.pack` 26 banks (music banks included) and 29,474 WEMs, `local_en_shared_rome2.pack` the VO banks and their WEMs (11,289
+files), `music.pack` 303 WEMs. `data.pack` keeps Attila's places: `audio/sound_animation_triggers.csv` and four campaign `.amb` + `.xml`
+(`bel_`, `cha_`, `main_`, `vik_attila_map`). 270 media IDs the banks name are in no pack (silent in the game too; Attila: 155).
+
 `music.pack` and `music_en_shared_rome2.pack` have the data-encrypted flag (PFH4 header flags `0x11`). rpfm_lib's develop branch
 decrypts them right; **rpfm_cli 4.3.14 does not**: it negates the position as a u64 where PFH4 needs a u32, and its output has every
 other u32 garbled. Scripts must not trust rpfm_cli extracts from those packs.
 
 ## What a mod pack can change (in game, 2026-11-19 / 20)
+
+Checked in Attila. Thrones of Britannia is assumed to follow the same rules (decided with the user, 2026-12-06): not checked in game.
 
 - **The game does not take edited `*_data.bnk` banks from a mod pack**, while loose WEMs and event banks do. A replaced in-bank sound
   has to stream from a loose `audio/<id>.wem`.

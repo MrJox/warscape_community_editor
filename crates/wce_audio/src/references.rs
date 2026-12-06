@@ -78,7 +78,7 @@ impl ReferenceIndex {
             }
         };
 
-        if let Ok(bytes) = files.read("audio/event_data.dat")
+        if let Ok(bytes) = files.read(&format!("{}event_data.dat", lib.folder.unwrap_or("audio/")))
             && let Ok(data) = EventData::read(&bytes)
         {
             for name in data.events.iter().map(|(n, _)| n).chain(data.dialogue_events.iter().map(|(n, _)| n)) {

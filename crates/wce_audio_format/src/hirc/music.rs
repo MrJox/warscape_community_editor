@@ -4,7 +4,9 @@
 //! (23 bytes) and stingers. Switch and playlist containers add transition rules; a segment adds its duration and markers. A track
 //! holds its sources, its clips on the timeline, clip automation, the node parameters and, for a switch track, its switch.
 
-use super::{CurvePoint, NodeBase, Source, TreeNode, read_node, read_point, read_source, read_tree, write_node, write_source, write_tree};
+use super::{
+    CurvePoint, Layout, NodeBase, Source, TreeNode, read_node, read_point, read_source, read_tree, write_node, write_source, write_tree,
+};
 use crate::Result;
 use crate::io::{Put, Reader};
 
@@ -46,6 +48,8 @@ pub struct TransitionRule {
     pub destinations: Vec<u32>,
     pub source_rule: SourceRule,
     pub destination_rule: DestinationRule,
+    /// CA's (state group, state) after the destination rule: only in [`Layout::V126`].
+    pub custom_state: Option<(u32, u32)>,
     pub transition_flag: u8,
     /// A segment played between them; present when the flag is 1.
     pub transition_object: Option<TransitionObject>,
@@ -100,6 +104,8 @@ pub struct MusicSegment {
     /// Milliseconds.
     pub duration: f64,
     pub markers: Vec<Marker>,
+    /// CA's trailing 16-byte entries (meaning not known): only in [`Layout::V126`].
+    pub custom: Option<Vec<[u32; 4]>>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -200,9 +206,9 @@ fn put_ids32(w: &mut Vec<u8>, ids: &[u32]) {
     ids.iter().for_each(|id| w.put_u32(*id));
 }
 
-fn read_music_node(r: &mut Reader) -> Result<MusicNode> {
+fn read_music_node(r: &mut Reader, l: Layout) -> Result<MusicNode> {
     let flags = r.u8()?;
-    let node = read_node(r)?;
+    let node = read_node(r, l)?;
     let children = ids32(r)?;
     let meter = Meter {
         grid_period: r.f64()?,
@@ -249,7 +255,7 @@ fn write_music_node(w: &mut Vec<u8>, m: &MusicNode) {
     }
 }
 
-fn read_rules(r: &mut Reader) -> Result<Vec<TransitionRule>> {
+fn read_rules(r: &mut Reader, l: Layout) -> Result<Vec<TransitionRule>> {
     let n = r.count(54)?;
     (0..n)
         .map(|_| {
@@ -265,6 +271,7 @@ fn read_rules(r: &mut Reader) -> Result<Vec<TransitionRule>> {
                 play_pre_entry: r.u8()?,
                 match_source_cue_name: r.u8()?,
             };
+            let custom_state = if l == Layout::V126 { Some((r.u32()?, r.u32()?)) } else { None };
             let transition_flag = r.u8()?;
             let transition_object = if transition_flag == 1 {
                 Some(TransitionObject {
@@ -277,7 +284,7 @@ fn read_rules(r: &mut Reader) -> Result<Vec<TransitionRule>> {
             } else {
                 None
             };
-            Ok(TransitionRule { sources, destinations, source_rule, destination_rule, transition_flag, transition_object })
+            Ok(TransitionRule { sources, destinations, source_rule, destination_rule, custom_state, transition_flag, transition_object })
         })
         .collect()
 }
@@ -303,6 +310,10 @@ fn write_rules(w: &mut Vec<u8>, rules: &[TransitionRule]) {
         w.put_u16(d.entry);
         w.put_u8(d.play_pre_entry);
         w.put_u8(d.match_source_cue_name);
+        if let Some((group, state)) = rule.custom_state {
+            w.put_u32(group);
+            w.put_u32(state);
+        }
         w.put_u8(rule.transition_flag);
         if let Some(o) = &rule.transition_object {
             w.put_u32(o.segment_id);
@@ -314,8 +325,8 @@ fn write_rules(w: &mut Vec<u8>, rules: &[TransitionRule]) {
     }
 }
 
-pub(super) fn read_segment(r: &mut Reader) -> Result<MusicSegment> {
-    let base = read_music_node(r)?;
+pub(super) fn read_segment(r: &mut Reader, l: Layout) -> Result<MusicSegment> {
+    let base = read_music_node(r, l)?;
     let duration = r.f64()?;
     let n = r.count(16)?;
     let markers = (0..n)
@@ -325,7 +336,13 @@ pub(super) fn read_segment(r: &mut Reader) -> Result<MusicSegment> {
             Ok(Marker { id, position, name: r.take(len)?.to_vec() })
         })
         .collect::<Result<_>>()?;
-    Ok(MusicSegment { base, duration, markers })
+    let custom = if l == Layout::V126 {
+        let n = r.count(16)?;
+        Some((0..n).map(|_| Ok([r.u32()?, r.u32()?, r.u32()?, r.u32()?])).collect::<Result<_>>()?)
+    } else {
+        None
+    };
+    Ok(MusicSegment { base, duration, markers, custom })
 }
 
 pub(super) fn write_segment(w: &mut Vec<u8>, s: &MusicSegment) {
@@ -338,12 +355,16 @@ pub(super) fn write_segment(w: &mut Vec<u8>, s: &MusicSegment) {
         w.put_u32(m.name.len() as u32);
         w.extend_from_slice(&m.name);
     }
+    if let Some(custom) = &s.custom {
+        w.put_u32(custom.len() as u32);
+        custom.iter().flatten().for_each(|v| w.put_u32(*v));
+    }
 }
 
-pub(super) fn read_track(r: &mut Reader) -> Result<MusicTrack> {
+pub(super) fn read_track(r: &mut Reader, l: Layout) -> Result<MusicTrack> {
     let flags = r.u8()?;
     let n = r.count(14)?;
-    let sources = (0..n).map(|_| read_source(r)).collect::<Result<_>>()?;
+    let sources = (0..n).map(|_| read_source(r, l)).collect::<Result<_>>()?;
     let n = r.count(40)?;
     let clips = (0..n)
         .map(|_| {
@@ -366,7 +387,7 @@ pub(super) fn read_track(r: &mut Reader) -> Result<MusicTrack> {
             Ok(ClipAutomation { clip_index, kind, points: (0..points).map(|_| read_point(r)).collect::<Result<_>>()? })
         })
         .collect::<Result<_>>()?;
-    let node = read_node(r)?;
+    let node = read_node(r, l)?;
     let track_type = r.u8()?;
     let switch = if track_type == 3 {
         let (group_type, group_id, default_switch) = (r.u8()?, r.u32()?, r.u32()?);
@@ -418,9 +439,9 @@ pub(super) fn write_track(w: &mut Vec<u8>, t: &MusicTrack) {
     w.put_u32(t.look_ahead_time as u32);
 }
 
-pub(super) fn read_switch(r: &mut Reader) -> Result<MusicSwitch> {
-    let base = read_music_node(r)?;
-    let rules = read_rules(r)?;
+pub(super) fn read_switch(r: &mut Reader, l: Layout) -> Result<MusicSwitch> {
+    let base = read_music_node(r, l)?;
+    let rules = read_rules(r, l)?;
     let continue_playback = r.u8()?;
     let (arguments, mode, nodes) = read_tree(r)?;
     Ok(MusicSwitch { base, rules, continue_playback, arguments, mode, nodes })
@@ -433,9 +454,9 @@ pub(super) fn write_switch(w: &mut Vec<u8>, s: &MusicSwitch) {
     write_tree(w, &s.arguments, s.mode, &s.nodes);
 }
 
-pub(super) fn read_playlist(r: &mut Reader) -> Result<MusicPlaylist> {
-    let base = read_music_node(r)?;
-    let rules = read_rules(r)?;
+pub(super) fn read_playlist(r: &mut Reader, l: Layout) -> Result<MusicPlaylist> {
+    let base = read_music_node(r, l)?;
+    let rules = read_rules(r, l)?;
     let n = r.count(30)?;
     let items = (0..n)
         .map(|_| {

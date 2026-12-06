@@ -25,7 +25,7 @@ pub struct BankEntry {
 pub enum MediaRef {
     /// Inside a bank's `DATA`.
     InBank { bank: usize, id: u32 },
-    /// A loose file of the packs (`audio/<id>.wem`).
+    /// A loose file of the packs (`<sound folder><id>.wem`, [`sound_folder`]).
     Loose { path: String, id: u32 },
     /// Neither found.
     Missing { id: u32 },
@@ -60,14 +60,22 @@ pub struct SoundLibrary {
     media: HashMap<u32, Vec<usize>>,
     /// Bank load failures: (path, why).
     pub failures: Vec<(String, String)>,
+    /// The game's [`sound_folder`] (`None`: not loaded from a game, `audio/`).
+    pub folder: Option<&'static str>,
 }
 
 const MAX_DEPTH: usize = 24;
 
+/// The folder of the game's banks, streamed WEMs and `event_data.dat`: `audio/wwise/` where the game's `init.bnk` is (Thrones of
+/// Britannia and later games), else `audio/` (Attila, Rome 2).
+pub fn sound_folder(files: &dyn Files) -> &'static str {
+    if files.exists("audio/wwise/init.bnk") { "audio/wwise/" } else { "audio/" }
+}
+
 impl SoundLibrary {
     /// Reads every bank of the files (the game's packs and mods, the project's loose files) and the names.
     pub fn load(files: &dyn Files) -> Self {
-        let mut lib = Self { names: Names::from_game(files), ..Self::default() };
+        let mut lib = Self { names: Names::from_game(files), folder: Some(sound_folder(files)), ..Self::default() };
         for path in files.list("", ".bnk") {
             let bytes = match files.read(&path) {
                 Ok(b) if !b.is_empty() => b,
@@ -200,6 +208,17 @@ impl SoundLibrary {
         }
     }
 
+    /// The object layout of the bank holding an object (its first copy).
+    pub fn layout_of(&self, id: u32) -> Option<hirc::Layout> {
+        let &(bank, _) = self.objects.get(&id)?.first()?;
+        hirc::Layout::of(self.banks[bank].version)
+    }
+
+    /// The path of a streamed (loose) media file.
+    pub fn wem_path(&self, id: u32) -> String {
+        format!("{}{id}.wem", self.folder.unwrap_or("audio/"))
+    }
+
     /// Where a sound source's media is.
     pub fn media_of(&self, source: &Source, files: &dyn Files) -> MediaRef {
         let id = source.source_id;
@@ -209,7 +228,7 @@ impl SoundLibrary {
             return MediaRef::InBank { bank, id };
         }
 
-        let path = format!("audio/{id}.wem");
+        let path = self.wem_path(id);
         if files.exists(&path) {
             return MediaRef::Loose { path, id };
         }

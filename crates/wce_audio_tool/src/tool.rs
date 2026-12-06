@@ -15,7 +15,7 @@ use wce_audio::music::{group_kind, item_tree};
 use wce_audio::names::NameSource;
 use wce_audio::references::{self, Reference, ReferenceIndex};
 use wce_audio_format::bank::kind_name;
-use wce_audio_format::hirc::{MusicPlaylist, NodeBase, Object};
+use wce_audio_format::hirc::{Layout, MusicPlaylist, NodeBase, Object};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
 use wce_editor::tool::Tool;
@@ -570,7 +570,7 @@ impl AudioTool {
     fn media_bytes(&self, media: &MediaRef) -> Option<Vec<u8>> {
         let (lib, files) = (self.library.as_ref()?, self.files.as_ref()?);
         let id = media.id();
-        if let Some(bytes) = self.edits.loose.get(&format!("audio/{id}.wem")) {
+        if let Some(bytes) = self.edits.loose.get(&lib.wem_path(id)) {
             return Some(bytes.clone());
         }
         if let Some(bytes) = self.edits.banks.values().find_map(|b| b.media(id)) {
@@ -1092,7 +1092,7 @@ impl AudioTool {
                     playlist_view(id, playlist, &lib, &self.edits, &mut self.play, requests);
                 }
                 if let Some(node) = object.node() {
-                    node_fields(node, &lib, requests);
+                    node_fields(node, lib.layout_of(id), &lib, requests);
                 }
                 if let Object::RandomSequence(r) = object {
                     container_settings(id, r, requests);
@@ -1298,13 +1298,16 @@ fn fields(id: u32, object: &Object, lib: &SoundLibrary, requests: &mut Vec<Reque
                     }
                     wce_audio_format::hirc::ActionSpecific::Other(_) => {}
                 }
-                // Its delay and fade time (seconds), editable.
-                for (property, label) in [(14u8, "Delay"), (15, "Fade time")] {
-                    let mut v = parts.props.iter().find(|(p, _)| *p == property).map_or(0.0, |(_, v)| *v);
+                // Its delay and fade time (seconds; stored as seconds or, from bank version 125 on, as integer milliseconds), editable.
+                let (delay, fade, ms) = lib.layout_of(id).unwrap_or(Layout::V112).action_time_props();
+                for (property, label) in [(delay, "Delay"), (fade, "Fade time")] {
+                    let stored = parts.props.iter().find(|(p, _)| *p == property).map_or(0.0, |(_, v)| *v);
+                    let mut v = if ms { stored.to_bits() as i32 as f32 / 1000.0 } else { stored };
                     gui::set_next_item_width(140.0);
                     gui::drag_float(&format!("{label}##ap{property}"), &mut v, 0.01, 0.0, 60.0, "%.2f s");
                     if gui::is_item_deactivated_after_edit() {
-                        requests.push(Request::SetActionProperty(id, property, (v > 0.0).then_some(v)));
+                        let value = if ms { f32::from_bits((v * 1000.0).round() as i32 as u32) } else { v };
+                        requests.push(Request::SetActionProperty(id, property, (v > 0.0).then_some(value)));
                     }
                 }
             }
@@ -1467,7 +1470,7 @@ fn edit_fields(id: u32, object: &Object, requests: &mut Vec<Request>) {
 }
 
 /// The node parameters: parent, bus, properties.
-fn node_fields(node: &NodeBase, lib: &SoundLibrary, requests: &mut Vec<Request>) {
+fn node_fields(node: &NodeBase, layout: Option<Layout>, lib: &SoundLibrary, requests: &mut Vec<Request>) {
     if node.parent_id != 0 {
         let kind = lib.object(node.parent_id).map_or(0, |(_, o, _)| o.kind);
         if gui::selectable(&format!("Parent: {}##parent", lib.label(node.parent_id, kind)), false, 0) {
@@ -1478,10 +1481,12 @@ fn node_fields(node: &NodeBase, lib: &SoundLibrary, requests: &mut Vec<Request>)
         gui::text_disabled(&format!("Output bus: {}", lib.label(node.override_bus_id, 8)));
     }
     for (id, value) in &node.props {
-        gui::text_disabled(&format!("{}: {value}", property_name(*id)));
+        // Bank version 126's delay and transition time are integer milliseconds.
+        let value = if layout == Some(Layout::V126) && matches!(id, 0x0F | 0x10) { value.to_bits() as i32 as f32 } else { *value };
+        gui::text_disabled(&format!("{}: {value}", property_name(layout, *id)));
     }
     for (id, min, max) in &node.ranged_props {
-        gui::text_disabled(&format!("{}: random {min} to {max}", property_name(*id)));
+        gui::text_disabled(&format!("{}: random {min} to {max}", property_name(layout, *id)));
     }
 }
 
@@ -1742,9 +1747,75 @@ fn container_settings(id: u32, r: &wce_audio_format::hirc::RandomSequence, reque
     }
 }
 
-/// A node property's name: Wwise 2014's property IDs (bank version 112, as wwiser lists them; volume, pitch and low-pass checked
-/// in the oracle's banks).
-fn property_name(id: u8) -> String {
+/// A node property's name. Bank version 112: Wwise 2014's property IDs (as wwiser lists them; volume, pitch and low-pass checked in
+/// the oracle's banks). Version 126: Wwise 2017.1's (as wwiser lists them; delay, transition time and probability checked in Thrones'
+/// actions).
+fn property_name(layout: Option<Layout>, id: u8) -> String {
+    const NAMES_V126: [&str; 60] = [
+        "Volume (dB)",
+        "LFE volume (dB)",
+        "Pitch (cents)",
+        "Low-pass",
+        "High-pass",
+        "Bus volume (dB)",
+        "Make-up gain (dB)",
+        "State property count",
+        "Priority distance offset",
+        "Feedback volume",
+        "Feedback low-pass",
+        "Mute ratio",
+        "Pan left-right",
+        "Pan front-rear",
+        "Centre %",
+        "Delay (ms)",
+        "Transition time (ms)",
+        "Probability",
+        "Dialogue mode",
+        "User aux send 0 (dB)",
+        "User aux send 1 (dB)",
+        "User aux send 2 (dB)",
+        "User aux send 3 (dB)",
+        "Game aux send (dB)",
+        "Output bus volume (dB)",
+        "Output bus high-pass",
+        "Output bus low-pass",
+        "HDR bus threshold",
+        "HDR bus ratio",
+        "HDR bus release time",
+        "HDR bus game parameter",
+        "HDR bus parameter min",
+        "HDR bus parameter max",
+        "HDR active range",
+        "Loop start",
+        "Loop end",
+        "Trim in",
+        "Trim out",
+        "Fade-in time",
+        "Fade-out time",
+        "Fade-in curve",
+        "Fade-out curve",
+        "Loop crossfade duration",
+        "Crossfade up curve",
+        "Crossfade down curve",
+        "MIDI root note",
+        "MIDI play on note type",
+        "MIDI transposition",
+        "MIDI velocity offset",
+        "MIDI key range min",
+        "MIDI key range max",
+        "MIDI velocity range min",
+        "MIDI velocity range max",
+        "MIDI channel mask",
+        "Playback speed",
+        "MIDI tempo source",
+        "MIDI target node",
+        "Attached plug-in effect",
+        "Loop count",
+        "Initial delay (s)",
+    ];
+    if layout == Some(Layout::V126) {
+        return NAMES_V126.get(usize::from(id)).map_or_else(|| format!("Property {id}"), |n| (*n).to_owned());
+    }
     const NAMES: [&str; 33] = [
         "Volume (dB)",
         "LFE volume (dB)",

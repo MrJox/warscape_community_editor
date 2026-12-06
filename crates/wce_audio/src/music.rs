@@ -76,11 +76,7 @@ impl EditSet {
         let track_id = *segment.base.children.first().ok_or_else(|| AudioError::Invalid("a segment without tracks".into()))?;
         let mut track = self.track(lib, track_id)?;
         let source = track.sources.first_mut().ok_or_else(|| AudioError::Invalid("a track without a source".into()))?;
-        source.source_id = media;
-        source.stream_type = 2;
-        source.file_id = media;
-        source.file_offset = None;
-        source.in_memory_size = 0;
+        source.stream_loose(media);
         track.sources.truncate(1);
         let play_at = track.clips.first().map_or(0.0, |c| c.play_at);
         if let Some(clip) = track.clips.first_mut() {
@@ -111,7 +107,7 @@ impl EditSet {
         let length = length_ms(wem)?;
         let media = self.new_id(lib, segment_id);
         self.fit_segment(lib, segment_id, media, length)?;
-        self.loose.insert(format!("audio/{media}.wem"), wem.to_vec());
+        self.loose.insert(lib.wem_path(media), wem.to_vec());
         Ok(media)
     }
 
@@ -154,7 +150,7 @@ impl EditSet {
         self.bank_mut(lib, sb)
             .objects_mut()
             .insert(si + 1, HircObject { kind: 10, id: segment_id, body: Object::MusicSegment(segment).write() });
-        self.loose.insert(format!("audio/{media}.wem"), wem.to_vec());
+        self.loose.insert(lib.wem_path(media), wem.to_vec());
         self.fit_segment(lib, segment_id, media, length)?;
 
         let mut leaf = playlist.items[at];

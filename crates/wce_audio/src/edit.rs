@@ -3,8 +3,9 @@
 //!
 //! The game's rules kept (docs/formats/wwise_bank.md): media in a bank's `DATA` at 16-byte boundaries; a source held in a bank has
 //! `file_id` = that bank's ID, `file_offset` = the media's offset from the start of that bank's file and `in_memory_size` = its size;
-//! a streamed source (`audio/<id>.wem`) has `file_id` = its media ID and `in_memory_size` 0. After any change of a bank's media,
-//! every source pointing into it is set again ([`EditSet::fix_offsets`]).
+//! a streamed source (`<sound folder><id>.wem`, `SoundLibrary::wem_path`) has `file_id` = its media ID and `in_memory_size` 0. After
+//! any change of a bank's media, every source pointing into it is set again ([`EditSet::fix_offsets`]). From bank version 125 on
+//! (Thrones) a source has no `file_id` and no offset: the game finds its media by ID alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -135,7 +136,9 @@ impl EditSet {
                     if s.stream_type == 2 {
                         continue;
                     }
-                    let Some((offset, size)) = layout.get(&s.file_id).and_then(|m| m.get(&s.source_id)).copied() else { continue };
+                    let Some((offset, size)) = s.file_id.and_then(|f| layout.get(&f)).and_then(|m| m.get(&s.source_id)).copied() else {
+                        continue;
+                    };
                     if s.file_offset != Some(offset) || (s.stream_type == 0 && s.in_memory_size != size) {
                         s.file_offset = Some(offset);
                         if s.stream_type == 0 {
@@ -165,7 +168,7 @@ impl EditSet {
     ///
     /// When no bank and no source has this media.
     pub fn replace_media(&mut self, lib: &SoundLibrary, files: &dyn wce_vfs::files::Files, media_id: u32, wem: &[u8]) -> Result<()> {
-        let path = format!("audio/{media_id}.wem");
+        let path = lib.wem_path(media_id);
         let loose = files.exists(&path) || self.loose.contains_key(&path);
         let holders: Vec<usize> = (0..lib.banks.len()).filter(|&b| self.bank(lib, b).media(media_id).is_some()).collect();
         if holders.is_empty() && !loose {
@@ -214,11 +217,7 @@ impl EditSet {
                 };
                 let mut any = false;
                 for s in sources.into_iter().filter(|s| s.source_id == media_id) {
-                    s.source_id = new_id;
-                    s.stream_type = 2;
-                    s.file_id = new_id;
-                    s.file_offset = None;
-                    s.in_memory_size = 0;
+                    s.stream_loose(new_id);
                     any = true;
                 }
                 if any {
@@ -236,7 +235,7 @@ impl EditSet {
         if !found {
             return Err(AudioError::Invalid(format!("no sound uses media #{media_id}")));
         }
-        self.loose.insert(format!("audio/{new_id}.wem"), wem.to_vec());
+        self.loose.insert(lib.wem_path(new_id), wem.to_vec());
         Ok(new_id)
     }
 
@@ -247,7 +246,7 @@ impl EditSet {
     ///
     /// When no source or file has this media.
     pub fn replace_audio(&mut self, lib: &SoundLibrary, files: &dyn wce_vfs::files::Files, media_id: u32, wem: &[u8]) -> Result<u32> {
-        let path = format!("audio/{media_id}.wem");
+        let path = lib.wem_path(media_id);
         let in_banks = (0..lib.banks.len()).any(|b| self.bank(lib, b).media(media_id).is_some());
         if !in_banks && (files.exists(&path) || self.loose.contains_key(&path)) {
             self.loose.insert(path, wem.to_vec());
@@ -264,10 +263,8 @@ impl EditSet {
         let mut id = (start ^ salt) | 1;
         loop {
             id = (id.wrapping_mul(2_654_435_761) ^ (id >> 15)) & 0x3FFF_FFFF;
-            let used = lib.has_object(id)
-                || lib.has_media(id)
-                || self.find(lib, id).is_some()
-                || self.loose.contains_key(&format!("audio/{id}.wem"));
+            let used =
+                lib.has_object(id) || lib.has_media(id) || self.find(lib, id).is_some() || self.loose.contains_key(&lib.wem_path(id));
             if id > 1000 && !used {
                 return id;
             }
@@ -296,14 +293,10 @@ impl EditSet {
         let sound_id = self.new_id(lib, container_id);
         let media_id = self.new_id(lib, sound_id);
         let mut sound = template.clone();
-        sound.source.source_id = media_id;
         sound.node.parent_id = container_id;
         // Streamed from a loose file: the game does not take edited data banks from a mod pack (see `redirect_media`).
-        sound.source.stream_type = 2;
-        sound.source.file_id = media_id;
-        sound.source.file_offset = None;
-        sound.source.in_memory_size = 0;
-        self.loose.insert(format!("audio/{media_id}.wem"), wem.to_vec());
+        sound.source.stream_loose(media_id);
+        self.loose.insert(lib.wem_path(media_id), wem.to_vec());
 
         // The new sound right after the one it copies (children before their parent, as in the game's banks).
         let (b, i) = self.find(lib, template_id).ok_or_else(|| AudioError::Invalid("the copied sound is in no bank".into()))?;
@@ -323,7 +316,8 @@ impl EditSet {
         Ok(sound_id)
     }
 
-    /// Sets (or removes, `None`) one of an action's properties: 14 its delay, 15 its fade time (seconds), 16 its probability (%).
+    /// Sets (or removes, `None`) one of an action's properties: its delay and fade time (`Layout::action_time_props`: 14 and 15 in
+    /// seconds in bank version 112, 15 and 16 in integer milliseconds as f32 bits in 126), its probability (%: 16 in 112, 17 in 126).
     ///
     /// # Errors
     ///
@@ -401,8 +395,10 @@ impl EditSet {
         if let Some(Object::Sound(sound)) = self.object(lib, child_id)
             && sound.node.parent_id == container_id
         {
-            let (b, i) = self.find(lib, child_id).expect("found above");
-            self.bank_mut(lib, b).objects_mut().remove(i);
+            // Every copy: a container held by several banks has the sound in each (`add_variation`).
+            for (b, i) in self.copies(lib, child_id) {
+                self.bank_mut(lib, b).objects_mut().remove(i);
+            }
             let media = sound.source.source_id;
             let still_used = (0..lib.banks.len()).any(|bank| {
                 self.bank(lib, bank).objects().iter().any(|o| {
@@ -490,12 +486,8 @@ impl EditSet {
         let sound_id = self.new_id(lib, template);
         let media = self.new_id(lib, sound_id);
         sound.node.parent_id = parent;
-        sound.source.source_id = media;
-        sound.source.stream_type = 2;
-        sound.source.file_id = media;
-        sound.source.file_offset = None;
-        sound.source.in_memory_size = 0;
-        self.loose.insert(format!("audio/{media}.wem"), wem.to_vec());
+        sound.source.stream_loose(media);
+        self.loose.insert(lib.wem_path(media), wem.to_vec());
 
         let (b, i) = self.find(lib, template).ok_or_else(|| AudioError::Invalid("the template is in no bank".into()))?;
         self.bank_mut(lib, b).objects_mut().insert(i + 1, HircObject { kind: 2, id: sound_id, body: Object::Sound(sound).write() });
@@ -596,7 +588,7 @@ impl EditSet {
                 })
             });
             if !still {
-                self.loose.remove(&format!("audio/{m}.wem"));
+                self.loose.remove(&lib.wem_path(m));
             }
         }
         for d in &doomed {
@@ -637,7 +629,8 @@ impl EditSet {
         let mut action = template;
         action.target_id = target;
         let action = HircObject { kind: 3, id: action_id, body: Object::Action(action).write() };
-        let event = HircObject { kind: 4, id, body: Object::Event(hirc::Event { actions: vec![action_id] }).write() };
+        let layout = hirc::Layout::of(version).ok_or_else(|| AudioError::Invalid(format!("bank version {version} is not typed")))?;
+        let event = HircObject { kind: 4, id, body: Object::Event(hirc::Event { actions: vec![action_id], layout }).write() };
         let objects = self.bank_mut(lib, bank).objects_mut();
         objects.push(action);
         objects.push(event);

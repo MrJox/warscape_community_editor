@@ -5,7 +5,7 @@
 use lewton::audio::{PreviousWindowRight, read_audio_packet_generic};
 use lewton::header::{read_header_ident, read_header_setup};
 use lewton::samples::InterleavedSamples;
-use wce_audio_format::wem::{CODEC_VORBIS, Wem};
+use wce_audio_format::wem::{CODEC_PCM, CODEC_VORBIS, Wem};
 
 use crate::bits::{BitReader, BitWriter, ilog};
 use crate::{AudioError, Result, codebooks};
@@ -165,10 +165,16 @@ fn audio_packets(data: &[u8], first: usize) -> Result<Vec<(usize, usize)>> {
 ///
 /// # Errors
 ///
-/// When the file is not a v112 Wwise Vorbis WEM, or its packets do not decode.
+/// When the file is not a Wwise Vorbis WEM (0x42-byte `fmt `) or a 16-bit Wwise PCM one, or its packets do not decode.
 pub fn decode_wem(bytes: &[u8]) -> Result<Pcm> {
     let wem = Wem::read(bytes)?;
     let format = wem.format().ok_or_else(|| AudioError::Invalid("no fmt chunk".into()))?;
+    if format.codec == CODEC_PCM && format.bits_per_sample == 16 && format.channels > 0 {
+        let data = wem.chunk(b"data").ok_or_else(|| AudioError::Invalid("no data chunk".into()))?;
+        let whole = data.len() - data.len() % (2 * usize::from(format.channels));
+        let samples = data[..whole].chunks_exact(2).map(|s| f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0).collect();
+        return Ok(Pcm { channels: format.channels, sample_rate: format.sample_rate, samples });
+    }
     if format.codec != CODEC_VORBIS {
         return Err(AudioError::Unsupported(format!("codec {:#06x}", format.codec)));
     }

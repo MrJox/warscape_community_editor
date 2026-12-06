@@ -17,6 +17,7 @@ use wce_audio::library::SoundLibrary;
 use wce_audio::references::{self, Reference, ReferenceIndex};
 use wce_audio_format::amb::Ambience;
 use wce_audio_format::bank::Bank;
+use wce_audio_format::event_data::EventData;
 use wce_audio_format::fnv;
 use wce_audio_format::hirc::{self, Object};
 use wce_audio_format::triggers::Triggers;
@@ -33,11 +34,12 @@ fn inconsistent(lib: &SoundLibrary, edits: &EditSet) -> Vec<String> {
                 Object::MusicTrack(t) => t.sources.clone(),
                 _ => continue,
             };
-            for s in sources.iter().filter(|s| s.stream_type == 0) {
+            // From bank version 125 on a source has no file ID or offset (the media is found by ID): nothing to check.
+            for s in sources.iter().filter(|s| s.stream_type == 0 && s.file_id.is_some()) {
                 // The source's media bank: the bank with its file ID that holds the media.
                 let ok = (0..lib.banks.len()).any(|m| {
                     let bank = edits.bank(lib, m);
-                    bank.header().is_some_and(|h| h.bank_id == s.file_id)
+                    bank.header().is_some_and(|h| Some(h.bank_id) == s.file_id)
                         && bank.media_index().iter().any(|e| {
                             e.id == s.source_id
                                 && s.in_memory_size == e.size
@@ -147,7 +149,7 @@ fn main() {
         .flat_map(|b| edits.bank(&lib, b).objects().iter().map(move |o| (b, o)))
         .filter(|(b, o)| matches!(hirc::parse(lib.banks[*b].version, o.kind, &o.body), Some(Ok(Object::Sound(s))) if s.source.source_id == media))
         .count();
-    let loose_ok = edits.loose.get(&format!("audio/{new_id}.wem")).is_some_and(|w| decode_wem(w).is_ok());
+    let loose_ok = edits.loose.get(&lib.wem_path(new_id)).is_some_and(|w| decode_wem(w).is_ok());
     println!(
         "3b. redirected to #{new_id}: {} banks edited, {data_banks_touched} data banks touched, {users_left} sounds still on #{media}, loose file decodes: {loose_ok}",
         edits.banks.len()
@@ -168,7 +170,7 @@ fn main() {
         Some(Object::Sound(s)) => s.source.source_id,
         _ => 0,
     };
-    let plays = edits.loose.get(&format!("audio/{new_media}.wem")).is_some_and(|w| decode_wem(w).is_ok());
+    let plays = edits.loose.get(&lib.wem_path(new_media)).is_some_and(|w| decode_wem(w).is_ok());
     println!(
         "4. variation {added} added to container {container}: {children} children, inconsistent sources {}, its media decodes: {plays}",
         bad.len()
@@ -193,10 +195,13 @@ fn main() {
         Some(Object::Action(a)) if a.action_type >> 8 == 0x04 => Some(o.id),
         _ => None,
     });
+    // The delay's property and unit by the bank's layout (seconds, or integer milliseconds from bank version 125 on).
     let delayed = play.is_some_and(|id| {
-        edits.set_action_property(&lib, id, 14, Some(0.25)).is_ok()
+        let (delay, _, ms) = lib.layout_of(id).expect("a typed bank").action_time_props();
+        let value = if ms { f32::from_bits(250) } else { 0.25 };
+        edits.set_action_property(&lib, id, delay, Some(value)).is_ok()
             && matches!(edits.object(&lib, id), Some(Object::Action(a))
-                if a.parts().is_some_and(|p| p.props.iter().any(|(k, v)| *k == 14 && *v == 0.25)))
+                if a.parts().is_some_and(|p| p.props.iter().any(|(k, v)| *k == delay && v.to_bits() == value.to_bits())))
     });
     println!("   a Play action's delay set to 0.25 s: reads back {delayed}");
     if !delayed {
@@ -223,11 +228,18 @@ fn main() {
     let t = std::time::Instant::now();
     let index = ReferenceIndex::build(&vfs, &lib);
     println!("6. references (index built in {:.1} s):", t.elapsed().as_secs_f64());
+    // The event_data.dat case: the game's first listed event (Attila's Battle_Order_VO_Mute is not in Thrones').
+    let listed = vfs
+        .read(&format!("{}event_data.dat", lib.folder.unwrap_or("audio/")))
+        .ok()
+        .and_then(|b| EventData::read(&b).ok())
+        .and_then(|d| d.events.first().map(|(n, _)| n.clone()))
+        .unwrap_or_default();
     let expect = [
         ("grp_gw_generic_button_small", "UI layout"),
         ("battle_bird_wing_flaps", "sound_animation_triggers.csv"),
         ("campaign_spot_ambience_coastal_waves_cliff", "campaign ambience"),
-        ("Battle_Order_VO_Mute", "event_data.dat"),
+        (listed.as_str(), "event_data.dat"),
         ("projectile_fire_arrow", "DB audio_projectiles"),
         ("battle_footstep_walk_01", "animations (.snd.meta)"),
     ];
