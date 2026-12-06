@@ -2,6 +2,12 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [Unreleased]
+
+### Added
+
+- **Cinematic editor**: now included in releases.
+
 ## [0.1.5] - 2026-12-06
 
 ### Added
