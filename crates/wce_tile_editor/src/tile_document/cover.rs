@@ -802,9 +802,9 @@ impl Tile {
         }
     }
 
-    /// A polygon's cover over `lo`..`hi`: the one built from the same terrain and buildings before (kept across a rebuild of every
-    /// polygon: adding one building to a city made its 277 covers be built twice, 0.3 s), else a new one.
-    pub(crate) fn cover_for(&mut self, lo: [f32; 2], hi: [f32; 2], solids: &[Solid]) -> Cover {
+    /// A polygon's cover over `lo`..`hi`: its own (`own`, the one it had) or one kept across a rebuild of every polygon (adding one
+    /// building to a city made its 277 covers be built twice, 0.3 s) when built from the same terrain and buildings, else a new one.
+    pub(crate) fn cover_for(&mut self, lo: [f32; 2], hi: [f32; 2], solids: &[Solid], own: Option<Cover>) -> Cover {
         let (elo, ehi) = Cover::extent(lo, hi);
         let near = solids.iter().filter(|s| Cover::touches(s, elo, ehi)).collect::<Vec<_>>();
         // The heights under it (its extent's, as `terrain_height` reads them): a cover over ground that did not change is kept when the
@@ -817,8 +817,10 @@ impl Tile {
             key = s.world.m.iter().flatten().fold(key, |h, v| mix(h, u64::from(v.to_bits())));
         }
 
-        // The same surface; its sources are the elements now (an insert renumbers them).
-        if let Some(mut c) = self.cover_spare.remove(&key) {
+        // The same surface; its sources are the elements now (an insert renumbers them). Its own first: a deployment zone's polygons
+        // are each rebuilt with every other of the zone (a hole of one is another), and the first took the others' kept covers (14 of
+        // wildmen_city_a/medium's, 500 m across, built again on every full publish: 131 ms).
+        if let Some(mut c) = own.filter(|c| c.key == key && key != 0).or_else(|| self.cover_spare.remove(&key)) {
             c.sources = near.iter().map(|s| s.elem).collect();
             return c;
         }

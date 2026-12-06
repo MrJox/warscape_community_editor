@@ -5,9 +5,9 @@ with `open_exported` from the packs). Measured with release builds and `wce --li
 instances, which interactive sessions never do); harness and scripts in `~/wce_re/scratch/id_perf`. What the code does now:
 [performance.md](../performance.md).
 
-Status (2026-12-06, branch `perf-structural-edits`, on master with the strokes' rebuild work): done: steps 1-6 and the avoidable full
-republishes (cases 1-7 below). A duplicate, delete or undo on the reference tile is one frame of 35-57 ms CPU (idle 8.6 ms), the full
-republishes left 420 ms. Next: keeping unchanged polygon fills across a full republish (about 130 ms of it).
+Status (2026-12-06, branch `perf-structural-edits`, on master with the strokes' rebuild work): done: steps 1-6, the avoidable full
+republishes (cases 1-7 below) and the polygon fills kept across a full republish. A duplicate, delete or undo on the reference tile is
+one frame of 35-57 ms CPU (idle 8.6 ms); a full republish 207-227 ms (was 420). Nothing left in this plan; ready for review.
 
 ## Steps
 
@@ -64,3 +64,13 @@ type, its parent's new number), and the splice command (`SpliceEffect::Renumber`
 came or moved parsed and composed again) and has the scene renumbered, what moved made again as an added item is. A move from or
 into something other than layers (a holder, an instance) or steps that do not check out publish in full as before. Checked: the
 crate's partial-publish test (each edit, its undo and redo, against a new publish), debug builds' index check on the reference tile.
+
+## Polygon fills across a full republish
+
+Still applicable after master's stroke work (`Tile::ground_changed` rebuilds only the fills under a stroke; it does not touch the full
+publish). A full publish already kept the fills aside (`spare_covers`) and took each back by its key, yet 14 fills (deployment zones,
+about 500 m across) were built again every time, 131 ms: `rebuild_polygon` rebuilds every other polygon of a deployment zone with
+the one asked for (a hole of one is another), so the zone's first polygon took its siblings' kept fills, and each sibling then found
+neither. `cover_for` now takes the polygon's own fill first when its key matches. Measured with every republish forced full: the
+polygons 176 -> 12 ms, the full republish 364-391 -> 207-227 ms (the rest: the renderer's new entities, about 65 ms; `update_view`
+19 ms; the vegetation and the other entities).
