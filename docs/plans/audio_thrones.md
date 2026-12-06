@@ -1,9 +1,9 @@
 # Audio: Thrones of Britannia support
 
-**Status** (2026-12-06, branch `audio-thrones`): steps 1 to 6 done (Thrones' sounds play; its game data and the recipes work);
-step 7 partly (the edit, music and recipe gates pass on Thrones). Next: the rest of 7 (in-tool property editors, a check in the app),
-8 (needs the user to install Wwise 2017.1), 9 (docs/tools/audio.md). Harness: `scripts/gates.sh` with `WCE_THRONES` set
-(`thrones_audio_formats`, `_decode`, `_edit`, `_music`, `_recipes`), plus `audio_library_check` by hand.
+**Status** (2026-12-06, branch `audio-thrones`): steps 1 to 7 and 9 done (Thrones' sounds play, its game data, edits and recipes
+work, checked in the app). Next: step 8, blocked until the user installs Wwise 2017.1 (only 2014.1.3 and 2025.1 are installed); then
+merge into master. Harness: `scripts/gates.sh` with `WCE_THRONES` set (`thrones_audio_formats`, `_decode`, `_edit`, `_music`,
+`_recipes`), plus `audio_library_check` by hand.
 
 User report: the Audio tool opens Thrones' banks but plays nothing. The Audio tool for Attila and Rome 2: [audio.md](audio.md).
 
@@ -52,10 +52,12 @@ User report: the Audio tool opens Thrones' banks but plays nothing. The Audio to
    (Attila) or `vo_subculture` (Thrones), so `new_voice_culture` copies a culture's lines on either; new
    `unit_voices::EditSet::add_selection_line` adds a `vo_battle_unit_selection` value like another to every dialogue event on it, each
    new line one take of the given file (36 lines on Thrones). `audio_recipes_check` and `audio_music_check` pass on both games.
-7. **partial** Edits on v126: `audio_edit_check`, `audio_music_check` and `audio_recipes_check` pass on Thrones (replace,
+7. **done** Edits on v126: `audio_edit_check`, `audio_music_check` and `audio_recipes_check` pass on Thrones (replace,
    redirect, add and remove a variation, properties, action delay, references, delete, new event, music, voices). Fixed on the way:
    `remove_variation` left the sound's copies in other banks. Action delay and fade in the tool and the property names follow the
-   layout (v126: 0x0F / 0x10, integer ms). Left: the in-tool property editors beyond volume and pitch, a check in the app.
+   layout (v126: 0x0F / 0x10, integer ms); the tool edits the same properties as on Attila (volume and pitch, IDs 0 and 2 in both
+   layouts). In the app (a scripted run on Thrones): the 36 banks list, a dialogue event resolves with its groups, Audio Game Data
+   reads 2,566 animations and shows a `.snd.meta` timeline with its trigger rows.
 8. **todo** Encoder against Wwise 2017.1 (once installed): Thrones' setups and alloc sizes; tests skipped without the oracle.
-9. **partial** Docs: docs/formats/wwise_bank.md ("Version 126"), docs/re/audio.md (Thrones' files; mod rules assumed, not checked in
-   game) done; docs/tools/audio.md left.
+9. **done** Docs: docs/formats/wwise_bank.md ("Version 126"), docs/re/audio.md (Thrones' files and voices; mod rules assumed, not
+   checked in game), docs/tools/audio.md ("Games").
