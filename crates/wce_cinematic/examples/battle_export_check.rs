@@ -74,6 +74,7 @@ pub fn sample() -> Project {
             actions: vec![ActionKey::new(8.5, "TAUNT", 1.5), ActionKey::new(10.0, "CELEBRATE", 2.0)],
             men: vec![MenKey { t: 0.0, men: 120 }],
             visible: vec![VisibleKey { t: 0.0, visible: true }],
+            mount: vec![],
         },
     ));
     c.tracks.push(t(

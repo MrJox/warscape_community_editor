@@ -402,7 +402,12 @@ impl SceneUi {
             if lists.len() > 1 {
                 rows.push(Row { track: tr.id, list: None, label: tr.name.clone(), depth: 0, parent: true });
                 if !self.tl.collapsed.contains(&tr.id) {
-                    for (l, name) in lists {
+                    // A unit on foot has no Mounted row (unless it has keys there).
+                    let rides = match &tr.content {
+                        TrackContent::Unit { unit, mount, .. } => !mount.is_empty() || self.mountable.contains(unit),
+                        _ => true,
+                    };
+                    for (l, name) in lists.into_iter().filter(|(l, _)| *l != "mount" || rides) {
                         rows.push(Row { track: tr.id, list: Some(l), label: name.to_owned(), depth: 1, parent: false });
                     }
                 }

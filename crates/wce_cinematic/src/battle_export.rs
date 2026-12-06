@@ -330,7 +330,7 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
         }
         match &track.content {
             TrackContent::Camera { .. } | TrackContent::Cuts { .. } => {}
-            TrackContent::Unit { unit, path, actions: slots, men, visible } => {
+            TrackContent::Unit { unit, path, actions: slots, men, visible, mount } => {
                 let Some(su) = project.unit(*unit) else { continue };
                 let su_var = format!("SU_{}", su.id);
                 let width = f(su.width);
@@ -396,6 +396,11 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
                     } else if m.men > alive {
                         out.warnings.push(format!("{}: {} can't gain men in a battle", clip.name, su.name));
                     }
+                }
+                // **ASSUMPTION** (not tried in game): the unit controller's `dismount` behaviour (attila-battle-engine notes: it is in
+                // its method table beside skirmish) swaps a mounted unit to its men on foot and back.
+                for m in mount {
+                    actions.push((ms(m.t), format!("{su_var}.uc:change_behaviour_active(\"dismount\", {})", !m.mounted)));
                 }
                 for v in visible {
                     actions.push((ms(v.t), format!("{su_var}.uc:set_invisible_to_all({})", !v.visible)));

@@ -10,8 +10,9 @@ layer, the movie viewer, the scene editor and its preview, both exports, the log
 UX pass on the Tile tool's model and Launch in game. Left: every in-game check, the items each step lists, and the Tile tool's other
 tools below (3 to 8).
 
-Status (2026-12-05, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes and the
-movement transitions done. Next: the Export button, the matched combat audit, dismounting; cavalry weapons wait on the tester.
+Status (2026-12-06, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes, the
+movement transitions, matched combat (the audit, the jumps fixed, riders and dogs) and dismounting done. Next: the export remake (to
+discuss with the user); cavalry weapons wait on the tester. In game: the battle's `dismount` behaviour is untried.
 
 ## Decisions (user, 2026-11-20)
 
@@ -523,9 +524,36 @@ Decided for what is left:
 2. **Export discoverability**: MP4, ProRes and PNG export exist (File > Export); the tester did not find them. An Export button
    on the Timeline or Movie panel. **todo**
 3. **Matched combat coverage**: audit every matched pair in the game's tables against what the picker offers, report the gap by
-   weapon and kind, then build. **todo**
+   weapon and kind, then build. Also (user, 2026-12-06): men in matched combat jumped (their root moved for no reason while the
+   animation played). **done** (2026-12-06):
+   - The jumps: the picker laid every pair of a chain at the first pair's place, but each of the game's pairs is made about its own
+     origin, so at each change of pair the man slid up to a metre within the 0.15 s blend (4 to 13 m/s, measured). A pair is now laid
+     on where both men are when it starts (`matched::fit_pair`): their roots at the clips' start onto where each man is then (the
+     last clip's root at its end; a stance's on its spot; standing), both men's line when they stand about as far apart as the pair
+     has them, else the unit's man alone (place and heading; the other comes into the pair). The section Inspector's magnet button
+     (beside Place) lays an existing pair again, for scenes made before. A stance without a place after a matched clip stands where
+     that ended, turned as he is (`carry_travel`), not back at the unit's origin; a matched clip is never shifted by a slot's travel.
+     Checked with `examples/matched_root_check.rs` (plays a scene's sections as the preview does and reports hip jumps; `--refit`
+     lays the pairs as the editor does): the duel sample and a picker-made chain of its eight pairs, 6 flags each, all a real fast
+     hip turn of one clip (before the fix: dozens at every change of pair).
+   - The audit (`animations/matched_combat/attila_generated.txt`, the only file): 552 pairs, all of two, all facing front. The picker
+     offered 400 (men on foot): sword and shield 172 (into, attack, counter, kill, death, exit, charge, formation), spear and shield 101,
+     falx 80, sword without shield 22 and two-handed spear 25 (both only `formation`: one-shot kills from ready, no chains). Left out
+     were 152: 72 cavalry against infantry (a man on foot unseats the rider: `rider_dead`, or dies), 62 rider against rider (horse
+     against horse 23, camel against horse 35, elephant against horse 4), 15 war dogs against men, 3 an elephant killing a man.
+   - Now all 552: a side is a man, a rider (his clip and his mount's, the slot `file:<rider's>|<mount's>`, the mount plays its own)
+     or an animal (`matched::Fighter`), and the picker offers the pairs whose sides the two units' men can play (a unit that rides,
+     on an animal's skeleton, or on foot). A man with no pair yet may start from ready, standing or charging. Checked: a horseman
+     against a swordsman (`ridersws_06`) renders, the rider on his horse until he is unseated.
 4. **Dismounting**: as the game does it, a swap at a key: the unit becomes its dismounted version on the spot (horses gone), and
-   back for mounting; no climbing-down animation. **todo**
+   back for mounting; no climbing-down animation. **done** (2026-12-06): Attila has no dismounted unit of its own (`land_units` has
+   only `dismounted_melee_attack` and `dismounted_charge_bonus`); a rider's animation table is a whole table on foot plus his
+   `RIDER_` slots. So a unit's track has a Mounted row (units that ride only): from a key on, mounted or not; dismounted, the men are
+   the same men without their mounts (`UnitModel::dismount`), playing their slots on foot (a `RIDER_` slot as its own on foot), at
+   the man's entity's speeds and with his transitions (`<unit>#dismounted` in the speed table). A unit that rides moves at its
+   mount's speeds now (`mounts.entity`; before, at the man's). A battle: `uc:change_behaviour_active("dismount", bool)` at each key
+   (**ASSUMPTION**: in the unit controller's method table, not tried in game). Checked: a scripted run of six horsemen, on foot from
+   2 s, riding again from 4 s. Left: the unit's spacing on foot stays its cavalry spacing.
 5. **Cavalry weapons** (lance vs sword, cavalry matched combat): waiting on the tester for an example unit and what they saw.
    **open**
 

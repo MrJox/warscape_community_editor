@@ -193,6 +193,22 @@ pub struct SequenceClip {
 /// The prefix of a slot naming an animation file of the packs instead of a slot of the table.
 pub const FILE_SLOT: &str = "file:";
 
+/// Between a rider's clip and his mount's in a `file:` slot (a matched combat's rider: `file:<rider's>|<mount's>`).
+pub const MOUNT_SEPARATOR: char = '|';
+
+/// The mount's slot for its rider's: the rider's own without `RIDER_` (or its first variant), the mount's clip of a rider's `file:`
+/// slot, else standing.
+fn mount_slot(set: &AnimationSet, slot: &str) -> String {
+    if let Some(file) = slot.strip_prefix(FILE_SLOT) {
+        return match file.split_once(MOUNT_SEPARATOR) {
+            Some((_, mount)) => format!("{FILE_SLOT}{mount}"),
+            None => "STAND".to_owned(),
+        };
+    }
+    let own = slot.strip_prefix("RIDER_").unwrap_or(slot);
+    [own.to_owned(), format!("{own}_1")].into_iter().find(|o| set.slots.contains_key(o)).unwrap_or_else(|| "STAND".to_owned())
+}
+
 /// What the scene draws of a unit at a moment.
 #[derive(Clone, Debug)]
 pub struct UnitInstance {
@@ -455,6 +471,14 @@ impl Clip {
         [p0[0] + (p1[0] - p0[0]) * w - a.0[0], p0[2] + (p1[2] - p0[2]) * w - a.0[2]]
     }
 
+    /// Its root at `t` (clamped to the clip) as made: x, z (metres of the clip) and its heading (radians about y: where its local z
+    /// axis points on the ground, `atan2(x, z)`).
+    pub fn root_pose(&self, t: f32) -> [f32; 3] {
+        let Some(&(p, [x, y, z, w])) = self.anim.sample(t.clamp(0.0, self.anim.duration())).first() else { return [0.0; 3] };
+        let (fx, fz) = (2.0 * (x * z + y * w), 1.0 - 2.0 * (x * x + y * y));
+        [p[0], p[2], fx.atan2(fz)]
+    }
+
     /// How far the clip has travelled on the ground plane at `t`, evenly along it.
     pub fn travel(&self, t: f32) -> [f32; 2] {
         let (Some(first), Some(last)) = (self.anim.frames.first(), self.anim.frames.last()) else { return [0.0; 2] };
@@ -477,7 +501,9 @@ impl Figure {
     fn segment(&mut self, read: &Reader, slot: &str, rng: &mut Rng, length: f32) -> Option<Segment> {
         // An animation file of the packs (a matched combat's clip): its metadata beside it, as the fragments name them.
         let entry = match slot.strip_prefix(FILE_SLOT) {
+            // A rider's names his mount's clip after his own: the mount plays that one.
             Some(file) => {
+                let file = file.split(MOUNT_SEPARATOR).next().unwrap_or(file);
                 let meta = file.strip_suffix(".anim").map(|stem| format!("{stem}.meta")).unwrap_or_default();
                 let meta = if read(&wce_vfs::normalize(&meta)).is_some() { meta } else { String::new() };
                 FragmentEntry { slot: slot.to_owned(), filename: file.to_owned(), metadata: meta, ..FragmentEntry::default() }
@@ -662,13 +688,36 @@ const MOVING_ONCE: f32 = 0.05;
 
 /// A sequence's clips played once that cover ground (a transition: `WALK_TO_STAND` slows down over 0.7 m) keep their travel, and the
 /// clips after them stand where they ended. Taken out at an even speed, the slowing down pulled the man back on planted feet. A looped
-/// clip (a walk on the spot, the unit's movement carrying it) stays in place.
+/// clip (a walk on the spot, the unit's movement carrying it) stays in place. A clip kept as made (a matched combat's) is placed in its
+/// pair's space, never moved; the clips after it without a place of their own (a stance after the fight) start where it ended, turned
+/// as he is, instead of back at the unit's origin.
 fn carry_travel(segments: &mut [Segment]) {
     let mut carry = [0.0f32; 2];
+    // Where the man stands after a clip kept as made: the root the clips after it without a place are laid on.
+    let mut base: Option<[f32; 3]> = None;
     for s in segments.iter_mut() {
+        if s.travel {
+            let end = s.clip_time(s.length).min(s.clip.anim.duration());
+            let [x, z, heading] = s.clip.root_pose(end);
+            let [px, pz] = turned(s.root[2], [x, z]);
+            base = Some([px + s.root[0], pz + s.root[1], heading + s.root[2]]);
+            carry = [0.0; 2];
+            continue;
+        }
+        match base {
+            // His own root laid on where the man stands: the clip's start on the end of the one kept before it.
+            Some([bx, bz, heading]) if s.root == [0.0; 3] => {
+                let [x, z, own] = s.clip.root_pose(s.clip_time(0.0));
+                let turn = heading - own;
+                let [px, pz] = turned(turn, [x, z]);
+                s.root = [bx - px, bz - pz, turn];
+            }
+            Some(_) => base = None,
+            None => {}
+        }
         s.root[0] += carry[0];
         s.root[1] += carry[1];
-        if s.travel || s.looped || s.locked {
+        if s.looped || s.locked {
             continue;
         }
         let end = s.clip_time(s.length).min(s.clip.anim.duration());
@@ -679,10 +728,16 @@ fn carry_travel(segments: &mut [Segment]) {
         // Its root as made (at its start where an in-place clip's is), turned and placed by the segment's root; the next clips from
         // where it ends.
         s.travel = true;
-        let (sin, cos) = s.root[2].sin_cos();
-        carry[0] += x * cos + z * sin;
-        carry[1] += -x * sin + z * cos;
+        let [x, z] = turned(s.root[2], [x, z]);
+        carry[0] += x;
+        carry[1] += z;
     }
+}
+
+/// `p` (x, z) turned by `turn` about y, as a segment's root turns its clip.
+fn turned(turn: f32, [x, z]: [f32; 2]) -> [f32; 2] {
+    let (sin, cos) = turn.sin_cos();
+    [x * cos + z * sin, -x * sin + z * cos]
 }
 
 /// Who a model shows.
@@ -758,6 +813,14 @@ impl UnitModel {
         Ok(model)
     }
 
+    /// Dismounts him, as the game swaps a mounted unit to its men on foot: the mount gone, the man standing on his own (his table
+    /// has the slots on foot beside his `RIDER_` ones). Nothing for a man on foot.
+    pub fn dismount(&mut self, read: &Reader) {
+        if self.mount.take().is_some() {
+            let _ = self.play(read, "STAND");
+        }
+    }
+
     /// The models, for waiting on them.
     pub fn models(&self) -> Vec<String> {
         let figures = std::iter::once(&self.man).chain(self.mount.as_ref());
@@ -790,18 +853,7 @@ impl UnitModel {
 
         let lengths: Vec<f32> = self.man.segments.iter().map(|s| s.length).collect();
         if let Some(mount) = &mut self.mount {
-            let of_mount: Vec<String> = self
-                .man
-                .segments
-                .iter()
-                .map(|s| {
-                    let own = s.slot.strip_prefix("RIDER_").unwrap_or(&s.slot);
-                    [own.to_owned(), format!("{own}_1")]
-                        .into_iter()
-                        .find(|o| mount.set.slots.contains_key(o))
-                        .unwrap_or_else(|| "STAND".to_owned())
-                })
-                .collect();
+            let of_mount: Vec<String> = self.man.segments.iter().map(|s| mount_slot(&mount.set, &s.slot)).collect();
             mount.play(read, &of_mount, &lengths, &mut rng);
         }
 
@@ -844,16 +896,7 @@ impl UnitModel {
         self.man.segments = segments;
         self.man.held = true;
         if let Some(mount) = &mut self.mount {
-            let of_mount: Vec<String> = slots
-                .iter()
-                .map(|s| {
-                    let own = s.strip_prefix("RIDER_").unwrap_or(s);
-                    [own.to_owned(), format!("{own}_1")]
-                        .into_iter()
-                        .find(|o| mount.set.slots.contains_key(o))
-                        .unwrap_or_else(|| "STAND".to_owned())
-                })
-                .collect();
+            let of_mount: Vec<String> = slots.iter().map(|s| mount_slot(&mount.set, s)).collect();
             mount.play(read, &of_mount, &lengths, &mut rng);
             for ((s, (root, travel, locked, blend)), (looped, offset, rate)) in mount.segments.iter_mut().zip(roots).zip(timing) {
                 (s.root, s.travel, s.locked, s.blend_in) = (root, travel, locked, blend);
@@ -893,6 +936,15 @@ impl UnitModel {
         let (dx, dz) = (bx - ax, bz - az);
         let turn = if dx.hypot(dz) * self.scale >= 0.2 { dx.atan2(dz) } else { 0.0 };
         Some((d, track, turn))
+    }
+
+    /// Where a slot's clip (or `file:` clip) has his root at clip time `t` (clamped to the clip), as made: x and z (metres of the
+    /// clip, in his frame) and its heading (radians about y, the way its local z points on the ground; a place's turn adds to it).
+    /// A matched combat's pairs are fitted to where the men are with it.
+    pub fn slot_root(&mut self, read: &Reader, slot: &str, t: f32) -> Option<[f32; 3]> {
+        let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
+        let s = self.man.segment(read, slot, &mut rng, 0.0)?;
+        (!s.clip.anim.frames.is_empty()).then(|| s.clip.root_pose(t))
     }
 
     /// What the scene draws at `t` (seconds). A man and his mount share one frame and one origin: their clips are made so.
