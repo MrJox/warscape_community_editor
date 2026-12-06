@@ -69,6 +69,11 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   ones failed and turns those buildings into boxes, `poll_models`); a background job extracts the building pieces and their textures from the packs in batches on the first open.
 * Structural edits (duplicate, delete, add, move to layer, polygon points): `XmlDoc::splice` patches the element table in place (no re-parse) and records the text change; the undo entry is that list
   of splices (`TedSpliceCommand`). `bake_pending` turns pending attribute edits into text first, so a record always refers to the text the undo stack leaves behind (last in, first out).
+* After a structural edit the element index is rebuilt in full (the model keys and rotation matrices are made in its parallel pass, runs of one
+  element type skip the name's hash; 15.6 -> 7.5 ms on `wildmen_city_a/medium`, 50 723 instances), and the scene follows by renumbering
+  (`tile_document/shift.rs`). The selection highlight has a GPU buffer of its own and the renderer ignores changes of selection-mask
+  overlays, so an edit no longer collects every overlay of the scene again (30 ms there). A duplicate or delete is one frame of about
+  100 ms on the iGPU (a move: 75 ms; idle: 44 ms).
 
 **Vfs**: extraction requests from many threads combined into one pack tool call, 130 single-file calls became about 10 (gone with the
 server: the packs are read in-process now, [vfs.md](vfs.md)).
