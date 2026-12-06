@@ -371,8 +371,9 @@ pub(crate) enum SpliceEffect {
     /// These spans of the list with them in (start, length) were added: removed when `added` is false. `touched` follow (shift.rs).
     Shift { spans: Vec<(usize, usize)>, added: bool, touched: Vec<usize> },
 
-    /// Elements moved in the list by these steps (shift.rs), done: a move to a layer, a group made or taken apart.
-    Renumber(Vec<Step>),
+    /// Elements moved in the list by these steps (shift.rs), done: a move to a layer, a group made or taken apart, an area painted.
+    /// `touched` (in the list after) follow what came or went below them.
+    Renumber { steps: Vec<Step>, touched: Vec<usize> },
 
     /// Which elements are shown or selectable may have changed (flags, export types): as a layer's eye.
     Shown,
@@ -406,10 +407,21 @@ impl TedSpliceCommand {
                     return;
                 }
             }
-            SpliceEffect::Renumber(steps) => {
-                // The index follows (built again only when it cannot).
-                let steps = if forward { steps.clone() } else { Renumbering::inverse(steps) };
-                let mut r = Renumbering { steps, patched: None };
+            SpliceEffect::Renumber { steps, touched } => {
+                // The index follows (built again only when it cannot). Undone, the touched elements take their numbers from before.
+                let mut r = if forward {
+                    Renumbering { steps: steps.clone(), touched: touched.clone(), patched: None }
+                } else {
+                    let done =
+                        Renumbering { steps: steps.clone(), touched: vec![], patched: None }.apply(t.tscene().doc().elements().len());
+                    let back = |n: usize| done.as_ref().and_then(|d| d.to.iter().position(|&to| to == Some(n)));
+                    Renumbering {
+                        steps: Renumbering::inverse(steps),
+                        touched: touched.iter().filter_map(|&n| back(n)).collect(),
+                        patched: None,
+                    }
+                };
+
                 let patched = t.patch_index_renumbered(&mut r);
                 t.changes.push(ViewChange::Renumber(r));
                 if patched {
@@ -457,7 +469,9 @@ impl Command<Tile> for TedSpliceCommand {
         match &self.effect {
             SpliceEffect::Structure => vec![],
             SpliceEffect::Touched { elems, .. } => elems.iter().map(|&e| item_of(e)).collect(),
-            SpliceEffect::Remade(_) | SpliceEffect::Shift { .. } | SpliceEffect::Renumber(_) | SpliceEffect::Shown => vec![SHIFTED_ITEM],
+            SpliceEffect::Remade(_) | SpliceEffect::Shift { .. } | SpliceEffect::Renumber { .. } | SpliceEffect::Shown => {
+                vec![SHIFTED_ITEM]
+            }
         }
     }
 

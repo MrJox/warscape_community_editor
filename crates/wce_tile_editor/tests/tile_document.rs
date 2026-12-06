@@ -719,6 +719,46 @@ fn edits_of_a_part_of_the_tile_leave_the_scene_as_a_new_publish_would() {
     undo_redo(&mut d, &mut scene, "buildings moved together");
     assert!(d.set_attribute_all(&all, "surface_mode", "MSM_FREEFORM"));
     undo_redo(&mut d, &mut scene, "buildings off the ground together");
+
+    // The area brush: an area grown, cut in two (the second piece a copy of it), taken away whole.
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    let attrs = BTreeMap::from([("name".to_owned(), "Marsh".to_owned())]);
+    let new =
+        wce_tile_editor::tile_document::area_brush::NewArea { kind: "NOGO_REGION_POLYGON_INSTANCE", into: layer, key: "", attrs: &attrs };
+    let line = (0..8).map(|i| (10.0 + i as f32 * 3.0, 20.0)).collect::<Vec<_>>();
+    let area = d.area_stroke(None, Some(new), &line, 4.0, false).unwrap()[0];
+    same(&mut d, &mut scene, "an area painted");
+    let more = (0..6).map(|i| (34.0 + i as f32 * 3.0, 20.0)).collect::<Vec<_>>();
+    assert_eq!(d.area_stroke(Some(area), None, &more, 4.0, false).unwrap(), [area]);
+    undo_redo(&mut d, &mut scene, "an area grown");
+    let cut = (0..6).map(|i| (27.0, 10.0 + i as f32 * 4.0)).collect::<Vec<_>>();
+    assert_eq!(d.area_stroke(Some(area), None, &cut, 3.0, true).unwrap().len(), 2);
+    undo_redo(&mut d, &mut scene, "an area cut in two");
+    d.history_mut().undo();
+    same(&mut d, &mut scene, "one area again");
+    let all = (0..20).flat_map(|i| (0..4).map(move |j| (8.0 + i as f32 * 2.5, 12.0 + j as f32 * 5.0))).collect::<Vec<_>>();
+    assert!(d.area_stroke(Some(area), None, &all, 6.0, true).unwrap().is_empty());
+    undo_redo(&mut d, &mut scene, "an area taken away whole");
+
+    // A holder's shape drawn again: the one it replaces goes, the new one comes in its place, the holder follows.
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let node = d.create("SiegeAINodeInstance", graph, &Create::Point(Float3::new(60.0, 0.0, 60.0)), "").unwrap();
+    same(&mut d, &mut scene, "a siege AI node");
+    let boundary = BTreeMap::from([("name".to_owned(), "Boundary".to_owned())]);
+    let tri = Create::Line(vec![Float3::new(55.0, 0.0, 55.0), Float3::new(64.0, 0.0, 55.0), Float3::new(59.0, 0.0, 62.0)]);
+    d.create_with("SIEGE_AI_POLYGON_INSTANCE", node, &tri, "", &boundary).unwrap();
+    undo_redo(&mut d, &mut scene, "a node's boundary drawn again");
+    let bbox = BTreeMap::from([("name".to_owned(), "Bounding Box".to_owned())]);
+    d.create_with("SIEGE_AI_POLYGON_INSTANCE", node, &tri, "", &bbox).unwrap();
+    undo_redo(&mut d, &mut scene, "a node's bounding box drawn again");
+
+    // One undo entry of an add and edits after it (a river drawn and snapped to its links): the scene follows the add, then the edits.
+    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    let added = d.duplicate(b).unwrap();
+    assert!(d.set_attribute(added, "opacity", "0.5"));
+    assert!(d.set_attribute(b, "opacity", "0.25"));
+    d.join_last(3, "Duplicate and fade");
+    undo_redo(&mut d, &mut scene, "an add with edits after it");
 }
 
 #[test]

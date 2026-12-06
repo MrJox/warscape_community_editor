@@ -611,7 +611,7 @@ impl TileDocument {
 
         // Element indices moved: the index is rebuilt by the republish that follows. A shift's command patches it (`Tile::patch_index`)
         // or leaves it to be built again.
-        if !matches!(effect, SpliceEffect::Touched { .. } | SpliceEffect::Shift { .. } | SpliceEffect::Renumber(_)) {
+        if !matches!(effect, SpliceEffect::Touched { .. } | SpliceEffect::Shift { .. } | SpliceEffect::Renumber { .. }) {
             self.tile_mut().idx.valid = false;
         }
 
@@ -753,14 +753,7 @@ impl TileDocument {
             .copied()
             .filter(|&e| !std::iter::successors(els[e].parent, |&p| els[p].parent).any(|p| top.binary_search(&p).is_ok()))
             .collect::<Vec<_>>();
-        let in_layers = |e: usize| {
-            std::iter::successors(Some(e), |&p| els[p].parent).all(|p| {
-                matches!(
-                    els[p].name.as_str(),
-                    "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH" | "children" | "scene" | "project"
-                )
-            })
-        };
+        let in_layers = |e: usize| self.in_layers(e);
         let safe = layer < els.len() && in_layers(layer) && top.iter().all(|&e| els[e].parent.is_some_and(in_layers));
         let blocks = top.iter().map(|&e| (sc.lead(e), e - sc.lead(e) + sc.doc().subtree_size(e))).collect::<Vec<_>>();
         let leads = top.iter().zip(&blocks).map(|(&e, b)| e - b.0).collect::<Vec<_>>();
@@ -777,6 +770,19 @@ impl TileDocument {
         Ok(moved)
     }
 
+    /// `elem` and all above it are layers, groups or their wrappers: what comes or goes there (or moves) changes no instance's own
+    /// index entry (a polygon's, a holder's).
+    pub(crate) fn in_layers(&self, elem: usize) -> bool {
+        let els = self.tile().tscene().doc().elements();
+        elem < els.len()
+            && std::iter::successors(Some(elem), |&p| els[p].parent).all(|p| {
+                matches!(
+                    els[p].name.as_str(),
+                    "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH" | "children" | "scene" | "project"
+                )
+            })
+    }
+
     /// `push_splice` of an edit that moved elements in the list by `steps` (and added or removed some): the index is patched and the scene
     /// renumbered (shift.rs), only what moved made again. The steps are checked against the list before and after (each element's type,
     /// its parent's new number): when they do not say what happened, everything is built again.
@@ -789,8 +795,24 @@ impl TileDocument {
         steps: Option<Vec<Step>>,
         before: Option<ListBefore>,
     ) {
+        self.push_splice_renumbered_touching(name, mark, sel_before, sel_after, steps, before, vec![]);
+    }
+
+    /// `push_splice_renumbered` of an edit inside `touched` (in the list after): a holder's shape replaced. They are published again,
+    /// and the index is built again.
+    #[allow(clippy::too_many_arguments)] // push_splice_renumbered's arguments and the touched elements; a struct would only rename them
+    pub(crate) fn push_splice_renumbered_touching(
+        &mut self,
+        name: String,
+        mark: usize,
+        sel_before: Vec<u64>,
+        sel_after: Vec<u64>,
+        steps: Option<Vec<Step>>,
+        before: Option<ListBefore>,
+        touched: Vec<usize>,
+    ) {
         let effect = match (steps, before) {
-            (Some(steps), Some(before)) if self.renumbering_fits(&steps, &before) => SpliceEffect::Renumber(steps),
+            (Some(steps), Some(before)) if self.renumbering_fits(&steps, &before) => SpliceEffect::Renumber { steps, touched },
             _ => SpliceEffect::Structure,
         };
 
@@ -800,7 +822,7 @@ impl TileDocument {
     fn renumbering_fits(&self, steps: &[Step], before: &ListBefore) -> bool {
         let els = self.tile().tscene().doc().elements();
         let old = before.types.len();
-        let Some(r) = (Renumbering { steps: steps.to_vec(), patched: None }).apply(old) else { return false };
+        let Some(r) = (Renumbering { steps: steps.to_vec(), touched: vec![], patched: None }).apply(old) else { return false };
         if r.new_len() != els.len() || before.parents.len() != old {
             return false;
         }

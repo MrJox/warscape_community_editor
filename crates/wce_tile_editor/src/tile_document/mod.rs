@@ -1586,16 +1586,44 @@ impl Document for TileDocument {
     fn republish(&mut self, scene: &mut RenderScene, layer: LayerId, dirty: &Dirty) {
         let t = self.tile_mut();
         t.siege_follows(dirty);
+        // An undo entry of several commands (a river drawn and snapped to its links) leaves several changes: one that renumbers the
+        // elements at most, with elements made again (a key, a look) around it.
         let shifted = dirty.items.contains(&shift::SHIFTED_ITEM);
-        let alone = t.changes.len() == 1 && dirty.items.iter().all(|&i| i == shift::SHIFTED_ITEM);
-        if dirty.all || t.scene_key != scene_key(scene) || (shifted && !alone) {
+        let numbering = t.changes.iter().filter(|c| matches!(c, shift::ViewChange::Shift(_) | shift::ViewChange::Renumber(_))).count();
+        let followed = t.changes.len() == 1 || (numbering == 1 && t.changes.iter().all(|c| !matches!(c, shift::ViewChange::Shown)));
+        if dirty.all || t.scene_key != scene_key(scene) || (shifted && !followed) {
             t.rebuild_items(true);
             t.publish_items(scene, layer, true);
             return;
         }
 
         if shifted {
+            // What else the edit touched is numbered as the list was before the renumbering or after it, as the commands came: by
+            // both (a refresh, or entities made again, of an element that did not change costs only its time).
+            let others = dirty.items.iter().copied().filter(|&i| i != shift::SHIFTED_ITEM).collect::<Vec<_>>();
+            let remade =
+                t.changes.iter().filter_map(|c| if let shift::ViewChange::Remade(l) = c { Some(l.as_slice()) } else { None }).flatten();
+            let remade = remade.map(|&e| item_of(e)).collect::<Vec<_>>();
+            let (mapped, remade) = (t.items_through_change(&others), t.items_through_change(&remade));
+            if numbering == 1 {
+                t.changes.retain(|c| matches!(c, shift::ViewChange::Shift(_) | shift::ViewChange::Renumber(_)));
+            }
+
             t.publish_change(scene, layer);
+            let n = t.tscene().doc().elements().len();
+            if numbering == 1 && !remade.is_empty() && t.changes.is_empty() {
+                t.changes.push(shift::ViewChange::Remade(remade.into_iter().filter(|&e| e < n).collect()));
+                t.publish_change(scene, layer);
+            }
+
+            if others.contains(&TERRAIN) {
+                t.update_terrain(scene, false);
+            }
+
+            for e in mapped.into_iter().filter(|&e| e < n) {
+                t.refresh_item(scene, e);
+            }
+
             return;
         }
 

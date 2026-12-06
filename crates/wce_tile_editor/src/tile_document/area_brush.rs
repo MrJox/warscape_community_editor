@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 
 use wce_foundation::math::Float3;
 
+use super::shift::Step;
 use super::{Create, FILLED_TYPES, Tile, TileDocument};
 
 /// What a stroke started on no area makes: a polygon of `kind` with `key` and `attrs`, in `into` (a layer, or the holder it needs).
@@ -129,6 +130,10 @@ impl TileDocument {
             .iter()
             .map(|o| o.iter().map(|&(x, z)| Float3::new(x, t.terrain_height(x, z), z)).collect::<Vec<_>>())
             .collect::<Vec<_>>();
+        // Its steps (shift.rs): the area goes and comes back with its new points, its copies come.
+        let list = self.list_before();
+        let size = self.tile().tscene().doc().subtree_size(e);
+        let mut steps = self.tile().tscene().doc().elements()[e].parent.filter(|&p| self.in_layers(p)).map(|_| vec![Step::Went(e, size)]);
         let mark = self.begin()?;
         let mut out = vec![];
         let result = (|| -> Result<(), String> {
@@ -144,6 +149,10 @@ impl TileDocument {
                 self.set_lake_outline(e, first)?;
             } else {
                 self.set_area_points(e, first)?;
+            }
+
+            if let Some(s) = &mut steps {
+                s.push(Step::Came(e, self.tile().tscene().doc().subtree_size(e)));
             }
 
             out.push(e);
@@ -170,6 +179,10 @@ impl TileDocument {
                     sc.set_attr(n, &name, &format!("{v}{k}"));
                 }
 
+                if let Some(s) = &mut steps {
+                    s.push(Step::Came(n, sc.doc().subtree_size(n)));
+                }
+
                 out.push(n);
             }
 
@@ -181,7 +194,8 @@ impl TileDocument {
         }
 
         let sel = out.iter().map(|&e| super::item_of(e)).collect::<Vec<_>>();
-        self.push_splice(if erase { "Area brush: take away" } else { "Area brush" }.to_owned(), mark, vec![], sel);
+        let name = if erase { "Area brush: take away" } else { "Area brush" }.to_owned();
+        self.push_splice_renumbered(name, mark, vec![], sel, steps, list);
         Ok(out)
     }
 

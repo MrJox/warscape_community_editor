@@ -9,8 +9,9 @@ Status (2026-12-06, branch `perf-structural-edits`, on master with the strokes' 
 rebuilt by an edit (the highlight's own buffer, selection masks ignored), the element index's serial pass halved (15.6 -> 7.5 ms), the
 Scene panel's tree rebuild (10-15 -> 4 ms), the polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth
 analysis on the GPU (step 4), the index patched by structural edits (step 5), and the full republishes of moves, groups and the
-Inspector's edits of several items avoided (cases 1-3 below). Next: cases 4-7; keeping unchanged polygon fills across a full republish
-(about 130 ms of the 420 ms one); steps 1-3 (still about 15 ms of every edit frame) from their own branch.
+Inspector's edits of several items, the area brush, joined edits and a holder's shape replaced avoided (cases 1-7 below). Next: keeping
+unchanged polygon fills across a full republish (about 130 ms of the 420 ms one); steps 1-3 (still about 15 ms of every edit frame)
+from their own branch.
 
 ## Steps
 
@@ -44,10 +45,16 @@ avoidable ones, by value:
 3. Done: the Inspector's edit of several items (`push_splice_attrs`): flags and export types follow as a layer's eye
    (`SpliceEffect::Shown`), positions and orientations of instances that are not layers as the gizmo's moves (`Touched`), with a
    surface mode their entities are made again (`Remade`); a layer's position still publishes in full. About 48 ms.
-4. Flip without a copy (`TileFlipCommand`): only the selection changed.
-5. The area brush (`area_brush.rs`): copies added and the area's points changed.
-6. Joined river and lake edits (Draw river, the `join_last` users): a shift with terrain items or another shift.
-7. A shape that replaces one in a holder (`new_items.rs`): a removal and an addition (needs 6).
+4. Not a case: a flip of the selection already only touches its items (`push_splice_touching`); `TileFlipCommand` is the whole tile's
+   flip, where everything changes.
+5. Done: the area brush (`area_stroke`, the biome brush too): the area goes and comes back with its points, its copies come
+   (`Step::Went` / `Step::Came`); an area whose parent is not a layer publishes in full.
+6. Done: an undo entry of several commands (Draw river snapped to its links; `join_last`) with one renumbering: the scene follows it,
+   then the elements made again (`Remade`) and the items the other commands touched, each by its number before the renumbering and
+   after it (the commands' items are numbered as the list was when they ran). Two renumberings, or one with a change of what is
+   shown, still publish in full.
+7. Done: a shape that replaces one in a holder (`new_items.rs`): the replaced one goes, the new one comes, the holder is refreshed
+   (`Renumbering::touched`); the index is built again for it (the holder's own entry follows its shapes).
 
 Bakes, generators, variation folders, resizing and the game view stay full. Cases 1-2: the edit records its steps (`shift::Step`:
 blocks moved, spans that came or went; `TileDocument::move_stepped`), checks them against the list before and after (each element's
