@@ -671,6 +671,54 @@ fn edits_of_a_part_of_the_tile_leave_the_scene_as_a_new_publish_would() {
     d.history_mut().undo();
     same(&mut d, &mut scene, "its undo");
     assert!(copy > a);
+
+    // Moved in the list (a move to a layer, a group made or taken apart): the scene is renumbered, only what moved is made again.
+    let undo_redo = |d: &mut TileDocument, scene: &mut RenderScene, what: &str| {
+        same(d, scene, what);
+        d.history_mut().undo();
+        same(d, scene, &format!("{what}: undone"));
+        d.history_mut().redo();
+        same(d, scene, &format!("{what}: done again"));
+    };
+
+    let a = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    let later = d.tile().tscene().find_all("LayerInstance")[1];
+    d.move_items(&[a], later, None).unwrap();
+    undo_redo(&mut d, &mut scene, "a building moved to a later layer");
+    d.history_mut().undo();
+    same(&mut d, &mut scene, "back in its layer");
+    assert!(d.move_to_layer(a, later).unwrap());
+    undo_redo(&mut d, &mut scene, "a building moved to a later layer alone");
+
+    let sc = d.tile().tscene();
+    let (first, later) = (sc.find_all("LayerInstance")[0], sc.find_all("LayerInstance")[1]);
+    let polygon = sc.find_all("AI_HINT_POLYGON_INSTANCE")[0];
+    d.move_items(&[later], first, None).unwrap();
+    undo_redo(&mut d, &mut scene, "a layer moved into another");
+
+    let sc = d.tile().tscene();
+    let first = sc.find_all("LayerInstance")[0];
+    let (b, polygon) = (sc.find_all("BUILDING_INSTANCE")[0], sc.find_all("AI_HINT_POLYGON_INSTANCE").into_iter().next().unwrap_or(polygon));
+    let g = d.group_instances(&[b, polygon], first, "").unwrap();
+    undo_redo(&mut d, &mut scene, "a group made");
+
+    let first = d.tile().tscene().find_all("LayerInstance")[0];
+    let g = d.tile().tscene().find_all("UserInstanceGroup").into_iter().next().unwrap_or(g);
+    d.ungroup(&[g], first).unwrap();
+    undo_redo(&mut d, &mut scene, "the group taken apart");
+
+    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    d.group_items(&[b], "Grouped").unwrap();
+    undo_redo(&mut d, &mut scene, "a building grouped into a new layer");
+
+    // The Inspector's edit of several items: what is shown follows as a layer's eye does, a move as the gizmo's.
+    let all = d.tile().tscene().find_all("BUILDING_INSTANCE");
+    assert!(d.set_attribute_all(&all, "flags", " OIF_ACTIVE"));
+    undo_redo(&mut d, &mut scene, "buildings hidden together");
+    assert!(d.set_attribute_all(&all, "position", "vector(3,0,4)"));
+    undo_redo(&mut d, &mut scene, "buildings moved together");
+    assert!(d.set_attribute_all(&all, "surface_mode", "MSM_FREEFORM"));
+    undo_redo(&mut d, &mut scene, "buildings off the ground together");
 }
 
 #[test]

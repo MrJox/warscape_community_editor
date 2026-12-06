@@ -81,7 +81,9 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   (`Tile::patch_index`): the elements that went leave its arrays, those that came are parsed and composed alone, and the world
   transforms are not renumbered. It is built in full again (15.6 -> 7.5 ms on `wildmen_city_a/medium`, 50 723 instances: model keys
   and rotation matrices in its parallel pass, runs of one element type skipping the name's hash) for a combined project's view, an
-  edit inside an instance (a polygon's points) and any other edit. Debug builds check every patch against a full build. On that
+  edit inside an instance (a polygon's points) and any other edit. Moves to a layer, Group and Ungroup record their steps
+  (`shift::Step`) and are followed the same way (`SpliceEffect::Renumber`): the index patched, the scene renumbered, only what moved
+  made again (413 -> 63 ms there, against a full republish). Debug builds check every patch against a full build. On that
   tile the index after a delete or undo went from 8-11 ms to 0.6 ms, `publish_change` from 13-16 ms to 5 ms. The scene follows by
   renumbering (`tile_document/shift.rs`). The selection highlight has a GPU buffer of its own and the renderer ignores changes of
   selection-mask overlays, so an edit no longer collects every overlay of the scene again (30 ms there). The Scene panel's tree pairs

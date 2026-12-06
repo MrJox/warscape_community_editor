@@ -39,10 +39,149 @@ pub(crate) struct ElementShift {
     pub patched: Option<(usize, Vec<u16>)>,
 }
 
+/// One step of an edit that moves elements in the list (a move to a layer, a group made or taken apart), in the numbers of the list at
+/// that step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Step {
+    /// `len` elements came at `at` (in the list after).
+    Came(usize, usize),
+
+    /// `len` elements at `at` (in the list before) went.
+    Went(usize, usize),
+
+    /// Blocks (start, length; in the list before) were taken out and put back starting at `to` (in the list after, one per block).
+    Moved { blocks: Vec<(usize, usize)>, to: Vec<usize> },
+}
+
+impl Step {
+    /// The step that undoes it.
+    fn inverse(&self) -> Step {
+        match self {
+            Step::Came(at, len) => Step::Went(*at, *len),
+            Step::Went(at, len) => Step::Came(*at, *len),
+            Step::Moved { blocks, to } => {
+                Step::Moved { blocks: blocks.iter().zip(to).map(|(b, &t)| (t, b.1)).collect(), to: blocks.iter().map(|b| b.0).collect() }
+            }
+        }
+    }
+}
+
+/// Elements renumbered by the steps of an edit, done or undone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Renumbering {
+    pub steps: Vec<Step>,
+
+    /// As `ElementShift::patched`.
+    pub patched: Option<(usize, Vec<u16>)>,
+}
+
+/// Where each element of the list before an edit went (`None`: it went), and the elements that came or moved (in the list after).
+pub(crate) struct Renumbered {
+    pub to: Vec<Option<usize>>,
+    pub came: Vec<usize>,
+
+    /// What came and what moved with a block, ascending: indexed again, its entities made again.
+    pub remade: Vec<usize>,
+}
+
+impl Renumbering {
+    /// The steps undone.
+    pub(crate) fn inverse(steps: &[Step]) -> Vec<Step> {
+        steps.iter().rev().map(Step::inverse).collect()
+    }
+
+    /// The steps on a list of `old_len` elements; `None` when they do not fit it.
+    pub(crate) fn apply(&self, old_len: usize) -> Option<Renumbered> {
+        const NEW: usize = usize::MAX;
+        let mut cur = (0..old_len).map(|e| (e, false)).collect::<Vec<_>>();
+        for s in &self.steps {
+            match s {
+                Step::Came(at, len) => {
+                    if *at > cur.len() {
+                        return None;
+                    }
+
+                    cur.splice(at..at, std::iter::repeat_n((NEW, true), *len));
+                }
+
+                Step::Went(at, len) => {
+                    if at + len > cur.len() {
+                        return None;
+                    }
+
+                    cur.drain(*at..at + len);
+                }
+
+                Step::Moved { blocks, to } => {
+                    if blocks.len() != to.len() || blocks.iter().any(|b| b.0 + b.1 > cur.len()) {
+                        return None;
+                    }
+
+                    // Out from the last block to the first (the starts of the others hold), back in from the lowest target up.
+                    let mut out = (0..blocks.len()).collect::<Vec<_>>();
+                    out.sort_by_key(|&i| std::cmp::Reverse(blocks[i].0));
+                    let mut parts = vec![vec![]; blocks.len()];
+                    for i in out {
+                        let (at, len) = blocks[i];
+                        parts[i] = cur.drain(at..at + len).map(|(e, _)| (e, true)).collect::<Vec<_>>();
+                    }
+
+                    let mut back = (0..blocks.len()).collect::<Vec<_>>();
+                    back.sort_by_key(|&i| to[i]);
+                    for i in back {
+                        if to[i] > cur.len() {
+                            return None;
+                        }
+
+                        cur.splice(to[i]..to[i], std::mem::take(&mut parts[i]));
+                    }
+                }
+            }
+        }
+
+        let mut r = Renumbered { to: vec![None; old_len], came: vec![], remade: vec![] };
+        for (new, &(e, moved)) in cur.iter().enumerate() {
+            if e == NEW {
+                r.came.push(new);
+            } else {
+                r.to[e] = Some(new);
+            }
+
+            if moved {
+                r.remade.push(new);
+            }
+        }
+
+        Some(r)
+    }
+}
+
+impl Renumbered {
+    /// The scene's map: what moved is made again (it went and came, as what an edit adds), the rest keeps its entities.
+    pub(crate) fn scene_map(&self) -> ElementMap {
+        let mut to = self.to.clone();
+        for t in &mut to {
+            if t.is_some_and(|n| self.remade.binary_search(&n).is_ok()) {
+                *t = None;
+            }
+        }
+
+        ElementMap { to, came: self.remade.clone() }
+    }
+
+    /// The number of elements after.
+    pub(crate) fn new_len(&self) -> usize {
+        self.to.iter().flatten().count() + self.came.len()
+    }
+}
+
 /// What the scene has still to follow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ViewChange {
     Shift(ElementShift),
+
+    /// Elements moved in the list (and some came or went with them).
+    Renumber(Renumbering),
 
     /// These elements are drawn differently (a building's key): their entities are made again.
     Remade(Vec<usize>),
@@ -102,6 +241,11 @@ impl ElementMap {
     /// The types (from `types`, by old number) of the elements that went.
     pub(crate) fn went(&self, types: &[u16]) -> Vec<u16> {
         (0..self.to.len()).filter(|&e| self.to[e].is_none()).filter_map(|e| types.get(e).copied()).collect()
+    }
+
+    /// A map of these new numbers (by old number; `None`: it went) and the elements that came.
+    pub(crate) fn from_parts(to: Vec<Option<usize>>, came: Vec<usize>) -> Self {
+        Self { to, came }
     }
 
     /// The new number of an element, `None` when it went.
@@ -193,12 +337,18 @@ impl Tile {
         wce_foundation::wce_prof!("tile.publish_change");
         let new_len = self.tscene().doc().elements().len();
         let old_len = self.first_entity.len();
+        let renumbered = match self.changes.first() {
+            Some(ViewChange::Renumber(r)) => r.apply(old_len),
+            _ => None,
+        };
+
         let fits = match self.changes.first() {
             Some(ViewChange::Shift(s)) => {
                 let moved = s.spans.iter().map(|s| s.1).sum::<usize>();
                 if s.came { old_len + moved == new_len } else { old_len == new_len + moved }
             }
 
+            Some(ViewChange::Renumber(_)) => renumbered.as_ref().is_some_and(|r| r.new_len() == new_len),
             Some(_) => old_len == new_len,
             None => false,
         };
@@ -206,6 +356,7 @@ impl Tile {
         // The index as it was before the change, or already after it.
         let patched = match self.changes.first() {
             Some(ViewChange::Shift(s)) => s.patched.clone(),
+            Some(ViewChange::Renumber(r)) => r.patched.clone(),
             _ => None,
         };
 
@@ -224,13 +375,14 @@ impl Tile {
         let (types, state) = (self.idx.type_.clone(), self.idx.state.clone());
         let dirty = std::mem::take(&mut self.dirty_type);
 
-        // A shift's elements are in the index already (`Tile::patch_index`), or it is built again (not valid).
-        self.rebuild_tables(!matches!(change, ViewChange::Shift(_)));
+        // A shift's or renumbering's elements are in the index already (`Tile::patch_index`), or it is built again (not valid).
+        self.rebuild_tables(!matches!(change, ViewChange::Shift(_) | ViewChange::Renumber(_)));
 
-        let (map, locks) = match &change {
-            ViewChange::Shift(s) => (s.map(old_len), vec![]),
-            ViewChange::Remade(list) => (ElementMap::same_numbers(old_len, list, list.clone()), vec![]),
-            ViewChange::Shown => self.shown_map(&state),
+        let (map, locks) = match (&change, &renumbered) {
+            (ViewChange::Shift(s), _) => (s.map(old_len), vec![]),
+            (ViewChange::Renumber(_), Some(r)) => (r.scene_map(), vec![]),
+            (ViewChange::Remade(list), _) => (ElementMap::same_numbers(old_len, list, list.clone()), vec![]),
+            (ViewChange::Shown | ViewChange::Renumber(_), _) => self.shown_map(&state),
         };
 
         self.renumber(scene, layer, &map, new_len, change == ViewChange::Shown);
@@ -280,9 +432,15 @@ impl Tile {
         let river = names.iter().position(|t| t == "SplineRiverInstance");
         let hide_buildings = self.display.hidden_types.contains("BUILDING_INSTANCE");
         let mut buildings = false;
-        let went_types = match &patched {
-            Some((_, went)) => went.iter().map(|&t| t as usize).collect::<BTreeSet<_>>(),
-            None => (0..old_len).filter(|&e| map.map(e).is_none()).map(|e| types[e] as usize).collect(),
+        let went_types = match (&patched, &renumbered) {
+            // What moved is made again: its types are dirty too (the index has them by their new numbers).
+            (Some((_, went)), Some(r)) => went
+                .iter()
+                .map(|&t| t as usize)
+                .chain(r.remade.iter().filter(|n| r.came.binary_search(n).is_err()).map(|&n| self.idx.type_[n] as usize))
+                .collect::<BTreeSet<_>>(),
+            (Some((_, went)), None) => went.iter().map(|&t| t as usize).collect(),
+            (None, _) => (0..old_len).filter(|&e| map.map(e).is_none()).map(|e| types[e] as usize).collect(),
         };
         for t in went_types {
             if let Some(n) = new_types[t] {
@@ -364,6 +522,27 @@ mod tests {
 
         let went = ElementShift { spans: vec![(2, 2), (6, 1)], came: false, touched: vec![], patched: None }.map(8);
         assert_eq!((0..8).map(|e| went.map(e)).collect::<Vec<_>>(), [Some(0), Some(1), None, None, Some(2), Some(3), None, Some(4)]);
+    }
+
+    #[test]
+    fn steps_renumber_and_undo() {
+        // 0 1 [2 3] 4 5 [6] 7: the two blocks move to the end, after a new element came at 2.
+        let steps = vec![Step::Moved { blocks: vec![(2, 2), (6, 1)], to: vec![5, 7] }, Step::Came(2, 1)];
+        let r = Renumbering { steps: steps.clone(), patched: None }.apply(8).unwrap();
+        // After the move: 0 1 4 5 7 2 3 6; after the new one at 2: 0 1 N 4 5 7 2 3 6.
+        assert_eq!(r.to, [Some(0), Some(1), Some(6), Some(7), Some(3), Some(4), Some(8), Some(5)]);
+        assert_eq!(r.came, [2]);
+        assert_eq!(r.remade, [2, 6, 7, 8]);
+        assert_eq!(r.new_len(), 9);
+
+        // Undone: every element back where it was, the new one gone.
+        let back = Renumbering { steps: Renumbering::inverse(&steps), patched: None }.apply(9).unwrap();
+        for (old, new) in r.to.iter().enumerate() {
+            assert_eq!(back.to[new.unwrap()], Some(old));
+        }
+
+        assert_eq!(back.to[2], None);
+        assert_eq!(back.new_len(), 8);
     }
 
     #[test]

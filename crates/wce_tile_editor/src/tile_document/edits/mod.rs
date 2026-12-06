@@ -28,11 +28,18 @@ use super::commands::{
     BrushStepCommand, GroundFillCommand, HeightFillCommand, PlacementItem, SpliceEffect, TedAttrCommand, TedAttrsCommand, TedFlagCommand,
     TedMoveCommand, TedPlacementCommand, TedPointAttrsCommand, TedPointCommand, TedSpliceCommand, TextureGroupCommand,
 };
-use super::shift::merged_spans;
+use super::shift::{Renumbering, Step, merged_spans};
 use super::{
     AlignTo, BrushKind, BrushSettings, CopiedItem, Create, Follow, OffTerrain, Placement, PlacementCounts, TERRAIN, Tile, TileDocument,
     elem_of, item_of, piece_of,
 };
+
+/// The elements before an edit that moves them (`TileDocument::list_before`).
+pub(crate) struct ListBefore {
+    types: Vec<u16>,
+    names: Vec<String>,
+    parents: Vec<Option<usize>>,
+}
 
 mod inspector;
 mod new_items;
@@ -604,7 +611,7 @@ impl TileDocument {
 
         // Element indices moved: the index is rebuilt by the republish that follows. A shift's command patches it (`Tile::patch_index`)
         // or leaves it to be built again.
-        if !matches!(effect, SpliceEffect::Touched { .. } | SpliceEffect::Shift { .. }) {
+        if !matches!(effect, SpliceEffect::Touched { .. } | SpliceEffect::Shift { .. } | SpliceEffect::Renumber(_)) {
             self.tile_mut().idx.valid = false;
         }
 
@@ -645,8 +652,26 @@ impl TileDocument {
         use wce_tile::project_files::{PREFAB_ATTR, ROTATION_ATTR, SURFACE_ATTR};
         let structure = |a: &&str| matches!(*a, "flags" | "position" | "orientation" | "surface_mode" | "export_type");
         let noted = |a: &&str| *a == "name" || *a == SURFACE_ATTR || *a == ROTATION_ATTR || *a == PREFAB_ATTR;
+        let shown = |a: &&str| matches!(*a, "flags" | "export_type");
+        let placed = |a: &&str| matches!(*a, "position" | "orientation");
+
+        // Instances that are not layers (nothing below them moves with them), by the index from before the edit (attributes only: the
+        // numbers hold).
+        let t = self.tile();
+        let instances = t.idx.valid
+            && elems.iter().all(|&e| t.idx.kind.get(e).is_some_and(|&k| k & super::INSTANCE_BIT != 0 && k & super::LAYER_BIT == 0));
         let effect = if attrs.iter().any(structure) {
-            SpliceEffect::Structure
+            if attrs.iter().all(|a| shown(a) || noted(a)) {
+                // What is shown and picked follows, as a layer's eye.
+                SpliceEffect::Shown
+            } else if instances && attrs.iter().all(|a| placed(a) || noted(a)) {
+                // Moved, as the gizmo moves them.
+                SpliceEffect::Touched { elems, tree: attrs.contains(&"name") }
+            } else if instances && attrs.iter().all(|a| placed(a) || noted(a) || *a == "surface_mode") {
+                SpliceEffect::Remade(elems)
+            } else {
+                SpliceEffect::Structure
+            }
         } else if attrs.iter().all(noted) {
             SpliceEffect::Touched { elems, tree: true }
         } else {
@@ -693,6 +718,109 @@ impl TileDocument {
         let fits = t.idx.valid && t.idx.type_.len() == t.tscene().doc().elements().len() + spans.iter().map(|s| s.1).sum::<usize>();
         let effect = if fits { SpliceEffect::Shift { spans, added: false, touched: vec![] } } else { SpliceEffect::Structure };
         self.push_splice_as(name, mark, sel_before, vec![], effect);
+    }
+
+    /// The elements as they are before an edit that moves them (`push_splice_renumbered` checks its steps against them); `None` when the
+    /// index does not say (not valid, a combined project's view).
+    pub(crate) fn list_before(&self) -> Option<ListBefore> {
+        let t = self.tile();
+        if !t.idx.valid || t.project.view.is_some() {
+            return None;
+        }
+
+        let els = t.tscene().doc().elements();
+        Some(ListBefore { types: t.idx.type_.clone(), names: t.idx.type_names.clone(), parents: els.iter().map(|el| el.parent).collect() })
+    }
+
+    /// A move of elements (`mover`: `TedScene::move_elements` or the like, returning the moved elements' new numbers), with its step added
+    /// to `steps` (`None` from then on when a moved element or the target is inside
+    /// something other than layers: a holder, an instance).
+    pub(crate) fn move_stepped(
+        &mut self,
+        elems: Vec<usize>,
+        layer: usize,
+        steps: &mut Option<Vec<Step>>,
+        mover: impl FnOnce(&mut TedScene, Vec<usize>) -> Result<Vec<usize>, String>,
+    ) -> Result<Vec<usize>, String> {
+        // The elements move_elements moves, in its order: below another moved one an element goes with it.
+        let sc = self.tile().tscene();
+        let els = sc.doc().elements();
+        let mut top = elems.iter().copied().filter(|&e| e < els.len()).collect::<Vec<_>>();
+        top.sort_unstable();
+        top.dedup();
+        let top = top
+            .iter()
+            .copied()
+            .filter(|&e| !std::iter::successors(els[e].parent, |&p| els[p].parent).any(|p| top.binary_search(&p).is_ok()))
+            .collect::<Vec<_>>();
+        let in_layers = |e: usize| {
+            std::iter::successors(Some(e), |&p| els[p].parent).all(|p| {
+                matches!(
+                    els[p].name.as_str(),
+                    "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH" | "children" | "scene" | "project"
+                )
+            })
+        };
+        let safe = layer < els.len() && in_layers(layer) && top.iter().all(|&e| els[e].parent.is_some_and(in_layers));
+        let blocks = top.iter().map(|&e| (sc.lead(e), e - sc.lead(e) + sc.doc().subtree_size(e))).collect::<Vec<_>>();
+        let leads = top.iter().zip(&blocks).map(|(&e, b)| e - b.0).collect::<Vec<_>>();
+
+        let moved = mover(self.tscene_mut(), elems)?;
+        match steps {
+            Some(list) if safe && moved.len() == blocks.len() && moved.iter().zip(&leads).all(|(&m, &l)| m >= l) => {
+                list.push(Step::Moved { blocks, to: moved.iter().zip(&leads).map(|(&m, &l)| m - l).collect() });
+            }
+
+            _ => *steps = None,
+        }
+
+        Ok(moved)
+    }
+
+    /// `push_splice` of an edit that moved elements in the list by `steps` (and added or removed some): the index is patched and the scene
+    /// renumbered (shift.rs), only what moved made again. The steps are checked against the list before and after (each element's type,
+    /// its parent's new number): when they do not say what happened, everything is built again.
+    pub(crate) fn push_splice_renumbered(
+        &mut self,
+        name: String,
+        mark: usize,
+        sel_before: Vec<u64>,
+        sel_after: Vec<u64>,
+        steps: Option<Vec<Step>>,
+        before: Option<ListBefore>,
+    ) {
+        let effect = match (steps, before) {
+            (Some(steps), Some(before)) if self.renumbering_fits(&steps, &before) => SpliceEffect::Renumber(steps),
+            _ => SpliceEffect::Structure,
+        };
+
+        self.push_splice_as(name, mark, sel_before, sel_after, effect);
+    }
+
+    fn renumbering_fits(&self, steps: &[Step], before: &ListBefore) -> bool {
+        let els = self.tile().tscene().doc().elements();
+        let old = before.types.len();
+        let Some(r) = (Renumbering { steps: steps.to_vec(), patched: None }).apply(old) else { return false };
+        if r.new_len() != els.len() || before.parents.len() != old {
+            return false;
+        }
+
+        let remade = |n: usize| r.remade.binary_search(&n).is_ok();
+        let came = |n: usize| r.came.binary_search(&n).is_ok();
+        (0..old).all(|e| {
+            let Some(n) = r.to[e] else { return true };
+            if before.names[before.types[e] as usize] != els[n].name {
+                return false;
+            }
+
+            let now = els[n].parent;
+            match before.parents[e].map(|p| r.to[p]) {
+                None => now.is_none(),
+                // What moved with a block keeps its parent; the block's first element is put in a layer that stayed or came.
+                Some(Some(q)) => now == Some(q) || (remade(n) && now.is_some_and(|p| !remade(p) || came(p))),
+                Some(None) => remade(n),
+            }
+        })
     }
 
     /// The spans of the list `roots` and all they hold take.

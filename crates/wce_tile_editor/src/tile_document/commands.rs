@@ -12,7 +12,7 @@ use wce_editor_core::command::Command;
 use wce_formats::xml_doc::XmlSplice;
 use wce_foundation::math::Double3;
 
-use super::shift::{ElementShift, SHIFTED_ITEM, ViewChange};
+use super::shift::{ElementShift, Renumbering, SHIFTED_ITEM, Step, ViewChange};
 use super::{BrushKind, BrushSettings, Follow, TERRAIN, Tile, item_of};
 
 /// The moves of several elements in one step (the gizmo's drag of a selection): one entry, merging with the next steps of its gesture.
@@ -370,6 +370,12 @@ pub(crate) enum SpliceEffect {
 
     /// These spans of the list with them in (start, length) were added: removed when `added` is false. `touched` follow (shift.rs).
     Shift { spans: Vec<(usize, usize)>, added: bool, touched: Vec<usize> },
+
+    /// Elements moved in the list by these steps (shift.rs), done: a move to a layer, a group made or taken apart.
+    Renumber(Vec<Step>),
+
+    /// Which elements are shown or selectable may have changed (flags, export types): as a layer's eye.
+    Shown,
 }
 
 impl TedSpliceCommand {
@@ -400,6 +406,18 @@ impl TedSpliceCommand {
                     return;
                 }
             }
+            SpliceEffect::Renumber(steps) => {
+                // The index follows (built again only when it cannot).
+                let steps = if forward { steps.clone() } else { Renumbering::inverse(steps) };
+                let mut r = Renumbering { steps, patched: None };
+                let patched = t.patch_index_renumbered(&mut r);
+                t.changes.push(ViewChange::Renumber(r));
+                if patched {
+                    t.structure_version += 1;
+                    return;
+                }
+            }
+            SpliceEffect::Shown => t.changes.push(ViewChange::Shown),
             SpliceEffect::Structure => t.piece_props.clear(),
         }
 
@@ -439,7 +457,7 @@ impl Command<Tile> for TedSpliceCommand {
         match &self.effect {
             SpliceEffect::Structure => vec![],
             SpliceEffect::Touched { elems, .. } => elems.iter().map(|&e| item_of(e)).collect(),
-            SpliceEffect::Remade(_) | SpliceEffect::Shift { .. } => vec![SHIFTED_ITEM],
+            SpliceEffect::Remade(_) | SpliceEffect::Shift { .. } | SpliceEffect::Renumber(_) | SpliceEffect::Shown => vec![SHIFTED_ITEM],
         }
     }
 
