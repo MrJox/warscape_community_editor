@@ -1602,7 +1602,8 @@ impl Tile {
 
             // A wall's line stays on the ground (its own pieces would lift it onto the wall).
             let over = if self.is_wall(elem) { &[][..] } else { solids };
-            let mut cover = self.cover_for(lo, hi, over);
+            let own = self.covers.remove(&elem);
+            let mut cover = self.cover_for(lo, hi, over, own);
             let ([r, g, b], (fill, outline, line)) = self.polygon_paint(elem);
             let holes = self.zone_holes(elem);
             let filled = holes.is_some();
