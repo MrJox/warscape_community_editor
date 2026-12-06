@@ -24,8 +24,7 @@ use wce_video::EncoderSettings;
 use crate::file_export::{Codec, Format, Mp4, Quality, Shot, Sink, Vp8Into};
 use crate::preview::{Preview, camera_of};
 
-/// The video export's choices (kept in the tool's settings between exports, but the clip's frame rate and motion blur, which the clip
-/// has).
+/// The video export's choices (kept in the tool's settings between exports, one set per format; motion blur is the clip's).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Output {
@@ -39,6 +38,8 @@ pub struct Output {
     pub vp8_kbps: u32,
     pub width: u32,
     pub height: u32,
+    /// Frames a second (written into the clip exported).
+    pub fps: u32,
     pub audio: bool,
     /// Subtitles: burned into the pictures; a movie pack's are the game's (its rows), drawn by the game.
     pub subtitles: bool,
@@ -60,6 +61,7 @@ impl Default for Output {
             vp8_kbps: 20000,
             width: 1920,
             height: 1080,
+            fps: VANILLA_FPS,
             audio: true,
             subtitles: true,
             language: "en".to_owned(),
@@ -71,7 +73,52 @@ impl Default for Output {
     }
 }
 
+/// The game's movies' frame rate (all 153 of Attila's `movies.pack` are 30 fps).
+pub const VANILLA_FPS: u32 = 30;
+
+/// The game's movies' rate, kbit/s (vanilla's run at about 5.5 Mbit/s).
+pub const VANILLA_KBPS: u32 = 5500;
+
 impl Output {
+    /// A format's first choices: MP4 with its sound, subtitles, fade and bars; the game's movie as vanilla's are (its rate, nothing laid
+    /// over, silent).
+    pub fn for_format(format: Format) -> Self {
+        match format {
+            Format::Mp4 => Self::default(),
+            Format::CaVp8 => {
+                Self { format, vp8_kbps: VANILLA_KBPS, audio: false, subtitles: false, fade: false, bars: false, ..Self::default() }
+            }
+        }
+    }
+
+    /// About how many bytes `seconds` of it make, and whether that is a ceiling (a rate cap) rather than a guess at the quality's rate.
+    /// MP4 at a quality: typical bits a pixel for rendered footage at its CRF (H.265 about 60 % of H.264's); a bitrate, or ca_vp8's
+    /// rate, times the length. The sound: AAC at 192 kbit/s, a wem at about 128.
+    pub fn estimate(&self, seconds: f64) -> u64 {
+        let pixels = f64::from(self.width) * f64::from(self.height) * f64::from(self.fps.max(1));
+        let video_bps = match self.format {
+            Format::Mp4 => match self.quality {
+                Quality::Bitrate => f64::from(self.mbps) * 1e6,
+                q => {
+                    let bpp = match q {
+                        Quality::Best => 0.32,
+                        Quality::High => 0.19,
+                        Quality::Balanced => 0.10,
+                        _ => 0.05,
+                    };
+                    pixels * bpp * if self.codec == Codec::H265 { 0.6 } else { 1.0 }
+                }
+            },
+            Format::CaVp8 => f64::from(self.vp8_kbps) * 1000.0,
+        };
+        let audio_bps = match (self.audio, self.format) {
+            (false, _) => 0.0,
+            (true, Format::Mp4) => 192_000.0,
+            (true, Format::CaVp8) => 128_000.0,
+        };
+        ((video_bps + audio_bps) * seconds / 8.0) as u64
+    }
+
     /// The game's movie in a mod pack (the clip whole, one movie).
     pub fn pack(&self) -> bool {
         self.format == Format::CaVp8 && self.vp8_into == Vp8Into::Pack
@@ -115,6 +162,37 @@ pub struct MovieJob {
     sound: Option<Pcm>,
     written: Vec<PathBuf>,
     warnings: Vec<String>,
+    /// The last frame rendered, made small for the progress window (taken by it), and when the render started.
+    preview: Option<(u32, u32, Vec<u8>)>,
+    started: std::time::Instant,
+}
+
+/// The progress window's picture's width.
+const PREVIEW_WIDTH: u32 = 512;
+
+/// A picture made `PREVIEW_WIDTH` wide (each pixel the average of the block it covers).
+fn shrink(rgba: &[u8], w: u32, h: u32) -> (u32, u32, Vec<u8>) {
+    let pw = PREVIEW_WIDTH.min(w).max(1);
+    let ph = ((u64::from(h) * u64::from(pw) / u64::from(w.max(1))) as u32).max(1);
+    let mut out = Vec::with_capacity((pw * ph * 4) as usize);
+    for y in 0..ph {
+        let (y0, y1) = (y * h / ph, ((y + 1) * h / ph).max(y * h / ph + 1));
+        for x in 0..pw {
+            let (x0, x1) = (x * w / pw, ((x + 1) * w / pw).max(x * w / pw + 1));
+            let mut sum = [0u32; 3];
+            for sy in y0..y1 {
+                for sx in x0..x1 {
+                    let o = ((sy * w + sx) * 4) as usize;
+                    for c in 0..3 {
+                        sum[c] += u32::from(rgba[o + c]);
+                    }
+                }
+            }
+            let n = (y1 - y0) * (x1 - x0);
+            out.extend([(sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8, 255]);
+        }
+    }
+    (pw, ph, out)
 }
 
 impl MovieJob {
@@ -204,11 +282,40 @@ impl MovieJob {
             out,
             ffmpeg,
             font,
+            preview: None,
+            started: std::time::Instant::now(),
         })
     }
 
     pub fn progress(&self) -> (usize, usize) {
         (self.written_frames, self.total)
+    }
+
+    /// What is written.
+    pub fn output(&self) -> &Output {
+        &self.out
+    }
+
+    /// Seconds since the render started.
+    pub fn elapsed(&self) -> f64 {
+        self.started.elapsed().as_secs_f64()
+    }
+
+    /// The last frame rendered, small, once (none when no new frame came).
+    pub fn take_preview(&mut self) -> Option<(u32, u32, Vec<u8>)> {
+        self.preview.take()
+    }
+
+    /// Stops the export: an MP4 being written is ended and removed (nothing else is written before the end).
+    pub fn cancel(mut self) {
+        if let Some(Sink::Ffmpeg { mut child, stdin, out, wav, log }) = self.sink.take() {
+            drop(stdin);
+            let _ = child.kill();
+            let _ = child.wait();
+            for p in [Some(out), wav, Some(log)].into_iter().flatten() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
     }
 
     /// Renders up to `budget` frames (all with `None`). Ok(true) when every frame is in.
@@ -307,6 +414,10 @@ impl MovieJob {
             {
                 crate::burn::subtitle(&mut rgba, width, height, font, text, bar as f32);
             }
+            // The progress window shows the last frame of each step (only that one is made small).
+            if budget.is_some_and(|b| done + 1 == b) || self.next + 1 >= run.to {
+                self.preview = Some(shrink(&rgba, width, height));
+            }
             match &mut self.sink {
                 Some(s) => s.push(&rgba)?,
                 None => self.encoder.as_mut().ok_or("finished")?.push_rgba(&rgba)?,
@@ -374,4 +485,23 @@ fn overlay(rgba: &mut [u8], w: u32, h: u32, f: &SceneFrame, fade: bool, bars: bo
         }
     }
     bar
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_game_movie_starts_as_vanilla_and_its_size_is_its_rate() {
+        let v = Output::for_format(Format::CaVp8);
+        assert_eq!((v.format, v.vp8_kbps, v.fps), (Format::CaVp8, VANILLA_KBPS, VANILLA_FPS));
+        assert!(!v.audio && !v.subtitles && !v.fade && !v.bars);
+        // 5.5 Mbit/s for 10 s: 6.875 MB; with a wem at about 128 kbit/s, 160 kB more.
+        assert_eq!(v.estimate(10.0), 6_875_000);
+        assert_eq!(Output { audio: true, ..v.clone() }.estimate(10.0), 6_875_000 + 160_000);
+        let m = Output::for_format(Format::Mp4);
+        assert!(m.audio && m.subtitles && m.fade && m.bars);
+        // H.265 at a quality: smaller than H.264's.
+        assert!(Output { codec: Codec::H265, ..m.clone() }.estimate(10.0) < m.estimate(10.0));
+    }
 }
