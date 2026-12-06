@@ -124,6 +124,31 @@ impl Report {
     }
 }
 
+/// A siege graph node or edge as the export writes it: a record in `ai_hint_polyline_list_marker.markers` with a polyline per
+/// `SIEGE_AI_POLYGON_INSTANCE` under it.
+#[derive(Clone, Debug)]
+pub struct SiegeItem {
+    pub elem: Option<usize>,
+    pub name: String,
+    /// Its `type` (`SANT_*`, `SAET_*`).
+    pub kind: String,
+    /// Its exported siege AI polygons.
+    pub polygons: usize,
+}
+
+/// The siege graph's nodes and edges with no polygon: the game reads the first polyline of every record without checking the list is
+/// empty, and crashes when the battle loads (docs/re/siege_ai.md).
+pub fn siege_graph_problems(items: &[SiegeItem]) -> Vec<Problem> {
+    items
+        .iter()
+        .filter(|i| i.polygons == 0)
+        .map(|i| Problem {
+            elem: i.elem,
+            text: format!("{} \"{}\": no siege AI polygon under it: the game crashes when the battle loads", i.kind, i.name),
+        })
+        .collect()
+}
+
 /// The points the game gets: a closed hint repeats its first point at the end (the compile's).
 fn effective(h: &Hint) -> Vec<P> {
     let mut p = h.points.clone();
@@ -265,7 +290,8 @@ pub fn check(hints: &[Hint], zones: &[Zone], bounds: Option<(P, P)>, siege: bool
 
 impl TileDocument {
     /// The tile's AI hints checked against what the game does with them ([`check`]): its exported `AI_HINT_POLYGON_INSTANCE`s, its
-    /// deployment zones and whether it has a siege graph. The hints an export adds (rivers', roads') are made to the rules and not read.
+    /// deployment zones and whether it has a siege graph; and its exported siege nodes and edges ([`siege_graph_problems`]). The hints an
+    /// export adds (rivers', roads') are made to the rules and not read.
     pub fn ai_hint_report(&self) -> Report {
         let t = self.tile();
         let sc = t.tscene();
@@ -286,7 +312,22 @@ impl TileDocument {
         let siege = sc.find_all("SiegeAINodeInstance").into_iter().any(|e| exported(sc, e));
         // Without a tile database entry the size is a guess: not checked.
         let bounds = t.project.info.found.then(|| ([0.0, 0.0], [t.extent_x() * u, t.extent_z() * u]));
-        check(&hints, &zones, bounds, siege)
+        let mut r = check(&hints, &zones, bounds, siege);
+
+        let mut graph: Vec<usize> = ["SiegeAINodeInstance", "SiegeAIEdgeInstance"].into_iter().flat_map(|c| sc.find_all(c)).collect();
+        graph.sort_unstable();
+        let items: Vec<SiegeItem> = graph
+            .into_iter()
+            .filter(|&e| exported(sc, e))
+            .map(|e| SiegeItem {
+                elem: Some(e),
+                name: sc.name(e),
+                kind: sc.get(e, "type").unwrap_or_else(|| sc.type_of(e).to_owned()),
+                polygons: sc.children(e).into_iter().filter(|&c| sc.type_of(c) == "SIEGE_AI_POLYGON_INSTANCE").count(),
+            })
+            .collect();
+        r.problems.extend(siege_graph_problems(&items));
+        r
     }
 }
 
@@ -376,6 +417,15 @@ mod tests {
         let r = check(&[tri, ring], &[], TILE, true);
         assert_eq!(r.problems.len(), 1, "{:?}", r.problems);
         assert!(r.problems[0].text.contains("a second fort perimeter"));
+    }
+
+    #[test]
+    fn siege_nodes_and_edges_without_a_polygon_are_problems() {
+        let item = |kind: &str, polygons| SiegeItem { elem: Some(polygons), name: "n".into(), kind: kind.into(), polygons };
+        let p = siege_graph_problems(&[item("SANT_AREA", 1), item("SAET_STREET", 0), item("SAET_WALL", 2), item("SANT_ENTRY", 0)]);
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert!(p[0].text.starts_with("SAET_STREET") && p[0].text.contains("crashes"));
+        assert_eq!(p[1].elem, Some(0));
     }
 
     #[test]
