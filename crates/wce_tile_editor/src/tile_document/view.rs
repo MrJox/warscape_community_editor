@@ -1781,7 +1781,9 @@ impl Tile {
         }
 
         self.dirty_type = vec![0; types];
-        let h = Overlay { depth_test: false, pickable: false, ..Default::default() };
+        // A buffer of its own in the renderer: the highlight changes with the selection and the camera, and the first change of an overlay
+        // in the shared cache collected every overlay of the scene again (30 ms on wildmen_city_a medium after adding a building).
+        let h = Overlay { depth_test: false, pickable: false, own_buffer: true, ..Default::default() };
         self.overlay_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(h), self.source(TERRAIN));
         let mask = Overlay { pickable: false, selection_mask: true, ..Default::default() };
         self.mask_entity = scene.add(layer, Float4x4::IDENTITY, Payload::Overlay(mask), self.source(TERRAIN));
@@ -2473,7 +2475,7 @@ impl Tile {
             self.meshed_for = (selected.to_vec(), scene.structure_revision());
         }
 
-        let mut h = Overlay { depth_test: false, pickable: false, ..Default::default() };
+        let mut h = Overlay { depth_test: false, pickable: false, own_buffer: true, ..Default::default() };
         let mut mask = Overlay { pickable: false, selection_mask: true, ..Default::default() };
         let (hot, white) = (overlay_colour(1.0, 0.9, 0.1, 1.0), overlay_colour(1.0, 1.0, 1.0, 1.0));
         for &e in selected {

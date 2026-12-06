@@ -609,9 +609,17 @@ impl Renderer {
             };
 
             let own = |id: EntityId| scene.find(id).is_some_and(|e| matches!(&e.payload, Payload::Overlay(o) if own_buffer(o)));
+            let mask = |id: EntityId| scene.find(id).is_some_and(|e| matches!(&e.payload, Payload::Overlay(o) if o.selection_mask));
 
             let mut kept_apart = self.editor.ovl_volatile.iter().map(|&id| size(id)).sum::<usize>();
             for id in changed.unwrap_or_default() {
+                if mask(id) && !self.editor.ovl_cache_ids.contains(&id) {
+                    // Drawn only into the selection outline's mask, never from these buffers: nothing to collect again (keeping a tile's
+                    // mask apart rebuilt the cache, 30 ms on a large tile). One kept apart before it became a mask is dropped from there.
+                    volatile_changed |= self.editor.ovl_volatile.remove(&id);
+                    continue;
+                }
+
                 if own(id) {
                     // Its own buffer (update_big_overlays); one that has just grown that big is still in the cache or kept apart.
                     if !was_big.contains(&id) {

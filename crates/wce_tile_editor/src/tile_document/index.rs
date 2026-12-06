@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use rayon::prelude::*;
 use wce_formats::c_num::strtod_prefix;
 use wce_formats::tile_climate::ClimateList;
-use wce_foundation::math::{Double3, Float3, Float4x4};
+use wce_foundation::math::{Double3, Double3x3, Float3, Float4x4};
 use wce_foundation::{log, wce_prof};
 use wce_scene::render_scene::overlay_colour;
 use wce_tile::building_db::BuildingDb;
@@ -364,10 +364,16 @@ pub(crate) fn in_game(export_type: &str, escalations: u8) -> bool {
 }
 
 /// The parsed local transform and flags of one element.
-#[derive(Clone, Copy, Default)]
-struct Local {
+#[derive(Clone, Default)]
+struct Local<'a> {
     pos: Option<Double3>,
     eul: Option<Double3>,
+
+    /// `eul` as a matrix (made in the parallel pass: the trigonometry was a good part of the serial one).
+    rot: Option<Double3x3>,
+
+    /// The model key of a building, vegetation or simple mesh instance (not empty).
+    key: Option<std::borrow::Cow<'a, str>>,
 
     /// 1: has a flags attribute, 2: OIF_VISIBLE, 4: OIF_ACTIVE.
     flagbits: u8,
@@ -830,15 +836,26 @@ impl Tile {
         let n = els.len();
         let mut ix = Index { slot: vec![0; n], key: vec![None; n], ..Default::default() };
 
-        // Element type names -> small ids.
+        // Element type names -> small ids. Elements of a type tend to come in runs (a layer's trees, a polygon's points): one like the
+        // element before takes its id without hashing the name again.
         let mut ids = HashMap::<&str, u16>::new();
+        let mut last: Option<(&str, u16)> = None;
         ix.type_ = els
             .iter()
             .map(|el| {
-                *ids.entry(el.name.as_str()).or_insert_with(|| {
+                let name = el.name.as_str();
+                if let Some((n, id)) = last
+                    && n == name
+                {
+                    return id;
+                }
+
+                let id = *ids.entry(name).or_insert_with(|| {
                     ix.type_names.push(el.name.clone());
                     (ix.type_names.len() - 1) as u16
-                })
+                });
+                last = Some((name, id));
+                id
             })
             .collect();
 
@@ -900,6 +917,7 @@ impl Tile {
 
                 l.pos = raw("position").and_then(|r| parse_triple(&text(r), "vector"));
                 l.eul = raw("orientation").and_then(|r| parse_triple(&text(r), "euler"));
+                l.rot = l.eul.map(euler_matrix);
                 if kind == 0 && l.pos.is_some() {
                     kind |= INSTANCE_BIT;
                     if let Some(m) = raw("surface_mode") {
@@ -932,6 +950,12 @@ impl Tile {
                     {
                         kind |= POLYGON_BIT;
                     }
+
+                    if key_types.contains(&Some(t))
+                        && let Some(k) = doc.find_attr(i, "key")
+                    {
+                        l.key = Some(text(doc.attr_raw(i, k))).filter(|k| !k.is_empty());
+                    }
                 }
 
                 l.kind = kind;
@@ -946,10 +970,12 @@ impl Tile {
 
         // In the Prefab tool's stage (its prefab's group and what is in it): a road piece's guides show there only (`road_pieces`).
         let mut staged = vec![false; n];
+        let type_id = |name: &str| ix.type_names.iter().position(|t| t == name).map(|t| t as u16);
+        let (group_type, guide_type) = (type_id("UserInstanceGroup"), type_id(wce_tile::new_instances::ROAD_GUIDE));
 
         // Compose the parent chains: elements are in document order, so a parent always comes before its children.
         ix.world = vec![WorldTransform::default()];
-        let mut key_ids = HashMap::<String, u32>::new();
+        let mut key_ids = HashMap::<&str, u32>::new();
         for i in 0..n {
             let p = els[i].parent;
 
@@ -966,8 +992,8 @@ impl Tile {
             }
 
             staged[i] = p.is_some_and(|p| staged[p])
-                || (els[i].name == "UserInstanceGroup" && doc.get(i, wce_tile::prefab_stage::STAGE_ATTR).is_some_and(|v| v == "true"));
-            if els[i].name == wce_tile::new_instances::ROAD_GUIDE && !staged[i] {
+                || (Some(ix.type_[i]) == group_type && doc.get(i, wce_tile::prefab_stage::STAGE_ATTR).is_some_and(|v| v == "true"));
+            if Some(ix.type_[i]) == guide_type && !staged[i] {
                 ix.state[i] &= !1;
             }
 
@@ -979,8 +1005,8 @@ impl Tile {
                     w.position += w.rotation * pos;
                 }
 
-                if let Some(e) = l.eul {
-                    w.rotation = w.rotation * euler_matrix(e);
+                if let Some(r) = l.rot {
+                    w.rotation = w.rotation * r;
                 }
 
                 slot = ix.world.len() as u32;
@@ -991,20 +1017,16 @@ impl Tile {
             }
 
             ix.slot[i] = slot;
-            if key_types.contains(&Some(ix.type_[i] as usize))
-                && ix.kind[i] & INSTANCE_BIT != 0
-                && let Some(k) = doc.find_attr(i, "key")
-            {
-                let key = text(doc.attr_raw(i, k)).into_owned();
-                if !key.is_empty() {
-                    let next = key_ids.len() as u32;
-                    let id = *key_ids.entry(key.clone()).or_insert_with(|| {
-                        ix.keys.push(key);
-                        next
-                    });
 
-                    ix.key[i] = Some(id);
-                }
+            // Interned without a copy of the keys already seen (two allocations per tree and building were 6.5 ms on a large tile).
+            if let Some(key) = l.key.as_deref() {
+                let next = key_ids.len() as u32;
+                let id = *key_ids.entry(key).or_insert_with(|| {
+                    ix.keys.push(key.to_owned());
+                    next
+                });
+
+                ix.key[i] = Some(id);
             }
         }
 
