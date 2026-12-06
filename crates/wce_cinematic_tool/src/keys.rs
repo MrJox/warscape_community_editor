@@ -17,7 +17,9 @@ pub struct KeyRef {
 pub fn lists(c: &TrackContent) -> Vec<(&'static str, &'static str)> {
     match c {
         TrackContent::Camera(_) => Channel::ALL.iter().map(|ch| (ch.list(), ch.name())).collect(),
-        TrackContent::Unit { .. } => vec![("path", "Movement"), ("actions", "Animation"), ("men", "Men"), ("visible", "Visible")],
+        TrackContent::Unit { .. } => {
+            vec![("path", "Movement"), ("actions", "Animation"), ("men", "Men"), ("visible", "Visible"), ("mount", "Mounted")]
+        }
         TrackContent::Cuts { .. } => vec![("cuts", "Cuts")],
         TrackContent::Sound { .. } => vec![("events", "Sounds")],
         TrackContent::Music { .. } => vec![("cues", "Cues")],
@@ -36,6 +38,7 @@ pub fn list_times(c: &TrackContent, list: &str) -> Vec<f64> {
         (TrackContent::Unit { actions, .. }, "actions") => actions.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { men, .. }, "men") => men.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { visible, .. }, "visible") => visible.iter().map(|k| k.t).collect(),
+        (TrackContent::Unit { mount, .. }, "mount") => mount.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { .. }, _) => vec![],
         (TrackContent::Sound { events }, _) => events.iter().map(|k| k.t).collect(),
         (TrackContent::Music { cues }, _) => cues.iter().map(|k| k.t).collect(),
@@ -82,6 +85,7 @@ pub fn set_key_time(c: &mut TrackContent, list: &str, i: usize, t: f64) {
         (TrackContent::Unit { actions, .. }, "actions") => at(actions, i, |k| k.t = t),
         (TrackContent::Unit { men, .. }, "men") => at(men, i, |k| k.t = t),
         (TrackContent::Unit { visible, .. }, "visible") => at(visible, i, |k| k.t = t),
+        (TrackContent::Unit { mount, .. }, "mount") => at(mount, i, |k| k.t = t),
         (TrackContent::Unit { .. }, _) => {}
         (TrackContent::Sound { events }, _) => at(events, i, |k| k.t = t),
         (TrackContent::Music { cues }, _) => at(cues, i, |k| {
@@ -183,6 +187,7 @@ pub fn remove_key(c: &mut TrackContent, list: &str, i: usize) {
         (TrackContent::Unit { actions, .. }, "actions") => rm(actions, i),
         (TrackContent::Unit { men, .. }, "men") => rm(men, i),
         (TrackContent::Unit { visible, .. }, "visible") => rm(visible, i),
+        (TrackContent::Unit { mount, .. }, "mount") => rm(mount, i),
         (TrackContent::Unit { .. }, _) => {}
         (TrackContent::Sound { events }, _) => rm(events, i),
         (TrackContent::Music { cues }, _) => rm(cues, i),
@@ -283,6 +288,9 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
         (TrackContent::Unit { visible, .. }, "visible") => {
             visible.get(i).map_or_else(String::new, |k| if k.visible { "Shown".into() } else { "Hidden".into() })
         }
+        (TrackContent::Unit { mount, .. }, "mount") => {
+            mount.get(i).map_or_else(String::new, |k| if k.mounted { "Mounts".into() } else { "Dismounts".into() })
+        }
         (TrackContent::Sound { events }, _) => events
             .get(i)
             .map_or_else(String::new, |k| if k.event.is_empty() { "Sound: none picked".into() } else { format!("Sound {}", k.event) }),
@@ -319,7 +327,7 @@ mod tests {
     use wce_cinematic::scene::ActionKey;
 
     fn unit(actions: Vec<ActionKey>) -> TrackContent {
-        TrackContent::Unit { unit: 1, path: vec![], actions, men: vec![], visible: vec![] }
+        TrackContent::Unit { unit: 1, path: vec![], actions, men: vec![], visible: vec![], mount: vec![] }
     }
 
     #[test]

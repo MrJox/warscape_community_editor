@@ -9,7 +9,8 @@ use wce_vfs::files::Files;
 
 use crate::eval::{SpeedTable, Speeds};
 
-/// The speeds of every `main_units` key whose man entity is known (with the game's schema; empty without one).
+/// The speeds of every `main_units` key whose man entity is known (with the game's schema; empty without one): its mount's for a
+/// unit that rides, and its man's under the key with [`crate::scene::DISMOUNTED`] added.
 pub fn speed_table(files: &dyn Files) -> SpeedTable {
     let Some(schema) = files.game().and_then(wce_foundation::settings::rpfm_schema_path).and_then(|p| Schema::load(&p, None).ok()) else {
         return SpeedTable::new();
@@ -22,15 +23,29 @@ pub fn speed_table(files: &dyn Files) -> SpeedTable {
             Some((r.get("key")?.clone(), s))
         })
         .collect();
-    let man_of: HashMap<String, String> = table_rows(&schema, files, "land_units_tables")
+    // A land unit's man entity, and its mount's when it rides: a mounted unit moves at its mount's speeds, dismounted at its man's.
+    let mount_entity: HashMap<String, String> = table_rows(&schema, files, "mounts_tables")
         .into_iter()
-        .filter_map(|r| Some((r.get("key")?.clone(), r.get("man_entity")?.clone())))
+        .filter_map(|r| Some((r.get("key")?.clone(), r.get("entity")?.clone())))
         .collect();
-    table_rows(&schema, files, "main_units_tables")
+    let land: HashMap<String, (String, Option<String>)> = table_rows(&schema, files, "land_units_tables")
         .into_iter()
         .filter_map(|r| {
-            let man = man_of.get(r.get("land_unit")?)?;
-            Some((r.get("unit")?.clone(), *entities.get(man)?))
+            let mount = r.get("mount").filter(|m| !m.is_empty()).and_then(|m| mount_entity.get(m)).cloned();
+            Some((r.get("key")?.clone(), (r.get("man_entity")?.clone(), mount)))
         })
-        .collect()
+        .collect();
+    let mut table = SpeedTable::new();
+    for r in table_rows(&schema, files, "main_units_tables") {
+        let (Some(unit), Some((man, mount))) = (r.get("unit"), r.get("land_unit").and_then(|l| land.get(l))) else { continue };
+        let Some(&on_foot) = entities.get(man) else { continue };
+        match mount.as_ref().and_then(|m| entities.get(m)) {
+            Some(&riding) => {
+                table.insert(unit.clone(), riding);
+                table.insert(format!("{unit}{}", crate::scene::DISMOUNTED), on_foot);
+            }
+            None => table.insert(unit.clone(), on_foot),
+        }
+    }
+    table
 }

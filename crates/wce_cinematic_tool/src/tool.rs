@@ -423,21 +423,25 @@ impl CinematicTool {
     /// The motions of the transitions of every unit with a path, into the speed table the evaluation reads.
     fn path_motions(&mut self, p: &Project) {
         let Ok(mut d) = self.preview.durations.lock() else { return };
-        let moved: Vec<u32> = p
-            .clips
-            .iter()
-            .flat_map(|c| &c.tracks)
-            .filter_map(|tr| match &tr.content {
-                wce_cinematic::scene::TrackContent::Unit { unit, path, .. } if path.len() > 1 => Some(*unit),
-                _ => None,
-            })
-            .collect();
-        for u in p.units.iter().filter(|u| moved.contains(&u.id)) {
-            for slot in wce_cinematic::path_motion::MOTION_SLOTS {
-                if !self.scene.speeds.has_motion(u.slots_key(), slot)
-                    && let Some(m) = d.motion(u, slot)
-                {
-                    self.scene.speeds.set_motion(u.slots_key(), slot, m);
+        // The units that move, and whether they are ever dismounted (their men's transitions on foot too).
+        let mut moved: Vec<(u32, bool)> = vec![];
+        for tr in p.clips.iter().flat_map(|c| &c.tracks) {
+            if let wce_cinematic::scene::TrackContent::Unit { unit, path, mount, .. } = &tr.content
+                && path.len() > 1
+            {
+                moved.push((*unit, mount.iter().any(|k| !k.mounted)));
+            }
+        }
+        for (u, dismounts) in moved {
+            let Some(u) = p.unit(u) else { continue };
+            let kinds = [(u.slots_key().to_owned(), false), (format!("{}{}", u.slots_key(), wce_cinematic::scene::DISMOUNTED), true)];
+            for (kind, on_foot) in kinds.iter().take(if dismounts { 2 } else { 1 }) {
+                for slot in wce_cinematic::path_motion::MOTION_SLOTS {
+                    if !self.scene.speeds.has_motion(kind, slot)
+                        && let Some(m) = d.motion(u, slot, *on_foot)
+                    {
+                        self.scene.speeds.set_motion(kind, slot, m);
+                    }
                 }
             }
         }
@@ -2238,6 +2242,10 @@ impl Tool for CinematicTool {
         // A path's transitions follow how the units' animations move their men, as they load.
         if let Some(p) = &project {
             self.path_motions(p);
+            if let Some(c) = &self.scene.catalog {
+                let rides = |u: &wce_cinematic::scene::SceneUnit| c.land_units.get(&u.unit).is_some_and(|l| !l.mount.is_empty());
+                self.scene.mountable = p.units.iter().filter(|u| rides(u)).map(|u| u.id).collect();
+            }
         }
         self.scene.timeline_panel(e);
         self.scene.timeline_keys(e);

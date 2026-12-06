@@ -83,6 +83,8 @@ pub struct SceneUi {
     pub slots: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
     /// The units' tables, once the preview has read them: the characters and command groups.
     pub catalog: Option<std::sync::Arc<wce_render::unit_catalog::UnitCatalog>>,
+    /// The scene's units that ride (a land unit with a mount): the ones with a Mounted row.
+    pub mountable: std::collections::HashSet<u32>,
     /// The characters a unit can be, for its picker (built once the catalog is there).
     pub characters: std::sync::Arc<Vec<crate::pickers::Item>>,
     pub filters: Filters,
@@ -457,9 +459,14 @@ impl SceneUi {
                         _ => rig.set_view(t, position, rotation, fov, Interp::Smooth),
                     }
                 }
-                TrackContent::Unit { unit, path, men, visible, .. } => match list {
+                TrackContent::Unit { unit, path, men, visible, mount, .. } => match list {
                     Some("men") => men.push(MenKey { t, men: frame.units.iter().find(|s| s.unit == *unit).map_or(1, |s| s.men) }),
                     Some("visible") => visible.push(VisibleKey { t, visible: true }),
+                    // A new key swaps: dismounts a unit riding there, mounts one on foot.
+                    Some("mount") => {
+                        let riding = frame.units.iter().find(|s| s.unit == *unit).is_none_or(|s| !s.dismounted);
+                        mount.push(MountKey { t, mounted: !riding });
+                    }
                     _ => {
                         let pos = unit_pos(*unit).unwrap_or([0.0, 0.0]);
                         path.push(PathKey { t, position: pos, interp: Interp::Linear, gait: None, no_transition: false });
@@ -522,6 +529,8 @@ impl SceneUi {
         let mut content = track.content.clone();
         let mut changed = false;
         let mut delete = false;
+        // A matched pair's section laid again on where the men are (after the edit, as an edit of its own).
+        let mut refit = None;
         let row_name = crate::keys::lists(&track.content).into_iter().find(|l| l.0 == k.list).map_or(k.list, |l| l.1);
         gui::text(&format!("{}  ·  {row_name}", track.name));
         let n = self.tl.selected.len();
@@ -608,7 +617,7 @@ impl SceneUi {
                 }
                 None => {}
             },
-            TrackContent::Unit { unit, path, actions, men, visible } => match k.list {
+            TrackContent::Unit { unit, path, actions, men, visible, mount } => match k.list {
                 "path" => {
                     if let Some(c) = path.get_mut(k.index) {
                         time_row!(c.t);
@@ -742,6 +751,15 @@ impl SceneUi {
                         if gui::is_item_hovered() {
                             gui::set_tooltip("Where the animation stands in the unit's frame: x and z (metres), a turn (degrees)");
                         }
+                        if self.is_paired(&clip, *unit, c.t) {
+                            gui::same_line();
+                            if gui::small_button(&format!("{}##fitpair", icons::MAGNET)) {
+                                refit = Some((*unit, c.t));
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("Lays this matched pair on where both men are when it starts, so they don't jump");
+                            }
+                        }
                         if !self.lists.matched.is_empty() && gui::button(&format!("{}  Matched combat here...", icons::SWORDS)) {
                             self.matched.open = Some((track.id, c.t));
                         }
@@ -758,6 +776,18 @@ impl SceneUi {
                         if gui::drag_int_range("##men", &mut m, 1.0, 0, 1000, "%d") {
                             c.men = m.max(0) as u32;
                             changed = true;
+                        }
+                    }
+                }
+                "mount" => {
+                    if let Some(c) = mount.get_mut(k.index) {
+                        time_row!(c.t);
+                        gui::row("Mounted");
+                        changed |= gui::checkbox("##mounted", &mut c.mounted);
+                        if gui::is_item_hovered() {
+                            gui::set_tooltip(
+                                "Riding from here (off: dismounted, the men on foot and the mounts gone, as the game swaps them)",
+                            );
                         }
                     }
                 }
@@ -947,6 +977,10 @@ impl SceneUi {
         }
         if delete {
             self.delete_keys(e);
+            return;
+        }
+        if let Some((unit, t)) = refit {
+            self.refit_matched(e, &clip, unit, t);
             return;
         }
         if changed {
@@ -1311,7 +1345,7 @@ pub fn add_track(p: &mut Project, clip: u32, kind: &str, unit: Option<u32>, envi
     let content = match kind {
         "Camera" => TrackContent::Camera(wce_cinematic::camera::CameraRig::default()),
         "Camera Cuts" => TrackContent::Cuts { cuts: vec![] },
-        "Unit" => TrackContent::Unit { unit: unit?, path: vec![], actions: vec![], men: vec![], visible: vec![] },
+        "Unit" => TrackContent::Unit { unit: unit?, path: vec![], actions: vec![], men: vec![], visible: vec![], mount: vec![] },
         "Sound" => TrackContent::Sound { events: vec![] },
         "Music" => TrackContent::Music { cues: vec![] },
         "Subtitles" => TrackContent::Subtitles { lines: vec![] },

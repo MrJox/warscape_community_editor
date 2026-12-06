@@ -84,8 +84,9 @@ const COMMAND_GAP: f32 = 2.0;
 /// The ground: grass, as the weather tool's sample map has it.
 const GROUND: &str = "terrain/textures/battle/default/grass/0_su_diffuse.dds";
 
-/// (unit, faction, slot or run, who: empty for the soldiers, else a character's [`wce_cinematic::scene::SceneUnit::character`]).
-type ModelKey = (String, String, String, String);
+/// (unit, faction, slot or run, who: empty for the soldiers, else a character's [`wce_cinematic::scene::SceneUnit::character`],
+/// dismounted: the mounts gone).
+type ModelKey = (String, String, String, String, bool);
 
 /// Who a model key's figure is.
 fn who_of(character: &str) -> Who {
@@ -154,10 +155,45 @@ impl Durations {
         d
     }
 
-    /// How a unit's animation moves its man over the ground (a path's transitions follow it): None while its men load, or when it
-    /// hasn't the animation.
-    pub fn motion(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<wce_cinematic::path_motion::Motion> {
-        let key = (unit.slots_key().to_owned(), slot.to_owned());
+    /// Where a unit's animation has its man's root at clip time `t`, as made ([`UnitModel::slot_root`]): None while its men load, or
+    /// when it hasn't the animation.
+    pub fn root(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str, t: f32) -> Option<[f32; 3]> {
+        let vfs = self.vfs.clone()?;
+        let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
+        let read = |p: &str| vfs.read(p).ok();
+        let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
+        let played = if slot.starts_with(wce_cinematic::scene::FILE_SLOT) {
+            Some(slot.to_owned())
+        } else {
+            wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some()).first().map(|s| (*s).to_owned())
+        };
+        m.slot_root(&read, &played?, t)
+    }
+
+    /// Who a unit's men are, for the matched pairs they can play: riders (mounted), animals (on an animal's skeleton: the game's
+    /// animal pairs are its war dogs') or men on foot. None while its men load.
+    pub fn fighter(&self, unit: &wce_cinematic::scene::SceneUnit) -> Option<wce_cinematic::matched::Fighter> {
+        use wce_cinematic::matched::Fighter;
+        let m = self.models.get(&(unit.unit.clone(), unit.character.clone()))?;
+        Some(if m.mount.is_some() {
+            Fighter::Rider
+        } else if ANIMAL_SKELETONS.iter().any(|a| m.man.set.skeleton.contains(a)) {
+            Fighter::Animal
+        } else {
+            Fighter::Man
+        })
+    }
+
+    /// How a unit's animation moves its man over the ground (a path's transitions follow it), riding or `on_foot` (dismounted): None
+    /// while its men load, or when it hasn't the animation.
+    pub fn motion(
+        &mut self,
+        unit: &wce_cinematic::scene::SceneUnit,
+        slot: &str,
+        on_foot: bool,
+    ) -> Option<wce_cinematic::path_motion::Motion> {
+        let kind = if on_foot { format!("{}{}", unit.slots_key(), wce_cinematic::scene::DISMOUNTED) } else { unit.slots_key().to_owned() };
+        let key = (kind, slot.to_owned());
         if let Some(m) = self.motions.get(&key) {
             return m.clone();
         }
@@ -165,7 +201,7 @@ impl Durations {
         let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
         let read = |p: &str| vfs.read(p).ok();
         let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
-        let played = wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some()).first().map(|s| (*s).to_owned());
+        let played = wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some() && !on_foot).first().map(|s| (*s).to_owned());
         let motion = played
             .and_then(|s| m.slot_motion(&read, &s, MOTION_SAMPLES))
             .map(|(duration, track, turn)| wce_cinematic::path_motion::Motion { duration, track, turn });
@@ -173,6 +209,9 @@ impl Durations {
         motion
     }
 }
+
+/// Skeletons of animals that fight on their own (Attila's: `bandogge_mastiff`, `wolf01_s13`, `boar`, `lion`).
+const ANIMAL_SKELETONS: [&str; 5] = ["mastiff", "dog", "wolf", "boar", "lion"];
 
 /// Points of an animation's root over its length, for a path to follow it.
 const MOTION_SAMPLES: usize = 32;
@@ -261,7 +300,11 @@ impl Preview {
                         let mounted = m[0].mount.is_some();
                         let known = if matches!(who_of(&key.3), Who::Personality(_)) { key.3.clone() } else { key.0.clone() };
                         if let Ok(mut d) = self.durations.lock() {
-                            d.models.entry((key.0.clone(), key.3.clone())).or_insert_with(|| m[0].clone());
+                            // A rider's model kept over his dismounted one: it knows both.
+                            let k = (key.0.clone(), key.3.clone());
+                            if d.models.get(&k).is_none_or(|old| old.mount.is_none() && mounted) {
+                                d.models.insert(k, m[0].clone());
+                            }
                         }
                         self.slots.entry(known).or_insert_with(|| {
                             Arc::new(m[0].slots().into_iter().filter(|s| !mounted || s.starts_with("RIDER_")).map(str::to_owned).collect())
@@ -291,6 +334,9 @@ impl Preview {
             let models: Result<Vec<UnitModel>, String> = (0..count)
                 .map(|v| {
                     let mut m = UnitModel::load_as(&read, &catalog, &k.0, &k.1, &who, seed.wrapping_add(v))?;
+                    if k.4 {
+                        m.dismount(&read);
+                    }
                     // The key's slot, or one of its family's variants a soldier (the men take the soldiers in turn: not in step); a slot
                     // the unit's animations don't have keeps its standing pose. A rider plays his own (`RIDER_`) slots; the horse follows.
                     let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
@@ -464,8 +510,8 @@ impl Preview {
 
                 let place = translation(Float3::new(s.position[0] / units, 0.0, s.position[1] / units)) * rotation_y(s.facing);
                 for (g, (who, at)) in groups.into_iter().enumerate() {
-                    let key: ModelKey = (u.unit.clone(), faction.clone(), slot.clone(), who.clone());
-                    let stand: ModelKey = (u.unit.clone(), faction.clone(), "STAND".into(), who);
+                    let key: ModelKey = (u.unit.clone(), faction.clone(), slot.clone(), who.clone(), s.dismounted);
+                    let stand: ModelKey = (u.unit.clone(), faction.clone(), "STAND".into(), who, s.dismounted);
                     let models = match self.models.get(&key).or_else(|| self.models.get(&stand)) {
                         Some(m) => m.clone(),
                         None => {

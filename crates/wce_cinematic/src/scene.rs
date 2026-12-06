@@ -195,6 +195,9 @@ pub enum TrackContent {
         actions: Vec<ActionKey>,
         men: Vec<MenKey>,
         visible: Vec<VisibleKey>,
+        /// Mounted or dismounted from each key on (a mounted unit's men without their mounts, on foot); none: mounted.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mount: Vec<MountKey>,
     },
     Sound {
         events: Vec<SoundEvent>,
@@ -359,9 +362,16 @@ pub fn rider_slots(slot: &str) -> Vec<String> {
 }
 
 /// What a key's slot plays among a man's slots: [`slot_variants`] of the slot, or for a rider of the first of [`rider_slots`] he has.
+/// A man on foot (a rider dismounted too) plays a rider's slot's own: `RIDER_CELEBRATE_1` as `CELEBRATE_1`, the gaits as his.
 pub fn resolve_slot<'a>(slot: &str, own: &'a [String], mounted: bool) -> Vec<&'a str> {
     if !mounted {
-        return slot_variants(slot, own);
+        let on_foot = match slot.strip_prefix("RIDER_") {
+            Some("CANTER" | "TROT") => "RUN",
+            Some("GALLOP") => "CHARGE",
+            Some(s) => s,
+            None => slot,
+        };
+        return slot_variants(on_foot, own);
     }
     rider_slots(slot).iter().map(|s| slot_variants(s, own)).find(|v| !v.is_empty()).unwrap_or_default()
 }
@@ -390,6 +400,9 @@ mod slot_tests {
         assert_eq!(resolve_slot("CELEBRATE", &own, true), ["RIDER_CELEBRATE_1", "RIDER_CELEBRATE_2"]);
         assert_eq!(resolve_slot("RUN", &own, false), ["RUN_1"]);
         assert!(resolve_slot("CHARGE", &own, true).is_empty());
+        // Dismounted: a rider's slot as on foot.
+        assert_eq!(resolve_slot("RIDER_CANTER", &own, false), ["RUN_1"]);
+        assert_eq!(resolve_slot("RIDER_CELEBRATE_1", &own, false), ["CELEBRATE_1"]);
     }
 
     #[test]
@@ -416,6 +429,16 @@ pub struct VisibleKey {
     pub t: f64,
     pub visible: bool,
 }
+
+/// From `t` on, a mounted unit rides (else it is dismounted: its men on foot, the mounts gone, as the game swaps them).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MountKey {
+    pub t: f64,
+    pub mounted: bool,
+}
+
+/// Added to a unit's key for its dismounted men: their speeds (the man's entity's) and their path's transitions (on foot).
+pub const DISMOUNTED: &str = "#dismounted";
 
 /// A Wwise event played at `t`, in the world when it has a position.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -720,11 +743,12 @@ impl TrackContent {
         match self {
             TrackContent::Camera(rig) => rig.normalize(),
             TrackContent::Cuts { cuts } => by(cuts, |k| k.t),
-            TrackContent::Unit { path, actions, men, visible, .. } => {
+            TrackContent::Unit { path, actions, men, visible, mount, .. } => {
                 by(path, |k| k.t);
                 by(actions, |k| k.t);
                 by(men, |k| k.t);
                 by(visible, |k| k.t);
+                by(mount, |k| k.t);
             }
             TrackContent::Sound { events } => by(events, |k| k.t),
             TrackContent::Music { cues } => by(cues, |k| k.t),

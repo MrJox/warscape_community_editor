@@ -42,7 +42,7 @@ pub struct GameLists {
     pub music_events: Vec<Item>,
     /// The game's music moods (`music_set_*` events), by group.
     pub moods: Vec<wce_cinematic::music::Mood>,
-    /// The game's matched-combat pairs men on foot play.
+    /// The game's matched-combat pairs: men on foot, riders and animals.
     pub matched: Vec<wce_cinematic::matched::MatchedPair>,
 }
 
@@ -212,7 +212,6 @@ impl GameLists {
         let mut g = Self::default();
         if let Ok(bytes) = files.read(wce_cinematic::matched::MATCHED_COMBAT_FILE) {
             g.matched = wce_cinematic::matched::parse(&String::from_utf8_lossy(&bytes));
-            g.matched.retain(wce_cinematic::matched::MatchedPair::on_foot);
         }
         let schema = files.game().and_then(wce_foundation::settings::rpfm_schema_path).and_then(|p| Schema::load(&p, None).ok());
         if let Some(schema) = &schema {
