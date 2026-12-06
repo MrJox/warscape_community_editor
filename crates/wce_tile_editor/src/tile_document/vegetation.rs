@@ -388,11 +388,13 @@ impl Tile {
         // A combined project's variation as its own scene (the others' polygons and trees are not its).
         let scene = self.project.variation_scene()?;
         let seeds = vegetation::seeds(&scene).ok_or("tile.ted has no <Vegetation> seeds")?;
-        let inputs = vegetation::tile_inputs(&self.project)?;
-        let statics = vegetation::static_trees(&scene, &inputs);
+        // The tile's parts copied here; made into the generator's inputs on the job's thread.
+        let source = vegetation::tile_input_source(&self.project)?;
+        let statics = vegetation::static_trees_for(&scene, source.exclusions());
         let files = self.files.clone();
         let label = name.to_owned();
         Ok(Job::start(name.to_owned(), move || {
+            let inputs = source.build()?;
             let exists = |p: &str| files.as_deref().is_none_or(|f| f.exists(&p.replace('\\', "/").to_lowercase()));
             let start = std::time::Instant::now();
             let generated = vegetation::tree_list(&inputs, &params, category, seeds, &statics, &exists);
@@ -613,30 +615,53 @@ impl Tile {
         let unit = self.unit() as f32;
         let extent = self.project.extent_z() as f32;
         let mut added = 0;
-        let water = self.water_mask();
-        for (k, t) in trees.iter().enumerate() {
-            let z = extent - t.z;
-            if is_static(t.x, z) {
-                continue;
-            }
+        let water = {
+            wce_foundation::wce_prof!("trees.water_mask");
+            self.water_mask()
+        };
+        // Each tree's ground on the pool (kept or not, its height and the ground's tilt: a whole list's took 40 ms of a frame after a
+        // stroke); its entity in order after.
+        use rayon::prelude::*;
+        let p = &self.project;
+        let u = self.unit();
+        let has_height = p.has_height();
+        let ground = trees
+            .par_iter()
+            .map(|t| {
+                let z = extent - t.z;
+                // Not on a road: a tile's packed list was made before it, and the blend map alone need not rule its trees out (as grass).
+                if is_static(t.x, z) || super::roads::road_at_in(p, f64::from(t.x), f64::from(z)) || water.under(t.x, z) {
+                    return None;
+                }
 
-            // Not on a road: a tile's packed list was made before it, and the blend map alone need not rule its trees out (as grass).
-            if self.road_at(f64::from(t.x), f64::from(z)) || water.under(t.x, z) {
-                continue;
-            }
-
-            let y = if t.freeform || !self.project.has_height() {
-                t.y / unit
-            } else {
-                (self.project.height_at(f64::from(t.x), f64::from(z)) / self.unit()) as f32
-            };
-            let at = translation(Float3::new(t.x, y, z));
-            let turn = rotation_y(-t.yaw) * scaling(t.scale / unit);
-            let w = at * self.terrain_tilt(t.x, z) * turn;
-            let seed = ((k as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0;
-            let [p5, p6, p7] = untilted_rows(&(at * turn));
-            let mi = MeshInstance { model: t.model.clone(), lod: true, p4: [seed, 1.0, 0.0, 1000.0], p5, p6, p7, ..Default::default() };
-            let e = scene.add(layer, w, Payload::MeshInstance(mi), self.source(TERRAIN));
+                let h = |x: f32, z: f32| (p.height_at(f64::from(x), f64::from(z)) / u) as f32;
+                let y = if t.freeform || !has_height { t.y / unit } else { h(t.x, z) };
+                let tilted = if has_height {
+                    tilt(h(t.x - 0.5, z) - h(t.x + 0.5, z), h(t.x, z - 0.5) - h(t.x, z + 0.5))
+                } else {
+                    Float4x4::IDENTITY
+                };
+                Some((z, y, tilted))
+            })
+            .collect::<Vec<_>>();
+        // Their matrices on the pool too; the entities in order.
+        let placed = trees
+            .par_iter()
+            .enumerate()
+            .zip(ground)
+            .filter_map(|((k, t), g)| {
+                let (z, y, tilted) = g?;
+                let at = translation(Float3::new(t.x, y, z));
+                let turn = rotation_y(-t.yaw) * scaling(t.scale / unit);
+                let seed = ((k as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0;
+                Some((k, at * tilted * turn, seed, untilted_rows(&(at * turn))))
+            })
+            .collect::<Vec<_>>();
+        let source = self.source(TERRAIN);
+        for (k, w, seed, [p5, p6, p7]) in placed {
+            let mi =
+                MeshInstance { model: trees[k].model.clone(), lod: true, p4: [seed, 1.0, 0.0, 1000.0], p5, p6, p7, ..Default::default() };
+            let e = scene.add(layer, w, Payload::MeshInstance(mi), source);
             if let Some(en) = scene.find_mut(e) {
                 en.locked = true;
             }

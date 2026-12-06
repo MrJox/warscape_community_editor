@@ -125,8 +125,13 @@ impl Tile {
         let path = vegetation::grass_params_path(&self.project).ok_or("no Assembly Kit max_grass.xml")?;
         let params = GrassParams::load(&path)?;
         let seed = vegetation::grass_seed(&*self.project.variation_scene()?).ok_or("tile.ted has no <Grass> seed")?;
-        let inputs = vegetation::tile_inputs(&self.project)?;
+        // The tile's parts copied here; made into the generator's inputs on the job's thread.
+        let source = {
+            wce_foundation::wce_prof!("grass.start.inputs");
+            vegetation::tile_input_source(&self.project)?
+        };
         Ok(super::vegetation::Job::start("grass".to_owned(), move || {
+            let inputs = source.build()?;
             let start = std::time::Instant::now();
             let items = generate_grass(&inputs, &params, seed);
             log::info(format!("grass: {} patches generated in {:.2} s", items.len(), start.elapsed().as_secs_f32()));
@@ -277,6 +282,7 @@ impl Tile {
 
         // Grass being generated: the patches drawn stay until it is done.
         if !published && want && self.grass.list.is_none() {
+            wce_foundation::wce_prof!("grass.list");
             let _ = self.grass_list();
             if self.grass.job.is_some() {
                 return;
@@ -284,11 +290,17 @@ impl Tile {
         }
 
         if !published {
+            wce_foundation::wce_prof!("grass.remove");
             scene.remove_range(self.grass.entities.clone());
         }
 
         let first = scene.next_id();
-        let added = if want { self.add_grass(scene, layer) } else { 0 };
+        let added = if want {
+            wce_foundation::wce_prof!("grass.add");
+            self.add_grass(scene, layer)
+        } else {
+            0
+        };
         self.grass.entities = first..first + added as EntityId;
         self.grass.shown = Some(want);
     }
@@ -303,7 +315,10 @@ impl Tile {
         let unit = self.unit() as f32;
         let extent = self.project.extent_z() as f32;
         let mut added = 0;
-        let water = self.water_mask();
+        let water = {
+            wce_foundation::wce_prof!("grass.water_mask");
+            self.water_mask()
+        };
         let mut wet = 0usize;
         for (key, patches) in list.iter() {
             // The game skips a key whose model it can't find too (settlement_2 has none in any climate).
@@ -313,38 +328,63 @@ impl Tile {
             };
 
             let half = self.grass_model_size(&model).unwrap_or(0.0).max(MIN_SPAN) * 0.5;
-            let height = |x: f32, z: f32| self.project.height_at(f64::from(x), f64::from(z)) as f32;
+            let p = &self.project;
+            let height = |x: f32, z: f32| p.height_at(f64::from(x), f64::from(z)) as f32;
             let min_ny = ANGLE_CULL.cos();
+
+            // Each patch's ground on the pool (its heights and slope, the road and water under it: a whole tile's took 200 ms of a frame
+            // after every stroke); in order after, as the yaws follow one another over the patches kept.
+            use rayon::prelude::*;
+            let ground_scope =
+                wce_foundation::profile::Scope::new(GRASS_GROUND.get_or_init(|| wce_foundation::profile::slot("grass.ground")));
+            let ground = patches
+                .par_iter()
+                .map(|&(x, lz)| {
+                    // The slope over the patch (height drop per metre along x and z).
+                    let z = extent - lz;
+
+                    // Not through a road: a tile's packed list was made before it, and the blend map alone need not rule a texture out.
+                    if super::roads::road_at_in(p, f64::from(x), f64::from(z)) {
+                        return PatchGround::Off;
+                    }
+
+                    if water.under(x, z) {
+                        return PatchGround::Wet;
+                    }
+
+                    let sx = (height(x - half, z) - height(x + half, z)) / (2.0 * half);
+                    let sz = (height(x, z - half) - height(x, z + half)) / (2.0 * half);
+                    if 1.0 / (sx * sx + 1.0 + sz * sz).sqrt() <= min_ny {
+                        return PatchGround::Off;
+                    }
+
+                    PatchGround::On(x, z, sx, sz, height(x, z))
+                })
+                .collect::<Vec<_>>();
+            drop(ground_scope);
+            // The yaws in order over the patches kept (each the next of the sequence), the matrices on the pool.
             let mut rand = SEED;
-            let mut instances = Vec::with_capacity(patches.len());
-            for &(x, lz) in patches {
-                // The slope over the patch (height drop per metre along x and z).
-                let z = extent - lz;
-
-                // Not through a road: a tile's packed list was made before it, and the blend map alone need not rule a texture out.
-                if self.road_at(f64::from(x), f64::from(z)) {
-                    continue;
+            let mut kept = Vec::with_capacity(ground.len());
+            for g in ground {
+                match g {
+                    PatchGround::On(x, z, sx, sz, h) => {
+                        rand = rand.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
+                        kept.push((x, z, sx, sz, h, (rand >> 16) as f32 * YAW_STEP));
+                    }
+                    PatchGround::Wet => wet += 1,
+                    PatchGround::Off => {}
                 }
-
-                if water.under(x, z) {
-                    wet += 1;
-                    continue;
-                }
-
-                let sx = (height(x - half, z) - height(x + half, z)) / (2.0 * half);
-                let sz = (height(x, z - half) - height(x, z + half)) / (2.0 * half);
-                if 1.0 / (sx * sx + 1.0 + sz * sz).sqrt() <= min_ny {
-                    continue;
-                }
-
-                rand = rand.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
-                let yaw = (rand >> 16) as f32 * YAW_STEP;
-                let y = height(x, z) / unit;
-                let w = translation(Float3::new(x, y, z)) * tilt(sx / unit, sz / unit) * rotation_y(-yaw) * scaling(1.0 / unit);
-                let r = |i: usize| [w.m[i][0], w.m[i][1], w.m[i][2], w.m[i][3]];
-                let (a, b, c) = (r(0), r(1), r(2));
-                instances.push([a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]]);
             }
+
+            let instances = kept
+                .par_iter()
+                .map(|&(x, z, sx, sz, h, yaw)| {
+                    let w = translation(Float3::new(x, h / unit, z)) * tilt(sx / unit, sz / unit) * rotation_y(-yaw) * scaling(1.0 / unit);
+                    let r = |i: usize| [w.m[i][0], w.m[i][1], w.m[i][2], w.m[i][3]];
+                    let (a, b, c) = (r(0), r(1), r(2));
+                    [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]]
+                })
+                .collect::<Vec<_>>();
 
             let e = scene.add(
                 layer,
@@ -365,6 +405,15 @@ impl Tile {
 
         added
     }
+}
+
+static GRASS_GROUND: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
+
+/// A grass patch's ground ([`Tile::add_grass`]): kept (x, z, its slope along x and z, its height), under water, or left out.
+enum PatchGround {
+    On(f32, f32, f32, f32, f32),
+    Wet,
+    Off,
 }
 
 /// An older grass list's patches per key (their x and z).

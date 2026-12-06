@@ -94,6 +94,10 @@ fn detail_kept(road: &Road, n: u64, index: usize, part: &wce_tile::road_pieces::
 /// A road type's pieces, read: each one's name, what it reads as, its prefab's key and contents.
 type Pieces = Vec<(&'static str, Piece, String, Vec<u8>)>;
 
+/// How far a road layer's height may move and be the same (metres): a stroke anywhere refits the height map's range, and every
+/// road's heights move by a hair.
+const ROAD_HEIGHT_SAME: f32 = 0.01;
+
 /// The owner of a road's layers: of a variation of a combined project (`variation`), or of the project's one.
 fn owner_of(id: u32, variation: Option<&str>, signature: u64) -> String {
     match variation {
@@ -337,19 +341,6 @@ impl Tile {
 
         let pieces = pieces.iter().map(|(k, n)| format!("{k} x{n}")).collect::<Vec<_>>().join(", ");
         format!("{} instances, road layers {owned:?}, pieces: {pieces}; {bridge} bridge pieces: {}", self.road_items.len(), list.join("; "))
-    }
-
-    /// Whether a road is at a place (world units), by its ground type layer.
-    pub(super) fn road_at(&self, x: f64, z: f64) -> bool {
-        let p = &self.project;
-        let Some(s) = p.layers.as_ref().and_then(|l| l.ground.as_ref()) else { return false };
-        let Some(f) = p.ground.as_ref() else { return false };
-        let border = p.border_m();
-        let (u, v) = (
-            (x + border) * f64::from(f.width()) / (p.extent_x() + 2.0 * border),
-            (z + border) * f64::from(f.height()) / (p.extent_z() + 2.0 * border),
-        );
-        u >= 0.0 && v >= 0.0 && s.owned_at("road:", u as u32, v as u32, |px| px[3] == 0)
     }
 
     /// An id for a new road.
@@ -689,20 +680,47 @@ impl Tile {
             return;
         }
 
-        // What changed of each map: where the roads' layers that changed were and are (a layer's owner has its inputs' signature: one
-        // on both sides is the same; every road's extent made a stroke anywhere lay every wall again).
-        fn roads_rect<K: wce_tile::terrain_layers::Kind>(old: &Stack<K>, new: &Stack<K>) -> Option<[u32; 4]> {
-            let kept = |l: &wce_tile::terrain_layers::Layer<K::Sample>, other: &Stack<K>| other.layers.iter().any(|o| o.owner == l.owner);
-            old.layers
-                .iter()
-                .filter(|l| !kept(l, new))
-                .chain(new.layers.iter().filter(|l| !kept(l, old)))
-                .filter(|l| l.owner.starts_with("road:"))
-                .filter_map(|l| l.extent())
-                .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+        // What changed of each map: where the roads' layers that changed were and are; a layer on both sides the same (`same_as`: its
+        // owner and samples, not its id, new each time; the owner's signature is the road's own inputs, not the ground under it, which a
+        // stroke there changes) is not
+        // (every road's extent made a stroke anywhere lay every wall again).
+        // A road's layer on both sides (by its owner) adds where its samples differ beyond `close` (the heights: a centimetre; a stroke
+        // anywhere moves the height map's range, and every road's heights by a hair); one on one side only, its extent.
+        fn roads_rect<K: wce_tile::terrain_layers::Kind>(
+            old: &Stack<K>,
+            new: &Stack<K>,
+            close: &dyn Fn(K::Sample, K::Sample) -> bool,
+        ) -> Option<[u32; 4]> {
+            let union = |a: Option<[u32; 4]>, b: Option<[u32; 4]>| match (a, b) {
+                (Some(a), Some(b)) => Some([a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+                (a, b) => a.or(b),
+            };
+            let road = |l: &&wce_tile::terrain_layers::Layer<K::Sample>| l.owner.starts_with("road:");
+            let mut out = None;
+            for l in new.layers.iter().filter(road) {
+                let part = match old.layers.iter().find(|o| o.owner == l.owner) {
+                    Some(o) if o.same_as(l) => None,
+                    Some(o) if o.visible == l.visible && o.opacity == l.opacity && o.replace == l.replace => {
+                        l.differs_from(o, K::CHANNELS, close)
+                    }
+                    Some(o) => union(o.extent(), l.extent()),
+                    None => l.extent(),
+                };
+                out = union(out, part);
+            }
+
+            for o in old.layers.iter().filter(road).filter(|o| !new.layers.iter().any(|l| l.owner == o.owner)) {
+                out = union(out, o.extent());
+            }
+
+            out
         }
 
-        let rects = (roads_rect(h0, &height), roads_rect(b0, &blend), roads_rect(g0, &ground));
+        let rects = (
+            roads_rect(h0, &height, &|a: f32, b: f32| (a - b).abs() <= ROAD_HEIGHT_SAME),
+            roads_rect(b0, &blend, &|a, b| a == b),
+            roads_rect(g0, &ground, &|a, b| a == b),
+        );
         // The maps the roads changed are saved with the tile: the compile and the game read them, not the layers (user 2026-11-08: a
         // launch after the roads were made again had the old terrain, its height map not written).
         p.height_dirty |= rects.0.is_some();
@@ -736,7 +754,10 @@ impl Tile {
             s.remember();
         }
 
-        self.road_items_stale = true;
+        // Nothing the roads lay changed (a stroke away from every road made them again, the same): their items, the grass and the trees
+        // stay (they were all made again, a second's freeze after any stroke).
+        let changed = rects.0.is_some() || rects.1.is_some() || rects.2.is_some();
+        self.road_items_stale |= changed;
         self.roads_stale = false;
         self.roads_due = false;
         // What the roads changed of the heights: the polygons and walls over it follow (not every one of the tile: a stroke anywhere made
@@ -749,8 +770,10 @@ impl Tile {
 
         // Grass and trees stand by the blend map and on the heights, and neither is what it was: a generated list is made again from them,
         // a packed one leaves out what stands on a road (`add_list_trees`), as grass does (user 2026-11-08: the grass followed, the trees not).
-        self.reload_grass();
-        self.reload_tree_list();
+        if changed {
+            self.reload_grass();
+            self.reload_tree_list();
+        }
     }
 
     /// Starts making the instances along the roads off the editor's thread (`road_items`), with what they need taken now: the roads, the
@@ -2151,4 +2174,16 @@ mod tests {
         assert!((2.6..3.4).contains(&ratio), "3 to 1: {count:?}");
         assert!(weighted(&[&0.0f64, &0.0], |w| *w, 1).is_some(), "all nothing: the first");
     }
+}
+
+/// Whether a road is at a place of a project (world units), by its ground type layer; the project alone, for threads.
+pub(super) fn road_at_in(p: &wce_tile::tile_project::TileProject, x: f64, z: f64) -> bool {
+    let Some(s) = p.layers.as_ref().and_then(|l| l.ground.as_ref()) else { return false };
+    let Some(f) = p.ground.as_ref() else { return false };
+    let border = p.border_m();
+    let (u, v) = (
+        (x + border) * f64::from(f.width()) / (p.extent_x() + 2.0 * border),
+        (z + border) * f64::from(f.height()) / (p.extent_z() + 2.0 * border),
+    );
+    u >= 0.0 && v >= 0.0 && s.owned_at("road:", u as u32, v as u32, |px| px[3] == 0)
 }
