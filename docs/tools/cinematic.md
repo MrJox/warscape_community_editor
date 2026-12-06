@@ -21,7 +21,8 @@ officer, standard bearer, musician or a general's uniform, on the unit's mount) 
 the sample scenes shipped beside the program (a `samples/cinematic` folder there or above it: a checkout's `target/release` finds the
 repository's), marked; a sample opened is copied into the projects folder first, the shipped one left as it is. Every open from a menu
 or a panel happens at the next frame (opening inside the menu broke ImGui's draw list: a crash). File > Export > Historical battle
-pack, Movie (the game's movie pack, a PNG sequence and WAV, MP4 or ProRes through the user's ffmpeg; whole or a file a shot, with
-handles). **Cinematic > Launch in game** (as Tile > Launch in game; also the viewport's launch chip: the battle's pack as the launch
+pack, and Video (a window: MP4 as H.264 or H.265 with a quality preset or a bitrate, through an ffmpeg found, picked or downloaded from
+BtbN's builds; or the game's ca_vp8 as a movie pack or as loose `.ca_vp8` + `.wem` files; size, frame rate, sound, burned-in subtitles
+in the game's font, whole or a file a shot with handles). **Cinematic > Launch in game** (as Tile > Launch in game; also the viewport's launch chip: the battle's pack as the launch
 pack, the game started from the battle's own XML with the editor's mods, the pack removed when the game exits). Keys: Delete, Ctrl+D,
 Space, R / Shift+R, Escape (Settings > Shortcuts). Gate: `scripts/cinematic_check.sh`.

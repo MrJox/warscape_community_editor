@@ -8,6 +8,7 @@
 
 pub mod art;
 pub mod changelog;
+pub mod ffmpeg;
 pub mod schemas;
 
 use std::fs::File;

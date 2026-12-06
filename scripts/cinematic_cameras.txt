@@ -1,6 +1,6 @@
 # The Cinematic tool's cameras, shots and clip export (docs/plans/cinematic.md, user round 17), run by scripts/cinematic_check.sh
 # twice in throw-away settings and projects folders: the sample's units' own animations, its two cameras and the Camera Cuts
-# between them, a new camera from the view and a cut to it, and the clip exported a PNG folder a shot with handles.
+# between them, a new camera from the view and a cut to it, and the clip exported a ca_vp8 file a shot with handles.
 tool cinematic
 layout reset
 frames 2
@@ -25,7 +25,7 @@ frames 2
 camera_cut 23 10.5
 assert_live_camera 11 23
 assert_live_camera 10 13
-# The clip a PNG folder a shot (4 shots), 3 handle frames each side.
-scene_export_clip png "%CLIPS%/sample.png" 160 90 shots 3
+# The clip a ca_vp8 file a shot (4 shots), 3 handle frames each side, each with its sound as a .wem.
+scene_export_video ca_vp8 "%CLIPS%/sample.ca_vp8" 160 90 shots 3
 frames 5
 quit
