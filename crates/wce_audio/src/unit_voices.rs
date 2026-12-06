@@ -7,6 +7,10 @@
 //! its family (`land_units.category`: cavalry, elephants and chariots are mounted, the rest on foot); its selection lines are
 //! `land_units.selection_vo`, `selected_vo_secondary` and `selected_vo_tertiary`, values of `VO_battle_order`. A new line for a
 //! unit is a new `VO_battle_order` value under every actor of its culture and family, and the unit's `selection_vo` set to it.
+//!
+//! Thrones of Britannia has no such switches: its order and selection lines are dialogue events (bank `battle_vo_orders`) deciding
+//! on `vo_subculture` (`main_units.voiceover`), `vo_actor` and `vo_battle_unit_selection` (the values `land_units.selection_vo`...
+//! name) or `vo_unit_type`. [`cultures`] finds none there; a new selection line is [`EditSet::add_selection_line`].
 
 use wce_audio_format::bank::HircObject;
 use wce_audio_format::fnv;
@@ -14,7 +18,11 @@ use wce_audio_format::hirc::{Object, SwitchChildParams};
 
 use crate::edit::EditSet;
 use crate::library::SoundLibrary;
+use crate::recipes::{culture_lines, dialogue_events_on, group_values};
 use crate::{AudioError, Result};
+
+/// The group Thrones' selection lines are values of (`land_units.selection_vo`, `selected_vo_secondary`, `selected_vo_tertiary`).
+pub const SELECTION_GROUP: &str = "vo_battle_unit_selection";
 
 /// The event playing every order line.
 pub const ORDERS_EVENT: &str = "battle_order_vo_play";
@@ -176,5 +184,60 @@ impl EditSet {
         }
         self.names.insert(value, name.to_owned());
         Ok(value)
+    }
+}
+
+impl EditSet {
+    /// A new selection line in a game whose lines are dialogue events (Thrones of Britannia): a new [`SELECTION_GROUP`] value
+    /// named `name`, `like`'s branch copied in every dialogue event deciding on the group (under every subculture and actor that has
+    /// `like`), each copy playing one take of `wem` (one loose file shared by all). Returns (the value's ID, the lines made). The
+    /// unit's `land_units.selection_vo` set to `name` then selects it.
+    ///
+    /// # Errors
+    ///
+    /// When the name is not a valid key, or no event has lines for `like` and none for the name yet.
+    pub fn add_selection_line(&mut self, lib: &SoundLibrary, name: &str, like: u32, wem: &[u8]) -> Result<(u32, usize)> {
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(AudioError::Invalid(format!("\"{name}\": letters, digits and _ only")));
+        }
+        let (group, value) = (fnv::id(SELECTION_GROUP), fnv::id(name));
+        let media = self.new_id(lib, value);
+        let mut lines = 0;
+        for event in dialogue_events_on(lib, group) {
+            let values = group_values(self, lib, event, group);
+            if !values.contains(&like) || values.contains(&value) {
+                continue;
+            }
+            self.add_dialogue_value(lib, event, group, like, value)?;
+            for (_, line) in culture_lines(self, lib, event, group, value) {
+                self.single_take(lib, line, media)?;
+                lines += 1;
+            }
+        }
+        if lines == 0 {
+            return Err(AudioError::Invalid(format!("no voice event has lines for {} that {name} lacks", lib.label(like, 0))));
+        }
+        self.loose.insert(lib.wem_path(media), wem.to_vec());
+        self.names.insert(value, name.to_owned());
+        Ok((value, lines))
+    }
+
+    /// Makes a line (a random container of takes, or a sound) play one take streaming `media`.
+    fn single_take(&mut self, lib: &SoundLibrary, line: u32, media: u32) -> Result<()> {
+        let take = match self.object(lib, line) {
+            Some(Object::RandomSequence(r)) => {
+                let mut sounds = r.children.iter().copied().filter(|c| matches!(self.object(lib, *c), Some(Object::Sound(_))));
+                let keep = sounds.next().ok_or_else(|| AudioError::Invalid(format!("#{line} has no take")))?;
+                for other in sounds.collect::<Vec<_>>() {
+                    self.remove_variation(lib, line, other)?;
+                }
+                keep
+            }
+            Some(Object::Sound(_)) => line,
+            _ => return Err(AudioError::Invalid(format!("#{line} is neither a container nor a sound"))),
+        };
+        let Some(Object::Sound(mut sound)) = self.object(lib, take) else { unreachable!("a sound, found above") };
+        sound.source.stream_loose(media);
+        self.put_object(lib, take, &Object::Sound(sound))
     }
 }

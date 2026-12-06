@@ -195,11 +195,13 @@ if [ -n "${WCE_ROME2:-}" ]; then
 fi
 
 # ---- Thrones of Britannia gates (docs/plans/audio_thrones.md): its v126 banks typed and written back byte for byte, every WEM decoded,
-# the edits on its banks
+# the edits, music and recipes on its banks and game data
 if [ -n "${WCE_THRONES:-}" ]; then
     run thrones_audio_formats ex_thrones wce_audio_format audio_formats_check "$WCE_THRONES"
     run thrones_audio_decode ex_thrones wce_audio audio_decode_check "$WCE_THRONES"
     run thrones_audio_edit ex_thrones wce_audio audio_edit_check "$WCE_THRONES"
+    run thrones_audio_music ex_thrones wce_audio audio_music_check "$WCE_THRONES"
+    run thrones_audio_recipes ex_thrones wce_audio audio_recipes_check "$WCE_THRONES"
 fi
 
 # ---- render gates (fixed camera and inputs; see docs/baseline.md for what is deterministic; the pixel regression is scripts/shots.sh)

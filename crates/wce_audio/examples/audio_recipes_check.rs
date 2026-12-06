@@ -83,16 +83,19 @@ fn main() {
             _ => false,
         };
         placed.then_some(())?;
-        decode_wem(edits.loose.get(&format!("audio/{}.wem", s.source.source_id))?).ok()
+        decode_wem(edits.loose.get(&lib.wem_path(s.source.source_id))?).ok()
     })();
     println!("3. a new sound on row {row}: frame -> row -> wce_test_footstep -> sound placed -> media decodes: {}", chain.is_some());
     if chain.is_none() {
         failures.push("animation frame, new sound");
     }
 
-    // 4. A culture's lines.
-    let culture = fnv::id("vo_battle_subculture");
-    let roman = fnv::id("Roman");
+    // 4. A culture's lines: Attila's Roman (vo_battle_subculture), Thrones' viking_english (vo_subculture).
+    let culture = recipes::voice_culture_group(&lib);
+    let attila_voices = culture == fnv::id("vo_battle_subculture");
+    let (like_name, new_name) =
+        if attila_voices { ("Roman", "eastern_persian") } else { ("vo_subculture_viking_english", "vo_subculture_wce_test") };
+    let roman = fnv::id(like_name);
     let mut found = None;
     'search: for b in &lib.banks {
         for (o, t) in b.bank.objects().iter().zip(&b.typed) {
@@ -108,13 +111,15 @@ fn main() {
             }
         }
     }
-    println!("4. Roman lines: {found:?}");
+    println!("4. {like_name} lines: {found:?}");
     if found.is_none() {
         failures.push("culture lines");
     }
 
-    // 5. Unit voices: the orders tree, a unit's culture and actors, a new selection line under each of them, the unit's row.
+    // 5. Unit voices: the orders tree, a unit's culture and actors, a new selection line under each of them, the unit's row (Attila);
+    // a new selection value in the dialogue events (Thrones).
     let cultures = unit_voices::cultures(&EditSet::default(), &lib);
+    let line_name = if attila_voices { "selected_wce_test" } else { "vo_battle_unit_wce_test" };
     let barbarian = unit_voices::culture_of(&lib, &cultures, "barbarian_christian");
     let actors = barbarian.and_then(|b| cultures.iter().find(|c| c.culture == b)).map(|c| unit_voices::family_actors(&lib, c, false));
     let actors = actors.unwrap_or_default();
@@ -122,42 +127,72 @@ fn main() {
     let wem = encode_wem(&Pcm { channels: 1, sample_rate: 44_100, samples: vec![0.1; 22_050] }, DEFAULT_QUALITY).expect("encode");
     let switches: Vec<u32> = actors.iter().map(|(_, s)| *s).collect();
     let added = edits.add_order_line(&lib, &switches, "selected_wce_test", fnv::id("selected_archers"), &wem);
-    let lines_ok = added.as_ref().is_ok_and(|value| {
+    let attila_lines_ok = added.as_ref().is_ok_and(|value| {
         switches.iter().all(|s| {
             let lines = unit_voices::lines(&edits, &lib, *s);
             lines.iter().any(|(v, line)| {
                 *v == *value
                     && matches!(edits.object(&lib, *line), Some(Object::RandomSequence(r)) if r.children.len() == 1
-                        && matches!(edits.object(&lib, r.children[0]), Some(Object::Sound(s)) if edits.loose.contains_key(&format!("audio/{}.wem", s.source.source_id))))
+                        && matches!(edits.object(&lib, r.children[0]), Some(Object::Sound(s)) if edits.loose.contains_key(&lib.wem_path(s.source.source_id))))
             })
         })
     });
+    // Thrones: every new line plays one take of the new file.
+    let mut dialogue_edits = EditSet::default();
+    let selection = dialogue_edits.add_selection_line(&lib, line_name, fnv::id("vo_battle_unit_generic"), &wem);
+    let selection_ok = selection.as_ref().is_ok_and(|(value, lines)| {
+        let group = fnv::id(unit_voices::SELECTION_GROUP);
+        let made: Vec<u32> = recipes::dialogue_events_on(&lib, group)
+            .into_iter()
+            .flat_map(|e| recipes::culture_lines(&dialogue_edits, &lib, e, group, *value))
+            .map(|(_, line)| line)
+            .collect();
+        made.len() == *lines
+            && made.iter().all(|line| {
+                let take = match dialogue_edits.object(&lib, *line) {
+                    Some(Object::RandomSequence(r)) if r.children.len() == 1 => r.children[0],
+                    Some(Object::Sound(_)) => *line,
+                    _ => return false,
+                };
+                matches!(dialogue_edits.object(&lib, take), Some(Object::Sound(s))
+                    if dialogue_edits.loose.get(&lib.wem_path(s.source.source_id)).is_some_and(|w| decode_wem(w).is_ok()))
+            })
+    });
+    let lines_ok = if attila_voices { attila_lines_ok } else { selection_ok };
     let schema = wce_foundation::settings::rpfm_schema_path(vfs.profile()).and_then(|p| Schema::load(&p, None).ok());
     let unit = schema.as_ref().and_then(|schema| {
         let units = sound_db::table_rows(schema, &vfs, "land_units_tables");
         let key = units.first()?.get("key")?.clone();
-        let bytes = sound_db::set_cell(schema, &vfs, None, "land_units_tables", "key", &key, "selection_vo", "selected_wce_test").ok()?;
+        let bytes = sound_db::set_cell(schema, &vfs, None, "land_units_tables", "key", &key, "selection_vo", line_name).ok()?;
         let rows = sound_db::rows_of(schema, "land_units_tables", &bytes);
-        (rows.len() == 1 && rows[0].get("selection_vo").map(String::as_str) == Some("selected_wce_test")).then_some(key)
+        (rows.len() == 1 && rows[0].get("selection_vo").map(String::as_str) == Some(line_name)).then_some(key)
     });
-    println!(
-        "5. unit voices: {} cultures; barbarian_christian -> {:?}, {} foot actors; a new line under each: {lines_ok}; a unit's row \
-         rewritten: {unit:?}",
-        cultures.len(),
-        barbarian.map(|b| lib.label(b, 0)),
-        actors.len()
-    );
-    if cultures.len() < 4 || actors.len() != 12 || !lines_ok || unit.is_none() {
+    if attila_voices {
+        println!(
+            "5. unit voices: {} cultures; barbarian_christian -> {:?}, {} foot actors; a new line under each: {lines_ok}; a unit's \
+             row rewritten: {unit:?}",
+            cultures.len(),
+            barbarian.map(|b| lib.label(b, 0)),
+            actors.len()
+        );
+    } else {
+        println!(
+            "5. unit voices (dialogue events): {line_name} like vo_battle_unit_generic: {selection:?}, each line one take of the \
+             new file: {lines_ok}; a unit's row rewritten: {unit:?}"
+        );
+    }
+    let attila_shape = cultures.len() >= 4 && actors.len() == 12;
+    if (attila_voices && !attila_shape) || !lines_ok || unit.is_none() {
         failures.push("unit voices");
     }
 
     // 6. A new voice culture like Roman: every battle voice event gains its branch, lines copied (new containers, same files).
     let mut edits = EditSet::default();
-    let new_culture = recipes::new_voice_culture(&mut edits, &lib, "eastern_persian", roman);
+    let new_culture = recipes::new_voice_culture(&mut edits, &lib, new_name, roman);
     let check = new_culture.as_ref().ok().and_then(|_| {
         let (event, _, _) = found.as_ref()?;
         let id = fnv::id(event);
-        let new_lines = recipes::culture_lines(&edits, &lib, id, culture, fnv::id("eastern_persian"));
+        let new_lines = recipes::culture_lines(&edits, &lib, id, culture, fnv::id(new_name));
         let old_lines = recipes::culture_lines(&edits, &lib, id, culture, roman);
         let sources = |line: u32| -> Vec<u32> {
             match edits.object(&lib, line) {
@@ -184,7 +219,7 @@ fn main() {
         (new_lines.len() == old_lines.len() && same_files).then_some(new_lines.len())
     });
     println!(
-        "6. eastern_persian given Roman's lines: {new_culture:?}; {event:?}'s lines copied with the same files: {check:?}",
+        "6. {new_name} given {like_name}'s lines: {new_culture:?}; {event:?}'s lines copied with the same files: {check:?}",
         event = found.as_ref().map(|f| &f.0)
     );
     if check.is_none() {

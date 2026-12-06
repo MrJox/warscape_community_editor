@@ -75,6 +75,18 @@ Checked in Attila. Thrones of Britannia is assumed to follow the same rules (dec
   `vo_battle_subculture` is not there (set by name: the voice-over culture). So the music cultures and the campaign voice actors
   are fixed in the engine's code: a mod changes what their values play, not which values exist or who gets them.
 
+## Thrones of Britannia's voices (checked 2026-12-06, its banks, DB and `empire.retail.dll`)
+
+- Unit voices are dialogue events, not Attila's `Battle_Order_VO_Play` switch tree: bank `battle_vo_orders` decides on
+  `vo_subculture`, `vo_actor` (vo_actor_gen1 to gen3) and `vo_battle_unit_selection` or `vo_unit_type`; `battle_vo_conversational` on
+  `vo_faction`, `vo_battle_unit_selection` and `vo_battle_clash`; `campaign_vo` on `vo_subculture` too.
+- The DB chooses the values: `main_units.voiceover` (vo_subculture_viking_nordic, _viking_english, _celtic_welsh, _celtic_irish),
+  `cultures_subcultures.voiceover`, `factions.voiceover_subculture` / `voiceover_faction` / `voiceover_leader_actor`,
+  `land_units.selection_vo` / `selected_vo_secondary` / `selected_vo_tertiary` (vo_battle_unit_axemen, vo_battle_unit_generic...),
+  and the tables `audio_vo_actors`, `audio_vo_factions`.
+- The engine names no voice culture (only the table names): unlike Attila's fixed 14, a new `vo_subculture` or
+  `vo_battle_unit_selection` value is assumed to be usable once the DB names it. Not checked in game.
+
 ## Not known
 
 - Whether the empty voice junction tables (`voice_events`, `unit_voice_events_junctions`, `agent_voice_events_junctions`) are still
