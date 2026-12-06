@@ -871,9 +871,10 @@ fn pose_first_frame(model: &mut RigidModel, stem: &str, read: &SharedReader) {
                         _ => v.bitangent_mut(),
                     };
 
-                    let d = dir(&m, [n.x, n.y, n.z]);
+                    // rpfm gives the direction bytes in file order, z y x of the position's axes (the game binds them B8G8R8A8).
+                    let d = dir(&m, [n.z, n.y, n.x]);
                     let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-6);
-                    (n.x, n.y, n.z) = (d[0] / len, d[1] / len, d[2] / len);
+                    (n.z, n.y, n.x) = (d[0] / len, d[1] / len, d[2] / len);
                 }
             }
         }

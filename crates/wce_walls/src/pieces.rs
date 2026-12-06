@@ -414,6 +414,43 @@ pub struct PieceWarp<'a> {
 
     /// The piece is at the section's start, end (and stretched to the face there on its outer side).
     stretched: (bool, bool),
+
+    /// The section's bends ([`bends`]).
+    bends: Vec<Bend>,
+
+    /// The corner faces at the section's start and end ([`PieceWarp::find_corner_face`]): every point near one asks for it.
+    faces: [Option<([f64; 2], [f64; 2])>; 2],
+}
+
+/// A stretch of the centre line between two of its samples that bends: its distances along the wall and its curvature (turning towards
+/// +z: positive).
+#[derive(Clone, Copy, Debug)]
+struct Bend {
+    s: (f64, f64),
+    k: f64,
+}
+
+/// How deep into a bend's inner side the wall reaches, as a share of the bend's radius: past its centre the wall turned inside out.
+const BEND_REACH: f64 = 0.85;
+
+/// How far along the wall a bend tightens the wall's inner side fully, and over how much more that fades out.
+const BEND_NEAR: f64 = 1.0;
+const BEND_FADE: f64 = 1.0;
+
+/// The bends of a section: the centre line between each two samples, without the unit at each end (there the wall holds the section's
+/// direction at that end, [`PieceWarp::along`]), only those with a radius under a kilometre.
+fn bends(plan: &Plan, (a, b): (f64, f64)) -> Vec<Bend> {
+    let (lo, hi) = (a + 1.0, b - 1.0);
+    plan.samples
+        .windows(2)
+        .filter(|w| w[1].s > lo && w[0].s < hi && w[1].s - w[0].s > 1e-9)
+        .filter_map(|w| {
+            let (d0, d1) = (w[0].dir, w[1].dir);
+            let turn = (d0[0] * d1[1] - d0[1] * d1[0]).atan2(d0[0] * d1[0] + d0[1] * d1[1]);
+            let k = turn / (w[1].s - w[0].s);
+            (k.abs() > 1e-3).then_some(Bend { s: (w[0].s.max(lo), w[1].s.min(hi)), k })
+        })
+        .collect()
 }
 
 impl<'a> PieceWarp<'a> {
@@ -447,7 +484,40 @@ impl<'a> PieceWarp<'a> {
         // they cross it; the pieces at the ends are also stretched to them on their outer side.
         let shears = (start_face.map_or(0.0, |m| shear(dirs.0, m)), end_face.map_or(0.0, |m| shear(dirs.1, m)));
         let stretched = ((piece.s.0 - section.0).abs() < 1e-6, (piece.s.1 - section.1).abs() < 1e-6);
-        Self { plan, profile, piece, ground, section, dirs, shears, stretched }
+        let bends = bends(plan, section);
+        let mut warp = Self { plan, profile, piece, ground, section, dirs, shears, stretched, bends, faces: [None; 2] };
+        warp.faces = [warp.find_corner_face(0), warp.find_corner_face(1)];
+        warp
+    }
+
+    /// Where a point `z` across the wall at `s` lies across it: as it is, but on the inner side of a bend tighter than the wall is deep
+    /// pulled in towards the centre line, never reaching [`BEND_REACH`] of the bend's radius. Past the bend's centre the wall ran backwards
+    /// there, its triangles turned inside out (lit from behind; gondorianfieldcity's rounded corners, user 2026-12-06). The limit is the
+    /// tightest bend within [`BEND_NEAR`] (fading out over [`BEND_FADE`] more), so it changes smoothly along the wall, and the squeeze
+    /// starts at half of it, so it changes smoothly across.
+    fn across(&self, s: f64, z: f64) -> f64 {
+        if self.bends.is_empty() || z == 0.0 {
+            return z;
+        }
+
+        let reach = BEND_NEAR + BEND_FADE;
+        let first = self.bends.partition_point(|b| b.s.1 < s - reach);
+        let mut k = 0.0f64;
+        for b in self.bends[first..].iter().take_while(|b| b.s.0 <= s + reach) {
+            let gap = (b.s.0 - s).max(s - b.s.1).max(0.0);
+            let w = (1.0 - (gap - BEND_NEAR) / BEND_FADE).clamp(0.0, 1.0);
+            k = k.max(b.k * z.signum() * w);
+        }
+
+        let limit = BEND_REACH / k;
+        let knee = limit / 2.0;
+        let u = z.abs();
+        if k <= 0.0 || u <= knee {
+            return z;
+        }
+
+        let room = limit - knee;
+        z.signum() * (knee + room * (1.0 - (-(u - knee) / room).exp()))
     }
 
     /// The faces' shears at the section's start and end (`s' = s + z * shear` on the face).
@@ -533,6 +603,10 @@ impl<'a> PieceWarp<'a> {
     /// A corner face at the section's start (0) or end (1): the corner and the bisector's normal, the same from both pieces of the
     /// corner (the two arms' lines from a unit in, met halfway).
     fn corner_face(&self, k: usize) -> Option<([f64; 2], [f64; 2])> {
+        self.faces[k]
+    }
+
+    fn find_corner_face(&self, k: usize) -> Option<([f64; 2], [f64; 2])> {
         let all = sections(self.plan);
         let i = all.iter().position(|&s| s == self.section)?;
         let j = if k == 1 { i + 1 } else { i.checked_sub(1)? };
@@ -554,6 +628,7 @@ impl<'a> PieceWarp<'a> {
         let f = |s: f64| {
             let (p, dir, _) = self.along(s);
             let n = [-dir[1], dir[0]];
+            let z = self.across(s, z);
             (p[0] + n[0] * z - c[0]) * m[0] + (p[1] + n[1] * z - c[1]) * m[1]
         };
 
@@ -640,6 +715,7 @@ impl<'a> PieceWarp<'a> {
         let (c, dir, level) = self.along(s);
         let level = self.level_at_faces(level, self.s_of(x, z), z);
         let z_axis = [-dir[1], dir[0]];
+        let z = self.across(s, z);
         let (wx, wz) = (c[0] + z_axis[0] * z, c[1] + z_axis[1] * z);
         let (bottom, split) = self.profile.foot;
         let wy = if y >= split || split <= bottom {
@@ -762,6 +838,7 @@ impl SlabWarp<'_> {
         let s = self.s.0 + (x - self.x.0) / len * (self.s.1 - self.s.0);
         let (c, dir, _) = self.inner.along(s);
         let z_axis = [-dir[1], dir[0]];
+        let z = self.inner.across(s, z);
         let (wx, wz) = (c[0] + z_axis[0] * z, c[1] + z_axis[1] * z);
         let p = self.inner.profile;
         let off = self.from - self.walk + p.walkway + ((self.to - self.from) - self.own_rise) * t;
