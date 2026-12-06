@@ -2,6 +2,35 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [0.1.5] - 2026-12-06
+
+### Added
+
+- **Render video**: File > Export > Render video saves a cinematic as an MP4 or as a game movie, with sound and subtitles.
+- **Units on the move**: in cinematics, units start, stop, turn and change pace with the game's own animations.
+- **Paired fights**: cinematics offer all the game's paired fight animations, riders and war dogs included.
+- **Dismounting**: riders can get off their horses in a cinematic.
+- **Command group**: show or hide each man of a unit's command group in a cinematic.
+- **Timeline zoom**: zoom buttons beside Fit, and the ruler stays in sight while you scroll the tracks.
+- **15 m walls**: Export To Mod Pack can mark a siege map's walls as 15 m, so the game brings the tall ladders and towers.
+
+### Changed
+
+- **Faster editing**: brushes, moving, grouping, deleting and undoing are much quicker on big tiles.
+- **Shadows**: now laid out the way the game does it, so they may look slightly different.
+- **Movie pack export**: replaced by Render video; the PNG sequence and ProRes options are gone.
+
+### Fixed
+
+- **Biome settings**: fixed changes in the Inspector not reaching the tile until you drew or painted.
+- **Ground behind walls**: fixed gaps and holes in the ground behind walls with an earth bank.
+- **Corner towers**: fixed walls not joining the second side of some corner towers.
+- **Wall lighting**: fixed walls and banners lit the wrong way in places.
+- **Pause after brushing**: fixed a short freeze a second or two after each brush stroke.
+- **Cinematic camera**: fixed the focal length not showing while you edit it.
+- **Cinematic men**: fixed men sliding back after stopping, and jumping between paired fight moves.
+- **Video flicker**: fixed flickering in videos rendered from the editor.
+
 ## [0.1.4] - 2026-12-05
 
 ### Added
