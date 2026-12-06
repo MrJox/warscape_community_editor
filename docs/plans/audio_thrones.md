@@ -1,6 +1,6 @@
 # Audio: Thrones of Britannia support
 
-**Status** (2026-12-06, branch `audio-thrones`; master has steps 1 to 7 and 9): steps 1 to 9 done. Step 8 settled from Thrones'
+**Status** (2026-12-06, branch `audio-thrones`, PR to master): steps 1 to 9 done; the in-game test passed. Step 8 settled from Thrones'
 own WEMs (no Wwise 2017.1 oracle needed for the game to read WCE's files); the oracle stays optional, only to match which setup
 Wwise 2017.1 picks per rate. Harness: `scripts/gates.sh` with `WCE_THRONES` set (`thrones_audio_formats`, `_decode`, `_edit`,
 `_music`, `_recipes`), plus `audio_library_check` by hand.
