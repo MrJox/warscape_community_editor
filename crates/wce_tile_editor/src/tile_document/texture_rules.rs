@@ -224,11 +224,27 @@ impl Tile {
         let kit = self.building_db();
         let wanted = |c: &str| BUILDING_CATEGORIES.contains(&c) && wanted(c);
         let count = sc.doc().elements().len();
+        let outside = |e: usize| coverage.is_none_or(|l| !sc.is_descendant(e, l));
+
+        // From the index when it says how things are: the type and the key by number, each key's category looked up once (reading
+        // every building's key text and its category after each edit was 6.5 ms on wildmen_city_a/medium).
+        let ix = &self.idx;
+        if ix.valid && ix.type_.len() == count {
+            let Some(building) = ix.type_names.iter().position(|t| t == "BUILDING_INSTANCE").map(|t| t as u16) else { return vec![] };
+            let keyed = ix.keys.iter().map(|k| kit.category(k).is_some_and(wanted)).collect::<Vec<_>>();
+            return self
+                .instances()
+                .iter()
+                .copied()
+                .filter(|&e| e < count && ix.type_[e] == building && ix.key[e].is_some_and(|k| keyed[k as usize]) && outside(e))
+                .collect();
+        }
+
         // The index may be a step behind the scene (an element just removed): those past its end are not there any more.
         self.instances()
             .iter()
             .copied()
-            .filter(|&e| e < count && sc.type_of(e) == "BUILDING_INSTANCE" && coverage.is_none_or(|l| !sc.is_descendant(e, l)))
+            .filter(|&e| e < count && sc.type_of(e) == "BUILDING_INSTANCE" && outside(e))
             .filter(|&e| sc.doc().get(e, "key").is_some_and(|k| kit.category(&k).is_some_and(wanted)))
             .collect()
     }

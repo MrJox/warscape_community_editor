@@ -87,8 +87,22 @@ pub(crate) struct ColumnState {
 
     /// Each building's columns and pieces with effects (`building_placed`), and the buildings changed since (moved, edited): only those
     /// are walked again, not the whole city (2 ms a frame while a building was dragged). `dirty` forgets them all.
-    placed: HashMap<usize, Arc<BuildingPlaced>>,
+    placed: HashMap<usize, Arc<(BuildingPlaced, u64)>>,
     changed: HashSet<usize>,
+}
+
+/// One step of the hashes of what the buildings show: not of the element's number (an insert renumbers the buildings, what they show
+/// stays).
+fn show_hash(h: u64, w: &Float4x4, key: &str) -> u64 {
+    let h = w.m.iter().flatten().fold(h, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(1_099_511_628_211));
+    key.bytes().fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(1_099_511_628_211))
+}
+
+/// A hash of what one building shows (its columns and pieces), kept with them: an edit's look at all the buildings folds these instead
+/// of hashing every column and piece of the tile again (2.5 ms after each edit on wildmen_city_a/medium).
+fn placed_hash(p: &BuildingPlaced) -> u64 {
+    let h = p.0.iter().fold(p.0.len() as u64, |h, (w, key, _)| show_hash(h, w, key));
+    p.1.iter().fold(h ^ p.1.len() as u64, |h, (w, file, _, stage)| show_hash(h ^ u64::from(*stage), w, file))
 }
 
 /// What a building shows (`update_columns`): a hash of it, its columns (world matrix, column key, broken or standing) and its pieces.
@@ -342,15 +356,15 @@ impl Tile {
 
     /// Every column the shown walls attach at their current levels: (world matrix, column key, owning element); and every shown piece of the
     /// buildings that have effects.
-    fn placed_columns(&mut self) -> (Vec<(Float4x4, String, usize)>, Vec<PlacedPiece>) {
+    fn placed_columns(&mut self) -> (Vec<Arc<(BuildingPlaced, u64)>>, u64) {
         if self.display.hidden_types.contains("BUILDING_INSTANCE") {
-            return (vec![], vec![]);
+            return (vec![], 0);
         }
 
         // Only buildings attach anything: the others are skipped by the index's types (a lookup in `placed` for each of western_city_a's
         // 94 000 instances took 7 ms at each step of a building's drag).
         let building = self.idx.valid.then(|| self.idx.type_names.iter().position(|t| t == "BUILDING_INSTANCE")).flatten();
-        let (mut out, mut pieces) = (vec![], vec![]);
+        let (mut out, mut signature) = (vec![], 0xcbf2_9ce4_8422_2325u64);
         for i in 0..self.instances.len() {
             let e = self.instances[i];
             if building.is_some_and(|b| self.idx.type_.get(e).is_none_or(|&t| t as usize != b)) {
@@ -360,17 +374,21 @@ impl Tile {
             let placed = match self.columns.placed.get(&e) {
                 Some(p) => p.clone(),
                 None => {
-                    let p = Arc::new(self.building_placed(e));
+                    let p = self.building_placed(e);
+                    let h = placed_hash(&p);
+                    let p = Arc::new((p, h));
                     self.columns.placed.insert(e, p.clone());
                     p
                 }
             };
 
-            out.extend_from_slice(&placed.0);
-            pieces.extend_from_slice(&placed.1);
+            if !placed.0.0.is_empty() || !placed.0.1.is_empty() {
+                signature = (signature ^ placed.1).wrapping_mul(1_099_511_628_211);
+                out.push(placed);
+            }
         }
 
-        (out, pieces)
+        (out, signature)
     }
 
     /// Something every building's columns depend on changed (the models, the shown types, the display): all walked again.
@@ -444,66 +462,85 @@ impl Tile {
             self.columns.placed.remove(&e);
         }
 
-        let (placed, pieces) = {
+        let (buildings, signature) = {
             wce_prof!("tile.columns.gather");
             self.placed_columns()
         };
 
-        // Not of the element's number: an insert renumbers the buildings, what they show stays.
-        let hash = |h: u64, w: &Float4x4, key: &str| {
-            let h = w.m.iter().flatten().fold(h, |h, v| (h ^ u64::from(v.to_bits())).wrapping_mul(1_099_511_628_211));
-            key.bytes().fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(1_099_511_628_211))
-        };
-
-        let signature = placed.iter().fold(placed.len() as u64, |h, (w, key, _)| hash(h, w, key));
-        let signature = pieces.iter().fold(signature ^ pieces.len() as u64, |h, (w, file, _, stage)| hash(h ^ u64::from(*stage), w, file));
-        if signature == self.columns.signature && (placed.is_empty() && pieces.is_empty() || !self.columns.by_elem.is_empty()) {
+        if signature == self.columns.signature && (buildings.is_empty() || !self.columns.by_elem.is_empty()) {
             return;
         }
 
         self.columns.signature = signature;
 
-        // The joints: columns at one spot (scene units) come from the walls on both sides.
+        // The joints: columns at one spot (scene units) come from the walls on both sides. Found through a grid of cells of that size,
+        // where a column's neighbours are in its cell or the ones around it (each column against every other was quadratic).
         let tol = JOINT_TOLERANCE_M / self.unit() as f32;
         let pos = |w: &Float4x4| Float3::new(w.m[0][3], w.m[1][3], w.m[2][3]);
+        let columns = buildings.iter().enumerate().flat_map(|(b, p)| p.0.0.iter().map(move |c| (b, c))).collect::<Vec<_>>();
         let shared = {
             wce_prof!("tile.columns.joints");
-            (0..placed.len())
-                .map(|i| {
-                    let p = pos(&placed[i].0);
-                    placed.iter().enumerate().any(|(j, (w, _, e))| {
-                        let q = pos(w);
-                        j != i && *e != placed[i].2 && (p.x - q.x).abs() < tol && (p.y - q.y).abs() < tol && (p.z - q.z).abs() < tol
+            let cell = |p: Float3| ((p.x / tol).floor() as i64, (p.y / tol).floor() as i64, (p.z / tol).floor() as i64);
+            let mut grid: HashMap<(i64, i64, i64), Vec<usize>> = HashMap::new();
+            for (i, (_, c)) in columns.iter().enumerate() {
+                grid.entry(cell(pos(&c.0))).or_default().push(i);
+            }
+
+            columns
+                .iter()
+                .enumerate()
+                .map(|(i, (_, c))| {
+                    let p = pos(&c.0);
+                    let (x, y, z) = cell(p);
+                    let near = (-1..=1).flat_map(|dx| (-1..=1).flat_map(move |dy| (-1..=1).map(move |dz| (x + dx, y + dy, z + dz))));
+                    near.filter_map(|k| grid.get(&k)).flatten().any(|&j| {
+                        let (_, d) = columns[j];
+                        let q = pos(&d.0);
+                        j != i && d.2 != c.2 && (p.x - q.x).abs() < tol && (p.y - q.y).abs() < tol && (p.z - q.z).abs() < tol
                     })
                 })
                 .collect::<Vec<_>>()
         };
 
-        // What each building shows: its columns (broken where they are shared) and its pieces with effects. A building whose share did not
-        // change keeps its entities: placing them all again restarted every torch and dust of the city on each frame a building moved.
-        let mut shows: HashMap<usize, Shows> = HashMap::new();
-        for (i, (world, key, elem)) in placed.iter().enumerate() {
-            let level = i64::from(shared[i]);
-            let en = shows.entry(*elem).or_insert_with(|| (0xcbf2_9ce4_8422_2325, vec![], vec![]));
-            en.0 = hash(en.0 ^ level as u64, world, key);
-            en.1.push((*world, key.clone(), level));
+        // What each building shows, as a hash: its buildings' (kept with what they place) and which of its columns are shared. A
+        // building whose hash did not change keeps its entities: placing them all again restarted every torch and dust of the city
+        // on each frame a building moved.
+        const PRIME: u64 = 1_099_511_628_211;
+        let mut sigs: HashMap<usize, u64> = HashMap::new();
+        for (i, (b, c)) in columns.iter().enumerate() {
+            let h = sigs.entry(c.2).or_insert(0xcbf2_9ce4_8422_2325);
+            *h = ((*h ^ buildings[*b].1).wrapping_mul(PRIME) ^ u64::from(shared[i])).wrapping_mul(PRIME);
         }
 
-        for piece in pieces {
-            let en = shows.entry(piece.2).or_insert_with(|| (0xcbf2_9ce4_8422_2325, vec![], vec![]));
-            en.0 = hash(en.0 ^ u64::from(piece.3) ^ 0x9e37, &piece.0, &piece.1);
-            en.2.push(piece);
+        for b in &buildings {
+            for piece in &b.0.1 {
+                let h = sigs.entry(piece.2).or_insert(0xcbf2_9ce4_8422_2325);
+                *h = (*h ^ b.1 ^ 0x9e37).wrapping_mul(PRIME);
+            }
         }
 
         let mut gone: Vec<EntityId> = vec![];
         let old = std::mem::take(&mut self.columns.by_elem);
         for (elem, (sig, ids)) in old {
-            match shows.get(&elem) {
-                Some(now) if now.0 == sig => {
-                    self.columns.by_elem.insert(elem, (sig, ids));
-                }
+            if sigs.get(&elem) == Some(&sig) {
+                self.columns.by_elem.insert(elem, (sig, ids));
+            } else {
+                gone.extend(ids);
+            }
+        }
 
-                _ => gone.extend(ids),
+        // Only the buildings whose hash changed: their columns (broken where they are shared) and their pieces with effects.
+        let mut shows: HashMap<usize, Shows> = HashMap::new();
+        for (i, (_, (world, key, elem))) in columns.iter().enumerate() {
+            if !self.columns.by_elem.contains_key(elem) {
+                let en = shows.entry(*elem).or_insert_with(|| (sigs[elem], vec![], vec![]));
+                en.1.push((*world, key.clone(), i64::from(shared[i])));
+            }
+        }
+
+        for b in &buildings {
+            for piece in b.0.1.iter().filter(|p| !self.columns.by_elem.contains_key(&p.2)) {
+                shows.entry(piece.2).or_insert_with(|| (sigs[&piece.2], vec![], vec![])).2.push(piece.clone());
             }
         }
 
@@ -571,8 +608,8 @@ impl Tile {
         map.keys(&mut self.columns.placed);
         map.set(&mut self.columns.changed);
         for placed in self.columns.placed.values_mut() {
-            if placed.0.iter().any(|c| map.map(c.2) != Some(c.2)) || placed.1.iter().any(|p| map.map(p.2) != Some(p.2)) {
-                let (mut columns, mut pieces) = (**placed).clone();
+            if placed.0.0.iter().any(|c| map.map(c.2) != Some(c.2)) || placed.0.1.iter().any(|p| map.map(p.2) != Some(p.2)) {
+                let ((mut columns, mut pieces), h) = (**placed).clone();
                 for c in &mut columns {
                     c.2 = map.map(c.2).unwrap_or(c.2);
                 }
@@ -581,7 +618,7 @@ impl Tile {
                     p.2 = map.map(p.2).unwrap_or(p.2);
                 }
 
-                *placed = Arc::new((columns, pieces));
+                *placed = Arc::new(((columns, pieces), h));
             }
         }
 

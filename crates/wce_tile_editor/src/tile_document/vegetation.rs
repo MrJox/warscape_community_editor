@@ -484,12 +484,25 @@ impl Tile {
                 outline.iter().for_each(|(x, z)| (x.to_bits(), z.to_bits()).hash(&mut trees));
             }
 
+            // The trees placed by hand: from the index when it says how things are (their key, scale and placement by number; reading
+            // three attribute texts of every tree after each edit was 2.5 ms on wildmen_city_a/medium).
             let doc = sc.doc();
-            for &e in &self.instances {
-                if sc.type_of(e) == "VEGETATION_INSTANCE" {
-                    let p = self.world_position(e);
-                    (p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), doc.get(e, "key"), doc.get(e, "scale"), doc.get(e, "surface_mode"))
-                        .hash(&mut trees);
+            let ix = &self.idx;
+            if ix.valid && ix.type_.len() == doc.elements().len() {
+                if let Some(veg) = ix.type_names.iter().position(|t| t == "VEGETATION_INSTANCE").map(|t| t as u16) {
+                    for &e in self.instances.iter().filter(|&&e| ix.type_[e] == veg) {
+                        let p = self.world_position(e);
+                        let key = ix.key[e].map(|k| ix.keys[k as usize].as_str());
+                        (p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), key, ix.scale[e].map(f32::to_bits), ix.mode[e]).hash(&mut trees);
+                    }
+                }
+            } else {
+                for &e in &self.instances {
+                    if sc.type_of(e) == "VEGETATION_INSTANCE" {
+                        let p = self.world_position(e);
+                        (p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), doc.get(e, "key"), doc.get(e, "scale"), doc.get(e, "surface_mode"))
+                            .hash(&mut trees);
+                    }
                 }
             }
 
