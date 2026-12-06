@@ -2,11 +2,18 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
-## [Unreleased]
+## [0.1.6] - 2026-12-06
 
 ### Added
 
 - **Cinematic editor**: now included in releases.
+- **Thrones of Britannia audio**: the Audio tool reads, plays and searches Thrones of Britannia's sounds, voices included.
+
+### Fixed
+
+- **Sound playback**: fixed sounds losing their first or last moments, most of all on Bluetooth, USB and HDMI outputs.
+- **Rounded walls**: fixed notches along the inner side of tight wall bends.
+- **15 m walls**: fixed pieces looking stretched near the ground and not meeting the game's own towers.
 
 ## [0.1.5] - 2026-12-06
 
