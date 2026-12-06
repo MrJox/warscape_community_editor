@@ -20,4 +20,5 @@ the property names, action delay and fade following the bank's layout (docs/form
 events on `vo_subculture`, `vo_actor` and `vo_battle_unit_selection`, chosen by the DB (docs/re/audio.md, "Thrones of Britannia's
 voices"); Audio Game Data shows its subculture and faction voices. The library's recipes for a new voice culture and a new selection
 line (`wce_audio::recipes::new_voice_culture`, `unit_voices::EditSet::add_selection_line`) are checked by `audio_recipes_check` and
-have no panel yet. Thrones' mod rules are assumed to be Attila's, not checked in game.
+have no panel yet. In Thrones, replaced loose WEMs, an edited event bank and a new selection value with its DB rows work in game
+(2026-12-06); data banks and UI sounds are assumed to behave as in Attila.

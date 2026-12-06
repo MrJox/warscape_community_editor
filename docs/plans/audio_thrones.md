@@ -66,7 +66,7 @@ User report: the Audio tool opens Thrones' banks but plays nothing. The Audio to
 9. **done** Docs: docs/formats/wwise_bank.md ("Version 126"), docs/re/audio.md (Thrones' files and voices; mod rules assumed, not
    checked in game), docs/tools/audio.md ("Games").
 
-## In-game test pack (2026-12-06, user asked; results pending)
+## In-game test pack (2026-12-06, user asked; both tests passed)
 
 `wce_audio_test.pack` (built from Thrones' own packs, no launcher mods, by a throw-away example kept next to the pack as
 `target/thrones_audio_test/make_pack.rs`; read back over the game's packs before handing over). Every sound in it is a tone
@@ -77,4 +77,6 @@ encoded by WCE (48 kHz mono, quality 4):
 | A, main menu | `frontend_environment`'s 5 loose WEMs: slow low pulses; `Front_End_Intro_Boom`'s loose WEM: a rising three-note chime | the chime as the menu comes up, then pulses instead of the ambience | loose WEMs from a mod pack, or WCE's encoding, are not taken by Thrones |
 | B, battle | `battle_vo_orders.bnk` edited: a new `vo_battle_unit_selection` value `vo_battle_unit_wce_test` (36 lines like `vo_battle_unit_generic`, each a new streamed WEM), and every land unit's `selection_vo`, `selected_vo_secondary` and `selected_vo_tertiary` set to it | two short high beeps when selecting any unit (other order lines unchanged) | silence: the new value or the edited bank is not used; the original voices: the DB rows are not read for selection |
 
-Results go here and into docs/re/audio.md ("What a mod pack can change", Thrones assumed until then).
+Result (user, 2026-12-06): **both worked**: the chime and the pulses on the main menu, the beeps on selecting units. Recorded in
+docs/re/audio.md ("What a mod pack can change", "Thrones of Britannia's voices") and docs/tools/audio.md. Not covered: data
+banks and UI sounds (assumed as in Attila), a new `vo_subculture` value in game.
