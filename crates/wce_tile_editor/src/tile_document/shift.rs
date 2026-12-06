@@ -34,6 +34,9 @@ pub(crate) struct ElementShift {
 
     /// Elements before the spans that follow them too (the polygon of a point).
     pub touched: Vec<usize>,
+
+    /// The index already follows (`Tile::patch_index`): how many types it had before, and the types of the elements that went.
+    pub patched: Option<(usize, Vec<u16>)>,
 }
 
 /// What the scene has still to follow.
@@ -94,6 +97,11 @@ impl ElementMap {
         }
 
         Self { to, came }
+    }
+
+    /// The types (from `types`, by old number) of the elements that went.
+    pub(crate) fn went(&self, types: &[u16]) -> Vec<u16> {
+        (0..self.to.len()).filter(|&e| self.to[e].is_none()).filter_map(|e| types.get(e).copied()).collect()
     }
 
     /// The new number of an element, `None` when it went.
@@ -195,7 +203,14 @@ impl Tile {
             None => false,
         };
 
-        if !fits || self.pieces_collapsing() || self.idx.type_.len() != old_len {
+        // The index as it was before the change, or already after it.
+        let patched = match self.changes.first() {
+            Some(ViewChange::Shift(s)) => s.patched.clone(),
+            _ => None,
+        };
+
+        let indexed = if patched.is_some() { new_len } else { old_len };
+        if !fits || self.pieces_collapsing() || self.idx.type_.len() != indexed {
             self.rebuild_items(true);
             self.publish_items(scene, layer, true);
             return;
@@ -204,11 +219,13 @@ impl Tile {
         let change = self.changes.remove(0);
         self.changes.clear();
 
-        // How it was, and how it is now.
-        let names = self.idx.type_names.clone();
+        // How it was, and how it is now. A patched index only added types after those it had.
+        let names = self.idx.type_names[..patched.as_ref().map_or(self.idx.type_names.len(), |p| p.0)].to_vec();
         let (types, state) = (self.idx.type_.clone(), self.idx.state.clone());
         let dirty = std::mem::take(&mut self.dirty_type);
-        self.rebuild_tables(true);
+
+        // A shift's elements are in the index already (`Tile::patch_index`), or it is built again (not valid).
+        self.rebuild_tables(!matches!(change, ViewChange::Shift(_)));
 
         let (map, locks) = match &change {
             ViewChange::Shift(s) => (s.map(old_len), vec![]),
@@ -263,7 +280,11 @@ impl Tile {
         let river = names.iter().position(|t| t == "SplineRiverInstance");
         let hide_buildings = self.display.hidden_types.contains("BUILDING_INSTANCE");
         let mut buildings = false;
-        for t in (0..old_len).filter(|&e| map.map(e).is_none()).map(|e| types[e] as usize).collect::<BTreeSet<_>>() {
+        let went_types = match &patched {
+            Some((_, went)) => went.iter().map(|&t| t as usize).collect::<BTreeSet<_>>(),
+            None => (0..old_len).filter(|&e| map.map(e).is_none()).map(|e| types[e] as usize).collect(),
+        };
+        for t in went_types {
             if let Some(n) = new_types[t] {
                 self.dirty_type[n] = 1;
             }
@@ -337,11 +358,11 @@ mod tests {
 
     #[test]
     fn the_numbers_follow() {
-        let came = ElementShift { spans: vec![(2, 2), (6, 1)], came: true, touched: vec![] }.map(5);
+        let came = ElementShift { spans: vec![(2, 2), (6, 1)], came: true, touched: vec![], patched: None }.map(5);
         assert_eq!((0..5).map(|e| came.map(e)).collect::<Vec<_>>(), [Some(0), Some(1), Some(4), Some(5), Some(7)]);
         assert_eq!(came.came, [2, 3, 6]);
 
-        let went = ElementShift { spans: vec![(2, 2), (6, 1)], came: false, touched: vec![] }.map(8);
+        let went = ElementShift { spans: vec![(2, 2), (6, 1)], came: false, touched: vec![], patched: None }.map(8);
         assert_eq!((0..8).map(|e| went.map(e)).collect::<Vec<_>>(), [Some(0), Some(1), None, None, Some(2), Some(3), None, Some(4)]);
     }
 
