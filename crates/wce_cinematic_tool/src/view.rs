@@ -215,6 +215,11 @@ fn pick(e: &mut Editor, p: &Project, ui: &SceneUi, view: &DocView, g: &Ground, x
 }
 
 impl SceneView {
+    /// The game's subtitle font (none when it can't be read), for subtitles burned into an export.
+    pub fn subtitle_font(&mut self, e: &Editor) -> Option<wce_ui_model::fonts::ResolvedFont> {
+        e.vfs().cloned().and_then(|v| self.fonts.resolve(&v, "", 0, "subtitle")).filter(|r| r.cuf.glyph_count() < 5000)
+    }
+
     /// A subtitle as the game draws a cutscene's: its `subtitle` font category (`ui/fontcategories.fc`: la_gioconda 22, white, no
     /// shadow) through the UI tool's fonts (`.cuf`), at the game's size for a 1080-line screen scaled to the viewport, centred at the
     /// bottom (in the bottom bar when the bars show). The editor's font when the game's can't be read.

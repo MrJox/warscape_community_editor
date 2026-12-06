@@ -64,15 +64,27 @@ pub fn replace_movie_sound(lib: &SoundLibrary, files: &dyn Files, movie: &str, p
     Ok(out)
 }
 
-/// Where ffmpeg is: `WCE_FFMPEG` (the program or its folder), else `ffmpeg` on the PATH when it answers.
+/// The ffmpeg the settings name (picked by the user or downloaded), for [`find_ffmpeg`].
+static CHOSEN: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Names the ffmpeg the settings give (none: only `WCE_FFMPEG` and the PATH).
+pub fn set_ffmpeg(path: Option<PathBuf>) {
+    *CHOSEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = path;
+}
+
+/// Where ffmpeg is: `WCE_FFMPEG` (the program or its folder), else the one the settings name ([`set_ffmpeg`]), else `ffmpeg` on the
+/// PATH when it answers.
 pub fn find_ffmpeg() -> Option<PathBuf> {
-    if let Ok(v) = std::env::var("WCE_FFMPEG") {
-        let p = PathBuf::from(v);
-        for c in [p.clone(), p.join("ffmpeg.exe"), p.join("bin").join("ffmpeg.exe"), p.join("ffmpeg"), p.join("bin").join("ffmpeg")] {
-            if c.is_file() {
-                return Some(c);
-            }
-        }
+    let program = |p: PathBuf| {
+        [p.clone(), p.join("ffmpeg.exe"), p.join("bin").join("ffmpeg.exe"), p.join("ffmpeg"), p.join("bin").join("ffmpeg")]
+            .into_iter()
+            .find(|c| c.is_file())
+    };
+    if let Some(p) = std::env::var_os("WCE_FFMPEG").map(PathBuf::from).and_then(program) {
+        return Some(p);
+    }
+    if let Some(p) = CHOSEN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone().and_then(program) {
+        return Some(p);
     }
     let ok = Command::new("ffmpeg").arg("-version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success());
     ok.then(|| PathBuf::from("ffmpeg"))

@@ -1945,6 +1945,7 @@ dependencies = [
  "dear-imgui-sys",
  "dear-imnodes-sys",
  "rpfm_lib",
+ "serde",
  "wce_audio",
  "wce_audio_tool",
  "wce_cinematic",
@@ -1959,6 +1960,7 @@ dependencies = [
  "wce_tile",
  "wce_tile_editor",
  "wce_ui_model",
+ "wce_updater",
  "wce_vfs",
  "wce_video",
 ]

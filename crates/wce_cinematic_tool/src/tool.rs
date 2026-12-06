@@ -88,9 +88,9 @@ pub struct CinematicTool {
     launched: Option<wce_launch::launch::Running>,
     /// The battle's real ground under the scene.
     ground: crate::ground::Ground,
-    /// The movie export's options (its window open).
-    movie_options: Option<MovieOptions>,
-    /// The output of the next scripted export (`scene_export_clip`; the game's movie otherwise).
+    /// File > Export > Video's window and ffmpeg.
+    video: crate::video_export::VideoExport,
+    /// The output of the next scripted export (`scene_export_video`, `scene_export_movie`).
     next_output: crate::export::Output,
     /// Listening to a pick: its rendering and the player.
     audition_rx: Option<Receiver<Option<wce_audio::decode::Pcm>>>,
@@ -556,180 +556,36 @@ impl CinematicTool {
         }
     }
 
-    /// The movie export's window: the clip, the size, the frame rate, the quality, motion blur, the subtitles' language; Export picks
-    /// the pack's file and starts.
-    fn movie_options_window(&mut self, e: &mut Editor) {
-        let Some(o) = &mut self.movie_options else { return };
+    /// File > Export > Video's window; Export starts the job on the file picked.
+    fn video_window(&mut self, e: &mut Editor) {
+        if self.video.options.is_none() {
+            return;
+        }
         let Some(p) = scene_doc(e).map(|d| d.project().clone()) else {
-            self.movie_options = None;
+            self.video.options = None;
             return;
         };
-        gui::set_next_window_size(v2(420.0, 0.0), gui::COND_APPEARING);
-        let mut open = true;
-        let mut go = false;
-        if gui::begin("Export movie###cin_movie_export", Some(&mut open), gui::WINDOW_NO_COLLAPSE | gui::WINDOW_NO_DOCKING) {
-            let clips: Vec<String> = p.clips.iter().map(|c| format!("{} ({:.1} s)", c.name, c.length)).collect();
-            let refs: Vec<&str> = clips.iter().map(String::as_str).collect();
-            let mut ci = p.clips.iter().position(|c| c.id == o.clip).unwrap_or(0) as i32;
-            gui::row("Clip");
-            gui::set_next_item_width(-1.0);
-            if gui::combo("##mclip", &mut ci, &refs)
-                && let Some(c) = p.clips.get(ci as usize)
-            {
-                o.clip = c.id;
-            }
-            gui::row("Format");
-            gui::set_next_item_width(-1.0);
-            let ffmpeg = wce_cinematic::movie_edit::find_ffmpeg().is_some();
-            if gui::begin_combo("##mformat", o.out.format.label()) {
-                for f in crate::file_export::Format::ALL {
-                    let usable = ffmpeg || !f.needs_ffmpeg();
-                    gui::begin_disabled(!usable);
-                    if gui::selectable(f.label(), f == o.out.format, 0) {
-                        o.out.format = f;
-                    }
-                    gui::end_disabled();
-                    if gui::is_item_hovered_allow_disabled() {
-                        gui::set_tooltip(if usable { f.tip() } else { "Needs ffmpeg: install it (on the PATH) or name it in WCE_FFMPEG" });
-                    }
-                }
-                gui::end_combo();
-            }
-            let files = o.out.format != crate::file_export::Format::GamePack;
-            let shots = p.clip(o.clip).map_or(0, |c| wce_cinematic::eval::shots(c).len());
-            if files {
-                gui::row("A file a shot");
-                let mut per = o.out.per_shot && shots > 1;
-                gui::begin_disabled(shots < 2);
-                if gui::checkbox("##mpershot", &mut per) {
-                    o.out.per_shot = per;
-                }
-                gui::end_disabled();
-                if gui::is_item_hovered_allow_disabled() {
-                    gui::set_tooltip(if shots < 2 {
-                        "The clip is one shot (cut between cameras in the Camera Cuts to make more)"
-                    } else {
-                        "Each shot of the Camera Cuts a file of its own, numbered in order, for your video editor"
-                    });
-                }
-                if o.out.per_shot && shots > 1 {
-                    gui::row("Handles");
-                    gui::set_next_item_width(-1.0);
-                    let mut hnd = o.out.handles as i32;
-                    if gui::drag_int_range("##mhandles", &mut hnd, 0.2, 0, 120, "%d frames") {
-                        o.out.handles = hnd.max(0) as usize;
-                    }
-                    if gui::is_item_hovered() {
-                        gui::set_tooltip("Frames more before and after each shot, through its own camera, for trimming in the editor");
-                    }
-                }
-                gui::row("Fade");
-                gui::checkbox("##mfade", &mut o.out.fade);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("The Fade track laid over the pictures (off: fade in your video editor)");
-                }
-                gui::row("Bars");
-                gui::checkbox("##mbars", &mut o.out.bars);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("The Letterbox track's cinematic bars laid over the pictures");
-                }
-            }
-            gui::row("Size");
-            gui::set_next_item_width(-1.0);
-            let names: Vec<String> = RESOLUTIONS.iter().map(|r| r.0.to_owned()).chain(["Custom".to_owned()]).collect();
-            let nrefs: Vec<&str> = names.iter().map(String::as_str).collect();
-            let mut ri = RESOLUTIONS.iter().position(|r| (r.1, r.2) == (o.width, o.height)).unwrap_or(RESOLUTIONS.len()) as i32;
-            if gui::combo("##mres", &mut ri, &nrefs)
-                && let Some(r) = RESOLUTIONS.get(ri as usize)
-            {
-                (o.width, o.height) = (r.1, r.2);
-            }
-            if ri as usize == RESOLUTIONS.len() {
-                let (mut w, mut h) = (o.width as i32, o.height as i32);
-                gui::row("Width");
-                gui::set_next_item_width(-1.0);
-                if gui::drag_int_range("##mw", &mut w, 2.0, 16, 7680, "%d px") {
-                    o.width = (w.max(16) as u32) & !1;
-                }
-                gui::row("Height");
-                gui::set_next_item_width(-1.0);
-                if gui::drag_int_range("##mh", &mut h, 2.0, 16, 4320, "%d px") {
-                    o.height = (h.max(16) as u32) & !1;
-                }
-            }
-            gui::row("Frame rate");
-            gui::set_next_item_width(-1.0);
-            let mut fi = FRAME_RATES.iter().position(|&f| f == o.fps).unwrap_or(2) as i32;
-            let frefs: Vec<String> = FRAME_RATES.iter().map(|f| format!("{f} frames a second")).collect();
-            let frefs: Vec<&str> = frefs.iter().map(String::as_str).collect();
-            if gui::combo("##mfps", &mut fi, &frefs) {
-                o.fps = FRAME_RATES[fi.clamp(0, FRAME_RATES.len() as i32 - 1) as usize];
-            }
-            if !files {
-                gui::row("Quality");
-                gui::set_next_item_width(-1.0);
-                let qrefs: Vec<&str> = QUALITIES.iter().map(|q| q.0).collect();
-                let mut qi = QUALITIES.iter().position(|q| q.1 == o.kbps).unwrap_or(2) as i32;
-                if gui::combo("##mq", &mut qi, &qrefs) {
-                    o.kbps = QUALITIES[qi.clamp(0, QUALITIES.len() as i32 - 1) as usize].1;
-                }
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("The video's rate: vanilla's movies run at about 5.5 Mbit/s, the community's at 20");
-                }
-            }
-            gui::row("Motion blur");
-            gui::checkbox("##mblur", &mut o.blur);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Four moments of a 180 degree shutter each frame (slower to render)");
-            }
-            if !files {
-                gui::row("Subtitles");
-                gui::set_next_item_width(-1.0);
-                let mut li = crate::scene_ui::LANGUAGES.iter().position(|l| *l == o.language).unwrap_or(0) as i32;
-                if gui::combo("##mlang", &mut li, crate::scene_ui::LANGUAGES) {
-                    o.language = crate::scene_ui::LANGUAGES[li.max(0) as usize].to_owned();
-                }
-            }
-            let frames = p.clip(o.clip).map_or(0.0, |c| c.length * f64::from(o.fps));
-            gui::text_disabled(&format!("{frames:.0} frames of {} x {}", o.width, o.height));
-            gui::separator();
-            if gui::button("Export...") {
-                go = true;
-            }
-            gui::same_line();
-            if gui::button("Cancel") {
-                open = false;
-            }
+        let Some((path, o)) = self.video.window(e, &p) else { return };
+        let mut q = p;
+        if let Some(c) = q.clip_mut(o.clip) {
+            c.fps = o.fps;
+            c.motion_blur = o.blur;
         }
-        gui::end();
-        if go {
-            let o = self.movie_options.take().expect("open");
-            let name = sanitize_key(&p.battle.key);
-            let ext = o.out.format.extension();
-            let (kind, default) = match o.out.format {
-                crate::file_export::Format::GamePack => ("Mod pack".to_owned(), format!("{name}_movie.pack")),
-                crate::file_export::Format::Png => ("PNG sequence (frames go in a folder of this name)".to_owned(), format!("{name}.png")),
-                f => (f.label().to_owned(), format!("{name}.{ext}")),
-            };
-            let filters = [(kind, format!("*.{ext}"))];
-            if let Some(path) = e.pick_export_file(&format!("cinematic_movie_{}", o.out.format.key()), &default, &filters) {
-                let mut q = p.clone();
-                if let Some(c) = q.clip_mut(o.clip) {
-                    c.fps = o.fps;
-                    c.motion_blur = o.blur;
-                }
-                let doc = e.docs.of_tool("cinematic").unwrap_or_default();
-                let sound = self.files.as_ref().map(|f| (f, self.library.as_deref()));
-                match MovieJob::new(path, q, o.clip, doc, (o.width, o.height), &o.language, Some(o.kbps), o.out.clone(), sound) {
-                    Ok(job) => {
-                        e.status(&format!("Cinematic: rendering {}...", job.name), false);
-                        self.movie_job = Some(job);
-                    }
-                    Err(err) => e.status(&format!("Cinematic: {err}"), true),
-                }
+        self.start_job(e, path, q, o.clip, o.out);
+    }
+
+    /// Starts rendering `clip` of `project` to `path`.
+    fn start_job(&mut self, e: &mut Editor, path: std::path::PathBuf, project: Project, clip: u32, out: crate::export::Output) {
+        let doc = e.docs.of_tool("cinematic").unwrap_or_default();
+        let ffmpeg = if out.format == crate::file_export::Format::Mp4 { self.video.ffmpeg.path(e) } else { None };
+        let font = if out.subtitles && !out.pack() { self.view.subtitle_font(e) } else { None };
+        let sound = self.files.as_ref().map(|f| (f, self.library.as_deref()));
+        match MovieJob::new(path, project, clip, doc, out, sound, ffmpeg, font) {
+            Ok(job) => {
+                e.status(&format!("Cinematic: rendering {}...", job.name), false);
+                self.movie_job = Some(job);
             }
-        } else if !open {
-            self.movie_options = None;
+            Err(err) => e.status(&format!("Cinematic: {err}"), true),
         }
     }
 
@@ -776,9 +632,9 @@ impl CinematicTool {
         Ok((out, warnings))
     }
 
-    /// Starts rendering the timeline's clip as a movie pack.
+    /// Starts rendering the timeline's clip as the scripted export asked (`next_output`, at `w` x `h`).
     fn start_movie(&mut self, e: &mut Editor, path: std::path::PathBuf, w: u32, h: u32) {
-        let (Some(doc), Some(p)) = (e.docs.of_tool("cinematic"), scene_doc(e).map(|d| d.project().clone())) else {
+        let Some(p) = scene_doc(e).map(|d| d.project().clone()) else {
             e.status("Cinematic: no scene open", true);
             return;
         };
@@ -786,15 +642,10 @@ impl CinematicTool {
             e.status("Cinematic: the scene has no clip", true);
             return;
         };
-        let out = std::mem::take(&mut self.next_output);
-        let sound = self.files.as_ref().map(|f| (f, self.library.as_deref()));
-        match MovieJob::new(path, p, clip, doc, (w.max(16), h.max(16)), self.scene.lang(), None, out, sound) {
-            Ok(job) => {
-                e.status(&format!("Cinematic: rendering {}...", job.name), false);
-                self.movie_job = Some(job);
-            }
-            Err(err) => e.status(&format!("Cinematic: {err}"), true),
-        }
+        let mut out = std::mem::take(&mut self.next_output);
+        (out.width, out.height) = (w.max(16) & !1, h.max(16) & !1);
+        out.language = self.scene.lang().to_owned();
+        self.start_job(e, path, p, clip, out);
     }
 
     /// The movie export's frames: a few per editor frame live, all at once in a scripted run; then the pack.
@@ -1203,32 +1054,6 @@ pub fn duplicate_items(p: &mut Project, sel: &[SceneItem]) -> Vec<SceneItem> {
     made
 }
 
-/// The movie export's choices.
-#[derive(Clone, Debug)]
-struct MovieOptions {
-    clip: u32,
-    width: u32,
-    height: u32,
-    fps: u32,
-    kbps: u32,
-    blur: bool,
-    language: String,
-    out: crate::export::Output,
-}
-
-/// The sizes offered (the game's movies are 1920 x 1080).
-const RESOLUTIONS: &[(&str, u32, u32)] = &[
-    ("3840 x 2160 (4K)", 3840, 2160),
-    ("2560 x 1440", 2560, 1440),
-    ("1920 x 1080 (the game's)", 1920, 1080),
-    ("1280 x 720", 1280, 720),
-    ("960 x 540", 960, 540),
-];
-const FRAME_RATES: &[u32] = &[24, 25, 30, 50, 60];
-/// The video's rate cap, kbit/s.
-const QUALITIES: &[(&str, u32)] =
-    &[("Low (5.5 Mbit/s, as vanilla)", 5500), ("Medium (10 Mbit/s)", 10000), ("High (20 Mbit/s)", 20000), ("Best (40 Mbit/s)", 40000)];
-
 /// The Cinematic tool's keys (Settings > Shortcuts).
 const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     use wce_editor::shortcuts::{Action, Scope};
@@ -1424,24 +1249,14 @@ impl Tool for CinematicTool {
         if gui::is_item_hovered() {
             gui::set_tooltip("The battle XML, Lua, menu rows, subtitles and loc as one mod pack");
         }
-        if gui::menu_item("Movie pack...", None, false, has && self.movie_job.is_none()) {
+        if gui::menu_item("Video...", None, false, has && self.movie_job.is_none()) {
             let p = scene_doc(e).map(|d| d.project().clone());
-            let clip = p.as_ref().and_then(|p| self.scene.current_clip(p).cloned());
-            if let Some(c) = clip {
-                self.movie_options = Some(MovieOptions {
-                    clip: c.id,
-                    width: 1920,
-                    height: 1080,
-                    fps: c.fps.max(1),
-                    kbps: 20000,
-                    blur: c.motion_blur,
-                    language: self.scene.lang().to_owned(),
-                    out: crate::export::Output::default(),
-                });
+            if let Some(c) = p.as_ref().and_then(|p| self.scene.current_clip(p)) {
+                self.video.open(e, c);
             }
         }
         if gui::is_item_hovered() {
-            gui::set_tooltip("The timeline's clip rendered as a game movie, with its sound event, videos row and subtitles");
+            gui::set_tooltip("The timeline's clip rendered as an MP4 video or as the game's movie (a movie pack or files)");
         }
         gui::separator();
         let (files, library) = (self.files.clone(), self.library.clone());
@@ -2109,21 +1924,45 @@ impl Tool for CinematicTool {
             }
         });
         c.add(
-            "scene_export_clip",
-            "scene_export_clip <png|mp4|prores> <file> [width height] [shots [handles]] [nofade] [nobars]",
-            "Renders the clip as files for editing (a PNG sequence and WAV, MP4 or ProRes); shots: a file a shot",
+            "scene_export_video",
+            "scene_export_video <mp4|ca_vp8> <file> [width height] [h265] [best|high|balanced|small|<n>mbps] [kbps <n>] [shots [handles]] \
+             [noaudio] [nosubs] [nofade] [nobars]",
+            "Renders the clip as File > Export > Video does: MP4 (ffmpeg), or ca_vp8 (a .pack file: a movie pack; else loose files)",
             |e, a| {
-                let (Some(format), Some(path)) = (a.first().and_then(|f| crate::file_export::Format::from_key(f)), a.get(1)) else {
-                    return CommandResult::fail("usage: scene_export_clip <png|mp4|prores> <file> [width height] [shots [handles]]");
+                use crate::file_export::{Codec, Format, Quality, Vp8Into};
+                const USAGE: &str =
+                    "usage: scene_export_video <mp4|ca_vp8> <file> [width height] [h265] [quality|<n>mbps] [shots [handles]]";
+                let format = match a.first().map(String::as_str) {
+                    Some("mp4") => Format::Mp4,
+                    Some("ca_vp8") => Format::CaVp8,
+                    _ => return CommandResult::fail(USAGE),
                 };
+                let Some(path) = a.get(1) else { return CommandResult::fail(USAGE) };
                 let n = |i: usize, d: u32| a.get(i).and_then(|x| x.parse().ok()).unwrap_or(d);
-                let at = a.iter().position(|x| x == "shots");
+                let has = |w: &str| a.iter().any(|x| x == w);
+                let after = |w: &str| a.iter().position(|x| x == w).and_then(|i| a.get(i + 1)).and_then(|x| x.parse::<u32>().ok());
+                let mbps = a.iter().find_map(|x| x.strip_suffix("mbps").and_then(|v| v.parse::<f32>().ok()));
+                let quality = match () {
+                    _ if mbps.is_some() => Quality::Bitrate,
+                    _ if has("best") => Quality::Best,
+                    _ if has("balanced") => Quality::Balanced,
+                    _ if has("small") => Quality::Small,
+                    _ => Quality::High,
+                };
                 let out = crate::export::Output {
                     format,
-                    per_shot: at.is_some(),
-                    handles: at.and_then(|i| a.get(i + 1)).and_then(|x| x.parse().ok()).unwrap_or(0),
-                    fade: !a.iter().any(|x| x == "nofade"),
-                    bars: !a.iter().any(|x| x == "nobars"),
+                    codec: if has("h265") { Codec::H265 } else { Codec::H264 },
+                    quality,
+                    mbps: mbps.unwrap_or(12.0),
+                    vp8_into: if path.to_ascii_lowercase().ends_with(".pack") { Vp8Into::Pack } else { Vp8Into::Files },
+                    vp8_kbps: after("kbps").unwrap_or(20000),
+                    audio: !has("noaudio"),
+                    subtitles: !has("nosubs"),
+                    per_shot: has("shots"),
+                    handles: after("shots").unwrap_or(0) as usize,
+                    fade: !has("nofade"),
+                    bars: !has("nobars"),
+                    ..Default::default()
                 };
                 e.with_tool::<CinematicTool, _>(|t, _| t.next_output = out);
                 queue(e, Pending::ExportMovie(path.clone(), n(2, 1920), n(3, 1080)))
@@ -2132,7 +1971,15 @@ impl Tool for CinematicTool {
         c.add("scene_export_movie", "scene_export_movie <file.pack> [width height]", "Renders the clip as a movie pack", |e, a| {
             let n = |i: usize, d: u32| a.get(i).and_then(|x| x.parse().ok()).unwrap_or(d);
             match a.first() {
-                Some(p) => queue(e, Pending::ExportMovie(p.clone(), n(1, 1920), n(2, 1080))),
+                Some(p) => {
+                    let out = crate::export::Output {
+                        format: crate::file_export::Format::CaVp8,
+                        vp8_into: crate::file_export::Vp8Into::Pack,
+                        ..Default::default()
+                    };
+                    e.with_tool::<CinematicTool, _>(|t, _| t.next_output = out);
+                    queue(e, Pending::ExportMovie(p.clone(), n(1, 1920), n(2, 1080)))
+                }
                 None => CommandResult::fail("usage: scene_export_movie <file.pack> [width height]"),
             }
         });
@@ -2282,7 +2129,7 @@ impl Tool for CinematicTool {
             }
             gui::end_popup();
         }
-        self.movie_options_window(e);
+        self.video_window(e);
         if self.scene.launch_request.take().is_some() {
             self.launch_asked(e, false);
         }

@@ -79,7 +79,7 @@ for f in range(10):
     rc=$?
     echo "ux run $run: exit $rc"
     [ $rc = 0 ] || { bad=1; grep -i -E "fail|error" "$OUT/ux_run$run.log" | tail -5; }
-    # Cameras and shots: the sample's cuts, a new camera and a cut to it, the clip a PNG folder a shot.
+    # Cameras and shots: the sample's cuts, a new camera and a cut to it, the clip a ca_vp8 file a shot.
     proj="$OUT/projects_cams$run"; clips="$OUT/clips$run"; rm -rf "$proj" "$clips"; mkdir -p "$proj/cinematics" "$clips"
     cp -r "$ROOT/samples/cinematic/." "$proj/cinematics/"
     sed -e "s|%CLIPS%|$(mixpath "$clips")|" "$ROOT/scripts/cinematic_cameras.txt" > "$OUT/cams$run.txt"
@@ -87,13 +87,14 @@ for f in range(10):
     rc=$?
     echo "cameras run $run: exit $rc"
     [ $rc = 0 ] || { bad=1; grep -i -E "fail|error" "$OUT/cams_run$run.log" | tail -5; }
-    # 12 s at 30 fps in shots of 0-5.5, 5.5-8.5, 8.5-10.5 and 10.5-12 s, 3 frames more each side within the clip.
-    got=""; for d in sample_010_camera_1 sample_020_camera_2 sample_030_camera_1 sample_040_camera_3; do got="$got $(ls "$clips/$d" 2>/dev/null | wc -l)"; done
-    [ "$got" = " 168 96 66 48" ] || { echo "cameras run $run: shot frames$got, not 168 96 66 48"; bad=1; }
+    # 12 s at 30 fps in shots of 0-5.5, 5.5-8.5, 8.5-10.5 and 10.5-12 s (frame counts: file_export's runs test), a movie each.
+    for d in sample_010_camera_1 sample_020_camera_2 sample_030_camera_1 sample_040_camera_3; do
+        [ -s "$clips/$d.ca_vp8" ] || { echo "cameras run $run: no $d.ca_vp8"; bad=1; }
+    done
 done
-for f in sample_010_camera_1/sample_010_camera_1_00100.png sample_040_camera_3/sample_040_camera_3_00047.png; do
-    if cmp -s "$OUT/clips1/$f" "$OUT/clips2/$f" && [ -s "$OUT/clips1/$f" ]; then echo "shot frame $(basename "$f") identical between runs"
-    else echo "shot frame $(basename "$f") DIFFERS between runs (or missing)"; bad=1; fi
+for f in sample_010_camera_1.ca_vp8 sample_040_camera_3.ca_vp8; do
+    if cmp -s "$OUT/clips1/$f" "$OUT/clips2/$f" && [ -s "$OUT/clips1/$f" ]; then echo "shot movie $f identical between runs"
+    else echo "shot movie $f DIFFERS between runs (or missing)"; bad=1; fi
 done
 if cmp -s "$OUT/projects_ux1/cinematics/wce_ux_test/project.json" "$OUT/projects_ux2/cinematics/wce_ux_test/project.json" && [ -s "$OUT/projects_ux1/cinematics/wce_ux_test/project.json" ]; then
     echo "ux project.json identical between runs"

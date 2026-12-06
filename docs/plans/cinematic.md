@@ -11,8 +11,10 @@ UX pass on the Tile tool's model and Launch in game. Left: every in-game check, 
 tools below (3 to 8).
 
 Status (2026-12-06, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes, the
-movement transitions, matched combat (the audit, the jumps fixed, riders and dogs) and dismounting done. Next: the export remake (to
-build, decided with the user: item 2 below); cavalry weapons wait on the tester. In game: the battle's `dismount` behaviour is untried.
+movement transitions, matched combat (the audit, the jumps fixed, riders and dogs), dismounting and the export remake (item 2) done.
+Next: the user tries MP4 and the ffmpeg download (no ffmpeg on the dev machine); the gate's first per-shot movie differed between
+runs once from its frame 135 (4.5 s; rendered pictures, not the encoder; identical in an earlier run): find the flaky render; cavalry weapons wait on the tester. In game: the
+battle's `dismount` behaviour is untried. Gate: `scripts/cinematic_check.sh`.
 
 ## Decisions (user, 2026-11-20)
 
@@ -522,7 +524,8 @@ Decided for what is left:
    and a scripted walk (eases off, stops on the key, never goes back). Left: riders' transitions (their `RIDER_` slots resolve,
    their horse's motion is not followed apart); a look at the feet in motion by the user.
 2. **Export remake** (decided with the user, 2026-12-06; was "an Export button": the tester did not find the video export, which
-   hid under File > Export > Movie pack..., its window opening on the game's pack). **todo**
+   hid under File > Export > Movie pack..., its window opening on the game's pack). **done** (2026-12-06; MP4 and the download
+   untried here: no ffmpeg on this machine):
    - File > Export > Video... opens a new window (the File menu only: no Timeline or viewport button). It replaces Movie pack....
    - Formats: MP4 and ca_vp8, for now. PNG sequence and ProRes are deleted.
    - MP4: the ffmpeg to use (any recent one, checked by asking it for its encoders), the codec (H.264 or H.265), a quality preset
@@ -535,6 +538,14 @@ Decided for what is left:
      name (one save dialog).
    - Contents: the scene's sounds and music mixed in; subtitles burned into the picture (optional); a file per camera cut
      (optional, behind a checkbox).
+   - Built: `video_export.rs` (the window, ffmpeg's row: found, Download, Pick, forget), `export.rs` (`Output`, kept in
+     `[tools.cinematic]` with ffmpeg's path; the job), `file_export.rs` (formats, ffmpeg's arguments, the sinks: ffmpeg or a loose
+     ca_vp8 with its wem), `burn.rs` (subtitles in the game's `subtitle` font, laid out as the viewport draws them),
+     `wce_updater::ffmpeg` (BtbN's newest release-branch static GPL build; only `bin/ffmpeg` kept, in `<data>/ffmpeg`).
+     `movie_edit::find_ffmpeg` looks at `WCE_FFMPEG`, then the settings' ffmpeg, then the PATH (Movie from video uses it too).
+   - Quality presets (x264 CRF; x265's four above): Best 16, High 19, Balanced 23, Small 28; Bitrate: `-b:v`, max 1.5x.
+   - A movie pack's subtitles stay the game's (its rows); the other outputs burn them in. A movie pack is the clip whole (no file per
+     shot); its movie and sound event keep the `<battle>_<clip>` key, the file's name names only the pack (and the loose files). Scripted: `scene_export_video` (`scene_export_clip` removed); gate: per-shot ca_vp8 files in `cinematic_cameras.txt`.
 3. **Matched combat coverage**: audit every matched pair in the game's tables against what the picker offers, report the gap by
    weapon and kind, then build. Also (user, 2026-12-06): men in matched combat jumped (their root moved for no reason while the
    animation played). **done** (2026-12-06):

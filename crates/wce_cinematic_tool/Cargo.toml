@@ -21,7 +21,10 @@ wce_scene = { path = "../wce_scene" }
 wce_tile = { path = "../wce_tile" }
 wce_tile_editor = { path = "../wce_tile_editor" }
 wce_ui_model = { path = "../wce_ui_model" }
+# ffmpeg fetched for the video export (BtbN's builds).
+wce_updater = { path = "../wce_updater" }
 rpfm_lib.workspace = true
+serde = { version = "1", features = ["derive"] }
 wce_vfs = { path = "../wce_vfs" }
 wce_video = { path = "../wce_video" }
 

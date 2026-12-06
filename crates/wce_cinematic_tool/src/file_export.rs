@@ -1,73 +1,149 @@
-//! A clip exported as files for editing (docs/plans/cinematic.md, user round 17): a PNG sequence with a WAV of its sound (built in),
-//! or MP4 (H.264) / ProRes MOV made by the user's own ffmpeg (`movie_edit::find_ffmpeg`), the frames piped to it as they render.
-//! Whole, or one file per shot of the Camera Cuts with handle frames (a shot's handles keep its camera, so the editor can trim).
+//! File > Export > Video's formats (docs/plans/cinematic.md, the export remake): MP4 (H.264 or H.265) made by ffmpeg (the user's own,
+//! or one fetched from BtbN's builds), the frames piped to it as they render; or the game's VP8 movie, in a mod pack (with its sound
+//! event and subtitles' rows) or as loose files (`<name>.ca_vp8` and its sound as `<name>.wem`). Whole, or one file per shot of the
+//! Camera Cuts with handle frames (a shot's handles keep its camera, so a video editor can trim).
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 
+use serde::{Deserialize, Serialize};
 use wce_audio::decode::Pcm;
+use wce_cinematic::movie_export::MovieEncoder;
 
-/// What a movie export writes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+/// What a video export writes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum Format {
-    /// The game's VP8 movie in a mod pack, with its sound event and subtitles' rows.
+    /// MP4 through ffmpeg: to watch and share.
     #[default]
-    GamePack,
-    /// A PNG a frame in a folder, and a WAV of the sound.
-    Png,
-    /// H.264 in MP4 (through ffmpeg): for review and sharing.
     Mp4,
-    /// Apple ProRes 422 HQ in MOV (through ffmpeg): for editing.
-    ProRes,
+    /// The game's VP8 movie.
+    CaVp8,
 }
 
 impl Format {
-    pub const ALL: [Format; 4] = [Format::GamePack, Format::Png, Format::Mp4, Format::ProRes];
+    pub const ALL: [Format; 2] = [Format::Mp4, Format::CaVp8];
 
     pub fn label(self) -> &'static str {
         match self {
-            Format::GamePack => "Game movie (.pack)",
-            Format::Png => "PNG sequence + WAV",
-            Format::Mp4 => "MP4 (H.264)",
-            Format::ProRes => "ProRes 422 HQ (.mov)",
+            Format::Mp4 => "MP4",
+            Format::CaVp8 => "ca_vp8 (the game's movie)",
         }
     }
 
     pub fn tip(self) -> &'static str {
         match self {
-            Format::GamePack => "The game's movie format in a mod pack, with its sound event and subtitles (the game plays it)",
-            Format::Png => "A PNG a frame and a WAV of the sound: any video editor takes them (nothing to install)",
-            Format::Mp4 => "A compact video to watch or share; made by ffmpeg (installed by you)",
-            Format::ProRes => "A video for editing (Premiere, Resolve) without loss; made by ffmpeg (installed by you)",
+            Format::Mp4 => "A video to watch or share, made by ffmpeg",
+            Format::CaVp8 => "The game's own movie format",
         }
     }
+}
 
-    /// The file's extension (the PNG sequence: its first frame's).
-    pub fn extension(self) -> &'static str {
+/// MP4's video codec.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Codec {
+    #[default]
+    H264,
+    H265,
+}
+
+impl Codec {
+    pub const ALL: [Codec; 2] = [Codec::H264, Codec::H265];
+
+    pub fn label(self) -> &'static str {
         match self {
-            Format::GamePack => "pack",
-            Format::Png => "png",
-            Format::Mp4 => "mp4",
-            Format::ProRes => "mov",
+            Codec::H264 => "H.264",
+            Codec::H265 => "H.265 (HEVC)",
         }
     }
 
-    pub fn needs_ffmpeg(self) -> bool {
-        matches!(self, Format::Mp4 | Format::ProRes)
-    }
-
-    pub fn key(self) -> &'static str {
+    pub fn tip(self) -> &'static str {
         match self {
-            Format::GamePack => "pack",
-            Format::Png => "png",
-            Format::Mp4 => "mp4",
-            Format::ProRes => "prores",
+            Codec::H264 => "Plays everywhere",
+            Codec::H265 => "About half the size at the same quality; slower to encode, not every player has it",
         }
     }
 
-    pub fn from_key(k: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|f| f.key() == k)
+    /// ffmpeg's encoder.
+    pub fn encoder(self) -> &'static str {
+        match self {
+            Codec::H264 => "libx264",
+            Codec::H265 => "libx265",
+        }
+    }
+}
+
+/// MP4's balance of quality and size: a constant quality (CRF), or a bitrate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Quality {
+    Best,
+    #[default]
+    High,
+    Balanced,
+    Small,
+    /// The bitrate field's average rate.
+    Bitrate,
+}
+
+impl Quality {
+    pub const ALL: [Quality; 5] = [Quality::Best, Quality::High, Quality::Balanced, Quality::Small, Quality::Bitrate];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Quality::Best => "Best (largest)",
+            Quality::High => "High",
+            Quality::Balanced => "Balanced",
+            Quality::Small => "Small (smallest)",
+            Quality::Bitrate => "Bitrate",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Quality::Best => "Visually lossless: for editing or uploading",
+            Quality::High => "Hard to tell from the render; a sensible size",
+            Quality::Balanced => "ffmpeg's default: good to watch, much smaller",
+            Quality::Small => "For sharing where size matters; detail softens",
+            Quality::Bitrate => "An average rate you choose (a size you can predict)",
+        }
+    }
+
+    /// The codec's constant rate factor (x265's scale sits about five above x264's for the same picture); none for a bitrate.
+    pub fn crf(self, codec: Codec) -> Option<u32> {
+        let x264 = match self {
+            Quality::Best => 16,
+            Quality::High => 19,
+            Quality::Balanced => 23,
+            Quality::Small => 28,
+            Quality::Bitrate => return None,
+        };
+        Some(if codec == Codec::H265 { x264 + 4 } else { x264 })
+    }
+}
+
+/// Where a ca_vp8 export goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Vp8Into {
+    /// A mod pack with the movie, its sound event and its subtitles' rows (the game plays it as is).
+    #[default]
+    Pack,
+    /// `<name>.ca_vp8` and its sound as `<name>.wem`.
+    Files,
+}
+
+impl Vp8Into {
+    pub fn label(self) -> &'static str {
+        match self {
+            Vp8Into::Pack => "Movie pack",
+            Vp8Into::Files => "Files",
+        }
+    }
+
+    pub fn tip(self) -> &'static str {
+        match self {
+            Vp8Into::Pack => "A mod pack with the movie, its sound event, its videos row and its subtitles: the game plays it as it is",
+            Vp8Into::Files => "The movie as a .ca_vp8 file and its sound as a .wem beside it, to add to a pack yourself",
+        }
     }
 }
 
@@ -102,21 +178,24 @@ pub fn runs(base: &str, frames: usize, fps: f64, shots: Option<&[(f64, f64, u32,
         .collect()
 }
 
-/// A 16-bit PCM WAV of a stretch of the sound (seconds).
-pub fn wav_bytes(pcm: &Pcm, from_s: f64, to_s: f64) -> Vec<u8> {
+/// A stretch of the sound (seconds); past the sound's end, silence (the clip may be longer than its last sound).
+pub fn stretch(pcm: &Pcm, from_s: f64, to_s: f64) -> Pcm {
     let ch = usize::from(pcm.channels.max(1));
     let rate = pcm.sample_rate.max(1);
     let frames = pcm.samples.len() / ch;
     let a = ((from_s.max(0.0) * f64::from(rate)).round() as usize).min(frames);
     let b = ((to_s.max(0.0) * f64::from(rate)).round() as usize).clamp(a, frames);
-    // The stretch past the sound's end is silence (the clip may be longer than its last sound).
     let want = ((to_s - from_s).max(0.0) * f64::from(rate)).round() as usize;
-    let data: Vec<u8> = pcm.samples[a * ch..b * ch]
-        .iter()
-        .map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16)
-        .chain(std::iter::repeat_n(0i16, want.saturating_sub(b - a) * ch))
-        .flat_map(i16::to_le_bytes)
-        .collect();
+    let mut samples = pcm.samples[a * ch..b * ch].to_vec();
+    samples.resize(samples.len() + want.saturating_sub(b - a) * ch, 0.0);
+    Pcm { channels: pcm.channels, sample_rate: pcm.sample_rate, samples }
+}
+
+/// A 16-bit PCM WAV of a sound.
+pub fn wav_bytes(pcm: &Pcm) -> Vec<u8> {
+    let ch = u32::from(pcm.channels.max(1));
+    let rate = pcm.sample_rate.max(1);
+    let data: Vec<u8> = pcm.samples.iter().map(|s| (s.clamp(-1.0, 1.0) * 32767.0).round() as i16).flat_map(i16::to_le_bytes).collect();
     let mut out = Vec::with_capacity(44 + data.len());
     out.extend(b"RIFF");
     out.extend((36 + data.len() as u32).to_le_bytes());
@@ -125,7 +204,7 @@ pub fn wav_bytes(pcm: &Pcm, from_s: f64, to_s: f64) -> Vec<u8> {
     out.extend(1u16.to_le_bytes());
     out.extend((ch as u16).to_le_bytes());
     out.extend(rate.to_le_bytes());
-    out.extend((rate * ch as u32 * 2).to_le_bytes());
+    out.extend((rate * ch * 2).to_le_bytes());
     out.extend((ch as u16 * 2).to_le_bytes());
     out.extend(16u16.to_le_bytes());
     out.extend(b"data");
@@ -134,105 +213,117 @@ pub fn wav_bytes(pcm: &Pcm, from_s: f64, to_s: f64) -> Vec<u8> {
     out
 }
 
-/// ffmpeg's arguments: raw RGBA frames on its input, the WAV beside it (when there is sound), the format's codec.
-pub fn ffmpeg_args(format: Format, w: u32, h: u32, fps: u32, wav: Option<&Path>, out: &Path) -> Vec<String> {
+/// MP4's encoding: the codec, the quality, the bitrate (Mbit/s, for `Quality::Bitrate`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mp4 {
+    pub codec: Codec,
+    pub quality: Quality,
+    pub mbps: f32,
+}
+
+/// ffmpeg's arguments: raw RGBA frames on its input, the WAV beside it (when there is sound), the codec and its rate.
+pub fn ffmpeg_args(mp4: Mp4, w: u32, h: u32, fps: u32, wav: Option<&Path>, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-y", "-hide_banner", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgba"].map(str::to_owned).to_vec();
     a.extend(["-s".into(), format!("{w}x{h}"), "-framerate".into(), fps.to_string(), "-i".into(), "-".into()]);
     if let Some(wav) = wav {
         a.extend(["-i".into(), wav.display().to_string(), "-map".into(), "0:v".into(), "-map".into(), "1:a".into()]);
     }
-    let codec: &[&str] = match format {
-        Format::ProRes => &["-c:v", "prores_ks", "-profile:v", "3", "-pix_fmt", "yuv422p10le"],
-        _ => &["-c:v", "libx264", "-preset", "medium", "-crf", "17", "-pix_fmt", "yuv420p", "-movflags", "+faststart"],
-    };
-    a.extend(codec.iter().map(|s| (*s).to_owned()));
+    a.extend(["-c:v".into(), mp4.codec.encoder().into(), "-preset".into(), "medium".into()]);
+    match mp4.quality.crf(mp4.codec) {
+        Some(crf) => a.extend(["-crf".into(), crf.to_string()]),
+        None => {
+            let kbps = (mp4.mbps.clamp(0.1, 500.0) * 1000.0).round() as u32;
+            a.extend([
+                "-b:v".into(),
+                format!("{kbps}k"),
+                "-maxrate".into(),
+                format!("{}k", kbps * 3 / 2),
+                "-bufsize".into(),
+                format!("{}k", kbps * 2),
+            ]);
+        }
+    }
+    // Quiet x265's banner; tag HEVC as players expect it in MP4.
+    if mp4.codec == Codec::H265 {
+        a.extend(["-x265-params".into(), "log-level=error".into(), "-tag:v".into(), "hvc1".into()]);
+    }
+    a.extend(["-pix_fmt", "yuv420p", "-movflags", "+faststart"].map(str::to_owned));
     if wav.is_some() {
-        let audio: &[&str] = if format == Format::ProRes { &["-c:a", "pcm_s16le"] } else { &["-c:a", "aac", "-b:a", "256k"] };
-        a.extend(audio.iter().map(|s| (*s).to_owned()));
+        a.extend(["-c:a", "aac", "-b:a", "192k"].map(str::to_owned));
     }
     a.push(out.display().to_string());
     a
 }
 
+/// Which of MP4's codecs an ffmpeg has (`ffmpeg -encoders`): (H.264, H.265).
+pub fn encoders(ffmpeg: &Path) -> (bool, bool) {
+    let out = Command::new(ffmpeg).args(["-hide_banner", "-encoders"]).stdin(Stdio::null()).stderr(Stdio::null()).output();
+    let text = out.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    (text.contains(" libx264 "), text.contains(" libx265 "))
+}
+
 /// Where a run's frames go.
 pub enum Sink {
-    Png { dir: PathBuf, stem: String, count: usize },
-    Ffmpeg { child: Child, stdin: Option<ChildStdin>, out: PathBuf, wav: Option<PathBuf>, log: PathBuf },
+    Ffmpeg {
+        child: Child,
+        stdin: Option<ChildStdin>,
+        out: PathBuf,
+        wav: Option<PathBuf>,
+        log: PathBuf,
+    },
+    /// A loose ca_vp8, and its sound (the wem written when the run ends).
+    Vp8 {
+        encoder: Box<MovieEncoder>,
+        out: PathBuf,
+        sound: Option<Pcm>,
+    },
 }
 
 impl Sink {
-    /// A run's sink in `dir`: its PNG folder, or ffmpeg started on its file (the run's sound written first, beside it).
-    pub fn open(
-        format: Format,
-        dir: &Path,
-        run: &Shot,
-        size: (u32, u32),
-        fps: u32,
-        sound: Option<(&Pcm, f64, f64)>,
-    ) -> Result<Self, String> {
-        match format {
-            Format::Png => {
-                let folder = dir.join(&run.stem);
-                std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
-                if let Some((pcm, a, b)) = sound {
-                    let wav = dir.join(format!("{}.wav", run.stem));
-                    std::fs::write(&wav, wav_bytes(pcm, a, b)).map_err(|e| format!("{}: {e}", wav.display()))?;
-                }
-                Ok(Sink::Png { dir: folder, stem: run.stem.clone(), count: 0 })
+    /// MP4: ffmpeg started on the run's file in `dir` (the run's sound written first, beside it).
+    pub fn ffmpeg(ffmpeg: &Path, mp4: Mp4, dir: &Path, run: &Shot, size: (u32, u32), fps: u32, sound: Option<Pcm>) -> Result<Self, String> {
+        let out = dir.join(format!("{}.mp4", run.stem));
+        let wav = match sound {
+            Some(pcm) => {
+                let p = dir.join(format!("{}.wce_sound.wav", run.stem));
+                std::fs::write(&p, wav_bytes(&pcm)).map_err(|e| format!("{}: {e}", p.display()))?;
+                Some(p)
             }
-            Format::Mp4 | Format::ProRes => {
-                let ffmpeg = wce_cinematic::movie_edit::find_ffmpeg().ok_or("ffmpeg isn't installed (or WCE_FFMPEG doesn't name it)")?;
-                let out = dir.join(format!("{}.{}", run.stem, format.extension()));
-                let wav = match sound {
-                    Some((pcm, a, b)) => {
-                        let p = dir.join(format!("{}.wce_sound.wav", run.stem));
-                        std::fs::write(&p, wav_bytes(pcm, a, b)).map_err(|e| format!("{}: {e}", p.display()))?;
-                        Some(p)
-                    }
-                    None => None,
-                };
-                let log = dir.join(format!("{}.wce_ffmpeg.log", run.stem));
-                let err = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
-                let mut child = Command::new(ffmpeg)
-                    .args(ffmpeg_args(format, size.0, size.1, fps, wav.as_deref(), &out))
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(err)
-                    .spawn()
-                    .map_err(|e| format!("ffmpeg: {e}"))?;
-                let stdin = child.stdin.take();
-                Ok(Sink::Ffmpeg { child, stdin, out, wav, log })
-            }
-            Format::GamePack => Err("the game's movie has no file sink".into()),
-        }
+            None => None,
+        };
+        let log = dir.join(format!("{}.wce_ffmpeg.log", run.stem));
+        let err = std::fs::File::create(&log).map_err(|e| format!("{}: {e}", log.display()))?;
+        let mut child = Command::new(ffmpeg)
+            .args(ffmpeg_args(mp4, size.0, size.1, fps, wav.as_deref(), &out))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(err)
+            .spawn()
+            .map_err(|e| format!("ffmpeg: {e}"))?;
+        let stdin = child.stdin.take();
+        Ok(Sink::Ffmpeg { child, stdin, out, wav, log })
     }
 
-    pub fn push(&mut self, rgba: &[u8], size: (u32, u32)) -> Result<(), String> {
+    /// A loose ca_vp8 for the run in `dir`, at `kbps`.
+    pub fn vp8(dir: &Path, run: &Shot, size: (u32, u32), fps: u32, kbps: u32, sound: Option<Pcm>) -> Result<Self, String> {
+        let mut settings = wce_video::EncoderSettings::movie(size.0, size.1, fps);
+        settings.target_kbps = kbps;
+        Ok(Sink::Vp8 { encoder: Box::new(MovieEncoder::new(&settings)?), out: dir.join(format!("{}.ca_vp8", run.stem)), sound })
+    }
+
+    pub fn push(&mut self, rgba: &[u8]) -> Result<(), String> {
         match self {
-            Sink::Png { dir, stem, count } => {
-                let png = wce_formats::png_file::PngFile {
-                    width: size.0,
-                    height: size.1,
-                    bit_depth: 8,
-                    color_type: 6,
-                    pixels: rgba.to_vec(),
-                    ..Default::default()
-                };
-                let path = dir.join(format!("{stem}_{:05}.png", *count));
-                std::fs::write(&path, png.encode().map_err(|e| format!("{e:?}"))?).map_err(|e| format!("{}: {e}", path.display()))?;
-                *count += 1;
-                Ok(())
-            }
             Sink::Ffmpeg { stdin, .. } => {
                 stdin.as_mut().ok_or("ffmpeg's input is closed")?.write_all(rgba).map_err(|e| format!("ffmpeg stopped taking frames: {e}"))
             }
+            Sink::Vp8 { encoder, .. } => encoder.push_rgba(rgba),
         }
     }
 
-    /// Ends the run: ffmpeg finishes its file (its sound's WAV and its log removed when it succeeds). Returns what was written.
-    pub fn finish(self) -> Result<PathBuf, String> {
+    /// Ends the run: ffmpeg finishes its file (its sound's WAV and its log removed when it succeeds); the ca_vp8 and its wem are written.
+    /// Returns the files written.
+    pub fn finish(self) -> Result<Vec<PathBuf>, String> {
         match self {
-            Sink::Png { dir, .. } => Ok(dir),
             Sink::Ffmpeg { mut child, stdin, out, wav, log } => {
                 drop(stdin);
                 let status = child.wait().map_err(|e| format!("ffmpeg: {e}"))?;
@@ -244,7 +335,19 @@ impl Sink {
                     return Err(format!("ffmpeg failed ({status}): {}", said.lines().last().unwrap_or("see its log")));
                 }
                 let _ = std::fs::remove_file(&log);
-                Ok(out)
+                Ok(vec![out])
+            }
+            Sink::Vp8 { encoder, out, sound } => {
+                let bytes = encoder.finish()?.to_ca_vp8().map_err(|e| e.to_string())?;
+                std::fs::write(&out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+                let mut written = vec![out.clone()];
+                if let Some(pcm) = sound {
+                    let wem = wce_audio::encode::encode_wem(&pcm, wce_audio::encode::DEFAULT_QUALITY).map_err(|e| e.to_string())?;
+                    let path = out.with_extension("wem");
+                    std::fs::write(&path, wem).map_err(|e| format!("{}: {e}", path.display()))?;
+                    written.push(path);
+                }
+                Ok(written)
             }
         }
     }
@@ -268,7 +371,7 @@ mod tests {
     #[test]
     fn a_wav_of_a_stretch() {
         let pcm = Pcm { channels: 2, sample_rate: 48_000, samples: vec![0.5; 48_000 * 2] };
-        let w = wav_bytes(&pcm, 0.5, 1.5);
+        let w = wav_bytes(&stretch(&pcm, 0.5, 1.5));
         assert_eq!(&w[..4], b"RIFF");
         assert_eq!(u32::from_le_bytes(w[40..44].try_into().unwrap()), 48_000 * 2 * 2, "a second: half sound, half silence");
         assert_eq!(i16::from_le_bytes([w[44], w[45]]), 16384);
@@ -276,12 +379,17 @@ mod tests {
     }
 
     #[test]
-    fn ffmpeg_gets_the_frames_and_the_codec() {
-        let a = ffmpeg_args(Format::ProRes, 1920, 1080, 30, Some(Path::new("s.wav")), Path::new("o.mov"));
-        let s = a.join(" ");
+    fn ffmpeg_gets_the_frames_the_codec_and_the_rate() {
+        let mp4 = Mp4 { codec: Codec::H265, quality: Quality::High, mbps: 8.0 };
+        let s = ffmpeg_args(mp4, 1920, 1080, 30, Some(Path::new("s.wav")), Path::new("o.mp4")).join(" ");
         assert!(s.contains("-f rawvideo -pix_fmt rgba -s 1920x1080 -framerate 30 -i -"), "{s}");
-        assert!(s.contains("-c:v prores_ks -profile:v 3") && s.contains("-c:a pcm_s16le") && s.ends_with("o.mov"), "{s}");
-        let s = ffmpeg_args(Format::Mp4, 640, 360, 24, None, Path::new("o.mp4")).join(" ");
-        assert!(s.contains("libx264") && !s.contains("-c:a") && !s.contains("-map"), "{s}");
+        assert!(s.contains("-c:v libx265") && s.contains("-crf 23") && s.contains("-tag:v hvc1") && s.contains("-c:a aac"), "{s}");
+        assert!(s.ends_with("o.mp4"), "{s}");
+        let mp4 = Mp4 { codec: Codec::H264, quality: Quality::Bitrate, mbps: 8.0 };
+        let s = ffmpeg_args(mp4, 640, 360, 24, None, Path::new("o.mp4")).join(" ");
+        assert!(
+            s.contains("libx264") && s.contains("-b:v 8000k") && !s.contains("-crf") && !s.contains("-c:a") && !s.contains("-map"),
+            "{s}"
+        );
     }
 }

@@ -74,6 +74,13 @@ The self-updater (`crates/wce_updater`) uses ureq (MIT or Apache-2.0) over rustl
 rustls-webpki and untrusted (ISC), subtle (BSD-3-Clause) and webpki-roots (CDLA-Permissive-2.0: Mozilla's list of root certificates); zip
 (MIT) with zlib-rs (zlib licence) to unpack a release, and semver (MIT or Apache-2.0) to compare versions.
 
+## Programs fetched on request (not redistributed)
+
+FFmpeg (LGPL-2.1-or-later; its GPL builds GPL-2.0-or-later with x264 and x265) makes the Cinematic tool's MP4 export. The editor neither
+ships nor links it: it runs an ffmpeg the user has (the PATH, `WCE_FFMPEG`, or one picked), or, when the user presses Download in the
+export window, fetches the newest static GPL build from BtbN's FFmpeg-Builds GitHub releases into the editor's data folder
+(`crates/wce_updater/src/ffmpeg.rs`) and runs it as a separate process.
+
 ## Windows release
 
 The release zip (`.github/workflows/release.yml`) ships `wce.exe` (with README.md and this file): SDL3, which sdl3-sys builds from SDL's
