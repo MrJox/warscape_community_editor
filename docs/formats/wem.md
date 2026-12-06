@@ -39,6 +39,20 @@ Vorbis header:
   codebooks. An encoder must emit streams that use only codebooks of that library.
 - Bitrate: median 57 kbps per channel (10th percentile 47, 90th 67).
 
+## Thrones of Britannia's files (the 41,040 Vorbis WEMs of its packs, 2026-12-06)
+
+- The same container as Attila's: every one a 0x42-byte `fmt ` with a 0x30 extension, the same chunk sets (`fmt`+`data` 28,654;
+  plus `JUNK`+`akd `, `cue `+`LIST`, `smpl`), blocksizes 2^8/2^11, 2^9/2^10, 2^9/2^9. Plus 16 PCM files (codec `0xFFFE`).
+- 26 setups. Wwise 2014's own (rate independent) are common and played at any rate: `0xb3dea448` (8,120, mono 44.1 kHz),
+  `0xfc772c73` (4,860), `0xa9c4c4fd` (1,548), `0x062701c9` (398, stereo **48 kHz**), `0xd54ba8e8`, `0x1c16ebee` (6 channels).
+  The rest are made for the file's rate (as Attila's older files): `0x081e7c2f` (12,973, mono 48 kHz), `0x87334b8f` (7,973),
+  `0xccdf0543`, `0xc28e8c38`, `0xec69cb18`...; three (`0x175ef0e9`, `0x2608a43a`, `0x6d241351`, mono 31 and 36 kHz) are not in the
+  oracle grid. Every file's decoder alloc sizes equal `setup_allocs::SETUP_ALLOCS` wherever the table has its setup.
+- So WCE's encoder output fits Thrones without a Wwise 2017.1 oracle: it writes Wwise 2014's setups (mono 48 kHz at quality 4:
+  `0xb3dea448`, allocs 18,180 / 18,636; stereo: `0xd54ba8e8`), `fmt`+`data`, blocksizes 2^8/2^11, all as Thrones' own files have
+  them. What only the oracle could add: which setup Wwise 2017.1 itself picks for a rate (the per-rate ones above suggest it may
+  differ from 2014's), which matters for matching Wwise's output, not for the game reading WCE's.
+
 ## Wwise Vorbis
 
 A Vorbis stream with Wwise's packing (what ww2ogg undoes; the encoder does the reverse):

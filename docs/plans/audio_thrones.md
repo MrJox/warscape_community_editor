@@ -1,9 +1,9 @@
 # Audio: Thrones of Britannia support
 
-**Status** (2026-12-06, branch `audio-thrones`): steps 1 to 7 and 9 done (Thrones' sounds play, its game data, edits and recipes
-work, checked in the app). Next: step 8, blocked until the user installs Wwise 2017.1 (only 2014.1.3 and 2025.1 are installed); then
-merge into master. Harness: `scripts/gates.sh` with `WCE_THRONES` set (`thrones_audio_formats`, `_decode`, `_edit`, `_music`,
-`_recipes`), plus `audio_library_check` by hand.
+**Status** (2026-12-06, branch `audio-thrones`; master has steps 1 to 7 and 9): steps 1 to 9 done. Step 8 settled from Thrones'
+own WEMs (no Wwise 2017.1 oracle needed for the game to read WCE's files); the oracle stays optional, only to match which setup
+Wwise 2017.1 picks per rate. Harness: `scripts/gates.sh` with `WCE_THRONES` set (`thrones_audio_formats`, `_decode`, `_edit`,
+`_music`, `_recipes`), plus `audio_library_check` by hand.
 
 User report: the Audio tool opens Thrones' banks but plays nothing. The Audio tool for Attila and Rome 2: [audio.md](audio.md).
 
@@ -58,6 +58,10 @@ User report: the Audio tool opens Thrones' banks but plays nothing. The Audio to
    layout (v126: 0x0F / 0x10, integer ms); the tool edits the same properties as on Attila (volume and pitch, IDs 0 and 2 in both
    layouts). In the app (a scripted run on Thrones): the 36 banks list, a dialogue event resolves with its groups, Audio Game Data
    reads 2,566 animations and shows a `.snd.meta` timeline with its trigger rows.
-8. **todo** Encoder against Wwise 2017.1 (once installed): Thrones' setups and alloc sizes; tests skipped without the oracle.
+8. **done** Encoder on Thrones, without the 2017.1 oracle (docs/formats/wem.md, "Thrones of Britannia's files"): Thrones' 41,040
+   Vorbis WEMs have the container WCE writes, use Wwise 2014's own setups at any rate (48 kHz included), and carry the same alloc
+   sizes as `setup_allocs` wherever it has the setup; WCE's encoded mono and stereo at 48, 44.1 and 16 kHz match them field for
+   field. Left for the oracle, if installed: Wwise 2017.1's own setup choice per rate (three Thrones setups, mono 31 and 36 kHz,
+   are not in the 2014 grid).
 9. **done** Docs: docs/formats/wwise_bank.md ("Version 126"), docs/re/audio.md (Thrones' files and voices; mod rules assumed, not
    checked in game), docs/tools/audio.md ("Games").
