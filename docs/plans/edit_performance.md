@@ -5,10 +5,12 @@ with `open_exported` from the packs). Measured with release builds and `wce --li
 instances, which interactive sessions never do); harness and scripts in `~/wce_re/scratch/id_perf`. What the code does now:
 [performance.md](../performance.md).
 
-Status (2026-12-06, branch `perf-structural-edits`): done: the overlay cache no longer rebuilt by an edit (the highlight's own buffer,
-selection masks ignored), the element index's serial pass halved (15.6 -> 7.5 ms), the Scene panel's tree rebuild (10-15 -> 4 ms), the
-polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth analysis on the GPU (step 4), the index patched
-by structural edits (step 5). Next: steps 1-3 land from their own branch; then measure an edit frame again (45-65 ms CPU now).
+Status (2026-12-06, branch `perf-structural-edits`, on master with the strokes' rebuild work): done: the overlay cache no longer
+rebuilt by an edit (the highlight's own buffer, selection masks ignored), the element index's serial pass halved (15.6 -> 7.5 ms), the
+Scene panel's tree rebuild (10-15 -> 4 ms), the polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth
+analysis on the GPU (step 4), the index patched by structural edits (step 5), and the full republishes of moves, groups and the
+Inspector's edits of several items avoided (cases 1-3 below). Next: cases 4-7; keeping unchanged polygon fills across a full republish
+(about 130 ms of the 420 ms one); steps 1-3 (still about 15 ms of every edit frame) from their own branch.
 
 ## Steps
 
@@ -29,3 +31,27 @@ by structural edits (step 5). Next: steps 1-3 land from their own branch; then m
    `live.txt` on the reference tile). After a delete or undo: index 8-11 -> 0.6 ms, `publish_change` 13-16 -> 5 ms, the edit frame
    52-79 -> 44-64 ms CPU.
 6. Done: the editor's overlays on the GPU (`editor overlays`, was `display + overlay`).
+
+## Full republishes
+
+An edit whose command does not say what it changed (`SpliceEffect::Structure`, `TileFlipCommand`, a joined command holding one) or
+that leaves more than one change waiting publishes the whole tile again: 420 ms on the reference tile (AC power; the polygon fills
+made again 132 ms of it, the renderer 71 ms, the minimap's siege overlay 25 ms), against 40-70 ms for an incremental edit. The
+avoidable ones, by value:
+
+1. Done: a move to a layer (`move_items`, the Scene panel's drag; `move_to_layer`). 413 -> 63 ms, its undo 405 -> 51 ms.
+2. Done: Group, Group into layer, Ungroup. About 63 ms, and their undos.
+3. Done: the Inspector's edit of several items (`push_splice_attrs`): flags and export types follow as a layer's eye
+   (`SpliceEffect::Shown`), positions and orientations of instances that are not layers as the gizmo's moves (`Touched`), with a
+   surface mode their entities are made again (`Remade`); a layer's position still publishes in full. About 48 ms.
+4. Flip without a copy (`TileFlipCommand`): only the selection changed.
+5. The area brush (`area_brush.rs`): copies added and the area's points changed.
+6. Joined river and lake edits (Draw river, the `join_last` users): a shift with terrain items or another shift.
+7. A shape that replaces one in a holder (`new_items.rs`): a removal and an addition (needs 6).
+
+Bakes, generators, variation folders, resizing and the game view stay full. Cases 1-2: the edit records its steps (`shift::Step`:
+blocks moved, spans that came or went; `TileDocument::move_stepped`), checks them against the list before and after (each element's
+type, its parent's new number), and the splice command (`SpliceEffect::Renumber`) patches the index (`patch_index_renumbered`: what
+came or moved parsed and composed again) and has the scene renumbered, what moved made again as an added item is. A move from or
+into something other than layers (a holder, an instance) or steps that do not check out publish in full as before. Checked: the
+crate's partial-publish test (each edit, its undo and redo, against a new publish), debug builds' index check on the reference tile.

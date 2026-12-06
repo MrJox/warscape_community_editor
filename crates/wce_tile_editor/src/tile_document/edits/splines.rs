@@ -331,12 +331,14 @@ impl TileDocument {
             return Err("cannot move a layer into itself".to_owned());
         }
 
+        let list = self.list_before();
+        let mut steps = Some(vec![]);
         let mark = self.begin()?;
         let sc = self.tile().tscene();
         let w = world_transform(sc, elem);
         let has_pos = sc.position(elem).is_some();
-        let moved = match self.tscene_mut().move_to_layer(elem, layer) {
-            Ok(m) => m,
+        let moved = match self.move_stepped(vec![elem], layer, &mut steps, |sc, _| sc.move_to_layer(elem, layer).map(|m| vec![m])) {
+            Ok(m) => m[0],
             Err(e) => return self.rolled_back(mark, e),
         };
         let sc = self.tscene_mut();
@@ -348,7 +350,7 @@ impl TileDocument {
             set_world_rotation(sc, moved, &w.rotation);
         }
 
-        self.push_splice("Move to layer".to_owned(), mark, vec![item_of(elem)], vec![item_of(moved)]);
+        self.push_splice_renumbered("Move to layer".to_owned(), mark, vec![item_of(elem)], vec![item_of(moved)], steps, list);
         Ok(true)
     }
 

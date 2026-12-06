@@ -530,7 +530,7 @@ impl TedScene {
 
     /// The first line of `elem`'s block: its first `WceVariationValues`, or itself. A move takes the block whole, and puts what it
     /// moves in front of it.
-    pub(crate) fn lead(&self, elem: usize) -> usize {
+    pub fn lead(&self, elem: usize) -> usize {
         crate::variations::values_before(&self.doc, elem).last().copied().unwrap_or(elem)
     }
 

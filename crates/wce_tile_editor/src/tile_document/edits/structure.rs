@@ -1,6 +1,7 @@
 //! Layer flags and the scene's structure: new layers and groups, moving, renaming, deleting.
 
 use super::*;
+use crate::tile_document::shift::Step;
 
 impl TileDocument {
     // ---- layer flags and structure
@@ -96,8 +97,10 @@ impl TileDocument {
         let top = top_level(sc, elems.to_vec());
         let worlds = top.iter().map(|&e| world_transform(sc, e)).collect::<Vec<_>>();
         let sel_before = top.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
+        let list = self.list_before();
+        let mut steps = Some(vec![]);
         let mark = self.begin()?;
-        let moved = match self.tscene_mut().move_elements(top, layer, before) {
+        let moved = match self.move_stepped(top, layer, &mut steps, |sc, e| sc.move_elements(e, layer, before)) {
             Ok(moved) => moved,
             Err(e) => {
                 return self.rolled_back(mark, e);
@@ -112,7 +115,7 @@ impl TileDocument {
         self.keep_worlds(&moved, &worlds);
         let sel_after = moved.iter().map(|&m| item_of(m)).collect();
         let name = if moved.len() == 1 { "Move to layer".to_owned() } else { format!("Move {} items to layer", moved.len()) };
-        self.push_splice(name, mark, sel_before, sel_after);
+        self.push_splice_renumbered(name, mark, sel_before, sel_after, steps, list);
         Ok(())
     }
 
@@ -153,6 +156,8 @@ impl TileDocument {
 
         let worlds = top.iter().map(|&e| world_transform(sc, e)).collect::<Vec<_>>();
         let sel_before = top.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
+        let list = self.list_before();
+        let mut steps = Some(vec![]);
         let mark = self.begin()?;
         let result = (|| -> Result<Vec<usize>, String> {
             let sc = self.tscene_mut();
@@ -160,8 +165,12 @@ impl TileDocument {
             // Appended to the parent: the elements after it shift by its size.
             let layer = sc.add_layer(Some(parent), if name.is_empty() { "New layer" } else { name })?;
             let shift = sc.doc().subtree_size(layer);
+            if let Some(s) = &mut steps {
+                s.push(Step::Came(layer, shift));
+            }
+
             let shifted = top.iter().map(|&e| if e >= layer { e + shift } else { e }).collect();
-            sc.move_elements(shifted, layer, None)
+            self.move_stepped(shifted, layer, &mut steps, |sc, e| sc.move_elements(e, layer, None))
         })();
 
         let moved = match result {
@@ -176,7 +185,7 @@ impl TileDocument {
         // moved[0] sits in <children> of the new layer.
         let els = self.tile().tscene().doc().elements();
         let new_layer = els[els[moved[0]].parent.expect("a children wrapper")].parent.expect("the new layer");
-        self.push_splice("Group into layer".to_owned(), mark, sel_before, vec![item_of(new_layer)]);
+        self.push_splice_renumbered("Group into layer".to_owned(), mark, sel_before, vec![item_of(new_layer)], steps, list);
         Ok(new_layer)
     }
 
@@ -208,6 +217,8 @@ impl TileDocument {
         let pw = world_transform(sc, into);
         let local = pw.rotation.transpose() * (centre - pw.position);
         let sel_before = top.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
+        let list = self.list_before();
+        let mut steps = Some(vec![]);
         let mark = self.begin()?;
         let result = (|| -> Result<(usize, Vec<usize>), String> {
             let sc = self.tscene_mut();
@@ -215,8 +226,12 @@ impl TileDocument {
             // Appended to `into`: the elements after it shift by its size.
             let group = sc.add_group(Some(into), if name.is_empty() { "Instance Group" } else { name }, local)?;
             let shift = sc.doc().subtree_size(group);
+            if let Some(s) = &mut steps {
+                s.push(Step::Came(group, shift));
+            }
+
             let shifted = top.iter().map(|&e| if e >= group { e + shift } else { e }).collect();
-            let moved = sc.move_elements(shifted, group, None)?;
+            let moved = self.move_stepped(shifted, group, &mut steps, |sc, e| sc.move_elements(e, group, None))?;
             Ok((group, moved))
         })();
 
@@ -232,7 +247,7 @@ impl TileDocument {
         // The group sits before its moved contents when it came after them.
         let els = self.tile().tscene().doc().elements();
         let group = els[els[moved[0]].parent.expect("a children wrapper")].parent.unwrap_or(group);
-        self.push_splice("Group".to_owned(), mark, sel_before, vec![item_of(group)]);
+        self.push_splice_renumbered("Group".to_owned(), mark, sel_before, vec![item_of(group)], steps, list);
         Ok(group)
     }
 
@@ -261,10 +276,12 @@ impl TileDocument {
 
         let sel_before = groups.iter().map(|&e| item_of(e)).collect::<Vec<_>>();
         let group_worlds = groups.iter().map(|&e| world_transform(sc, e)).collect::<Vec<_>>();
+        let list = self.list_before();
+        let mut steps = Some(vec![]);
         let mark = self.begin()?;
         let result = (|| -> Result<Vec<usize>, String> {
             // 1. The groups move into `into` together (they keep their place): they are its last children now.
-            let moved_groups = self.tscene_mut().move_elements(groups.clone(), into, None)?;
+            let moved_groups = self.move_stepped(groups.clone(), into, &mut steps, |sc, e| sc.move_elements(e, into, None))?;
             self.keep_worlds(&moved_groups, &group_worlds);
 
             // 2. From the last group to the first: its contents go to the end of `into` and the empty group goes. Every change is after the
@@ -277,7 +294,7 @@ impl TileDocument {
                 if !kids.is_empty() {
                     // The contents freed before sit after this group: cutting its contents moves them down by their size.
                     let cut = kids.iter().map(|&k| sc.doc().subtree_size(k)).sum::<usize>();
-                    let moved = self.tscene_mut().move_elements(kids, into, None)?;
+                    let moved = self.move_stepped(kids, into, &mut steps, |sc, e| sc.move_elements(e, into, None))?;
                     self.keep_worlds(&moved, &worlds);
                     for f in &mut freed {
                         *f -= cut;
@@ -288,6 +305,10 @@ impl TileDocument {
 
                 // Removing the (now empty) group moves what comes after it down by its size.
                 let size = self.tile().tscene().doc().subtree_size(g);
+                if let Some(s) = &mut steps {
+                    s.push(Step::Went(g, size));
+                }
+
                 self.tscene_mut().remove(g)?;
                 for f in &mut freed {
                     if *f > g {
@@ -301,12 +322,8 @@ impl TileDocument {
 
         match result {
             Ok(freed) => {
-                self.push_splice(
-                    if groups.len() == 1 { "Ungroup".to_owned() } else { format!("Ungroup {} groups", groups.len()) },
-                    mark,
-                    sel_before,
-                    freed.iter().map(|&m| item_of(m)).collect(),
-                );
+                let name = if groups.len() == 1 { "Ungroup".to_owned() } else { format!("Ungroup {} groups", groups.len()) };
+                self.push_splice_renumbered(name, mark, sel_before, freed.iter().map(|&m| item_of(m)).collect(), steps, list);
                 Ok(freed)
             }
 
