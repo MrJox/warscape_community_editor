@@ -6,7 +6,7 @@
 
 use std::io::Cursor;
 
-use nalgebra::{Vector2, Vector4};
+use nalgebra::{Matrix3, Vector2, Vector3, Vector4};
 use rpfm_lib::files::rigidmodel::vertices::Vertex;
 use rpfm_lib::files::rigidmodel::{Mesh, RigidModel};
 use rpfm_lib::files::{Decodeable, DecodeableExtraData, Encodeable};
@@ -169,10 +169,13 @@ fn warp_block(
     clip_mesh(mesh, pivot, &warp.clip_planes())?;
     keep_triangles(mesh, pivot, keep);
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    // Per point: a mesh repeats one at its seams and hard edges.
+    let mut jacobians = std::collections::HashMap::new();
     for v in mesh.vertices_mut() {
         let p = [v.position().x + pivot[0], v.position().y + pivot[1], v.position().z + pivot[2]];
         let a = warp.yaw(p);
         let q = warp.point(p);
+        let jacobian = *jacobians.entry(p.map(f32::to_bits)).or_insert_with(|| jacobian(warp, p, q));
         let pos = v.position_mut();
         (pos.x, pos.y, pos.z) = (q[0] - pivot[0], q[1] - pivot[1], q[2] - pivot[2]);
         for i in 0..3 {
@@ -180,9 +183,15 @@ fn warp_block(
             hi[i] = hi[i].max(q[i]);
         }
 
-        turned(v.normal_mut(), a);
-        turned(v.tangent_mut(), a);
-        turned(v.bitangent_mut(), a);
+        if let Some((j, inverse_t)) = jacobian {
+            mapped(v.normal_mut(), &inverse_t);
+            mapped(v.tangent_mut(), &j);
+            mapped(v.bitangent_mut(), &j);
+        } else {
+            turned(v.normal_mut(), a);
+            turned(v.tangent_mut(), a);
+            turned(v.bitangent_mut(), a);
+        }
     }
 
     if lo[0] <= hi[0] {
@@ -428,10 +437,55 @@ fn lerp(a: &Vertex, b: &Vertex, t: f32) -> Vertex {
     v
 }
 
+/// How a warp moves the space around a point `p` it puts at `q` (forward differences), with its inverse transposed: the tangents of a
+/// surface go through the first, its normals through the second. Turning them only about the vertical lit pieces wrongly where the warp also
+/// stretches, squeezes or shears them (curves, mitres, a bend's inner side, the foot following the ground). None where it folds or
+/// flattens the space there.
+fn jacobian(warp: &dyn Warp, p: [f32; 3], q: [f32; 3]) -> Option<(Matrix3<f32>, Matrix3<f32>)> {
+    const H: f32 = 0.01;
+    let mut j = Matrix3::zeros();
+    for k in 0..3 {
+        let mut at = p;
+        at[k] += H;
+        let b = warp.point(at);
+        for i in 0..3 {
+            j[(i, k)] = (b[i] - q[i]) / H;
+        }
+    }
+
+    if j.determinant() <= 1e-4 {
+        return None;
+    }
+
+    let inverse_t = j.try_inverse()?.transpose();
+    Some((j, inverse_t))
+}
+
+/// A vertex's normal, tangent or bitangent in the frame of its position. rpfm reads them in the order of the file's bytes, z y x (w
+/// last): gondorean_fort_straight's normals agree with its triangles' facing so for 1169 of 1170, as x y z for 152. Turned as x y z
+/// they turned the other way round (by minus the yaw): lit wrongly wherever a piece turns from its own heading, on curves and next
+/// to corners (user 2026-12-06).
+fn direction(d: &Vector4<f32>) -> [f32; 3] {
+    [d.z, d.y, d.x]
+}
+
+/// Sets a vertex's direction from one in the frame of its position ([`direction`]), its w kept.
+fn set_direction(d: &mut Vector4<f32>, v: [f32; 3]) {
+    (d.z, d.y, d.x) = (v[0], v[1], v[2]);
+}
+
+/// A vertex's direction through a matrix, unit again; as it was if it vanishes.
+fn mapped(d: &mut Vector4<f32>, m: &Matrix3<f32>) {
+    let t = m * Vector3::from(direction(d));
+    let l = t.norm();
+    if l > 1e-9 {
+        set_direction(d, [t.x / l, t.y / l, t.z / l]);
+    }
+}
+
 /// A vertex's direction turned about the vertical axis.
 fn turned(d: &mut Vector4<f32>, a: f32) {
-    let t = turn3([d.x, d.y, d.z], a);
-    (d.x, d.y, d.z) = (t[0], t[1], t[2]);
+    set_direction(d, turn3(direction(d), a));
 }
 
 /// The longest triangle edge of a mesh file's first level of detail, in metres along x (how far apart the points a warp moves are).
@@ -488,8 +542,7 @@ fn qconj(q: [f32; 4]) -> [f32; 4] {
 
 /// A direction turned by a quaternion.
 fn rotated(d: &mut Vector4<f32>, q: [f32; 4]) {
-    let r = qrot(q, [d.x, d.y, d.z]);
-    (d.x, d.y, d.z) = (r[0], r[1], r[2]);
+    set_direction(d, qrot(q, direction(d)));
 }
 
 /// A rigid frame: a translation and a rotation (x y z w), a point `p` going to `q p + t`.

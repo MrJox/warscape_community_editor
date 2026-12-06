@@ -66,8 +66,10 @@ fn read_cloth(bytes: &[u8]) -> Option<(Vec<f32>, Vec<u32>)> {
     for v in mesh.vertices() {
         let (p, t, n, a, b, c) = (v.position(), v.texture_coordinate(), v.normal(), v.tangent(), v.bitangent(), v.uk_1());
         vertices.extend([p.x, p.y, p.z, t.x, t.y]);
-        vertices.extend([unit(n.x), unit(n.y), unit(n.z), unit(a.x), unit(a.y), unit(a.z), unit(b.x), unit(b.y), unit(b.z)]);
-        vertices.extend([c.x, c.y, c.z, c.w].map(|k| f32::from(k) / 255.0));
+        // rpfm gives the byte vectors in file order; the game binds them as B8G8R8A8 (capture A, events 8623 and 8631), so the shader
+        // reads bytes 2, 1, 0, 3.
+        vertices.extend([unit(n.z), unit(n.y), unit(n.x), unit(a.z), unit(a.y), unit(a.x), unit(b.z), unit(b.y), unit(b.x)]);
+        vertices.extend([c.z, c.y, c.x, c.w].map(|k| f32::from(k) / 255.0));
     }
     let indices = mesh.indices().iter().map(|&i| u32::from(i)).collect();
     Some((vertices, indices))
