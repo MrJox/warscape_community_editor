@@ -53,7 +53,9 @@ pub struct Profile {
     pub cap_join: (f64, f64),
 
     /// The foot: below `foot.1` the mesh stretches so its bottom (`foot.0`) reaches `bury` under the terrain where the terrain is lower
-    /// than the piece's level (8 m: the buried 2 m under y = 0; 15 m: the bottom 2 m of the plinth, which stands on y = 0).
+    /// than the piece's level (8 m: the buried 2 m under y = 0; 15 m: the buried 2.5 m of the plinth's outer side under y = 0, its inner
+    /// side reaching 3.85). Above `foot.1` the mesh is as modelled: the 15 m pieces' outer batter and inner step (top at 0.72) meet the
+    /// game's own pieces only so.
     pub foot: (f64, f64),
     pub bury: f64,
 
