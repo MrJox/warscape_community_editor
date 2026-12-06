@@ -301,10 +301,10 @@ pub(crate) const SHADOW_PS: &str = "dx11_sm_3_0_rigidcommon.hlsl_ps_ps30_shadow"
 /// An alpha-tested rigid caster's (its material's alpha mode 1): `vs30_shadow` with this, which discards where its diffuse's alpha is
 /// under 0.5 (RenderDoc, TDD's marsh: the game casts `swamp_plant`, `swamp_flower` and `swamp_reed` so, their diffuse bound; drawn opaque,
 /// each flat plant's quad cast a square).
-/// The game's Depth Buffer Analysis (`analyse_depth_gpu`).
+/// The game's Depth Buffer Analysis (`analyse_depth`).
 pub(crate) const DEPTH_ANALYSIS_STORE_PS: &str = "dx11_sm_3_0_shadow_map_depth_buffer_analysis.hlsl_ps_ps30_downsize_store_data";
 pub(crate) const DEPTH_ANALYSIS_DOWN_PS: &str = "dx11_sm_3_0_shadow_map_depth_buffer_analysis.hlsl_ps_ps30_downsize_data";
-/// What the game's analysis reads as its material bits (`analyse_depth_gpu`).
+/// What the game's analysis reads as its material bits (`analyse_depth`).
 pub(crate) const DEPTH_ANALYSIS_BITS: &str = "commontextures/no_texture.dds";
 
 pub(crate) const SHADOW_ALPHA_PS: &str = "dx11_sm_3_0_rigidcommon.hlsl_ps_ps30_shadow_alpha_test";
@@ -2117,7 +2117,7 @@ impl Renderer {
         self.resolve_scene_depth();
 
         self.gpu_timer.mark("depth + ssao");
-        self.analyse_depth(&cam);
+        self.analyse_depth();
         self.pass_ssao(&cam);
         self.gpu_timer.mark("sky/clouds/light/fog");
         self.ctx.set_viewports(&[main_vp]);

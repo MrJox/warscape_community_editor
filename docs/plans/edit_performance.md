@@ -7,8 +7,7 @@ instances, which interactive sessions never do); harness and scripts in `~/wce_r
 
 Status (2026-12-06, branch `perf-structural-edits`): done: the overlay cache no longer rebuilt by an edit (the highlight's own buffer,
 selection masks ignored), the element index's serial pass halved (15.6 -> 7.5 ms), the Scene panel's tree rebuild (10-15 -> 4 ms), the
-polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth readback (step 4). Next: the user's choice on the
-depth analysis (step 4), then step 5.
+polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth analysis on the GPU (step 4). Next: step 5.
 
 ## Steps
 
@@ -21,8 +20,8 @@ depth analysis (step 4), then step 5.
    memory under DXVK on the iGPU, read 4 bytes at a time; it was read only when the GPU had finished the frame before, which an edit
    frame's long CPU work let it do. Now the rows are copied out whole first (the same texels, the same range) and live runs read the
    oldest copy of a ring of 4 (the tone map's pattern): an edit frame's renderer 42 -> 24 ms. Left: the copy still costs about 11 ms a
-   frame on the iGPU. Options for the user: the game's own reduction on the GPU (`analyse_depth_gpu`, already used with MSAA; closer
-   to the game, but other shadow splits without MSAA, so the look and the reference captures change), or the analysis every few frames
-   in live runs.
+   frame on the iGPU. Then (the user's choice, a visual change accepted) the game's own reduction on the GPU without MSAA too, as
+   with it: only one texel is read back. The renderer's CPU time 16 -> 4.5 ms a frame at rest, about 17 ms on an edit frame; with
+   shadows on, the captures of the tile differ by the new splits (mean 0.5 to 4.9 levels of 255 in four views).
 5. The element index patched in place after a structural edit instead of rebuilt (about 6 of its 7.5 ms).
 6. Done: the editor's overlays on the GPU (`editor overlays`, was `display + overlay`).

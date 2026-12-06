@@ -97,21 +97,12 @@ impl ToneMap {
 /// depth channel through a ring of staging textures (`DepthRange::slots`).
 #[derive(Clone, Debug)]
 pub(crate) struct DepthRange {
-    pub staging: [Option<ID3D11Texture2D>; READBACK_RING],
-    pub w: u32,
-    pub h: u32,
     pub frame: u64,
     pub valid: bool,
     pub min: f32,
     pub max: f32,
 
-    /// The staging holds the resolved D24S8 depth (MSAA) rather than channel 4's R32F z / w.
-    pub d24: bool,
-
-    /// A row of the staging copy, read out of the mapped memory.
-    pub row: Vec<u8>,
-
-    /// With MSAA, the game's reduction (`shadow_map_depth_buffer_analysis`): its R32G32 targets (min, max view depth, game units) of
+    /// The game's reduction (`shadow_map_depth_buffer_analysis`): its R32G32 targets (min, max view depth, game units) of
     /// 256, 64, 16, 4 and 1 texels a side, and the 1 x 1 result's staging copies.
     pub chain: Vec<super::targets::SizedTarget>,
     pub chain_staging: [Option<ID3D11Texture2D>; READBACK_RING],
@@ -135,20 +126,7 @@ impl DepthRange {
 
 impl Default for DepthRange {
     fn default() -> Self {
-        Self {
-            staging: Default::default(),
-            w: 0,
-            h: 0,
-            frame: 0,
-            valid: false,
-            min: 1.0,
-            max: 781.0,
-            d24: false,
-            row: vec![],
-            chain: vec![],
-            chain_staging: Default::default(),
-            far: 781.0,
-        }
+        Self { frame: 0, valid: false, min: 1.0, max: 781.0, chain: vec![], chain_staging: Default::default(), far: 781.0 }
     }
 }
 
@@ -671,84 +649,6 @@ impl Renderer {
         null_ps_srvs(&self.ctx, 4);
     }
 
-    /// The Depth Buffer Analysis Shadow Map View equivalent: the min / max view depth of the visible geometry from the G-buffer depth channel
-    /// (z / w), read back two frames later. Sky pixels (z / w = 0 after the clear) are skipped.
-    pub(crate) fn analyse_depth(&mut self, cam: &Camera) {
-        // With MSAA the scene's depth is the resolved D24S8 one (no R32F channel 4 is drawn): a D24S8 staging copy does not map (Map's
-        // E_INVALIDARG: every campaign frame drew its cascades without the analysis, from the camera's near, capture T1's splits 1 / 6 /
-        // 16 / 36 / 76 against the game's 3.1 / 8.2 / 18 / 39 / 80). The game's own reduction instead.
-        let d24 = self.gbuffer.ms.is_some();
-        if d24 {
-            self.analyse_depth_gpu();
-            return;
-        }
-
-        if self.depth_range.staging[0].is_none()
-            || self.depth_range.w != self.gbuffer.w
-            || self.depth_range.h != self.gbuffer.h
-            || self.depth_range.d24 != d24
-        {
-            let format = if d24 { DXGI_FORMAT_R24G8_TYPELESS } else { DXGI_FORMAT_R32_FLOAT };
-            let sd = D3D11_TEXTURE2D_DESC {
-                Width: self.gbuffer.w,
-                Height: self.gbuffer.h,
-                MipLevels: 1,
-                ArraySize: 1,
-                Format: format,
-                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                Usage: D3D11_USAGE_STAGING,
-                BindFlags: 0,
-                CPUAccessFlags: D3D11_CPU_ACCESS_READ as u32,
-                MiscFlags: 0,
-            };
-
-            for t in &mut self.depth_range.staging {
-                *t = self.dev.create_texture_2d(&sd, None).ok();
-            }
-
-            self.depth_range.w = self.gbuffer.w;
-            self.depth_range.h = self.gbuffer.h;
-            self.depth_range.frame = 0;
-            self.depth_range.d24 = d24;
-        }
-
-        let source = if d24 { self.gbuffer.depth.tex.clone() } else { self.gbuffer.channels[3].tex.clone() };
-        let (copy, read) = self.depth_range.slots(self.settings.deterministic);
-        if let (Some(staging), Some(depth)) = (&self.depth_range.staging[copy], &source) {
-            self.ctx.copy_resource(staging, depth);
-        }
-
-        let Some(src) = read.and_then(|r| self.depth_range.staging[r].clone()) else { return };
-        let Some(ms) = map_read(&self.ctx, &src, 0, self.settings.deterministic) else { return };
-        let (mut lo, mut hi) = (3.4e38f32, 0.0f32);
-        let row = &mut self.depth_range.row;
-        for y in (0..self.gbuffer.h as usize).step_by(2) {
-            let Some(mapped) = ms.row(y, self.gbuffer.w as usize * 4) else { break };
-
-            // The row is copied out whole first: a staging texture's memory may be uncached (DXVK on an integrated GPU), where a read per
-            // texel cost about 80 ns, 28 ms a frame at 1600 x 900; a copy reads it a cache line at a time.
-            row.clear();
-            row.extend_from_slice(mapped);
-            for texel in row.as_chunks::<4>().0.iter().step_by(2) {
-                let d = if d24 { (u32::from_ne_bytes(*texel) & 0x00ff_ffff) as f32 / 16_777_215.0 } else { f32::from_ne_bytes(*texel) };
-                if d.partial_cmp(&0.0) != Some(std::cmp::Ordering::Greater) || d >= 1.0 {
-                    continue;
-                }
-
-                let z = cam.linear_depth(d);
-                lo = lo.min(z);
-                hi = hi.max(z);
-            }
-        }
-
-        drop(ms);
-        self.depth_range.valid = hi > 0.0;
-        if self.depth_range.valid {
-            self.depth_range.min = lo;
-            self.depth_range.max = hi;
-        }
-    }
-
     /// The game's Depth Buffer Analysis (RenderDoc, capture T1, events 8901 - 8935): `ps30_downsize_store_data` takes the scene's depth
     /// (`gbuffer_channel_4_sampler`) and material bits (`gbuffer_channel_3_sampler`: a pixel whose alpha has bit 2 is left out, as the far
     /// plane and what lies past `g_shadow_far_extent_hard_limit`) to the min and max view depth of each 256 x 256 texel's pixels.
@@ -758,7 +658,7 @@ impl Renderer {
     /// G-buffer's bits 7.2 .. 76). The same texture here, at the screen's uv as the game's
     /// (`g_num_samples_per_pixel` the screen over 256), then `ps30_downsize_data` takes 4 x 4 of them, down to one; the camera's
     /// `g_viewport_dimensions` and `g_render_target_dimensions` the target's. The one texel is read back two frames later.
-    fn analyse_depth_gpu(&mut self) {
+    pub(crate) fn analyse_depth(&mut self) {
         let (Some(store), Some(down)) = (self.shader(DEPTH_ANALYSIS_STORE_PS), self.shader(DEPTH_ANALYSIS_DOWN_PS)) else { return };
         const SIDES: [u32; 5] = [256, 64, 16, 4, 1];
         if self.depth_range.chain.len() != SIDES.len() {
