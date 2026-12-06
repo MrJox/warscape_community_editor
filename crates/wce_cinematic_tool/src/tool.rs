@@ -731,11 +731,17 @@ impl CinematicTool {
         };
         // The time left from the frames so far (the first few include loading the units: no guess yet).
         let left = (n >= 5).then(|| elapsed / n as f64 * total.saturating_sub(n) as f64);
-        let overlay = match left {
-            Some(l) => format!("frame {n} of {total}   {} taken, about {} left", clock(elapsed), clock(l)),
-            None => format!("frame {n} of {total}   {} taken", clock(elapsed)),
-        };
-        gui::progress_bar(n as f32 / total.max(1) as f32, pw, &overlay);
+        // The bar alone (Dear ImGui puts its text at the fill's end, where it moves), the numbers under it at fixed places.
+        gui::progress_bar(n as f32 / total.max(1) as f32, pw, "");
+        let x = gui::cursor_pos_x();
+        gui::text(&format!("Frame {n} of {total}"));
+        gui::same_line_at(x + pw * 0.42);
+        gui::text(&format!("{} taken", clock(elapsed)));
+        gui::same_line_at(x + pw * 0.72);
+        match left {
+            Some(l) => gui::text(&format!("about {} left", clock(l))),
+            None => gui::text_disabled("time left: soon"),
+        }
         gui::separator();
         if gui::button("Cancel##render") {
             if let Some(job) = self.movie_job.take() {
