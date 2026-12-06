@@ -85,7 +85,10 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   (`shift::Step`) and are followed the same way (`SpliceEffect::Renumber`): the index patched, the scene renumbered, only what moved
   made again (413 -> 63 ms there, against a full republish); so are the area brush's strokes and a holder's shape replaced (the
   holder refreshed). An undo entry of several commands follows its one renumbering, then the elements made again and the items the
-  other commands touched, by their numbers before and after it. Debug builds check every patch against a full build. On that
+  other commands touched, by their numbers before and after it. What follows an edit reads the index rather than attribute texts
+  (the real buildings for the rivers' bridges, the trees' inputs), the building columns keep a hash per building and find joints
+  through a grid, and the minimap's siege overlay is read again only when what changed feeds it: `update_view` after an edit there
+  14 -> 6 ms, the edit frame 35-57 ms CPU. Debug builds check every patch against a full build. On that
   tile the index after a delete or undo went from 8-11 ms to 0.6 ms, `publish_change` from 13-16 ms to 5 ms. The scene follows by
   renumbering (`tile_document/shift.rs`). The selection highlight has a GPU buffer of its own and the renderer ignores changes of
   selection-mask overlays, so an edit no longer collects every overlay of the scene again (30 ms there). The Scene panel's tree pairs

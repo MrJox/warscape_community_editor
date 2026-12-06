@@ -217,8 +217,13 @@ pub(crate) struct BuildingSiege {
 
 /// What the siege overlays are read from (a building's logic, a polygon, a wall, a capture, what hides them when it is not exported).
 fn feeds_siege(sc: &TedScene, e: usize) -> bool {
-    let t = sc.type_of(e);
-    sc.is_layer(e)
+    type_feeds_siege(sc.type_of(e))
+}
+
+/// [`feeds_siege`] by the element's type: layers (what they hold), the siege AI, deployment zones, buildings, no-go regions, capture
+/// locations, walls.
+fn type_feeds_siege(t: &str) -> bool {
+    matches!(t, "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH")
         || t.starts_with("SiegeAI")
         || t.starts_with("SIEGE_AI")
         || t.starts_with("DeploymentZone")
@@ -242,7 +247,8 @@ impl Tile {
 
         for &item in &dirty.items {
             if item == super::shift::SHIFTED_ITEM {
-                self.siege_version += 1;
+                // Elements came, went or moved: the overlays only if one of them feeds them (a tree duplicated does not).
+                self.siege_version += u64::from(self.changes_feed_siege());
                 continue;
             }
 
@@ -254,6 +260,42 @@ impl Tile {
             self.siege_buildings.get_mut().remove(&e);
             self.siege_version += u64::from(feeds_siege(self.tscene(), e));
         }
+    }
+
+    /// Whether the changes waiting (`Tile::changes`) bring, take away or move an element that feeds the siege overlays; true when
+    /// they cannot say (what is shown changed, an index that does not tell what went).
+    fn changes_feed_siege(&self) -> bool {
+        use super::shift::ViewChange;
+        let sc = self.tscene();
+        let n = sc.doc().elements().len();
+        let now = |e: usize| e < n && feeds_siege(sc, e);
+        let ix = &self.idx;
+        let went = |t: u16| ix.type_names.get(t as usize).is_none_or(|t| type_feeds_siege(t));
+        let old_len = self.first_entity.len();
+        self.changes.iter().any(|c| match c {
+            ViewChange::Shown => true,
+            ViewChange::Remade(list) => list.iter().any(|&e| now(e)),
+            ViewChange::Shift(s) => {
+                let spans = s.spans.iter().flat_map(|&(at, len)| at..at + len);
+                let moved = if s.came {
+                    spans.into_iter().any(now)
+                } else {
+                    match &s.patched {
+                        Some((_, types)) => types.iter().any(|&t| went(t)),
+                        None if ix.type_.len() == old_len => spans.map(|e| ix.type_.get(e).copied().unwrap_or(u16::MAX)).any(went),
+                        None => true,
+                    }
+                };
+
+                moved || s.touched.iter().any(|&e| now(e))
+            }
+            ViewChange::Renumber(r) => match (&r.patched, r.apply(old_len)) {
+                (Some((_, types)), Some(re)) => {
+                    types.iter().any(|&t| went(t)) || re.remade.iter().any(|&e| now(e)) || r.touched.iter().any(|&e| now(e))
+                }
+                _ => true,
+            },
+        })
     }
 
     /// A building's logic summed up, read once.
@@ -1415,16 +1457,34 @@ mod tests {
 
         check(&d, "first read");
         assert_eq!(d.tile().siege_buildings.borrow().len(), 2);
-        let sc = d.tile().tscene();
-        let (a, light, later) =
-            (sc.find_all("BUILDING_INSTANCE")[0], sc.find_all("POINT_LIGHT_INSTANCE")[0], sc.find_all("LayerInstance")[1]);
-
+        let light = d.tile().tscene().find_all("POINT_LIGHT_INSTANCE")[0];
         let version = d.tile().siege_version();
         assert!(d.set_local(light, Some(Double3::new(25.0, 0.0, 25.0)), None, 0));
         follow(&mut d, &mut scene);
         assert!(d.rename(light, "lamp"));
         follow(&mut d, &mut scene);
         assert_eq!(d.tile().siege_version(), version, "a light feeds nothing");
+
+        // Nor a copy of it, nor its undo (the list renumbered, nothing that feeds them came or went).
+        d.duplicate(light).unwrap();
+        follow(&mut d, &mut scene);
+        d.history_mut().undo();
+        follow(&mut d, &mut scene);
+        assert_eq!(d.tile().siege_version(), version, "a light's copy feeds nothing");
+        check(&d, "a light copied and taken back");
+        let sc = d.tile().tscene();
+        let (a, later) = (sc.find_all("BUILDING_INSTANCE")[0], sc.find_all("LayerInstance")[1]);
+
+        // A building's copy does, and so does its undo.
+        d.duplicate(a).unwrap();
+        follow(&mut d, &mut scene);
+        assert!(d.tile().siege_version() != version, "a building's copy does");
+        let version = d.tile().siege_version();
+        d.history_mut().undo();
+        follow(&mut d, &mut scene);
+        assert!(d.tile().siege_version() != version, "and its undo");
+        let version = d.tile().siege_version();
+        check(&d, "a building copied and taken back");
 
         assert!(d.set_local(a, Some(Double3::new(12.0, 0.0, 10.0)), None, 0));
         follow(&mut d, &mut scene);

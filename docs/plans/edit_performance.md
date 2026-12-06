@@ -5,20 +5,22 @@ with `open_exported` from the packs). Measured with release builds and `wce --li
 instances, which interactive sessions never do); harness and scripts in `~/wce_re/scratch/id_perf`. What the code does now:
 [performance.md](../performance.md).
 
-Status (2026-12-06, branch `perf-structural-edits`, on master with the strokes' rebuild work): done: the overlay cache no longer
-rebuilt by an edit (the highlight's own buffer, selection masks ignored), the element index's serial pass halved (15.6 -> 7.5 ms), the
-Scene panel's tree rebuild (10-15 -> 4 ms), the polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth
-analysis on the GPU (step 4), the index patched by structural edits (step 5), and the full republishes of moves, groups and the
-Inspector's edits of several items, the area brush, joined edits and a holder's shape replaced avoided (cases 1-7 below). Next: keeping
-unchanged polygon fills across a full republish (about 130 ms of the 420 ms one); steps 1-3 (still about 15 ms of every edit frame)
-from their own branch.
+Status (2026-12-06, branch `perf-structural-edits`, on master with the strokes' rebuild work): done: steps 1-6 and the avoidable full
+republishes (cases 1-7 below). A duplicate, delete or undo on the reference tile is one frame of 35-57 ms CPU (idle 8.6 ms), the full
+republishes left 420 ms. Next: keeping unchanged polygon fills across a full republish (about 130 ms of it).
 
 ## Steps
 
-1. On another branch, not here: `refresh_rivers` runs on every `update_view` (about 7 ms after any edit, a move too, with no river
-   touched).
-2. On another branch, not here: the minimap's siege overlay is drawn again after every edit (about 5.5 ms).
-3. On another branch, not here: the building columns (3.5 ms) and `follow_vegetation_inputs` (2.5 ms) after every edit.
+1. Done: `refresh_rivers` after every edit was 7.3 ms, 6.5 of it the bridges' footprints (`bridge_covers_cached`): finding the
+   real buildings read every building's key text and its category (`real_building_elems_of`). From the index now (type and key by
+   number, each key's category once): 1 ms.
+2. Done: the minimap's siege overlay (5.5-6 ms) was read again after every renumbering edit. Now only when what came, went or moved
+   feeds it (`Tile::changes_feed_siege`: layers, buildings, the siege AI, deployment zones, no-go regions, capture locations,
+   walls): a building's copy still does, a tree's no longer.
+3. Done: the building columns (3.5-4.2 ms -> 1.9-3.4 ms; what is left is the gather and the entities of the building that changed):
+   each building's hash is kept with its columns and pieces, the joints are found through a grid of cells (each column against every
+   other was quadratic; checked equal on the reference tile), only the buildings whose hash changed are walked again.
+   `follow_vegetation_inputs` (2.4 -> 1 ms): the trees' key, scale and placement from the index, not their attribute texts.
 4. Not the draw lists: they already follow adds and removes (`update_draws`, well under 1 ms). The renderer's extra time on an edit
    frame (about 28 ms) was the shadows' depth analysis reading the G-buffer's depth back on the CPU: the staging copy is uncached
    memory under DXVK on the iGPU, read 4 bytes at a time; it was read only when the GPU had finished the frame before, which an edit
