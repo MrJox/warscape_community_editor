@@ -71,6 +71,9 @@ impl Step {
 pub(crate) struct Renumbering {
     pub steps: Vec<Step>,
 
+    /// Elements that stayed (in the list after) and follow what came or went below them: a holder whose shape was replaced.
+    pub touched: Vec<usize>,
+
     /// As `ElementShift::patched`.
     pub patched: Option<(usize, Vec<u16>)>,
 }
@@ -332,6 +335,26 @@ impl Tile {
         (ElementMap::same_numbers(state.len(), &went, came), locks)
     }
 
+    /// The elements of `items` (not the terrain) by their numbers as they are and as the renumbering waiting gives them, ascending.
+    pub(crate) fn items_through_change(&self, items: &[u64]) -> Vec<usize> {
+        let old_len = self.first_entity.len();
+        let map = self.changes.iter().find_map(|c| match c {
+            ViewChange::Shift(s) => Some(s.map(old_len)),
+            ViewChange::Renumber(r) => r.apply(old_len).map(|r| ElementMap::from_parts(r.to, r.came)),
+            _ => None,
+        });
+
+        let mut out = items
+            .iter()
+            .filter_map(|&i| elem_of(i))
+            .flat_map(|e| [Some(e), map.as_ref().and_then(|m| m.map(e))])
+            .flatten()
+            .collect::<Vec<_>>();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     /// The scene follows the one change waiting (`Tile::changes`): the entities of what stays stay, what went goes, what came is added.
     pub(crate) fn publish_change(&mut self, scene: &mut RenderScene, layer: LayerId) {
         wce_foundation::wce_prof!("tile.publish_change");
@@ -499,10 +522,14 @@ impl Tile {
             }
         }
 
-        if let ViewChange::Shift(s) = &change {
-            for &e in &s.touched {
-                self.refresh_item(scene, e);
-            }
+        let touched = match &change {
+            ViewChange::Shift(s) => s.touched.clone(),
+            ViewChange::Renumber(r) => r.touched.clone(),
+            _ => vec![],
+        };
+
+        for e in touched {
+            self.refresh_item(scene, e);
         }
 
         // A building is what a wall's end is attached to.
@@ -528,7 +555,7 @@ mod tests {
     fn steps_renumber_and_undo() {
         // 0 1 [2 3] 4 5 [6] 7: the two blocks move to the end, after a new element came at 2.
         let steps = vec![Step::Moved { blocks: vec![(2, 2), (6, 1)], to: vec![5, 7] }, Step::Came(2, 1)];
-        let r = Renumbering { steps: steps.clone(), patched: None }.apply(8).unwrap();
+        let r = Renumbering { steps: steps.clone(), touched: vec![], patched: None }.apply(8).unwrap();
         // After the move: 0 1 4 5 7 2 3 6; after the new one at 2: 0 1 N 4 5 7 2 3 6.
         assert_eq!(r.to, [Some(0), Some(1), Some(6), Some(7), Some(3), Some(4), Some(8), Some(5)]);
         assert_eq!(r.came, [2]);
@@ -536,7 +563,7 @@ mod tests {
         assert_eq!(r.new_len(), 9);
 
         // Undone: every element back where it was, the new one gone.
-        let back = Renumbering { steps: Renumbering::inverse(&steps), patched: None }.apply(9).unwrap();
+        let back = Renumbering { steps: Renumbering::inverse(&steps), touched: vec![], patched: None }.apply(9).unwrap();
         for (old, new) in r.to.iter().enumerate() {
             assert_eq!(back.to[new.unwrap()], Some(old));
         }

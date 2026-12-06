@@ -1,6 +1,7 @@
 //! New instances of any type (`wce_tile::new_instances`, with the kit's defaults).
 
 use super::*;
+use crate::tile_document::shift::Step;
 
 impl TileDocument {
     // ---- new instances of any type (wce_tile::new_instances, with the kit's defaults)
@@ -216,6 +217,10 @@ impl TileDocument {
         // A holder's shape: in its role's place among the holder's shapes (TEd's order), in place of the one it replaces.
         let placed = if wce_tile::parents::holders(&element.kind).is_empty() { None } else { Some(self.shape_place(into, &element)) };
         let text = element_text(&element)?;
+
+        // Its steps (shift.rs): the shape it replaces goes, the new one comes in its place; the holder follows them.
+        let list = self.list_before();
+        let replaced = placed.and_then(|p| p.1).map(|r| (r, self.tile().tscene().doc().subtree_size(r)));
         let mark = self.begin()?;
         let inserted = self.tscene_mut().insert_element_text(into, &text).and_then(|e| match placed {
             Some((before, replaced)) => self.put_shape(e, into, before, replaced),
@@ -228,7 +233,10 @@ impl TileDocument {
         let selected = |e: usize| vec![item_of(if holder { into } else { e })];
         match inserted {
             Ok(e) if placed.is_some_and(|p| p != (None, None)) => {
-                self.push_splice(format!("Add {kind}"), mark, vec![], selected(e));
+                let mut steps = replaced.map(|(r, size)| vec![Step::Went(r, size)]).unwrap_or_default();
+                steps.push(Step::Came(e, self.tile().tscene().doc().subtree_size(e)));
+                let sel = selected(e);
+                self.push_splice_renumbered_touching(format!("Add {kind}"), mark, vec![], sel, Some(steps), list, vec![into]);
                 Ok(e)
             }
 

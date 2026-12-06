@@ -1134,7 +1134,7 @@ impl Tile {
     /// number, what came or moved is parsed and composed again (its parent and its place in the world changed).
     pub(crate) fn patch_index_renumbered(&mut self, r: &mut super::shift::Renumbering) -> bool {
         wce_prof!("tile.index_patch");
-        if !self.idx.valid || self.project.view.is_some() {
+        if !self.idx.valid || self.project.view.is_some() || !r.touched.is_empty() {
             return false;
         }
 
@@ -1144,6 +1144,22 @@ impl Tile {
 
         // Below an instance (a polygon's points, a building's children) its own entry would change too.
         let remade = |e: usize| re.remade.binary_search(&e).is_ok();
+        let mut old_of_new = vec![None; n];
+        for (e, to) in re.to.iter().enumerate() {
+            if let Some(to) = *to {
+                old_of_new[to] = Some(e);
+            }
+        }
+
+        // Read before the arrays take the new numbers, so that the index is left as it was.
+        if re
+            .remade
+            .iter()
+            .any(|&i| els[i].parent.is_some_and(|p| !remade(p) && self.inside_instance_before(&self.idx, Some(p), &old_of_new)))
+        {
+            return false;
+        }
+
         let mut ix = std::mem::take(&mut self.idx);
         let types = ix.type_names.len();
         let went = (0..old).filter(|&e| re.to[e].is_none()).map(|e| ix.type_[e]).collect::<Vec<_>>();
@@ -1155,66 +1171,75 @@ impl Tile {
         spread(&mut ix.key, &map, n, None);
         spread(&mut ix.mode, &map, n, 0);
         spread(&mut ix.state, &map, n, 3);
-        let ok = !re.remade.iter().any(|&i| els[i].parent.is_some_and(|p| !remade(p) && self.inside_instance(&ix, Some(p))));
-        if ok {
-            for &i in &re.remade {
-                let name = els[i].name.as_str();
-                ix.type_[i] = match ix.type_names.iter().position(|t| t == name) {
-                    Some(t) => t as u16,
-                    None => {
-                        ix.type_names.push(name.to_owned());
-                        ix.style.push(style_of(name));
-                        (ix.type_names.len() - 1) as u16
-                    }
-                };
-            }
-
-            let parse = Parse::new(self, &ix.type_names);
-            let mut key_ids = ix.keys.iter().enumerate().map(|(k, s)| (s.clone(), k as u32)).collect::<HashMap<_, _>>();
-            for &i in &re.remade {
-                let l = parse.local(ix.type_[i] as usize, i);
-                (ix.kind[i], ix.mode[i], ix.scale[i]) = (l.kind, l.mode, l.scale.unwrap_or([1.0; 3]));
-                ix.slot[i] = 0;
-                self.compose(&mut ix, &l, i, self.staged(i), parse.guide);
-                ix.key[i] = l.key.as_deref().map(|key| match key_ids.get(key) {
-                    Some(&id) => id,
-                    None => {
-                        let id = ix.keys.len() as u32;
-                        ix.keys.push(key.to_owned());
-                        key_ids.insert(key.to_owned(), id);
-                        id
-                    }
-                });
-            }
+        for &i in &re.remade {
+            let name = els[i].name.as_str();
+            ix.type_[i] = match ix.type_names.iter().position(|t| t == name) {
+                Some(t) => t as u16,
+                None => {
+                    ix.type_names.push(name.to_owned());
+                    ix.style.push(style_of(name));
+                    (ix.type_names.len() - 1) as u16
+                }
+            };
         }
 
-        ix.valid = ok;
-        let fresh = ok && ix.keys.iter().any(|k| !self.models.contains_key(k));
+        let parse = Parse::new(self, &ix.type_names);
+        let mut key_ids = ix.keys.iter().enumerate().map(|(k, s)| (s.clone(), k as u32)).collect::<HashMap<_, _>>();
+        for &i in &re.remade {
+            let l = parse.local(ix.type_[i] as usize, i);
+            (ix.kind[i], ix.mode[i], ix.scale[i]) = (l.kind, l.mode, l.scale.unwrap_or([1.0; 3]));
+            ix.slot[i] = 0;
+            self.compose(&mut ix, &l, i, self.staged(i), parse.guide);
+            ix.key[i] = l.key.as_deref().map(|key| match key_ids.get(key) {
+                Some(&id) => id,
+                None => {
+                    let id = ix.keys.len() as u32;
+                    ix.keys.push(key.to_owned());
+                    key_ids.insert(key.to_owned(), id);
+                    id
+                }
+            });
+        }
+
+        ix.valid = true;
+        let fresh = ix.keys.iter().any(|k| !self.models.contains_key(k));
         self.idx = ix;
-        if ok {
-            r.patched = Some((types, went));
-            #[cfg(debug_assertions)]
-            self.check_patched_index();
-        }
-
+        r.patched = Some((types, went));
+        #[cfg(debug_assertions)]
+        self.check_patched_index();
         if fresh {
             self.resolve_buildings();
         }
 
         self.grid_dirty.set(true);
-        ok
+        true
     }
 
-    /// An instance that is not a layer: what is below it (a polygon's points, children) changes how it is indexed.
-    fn inside_instance(&self, ix: &Index, elem: Option<usize>) -> bool {
-        let els = self.elements();
-        std::iter::successors(elem, |&e| els[e].parent).any(|e| ix.kind[e] & INSTANCE_BIT != 0 && ix.kind[e] & LAYER_BIT == 0)
+    /// [`Self::inside_instance`] of an element of the list after a change (`elem`, not one that came or moved), read in the index from
+    /// before it (`old_of_new`: the old number of each element after).
+    fn inside_instance_before(&self, ix: &Index, elem: Option<usize>, old_of_new: &[Option<usize>]) -> bool {
+        let els = self.project.scene.doc().elements();
+        std::iter::successors(elem, |&e| els[e].parent)
+            .any(|e| old_of_new.get(e).copied().flatten().is_none_or(|o| ix.kind[o] & INSTANCE_BIT != 0 && ix.kind[o] & LAYER_BIT == 0))
     }
 
     fn patch_came(&self, ix: &mut Index, shift: &super::shift::ElementShift) -> bool {
         let els = self.elements();
         let map = shift.map(ix.type_.len());
         let n = els.len();
+
+        // Where each span went: below an instance, the instance itself is indexed otherwise (a polygon, snapped or not). Read before the
+        // arrays take the new numbers, so that the index is left as it was.
+        let mut old_of_new = vec![None; n];
+        for e in 0..ix.type_.len() {
+            if let Some(to) = map.map(e) {
+                old_of_new[to] = Some(e);
+            }
+        }
+
+        if shift.spans.iter().any(|&(at, _)| self.inside_instance_before(ix, els[at].parent, &old_of_new)) {
+            return false;
+        }
 
         // The elements that were there take their new numbers (their slots stay: the world transforms are not renumbered).
         spread(&mut ix.type_, &map, n, 0);
@@ -1224,11 +1249,6 @@ impl Tile {
         spread(&mut ix.key, &map, n, None);
         spread(&mut ix.mode, &map, n, 0);
         spread(&mut ix.state, &map, n, 3);
-
-        // Where each span went: below an instance, the instance itself is indexed otherwise (a polygon, snapped or not).
-        if shift.spans.iter().any(|&(at, _)| self.inside_instance(ix, els[at].parent)) {
-            return false;
-        }
 
         for &(at, len) in &shift.spans {
             for i in at..at + len {
