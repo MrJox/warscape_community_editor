@@ -113,6 +113,11 @@ pub struct SoundDb {
     pub unit_voiceovers: BTreeMap<String, Vec<String>>,
     /// Every land unit with its voice: what picks its order lines (crate::unit_voices).
     pub units: Vec<UnitVoice>,
+    /// (subculture, voice-over): `cultures_subcultures.voiceover` (Thrones of Britannia; empty where the column is not).
+    pub subculture_voiceovers: Vec<(String, String)>,
+    /// (faction, subculture voice, faction voice, leader actor): `factions.voiceover_subculture`, `voiceover_faction`,
+    /// `voiceover_leader_actor` (Thrones of Britannia: the values of `vo_subculture`, `vo_faction` and `vo_actor`).
+    pub faction_voices: Vec<[String; 4]>,
     /// The schema the tables were read with (to write rows).
     pub schema: Option<std::sync::Arc<Schema>>,
 }
@@ -163,6 +168,20 @@ impl SoundDb {
             let Some(voiceover) = voice_of_land_unit.get(&key).cloned() else { continue };
             db.units.push(UnitVoice { voiceover, category: get("category"), selection: SELECTION_COLUMNS.map(get), land_unit: key });
         }
+        for r in table_rows(&schema, files, "cultures_subcultures_tables") {
+            if let (Some(sub), Some(vo)) = (r.get("subculture"), r.get("voiceover").filter(|v| !v.is_empty())) {
+                db.subculture_voiceovers.push((sub.clone(), vo.clone()));
+            }
+        }
+        for r in table_rows(&schema, files, "factions_tables") {
+            let get = |k: &str| r.get(k).cloned().unwrap_or_default();
+            let voices = ["voiceover_subculture", "voiceover_faction", "voiceover_leader_actor"].map(get);
+            if voices.iter().any(|v| !v.is_empty()) {
+                let [sub, faction, actor] = voices;
+                db.faction_voices.push([get("key"), sub, faction, actor]);
+            }
+        }
+        db.faction_voices.sort();
         db.units.sort_by(|a, b| a.land_unit.cmp(&b.land_unit));
         db.units.dedup_by(|a, b| a.land_unit == b.land_unit);
         db.schema = Some(std::sync::Arc::new(schema));

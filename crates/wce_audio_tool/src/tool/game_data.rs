@@ -318,9 +318,27 @@ fn db_tab(db: &SoundDb, play: &mut super::player_view::PlayButtons, requests: &m
             gui::text(&format!("{vo}: {} units", units.len()));
         }
     }
-    if gui::collapsing_header(&format!("Voice-over by subculture and religion ({})", db.voiceovers.len()), 0) {
+    if !db.voiceovers.is_empty() && gui::collapsing_header(&format!("Voice-over by subculture and religion ({})", db.voiceovers.len()), 0) {
         for (sub, religion, vo) in &db.voiceovers {
             gui::text_disabled(&format!("{sub} + {religion} -> {vo}"));
+        }
+    }
+    if !db.subculture_voiceovers.is_empty()
+        && gui::collapsing_header(&format!("Voice-over by subculture ({})", db.subculture_voiceovers.len()), 0)
+    {
+        for (sub, vo) in &db.subculture_voiceovers {
+            gui::text_disabled(&format!("{sub} -> {vo}"));
+        }
+    }
+    if !db.faction_voices.is_empty() {
+        let open = gui::collapsing_header(&format!("Faction voices ({})", db.faction_voices.len()), 0);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Each faction's subculture voice, faction voice and leader's voice actor (factions table).");
+        }
+        if open {
+            for [faction, sub, vo_faction, actor] in &db.faction_voices {
+                gui::text_disabled(&format!("{faction}: {sub}, {vo_faction}, {actor}"));
+            }
         }
     }
 }

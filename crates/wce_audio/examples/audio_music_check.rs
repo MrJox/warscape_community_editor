@@ -75,7 +75,7 @@ fn main() {
         Some(Object::MusicTrack(t)) => t.sources[0].source_id,
         _ => 0,
     };
-    let decodes = edits.loose.get(&format!("audio/{media}.wem")).is_some_and(|w| decode_wem(w).is_ok());
+    let decodes = edits.loose.get(&lib.wem_path(media)).is_some_and(|w| decode_wem(w).is_ok());
     let rereads = edits.banks.values().all(|b| Bank::read(&b.write()).is_ok_and(|r| r == *b));
     let ok = whole(&p.items)
         && p.items.len() == items_before + 1
@@ -174,7 +174,7 @@ fn main() {
             let Some(Object::MusicSegment(s)) = edits.object(&lib, p.items[1].segment_id) else { return None };
             let Some(Object::MusicTrack(t)) = edits.object(&lib, s.base.children[0]) else { return None };
             let media = t.sources[0].source_id;
-            edits.loose.get(&format!("audio/{media}.wem")).and_then(|w| decode_wem(w).ok()).map(|_| *id)
+            edits.loose.get(&lib.wem_path(media)).and_then(|w| decode_wem(w).ok()).map(|_| *id)
         }
         _ => None,
     });

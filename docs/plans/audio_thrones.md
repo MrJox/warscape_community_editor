@@ -1,8 +1,9 @@
 # Audio: Thrones of Britannia support
 
-**Status** (2026-12-06, branch `audio-thrones`): steps 1 to 5 done (Thrones' sounds play); step 7 partly (the edit gate passes on
-Thrones). Next: step 6 (game data), then 7 and 8 (needs the user to install Wwise 2017.1). Harness: `scripts/gates.sh` with
-`WCE_THRONES` set (`thrones_audio_formats`, `thrones_audio_decode`, `thrones_audio_edit`), plus `audio_library_check` by hand.
+**Status** (2026-12-06, branch `audio-thrones`): steps 1 to 6 done (Thrones' sounds play; its game data and the recipes work);
+step 7 partly (the edit, music and recipe gates pass on Thrones). Next: the rest of 7 (in-tool property editors, a check in the app),
+8 (needs the user to install Wwise 2017.1), 9 (docs/tools/audio.md). Harness: `scripts/gates.sh` with `WCE_THRONES` set
+(`thrones_audio_formats`, `_decode`, `_edit`, `_music`, `_recipes`), plus `audio_library_check` by hand.
 
 User report: the Audio tool opens Thrones' banks but plays nothing. The Audio tool for Attila and Rome 2: [audio.md](audio.md).
 
@@ -44,12 +45,17 @@ User report: the Audio tool opens Thrones' banks but plays nothing. The Audio to
    fields only one layout has are `Option`s (`Event::layout` for the count), so `Object::write` needs no version. Attila's 126 banks
    unchanged. Events resolve: 205,592 sound leaves loose, 1,073 in banks, 270 distinct media in no pack (`audio_library_check`).
 5. **done** WEMs: every codebook hash matches; all 41,056 decode (`audio_decode_check`), the 16 PCM ones through a new PCM path.
-6. **todo** `event_data.dat` (reads; its names are used), `.snd.meta`, triggers, campaign `.amb`, sound DB tables, VO packs: check
-   Thrones' versions in Audio Game Data and the recipes (`audio_recipes_check`, `audio_music_check` not run on Thrones yet).
-7. **partial** Edits on v126: `audio_edit_check` passes on Thrones (replace, redirect, add and remove a variation, properties,
-   action delay, references, delete, new event). Fixed on the way: `remove_variation` left the sound's copies in other banks.
-   Action delay and fade in the tool and the property names follow the layout (v126: 0x0F / 0x10, integer ms). Left: music and
-   unit-voice recipes on Thrones, the in-tool property editors beyond volume and pitch, a check in the app.
+6. **done** Game data: `event_data.dat`, `.snd.meta`, the triggers CSV and campaign `.amb` read as Attila's (the gates' music and
+   recipe paths now use `SoundLibrary::wem_path`). Voices differ (docs/re/audio.md, "Thrones of Britannia's voices"): Audio Game
+   Data shows "Voice-over by subculture" (`cultures_subcultures`) and "Faction voices" (`factions`) when the game has them, and
+   hides Attila's subculture-and-religion list when empty. Recipes: `recipes::voice_culture_group` picks `vo_battle_subculture`
+   (Attila) or `vo_subculture` (Thrones), so `new_voice_culture` copies a culture's lines on either; new
+   `unit_voices::EditSet::add_selection_line` adds a `vo_battle_unit_selection` value like another to every dialogue event on it, each
+   new line one take of the given file (36 lines on Thrones). `audio_recipes_check` and `audio_music_check` pass on both games.
+7. **partial** Edits on v126: `audio_edit_check`, `audio_music_check` and `audio_recipes_check` pass on Thrones (replace,
+   redirect, add and remove a variation, properties, action delay, references, delete, new event, music, voices). Fixed on the way:
+   `remove_variation` left the sound's copies in other banks. Action delay and fade in the tool and the property names follow the
+   layout (v126: 0x0F / 0x10, integer ms). Left: the in-tool property editors beyond volume and pitch, a check in the app.
 8. **todo** Encoder against Wwise 2017.1 (once installed): Thrones' setups and alloc sizes; tests skipped without the oracle.
 9. **partial** Docs: docs/formats/wwise_bank.md ("Version 126"), docs/re/audio.md (Thrones' files; mod rules assumed, not checked in
    game) done; docs/tools/audio.md left.
