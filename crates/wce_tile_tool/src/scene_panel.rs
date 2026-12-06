@@ -345,13 +345,19 @@ impl TileTool {
                 continue;
             }
 
-            // The keys count every child, shown or not: a filtered row keeps the key it has unfiltered.
+            // The keys count every child, shown or not: a filtered row keeps the key it has unfiltered. The children shown are those of
+            // all of them in the same order, so one walk pairs them (a search of the shown ones per child was quadratic in a big layer).
             let mut seen: HashMap<String, usize> = HashMap::new();
-            let mut children = vec![];
+            let mut children = Vec::with_capacity(kids.len());
+            let mut shown = kids.iter().peekable();
             for k in all_kids {
                 let nm = label_of(sc, k);
-                let ordinal = seen.entry(nm.clone()).or_default();
-                if kids.contains(&k) {
+                let is_shown = shown.next_if_eq(&&k).is_some();
+                let ordinal = match seen.get_mut(&nm) {
+                    Some(o) => o,
+                    None => seen.entry(nm.clone()).or_default(),
+                };
+                if is_shown {
                     children.push((k, depth + 1, format!("{key}/{nm}#{ordinal}")));
                 }
 
