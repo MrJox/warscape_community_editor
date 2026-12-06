@@ -103,7 +103,7 @@ impl EditSet {
         }
         let value = fnv::id(name);
         let media = self.new_id(lib, value);
-        self.loose.insert(format!("audio/{media}.wem"), wem.to_vec());
+        self.loose.insert(lib.wem_path(media), wem.to_vec());
         // A switch listed twice (voice sets sharing an actor's bank) gets the line once.
         let mut switches = orders_switches.to_vec();
         switches.sort_unstable();
@@ -133,11 +133,7 @@ impl EditSet {
             };
             let Some(Object::Sound(mut sound)) = self.object(lib, template_sound) else { unreachable!("checked above") };
             let sound_id = self.new_id(lib, template_sound);
-            sound.source.source_id = media;
-            sound.source.stream_type = 2;
-            sound.source.file_id = media;
-            sound.source.file_offset = None;
-            sound.source.in_memory_size = 0;
+            sound.source.stream_loose(media);
 
             let (bank, at) = self.find(lib, like_child).ok_or_else(|| AudioError::Invalid("the copied line is in no bank".into()))?;
             // The new objects, children before their parent (as in the game's banks).

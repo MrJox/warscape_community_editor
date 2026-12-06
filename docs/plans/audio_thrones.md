@@ -1,7 +1,8 @@
 # Audio: Thrones of Britannia support
 
-**Status** (2026-12-06, branch `audio-thrones`): decisions taken, nothing built. Next: step 1 (find the Wwise build), then step 2.
-Harness: Thrones' own banks and WEMs (round trips, decode), and the matching Wwise as a dev-only oracle once installed.
+**Status** (2026-12-06, branch `audio-thrones`): steps 1 to 5 done (Thrones' sounds play); step 7 partly (the edit gate passes on
+Thrones). Next: step 6 (game data), then 7 and 8 (needs the user to install Wwise 2017.1). Harness: `scripts/gates.sh` with
+`WCE_THRONES` set (`thrones_audio_formats`, `thrones_audio_decode`, `thrones_audio_edit`), plus `audio_library_check` by hand.
 
 User report: the Audio tool opens Thrones' banks but plays nothing. The Audio tool for Attila and Rome 2: [audio.md](audio.md).
 
@@ -16,31 +17,39 @@ User report: the Audio tool opens Thrones' banks but plays nothing. The Audio to
 ## What Thrones has (checked 2026-12-06)
 
 - `sound.pack`: 26 banks, `event_data.dat` and 29,474 WEMs, all under `audio/wwise/` (Attila: `audio/`). `music.pack`: 303 WEMs, no
-  banks (the music banks `battle_music`, `campaign_music`, `global_music` are in `sound.pack`). Also `local_en.pack` and
-  `local_en_shared_rome2.pack`: not looked at yet.
-- Banks: `BKHD` version `0x8000007E` (126 with the high bit set), header 0x18 bytes (`init.bnk` 0x20). Attila's are 112.
-- WEMs: the same RIFF layout as Attila's (0x42-byte `fmt`, Wwise Vorbis codec `0xFFFF`, `JUNK` + `akd ` in some); the codebook
-  library and setups are not checked yet.
+  banks (the music banks `battle_music`, `campaign_music`, `global_music` are in `sound.pack`). `local_en_shared_rome2.pack`: 11,289
+  files in `audio/wwise/` (the VO banks, 10 of the 36, and their WEMs); `local_en.pack` has no audio.
+- Banks: `BKHD` version `0x8000007E` (126 with the high bit set), header 0x18 bytes (`init.bnk` 0x20). Attila's are 112. The layout:
+  docs/formats/wwise_bank.md, "Version 126".
+- WEMs: 41,040 Wwise Vorbis as Attila's (0x42-byte `fmt`, codebook hash = FNV-1 of the setup: all match) and 16 of 16-bit PCM
+  (codec `0xFFFE`).
 
-## Why nothing plays
+## Why nothing played (fixed in steps 2 to 5)
 
-- `wce_audio_format::hirc::parse` types objects only for bank version 112 (`hirc::VERSION`): a v126 bank has no typed objects, so
-  nothing resolves to a source.
-- `SoundLibrary::media_of` and every edit write streamed WEMs at `audio/<id>.wem`; Thrones' are at `audio/wwise/<id>.wem`, so they show
-  as missing. `event_data.dat` and `sound_animation_triggers.csv` are read at fixed `audio/` paths too.
+- `wce_audio_format::hirc::parse` typed objects only for bank version 112: a v126 bank had no typed objects, so nothing resolved to
+  a source.
+- `SoundLibrary::media_of` and every edit used `audio/<id>.wem`; Thrones' are at `audio/wwise/<id>.wem`, so they showed as missing.
+  `event_data.dat` was read at a fixed `audio/` path too (the triggers CSV is at `audio/` in Thrones as well).
 
 ## Steps
 
-1. **todo** Find the Wwise build that writes bank v126 (wwiser's version table, the banks' plug-in IDs) and tell the user which to
-   install; record it in docs/formats/wwise_bank.md.
-2. **todo** Bank version: compare the version without the high bit; keep the stored value byte for byte. Round-trip all 26 banks.
-3. **todo** Game paths: an audio folder per game (`GameProfile`: `audio/` or `audio/wwise/`) used by the library, names, references,
-   edits, music, unit voices and recipes; writes go to the game's folder.
-4. **todo** v126 HIRC layouts for every kind the tool types (sounds, containers, events, actions, buses, music): diff against v112,
-   typed views keyed on version, typed round trip of every object of every Thrones bank.
-5. **todo** WEM: check the codebook library and setups of Thrones' WEMs; decode all of them (playback works here).
-6. **todo** `event_data.dat`, `.snd.meta`, triggers, campaign `.amb`, sound DB tables, VO packs: read Thrones' versions and fill the
-   names and Audio Game Data.
-7. **todo** Edits on v126: replace, add and remove variations, music, recipes, unit voices; minimal-edit diffs on Thrones' banks.
-8. **todo** Encoder against the new oracle: Thrones' setups and alloc sizes; tests skipped without the oracle.
-9. **todo** Docs: docs/re/audio.md (Thrones section, rules unverified in game), docs/tools/audio.md, docs/formats/*.
+1. **done** The Wwise build: wwiser's version table gives `0x8000007E` as CA's custom 126, "same as 125": **Wwise 2017.1**. The
+   user installs a 2017.1.x build for step 8. Recorded in docs/formats/wwise_bank.md.
+2. **done** Bank version: `hirc::Layout::of` maps 112 to `V112` and `0x8000007E` to `V126` (stock 125 lacks CA's fields: not typed).
+   All 36 banks were already written back byte for byte.
+3. **done** Paths: `wce_audio::library::sound_folder` (`audio/wwise/` where `init.bnk` is, else `audio/`), `SoundLibrary::folder` and
+   `wem_path`, used by the library, names, references, edits, music, unit voices and the tool. Chosen over a `GameProfile` field: it
+   follows the data, and later games (Warhammer...) also use `audio/wwise/`.
+4. **done** v126 HIRC layouts: every kind (18) of every Thrones bank typed and written back byte for byte (`audio_formats_check`);
+   fields only one layout has are `Option`s (`Event::layout` for the count), so `Object::write` needs no version. Attila's 126 banks
+   unchanged. Events resolve: 205,592 sound leaves loose, 1,073 in banks, 270 distinct media in no pack (`audio_library_check`).
+5. **done** WEMs: every codebook hash matches; all 41,056 decode (`audio_decode_check`), the 16 PCM ones through a new PCM path.
+6. **todo** `event_data.dat` (reads; its names are used), `.snd.meta`, triggers, campaign `.amb`, sound DB tables, VO packs: check
+   Thrones' versions in Audio Game Data and the recipes (`audio_recipes_check`, `audio_music_check` not run on Thrones yet).
+7. **partial** Edits on v126: `audio_edit_check` passes on Thrones (replace, redirect, add and remove a variation, properties,
+   action delay, references, delete, new event). Fixed on the way: `remove_variation` left the sound's copies in other banks.
+   Action delay and fade in the tool and the property names follow the layout (v126: 0x0F / 0x10, integer ms). Left: music and
+   unit-voice recipes on Thrones, the in-tool property editors beyond volume and pitch, a check in the app.
+8. **todo** Encoder against Wwise 2017.1 (once installed): Thrones' setups and alloc sizes; tests skipped without the oracle.
+9. **partial** Docs: docs/formats/wwise_bank.md ("Version 126"), docs/re/audio.md (Thrones' files; mod rules assumed, not checked in
+   game) done; docs/tools/audio.md left.

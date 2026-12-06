@@ -39,6 +39,10 @@ pub struct Format {
 /// The Wwise Vorbis codec.
 pub const CODEC_VORBIS: u16 = 0xFFFF;
 
+/// Wwise's PCM: a `WAVE_FORMAT_EXTENSIBLE` `fmt ` (0x18 bytes in Thrones' files) and interleaved little-endian integer samples in
+/// `data`.
+pub const CODEC_PCM: u16 = 0xFFFE;
+
 /// The Wwise Vorbis header of a 0x42-byte `fmt ` (bank version 112): the WAVE extension, then Wwise's runtime header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VorbisHeader {

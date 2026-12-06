@@ -1,6 +1,7 @@
-//! Typed views of the hierarchy's objects (bank version 112). A [`crate::bank::HircObject`] keeps its body as bytes; [`parse`] reads
-//! it into an [`Object`] and [`Object::write`] gives the body back, byte for byte for every object the gate has seen. Kinds not typed
-//! yet ([`parse`] returns `None`) stay bytes. Layouts: docs/formats/wwise_bank.md.
+//! Typed views of the hierarchy's objects (the [`Layout`]s: bank versions 112 and 125/126). A [`crate::bank::HircObject`] keeps its
+//! body as bytes; [`parse`] reads it into an [`Object`] and [`Object::write`] gives the body back, byte for byte for every object the
+//! gate has seen. A field only one layout has is an `Option` (or [`Event::layout`]), so an object writes back in its own layout.
+//! Kinds and versions not typed ([`parse`] returns `None`) stay bytes. Layouts: docs/formats/wwise_bank.md.
 
 use crate::io::{Put, Reader};
 use crate::{FormatError, Result};
@@ -47,6 +48,8 @@ pub struct Bus {
 pub struct BusParams {
     pub props: Vec<(u8, f32)>,
     pub positioning: Positioning,
+    /// The aux send bits and buses (as a node's): only in [`Layout::V126`].
+    pub aux: Option<(u8, Option<[u32; 4]>)>,
     pub advanced_bits: u8,
     pub max_instances: u16,
     pub channel_config: u32,
@@ -61,6 +64,8 @@ pub struct BusParams {
     pub effect_0_id: u32,
     pub effect_0_is_share_set: u8,
     pub rtpcs: Vec<Rtpc>,
+    /// The state properties: only in [`Layout::V126`] (see [`NodeBase::state_props`]).
+    pub state_props: Option<Vec<(u32, u8)>>,
     pub state_groups: Vec<StateGroupRef>,
 }
 
@@ -98,6 +103,8 @@ pub struct DialogueEvent {
     /// The tree's nodes, breadth first, 12 bytes each: (key, children (first u16, count u16) or the audio node's ID at a leaf,
     /// weight, probability).
     pub nodes: Vec<TreeNode>,
+    /// Properties and ranged properties after the tree: only in [`Layout::V126`].
+    pub props: Option<(Vec<(u8, f32)>, Vec<(u8, f32, f32)>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,6 +125,8 @@ pub struct Effect {
     pub media: Vec<(u8, u32)>,
     pub rtpcs: Option<Vec<Rtpc>>,
     pub rtpc_init_flags: Option<u16>,
+    /// [`Layout::V126`]'s initial parameter values: (two unused bytes, (parameter, value) pairs).
+    pub init: Option<([u8; 2], Vec<(u32, f32)>)>,
 }
 
 /// Kind 1: a state's property overrides.
@@ -141,9 +150,10 @@ pub struct Source {
     /// 0 in the bank's `DATA`, 1 prefetched and streamed, 2 streamed (a loose `audio/<id>.wem`).
     pub stream_type: u8,
     pub source_id: u32,
-    /// The bank holding the media, or the media's ID for a streamed file.
-    pub file_id: u32,
-    /// Present unless streamed (`stream_type` 2).
+    /// The bank holding the media, or the media's ID for a streamed file. Only in [`Layout::V112`]: later the media is found by
+    /// `source_id` alone.
+    pub file_id: Option<u32>,
+    /// Present unless streamed (`stream_type` 2); only in [`Layout::V112`].
     pub file_offset: Option<u32>,
     pub in_memory_size: u32,
     pub source_bits: u8,
@@ -166,6 +176,8 @@ pub struct Action {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub actions: Vec<u32>,
+    /// The count is a u32 in [`Layout::V112`], a variable-length number in [`Layout::V126`].
+    pub layout: Layout,
 }
 
 /// Kind 5: plays one of its children at random, or in sequence.
@@ -226,6 +238,8 @@ pub struct Blend {
     pub node: NodeBase,
     pub children: Vec<u32>,
     pub layers: Vec<Layer>,
+    /// Only in [`Layout::V126`].
+    pub continuous_validation: Option<u8>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -236,6 +250,8 @@ pub struct Layer {
     pub crossfade_rtpc_type: u8,
     /// (child, its crossfade curve: (from, to, interpolation)).
     pub associations: Vec<(u32, Vec<CurvePoint>)>,
+    /// CA's two bytes per association (after the child's ID): only in [`Layout::V126`].
+    pub association_custom: Option<Vec<[u8; 2]>>,
 }
 
 /// The parameters every sound, container and actor-mixer shares.
@@ -259,6 +275,9 @@ pub struct NodeBase {
     /// Present when the aux bits' bit 3 is set.
     pub aux_buses: Option<[u32; 4]>,
     pub advanced: AdvancedSettings,
+    /// The properties states change, (property, accumulation): only in [`Layout::V126`], whose state chunk counts are
+    /// variable-length numbers (`Some` also marks that layout when empty).
+    pub state_props: Option<Vec<(u32, u8)>>,
     pub state_groups: Vec<StateGroupRef>,
     pub rtpcs: Vec<Rtpc>,
 }
@@ -271,7 +290,8 @@ pub struct EffectSlot {
     pub rendered: u8,
 }
 
-/// 2D/3D positioning. The 3D block is present when bits 0 and 3 are set; its path block when the 3D bits' low two bits are not 1.
+/// 2D/3D positioning. The 3D block is present when bit 0 and bit 3 ([`Layout::V112`]) or 4 ([`Layout::V126`]) are set; its path
+/// block when the 3D bits' low two bits are not 1 (V112) or their bit 4 is not set (V126).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Positioning {
     pub bits: u8,
@@ -319,6 +339,7 @@ pub struct Rtpc {
     pub rtpc_id: u32,
     pub rtpc_type: u8,
     pub accumulation: u8,
+    /// A u8 in [`Layout::V112`], a variable-length number in [`Layout::V126`] (read only below 128, where both are one byte).
     pub param_id: u8,
     pub curve_id: u32,
     pub scaling: u8,
@@ -332,33 +353,57 @@ pub struct CurvePoint {
     pub interpolation: u32,
 }
 
-/// The bank version the typed layouts are for (Attila; Rome 2's patch banks).
-pub const VERSION: u32 = 112;
+/// The object layouts typed, by the Wwise that wrote the bank.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Layout {
+    /// Wwise 2014.1, bank version 112: Attila, Rome 2's patch banks.
+    V112,
+    /// CA's bank version 126 (`0x8000007E`): Wwise 2017.1's layout (bank version 125) with CA's own fields (in blend layers'
+    /// associations, music transition rules and segments). Thrones of Britannia.
+    V126,
+}
+
+impl Layout {
+    /// The layout of a bank version (CA's custom versions have the high bit set); `None` for a version not typed.
+    pub fn of(bank_version: u32) -> Option<Self> {
+        match bank_version {
+            112 => Some(Self::V112),
+            0x8000_007E => Some(Self::V126),
+            _ => None,
+        }
+    }
+
+    /// An action's delay and fade-time property IDs, and whether their values are milliseconds as i32 bits (else seconds as f32):
+    /// V112 0x0E and 0x0F in seconds; V126 0x0F and 0x10 in milliseconds (Thrones' banks: delays 50 to 25,000, fades 100 to 6,000).
+    pub fn action_time_props(self) -> (u8, u8, bool) {
+        match self {
+            Self::V112 => (0x0E, 0x0F, false),
+            Self::V126 => (0x0F, 0x10, true),
+        }
+    }
+}
 
 /// Reads an object's body (after its ID) of a bank of the given version. `None`: the version or the kind is not typed (yet).
 pub fn parse(bank_version: u32, kind: u8, body: &[u8]) -> Option<Result<Object>> {
-    if bank_version != VERSION {
-        return None;
-    }
-
+    let l = Layout::of(bank_version)?;
     let mut r = Reader::new(body);
     let object = match kind {
         1 => read_state(&mut r).map(Object::State),
-        2 => read_sound(&mut r).map(Object::Sound),
+        2 => read_sound(&mut r, l).map(Object::Sound),
         3 => read_action(&mut r).map(Object::Action),
-        4 => ids32(&mut r).map(|actions| Object::Event(Event { actions })),
-        5 => read_random_sequence(&mut r).map(Object::RandomSequence),
-        6 => read_switch(&mut r).map(Object::Switch),
-        7 => read_actor_mixer(&mut r).map(Object::ActorMixer),
-        9 => read_blend(&mut r).map(Object::Blend),
-        8 | 20 => read_bus(&mut r, kind == 20).map(Object::Bus),
-        14 => read_attenuation(&mut r).map(Object::Attenuation),
-        15 => read_dialogue_event(&mut r).map(Object::DialogueEvent),
-        18 | 19 => read_effect(&mut r, kind == 18).map(Object::Effect),
-        10 => music::read_segment(&mut r).map(Object::MusicSegment),
-        11 => music::read_track(&mut r).map(Object::MusicTrack),
-        12 => music::read_switch(&mut r).map(Object::MusicSwitch),
-        13 => music::read_playlist(&mut r).map(Object::MusicPlaylist),
+        4 => read_event(&mut r, l).map(Object::Event),
+        5 => read_random_sequence(&mut r, l).map(Object::RandomSequence),
+        6 => read_switch(&mut r, l).map(Object::Switch),
+        7 => read_actor_mixer(&mut r, l).map(Object::ActorMixer),
+        9 => read_blend(&mut r, l).map(Object::Blend),
+        8 | 20 => read_bus(&mut r, kind == 20, l).map(Object::Bus),
+        14 => read_attenuation(&mut r, l).map(Object::Attenuation),
+        15 => read_dialogue_event(&mut r, l).map(Object::DialogueEvent),
+        18 | 19 => read_effect(&mut r, kind == 18, l).map(Object::Effect),
+        10 => music::read_segment(&mut r, l).map(Object::MusicSegment),
+        11 => music::read_track(&mut r, l).map(Object::MusicTrack),
+        12 => music::read_switch(&mut r, l).map(Object::MusicSwitch),
+        13 => music::read_playlist(&mut r, l).map(Object::MusicPlaylist),
         _ => return None,
     };
 
@@ -451,7 +496,13 @@ impl Object {
                 w.put_u8(o.target_is_bus);
                 w.extend_from_slice(&o.params);
             }
-            Object::Event(o) => put_ids32(&mut w, &o.actions),
+            Object::Event(o) => match o.layout {
+                Layout::V112 => put_ids32(&mut w, &o.actions),
+                Layout::V126 => {
+                    put_var(&mut w, o.actions.len() as u32);
+                    o.actions.iter().for_each(|id| w.put_u32(*id));
+                }
+            },
             Object::RandomSequence(o) => {
                 write_node(&mut w, &o.node);
                 w.put_u16(o.loop_count);
@@ -508,11 +559,17 @@ impl Object {
                     w.put_u32(l.crossfade_rtpc_id);
                     w.put_u8(l.crossfade_rtpc_type);
                     w.put_u32(l.associations.len() as u32);
-                    for (child, points) in &l.associations {
+                    for (i, (child, points)) in l.associations.iter().enumerate() {
                         w.put_u32(*child);
+                        if let Some(custom) = &l.association_custom {
+                            w.extend_from_slice(&custom.get(i).copied().unwrap_or_default());
+                        }
                         w.put_u32(points.len() as u32);
                         points.iter().for_each(|p| put_point(&mut w, p));
                     }
+                }
+                if let Some(v) = o.continuous_validation {
+                    w.put_u8(v);
                 }
             }
             Object::Bus(o) => write_bus(&mut w, o),
@@ -535,6 +592,10 @@ impl Object {
             Object::DialogueEvent(o) => {
                 w.put_u8(o.probability);
                 write_tree(&mut w, &o.arguments, o.mode, &o.nodes);
+                if let Some((props, ranged)) = &o.props {
+                    put_props(&mut w, props);
+                    put_ranged(&mut w, ranged);
+                }
             }
             Object::MusicSegment(o) => music::write_segment(&mut w, o),
             Object::MusicTrack(o) => music::write_track(&mut w, o),
@@ -554,6 +615,14 @@ impl Object {
                 }
                 if let Some(flags) = o.rtpc_init_flags {
                     w.put_u16(flags);
+                }
+                if let Some((unused, values)) = &o.init {
+                    w.extend_from_slice(unused);
+                    w.put_u16(values.len() as u16);
+                    for (param, value) in values {
+                        put_var(&mut w, *param);
+                        w.put_f32(*value);
+                    }
                 }
             }
         }
@@ -732,6 +801,55 @@ fn put_ids32(w: &mut Vec<u8>, ids: &[u32]) {
     ids.iter().for_each(|id| w.put_u32(*id));
 }
 
+/// A variable-length number: 7 bits a byte, most significant first, the high bit set on every byte but the last.
+fn read_var(r: &mut Reader) -> Result<u32> {
+    let mut v = 0u32;
+    for _ in 0..5 {
+        let b = r.u8()?;
+        v = (v << 7) | u32::from(b & 0x7F);
+        if b & 0x80 == 0 {
+            return Ok(v);
+        }
+    }
+
+    Err(FormatError::Invalid(format!("a variable-length number longer than 5 bytes at byte {}", r.pos())))
+}
+
+/// A variable-length count of items each at least `min_item` bytes long, checked against what is left.
+fn var_count(r: &mut Reader, min_item: usize) -> Result<usize> {
+    let n = read_var(r)? as usize;
+    if n.saturating_mul(min_item) > r.left() {
+        return Err(FormatError::Invalid(format!("a count of {n} at byte {} is more than the object holds", r.pos())));
+    }
+
+    Ok(n)
+}
+
+fn put_var(w: &mut Vec<u8>, v: u32) {
+    let mut groups = vec![(v & 0x7F) as u8];
+    let mut rest = v >> 7;
+    while rest > 0 {
+        groups.push((rest & 0x7F) as u8 | 0x80);
+        rest >>= 7;
+    }
+    w.extend(groups.iter().rev());
+}
+
+fn read_ranged(r: &mut Reader) -> Result<Vec<(u8, f32, f32)>> {
+    let n = r.u8()? as usize;
+    let ids = r.take(n)?.to_vec();
+    ids.into_iter().map(|id| Ok((id, r.f32()?, r.f32()?))).collect()
+}
+
+fn put_ranged(w: &mut Vec<u8>, ranged: &[(u8, f32, f32)]) {
+    w.put_u8(ranged.len() as u8);
+    ranged.iter().for_each(|(id, _, _)| w.put_u8(*id));
+    for (_, min, max) in ranged {
+        w.put_f32(*min);
+        w.put_f32(*max);
+    }
+}
+
 fn read_props(r: &mut Reader) -> Result<Vec<(u8, f32)>> {
     let n = r.u8()? as usize;
     let ids = r.take(n)?.to_vec();
@@ -758,8 +876,16 @@ fn put_point(w: &mut Vec<u8>, p: &CurvePoint) {
     w.put_u32(p.interpolation);
 }
 
-fn read_rtpc(r: &mut Reader) -> Result<Rtpc> {
-    let (rtpc_id, rtpc_type, accumulation, param_id, curve_id, scaling) = (r.u32()?, r.u8()?, r.u8()?, r.u8()?, r.u32()?, r.u8()?);
+fn read_rtpc(r: &mut Reader, l: Layout) -> Result<Rtpc> {
+    let (rtpc_id, rtpc_type, accumulation) = (r.u32()?, r.u8()?, r.u8()?);
+    let param_id = match l {
+        Layout::V112 => r.u8()?,
+        Layout::V126 => u8::try_from(read_var(r)?)
+            .ok()
+            .filter(|p| *p < 0x80)
+            .ok_or_else(|| FormatError::Invalid("an RTPC parameter ID of 128 or more (not typed)".into()))?,
+    };
+    let (curve_id, scaling) = (r.u32()?, r.u8()?);
     let n = r.u16()? as usize;
     let points = (0..n).map(|_| read_point(r)).collect::<Result<_>>()?;
     Ok(Rtpc { rtpc_id, rtpc_type, accumulation, param_id, curve_id, scaling, points })
@@ -776,12 +902,20 @@ fn write_rtpc(w: &mut Vec<u8>, rtpc: &Rtpc) {
     rtpc.points.iter().for_each(|p| put_point(w, p));
 }
 
-fn read_positioning(r: &mut Reader) -> Result<Positioning> {
+fn read_positioning(r: &mut Reader, l: Layout) -> Result<Positioning> {
     let bits = r.u8()?;
-    let three_d = if bits & 1 == 1 && (bits >> 3) & 1 == 1 {
+    let has_3d = match l {
+        Layout::V112 => (bits >> 3) & 1 == 1,
+        Layout::V126 => (bits >> 4) & 1 == 1,
+    };
+    let three_d = if bits & 1 == 1 && has_3d {
         let bits_3d = r.u8()?;
         let attenuation_id = r.u32()?;
-        let path = if bits_3d & 3 != 1 {
+        let has_path = match l {
+            Layout::V112 => bits_3d & 3 != 1,
+            Layout::V126 => (bits_3d >> 4) & 1 != 1,
+        };
+        let path = if has_path {
             let mode = r.u8()?;
             let transition_time = r.u32()? as i32;
             let n = r.count(16)?;
@@ -830,7 +964,7 @@ fn write_positioning(w: &mut Vec<u8>, p: &Positioning) {
     }
 }
 
-fn read_node(r: &mut Reader) -> Result<NodeBase> {
+fn read_node(r: &mut Reader, l: Layout) -> Result<NodeBase> {
     let override_effects = r.u8()?;
     let n_fx = r.u8()? as usize;
     let mut effects_bypass = 0;
@@ -844,10 +978,8 @@ fn read_node(r: &mut Reader) -> Result<NodeBase> {
 
     let (override_attachment, override_bus_id, parent_id, priority_bits) = (r.u8()?, r.u32()?, r.u32()?, r.u8()?);
     let props = read_props(r)?;
-    let n = r.u8()? as usize;
-    let ids = r.take(n)?.to_vec();
-    let ranged_props = ids.into_iter().map(|id| Ok((id, r.f32()?, r.f32()?))).collect::<Result<_>>()?;
-    let positioning = read_positioning(r)?;
+    let ranged_props = read_ranged(r)?;
+    let positioning = read_positioning(r, l)?;
     let aux_bits = r.u8()?;
     let aux_buses = if (aux_bits >> 3) & 1 == 1 { Some([r.u32()?, r.u32()?, r.u32()?, r.u32()?]) } else { None };
     let advanced = AdvancedSettings {
@@ -857,17 +989,8 @@ fn read_node(r: &mut Reader) -> Result<NodeBase> {
         below_threshold_behavior: r.u8()?,
         hdr_bits: r.u8()?,
     };
-    let n = r.count(7)?;
-    let state_groups = (0..n)
-        .map(|_| {
-            let (group_id, sync_type) = (r.u32()?, r.u8()?);
-            let count = r.u16()? as usize;
-            let states = (0..count).map(|_| Ok((r.u32()?, r.u32()?))).collect::<Result<_>>()?;
-            Ok(StateGroupRef { group_id, sync_type, states })
-        })
-        .collect::<Result<_>>()?;
-    let n = r.u16()? as usize;
-    let rtpcs = (0..n).map(|_| read_rtpc(r)).collect::<Result<_>>()?;
+    let (state_props, state_groups) = read_state_chunk(r, l)?;
+    let rtpcs = read_rtpcs(r, l)?;
     Ok(NodeBase {
         override_effects,
         effects,
@@ -882,6 +1005,7 @@ fn read_node(r: &mut Reader) -> Result<NodeBase> {
         aux_bits,
         aux_buses,
         advanced,
+        state_props,
         state_groups,
         rtpcs,
     })
@@ -905,12 +1029,7 @@ fn write_node(w: &mut Vec<u8>, n: &NodeBase) {
     w.put_u32(n.parent_id);
     w.put_u8(n.priority_bits);
     put_props(w, &n.props);
-    w.put_u8(n.ranged_props.len() as u8);
-    n.ranged_props.iter().for_each(|(id, _, _)| w.put_u8(*id));
-    for (_, min, max) in &n.ranged_props {
-        w.put_f32(*min);
-        w.put_f32(*max);
-    }
+    put_ranged(w, &n.ranged_props);
 
     write_positioning(w, &n.positioning);
     w.put_u8(n.aux_bits);
@@ -924,24 +1043,19 @@ fn write_node(w: &mut Vec<u8>, n: &NodeBase) {
     w.put_u16(a.max_instances);
     w.put_u8(a.below_threshold_behavior);
     w.put_u8(a.hdr_bits);
-    w.put_u32(n.state_groups.len() as u32);
-    for g in &n.state_groups {
-        w.put_u32(g.group_id);
-        w.put_u8(g.sync_type);
-        w.put_u16(g.states.len() as u16);
-        for (state, props) in &g.states {
-            w.put_u32(*state);
-            w.put_u32(*props);
-        }
-    }
-
-    w.put_u16(n.rtpcs.len() as u16);
-    n.rtpcs.iter().for_each(|rtpc| write_rtpc(w, rtpc));
+    put_state_chunk(w, n.state_props.as_deref(), &n.state_groups);
+    put_rtpcs(w, &n.rtpcs);
 }
 
-fn read_source(r: &mut Reader) -> Result<Source> {
-    let (plugin_id, stream_type, source_id, file_id) = (r.u32()?, r.u8()?, r.u32()?, r.u32()?);
-    let file_offset = if stream_type != 2 { Some(r.u32()?) } else { None };
+fn read_source(r: &mut Reader, l: Layout) -> Result<Source> {
+    let (plugin_id, stream_type, source_id) = (r.u32()?, r.u8()?, r.u32()?);
+    let (file_id, file_offset) = match l {
+        Layout::V112 => {
+            let file_id = r.u32()?;
+            (Some(file_id), if stream_type != 2 { Some(r.u32()?) } else { None })
+        }
+        Layout::V126 => (None, None),
+    };
     let (in_memory_size, source_bits) = (r.u32()?, r.u8()?);
     let plugin_params = if matches!(plugin_id & 0x0F, 2 | 5) {
         let n = r.u32()? as usize;
@@ -957,7 +1071,9 @@ fn write_source(w: &mut Vec<u8>, s: &Source) {
     w.put_u32(s.plugin_id);
     w.put_u8(s.stream_type);
     w.put_u32(s.source_id);
-    w.put_u32(s.file_id);
+    if let Some(file_id) = s.file_id {
+        w.put_u32(file_id);
+    }
     if let Some(offset) = s.file_offset {
         w.put_u32(offset);
     }
@@ -970,8 +1086,32 @@ fn write_source(w: &mut Vec<u8>, s: &Source) {
     }
 }
 
-fn read_sound(r: &mut Reader) -> Result<Sound> {
-    Ok(Sound { source: read_source(r)?, node: read_node(r)? })
+fn read_sound(r: &mut Reader, l: Layout) -> Result<Sound> {
+    Ok(Sound { source: read_source(r, l)?, node: read_node(r, l)? })
+}
+
+impl Source {
+    /// Points the source at a streamed loose file of media `media` (`<audio folder>/<media>.wem`), in the source's own layout.
+    pub fn stream_loose(&mut self, media: u32) {
+        self.source_id = media;
+        self.stream_type = 2;
+        if self.file_id.is_some() {
+            self.file_id = Some(media);
+        }
+        self.file_offset = None;
+        self.in_memory_size = 0;
+    }
+}
+
+fn read_event(r: &mut Reader, l: Layout) -> Result<Event> {
+    let actions = match l {
+        Layout::V112 => ids32(r)?,
+        Layout::V126 => {
+            let n = var_count(r, 4)?;
+            (0..n).map(|_| r.u32()).collect::<Result<_>>()?
+        }
+    };
+    Ok(Event { actions, layout: l })
 }
 
 /// An action's parameters read field by field (Wwise 2014): its properties (delay 0x0E, fade time 0x0F... as a node's), ranged
@@ -1045,8 +1185,8 @@ fn read_action(r: &mut Reader) -> Result<Action> {
     Ok(Action { action_type: r.u16()?, target_id: r.u32()?, target_is_bus: r.u8()?, params: r.rest().to_vec() })
 }
 
-fn read_random_sequence(r: &mut Reader) -> Result<RandomSequence> {
-    let node = read_node(r)?;
+fn read_random_sequence(r: &mut Reader, l: Layout) -> Result<RandomSequence> {
+    let node = read_node(r, l)?;
     let (loop_count, loop_mod_min, loop_mod_max) = (r.u16()?, r.u16()?, r.u16()?);
     let (transition_time, transition_time_mod_min, transition_time_mod_max) = (r.f32()?, r.f32()?, r.f32()?);
     let avoid_repeat_count = r.u16()?;
@@ -1072,8 +1212,8 @@ fn read_random_sequence(r: &mut Reader) -> Result<RandomSequence> {
     })
 }
 
-fn read_switch(r: &mut Reader) -> Result<Switch> {
-    let node = read_node(r)?;
+fn read_switch(r: &mut Reader, l: Layout) -> Result<Switch> {
+    let node = read_node(r, l)?;
     let (group_type, group_id, default_switch, continuous_validation) = (r.u8()?, r.u32()?, r.u32()?, r.u8()?);
     let children = ids32(r)?;
     let n = r.count(8)?;
@@ -1087,37 +1227,43 @@ fn read_switch(r: &mut Reader) -> Result<Switch> {
     Ok(Switch { node, group_type, group_id, default_switch, continuous_validation, children, assignments, child_params })
 }
 
-fn read_actor_mixer(r: &mut Reader) -> Result<ActorMixer> {
-    Ok(ActorMixer { node: read_node(r)?, children: ids32(r)? })
+fn read_actor_mixer(r: &mut Reader, l: Layout) -> Result<ActorMixer> {
+    Ok(ActorMixer { node: read_node(r, l)?, children: ids32(r)? })
 }
 
-fn read_blend(r: &mut Reader) -> Result<Blend> {
-    let node = read_node(r)?;
+fn read_blend(r: &mut Reader, l: Layout) -> Result<Blend> {
+    let node = read_node(r, l)?;
     let children = ids32(r)?;
     let n = r.count(13)?;
     let layers = (0..n)
         .map(|_| {
             let id = r.u32()?;
             let count = r.u16()? as usize;
-            let rtpcs = (0..count).map(|_| read_rtpc(r)).collect::<Result<_>>()?;
+            let rtpcs = (0..count).map(|_| read_rtpc(r, l)).collect::<Result<_>>()?;
             let (crossfade_rtpc_id, crossfade_rtpc_type) = (r.u32()?, r.u8()?);
             let count = r.count(8)?;
+            let mut custom = vec![];
             let associations = (0..count)
                 .map(|_| {
                     let child = r.u32()?;
+                    if l == Layout::V126 {
+                        custom.push(r.array::<2>()?);
+                    }
                     let points = r.count(12)?;
                     Ok((child, (0..points).map(|_| read_point(r)).collect::<Result<_>>()?))
                 })
                 .collect::<Result<_>>()?;
-            Ok(Layer { id, rtpcs, crossfade_rtpc_id, crossfade_rtpc_type, associations })
+            let association_custom = (l == Layout::V126).then_some(custom);
+            Ok(Layer { id, rtpcs, crossfade_rtpc_id, crossfade_rtpc_type, associations, association_custom })
         })
         .collect::<Result<_>>()?;
-    Ok(Blend { node, children, layers })
+    let continuous_validation = if l == Layout::V126 { Some(r.u8()?) } else { None };
+    Ok(Blend { node, children, layers, continuous_validation })
 }
 
-fn read_rtpcs(r: &mut Reader) -> Result<Vec<Rtpc>> {
+fn read_rtpcs(r: &mut Reader, l: Layout) -> Result<Vec<Rtpc>> {
     let n = r.u16()? as usize;
-    (0..n).map(|_| read_rtpc(r)).collect()
+    (0..n).map(|_| read_rtpc(r, l)).collect()
 }
 
 fn put_rtpcs(w: &mut Vec<u8>, rtpcs: &[Rtpc]) {
@@ -1125,24 +1271,48 @@ fn put_rtpcs(w: &mut Vec<u8>, rtpcs: &[Rtpc]) {
     rtpcs.iter().for_each(|rtpc| write_rtpc(w, rtpc));
 }
 
-fn read_state_groups(r: &mut Reader) -> Result<Vec<StateGroupRef>> {
-    let n = r.count(7)?;
-    (0..n)
+/// The state chunk: [`Layout::V112`] u32 and u16 counts; [`Layout::V126`] the state properties first, and variable-length counts.
+fn read_state_chunk(r: &mut Reader, l: Layout) -> Result<(Option<Vec<(u32, u8)>>, Vec<StateGroupRef>)> {
+    let state_props = match l {
+        Layout::V112 => None,
+        Layout::V126 => {
+            let n = var_count(r, 2)?;
+            Some((0..n).map(|_| Ok((read_var(r)?, r.u8()?))).collect::<Result<_>>()?)
+        }
+    };
+    let n = if l == Layout::V112 { r.count(7)? } else { var_count(r, 6)? };
+    let groups = (0..n)
         .map(|_| {
             let (group_id, sync_type) = (r.u32()?, r.u8()?);
-            let count = r.u16()? as usize;
+            let count = if l == Layout::V112 { r.u16()? as usize } else { var_count(r, 8)? };
             let states = (0..count).map(|_| Ok((r.u32()?, r.u32()?))).collect::<Result<_>>()?;
             Ok(StateGroupRef { group_id, sync_type, states })
         })
-        .collect()
+        .collect::<Result<_>>()?;
+    Ok((state_props, groups))
 }
 
-fn put_state_groups(w: &mut Vec<u8>, groups: &[StateGroupRef]) {
-    w.put_u32(groups.len() as u32);
+/// Writes a state chunk in the layout `state_props` marks (`Some`: [`Layout::V126`]).
+fn put_state_chunk(w: &mut Vec<u8>, state_props: Option<&[(u32, u8)]>, groups: &[StateGroupRef]) {
+    let v125 = state_props.is_some();
+    if let Some(props) = state_props {
+        put_var(w, props.len() as u32);
+        for (id, accumulation) in props {
+            put_var(w, *id);
+            w.put_u8(*accumulation);
+        }
+        put_var(w, groups.len() as u32);
+    } else {
+        w.put_u32(groups.len() as u32);
+    }
     for g in groups {
         w.put_u32(g.group_id);
         w.put_u8(g.sync_type);
-        w.put_u16(g.states.len() as u16);
+        if v125 {
+            put_var(w, g.states.len() as u32);
+        } else {
+            w.put_u16(g.states.len() as u16);
+        }
         for (state, props) in &g.states {
             w.put_u32(*state);
             w.put_u32(*props);
@@ -1176,14 +1346,21 @@ fn put_effect_slots(w: &mut Vec<u8>, slots: &[EffectSlot], bypass: u8) {
     }
 }
 
-fn read_bus(r: &mut Reader, aux: bool) -> Result<Bus> {
+fn read_bus(r: &mut Reader, aux: bool, l: Layout) -> Result<Bus> {
     let parent_bus_id = r.u32()?;
     if r.left() == 0 {
         return Ok(Bus { aux, parent_bus_id, params: None });
     }
 
     let props = read_props(r)?;
-    let positioning = read_positioning(r)?;
+    let positioning = read_positioning(r, l)?;
+    let aux_sends = match l {
+        Layout::V112 => None,
+        Layout::V126 => {
+            let bits = r.u8()?;
+            Some((bits, if (bits >> 3) & 1 == 1 { Some([r.u32()?, r.u32()?, r.u32()?, r.u32()?]) } else { None }))
+        }
+    };
     let (advanced_bits, max_instances, channel_config, hdr_bits) = (r.u8()?, r.u16()?, r.u32()?, r.u8()?);
     let (recovery_time, max_duck_volume) = (r.u32()? as i32, r.f32()?);
     let n = r.count(18)?;
@@ -1201,11 +1378,12 @@ fn read_bus(r: &mut Reader, aux: bool) -> Result<Bus> {
         .collect::<Result<_>>()?;
     let (effects, effects_bypass) = read_effect_slots(r)?;
     let (override_attachment, effect_0_id, effect_0_is_share_set) = (r.u8()?, r.u32()?, r.u8()?);
-    let rtpcs = read_rtpcs(r)?;
-    let state_groups = read_state_groups(r)?;
+    let rtpcs = read_rtpcs(r, l)?;
+    let (state_props, state_groups) = read_state_chunk(r, l)?;
     let params = BusParams {
         props,
         positioning,
+        aux: aux_sends,
         advanced_bits,
         max_instances,
         channel_config,
@@ -1219,6 +1397,7 @@ fn read_bus(r: &mut Reader, aux: bool) -> Result<Bus> {
         effect_0_id,
         effect_0_is_share_set,
         rtpcs,
+        state_props,
         state_groups,
     };
     Ok(Bus { aux, parent_bus_id, params: Some(params) })
@@ -1229,6 +1408,10 @@ fn write_bus(w: &mut Vec<u8>, b: &Bus) {
     let Some(p) = &b.params else { return };
     put_props(w, &p.props);
     write_positioning(w, &p.positioning);
+    if let Some((bits, buses)) = p.aux {
+        w.put_u8(bits);
+        buses.iter().flatten().for_each(|b| w.put_u32(*b));
+    }
     w.put_u8(p.advanced_bits);
     w.put_u16(p.max_instances);
     w.put_u32(p.channel_config);
@@ -1249,10 +1432,10 @@ fn write_bus(w: &mut Vec<u8>, b: &Bus) {
     w.put_u32(p.effect_0_id);
     w.put_u8(p.effect_0_is_share_set);
     put_rtpcs(w, &p.rtpcs);
-    put_state_groups(w, &p.state_groups);
+    put_state_chunk(w, p.state_props.as_deref(), &p.state_groups);
 }
 
-fn read_attenuation(r: &mut Reader) -> Result<Attenuation> {
+fn read_attenuation(r: &mut Reader, l: Layout) -> Result<Attenuation> {
     let cone_enabled = r.u8()?;
     let cone = if cone_enabled != 0 { Some([r.f32()?, r.f32()?, r.f32()?, r.f32()?, r.f32()?]) } else { None };
     let curve_to_use = r.array::<7>()?;
@@ -1264,7 +1447,7 @@ fn read_attenuation(r: &mut Reader) -> Result<Attenuation> {
             Ok((scaling, (0..count).map(|_| read_point(r)).collect::<Result<_>>()?))
         })
         .collect::<Result<_>>()?;
-    let rtpcs = if r.left() > 0 { Some(read_rtpcs(r)?) } else { None };
+    let rtpcs = if r.left() > 0 { Some(read_rtpcs(r, l)?) } else { None };
     Ok(Attenuation { cone_enabled, cone, curve_to_use, curves, rtpcs })
 }
 
@@ -1301,19 +1484,29 @@ fn write_tree(w: &mut Vec<u8>, arguments: &[(u32, u8)], mode: u8, nodes: &[TreeN
     }
 }
 
-fn read_dialogue_event(r: &mut Reader) -> Result<DialogueEvent> {
+fn read_dialogue_event(r: &mut Reader, l: Layout) -> Result<DialogueEvent> {
     let probability = r.u8()?;
     let (arguments, mode, nodes) = read_tree(r)?;
-    Ok(DialogueEvent { probability, arguments, mode, nodes })
+    let props = if l == Layout::V126 { Some((read_props(r)?, read_ranged(r)?)) } else { None };
+    Ok(DialogueEvent { probability, arguments, mode, nodes, props })
 }
 
-fn read_effect(r: &mut Reader, share_set: bool) -> Result<Effect> {
+fn read_effect(r: &mut Reader, share_set: bool, l: Layout) -> Result<Effect> {
     let plugin_id = r.u32()?;
     let size = r.u32()? as usize;
     let params = r.take(size)?.to_vec();
     let n = r.u8()? as usize;
     let media = (0..n).map(|_| Ok((r.u8()?, r.u32()?))).collect::<Result<_>>()?;
-    let rtpcs = if r.left() > 0 { Some(read_rtpcs(r)?) } else { None };
-    let rtpc_init_flags = if r.left() >= 2 { Some(r.u16()?) } else { None };
-    Ok(Effect { share_set, plugin_id, params, media, rtpcs, rtpc_init_flags })
+    let rtpcs = if r.left() > 0 { Some(read_rtpcs(r, l)?) } else { None };
+    let (rtpc_init_flags, init) = match l {
+        Layout::V112 => (if r.left() >= 2 { Some(r.u16()?) } else { None }, None),
+        Layout::V126 if r.left() > 0 => {
+            let unused = r.array::<2>()?;
+            let n = r.u16()? as usize;
+            let values = (0..n).map(|_| Ok((read_var(r)?, r.f32()?))).collect::<Result<_>>()?;
+            (None, Some((unused, values)))
+        }
+        Layout::V126 => (None, None),
+    };
+    Ok(Effect { share_set, plugin_id, params, media, rtpcs, rtpc_init_flags, init })
 }

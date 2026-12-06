@@ -11,6 +11,15 @@ use wce_audio_format::bank::Bank;
 use wce_audio_format::wem::Wem;
 use wce_vfs::{Config, GameProfile, Vfs};
 
+/// The frames a WEM's header gives: a Vorbis header's count, or a PCM file's data size over its block size.
+fn expected_frames(w: &Wem) -> Option<usize> {
+    if let Some(h) = w.vorbis() {
+        return Some(h.total_frames as usize);
+    }
+    let format = w.format().filter(|f| f.block_align > 0)?;
+    Some(w.chunk(b"data")?.len() / usize::from(format.block_align))
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let Some(game) = args.next() else {
@@ -32,7 +41,7 @@ fn main() {
         }
 
         let t = Instant::now();
-        let expected = Wem::read(&bytes).ok().and_then(|w| w.vorbis()).map(|h| h.total_frames as usize);
+        let expected = Wem::read(&bytes).ok().and_then(|w| expected_frames(&w));
         match decode_wem(&bytes) {
             Ok(pcm) if Some(pcm.frames()) == expected => {
                 ok += 1;
@@ -64,7 +73,7 @@ fn main() {
                 prefetch += 1;
                 continue;
             }
-            let expected = Wem::read(media).ok().and_then(|w| w.vorbis()).map(|h| h.total_frames as usize);
+            let expected = Wem::read(media).ok().and_then(|w| expected_frames(&w));
             match decode_wem(media) {
                 Ok(pcm) if Some(pcm.frames()) == expected => {
                     in_banks += 1;

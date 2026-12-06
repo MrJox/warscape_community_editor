@@ -3,7 +3,9 @@
 Read and written by `wce_audio_format::bank` (chunks) and `wce_audio_format::hirc` (typed objects); gate `audio_formats_check`
 (`scripts/gates.sh`: `audio_formats`, `rome2_audio_formats`). Checked 2026-11-19: every copy of every bank of Attila + TDD v1.2.0
 (134, all version 112) and Rome 2 (159: 117 v112, 42 v88) is written back byte for byte, and every v112 object of every kind parses
-and writes back byte for byte. Layouts learnt from pywarscape-sound's models (MIT) and checked against the corpus; the code is new.
+and writes back byte for byte. Checked 2026-12-06: Thrones of Britannia's 36 banks (version 126), every object of every kind typed
+and written back byte for byte. Layouts learnt from pywarscape-sound's models (MIT) and wwiser's parser (bnnm/wwiser, version
+branches read for 112 and 125/126), checked against the corpus; the code is new. `hirc::Layout` names the two layouts.
 
 ## Where banks are
 
@@ -11,6 +13,10 @@ and writes back byte for byte. Layouts learnt from pywarscape-sound's models (MI
 does not), `local_en_shared_rome2.pack` (VO) and mods' packs. The game loads banks by name, so a mod changes a bank by shipping a
 whole one with the same path. Rome 2's release banks (`sound.pack`, `music.pack`) are v88, but its patch packs (`sound_rome2.pack`,
 `music_rome2.pack`) override every one with v112, and an empty `animation_data.bnk` removes that bank.
+
+Thrones of Britannia keeps its banks, streamed WEMs and `event_data.dat` in `audio/wwise/` (`sound.pack`: 26 banks, 29,474 WEMs;
+`local_en_shared_rome2.pack`: the VO banks and their WEMs, 11,289 files; `music.pack`: 303 WEMs, its music banks are in `sound.pack`). The editor finds
+the folder by where `init.bnk` is (`wce_audio::library::sound_folder`).
 
 Two kinds of bank: `*_data.bnk` hold only media (`BKHD`, `DIDX`, `DATA`); the others only the hierarchy (`BKHD`, `HIRC`, often
 `STID`). `init.bnk` also has `STMG` and `ENVS` (kept as bytes).
@@ -77,3 +83,28 @@ Shared parts:
   the last level and the audio node's ID at it.
 
 Not typed yet (kept as bytes): an action's parameters per type, the transition rules' blocks, effect plug-ins' parameters.
+
+## Version 126 (Thrones of Britannia)
+
+`BKHD` version `0x8000007E`: CA's build of Wwise 2017.1 (wwiser's table: "same as 125"; the high bit marks CA's custom versions). The
+object kinds and their numbers are as in 112. What differs from 112 (`hirc::Layout::V126`):
+
+- **Source**: no file ID and no file offset: u32 plug-in, u8 stream type, u32 source ID, u32 in-memory size, u8 bits, parameters
+  as before. The media is found by its ID alone (in a bank's `DIDX`, else `audio/wwise/<id>.wem`).
+- **Positioning**: the 3D block is present when bits 0 and 4 are set (not 3); the path when the 3D bits' bit 4 is not set.
+- **State chunk** (nodes, buses): variable-length counts (7 bits a byte, most significant first, high bit = more): n state
+  properties (var property ID, u8 accumulation), n groups (u32 group, u8 sync type, var n (u32 state, u32 property object)).
+- **RTPCs**: the parameter ID is a variable-length number (all below 128 in Thrones: one byte, as 112's u8).
+- **Event**: a variable-length action count.
+- **Bus**: after Positioning, the aux block of a node (u8 bits, 4 u32 aux buses when bit 3 is set); then the 112 layout.
+- **Blend**: u8 continuous validation at the end; CA's 2 bytes after each layer association's child ID.
+- **Dialogue Event**: props and ranged props after the tree.
+- **Effect**: after the RTPCs, 2 unused bytes, u16 n, n (var parameter ID, f32 value).
+- **Music transition rule**: CA's (u32 state group, u32 state) between the destination rule and the transition flag.
+- **Music Segment**: CA's [n] 16-byte entries (4 u32, meaning not known) at the end.
+- **Property IDs** shift: Wwise 2017's table (high-pass at 0x04, make-up gain at 0x06...). Volume 0x00 and pitch 0x02 are as in
+  112; an action's delay is 0x0F and its fade time 0x10, both **integer milliseconds** (Thrones' actions: delays 50 to 25,000,
+  fades 100 to 6,000; 112: 0x0E and 0x0F, f32 seconds); probability 0x11.
+
+WEMs: the same Wwise Vorbis as 112 (0x42-byte `fmt `, codebook hash = FNV-1 of the setup), plus 16 files of 16-bit PCM (codec
+`0xFFFE`, a 0x18-byte `fmt `, interleaved samples in `data`).

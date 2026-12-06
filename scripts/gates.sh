@@ -13,6 +13,7 @@
 #   WCE_BIN    folder with the built wce binary for the scripted app gates (default target/release, or $CARGO_TARGET_DIR/release)
 #   WCE_CBS    a dump_cbs.py output for env_vs_dump (skipped when not set)
 #   WCE_ROME2  Rome 2's folder: its gates run too (skipped when not set)
+#   WCE_THRONES  Thrones of Britannia's folder: its audio gates run too (skipped when not set)
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
 #   WCE_BOB_KIT  a scratch Assembly Kit BOB_Terrain ran in: the Heights & Normals and Tilemap gates compare with its outputs (skipped when not set)
 set -u
@@ -56,6 +57,10 @@ ex() { # ex <crate> <example> [args...]: a Cargo example of the workspace, relea
 
 ex_rome2() { # ex_rome2 <crate> <example> [args...]: the same for Rome 2 (WCE_GAME_KEY=rome_2)
     WCE_GAME_KEY=rome_2 ex "$@"
+}
+
+ex_thrones() { # ex_thrones <crate> <example> [args...]: the same for Thrones of Britannia (WCE_GAME_KEY=thrones_of_britannia)
+    WCE_GAME_KEY=thrones_of_britannia ex "$@"
 }
 
 # ---- unit tests (the C++ foundation_check, editor_check, unit_tests and height_check are crate tests)
@@ -187,6 +192,14 @@ if [ -n "${WCE_ROME2:-}" ]; then
         run rome2_tile_binary_roundtrip_all ex wce_tile_io tile_binary_roundtrip_check "$WCE_ROME2/data"
         run rome2_tile_decompile_all ex_rome2 wce_tile_io tile_decompile_check "$WCE_ROME2"
     fi
+fi
+
+# ---- Thrones of Britannia gates (docs/plans/audio_thrones.md): its v126 banks typed and written back byte for byte, every WEM decoded,
+# the edits on its banks
+if [ -n "${WCE_THRONES:-}" ]; then
+    run thrones_audio_formats ex_thrones wce_audio_format audio_formats_check "$WCE_THRONES"
+    run thrones_audio_decode ex_thrones wce_audio audio_decode_check "$WCE_THRONES"
+    run thrones_audio_edit ex_thrones wce_audio audio_edit_check "$WCE_THRONES"
 fi
 
 # ---- render gates (fixed camera and inputs; see docs/baseline.md for what is deterministic; the pixel regression is scripts/shots.sh)
