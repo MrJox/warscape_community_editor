@@ -39,7 +39,10 @@ other u32 garbled. Scripts must not trust rpfm_cli extracts from those packs.
 
 ## What a mod pack can change (in game, 2026-11-19 / 20)
 
-Checked in Attila. Thrones of Britannia is assumed to follow the same rules (decided with the user, 2026-12-06): not checked in game.
+Checked in Attila. Thrones of Britannia, checked in game 2026-12-06 (pack `wce_audio_test`, docs/plans/audio_thrones.md): loose WEMs
+encoded by WCE play (the main menu's), an edited event bank (`battle_vo_orders`) is taken from a mod pack, and a new
+`vo_battle_unit_selection` value set in `land_units`' three selection columns plays for every unit. The rest (data banks, UI
+sounds) is assumed to be as in Attila, not checked.
 
 - **The game does not take edited `*_data.bnk` banks from a mod pack**, while loose WEMs and event banks do. A replaced in-bank sound
   has to stream from a loose `audio/<id>.wem`.
@@ -85,7 +88,8 @@ Checked in Attila. Thrones of Britannia is assumed to follow the same rules (dec
   `land_units.selection_vo` / `selected_vo_secondary` / `selected_vo_tertiary` (vo_battle_unit_axemen, vo_battle_unit_generic...),
   and the tables `audio_vo_actors`, `audio_vo_factions`.
 - The engine names no voice culture (only the table names): unlike Attila's fixed 14, a new `vo_subculture` or
-  `vo_battle_unit_selection` value is assumed to be usable once the DB names it. Not checked in game.
+  `vo_battle_unit_selection` value is usable once the DB names it (checked in game 2026-12-06 for selection; a new `vo_subculture`
+  value is not checked).
 
 ## Not known
 
