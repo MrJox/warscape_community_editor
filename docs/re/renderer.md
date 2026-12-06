@@ -775,8 +775,9 @@ The resolve (`ps30_terrain_to_gbuffer_ss`) blends from the tiles' ground to a ma
   have no reader; `shadow_split_campaign_min_distance_delta` only gates the depth analysis's refresh. Capture A's splits 1, 6.25, 16.8,
   37.8, 79.8 are the rows x 1.05.
 - The depth analysis (`shadow_map_depth_buffer_analysis`): `ps30_downsize_store_data` to 256² R32G32, then `ps30_downsize_data` to one
-  texel, read two frames later. Its `gbuffer_channel_3_sampler` holds `commontextures/no_texture.dds` (the snow normals' slot left
-  bound) through a top-mip-only sampler (`States::s_clamp_point_top`), whose alpha bit 2 leaves only a few edge columns (capture F).
+  texel, read two frames later (the editor runs it with and without MSAA). Its `gbuffer_channel_3_sampler` holds
+  `commontextures/no_texture.dds` (the snow normals' slot left bound) through a top-mip-only sampler (`States::s_clamp_point_top`),
+  whose alpha bit 2 leaves only a few edge columns (capture F).
 - Alpha-tested materials cast through `rigidcommon`'s `ps30_shadow_alpha_test`.
 - The terrain in the cascades is coarser than in the main view (capture F, `events.csv`): 0.36, 0.36, 0.38, 0.55 M triangles a
   cascade against 1.62 M in the depth pass, its patches plain k x k grids (6, 24, 96, 384 indices) where the main view's have

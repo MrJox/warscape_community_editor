@@ -50,7 +50,6 @@ fn sized_target(dev: &ID3D11Device, w: u32, h: u32, fmt: DXGI_FORMAT) -> SizedTa
 /// A D24S8 depth-stencil readable as depth (R24_UNORM_X8, the game's G-buffer channel 4) and stencil (X24_G8_UINT), of a sample count.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct DepthStencil {
-    pub tex: Option<ID3D11Texture2D>,
     pub dsv: Option<ID3D11DepthStencilView>,
     /// The same with the depth read-only: bound while a pass reads the depth (`depth_srv`) and tests the stencil.
     pub dsv_read_depth: Option<ID3D11DepthStencilView>,
@@ -100,7 +99,6 @@ impl DepthStencil {
                 .ok(),
             depth_srv: srv(DXGI_FORMAT_R24_UNORM_X8_TYPELESS),
             stencil_srv: srv(DXGI_FORMAT_X24_TYPELESS_G8_UINT),
-            tex: Some(tex),
         }
     }
 }
