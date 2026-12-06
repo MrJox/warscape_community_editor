@@ -52,6 +52,9 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
   the normals read) changed; terrain has its own draw set, so a brush stroke does not touch the 36 000 building items.
 * Picking draws the visible items of both sets with an id stream (`TEXCOORD0` per instance) instead of one draw per entity.
 * The scene overlays (markers, polygons) are transformed to world space once and reused until the scene changes; the grid and selection outline are added per frame.
+* A polygon's fill on its cover (`tile_document/cover.rs`) is cut at blocks of up to 32 cells where the cover is flat within 10 cm, and a block
+  no edge crosses is one quad: the polygons of `wildmen_city_a/medium` went from 1.66 to 0.78 million triangles, the overlays from 6.1 to
+  3.4 ms of GPU a frame on the iGPU (`editor overlays` in `perf full`; the editor's passes after the image have timers of their own).
 * `RenderScene`: dense id index (ids are sequential), `reserve`, a log of entities whose matrix changed (`moved_since`) so a dragged building patches one item, and revisions that tell structure
   changes from terrain and overlay payload updates.
 * `ModelCache` / `TextureCache` are thread safe and asynchronous: `try_get` queues a load on the io pool, nearest model first, and returns nothing until it is ready (the renderer keeps

@@ -33,6 +33,12 @@ const WALL_GROUND_REACH: f64 = 30.0;
 
 /// Over the surface: the fill, and the edges over the fill.
 const FILL_LIFT: f32 = 0.25;
+
+/// A fill is cut at blocks of cells where the cover is flat (its nodes within `FLAT_TOL` metres of the plane of the block's corners), of up
+/// to `BLOCK_MAX` cells a side, instead of at every cell: a town's polygons were 1.6 million triangles at 1 m cells, 6 ms of GPU a frame on
+/// an integrated GPU. Well under the lift, so the fill still never meets the cover or the ground.
+const FLAT_TOL: f32 = 0.1;
+const BLOCK_MAX: usize = 32;
 const EDGE_LIFT: f32 = 0.35;
 
 /// The edges' ribbon width (metres).
@@ -188,26 +194,132 @@ impl Cover {
         ([self.x0, self.z0], [self.x0 + (self.nx - 1) as f32 * self.cell, self.z0 + (self.nz - 1) as f32 * self.cell])
     }
 
-    /// The fill of a closed polygon (x, z of `points`) less its `holes` as triangles on the cover, cut at the grid's cells so they follow it.
+    /// Whether the block of `n` x `n` cells from node (i, j) is flat: inside the grid, every node within `FLAT_TOL` of the plane through
+    /// three of its corners.
+    fn flat_block(&self, i: usize, j: usize, n: usize) -> bool {
+        if i + n >= self.nx || j + n >= self.nz {
+            return false;
+        }
+
+        let h = |a: usize, b: usize| self.h[b * self.nx + a];
+        let (h00, dx, dz) = (h(i, j), (h(i + n, j) - h(i, j)) / n as f32, (h(i, j + n) - h(i, j)) / n as f32);
+        (0..=n).all(|b| (0..=n).all(|a| (h(i + a, j + b) - (h00 + dx * a as f32 + dz * b as f32)).abs() <= FLAT_TOL))
+    }
+
+    /// The blocks a fill is cut at (`FLAT_TOL`): (first cell x, first cell z, cells a side), and the block of each cell.
+    fn blocks(&self) -> (Vec<(usize, usize, usize)>, Vec<u32>) {
+        let (cx, cz) = (self.nx - 1, self.nz - 1);
+        let mut blocks = vec![];
+        let mut of = vec![0u32; cx * cz];
+        let mut stack = vec![];
+        for j in (0..cz).step_by(BLOCK_MAX) {
+            for i in (0..cx).step_by(BLOCK_MAX) {
+                stack.push((i, j, BLOCK_MAX));
+            }
+        }
+
+        while let Some((i, j, n)) = stack.pop() {
+            if i >= cx || j >= cz {
+                continue;
+            }
+
+            if n > 1 && !self.flat_block(i, j, n) {
+                let h = n / 2;
+                stack.extend([(i, j, h), (i + h, j, h), (i, j + h, h), (i + h, j + h, h)]);
+                continue;
+            }
+
+            for b in j..(j + n).min(cz) {
+                for a in i..(i + n).min(cx) {
+                    of[b * cx + a] = blocks.len() as u32;
+                }
+            }
+
+            blocks.push((i, j, n));
+        }
+
+        (blocks, of)
+    }
+
+    /// The fill of a closed polygon (x, z of `points`) less its `holes` as triangles on the cover, cut at the grid's cells so they follow it
+    /// (at blocks of them where it is flat). A block no edge crosses is all in or all out of the polygon: one in is a quad of its own; the
+    /// polygon's triangles are cut only at the blocks its edges cross (a long thin triangle cut at every block it crossed made most of a
+    /// large polygon's fill).
     pub fn fill(&self, points: &[Float3], holes: &[Vec<Float3>], rgba: u32, o: &mut Overlay) {
         let flat = |ps: &[Float3]| ps.iter().map(|p| [p.x, p.z]).collect::<Vec<_>>();
         let pts = bridge_holes(&flat(points), &holes.iter().map(|h| flat(h)).collect::<Vec<_>>());
+        if pts.len() < 3 {
+            return;
+        }
+
+        let (blocks, block_of) = self.blocks();
+        let (cx, cz) = (self.nx - 1, self.nz - 1);
+        let v = |p: [f32; 2]| Float3::new(p[0], self.at(p[0], p[1]) + FILL_LIFT, p[1]);
+        let rect = |k: usize| {
+            let (bi, bj, bn) = blocks[k];
+            let side = bn as f32 * self.cell;
+            let (x0, z0) = (self.x0 + bi as f32 * self.cell, self.z0 + bj as f32 * self.cell);
+            ([x0, z0], [x0 + side, z0 + side])
+        };
+
+        // The blocks the edges (the bridges to the holes too) touch: those cells' blocks, a hair wider so that one along a block's side
+        // counts for both.
+        let cell_of = |v: f32, o: f32, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 2);
+        let mut crossed = vec![false; blocks.len()];
+        for (k, &a) in pts.iter().enumerate() {
+            let b = pts[(k + 1) % pts.len()];
+            let (i0, i1) = (cell_of(a[0].min(b[0]) - 1e-3, self.x0, self.nx), cell_of(a[0].max(b[0]) + 1e-3, self.x0, self.nx));
+            let (j0, j1) = (cell_of(a[1].min(b[1]) - 1e-3, self.z0, self.nz), cell_of(a[1].max(b[1]) + 1e-3, self.z0, self.nz));
+            for j in j0..=j1 {
+                for i in i0..=i1 {
+                    let blk = block_of[j * cx + i] as usize;
+                    if crossed[blk] {
+                        continue;
+                    }
+
+                    let (x0, z0) = (self.x0 + i as f32 * self.cell - 1e-3, self.z0 + j as f32 * self.cell - 1e-3);
+                    let side = self.cell + 2e-3;
+                    crossed[blk] |= segment_hits_rect(a, b, [x0, z0], [x0 + side, z0 + side]);
+                }
+            }
+        }
+
+        // The rest: a quad where the block's middle is in the polygon (even-odd over the bridged outline: a bridge is walked both ways).
+        for (k, _) in crossed.iter().enumerate().filter(|(_, c)| !**c) {
+            let (lo, hi) = rect(k);
+            if lo[0] >= self.x0 + cx as f32 * self.cell || lo[1] >= self.z0 + cz as f32 * self.cell {
+                continue;
+            }
+
+            if inside(&pts, [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5]) {
+                let (a, b, c, d) = (v(lo), v([hi[0], lo[1]]), v(hi), v([lo[0], hi[1]]));
+                o.triangle(a, b, c, rgba);
+                o.triangle(a, c, d, rgba);
+            }
+        }
+
+        let mut seen = vec![u32::MAX; blocks.len()];
         let mut piece = Vec::with_capacity(8);
         let mut next = Vec::with_capacity(8);
-        for t in ear_clip(&pts) {
+        for (n, t) in ear_clip(&pts).into_iter().enumerate() {
             let (a, b) = (
                 [t[0][0].min(t[1][0]).min(t[2][0]), t[0][1].min(t[1][1]).min(t[2][1])],
                 [t[0][0].max(t[1][0]).max(t[2][0]), t[0][1].max(t[1][1]).max(t[2][1])],
             );
-            let cell_of = |v: f32, o: f32, n: usize| (((v - o) / self.cell).floor().max(0.0) as usize).min(n - 2);
             let (i0, i1) = (cell_of(a[0], self.x0, self.nx), cell_of(b[0], self.x0, self.nx));
             let (j0, j1) = (cell_of(a[1], self.z0, self.nz), cell_of(b[1], self.z0, self.nz));
             for j in j0..=j1 {
                 for i in i0..=i1 {
-                    let (cx0, cz0) = (self.x0 + i as f32 * self.cell, self.z0 + j as f32 * self.cell);
+                    // Each block the triangle's cells are in, once; only the blocks an edge crosses (the others have their quads).
+                    let k = block_of[j * cx + i] as usize;
+                    if !crossed[k] || std::mem::replace(&mut seen[k], n as u32) == n as u32 {
+                        continue;
+                    }
+
+                    let ([cx0, cz0], [cx1, cz1]) = rect(k);
                     piece.clear();
                     piece.extend_from_slice(&t);
-                    for (axis, edge, above) in [(0, cx0, true), (0, cx0 + self.cell, false), (1, cz0, true), (1, cz0 + self.cell, false)] {
+                    for (axis, edge, above) in [(0, cx0, true), (0, cx1, false), (1, cz0, true), (1, cz1, false)] {
                         clip2(&piece, &mut next, axis, edge, above);
                         std::mem::swap(&mut piece, &mut next);
                         if piece.len() < 3 {
@@ -219,7 +331,6 @@ impl Cover {
                         continue;
                     }
 
-                    let v = |p: [f32; 2]| Float3::new(p[0], self.at(p[0], p[1]) + FILL_LIFT, p[1]);
                     for k in 1..piece.len() - 1 {
                         o.triangle(v(piece[0]), v(piece[k]), v(piece[k + 1]), rgba);
                     }
@@ -459,6 +570,43 @@ fn clip2(input: &[[f32; 2]], out: &mut Vec<[f32; 2]>, axis: usize, edge: f32, ke
             out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
         }
     }
+}
+
+/// Whether the segment a-b meets the rectangle lo-hi (Liang-Barsky).
+fn segment_hits_rect(a: [f32; 2], b: [f32; 2], lo: [f32; 2], hi: [f32; 2]) -> bool {
+    let (mut t0, mut t1) = (0.0f32, 1.0f32);
+    for axis in 0..2 {
+        let d = b[axis] - a[axis];
+        for (p, q) in [(-d, a[axis] - lo[axis]), (d, hi[axis] - a[axis])] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return false;
+                }
+            } else {
+                let r = q / p;
+                if p < 0.0 {
+                    t0 = t0.max(r);
+                } else {
+                    t1 = t1.min(r);
+                }
+            }
+        }
+    }
+
+    t0 <= t1
+}
+
+/// Whether a point is in a closed outline (even-odd).
+fn inside(pts: &[[f32; 2]], p: [f32; 2]) -> bool {
+    let mut odd = false;
+    for (k, &a) in pts.iter().enumerate() {
+        let b = pts[(k + 1) % pts.len()];
+        if (a[1] > p[1]) != (b[1] > p[1]) && p[0] < a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]) {
+            odd = !odd;
+        }
+    }
+
+    odd
 }
 
 fn cross(o: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -856,5 +1004,52 @@ mod tests {
 
         // Far from the roof it hugs the ground.
         assert!(c.at(5.0, 5.0) - terrain(5.0, 5.0) < 1.0);
+    }
+
+    /// The fill's triangles (x, z) and their centres' heights over the cover's fill height.
+    fn fill_of(c: &Cover, outer: &[[f32; 2]], holes: &[Vec<[f32; 2]>]) -> (Vec<[[f32; 2]; 3]>, f32) {
+        let p3 = |ps: &[[f32; 2]]| ps.iter().map(|p| Float3::new(p[0], 0.0, p[1])).collect::<Vec<_>>();
+        let mut o = Overlay::default();
+        c.fill(&p3(outer), &holes.iter().map(|h| p3(h)).collect::<Vec<_>>(), 0, &mut o);
+        let mut worst = 0.0f32;
+        let tris = o
+            .triangles
+            .chunks(3)
+            .map(|t| {
+                let centre = (t[0].p + t[1].p + t[2].p) * (1.0 / 3.0);
+                worst = worst.max((centre.y - c.fill_height(centre.x, centre.z)).abs());
+                [[t[0].p.x, t[0].p.z], [t[1].p.x, t[1].p.z], [t[2].p.x, t[2].p.z]]
+            })
+            .collect();
+        (tris, worst)
+    }
+
+    #[test]
+    fn a_fill_covers_its_polygon_once_and_follows_the_cover() {
+        // A hill on one side, flat ground on the other, a roof in the middle; a concave polygon with a hole over all of it.
+        let terrain = |x: f32, z: f32| if x < 30.0 { ((x * 0.3).sin() * 3.0 + (z * 0.2).cos() * 2.0) * (30.0 - x) / 30.0 } else { 0.0 };
+        let roof = ModelTop::from_triangles(&[
+            [Float3::new(-2.0, 6.0, -2.0), Float3::new(2.0, 6.0, -2.0), Float3::new(2.0, 6.0, 2.0)],
+            [Float3::new(-2.0, 6.0, -2.0), Float3::new(2.0, 6.0, 2.0), Float3::new(-2.0, 6.0, 2.0)],
+        ])
+        .expect("a roof");
+        let mut world = Float4x4::IDENTITY;
+        world.m[0][3] = 25.0;
+        world.m[2][3] = 25.0;
+        let c = Cover::build([0.0, 0.0], [60.0, 60.0], &terrain, &[Solid { top: Arc::new(roof), world, elem: 1 }]);
+        let outer = [[2.3, 2.1], [57.6, 3.4], [56.2, 57.9], [31.7, 57.1], [30.2, 20.4], [3.1, 56.8]];
+        let hole = vec![[40.2, 10.3], [50.1, 10.7], [49.6, 20.2], [40.4, 19.8]];
+        let (tris, worst) = fill_of(&c, &outer, std::slice::from_ref(&hole));
+
+        // As much area as the polygon less its hole: no gap, no part drawn twice.
+        let polygon = ear_clip(&outer).iter().map(area).sum::<f32>() - ear_clip(&hole).iter().map(area).sum::<f32>();
+        let filled = tris.iter().map(area).sum::<f32>();
+        assert!((filled - polygon).abs() < polygon * 1e-4, "filled {filled}, polygon {polygon}");
+
+        // Within the flatness tolerance of the cover inside each triangle.
+        assert!(worst <= FLAT_TOL + 1e-3, "{worst} off the cover");
+
+        // The flat side is cut at big blocks: far fewer triangles than two per cell over the polygon.
+        assert!(tris.len() < (polygon / (c.cell() * c.cell())) as usize, "{} triangles", tris.len());
     }
 }

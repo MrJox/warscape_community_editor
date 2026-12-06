@@ -2185,8 +2185,7 @@ impl Renderer {
             }
         }
 
-        self.gpu_timer.mark("display + overlay");
-
+        self.gpu_timer.mark("display");
         self.pass_to_target(target, scene, (width, height), (out_w, out_h));
 
         self.gpu_timer.end_frame();
@@ -2329,25 +2328,30 @@ impl Renderer {
         if self.settings.view == View::Final && !self.settings.game_view {
             {
                 wce_prof!("render.tint");
+                self.gpu_timer.mark("editor tint");
                 self.pass_tint(scene, display);
             }
 
             {
                 wce_prof!("render.ground_overlay");
+                self.gpu_timer.mark("editor ground overlay");
                 self.pass_ground_overlay(scene, display);
             }
 
             {
                 wce_prof!("render.selection_outline");
+                self.gpu_timer.mark("editor selection outline");
                 self.pass_selection_outline(scene, display);
             }
 
             wce_prof!("render.overlay");
+            self.gpu_timer.mark("editor overlays");
             self.pass_overlay(scene, display);
         }
 
         if let Some(t) = scaled.take() {
             wce_prof!("render.nis");
+            self.gpu_timer.mark("render scale upscale");
             self.ctx.set_render_targets(&[], None);
             let done = match t.srv() {
                 Some(srv) => self.nis.upscale(&self.dev, &self.ctx, srv, (width, height), target, self.settings.sharpness),
