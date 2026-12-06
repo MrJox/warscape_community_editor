@@ -20,6 +20,6 @@
   <content_rating type="oars-1.1"/>
   <releases>
     <!-- scripts/flatpak.sh and the workflows write the version being built here. -->
-    <release version="0.0.1" date="2026-11-18"/>
+    <release version="0.1.6" date="2026-12-06"/>
   </releases>
 </component>
