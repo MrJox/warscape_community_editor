@@ -26,6 +26,10 @@ No ids: an edge's nodes come from geometry. Every vanilla instance has `add_boun
 - **Ingest** (`FUN_1024e3f0` nodes, `FUN_1024e5a0` edges): polyline 0 needs 2+ points and a size >= 0.01, and passes a per-segment
   spatial test (probably within the battlefield), else the record is **dropped silently**. An edge with 3+ polylines takes 1 and 2 as its
   boundaries.
+- **A record with no polyline crashes the battle load:** the ingest reads polyline 0's point count without checking that the list is
+  empty (a null read at `+4`). Seen in a Rome II crash dump (2026-12-06: a `SAET_STREET` and a `SAET_WALL` exported without a
+  `SIEGE_AI_POLYGON_INSTANCE`); Rome II's edge ingest (RVA 0x2674d0) is byte-identical to Attila's `FUN_1024e5a0`, and Rome II's node
+  ingest (0x265340) does the same read. The tile check reports such nodes and edges (`ai_hint_checks::siege_graph_problems`).
 - **Two graphs** (`FUN_10266550`): the street graph (area, intersection, entry; street, area connection) and the wall graph (wall area;
   wall, palisade). They never connect.
 - **Node rectangle** (`FUN_102262a0`): the Bounding Box's first 4 points: centre their mean, axis p3 -> p0, width |p1 - p0|, height

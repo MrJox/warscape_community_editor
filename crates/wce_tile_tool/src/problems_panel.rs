@@ -62,7 +62,9 @@ fn heading(kind: CheckKind, n: usize) -> String {
                  one around them)."
         ),
         CheckKind::Platforms => format!("{n} platform problem(s): bridges units cannot cross, wall walks that do not join."),
-        CheckKind::AiHints => format!("{n} AI hint problem(s): hints Attila's battles drop or cannot use (docs/re/battle_ai.md)."),
+        CheckKind::AiHints => format!(
+            "{n} AI hint problem(s): hints Attila's battles drop or cannot use (docs/re/battle_ai.md), siege nodes and edges that crash the battle (docs/re/siege_ai.md)."
+        ),
     }
 }
 
