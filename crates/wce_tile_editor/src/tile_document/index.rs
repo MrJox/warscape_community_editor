@@ -388,6 +388,123 @@ struct Local<'a> {
     scale: Option<[f32; 3]>,
 }
 
+/// What parsing one element's own attributes needs (`Parse::local`): read in parallel, so no `Tile` (not `Sync`).
+struct Parse<'a> {
+    doc: &'a wce_formats::xml_doc::XmlDoc,
+    view: Option<&'a wce_tile::variations::View>,
+    game_layers: Option<u8>,
+
+    /// By type id: a layer, a type that is never an instance.
+    layer: Vec<bool>,
+    plain: Vec<bool>,
+
+    /// The type ids that name their model by key: buildings, vegetation, simple meshes.
+    keyed: [Option<usize>; 3],
+
+    /// A road piece's guide's type id.
+    guide: Option<u16>,
+}
+
+impl<'a> Parse<'a> {
+    fn new(t: &'a Tile, names: &[String]) -> Self {
+        Self {
+            doc: t.project.scene.doc(),
+            view: t.project.view.as_ref(),
+            game_layers: t.display.game_layers,
+            layer: names
+                .iter()
+                .map(|s| matches!(s.as_str(), "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH"))
+                .collect(),
+            plain: names.iter().map(|s| matches!(s.as_str(), "point" | "points" | "children" | "camera")).collect(),
+            keyed: ["BUILDING_INSTANCE", "VEGETATION_INSTANCE", "SIMPLE_MESH_INSTANCE"].map(|k| names.iter().position(|s| s == k)),
+            guide: names.iter().position(|s| s == wce_tile::new_instances::ROAD_GUIDE).map(|t| t as u16),
+        }
+    }
+
+    /// Element `i`'s (of type id `t`) local transform, flags and kind, from its own attributes.
+    fn local(&self, t: usize, i: usize) -> Local<'a> {
+        let (doc, view) = (self.doc, self.view);
+        let els = doc.elements();
+        let mut l = Local::default();
+        let mut kind = if self.layer[t] { LAYER_BIT } else { 0 };
+
+        // Of a combined project: what no shown variation has, and what is gone through (a variation folder, a group of other
+        // variations: no transform, no flags of its own).
+        if let Some(v) = view
+            && (v.is_gone(i) || v.is_through(i))
+        {
+            l.gone = v.is_gone(i);
+            l.kind = kind;
+            return l;
+        }
+
+        // Points, wrappers: nothing to parse (a point's position is a plain triple, not a vector).
+        if self.plain[t] && kind == 0 {
+            return l;
+        }
+
+        // The viewed variation's own values where it has them (a group's pivot, an instance's height on its terrain).
+        let raw = |name: &str| match view {
+            Some(v) => v.raw(doc, i, name),
+            None => doc.find_attr(i, name).map(|k| doc.attr_raw(i, k)),
+        };
+        if let Some(fv) = raw("flags") {
+            let fv = text(fv);
+            l.flagbits = 1 | if fv.contains("OIF_VISIBLE") { 2 } else { 0 } | if fv.contains("OIF_ACTIVE") { 4 } else { 0 };
+        }
+
+        if let Some(mask) = self.game_layers.filter(|_| kind == LAYER_BIT) {
+            l.not_in_game = raw("export_type").is_some_and(|r| !in_game(&text(r), mask));
+        }
+
+        l.pos = raw("position").and_then(|r| parse_triple(&text(r), "vector"));
+        l.eul = raw("orientation").and_then(|r| parse_triple(&text(r), "euler"));
+        l.rot = l.eul.map(euler_matrix);
+        if kind == 0 && l.pos.is_some() {
+            kind |= INSTANCE_BIT;
+            if let Some(m) = raw("surface_mode") {
+                l.mode = match m {
+                    b"MSM_LANDSCAPE" => 1,
+                    b"MSM_FREEFORM" => 2,
+                    _ => 0,
+                };
+            }
+
+            // The game draws a building at scale 1 unless it exports as a prop: so does the viewport.
+            let value = |name: &str| raw(name).map(|r| text(r).into_owned());
+            let unscaled = els[i].name == "BUILDING_INSTANCE"
+                && !wce_tile::export_as_prop::exports_as_prop(
+                    value(wce_tile::export_as_prop::EXPORT_AS_PROP_ATTR).as_deref(),
+                    value("capture_location").as_deref(),
+                );
+            if let Some(r) = raw("scale").filter(|_| !unscaled) {
+                let r = text(r);
+                if let Some(s3) = parse_triple(&r, "vector") {
+                    l.scale = Some([s3[0] as f32, s3[1] as f32, s3[2] as f32]);
+                } else if let Some((d, _)) = strtod_prefix(&r) {
+                    l.scale = Some([d as f32; 3]);
+                }
+            }
+
+            // A polygon: an instance with a <points> child holding <point>s.
+            if let Some(&c) = els[i].children.iter().find(|&&c| els[c].name == "points")
+                && els[c].children.iter().any(|&p| els[p].name == "point")
+            {
+                kind |= POLYGON_BIT;
+            }
+
+            if self.keyed.contains(&Some(t))
+                && let Some(k) = doc.find_attr(i, "key")
+            {
+                l.key = Some(text(doc.attr_raw(i, k))).filter(|k| !k.is_empty());
+            }
+        }
+
+        l.kind = kind;
+        l
+    }
+}
+
 impl Tile {
     /// Scene units per metre.
     pub fn unit(&self) -> f64 {
@@ -830,7 +947,6 @@ impl Tile {
             self.layers_shown |= self.project.refresh_view();
         }
 
-        let view = self.project.view.as_ref();
         let doc = self.project.scene.doc();
         let els = doc.elements();
         let n = els.len();
@@ -861,107 +977,10 @@ impl Tile {
 
         ix.style = ix.type_names.iter().map(|t| style_of(t)).collect();
 
-        // Which type ids are layers / never instances.
-        let layer_type = ix
-            .type_names
-            .iter()
-            .map(|s| matches!(s.as_str(), "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH"))
-            .collect::<Vec<_>>();
-        let plain_type = ix.type_names.iter().map(|s| matches!(s.as_str(), "point" | "points" | "children" | "camera")).collect::<Vec<_>>();
-        // Buildings and vegetation name their model by key.
-        let key_types = [
-            ix.type_names.iter().position(|s| s == "BUILDING_INSTANCE"),
-            ix.type_names.iter().position(|s| s == "VEGETATION_INSTANCE"),
-            ix.type_names.iter().position(|s| s == "SIMPLE_MESH_INSTANCE"),
-        ];
-
-        let game_layers = self.display.game_layers;
-
         // Parse the local transforms in parallel (each element reads only its own attributes).
+        let parse = Parse::new(self, &ix.type_names);
         let types = &ix.type_;
-        let local = (0..n)
-            .into_par_iter()
-            .map(|i| {
-                let mut l = Local::default();
-                let t = types[i] as usize;
-                let mut kind = if layer_type[t] { LAYER_BIT } else { 0 };
-
-                // Of a combined project: what no shown variation has, and what is gone through (a variation folder, a group of other
-                // variations: no transform, no flags of its own).
-                if let Some(v) = view
-                    && (v.is_gone(i) || v.is_through(i))
-                {
-                    l.gone = v.is_gone(i);
-                    l.kind = kind;
-                    return l;
-                }
-
-                // Points, wrappers: nothing to parse (a point's position is a plain triple, not a vector).
-                if plain_type[t] && kind == 0 {
-                    return l;
-                }
-
-                // The viewed variation's own values where it has them (a group's pivot, an instance's height on its terrain).
-                let raw = |name: &str| match view {
-                    Some(v) => v.raw(doc, i, name),
-                    None => doc.find_attr(i, name).map(|k| doc.attr_raw(i, k)),
-                };
-                if let Some(fv) = raw("flags") {
-                    let fv = text(fv);
-                    l.flagbits = 1 | if fv.contains("OIF_VISIBLE") { 2 } else { 0 } | if fv.contains("OIF_ACTIVE") { 4 } else { 0 };
-                }
-
-                if let Some(mask) = game_layers.filter(|_| kind == LAYER_BIT) {
-                    l.not_in_game = raw("export_type").is_some_and(|r| !in_game(&text(r), mask));
-                }
-
-                l.pos = raw("position").and_then(|r| parse_triple(&text(r), "vector"));
-                l.eul = raw("orientation").and_then(|r| parse_triple(&text(r), "euler"));
-                l.rot = l.eul.map(euler_matrix);
-                if kind == 0 && l.pos.is_some() {
-                    kind |= INSTANCE_BIT;
-                    if let Some(m) = raw("surface_mode") {
-                        l.mode = match m {
-                            b"MSM_LANDSCAPE" => 1,
-                            b"MSM_FREEFORM" => 2,
-                            _ => 0,
-                        };
-                    }
-
-                    // The game draws a building at scale 1 unless it exports as a prop: so does the viewport.
-                    let value = |name: &str| raw(name).map(|r| text(r).into_owned());
-                    let unscaled = doc.elements()[i].name == "BUILDING_INSTANCE"
-                        && !wce_tile::export_as_prop::exports_as_prop(
-                            value(wce_tile::export_as_prop::EXPORT_AS_PROP_ATTR).as_deref(),
-                            value("capture_location").as_deref(),
-                        );
-                    if let Some(r) = raw("scale").filter(|_| !unscaled) {
-                        let r = text(r);
-                        if let Some(s3) = parse_triple(&r, "vector") {
-                            l.scale = Some([s3[0] as f32, s3[1] as f32, s3[2] as f32]);
-                        } else if let Some((d, _)) = strtod_prefix(&r) {
-                            l.scale = Some([d as f32; 3]);
-                        }
-                    }
-
-                    // A polygon: an instance with a <points> child holding <point>s.
-                    if let Some(&c) = els[i].children.iter().find(|&&c| els[c].name == "points")
-                        && els[c].children.iter().any(|&p| els[p].name == "point")
-                    {
-                        kind |= POLYGON_BIT;
-                    }
-
-                    if key_types.contains(&Some(t))
-                        && let Some(k) = doc.find_attr(i, "key")
-                    {
-                        l.key = Some(text(doc.attr_raw(i, k))).filter(|k| !k.is_empty());
-                    }
-                }
-
-                l.kind = kind;
-                l
-            })
-            .collect::<Vec<_>>();
+        let local = (0..n).into_par_iter().map(|i| parse.local(types[i] as usize, i)).collect::<Vec<_>>();
 
         ix.kind = local.iter().map(|l| l.kind).collect();
         ix.mode = local.iter().map(|l| l.mode).collect();
@@ -970,53 +989,17 @@ impl Tile {
 
         // In the Prefab tool's stage (its prefab's group and what is in it): a road piece's guides show there only (`road_pieces`).
         let mut staged = vec![false; n];
-        let type_id = |name: &str| ix.type_names.iter().position(|t| t == name).map(|t| t as u16);
-        let (group_type, guide_type) = (type_id("UserInstanceGroup"), type_id(wce_tile::new_instances::ROAD_GUIDE));
+        let group_type = ix.type_names.iter().position(|t| t == "UserInstanceGroup").map(|t| t as u16);
 
         // Compose the parent chains: elements are in document order, so a parent always comes before its children.
         ix.world = vec![WorldTransform::default()];
         let mut key_ids = HashMap::<&str, u32>::new();
         for i in 0..n {
             let p = els[i].parent;
-
-            // Visibility and selectability are inherited from the ancestors.
-            let ps = p.map_or(3, |p| ix.state[p]);
-            let fb = local[i].flagbits;
-            ix.state[i] = if fb != 0 { ps & (u8::from(fb & 2 != 0) | if fb & 4 != 0 { 2 } else { 0 }) } else { ps };
-            if local[i].not_in_game {
-                ix.state[i] &= !1;
-            }
-
-            if local[i].gone {
-                ix.state[i] = 0;
-            }
-
             staged[i] = p.is_some_and(|p| staged[p])
                 || (Some(ix.type_[i]) == group_type && doc.get(i, wce_tile::prefab_stage::STAGE_ATTR).is_some_and(|v| v == "true"));
-            if Some(ix.type_[i]) == guide_type && !staged[i] {
-                ix.state[i] &= !1;
-            }
-
-            let mut slot = p.map_or(0, |p| ix.slot[p]);
             let l = &local[i];
-            if l.pos.is_some() || l.eul.is_some() {
-                let mut w = ix.world[slot as usize];
-                if let Some(pos) = l.pos {
-                    w.position += w.rotation * pos;
-                }
-
-                if let Some(r) = l.rot {
-                    w.rotation = w.rotation * r;
-                }
-
-                slot = ix.world.len() as u32;
-
-                // ix.mode / ix.kind of this element are set; the children (none for a leaf) compose from the file's transform.
-                snap(self, &ix.mode, &ix.kind, i, &mut w);
-                ix.world.push(w);
-            }
-
-            ix.slot[i] = slot;
+            self.compose(&mut ix, l, i, staged[i], parse.guide);
 
             // Interned without a copy of the keys already seen (two allocations per tree and building were 6.5 ms on a large tile).
             if let Some(key) = l.key.as_deref() {
@@ -1033,6 +1016,234 @@ impl Tile {
         ix.valid = true;
         self.idx = ix;
         self.grid_dirty.set(true);
+    }
+
+    /// One element's state (from its parent's and its own flags) and world transform (its parent's composed with its own), into the
+    /// index: its parent's are there already, its kind and mode too.
+    fn compose(&self, ix: &mut Index, l: &Local, i: usize, staged: bool, guide: Option<u16>) {
+        let p = self.elements()[i].parent;
+
+        // Visibility and selectability are inherited from the ancestors.
+        let ps = p.map_or(3, |p| ix.state[p]);
+        let fb = l.flagbits;
+        ix.state[i] = if fb != 0 { ps & (u8::from(fb & 2 != 0) | if fb & 4 != 0 { 2 } else { 0 }) } else { ps };
+        if l.not_in_game {
+            ix.state[i] &= !1;
+        }
+
+        if l.gone {
+            ix.state[i] = 0;
+        }
+
+        if Some(ix.type_[i]) == guide && !staged {
+            ix.state[i] &= !1;
+        }
+
+        let mut slot = p.map_or(0, |p| ix.slot[p]);
+        if l.pos.is_some() || l.eul.is_some() {
+            let mut w = ix.world[slot as usize];
+            if let Some(pos) = l.pos {
+                w.position += w.rotation * pos;
+            }
+
+            if let Some(r) = l.rot {
+                w.rotation = w.rotation * r;
+            }
+
+            // ix.mode / ix.kind of this element are set; the children (none for a leaf) compose from the file's transform.
+            snap(self, &ix.mode, &ix.kind, i, &mut w);
+
+            // An element that had a slot of its own keeps it (`patch_index` composes an element again).
+            if ix.slot[i] != 0 && p.is_none_or(|p| ix.slot[i] != ix.slot[p]) && (ix.slot[i] as usize) < ix.world.len() {
+                slot = ix.slot[i];
+                ix.world[slot as usize] = w;
+            } else {
+                slot = ix.world.len() as u32;
+                ix.world.push(w);
+            }
+        }
+
+        ix.slot[i] = slot;
+    }
+
+    /// The index follows elements that came or went (a structural edit, done or undone; the document has them already) without
+    /// being built again: 6 of the 7.5 ms it took on a large tile. False when it cannot say the result is a full build's (a combined
+    /// project's view, an edit inside an instance: a polygon's points), and the index is left to be built again.
+    pub(crate) fn patch_index(&mut self, shift: &mut super::shift::ElementShift) -> bool {
+        wce_prof!("tile.index_patch");
+        if !self.idx.valid || self.project.view.is_some() || !shift.touched.is_empty() || shift.spans.is_empty() {
+            return false;
+        }
+
+        let n = self.elements().len();
+        let old = self.idx.type_.len();
+        let moved = shift.spans.iter().map(|s| s.1).sum::<usize>();
+        if (shift.came && old + moved != n) || (!shift.came && old != n + moved) {
+            return false;
+        }
+
+        let mut ix = std::mem::take(&mut self.idx);
+        let types = ix.type_names.len();
+        let went = if shift.came { vec![] } else { shift.map(old).went(&ix.type_) };
+        let ok = if shift.came { self.patch_came(&mut ix, shift) } else { self.patch_went(&mut ix, shift) };
+        if ok {
+            shift.patched = Some((types, went));
+        }
+
+        ix.valid = ok;
+        let fresh = ok && ix.keys.iter().any(|k| !self.models.contains_key(k));
+        self.idx = ix;
+        #[cfg(debug_assertions)]
+        if ok {
+            self.check_patched_index();
+        }
+        if fresh {
+            self.resolve_buildings();
+        }
+
+        self.grid_dirty.set(true);
+        ok
+    }
+
+    /// Debug builds: the patched index says what a full build says of every element.
+    #[cfg(debug_assertions)]
+    fn check_patched_index(&mut self) {
+        let patched = std::mem::take(&mut self.idx);
+        self.build_index();
+        let full = std::mem::replace(&mut self.idx, patched);
+        let p = &self.idx;
+        assert_eq!(p.type_.len(), full.type_.len(), "patched index: element count");
+        for e in 0..full.type_.len() {
+            let what = |ix: &Index| {
+                (
+                    ix.type_names[ix.type_[e] as usize].clone(),
+                    ix.kind[e],
+                    ix.mode[e],
+                    ix.scale[e],
+                    ix.state[e],
+                    ix.key[e].map(|k| ix.keys[k as usize].clone()),
+                    ix.slot[e] == 0,
+                    format!("{:?}", ix.world[ix.slot[e] as usize]),
+                )
+            };
+            assert_eq!(what(p), what(&full), "patched index: element {e}");
+        }
+    }
+
+    /// An instance that is not a layer: what is below it (a polygon's points, children) changes how it is indexed.
+    fn inside_instance(&self, ix: &Index, elem: Option<usize>) -> bool {
+        let els = self.elements();
+        std::iter::successors(elem, |&e| els[e].parent).any(|e| ix.kind[e] & INSTANCE_BIT != 0 && ix.kind[e] & LAYER_BIT == 0)
+    }
+
+    fn patch_came(&self, ix: &mut Index, shift: &super::shift::ElementShift) -> bool {
+        let els = self.elements();
+        let map = shift.map(ix.type_.len());
+        let n = els.len();
+
+        // The elements that were there take their new numbers (their slots stay: the world transforms are not renumbered).
+        fn spread<T: Clone>(v: &mut Vec<T>, map: &super::shift::ElementMap, n: usize, fill: T) {
+            let mut out = vec![fill; n];
+            for (e, x) in std::mem::take(v).into_iter().enumerate() {
+                if let Some(to) = map.map(e) {
+                    out[to] = x;
+                }
+            }
+
+            *v = out;
+        }
+
+        spread(&mut ix.type_, &map, n, 0);
+        spread(&mut ix.kind, &map, n, 0);
+        spread(&mut ix.slot, &map, n, 0);
+        spread(&mut ix.scale, &map, n, [1.0; 3]);
+        spread(&mut ix.key, &map, n, None);
+        spread(&mut ix.mode, &map, n, 0);
+        spread(&mut ix.state, &map, n, 3);
+
+        // Where each span went: below an instance, the instance itself is indexed otherwise (a polygon, snapped or not).
+        if shift.spans.iter().any(|&(at, _)| self.inside_instance(ix, els[at].parent)) {
+            return false;
+        }
+
+        for &(at, len) in &shift.spans {
+            for i in at..at + len {
+                let name = els[i].name.as_str();
+                ix.type_[i] = match ix.type_names.iter().position(|t| t == name) {
+                    Some(t) => t as u16,
+                    None => {
+                        ix.type_names.push(name.to_owned());
+                        ix.style.push(style_of(name));
+                        (ix.type_names.len() - 1) as u16
+                    }
+                };
+            }
+        }
+
+        let parse = Parse::new(self, &ix.type_names);
+        let mut key_ids = ix.keys.iter().enumerate().map(|(k, s)| (s.clone(), k as u32)).collect::<HashMap<_, _>>();
+        for &(at, len) in &shift.spans {
+            for i in at..at + len {
+                let l = parse.local(ix.type_[i] as usize, i);
+                (ix.kind[i], ix.mode[i], ix.scale[i]) = (l.kind, l.mode, l.scale.unwrap_or([1.0; 3]));
+                ix.slot[i] = 0;
+                self.compose(ix, &l, i, self.staged(i), parse.guide);
+                ix.key[i] = l.key.as_deref().map(|key| match key_ids.get(key) {
+                    Some(&id) => id,
+                    None => {
+                        let id = ix.keys.len() as u32;
+                        ix.keys.push(key.to_owned());
+                        key_ids.insert(key.to_owned(), id);
+                        id
+                    }
+                });
+            }
+        }
+
+        true
+    }
+
+    fn patch_went(&self, ix: &mut Index, shift: &super::shift::ElementShift) -> bool {
+        let old = ix.type_.len();
+        let map = shift.map(old);
+        let kept = (0..old).map(|e| map.map(e).is_some()).collect::<Vec<_>>();
+        fn keep<T>(v: &mut Vec<T>, kept: &[bool]) {
+            let mut k = kept.iter();
+            v.retain(|_| *k.next().unwrap_or(&true));
+        }
+
+        keep(&mut ix.type_, &kept);
+        keep(&mut ix.kind, &kept);
+        keep(&mut ix.slot, &kept);
+        keep(&mut ix.scale, &kept);
+        keep(&mut ix.key, &kept);
+        keep(&mut ix.mode, &kept);
+        keep(&mut ix.state, &kept);
+
+        // What a span was below is one of the elements up from the one before it (whose number did not change: spans are joined).
+        // One of them an instance that is not a layer is indexed otherwise if its kind changed (a polygon whose last point went), and
+        // snapped to the ground if it has no children left: composed again (none below it reads its slot).
+        let els = self.elements();
+        let parse = Parse::new(self, &ix.type_names);
+        for &(at, _) in &shift.spans {
+            let Some(before) = at.checked_sub(1).and_then(|e| map.map(e)) else { continue };
+            for e in std::iter::successors(Some(before), |&e| els[e].parent) {
+                if ix.kind[e] & INSTANCE_BIT == 0 || ix.kind[e] & LAYER_BIT != 0 {
+                    continue;
+                }
+
+                let l = parse.local(ix.type_[e] as usize, e);
+                if l.kind != ix.kind[e] {
+                    return false;
+                }
+
+                if els[e].children.is_empty() {
+                    self.compose(ix, &l, e, self.staged(e), parse.guide);
+                }
+            }
+        }
+
+        true
     }
 
     /// A combined project's variations (docs/plans/tile_variations.md); empty for a project of one.

@@ -70,22 +70,25 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
 
 **Tile tool** (`wce_tile_editor::tile_document`):
 * the element index (`tile_document/index.rs`): one parallel pass over the XML elements (type, position, orientation, scale, building key, polygon flag) and one sequential pass for the parent chains replace the per
-  instance walk; `is_instance`, `world_position`, `world_matrix` read it. Kept in sync by attribute edits (`index_edited`) and rebuilt after structural ones.
+  instance walk; `is_instance`, `world_position`, `world_matrix` read it. Kept in sync by attribute edits (`index_edited`) and patched by structural ones (`patch_index`).
 * Markers (everything without a model) are grouped by type in structure-of-arrays form; draw-distance culling is a loop over three float arrays. Pick: a uniform grid over the ground plane and a
   ray walk through its cells instead of testing 77 000 spheres.
 * Opening: the scene parses while the tile database and the height map load; models are not read at open any more (the draw set requests them, the document learns from the model cache which
   ones failed and turns those buildings into boxes, `poll_models`); a background job extracts the building pieces and their textures from the packs in batches on the first open.
 * Structural edits (duplicate, delete, add, move to layer, polygon points): `XmlDoc::splice` patches the element table in place (no re-parse) and records the text change; the undo entry is that list
   of splices (`TedSpliceCommand`). `bake_pending` turns pending attribute edits into text first, so a record always refers to the text the undo stack leaves behind (last in, first out).
-* After a structural edit the element index is rebuilt in full (the model keys and rotation matrices are made in its parallel pass,
-  runs of one element type skip the name's hash; 15.6 -> 7.5 ms on `wildmen_city_a/medium`, 50 723 instances), and the scene follows by
+* After a structural edit that adds or removes whole elements (`SpliceEffect::Shift`) the splice command patches the element index
+  (`Tile::patch_index`): the elements that went leave its arrays, those that came are parsed and composed alone, and the world
+  transforms are not renumbered. It is built in full again (15.6 -> 7.5 ms on `wildmen_city_a/medium`, 50 723 instances: model keys
+  and rotation matrices in its parallel pass, runs of one element type skipping the name's hash) for a combined project's view, an
+  edit inside an instance (a polygon's points) and any other edit. Debug builds check every patch against a full build. On that
+  tile the index after a delete or undo went from 8-11 ms to 0.6 ms, `publish_change` from 13-16 ms to 5 ms. The scene follows by
   renumbering (`tile_document/shift.rs`). The selection highlight has a GPU buffer of its own and the renderer ignores changes of
   selection-mask overlays, so an edit no longer collects every overlay of the scene again (30 ms there). The Scene panel's tree pairs
   an open layer's shown children with all of them in one walk and makes keys only for rows that open (10-15 -> 4 ms). With the live
-  clock (`wce --live --script`), a delete or undo there is one frame of 65-85 ms CPU (idle: 10 ms CPU, GPU-bound on the iGPU): the
-  index with the scene following it, `update_view` and the draw lists made again, about 10-15 ms each, and the tree. Fixed-step runs
-  cost more (about 100 ms): their draw sets also sort each batch's instances (`DrawSet::stable`, `drawset.order_stably`), which
-  interactive sessions never do.
+  clock (`wce --live --script`), a delete or undo there is one frame of 45-65 ms CPU (idle: 9 ms CPU, GPU-bound on the iGPU): mostly
+  `update_view` (steps 1-3 of docs/plans/edit_performance.md) and the tree. Fixed-step runs cost more: their draw sets also sort each
+  batch's instances (`DrawSet::stable`, `drawset.order_stably`), which interactive sessions never do.
 
 **Vfs**: extraction requests from many threads combined into one pack tool call, 130 single-file calls became about 10 (gone with the
 server: the packs are read in-process now, [vfs.md](vfs.md)).

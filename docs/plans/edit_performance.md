@@ -7,7 +7,8 @@ instances, which interactive sessions never do); harness and scripts in `~/wce_r
 
 Status (2026-12-06, branch `perf-structural-edits`): done: the overlay cache no longer rebuilt by an edit (the highlight's own buffer,
 selection masks ignored), the element index's serial pass halved (15.6 -> 7.5 ms), the Scene panel's tree rebuild (10-15 -> 4 ms), the
-polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth analysis on the GPU (step 4). Next: step 5.
+polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the depth analysis on the GPU (step 4), the index patched
+by structural edits (step 5). Next: steps 1-3 land from their own branch; then measure an edit frame again (45-65 ms CPU now).
 
 ## Steps
 
@@ -23,5 +24,8 @@ polygon fills cut at flat blocks (overlays 6.1 -> 3.4 ms of GPU a frame), the de
    frame on the iGPU. Then (the user's choice, a visual change accepted) the game's own reduction on the GPU without MSAA too, as
    with it: only one texel is read back. The renderer's CPU time 16 -> 4.5 ms a frame at rest, about 17 ms on an edit frame; with
    shadows on, the captures of the tile differ by the new splits (mean 0.5 to 4.9 levels of 255 in four views).
-5. The element index patched in place after a structural edit instead of rebuilt (about 6 of its 7.5 ms).
+5. Done: the element index patched by the splice command of an edit that adds or removes whole elements (`Tile::patch_index`),
+   built in full otherwise; debug builds compare every patch with a full build (135 patches in the crate's tests, the four edits of
+   `live.txt` on the reference tile). After a delete or undo: index 8-11 -> 0.6 ms, `publish_change` 13-16 -> 5 ms, the edit frame
+   52-79 -> 44-64 ms CPU.
 6. Done: the editor's overlays on the GPU (`editor overlays`, was `display + overlay`).

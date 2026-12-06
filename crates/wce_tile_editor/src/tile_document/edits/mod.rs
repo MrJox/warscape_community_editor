@@ -602,8 +602,9 @@ impl TileDocument {
     fn push_splice_as(&mut self, name: String, mark: usize, sel_before: Vec<u64>, sel_after: Vec<u64>, effect: SpliceEffect) {
         let record = self.tscene_mut().end_edit(mark).unwrap_or_default();
 
-        // Element indices moved: the index is rebuilt by the republish that follows.
-        if !matches!(effect, SpliceEffect::Touched { .. }) {
+        // Element indices moved: the index is rebuilt by the republish that follows. A shift's command patches it (`Tile::patch_index`)
+        // or leaves it to be built again.
+        if !matches!(effect, SpliceEffect::Touched { .. } | SpliceEffect::Shift { .. }) {
             self.tile_mut().idx.valid = false;
         }
 

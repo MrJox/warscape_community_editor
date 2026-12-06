@@ -391,7 +391,14 @@ impl TedSpliceCommand {
 
             SpliceEffect::Remade(elems) => t.note_remade(elems),
             SpliceEffect::Shift { spans, added, touched } => {
-                t.changes.push(ViewChange::Shift(ElementShift { spans: spans.clone(), came: *added == forward, touched: touched.clone() }))
+                // The index follows the elements that came or went (built again only when it cannot).
+                let mut shift = ElementShift { spans: spans.clone(), came: *added == forward, touched: touched.clone(), patched: None };
+                let patched = t.patch_index(&mut shift);
+                t.changes.push(ViewChange::Shift(shift));
+                if patched {
+                    t.structure_version += 1;
+                    return;
+                }
             }
             SpliceEffect::Structure => t.piece_props.clear(),
         }
