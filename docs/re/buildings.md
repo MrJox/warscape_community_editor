@@ -106,7 +106,9 @@ names or with wrong descriptions. Renamed in rpfm's develop on 2026-12-04 (08396
   edge in opposite directions, as half-edges. Generated platforms are turned to it (`wce_walls::logic::wind_as_the_game`); the stairs,
   made the other way round, were the only platforms that did not follow it. Worth a doc comment on rpfm's `Platform`.
 - **Platform shapes**: in the fort pieces (TDD's pack, 2530 platforms) every platform is convex, has at most 6 corners (3 or 4 nearly
-  all), and only 11 are under 0.2 across (median area 8.6). Whether the game needs that was not traced.
+  all), and only 11 are under 0.2 across (median area 8.6). Whether the game needs that was not traced. Two neighbours that share a
+  chain of edges are linked through one of them only (docs/re/platforms_and_bridges.md, "5. Platform ↔ platform"), so generated
+  platforms drop the corners they pass straight through (`wce_walls::logic::simplify_platforms`).
 - **`orange_thingies`** (rpfm's old name, given only for their colour in Terry; `footprints` since rpfm's 7f7b6471f): a level's
   footprint ring beside its collision outlines, in x and z (`vertex.x`, `vertex.y`) with a `vertex_type` per corner (2 on every corner
   of `bridge_wood_complete`'s, which has the outline's corners). The game reads it with the outlines: extended apart from them, units
