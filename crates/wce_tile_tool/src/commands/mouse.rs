@@ -3,6 +3,23 @@
 use super::*;
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
+    c.add(
+        "tile_hold_drag",
+        "tile_hold_drag on|off",
+        "hold a drag open, as a mouse button held in the viewport: the edits made meanwhile are taken as a drag's (the walls' previews are drafts until it ends)",
+        |e, a| {
+            let on = match a.first().map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return fail("usage: tile_hold_drag on|off"),
+            };
+            with_doc(e, |t, _| {
+                t.held_drag = on;
+                ok(if on { "drag held" } else { "drag released" })
+            })
+        },
+    );
+
     // ---- scripted mouse on instances (the same events a real click or drag sends)
     c.add(
         "tile_click",

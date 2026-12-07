@@ -892,6 +892,107 @@ fn steps_in<'a>(warp: &'a PieceWarp<'a>, sources: StepFiles<'a>, across: Option<
     out
 }
 
+/// How far two pieces' measures ([`PieceProbe`]) may differ for one to stand for the other (scene units: 2 mm). The centre line is
+/// sampled every [`STEP`] from the wall's start, so a stretch a dragged point leaves as it was is sampled elsewhere along it: its pieces
+/// differ by the chords' sag (under a millimetre on a curve of 30 units), not by what can be seen.
+pub const PROBE_TOLERANCE: f32 = 0.002;
+
+/// What a piece made by [`make_piece`] looks like in its own frame: what it is made of and from (`coarse`: the base, `salt` for what
+/// else it is made with, the steps and faces over it, how many of each), and its measures (`values`, scene units). Two pieces that
+/// [`PieceProbe::matches`] are made alike: the preview makes a wall's pieces again only where they changed (a point dragged leaves the
+/// pieces of the other stretches, and a straight wall on flat ground is one piece repeated).
+///
+/// The measures are read from what `make_piece` reads, relative to the piece: its length, where it is cut (`cuts_of`'s steps), its ends' faces
+/// and shears (as far as they reach it) and overhang copies, the steps over it, and the warp itself on a grid over the base's frame
+/// (half a unit along the wall, five places across, the foot's bottom and split and one above; the turn there, and the ground under it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct PieceProbe {
+    pub coarse: u64,
+    pub values: Vec<f32>,
+}
+
+impl PieceProbe {
+    /// The same kind of piece, every measure within [`PROBE_TOLERANCE`].
+    #[must_use]
+    pub fn matches(&self, other: &Self) -> bool {
+        self.coarse == other.coarse
+            && self.values.len() == other.values.len()
+            && self.values.iter().zip(&other.values).all(|(a, b)| (a - b).abs() <= PROBE_TOLERANCE)
+    }
+}
+
+/// A piece's [`PieceProbe`].
+pub fn piece_probe(warp: &PieceWarp, base: &str, salt: u64) -> PieceProbe {
+    use std::hash::{Hash, Hasher};
+
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut v: Vec<f32> = vec![];
+    let (plan, profile, piece) = (warp.plan, warp.profile, warp.piece);
+    // Turns and shears as lengths across the wall's depth.
+    let depth = profile.depth.0.abs().max(profile.depth.1.abs());
+    (salt, base, profile.key, warp.stretched).hash(&mut h);
+    v.push((piece.s.1 - piece.s.0) as f32);
+
+    // Where it is cut, but not how often: that follows its tightest turn between samples, which moves with where the samples fall
+    // (another number of slabs, as close to the curve: within `CHORD_ERROR` either way; the grid below has the curve itself).
+    let cuts = cuts_of(plan, &piece, profile);
+    cuts.at.len().hash(&mut h);
+    v.extend(&cuts.at);
+
+    // The section's end faces as far as they reach this piece (their clip planes cut only the pieces they cross; past `FACE_BLEND` the
+    // points are not moved onto them: the grid below has that): a corner's face changes with the arm beyond it, which leaves the pieces
+    // away from the corner as they were.
+    let faces = warp.corner_faces();
+    let mut faces = faces.iter();
+    for k in 0..2 {
+        let (gap, sec, shear) = if k == 0 {
+            (piece.s.0 - warp.section.0, warp.section.0, warp.shears.0)
+        } else {
+            (warp.section.1 - piece.s.1, warp.section.1, warp.shears.1)
+        };
+        let face = if warp.corner_face(k).is_some() { faces.next() } else { None };
+        if !warp.has_face(k) || gap > FACE_BLEND + shear.abs() * depth + 1.0 {
+            continue;
+        }
+
+        (k, face.is_some()).hash(&mut h);
+        v.extend([(shear * depth) as f32, (sec - piece.s.0) as f32]);
+        if let Some(face) = face {
+            v.extend(face.plane.iter().chain(&face.at).copied());
+            v.extend(face.dir.map(|d| d * depth as f32));
+        }
+    }
+
+    let overhangs = warp.overhangs();
+    overhangs.len().hash(&mut h);
+    v.extend(&overhangs);
+    for st in plan.steps.iter().filter(|st| st.s.1 > piece.s.0 - 1.0 && st.s.0 < piece.s.1 + 1.0) {
+        st.whole.hash(&mut h);
+        v.extend([st.s.0 - piece.s.0, st.s.1 - piece.s.0, st.from - piece.origin[1], st.to - piece.origin[1]].map(|x| x as f32));
+    }
+
+    // The warp on a grid over the base's frame, and as far as its overhang copies reach.
+    let lo = profile.x.0 + overhangs.iter().map(|&d| f64::from(d)).fold(0.0, f64::min);
+    let hi = profile.x.1 + overhangs.iter().map(|&d| f64::from(d)).fold(0.0, f64::max);
+    let n = (((hi - lo) * piece.scale.abs()) / 0.5).ceil().max(2.0) as usize;
+    let (d0, d1) = profile.depth;
+    let (bottom, split) = profile.foot;
+    for i in 0..=n {
+        let x = lo + (hi - lo) * i as f64 / n as f64;
+        for z in [d0, d0 / 2.0, 0.0, d1 / 2.0, d1] {
+            for y in [bottom, split, split + 1.0] {
+                v.extend(warp.point([x as f32, y as f32, z as f32]));
+            }
+
+            v.push(warp.yaw([x as f32, 0.0, z as f32]) * depth as f32);
+            v.extend(warp.ground_point([x as f32, bottom as f32, z as f32]));
+        }
+    }
+
+    v.len().hash(&mut h);
+    PieceProbe { coarse: h.finish(), values: v }
+}
+
 /// A piece made from the base's files under a new key: the standing meshes of every level warped, and the collapses with them
 /// (`BuildingFiles::warp_collapses`; none for a piece of one level, `only_level`); with
 /// `logic`, the logic and zone files warped too (the preview needs only the meshes). A step section goes into the levels its step piece
@@ -908,6 +1009,23 @@ pub fn make_piece(
     steps: StepFiles,
     logic_too: bool,
     only_level: Option<u32>,
+) -> Result<BuildingFiles, String> {
+    make_piece_with(base, key, warp, steps, logic_too, only_level, None)
+}
+
+/// [`make_piece`] with its meshes' levels of detail cut to `lods` (the preview's draft while a point is dragged: the nearest alone).
+///
+/// # Errors
+///
+/// A file of the base doesn't read or write back.
+pub fn make_piece_with(
+    base: &BuildingFiles,
+    key: &str,
+    warp: &PieceWarp,
+    steps: StepFiles,
+    logic_too: bool,
+    only_level: Option<u32>,
+    lods: Option<usize>,
 ) -> Result<BuildingFiles, String> {
     let cuts = cuts_of(warp.plan, &warp.piece, warp.profile);
     let replaces = warp.profile.step_replaces;
@@ -970,7 +1088,7 @@ pub fn make_piece(
             // The copies of this mesh filling a mitred corner's outer side.
             let own = bytes.clone();
             parts.extend(shifted.iter().map(|w| mesh::MeshSplice { mesh: &own, warp: w, x: base_x, zy: None, band: None }));
-            *bytes = mesh::warp_mesh_with(bytes, warp, &cuts, &cut_out, drop_zy, &parts)?;
+            *bytes = mesh::warp_mesh_with(bytes, warp, &cuts, &cut_out, drop_zy, &parts, lods)?;
         } else if *name == logic_name && logic_too {
             let own = bytes.clone();
             // The walkable surfaces are always the step's own where it is (one surface under the units: the base's walkway, sloped over

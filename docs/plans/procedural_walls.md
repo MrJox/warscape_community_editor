@@ -196,13 +196,31 @@ procedural walls row.
   angles down to about 12 degrees), with overhang copies filling 8 m outer corners; stair sections spliced only into the levels their
   step piece has. Every level's meshes, the logic and zone files (`make_piece`).
 - **Shared scene code** (`wce_walls::scene`): walls, anchors, layouts, doors and lowering over a `TedScene`, for the editor and exporters.
-- **Preview** (`wce_tile_editor` `tile_document/walls.rs`): intact meshes and the logic file (the technology overlay draws it) made 300 ms after the last change, served from `wce_vfs::generated`;
-  kept by what they were made from (the layout, the doors, the ground across the wall: `wall_signature`), so an edit elsewhere or a
-  republish of the tile takes them again instead of making them (`scripts/tile_wall_preview_cache.txt`). **Made off the editor's thread**
-  (user, 2026-11-08: the editor stopped for a second each time; `tile_document/jobs.rs`): the pieces are warped on a thread of their own from
-  what they need (the layout, the bases, a copy of the heights), and put on the scene when they are done; the old ones stay until then, and
-  a newer request lets an older one go. A Roman wall of three points: its worst frame 1022 ms before, 24 ms after. Scripts wait for them with
-  `tile_wait_jobs`.
+- **Preview** (`wce_tile_editor` `tile_document/walls.rs`): intact meshes and the logic file (the technology overlay draws it) made 300 ms
+  after the last change, served from `wce_vfs::generated`; kept by what they were made from (the layout, the doors, the ground across the
+  wall: `wall_signature`), so an edit elsewhere or a republish of the tile takes them again instead of making them
+  (`scripts/tile_wall_preview_cache.txt`). **Made off the editor's thread** (user, 2026-11-08: the editor stopped for a second each time;
+  `tile_document/jobs.rs`): the pieces are warped on a thread of their own from what they need (the layout, the bases, a copy of the
+  heights), each piece on rayon's pool (2026-12-07), and put on the scene when they are done; the old ones stay until then, and a newer
+  request lets an older one go (it stops between pieces). Scripts wait for them with `tile_wait_jobs`.
+  - **While dragging** (user, 2026-12-07; `Tile::drag_open`): drafts, each piece's nearest level of detail alone and no logic file (no
+    technology overlay until the drag ends; the models drawn without picking a level), made without the 300 ms wait as soon as the one
+    before is done; the full pieces when the drag ends (`scripts/tile_wall_drag.txt`, `tile_hold_drag on|off` for scripts).
+    Only a wall that changed is a draft (`Tile::draft_mark`): the walls laid again with an edit (near its ground, a polygons' refresh)
+    keep their pieces when their signature is the one they show.
+  - **Walls laid again near a ground change** (`cover.rs` `walls_near_changed`: within 30 m of the rectangle that changed): a kit wall's
+    height layer reports the samples that moved (`terrain_layers::Stack::apply_changed`), not its 64-sample blocks; with those, a kit
+    wall dragged laid every wall about 250 m around it again at each step (user, 2026-12-07), now only itself.
+  - **Pieces taken again** (`pieces::piece_probe`): each piece is probed in its own frame (what it is made from, where it is cut, its
+    ends' faces as far as they reach it, the steps over it, the warp on a grid over the base's frame, the ground under it); a wall made
+    again takes a kept piece whose probe matches within 2 mm (`PROBE_TOLERANCE`: the centre line is sampled from the wall's start, so a
+    stretch left as it was is sampled elsewhere along it) and makes only the rest; a straight wall on flat ground is one piece repeated.
+    It helps where the layout really is unchanged: the stretches before the moved point and its corner (a point dragged inside a stretch
+    rescales all of that stretch's pieces), and not past a moved point when towers or doors are spaced along the wall (they move with it).
+  - **Cost** (`scratch_wall_timing`, 2026-12-07, a 281 m S curve over a slope, 13-14 pieces, one thread): preview 0.75-1.2 s before,
+    0.36-0.57 s after the warp's speed-ups (no allocation per point in `solver::level_at`, the turn only where the Jacobian fails,
+    `mesh::compact` keyed once per vertex with a multiply hash: the same bytes); a draft 0.1-0.17 s; in the editor on the pool, a 258 m
+    wall of 26 pieces: a draft 20-30 ms, the full pieces 50 ms (the slowest piece bounds it).
 - **Lowering happens at export, not in the compile:** `workflow::save_exported_prepared` compiles with the walls lowered in memory
   (`lower_walls`) into `BUILDING_INSTANCE`s keyed `wce_<tile>_<variation>_<wall>_<piece>`; rows copied from the bases (`db::copy_rows`),
   `EFLines` rebuilt from the piece, `DockingLines` warped and cut to 5 units, none over steps. `wce_walls::pack` writes
@@ -224,6 +242,11 @@ through corners dropped, merges that go round once, the centre line sampled by l
 reach, the Hermite curve back from straight joints and its end on a corner, attaching on x-facing joints, the joint check's mitres).
 On that tile: no platforms over one another (wall_id 15 at any tolerance too), `wall_joint_check` passes, `wall_generate_check` and
 `tables_check` (TDD) pass. Next: the user's game test.
+
+Preview speed (same branch, 2026-12-07, not committed): drafts while dragging, pieces on rayon's pool, superseded jobs cancelled, pieces
+taken again by probe, the warp's hot spots, and only the walls near what moved laid again (Design, "Preview"). `scratch_wall_timing`
+gives the same bytes before and after for the preview and the export; `tile_walls.txt`, `tile_wall_drag.txt`,
+`tile_wall_preview_cache.txt` and `tile_wall_tech.txt` pass. Next: the user drags walls in the editor.
 
 Phases 0-5 done and four review rounds (commits 5082a93..a93070a, e77b7d1, 2026-10-26): the in-game spike (bent copies load, units cross
 joints, breach), model and editing, generator, bends and mitres, steps, export, caps, spacings, the docking fix, destroyed stairs, the TEd

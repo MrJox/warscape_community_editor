@@ -8,13 +8,14 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use wce_foundation::math::{Double3, Double3x3, Float3};
 use wce_scene::render_scene::{EntityId, MeshInstance, Overlay, Payload, RenderScene, overlay_colour};
 use wce_tile::world_transform::{WorldTransform, euler_matrix};
 use wce_walls::building::{BuildingFiles, folder};
-use wce_walls::pieces::{PieceWarp, StepFiles, make_piece, pieces};
+use wce_walls::pieces::{Piece, PieceProbe, PieceWarp, StepFiles, make_piece_with, piece_probe, pieces};
 
 use super::Tile;
 use super::index::matrix_of;
@@ -23,24 +24,33 @@ pub use wce_walls::scene::{Anchor, WALL_SPLINE, WallLayout};
 /// An end placed within this of a building's end is put on it (scene units).
 pub const SNAP: f64 = 8.0;
 
-/// How long a wall is left unchanged before its preview pieces are made again (dragging a point would otherwise remake them every frame).
+/// How long a wall is left unchanged before its preview pieces are made again (an edit in the Inspector, a brush on the ground). While a
+/// point is dragged there is no wait: a draft is made as soon as the one before it is done (`update_wall_previews`).
 pub const PREVIEW_DELAY: Duration = Duration::from_millis(300);
+
+/// Marks the signature of a wall's draft pieces (`Tile::levels_mark`): made while something is dragged, its meshes' nearest level of
+/// detail alone and no logic file (no technology overlay), the full pieces made when the drag ends.
+const DRAFT_MARK: u64 = 0x5bd1_e995_c2b2_ae35;
+
+/// Tells the previews of two tiles apart in the generated files (`WallPreview::salt`).
+static PREVIEWS: AtomicU64 = AtomicU64::new(1);
 
 /// The pieces made for a wall as it was (`Tile::wall_signature`): where each model is drawn, and the keys of the files made for them.
 #[derive(Clone)]
 struct Made {
-    models: Vec<(wce_foundation::math::Float4x4, String)>,
+    /// Each model with whether the renderer picks its level of detail (a draft's pieces have the nearest alone).
+    models: Vec<(wce_foundation::math::Float4x4, String, bool)>,
     keys: Vec<String>,
 
     /// Each piece's frame and building key (its logic file's), for the technology overlay.
     buildings: Vec<(wce_foundation::math::Float4x4, String)>,
 }
 
-/// The preview pieces: each wall's entities and the files made for them (in `wce_vfs::generated`, under keys that change with every
-/// remake, so the model cache never shows an old one), the bases read once, the walls waiting to be remade. The pieces made are kept by
-/// what they were made from (their signature): a wall whose layout, doors and ground are as they were takes them again (an edit elsewhere,
-/// a republish of the tile) instead of being made again.
-#[derive(Default)]
+/// The preview pieces: each wall's entities and the files made for them (in `wce_vfs::generated`, under keys of their own: a piece made
+/// again gets a new one, so the model cache never shows an old one), the bases read once, the walls waiting to be remade. The pieces made
+/// are kept by what they were made from (their signature): a wall whose layout, doors and ground are as they were takes them again (an
+/// edit elsewhere, a republish of the tile) instead of being made again; and one piece by piece (`pieces`, by its probe): a wall made
+/// again takes the pieces that came out the same (the stretches a dragged point leaves as they were) instead of making them.
 pub(crate) struct WallPreview {
     bases: HashMap<String, Option<Arc<BuildingFiles>>>,
 
@@ -83,14 +93,74 @@ pub(crate) struct WallPreview {
     /// The job of the wall being remade, taken out while it is (`make_wall_pieces`): one making what is wanted again goes on instead of
     /// starting over (the walls are remade whenever the polygons are, which on a large tile came often enough that its pieces never were).
     parked: Option<(usize, WallJob)>,
+
+    /// The pieces made and kept (in some `made`): their probes and models, by key. A wall made again takes the ones that match.
+    pieces: HashMap<String, PieceEntry>,
+
+    /// The walls shown as drafts (`DRAFT_MARK`): made in full when the drag ends.
+    drafts: HashSet<usize>,
+
+    /// This preview's own, in what its pieces are probed with: another tile's pieces (another tile's bases) are never taken for its.
+    salt: u64,
 }
 
-/// A wall's pieces being made: the job and what applying its result needs.
+impl Default for WallPreview {
+    fn default() -> Self {
+        Self {
+            bases: HashMap::new(),
+            extents: std::cell::RefCell::default(),
+            ends: std::cell::RefCell::default(),
+            joints: std::cell::RefCell::default(),
+            entities: HashMap::new(),
+            shown_as: HashMap::new(),
+            made: HashMap::new(),
+            pending: HashMap::new(),
+            revision: 0,
+            jobs: HashMap::new(),
+            made_count: 0,
+            kits: HashMap::new(),
+            building_keys: None,
+            kit_layouts: HashMap::new(),
+            swept: 0,
+            all_levels: HashSet::new(),
+            parked: None,
+            pieces: HashMap::new(),
+            drafts: HashSet::new(),
+            salt: PREVIEWS.fetch_add(1, Ordering::Relaxed),
+        }
+    }
+}
+
+/// A piece kept: what it is ([`PieceProbe`]), and its models' paths.
+struct PieceEntry {
+    probe: Arc<PieceProbe>,
+    models: Vec<String>,
+}
+
+/// A piece a job gave: its key, where it goes, its probe, and its files when it was made (none when a piece kept, or one made before it
+/// in the same job, is taken for it).
+pub(super) struct MadePiece {
+    key: String,
+    piece: Piece,
+    probe: Arc<PieceProbe>,
+    files: Option<BuildingFiles>,
+}
+
+/// A wall's pieces being made: the job and what applying its result needs. Let go (a newer request took its place), it stops between
+/// pieces (`cancel`); its result is `None` then.
 struct WallJob {
-    job: super::jobs::Job<Vec<(String, wce_walls::pieces::Piece, BuildingFiles)>>,
+    job: super::jobs::Job<Option<Vec<MadePiece>>>,
     signature: u64,
     caps: Vec<(String, wce_walls::pieces::Piece)>,
     own: HashMap<String, Arc<BuildingFiles>>,
+    draft: bool,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Drop for WallJob {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
 }
 
 impl WallPreview {
@@ -477,6 +547,14 @@ impl Tile {
         if self.wall_preview.all_levels.contains(&elem) { signature ^ 0x9e37_79b9_7f4a_7c15 } else { signature }
     }
 
+    /// The signature a wall's pieces are made under (`full`: `levels_mark`'s), given the one it shows (`before`): a draft's
+    /// (`DRAFT_MARK`) while something is dragged and the wall changed. A wall that did not change keeps its pieces whatever is dragged:
+    /// the walls near an edit are laid again with it (its ground, a polygon's refresh), and every one was made again as a draft, then in
+    /// full when the drag ended (user, 2026-12-07: the walls 250 m around the one edited were remade).
+    pub(super) fn draft_mark(&self, full: u64, before: Option<u64>) -> u64 {
+        if self.drag_open && before != Some(full) { full ^ DRAFT_MARK } else { full }
+    }
+
     /// Every wall's preview is made again (the layer was cleared, or the ground changed).
     pub(crate) fn walls_changed(&mut self) {
         let walls =
@@ -519,12 +597,20 @@ impl Tile {
         h.finish()
     }
 
-    /// The pieces made under signatures no wall shows any more, and their files, go.
+    /// The pieces made under signatures no wall shows any more go, and the files of those no other set kept has (a piece taken again is
+    /// in several).
     pub(super) fn drop_unused_wall_pieces(&mut self) {
         let wp = &mut self.wall_preview;
         let unused = wp.made.keys().filter(|s| !wp.shown_as.values().any(|v| v == *s)).copied().collect::<Vec<_>>();
-        let gone = unused.into_iter().flat_map(|sig| wp.made.remove(&sig).map(|m| m.keys).unwrap_or_default()).collect::<Vec<_>>();
+        let gone = unused.into_iter().flat_map(|sig| wp.made.remove(&sig).map(|m| m.keys).unwrap_or_default()).collect::<HashSet<_>>();
+        if gone.is_empty() {
+            return;
+        }
+
+        let kept = wp.made.values().flat_map(|m| m.keys.iter()).collect::<HashSet<_>>();
+        let gone = gone.into_iter().filter(|k| !kept.contains(k)).collect::<Vec<_>>();
         for key in gone {
+            self.wall_preview.pieces.remove(&key);
             wce_vfs::generated::remove_prefix(&folder(&key));
             self.tech_forget(&key);
         }
@@ -539,13 +625,29 @@ impl Tile {
             self.sweep_wall_ground();
         }
 
+        // The drag is over: the drafts made in full, at once.
+        let now = Instant::now();
+        if !self.drag_open && !self.wall_preview.drafts.is_empty() {
+            let at = now.checked_sub(PREVIEW_DELAY).unwrap_or(now);
+            for e in std::mem::take(&mut self.wall_preview.drafts) {
+                self.wall_preview.pending.insert(e, at);
+            }
+        }
+
         if self.wall_preview.pending.is_empty() || self.stroke_open {
             return;
         }
 
-        let now = Instant::now();
-        let due =
-            self.wall_preview.pending.iter().filter(|(_, t)| now.duration_since(**t) >= PREVIEW_DELAY).map(|(e, _)| *e).collect::<Vec<_>>();
+        // While dragging, no wait: a wall's next draft as soon as the one being made is done (the layout dragged on meanwhile is taken
+        // then).
+        let (drag, delay) = if self.drag_open { (true, Duration::ZERO) } else { (false, PREVIEW_DELAY) };
+        let wp = &self.wall_preview;
+        let due = wp
+            .pending
+            .iter()
+            .filter(|(e, t)| now.duration_since(**t) >= delay && !(drag && wp.jobs.contains_key(e)))
+            .map(|(e, _)| *e)
+            .collect::<Vec<_>>();
         for e in due {
             self.wall_preview.pending.remove(&e);
             self.make_wall_preview(scene, e);
@@ -606,7 +708,7 @@ impl Tile {
             let ps = pieces(&l.plan, l.profile).into_iter().filter(|p| !p.rigid).collect::<Vec<_>>();
             self.wall_signature(l, &self.wall_doors(l, &ps).0)
         });
-        let signature = signature.map(|s| self.levels_mark(elem, s));
+        let signature = signature.map(|s| self.levels_mark(elem, s)).map(|s| self.draft_mark(s, before));
 
         // As it was: its pieces stay where they are (at its destruction level, `sync_generated`).
         if let Some(sig) = signature.filter(|s| Some(s) == before.as_ref() && !ids.is_empty()) {
@@ -693,43 +795,115 @@ impl Tile {
 
         let u = self.unit();
         let ground = super::jobs::Ground::of(&self.project);
-        // Every level and the collapses once the wall was shown destroyed; its intact meshes alone until then.
-        let only_level = (!self.wall_preview.all_levels.contains(&elem)).then_some(1);
+        // A draft while something is dragged: the intact meshes' nearest level of detail, no logic file. Else every level and the
+        // collapses once the wall was shown destroyed; its intact meshes alone until then.
+        let draft = self.drag_open;
+        let only_level = (draft || !self.wall_preview.all_levels.contains(&elem)).then_some(1);
+        if draft {
+            self.wall_preview.drafts.insert(elem);
+        }
+
         self.wall_preview.revision += 1;
         let revision = self.wall_preview.revision;
+        let salt = {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            (self.wall_preview.salt, only_level, draft).hash(&mut h);
+            h.finish()
+        };
 
-        // The pieces, off the editor's thread: the base's meshes and logic warped for each.
-        let (job_own, job_door) = (own.clone(), door.clone());
+        // The pieces kept, which a piece that comes out the same is taken from.
+        let known = self.wall_preview.pieces.iter().map(|(k, e)| (e.probe.clone(), k.clone())).collect::<Vec<_>>();
+        let cancel = Arc::new(AtomicBool::new(false));
+
+        // The pieces, off the editor's thread, each on a thread of the pool: each probed, and the base's meshes (and logic) warped for
+        // those no piece kept (or made before it) stands for.
+        let (job_own, job_door, job_cancel) = (own.clone(), door.clone(), cancel.clone());
         let job = super::jobs::Job::spawn("wall pieces", move || {
+            use rayon::prelude::*;
+
             wce_foundation::wce_prof!("tile.wall_pieces");
             let ground = |x: f64, z: f64| ground.height_at(x / u, z / u);
             let steps = StepFiles { up: up.as_deref(), down: down.as_deref() };
-            let mut made = vec![];
-            for (k, (plan, doors, ps)) in jobs.into_iter().enumerate() {
-                for (i, piece) in ps.into_iter().enumerate() {
-                    let key = if k == 0 {
-                        format!("wce_preview_{elem}_{revision}_{i}")
-                    } else {
-                        format!("wce_preview_{elem}_{revision}_{k}_{i}")
-                    };
-                    let warp = PieceWarp::new(&plan, profile, piece, &ground);
-                    let from = match (piece.base.and_then(|b| job_own.get(b)), &job_door) {
-                        (Some(b), _) => b,
-                        (None, Some(d)) if doors.contains(&i) => d,
-                        _ => &base,
-                    };
-
-                    match make_piece(from, &key, &warp, steps, true, only_level) {
-                        Ok(files) => made.push((key, piece, files)),
-                        Err(err) => wce_foundation::log::warn(format!("wall preview: piece {i}: {err}")),
-                    }
+            let stopped = || job_cancel.load(Ordering::Relaxed);
+            let tasks = jobs
+                .iter()
+                .enumerate()
+                .flat_map(|(k, (plan, doors, ps))| ps.iter().enumerate().map(move |(i, &piece)| (k, i, plan, doors, piece)))
+                .collect::<Vec<_>>();
+            // What a piece is made from: its own building, a door section, or the wall's base.
+            let from = |piece: &Piece, doors: &[usize], i: usize| -> (&str, &BuildingFiles) {
+                match (piece.base.and_then(|b| job_own.get(b).map(|f| (b, f.as_ref()))), &job_door) {
+                    (Some((b, f)), _) => (b, f),
+                    (None, Some(d)) if doors.contains(&i) => (profile.door, d.as_ref()),
+                    _ => (profile.key, base.as_ref()),
                 }
+            };
+
+            let probes = tasks
+                .par_iter()
+                .map(|&(_, i, plan, doors, piece)| {
+                    (!stopped())
+                        .then(|| Arc::new(piece_probe(&PieceWarp::new(plan, profile, piece, &ground), from(&piece, doors, i).0, salt)))
+                })
+                .collect::<Option<Vec<_>>>()?;
+
+            // Each piece's key: a kept one's (or one made earlier here) when it matches, else a new one to make.
+            let mut fresh: Vec<(Arc<PieceProbe>, String)> = vec![];
+            let mut keys = Vec::with_capacity(tasks.len());
+            for (&(k, i, ..), probe) in tasks.iter().zip(&probes) {
+                if let Some((_, key)) = known.iter().chain(&fresh).find(|(p, _)| p.matches(probe)) {
+                    keys.push((key.clone(), false));
+                    continue;
+                }
+
+                let key =
+                    if k == 0 { format!("wce_preview_{elem}_{revision}_{i}") } else { format!("wce_preview_{elem}_{revision}_{k}_{i}") };
+                fresh.push((probe.clone(), key.clone()));
+                keys.push((key, true));
             }
 
-            made
+            let made = tasks
+                .par_iter()
+                .zip(&keys)
+                .map(|(&(_, i, plan, doors, piece), (key, new))| {
+                    if !new {
+                        return Some(None);
+                    }
+
+                    if stopped() {
+                        return None;
+                    }
+
+                    // One call per piece made (the others were taken from those kept): `profile` counts them.
+                    wce_foundation::wce_prof!("tile.wall_piece_made");
+                    let warp = PieceWarp::new(plan, profile, piece, &ground);
+                    match make_piece_with(from(&piece, doors, i).1, key, &warp, steps, !draft, only_level, draft.then_some(1)) {
+                        Ok(files) => Some(Some(files)),
+                        Err(err) => {
+                            wce_foundation::log::warn(format!("wall preview: piece {i}: {err}"));
+                            Some(None)
+                        }
+                    }
+                })
+                .collect::<Option<Vec<_>>>()?;
+
+            // A piece that could not be made leaves out the others that were to take it.
+            let failed =
+                keys.iter().zip(&made).filter(|((_, new), f)| *new && f.is_none()).map(|((k, _), _)| k.clone()).collect::<HashSet<_>>();
+            Some(
+                tasks
+                    .iter()
+                    .zip(keys)
+                    .zip(probes)
+                    .zip(made)
+                    .filter(|(((_, (key, _)), _), _)| !failed.contains(key))
+                    .map(|(((t, (key, _)), probe), files)| MadePiece { key, piece: t.4, probe, files })
+                    .collect(),
+            )
         });
 
-        self.wall_preview.jobs.insert(elem, WallJob { job, signature, caps, own });
+        self.wall_preview.jobs.insert(elem, WallJob { job, signature, caps, own, draft, cancel });
     }
 
     /// The walls' pieces made off the editor's thread, put on the scene in place of the old ones.
@@ -740,7 +914,7 @@ impl Tile {
             .iter()
             .filter_map(|(&e, j)| match j.job.poll() {
                 super::jobs::Poll::Running => None,
-                super::jobs::Poll::Done(made) => Some((e, Some(made))),
+                super::jobs::Poll::Done(made) => Some((e, made)),
                 super::jobs::Poll::Failed => Some((e, None)),
             })
             .collect::<Vec<_>>();
@@ -751,12 +925,23 @@ impl Tile {
                 continue;
             };
 
+            // A kept piece it took was let go meanwhile (another wall's set dropped): made again, without it.
+            if made.iter().any(|m| {
+                m.files.is_none()
+                    && !self.wall_preview.pieces.contains_key(&m.key)
+                    && !made.iter().any(|n| n.key == m.key && n.files.is_some())
+            }) {
+                let now = Instant::now();
+                self.wall_preview.pending.insert(elem, now.checked_sub(PREVIEW_DELAY).unwrap_or(now));
+                continue;
+            }
+
             let before = self.wall_preview.shown_as.get(&elem).copied();
             for id in self.wall_preview.entities.remove(&elem).unwrap_or_default() {
                 scene.remove(id);
             }
 
-            self.show_wall_pieces(scene, elem, job.signature, made, &job.caps, &job.own);
+            self.show_wall_pieces(scene, elem, job.signature, made, &job.caps, &job.own, job.draft);
             if Some(job.signature) != before {
                 self.tech_wall_changed(elem);
             }
@@ -776,11 +961,11 @@ impl Tile {
         let ids = made
             .models
             .into_iter()
-            .map(|(world, model)| {
+            .map(|(world, model, lod)| {
                 let id = scene.add(
                     self.layer,
                     world,
-                    Payload::MeshInstance(MeshInstance { model: model.clone(), lod: true, ..Default::default() }),
+                    Payload::MeshInstance(MeshInstance { model: model.clone(), lod, ..Default::default() }),
                     source,
                 );
                 generated.push((id, world, model));
@@ -794,15 +979,18 @@ impl Tile {
         true
     }
 
-    /// A wall's pieces put on the scene, and kept by their signature: those made, and its caps as they are.
+    /// A wall's pieces put on the scene, and kept by their signature: those made (their files published, or a kept piece's taken), and
+    /// its caps as they are. A draft's pieces have their nearest level of detail alone: the renderer is not to pick one.
+    #[allow(clippy::too_many_arguments)] // What a job gave and how it was made; a struct for one call would only rename them.
     pub(super) fn show_wall_pieces(
         &mut self,
         scene: &mut RenderScene,
         elem: usize,
         signature: u64,
-        made: Vec<(String, wce_walls::pieces::Piece, BuildingFiles)>,
+        made: Vec<MadePiece>,
         caps: &[(String, wce_walls::pieces::Piece)],
         own: &HashMap<String, Arc<BuildingFiles>>,
+        draft: bool,
     ) {
         let u = self.unit();
         let source = self.source(super::item_of(elem));
@@ -810,24 +998,34 @@ impl Tile {
         let mut keys = vec![];
         let mut models = vec![];
         let mut buildings = vec![];
-        for (key, piece, files) in made {
+        for MadePiece { key, piece, probe, files } in made {
             let wt = WorldTransform {
                 position: Double3::new(piece.origin[0], piece.origin[1], piece.origin[2]),
                 rotation: euler_matrix(Double3::new(-piece.yaw, 0.0, 0.0)),
             };
             let world = matrix_of(&wt, u, Some(Double3::new(1.0 / u, 1.0 / u, 1.0 / u)));
-            for (path, bytes) in files.into_pack_files() {
-                let model = path.ends_with(".rigid_model_v2").then(|| path.clone());
-                wce_vfs::generated::put(&path, bytes);
-                if let Some(model) = model {
-                    ids.push(scene.add(
-                        self.layer,
-                        world,
-                        Payload::MeshInstance(MeshInstance { model: model.clone(), lod: true, ..Default::default() }),
-                        source,
-                    ));
-                    models.push((world, model));
+            if let Some(files) = files {
+                let mut paths = vec![];
+                for (path, bytes) in files.into_pack_files() {
+                    if path.ends_with(".rigid_model_v2") {
+                        paths.push(path.clone());
+                    }
+
+                    wce_vfs::generated::put(&path, bytes);
                 }
+
+                self.wall_preview.pieces.insert(key.clone(), PieceEntry { probe, models: paths });
+            }
+
+            let paths = self.wall_preview.pieces.get(&key).map(|e| e.models.clone()).unwrap_or_default();
+            for model in paths {
+                ids.push(scene.add(
+                    self.layer,
+                    world,
+                    Payload::MeshInstance(MeshInstance { model: model.clone(), lod: !draft, ..Default::default() }),
+                    source,
+                ));
+                models.push((world, model, !draft));
             }
 
             buildings.push((world, key.clone()));
@@ -852,12 +1050,12 @@ impl Tile {
                     Payload::MeshInstance(MeshInstance { model: model.clone(), lod: true, ..Default::default() }),
                     source,
                 ));
-                models.push((world, model));
+                models.push((world, model, true));
             }
         }
 
         // At its destruction level (collapse.rs): the models drawn are the entities', one for one.
-        let generated = ids.iter().zip(&models).map(|(&id, (world, model))| (id, *world, model.clone())).collect();
+        let generated = ids.iter().zip(&models).map(|(&id, (world, model, _))| (id, *world, model.clone())).collect();
         self.show_generated(scene, elem, generated);
         self.wall_preview.entities.insert(elem, ids);
         self.wall_preview.shown_as.insert(elem, signature);

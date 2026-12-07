@@ -713,6 +713,9 @@ pub struct TileTool {
 
     /// The selected river's profile and ramp (`river_ui.rs`).
     pub(crate) river_ui: crate::river_ui::RiverUi,
+
+    /// A drag held open by a script (`tile_hold_drag`): the edits made meanwhile are taken as a drag's (the walls' draft previews).
+    pub(crate) held_drag: bool,
     pub(crate) draft: Option<wce_tile_editor::tile_document::Draft>,
     pub(crate) making: Option<String>,
     pub(crate) create: crate::create_panel::CreateUi,
@@ -1197,6 +1200,7 @@ impl Default for TileTool {
             battle_ui: Default::default(),
             bspline_ui: Default::default(),
             river_ui: Default::default(),
+            held_drag: false,
             drawing: false,
             flip: None,
             flip_asked: false,
@@ -6289,7 +6293,7 @@ impl Tool for TileTool {
         // A drag under way (in the viewport or the river's profile): the rivers' terrain waits for its end.
         // The viewport's drags too (the gizmo's, a press on an item): the rivers' beds and shores were made again at every step of them
         // (14 ms a frame on western_city_a), not once at the release.
-        d.set_drag_open(self.gesture.is_some() || self.river_ui.dragging() || e.viewport.dragging());
+        d.set_drag_open(self.held_drag || self.gesture.is_some() || self.river_ui.dragging() || e.viewport.dragging());
         d.update_view(&mut e.scene, eye);
         self.feed_sight_units(e, id);
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");

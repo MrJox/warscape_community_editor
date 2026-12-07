@@ -1,0 +1,66 @@
+# Procedural walls while a point is dragged (docs/plans/procedural_walls.md, "Preview"): drafts (the nearest level of detail, no logic
+# file: the technology overlay has nothing to check) made as soon as the one before is done, the full pieces when the drag ends; and a
+# wall made again takes the pieces that came out the same (the stretch before a corner, when its end moves) instead of making them.
+# %TILE% is the kit tile terrain_rugged_hills_desert/1x1/aa.
+tile "%TILE%"
+frames 5
+add_polygon "WceWallSpline|roman_fort_straight|20,120;100,150;180,120;260,150"
+frames 2
+tile_edit selected Procedural true
+frames 400
+tile_wait_jobs
+frames 3
+wall_preview_stats 1 1
+tile_tech none
+tile_tech on platforms formation pipes
+tile_tech scope selected
+frames 5
+wall_tech_check 0 0 0
+
+# Five moves of a held drag: five drafts, no logic in them.
+tile_hold_drag on
+frames 2
+polygon_point move 2 182 116
+frames 2
+tile_wait_jobs
+frames 2
+polygon_point move 2 184 112
+frames 2
+tile_wait_jobs
+frames 2
+polygon_point move 2 186 108
+frames 2
+tile_wait_jobs
+frames 2
+polygon_point move 2 188 104
+frames 2
+tile_wait_jobs
+frames 2
+polygon_point move 2 190 100
+frames 2
+tile_wait_jobs
+frames 2
+wall_preview_stats 6 1
+wall_tech_check
+
+# Released: the full pieces, their logic with them.
+tile_hold_drag off
+frames 3
+tile_wait_jobs
+frames 3
+wall_preview_stats 7 1
+wall_tech_check 0 0 0
+
+# A corner, then the end moved: the pieces before the corner are taken as they were, and their logic is the overlay's still.
+wall_sharp 1 on
+frames 400
+tile_wait_jobs
+frames 3
+polygon_point move 3 262 152
+frames 400
+tile_wait_jobs
+frames 3
+wall_preview_stats 9 1
+wall_tech_check 0 0 0
+tile_tech none
+quit
