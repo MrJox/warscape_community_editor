@@ -128,6 +128,7 @@ if have "$DESERT"; then
     # procedural walls: their preview pieces made again only when what they are made from changes (asserts in the script)
     run_script tile_wall_preview_cache 1 "$DESERT"
     run_script tile_wall_tech 1 "$DESERT"
+    run_script tile_wall_drag 1 "$DESERT"
 fi
 
 # building technology overlays (tile_tech.txt): the kinds, the scope, the most destroyed state, the overlapping buildings; identical captures between two runs,

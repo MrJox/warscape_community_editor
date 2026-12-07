@@ -834,6 +834,28 @@ impl<K: Kind> Stack<K> {
         }
     }
 
+    /// [`Stack::apply`], and the rectangle (x0, y0, x1, y1, the ends past) of the samples it changed, none when none did: a layer's
+    /// [`Layer::extent`] is by its blocks, and what follows the ground (the walls near it, laid again) asked for far more than moved
+    /// (user 2026-12-07: a kit wall dragged laid again every wall 250 m around it).
+    pub fn apply_changed(&self, field: &mut K::Field, rect: [u32; 4]) -> Option<[u32; 4]> {
+        let (mut out, mut was) = (vec![K::Sample::default(); K::CHANNELS], vec![K::Sample::default(); K::CHANNELS]);
+        let mut bounds: Option<[u32; 4]> = None;
+        for y in rect[1]..rect[3].min(self.h) {
+            for x in rect[0]..rect[2].min(self.w) {
+                self.compose(x, y, self.layers.len(), &mut out);
+                K::read(field, x, y, &mut was);
+                if K::same(&out, &was) {
+                    continue;
+                }
+
+                K::write(field, x, y, &out);
+                bounds = Some(bounds.map_or([x, y, x + 1, y + 1], |b| [b[0].min(x), b[1].min(y), b[2].max(x + 1), b[3].max(y + 1)]));
+            }
+        }
+
+        bounds
+    }
+
     /// Writes the composite into the whole field.
     pub fn apply_all(&self, field: &mut K::Field) {
         self.apply(field, [0, 0, self.w, self.h]);
@@ -1683,6 +1705,19 @@ mod tests {
         field.begin_edit().unwrap();
         field.set_metres(x, y, metres).unwrap();
         field.end_edit();
+    }
+
+    #[test]
+    fn apply_changed_gives_the_samples_that_moved_not_the_layers_blocks() {
+        let (mut f, mut s) = stack();
+        let id = s.add(1, "wall", "");
+        s.put(id, 2, 1, &[5.0]);
+        let whole = s.layers[0].extent().expect("a block");
+        assert_eq!(s.apply_changed(&mut f, whole), Some([2, 1, 3, 2]));
+        assert_eq!(f.metres(2, 1), 105.0);
+
+        // Written again the same: nothing moved.
+        assert_eq!(s.apply_changed(&mut f, whole), None);
     }
 
     #[test]

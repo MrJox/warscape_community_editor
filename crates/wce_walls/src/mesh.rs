@@ -19,7 +19,7 @@ use crate::warp::{Cuts, Warp, turn3};
 ///
 /// The file doesn't read or doesn't write back, or a mesh gets more vertices than its 16-bit indices can reach.
 pub fn warp_mesh(bytes: &[u8], warp: &dyn Warp, cuts: &Cuts) -> Result<Vec<u8>, String> {
-    warp_mesh_with(bytes, warp, cuts, &[], None, &[])
+    warp_mesh_with(bytes, warp, cuts, &[], None, &[], None)
 }
 
 /// Another building's part brought into a piece's mesh (a step section): the triangles of its mesh over `x` of its frame (and inside
@@ -48,7 +48,8 @@ pub fn splice_holds(c: [f32; 3], x: (f32, f32), zy: Option<((f32, f32), (f32, f3
 }
 
 /// [`warp_mesh`] with step sections: the base's triangles over the `drop` x ranges (of its frame, and inside `drop_zy` when given) left
-/// out, the splices' blocks added to each level of detail (the part's level of the same number, or its last).
+/// out, the splices' blocks added to each level of detail (the part's level of the same number, or its last). With `lods`, only that
+/// many levels of detail are kept (a draft: the nearest alone).
 ///
 /// # Errors
 ///
@@ -60,8 +61,13 @@ pub fn warp_mesh_with(
     drop: &[(f32, f32)],
     drop_zy: Option<((f32, f32), (f32, f32))>,
     splices: &[MeshSplice],
+    lods: Option<usize>,
 ) -> Result<Vec<u8>, String> {
     let mut model = decode(bytes)?;
+    if let Some(n) = lods {
+        model.lods_mut().truncate(n.max(1));
+    }
+
     let in_box = |c: [f32; 3]| drop_zy.is_none_or(|((z0, z1), (y0, y1))| c[2] >= z0 && c[2] <= z1 && c[1] >= y0 && c[1] <= y1);
     let kept = |c: [f32; 3]| !(in_box(c) && drop.iter().any(|&(a, b)| c[0] > a && c[0] < b));
     for lod in model.lods_mut() {
@@ -173,7 +179,6 @@ fn warp_block(
     let mut jacobians = std::collections::HashMap::new();
     for v in mesh.vertices_mut() {
         let p = [v.position().x + pivot[0], v.position().y + pivot[1], v.position().z + pivot[2]];
-        let a = warp.yaw(p);
         let q = warp.point(p);
         let jacobian = *jacobians.entry(p.map(f32::to_bits)).or_insert_with(|| jacobian(warp, p, q));
         let pos = v.position_mut();
@@ -188,6 +193,8 @@ fn warp_block(
             mapped(v.tangent_mut(), &j);
             mapped(v.bitangent_mut(), &j);
         } else {
+            // Only where the warp folds there (rare): the turn alone.
+            let a = warp.yaw(p);
             turned(v.normal_mut(), a);
             turned(v.tangent_mut(), a);
             turned(v.bitangent_mut(), a);
@@ -346,37 +353,60 @@ fn clip_by(polygon: &[Vertex], side: impl Fn(&Vertex) -> f32) -> Vec<Vertex> {
 
 /// The vertices the triangles use, each once (the cuts make a copy of a vertex per slab; the triangles that were cut leave theirs unused).
 fn compact(vertices: &[Vertex], indices: &[u16]) -> (Vec<Vertex>, Vec<u16>) {
+    // Every word of a vertex: position, normal, tangent, bitangent, colour and weights (4 each), both uvs (2 each), the bone indices (4).
     let key = |v: &Vertex| {
-        let mut k = Vec::with_capacity(24);
-        for x in [
+        let mut k = [0u32; 32];
+        let words = [
             v.position().as_slice(),
             v.normal().as_slice(),
             v.tangent().as_slice(),
             v.bitangent().as_slice(),
             v.color().as_slice(),
             v.weights().as_slice(),
-        ] {
-            k.extend(x.iter().map(|f| f.to_bits()));
+            v.texture_coordinate().as_slice(),
+            v.texture_coordinate2().as_slice(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|f| f.to_bits())
+        .chain(v.bone_indices().iter().map(|&b| u32::from(b)));
+        for (slot, w) in k.iter_mut().zip(words) {
+            *slot = w;
         }
 
-        k.extend(v.texture_coordinate().iter().chain(v.texture_coordinate2().iter()).map(|f| f.to_bits()));
-        k.extend(v.bone_indices().iter().map(|&b| u32::from(b)));
         k
     };
 
-    let mut seen = std::collections::HashMap::new();
+    // Each vertex's key made once (the indices name most vertices several times), hashed by a multiply per word (`Key`): with a key per
+    // index under SipHash this was most of a piece's cutting.
+    let mut seen: wce_foundation::id_hash::IdMap<Key, u16> = Default::default();
+    let mut memo: Vec<Option<u16>> = vec![None; vertices.len()];
     let mut out = vec![];
     let new = indices
         .iter()
         .map(|&i| {
-            let v = &vertices[i as usize];
-            *seen.entry(key(v)).or_insert_with(|| {
-                out.push(v.clone());
-                (out.len() - 1) as u16
+            *memo[i as usize].get_or_insert_with(|| {
+                let v = &vertices[i as usize];
+                *seen.entry(Key(key(v))).or_insert_with(|| {
+                    out.push(v.clone());
+                    (out.len() - 1) as u16
+                })
             })
         })
         .collect();
     (out, new)
+}
+
+/// A vertex's words (`compact`), hashed one word at a time.
+#[derive(PartialEq, Eq)]
+struct Key([u32; 32]);
+
+impl std::hash::Hash for Key {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        for &w in &self.0 {
+            state.write_u32(w);
+        }
+    }
 }
 
 /// The part of a polygon on one side of the plane x = `at` (`keep_above`: x >= at).

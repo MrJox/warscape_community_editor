@@ -2,7 +2,8 @@
 
 Entry commands: `tiles [words]` (the browser's rows), `tile_entry` (log the entry), `assert_entry <field> <value>`, `assert_tiles <n>
 [words]`; test helpers `gizmo_drag <x|y|z> <pixels>` and `cam_info`. Extra commands: `tile_mode`, `brush`, `grab_to x z`, `tile_click`,
-`tile_click_ground`, `tile_drag_point`, `draw_polygon`, `tile_diagnostics` and the tests `assert_instances`, `assert_type_count`,
+`tile_click_ground`, `tile_drag_point`, `tile_hold_drag on|off` (a drag held open: the edits made meanwhile are a drag's, the walls'
+previews drafts until it ends), `draw_polygon`, `tile_diagnostics` and the tests `assert_instances`, `assert_type_count`,
 `assert_world`, `assert_world_xz`, `assert_height`, `mark_height` / `assert_height_delta`, `assert_selected_type`, `assert_at_cursor`,
 `assert_mode`, `assert_grabbing`, `assert_file_exists`. `mouse move|click|drag|wheel|off x y` (pixels or `50%` of the viewport image)
 drives the same ImGui events as the real mouse; in fixed-step runs the real mouse is ignored. `where [x y | on | off]` prints the

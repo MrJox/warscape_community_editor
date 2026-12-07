@@ -1035,14 +1035,17 @@ pub fn wall_level(plan: &Plan, s: f64) -> f64 {
 /// sections, the lower one's top; elsewhere the run's level.
 fn level_at(runs: &[Run], steps: &[Step], s: f64) -> f64 {
     let chains = steps.iter().map(|st| st.chain).max().map_or(0, |c| c + 1);
+    // Every point of every piece asks for its level (several times, `PieceWarp`): the chains are walked in place, not collected.
     for c in 0..chains {
-        let chain = steps.iter().filter(|st| st.chain == c).collect::<Vec<_>>();
-        let (Some(first), Some(last)) = (chain.first(), chain.last()) else { continue };
+        let mut chain = steps.iter().filter(|st| st.chain == c);
+        let Some(first) = chain.next() else { continue };
+        let last = chain.next_back().unwrap_or(first);
+        let mut chain = steps.iter().filter(|st| st.chain == c);
         if s < first.s.0 || s > last.s.1 {
             continue;
         }
 
-        if let Some(st) = chain.iter().find(|st| s >= st.s.0 && s <= st.s.1) {
+        if let Some(st) = chain.find(|st| s >= st.s.0 && s <= st.s.1) {
             // A whole step piece stands on the lower level and climbs by itself.
             if st.whole {
                 return st.from.min(st.to);
@@ -1051,7 +1054,7 @@ fn level_at(runs: &[Run], steps: &[Step], s: f64) -> f64 {
             return st.from + (st.to - st.from) * (s - st.s.0) / (st.s.1 - st.s.0).max(1e-9);
         }
 
-        return chain.iter().rev().find(|st| st.s.1 < s).map_or(first.from, |st| st.to);
+        return steps.iter().rfind(|st| st.chain == c && st.s.1 < s).map_or(first.from, |st| st.to);
     }
 
     // Between steps, the level the last one before left (else the first one after starts from): a step is placed where the runs allow,

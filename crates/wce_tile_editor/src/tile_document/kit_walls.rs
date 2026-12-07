@@ -232,7 +232,9 @@ impl Tile {
 
             h.finish()
         };
+        // A draft's while dragged, if it changed and has stretches to make (its game pieces alone are shown at once, as they are).
         let signature = self.levels_mark(elem, signature);
+        let signature = if plans.is_empty() { signature } else { self.draft_mark(signature, before) };
 
         // Its lines (`wall_overlay`) drawn through the pieces as laid now.
         self.wall_preview.kit_layouts.insert(elem, layout);
@@ -263,7 +265,7 @@ impl Tile {
                     }
                 }
 
-                self.show_wall_pieces(scene, elem, signature, vec![], &placed, &own);
+                self.show_wall_pieces(scene, elem, signature, vec![], &placed, &own, false);
             }
 
             if Some(signature) != before {
@@ -643,15 +645,14 @@ impl Tile {
             changed = Some(changed.map_or(r, |c| [c[0].min(r[0]), c[1].min(r[1]), c[2].max(r[2]), c[3].max(r[3])]));
         }
 
-        if let Some(r) = changed {
-            height.apply(hf, r);
-        }
-
+        // Only where the heights moved is the ground changed (the layer's blocks reach far past what one dragged point moves).
+        let moved = changed.and_then(|r| height.apply_changed(hf, r));
         height.remember();
         p.height_dirty = true;
-        match changed {
-            Some(r) => self.layers_written((r[0], r[1], r[2], r[3])),
-            None => self.layers_shown = true,
+        match (changed, moved) {
+            (Some(_), Some(r)) => self.layers_written((r[0], r[1], r[2], r[3])),
+            (Some(_), None) => {}
+            (None, _) => self.layers_shown = true,
         }
         if cut.max(fill) > MOVED_WARN_M {
             let u = self.unit();
