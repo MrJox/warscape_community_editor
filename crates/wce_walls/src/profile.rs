@@ -24,6 +24,10 @@ pub struct Profile {
     /// The footprint across the wall (z), the outer side first.
     pub depth: (f64, f64),
 
+    /// How far from the line (z, either side) the walkable platforms reach: 15 m, the walkway (z 0.5..9); 8 m, the walkway and its bank
+    /// (to z 11). None: the footprint's. A bend tighter than this folds the platforms over one another ([`Profile::fold_radius`]).
+    pub reach: Option<f64>,
+
     /// The most one stair rises, and its length along the wall at its own slope (8 m: one stair of the step piece, 2.5 over 3; 15 m: the
     /// stepped bastion's wooden stair, 10 over 12). A step of a smaller rise uses the start of the stair, at its own slope and size (cut,
     /// never squashed); larger rises chain stairs.
@@ -96,9 +100,11 @@ impl Profile {
         self.x.1 - self.x.0
     }
 
-    /// How tightly the wall's line may bend before the wall folds over itself: as far as its footprint reaches from the line.
+    /// How tightly the wall's line may bend before the wall folds over itself: as far as its platforms reach from the line (user
+    /// 2026-12-06: the whole footprint, 16 for the 15 m walls, made 26 of gondorianfieldcity's rounded turns corners; the platforms, 9,
+    /// are what overlap), else as far as its footprint does.
     pub fn fold_radius(&self) -> f64 {
-        self.depth.0.abs().max(self.depth.1.abs())
+        self.reach.unwrap_or_else(|| self.depth.0.abs().max(self.depth.1.abs()))
     }
 }
 
@@ -129,6 +135,7 @@ struct Params {
     walkway: Option<f64>,
     outer_face: Option<f64>,
     depth: Option<(f64, f64)>,
+    reach: Option<f64>,
     step_rise: Option<f64>,
     step_run: Option<f64>,
     step_gap: Option<f64>,
@@ -190,6 +197,7 @@ impl Params {
             walkway,
             outer_face,
             depth,
+            reach,
             step_rise,
             step_run,
             step_gap,
@@ -264,6 +272,7 @@ pub fn parse_with(vanilla: &str, extras: &[wce_tile::user_files::Extra]) -> Resu
             walkway: need!(walkway),
             outer_face: need!(outer_face),
             depth: need!(depth),
+            reach: p.reach.or(f.reach),
             step_rise: need!(step_rise),
             step_run: need!(step_run),
             step_gap: need!(step_gap),

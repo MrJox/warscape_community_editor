@@ -15,6 +15,7 @@
 #   walkway       the walkway's height over the piece's ground
 #   outer_face    the outer face's line (z), where ladders and towers meet the wall
 #   depth         the footprint across the wall (z), the outer side first
+#   reach         optional: how far from the line (z, either side) the platforms reach; a bend tighter than this is a corner (none: depth)
 #   step_rise, step_run   the most one stair rises, and its length along the wall
 #   step_gap      between two chained step sections, flat
 #   max_slope     the steepest the wall itself may slope over a step (rise per unit along it)
@@ -41,6 +42,7 @@ x = [0.0, 20.0]
 walkway = 8.0
 outer_face = -2.5
 depth = [-3.0, 12.0]
+reach = 11.0
 step_rise = 2.5
 step_run = 3.0
 step_gap = 2.0
@@ -63,6 +65,7 @@ x = [-10.0, 10.0]
 walkway = 15.0
 outer_face = 0.0
 depth = [-6.0, 16.0]
+reach = 9.0
 step_rise = 10.0
 step_run = 12.0
 step_gap = 4.0

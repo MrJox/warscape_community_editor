@@ -489,6 +489,74 @@ pub(super) fn merge_platforms(d: &mut Destruct) {
     d.set_platforms(kept);
 }
 
+/// How far (scene units) a corner may lie off the line through its two neighbours and still go in [`simplify_platforms`].
+pub(super) const STRAIGHT: f32 = 5e-3;
+
+/// A level's platforms (every piece's) without the corners they only pass straight through. Merging leaves such corners where the
+/// smaller platforms met: the gondorean walls' curved strips had 8 corners across the walkway, 4 of them in a straight line (user
+/// 2026-12-06, gondorianfieldcity: units stuck on the walkway; the game's own platforms have at most 6). Two neighbours then shared a
+/// chain of edges, and the game links one shared edge per pair of platforms, corner for corner (docs/re/platforms_and_bridges.md,
+/// "5. Platform ↔ platform"): units crossed through one part of the boundary only. A corner goes when every platform that has it passes
+/// straight through it ([`STRAIGHT`]) between the same two neighbours, and at least two have it: one shared edge is left between
+/// them, the same in both. A corner of one platform alone stays (a joint's corners: the next building's platforms link to them), and
+/// so does one where a third platform has a corner of its own. Nothing else changes: the platforms, their order and their lines.
+pub(super) fn simplify_platforms(platforms: &mut [Platform]) {
+    let mut outlines = platforms.iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
+    let off_line = |a: [f32; 3], p: [f32; 3], b: [f32; 3]| {
+        let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+        if len2 < 1e-12 {
+            return f32::MAX;
+        }
+
+        let t = ((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1] + (p[2] - a[2]) * d[2]) / len2;
+        if !(0.0..=1.0).contains(&t) {
+            return f32::MAX;
+        }
+
+        let q = [a[0] + d[0] * t - p[0], a[1] + d[1] * t - p[1], a[2] + d[2] * t - p[2]];
+        (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt()
+    };
+
+    // One corner at a time, until none goes: dropping one makes its neighbours' lines new.
+    loop {
+        let mut uses: Vec<([f32; 3], Vec<(usize, usize)>)> = vec![];
+        for (i, o) in outlines.iter().enumerate() {
+            for (k, &p) in o.iter().enumerate() {
+                match uses.iter_mut().find(|(q, _)| *q == p) {
+                    Some((_, at)) => at.push((i, k)),
+                    None => uses.push((p, vec![(i, k)])),
+                }
+            }
+        }
+
+        let neighbours = |i: usize, k: usize| {
+            let o = &outlines[i];
+            (o[(k + o.len() - 1) % o.len()], o[(k + 1) % o.len()])
+        };
+        let goes = uses.iter().find(|(p, at)| {
+            let (a, b) = neighbours(at[0].0, at[0].1);
+            at.len() >= 2
+                && at.iter().all(|&(i, k)| {
+                    let (u, v) = neighbours(i, k);
+                    outlines[i].len() > 3 && ((u, v) == (a, b) || (u, v) == (b, a)) && off_line(u, *p, v) <= STRAIGHT
+                })
+        });
+        let Some((_, at)) = goes else { break };
+        let mut at = at.clone();
+        at.sort_by_key(|&(_, k)| std::cmp::Reverse(k));
+        for (i, k) in at {
+            outlines[i].remove(k);
+        }
+    }
+
+    for (p, o) in platforms.iter_mut().zip(outlines) {
+        if o.len() != p.vertices().outline().len() {
+            set_outline(p.vertices_mut(), o);
+        }
+    }
+}
+
 /// Two platforms' outline as one, when they lie in one plane, share one run of edges (each the other way round) and the result is convex.
 pub(super) fn merged_outline(a: &[[f32; 3]], b: &[[f32; 3]]) -> Option<Vec<[f32; 3]>> {
     const NEAR: f32 = 1e-3;
@@ -529,15 +597,25 @@ pub(super) fn merged_outline(a: &[[f32; 3]], b: &[[f32; 3]]) -> Option<Vec<[f32;
         return None;
     }
 
-    // Convex, either way round, with corners in a straight line allowed; going round once.
+    // Convex, either way round, with corners in a straight line allowed; going round once. An outline that turns back on itself has a
+    // sine of 0 there too, as a straight corner: it is a spike over its neighbours (user 2026-12-06, gondorianfieldcity: a platform
+    // folded back along a corner's face lay over two others), not convex.
+    // A hairpin turning the same way as the other corners passes the signs: the turns must add up to one turn.
+    let mut back = false;
+    let mut total = 0.0f32;
     let turns = (0..out.len())
         .map(|i| {
             let (p, q, r) = (out[(i + out.len() - 1) % out.len()], out[i], out[(i + 1) % out.len()]);
             let (u, v) = ([q[0] - p[0], q[2] - p[2]], [r[0] - q[0], r[2] - q[2]]);
-            (u[0] * v[1] - u[1] * v[0]) / (u[0].hypot(u[1]) * v[0].hypot(v[1])).max(1e-9)
+            let (cross, dot) = (u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]);
+            let sine = cross / (u[0].hypot(u[1]) * v[0].hypot(v[1])).max(1e-9);
+            back |= dot < 0.0 && sine.abs() <= CONVEX;
+            total += cross.atan2(dot);
+            sine
         })
         .collect::<Vec<_>>();
-    let convex = turns.iter().all(|&t| t <= CONVEX) || turns.iter().all(|&t| t >= -CONVEX);
+    let once = (total.abs() - std::f32::consts::TAU).abs() < 0.1;
+    let convex = !back && once && (turns.iter().all(|&t| t <= CONVEX) || turns.iter().all(|&t| t >= -CONVEX));
     convex.then_some(out)
 }
 

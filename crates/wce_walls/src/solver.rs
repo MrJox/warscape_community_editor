@@ -247,10 +247,12 @@ type Straight = (f64, f64, [f64; 2], [f64; 2]);
 
 /// The centre line made straight where a game's piece joins it: over each tower or bastion (the line through its start along the
 /// direction there, so its far end meets the next piece exactly), and at an attached end (the line leaves along the building's axis,
-/// the normal of the face it meets: the joint is straight, as every joint of the game's walls). Around each, the line blends back into
-/// the spline (the straight line's continuation, weighted by a smoothstep, so place and direction are continuous) over a base's length
-/// at most, half the way to the next such stretch at most, and within its section (not across a corner). The samples' directions, outer
-/// feet and ground follow; the runs and steps are kept (the line moves a fraction of a unit).
+/// the normal of the face it meets: the joint is straight, as every joint of the game's walls). Around each, the line goes back into the
+/// spline along a cubic Hermite from the stretch's end to the spline's point and direction further on (place and direction continuous),
+/// a base's length, longer while it would bend tighter than the wall's fold radius (user 2026-12-06, gondorianfieldcity's wall 15: it left
+/// its tower 44 degrees off the tower's axis, and the old blend, the straight line's continuation weighted by a smoothstep over a piece,
+/// bent with a radius of 5; the walkway folded over itself), never past half the way to the next such stretch nor its section (not
+/// across a corner). The samples' directions, outer feet and ground follow; the runs and steps are kept.
 fn straighten(plan: &mut Plan, profile: &Profile, ground: &dyn Fn(f64, f64) -> f64) {
     let n = plan.samples.len();
     if n < 2 {
@@ -290,14 +292,12 @@ fn straighten(plan: &mut Plan, profile: &Profile, ground: &dyn Fn(f64, f64) -> f
     fixed.sort_by(|a, b| a.0.total_cmp(&b.0));
     let sections = crate::pieces::sections(plan);
     let section_of = |s: f64| sections.iter().copied().find(|&(a, b)| s >= a - 1e-9 && s <= b + 1e-9).unwrap_or((0.0, plan.length));
-    let smooth = |t: f64| {
-        let t = t.clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-
     let on = |f: &Straight, s: f64| [f.2[0] + f.3[0] * (s - f.0), f.2[1] + f.3[1] * (s - f.0)];
+    let plan_length = plan.length;
     let old = plan.samples.clone();
     let mut straight = vec![false; n];
+    // Each stretch's curves, worked out once (by the stretch, the side and the section).
+    let mut blends: std::collections::HashMap<(usize, bool, u64, u64), Option<Blend>> = std::collections::HashMap::new();
     for (i, sm) in plan.samples.iter_mut().enumerate() {
         let s = old[i].s;
         if let Some(f) = fixed.iter().find(|f| s >= f.0 - 1e-9 && s <= f.1 + 1e-9) {
@@ -308,30 +308,71 @@ fn straighten(plan: &mut Plan, profile: &Profile, ground: &dyn Fn(f64, f64) -> f
         }
 
         let (a, b) = section_of(s);
-        let c = old[i].centre;
-        let mut pull = [0.0, 0.0];
 
-        // The stretch before: its line going on.
-        if let Some(f) = fixed.iter().rev().find(|f| f.1 <= s && f.1 >= a - 1e-9) {
-            let next = fixed.iter().find(|g| g.0 > f.1 + 1e-9).map_or(b, |g| g.0.min(b));
-            let reach = len.min((next - f.1) / 2.0).min(b - f.1);
-            if reach > 1e-6 && s - f.1 < reach {
-                let (w, p) = (1.0 - smooth((s - f.1) / reach), on(f, s));
-                pull = [pull[0] + w * (p[0] - c[0]), pull[1] + w * (p[1] - c[1])];
+        // The stretch before: from its end, along its line, a curve into the spline.
+        if let Some((fi, f)) = fixed.iter().enumerate().rev().find(|(_, f)| f.1 <= s && f.1 >= a - 1e-9) {
+            // Half the way to the next stretch (its own curve takes the other half), else to the section's end; two samples short of a
+            // corner (its own sample has the direction across it, half of each arm's).
+            let next = fixed.iter().find(|g| g.0 > f.1 + 1e-9 && g.0 <= b + 1e-9).map(|g| g.0);
+            let end = b - if b < plan_length { 2.0 * STEP } else { 0.0 };
+            let room = next.map_or(end - f.1, |g| ((g - f.1) / 2.0).min(end - f.1));
+            let corner = (next.is_none() && b < plan_length).then_some(b);
+            let c = *blends
+                .entry((fi, true, a.to_bits(), b.to_bits()))
+                .or_insert_with(|| blend(&old, (on(f, f.1), f.3), f.1, 1.0, len, room, corner, profile.fold_radius()));
+            if let Some(c) = c
+                && s - f.1 < c.l
+            {
+                sm.centre = match c.arrive {
+                    // Curving to the straight run into the corner, then along it.
+                    Some((pc, v)) => {
+                        let (curve, left) = (c.l - INTO_CORNER, f.1 + c.l - s);
+                        if left <= INTO_CORNER {
+                            [pc[0] - v[0] * left, pc[1] - v[1] * left]
+                        } else {
+                            let q = [pc[0] - v[0] * INTO_CORNER, pc[1] - v[1] * INTO_CORNER];
+                            hermite_by_length(on(f, f.1), f.3, q, v, c.k, (s - f.1) / curve)
+                        }
+                    }
+                    None => {
+                        let (p1, d1) = sample_at_s(&old, f.1 + c.l);
+                        hermite_by_length(on(f, f.1), f.3, p1, d1, c.k, (s - f.1) / c.l)
+                    }
+                };
+                continue;
             }
         }
 
-        // The stretch after: its line coming back.
-        if let Some(g) = fixed.iter().find(|g| g.0 >= s && g.0 <= b + 1e-9) {
-            let prev = fixed.iter().rev().find(|f| f.1 < g.0 - 1e-9).map_or(a, |f| f.1.max(a));
-            let reach = len.min((g.0 - prev) / 2.0).min(g.0 - a);
-            if reach > 1e-6 && g.0 - s < reach {
-                let (w, p) = (1.0 - smooth((g.0 - s) / reach), on(g, s));
-                pull = [pull[0] + w * (p[0] - c[0]), pull[1] + w * (p[1] - c[1])];
+        // The stretch after: a curve out of the spline onto its line, reaching it at its start.
+        if let Some((gi, g)) = fixed.iter().enumerate().find(|(_, g)| g.0 >= s && g.0 <= b + 1e-9) {
+            let prev = fixed.iter().rev().find(|f| f.1 < g.0 - 1e-9 && f.1 >= a - 1e-9).map(|f| f.1);
+            let start = a + if a > 0.0 { 2.0 * STEP } else { 0.0 };
+            let room = prev.map_or(g.0 - start, |f| ((g.0 - f) / 2.0).min(g.0 - start));
+            let corner = (prev.is_none() && a > 0.0).then_some(a);
+            let c = *blends
+                .entry((gi, false, a.to_bits(), b.to_bits()))
+                .or_insert_with(|| blend(&old, (g.2, g.3), g.0, -1.0, len, room, corner, profile.fold_radius()));
+            if let Some(c) = c
+                && g.0 - s < c.l
+            {
+                sm.centre = match c.arrive {
+                    // Along the straight run out of the corner, then curving onto the stretch.
+                    Some((pc, v)) => {
+                        let (curve, gone) = (c.l - INTO_CORNER, s - (g.0 - c.l));
+                        if gone <= INTO_CORNER {
+                            [pc[0] + v[0] * gone, pc[1] + v[1] * gone]
+                        } else {
+                            let q = [pc[0] + v[0] * INTO_CORNER, pc[1] + v[1] * INTO_CORNER];
+                            hermite_by_length(q, v, g.2, g.3, c.k, (gone - INTO_CORNER) / curve)
+                        }
+                    }
+                    None => {
+                        let (p0, d0) = sample_at_s(&old, g.0 - c.l);
+                        hermite_by_length(p0, d0, g.2, g.3, c.k, 1.0 - (g.0 - s) / c.l)
+                    }
+                };
             }
         }
-
-        sm.centre = [c[0] + pull[0], c[1] + pull[1]];
     }
 
     let centres = plan.samples.iter().map(|sm| sm.centre).collect::<Vec<_>>();
@@ -344,6 +385,167 @@ fn straighten(plan: &mut Plan, profile: &Profile, ground: &dyn Fn(f64, f64) -> f
         let z_axis = [-sm.dir[1], sm.dir[0]];
         sm.foot = [sm.centre[0] + z_axis[0] * profile.outer_face, sm.centre[1] + z_axis[1] * profile.outer_face];
         sm.ground = ground(sm.foot[0], sm.foot[1]);
+    }
+}
+
+/// A cubic Hermite from `p0` leaving along `d0` to `p1` arriving along `d1` (unit directions, the chord times `k` long), at `t` in 0..1.
+fn hermite(p0: [f64; 2], d0: [f64; 2], p1: [f64; 2], d1: [f64; 2], k: [f64; 2], t: f64) -> [f64; 2] {
+    let chord = (p1[0] - p0[0]).hypot(p1[1] - p0[1]);
+    let (t2, t3) = (t * t, t * t * t);
+    let (h00, h10, h01, h11) = (2.0 * t3 - 3.0 * t2 + 1.0, t3 - 2.0 * t2 + t, -2.0 * t3 + 3.0 * t2, t3 - t2);
+    [0, 1].map(|i| h00 * p0[i] + h10 * chord * k[0] * d0[i] + h01 * p1[i] + h11 * chord * k[1] * d1[i])
+}
+
+/// The point of that Hermite a fraction `u` of the way along it by length (its parameter is not: with unequal tangents the curve runs
+/// faster at one end, and samples placed by the parameter bunched up there, their distances along the wall no longer where they are).
+fn hermite_by_length(p0: [f64; 2], d0: [f64; 2], p1: [f64; 2], d1: [f64; 2], k: [f64; 2], u: f64) -> [f64; 2] {
+    const N: u32 = 128;
+    let pts = (0..=N).map(|i| hermite(p0, d0, p1, d1, k, f64::from(i) / f64::from(N))).collect::<Vec<_>>();
+    let mut cum = vec![0.0];
+    for w in pts.windows(2) {
+        cum.push(cum.last().unwrap_or(&0.0) + (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]));
+    }
+
+    let target = u.clamp(0.0, 1.0) * cum[N as usize];
+    let j = cum.partition_point(|&c| c < target).clamp(1, N as usize);
+    let f = ((target - cum[j - 1]) / (cum[j] - cum[j - 1]).max(1e-12)).clamp(0.0, 1.0);
+    hermite(p0, d0, p1, d1, k, (f64::from(j as u32 - 1) + f) / f64::from(N))
+}
+
+/// The curve from a straight stretch back into the spline: its length along the wall and its Hermite's tangent lengths (times the chord).
+#[derive(Clone, Copy, Debug)]
+struct Blend {
+    l: f64,
+    k: [f64; 2],
+
+    /// Where the curve ends on a corner (it ran out of room before it): the corner's point (where the other arm's line reaches it) and the
+    /// direction the curve meets it along, the spline's own being too sharp a turn for the room; the mitre turns the rest. The last
+    /// [`INTO_CORNER`] runs straight along it, so the mitre measures that direction (`pieces::end_spans`: a unit or two in).
+    arrive: Option<([f64; 2], [f64; 2])>,
+}
+
+/// The straight run a curve ending on a corner ends with (`Blend::arrive`).
+const INTO_CORNER: f64 = 2.0;
+
+/// The centre line's point and direction at distance `s` along it (between the samples).
+fn sample_at_s(samples: &[Sample], s: f64) -> ([f64; 2], [f64; 2]) {
+    let i = samples.partition_point(|sm| sm.s < s).clamp(1, samples.len() - 1);
+    let (a, b) = (&samples[i - 1], &samples[i]);
+    let t = ((s - a.s) / (b.s - a.s).max(1e-12)).clamp(0.0, 1.0);
+    let lerp2 = |p: [f64; 2], q: [f64; 2]| [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+    let d = lerp2(a.dir, b.dir);
+    let l = d[0].hypot(d[1]).max(1e-12);
+    (lerp2(a.centre, b.centre), [d[0] / l, d[1] / l])
+}
+
+/// The tightest radius of a line through these points (the circle through each three in a row).
+fn min_radius(pts: &[[f64; 2]]) -> f64 {
+    let d = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
+    pts.windows(3)
+        .map(|w| {
+            let (a, b, c) = (w[0], w[1], w[2]);
+            let cross = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs();
+            if cross < 1e-12 { f64::INFINITY } else { d(a, b) * d(b, c) * d(a, c) / (2.0 * cross) }
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// The curve between a straight stretch and the spline (`straighten`): a piece's length (`len`), longer by quarters while it bends tighter
+/// than `fold_radius`, never past `room`; at each length the tangents' lengths that make its tightest bend the widest (both the chord's
+/// is not the gentlest Hermite between two fixed ends: gondorianfieldcity's wall_id 24 turned 46 degrees in the 26 units before a corner
+/// with a radius of 8, the walkway reaching 9). `None` without room. `end` is the stretch's end (its point and direction) at `s0`;
+/// `way` 1 for the curve after it, -1 for the curve before.
+fn blend(
+    samples: &[Sample],
+    end: ([f64; 2], [f64; 2]),
+    s0: f64,
+    way: f64,
+    len: f64,
+    room: f64,
+    corner: Option<f64>,
+    fold_radius: f64,
+) -> Option<Blend> {
+    if room <= 1e-6 {
+        return None;
+    }
+
+    const SCALES: [f64; 9] = [0.3, 0.45, 0.6, 0.75, 0.9, 1.05, 1.2, 1.35, 1.5];
+    // The widest tightest bend of the curve to `p` along `d` (the spline's end of it), over the tangents' lengths.
+    let best = |p: [f64; 2], d: [f64; 2]| {
+        let radius = |k: [f64; 2]| {
+            let pts = (0..=32)
+                .map(|i| {
+                    let t = f64::from(i) / 32.0;
+                    if way > 0.0 { hermite(end.0, end.1, p, d, k, t) } else { hermite(p, d, end.0, end.1, k, t) }
+                })
+                .collect::<Vec<_>>();
+            min_radius(&pts)
+        };
+        SCALES
+            .iter()
+            .flat_map(|&a| SCALES.iter().map(move |&b| [a, b]))
+            .map(|k| (k, radius(k)))
+            .fold(([1.0, 1.0], radius([1.0, 1.0])), |acc, x| if x.1 > acc.1 { x } else { acc })
+    };
+
+    let mut l = len.min(room);
+    loop {
+        let (p, d) = sample_at_s(samples, s0 + way * l);
+        let (k, r) = best(p, d);
+        if r >= fold_radius {
+            return Some(Blend { l, k, arrive: None });
+        }
+
+        if l >= room {
+            // Out of room before a corner: the curve may meet the corner itself along any direction (the mitre turns from it to the next
+            // arm), from the spline's to the one a circular arc from the stretch's end would arrive along (the stretch's direction
+            // mirrored about the chord), whichever bends the widest (user 2026-12-06, gondorianfieldcity's wall_id 16: 40 degrees off
+            // its building's axis, 12 units to a corner).
+            let fallback = Some(Blend { l, k, arrive: None });
+            let Some(c) = corner else { return fallback };
+            let lc = (c - s0).abs();
+            if lc <= INTO_CORNER + 1.0 {
+                return fallback;
+            }
+
+            // The corner's point on the other arm's line, as the mitre takes it (from a unit in).
+            let (po, _) = sample_at_s(samples, c + way);
+            let (po2, _) = sample_at_s(samples, c + 2.0 * way);
+            let dl = (po2[0] - po[0]).hypot(po2[1] - po[1]).max(1e-12);
+            let dother = [(po2[0] - po[0]) / dl, (po2[1] - po[1]) / dl];
+            let pc = [po[0] - dother[0], po[1] - dother[1]];
+            let (_, dc) = sample_at_s(samples, c);
+            let chord = if way > 0.0 { [pc[0] - end.0[0], pc[1] - end.0[1]] } else { [end.0[0] - pc[0], end.0[1] - pc[1]] };
+            let cl = chord[0].hypot(chord[1]);
+            if cl < 1e-9 {
+                return fallback;
+            }
+
+            let u = [chord[0] / cl, chord[1] / cl];
+            let e = end.1;
+            let dot = u[0] * e[0] + u[1] * e[1];
+            let arc = [2.0 * dot * u[0] - e[0], 2.0 * dot * u[1] - e[1]];
+            let found = (0..=8)
+                .map(|i| {
+                    let w = f64::from(i) / 8.0;
+                    let v = [dc[0] + (arc[0] - dc[0]) * w, dc[1] + (arc[1] - dc[1]) * w];
+                    let vl = v[0].hypot(v[1]).max(1e-12);
+                    let v = [v[0] / vl, v[1] / vl];
+                    let q = [pc[0] - way * v[0] * INTO_CORNER, pc[1] - way * v[1] * INTO_CORNER];
+                    let (k, r) = best(q, v);
+                    (v, k, r)
+                })
+                .fold(None::<([f64; 2], [f64; 2], f64)>, |acc, x| match acc {
+                    Some(a) if a.2 >= x.2 => Some(a),
+                    _ => Some(x),
+                });
+            return match found {
+                Some((v, k2, r2)) if r2 > r => Some(Blend { l: lc, k: k2, arrive: Some((pc, v)) }),
+                _ => fallback,
+            };
+        }
+
+        l = (l * 1.25).min(room);
     }
 }
 
@@ -366,8 +568,14 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
     let mut is_corner = corners(points, sharp);
     for (i, c) in is_corner.iter_mut().enumerate().take(n.saturating_sub(1)).skip(1) {
         let handled = written(i, 0).is_some() || written(i, 1).is_some();
-        if *c && !sharp.get(i).copied().unwrap_or(false) && handled && tightest_bend(points, handles, i) >= fold_radius {
+        let marked = sharp.get(i).copied().unwrap_or(false);
+        let folds = tightest_bend(points, handles, i) < fold_radius;
+        if *c && !marked && handled && !folds {
             *c = false;
+        } else if !*c && folds {
+            // A turn whose curve, handles or not, would fold the wall is a corner too (user 2026-12-06, gondorianfieldcity's wall 15:
+            // a point without handles curved with a radius of 5, the gondorean wall reaching 16 in; its walkway folded over itself).
+            *c = true;
         }
     }
 
@@ -375,7 +583,12 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
     let breaks = is_corner.iter().enumerate().filter(|(_, c)| **c).map(|(i, _)| i).collect::<Vec<_>>();
     for w in breaks.windows(2) {
         let section = &points[w[0]..=w[1]];
-        let mut dense = catmull_rom(section, 16);
+        // Samples per segment: at least every quarter of a resampling step along the longest (user 2026-12-06, gondorianfieldcity: 16
+        // per segment of 70 units made a polyline of 4-unit chords; resampled every half unit, each chord's corner turned the wall by up
+        // to 10 degrees within a unit, and the walkway folded over itself on the inner side of every one of them).
+        let longest = section.windows(2).map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1])).fold(0.0, f64::max);
+        let per = ((longest / (STEP / 4.0)).ceil() as usize).max(16);
+        let mut dense = catmull_rom(section, per);
         // Its segments with a handle written: the Bezier (a corner's own are not used).
         let m = section.len();
         for j in 0..m - 1 {
@@ -390,11 +603,11 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
             let (p0, p1, p2, p3) = (at(j as isize - 1), at(j as isize), at(j as isize + 1), at(j as isize + 2));
             let b1 = h1.unwrap_or([p1[0] + (p2[0] - p0[0]) / 6.0, p1[1] + (p2[1] - p0[1]) / 6.0]);
             let b2 = h2.unwrap_or([p2[0] - (p3[0] - p1[0]) / 6.0, p2[1] - (p3[1] - p1[1]) / 6.0]);
-            for k in 1..=16u32 {
-                let t = f64::from(k) / 16.0;
+            for k in 1..=per {
+                let t = k as f64 / per as f64;
                 let s = 1.0 - t;
                 let c = |a: f64, b: f64, c: f64, d: f64| a * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t;
-                dense[j * 16 + k as usize] = [c(p1[0], b1[0], b2[0], p2[0]), c(p1[1], b1[1], b2[1], p2[1])];
+                dense[j * per + k] = [c(p1[0], b1[0], b2[0], p2[0]), c(p1[1], b1[1], b2[1], p2[1])];
             }
         }
 
@@ -402,7 +615,7 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
         for (k, p) in dense.into_iter().enumerate().skip(skip) {
             let at = if k == 0 {
                 Some(w[0])
-            } else if k == (section.len() - 1) * 16 {
+            } else if k == (section.len() - 1) * per {
                 Some(w[1])
             } else {
                 None
@@ -414,18 +627,18 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
     (line, is_corner)
 }
 
-/// The tightest radius the line bends with over the two segments at point `i` were it a curve there: each the Bezier through its handles
-/// (one not written: the Catmull-Rom one), sampled.
+/// The tightest radius the line bends with around point `i` were it a curve there: over the half of each of its two segments next to it,
+/// each the Bezier through its handles (one not written: the Catmull-Rom one), sampled. The other halves are their other points' bends.
 fn tightest_bend(points: &[[f64; 2]], handles: &[Handles], i: usize) -> f64 {
     let n = points.len() as isize;
     let at = |k: isize| points[k.clamp(0, n - 1) as usize];
     let written = |k: usize, side: usize| handles.get(k).and_then(|h| h[side]);
     let mut pts = vec![];
-    for j in [i - 1, i] {
+    for (j, half) in [(i - 1, 32..=64u32), (i, 0..=32u32)] {
         let (p0, p1, p2, p3) = (at(j as isize - 1), at(j as isize), at(j as isize + 1), at(j as isize + 2));
         let b1 = written(j, 1).unwrap_or([p1[0] + (p2[0] - p0[0]) / 6.0, p1[1] + (p2[1] - p0[1]) / 6.0]);
         let b2 = written(j + 1, 0).unwrap_or([p2[0] - (p3[0] - p1[0]) / 6.0, p2[1] - (p3[1] - p1[1]) / 6.0]);
-        for k in 0..=64u32 {
+        for k in half {
             let t = f64::from(k) / 64.0;
             let s = 1.0 - t;
             let c = |a: f64, b: f64, c: f64, d: f64| a * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t;
@@ -433,15 +646,7 @@ fn tightest_bend(points: &[[f64; 2]], handles: &[Handles], i: usize) -> f64 {
         }
     }
 
-    // The circle through each three samples in a row.
-    let d = |p: [f64; 2], q: [f64; 2]| (p[0] - q[0]).hypot(p[1] - q[1]);
-    pts.windows(3)
-        .map(|w| {
-            let (a, b, c) = (w[0], w[1], w[2]);
-            let cross = ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs();
-            if cross < 1e-12 { f64::INFINITY } else { d(a, b) * d(b, c) * d(a, c) / (2.0 * cross) }
-        })
-        .fold(f64::INFINITY, f64::min)
+    min_radius(&pts)
 }
 
 /// A centripetal Catmull-Rom through the points, `per` samples per segment (the ends extended by reflection).
@@ -885,6 +1090,21 @@ mod tests {
     }
 
     #[test]
+    fn a_wall_leaving_its_building_off_its_axis_curves_back_no_tighter_than_its_reach() {
+        // The wall drawn along +x from a building whose axis is 44 degrees off (gondorianfieldcity's wall 15, 2026-12-06): the joint
+        // leaves along the axis, then the line curves back into the spline no tighter than the platforms reach, which do not fold.
+        let a = 44f64.to_radians();
+        let input = WallInput { end_planes: [Some([a.cos(), a.sin()]), None], ..wall(&[[0.0, 0.0], [150.0, 0.0]]) };
+        let profile = eight();
+        let plan = solve(&input, profile, &|_, _| 0.0);
+        let first = plan.samples[0].dir;
+        assert!((first[0] - a.cos()).abs() < 1e-6 && (first[1] - a.sin()).abs() < 1e-6, "leaves along the axis: {first:?}");
+        let centres = plan.samples.iter().map(|sm| sm.centre).collect::<Vec<_>>();
+        let r = min_radius(&centres);
+        assert!(r >= 0.9 * profile.fold_radius(), "radius {r:.2}, the platforms reach {}", profile.fold_radius());
+    }
+
+    #[test]
     fn a_straight_wall_on_flat_ground_is_one_run() {
         let plan = solve(&wall(&[[0.0, 0.0], [100.0, 0.0]]), eight(), &|_, _| 3.0);
         assert!((plan.length - 100.0).abs() < 1e-6);
@@ -1068,8 +1288,9 @@ mod tests {
         let handles = [[None, None], [Some([35.0, -15.0]), Some([65.0, 15.0])], [None, None]];
         let (line, corners) = centre_line_marked(&pts, &[false; 3], &handles, 8.0);
         assert!(!corners[1], "no corner with handles");
-        // Just past the point (sample 16: 16 a segment), the line runs as its handle does (+x and +z together).
-        let (p, q) = (line[16].0, line[17].0);
+        // Just past the point (the middle sample: both segments have as many), the line runs as its handle does (+x and +z together).
+        let at = (line.len() - 1) / 2;
+        let (p, q) = (line[at].0, line[at + 1].0);
         assert!((p[0] - 50.0).abs() < 1e-9 && p[1].abs() < 1e-9, "{p:?}");
         assert!(q[0] - p[0] > 0.0 && q[1] - p[1] > 0.0, "{p:?} {q:?}");
     }
@@ -1082,11 +1303,21 @@ mod tests {
         let handles = [[None, None], [Some([210.0, 334.0]), Some([217.0, 334.0])], [None, None]];
         let (line, corners) = centre_line_marked(&pts, &[false; 3], &handles, 16.0);
         assert!(corners[1], "a corner");
-        let (before, step) = (line[15].0, [(pts[1][0] - pts[0][0]) / 16.0, (pts[1][1] - pts[0][1]) / 16.0]);
+        let at = line.iter().position(|(_, m)| *m == Some(1)).expect("the point's sample");
+        let (before, step) = (line[at - 1].0, [(pts[1][0] - pts[0][0]) / at as f64, (pts[1][1] - pts[0][1]) / at as f64]);
         assert!((before[0] - (pts[1][0] - step[0])).abs() < 1e-6 && (before[1] - (pts[1][1] - step[1])).abs() < 1e-6, "{before:?}");
         // Handles 45 long: a curve wide enough (its tightest radius about 21), no corner.
         let wide = [[None, None], [Some([168.0, 334.0]), Some([258.0, 334.0])], [None, None]];
         assert!(!centre_line_marked(&pts, &[false; 3], &wide, 16.0).1[1], "a curve");
+    }
+
+    #[test]
+    fn a_turn_without_handles_that_would_fold_the_wall_is_a_corner() {
+        // A 60 degree turn (120 internal: a curve by its angle) between short segments: its curve is a few units round, tighter than a
+        // wall reaching 16 from its line, so a corner (gondorianfieldcity's wall 15, 2026-12-06); a thin wall keeps the curve.
+        let pts = [[0.0, 0.0], [10.0, 0.0], [15.0, 8.66]];
+        assert!(centre_line_marked(&pts, &[false; 3], &[], 16.0).1[1], "a corner");
+        assert!(!centre_line_marked(&pts, &[false; 3], &[], 0.5).1[1], "a curve");
     }
 
     #[test]

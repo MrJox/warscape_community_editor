@@ -8,7 +8,8 @@
 //!
 //! The ends: a game piece's frame ends (its logic file's box at z = 0, `scene::anchors`), with its axis; a generated piece's bridging
 //! columns (its destroyed level attaches one at each end, facing in). An end with no other end within [`OPEN`] is open (a free end, a
-//! cap's outer end); one nearer must be within [`EXACT`] and [`ANGLE`].
+//! cap's outer end); one nearer must be within [`EXACT`] and [`ANGLE`]. Two generated pieces of one wall meeting at an angle are a mitre:
+//! both ends on the corner's face (within [`EXACT`] across it and in height, [`MITRE_ALONG`] along it).
 
 use std::io::Cursor;
 
@@ -26,6 +27,9 @@ const OPEN: f64 = 2.0;
 const EXACT: f64 = 1e-3;
 const ANGLE: f64 = 0.01;
 
+/// How far apart along a mitre's face its two ends may be (scene units): each arm's centre line crosses the face at its own point.
+const MITRE_ALONG: f64 = 0.1;
+
 /// The prefix the lowered pieces get here.
 const PREFIX: &str = "wce_check";
 
@@ -42,8 +46,12 @@ fn run() -> Result<(), String> {
         return Err("usage: wall_joint_check <game folder> <mod packs a.pack;b.pack> <rpfm schema_att.ron> <project folder>".to_owned());
     };
 
+    let mods = mods.split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect::<Vec<_>>();
+    // The wall bases as the editor has them with these mods (TDD's in walls_tdd.toml): without them a mod's base is unknown and its
+    // walls are built of the default base.
+    wce_walls::profile::load(&wce_tile::user_files::tables_dir(), GameProfile::ATTILA.key, &mods);
     let mut c = Config::new(std::path::PathBuf::from(game), GameProfile::ATTILA);
-    c.mod_packs = Some(mods.split(';').filter(|s| !s.is_empty()).map(str::to_owned).collect());
+    c.mod_packs = Some(mods);
     let vfs = Vfs::mount(&c).map_err(|e| e.to_string())?;
     let schema = rpfm_lib::schema::Schema::load(std::path::Path::new(schema), None).map_err(|e| e.to_string())?;
     let project = TileProject::open(std::path::Path::new(project)).map_err(|e| e.to_string())?;
@@ -94,13 +102,14 @@ fn run() -> Result<(), String> {
     );
 
     // Each generated end's nearest end of another piece.
-    let (mut joints, mut open, mut bad) = (0, 0, 0);
+    let (mut joints, mut mitres, mut open, mut bad) = (0, 0, 0, 0);
+    let wall_of = |k: &str| k.rsplit_once('_').map(|(w, _)| w.to_owned());
     for (i, (e, k, p, ax)) in ends.iter().enumerate().take(generated_ends) {
         let near = ends.iter().enumerate().filter(|(j, o)| *j != i && o.0 != *e).min_by(|a, b| {
             let d = |q: &Double3| (q.x - p.x).hypot(q.z - p.z);
             d(&a.1.2).total_cmp(&d(&b.1.2))
         });
-        let Some((_, (_, k2, q, bx))) = near else { continue };
+        let Some((j, (_, k2, q, bx))) = near else { continue };
         let d = (q.x - p.x).hypot(q.z - p.z);
         if d > OPEN {
             open += 1;
@@ -109,6 +118,35 @@ fn run() -> Result<(), String> {
 
         let dot = (ax[0] * bx[0] + ax[1] * bx[1]) / (ax[0].hypot(ax[1]) * bx[0].hypot(bx[1]));
         let angle = dot.abs().clamp(0.0, 1.0).acos().to_degrees();
+
+        // A mitre: two generated pieces of one wall meeting at an angle, each end on the corner's face (its normal the sum of the two arms'
+        // directions; each column's axis points into its own piece). Each arm's centre line crosses the face at its own point (the face
+        // goes through the point the arms' lines meet halfway), so the ends may lie apart along the face, never across it.
+        if j < generated_ends && angle > ANGLE && wall_of(k) == wall_of(k2) {
+            let unit = |v: [f64; 2]| {
+                let l = v[0].hypot(v[1]).max(1e-12);
+                [v[0] / l, v[1] / l]
+            };
+            let (a, b) = (unit(*ax), unit(*bx));
+            let m = unit([b[0] - a[0], b[1] - a[1]]);
+            let across = ((q.x - p.x) * m[0] + (q.z - p.z) * m[1]).abs();
+            let along = ((q.x - p.x) * -m[1] + (q.z - p.z) * m[0]).abs();
+            let ok = across <= EXACT && (q.y - p.y).abs() <= EXACT && along <= MITRE_ALONG;
+            mitres += 1;
+            bad += usize::from(!ok);
+            if !ok {
+                println!(
+                    "{k} -> {k2} at ({:.2}, {:.2}, {:.2}): a mitre of {angle:.2} degrees, {across:.4} across its face, {along:.3} along it,                      {:+.3} in height  <- PROBLEM",
+                    p.x,
+                    p.y,
+                    p.z,
+                    q.y - p.y
+                );
+            }
+
+            continue;
+        }
+
         let ok = d <= EXACT && (q.y - p.y).abs() <= EXACT && angle <= ANGLE;
         joints += 1;
         bad += usize::from(!ok);
@@ -123,7 +161,7 @@ fn run() -> Result<(), String> {
         }
     }
 
-    println!("{generated_ends} ends of generated pieces: {joints} joints, {open} open, {bad} off");
+    println!("{generated_ends} ends of generated pieces: {joints} joints, {mitres} mitre ends, {open} open, {bad} off");
     if bad > 0 {
         return Err(format!("{bad} joint(s) off"));
     }

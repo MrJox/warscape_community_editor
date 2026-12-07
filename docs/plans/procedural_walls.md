@@ -69,6 +69,39 @@ procedural walls row.
   curve's tightest radius over the point's two segments is at least the footprint's reach from the line (`Profile::fold_radius`, the
   larger of `depth`); otherwise the point is a corner and its handles are not used, as a marked corner's. The test tile's turn: radius
   0.66 with its handles; 45-unit handles give about 21, a curve.
+- **Any turn whose curve would fold the platforms is a corner** (user 2026-12-06, gondorianfieldcity: a turn without handles folded the
+  walkway, platforms over one another): handles or not, a point whose curve is tighter than the fold radius over the half of each of
+  its segments next to it is a mitred corner. The fold radius is now the platforms' reach from the line (`reach` in the families of
+  `walls.toml`: 9 for the 15 m walls, whose walkway is z 0.5..9; 11 for the 8 m ones, the walkway and its bank), else the footprint's
+  (user's choice: the footprint, 16, turned 26 of the tile's rounded turns into corners; the platforms are what overlap). The lower
+  inner foot may still fold out of sight on a bend between 9 and 16.
+- **The centre line is sampled by length** (`solver::centre_line_marked`, 2026-12-06): every eighth of a unit along each segment's
+  curve, at least 16 a segment. At 16 a segment, gondorianfieldcity's 70-unit segments were polylines of 4-unit chords: resampled every
+  half unit, the line turned up to 10 degrees within a unit at each chord's corner, a radius of about 6, and the walkway folded there
+  (a platform over its neighbours at a joint).
+- **Merged platforms go round once** (`logic::merged_outline`, 2026-12-06): an outline that turns back on itself (a hairpin, its sine
+  as a straight corner's) or turns round more than once is not convex and the two stay apart. A merge had folded a platform along a
+  corner's face over two others.
+- **The curve from a straight joint back into the spline is a cubic Hermite** (`solver::straighten`, user 2026-12-06: gondorianfieldcity's
+  wall 15 left its tower 44 degrees off the tower's axis; the old blend, the straight line's continuation weighted by a smoothstep over
+  a piece, bent with a radius of 5 and folded the walkway at the top of a stair): from the stretch's end, in place and direction, to the
+  spline's point and direction a piece further on, longer by quarters while it bends tighter than the fold radius, up to half the way to
+  the next straight stretch (whose curve has the other half) or the section's end (two samples short of a corner, whose own sample has
+  the direction across it). At each length its two tangents' lengths (0.3 to 1.5 times the chord) are the ones that make its tightest
+  bend the widest (both the chord's: wall_id 24's start, 46 degrees in the 26 units before a corner, had a radius of 8, the walkway
+  reaching 9), and its samples are spread along it by length (by its parameter they bunched up where it ran slower, their distances
+  along the wall no longer where they were: new overlaps on walls 4 and 15).
+- **A curve out of room before a corner ends on the corner** (2026-12-07, gondorianfieldcity's wall_id 16: 40 degrees off its building's
+  axis, 12 units to a corner): it may meet the corner along any direction, the mitre turning the rest, from the spline's to the one a
+  circular arc from the joint would arrive along, whichever bends the widest. It ends on the corner's point as the other arm's line
+  reaches it (the mitre's face goes through the arms' lines met halfway) with a straight run of 2 units (`INTO_CORNER`), so the mitre
+  measures its direction (`pieces::end_spans`, a unit or two in); still curving there, the two arms' lines crossed the face 0.18 apart.
+- **Where a wall attaches on a fort piece** (`logic::joint_extent_x`, 2026-12-07): a side with a joint facing along x is that joint.
+  TDD's gondorean tower ends end their walkway at 10 and their box at 10.53, just over the half metre the platforms' extent is trusted
+  within, so a wall on them (the caps of free ends included) was measured 0.53 off.
+- **`wall_joint_check`** (2026-12-07) reads the wall tables with the mods it is given (TDD's bases were built as the default one), and
+  takes two generated pieces of one wall meeting at an angle as a mitre: both ends on the corner's face (within 1 mm across it and in
+  height, 0.1 along it: each arm's centre line crosses the face at its own point).
 - **TDD's gondor stair has its own z range** (`slab_zy` 3.74..8.09, user 2026-11-08: the stairs looked misaligned; the step pieces'
   z ranges: docs/re/buildings.md, "The families"). Spread over the gondor walkway from the game's 5.1..8.9, the treads stuck a metre
   out of the parapet's outer face (0.74) and stopped short of the inner side; now the beams lie on the walkway's two edges.
@@ -111,6 +144,13 @@ procedural walls row.
   0.2, median 3.6. After the weld, neighbours in one plane with the same flags that share edges and stay convex become one, the thinnest
   first, firing lines renumbered: 2094 platforms, 135 under 0.2 (mostly the stairs' treads and risers), median 6.0; the prow's two
   pieces 68 to 23. Corners other platforms share stay on the outlines, so some have up to 12 (the game's 6).
+- **Corners a platform only passes straight through go** (`logic::simplify_platforms`, user 2026-12-06, gondorianfieldcity: units stuck on
+  a curved gondorean walkway). Merged strips kept the old bands' corners: 807 of the tile's 2808 platforms had 8 corners, 4 of them in
+  a straight line, and two neighbours shared a chain of 3 edges where the game links one shared edge per pair of platforms
+  (docs/re/platforms_and_bridges.md, "5. Platform ↔ platform"). After the merge, over every piece of a level: a corner goes when every
+  platform that has it (at least two) passes straight through it, within 5 mm, between the same two neighbours. A corner one platform
+  has alone stays (joints, and edges the ground links to corner for corner), and so does one a third platform has as a real corner.
+  The tile: 16 platforms with 8 corners, 74 over 6, none at the stuck spot over 5. To confirm in game.
 - **A stair was one platform for a test** (user 2026-11-05: units did not even step onto the stairs): one slope across the walkway, as
   the stepped bastion's own stair. The switch (`pieces::STEPPED_STAIRS`) is back to the stepped profile since the winding was found
   (next item).
@@ -177,7 +217,13 @@ procedural walls row.
   (`profile::available_bases`): Rome 2 has five (barbarian, roman, greek, egyptian and persian forts); a Rome 2 tile with a roman and a
   greek wall passes `wall_pack_check <pack> schema_rom2.ron rome_2`.
 
-## Status (2026-11-22)
+## Status (2026-12-07)
+
+Branch `walls-platform-simplify` (not committed): the gondorianfieldcity platform round of 2026-12-06 .. 07 (decisions above: straight-
+through corners dropped, merges that go round once, the centre line sampled by length, folding turns made corners at the platforms'
+reach, the Hermite curve back from straight joints and its end on a corner, attaching on x-facing joints, the joint check's mitres).
+On that tile: no platforms over one another (wall_id 15 at any tolerance too), `wall_joint_check` passes, `wall_generate_check` and
+`tables_check` (TDD) pass. Next: the user's game test.
 
 Phases 0-5 done and four review rounds (commits 5082a93..a93070a, e77b7d1, 2026-10-26): the in-game spike (bent copies load, units cross
 joints, breach), model and editing, generator, bends and mitres, steps, export, caps, spacings, the docking fix, destroyed stairs, the TEd
@@ -194,6 +240,8 @@ in `walls.toml` (2026-11-16). Checks:
   `tile_check.sh`.
 
 ## Open
+
+- [ ] **In game (user):** the 2026-12-06 platform round (fewer corners, no overlaps) on gondorianfieldcity: units on the curved walls.
 
 - [ ] **Phase 6, kits:** the table covers every 8 m and 15 m culture (incl. TDD khazad, mordor, easterling, gondorean, gondor), but
   `wall_generate_check` only generates `barbarian_fort_straight` and `roman_fort_straight`: make it a gate that every base in

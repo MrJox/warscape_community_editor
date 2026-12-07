@@ -330,6 +330,24 @@ pub fn warp_logic_framed(
                 merge_platforms(d);
             }
         }
+
+        // Then the corners they only pass straight through, over every piece of the level (their shared edges are shared across pieces).
+        let mut all = vec![];
+        let mut counts = vec![];
+        for piece in v.pieces() {
+            let ps = piece.destructs().get(k).map(|d| d.platforms().clone()).unwrap_or_default();
+            counts.push(ps.len());
+            all.extend(ps);
+        }
+
+        simplify_platforms(&mut all);
+        let mut rest = all.into_iter();
+        for (piece, n) in v.pieces_mut().iter_mut().zip(counts) {
+            let mine = rest.by_ref().take(n).collect::<Vec<_>>();
+            if let Some(d) = piece.destructs_mut().get_mut(k) {
+                d.set_platforms(mine);
+            }
+        }
     }
 
     warp_box(v.bounding_box_mut(), warp, step);
@@ -388,7 +406,9 @@ pub fn walkway_z(bytes: &[u8], height: f32) -> Option<(f32, f32)> {
 
 /// The x extent a wall attaches to on a fort piece: where its walkway ends (its platforms' x extent, every piece's intact level), else
 /// its box (`extent_x`) when the two differ by more than half a metre. TDD's gondor pieces' box is -10.53..10.76 while their walkways end
-/// at -10.5 and 10.5: a wall on the box's end left a gap of a quarter of a metre (user, 2026-11-04).
+/// at -10.5 and 10.5: a wall on the box's end left a gap of a quarter of a metre (user, 2026-11-04). A side with a joint facing along x
+/// ([`ends`]) is that joint: TDD's gondorean tower ends have their walkway's end at 10 and their box at 10.53, just over the half metre,
+/// and a wall on them stood 0.53 off (2026-12-07, `wall_joint_check` on gondorianfieldcity's caps).
 ///
 /// # Errors
 ///
@@ -404,8 +424,20 @@ pub fn joint_extent_x(bytes: &[u8]) -> Result<(f32, f32), String> {
         .collect::<Vec<_>>();
     let (wlo, whi) = xs.iter().fold((f32::MAX, f32::MIN), |(a, b), &x| (a.min(x), b.max(x)));
     let near = |w: f32, b: f32| (w - b).abs() <= 0.5;
-    Ok((if near(wlo, lo) { wlo } else { lo }, if near(whi, hi) { whi } else { hi }))
+    let (mut lo, mut hi) = (if near(wlo, lo) { wlo } else { lo }, if near(whi, hi) { whi } else { hi });
+    for j in ends(bytes).unwrap_or_default() {
+        if j.out[0] >= ALONG_X {
+            hi = j.at[0];
+        } else if j.out[0] <= -ALONG_X {
+            lo = j.at[0];
+        }
+    }
+
+    Ok((lo, hi))
 }
+
+/// A joint faces along x when its way out's x is at least this (the cosine of about 8 degrees; `scene::anchors` uses the same).
+const ALONG_X: f32 = 0.99;
 
 /// If a logic file writes back to the same bytes unchanged.
 ///
@@ -956,6 +988,55 @@ mod tests {
 
     /// Neighbouring platforms become one where they stay flat together and convex, the firing lines following; a step in height or a
     /// concave result keeps them apart.
+    #[test]
+    fn platforms_lose_the_corners_they_pass_straight_through() {
+        // Two strips across a walkway (z 0..9), as merging leaves them: each with the old bands' corners at z 3 and 6 on both sides,
+        // clockwise from above. The shared side at x 1 has its two in-between corners in both; the outer sides (x 0 and x 2: a joint,
+        // the next building's platforms link to them) have theirs in one platform each; a third platform beyond x 2 has (2, 3) as a
+        // corner of its own, and its own corners on z 3.
+        let a = plat(&[
+            [1.0, 15.0, 0.0],
+            [0.0, 15.0, 0.0],
+            [0.0, 15.0, 3.0],
+            [0.0, 15.0, 9.0],
+            [1.0, 15.0, 9.0],
+            [1.0, 15.0, 6.0],
+            [1.0, 15.0, 3.0],
+        ]);
+        let b = plat(&[
+            [2.0, 15.0, 0.0],
+            [1.0, 15.0, 0.0],
+            [1.0, 15.0, 3.0],
+            [1.0, 15.0, 6.0],
+            [1.0, 15.0, 9.0],
+            [2.0, 15.0, 9.0],
+            [2.0, 15.0, 3.0],
+        ]);
+        let c = plat(&[[3.0, 15.0, 0.0], [2.0, 15.0, 0.0], [2.0, 15.0, 3.0], [3.0, 15.0, 3.0]]);
+        let mut ps = vec![a, b, c];
+        simplify_platforms(&mut ps);
+        let o = ps.iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
+
+        // The shared side is one edge, the same in both, the other way round.
+        assert!(!o[0].contains(&[1.0, 15.0, 3.0]) && !o[0].contains(&[1.0, 15.0, 6.0]), "{:?}", o[0]);
+        assert!(!o[1].contains(&[1.0, 15.0, 3.0]) && !o[1].contains(&[1.0, 15.0, 6.0]), "{:?}", o[1]);
+        let edges = |o: &[[f32; 3]]| (0..o.len()).map(|i| (o[i], o[(i + 1) % o.len()])).collect::<Vec<_>>();
+        assert!(edges(&o[0]).contains(&([1.0, 15.0, 9.0], [1.0, 15.0, 0.0])), "{:?}", o[0]);
+        assert!(edges(&o[1]).contains(&([1.0, 15.0, 0.0], [1.0, 15.0, 9.0])), "{:?}", o[1]);
+
+        // A's outer corner (one platform's only) and B's corner the third platform shares stay; the third platform is as it was.
+        assert!(o[0].contains(&[0.0, 15.0, 3.0]), "{:?}", o[0]);
+        assert!(o[1].contains(&[2.0, 15.0, 3.0]), "{:?}", o[1]);
+        assert_eq!(o[2].len(), 4);
+
+        // A bend along a strip's shared side is a corner: kept.
+        let a = plat(&[[1.0, 15.0, 0.0], [0.0, 15.0, 0.0], [0.0, 15.0, 9.0], [1.0, 15.0, 9.0], [1.1, 15.0, 4.5]]);
+        let b = plat(&[[2.0, 15.0, 0.0], [1.0, 15.0, 0.0], [1.1, 15.0, 4.5], [1.0, 15.0, 9.0], [2.0, 15.0, 9.0]]);
+        let mut ps = vec![a, b];
+        simplify_platforms(&mut ps);
+        assert!(ps.iter().all(|p| p.vertices().outline().len() == 5));
+    }
+
     #[test]
     fn platforms_merge_where_they_stay_convex() {
         // Clockwise from above, as the game's: x back along z 0, x on along z 2.
