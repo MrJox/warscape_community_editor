@@ -205,7 +205,7 @@ pub const EF_PURPOSES: [&str; 26] = [
     "Disembark_right",
 ];
 
-/// A named point (oar sockets, the flag).
+/// A named point (oar sockets, the flag): the game's `NAVAL_MODEL_RECORD::CUSTOM_POSITION`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct CustomPosition {
     /// `flag`, `oar_left_l1` ... `oar_right_l3`.
@@ -214,26 +214,57 @@ pub struct CustomPosition {
     /// The kind the game reads from the name: see [`custom_position_kind`].
     pub kind: u32,
 
-    /// 1 in every row; meaning unknown.
-    pub unknown: u32,
-    pub position: [f32; 3],
-
-    /// (0, 1, 0) in every row: an up axis (**assumption**).
-    pub up: [f32; 3],
+    /// One per `<position>` child of the XML element (one in every Attila row).
+    pub placements: Vec<PosAndDir>,
 }
 
-/// A custom position kind's name: 0 (the flag and any other name), then the oar sockets 6 to 11. 1 to 5 are likely the steamships'
-/// (`wheelsplash`, `steamfunnel`, `wheel`, `paddle`, `propellor`; **assumption**, no row has them).
+/// A custom position's placement: the game's `NAVAL_MODEL_RECORD::POS_AND_DIR`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PosAndDir {
+    pub position: [f32; 3],
+
+    /// From the `<position>` element's direction attributes; (0, 1, 0) when it has none (every Attila row).
+    pub direction: [f32; 3],
+}
+
+/// A custom position kind's name (the game's `CUSTOM_PIECE`, set from the name by `string_to_custom_piece`).
 pub fn custom_position_kind(kind: u32) -> Option<&'static str> {
     match kind {
-        0 => Some("other"),
+        0 => Some("flag"),
+        1 => Some("steam_funnel_smoke"),
+        2 => Some("paddle_wheel"),
+        3 => Some("screw_propellor"),
+        4 => Some("mast"),
+        5 => Some("paddle_wheel_splash"),
         6 => Some("oar_left_l1"),
         7 => Some("oar_left_l2"),
         8 => Some("oar_left_l3"),
         9 => Some("oar_right_l1"),
         10 => Some("oar_right_l2"),
         11 => Some("oar_right_l3"),
+        12 => Some("other"),
         _ => None,
+    }
+}
+
+/// The kind the game gives a custom position's name (`string_to_custom_piece`): the first test that matches, in the game's order.
+/// `wheelsplash` and `steamfunnel` must be the whole name, the rest only appear in it; a name that matches none is 12.
+pub fn custom_position_kind_of(name: &str) -> u32 {
+    const OARS: [&str; 6] = ["oar_left_l1", "oar_left_l2", "oar_left_l3", "oar_right_l1", "oar_right_l2", "oar_right_l3"];
+    if name.contains("flag") {
+        0
+    } else if name == "wheelsplash" {
+        5
+    } else if name == "steamfunnel" {
+        1
+    } else if name.contains("wheel") || name.contains("paddle") {
+        2
+    } else if name.contains("mast") {
+        4
+    } else if name.contains("propellor") {
+        3
+    } else {
+        OARS.iter().position(|o| name.contains(o)).map_or(12, |i| 6 + i as u32)
     }
 }
 
@@ -382,8 +413,13 @@ fn ship(r: &mut Reader) -> Result<ShipLogic> {
         r.list(42, |r| Ok(CollisionFace { name: r.wide()?, index: r.u32()?, vertices: [r.floats()?, r.floats()?, r.floats()?] }))?;
     let ef_lines =
         r.list(42, |r| Ok(EfLine { name: r.wide()?, purpose: r.u32()?, ends: [r.floats()?, r.floats()?], direction: r.floats()? }))?;
-    let custom_positions =
-        r.list(34, |r| Ok(CustomPosition { name: r.wide()?, kind: r.u32()?, unknown: r.u32()?, position: r.floats()?, up: r.floats()? }))?;
+    let custom_positions = r.list(10, |r| {
+        Ok(CustomPosition {
+            name: r.wide()?,
+            kind: r.u32()?,
+            placements: r.list(24, |r| Ok(PosAndDir { position: r.floats()?, direction: r.floats()? }))?,
+        })
+    })?;
     r.zero("trailing count")?;
     Ok(ShipLogic {
         key,
@@ -558,9 +594,11 @@ pub fn encode(table: &ModelsNaval) -> Result<Vec<u8>> {
         for c in &s.custom_positions {
             w.wide(&c.name)?;
             w.u32(c.kind);
-            w.u32(c.unknown);
-            w.floats(&c.position);
-            w.floats(&c.up);
+            w.count(c.placements.len())?;
+            for p in &c.placements {
+                w.floats(&p.position);
+                w.floats(&p.direction);
+            }
         }
 
         w.u32(0);
@@ -571,6 +609,24 @@ pub fn encode(table: &ModelsNaval) -> Result<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn custom_position_kinds_follow_the_game() {
+        for (name, kind) in [
+            ("flag", 0),
+            ("flag_stern", 0),
+            ("wheelsplash", 5),
+            ("steamfunnel", 1),
+            ("paddle_wheel_left", 2),
+            ("main_mast", 4),
+            ("propellor", 3),
+            ("oar_left_l1", 6),
+            ("oar_right_l3", 11),
+            ("lantern", 12),
+        ] {
+            assert_eq!(custom_position_kind_of(name), kind, "{name}");
+        }
+    }
     use super::*;
 
     fn sample() -> ModelsNaval {
@@ -615,9 +671,10 @@ mod tests {
             custom_positions: vec![CustomPosition {
                 name: "oar_left_l3".into(),
                 kind: 8,
-                unknown: 1,
-                position: [4.5, 1.3, -7.4],
-                up: [0.0, 1.0, 0.0],
+                placements: vec![
+                    PosAndDir { position: [4.5, 1.3, -7.4], direction: [0.0, 1.0, 0.0] },
+                    PosAndDir { position: [4.5, 1.3, 7.4], direction: [0.0, 0.0, 1.0] },
+                ],
             }],
         };
 

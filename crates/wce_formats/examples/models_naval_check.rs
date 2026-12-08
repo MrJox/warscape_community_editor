@@ -219,8 +219,9 @@ fn compare(ship: &ShipLogic, x: &Xml, root: usize) -> Vec<String> {
         fail("custom_positions", format!("{} in the table, {} in the XML", ship.custom_positions.len(), positions.len()));
     }
     for (c, &e) in ship.custom_positions.iter().zip(&positions) {
-        let p = x.child(e, "position").map_or([f32::NAN; 3], |pe| x.point(pe));
-        if c.name != x.text(e, "name") || !close(&c.position, &p, TOLERANCE) {
+        let points: Vec<[f32; 3]> = x.children(e, "position").map(|pe| x.point(pe)).collect();
+        let same = points.len() == c.placements.len() && c.placements.iter().zip(&points).all(|(p, xp)| close(&p.position, xp, TOLERANCE));
+        if c.name != x.text(e, "name") || !same || c.kind != models_naval::custom_position_kind_of(&c.name) {
             fail("custom_positions", format!("{} differs", c.name));
         }
     }

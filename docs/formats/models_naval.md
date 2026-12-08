@@ -71,10 +71,15 @@ The kit's `logic_folder` column (`ships\attila_dromon\`) has no field: the logic
   14 Tree, 15 Entrance Defence, 16 Officer2, 17 Officer3, 18-21 Crenel left outer / left inner / right inner / right outer,
   22 Engine_placement, 23 Secondary_engine_placement, 24 Disembark_left, 25 Disembark_right.
   Used: Attila 4, 9, 10, 22, 23, 24, 25; Rome II also 7, 8, 13, 16, 17.
-- custom_position: wstring name, u32 kind, u32 unknown (1 in every row), vec3 position, vec3 (0, 1, 0) in every row
-  (**ASSUMPTION** an up axis). The kind follows the name: `flag` 0, `oar_left_l1`..`l3` 6..8, `oar_right_l1`..`l3` 9..11 (all seen).
-  The DLL lists `wheelsplash`, `steamfunnel`, `wheel`, `paddle`, `propellor` before the oar names: **ASSUMPTION** kinds 1..5, Empire's
-  steamships.
+- custom_position (the game's `NAVAL_MODEL_RECORD::CUSTOM_POSITION`): wstring name, u32 kind, list<pos_and_dir>, one entry per
+  `<position>` child of the XML element (one in every Attila row). A pos_and_dir is vec3 position, vec3 direction, both written x, z, y
+  from the XML (Z-up to Y-up); the direction comes from the `<position>`'s `x_dir` / `y_dir` / `z_dir` attributes, written only when
+  all three are present, else (0, 1, 0) (every Attila row).
+- The kind is the game's `CUSTOM_PIECE` enum, set from the name by `string_to_custom_piece` (the first test that matches, in this
+  order): name contains `flag` 0 (`CP_FLAG`); is `wheelsplash` 5 (`CP_PADDLE_WHEEL_SPLASH`); is `steamfunnel` 1
+  (`CP_STEAM_FUNNEL_SMOKE`); contains `wheel` or `paddle` 2 (`CP_PADDLE_WHEEL`); contains `mast` 4 (`CP_MAST`); contains `propellor` 3
+  (`CP_SCREW_PROPELLOR`); contains `oar_left_l1`..`l3` 6..8, `oar_right_l1`..`l3` 9..11; anything else 12 (`CP_END_OAR_INDEX`). Attila
+  uses 0 and 6..11. The editor's `models_naval::custom_position_kind_of` follows these rules.
 
 ## What the sections are for
 
@@ -91,7 +96,7 @@ The kit's `logic_folder` column (`ships\attila_dromon\`) has no field: the logic
 - **Engine_placement / Secondary_engine_placement** lines place the primary and secondary naval weapon: on `attila_dromon_large` one
   each, 3.63 m wide across the ship at the bow (z 20.26, y 3.215) and the stern (z -22.44, y 4.484), facing the bow. **ASSUMPTION** the
   weapon model goes at the line's midpoint, facing `direction`.
-- **Custom positions** are the oar sockets (one oar model per socket, from the row's oar columns; **ASSUMPTION** `_l1`.. `_l3` pick
+- **Custom positions** are the oar sockets (one oar model per placement, from the row's oar columns; **ASSUMPTION** `_l1`.. `_l3` pick
   lower / middle / upper) and the flag.
 - **Damage parts** are the hit panels of the ship's damage models (`<part>_dm1`, `_dm2`); **collision** the triangles ships and
   projectiles hit; **bobbies** the buoyancy simulation's spheres.
