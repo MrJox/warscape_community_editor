@@ -1028,6 +1028,9 @@ pub(crate) struct SceneTree {
     /// only when the rows overflow).
     pub(crate) rows_right: Option<f32>,
     pub(crate) open: HashSet<String>,
+
+    /// The root (the scene graph) is open unless closed by the user: a new tile shows its layers.
+    pub(crate) root_closed: bool,
     pub(crate) doc: DocumentId,
     pub(crate) version: Option<u64>,
     pub(crate) open_version: u64,
@@ -1057,7 +1060,8 @@ pub(crate) struct SceneTree {
     pub(crate) rename_wait: i32,
     pub(crate) rename_focus: bool,
     pub(crate) rename_active_seen: bool,
-    pub(crate) begin_rename_next: bool,
+    /// A layer just created by a button or a menu, whose name goes into edit mode once the selection is it.
+    pub(crate) begin_rename_next: Option<usize>,
 }
 
 /// The off-terrain report of the Tile panel's Debug section.
