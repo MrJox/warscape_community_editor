@@ -91,7 +91,7 @@ fn extent(files: &dyn Files, key: &str) -> Option<(f64, f64)> {
 /// A base's files or rows don't read, a piece can't be made, or the scene can't be edited.
 pub fn lower_walls(
     scene: &mut TedScene,
-    ground: &dyn Fn(f64, f64) -> f64,
+    ground: &(dyn Fn(f64, f64) -> f64 + Sync),
     files: &dyn Files,
     schema: &Schema,
     prefix: &str,
@@ -233,21 +233,65 @@ pub fn lower_walls(
     let mut bases = Bases { files, read: HashMap::new() };
     let mut codes = HashMap::new();
     let mut lowered = vec![];
-    for p in &planned {
+
+    // Each piece made from its base (its meshes and logic file bent along the wall): the bases read first, the pieces made on every core
+    // (the slow part), in the walls' order after.
+    let mut jobs: Vec<(usize, usize, Arc<BuildingFiles>)> = vec![];
+    let mut steps_of: Vec<(Option<Arc<BuildingFiles>>, Option<Arc<BuildingFiles>>)> = vec![];
+    for (w, p) in planned.iter().enumerate() {
         let profile = p.layout.profile;
-        let (up, down) = (bases.get(profile.step_up), bases.get(profile.step_down));
-        let steps = StepFiles { up: up.as_deref(), down: down.as_deref() };
+        steps_of.push((bases.get(profile.step_up), bases.get(profile.step_down)));
+        for i in 0..p.pieces.len() {
+            let from_key = base_of(p, i);
+            jobs.push((w, i, bases.get(from_key).ok_or_else(|| format!("{from_key}: its files are in no pack"))?));
+        }
+    }
+
+    let made: Vec<BuildingFiles> = {
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let threads = std::thread::available_parallelism().map_or(4, std::num::NonZero::get).min(jobs.len().max(1));
+        let results: Vec<std::sync::Mutex<Option<Result<BuildingFiles, String>>>> =
+            jobs.iter().map(|_| std::sync::Mutex::new(None)).collect();
+        std::thread::scope(|s| {
+            for _ in 0..threads {
+                s.spawn(|| {
+                    loop {
+                        let k = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some((w, i, from)) = jobs.get(k) else { break };
+                        let p = &planned[*w];
+                        let (up, down) = &steps_of[*w];
+                        let steps = StepFiles { up: up.as_deref(), down: down.as_deref() };
+                        let warp = PieceWarp::new(&p.layout.plan, p.layout.profile, p.pieces[*i], ground);
+                        let made = make_piece(from, &p.keys[*i], &warp, steps, true, None);
+                        *results[k].lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(made);
+                    }
+                });
+            }
+        });
+
+        results
+            .into_iter()
+            .map(|m| {
+                m.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner).unwrap_or_else(|| Err("a piece was not made".to_owned()))
+            })
+            .collect::<Result<_, _>>()?
+    };
+    let mut made = made.into_iter();
+    let mut rows_cache: HashMap<&str, Option<Vec<u8>>> = HashMap::new();
+    for (w, p) in planned.iter().enumerate() {
+        let profile = p.layout.profile;
         for source in [profile.key, profile.door, profile.step_up, profile.step_down, profile.cap_start, profile.cap_end] {
-            learn_codes(&mut bases, rows_of(files, schema, source).as_deref(), source, &mut codes);
+            // Each base's rows read once (every wall of a profile names the same few).
+            let rows = rows_cache.entry(source).or_insert_with(|| rows_of(files, schema, source));
+            learn_codes(&mut bases, rows.as_deref(), source, &mut codes);
         }
 
         let mut placed = vec![];
         for (i, &piece) in p.pieces.iter().enumerate() {
             let key = &p.keys[i];
-            let from_key = base_of(p, i);
-            let from = bases.get(from_key).ok_or_else(|| format!("{from_key}: its files are in no pack"))?;
+            let made = made.next().ok_or_else(|| format!("{key}: not made"))?;
+            debug_assert!(jobs.iter().any(|j| j.0 == w && j.1 == i));
             let warp = PieceWarp::new(&p.layout.plan, profile, piece, ground);
-            let made = make_piece(&from, key, &warp, steps, true, None)?;
 
             // The row's lines: the firing lines of the logic file just made, the base's docking lines warped (none on the steps).
             let logic = made.files.get(&made.logic_name()).cloned().unwrap_or_default();

@@ -35,6 +35,38 @@ pub struct ImGuiInspector {
 
     /// The toolbar's coordinate system (`Inspector::local_coordinates`).
     local: bool,
+
+    /// The pictures of the game's files ready to show (`Inspector::choice_icon`), by path in the packs, and those asked for that are not
+    /// yet: the panel reads them after drawing ([`request_game_icons`]).
+    icons: std::collections::HashMap<String, u64>,
+    icons_wanted: Vec<String>,
+}
+
+/// The image store's key of a picture of the game's files.
+fn game_icon_key(path: &str) -> String {
+    format!("game_icon:{path}")
+}
+
+/// An Inspector with the game's pictures that are ready ([`Inspector::choice_icon`]).
+fn new_inspector(e: &Editor) -> ImGuiInspector {
+    ImGuiInspector { local: e.viewport.local_coordinates, icons: e.images.ready_with_prefix("game_icon:"), ..Default::default() }
+}
+
+/// The game's pictures an Inspector asked for and did not have: read from the packs (PNGs) into the image store, shown a frame later. One
+/// that does not read is kept as an empty picture (asked for once).
+fn request_game_icons(e: &mut Editor, wanted: Vec<String>) {
+    let Some(files) = e.files() else { return };
+    for path in wanted {
+        let key = game_icon_key(&path);
+        if e.images.knows(&key) {
+            continue;
+        }
+
+        match files.read(&path).ok().and_then(|b| crate::images::png_rgba8(&b).ok()) {
+            Some((w, h, rgba)) => e.images.submit(&key, w, h, rgba),
+            None => e.images.submit(&key, 1, 1, vec![0; 4]),
+        }
+    }
 }
 
 /// The value column starts after the longest label that fits: 40% of the panel, at least 110 px.
@@ -543,6 +575,51 @@ impl Inspector for ImGuiInspector {
         changed
     }
 
+    fn choice_icon(&mut self, path: &str) -> Option<u64> {
+        let id = self.icons.get(&game_icon_key(path)).copied();
+        if id.is_none() && !self.icons_wanted.iter().any(|w| w == path) {
+            self.icons_wanted.push(path.to_owned());
+        }
+
+        id
+    }
+
+    fn edit_choice_icons(&mut self, field: &str, label: &str, index: &mut i32, choices: &[String], icons: &[Option<u64>]) -> bool {
+        self.label(field, label, false);
+        let size = gui::text_line_height();
+        let icon = |i: usize| icons.get(i).copied().flatten();
+        let current = usize::try_from(*index).ok();
+        // The current one's picture before the box.
+        if let Some(id) = current.and_then(icon) {
+            gui::image(id, gui::Vec2 { x: size, y: size });
+            gui::same_line();
+        }
+
+        gui::set_next_item_width(-1.0);
+        let mut changed = false;
+        let shown = current.and_then(|i| choices.get(i)).map_or("", String::as_str);
+        if gui::begin_combo(&self.id(field), shown) {
+            for (i, c) in choices.iter().enumerate() {
+                match icon(i) {
+                    Some(id) => gui::image(id, gui::Vec2 { x: size, y: size }),
+                    None => gui::dummy(gui::Vec2 { x: size, y: size }),
+                }
+
+                gui::same_line();
+                if gui::selectable(c, i as i32 == *index, 0) {
+                    *index = i as i32;
+                    changed = true;
+                }
+            }
+
+            gui::end_combo();
+        }
+
+        self.ended = changed;
+        self.show_hint();
+        changed
+    }
+
     fn edit_choice_tips(&mut self, field: &str, label: &str, index: &mut i32, choices: &[String], tips: &[String]) -> bool {
         self.label(field, label, true);
         let mut changed = false;
@@ -725,8 +802,9 @@ pub fn inspector(e: &mut Editor) {
     }
 
     // The active tool's contents first (what it is about to make).
-    let mut ins = ImGuiInspector { local: e.viewport.local_coordinates, ..Default::default() };
+    let mut ins = new_inspector(e);
     if e.with_active_tool(|t, e| t.inspect(e, &mut ins)) == Some(true) {
+        request_game_icons(e, std::mem::take(&mut ins.icons_wanted));
         gui::end();
         return;
     }
@@ -743,6 +821,7 @@ pub fn inspector(e: &mut Editor) {
                 if count > 1 {
                     let items = e.selection.items().iter().copied().filter(|i| i.doc == r.doc).collect::<Vec<_>>();
                     let mut ins = ImGuiInspector { local: e.viewport.local_coordinates, ..Default::default() };
+                    ins.icons = e.images.ready_with_prefix("game_icon:");
                     ins.begin(r.doc, r.item);
                     if d.inspect_many(&items, &mut ins) {
                         e.with_active_tool(|t, e| t.inspect_below(e));
@@ -757,9 +836,12 @@ pub fn inspector(e: &mut Editor) {
                 gui::text(if what.is_empty() { "Item" } else { &what });
                 gui::separator();
                 let mut ins = ImGuiInspector { local: e.viewport.local_coordinates, ..Default::default() };
+                ins.icons = e.images.ready_with_prefix("game_icon:");
                 ins.begin(r.doc, r.item);
                 d.inspect(r, &mut ins);
+                let wanted = std::mem::take(&mut ins.icons_wanted);
                 e.with_active_tool(|t, e| t.inspect_below(e));
+                request_game_icons(e, wanted);
             }
         }
     }

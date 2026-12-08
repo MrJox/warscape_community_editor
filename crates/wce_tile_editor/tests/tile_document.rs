@@ -400,10 +400,14 @@ fn a_buildings_scale_works_only_as_a_prop() {
     d.scale_items(&[item], [2.0; 3], &Float4x4::IDENTITY, 4);
     assert_eq!(scale(&d).as_deref(), Some("vector(6,2,2)"));
 
-    // A capture location keeps it a building, marked or not.
+    // A capture location keeps it a building, marked or not: one of the map's, chosen in the list (none first).
     inspect(&mut d, b, Some(("wce_export_as_prop", Edit::Bool(true))));
     assert!((drawn(&d) / one - 6.0).abs() < 1e-4);
-    inspect(&mut d, b, Some(("capture_location", Edit::Text("cl".to_owned()))));
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    d.create("CaptureLocationInstance", graph, &Create::Point(Float3::new(10.0, 0.0, 10.0)), "").unwrap();
+    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    inspect(&mut d, b, Some(("capture_location", Edit::Choice(1))));
+    assert!(d.tile().tscene().get(b, "capture_location").is_some_and(|c| !c.is_empty()), "a capture location chosen");
     assert!((drawn(&d) - one).abs() < 1e-5);
 }
 
@@ -1880,12 +1884,12 @@ fn a_bounding_box_is_a_rectangle_and_a_boundary_fits_the_ground() {
     }
 
     // A no-go region 4 m east of the box: the Boundary stops at its edge (not grown onto it, as onto a building's face; within the
-    // raster's 2 units), and reaches further the other ways.
+    // raster's 2 units), and reaches further the other ways. A range of 30 m: the generator's (no range) goes round this short region.
     let nogo = [(cx + 10.0, cz - 30.0), (cx + 40.0, cz - 30.0), (cx + 40.0, cz + 30.0), (cx + 10.0, cz + 30.0)]
         .map(|(x, z)| Float3::new(x, 0.0, z));
     d.add_polygon(Some(graph), "NOGO_REGION_POLYGON_INSTANCE", "", &nogo).unwrap();
     let _ = d.take_selection_hint();
-    let b = d.adjust_node_boundary(find(&d), None).unwrap();
+    let b = d.adjust_node_boundary(find(&d), Some(30.0)).unwrap();
     assert_eq!(d.take_selection_hint(), Some(vec![item_of(find(&d))]), "the node stays selected, not its new Boundary");
     let sc = d.tile().tscene();
     assert_eq!(
@@ -1931,10 +1935,11 @@ fn a_bounding_box_is_a_rectangle_and_a_boundary_fits_the_ground() {
     assert!(!holds(mid) && !holds(Float3::new(cx - 51.0, 0.0, cz)), "not round it: it holds none of it");
     assert!(xs.iter().any(|&x| x <= cx - 28.0 + 2.0 * m), "up to it (they touch): {xs:?}");
 
-    // A range: no farther from the centre than it (or the Bounding Box's corners, 7.2 m here), and the growth onto faces.
+    // A range: no farther from the centre than it (or the Bounding Box's corners, 7.2 m here), the growth onto faces, and a point that
+    // ends within 3.5 units of the no-go region laid on its edge.
     let b = d.adjust_node_boundary(find(&d), Some(8.0)).unwrap();
     let far = d.tile().polygon_world_points(b).iter().map(|q| (q.x - cx).hypot(q.z - cz)).fold(0.0, f32::max);
-    assert!(far <= 8.0 + 5.0 / u && far > 6.0, "within the range: {far}");
+    assert!(far <= 8.0 + (5.0 + 3.5) / u && far > 6.0, "within the range: {far}");
 
     while d.history_mut().undo() {}
     assert_eq!(text(&d), original);
@@ -5024,4 +5029,23 @@ fn has_sea_is_the_tiles_own_and_undoes() {
     assert_eq!(d.take_selection_hint(), None, "redoing it leaves the selection");
     assert!(d.set_has_sea(false));
     assert!(!d.tile().has_sea() && !d.tile().has_sea_set(), "cleared: the tile set says");
+}
+
+/// A siege map (a siege AI graph in it) without a major capture location is a problem of the AI hints; with none of the graph, nothing.
+#[test]
+fn a_siege_map_needs_a_major_capture_location() {
+    use wce_tile_editor::tile_document::checks::CheckKind;
+    let (_dir, mut d) = open();
+    let says = |d: &mut TileDocument| d.run_checks().of(CheckKind::AiHints).any(|p| p.message.contains("major capture location"));
+    assert!(!says(&mut d), "not a siege map yet");
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let (cx, cz) = (d.tile().extent_x() as f32 / 2.0, d.tile().extent_z() as f32 / 2.0);
+    d.create("SiegeAINodeInstance", graph, &Create::Point(Float3::new(cx, 0.0, cz)), "").unwrap();
+    let majors = d
+        .tile()
+        .tscene()
+        .find_all("CaptureLocationInstance")
+        .into_iter()
+        .any(|e| d.tile().tscene().get(e, "type").as_deref() == Some("CLT_MAJOR"));
+    assert_eq!(says(&mut d), !majors);
 }

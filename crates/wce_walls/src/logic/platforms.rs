@@ -338,7 +338,15 @@ pub(super) fn warp_outline(o: &mut Outline3d, warp: &dyn Warp, step: f32, planes
     let points = outline(o);
     let closed = points.len() > 2;
     let points = clip_to(&points, planes, closed);
-    set_outline(o, subdivide(&points, closed, step).into_iter().map(|(p, _)| warp.point(p)));
+    // A closed outline the corner's faces cut away whole (what is left, the cut's line) is none: kept, it was a line along the mitre
+    // written as an outline.
+    if closed && points.len() < 3 {
+        set_outline(o, std::iter::empty());
+        return;
+    }
+
+    let warped = subdivide(&points, closed, step).into_iter().map(|(p, _)| warp.point(p)).collect::<Vec<_>>();
+    set_outline(o, clean_xz(&warped, closed));
 }
 
 /// A footprint ring (its corners' `vertex`: x, and z as y) with points along its edges, warped; an added point takes the type of the
@@ -352,16 +360,124 @@ pub(super) fn warp_footprint(ring: &mut Vec<FootprintCorner>, warp: &dyn Warp, s
             [p[0], 0.0, p[1]]
         })
         .collect::<Vec<_>>();
-    let points = clip_to(&points, planes, points.len() > 2);
-    *ring = subdivide(&points, points.len() > 2, step)
+    let was_closed = points.len() > 2;
+    let points = clip_to(&points, planes, was_closed);
+    // A ring the corner's faces cut away whole is none (left, the cut's line became a ring of points along the mitre: 279 in
+    // gondorianfieldcity's export, 2026-12-08).
+    if was_closed && points.len() < 3 {
+        ring.clear();
+        return;
+    }
+
+    let closed = points.len() > 2;
+    let warped = subdivide(&points, closed, step).into_iter().map(|(p, from)| (warp.point(p), from)).collect::<Vec<_>>();
+    // Made clean as the outlines are; each kept point keeps the type of the corner it came from.
+    let kept = clean_xz(&warped.iter().map(|w| w.0).collect::<Vec<_>>(), closed);
+    *ring = kept
         .into_iter()
-        .map(|(p, from)| {
-            let q = warp.point(p);
+        .map(|q| {
+            let from = warped.iter().find(|w| w.0 == q).map_or(0, |w| w.1);
             let mut v = old.get(from).or(old.first()).cloned().unwrap_or_default();
             v.set_vertex(point2(q[0], q[2]));
             v
         })
         .collect();
+}
+
+/// Sides shorter than this (units, seen from above) are one point: the game's ground triangulation merges points within 0.1 (2026-12-08:
+/// generated pieces' outlines with such sides, spikes and crossings, and a battle crashing in that triangulation).
+const SHORTEST_SIDE: f32 = 0.1;
+
+/// A bent outline (closed) or line made clean seen from above (x, z; heights kept): points within 0.01 of the one before dropped, a
+/// side under `SHORTEST_SIDE` made one point, spikes (a side going straight back over the one before, within half a degree) taken out,
+/// and where two sides of a closed outline cross, the loop between them cut off at the crossing, the larger part kept. Repeated until
+/// none is left. A line keeps its two ends; a closed outline with no area (under 0.01 square units) is none (empty).
+pub(super) fn clean_xz(points: &[[f32; 3]], closed: bool) -> Vec<[f32; 3]> {
+    let mut p = points.to_vec();
+    let xz = |a: [f32; 3]| [f64::from(a[0]), f64::from(a[2])];
+    let dist = |a: [f32; 3], b: [f32; 3]| (f64::from(a[0]) - f64::from(b[0])).hypot(f64::from(a[2]) - f64::from(b[2]));
+    let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let area = |r: &[[f32; 3]]| {
+        (0..r.len())
+            .map(|i| {
+                let (a, b) = (xz(r[i]), xz(r[(i + 1) % r.len()]));
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>()
+            .abs()
+    };
+    for _ in 0..1000 {
+        let min = if closed { 3 } else { 2 };
+        p.dedup_by(|a, b| dist(*a, *b) < 0.01);
+        if closed && p.len() > 1 && dist(p[0], p[p.len() - 1]) < 0.01 {
+            p.pop();
+        }
+
+        // A closed outline with no area (its points on one line: a corner copy's sliver along the mitre) bounds nothing.
+        if closed && area(&p) < 0.02 {
+            return vec![];
+        }
+
+        if p.len() <= min {
+            return p;
+        }
+
+        let n = p.len();
+        let sides = if closed { n } else { n - 1 };
+        // A short side: its end taken out (a line's last point stays: its start goes).
+        if let Some(i) = (0..sides).find(|&i| dist(p[i], p[(i + 1) % n]) < f64::from(SHORTEST_SIDE)) {
+            let drop = if !closed && i + 1 == n - 1 { i } else { (i + 1) % n };
+            if closed || (drop != 0 && drop != n - 1) {
+                p.remove(drop);
+                continue;
+            }
+        }
+
+        // A spike.
+        let range = if closed { 0..n } else { 1..n - 1 };
+        let spike = range.into_iter().find(|&i| {
+            let (a, b, c) = (xz(p[(i + n - 1) % n]), xz(p[i]), xz(p[(i + 1) % n]));
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+            u[0] * v[0] + u[1] * v[1] < 0.0 && cross(a, b, c).abs() <= 0.01 * u[0].hypot(u[1]) * v[0].hypot(v[1])
+        });
+        if let Some(i) = spike {
+            p.remove(i);
+            continue;
+        }
+
+        if !closed {
+            return p;
+        }
+
+        // Two sides that cross: the loop between them cut off.
+        let mut cut = None;
+        'find: for i in 0..n {
+            for j in i + 2..n {
+                if i == 0 && j == n - 1 {
+                    continue;
+                }
+
+                let (a, b, c, d) = (xz(p[i]), xz(p[(i + 1) % n]), xz(p[j]), xz(p[(j + 1) % n]));
+                let (d1, d2, d3, d4) = (cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d));
+                if (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0) && d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0 {
+                    let t = (d1 / (d1 - d2)) as f32;
+                    let (a3, b3) = (p[i], p[(i + 1) % n]);
+                    cut = Some((i, j, [a3[0] + (b3[0] - a3[0]) * t, a3[1] + (b3[1] - a3[1]) * t, a3[2] + (b3[2] - a3[2]) * t]));
+                    break 'find;
+                }
+            }
+        }
+
+        let Some((i, j, x)) = cut else { return p };
+        let mut outer = p[..=i].to_vec();
+        outer.push(x);
+        outer.extend_from_slice(&p[j + 1..]);
+        let mut inner = vec![x];
+        inner.extend_from_slice(&p[i + 1..=j]);
+        p = if area(&inner) > area(&outer) { inner } else { outer };
+    }
+
+    p
 }
 
 /// How near two platform corners are one, and a corner is on another platform's edge.
@@ -677,4 +793,30 @@ pub(super) fn drop_folded(d: &mut Destruct) {
     }
 
     d.set_platforms(kept);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A corner copy's footprint laid along the mitre line (no area: every point on one line) cleans down to nothing that bounds; a bent
+    /// rectangle keeps its shape.
+    #[test]
+    fn clean_takes_a_ring_without_area_down_and_keeps_a_real_one() {
+        let line = [
+            [23.57, 4.72],
+            [22.5, 3.58],
+            [21.44, 2.43],
+            [20.37, 1.29],
+            [19.31, 0.15],
+            [18.24, -1.0],
+            [17.18, -2.14],
+            [16.11, -3.29],
+            [15.05, -4.43],
+        ]
+        .map(|q: [f32; 2]| [q[0], 0.0, q[1]]);
+        assert!(clean_xz(&line, true).is_empty(), "{:?}", clean_xz(&line, true));
+        let rect = [[10.0, 0.0, 10.5], [-10.0, 0.0, 10.5], [-10.0, 0.0, -2.0], [10.0, 0.0, -2.0]];
+        assert_eq!(clean_xz(&rect, true).len(), 4);
+    }
 }

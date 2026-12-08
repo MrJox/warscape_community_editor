@@ -203,6 +203,11 @@ pub fn warp_logic_framed(
                 warp_footprint(ring, warp, step, &planes);
             }
 
+            // What the cleaning left of nothing (an outline cut to a sliver by a mitre) goes: the game's ground triangulation takes every
+            // outline as it is.
+            d.collision_outlines_mut().retain(|o| o.vertices().outline().len() >= 2);
+            d.footprints_mut().retain(|r| r.len() >= 3);
+
             // The collision hull bent with the piece (and the corner's copies' hulls with them): it stayed the base's, straight and
             // flat over steps and half a piece off (user 2026-11-04: the stairs showed as not walkable, the hull over their platform).
             let sinks = splices.iter().filter_map(|sp| Some((sp.replaces?, sp.sink?))).collect::<Vec<_>>();

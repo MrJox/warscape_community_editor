@@ -4,7 +4,8 @@
 //!   cargo run --release -p wce_tile_editor --example siege_check -- <game folder> <out folder> <tile folder>... [--mods a.pack;b.pack]
 //!
 //! A tile folder is a variation's (holding tile.ted, or tile.wce: a project's, Rome 2's extracted tiles) or any folder above: every one
-//! under it is taken. `$WCE_GAME_KEY` picks the game.
+//! under it is taken. `$WCE_GAME_KEY` picks the game. `$SIEGE_NOTES` lists every note of the checks (with the SVGs' origin, to find a
+//! place in them), `$SIEGE_SNAP` how far our Boundaries' points are from the no-go regions' and fort pieces' outlines.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -64,19 +65,112 @@ fn main() -> Result<(), String> {
 
         let mut doc = TileDocument::new(project, Some(files.clone()));
         let t0 = Instant::now();
+        // The kit walls laid, as Generate SiegeAI lays them first.
+        doc.tile_mut().ensure_kit_layouts();
         let input = doc.tile().siege_input();
+        // Buildings naming a capture location the export does not write.
+        let sc = doc.tile().tscene();
+        for (e, msg) in doc.tile().capture_reference_errors() {
+            println!("  capture reference: {} '{}' ({}): {msg}", sc.type_of(e), sc.name(e), sc.get(e, "key").unwrap_or_default());
+        }
+
         let t1 = Instant::now();
         let ours = wce_siege::generate::generate(&input);
+        if std::env::var_os("SIEGE_SHAPES").is_some() {
+            // Open street ground no node or street holds, and the nodes' rectangles: their sizes and how long they are for their width.
+            let open = wce_siege::check::uncovered(&ours, &input, 600.0);
+            // The layout's drawing with the uncovered pieces over it (yellow).
+            let mut svg = wce_siege::svg::svg(&input, &ours, 1.0, &name);
+            let pts: Vec<[f64; 2]> = ours.perimeter.iter().chain(ours.approaches.iter().flatten()).copied().collect();
+            let lo = pts.iter().fold([f64::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+            let mut extra = String::new();
+            for (_, _, rings) in wce_siege::check::uncovered_outlines(&ours, &input, 600.0) {
+                // One path per piece, its holes filled even-odd.
+                let d: String = rings
+                    .iter()
+                    .map(|r| {
+                        let p: Vec<String> = r.iter().map(|q| format!("{:.1},{:.1}", q[0] - lo[0] + 60.0, q[1] - lo[1] + 60.0)).collect();
+                        format!("M{}Z", p.join("L"))
+                    })
+                    .collect();
+                extra.push_str(&format!(
+                    "<path d=\"{d}\" style=\"fill:#ff0;fill-opacity:0.6;fill-rule:evenodd;stroke:#a80;stroke-width:1\"/>
+"
+                ));
+            }
+            svg = svg.replace("</svg>", &format!("{extra}</svg>"));
+            std::fs::write(Path::new(out).join(format!("{name}_uncovered.svg")), svg).map_err(|e| e.to_string())?;
+            println!(
+                "  uncovered: {} piece(s) of 600 square units or more{}",
+                open.len(),
+                open.iter().map(|(c, a)| format!(" ({:.0}, {:.0}) {a:.0}", c[0], c[1])).collect::<String>()
+            );
+            let side = |a: [f64; 2], b: [f64; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+            let inside_box = |p: [f64; 2], b: &[[f64; 2]; 4]| wce_siege::raster::inside(p, b);
+            let mut small = vec![];
+            for (i, n) in ours.nodes.iter().enumerate() {
+                let (w, h) = (side(n.bbox[0], n.bbox[1]), side(n.bbox[1], n.bbox[2]));
+                if w * h < wce_siege::generate::MIN_NODE_AREA || w.max(h) > 3.0 * w.min(h) {
+                    // Why it was kept: the capture it holds, an entry, else (behind a gate, a way up).
+                    let why = if input.captures.iter().any(|c| inside_box(c.at, &n.bbox)) {
+                        "capture"
+                    } else if n.kind == wce_siege::NodeKind::Entry {
+                        "entry"
+                    } else {
+                        "gate/ladder"
+                    };
+                    small.push(format!(" {i}:{w:.0}x{h:.0} {why} at ({:.0}, {:.0})", n.centre[0], n.centre[1]));
+                }
+            }
+            println!("  boxes under the least area or over 3:1: {}{}", small.len(), small.concat());
+            let len = |l: &Vec<[f64; 2]>| l.windows(2).map(|w| side(w[0], w[1])).sum::<f64>();
+            let streets: Vec<String> = ours
+                .edges
+                .iter()
+                .filter(|e| e.kind == wce_siege::EdgeKind::Street)
+                .map(|e| format!(" {:.0}/{}", len(&e.line), e.sides.iter().map(|s| format!("{:.0}", len(s))).collect::<Vec<_>>().join("|")))
+                .collect();
+            println!("  streets (line / sides lengths):{}", streets.concat());
+        }
+
+        if std::env::var_os("SIEGE_SNAP").is_some() {
+            // How far the Boundaries' points near a no-go region or a fort piece are from its outline: a histogram by unit.
+            let edge_dist = |p: [f64; 2], rings: &mut dyn Iterator<Item = &Vec<[f64; 2]>>| {
+                rings
+                    .filter(|r| r.len() >= 2)
+                    .flat_map(|r| (0..r.len()).map(move |i| wce_siege::raster::seg_dist(p, r[i], r[(i + 1) % r.len()])))
+                    .fold(f64::MAX, f64::min)
+            };
+            for (what, nogo) in [("no-go", true), ("fort", false)] {
+                let mut hist = [0usize; 11];
+                for n in &ours.nodes {
+                    for &p in &n.boundary {
+                        let d = if nogo {
+                            edge_dist(p, &mut input.nogo.iter())
+                        } else {
+                            edge_dist(p, &mut input.walls.iter().flat_map(|w| w.footprint.iter()))
+                        };
+                        if d <= 10.0 {
+                            hist[d.floor() as usize] += 1;
+                        }
+                    }
+                }
+                println!("  boundary points by distance to the nearest {what} outline (0..10 units): {hist:?}");
+            }
+        }
+
         let t2 = Instant::now();
         let ca = doc.tile().current_siege_layout();
         let (ro, rc) = (check(&ours), check(&ca));
-        let (co, cc) = (check_captures(&ours, &input.captures), check_captures(&ca, &input.captures));
+        let (co, cc) = (check_captures(&ours, &input), check_captures(&ca, &input));
         ours_bad += usize::from(!ro.problems.is_empty() || !co.is_empty());
         ca_bad += usize::from(!rc.problems.is_empty() || !cc.is_empty());
         println!(
-            "{name}: input {} fort pieces ({} gates), {} obstacles, {} no-go, {} captures{} in {:.1} s; generated in {:.1} s",
+            "{name}: input {} fort pieces ({} gates, {} 15 m with {} ways up), {} obstacles, {} no-go, {} captures{} in {:.1} s; generated in {:.1} s",
             input.walls.len(),
             input.walls.iter().filter(|w| w.gate).count(),
+            input.walls.iter().filter(|w| w.height >= wce_siege::WallPiece::TALL).count(),
+            input.walls.iter().filter(|w| w.height >= wce_siege::WallPiece::TALL).map(|w| w.access.len()).sum::<usize>(),
             input.obstacles.len(),
             input.nogo.len(),
             input.captures.len(),
@@ -99,8 +193,25 @@ fn main() -> Result<(), String> {
                 println!("  {who}: {} more problems", r.problems.len() + c.len() - 6);
             }
 
-            if !r.notes.is_empty() {
-                println!("  {who}: {} notes, e.g. {}", r.notes.len(), r.notes[0]);
+            // The notes by kind (what follows the subject: "nodes 3 and 5: their Boundaries overlap").
+            let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+            for n in &r.notes {
+                let kind = n.split_once(": ").map_or(n.as_str(), |(_, k)| k);
+                *kinds.entry(kind.chars().map(|c| if c.is_ascii_digit() { '#' } else { c }).collect::<String>()).or_default() += 1;
+            }
+
+            if std::env::var_os("SIEGE_NOTES").is_some() {
+                for n in &r.notes {
+                    println!("  {who} note: {n}");
+                }
+                let layout = if who == "ours" { &ours } else { &ca };
+                let pts: Vec<[f64; 2]> = layout.perimeter.iter().chain(layout.approaches.iter().flatten()).copied().collect();
+                let lo = pts.iter().fold([f64::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+                println!("  {who} svg origin: ({:.0}, {:.0})", lo[0] - 60.0, lo[1] - 60.0);
+            }
+
+            for (k, n) in kinds {
+                println!("  {who}: {n} x {k}");
             }
         }
 

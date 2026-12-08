@@ -2165,7 +2165,7 @@ fn leaked_choices(names: Vec<String>) -> &'static [(&'static str, &'static str)]
 }
 
 /// A choice list for a property row (value, label), leaked once per list seen.
-fn leaked_pairs(pairs: Vec<(String, String)>) -> &'static [(&'static str, &'static str)] {
+pub(crate) fn leaked_pairs(pairs: Vec<(String, String)>) -> &'static [(&'static str, &'static str)] {
     use std::sync::{Mutex, OnceLock};
     type List = &'static [(&'static str, &'static str)];
     static MADE: OnceLock<Mutex<Vec<(Vec<(String, String)>, List)>>> = OnceLock::new();

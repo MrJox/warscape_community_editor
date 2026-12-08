@@ -121,7 +121,7 @@ impl TileDocument {
         {
             let t = self.tile();
             let sc = t.tscene();
-            for (el, msg) in t.integrity_errors() {
+            for (el, msg) in t.integrity_errors().into_iter().chain(t.capture_reference_errors()) {
                 let message = format!("{msg}   [{} '{}']", sc.type_of(el), sc.name(el));
                 push(&mut problems, CheckKind::Integrity, message, CheckPick::Elems(vec![el]));
             }

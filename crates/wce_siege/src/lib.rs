@@ -84,7 +84,7 @@ pub struct Input {
 /// A piece of a fort: a wall, a gate, a tower.
 #[derive(Clone, Debug, Default)]
 pub struct WallPiece {
-    /// What it stands on and what blocks (closed rings).
+    /// What blocks (closed rings): what it stands on and its body (its walkway; not the platforms below it, an earth bank, walked on).
     pub footprint: Vec<Vec<P>>,
 
     /// The surfaces up on it (closed rings): the walkways, the towers' floors. The wall edges run along the middle of them all.
@@ -98,12 +98,26 @@ pub struct WallPiece {
 
     /// Its ends along the wall (where its frame's x extent meets the middle of its walkway).
     pub ends: [P; 2],
+
+    /// How high its top platforms are (units over its base; 0 unknown): 15 m walls' are 11 or more.
+    pub height: f64,
+
+    /// Where its ways up from the ground start (the foot of its ladder and stair pipes; either side of the wall).
+    pub access: Vec<P>,
+}
+
+impl WallPiece {
+    /// A 15 m wall's top (11 units up or more): the defenders climb to it by its pipes, an area at their foot on the city side.
+    pub const TALL: f64 = 11.0;
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Capture {
     pub at: P,
     pub major: bool,
+
+    /// A tower's (`capture_point_tower_only`, the walls' towers'): the walls', held by no street node.
+    pub tower: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

@@ -8,7 +8,10 @@ have it, Attila's TEd does not): the building stays a building in the editor, an
 Inspector's **scale** row and the Scale gizmo work on a building only while it exports as a prop; off again the value is kept and
 greyed out, and the viewport draws scale 1, as the game does; docs/re/buildings.md), so that it has no collision, destruction, effects
 or logic and leaves the building lists, the terrain stamps and the capture locations (`TileDocument::text_for_export`: the game export
-and Save for Assembly Kit read the same converted text; tile.wce keeps the building). A building with a `capture_location` has the
+and Save for Assembly Kit read the same converted text; tile.wce keeps the building). A building's **capture location** row is a
+choice of the map's capture locations by name (none first, those not exported said so; none leaves `capture_location` out of the file);
+one it names that is missing or not exported is marked on the row and is a scene integrity problem (`Tile::capture_reference_errors`:
+such links have crashed the game). A building with a `capture_location` has the
 checkbox greyed out, with a tooltip saying why (that one, with a piece that has no plain mesh (the siege engines), or without models in
 the mounted files stays a building, and the log says why). BOB takes every simple mesh for a water plane and stops at the first that is
 not one: the models' names end in `__wce_prop` and the editor's stage B leaves them out (`compile::water_planes`), so the water map

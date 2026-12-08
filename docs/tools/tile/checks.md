@@ -16,7 +16,10 @@ reason; the Tile panel shows it under the variations with **Set the density to N
 `tile_fix_density`: the entry's `raw_data_tri_density` set to it in the entry file, the old one kept as `.bak`,
 `TileProject::fix_map_density`; any compile whose stage B made nothing is refused too, `no_terrain`); the editor places the map by its
 own size, BOB and the compiler by the density, so a map made at another density opens right and builds another size: the compiler
-refuses it too), TEd's scene integrity errors (`Tile::integrity_errors`), the tile's links
+refuses it too), TEd's scene integrity errors (`Tile::integrity_errors`) with the capture locations' links
+(`Tile::capture_reference_errors`: a building whose `capture_location` names no exported capture location, which CA's tiles have 5
+times in 37 and the game takes; a `capture_point_tower_only` or `_gate_only` capture location no exported building names, written with
+no building to hold it, which CA's never have), the tile's links
 (`link_problems`), the rivers against their link targets and their water (with each problem's fix, and in a map context the neighbours'
 rivers at the seams: the tool keeps their ends with the document for a save's pass), the manual trees BOB leaves out, the bridges and
 wall walks (*Check platforms* below, its edges in the viewport), and the AI hints (below). A row's click selects what it is about and
@@ -40,7 +43,8 @@ on the battlefield for the bridge crossing, cover, ambush and defensive hill typ
 not checked for a tile without a database entry), a type the game does not know or a siege graph type on a plain hint polygon, an
 `AIH_FORT_APPROACH` or `AIH_DEFAULT_DEPLOYMENT_LINE` whose midpoint is in none of the tile's deployment zones (additive and not
 subtractive; no army deploys from it; not checked on a tile without zones), a siege graph without an `AIH_FORT_PERIMETER` or a first
-perimeter of fewer than 4 points (no fort: the siege plays as a field battle), and a second perimeter (only the first counts). The
+perimeter of fewer than 4 points (no fort: the siege plays as a field battle), a second perimeter (only the first counts), and a siege
+map (one with a siege AI graph) without an exported major capture location (`CLT_MAJOR`). The
 hints with no effect in Attila (dropped on load, or never read) are one note, counted by type: CA's tiles have many. The exported hints
 only; those an export adds (rivers', roads') are made to the rules. On Attila's kit (the `check_tiles` example, 2026-11-27): of the
 vanilla tiles only the Olbia prologue's approach lines, two of the Nile's deployment lines and one two-point ambush forest).

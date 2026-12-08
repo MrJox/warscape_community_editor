@@ -286,8 +286,8 @@ impl Tile {
     }
 
     /// Every kit wall without a layout kept (its preview not made yet: a republish clears them) laid now and kept, for what reads them
-    /// from `&self` (Generate SiegeAI).
-    pub(crate) fn ensure_kit_layouts(&mut self) {
+    /// from `&self` (Generate SiegeAI, the `siege_check` example).
+    pub fn ensure_kit_layouts(&mut self) {
         let sc = self.tscene();
         let walls = wce_walls::scene::all_walls(sc)
             .into_iter()

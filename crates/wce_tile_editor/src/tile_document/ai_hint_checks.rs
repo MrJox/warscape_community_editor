@@ -327,6 +327,20 @@ impl TileDocument {
             })
             .collect();
         r.problems.extend(siege_graph_problems(&items));
+
+        // A siege map (one with a siege AI graph) holds a major capture location: what the attacker takes to win.
+        let major = sc
+            .find_all("CaptureLocationInstance")
+            .into_iter()
+            .any(|e| exported(sc, e) && sc.get(e, "type").as_deref() == Some("CLT_MAJOR"));
+        if siege && !major {
+            r.problems.push(Problem {
+                elem: None,
+                text: "a siege map (it has a siege AI graph) without a major capture location (a CaptureLocationInstance of type CLT_MAJOR,                        exported): a siege needs one"
+                    .to_owned(),
+            });
+        }
+
         r
     }
 }

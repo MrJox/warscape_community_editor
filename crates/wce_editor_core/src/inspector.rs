@@ -156,6 +156,20 @@ pub trait Inspector {
         self.edit_choice(field, label, index, choices)
     }
 
+    /// [`Self::edit_choice`] with a picture left of each entry (and of the current one): `icons[i]` the texture id of entry `i`'s, none
+    /// for none. By default the choice without pictures.
+    fn edit_choice_icons(&mut self, field: &str, label: &str, index: &mut i32, choices: &[String], icons: &[Option<u64>]) -> bool {
+        let _ = icons;
+        self.edit_choice(field, label, index, choices)
+    }
+
+    /// The texture id of a picture of the game's files (a path in the packs, a PNG), for [`Self::edit_choice_icons`]: none until it is
+    /// read (the panel asks for it; it shows a frame later), and none by default.
+    fn choice_icon(&mut self, path: &str) -> Option<u64> {
+        let _ = path;
+        None
+    }
+
     /// A tooltip on the row drawn last.
     fn tooltip(&mut self, text: &str) {
         let _ = text;

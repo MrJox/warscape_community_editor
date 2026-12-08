@@ -400,6 +400,9 @@ fn shear(d: [f64; 2], m: [f64; 2]) -> f64 {
     (-(n[0] * m[0] + n[1] * m[1]) / dm).clamp(-MAX_SHEAR, MAX_SHEAR)
 }
 
+/// A point of the base's frame this near a corner's cut plane (units along the wall) is on the face ([`PieceWarp::face_point`]).
+const ON_FACE: f64 = 1e-3;
+
 /// The base's frame onto one piece of the wall, in the piece's frame. Inside its section the piece follows the centre line; its end at a
 /// corner is sheared onto the corner's bisector (both pieces of the corner meet on it: a mitre), its end at an attached end onto the
 /// face it meets; past its section's ends (where the shear takes it) it goes on straight.
@@ -649,7 +652,10 @@ impl<'a> PieceWarp<'a> {
         let (c, dir, level) = self.along(s);
         let level = self.level_at_faces(level, self.s_of(x, z), z);
         let z_axis = [-dir[1], dir[0]];
-        let (wx, wz) = (c[0] + z_axis[0] * z, c[1] + z_axis[1] * z);
+        // On a corner's face: the face's own point, the same from both pieces of the corner (each arm's line, gone on straight past its
+        // section's end, meets the face a little off the other's: 0.003 to 0.1 apart on gondorianfieldcity, under the game's ground
+        // triangulation's tolerance; a battle crashed in it, 2026-12-08).
+        let (wx, wz) = self.face_point(x, z).map_or((c[0] + z_axis[0] * z, c[1] + z_axis[1] * z), |f| (f[0], f[1]));
         let (bottom, split) = self.profile.foot;
         let wy = if y >= split || split <= bottom {
             level + y
@@ -660,6 +666,34 @@ impl<'a> PieceWarp<'a> {
         };
 
         [wx, wy, wz]
+    }
+
+    /// Where a point of the base's frame lying on a corner's face (within `ON_FACE` of the cut plane) goes, seen from above: on the face
+    /// through the corner `c` along `t` (square to the bisector's normal), at `z / (n . t)` from `c`, `n` this arm's normal there. The
+    /// bisector halves the arms' directions, so `n . t` is the same from both arms: a point `z` across one arm and the same point of
+    /// the other land on one place. `None` off the faces.
+    fn face_point(&self, x: f64, z: f64) -> Option<[f64; 2]> {
+        let s = self.s_of(x, z);
+        for k in 0..2 {
+            let Some((c, m)) = self.corner_face(k) else { continue };
+            let (end, shear, d) =
+                if k == 1 { (self.section.1, self.shears.1, self.dirs.1) } else { (self.section.0, self.shears.0, self.dirs.0) };
+            let lin = end + shear * z;
+            if (s - lin).abs() > ON_FACE {
+                continue;
+            }
+
+            let (t, n) = ([-m[1], m[0]], [-d[1], d[0]]);
+            let nt = n[0] * t[0] + n[1] * t[1];
+            if nt.abs() < 0.05 {
+                continue;
+            }
+
+            let u = z / nt;
+            return Some([c[0] + t[0] * u, c[1] + t[1] * u]);
+        }
+
+        None
     }
 
     /// A scene point in the piece's frame.

@@ -37,6 +37,27 @@ in [editor_todo.md](editor_todo.md).
   so a street runs through it. Map authors should still prefer an open passage to an inner gate: the game's AI handles inner gates
   badly.
 
+## Decisions (user, 2026-12-07: the refactor, branch `siege-ai-refactor`)
+
+- **Fort approaches in front of the gates:** one `AIH_FORT_APPROACH` in front of each outer gate (inner gates skipped); under 3, more
+  in front of the wall stretches farthest from those; no walls, in front of the streets leaving the town (entries); last, the old
+  ring of directions. Their middles in the attacker's zone, all at one distance from the perimeter; across the way in; at most 8.
+- **Nodes:** areas behind the gates, at the foot of the city-side ladder and stair pipes of 15 m walls (walkway 11 units up or more;
+  pipes close together give one), at the captures and at big intersections (3+ real streets meet: branches ~30 long and ~8 wide,
+  not spurs off a building's corner; junctions near another node merge). Entries, quays, palisade openings and dead ends stay.
+  Plazas and the areas every 300 units along long streets go (the larger nodes cover them).
+- **Boundaries stop at the walls** as at the no-go regions: on the fort pieces' city-side faces, never grown onto them.
+- **Boundaries capped at the street mouths:** where a Boundary runs into a street (a run of its points off every face between two
+  points touching blocked ground: no-go, building, wall, steep ground, sea), it is cut by the shortest face-to-face chord nearest the
+  node that misses its Bounding Box, stays on free ground and crosses no other node. The ground beyond stays the street's.
+- **Nodes as big as possible:** the Bounding Box grows without a cap or a blocked share, all of them together, until it meets blocked
+  ground, its capped Boundary or another box.
+- **Captures:** a capture point inside the perimeter and not on a fort piece lies in a node's Bounding Box (its own area node, grown
+  from the point); the check reports one that does not.
+- **The hand tools** (*Adjust the Boundary*, *Fit the street boundaries*) share the wall stop and the cap.
+- **Test tiles:** `gondorianfieldcity/gondorianfieldcitymedium` and `tdd_settlement_middle_men_ports/middle_men_port_a` (the user's
+  projects), then in game.
+
 ## Design
 
 - **`wce_siege`** (pure geometry): a 2 su raster (distance transform, flood fill, closing, thinning, contours); the generator from an input
@@ -53,6 +74,50 @@ in [editor_todo.md](editor_todo.md).
   into the obstacles. **Edges:** streets along the skeleton, ends ~10 su inside the boxes, sides on the corridor's faces with 4 su ticks;
   area connections between touching Boundaries.
 - **Document side:** `wce_tile_editor` `tile_document/siege.rs`.
+
+## Status (2026-12-07, branch `siege-ai-refactor`, not committed)
+
+The refactor (decisions of 2026-12-07) is in: approaches in front of the gates, ladder and big-intersection nodes, Boundaries stopping
+on the walls and capped at the street mouths, the largest boxes, captures held by boxes (`check_captures`: a capture inside the
+perimeter and not on a fort piece, `generate::on_fort_piece`, in a node's Bounding Box). Also fixed: a street that could not be made
+no longer counts its two nodes as joined (graphs in parts). After the user's look in the editor (street sides far past their street):
+the streets and area connections are worked out from the capped Boundaries (the street ground is what no Boundary holds), the
+generator fits street sides with *Fit the street boundaries*' `street_sides` (stopping at every node's Boundary), Boundaries are made
+in turn and kept off each other's ground and off inner gates' passages, an area connection's line crosses only its two nodes' ground;
+`check` notes overlapping Boundaries and edges through a third node (none left on the test tiles). Second look (Boundaries beside the
+no-go regions and walls, not on them): Boundaries are laid on the no-go, fort and steep outlines (`follow_faces`; on Gondorian 946 of
+the points near a no-go region and 2074 near a fort piece now on it). Open: a 15 m wall's collision outline (what the Boundaries now
+follow) reaches ~3 units past its walkway into the town. Third look (walls still not followed): procedural walls were a band of the
+profile's depth (16 units), never their pieces; now each generated piece's logic outlines are bent along the wall (`PieceWarp`), and a
+fort piece's body is its footprint, collision outlines and walkway-level platforms (`LogicSummary::walk`): an 8 m barbarian wall's
+footprint is only a strip on its outer face, its earth bank (platforms to z 11) is walked on and no longer blocks. `siege_check` lays
+kit walls as the editor does (`ensure_kit_layouts`). Stage B's steep ground on gondorianfieldcity: none near the walls. In-game crash
+(2026-12-07 17:01, `+0x1663393`, a null read in a sweep over polygon points): our outlines had spikes and self-crossings (CA's have
+none); every outline and line is now made clean (`raster::clean`), `check` reports bad outlines. Export (133 s for the user, 98 s here)
+was the walls' export: `db::copy_rows` scanned every DB table 144 times; now ~11 s, the pack byte-identical (`wce_walls::export`).
+Fourth look (user): streets without edges (Boundaries of 150 units swallowed open streets, made long area connections), a node over a
+small no-go region (filled as a small hole), thin and tiny nodes. Now: a Boundary reaches its first rectangle's half diagonal + 30
+(`BOUNDARY_MARGIN`); small holes are never no-go, wall or sea; boxes at most 3:1 (`MAX_ASPECT`); shapes in rounds (`MAX_ROUNDS`): open
+ground no node or street holds (8 wide, 600 square units) gets an area, nodes under 200 square units (`MIN_NODE_AREA`) go but a capture's,
+a gate's, a way up's and entries. `check::uncovered` and `siege_check`'s `$SIEGE_SHAPES` (an `_uncovered.svg`) measure it. The in-game
+crash came back (no new crash report): the faulting code is the ground triangulation of the nav graph (docs/re/platforms_and_bridges.md,
+"How units get on and off"), fed by building collision outlines (our generated wall pieces among them), not by the siege graph per the
+notes; an A/B in game (the layout's export off) is asked of the user. Fifth look (small nodes left): a tower's capture
+(`capture_point_tower_only`, the walls' towers') is the walls' (`Capture::tower`): no node holds it; a gate's or a way up's node too
+small moves once to the widest street ground within 40 units (`KEPT_MOVE`), a way up's is dropped without one. No box under 200
+square units or over 3:1 left on the test tiles. Crash suspect (user): capture locations. `capture_reference_errors` (scene
+integrity): gondorianfieldcity has two `capture_point_tower_only` locations no building names (`plaza_a`, the capture in the round
+building at (999, 979), and `Tower_9`), exported with `building_list=''`; CA's 37 settlements have none such (but 5 buildings naming a
+missing location). Not the crash (user). Against the working copy of 2026-12-05 (`D:/Descargas/gondorianfieldcity.zip`; scripts in
+`%TEMP%/wce_scratch/oldmap_tools`): new are 13 capture locations, 6 civilian deployment zones, a `SIMPLE_MESH_INSTANCE`, 24 walls (one
+moved and flipped), 74 no-go regions (38), and 186 `gondor_joiner_arc_*` buildings (8) at the scene root, 31 pairs of them within 0.4
+units of another (exact copies, a triple, a pair 0.005 apart); the old copy has 4 exact copies of one building and one pair 0.0055
+apart, and loads. Not the joiner arcs, the civilian zones or the simple mesh (user, 2026-12-08). The walls: 3 of the old copy's gone,
+4 new (25-28), all procedural `gondorean_fort_straight`, and the walls' bending code changed 2026-12-06 .. 07; the export's generated
+pieces had degenerate collision outlines and footprints (now made clean, docs/plans/procedural_walls.md, Status 2026-12-08). Nodes under
+400 square units (`MIN_NODE_AREA`, 100 m^2) go or move. **Next:** the user's game test. Unit tests in `wce_siege` and the editor's siege tests pass. On the test
+tiles (`siege_check`): one street graph each, approaches in front of every gate; left: three captures that stand on blocked ground (in a
+building, in a no-go region) are in no box. **Next:** the user's call on those, then in game on the two test tiles.
 
 ## Status (2026-11-22)
 

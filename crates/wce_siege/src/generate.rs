@@ -5,16 +5,18 @@
 //!    buildings too). Its free inside and the wall pieces along it, grown outward, give the fort perimeter.
 //! 2. **Free space** inside the perimeter: no no-go, building, wall or sea; slivers and tiny holes (wells, statues) removed. Its
 //!    clearance (distance to the nearest obstacle) and its skeleton (thinned to lines) give the streets.
-//! 3. **Nodes** on the skeleton: an area at each capture point, on the city side of each gate, at each plaza (a wide spot) and at each
-//!    dead end; an entry where a street leaves through the perimeter; an intersection at each junction no area covers.
+//! 3. **Nodes** on the skeleton (docs/plans/siege_ai.md, decisions of 2026-12-07): an area at each capture point (grown from the point,
+//!    joined to the skeleton by a spur), on the city side of each gate, at the foot of the 15 m walls' ladders and stairs and at each
+//!    dead end; an entry where a street leaves through the perimeter; an intersection where three real streets meet.
 //! 4. **Regions:** the free space split between the nodes (nearest along the ground, within each node's reach). The skeleton outside every
-//!    region is the streets: a piece touching two nodes is a street between them; one touching more gets an intersection; one longer than
-//!    the longest street gets areas along it. Regions that touch are joined by an area connection.
-//! 5. **Shapes:** each node's rectangle grown in its own free space (rectangles never overlap), its Boundary its region grown a little
-//!    (onto the building faces); each street's line from inside one rectangle to inside the other, its two sides on the corridor's faces
-//!    with a short tick into each node.
+//!    region is the streets: a piece touching two nodes is a street between them; one touching more joins each node to the nearest of the
+//!    others. Regions that touch are joined by an area connection.
+//! 5. **Shapes:** each node's Boundary the free ground nearer to it (well past the streets' mouths), grown onto the building faces but
+//!    stopping at the no-go regions, the walls and the other nodes' ground, then capped across each street's mouth; its rectangle the
+//!    largest that grows from its seed (holding its captures) on the free ground inside its Boundary; each street's line from inside one
+//!    rectangle to inside the other, its two sides on the corridor's faces with a short tick into each node.
 //! 6. **Walls:** the middle of the fort pieces' platforms, cut where it enters no-go.
-//! 7. **Deployment and approaches** from the distance to the perimeter.
+//! 7. **Deployment** from the distance to the perimeter; **approaches** in front of the gates, then the walls, then the entries.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
@@ -31,8 +33,52 @@ pub const PERIMETER_OUT: f64 = 12.0;
 /// walkway's middle is 5 in).
 pub const WALL_ZONE_HALF: f64 = 15.0;
 
-/// A street longer than this gets areas along it (a guide: the AI takes long to walk long streets).
-pub const MAX_STREET: f64 = 300.0;
+/// Seeds at the foot of a 15 m wall's ways up closer than this (units) give one node.
+const LADDERS_APART: f64 = 30.0;
+
+/// A big intersection: three branches or more, each going on this far (units) past the junction's open ground, this wide or more; one
+/// node where junctions or other nodes are closer than `JUNCTIONS_APART`.
+const BRANCH_LONG: f64 = 30.0;
+const BRANCH_WIDE: f64 = 8.0;
+const JUNCTIONS_APART: f64 = 30.0;
+
+/// How far along the ground a node's Boundary reaches past its rectangle (its first one: from its centre, the half diagonal and this), before
+/// it is capped at the streets' mouths (units). In open ground, where there are no faces to cap it at, this keeps the streets.
+pub const BOUNDARY_MARGIN: f64 = 30.0;
+
+/// A node's rectangle smaller than this (square units; 100 m^2, 10 by 10 m) is too small to hold a unit well: the node goes (a gate's
+/// or a way up's is moved for room first; a capture's and an entry stay).
+pub const MIN_NODE_AREA: f64 = 400.0;
+
+/// Open ground (8 units wide or more) no node or street holds, this big or more (square units), gets an area node.
+const OPEN_GROUND: f64 = 600.0;
+
+/// A gate's or a way up's node too small is moved at most this far (units) for room.
+const KEPT_MOVE: f64 = 40.0;
+
+/// The rounds of shapes (open ground filled, small nodes taken out).
+const MAX_ROUNDS: usize = 4;
+
+/// A rectangle is at most this many times longer than it is wide.
+pub const MAX_ASPECT: f64 = 3.0;
+
+/// A Boundary's point this close to blocked ground (units) is on a face.
+const FACE_TOUCH: f64 = 2.5;
+
+/// A Boundary's sides off the faces are straightened within this (units).
+const OPEN_TOLERANCE: f64 = 3.0;
+
+/// A Boundary's point this close to an outline it stops at (units) is laid on it (`follow_faces`).
+const FOLLOW: f64 = 3.5;
+
+/// A node's ground is opened by this (units) before its Boundary is drawn: tendrils along the faces narrower than twice it go.
+const SLIVER: f64 = 3.0;
+
+/// A capture point this close to an outer gate's line (units) stands in its passage: on the fort piece, the gate's area behind it.
+pub const IN_GATE: f64 = 12.0;
+
+/// A point this close to a fort piece's footprint or platforms (units) is on it.
+const ON_FORT: f64 = 2.0;
 
 /// A stretch of the perimeter at most this far from a wall edge is closed by the wall (CA's perimeter: ~14 out of the wall line, ours
 /// ~25); further, by a separator.
@@ -55,9 +101,6 @@ const QUAY_APART: f64 = 100.0;
 /// Two nodes whose regions touch are joined by an area connection when its line is at most this long, else by a street.
 pub const MAX_CONNECTION: f64 = 40.0;
 
-/// A plaza: a spot of the free space at least this far from every obstacle (its width twice that).
-pub const PLAZA_CLEARANCE: f64 = 20.0;
-
 /// The defender's zone: the perimeter this far in; its guerrilla-exclusion polygon this far out.
 pub const DEFENDER_IN: f64 = 7.0;
 pub const DEFENDER_GUERRILLA_OUT: f64 = 150.0;
@@ -65,6 +108,14 @@ pub const DEFENDER_GUERRILLA_OUT: f64 = 150.0;
 /// The attacker's zone starts this far outside the perimeter (the user: about 190; CA: ~200), its guerrilla one this far.
 pub const ATTACKER_OUT: f64 = 190.0;
 pub const ATTACKER_GUERRILLA_OUT: f64 = 70.0;
+
+/// The fort approach lines' middles: this far out of the perimeter (units), all of them.
+const APPROACH_OUT: f64 = ATTACKER_OUT + 30.0;
+const MIN_APPROACHES: usize = 3;
+const MAX_APPROACHES: usize = 8;
+
+/// Approach lines added in front of walls or streets at least this far round the town from the others (radians).
+const APPROACH_APART: f64 = 0.6;
 
 /// The defender's zone takes in the sea up to this far from the perimeter (CA's: 200-500 from the coast).
 pub const DEFENDER_SEA: f64 = 400.0;
@@ -115,18 +166,110 @@ pub fn generate(input: &Input) -> Layout {
     }
 
     let ground = Ground::new(input, &mut out);
-    let Some(town) = Settlement::find(input, &ground, &mut out) else { return out };
-    let space = Space::new(&ground, &town);
-    let Some(mut seeds) = node_seeds(input, &ground, &town, &space, &mut out) else { return out };
-    let (owner, comps) = regions(&ground.g, &space, &mut seeds);
-    shapes_and_streets(input, &ground, &space, &seeds, &owner, &comps, &mut out);
+    let Some(town) = Settlement::find(input, &ground, &mut out) else { return clean_layout(out) };
+    let mut space = Space::new(&ground, &town);
+    let Some(mut seeds) = node_seeds(input, &ground, &town, &mut space, &mut out) else { return clean_layout(out) };
+    // The shapes in rounds: open ground no node or street holds gets an area at its middle, nodes too small to hold a unit go (but the
+    // captures', the gates' and the ways up's, and the entries).
+    let base = out.clone();
+    let mut banned: BTreeSet<usize> = BTreeSet::new();
+    for round in 0..MAX_ROUNDS {
+        let owner = regions(&ground.g, &space, &seeds);
+        let mut trial = base.clone();
+        shapes_and_streets(input, &ground, &space, &seeds, &owner, &mut trial);
+        out = trial;
+        if round + 1 == MAX_ROUNDS {
+            break;
+        }
+
+        let g = &ground.g;
+        let area = |n: &Node| dist(n.bbox[0], n.bbox[1]) * dist(n.bbox[1], n.bbox[2]);
+        let small: Vec<usize> = (0..seeds.len())
+            .filter(|&i| area(&out.nodes[i]) < MIN_NODE_AREA && seeds[i].anchors.is_empty() && !seeds[i].keep)
+            .filter(|&i| seeds[i].kind != NodeKind::Entry)
+            .collect();
+        let mut added = false;
+        for cells in open_ground(g, &space, &out) {
+            // Its deepest point, joined to the streets.
+            let Some(&k) = cells.iter().max_by(|&&a, &&b| space.clearance[a].total_cmp(&space.clearance[b])) else { continue };
+            if !banned.contains(&k) && space.join(g, k) {
+                WHY.with(|w| w.set("open ground"));
+                added |= push_seed(&mut seeds, g, k, NodeKind::Area, 0.0);
+            }
+        }
+
+        // A gate's or a way up's node too small: moved to the widest street ground near it (where a rectangle of the least size fits),
+        // once; a way up's is dropped without one.
+        let mut moved = false;
+        for i in 0..seeds.len() {
+            if !seeds[i].keep || seeds[i].moved || area(&out.nodes[i]) >= MIN_NODE_AREA {
+                continue;
+            }
+
+            let at = g.centre(seeds[i].cell);
+            // Room for a square of the least area: half its side clear all round.
+            let room = MIN_NODE_AREA.sqrt() / 2.0;
+            let best = (0..g.len())
+                .filter(|&k| space.skel[k] && space.clearance[k] >= room && dist(g.centre(k), at) <= KEPT_MOVE)
+                .filter(|&k| !seeds.iter().any(|s| s.cell == k))
+                .max_by(|&a, &b| space.clearance[a].total_cmp(&space.clearance[b]));
+            seeds[i].moved = true;
+            match best {
+                Some(k) => {
+                    seeds[i].cell = k;
+                    moved = true;
+                }
+                None if !seeds[i].gate => {
+                    seeds[i].keep = false;
+                    moved = true;
+                }
+                None => {}
+            }
+        }
+
+        if small.is_empty() && !added && !moved {
+            break;
+        }
+
+        for &i in small.iter().rev() {
+            banned.insert(seeds[i].cell);
+            seeds.remove(i);
+        }
+    }
+
+    // DIAGNOSTIC: `SIEGE_WHY=x,z,r` lists the seeds within r of (x, z), the rule that made each and its node.
+    if let Ok(v) = std::env::var("SIEGE_WHY") {
+        let f: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if let [x, z, r] = f[..] {
+            for (i, sd) in seeds.iter().enumerate() {
+                let c = ground.g.centre(sd.cell);
+                if dist(c, [x, z]) <= r {
+                    let n = &out.nodes[i];
+                    eprintln!(
+                        "WHY seed {i} {:?} at ({:.0}, {:.0}) by \"{}\" keep {} moved {}: node at ({:.0}, {:.0}) box {:.0}x{:.0}",
+                        sd.kind,
+                        c[0],
+                        c[1],
+                        sd.why,
+                        sd.keep,
+                        sd.moved,
+                        n.centre[0],
+                        n.centre[1],
+                        dist(n.bbox[0], n.bbox[1]),
+                        dist(n.bbox[1], n.bbox[2])
+                    );
+                }
+            }
+        }
+    }
+
     wall_edges(input, &ground, &town, &mut out);
 
     // ---- 7. Deployment zones and approach lines.
     let g = &ground.g;
     let centre = g.centre(town.seed);
     let zones = deployment(&mut out, g, &town.region, &town.dout, &ground.sea, town.port, input.bounds, town.seed);
-    approaches(&mut out, g, &zones.attacker, &ground.nogo, input.bounds, centre);
+    approaches(&mut out, input, &ground, &town, &zones.attacker, centre);
     if town.port
         && let Some(heights) = &input.sea
     {
@@ -141,6 +284,39 @@ pub fn generate(input: &Input) -> Layout {
         }
     }
 
+    clean_layout(out)
+}
+
+/// Every outline and line of a layout made clean for the engine ([`crate::raster::clean`]): the Boundaries, the streets' sides and lines,
+/// the perimeter, the deployment polygons, the separators, the walls' zones.
+fn clean_layout(mut out: Layout) -> Layout {
+    use crate::raster::clean;
+    for n in &mut out.nodes {
+        n.boundary = clean(&n.boundary, true);
+    }
+
+    for e in &mut out.edges {
+        e.line = clean(&e.line, false);
+        for s in &mut e.sides {
+            *s = clean(s, false);
+        }
+    }
+
+    out.perimeter = clean(&out.perimeter, true);
+    for d in [&mut out.defender, &mut out.attacker] {
+        for (_, poly) in &mut d.polygons {
+            *poly = clean(poly, true);
+        }
+    }
+
+    for s in &mut out.separators {
+        *s = clean(s, false);
+    }
+
+    for z in &mut out.wall_zones {
+        *z = clean(z, true);
+    }
+
     out
 }
 
@@ -151,9 +327,10 @@ struct Ground {
     nogo: Mask,
     buildings: Mask,
 
-    /// Each fort piece's cells, and all of them (an inner gate's passage open).
+    /// Each fort piece's cells, and all of them (an inner gate's passage open); the inner gates (indices into `Input::walls`).
     wall_cells: Vec<Vec<usize>>,
     walls: Mask,
+    inner: Vec<usize>,
 
     /// An encampment's palisade: its runs, its openings, and the cells shutting them.
     runs: Vec<crate::palisade::Run>,
@@ -182,15 +359,15 @@ impl Ground {
             g.fill_polygon(&mut buildings, p);
         }
 
-        // Each fort piece's cells: its footprint, its platforms, its outlines (thin parts, a gate's leaves, cover no cell centre) and its
-        // walkway line.
+        // Each fort piece's cells: its footprint, its outlines (thin parts, a gate's leaves, cover no cell centre) and its walkway line.
         let wall_cells: Vec<Vec<usize>> = input
             .walls
             .iter()
             .map(|w| {
                 let mut m = vec![];
-                // A ring of no points (the pieces' fields are public: a caller may give one) has no cells.
-                for r in w.footprint.iter().chain(&w.platforms).filter(|r| !r.is_empty()) {
+                // A ring of no points (the pieces' fields are public: a caller may give one) has no cells. Its platforms do not block
+                // (an 8 m wall's earth bank is walked on: its body, the walkway's platforms, is in its footprint).
+                for r in w.footprint.iter().filter(|r| !r.is_empty()) {
                     m.extend(g.polygon_cells(r));
                     let mut ring = r.clone();
                     ring.push(r[0]);
@@ -247,7 +424,7 @@ impl Ground {
             sea = g.mask();
         }
 
-        Self { g, nogo, buildings, wall_cells, walls, runs, openings, shut, sea }
+        Self { g, nogo, buildings, wall_cells, walls, inner, runs, openings, shut, sea }
     }
 }
 
@@ -366,10 +543,12 @@ struct Space {
     /// Each palisade opening's entry point outside it and the ground there.
     entry_ground: Vec<(P, Vec<usize>)>,
 
-    /// The distance to the nearest blocked cell; the cells near a way out; the free space thinned to lines.
+    /// The distance to the nearest blocked cell; the cells near a way out; the free space thinned to lines, and the spurs added to it
+    /// (seeds off it joined to it).
     clearance: Vec<f64>,
     near_exit: Mask,
     skel: Mask,
+    spurs: Mask,
 }
 
 impl Space {
@@ -378,7 +557,11 @@ impl Space {
         let blocked: Mask = (0..g.len()).map(|k| nogo[k] || buildings[k] || walls[k] || sea[k]).collect();
         let mut free: Mask = (0..g.len()).map(|k| town.interior[k] && !blocked[k]).collect();
         free = g.dilate(&g.erode(&free, 3.0), 3.0).into_iter().zip(&free).map(|(a, &b)| a && b).collect();
+        // Small holes (a well, a statue: a building) filled, so that the streets do not ring them; never a no-go region, a wall or the sea.
         fill_small_holes(g, &mut free, 300.0);
+        for k in 0..g.len() {
+            free[k] &= !(nogo[k] || walls[k] || sea[k]);
+        }
 
         // Each palisade opening and the ground outside it (its entry's) are free, and a way out (the lines into it are kept).
         let mut entry_ground: Vec<(P, Vec<usize>)> = vec![];
@@ -425,23 +608,38 @@ impl Space {
         let near_exit = g.dilate(&exits, 8.0);
         let mut skel = g.thin(&free);
         prune(g, &mut skel, &near_exit, 6);
-        Self { free, entry_ground, clearance, near_exit, skel }
+        let spurs = g.mask();
+        Self { free, entry_ground, clearance, near_exit, skel, spurs }
+    }
+
+    /// A free cell joined to the skeleton by the shortest way over the free ground (a spur). Whether it could be.
+    fn join(&mut self, g: &Grid, k: usize) -> bool {
+        if self.skel[k] {
+            return true;
+        }
+
+        let Some(path) = bfs_path(g, k, |n| self.free[n], |n| self.skel[n]) else { return false };
+        for &n in &path[..path.len() - 1] {
+            self.skel[n] = true;
+            self.spurs[n] = true;
+        }
+
+        true
     }
 }
 
-/// ---- 3. Node seeds: a port's quays, the palisade openings' entries, the captures, the gates' city sides, the plazas, the dead ends and
-/// exits, the junctions. `None` (with a warning) when there is no free space inside.
-fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &Space, out: &mut Layout) -> Option<Vec<Seed>> {
+/// ---- 3. Node seeds: a port's quays, the palisade openings' entries, the captures (each at its own point), the gates' city sides, the
+/// foot of the 15 m walls' ways up, the dead ends and exits, the big intersections. A capture's and a way up's seed is off the skeleton:
+/// a spur joins it (`space.skel`, `space.spurs`). `None` (with a warning) when there is no free space inside.
+fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Space, out: &mut Layout) -> Option<Vec<Seed>> {
     let g = &ground.g;
-    let Space { free, skel, clearance, near_exit, entry_ground, .. } = space;
     let mut seeds: Vec<Seed> = vec![];
-    let skel_cells: Vec<usize> = (0..g.len()).filter(|&k| skel[k]).collect();
-    if skel_cells.is_empty() {
+    if !space.skel.contains(&true) {
         out.warnings.push("no free space inside the perimeter".to_owned());
         return None;
     }
 
-    let snap = |p: P, within: f64| -> Option<usize> { nearest(g, p, |k| skel[k], within) };
+    let skel_cells: Vec<usize> = (0..g.len()).filter(|&k| space.skel[k]).collect();
     let gates: Vec<&crate::WallPiece> = input.walls.iter().filter(|w| w.gate).collect();
 
     // A port's quays: entries on the waterfront inside the town (CA's walled ports have them ~16 units from the water), a few, apart.
@@ -451,6 +649,7 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &Space, 
         quay.sort_by(|&a, &b| to_sea[a].total_cmp(&to_sea[b]));
         let mut placed = 0;
         for k in quay {
+            WHY.with(|w| w.set("quay"));
             if placed < MAX_QUAY_ENTRIES && push_seed(&mut seeds, g, k, NodeKind::Entry, QUAY_APART) {
                 placed += 1;
             }
@@ -458,9 +657,10 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &Space, 
     }
 
     // An entry outside each palisade opening.
-    for (c, _) in entry_ground {
-        match snap(*c, 16.0) {
+    for (c, _) in space.entry_ground.clone() {
+        match nearest(g, c, |k| space.skel[k], 16.0) {
             Some(k) => {
+                WHY.with(|w| w.set("palisade opening"));
                 push_seed(&mut seeds, g, k, NodeKind::Entry, 30.0);
             }
             None => {
@@ -469,59 +669,70 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &Space, 
         }
     }
 
-    // Captures (the gate ones are the gates' areas).
+    // Captures: each one inside the perimeter and not on a fort piece is an area grown from its own point (from the free ground next to
+    // it when it stands on a building), so that its rectangle holds it.
     let mut captures = input.captures.clone();
     captures.sort_by_key(|c| !c.major);
     for c in &captures {
-        let at_gate = gates.iter().any(|w| crate::raster::seg_dist(c.at, w.ends[0], w.ends[1]) < 30.0);
-        let in_free = nearest(g, c.at, |k| free[k], if c.major { 80.0 } else { 15.0 }).is_some();
-        if at_gate || !in_free {
+        if c.tower || !g.at(c.at).is_some_and(|k| town.region[k]) || on_fort_piece(input, c.at, &ground.inner) {
             continue;
         }
 
-        if let Some(k) = snap(c.at, if c.major { 100.0 } else { 60.0 }) {
-            push_seed(&mut seeds, g, k, NodeKind::Area, 30.0);
+        if let Some(k) = nearest(g, c.at, |k| space.free[k], 15.0)
+            && space.join(g, k)
+        {
+            // Its own seed, else the one next to it holds it.
+            WHY.with(|w| w.set("capture"));
+            push_seed(&mut seeds, g, k, NodeKind::Area, 8.0);
+            let p = g.centre(k);
+            if let Some(s) = seeds.iter_mut().min_by(|a, b| dist(g.centre(a.cell), p).total_cmp(&dist(g.centre(b.cell), p))) {
+                s.anchors.push(c.at);
+            }
         }
     }
 
     // Gates: on the city side.
     for w in &gates {
         let mid = [(w.ends[0][0] + w.ends[1][0]) / 2.0, (w.ends[0][1] + w.ends[1][1]) / 2.0];
-        let (dx, dz) = (w.ends[1][0] - w.ends[0][0], w.ends[1][1] - w.ends[0][1]);
-        let l = dx.hypot(dz).max(1e-6);
-        let n = [-dz / l, dx / l];
-        // The side towards the inside (from an inner gate, either).
-        let inside_at = |s: f64, d: f64| g.at([mid[0] + s * n[0] * d, mid[1] + s * n[1] * d]).is_some_and(|k| town.interior[k]);
-        let inward = |s: f64| (10..=40).step_by(5).any(|d| inside_at(s, f64::from(d)));
-        let side = [1.0, -1.0].into_iter().find(|&s| inward(s) && !inward(-s)).or_else(|| [1.0, -1.0].into_iter().find(|&s| inward(s)));
-        let Some(s) = side else {
+        let Some(s) = city_side(g, town, w) else {
             out.warnings.push(format!("a gate at ({:.0}, {:.0}) has no city side inside the perimeter", mid[0], mid[1]));
             continue;
         };
 
-        let target = [mid[0] + s * n[0] * 24.0, mid[1] + s * n[1] * 24.0];
-        match snap(target, 40.0) {
+        // On the street behind it, else on the free ground there joined to the streets.
+        let target = [mid[0] + s[0] * 24.0, mid[1] + s[1] * 24.0];
+        let on_street = nearest(g, target, |k| space.skel[k], 40.0);
+        let behind = || nearest(g, target, |k| space.free[k] && town.interior[k], 24.0).filter(|&k| space.join(g, k));
+        match on_street.or_else(behind) {
             Some(k) => {
-                push_seed(&mut seeds, g, k, NodeKind::Area, 25.0);
+                WHY.with(|w| w.set("gate"));
+                if push_seed(&mut seeds, g, k, NodeKind::Area, 25.0) {
+                    let s = seeds.last_mut().expect("just pushed");
+                    (s.keep, s.gate) = (true, true);
+                }
             }
             None => out.warnings.push(format!("no street behind the gate at ({:.0}, {:.0})", mid[0], mid[1])),
         }
     }
 
-    // Plazas, widest first: wide spots, wider than the streets around them.
-    let mut wide: Vec<usize> = skel_cells
-        .iter()
-        .copied()
-        .filter(|&k| clearance[k] >= PLAZA_CLEARANCE && clearance[k] >= 1.5 * street_width_near(g, skel, clearance, k))
-        .collect();
-    wide.sort_by(|&a, &b| clearance[b].total_cmp(&clearance[a]));
-    for k in wide {
-        let r = (2.0 * clearance[k]).max(70.0);
-        push_seed(&mut seeds, g, k, NodeKind::Area, r);
+    // The 15 m walls' ways up (their ladders and stairs): an area at the foot of each on the city side; close ones give one.
+    for w in input.walls.iter().filter(|w| w.height >= crate::WallPiece::TALL) {
+        for &p in &w.access {
+            if let Some(k) = nearest(g, p, |k| space.free[k] && town.interior[k], 12.0)
+                && !seeds.iter().any(|s| dist(g.centre(s.cell), g.centre(k)) < LADDERS_APART)
+                && space.join(g, k)
+            {
+                WHY.with(|w| w.set("ladder"));
+                if push_seed(&mut seeds, g, k, NodeKind::Area, LADDERS_APART) {
+                    seeds.last_mut().expect("just pushed").keep = true;
+                }
+            }
+        }
     }
 
     // Dead ends and exits.
-    for &k in &skel_cells {
+    let Space { skel, spurs, clearance, near_exit, .. } = &*space;
+    for k in (0..g.len()).filter(|&k| skel[k] && !spurs[k]) {
         if neighbours(g, skel, k) != 1 {
             continue;
         }
@@ -529,58 +740,143 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &Space, 
         if near_exit[k] {
             // Back from the edge along the skeleton.
             let k = walk_back(g, skel, k, 6);
+            WHY.with(|w| w.set("exit (dead end near a way out)"));
             push_seed(&mut seeds, g, k, NodeKind::Entry, 40.0);
         } else {
+            WHY.with(|w| w.set("dead end"));
             push_seed(&mut seeds, g, k, NodeKind::Area, 40.0);
         }
     }
 
-    // Junctions no area covers.
-    for &k in &skel_cells {
-        if crossings(g, skel, k) >= 3 {
-            push_seed(&mut seeds, g, k, NodeKind::Intersection, 26.0);
+    // Big intersections: where three real streets meet (not spurs off a building's corner); one where junctions are close.
+    for k in (0..g.len()).filter(|&k| skel[k] && !spurs[k]) {
+        if crossings(g, skel, k) >= 3 && real_branches(g, skel, spurs, clearance, k) >= 3 {
+            WHY.with(|w| w.set("big intersection"));
+            push_seed(&mut seeds, g, k, NodeKind::Intersection, JUNCTIONS_APART);
         }
     }
 
     Some(seeds)
 }
 
-/// ---- 4. Regions, streets, area connections (more nodes where a street joins three nodes or is too long): each free cell's owner (a
-/// seed, `usize::MAX` for none) and the street pieces between the regions.
-fn regions(g: &Grid, space: &Space, seeds: &mut Vec<Seed>) -> (Vec<usize>, Vec<Piece>) {
-    let Space { free, skel, clearance, .. } = space;
-    let mut split = None;
-    let mut comps = vec![];
-    for round in 0..6 {
-        let sources: Vec<(usize, f64)> = seeds.iter().map(|s| (s.cell, reach(s.kind, clearance[s.cell]))).collect();
-        let (owner, _) = g.geodesic_split(free, &sources);
-        comps = street_pieces(g, skel, &owner);
-        let mut added = false;
-        for c in &comps {
-            if c.touches.len() > 2 && round < 5 {
-                let k = c.cells.iter().copied().find(|&k| crossings(g, skel, k) >= 3).unwrap_or(c.cells[c.cells.len() / 2]);
-                added |= push_seed(seeds, g, k, NodeKind::Intersection, 0.0);
-            } else if c.touches.len() == 2 && c.cells.len() as f64 * CELL > MAX_STREET && round < 5 {
-                let order = order_piece(g, skel, &c.cells, &owner, c.touches[0]);
-                let n = (order.len() as f64 * CELL / MAX_STREET).floor() as usize;
-                for i in 1..=n {
-                    added |= push_seed(seeds, g, order[i * order.len() / (n + 1)], NodeKind::Area, 0.0);
+/// Whether a point stands on a fort piece: on its footprint (or within `ON_FORT` of it), on its walkway, or in an outer
+/// gate's passage (within `IN_GATE` of its line; `inner`: the inner gates, indices into `Input::walls`, ways through). A capture point
+/// there is the walls' (the user, 2026-12-07: "not counting walls").
+pub fn on_fort_piece(input: &Input, p: P, inner: &[usize]) -> bool {
+    let near_ring = |r: &Vec<P>| {
+        r.len() >= 3 && (inside(p, r) || (0..r.len()).any(|i| crate::raster::seg_dist(p, r[i], r[(i + 1) % r.len()]) <= ON_FORT))
+    };
+    input.walls.iter().enumerate().any(|(i, w)| {
+        w.footprint.iter().any(near_ring)
+            || w.walkway.windows(2).any(|s| crate::raster::seg_dist(p, s[0], s[1]) <= 3.0)
+            || (w.gate && !inner.contains(&i) && crate::raster::seg_dist(p, w.ends[0], w.ends[1]) <= IN_GATE)
+    })
+}
+
+/// The way from a gate into the town: the unit normal to its line on the city side (from an inner gate, either). `None` when neither
+/// side is inside.
+fn city_side(g: &Grid, town: &Settlement, w: &crate::WallPiece) -> Option<P> {
+    let mid = [(w.ends[0][0] + w.ends[1][0]) / 2.0, (w.ends[0][1] + w.ends[1][1]) / 2.0];
+    let (dx, dz) = (w.ends[1][0] - w.ends[0][0], w.ends[1][1] - w.ends[0][1]);
+    let l = dx.hypot(dz).max(1e-6);
+    let n = [-dz / l, dx / l];
+    let inside_at = |s: f64, d: f64| g.at([mid[0] + s * n[0] * d, mid[1] + s * n[1] * d]).is_some_and(|k| town.interior[k]);
+    let inward = |s: f64| (10..=40).step_by(5).any(|d| inside_at(s, f64::from(d)));
+    let s = [1.0, -1.0].into_iter().find(|&s| inward(s) && !inward(-s)).or_else(|| [1.0, -1.0].into_iter().find(|&s| inward(s)))?;
+    Some([n[0] * s, n[1] * s])
+}
+
+/// The streets leaving a junction at k that are real ones: past the junction's own open ground (its clearance) they go on for
+/// `BRANCH_LONG` at least, `BRANCH_WIDE` wide or more; not a spur off a building's corner, nor a seed's spur.
+fn real_branches(g: &Grid, skel: &Mask, spurs: &Mask, clearance: &[f64], k: usize) -> usize {
+    let r = clearance[k] + 6.0;
+    let far = r + BRANCH_LONG;
+    // Along the skeleton from k, out to `far`.
+    let mut d: HashMap<usize, f64> = HashMap::from([(k, 0.0)]);
+    let mut q = VecDeque::from([k]);
+    while let Some(c) = q.pop_front() {
+        for (di, dj) in N8 {
+            let Some(n) = g.step(c, (di, dj)) else { continue };
+            if !skel[n] || spurs[n] {
+                continue;
+            }
+
+            let nd = d[&c] + g.cell * if di != 0 && dj != 0 { std::f64::consts::SQRT_2 } else { 1.0 };
+            if nd <= far && d.get(&n).is_none_or(|&o| nd < o) {
+                d.insert(n, nd);
+                q.push_back(n);
+            }
+        }
+    }
+
+    // The branches where they leave the junction's open ground: the cells at r, in groups; a real one goes on to `far` and is wide.
+    let ring: Vec<usize> = d.iter().filter(|&(_, &x)| x >= r && x < r + 2.0 * g.cell).map(|(&c, _)| c).collect();
+    let mut group: HashMap<usize, usize> = HashMap::new();
+    let mut groups = 0;
+    for &c in &ring {
+        if group.contains_key(&c) {
+            continue;
+        }
+
+        let mut stack = vec![c];
+        group.insert(c, groups);
+        while let Some(x) = stack.pop() {
+            for dd in N8 {
+                if let Some(n) = g.step(x, dd)
+                    && ring.contains(&n)
+                    && !group.contains_key(&n)
+                {
+                    group.insert(n, groups);
+                    stack.push(n);
                 }
             }
         }
 
-        split = Some(owner);
-        if !added {
-            break;
-        }
+        groups += 1;
     }
 
-    (split.unwrap_or_default(), comps)
+    (0..groups)
+        .filter(|&id| {
+            let cells: Vec<usize> = group.iter().filter(|&(_, &x)| x == id).map(|(&c, _)| c).collect();
+            let wide = cells.iter().map(|&c| clearance[c]).fold(0.0, f64::max) * 2.0 >= BRANCH_WIDE;
+            // It goes on: a cell further out reached through it (the walk from its cells outward).
+            let mut seen: BTreeSet<usize> = cells.iter().copied().collect();
+            let mut stack = cells.clone();
+            let mut long = false;
+            while let Some(x) = stack.pop() {
+                if d[&x] >= far - 2.0 * g.cell {
+                    long = true;
+                    break;
+                }
+
+                for dd in N8 {
+                    if let Some(n) = g.step(x, dd)
+                        && d.get(&n).is_some_and(|&y| y > d[&x])
+                        && seen.insert(n)
+                    {
+                        stack.push(n);
+                    }
+                }
+            }
+
+            wide && long
+        })
+        .count()
+}
+
+/// ---- 4. Regions: each free cell's owner (a seed, `usize::MAX` for none), the free ground split between the seeds, each within its
+/// reach. The nodes' rectangles start in them; the streets are worked out again from the capped Boundaries (step 5). (No node is added
+/// where a piece of street touches three: the user, 2026-12-08, it put a second node beside another on the same street; the piece
+/// joins each node it touches to the nearest of the others.)
+fn regions(g: &Grid, space: &Space, seeds: &[Seed]) -> Vec<usize> {
+    let Space { free, clearance, .. } = space;
+    let sources: Vec<(usize, f64)> = seeds.iter().map(|s| (s.cell, reach(s.kind, clearance[s.cell]))).collect();
+    g.geodesic_split(free, &sources).0
 }
 
 /// ---- 5. Shapes (`out.nodes`) and the edges between them (`out.edges`): the streets of the pieces, area connections or streets
 /// between touching regions, and streets joining the graph's parts through the gates.
-fn shapes_and_streets(input: &Input, ground: &Ground, space: &Space, seeds: &[Seed], owner: &[usize], comps: &[Piece], out: &mut Layout) {
+fn shapes_and_streets(input: &Input, ground: &Ground, space: &Space, seeds: &[Seed], owner: &[usize], out: &mut Layout) {
     let g = &ground.g;
     let Space { free, skel, clearance, .. } = space;
     let mut cells_of: Vec<Vec<usize>> = vec![vec![]; seeds.len()];
@@ -599,26 +895,175 @@ fn shapes_and_streets(input: &Input, ground: &Ground, space: &Space, seeds: &[Se
         })
         .collect();
     separate(&mut boxes);
+
+    // The Boundaries: the free ground nearer to each node than to the others, well past the streets' mouths, its outline grown onto the
+    // buildings' faces (not onto the no-go regions and the walls), capped where it runs into a street.
+    let blocked: Mask = (0..g.len()).map(|k| ground.nogo[k] || ground.buildings[k] || ground.walls[k] || ground.sea[k]).collect();
+    // An inner gate's opened passage is a wall's too for the Boundaries: they stop at it, a street runs through it.
+    let mut passage = g.mask();
+    for &w in &ground.inner {
+        for &c in &ground.wall_cells[w] {
+            passage[c] = !ground.walls[c];
+        }
+    }
+
+    let keep_out: Mask = (0..g.len()).map(|k| ground.nogo[k] || ground.walls[k] || passage[k]).collect();
+    let to_face = g.distance(&blocked);
+    // Each as far as its first rectangle and `BOUNDARY_MARGIN` past it: in open ground (no faces to cap it at) a street between two
+    // nodes stays a street.
+    let sources: Vec<(usize, f64)> = seeds.iter().zip(&boxes).map(|(s, r)| (s.cell, r.hx.hypot(r.hz) + BOUNDARY_MARGIN)).collect();
+    let (wide, _) = g.geodesic_split(free, &sources);
+    let mut wide_of: Vec<Vec<usize>> = vec![vec![]; seeds.len()];
+    for (k, &o) in wide.iter().enumerate() {
+        if o != usize::MAX {
+            wide_of[o].push(k);
+        }
+    }
+
+    // Made in turn, each kept off what the ones before took (two grown onto a thin building from either side would overlap).
+    // What the ones before took, and that with a cell round it (what a cut or a laid side may not cross: cells are coarse).
+    let mut taken = g.mask();
+    let mut taken_near = g.mask();
+    let mut boundaries: Vec<Vec<P>> = vec![];
+    let faces = faces_of(input);
+    for i in 0..seeds.len() {
+        // Its first rectangle's ground, but what an earlier Boundary took.
+        let mine: Vec<usize> = g.polygon_cells(&boxes[i].corners()).into_iter().filter(|&k| !taken_near[k]).collect();
+        let mut cells: Vec<usize> = wide_of[i].iter().copied().filter(|&k| !taken[k] && !passage[k]).collect();
+        cells.extend(&mine);
+        // Grown onto the faces, not onto the no-go regions, the walls and the other nodes' ground.
+        let stop: Mask = (0..g.len()).map(|k| keep_out[k] || taken[k] || (wide[k] != i && wide[k] != usize::MAX)).collect();
+        let outline = local_outline_opened(g, &cells, &mine, SLIVER, 3.0, Some(&stop));
+        let near = |p: P| g.at(p).is_none_or(|k| to_face[k] <= FACE_TOUCH);
+        let clear = |p: P| g.at(p).is_some_and(|k| !blocked[k] && !taken_near[k] && (wide[k] == i || wide[k] == usize::MAX));
+        let free_of_others = |p: P| g.at(p).is_none_or(|k| !taken_near[k]);
+        let b = follow_faces(
+            &simplify_loop(&cap_at_mouths(&outline, &boxes[i].corners(), &near, &clear), 0.5),
+            &faces,
+            &free_of_others,
+            boxes[i].c,
+        );
+        g.fill_polygon(&mut taken, &b);
+        g.fill_polygon(&mut taken_near, &b);
+        let mut ring = b.clone();
+        ring.push(b[0]);
+        for k in line_cells(g, &ring, CELL) {
+            taken_near[k] = true;
+        }
+
+        boundaries.push(b);
+    }
+
+    // The rectangles as big as they get: each grown from its seed on the free ground inside its capped Boundary (the Boundaries do not
+    // overlap, so neither do they), at the angle that gives the largest.
+    let mut inside_of = vec![usize::MAX; g.len()];
+    for (i, b) in boundaries.iter().enumerate() {
+        for k in g.polygon_cells(b) {
+            if inside_of[k] == usize::MAX {
+                inside_of[k] = i;
+            }
+        }
+    }
+
+    for (i, r) in boxes.iter().enumerate() {
+        for k in g.polygon_cells(&r.corners()) {
+            inside_of[k] = i;
+        }
+    }
+
     for (i, s) in seeds.iter().enumerate() {
-        let mut cells = cells_of[i].clone();
+        let ok = |p: P| g.at(p).is_some_and(|k| inside_of[k] == i && !blocked[k]);
+        if let Some(r) = largest_box(g.centre(s.cell), &s.anchors, boxes[i].u, &ok) {
+            boxes[i] = r;
+        }
+    }
+
+    // DIAGNOSTIC (2026-12-08): `SIEGE_WHY=x,z,r`: for each node seeded within r of (x, z), what stops each side of its rectangle one
+    // unit further out (the points of the pushed side's new edge that fail, by reason), and the aspect cap.
+    if let Ok(v) = std::env::var("SIEGE_WHY")
+        && let [x, z, rad] = v.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect::<Vec<_>>()[..]
+    {
+        for (i, sd) in seeds.iter().enumerate().filter(|(_, sd)| dist(g.centre(sd.cell), [x, z]) <= rad) {
+            let r = boxes[i];
+            eprintln!(
+                "BOX seed {i} \"{}\": centre ({:.0}, {:.0}), {:.1} x {:.1} (axis {:.0} deg); its Boundary {} points",
+                sd.why,
+                r.c[0],
+                r.c[1],
+                2.0 * r.hx,
+                2.0 * r.hz,
+                r.u[1].atan2(r.u[0]).to_degrees(),
+                boundaries[i].len()
+            );
+            for side in 0..4 {
+                let t = r.pushed(side, 1.0);
+                let (a, b) = t.edge(side);
+                let n = dist(a, b).ceil().max(1.0) as usize;
+                let mut why: BTreeMap<String, usize> = BTreeMap::new();
+                for k in 0..=n {
+                    let f = k as f64 / n as f64;
+                    let p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
+                    let reason = match g.at(p) {
+                        None => "off the map".to_owned(),
+                        Some(c) if ground.nogo[c] => "no-go".to_owned(),
+                        Some(c) if ground.walls[c] => "wall".to_owned(),
+                        Some(c) if ground.buildings[c] => "building".to_owned(),
+                        Some(c) if ground.sea[c] => "sea".to_owned(),
+                        Some(c) if inside_of[c] == i => continue,
+                        Some(c) if inside_of[c] == usize::MAX => "outside its Boundary (no node's)".to_owned(),
+                        Some(c) => format!("node {}'s ground", inside_of[c]),
+                    };
+                    *why.entry(reason).or_default() += 1;
+                }
+
+                let shaped = t.hx.max(t.hz) <= MAX_ASPECT * t.hx.min(t.hz) || t.hx.max(t.hz) <= r.hx.max(r.hz);
+                eprintln!(
+                    "  side {side}: {} of {} points fail {:?}{}",
+                    why.values().sum::<usize>(),
+                    n + 1,
+                    why,
+                    if shaped { "" } else { "; and the 3:1 cap" }
+                );
+            }
+        }
+    }
+
+    for (i, s) in seeds.iter().enumerate() {
         let r = &boxes[i];
-        cells.extend(g.polygon_cells(&r.corners()));
-        let boundary = local_outline(g, &cells, 3.0);
-        out.nodes.push(Node { kind: s.kind, centre: r.c, bbox: r.corners(), boundary });
+        out.nodes.push(Node { kind: s.kind, centre: r.c, bbox: r.corners(), boundary: boundaries[i].clone() });
+    }
+
+    // From here a node's ground is its capped Boundary's (with its rectangle): the streets are the skeleton outside every one, so a
+    // street crosses no node but its two.
+    let owner: Vec<usize> = (0..g.len()).map(|k| if free[k] { inside_of[k] } else { usize::MAX }).collect();
+    let comps = street_pieces(g, skel, &owner);
+
+    // Each piece joins the nodes it touches: two, the one to the other; more, each to the nearest of the others.
+    let mut pairs: Vec<(usize, usize, usize)> = vec![];
+    for (p, c) in comps.iter().enumerate() {
+        for &a in &c.touches {
+            let near =
+                c.touches.iter().copied().filter(|&b| b != a).min_by(|&x, &y| {
+                    dist(out.nodes[a].centre, out.nodes[x].centre).total_cmp(&dist(out.nodes[a].centre, out.nodes[y].centre))
+                });
+            if let Some(b) = near {
+                pairs.push((p, a.min(b), a.max(b)));
+            }
+        }
     }
 
     let mut joined: BTreeSet<(usize, usize)> = BTreeSet::new();
-    for c in comps.iter().filter(|c| c.touches.len() == 2) {
-        let (a, b) = (c.touches[0], c.touches[1]);
-        if !joined.insert((a.min(b), a.max(b))) {
+    for (p, a, b) in pairs {
+        let c = &comps[p];
+        if joined.contains(&(a, b)) {
             continue;
         }
 
+        // Joined once there is an edge (else the touching regions or the parts' joining below try again).
         let set: BTreeSet<usize> = c.cells.iter().copied().collect();
         let ok = |k: usize| skel[k] && (set.contains(&k) || owner[k] == a || owner[k] == b);
-        if let Some(e) =
-            bfs_path(g, seeds[a].cell, ok, |k| k == seeds[b].cell).and_then(|path| street(g, free, owner, &boxes, &out.nodes, a, b, &path))
-        {
+        if let Some(e) = bfs_path(g, seeds[a].cell, ok, |k| k == seeds[b].cell).and_then(|path| street(g, &boxes, a, b, &path)) {
+            joined.insert((a.min(b), a.max(b)));
             out.edges.push(e);
         }
     }
@@ -648,17 +1093,15 @@ fn shapes_and_streets(input: &Input, ground: &Ground, space: &Space, seeds: &[Se
         }
 
         let (ra, rb) = (&boxes[a], &boxes[b]);
-        let (qa, qb) = (ra.towards(rb.c), rb.towards(ra.c));
-        if dist(qa, qb) <= MAX_CONNECTION {
+        let (qa, qb) = facing(ra, rb);
+        if dist(qa, qb) <= MAX_CONNECTION && only_through(g, &owner, &[qa, qb], a, b) {
             joined.insert((a, b));
             out.edges.push(Edge { kind: EdgeKind::AreaConnection, line: vec![qa, qb], sides: vec![], nodes: Some((a, b)) });
             continue;
         }
 
         let ok = |k: usize| free[k] && (owner[k] == a || owner[k] == b);
-        if let Some(e) =
-            bfs_path(g, seeds[a].cell, ok, |k| k == seeds[b].cell).and_then(|path| street(g, free, owner, &boxes, &out.nodes, a, b, &path))
-        {
+        if let Some(e) = bfs_path(g, seeds[a].cell, ok, |k| k == seeds[b].cell).and_then(|path| street(g, &boxes, a, b, &path)) {
             joined.insert((a, b));
             out.edges.push(e);
         }
@@ -691,12 +1134,37 @@ fn shapes_and_streets(input: &Input, ground: &Ground, space: &Space, seeds: &[Se
 
         let Some((_, a, b)) = best else { break };
         let path = bfs_path(g, seeds[a].cell, |k| passable[k], |k| k == seeds[b].cell);
-        match path.and_then(|path| street(g, &passable, owner, &boxes, &out.nodes, a, b, &path)) {
+        match path.and_then(|path| street(g, &boxes, a, b, &path)) {
             Some(e) => {
                 joined.insert((a.min(b), a.max(b)));
                 out.edges.push(e);
             }
             None => break,
+        }
+    }
+
+    // The streets' sides as *Fit the street boundaries* makes them: the outline of the walkable ground between the two nodes'
+    // Boundaries, stopping at every other node's. Where their Boundaries meet (no ground left between them), an area connection.
+    let nodes = out.nodes.clone();
+    for e in out.edges.iter_mut().filter(|e| e.kind == EdgeKind::Street) {
+        let Some((a, b)) = e.nodes else { continue };
+        let others: Vec<Node> = nodes.iter().enumerate().filter(|&(k, _)| k != a && k != b).map(|(_, n)| n.clone()).collect();
+        match street_sides(input, &e.line, &nodes[a], &nodes[b], &others) {
+            Some(sides) => e.sides = sides.to_vec(),
+            None => {
+                // Its line across: the rectangles' facing points, else the street's ends, else the points of each nearest to where
+                // the street goes from one Boundary into the other; one that crosses no other node's ground (else the street's line).
+                let (ra, rb) = (&boxes[a], &boxes[b]);
+                let at = e.line.iter().copied().find(|&p| inside(p, &nodes[b].boundary)).unwrap_or(e.line[e.line.len() - 1]);
+                let (fa, fb) = facing(ra, rb);
+                let candidates = [vec![fa, fb], vec![e.line[0], e.line[e.line.len() - 1]], vec![ra.clamp(at, 2.0), rb.clamp(at, 2.0)]];
+                if let Some(l) = candidates.into_iter().find(|l| only_through(g, &owner, l, a, b)) {
+                    e.line = l;
+                }
+
+                e.kind = EdgeKind::AreaConnection;
+                e.sides.clear();
+            }
         }
     }
 
@@ -872,6 +1340,11 @@ fn flip_short(flags: &mut [bool], value: bool, max: usize) {
 }
 
 /// Points along the line at most `step` apart (its own points kept).
+/// [`resample`] for the checks.
+pub fn resample_line(line: &[P], step: f64) -> Vec<P> {
+    resample(line, step)
+}
+
 fn resample(line: &[P], step: f64) -> Vec<P> {
     // A step of 0 (or not a number) would ask for usize::MAX points a segment: the line's own points then.
     if !(step > 0.0) {
@@ -963,28 +1436,6 @@ fn settlement_seed(input: &Input) -> P {
 
     let (lo, hi) = input.bounds;
     [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0]
-}
-
-/// How wide the streets around cell k are: the lower quarter of the skeleton's clearance within 60 units.
-fn street_width_near(g: &Grid, skel: &Mask, clearance: &[f64], k: usize) -> f64 {
-    let r = (60.0 / g.cell) as isize;
-    let mut v = vec![];
-    for dj in (-r..=r).step_by(2) {
-        for di in (-r..=r).step_by(2) {
-            if let Some(n) = g.step(k, (di, dj))
-                && skel[n]
-            {
-                v.push(clearance[n]);
-            }
-        }
-    }
-
-    if v.is_empty() {
-        return 0.0;
-    }
-
-    v.sort_by(f64::total_cmp);
-    v[v.len() / 4]
 }
 
 /// The cell nearest `p` (within `within`) for which `ok` holds.
@@ -1209,10 +1660,26 @@ fn walk_back(g: &Grid, skel: &Mask, mut k: usize, n: usize) -> usize {
     k
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Seed {
     cell: usize,
     kind: NodeKind,
+
+    /// The capture points its rectangle must hold.
+    anchors: Vec<P>,
+
+    /// Kept whatever its size: behind a gate, at the foot of a way up; and which, and whether it was moved for room once.
+    keep: bool,
+    gate: bool,
+    moved: bool,
+
+    /// DIAGNOSTIC (2026-12-08): the rule that made it.
+    why: &'static str,
+}
+
+thread_local! {
+    /// DIAGNOSTIC: the rule pushing seeds now.
+    static WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("?") };
 }
 
 /// A node at cell k unless one is within `apart` (0: always). Returns whether it was added.
@@ -1222,7 +1689,7 @@ fn push_seed(seeds: &mut Vec<Seed>, g: &Grid, k: usize, kind: NodeKind, apart: f
         return false;
     }
 
-    seeds.push(Seed { cell: k, kind });
+    seeds.push(Seed { cell: k, kind, anchors: vec![], keep: false, gate: false, moved: false, why: WHY.with(std::cell::Cell::get) });
     true
 }
 
@@ -1265,36 +1732,6 @@ fn street_pieces(g: &Grid, skel: &Mask, owner: &[usize]) -> Vec<Piece> {
     // Two nodes whose regions meet on the skeleton touch through a piece of no cells.
     pieces.retain(|p| !p.touches.is_empty());
     pieces
-}
-
-/// A piece's cells in order from the end touching node `from`.
-fn order_piece(g: &Grid, skel: &Mask, cells: &[usize], owner: &[usize], from: usize) -> Vec<usize> {
-    let set: BTreeSet<usize> = cells.iter().copied().collect();
-    let start =
-        cells.iter().copied().find(|&k| N8.iter().any(|&d| g.step(k, d).is_some_and(|n| skel[n] && owner[n] == from))).unwrap_or(cells[0]);
-    let far = farthest(g, start, |k| set.contains(&k));
-    bfs_path(g, start, |k| set.contains(&k), |k| k == far).unwrap_or_else(|| cells.to_vec())
-}
-
-/// The cell farthest (in steps) from `start` through the cells where `ok` holds.
-fn farthest(g: &Grid, start: usize, ok: impl Fn(usize) -> bool) -> usize {
-    let mut seen = HashMap::from([(start, 0usize)]);
-    let mut q = VecDeque::from([start]);
-    let mut last = start;
-    while let Some(k) = q.pop_front() {
-        last = k;
-        for &d in &N8 {
-            if let Some(n) = g.step(k, d)
-                && ok(n)
-                && !seen.contains_key(&n)
-            {
-                seen.insert(n, seen[&k] + 1);
-                q.push_back(n);
-            }
-        }
-    }
-
-    last
 }
 
 /// The shortest 8-connected path from `start` to a cell where `goal` holds, through cells where `ok` holds.
@@ -1348,6 +1785,29 @@ impl Rect {
         [self.c[0] + self.u[0] * a + v[0] * b, self.c[1] + self.u[1] * a + v[1] * b]
     }
 
+    /// Side 0 (+u), 1 (-u), 2 (+v), 3 (-v) moved out by `d`, the opposite side staying.
+    fn pushed(&self, side: usize, d: f64) -> Rect {
+        let (u, v) = (self.u, self.v());
+        let (dir, along_u) = match side {
+            0 => (u, true),
+            1 => ([-u[0], -u[1]], true),
+            2 => (v, false),
+            _ => ([-v[0], -v[1]], false),
+        };
+        let c = [self.c[0] + dir[0] * d / 2.0, self.c[1] + dir[1] * d / 2.0];
+        if along_u { Rect { c, hx: self.hx + d / 2.0, ..*self } } else { Rect { c, hz: self.hz + d / 2.0, ..*self } }
+    }
+
+    /// A side's edge (its two corners).
+    fn edge(&self, side: usize) -> (P, P) {
+        match side {
+            0 => (self.point(self.hx, -self.hz), self.point(self.hx, self.hz)),
+            1 => (self.point(-self.hx, -self.hz), self.point(-self.hx, self.hz)),
+            2 => (self.point(-self.hx, self.hz), self.point(self.hx, self.hz)),
+            _ => (self.point(-self.hx, -self.hz), self.point(self.hx, -self.hz)),
+        }
+    }
+
     /// The corners in order around it.
     fn corners(&self) -> [P; 4] {
         [self.point(-self.hx, -self.hz), self.point(self.hx, -self.hz), self.point(self.hx, self.hz), self.point(-self.hx, self.hz)]
@@ -1365,12 +1825,11 @@ impl Rect {
         a.abs() <= self.hx - margin && b.abs() <= self.hz - margin
     }
 
-    /// A point inside towards `p`: half way from the centre to the side (CA's edges end so: ~0.5 of the half diagonal).
-    fn towards(&self, p: P) -> P {
-        let d = [p[0] - self.c[0], p[1] - self.c[1]];
-        let l = d[0].hypot(d[1]).max(1e-9);
-        let r = 0.5 * self.hx.min(self.hz);
-        [self.c[0] + d[0] / l * r, self.c[1] + d[1] / l * r]
+    /// The point inside nearest `p`, `margin` in from the sides (at most half way in).
+    fn clamp(&self, p: P, margin: f64) -> P {
+        let (a, b) = self.local(p);
+        let (mx, mz) = (margin.min(self.hx / 2.0), margin.min(self.hz / 2.0));
+        self.point(a.clamp(-(self.hx - mx), self.hx - mx), b.clamp(-(self.hz - mz), self.hz - mz))
     }
 }
 
@@ -1463,6 +1922,141 @@ fn principal_axis(pts: &[P]) -> Option<P> {
     Some([a.cos(), a.sin()])
 }
 
+/// The largest rectangle grown from a point (a unit a side at a time, each side until it cannot) whose every point is `ok`: at the
+/// angle `u` and every 7.5 degrees round. Grown from the rectangle round the point and the `anchors` where one at some angle is all
+/// `ok` (it holds them), else from the point (the nearest `ok` point within 8 units when it is not). `None` without one.
+fn largest_box(c: P, anchors: &[P], u: P, ok: &dyn Fn(P) -> bool) -> Option<Rect> {
+    let a0 = u[1].atan2(u[0]);
+    // A seed on blocked ground (a small building the free ground was filled over): from the nearest free point.
+    let c = if ok(c) {
+        c
+    } else {
+        (1..=8)
+            .flat_map(|r| (0..16).map(move |k| (f64::from(r), f64::from(k) * std::f64::consts::PI / 8.0)))
+            .map(|(r, a)| [c[0] + r * a.cos(), c[1] + r * a.sin()])
+            .find(|&p| ok(p))?
+    };
+    // A rectangle at angle a round points: (all of it ok, it).
+    let around = |a: f64, pts: &[P]| -> Option<Rect> {
+        let (u, v) = ([a.cos(), a.sin()], [-a.sin(), a.cos()]);
+        let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+        for p in pts {
+            let l = [p[0] * u[0] + p[1] * u[1], p[0] * v[0] + p[1] * v[1]];
+            lo = [lo[0].min(l[0] - 0.5), lo[1].min(l[1] - 0.5)];
+            hi = [hi[0].max(l[0] + 0.5), hi[1].max(l[1] + 0.5)];
+        }
+
+        let m = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+        let r = Rect { c: [u[0] * m[0] + v[0] * m[1], u[1] * m[0] + v[1] * m[1]], u, hx: (hi[0] - lo[0]) / 2.0, hz: (hi[1] - lo[1]) / 2.0 };
+        let all_ok = {
+            let (sa, sb) = (r.hx.ceil().max(1.0) as i32, r.hz.ceil().max(1.0) as i32);
+            (-sa..=sa).all(|i| (-sb..=sb).all(|j| ok(r.point(f64::from(i) / f64::from(sa) * r.hx, f64::from(j) / f64::from(sb) * r.hz))))
+        };
+        all_ok.then_some(r)
+    };
+
+    let mut with: Vec<P> = vec![c];
+    with.extend_from_slice(anchors);
+    let mut best: Option<(bool, Rect)> = None;
+    for step in 0..=12 {
+        let a = a0 + f64::from(step) * std::f64::consts::PI / 24.0;
+        let (holds, start) = match around(a, &with) {
+            Some(r) => (true, r),
+            None => match around(a, &[c]) {
+                Some(r) => (anchors.is_empty(), r),
+                None => continue,
+            },
+        };
+
+        let r = grow_alone(start, ok);
+        let better = match best {
+            None => true,
+            Some((h, b)) => (holds && !h) || (holds == h && r.hx * r.hz > b.hx * b.hz + 1e-9),
+        };
+        if better {
+            best = Some((holds, r));
+        }
+    }
+
+    best.map(|(_, r)| r)
+}
+
+/// A rectangle grown a unit a side at a time, each side until the points of its new edge are not all `ok`.
+fn grow_alone(mut r: Rect, ok: &dyn Fn(P) -> bool) -> Rect {
+    let mut open = [true; 4];
+    while open.contains(&true) {
+        for side in 0..4 {
+            if !open[side] {
+                continue;
+            }
+
+            let t = r.pushed(side, 1.0);
+            let (a, b) = t.edge(side);
+            let n = dist(a, b).ceil().max(1.0) as usize;
+            let fits = (0..=n).all(|s| {
+                let f = s as f64 / n as f64;
+                ok([a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f])
+            });
+            // No longer than `MAX_ASPECT` times its width (a small one may start long: the anchors' rectangle).
+            let shaped = t.hx.max(t.hz) <= MAX_ASPECT * t.hx.min(t.hz) || t.hx.max(t.hz) <= r.hx.max(r.hz);
+            if fits && shaped && t.hx < 2000.0 && t.hz < 2000.0 {
+                r = t;
+            } else {
+                open[side] = false;
+            }
+        }
+    }
+
+    r
+}
+
+/// The free ground no node's Boundary and no street's corridor holds, in pieces at least 8 units wide and `OPEN_GROUND` big: each
+/// piece's cells.
+fn open_ground(g: &Grid, space: &Space, out: &Layout) -> Vec<Vec<usize>> {
+    let mut held = g.mask();
+    for n in out.nodes.iter().filter(|n| n.boundary.len() >= 3) {
+        g.fill_polygon(&mut held, &n.boundary);
+    }
+
+    for e in out.edges.iter().filter(|e| e.sides.len() == 2) {
+        let mut c = e.sides[0].clone();
+        c.extend(e.sides[1].iter().rev());
+        if c.len() >= 3 {
+            g.fill_polygon(&mut held, &c);
+        }
+    }
+
+    let open: Mask = (0..g.len()).map(|k| space.free[k] && !held[k]).collect();
+    let open = g.erode(&open, 4.0);
+    let (label, sizes) = g.components(&open);
+    let mut pieces: Vec<Vec<usize>> = vec![vec![]; sizes.len()];
+    for (k, &l) in label.iter().enumerate() {
+        if l != usize::MAX && (sizes[l] as f64) * g.cell * g.cell >= OPEN_GROUND {
+            pieces[l].push(k);
+        }
+    }
+
+    pieces.retain(|p| !p.is_empty());
+    pieces
+}
+
+/// Whether a line crosses no node's ground (`owner`) but a's and b's.
+fn only_through(g: &Grid, owner: &[usize], line: &[P], a: usize, b: usize) -> bool {
+    resample(line, 1.0).iter().all(|&p| g.at(p).is_none_or(|k| owner[k] == usize::MAX || owner[k] == a || owner[k] == b))
+}
+
+/// An area connection's ends: the points of two rectangles that face each other (nearest), each 2 units inside its own.
+fn facing(ra: &Rect, rb: &Rect) -> (P, P) {
+    let mut qa = ra.clamp(rb.c, 2.0);
+    let mut qb = rb.clamp(qa, 2.0);
+    for _ in 0..4 {
+        qa = ra.clamp(qb, 2.0);
+        qb = rb.clamp(qa, 2.0);
+    }
+
+    (qa, qb)
+}
+
 /// Rectangles that overlap shrunk (the larger one) until none does: an edge's end in two rectangles goes to the last one the game reads.
 fn separate(rects: &mut [Rect]) {
     for _ in 0..40 {
@@ -1500,13 +2094,10 @@ fn overlap(a: &Rect, b: &Rect) -> bool {
     true
 }
 
-/// The outline of a set of cells grown by `grow`: its largest outer loop, simplified. Worked on a window around the cells.
-fn local_outline(g: &Grid, cells: &[usize], grow: f64) -> Vec<P> {
-    local_outline_clear(g, cells, grow, None)
-}
-
-/// [`local_outline`], the growth kept off the cells of `keep_out` (the no-go regions: a Boundary stops at their edge).
-fn local_outline_clear(g: &Grid, cells: &[usize], grow: f64, keep_out: Option<&Mask>) -> Vec<P> {
+/// The outline of a set of cells grown by `grow`: its largest outer loop, simplified, worked on a window around the cells. The cells
+/// are opened by `open` first (slivers and tendrils narrower than twice that taken off), those of `keep` (a node's rectangle) kept
+/// whatever their width; the growth is kept off the cells of `keep_out` (a Boundary stops at the no-go regions' and the walls' edges).
+fn local_outline_opened(g: &Grid, cells: &[usize], keep: &[usize], open: f64, grow: f64, keep_out: Option<&Mask>) -> Vec<P> {
     if cells.is_empty() {
         return vec![];
     }
@@ -1526,6 +2117,16 @@ fn local_outline_clear(g: &Grid, cells: &[usize], grow: f64, keep_out: Option<&M
         let (i, j) = (k % g.w, k / g.w);
         if (i0..=i1).contains(&i) && (j0..=j1).contains(&j) {
             lm[(j - j0) * lg.w + (i - i0)] = true;
+        }
+    }
+
+    if open > 0.0 {
+        lm = lg.dilate(&lg.erode(&lm, open), open).into_iter().zip(&lm).map(|(a, &b)| a && b).collect();
+        for &k in keep {
+            let (i, j) = (k % g.w, k / g.w);
+            if (i0..=i1).contains(&i) && (j0..=j1).contains(&j) {
+                lm[(j - j0) * lg.w + (i - i0)] = true;
+            }
         }
     }
 
@@ -1560,7 +2161,7 @@ pub fn node_boundary(input: &Input, node: &Node, others: &[Node], reach: Option<
     }
 
     // A grid around it: its reach and the nodes near enough to share its ground.
-    let most = reach.unwrap_or(60.0).max(half_diagonal(node) + CELL);
+    let most = reach.unwrap_or(half_diagonal(node) + BOUNDARY_MARGIN).max(half_diagonal(node) + CELL);
     let span = most * 2.0 + 20.0;
     // Not clamped to the map's bounds (a tile without its database entry has none worth the name).
     let g = Grid::new([c[0] - span, c[1] - span], [c[0] + span, c[1] + span], CELL);
@@ -1568,8 +2169,10 @@ pub fn node_boundary(input: &Input, node: &Node, others: &[Node], reach: Option<
         return vec![];
     }
 
-    // What it may not go into, nor grow onto: the no-go regions and the other nodes' Boundaries.
+    // What it may not go into, nor grow onto: the no-go regions, the walls and the other nodes' Boundaries; the faces it is capped
+    // between (what blocks of the ground itself).
     let (mut blocked, mut keep_out) = blocked_ground(input, &g);
+    let to_face = g.distance(&blocked);
     for o in others.iter().filter(|o| o.boundary.len() >= 3) {
         g.fill_polygon(&mut keep_out, &o.boundary);
         g.fill_polygon(&mut blocked, &o.boundary);
@@ -1585,7 +2188,7 @@ pub fn node_boundary(input: &Input, node: &Node, others: &[Node], reach: Option<
 
     let clearance = g.distance(&blocked);
     let Some(k0) = g.at(c) else { return vec![] };
-    let own = reach.unwrap_or_else(|| reach_of(node.kind, clearance[k0])).max(half_diagonal(node) + CELL);
+    let own = reach.unwrap_or(half_diagonal(node) + BOUNDARY_MARGIN).max(half_diagonal(node) + CELL);
     // A node without a Boundary has the ground nearer to it, within its reach (as the generator splits the ground).
     let mut sources = vec![(k0, own)];
     for o in others.iter().filter(|o| o.boundary.len() < 3) {
@@ -1609,11 +2212,317 @@ pub fn node_boundary(input: &Input, node: &Node, others: &[Node], reach: Option<
 
     let (owner, _) = g.geodesic_split(&free, &sources);
     let mut cells: Vec<usize> = (0..g.len()).filter(|&k| owner[k] == 0 && !hidden(k)).collect();
+    let mine_cells = mine.clone();
     cells.extend(mine);
 
     // Grown onto the buildings' faces, not into what it is kept out of: a map's no-go regions are often drawn to ease the buildings'
-    // line for the pathfinder, and the Boundary stops at their edge (as at the other nodes').
-    simplify_loop(&local_outline_clear(&g, &cells, 3.0, Some(&keep_out)), 0.5)
+    // line for the pathfinder, and the Boundary stops at their edge (as at the walls' and the other nodes'). Capped where it runs into
+    // a street.
+    let outline = local_outline_opened(&g, &cells, &mine_cells, SLIVER, 3.0, Some(&keep_out));
+    let near = |p: P| g.at(p).is_none_or(|k| to_face[k] <= FACE_TOUCH);
+    let clear = |p: P| g.at(p).is_some_and(|k| !blocked[k]);
+    let free_of_others = |p: P| {
+        others
+            .iter()
+            .filter(|o| o.boundary.len() >= 3)
+            .all(|o| !inside(p, &o.boundary) || crate::raster::seg_dist_ring(p, &o.boundary) <= 1.0)
+    };
+    let laid = follow_faces(&simplify_loop(&cap_at_mouths(&outline, &node.bbox, &near, &clear), 0.5), &faces_of(input), &free_of_others, c);
+    crate::raster::clean(&laid, true)
+}
+
+/// A Boundary capped where it runs into a street. A run of its sides whose middles are off every face (`near`: within `FACE_TOUCH` of
+/// blocked ground) is open ground: a street's mouth, or the far end of a stretch down it. It is cut by the shortest chord from a point
+/// on a face before it to one after, nearest the node, that misses the node's rectangle (`bbox`), stays on `clear` ground (but near its
+/// ends, on the faces), crosses no other side and keeps the rectangle inside. Runs without such a chord stay.
+pub(crate) fn cap_at_mouths(poly: &[P], bbox: &[P; 4], near: &dyn Fn(P) -> bool, clear: &dyn Fn(P) -> bool) -> Vec<P> {
+    let centre = [bbox.iter().map(|p| p[0]).sum::<f64>() / 4.0, bbox.iter().map(|p| p[1]).sum::<f64>() / 4.0];
+    let hits_box = |a: P, b: P| inside(a, bbox) || inside(b, bbox) || (0..4).any(|i| segments_cross(a, b, bbox[i], bbox[(i + 1) % 4]));
+    let on_clear = |a: P, b: P| {
+        let n = (dist(a, b) / 1.0).ceil().max(1.0) as usize;
+        (0..=n).all(|s| {
+            let t = s as f64 / n as f64;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            dist(p, a) <= FACE_TOUCH + 2.0 || dist(p, b) <= FACE_TOUCH + 2.0 || clear(p)
+        })
+    };
+
+    let mut poly = poly.to_vec();
+    // Runs tried and left as they are, and the chords made (their two ends), so that each is tried once.
+    let mut kept: Vec<(P, P)> = vec![];
+    for _ in 0..64 {
+        let n = poly.len();
+        if n < 4 {
+            break;
+        }
+
+        let touch: Vec<bool> = poly.iter().map(|&p| near(p)).collect();
+        // Side e (from point e to e + 1) is open when its middle is off the faces.
+        let open: Vec<bool> = (0..n)
+            .map(|e| {
+                let (p, q) = (poly[e], poly[(e + 1) % n]);
+                !near([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0])
+            })
+            .collect();
+        if open.iter().all(|&o| o) || !open.iter().any(|&o| o) {
+            break;
+        }
+
+        // The first open run not tried yet: from point i (its first side's start) to point j (its last side's end).
+        let mut run = None;
+        for i in (0..n).filter(|&i| open[i] && !open[(i + n - 1) % n]) {
+            let last = (0..n).map(|s| (i + s) % n).take_while(|&e| open[e]).last().unwrap_or(i);
+            let j = (last + 1) % n;
+            if !kept.contains(&(poly[i], poly[j])) {
+                run = Some((i, j));
+                break;
+            }
+        }
+
+        let Some((i, j)) = run else { break };
+
+        // The chords from the face points before it (back to the open run before) to those after (on to the next), 40 each way at
+        // most, best first.
+        let before: Vec<usize> =
+            (0..40.min(n)).map(|s| (i + n - s) % n).take_while(|&a| a == i || !open[a]).filter(|&a| touch[a]).collect();
+        let after: Vec<usize> =
+            (0..40.min(n)).map(|s| (j + s) % n).take_while(|&b| b == j || !open[(b + n - 1) % n]).filter(|&b| touch[b]).collect();
+        let mut chords: Vec<(f64, usize, usize)> = vec![];
+        for &a in &before {
+            for &b in &after {
+                // At least one point taken out, three kept (b round to a).
+                let between = (b + n - a) % n;
+                if a == b || between < 2 || n + 1 - between < 3 {
+                    continue;
+                }
+
+                let (pa, pb) = (poly[a], poly[b]);
+                let mid = [(pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0];
+                chords.push((dist(pa, pb) + 0.25 * dist(mid, centre), a, b));
+            }
+        }
+
+        chords.sort_by(|x, y| x.0.total_cmp(&y.0));
+        let cut = chords.into_iter().find_map(|(_, a, b)| {
+            let (pa, pb) = (poly[a], poly[b]);
+            if hits_box(pa, pb) || !on_clear(pa, pb) {
+                return None;
+            }
+
+            // No other side crossed.
+            let crosses = (0..n).any(|e| {
+                let f = (e + 1) % n;
+                e != a && f != a && e != b && f != b && segments_cross(pa, pb, poly[e], poly[f])
+            });
+            if crosses {
+                return None;
+            }
+
+            let mut rest = vec![];
+            let mut k = b;
+            loop {
+                rest.push(poly[k]);
+                if k == a {
+                    break;
+                }
+
+                k = (k + 1) % n;
+            }
+
+            inside(centre, &rest).then_some((rest, pa, pb))
+        });
+
+        // A chord made is open ground too: it stays.
+        match cut {
+            Some((rest, pa, pb)) => {
+                poly = rest;
+                kept.push((pa, pb));
+            }
+            None => kept.push((poly[i], poly[j])),
+        }
+    }
+
+    straighten_open(&poly, near, clear)
+}
+
+/// The runs of a Boundary's sides off the faces (borders with other nodes over open ground, raster steps) straightened: each run's
+/// points simplified with `OPEN_TOLERANCE`, a shortcut taken only on `clear` ground.
+fn straighten_open(poly: &[P], near: &dyn Fn(P) -> bool, clear: &dyn Fn(P) -> bool) -> Vec<P> {
+    let n = poly.len();
+    if n < 4 {
+        return poly.to_vec();
+    }
+
+    let open: Vec<bool> = (0..n)
+        .map(|e| {
+            let (p, q) = (poly[e], poly[(e + 1) % n]);
+            !near([(p[0] + q[0]) / 2.0, (p[1] + q[1]) / 2.0])
+        })
+        .collect();
+    let Some(start) = (0..n).find(|&e| !open[e]) else { return poly.to_vec() };
+    let ok = |a: P, b: P| {
+        let m = dist(a, b).ceil().max(1.0) as usize;
+        (0..=m).all(|s| {
+            let t = s as f64 / m as f64;
+            clear([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t])
+        })
+    };
+
+    // Walked from a side on a face: each open run (its points from its first side's start to its last side's end) simplified.
+    let mut out: Vec<P> = vec![];
+    let mut e = start;
+    let mut walked = 0;
+    while walked < n {
+        if !open[e] {
+            out.push(poly[e]);
+            e = (e + 1) % n;
+            walked += 1;
+            continue;
+        }
+
+        let mut run = vec![poly[e]];
+        while walked < n && open[e] {
+            e = (e + 1) % n;
+            walked += 1;
+            run.push(poly[e]);
+        }
+
+        let simple = simplify_clear(&run, OPEN_TOLERANCE, &ok);
+        // Its last point is the next side's start, pushed with it.
+        out.extend_from_slice(&simple[..simple.len() - 1]);
+    }
+
+    if out.len() >= 3 { out } else { poly.to_vec() }
+}
+
+/// A Boundary laid on the outlines it runs along (`faces`: the no-go regions, the fort pieces, the steep ground; closed rings), not
+/// near them: each point within `FOLLOW` of one goes onto it, and between two points on the same outline the Boundary follows the
+/// outline's own corners, the short way round (when that way is not much longer than the straight line: a cut across a street's
+/// mouth between two faces of one block stays a cut). Nothing is laid where `ok` does not hold (another Boundary's ground); the
+/// Boundary stays as it was if laying it would leave out `centre` (its rectangle's) or half its area.
+pub(crate) fn follow_faces(poly: &[P], faces: &[Vec<P>], ok: &dyn Fn(P) -> bool, centre: P) -> Vec<P> {
+    let n = poly.len();
+    if n < 3 {
+        return poly.to_vec();
+    }
+
+    // Each ring's bounds and its sides' lengths from its first point.
+    let rings: Vec<(&Vec<P>, P, P, Vec<f64>)> = faces
+        .iter()
+        .filter(|r| r.len() >= 3)
+        .map(|r| {
+            let lo = r.iter().fold([f64::MAX; 2], |a, p| [a[0].min(p[0]), a[1].min(p[1])]);
+            let hi = r.iter().fold([f64::MIN; 2], |a, p| [a[0].max(p[0]), a[1].max(p[1])]);
+            let mut at = vec![0.0];
+            for i in 0..r.len() {
+                at.push(at[i] + dist(r[i], r[(i + 1) % r.len()]));
+            }
+
+            (r, lo, hi, at)
+        })
+        .collect();
+
+    // Each point's place on the nearest outline within reach: (ring, distance along it, the point on it).
+    let place = |p: P| -> Option<(usize, f64, P)> {
+        let mut best: Option<(f64, usize, f64, P)> = None;
+        for (ri, (r, lo, hi, at)) in rings.iter().enumerate() {
+            if p[0] < lo[0] - FOLLOW || p[1] < lo[1] - FOLLOW || p[0] > hi[0] + FOLLOW || p[1] > hi[1] + FOLLOW {
+                continue;
+            }
+
+            for i in 0..r.len() {
+                let (a, b) = (r[i], r[(i + 1) % r.len()]);
+                let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+                let l2 = dx * dx + dz * dz;
+                let t = if l2 > 1e-12 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+                let q = [a[0] + dx * t, a[1] + dz * t];
+                let d = dist(p, q);
+                if d <= FOLLOW && best.is_none_or(|x| d < x.0) {
+                    best = Some((d, ri, at[i] + t * l2.sqrt(), q));
+                }
+            }
+        }
+
+        // Not where another Boundary is (`ok`).
+        best.filter(|x| ok(x.3)).map(|(_, r, s, q)| (r, s, q))
+    };
+
+    let mut placed: Vec<Option<(usize, f64, P)>> = poly.iter().map(|&p| place(p)).collect();
+    let side_ok = |p: P, q: P| {
+        let m = dist(p, q).ceil().max(1.0) as usize;
+        (0..=m).all(|s| {
+            let t = s as f64 / m as f64;
+            ok([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t])
+        })
+    };
+
+    // Laid; a side that crosses another Boundary's ground puts the points it comes from back as they were, until none does.
+    let mut out: Vec<P> = vec![];
+    for _ in 0..8 {
+        // Each point with the point of `poly` it comes from.
+        let mut laid: Vec<(P, usize)> = vec![];
+        for i in 0..n {
+            let j = (i + 1) % n;
+            laid.push((placed[i].map_or(poly[i], |x| x.2), i));
+            let (Some((ri, si, qi)), Some((rj, sj, qj))) = (placed[i], placed[j]) else { continue };
+            if ri != rj {
+                continue;
+            }
+
+            // The outline's corners between them, the short way round.
+            let (r, _, _, at) = &rings[ri];
+            let total = at[r.len()];
+            let fwd = (sj - si).rem_euclid(total);
+            let (len, forward) = if fwd <= total - fwd { (fwd, true) } else { (total - fwd, false) };
+            if len > 1.5 * dist(qi, qj) + 4.0 {
+                continue;
+            }
+
+            let key = |k: usize| if forward { (at[k] - si).rem_euclid(total) } else { (si - at[k]).rem_euclid(total) };
+            let mut corners: Vec<usize> = (0..r.len()).filter(|&k| key(k) > 1e-6 && key(k) < len - 1e-6).collect();
+            corners.sort_by(|&a, &b| key(a).total_cmp(&key(b)));
+            laid.extend(corners.into_iter().map(|k| (r[k], i)));
+        }
+
+        let mut bad = vec![];
+        for k in 0..laid.len() {
+            let ((p, a), (q, b)) = (laid[k], laid[(k + 1) % laid.len()]);
+            let moved = |i: usize| placed[i].is_some();
+            if (moved(a) || moved(b) || a != b) && !side_ok(p, q) {
+                bad.extend([a, b, (b + 1) % n]);
+            }
+        }
+
+        out = laid.into_iter().map(|(p, _)| p).collect();
+        bad.retain(|&i| placed[i].is_some());
+        if bad.is_empty() {
+            break;
+        }
+
+        for i in bad {
+            placed[i] = None;
+        }
+    }
+
+    out.dedup_by(|a, b| dist(*a, *b) < 0.05);
+    if out.len() >= 2 && dist(out[0], out[out.len() - 1]) < 0.05 {
+        out.pop();
+    }
+
+    // Kept as it was when that would lose the node (its rectangle's centre) or most of its ground (a node squeezed against a face).
+    let kept = out.len() >= 3 && inside(centre, &out) && area2(&out).abs() >= 0.5 * area2(poly).abs();
+    if kept { out } else { poly.to_vec() }
+}
+
+/// The outlines a Boundary is laid on: the no-go regions, the steep ground and the fort pieces' outlines (footprints, platforms).
+fn faces_of(input: &Input) -> Vec<Vec<P>> {
+    let mut faces: Vec<Vec<P>> = input.nogo.clone();
+    faces.extend(input.steep.iter().cloned());
+    for w in &input.walls {
+        faces.extend(w.footprint.iter().cloned());
+    }
+
+    faces
 }
 
 /// Whether segments a-b and p-q cross (touching ends count).
@@ -1624,7 +2533,8 @@ fn segments_cross(a: P, b: P, p: P, q: P) -> bool {
 }
 
 /// The blocked ground around a place, as a node's Boundary and a street's sides see it: the no-go regions, the buildings, the steep
-/// ground, the fort pieces and the sea; and the no-go regions alone (what a Boundary is not grown onto).
+/// ground, the fort pieces and the sea; and the no-go regions with the fort pieces (what a Boundary is not grown onto: it stops on the
+/// walls' faces).
 fn blocked_ground(input: &Input, g: &Grid) -> (Mask, Mask) {
     let mut nogo = g.mask();
     for p in &input.nogo {
@@ -1640,13 +2550,16 @@ fn blocked_ground(input: &Input, g: &Grid) -> (Mask, Mask) {
         *b |= s;
     }
 
+    let mut stop = nogo;
     for w in &input.walls {
-        for r in w.footprint.iter().chain(&w.platforms) {
+        for r in &w.footprint {
             g.fill_polygon(&mut blocked, r);
+            g.fill_polygon(&mut stop, r);
         }
 
         for k in line_cells(g, &w.walkway, 3.0) {
             blocked[k] = true;
+            stop[k] = true;
         }
     }
 
@@ -1656,7 +2569,7 @@ fn blocked_ground(input: &Input, g: &Grid) -> (Mask, Mask) {
         }
     }
 
-    (blocked, nogo)
+    (blocked, stop)
 }
 
 /// How far a fitted street's side goes from its line to the nearest face (units): as far as the generator's (all the free ground between
@@ -1669,6 +2582,11 @@ pub const STREET_SIDE_MAX: f64 = 80.0;
 /// joins too; the nearest, at most [`STREET_SIDE_MAX`] out), smoothed, each end ticked into the node's Boundary. `None` without a
 /// corridor.
 pub fn street_sides(input: &Input, line: &[P], a: &Node, b: &Node, others: &[Node]) -> Option<[Vec<P>; 2]> {
+    street_sides_raw(input, line, a, b, others).map(|sides| sides.map(|s| crate::raster::clean(&s, false)))
+}
+
+/// [`street_sides`] before they are made clean for the engine.
+fn street_sides_raw(input: &Input, line: &[P], a: &Node, b: &Node, others: &[Node]) -> Option<[Vec<P>; 2]> {
     if line.len() < 2 {
         return None;
     }
@@ -1906,8 +2824,7 @@ fn reach_of(kind: NodeKind, clearance: f64) -> f64 {
 }
 
 /// A street from node a to node b along `path` (cells from a's seed to b's).
-#[allow(clippy::too_many_arguments)]
-fn street(g: &Grid, free: &Mask, owner: &[usize], boxes: &[Rect], nodes: &[Node], a: usize, b: usize, path: &[usize]) -> Option<Edge> {
+fn street(g: &Grid, boxes: &[Rect], a: usize, b: usize, path: &[usize]) -> Option<Edge> {
     let pts: Vec<P> = path.iter().map(|&k| g.centre(k)).collect();
 
     // The line: from deep enough in a's rectangle to deep enough in b's.
@@ -1916,7 +2833,9 @@ fn street(g: &Grid, free: &Mask, owner: &[usize], boxes: &[Rect], nodes: &[Node]
     let ka = pts.iter().rposition(|&p| ra.holds(p, deep(ra))).unwrap_or(0);
     let kb = pts.iter().position(|&p| rb.holds(p, deep(rb))).unwrap_or(pts.len() - 1);
     if kb <= ka {
-        return None;
+        // The rectangles meet along the way: an area connection across.
+        let (qa, qb) = facing(ra, rb);
+        return Some(Edge { kind: EdgeKind::AreaConnection, line: vec![qa, qb], sides: vec![], nodes: Some((a, b)) });
     }
 
     let mut line = simplify(&pts[ka..=kb], 1.0);
@@ -1924,49 +2843,8 @@ fn street(g: &Grid, free: &Mask, owner: &[usize], boxes: &[Rect], nodes: &[Node]
         line = vec![pts[ka], pts[kb]];
     }
 
-    // The corridor: where the path is in neither region, a little into each.
-    let ia = path.iter().rposition(|&k| owner[k] == a).unwrap_or(0);
-    let ib = path.iter().position(|&k| owner[k] == b).unwrap_or(path.len() - 1);
-    let (ia, ib) = (ia.saturating_sub(2), (ib + 2).min(path.len() - 1));
-    let corridor = if ib > ia + 1 { &pts[ia..=ib] } else { &pts[..] };
-    let mut sides = vec![vec![], vec![]];
-    let step = 3usize;
-    let mut i = 0;
-    while i < corridor.len() {
-        let (p0, p1) = (corridor[i.saturating_sub(3)], corridor[(i + 3).min(corridor.len() - 1)]);
-        let t = [p1[0] - p0[0], p1[1] - p0[1]];
-        let l = t[0].hypot(t[1]);
-        if l > 1e-9 {
-            let n = [-t[1] / l, t[0] / l];
-            for (s, side) in [1.0, -1.0].into_iter().zip(sides.iter_mut()) {
-                side.push(march(g, free, corridor[i], [n[0] * s, n[1] * s], 80.0));
-            }
-        }
-
-        if i + 1 == corridor.len() {
-            break;
-        }
-
-        i = (i + step).min(corridor.len() - 1);
-    }
-
-    let mut out_sides = vec![];
-    for side in sides {
-        if side.len() < 2 {
-            continue;
-        }
-
-        let mut s = simplify(&smooth(&side), 2.0);
-        s.insert(0, tick(s[0], &nodes[a]));
-        s.push(tick(s[s.len() - 1], &nodes[b]));
-        out_sides.push(s);
-    }
-
-    if out_sides.len() < 2 {
-        return None;
-    }
-
-    Some(Edge { kind: EdgeKind::Street, line, sides: out_sides, nodes: Some((a, b)) })
+    // Its sides are fitted once every node has its shape (`street_sides`).
+    Some(Edge { kind: EdgeKind::Street, line, sides: vec![], nodes: Some((a, b)) })
 }
 
 /// From p along d through free cells: the last free point (at most `max` away).
@@ -2316,61 +3194,156 @@ fn deployment(out: &mut Layout, g: &Grid, region: &Mask, dout: &[f64], sea: &Mas
     Zones { defender: def, attacker }
 }
 
-/// Eight lines across the eight directions from the town, just inside the attacker's zone's inner edge, on the map, off no-go; turned
-/// like CA's (the town on their left).
-fn approaches(out: &mut Layout, g: &Grid, attacker: &Mask, nogo: &Mask, bounds: (P, P), town: P) {
-    let (lo, hi) = bounds;
+/// Fort approach lines (`AIH_FORT_APPROACH`): in front of each outer gate; under `MIN_APPROACHES`, more in front of the wall stretches
+/// farthest from those, else in front of the streets leaving the town (its entries), else around it. Each line's middle in the
+/// attacker's zone `APPROACH_OUT` from the perimeter (a little further where that will not fit), across the way in, turned like CA's
+/// (the town on their left); `MAX_APPROACHES` at most, spread round the town.
+fn approaches(out: &mut Layout, input: &Input, ground: &Ground, town: &Settlement, attacker: &Mask, centre: P) {
+    let g = &ground.g;
+    let (lo, hi) = input.bounds;
     let good = |p: P| {
         p[0] >= lo[0] + 20.0
             && p[1] >= lo[1] + 20.0
             && p[0] <= hi[0] - 20.0
             && p[1] <= hi[1] - 20.0
-            && g.at(p).is_some_and(|k| attacker[k] && !nogo[k])
+            && g.at(p).is_some_and(|k| attacker[k] && !ground.nogo[k])
+    };
+    let dout_at = |p: P| g.at(p).map_or(f64::MAX, |k| town.dout[k]);
+
+    // A line out from `from` along `dir` (turned a little, pushed a little further out where it will not fit).
+    let place = |from: P, dir: P| -> Option<[P; 2]> {
+        for extra in [0.0, 20.0, 40.0, 80.0] {
+            for turn in [0.0f64, 0.17, -0.17, 0.35, -0.35, 0.52, -0.52] {
+                let (sn, cs) = turn.sin_cos();
+                let u = [dir[0] * cs - dir[1] * sn, dir[0] * sn + dir[1] * cs];
+                let mut r = 0.0;
+                let mut mid = None;
+                while r < 4000.0 {
+                    let p = [from[0] + u[0] * r, from[1] + u[1] * r];
+                    let Some(k) = g.at(p) else { break };
+                    if town.dout[k] >= APPROACH_OUT + extra {
+                        mid = Some(p);
+                        break;
+                    }
+
+                    r += 2.0;
+                }
+
+                let Some(m) = mid else { continue };
+                let t = [-u[1], u[0]];
+                for half in [60.0, 30.0] {
+                    let (e0, e1) = ([m[0] - t[0] * half, m[1] - t[1] * half], [m[0] + t[0] * half, m[1] + t[1] * half]);
+                    if good(m) && good(e0) && good(e1) {
+                        let l = [e0, e1];
+                        return Some(if crate::ports::winding(&l, centre) > 0.0 { l } else { [e1, e0] });
+                    }
+                }
+            }
+        }
+
+        None
     };
 
-    for i in 0..8 {
-        let a = f64::from(i) * std::f64::consts::FRAC_PI_4;
-        let u = [a.cos(), a.sin()];
-        let t = [-u[1], u[0]];
-        // The first point out along the ray in the zone, a little further in.
-        let mut r = 0.0;
-        let mut q = None;
-        while r < 4000.0 {
-            let p = [town[0] + u[0] * r, town[1] + u[1] * r];
-            match g.at(p) {
-                None => break,
-                Some(k) if attacker[k] => {
-                    q = Some(r + 10.0);
-                    break;
-                }
-                _ => {}
+    // The outward one of a line's two normals (towards the larger distance out of the perimeter); `None` when neither side is out.
+    let outward = |p: P, n: P| -> Option<P> {
+        let (a, b) = (dout_at([p[0] + n[0] * 40.0, p[1] + n[1] * 40.0]), dout_at([p[0] - n[0] * 40.0, p[1] - n[1] * 40.0]));
+        if a.max(b) <= 0.0 || (a - b).abs() < 1e-9 {
+            None
+        } else if a > b {
+            Some(n)
+        } else {
+            Some([-n[0], -n[1]])
+        }
+    };
+
+    let bearing = |p: P| (p[1] - centre[1]).atan2(p[0] - centre[0]);
+    let apart = |a: f64, b: f64| {
+        let d = (a - b).rem_euclid(std::f64::consts::TAU);
+        d.min(std::f64::consts::TAU - d)
+    };
+
+    // Ways in, each as (where from, outward): the outer gates, the walls (samples along them), the entries.
+    let unit_normal = |a: P, b: P| {
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l = dx.hypot(dz).max(1e-9);
+        [-dz / l, dx / l]
+    };
+    let gates: Vec<(P, P)> = input
+        .walls
+        .iter()
+        .enumerate()
+        .filter(|&(i, w)| w.gate && !ground.inner.contains(&i))
+        .filter_map(|(_, w)| {
+            let mid = [(w.ends[0][0] + w.ends[1][0]) / 2.0, (w.ends[0][1] + w.ends[1][1]) / 2.0];
+            let dir = match city_side(g, town, w) {
+                Some(s) => [-s[0], -s[1]],
+                None => outward(mid, unit_normal(w.ends[0], w.ends[1]))?,
+            };
+            Some((mid, dir))
+        })
+        .collect();
+    let walls: Vec<(P, P)> = out
+        .edges
+        .iter()
+        .filter(|e| e.kind == EdgeKind::Wall)
+        .flat_map(|e| {
+            let line = resample(&e.line, 20.0);
+            (1..line.len()).map(move |i| (line[i], unit_normal(line[i - 1], line[i])))
+        })
+        .filter_map(|(p, n)| {
+            // An outer wall: the outside within reach of it.
+            let o = outward(p, n)?;
+            (dout_at([p[0] + o[0] * 40.0, p[1] + o[1] * 40.0]) > 0.0).then_some((p, o))
+        })
+        .collect();
+    let entries: Vec<(P, P)> = out
+        .nodes
+        .iter()
+        .filter(|n| n.kind == NodeKind::Entry)
+        .map(|n| {
+            let d = [n.centre[0] - centre[0], n.centre[1] - centre[1]];
+            let l = d[0].hypot(d[1]).max(1e-9);
+            (n.centre, [d[0] / l, d[1] / l])
+        })
+        .collect();
+    let ring: Vec<(P, P)> = (0..8)
+        .map(|i| {
+            let a = f64::from(i) * std::f64::consts::FRAC_PI_4;
+            (centre, [a.cos(), a.sin()])
+        })
+        .collect();
+
+    // Placed from each set in turn, the one farthest round from those placed first, while some are far enough round (the gates: any
+    // not on the same line as one placed).
+    let mut placed: Vec<[P; 2]> = vec![];
+    for (set, least, upto) in [
+        (&gates, 0.25, MAX_APPROACHES),
+        (&walls, APPROACH_APART, MIN_APPROACHES),
+        (&entries, APPROACH_APART, if walls.is_empty() { MAX_APPROACHES } else { MIN_APPROACHES }),
+        (&ring, APPROACH_APART, MIN_APPROACHES),
+    ] {
+        let mut left: Vec<(P, P)> = set.clone();
+        while placed.len() < upto && !left.is_empty() {
+            let mids: Vec<f64> = placed.iter().map(|l| bearing([(l[0][0] + l[1][0]) / 2.0, (l[0][1] + l[1][1]) / 2.0])).collect();
+            let spread = |p: P| mids.iter().map(|&m| apart(bearing(p), m)).fold(std::f64::consts::PI, f64::min);
+            let Some(i) = (0..left.len()).max_by(|&a, &b| spread(left[a].0).total_cmp(&spread(left[b].0))) else { break };
+            let (from, dir) = left.swap_remove(i);
+            if spread(from) < least {
+                break;
             }
 
-            r += 2.0;
-        }
-
-        let Some(start) = q else { continue };
-        let mut placed = None;
-        'out: for half in [60.0, 30.0] {
-            let mut r = start;
-            for _ in 0..15 {
-                let p = [town[0] + u[0] * r, town[1] + u[1] * r];
-                let (e0, e1) = ([p[0] - t[0] * half, p[1] - t[1] * half], [p[0] + t[0] * half, p[1] + t[1] * half]);
-                if good(e0) && good(e1) && good(p) {
-                    placed = Some([e0, e1]);
-                    break 'out;
+            if let Some(l) = place(from, dir) {
+                let m = [(l[0][0] + l[1][0]) / 2.0, (l[0][1] + l[1][1]) / 2.0];
+                let s = mids.iter().map(|&b| apart(bearing(m), b)).fold(std::f64::consts::PI, f64::min);
+                if s >= least.min(0.25) {
+                    placed.push(l);
                 }
-
-                r += 10.0;
             }
-        }
-
-        if let Some(l) = placed {
-            out.approaches.push(if crate::ports::winding(&l, town) > 0.0 { l } else { [l[1], l[0]] });
         }
     }
 
-    if out.approaches.len() < 3 {
+    out.approaches = placed;
+    if out.approaches.len() < MIN_APPROACHES {
         out.warnings.push(format!("only {} approach lines fit on the map around the settlement", out.approaches.len()));
     }
 }
@@ -2408,6 +3381,7 @@ mod tests {
                 walkway: vec![],
                 gate: gate_at == Some(i),
                 ends: [s, e],
+                ..WallPiece::default()
             });
         }
     }
@@ -2432,7 +3406,7 @@ mod tests {
                 block(515.0, 515.0, 667.0, 667.0),
             ],
             walls,
-            captures: vec![Capture { at: [500.0, 500.0], major: true }],
+            captures: vec![Capture { at: [500.0, 500.0], major: true, tower: false }],
             ..Input::default()
         }
     }
@@ -2455,7 +3429,7 @@ mod tests {
             let mid = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
             assert!(l.wall_zones.iter().any(|z| inside(mid, z)), "the walkway at {mid:?} in no zone");
         }
-        assert!(l.approaches.len() >= 4);
+        assert!(l.approaches.len() >= MIN_APPROACHES);
     }
 
     /// A ring of cliffs (an outline and the one it holds as a hole) is the ring only.
@@ -2530,7 +3504,7 @@ mod tests {
     fn camp() -> Input {
         let mut input = Input {
             bounds: ([0.0, 0.0], [1000.0, 1000.0]),
-            captures: vec![Capture { at: [500.0, 500.0], major: true }],
+            captures: vec![Capture { at: [500.0, 500.0], major: true, tower: false }],
             ..Input::default()
         };
         for side in 0..4 {
@@ -2833,35 +3807,164 @@ mod tests {
         assert!(out.attacker.polygons.iter().all(|(_, p)| p.len() >= 3));
     }
 
-    /// Around a square town in the middle of a large map: eight approach lines, on the map and in the attacker's zone, the town on
-    /// their left, opposite ones as far out; with no attacker's zone, none and a warning.
+    /// The walled town's approach lines: one in front of its gate (south), the walls the rest (three in all), every one's middle in
+    /// the attacker's zone as far out of the town as the others', the town on their left.
     #[test]
-    fn approaches_ring_a_square_town() {
-        let (g, region, dout, seed) = square_town();
-        let bounds = ([0.0, 0.0], [2000.0, 2000.0]);
-        let town = [1000.0, 1000.0];
-        let mut out = Layout::default();
-        let zones = deployment(&mut out, &g, &region, &dout, &g.mask(), false, bounds, seed);
-        approaches(&mut out, &g, &zones.attacker, &g.mask(), bounds, town);
-        assert_eq!(out.approaches.len(), 8, "{:?}", out.approaches);
-        assert!(out.warnings.is_empty(), "{:?}", out.warnings);
-        for l in &out.approaches {
-            for p in l {
-                assert!(p[0] >= 20.0 && p[1] >= 20.0 && p[0] <= 1980.0 && p[1] <= 1980.0, "{l:?}");
-                assert!(zones.attacker[g.at(*p).expect("on the grid")], "{l:?} outside the attacker's zone");
+    fn approaches_face_the_gate_first() {
+        let input = town();
+        let l = generate(&input);
+        assert_eq!(l.approaches.len(), MIN_APPROACHES, "{:?}", l.approaches);
+        let mid = |a: &[P; 2]| [(a[0][0] + a[1][0]) / 2.0, (a[0][1] + a[1][1]) / 2.0];
+        let gate = mid(&l.approaches[0]);
+        assert!((gate[0] - 510.0).abs() <= 20.0 && gate[1] < 300.0 - ATTACKER_OUT, "the first not in front of the gate: {gate:?}");
+        // The town is a square: the distance out of it is the larger of the two axes' out of 300..700.
+        let out = |p: P| (300.0 - p[0]).max(p[0] - 700.0).max(300.0 - p[1]).max(p[1] - 700.0);
+        let d0 = out(gate);
+        for a in &l.approaches {
+            let m = mid(a);
+            assert!((out(m) - d0).abs() <= 30.0, "{m:?} at {} out, the gate's at {d0}", out(m));
+            assert!(out(m) > ATTACKER_OUT, "{m:?} not in the attacker's zone");
+            assert!(crate::ports::winding(a, [500.0, 500.0]) > 0.0, "{a:?}");
+        }
+    }
+
+    /// No room around the town for the attacker: no approach lines, and a warning.
+    #[test]
+    fn approaches_without_room_warn() {
+        let mut input = town();
+        input.bounds = ([250.0, 250.0], [750.0, 750.0]);
+        let l = generate(&input);
+        assert!(l.approaches.is_empty(), "{:?}", l.approaches);
+        assert!(l.warnings.iter().any(|w| w.contains("approach lines")), "{:?}", l.warnings);
+    }
+
+    /// Captures inside the perimeter lie in a node's rectangle: the main one in the crossing, a minor one on the ring road.
+    #[test]
+    fn captures_lie_in_boxes() {
+        let mut input = town();
+        input.captures.push(Capture { at: [318.0, 420.0], major: false, tower: false });
+        let l = generate(&input);
+        let problems = crate::check::check_captures(&l, &input);
+        assert!(problems.is_empty(), "{problems:?}");
+    }
+
+    /// A 15 m wall's way up on the city side gets an area at its foot (its rectangle holds the ground there); an 8 m wall's does not.
+    #[test]
+    fn tall_walls_ladders_get_an_area() {
+        let foot = [600.0, 306.0];
+        let areas = |l: &Layout| l.nodes.iter().filter(|n| n.kind == NodeKind::Area).count();
+        let base = areas(&generate(&town()));
+        for (height, expect) in [(15.0, base + 1), (8.0, base)] {
+            let mut input = town();
+            for w in &mut input.walls {
+                w.height = height;
+                if crate::raster::seg_dist(foot, w.ends[0], w.ends[1]) < 10.0 {
+                    w.access.push(foot);
+                }
             }
 
-            assert!(crate::ports::winding(l, town) > 0.0, "{l:?}");
+            let l = generate(&input);
+            assert_eq!(areas(&l), expect, "walls {height} high");
+            if height >= WallPiece::TALL {
+                assert!(l.nodes.iter().any(|n| n.kind == NodeKind::Area && inside([600.0, 309.0], &n.bbox)), "no area at the foot");
+            }
         }
+    }
 
-        let mid = |l: &[P; 2]| dist([(l[0][0] + l[1][0]) / 2.0, (l[0][1] + l[1][1]) / 2.0], town);
-        for i in 0..4 {
-            assert!((mid(&out.approaches[i]) - mid(&out.approaches[i + 4])).abs() <= 2.0 * g.cell, "{:?}", out.approaches);
+    /// The rectangles grow as big as their ground: the main capture's fills the crossing of the two 30 wide streets (about 30 across),
+    /// and no two overlap.
+    #[test]
+    fn boxes_are_as_big_as_their_ground() {
+        let l = generate(&town());
+        let r = l.nodes.iter().find(|n| inside([500.0, 500.0], &n.bbox)).expect("a node at the crossing");
+        let (lo, hi) = extent(&r.bbox);
+        assert!(hi[0] - lo[0] >= 26.0 && hi[1] - lo[1] >= 26.0, "{lo:?} {hi:?}");
+        for (i, a) in l.nodes.iter().enumerate() {
+            for b in &l.nodes[i + 1..] {
+                assert!(!a.bbox.iter().any(|&p| inside_strict(p, &b.bbox)), "{:?} in {:?}", a.bbox, b.bbox);
+            }
         }
+    }
 
-        let mut none = Layout::default();
-        approaches(&mut none, &g, &g.mask(), &g.mask(), bounds, town);
-        assert!(none.approaches.is_empty());
-        assert_eq!(none.warnings.len(), 1);
+    fn inside_strict(p: P, q: &[P; 4]) -> bool {
+        let (lo, hi) = extent(q);
+        p[0] > lo[0] + 0.5 && p[0] < hi[0] - 0.5 && p[1] > lo[1] + 0.5 && p[1] < hi[1] - 0.5
+    }
+
+    /// A plaza's Boundary that runs down a street is cut across the street's mouth.
+    #[test]
+    fn a_boundary_is_capped_at_the_street_mouth() {
+        // The plaza 0..40, the street 15..25 going north from it, blocked ground all around.
+        let poly = vec![[0.0, 0.0], [40.0, 0.0], [40.0, 40.0], [25.0, 40.0], [25.0, 80.0], [15.0, 80.0], [15.0, 40.0], [0.0, 40.0]];
+        let free = |p: P| ((0.0..=40.0).contains(&p[0]) && (0.0..=40.0).contains(&p[1])) || ((15.0..=25.0).contains(&p[0]) && p[1] >= 40.0);
+        // On a face: within 2.5 of the blocked ground (the street goes on past 80: its far end is open).
+        let near = |p: P| {
+            let faces: [(P, P); 7] = [
+                ([0.0, 0.0], [40.0, 0.0]),
+                ([40.0, 0.0], [40.0, 40.0]),
+                ([40.0, 40.0], [25.0, 40.0]),
+                ([25.0, 40.0], [25.0, 200.0]),
+                ([15.0, 200.0], [15.0, 40.0]),
+                ([15.0, 40.0], [0.0, 40.0]),
+                ([0.0, 40.0], [0.0, 0.0]),
+            ];
+            faces.iter().any(|&(a, b)| crate::raster::seg_dist(p, a, b) <= FACE_TOUCH)
+        };
+        let bbox = [[5.0, 5.0], [35.0, 5.0], [35.0, 35.0], [5.0, 35.0]];
+        let capped = cap_at_mouths(&poly, &bbox, &near, &free);
+        let top = capped.iter().map(|p| p[1]).fold(f64::MIN, f64::max);
+        assert!((top - 40.0).abs() < 1e-9, "{capped:?}");
+        assert_eq!(capped.len(), 6, "{capped:?}");
+
+        // A chord that would cut the rectangle is not taken.
+        let tall = [[5.0, 5.0], [35.0, 5.0], [35.0, 35.0], [5.0, 35.0]].map(|p| [p[0], p[1] * 1.6]);
+        let kept = cap_at_mouths(&poly, &tall, &near, &free);
+        assert!(kept.iter().any(|p| p[1] > 40.0), "{kept:?}");
+    }
+    /// No two Boundaries overlap, and no edge (its line, a street's sides) runs through a node it does not join.
+    #[test]
+    fn boundaries_and_edges_keep_to_their_own_ground() {
+        let mut input = town();
+        input.captures.push(Capture { at: [318.0, 420.0], major: false, tower: false });
+        let l = generate(&input);
+        let r = crate::check::check(&l);
+        let bad: Vec<&String> = r.notes.iter().filter(|n| n.contains("overlap") || n.contains("runs through")).collect();
+        assert!(bad.is_empty(), "{bad:?}");
+        assert!(r.problems.is_empty(), "{:?}", r.problems);
+    }
+    /// A Boundary next to a no-go region turned 20 degrees is laid on its outline (not on the raster's steps beside it), as next to a
+    /// wall's.
+    #[test]
+    fn a_boundary_follows_the_no_go_regions_and_walls() {
+        let (s, c) = (20f64.to_radians().sin(), 20f64.to_radians().cos());
+        let turn = |x: f64, z: f64| [500.0 + x * c - z * s, 500.0 + x * s + z * c];
+        let region = vec![turn(12.0, -40.0), turn(60.0, -40.0), turn(60.0, 40.0), turn(12.0, 40.0)];
+        let wall = vec![turn(-60.0, -40.0), turn(-14.0, -40.0), turn(-14.0, 40.0), turn(-60.0, 40.0)];
+        let input = Input {
+            bounds: ([0.0, 0.0], [1000.0, 1000.0]),
+            nogo: vec![region.clone()],
+            walls: vec![WallPiece { footprint: vec![wall.clone()], ..WallPiece::default() }],
+            ..Input::default()
+        };
+        let node = square_node(NodeKind::Area, [500.0, 500.0], 6.0, vec![]);
+        let b = node_boundary(&input, &node, &[], Some(30.0));
+        for (what, ring) in [("no-go region", &region), ("wall", &wall)] {
+            let near: Vec<f64> = b.iter().map(|&p| crate::raster::seg_dist_ring(p, ring)).filter(|&d| d <= FOLLOW).collect();
+            assert!(near.len() >= 2, "the Boundary does not reach the {what}: {b:?}");
+            assert!(near.iter().all(|&d| d < 1e-6), "points beside the {what}, not on it: {near:?}");
+        }
+    }
+    /// Every rectangle is at most `MAX_ASPECT` times longer than wide; none but a capture's, a gate's or an entry is under
+    /// `MIN_NODE_AREA`.
+    #[test]
+    fn boxes_are_neither_thin_nor_tiny() {
+        let l = generate(&town());
+        for n in &l.nodes {
+            let (w, h) = (dist(n.bbox[0], n.bbox[1]), dist(n.bbox[1], n.bbox[2]));
+            assert!(w.max(h) <= MAX_ASPECT * w.min(h) + 1.0, "{w} x {h}");
+            let held = n.kind == NodeKind::Entry || [[500.0, 500.0]].iter().any(|&c| inside(c, &n.bbox));
+            let at_gate = dist(n.centre, [510.0, 300.0]) < 60.0;
+            assert!(w * h >= MIN_NODE_AREA || held || at_gate, "{w} x {h} at {:?}", n.centre);
+        }
     }
 }
