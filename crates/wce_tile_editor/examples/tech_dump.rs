@@ -43,7 +43,14 @@ fn main() -> Result<(), String> {
                 println!("  level {}", d.index());
                 for p in d.platforms() {
                     let pts = p.vertices().outline();
-                    println!("   platform {} points, {} flags {} {} {}", pts.len(), bounds(pts), p.flag_1(), p.flag_2(), p.flag_3());
+                    println!(
+                        "   platform {} points, {} flags {} {} {}",
+                        pts.len(),
+                        bounds(pts),
+                        p.no_teleport(),
+                        p.is_ground(),
+                        p.disabled()
+                    );
                     if std::env::var("TECH_DUMP_POINTS").is_ok() {
                         println!(
                             "     {}",

@@ -82,22 +82,23 @@ destroy one wall of a straight run, then its neighbour, and compare the joint wi
 ## Logic file fields to decode properly in rpfm (2026-11-05)
 
 Found while generating wall pieces (`wce_walls`); rpfm_lib (`cs2_parsed`, `cs2_collision`) reads and writes them, but under placeholder
-names or with wrong descriptions. Renamed in rpfm's develop on 2026-12-04 (08396e2af, 7f7b6471f): `bin_data` is `action_vfx_triangles`,
+names or with wrong descriptions. Renamed in rpfm's develop on 2026-12-04 (08396e2af, 7f7b6471f): `bin_data` became `action_vfx_triangles` (`influence_map_1` since
+  2026-12-08, with the other names below from the Linux build),
   `orange_thingies` `footprints`, `zero_1..3` `edge_index_1..3`; the rest below is still unnamed.
 
 - **`bin_data`** (per destruction state, `Vec<Vec<i16>>`, rpfm: "unknown binary data, correlates with VFX count"): lists of indices
   into the state's `collision_3d.triangles`. Together they cover every hull triangle exactly once, and there are always as many lists
-  as `action_vfx` entries (the 15 m straight wall: 7 and 7 over its 104 triangles; the stepped bastion: 3 and 3 over 293; each end
-  strip: 1 and 1, all its triangles). Read: list N is the hull triangles of `action_vfx` N (which effect a hit on that part of the
+  as `incendiary_points_1` entries (the 15 m straight wall: 7 and 7 over its 104 triangles; the stepped bastion: 3 and 3 over 293; each end
+  strip: 1 and 1, all its triangles). Read: list N is the hull triangles of `incendiary_points_1` N (which effect a hit on that part of the
   hull plays). ASSUMPTION: the pairing by index was not traced in the exe. The game's names (Linux `DESTRUCTION_LEVEL`, read last in
-  `BUILDING_DESCRIPTION::stream_in` for version > 12): `action_vfx` and `action_vfx_attachments` are `incendiary_points[0]` and `[1]`
+  `BUILDING_DESCRIPTION::stream_in` for version > 12): `incendiary_points_1` and `incendiary_points_2` are `incendiary_points[0]` and `[1]`
   (the fire points of the closed state and, for a gate not closed, the open one: `BUILDING_PIECE::incendiary_effect_transform`), and
-  `action_vfx_triangles` and `bin_data_2` are `influence_map[0]` and `[1]` (`WS_SURFACE_INFLUENCE_MAP::m_vertex_influences`, u16
+  `influence_map_1` and `influence_map_2` are `influence_map[0]` and `[1]` (`WS_SURFACE_INFLUENCE_MAP::m_vertex_influences`, u16
   lists).
-  rpfm's name now: `action_vfx_triangles`. A
+  rpfm's name now: `influence_map_1`. A
   rewritten hull must keep it in step (each new triangle in its source triangle's lists): with stale lists the cursor and selection
   over the wall misbehaved. Indices are i16: a hull of more than 32 767 triangles cannot be described.
-- **`bin_data_2`** (`Vec<Vec<i16>>`): empty in every wall piece seen (rpfm: "present in some Three Kingdoms gates"):
+- **`influence_map_2`** (`Vec<Vec<i16>>`): empty in every wall piece seen (rpfm: "present in some Three Kingdoms gates"):
   `influence_map[1]`, the same for `incendiary_points[1]` (the open state of a gate; above).
 - **`collision_3d` triangles** (`CollisionTriangle`): `zero_1`, `zero_2`, `zero_3` (now `edge_index_1..3`) are not zero: they are the edge's number in the
   triangle (0, 1, 2) in every file seen; `face_index_1..3` repeat `face_index`; `across_face_index_N` is the triangle across edge N

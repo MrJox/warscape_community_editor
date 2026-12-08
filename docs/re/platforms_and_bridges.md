@@ -21,13 +21,13 @@ at 0x10e62eb).
   - the normal (vec3, read by `FUN_1168a490`) at 0x0–0x8;
   - a vertex count and the vertices (vec3 each), as a vector at 0xc (capacity) / 0x10 (count) / 0x14 (data);
   - three bytes, read only if the version allows them:
-    - 0x18 = `flag_1`, read if version ≠ 0;
-    - 0x19 = `flag_2`, read if version > 4;
-    - 0x1a = `flag_3`, read if version > 5.
+    - 0x18 = `no_teleport`, read if version ≠ 0;
+    - 0x19 = `is_ground`, read if version > 4;
+    - 0x1a = `disabled`, read if version > 5.
 
-  This is rpfm's order (`cs2_parsed/versions/v13.rs`: normal, vertices, `flag_1`, `flag_2`, `flag_3`). The Linux build names them
-  (`EMPIREUTILITY::BUILDING_DESCRIPTION::stream_in` into `BUILDING_PLATFORM_DESCRIPTION`): `flag_1` = `no_teleport`, `flag_2` =
-  `is_ground`, `flag_3` = `disabled`.
+  This is rpfm's order (`cs2_parsed/versions/v13.rs`: normal, vertices, then the three flags), named as the Linux build names them
+  (`EMPIREUTILITY::BUILDING_DESCRIPTION::stream_in` into `BUILDING_PLATFORM_DESCRIPTION`); rpfm called them `no_teleport` to `disabled`
+  before 2026-12-08.
 - After the platforms, the parser reads +0x90 (u32) and +0x94: the level's `hit_points_threshold` and `extents` (an `AABB_3`; Linux
   `DESTRUCTION_LEVEL`). Another vector of 0x38-byte elements sits at +0x10c / +0x110 / +0x114, not identified.
 
@@ -79,9 +79,9 @@ every platform record of each level. For each one it:
 The constructor `FUN_10635360` (vtables 0x1b5271c, 0x1b52768, 0x1b19760) keeps `this + 0x78` = building and `this + 0x7c` = level. It
 packs these flags into byte +0x82:
 
-- **bit 2 = `flag_1`** (`m_no_teleport`);
-- **bit 3 = `flag_2` OR the building's 0x20 bit (ground_platform category)** (`m_terrain_platform`);
-- bit 5 = its 9th argument, always 0 from `FUN_1068cf20`. **`flag_3` (record byte 0x1a, `disabled`) is not passed in, so building
+- **bit 2 = `no_teleport`** (`m_no_teleport`);
+- **bit 3 = `is_ground` OR the building's 0x20 bit (ground_platform category)** (`m_terrain_platform`);
+- bit 5 = its 9th argument, always 0 from `FUN_1068cf20`. **`disabled` (record byte 0x1a, `disabled`) is not passed in, so building
   platforms do not use it** on this path. No other reader of 0x1a was found (not searched exhaustively).
 
 The Linux build inlines the same construction in `EMPIREBATTLE::BUILDING_PIECE::process_static_platforms_pipes_and_cameras` (bits in
@@ -93,12 +93,12 @@ It also sets `this[0x18]` = 8 for windmill (0x10) and key_building 0x17, and 9 f
 
 | Slot | Function | Returns |
 |---|---|---|
-| 0x30 | `FUN_1067b620` (`is_terrain_platform`) | bit 3: "ground" (`flag_2`, or a ground_platform building) |
+| 0x30 | `FUN_1067b620` (`is_terrain_platform`) | bit 3: "ground" (`is_ground`, or a ground_platform building) |
 | 0x34 | `FUN_10697ad0` (`set_considered_as_ground`) | sets bit 4 (0x10); called by `PATHFINDING_DB::determine_ground_platforms` |
 | 0x38 | `FUN_1065f100` (`considered_as_ground`) | bit 3 or bit 4 |
 | 0x3c | `FUN_1065ee50` (`connect_ground_tolerance`) | the ground snap tolerance (below) |
 | 0x40 | `FUN_10676910` | the short at +0x80 |
-| 0x48 | `FUN_106882e0` (`no_teleport`) | bit 2: `flag_1` |
+| 0x48 | `FUN_106882e0` (`no_teleport`) | bit 2: `no_teleport` |
 
 (Names: the Linux build's `EMPIREBATTLE::BUILDING_PLATFORM` methods.) `determine_ground_platforms` sets bit 4 on every platform whose
 pathfinding area also holds a zone with no platform (the ground), so such a platform counts as ground too.
@@ -110,7 +110,7 @@ Other walkable surfaces answer the same slots with constants (vtables 0x1b1a094,
 - slot 0x48 is always 1;
 - slot 0x3c is `FUN_10265530`, which returns 0.1.
 
-So `flag_1` is a property every non-building surface has (`EMPIREBATTLE::PLATFORM::no_teleport` returns true) and that building
+So `no_teleport` is a property every non-building surface has (`EMPIREBATTLE::PLATFORM::no_teleport` returns true) and that building
 platforms have only when the flag is set. Its name is `no_teleport`; what its readers do with it was not traced.
 
 ### Ground snap tolerance (slot 0x3c, `FUN_1065ee50`)
@@ -191,7 +191,7 @@ between consecutive corners of its collision outlines, unless another outline or
 Next comes one region per walkable surface in the world's list at +0x2fc / +0x300 whose slot 0x30 ("ground") is false: `FUN_1033a4a0`,
 called from `FUN_10337530`.
 
-**A `flag_2` platform, or any platform of a `ground_platform` building, gets no region of its own.** Units walk the ground there.
+**A `is_ground` platform, or any platform of a `ground_platform` building, gets no region of its own.** Units walk the ground there.
 
 The surface itself (`FUN_1033c580`, the base of the platform object, called from `FUN_1033e000` / `FUN_10635360`) keeps:
 
@@ -273,7 +273,7 @@ Its foot edge (5, 0, −2)→(−5, 0, −2) is the outline's edge (−5, −2)�
 
 1. **Category `bridge`** in its `battlefield_buildings` row. Without it the tolerance is 0.1 instead of 1.0 and there is no bridge
    cost preference.
-2. **A logic file version above 5**, or `flag_2` / `flag_3` are not read (above 0 for `flag_1`).
+2. **A logic file version above 5**, or `is_ground` / `disabled` are not read (above 0 for `no_teleport`).
 3. **The platforms in the level the building starts at**: only the current level's platform objects are active.
 4. **Each platform's normal agrees with its corners.** Every corner's height is taken from the plane through vertex 0 with that normal.
 5. **Every edge units should step on or off by (the ramp's foot) runs between two consecutive corners of the piece's collision
@@ -283,7 +283,7 @@ Its foot edge (5, 0, −2)→(−5, 0, −2) is the outline's edge (−5, −2)�
 6. **Joints between platforms are edges with the same two corners**, run in opposite directions: within 0.0141 in x/z, and within
    0.1 in height on each one's plane. Only one such edge per pair of platforms is linked, so a joint split into several edges is
    linked along one of them only.
-7. `flag_1`, `flag_2` and `flag_3` are **not required**: the kit's pieces have all three false. A `flag_2` platform has no region of its
+7. `no_teleport`, `is_ground` and `disabled` are **not required**: the kit's pieces have all three false. A `is_ground` platform has no region of its
    own, so units walk the ground there.
 
 ## Our generated bridge against these rules (dry-run pack, 2026-11-08)
@@ -324,8 +324,8 @@ the kit's `bridge_wood_2_end` (1 of 1 foot edges along its outline). So the gene
 - The ground regions' type and +0x5c flag, and `FUN_1034f9a0`'s type rules beyond "0 never with 1".
 - `FUN_1169dfe0` (point in a region), and whether any code assumes a convex platform. Nothing in the paths above limits corner counts
   or rejects collinear corners.
-- What the readers of `flag_1` (`no_teleport`, slot 0x48) do with it.
-- `flag_3`'s (`disabled`) use anywhere (not on the building platform path).
+- What the readers of `no_teleport` (`no_teleport`, slot 0x48) do with it.
+- `disabled`'s (`disabled`) use anywhere (not on the building platform path).
 - **`orange_thingies` (`vertex_type`)**: not seen read on the ground-triangulation path. The in-game observation in
   [buildings.md](buildings.md) is that extending one without the other kept units off the difference. Also not seen: what the
   collision outlines' corner types ("hard" 0, "soft" 1, other 2) change, and the "outline" / "gate" / "secondary" paths.
@@ -342,7 +342,7 @@ the kit's `bridge_wood_2_end` (1 of 1 foot edges along its outline). So the gene
 The wall walks (docs/tools/tile/checks.md, "Check platforms") use rule 6 (joints) only: a pair of fort buildings whose platforms face each
 other within 0.75 m but join nowhere is a break. Found on TDD's middle_men_city_hornburg (1: `hd_deepingwall_stairs_left_2` to
 `hd_deepingwall_15`, 0.49 m across, 0.39 m in height) and middle_men_city_dale (84, mostly consecutive `roman_fort_straight` 0.1 to 0.45 m
-apart); none on the vanilla Roman forts. The palisades' walks (ground platforms, `flag_2`) are taken too: TDD's
+apart); none on the vanilla Roman forts. The palisades' walks (ground platforms, `is_ground`) are taken too: TDD's
 middle_men_city_b/medium has 8 breaks between `western_fort_small_wall_*` pieces (0.04 to 0.12 m; the user's known broken siege map: units
 stuck, siege towers not working), the vanilla tiles with the same pieces none. Not checked in game.
 
@@ -357,8 +357,8 @@ least 4 m). None: units cannot get onto it; one group: it reaches one bank only.
 
 **Ground platforms as the ground** (inferred, user 2026-11-11, not traced): the kit's working river bridges fail the height rule against
 the terrain. `river_crossing/2x2_riv_lb_br_road_bl_tr/aa`'s `bridge_wood_complete` has its ramps' feet ~2.3 game units over the terrain
-(the editing heights and `final_heights.dds` agree there), but each foot lies on the edge of one of the building's two `flag_2` (green)
-platforms, at the foot's height. Since a `flag_2` platform has no region of its own and "units walk the ground there", the check takes the
+(the editing heights and `final_heights.dds` agree there), but each foot lies on the edge of one of the building's two `is_ground` (green)
+platforms, at the foot's height. Since a `is_ground` platform has no region of its own and "units walk the ground there", the check takes the
 ground's height from a ground platform where there is one (on it, or on its edge within 0.0141), else from the terrain. With that, both
 kit river crossings pass. `farm_eastern/4x4/ab`'s four lone `bridge_wood_1_end` pieces (no deck, no ground platform, 0.6 to 2.6 m over the
 terrain) are flagged, and a road's generated bridge passes (its feet run along its outline edges since 88348e13).
@@ -385,7 +385,7 @@ Still to add to the example (traced; E6 and E7 are what the editor's *Check plat
 `SNAP_OTHER`, `CORNER`, `JOINT_HEIGHT` in `tile_document/bridges.rs`):
 
 - **E1** A bridge piece whose `battlefield_buildings` category is not `bridge`.
-- **E2** A logic file version ≤ 5 with any `flag_2` / `flag_3` set.
+- **E2** A logic file version ≤ 5 with any `is_ground` / `disabled` set.
 - **E3** A platform whose normal is off its corners: max |n·(vᵢ − v₀)| / |n| above 0.01.
 - **E4** No platform in destruct level 0 of a bridge piece.
 - **E6** For a tile: each foot edge's ground height (`hf_height_map`) at both corners against the platform's plane, over 1.0 for a

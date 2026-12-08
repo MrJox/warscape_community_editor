@@ -205,12 +205,12 @@ const STEP: f32 = 2.0;
 const BURY: f64 = 0.5;
 
 /// How long a bridge's ground platform is past each end of its deck (scene units: 3 m), as the kit's `bridge_wood_complete` has them (6
-/// units from its ramps down to the terrain, `flag_2` set: the editor draws them as ground). Without them units did not leave a generated
+/// units from its ramps down to the terrain, `is_ground` set: the editor draws them as ground). Without them units did not leave a generated
 /// bridge (user 2026-11-08: the far end red-crossed, units went round its sides).
 pub const GROUND_PLATFORM: f64 = 6.0;
 
 /// A bridge's ends as the kit's `bridge_wood_complete`'s (scene units): a plain ramp from the deck `END_RAMP` long down to `RAMP_FOOT`
-/// over the ground, then the ground platform ([`GROUND_PLATFORM`] long, `flag_2`) down to `GROUND_PLATFORM_BURY` under it (the kit's:
+/// over the ground, then the ground platform ([`GROUND_PLATFORM`] long, `is_ground`) down to `GROUND_PLATFORM_BURY` under it (the kit's:
 /// a 2-unit ramp from 1.2 to 0.2, its ground platforms 6 units to 3.4 and 3.7 under). Ours rises further (the deck 1 m over the road:
 /// `DECK_LIFT` in the editor's roads), so its ramp is longer.
 pub const END_RAMP: f64 = 4.0;
@@ -522,7 +522,7 @@ pub fn make_piece(base: &Prepared, key: &str, warp: &BridgeWarp, ends: Ends) -> 
 
 /// A piece's logic file with a ground platform past each end of the deck it has (the first piece's start, the last one's end): from the
 /// deck's end edge (its corners the deck platform's there) [`GROUND_PLATFORM`] on along the road, down through the ground to
-/// [`GROUND_PLATFORM_BURY`] under it, `flag_2` set.
+/// [`GROUND_PLATFORM_BURY`] under it, `is_ground` set.
 fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode: Ends) -> Result<Vec<u8>, String> {
     let len = warp.deck.length();
     let ends = match mode {
@@ -548,7 +548,7 @@ fn with_ground_platforms(logic: &[u8], base: &Prepared, warp: &BridgeWarp, mode:
         let (c, t) = warp.deck.at(s);
         let n = [-t[1], t[0]];
         // As the kit's bridge_wood_complete (Attila's and Rome II's alike): a plain ramp from the deck down to just over the ground, then
-        // the ground platform (`flag_2`) from there into it. A ground platform joined to the deck itself was walked onto and no further
+        // the ground platform (`is_ground`) from there into it. A ground platform joined to the deck itself was walked onto and no further
         // (user 2026-11-08: units stopped at the deck's edge).
         let ramps = mode == Ends::Ramps;
         let y_at = |x: f64, zz: f64, along: f64| {
@@ -680,7 +680,7 @@ fn footprint_from_platform(logic: &[u8]) -> Result<Vec<u8>, String> {
     let mut v = decode(logic)?;
     for piece in v.pieces_mut() {
         for d in piece.destructs_mut() {
-            let Some(corners) = d.platforms().iter().find(|p| !*p.flag_2()).map(|p| p.vertices().outline().clone()) else {
+            let Some(corners) = d.platforms().iter().find(|p| !*p.is_ground()).map(|p| p.vertices().outline().clone()) else {
                 continue;
             };
             let xz = corners.iter().rev().map(|q| (*q.x(), *q.z())).collect::<Vec<_>>();

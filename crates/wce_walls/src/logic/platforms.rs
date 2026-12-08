@@ -294,7 +294,7 @@ pub(super) fn place_lines(
             continue;
         }
 
-        let parent = *l.parent_index() as usize;
+        let parent = *l.platform_id() as usize;
         let Some(mine) = strips.get(parent).filter(|m| !m.is_empty()) else {
             notes.orphan_lines += 1;
             continue;
@@ -317,7 +317,7 @@ pub(super) fn place_lines(
         let dir = p3(l.direction());
         let t = turn([dir[0], dir[2]], a);
         q.set_direction(point3([t[0], dir[1], t[1]]));
-        q.set_parent_index(strip.index as u32);
+        q.set_platform_id(strip.index as u32);
         out.push(q);
     }
 
@@ -667,7 +667,7 @@ pub(super) fn merge_platforms(d: &mut Destruct) {
     let mut map: Vec<usize> = (0..n0).collect();
     let mut outlines = list.iter().map(|p| outline(p.vertices())).collect::<Vec<_>>();
     let mut alive = vec![true; n0];
-    let flags = |p: &Platform| (*p.flag_1(), *p.flag_2(), *p.flag_3());
+    let flags = |p: &Platform| (*p.no_teleport(), *p.is_ground(), *p.disabled());
     let width = |o: &[[f32; 3]]| {
         let per = (0..o.len())
             .map(|i| {
@@ -712,8 +712,8 @@ pub(super) fn merge_platforms(d: &mut Destruct) {
     }
 
     for l in d.ef_lines_mut() {
-        if let Some(&m) = map.get(*l.parent_index() as usize) {
-            l.set_parent_index(index[m] as u32);
+        if let Some(&m) = map.get(*l.platform_id() as usize) {
+            l.set_platform_id(index[m] as u32);
         }
     }
 
@@ -899,11 +899,11 @@ pub(super) fn drop_folded(d: &mut Destruct) {
     };
 
     for l in d.ef_lines_mut() {
-        let old = *l.parent_index() as usize;
+        let old = *l.platform_id() as usize;
         let (s, e) = (p3(l.start()), p3(l.end()));
         let mid = [(s[0] + e[0]) / 2.0, (s[1] + e[1]) / 2.0, (s[2] + e[2]) / 2.0];
         if let Some(n) = new_index.get(old).copied().flatten().or_else(|| under(mid)) {
-            l.set_parent_index(n as u32);
+            l.set_platform_id(n as u32);
         }
     }
 

@@ -594,7 +594,7 @@ the wind. The river, which reflects the cube, is the game's dark slate now. The 
     beyond, each height measured along that axis from the decal's origin), widened by the walkable surfaces overlapping it whose slot
     0x30 answers true (type 0x100 in the surfaces' grid, fn 0x103645e0 with mask 0x100; each surface's plane height at its outline's
     points, to the lowest when the axis points down, else to the highest). Slot 0x30 is the "ground" bit (docs/re/platforms_and_bridges.md,
-    "Platform objects"): **the building platforms with `flag_2`, or every platform of a `ground_platform` building**, and the surfaces of
+    "Platform objects"): **the building platforms with `is_ground`, or every platform of a `ground_platform` building**, and the surfaces of
     one non-building class (vtable 0x1b213f4, built by fn 0x102d3c20 from fns 0x102d72a0 / 0x10177930; what they are was not found).
     The other surfaces (raised platforms, a bridge's deck) are not counted: none on the test tile changed the box;
   - H = (highest + upper margin) - (lowest - lower margin), the new scale H / (ymax - ymin); **only when that is no more than L** the y
