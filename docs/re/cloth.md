@@ -183,7 +183,8 @@ With R = M's 3×3 rows:
 - Context: `[W, 0, 0, rope break value, projectile segments, count]`; rope break value = max(`SHIP_DISPLAY_SAIL_ROPES_BREAK_VALUE` (0),
   `..._ROPES_BREAK_DAMAGE_MULTIPLIER` (1) × the ship display's sail damage d (+0x688)); the segment list is cleared after the call.
 - Sail damage d (`FUN_10273420`): each frame `d = min(d + SHIP_DISPLAY_SAILS_DAMAGE_SPEED (1.0 /s) × dt, target)`, target (+0x68c) =
-  `1 − min(1, ship[+0x710] / ship[+0x70c])` (set in `FUN_102904e0`; **ASSUMPTION** hit points left over the maximum). The burn value
+  `1 − min(1, ship[+0x710] / ship[+0x70c])`, the ship's hit points (an integer) over its full hit points (set in `FUN_102904e0`, the
+  ship display proxy's `model_updated`; left as it was when the full hit points are 0). The burn value
   (+0x690) follows its target (+0x694, a 0..1 burn fraction that only grows) the same way at `SHIP_DISPLAY_SAILS_BURN_SPEED` (0.03 /s). A
   ship at full health: d = 0, no rope breaks.
 

@@ -324,9 +324,11 @@ impl ShipModel {
                 }
             };
 
-            for p in &logic.custom_positions {
-                if let Some((model, row)) = oar_model(catalog, &logic.oars, p.kind) {
-                    add(model, translation(Float3::new(p.position[0], p.position[1], p.position[2])), clip(&row));
+            for c in &logic.custom_positions {
+                if let Some((model, row)) = oar_model(catalog, &logic.oars, c.kind) {
+                    for p in &c.placements {
+                        add(model.clone(), translation(Float3::new(p.position[0], p.position[1], p.position[2])), clip(&row));
+                    }
                 }
             }
 

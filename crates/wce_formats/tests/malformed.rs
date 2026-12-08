@@ -13,8 +13,8 @@ use wce_formats::dds_decode::{dds_decode_mip, dds_info};
 use wce_formats::image_containers::{DdsFile, TgaFile, TiffFile};
 use wce_formats::markers::{KeyPart, MarkerGroup, MarkersFile, record_from_fields};
 use wce_formats::models_naval::{
-    Bobby, Camera, CollisionFace, CustomPosition, DamagePart, Deck, DeckCorner, DeckPiece, EfLine, ModelsNaval, Pipe, ShipLogic, decode,
-    encode,
+    Bobby, Camera, CollisionFace, CustomPosition, DamagePart, Deck, DeckCorner, DeckPiece, EfLine, ModelsNaval, Pipe, PosAndDir, ShipLogic,
+    decode, encode,
 };
 use wce_formats::png_file::PngFile;
 
@@ -739,9 +739,7 @@ fn models_naval() -> ModelsNaval {
         custom_positions: vec![CustomPosition {
             name: "oar_left_l3".into(),
             kind: 8,
-            unknown: 1,
-            position: [4.5, 1.3, -7.4],
-            up: [0.0, 1.0, 0.0],
+            placements: vec![PosAndDir { position: [4.5, 1.3, -7.4], direction: [0.0, 1.0, 0.0] }],
         }],
     };
 
