@@ -358,7 +358,7 @@ impl TileTool {
             // The types turned off at the top are not listed (layers and groups always are).
             kids.retain(|&k| sc.is_layer(k) || !hidden.contains(sc.type_of(k)));
 
-            let open = depth == 0 || (branch && !kids.is_empty() && (opened.contains(&e) || self.tree.open.contains(&key)));
+            let open = branch && !kids.is_empty() && (opened.contains(&e) || self.row_open(&key));
             let row = TreeRow { elem: e, depth, key: String::new(), layer, branch, open, kids: kids.len() };
             if !open {
                 self.tree.rows.push(TreeRow { key, ..row });
@@ -384,6 +384,8 @@ impl TileTool {
                 }
             }
 
+            // Layers first, then the rest, each in the file's order (the keys above count the file's order, so they don't change).
+            children.sort_by_key(|&(k, _, _)| sc.type_of(k) != "LayerInstance");
             self.tree.rows.push(TreeRow { key, ..row });
             stack.extend(children.into_iter().rev());
         }
@@ -449,17 +451,33 @@ impl TileTool {
         layers.reverse();
         let Some(first) = layers.iter().position(|&l| Some(l) == sc.scene_graph()) else { return };
         let mut key = "root".to_owned();
-        self.tree.open.insert(key.clone());
+        self.set_row_open(&key, true);
         for w in layers[first..].windows(2) {
             let (layer, child) = (w[0], w[1]);
             let nm = label_of(sc, child);
             let ordinal = tile.tree_children(layer).into_iter().take_while(|&k| k != child).filter(|&k| label_of(sc, k) == nm).count();
             key = format!("{key}/{nm}#{ordinal}");
-            self.tree.open.insert(key.clone());
+            self.set_row_open(&key, true);
         }
 
         self.tree.open_version += 1;
         self.tree.scroll_to = Some(row);
+    }
+
+    /// Whether the row of this key is open (by the user, or by a reveal): the root is unless closed, a layer only once opened.
+    fn row_open(&self, key: &str) -> bool {
+        if key == "root" { !self.tree.root_closed } else { self.tree.open.contains(key) }
+    }
+
+    /// Opens or closes the row of this key (rebuilt with the next `open_version`).
+    pub(crate) fn set_row_open(&mut self, key: &str, open: bool) {
+        if key == "root" {
+            self.tree.root_closed = !open;
+        } else if open {
+            self.tree.open.insert(key.to_owned());
+        } else {
+            self.tree.open.remove(key);
+        }
     }
 
     /// The open-state key of an element: the name path of the layers above it (see `rebuild_tree`).
@@ -622,27 +640,29 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
     gui::end_child();
     step_tree_selection(tool, e, id);
 
-    // A layer created by a button or a menu: its name goes into edit mode as soon as the selection has caught up with the hint.
-    if tool.tree.begin_rename_next {
+    // A layer created by a button or a menu: its name goes into edit mode as soon as the selection has caught up with the hint (the new
+    // layer itself: the layer it was made in can still be the one selected).
+    if let Some(layer) = tool.tree.begin_rename_next {
         let sel = selected(e);
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
         let sc = d.tile().tscene();
-        if sel.len() == 1 && sc.is_layer(sel[0]) && sc.type_of(sel[0]) != "SCENE_GRAPH" {
-            tool.begin_rename(d, sel[0]);
+        if sel == [layer] && sc.is_layer(layer) && sc.type_of(layer) != "SCENE_GRAPH" {
+            tool.begin_rename(d, layer);
 
             // Open its ancestors so the row is visible.
-            let mut p = parent_layer(sc, sel[0]);
+            let mut p = parent_layer(sc, layer);
             while let Some(l) = p {
-                tool.tree.open.insert(tool.tree_key_of(l));
+                let key = tool.tree_key_of(l);
+                tool.set_row_open(&key, true);
                 p = parent_layer(sc, l);
             }
 
             tool.tree.open_version += 1;
-            tool.tree.begin_rename_next = false;
+            tool.tree.begin_rename_next = None;
         } else {
             tool.tree.rename_wait += 1;
             if tool.tree.rename_wait > 5 {
-                tool.tree.begin_rename_next = false;
+                tool.tree.begin_rename_next = None;
             }
         }
     } else {
@@ -720,7 +740,8 @@ fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::rende
         (Key::Right, Some(i)) => {
             let r = &rows[i];
             if r.branch && !r.open {
-                tool.tree.open.insert(r.key.clone());
+                let key = r.key.clone();
+                tool.set_row_open(&key, true);
                 tool.tree.open_version += 1;
                 return;
             }
@@ -732,7 +753,8 @@ fn step_tree_selection(tool: &mut TileTool, e: &mut Editor, id: wce_scene::rende
         (Key::Left, Some(i)) => {
             let r = &rows[i];
             if r.branch && r.open {
-                tool.tree.open.remove(&r.key);
+                let key = r.key.clone();
+                tool.set_row_open(&key, false);
                 tool.tree.open_version += 1;
                 return;
             }
@@ -1466,10 +1488,10 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             }
 
             RowAction::AddLayer(layer, key) => match d.add_layer(Some(layer), "New layer") {
-                Ok(_) => {
+                Ok(new_layer) => {
                     tool.tree.open.insert(key);
                     tool.tree.open_version += 1;
-                    tool.tree.begin_rename_next = true;
+                    tool.tree.begin_rename_next = Some(new_layer);
                     tool.status = "layer added".to_owned();
                 }
 
@@ -1477,9 +1499,9 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             },
 
             RowAction::GroupIntoLayer(sel) => match d.group_items(&sel, "New layer") {
-                Ok(_) => {
+                Ok(new_layer) => {
                     tool.status = "grouped into a new layer".to_owned();
-                    tool.tree.begin_rename_next = true;
+                    tool.tree.begin_rename_next = Some(new_layer);
                 }
 
                 Err(err) => tool.status = err,
@@ -1551,12 +1573,7 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             }
 
             RowAction::ToggleOpen(key, open) => {
-                if open {
-                    tool.tree.open.remove(&key);
-                } else {
-                    tool.tree.open.insert(key);
-                }
-
+                tool.set_row_open(&key, !open);
                 tool.tree.open_version += 1;
             }
         }
