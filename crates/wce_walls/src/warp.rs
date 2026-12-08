@@ -224,14 +224,22 @@ impl Cuts {
     pub fn bounds(&self, lo: f32, hi: f32) -> Vec<f32> {
         let mut out = vec![lo];
         let (first, last) = ((lo / self.step).floor() as i64 + 1, (hi / self.step).ceil() as i64);
-        out.extend((first..last).map(|k| k as f32 * self.step).filter(|&x| x > lo && x < hi));
         out.extend(self.at.iter().copied().filter(|&x| x > lo && x < hi));
         out.push(hi);
+        // The step's cuts, but none within `MIN_SLAB` of an end or of a joint: a slab that thin is a sliver (a platform 7 cm wide on
+        // gondorianfieldcity, its points under the game's tolerance from the next one's).
+        let fixed = out.clone();
+        out.extend(
+            (first..last).map(|k| k as f32 * self.step).filter(|&x| x > lo && x < hi && fixed.iter().all(|&f| (x - f).abs() >= MIN_SLAB)),
+        );
         out.sort_by(f32::total_cmp);
         out.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
         out
     }
 }
+
+/// The thinnest slab a step cut makes (`Cuts::bounds`).
+const MIN_SLAB: f32 = 0.1;
 
 /// A convex polygon cut into slabs along x at `cuts`. Slabs with no area are left out.
 pub fn slice_along_x(polygon: &[[f32; 3]], cuts: &Cuts) -> Vec<Vec<[f32; 3]>> {
