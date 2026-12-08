@@ -6,7 +6,7 @@ this plan holds the code changes that need a visual comparison with the game or 
 
 **Status** (2026-12-08, branch `re-assumptions-audit`): audit done; follow-ups done for units, skinned shaders, particle colours, decal
 maps, tiles (fire, context lift, columns confirmed in game) and campaign (ppd roads, seeded farmland, capitals walled); rpfm renames in
-(rpfm_lib is a path dependency until rpfm's develop is pushed). Next: the renderer items under "Open", each against a game capture.
+(rpfm_lib back on rpfm's develop, 5dcf0067). Next: the renderer items under "Open", each against a game capture.
 Harness: the Ghidra query server (`gq.sh --serve`), RenderDoc captures under `~/wce_re/`, the gates (`scripts/gates.sh`).
 
 ## Fixed with the audit
