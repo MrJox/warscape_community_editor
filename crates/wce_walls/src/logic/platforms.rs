@@ -154,14 +154,16 @@ pub(super) fn on_face_grid(s: &[[f32; 3]], w: &[[f32; 3]], faces: &[CornerFace])
     let mut out = w.to_vec();
     for f in faces {
         let [a, b, c] = f.plane;
-        let on = |p: [f32; 3]| (a * p[0] + b * p[2] - c).abs() < 1e-3;
+        // On the face: in the source, on its plane; or warped onto it (the warp puts the points near a face on it, `NEAR_FACE`).
+        let on_line = |q: [f32; 3]| ((q[0] - f.at[0]) * f.dir[1] - (q[2] - f.at[1]) * f.dir[0]).abs() < 1e-3;
+        let on_src = |p: [f32; 3]| (a * p[0] + b * p[2] - c).abs() < 1e-3;
         let along = |q: [f32; 3]| (q[0] - f.at[0]) * f.dir[0] + (q[2] - f.at[1]) * f.dir[1];
         let snap = |t: f32| (t / FACE_GRID).round() * FACE_GRID;
         let put = |t: f32, y: f32| [f.at[0] + f.dir[0] * t, y, f.at[1] + f.dir[1] * t];
         let (mut ns, mut nw) = (vec![], vec![]);
         for i in 0..out.len() {
             let j = (i + 1) % out.len();
-            if !on(src[i]) {
+            if !(on_src(src[i]) || on_line(out[i])) {
                 ns.push(src[i]);
                 nw.push(out[i]);
                 continue;
@@ -170,7 +172,7 @@ pub(super) fn on_face_grid(s: &[[f32; 3]], w: &[[f32; 3]], faces: &[CornerFace])
             let (tp, tq) = (snap(along(out[i])), snap(along(out[j])));
             ns.push(src[i]);
             nw.push(put(tp, out[i][1]));
-            if on(src[j]) {
+            if on_src(src[j]) || on_line(out[j]) {
                 let n = ((tq - tp) / FACE_GRID).round() as i32;
                 for k in 1..n.abs() {
                     let t = tp + FACE_GRID * (k * n.signum()) as f32;
@@ -345,8 +347,10 @@ pub(super) fn warp_outline(o: &mut Outline3d, warp: &dyn Warp, step: f32, planes
         return;
     }
 
+    let faces = warp.corner_faces();
     let warped = subdivide(&points, closed, step).into_iter().map(|(p, _)| warp.point(p)).collect::<Vec<_>>();
-    set_outline(o, clean_xz(&warped, closed));
+    let warped = face_edges_on_grid(&warped, closed, &faces).into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+    set_outline(o, clean_xz(&warped, closed, &faces));
 }
 
 /// A footprint ring (its corners' `vertex`: x, and z as y) with points along its edges, warped; an added point takes the type of the
@@ -370,9 +374,14 @@ pub(super) fn warp_footprint(ring: &mut Vec<FootprintCorner>, warp: &dyn Warp, s
     }
 
     let closed = points.len() > 2;
+    let faces = warp.corner_faces();
     let warped = subdivide(&points, closed, step).into_iter().map(|(p, from)| (warp.point(p), from)).collect::<Vec<_>>();
+    let warped = face_edges_on_grid(&warped.iter().map(|w| w.0).collect::<Vec<_>>(), closed, &faces)
+        .into_iter()
+        .map(|(p, i)| (p, warped[i].1))
+        .collect::<Vec<_>>();
     // Made clean as the outlines are; each kept point keeps the type of the corner it came from.
-    let kept = clean_xz(&warped.iter().map(|w| w.0).collect::<Vec<_>>(), closed);
+    let kept = clean_xz(&warped.iter().map(|w| w.0).collect::<Vec<_>>(), closed, &faces);
     *ring = kept
         .into_iter()
         .map(|q| {
@@ -384,6 +393,76 @@ pub(super) fn warp_footprint(ring: &mut Vec<FootprintCorner>, warp: &dyn Warp, s
         .collect();
 }
 
+/// A warped outline's or ring's edges along a corner's face (`faces`, in the piece's frame) with the same points from both pieces of the
+/// corner: the edge's ends kept (both pieces have them), its own points between them dropped, and a point at every multiple of
+/// `FACE_GRID` from the corner put between, none within `SHORTEST_SIDE` of an end. Each piece subdivides the edge by its own step, and
+/// the two sets of points fell a few centimetres apart on one line (8 cm on gondorianfieldcity's tight corners). Each point with the
+/// index of the point it comes from (an added one, its edge's start).
+pub(super) fn face_edges_on_grid(w: &[[f32; 3]], closed: bool, faces: &[CornerFace]) -> Vec<([f32; 3], usize)> {
+    let n = w.len();
+    let face_of = |q: [f32; 3]| faces.iter().position(|f| ((q[0] - f.at[0]) * f.dir[1] - (q[2] - f.at[1]) * f.dir[0]).abs() < 1e-3);
+    let on: Vec<Option<usize>> = w.iter().map(|&q| face_of(q)).collect();
+    let same = |i: usize, j: usize| on[i].is_some() && on[i] == on[j];
+    let prev = |i: usize| {
+        if i > 0 {
+            Some(i - 1)
+        } else if closed {
+            Some(n - 1)
+        } else {
+            None
+        }
+    };
+    let next = |i: usize| {
+        if i + 1 < n {
+            Some(i + 1)
+        } else if closed {
+            Some(0)
+        } else {
+            None
+        }
+    };
+    // A point between two others on its face is the edge's own: dropped.
+    let kept: Vec<usize> = (0..n).filter(|&i| !(prev(i).is_some_and(|p| same(p, i)) && next(i).is_some_and(|q| same(i, q)))).collect();
+    if n < 2 || faces.is_empty() || kept.len() < 2 {
+        return w.iter().copied().zip(0..).collect();
+    }
+
+    let mut out = vec![];
+    let edges = if closed { kept.len() } else { kept.len() - 1 };
+    for e in 0..kept.len() {
+        let a = kept[e];
+        out.push((w[a], a));
+        if e >= edges {
+            continue;
+        }
+
+        let b = kept[(e + 1) % kept.len()];
+        if !same(a, b) {
+            continue;
+        }
+
+        let f = &faces[on[a].expect("on a face")];
+        let along = |q: [f32; 3]| (q[0] - f.at[0]) * f.dir[0] + (q[2] - f.at[1]) * f.dir[1];
+        let (ta, tb) = (along(w[a]), along(w[b]));
+        if (tb - ta).abs() < 1e-6 {
+            continue;
+        }
+
+        let (lo, hi) = (ta.min(tb) + SHORTEST_SIDE, ta.max(tb) - SHORTEST_SIDE);
+        let mut grid: Vec<f32> = ((lo / FACE_GRID).ceil() as i32..=(hi / FACE_GRID).floor() as i32).map(|k| k as f32 * FACE_GRID).collect();
+        if tb < ta {
+            grid.reverse();
+        }
+
+        for t in grid {
+            let u = (t - ta) / (tb - ta);
+            out.push(([f.at[0] + f.dir[0] * t, w[a][1] + (w[b][1] - w[a][1]) * u, f.at[1] + f.dir[1] * t], a));
+        }
+    }
+
+    out
+}
+
 /// Sides shorter than this (units, seen from above) are one point: the game's ground triangulation merges points within 0.1 (2026-12-08:
 /// generated pieces' outlines with such sides, spikes and crossings, and a battle crashing in that triangulation).
 const SHORTEST_SIDE: f32 = 0.1;
@@ -391,9 +470,12 @@ const SHORTEST_SIDE: f32 = 0.1;
 /// A bent outline (closed) or line made clean seen from above (x, z; heights kept): points within 0.01 of the one before dropped, a
 /// side under `SHORTEST_SIDE` made one point, spikes (a side going straight back over the one before, within half a degree) taken out,
 /// and where two sides of a closed outline cross, the loop between them cut off at the crossing, the larger part kept. Repeated until
-/// none is left. A line keeps its two ends; a closed outline with no area (under 0.01 square units) is none (empty).
-pub(super) fn clean_xz(points: &[[f32; 3]], closed: bool) -> Vec<[f32; 3]> {
+/// none is left. A line keeps its two ends; a closed outline with no area (under 0.01 square units) is none (empty). Of two points made
+/// one, a point on a corner's face (`faces`, in the piece's frame) is the one kept: the neighbour piece has the same point there, and
+/// the other would stay a few centimetres from it (8 cm on gondorianfieldcity).
+pub(super) fn clean_xz(points: &[[f32; 3]], closed: bool, faces: &[CornerFace]) -> Vec<[f32; 3]> {
     let mut p = points.to_vec();
+    let on_face = |q: [f32; 3]| faces.iter().any(|f| ((q[0] - f.at[0]) * f.dir[1] - (q[2] - f.at[1]) * f.dir[0]).abs() < 1e-3);
     let xz = |a: [f32; 3]| [f64::from(a[0]), f64::from(a[2])];
     let dist = |a: [f32; 3], b: [f32; 3]| (f64::from(a[0]) - f64::from(b[0])).hypot(f64::from(a[2]) - f64::from(b[2]));
     let cross = |o: [f64; 2], a: [f64; 2], b: [f64; 2]| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
@@ -408,9 +490,19 @@ pub(super) fn clean_xz(points: &[[f32; 3]], closed: bool) -> Vec<[f32; 3]> {
     };
     for _ in 0..1000 {
         let min = if closed { 3 } else { 2 };
-        p.dedup_by(|a, b| dist(*a, *b) < 0.01);
+        p.dedup_by(|a, b| {
+            let one = dist(*a, *b) < 0.01;
+            if one && on_face(*a) && !on_face(*b) {
+                *b = *a;
+            }
+
+            one
+        });
         if closed && p.len() > 1 && dist(p[0], p[p.len() - 1]) < 0.01 {
-            p.pop();
+            let last = p.pop().expect("more than one");
+            if on_face(last) && !on_face(p[0]) {
+                p[0] = last;
+            }
         }
 
         // A closed outline with no area (its points on one line: a corner copy's sliver along the mitre) bounds nothing.
@@ -426,7 +518,17 @@ pub(super) fn clean_xz(points: &[[f32; 3]], closed: bool) -> Vec<[f32; 3]> {
         let sides = if closed { n } else { n - 1 };
         // A short side: its end taken out (a line's last point stays: its start goes).
         if let Some(i) = (0..sides).find(|&i| dist(p[i], p[(i + 1) % n]) < f64::from(SHORTEST_SIDE)) {
-            let drop = if !closed && i + 1 == n - 1 { i } else { (i + 1) % n };
+            let j = (i + 1) % n;
+            // The side's end goes, unless it is on a face and its start is not (a line's ends stay as they are).
+            let drop = if !closed && j == n - 1 {
+                i
+            } else if !closed && i == 0 {
+                j
+            } else if on_face(p[j]) && !on_face(p[i]) {
+                i
+            } else {
+                j
+            };
             if closed || (drop != 0 && drop != n - 1) {
                 p.remove(drop);
                 continue;
@@ -815,8 +917,8 @@ mod tests {
             [15.05, -4.43],
         ]
         .map(|q: [f32; 2]| [q[0], 0.0, q[1]]);
-        assert!(clean_xz(&line, true).is_empty(), "{:?}", clean_xz(&line, true));
+        assert!(clean_xz(&line, true, &[]).is_empty(), "{:?}", clean_xz(&line, true, &[]));
         let rect = [[10.0, 0.0, 10.5], [-10.0, 0.0, 10.5], [-10.0, 0.0, -2.0], [10.0, 0.0, -2.0]];
-        assert_eq!(clean_xz(&rect, true).len(), 4);
+        assert_eq!(clean_xz(&rect, true, &[]).len(), 4);
     }
 }

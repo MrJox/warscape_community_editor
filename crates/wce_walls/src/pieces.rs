@@ -400,8 +400,10 @@ fn shear(d: [f64; 2], m: [f64; 2]) -> f64 {
     (-(n[0] * m[0] + n[1] * m[1]) / dm).clamp(-MAX_SHEAR, MAX_SHEAR)
 }
 
-/// A point of the base's frame this near a corner's cut plane (units along the wall) is on the face ([`PieceWarp::face_point`]).
-const ON_FACE: f64 = 1e-3;
+/// A point of the base's frame this near a corner's cut plane (units along the wall) goes onto the face ([`PieceWarp::face_point`]): the
+/// base's own points a little inside a sheared mitre (its ends' vertices, 2 mm to 11 cm in on gondorianfieldcity) would otherwise stay
+/// a few millimetres from the neighbour's, under the game's ground triangulation's tolerance (0.1).
+pub(crate) const NEAR_FACE: f64 = 0.1;
 
 /// The base's frame onto one piece of the wall, in the piece's frame. Inside its section the piece follows the centre line; its end at a
 /// corner is sheared onto the corner's bisector (both pieces of the corner meet on it: a mitre), its end at an attached end onto the
@@ -668,7 +670,7 @@ impl<'a> PieceWarp<'a> {
         [wx, wy, wz]
     }
 
-    /// Where a point of the base's frame lying on a corner's face (within `ON_FACE` of the cut plane) goes, seen from above: on the face
+    /// Where a point of the base's frame lying on or near a corner's face (within `NEAR_FACE` of the cut plane) goes, seen from above: on the face
     /// through the corner `c` along `t` (square to the bisector's normal), at `z / (n . t)` from `c`, `n` this arm's normal there. The
     /// bisector halves the arms' directions, so `n . t` is the same from both arms: a point `z` across one arm and the same point of
     /// the other land on one place. `None` off the faces.
@@ -679,7 +681,7 @@ impl<'a> PieceWarp<'a> {
             let (end, shear, d) =
                 if k == 1 { (self.section.1, self.shears.1, self.dirs.1) } else { (self.section.0, self.shears.0, self.dirs.0) };
             let lin = end + shear * z;
-            if (s - lin).abs() > ON_FACE {
+            if (s - lin).abs() > NEAR_FACE {
                 continue;
             }
 
