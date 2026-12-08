@@ -4,6 +4,26 @@ Tile > **Launch in game**: the open tile, exported, in a battle that the game st
 command line it relies on, and the launches that settled it: [docs/re/game_command_line.md](../re/game_command_line.md). What the editor
 does, in detail: docs/tools/tile/saving_and_launch.md, "Launch in game".
 
+## Status (2026-12-08): siege maps crash, parked for the refactor
+
+Branch `siege-ai-refactor`, not committed. A siege map (gondorianfieldcity) crashes as the AI attacker deploys (`0xC0000094` at
+`+0x502e7e`); the same map exported To mod pack plays (user, 2026-12-08). Settlement maps need their map's type `siege`
+(`map_info.xml`), which Launch in game never passed: it named the tile alone, `<type>land_normal</type>`.
+
+- Changed (not committed): a siege map (its To mod pack type `siege`, or a `settlement_*` tile set) launched alone gets
+  `<type>settlement_standard</type>` and the attacker's `capture_settlement`, and is fought on a custom battle map built as To mod pack
+  builds it, `terrain/battles/wce_launch_siege/` with `map_info.xml` type `siege` (`launch_prompt.rs`, `Plan::siege_map`); the tile's
+  XML entry is left out (the launch ships `tile_database.bin`). Still crashes the same way in game.
+- Found (code and a full dump, `docs/re/battle_ai.md` material): the attacking AI deploys with the approach-line planner (`FUN_1056b260`)
+  only when the battle world's type (world `+0x14`, `CAMPAIGN_BATTLE_TYPE` numbering) is 0, 3 or 5; that planner scores the fort
+  approach lines by entry nodes the AI may use (unowned, or its own), and a walled map's only entries are the gates' (`FUN_10265940`),
+  owned by the fort's owner, the defender: no usable entry, a divide by zero. The launched battle's world type was 3 (fort) while its
+  setup read 6 (`settlement_standard`). Not found: the code that sets the world type, so not what makes To mod pack's battle a
+  settlement battle and the launch's a fort one.
+- Next, in the refactor: compare a To mod pack siege battle with the launch's (which files the game gets, how the battle is started);
+  the vanilla siege battle XML `script/benchmarks/siegeoflondinium/siegeoflondinium.xml` names the campaign map with
+  `tile_map_position` and tile upgrades.
+
 ## Status (2026-11-22)
 
 - **Command line settled** (six launches): `game_startup_mode battle <xml>;` starts the battle with no menu; `mod "<pack>";` loads mod
