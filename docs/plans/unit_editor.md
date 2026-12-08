@@ -56,7 +56,7 @@ is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
   (expandable, read-only, with Open). Context menu and buttons: add slot, add mesh, add reference, duplicate, delete, move up / down. Drag to
   reorder later if wanted.
 - **Inspector**, for the selected node:
-  - Mesh: `model`, `decal_diffuse`, `decal_normal`, `imposter_model` (VFS picker, red if missing), `mask0..2` (combo 0, 1, 2), tints
+  - Mesh: `model`, `decal_diffuse`, `decal_normal`, `imposter_model` (VFS picker, red if missing), `mask0..3` (combo 0 to 3), tints
     (add / remove; `color_edit3` and `random_range`), `META_DATA` lines.
   - Slot: `name`, `attach_point` (combo: `weapon_01..05` and the parent model's attachment points, free text allowed), `probability`
     (slider 0..1, "unset" check).

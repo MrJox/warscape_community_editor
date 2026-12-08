@@ -117,10 +117,17 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
 
-/// Piecewise start -> mid (at `mid_t`) -> end.
-fn three_point(start: f32, mid: f32, end: f32, mid_t: f32, t: f32) -> f32 {
-    let mid_t = mid_t.clamp(0.0001, 0.9999);
-    if t <= mid_t { lerp(start, mid, t / mid_t) } else { lerp(mid, end, (t - mid_t) / (1.0 - mid_t)) }
+/// The colour baker's segments (`evaluate_colour_curve`, t = column / 256): start -> mid over [0, t0], the mid held to t1, mid -> end
+/// over [t1, 1], each span padded by 1e-4 and the fraction clamped to 0..1. Without a `lerp_time` range, (0, 1): the mid throughout.
+fn colour_point(start: f32, mid: f32, end: f32, (t0, t1): (f32, f32), t: f32) -> f32 {
+    const PAD: f32 = 1e-4;
+    if t < t0 {
+        lerp(start, mid, (t / (t0 + PAD)).clamp(0.0, 1.0))
+    } else if t < t1 {
+        mid
+    } else {
+        lerp(mid, end, ((t - t1) / (1.0 - t1 + PAD)).clamp(0.0, 1.0))
+    }
 }
 
 /// The scale baker's segments (fn 0x182c3c0 -> fn 0x182ba40): start -> mid for t < mid_t, mid -> end from mid_t on, with mid_t not clamped
@@ -259,21 +266,20 @@ pub fn build_emitter_constants(em: &VfxEmitterDef, chain: Option<&VfxChain>) -> 
                 k.ps_alpha_crush_params[3] = m.f("variation", 0.0);
             }
 
-            // The game (`EFFECT_BEHAVIOUR_MANAGER::evaluate_colour_curve`) differs: lerp_time is one range (t0, t1) for both rows,
-            // start -> mid over [0, t0], mid held to t1, mid -> end over [t1, 1] (each span + 1e-6), t = x / 256; no lerp_time
-            // property: (0, 1).
+            // As the game's `EFFECT_BEHAVIOUR_MANAGER::evaluate_colour_curve`: rows 2 and 3 the min and max colours, one `lerp_time`
+            // range for both ([`colour_point`]).
             "vs_colour" => {
                 k.behaviour_mask[0] |= COLOUR;
                 let (mut a0, mut a1, mut b0, mut b1, mut c0, mut c1) = ([1.0; 4], [1.0; 4], [1.0; 4], [1.0; 4], [1.0; 4], [1.0; 4]);
                 m.colour("start_colour", &mut a0, &mut a1);
                 m.colour("mid_colour", &mut b0, &mut b1);
                 m.colour("end_colour", &mut c0, &mut c1);
-                let (lt0, lt1) = m.range("lerp_time", 0.5, 0.5);
+                let lerp_time = m.range("lerp_time", 0.0, 1.0);
                 for x in 0..VFX_CURVE_WIDTH {
-                    let t = column_t(x);
+                    let t = x as f32 / 256.0;
                     for c in 0..4 {
-                        k.curves[2][x][c] = three_point(a0[c], b0[c], c0[c], lt0, t);
-                        k.curves[3][x][c] = three_point(a1[c], b1[c], c1[c], lt1, t);
+                        k.curves[2][x][c] = colour_point(a0[c], b0[c], c0[c], lerp_time, t);
+                        k.curves[3][x][c] = colour_point(a1[c], b1[c], c1[c], lerp_time, t);
                     }
                 }
             }
@@ -397,9 +403,11 @@ mod tests {
 
     #[test]
     fn segment_helpers() {
-        assert_eq!((three_point(0.0, 1.0, 2.0, 0.5, 0.25), three_point(0.0, 1.0, 2.0, 0.5, 0.75)), (0.5, 1.5));
-        // The colour curve clamps its middle time, so 0 still starts at the start.
-        assert_eq!((three_point(5.0, 1.0, 2.0, 0.0, 0.0), three_point(0.0, 1.0, 5.0, 1.0, 1.0)), (5.0, 5.0));
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-3;
+        assert!(close(colour_point(0.0, 1.0, 2.0, (0.5, 0.5), 0.25), 0.5) && close(colour_point(0.0, 1.0, 2.0, (0.5, 0.5), 0.75), 1.5));
+        // The mid held between the two times; (0, 1), no `lerp_time`: the mid throughout.
+        assert_eq!((colour_point(0.0, 1.0, 2.0, (0.2, 0.8), 0.5), colour_point(5.0, 1.0, 2.0, (0.0, 1.0), 0.0)), (1.0, 1.0));
+        assert_eq!(colour_point(5.0, 1.0, 9.0, (0.0, 1.0), 255.0 / 256.0), 1.0);
         // The scale baker does not: 0 never uses the start, 1 never the end.
         assert_eq!((scale_point(5.0, 1.0, 2.0, 0.0, 0.0), scale_point(0.0, 2.0, 5.0, 1.0, 0.5)), (1.0, 1.0));
         assert_eq!((column_t(0), column_t(LAST)), (0.0, 1.0));
@@ -508,8 +516,8 @@ mod tests {
             ),
         );
         assert_eq!(k.behaviour_mask[0], COLOUR | VERTEX_ALPHA);
-        assert_eq!((k.curves[2][0], k.curves[3][0]), ([0.0; 4], [1.0; 4]));
-        assert_eq!((k.curves[2][LAST], k.curves[3][LAST]), ([1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]));
+        // No `lerp_time`: the mid colour (absent here: white) throughout.
+        assert_eq!((k.curves[2][0], k.curves[3][LAST]), ([1.0; 4], [1.0; 4]));
         // No alpha_max: the max row is the min row.
         assert_eq!((k.curves[6][0], k.curves[6][LAST], k.curves[7][LAST]), ([0.0; 4], [1.0; 4], [1.0; 4]));
 

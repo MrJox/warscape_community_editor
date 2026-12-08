@@ -71,13 +71,28 @@ halves of one: `barbarian_fort_bridgingcolumn_left`'s broken state is only a tre
 
 The editor's rule (from the user's description of the game): a damaged wall shows its columns; where two walls' columns meet (within
 0.5 m) and both walls are destroyed, both columns are drawn broken.
-The engine's pairing (`EMPIREBATTLE::BUILDING_PIECE::auxiliary_linked_destruction`) is not positional: when a destroyed piece's level
-has attached ("auxiliary") buildings, it looks at its building's `m_next` and `m_previous` neighbours (`EMPIREBATTLE::BUILDING`; what
-links them was not traced). If the neighbour's piece 0 is destroyed and has attached buildings too, each attached building of this
-piece whose 2D box the line from this piece's centre to the neighbour's box centre crosses is paired with each of the neighbour's whose
-box overlaps its box scaled by 1.1; both of a pair are destroyed (in a battle after a random 0.3 to 1.5 s). So a column at a joint with
-only one wall destroyed stands (on this path). ASSUMPTION: an attached building takes the attaching piece's transform. Check: in game,
-destroy one wall of a straight run, then its neighbour, and compare the joint with the editor's (`tile_edit <elem> destruction_level`).
+The engine's pairing (`EMPIREBATTLE::BUILDING_PIECE::auxiliary_linked_destruction`, called from `BUILDING_PIECE::setup_piece`) is not
+positional: when a destroyed piece's level has attached ("auxiliary") buildings, it looks at its building's `m_next` and `m_previous`
+neighbours (`EMPIREBATTLE::BUILDING`). If the neighbour's piece 0 is destroyed and has attached buildings too, each attached building of
+this piece whose 2D box the line from this piece's centre to the neighbour's box centre crosses is paired with each of the neighbour's
+whose box overlaps its box scaled by 1.1; both of a pair are destroyed (in a battle after a random 0.3 to 1.5 s).
+`BUILDING_PIECE::parent_child_linked_destruction` walks the same two neighbours (their piece 0's children, boxes scaled the same way).
+
+What sets `m_next` / `m_previous` (traced 2026-12-08, Linux build): nothing found. No data carries them: `BATTLEFIELD_BUILDING` (the
+building list's record) has no link field, and the `BUILDING` constructor sets both to null. `MANAGER::create_buildings` (sorts the list,
+`add_building` each, then `BUILDING::check_for_auxiliary_building_placement`, which sets the attached buildings' `m_attached_to` /
+`m_auxiliary_to`, not these) does not set them, nor does any other of the 195 functions of `EMPIREBATTLE::MANAGER`, `BUILDING` and
+`BUILDING_PIECE` (decompiled and searched); `MANAGER::create_walls_and_fields`, the likely writer (Empire's and Napoleon's field walls,
+which chain wall buildings), is an empty function in Attila. So in Attila both are most likely always null and neither pairing runs: a
+joint's columns are not destroyed by their walls' destruction, only by their own damage (hits, `BUILDING_PIECE::destroy` on nearby
+incidental buildings). The game says otherwise (the user, 2026-12-08: two neighbouring walls of a straight run destroyed, the column
+between them breaks), so the pairing does run: what sets `m_next` / `m_previous` (or breaks the column) is outside the classes searched,
+not traced.
+
+The editor keeps its 0.5 m rule (`tile_document/columns.rs`): it gives what the game shows, and the game's own rule cannot be expressed
+without knowing what sets `m_next`. ASSUMPTION: an attached building takes the attaching
+piece's transform. Check: in game, destroy one wall of a straight run, then its neighbour, and compare the joint with the editor's
+(`tile_edit <elem> destruction_level`).
 
 ## Logic file fields to decode properly in rpfm (2026-11-05)
 
@@ -319,12 +334,17 @@ TEd (`~/wce_re/ted_proj`) and the kit's Warscape.AssemblyKit.dll (`~/wce_re/bob_
   - The tweakers' defaults (their registrations at 0x10047e00.., 0x10052d30..): `BUILDING_FIRE_STAGE_ONE_DURATION` 18 s,
     `BUILDING_FIRE_STAGE_TWO_DURATION` 10 s, `BURN_SHADER_AMOUNT` 0.3; the "lite" buildings' `BUILDING_LITE_FIRE_STAGE_ONE_DURATION`
     30 s, `_TWO_` 15 s, `BUILDING_LITE_BURN_SHADER_AMOUNT` 0.3, `BUILDING_LITE_MAX_BURN_SHADER_AMOUNT` 1.0.
-  - The char (fn 0x10438340, while the entity's flag 0x8 at +0x7a is set; it sets render flag 0x200): with t the time since the fire
-    started (+0x50), the burn amount is 0.3 * t / 18 during stage one (0 to 0.3); after it, 0.3 while the second timer (+0x58) is 0,
-    then 0.3 + 0.7 * t2 / 10 over stage two, and 1 from there. t2 is the time since the piece was destroyed
-    (`BUILDING_PIECE_PROXY::m_destroyed_duration`, set in `EMPIREBATTLE::BUILDING_DISPLAY::model_updated`; read in
-    `BUILDING_DISPLAY::build_fire_render_data`), so a burning piece stays at 0.3 until it collapses. (The Linux decompile clamps stage
-    two's value below at 1 − 0.3, not 0.3; not checked against the disassembly.)
+  - The char (fn 0x10438340, Linux `BUILDING_DISPLAY::build_fire_render_data`, while the piece is on fire; it sets render flag 0x200):
+    with t the time since the fire started (+0x50, `m_time_set_on_fire`), the burn amount is 0.3 * t / 18 during stage one (0 to
+    0.3, clamped to 0 .. 0.3). After it, with d the time since the piece was destroyed (+0x58, `BUILDING_PIECE_PROXY::m_destroyed_duration`:
+    `EMPIREBATTLE::BUILDING_DISPLAY::model_updated` sets it from the piece's `m_destroyed_timestamp`, which
+    `BUILDING_PIECE::set_destruction_level` stamps when the piece reaches its last level): 0.3 while d is 0 (a standing burning piece
+    stays at 0.3), else v = 0.3 + 0.7 * d / 10 clamped to [1 − 0.3, 1], and 1 from d = 10 s. **The floor is 1 − `BURN_SHADER_AMOUNT`
+    = 0.7, not 0.3** (2026-12-08: both builds; the Linux decompile, and the Windows disassembly at 0x1043849e..0x104384da, which loads
+    the tweak, `fld1`, `fsubrp` (DE E1: 1 − tweak) and stores that when it is over v; the constants at 0x11afbd74 = 1.0, 0x11b0ef64 =
+    0.0). So the char jumps from 0.3 to 0.7 when the piece is destroyed, holds until d = 5.7 s, then rises to 1 at 10 s. The timer runs
+    from the destruction, not from the fire: a piece destroyed before stage one ends is at 1 once stage one ends if d is past 10 s by
+    then. That it is a slip in the game's code (a clamp meant at 0.3) is an inference; the editor follows the game.
   - The effects (fn 0x104bb1e0): `burning_entity`, then `burning_entity_collapse` / `entity_collapse` / `burning_entity_aftermath`;
     the entity type 0xb (the small ones) takes the `_small` set (`burning_entity_small`, `burning_entity_small_collapse`,
     `entity_small_collapse`, no aftermath); `burning_entity_pre_smoke` comes first when a virtual of the entity (vtable +0x20) says so.
@@ -357,8 +377,11 @@ TEd (`~/wce_re/ted_proj`) and the kit's Warscape.AssemblyKit.dll (`~/wce_re/bob_
   AllowEmitFromMesh, so they spawn on the entity's own triangles (the particle birth, fn 0x1183fa30: a triangle picked uniformly, not by
   area, hence the flames gather where the mesh is detailed: wall feet, corners, eaves). The fire emitter ramps from 10 to 100 particles
   a second over its first 13-15 s, burst_flames peaks at 60-80 a second. The editor now plays `burning_entity` on every burning piece,
-  from its standing mesh (first LOD, decals left out), next to its `ip_fire` effects (`tile_document/columns.rs`). Not done: the stage
-  sequence and its timing (`BUILDING_FIRE_STAGE_ONE_DURATION`, `_TWO_`), the `_small` choice, and the engine's per-triangle mask.
+  from its standing mesh (first LOD, decals left out), next to its `ip_fire` effects (`tile_document/columns.rs`). The fire preview
+  (`tile_document/fire.rs`, the Inspector's `burn` row, `tile_fire`) plays the sequence per piece: stage one's flames and char, then a
+  standing piece holds 0.3 and its flames; a piece shown at its last destruction level (from the start, or once its level is set to
+  it) takes the collapse effects and the char above from its destruction (ASSUMPTION: the collapse effects start then). Not done: the
+  `_small` choice and the engine's per-triangle mask.
 - Glow: TEd's `glow_amount` goes to parameter [3], which no rigid instance path of the kit's engine reads, and the export does not carry
   it. The game's glows are its unit and deployable highlights (`UNIT_GLOW_INTENSITY_SELECTION`, `..._MOUSEOVER`,
   `DEPLOYABLE_GLOW_INTENSITY_...`), its own parameters (POSITION6.y brightens). `glow_amount` does nothing in TEd or the game.

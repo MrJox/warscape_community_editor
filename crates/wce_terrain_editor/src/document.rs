@@ -64,7 +64,7 @@ pub struct MapDocument {
     pub terry_frame: TerryFrame,
     gesture: Option<Gesture>,
 
-    /// A campaign's roads at its start (the levels its regions' buildings give them): the view draws the road tiles upgraded so
+    /// A campaign's roads at its start (the levels the ppd's roads take from their regions' buildings): the view draws the road tiles upgraded so
     /// ([`Self::shown_placed`]); `placed`, what is edited and saved, keeps the kit's.
     pub view_roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
 

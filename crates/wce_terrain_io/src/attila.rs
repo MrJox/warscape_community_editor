@@ -20,6 +20,7 @@ pub mod diplomacy;
 pub mod heights;
 pub mod normals;
 pub mod overlay;
+pub mod pathfinding;
 pub mod roads;
 pub mod shroud;
 pub mod start;

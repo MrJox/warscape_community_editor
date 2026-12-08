@@ -299,7 +299,19 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   (149, 104, 38), none of `roads` or `roads_stone`), and the game upgrades a road's tiles by the road's level (Linux build,
   2026-12-08):
   - Roads are the map's `pathfinding.ppd` roads (`CAMPAIGN_PATHFINDER_DATA_SOURCE`; `ROAD::construct`: a u32 count of region pairs,
-    the pairs as u16 1-based region indices, 0 none; a u16 count of hex edges, each u16 column, u16 row, u8 direction), not regions.
+    the pairs as u16 1-based region indices into the ppd's own region list, 0 none; a u16 count of hex edges, each u16 column, u16 row
+    (the hex map's, row 0 the south edge: all 14 938 cells of `main_attila_map`'s edges have road edges in `HEX_MAP_DATA`), u8 edge
+    mask), not regions.
+  - `pathfinding.ppd`, little-endian (`CAMPAIGN_PATHFINDER_DATA_SOURCE::CAMPAIGN_PATHFINDER_DATA_SOURCE`,
+    `CAMPAIGN_PATHFINDER::CAMPAIGN_PATHFINDER` and the state constructors it calls): 8 bytes `\x89PPD\r\n\x1a\n`, u32 version (1 or 2),
+    u32 region count and the regions' keys (u32 length + bytes), u16 width, u16 height; the hexes (width x height x 8 bytes); u32 count
+    of u16 movement costs; u16 count of tile groups (u16 connectivity index, u16 region); per region of the list a u16 count of 5-byte
+    hex edges (u16 column, u16 row, u8 mask; `REGION_STATE`); u16 count of beaches (u16 land and u16 sea connectivity index, two lists
+    of 5-byte edges; `BEACH_STATE`); u16 count of 4-byte beach connectivity pairs; u16 count of linked edges (two lists of 4-byte
+    positions each); the heuristic cache (`HEURISTIC_CACHE::load`: tile groups squared u32s, a u32 n, (n + tile groups) u32s); u16 count
+    of roads, the roads; version 2: u8 count of restrictions (`RESTRICTION_STATE`: u32 count of 5-byte edges); 4 bytes no loader reads.
+    `main_attila_map` (6 871 111 bytes, version 2, 187 regions, 1016 x 720): the road count at byte 6 756 531, 521 roads, 5 660 pairs,
+    15 560 edges, 3 restrictions, read to its last byte (`roads_check`; `attila::pathfinding` writes it back byte for byte).
   - Levels: the campaign's `campaign_map_roads` rows sorted by `threshold`, rows of an equal threshold merged
     (`CAMPAIGN_PATHFINDER::CAMPAIGN_PATHFINDER`); a level is an index into that list, so `att_road_lv_1` (threshold 0) is `road0`
     (`roads_climate`, left as the kit paints it), `lv_2` `road1` (`roads`), `lv_3` `road2` (`roads_stone`).
@@ -311,8 +323,9 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
     `CAMPAIGN_PATHFINDER::update_for_startpos`): no turns. Later changes go one level a step after `turns_required_to_upgrade_to` /
     `_downgrade_from` rounds (`ROAD::round_started`); a save keeps each road's current level, target and turns (`ROAD::save`). This
     replaces the earlier reading "every road level 1 at the start, a higher level after its turns" (capture C, 2026-11-20: Rome's road
-    drawn `roads`, its region's own level 2 or more): the pair's mean explains it (not checked against the values). The editor still
-    draws level 1 everywhere (`roads::START_LEVEL`);
+    drawn `roads`, its region's own level 2 or more): the pair's mean explains it (not checked against the values). The editor levels
+    the ppd's roads so (`roads::CampaignRoads`; `main_attila`: 208 roads at level 0, 272 at 1, 41 at 2); a map without a ppd keeps its
+    older per-region level, capped at 1 (`roads::START_LEVEL`);
   - level n > 0: `terrain/tiles/campaign/tile_upgrades.xml`'s `road0_to_road<n>` (`roads_climate` -> `roads` -> `roads_stone`, 30
     tiles each, same names and variations; the linking tile `1x1_straight` has none and stays). The file's other groups:
     `road<a>_to_road<b>` for every other pair, `farmland_mediterranean` and `farmland_northern` (grass, mud and snow tiles to farmland,
@@ -332,9 +345,9 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
     looked up by its current tile). A tile upgraded no longer matches another cell's `road0_to_` group, so a tile takes the level of
     the first of its road cells the game updates. The order (`CAMPAIGN_PATHFINDER::update_road_levels`, `ROAD::update_road_level`):
     `pathfinding.ppd`'s roads in file order, each road's hex edges in order, level-0 roads skipped; a cell on two roads gets
-    `road<a>_to_road<b>` from the second. The editor: the highest level of the road cells whose centres lie in the tile (an
-    approximation; it reads no `pathfinding.ppd`); a tile without one stays (main_attila: 1 605 road tiles upgraded). Farmland the
-    same way, by its explored cells' centres (483 tiles).
+    `road<a>_to_road<b>` from the second. The editor replays this (`CampaignRoads::upgrade_events`, `apply`): each cell whose level
+    changes applies its group to the tiles holding its centre whose current tile the group lists (`main_attila`: 2 869 road tiles
+    upgraded; the older per-region rule gave 5 656). Farmland the same way, by its explored cells' centres, in their order (73 tiles).
   - A level-0 road hardly shows, as the data has it: `roads_climate`'s tiles have `climate` on all four channels and their
     `blend_map.tif` is 100 % one layer (channel 1, variation 2: the climate's ground), so only their heights and normals differ from
     the ground. `roads` paints its strip with `sand_a` (3 % of a 2x2 straight), `roads_stone` with `farm` variation 1 (7 %).
@@ -413,8 +426,10 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
     with the draw on a seed of the region's key (`cities::expansion_order`).
   - Sprawl: every cell of a linked slot's zone but the footprints, at the level below ("Levels"); the game's paths between the slots
     (fn 0x10a57080, not decoded) fill a few cells of other zones (Rome's slot 5).
-  - Walls (only where fn 0x10a60880 holds, `SETTLEMENT_EXPANSION_MANAGER::has_walls`: the region is its province's capital; in
-    the captures exactly the `_major_` cities): the outer edge of the zones of the main
+  - Walls (only where fn 0x10a60880 holds, `SETTLEMENT_EXPANSION_MANAGER::has_walls`: the region is its province's `m_capital`; the
+    startpos's `CAMPAIGN_MAP_DATA/PROVINCES_DATA/PROVINCE_DATA_ARRAY`, each `PROVINCE_DATA` the province's key, then its capital's region
+    key, then its regions; `main_attila`: 62, the same cities as the `_major_` buildings; the editor reads them, `cities::province_capitals`,
+    else the db's `region_to_province_junctions.is_capital`, else the `_major_` names): the outer edge of the zones of the main
     slot, the port and the first k linked slots, k the secondary slots with a building before the first without (fn 0x10a3e9f0); a
     wall cell between two linked zones is none. `SLOT_WALL_ARRAY` is loaded but the ring traced at run time (fn 0x10a7d360): the
     linked slots' walks on the union's edge give it. Capture A, the five walled cities the game and the editor linked alike: 22 / 24,
@@ -454,8 +469,29 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   `CHANCE_TO_DEVELOP_NEW_HEX`, capped by `AREA_PERCENT_FILL_LEVEL_CAP_BUILDING_LEVEL_0..3`: 85, 90, 95, 100 %), all from the
   campaign's shared random state; later turns grow it. Each explored cell has the tile under its centre take the block's group
   (`CAMPAIGN_TERRAIN_DISPLAY::change_resource_tile`): grass, mud and snow tiles (`grass_03\1x1` -> `farmland_northern\1x1`, a tile
-  of 100 % `farm` variation 0: striped fields, dark olive like the grass). The view draws every cell of a reached block's lists, with
-  the roads.
+  of 100 % `farm` variation 0: striped fields, dark olive like the grass).
+  - The seeding in detail (Linux build, 2026-12-08). Per region (`REGION_DYNAMIC_RESOURCES_MANAGER::REGION_DYNAMIC_RESOURCES_MANAGER`):
+    for each of its settlement's buildings with a superchain, for each level from the building's (`building_levels.level`) down to 0,
+    the region's first block of that superchain and level (`dynamic_resource_info_for_superchain_and_level`) becomes a resource (two
+    buildings of a superchain give it twice). `on_new_game` passes each resource the level of the settlement's first building of the
+    superchain. A resource picks one of the block's cell lists (`generate_indices_list`: a shuffled index list, its first);
+    `begin_exploration`: 4 or 8 cells (`NUM_EXPLORATION_POINTS_ON_AREA_CREATION_MIN` / `_MAX`, a draw below 51 of 101 the minimum), the
+    first of a shuffled list of the unexplored ones, each taken when the fill with it, `round(cells / list * 100)`, stays within the
+    building level's threshold and it is outside the zone of exclusion. `update`: `|building level - fill level| + 1` tries (fill level
+    0 up to 90 %, 1 up to 95 %, 2 up to 100 %); each a draw of 101: below `CHANCE_TO_DEVELOP_NEW_HEX` (100) a neighbour of an explored
+    cell (the explored in a shuffled order, the six neighbours shuffled) in the list, unexplored and outside the zone is explored, and
+    the chances move by `HEX_DEVELOPED_HEX_DEVELOPMENT_CHANCE_REDUCTION` (5) and `HEX_DEVELOPED_EXPLORATION_POINT_CHANCE_INCREASE` (5);
+    else below the two chances' sum (`CHANCE_TO_OPEN_EXPLORATION_POINT` 10) a random unexplored cell outside the zone opens; past the
+    building level's fill the area shrinks instead (not at a start). `can_update`: the fill below `AREA_PERCENT_FILL_LEVEL_CAP_*`.
+    The generator is the campaign's (`m_rand`: `x * 0x343fd + 0x269ec3`, the high 16 bits used). The zone of exclusion
+    (`position_is_in_settlement_zoe`): the settlement's `m_zone_of_exclusion`, started from the main slot's and the port's slot zones
+    (`SETTLEMENT_EXPANSION_MANAGER::campaign_process_setup_initial_zoe`, made one piece by `SETTLEMENT_ZOE_CONTROLLER::expand_to_contain`)
+    and grown as slots link.
+  - The editor (`roads::seed_farmland`): the same steps with the same generator on a fixed seed (`FARM_SEED`), regions in their
+    `REGIONS_BLOCK` order: one possible start (DEVIATION: the game's farmland differs from one new campaign to the next). The zone of
+    exclusion: the cells of the zones of the slots linked at the start and the slots' footprints (an approximation). The growth's
+    neighbour search is the plain reading (the game's loop also looks at the neighbours' neighbours; not decoded). `main_attila`: 19
+    resources, 110 cells, 73 tiles (every cell of the 17 blocks reached: 731 cells, 483 tiles).
 - **Forests**: `campaign_maps/<map>/display/trees/trees.campaign_tree_list` (packs only): u32 version 3, f32 bounds (0, 0, 678.5,
   556.14 on the main map: x east, z north over the whole map, not square to its cells), u32 models, per model a u16-length path and a u32
   count of 15-byte trees (f32 x y z, u8 0/1, u8 0..5, u8 15). By the bounds all but 6 of 17 576 sampled trees stand on land

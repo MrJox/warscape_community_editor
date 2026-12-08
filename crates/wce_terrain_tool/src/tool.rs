@@ -679,12 +679,13 @@ fn campaign_roads(i: &OpenInputs) -> Option<Arc<wce_terrain_io::attila::roads::C
             .or_else(|| files.read(UPGRADES).ok().map(|b| b.to_vec()))
             .ok_or("no tile_upgrades.xml")?;
         let dynamic = files.read(&format!("campaign_maps/{name}/dynamic_resources.esf")).ok();
-        wce_terrain_io::attila::roads::read(&map_data, &startpos, &upgrades, &tables, dynamic.as_deref())
+        let ppd = files.read(&format!("campaign_maps/{name}/pathfinding.ppd")).ok();
+        wce_terrain_io::attila::roads::read(&map_data, &startpos, &upgrades, &tables, dynamic.as_deref(), ppd.as_deref())
     })();
     match r {
         Ok(roads) => {
             log::info(format!(
-                "terrain open {}: roads at the start, regions a level {:?}; farmland areas {} of {}; season {:?}, climate stage {:?} ({:.1} s)",
+                "terrain open {}: roads at the start, roads a level {:?}; farmland areas {} of {}; season {:?}, climate stage {:?} ({:.1} s)",
                 i.name,
                 roads.level_counts(),
                 roads.areas_on,
@@ -693,6 +694,10 @@ fn campaign_roads(i: &OpenInputs) -> Option<Arc<wce_terrain_io::attila::roads::C
                 roads.climate_stage,
                 started.elapsed().as_secs_f64()
             ));
+            for note in &roads.notes {
+                log::warn(format!("terrain open {}: {note}", i.name));
+            }
+
             Some(Arc::new(roads))
         }
 
@@ -1424,15 +1429,16 @@ impl TerrainTool {
 
         let Some(d) = e.docs.find_as_mut::<MapDocument>(id).filter(|d| d.view_roads.is_some()) else { return };
         let mut on = d.roads_at_start;
-        if gui::checkbox("roads and farmland at the campaign's start", &mut on) {
+        if gui::checkbox("roads and farmland at the campaign's start (farmland: one possible start)", &mut on) {
             d.roads_at_start = on;
             self.start_view(e, id);
         }
 
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "The road tiles as the game shows them on the first turn: each region's road level from its buildings in the startpos \
-                (campaign_map_roads, tile_upgrades.xml). Off: the kit's roads_climate tiles, as BOB places them. The view only: the map's files keep the kit's tiles.",
+                "The road and farmland tiles at a new campaign's start: each pathfinding.ppd road at the level its regions' buildings give it \
+                (campaign_map_roads, tile_upgrades.xml). The farmland is one possible start: the game seeds it at random on every new campaign, \
+                shown here with a fixed seed. Off: the kit's tiles, as BOB places them. The view only: the map's files keep the kit's tiles.",
             );
         }
     }
@@ -3354,7 +3360,7 @@ impl Tool for TerrainTool {
                     t.start_view(e, id);
                 }
 
-                CommandResult::success(format!("roads at the start {}: regions a level {:?}, {swapped} road tiles upgraded, {farmed} tiles farmland{}", if on { "on" } else { "off" }, roads.level_counts(),
+                CommandResult::success(format!("roads at the start {}: roads a level {:?}, {swapped} road tiles upgraded, {farmed} tiles farmland{}", if on { "on" } else { "off" }, roads.level_counts(),
                     if first.is_empty() { String::new() } else { format!(" (first at cells {})", first.join("; ")) }))
             })
         });

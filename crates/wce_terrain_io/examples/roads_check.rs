@@ -1,10 +1,15 @@
-//! A campaign's roads at its start (`wce_terrain_io::attila::roads`): the regions at each road level, the regions whose key has a text
-//! with their value and level, and whether the settlements' cells lie in their own region (`HEX_MAP_DATA`'s region field).
+//! A campaign's roads and farmland at its start (`wce_terrain_io::attila::roads`): the map's `pathfinding.ppd` (read to its end and
+//! written back), its roads at each level, the farmland a new campaign seeds, and the tiles both swap on the kit's map against the
+//! editor's older rules (per-region road levels capped at 1, every cell of a reached area farmed); whether the settlements' cells lie
+//! in their own region (`HEX_MAP_DATA`'s region field).
 //!
-//!   cargo run --release -p wce_terrain_io --example roads_check -- <game dir> <campaign, e.g. main_attila> <map, e.g. main_attila_map> [region filter]
+//!   cargo run -p wce_terrain_io --example roads_check -- <game dir> <campaign, e.g. main_attila> <map, e.g. main_attila_map> [region filter]
+//!
+//! The kit's map (`assembly_kit/raw_data/terrain/campaigns/<map>`) gives the tile counts when the game folder has it.
 
 use wce_terrain_io::attila::cities::{DisplayTables, read as read_cities};
-use wce_terrain_io::attila::roads::{RoadTables, read};
+use wce_terrain_io::attila::pathfinding::Pathfinding;
+use wce_terrain_io::attila::roads::{CampaignRoads, RoadTables, dynamic_resources, read, region_buildings};
 use wce_vfs::{Config, GameProfile, Vfs};
 
 fn main() {
@@ -26,76 +31,96 @@ fn main() {
         std::fs::read(std::path::Path::new(&a[0]).join(format!("data/campaigns/{campaign}/startpos.esf"))).expect("startpos.esf");
     let upgrades = vfs.read("terrain/tiles/campaign/tile_upgrades.xml").expect("tile_upgrades.xml");
     let dynamic = vfs.read(&format!("campaign_maps/{map}/dynamic_resources.esf")).ok();
-    let roads = read(&map_data, &startpos, &upgrades, &tables, dynamic.as_deref()).expect("roads");
-    println!("farmland: {} areas reached, {} not, {} hex cells", roads.areas_on, roads.areas_off, roads.farms.len());
 
-    // The regions' highest level in each superchain the areas name, and how many areas each rule would reach.
-    let buildings = wce_terrain_io::attila::roads::region_buildings(&startpos).expect("buildings");
-    let areas = dynamic.as_deref().map(|d| wce_terrain_io::attila::roads::dynamic_resources(d).expect("areas")).unwrap_or_default();
-    let mut tiers = std::collections::BTreeMap::<String, usize>::new();
-    let (mut level_rule, mut tier_rule) = (0, 0);
-    for a in &areas {
-        let best = roads
-            .hex
-            .regions
-            .get(a.region)
-            .and_then(|r| buildings.get(r))
-            .into_iter()
-            .flatten()
-            .filter_map(|b| tables.chain_levels.get(b).filter(|(sc, _)| *sc == a.superchain).map(|(_, l)| (*l, b.clone())))
-            .max();
-        if a.level == 1 {
-            *tiers.entry(best.as_ref().map_or("none".to_owned(), |(l, b)| format!("{l} {b}"))).or_default() += 1;
-        }
-
-        level_rule += usize::from(best.as_ref().is_some_and(|(l, _)| *l >= a.level));
-        tier_rule += usize::from(best.as_ref().is_some_and(|(l, _)| *l + 1 >= a.level));
-    }
-
-    println!("areas reached: chain level >= area level {level_rule}, chain level + 1 >= area level {tier_rule}");
-    let mut shown = std::collections::BTreeSet::new();
-    for a in &areas {
-        let best = roads
-            .hex
-            .regions
-            .get(a.region)
-            .and_then(|r| buildings.get(r))
-            .into_iter()
-            .flatten()
-            .filter_map(|b| tables.chain_levels.get(b).filter(|(sc, _)| *sc == a.superchain).map(|(_, l)| *l))
-            .max();
-        if best.is_some_and(|l| l >= a.level) && shown.insert(a.region) && shown.len() <= 8 {
-            println!("  farmland: {} level {} {} cells, first {:?}", roads.hex.regions[a.region], a.level, a.cells.len(), a.cells.first());
+    // The ppd: read to its end, written back the same, its edges on the hex map's roads.
+    let ppd_bytes = vfs.read(&format!("campaign_maps/{map}/pathfinding.ppd")).ok();
+    match ppd_bytes.as_deref().map(Pathfinding::read) {
+        None => println!("pathfinding.ppd: none"),
+        Some(Err(e)) => println!("pathfinding.ppd: {e}"),
+        Some(Ok(p)) => {
+            let edges: usize = p.roads.iter().map(|r| r.edges.len()).sum();
+            let pairs: usize = p.roads.iter().map(|r| r.pairs.len()).sum();
+            println!(
+                "pathfinding.ppd: {} bytes, version {}, {} regions, {} x {}, roads at byte {}: {} roads, {pairs} region pairs, {edges} edges, {} restrictions; \
+                 written back the same: {}",
+                ppd_bytes.as_ref().map_or(0, Vec::len),
+                p.version,
+                p.regions.len(),
+                p.width,
+                p.height,
+                p.roads_offset(),
+                p.roads.len(),
+                p.restrictions,
+                p.to_bytes() == *ppd_bytes.as_ref().expect("bytes")
+            );
         }
     }
-    println!("regions' best agriculture building (per level-1 area): {tiers:?}");
+
+    let roads = read(&map_data, &startpos, &upgrades, &tables, dynamic.as_deref(), ppd_bytes.as_deref()).expect("roads");
+    if let Some(r) = &roads.roads {
+        let cells: std::collections::HashSet<(u32, u32)> = r.iter().flat_map(|r| r.cells.iter().copied()).collect();
+        let on_road = cells.iter().filter(|&&c| c.0 < roads.hex.w && c.1 < roads.hex.h && roads.hex.road(c) != 0).count();
+        println!("ppd road cells {}, with road edges in HEX_MAP_DATA {on_road}; roads a level {:?}", cells.len(), roads.level_counts());
+        let mut values: Vec<String> = r.iter().take(8).map(|r| format!("{} -> {}", r.value, r.level)).collect();
+        values.dedup();
+        println!("  first roads' value -> level: {values:?}");
+    }
+
+    // The farmland seeded against every cell of the areas reached.
+    let buildings = region_buildings(&startpos).expect("buildings");
+    let areas = dynamic.as_deref().map(|d| dynamic_resources(d).expect("areas")).unwrap_or_default();
+    let reached: Vec<_> = areas
+        .iter()
+        .filter(|a| {
+            let best = roads
+                .hex
+                .regions
+                .get(a.region)
+                .and_then(|r| buildings.get(r))
+                .into_iter()
+                .flatten()
+                .filter_map(|b| tables.chain_levels.get(b).filter(|(sc, _)| *sc == a.superchain).map(|(_, l)| *l))
+                .max();
+            best.is_some_and(|l| l >= a.level)
+        })
+        .collect();
+    let all_cells: Vec<((u32, u32), String)> =
+        reached.iter().flat_map(|a| a.cells().map(|(c, r)| ((u32::from(c), u32::from(r)), a.group.clone()))).collect();
+    let lists: usize = areas.iter().map(|a| a.lists.len()).sum();
     println!(
-        "hex {} x {}, {} regions; regions a level {:?}; upgrade groups {:?}",
+        "farmland: {} areas, {lists} cell lists; {} resources seeded ({} areas reached by the older rule, {} cells), {} cells farmed",
+        areas.len(),
+        roads.areas_on,
+        reached.len(),
+        all_cells.len(),
+        roads.farms.len()
+    );
+
+    // The tiles on the kit's map, now and by the older rules.
+    let kit = std::path::Path::new(&a[0]).join("assembly_kit/raw_data");
+    let db = wce_tile::battle_map::tile_db::TileDatabase::load(&kit.join("terrain/tiles/campaign/_tile_database"));
+    match db.and_then(|db| wce_tile::battle_map::load_kit_map(&db, &kit.join(format!("terrain/campaigns/{map}")))) {
+        Err(e) => println!("no kit map: {e}"),
+        Ok(placed) => {
+            let (_, n, f) = roads.apply(&placed);
+            let older = CampaignRoads { roads: None, farms: all_cells, ..roads.clone() };
+            let (_, n0, f0) = older.apply(&placed);
+            println!("tiles: {n} road tiles upgraded, {f} farmland (older rules: {n0} road, {f0} farmland)");
+        }
+    }
+
+    println!(
+        "hex {} x {}, {} regions; regions a level by the older rule {:?}",
         roads.hex.w,
         roads.hex.h,
         roads.hex.regions.len(),
-        roads.level_counts(),
-        roads.upgrades.groups.iter().map(|(k, v)| format!("{k} {}", v.len())).collect::<Vec<_>>()
+        CampaignRoads { roads: None, ..roads.clone() }.level_counts()
     );
-
-    // Road cells a level.
-    let mut cells = vec![0usize; roads.level_counts().len()];
-    for r in 0..roads.hex.h {
-        for c in 0..roads.hex.w {
-            if roads.hex.road((c, r)) != 0 {
-                cells[roads.levels.get(usize::from(roads.hex.region((c, r)))).copied().unwrap_or(0)] += 1;
-            }
-        }
-    }
-
-    println!("road cells a level {cells:?}");
     for (i, key) in roads.hex.regions.iter().enumerate() {
         if !filter.is_empty() && key.contains(&filter) {
-            println!("  {i} {key}: value {} level {}", roads.values[i], roads.levels[i]);
-            if let Ok(b) = wce_terrain_io::attila::roads::region_buildings(&startpos) {
-                for bl in b.get(key).into_iter().flatten() {
-                    println!("      {bl}: {:?}", tables.chain_levels.get(bl));
-                }
+            println!("  {i} {key}: value {} older level {}", roads.values[i], roads.levels[i]);
+            for bl in buildings.get(key).into_iter().flatten() {
+                println!("      {bl}: {:?}", tables.chain_levels.get(bl));
             }
         }
     }

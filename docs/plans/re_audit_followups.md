@@ -4,9 +4,10 @@ The docs' assumptions were checked against the symbolized Linux build of Attila 
 machine) on 2026-12-08. The docs now say what was confirmed or disproved, with the Linux symbols. Contained fixes went in with the audit;
 this plan holds the code changes that need a visual comparison with the game or are features in their own right.
 
-**Status** (2026-12-08, branch `re-assumptions-audit`): audit done (docs/re, docs/formats, code comments); contained fixes in (below).
-Next: the items under "Open", one at a time, each checked against a capture or screenshots of the game before it lands. Harness: the
-Ghidra query server (`gq.sh --serve`), RenderDoc captures under `~/wce_re/`, the gates (`scripts/gates.sh`).
+**Status** (2026-12-08, branch `re-assumptions-audit`): audit done; follow-ups done for units, skinned shaders, particle colours, decal
+maps, tiles (fire, context lift, columns confirmed in game) and campaign (ppd roads, seeded farmland, capitals walled); rpfm renames in
+(rpfm_lib is a path dependency until rpfm's develop is pushed). Next: the renderer items under "Open", each against a game capture.
+Harness: the Ghidra query server (`gq.sh --serve`), RenderDoc captures under `~/wce_re/`, the gates (`scripts/gates.sh`).
 
 ## Fixed with the audit
 
@@ -18,45 +19,59 @@ Ghidra query server (`gq.sh --serve`), RenderDoc captures under `~/wce_re/`, the
   effect, the battlefield test per segment as the game's; gravity 9.8; disabled platforms (`flag_3`) no longer shown as siege ramps.
 - Campaign: a hex cell's region is 9 bits of its first u16, not its first byte.
 
+## Done in the follow-ups
+
+- Units: weapon slots show by name (`weapon_1`, `weapon_2`, `shield`, `weapon_3`, `weapon_4` on weapon bones 1 to 5), not by their
+  attachment bone; a bone is displayed as `display_weapon_bone` has it (`WEAPON_ON` windows, then props, then the fragment line's
+  `weapon_bone_N` flags; no bone 5 rule; `bn_weapon_0N` is index N in the humanoid skeletons). Colour masks `mask0..3`, values below 4.
+- Skinned meshes: `_no_faction_colour` G-buffer shaders for a mesh without a colour mask of its own (`technique_type`).
+- Particles: the colour curve baked as `evaluate_colour_curve` (one `lerp_time` range, the mid held, t = x / 256, spans + 1e-4).
+- Decals: `_parallax.dds` looked for before `_normal.dds`, which matches the header's type on all 209 vanilla decal models.
+- rpfm's v13 `docking_points` (a bare count where the game reads name + matrix entries): every `.cs2.parsed` of the packs and the
+  enabled mods (1,100: v11 177, v13 607) decodes, none with docking points or docking lines, so none is misread; left as it is.
+
 ## Open
 
 **Renderer** (docs/re/renderer.md, particles.md; each changes what is drawn: compare with the game first)
 
-- Particle colour curves (`wce_assets::vfx_constants`, `column_t`): one lerp range (`lerp_time` min, max) for both rows: start to mid over
-  [0, t0], mid held, mid to end over [t1, 1]; t = x / 256; no `lerp_time` gives the mid colour throughout (`evaluate_colour_curve`).
-- Projected decals (`renderer/decals.rs`): parallax or not from the mesh header's type, not from a `_parallax.dds` existing; seasonal
-  textures tried first; model decals (ProjectedDecalV2/V3) drawn with `main`, not `main_bugged`, their box from the header.
+- Projected decals (`renderer/decals.rs`): seasonal textures tried first (none in vanilla); model decals (ProjectedDecalV2/V3) drawn with
+  `main`, not `main_bugged`, their box from the header (changes turned non-square rubble boxes: compare first).
 - Fog (`renderer/passes.rs`): the game's fog technique has no stencil or depth test, so the sky is fogged too; check the sky's draw order
   in a capture first.
 - Environment cube range (`ENV_CUBE_RANGE`): the game's camera reaches 972 800, no 2 km cut; whether the scene is in the cube is open.
 - Sky cube: the game fills it on the CPU (`SKYBOX_GENERATOR::FillFace`) and sets the bottom face from the top's luma; compare with
   `ps30_skygen` before changing anything.
 - SSR jitter: the game's `commontextures/jitter3.dds`, not generated noise. Sun occlusion: one query over the sun quad's analytic area.
-- Skinned meshes: `_no_faction_colour` when a mesh has no colour mask.
 
 **Units** (docs/re/units.md)
 
-- Weapon visibility (`unit_animation.rs`, `hidden`): per weapon bone 1 to 5, a `WEAPON_ON` entry for that bone shows it only inside its
-  window, else an active `PROP` / `ANIMATED_PROP` on it hides it, else the fragment's `weapon_bone_N` flags (ignored now); no bone 5 rule.
-  Check that `bn_weapon_01..05` are skeleton indices 1 to 5 first.
-- Weapon slots switch by slot name (`weapon_1`, `weapon_2`, `shield`, `weapon_3`, `weapon_4`, exact case), not by attachment bone.
-- Colour masks: the game reads `mask0` to `mask3`, values below 4; the editor three, below 3 (the shader side to check).
+- Not modelled from `display_weapon_bone`: the battle state checked first, torch bearers (bones 1 and 2 hidden), standard bearers (bone 1
+  shown); a table's `default_equipment_display` (unused in vanilla; the table parser would reject it).
 
 **Tiles** (docs/re/buildings.md, battle_maps.md)
 
-- Wall columns (`columns.rs`): the game pairs through each building's `m_next` / `m_previous` and a box test, not the 0.5 m rule; what
-  sets `m_next` is not traced yet.
-- Fire preview (`fire.rs`): stage two starts when the burning piece is destroyed; the possible 0.7 floor in stage two to check.
-- Map context lift: by `position_type` (`lf_relative` the LF, `relative` the terrain, `absolute` none); and each building by the LF at its
-  own x, z, not the median.
-- rpfm's v13 building technical files: `docking_points` read as a bare count where the game reads name + matrix entries; count the
-  non-empty `docking_lines` in the packs to see whether any file is misread.
+- Wall columns (`columns.rs`): traced 2026-12-08: nothing sets `BUILDING::m_next` / `m_previous` in Attila (no data field, null in the
+  constructor, `create_walls_and_fields` empty). The game test (the user, 2026-12-08): the column between two destroyed neighbouring
+  walls breaks, so the pairing runs and its writer is elsewhere, not traced. The 0.5 m rule stays; done unless that writer turns up.
+- Fire preview (`fire.rs`): done 2026-12-08: per piece, stage two from the piece's destruction (its last level), a standing piece at
+  0.3; the 0.7 floor is the game's (both builds) and is followed. To compare with the game: the collapse effects' start.
+- Map context lift: done 2026-12-08 for the neighbours (`MapObject::lift`; same output on all data the editor reads, all `lf_relative`).
+  Open: the open tile's own objects keep its heights where the game lifts each by the LF at its x, z (`view.rs`: lift each published
+  object by `context_lf` at its position, and picking with it); only shows where the LF varies under the tile.
 
 **Campaign** (docs/re/terry.md)
 
-- Roads: the game levels `pathfinding.ppd`'s roads (each: region pairs, hex edges), value the max over pairs of the pair mean of the
-  `BASIC_ROADS` bonus, level the 0-based row of the sorted thresholds, set at once on a new campaign; the editor caps every road at
-  level 1 per region. The ppd's road count offset is not traced.
-- Farmland: the game explores 4 or 8 random cells of one random cell list per reached resource, then grows; the editor draws every cell.
-  A seeded partial fill (marked as a deviation) or a "possible farmland" view.
-- Walled settlements: the game walls the province capital; the editor uses the `_major_` building name.
+- Roads: done 2026-12-08. `attila::pathfinding` reads `pathfinding.ppd` to its end (layout in its module notes and docs/re/terry.md;
+  `main_attila_map`: roads at byte 6 756 531, 521 roads, written back byte for byte); `roads.rs` levels each road as the game (the
+  highest pair mean of the `BASIC_ROADS` bonus, the 0-based index of the last merged threshold) and replays `update_road_levels` on
+  the tiles (`road<old>_to_road<new>` per changed cell, ppd and edge order). `main_attila`: roads a level 208 / 272 / 41, 2 869 road
+  tiles upgraded (was 5 656 by the per-region level capped at 1). A map without a ppd, or one that doesn't read (Rome 2 and Thrones
+  not checked: no packs on this machine), keeps the per-region rule. Open: compare with a capture of the game's first turn.
+- Farmland: done 2026-12-08, the game's seeding (`seed_farmland`: one random list per resource, 4 or 8 cells, one growth step, the
+  tweakers' defaults) on a fixed seed, as one possible start; the settlements' zone of exclusion approximated by the zones of the slots
+  linked at the start and the footprints. `main_attila`: 19 resources, 110 cells, 73 tiles (was every cell of 17 areas: 731 cells, 483
+  tiles). Open: the growth step's neighbour search is simplified; the Terrain panel's label and tooltip should say "one possible
+  start" (`wce_terrain_tool`, not changed here).
+- Walled settlements: done 2026-12-08, the province capitals from the startpos (`PROVINCES_DATA`'s `PROVINCE_DATA`: the province, then
+  its capital region), else the db's `region_to_province_junctions.is_capital`, else the `_major_` names. `main_attila`: 62 capitals,
+  the same 62 cities as the `_major_` rule.

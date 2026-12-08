@@ -12,18 +12,19 @@
 //!   reference. The regions by bone name are **ASSUMPTION**: the engine's `SPLICE_INFO` works by depths in the skeleton.
 //! - A clip's `PROP` and `ANIMATED_PROP` entries hold another model on a bone from their start to the clip's end (their end is their start): the bow
 //!   that bends while shooting, with a skeleton and a clip of its own. That clip is in the figure's space, so such a prop is placed at the figure's origin
-//!   (checked: the bow comes to the left hand). It takes the place of the static part on its bone, the rigid bow of the definition (the game,
-//!   Linux `ENTITY_MAN_TRACKER::display_weapon_bone`: an active `PROP` / `ANIMATED_PROP` on a weapon bone hides that bone's slot). **ASSUMPTION**
-//!   (not traced): its clip runs from the entry's start.
-//! - `WEAPON_ON` shows what a weapon bone carries, from its start: a clip with such an entry hides that bone's parts until then. `bn_weapon_05` is the
-//!   ammunition's (arrows, darts): it jumps within a frame in half its clips even with its flag on, so its parts show only under a `WEAPON_ON`.
-//!   This differs from the game (`display_weapon_bone`): a `WEAPON_ON` for the bone shows it only between its start and end (both 0: always),
-//!   with none the fragment's `weapon_bone_N` flags decide, and bone 5 has no rule of its own.
+//!   (checked: the bow comes to the left hand). It takes the place of the weapon slot its bone shows, the rigid bow of the definition
+//!   (below). **ASSUMPTION** (not traced): its clip runs from the entry's start.
+//! - A soldier's weapon slots show by name, not by where they are attached ([`crate::unit_assembly::weapon_of_slot`]: `weapon_1`, `weapon_2`, `shield`,
+//!   `weapon_3`, `weapon_4` on weapon bones 1 to 5), as the game's `ENTITY_MAN_TRACKER::display_weapon_bone` displays the bone: inside a
+//!   `WEAPON_ON` window for it (start and end both 0: the whole clip); outside, when the clip has any for it, hidden; else hidden under an
+//!   active prop on it; else as the fragment line's `weapon_bone_n = on` flags say (none on: hidden). The weapon numbers are the
+//!   skeleton's indices of `bn_weapon_01..05` in the humanoid skeletons. Not modelled: the battle state the game checks first (a man's
+//!   equipment visibility), and its torch bearer (bones 1 and 2 hidden) and standard bearer (bone 1 shown).
 //!
 //! - A clip travels (`bn_hips` from its first to its last frame: the battle moves the entity along) and a schedule stays where it is: that travel, on the
 //!   ground plane, is taken out of the clip's root bones as it goes, so a walk loops on the spot. A timeline moving a unit would add it back: [`Clip::travel`].
 //!
-//! Not used: `weapon_bone_N` flags (the game uses them, above) and `WEAPON_RHAND`, `_LHAND`, `_HIP`. The clips' tracks carry the weapons (the poses are right without them), and over
+//! Not used: `WEAPON_RHAND`, `_LHAND`, `_HIP`. The clips' tracks carry the weapons (the poses are right without them), and over
 //! 1500 to 2500 clips neither says where a bone is or whether it jumps: on and off bones are near the body alike, `WEAPON_RHAND` of a sword has it in the
 //! hand 503 times and away 128. They look like the battle logic's state, not motion. Not here yet: `stretch`, face poses.
 
@@ -135,6 +136,10 @@ pub struct Segment {
     /// How long it plays: the clip's duration, or the rider's segment's on a mount.
     pub length: f32,
     pub blend_in: f32,
+
+    /// The weapon bones its fragment line shows ([`FragmentEntry::equipment_display`]); `None` for a clip named by file, which has no line:
+    /// its weapon bones show unless a `WEAPON_ON` says otherwise.
+    pub equipment: Option<u8>,
 
     /// Where its root goes in the figure's frame: x, z (scene units of the clip, metres) and a turn about y (radians), applied after the
     /// travel is taken out (or kept). A sequence's key places a clip so; a schedule's segments have none.
@@ -523,7 +528,8 @@ impl Figure {
 
         let blend_in = entry.flag("blend_in_time").and_then(|b| b.parse().ok()).unwrap_or(0.0);
         let length = if length > 0.0 { length } else { clip.anim.duration().max(1e-3) };
-        Some(Segment { clip: Arc::new(clip), slot: slot.to_owned(), length, blend_in, ..Segment::default() })
+        let equipment = (!slot.starts_with(FILE_SLOT)).then(|| entry.equipment_display());
+        Some(Segment { clip: Arc::new(clip), slot: slot.to_owned(), length, blend_in, equipment, ..Segment::default() })
     }
 
     /// The slots of a schedule for `slot`: the slot alone, or mixed with its idles.
@@ -616,11 +622,18 @@ impl Figure {
         let world = world_pose(&self.rig.skeleton.parents, &locals);
         let (body_palette, body_bones) = self.rig.pose(&locals);
         let held: Vec<&Prop> = clip.props.iter().filter(|p| p.start <= inside).collect();
-        let ammunition = self.rig.bone("bn_weapon_05");
-        let hidden = |bone: u32| {
-            let mut ons = clip.meta.iter().flat_map(|m| &m.entries).filter(|e| e.kind == "WEAPON_ON" && e.u32(0) == Some(bone)).peekable();
-            (ons.peek().is_some() || Some(bone) == ammunition) && !ons.any(|e| e.start <= inside)
+        let equipment = self.segments[k].equipment;
+        // Whether weapon bone `n` is displayed (`display_weapon_bone`): inside a `WEAPON_ON` window for it (start and end 0: the whole
+        // clip) and not outside them when the clip has any; else not under an active prop on it; else as the fragment line's flags say.
+        let displayed = |n: u32| {
+            let mut ons = clip.meta.iter().flat_map(|m| &m.entries).filter(|e| e.kind == "WEAPON_ON" && e.u32(0) == Some(n)).peekable();
+            if ons.peek().is_some() {
+                return ons.any(|e| (e.start == 0.0 && e.end == 0.0) || (e.start <= inside && inside <= e.end));
+            }
+
+            !held.iter().any(|h| h.bone == n) && equipment.is_none_or(|mask| mask & (1 << (n - 1)) != 0)
         };
+        let shown: Vec<bool> = (1..=5).map(displayed).collect();
 
         let (sources, parts): (Vec<Option<usize>>, Vec<SkinnedPart>) = self
             .parts
@@ -634,8 +647,8 @@ impl Figure {
                     Attach::Point { bone, matrix } => (Some(*bone), *matrix),
                 };
 
-                // A prop takes the bone's place.
-                (bone.is_none() || !(held.iter().any(|h| Some(h.bone) == bone) || bone.is_some_and(hidden))).then(|| {
+                // Its weapon slots, by name: hidden while their bone isn't displayed, whatever it is attached to.
+                (0..5).all(|n| p.weapons & (1 << n) == 0 || shown[n]).then(|| {
                     (
                         Some(k),
                         SkinnedPart {
@@ -664,7 +677,7 @@ impl Figure {
                 tint: [0.0; 4],
                 decal_diffuse: None,
                 decal_normal: None,
-                masks: [0, 1, 2],
+                masks: [0, 1, 2, 3],
                 bone: None,
                 offset: SKINNED_NO_OFFSET,
             };

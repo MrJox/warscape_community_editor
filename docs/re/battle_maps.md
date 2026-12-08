@@ -130,12 +130,19 @@ plains (aa .. ad) elsewhere.
   the tile's frame), BOB's mesh has no squares there, and the loch's own placements lie under them. The map context now sinks a
   masked tile's ground over the cells its mask leaves out (`template::Mask`). Left: the coast tiles' beaches show sand in the editor
   where the game, outside the battle's area, shows grass (its distance material, not traced).
-- The game lifts a tile's buildings by the LF: once the tiles' lists are merged (each moved by its tile's transform,
-  `BATTLEFIELD_BUILDING_LIST::transform_buildings`), Linux `BATTLE_MAP_DEFINITION::adjust_object_heights` adds to an `lf_relative`
-  building's y the LF height at its x, z (`TERRAIN_SETUP::get_lf_height`: `(LF - vertical offset) * scale`), to a `relative` one's the
-  terrain height (`get_height`); `absolute` ones keep theirs. Far buildings and props (but those flagged 4 inside the battle, which
-  take the terrain height) get the LF height too. TEd writes `lf_relative` everywhere; on the kit maps the LF under the settlements is
-  flat, so it doesn't show there.
+- The game lifts a tile's objects by the LF: once the tiles' lists are merged (each moved by its tile's transform,
+  `BATTLEFIELD_BUILDING_LIST::transform_buildings`), Linux `BATTLE_MAP_DEFINITION::adjust_object_heights` adds to each y (x, z in metres
+  from the battle's centre):
+  - a building by its `position_type`: `lf_relative` (2) the LF height at its x, z (`TERRAIN_SETUP::get_lf_height`: `(LF - vertical
+    offset) * scale`), `relative` (0) the terrain height there (`get_height`: the LF and the tile's own), `absolute` (1) nothing;
+  - a far building, a particle emitter: the LF height;
+  - a prop marker (models and decals): the LF height, but one with `clamp_to_surface` (bit 2 of its flags) inside the battle's square
+    (x and z within -1024 .. 1024, the constants at 0x03807eb4) takes the terrain height;
+  - a point light: the LF height when its `lf_relative` flag is set (version 3 markers; versions 1 and 2 read it false), else the
+    terrain height.
+  Then the compressed height maps are freed. TEd writes `lf_relative` for every building and `clamp_to_surface` false; the compile
+  (`wce_tile_io`) the same and the lights' flag 1. On the kit maps the LF under the settlements is flat, so it doesn't show there.
+  `wce_tile::battle_map::context::MapObject::lift` holds the rule.
 
 ## The map context in the editor (Tile panel > Map context; commands `map_context`, `map_context_settle`, `map_context_cache`)
 
@@ -177,11 +184,14 @@ plains (aa .. ad) elsewhere.
   turns, so its samples are the map's pixels, 8128 x 5748 on the campaign map) under every terrain, through the game's vertex shader
   (`t_low_res_height_map`, `g_height_map_lf_scale`, `g_height_map_vertical_offset`: `LF * 3000 - 20 - median LF under the open tile`, scene
   units), each tile's own heights in the vertices (`dot(P0, P2) * g_height_map_hf_scale`). The open tile's ground is drawn on it too (its
-  objects and picking keep its own heights: where the LF varies under it, they are off by that much; the report gives the range). The
-  neighbours' objects are lifted by the LF at their position. The reference is the median (2026-11-01, was the mean): the campaign LF is
-  flat under a battle's tile (Rome 2's Carthage: 0.142 m over its 8 x 8 cells, and the game's 256 x 256 LF window there is the campaign
-  LF, whole-texel aligned, 0.07 m apart), but for its edges and corners, which pulled the mean 0.2 m up: the ground lay under the tile's
-  objects (the grass pebbles floated) wherever it was flat.
+  objects and picking keep its own heights: where the LF varies under it, they are off by that much, where the game lifts each by the
+  LF at its own x, z; the report gives the range). The neighbours' objects are lifted as the game lifts them (`context::map_object`,
+  `MapObject::lift`): what the editor reads has no other position type than `lf_relative` (tile.ted has none; the decompile counts any
+  other as a loss), no clamped prop and no light without `lf_relative`, so all of them by the LF at their position.
+  The reference is the median (2026-11-01, was the mean): the campaign LF is flat under a battle's tile (Rome 2's Carthage: 0.142 m
+  over its 8 x 8 cells, and the game's 256 x 256 LF window there is the campaign LF, whole-texel aligned, 0.07 m apart), but for its
+  edges and corners, which pulled the mean 0.2 m up: the ground lay under the tile's objects (the grass pebbles floated) wherever it
+  was flat.
 - **Placements as world matrices**: a terrain entity may be turned about y (the renderer's patch rows take the rotation; the LF is looked up
   by world position, so it stays right), its blend box is the material's rectangle turned with it, and the rotation index the blend shader
   takes (`T2.x`, its `icb` table) turns the maps back: no resampling per placement or rotation (the first version resampled every

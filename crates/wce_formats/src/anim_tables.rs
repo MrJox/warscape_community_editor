@@ -23,6 +23,23 @@ impl FragmentEntry {
     pub fn flag(&self, name: &str) -> Option<&str> {
         self.flags.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
     }
+
+    /// The weapon bones the line shows, bit `n - 1` for `weapon_bone_n`: from none (a table's `default_equipment_display`, which
+    /// vanilla never uses, isn't read), each `weapon_bone_n = on` / `off` in file order setting or clearing its bit (Linux
+    /// `BATTLE_ENTITY_ANIMATION_TABLE_FRAGMENT::parse`).
+    pub fn equipment_display(&self) -> u8 {
+        self.flags.iter().fold(0, |mask, (name, value)| {
+            let bit = match name.strip_prefix("weapon_bone_").and_then(|n| n.parse::<u8>().ok()) {
+                Some(n @ 1..=5) => 1 << (n - 1),
+                _ => return mask,
+            };
+            match value.as_str() {
+                "on" => mask | bit,
+                "off" => mask & !bit,
+                _ => mask,
+            }
+        })
+    }
 }
 
 /// A fragment file.
@@ -151,6 +168,12 @@ mod tests {
         );
         assert_eq!((e.flag("blend_in_time"), e.flag("weapon_bone_2"), e.flag("other")), (Some("0.20"), Some("on"), None));
         assert_eq!((f.entries[1].filename.as_str(), f.entries[1].flag("cancel")), ("", Some("")));
+        assert_eq!((e.equipment_display(), f.entries[1].equipment_display()), (0b10, 0));
+        let f = parse_fragment(
+            "STAND filename = \"a.anim\" weapon_bone_1 = on, weapon_bone_5 = on, weapon_bone_1 = off, weapon_bone_6 = on,\n",
+        )
+        .expect("parses");
+        assert_eq!(f.entries[0].equipment_display(), 0b1_0000);
         let f = parse_fragment("STAND\t\tfilename = \"a.anim\"\t\tmetadata = \"a.meta\"    blend_in_time = 0.10,\n").expect("parses");
         assert_eq!(
             (f.entries[0].metadata.as_str(), f.entries[0].metadata_sound.as_str(), f.entries[0].flag("blend_in_time")),

@@ -1919,16 +1919,17 @@ impl UnitTool {
         let Some(d) = document(e) else { return };
 
         gui::separator_text("Colour mask");
-        for k in 0..3 {
+        for k in 0..4 {
             let name = format!("mask{k}");
             let value = d.xml().get(elem, &name);
             let mut current = match value.as_deref().map(str::trim) {
                 Some("0") => 1,
                 Some("1") => 2,
                 Some("2") => 3,
+                Some("3") => 4,
                 _ => 0,
             };
-            let labels = ["channel's own", "primary (0)", "secondary (1)", "uniform (2)"];
+            let labels = ["channel's own", "primary (0)", "secondary (1)", "uniform (2)", "fourth (3)"];
             gui::set_next_item_width(-60.0);
             if gui::combo(&name, &mut current, &labels) {
                 if current == 0 {
@@ -1939,9 +1940,7 @@ impl UnitTool {
             }
 
             if gui::is_item_hovered() {
-                gui::set_tooltip(&format!(
-                    "{name}: the faction colour the colour mask's channel {k} takes (the editor's reading of it: not traced in the game)."
-                ));
+                gui::set_tooltip(&format!("{name}: the faction colour the colour mask's channel {k} takes."));
             }
         }
 
@@ -2008,7 +2007,7 @@ impl UnitTool {
             }
         }
 
-        other_attributes(d, elem, &["model", "decal_diffuse", "decal_normal", "imposter_model", "mask0", "mask1", "mask2"]);
+        other_attributes(d, elem, &["model", "decal_diffuse", "decal_normal", "imposter_model", "mask0", "mask1", "mask2", "mask3"]);
 
         // The decals of a texture array: one shown, whatever the seed picks.
         if let (Some(vfs), Some(name)) = (vfs, mesh.decal_diffuse.as_deref().filter(|n| !n.trim().is_empty())) {

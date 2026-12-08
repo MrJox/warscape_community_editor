@@ -1359,7 +1359,7 @@ impl Tile {
                     (p4, self.untilted_piece_rows(elem, i), false)
                 } else {
                     let look = self.piece_props_or_building(elem, i);
-                    let (p6, burning) = self.burn_of(elem, &look);
+                    let (p6, burning) = self.burn_of(elem, i, &look);
                     ([p4[0], p4[1], p4[2], opacity_w(look.opacity)], [[0.0, 0.0, 0.0, 1.0], p6, [0.0; 4]], burning)
                 };
 
@@ -1805,8 +1805,8 @@ impl Tile {
 
 impl Tile {
     /// A piece's POSITION6 and whether it draws with the fire shaders: its look's, or the burning sequence's preview (fire.rs).
-    pub(crate) fn burn_of(&self, elem: usize, look: &PieceProps) -> ([f32; 4], bool) {
-        match self.fire_look(elem) {
+    pub(crate) fn burn_of(&self, elem: usize, piece: usize, look: &PieceProps) -> ([f32; 4], bool) {
+        match self.fire_look(elem, piece) {
             Some((amount, _)) => ([amount, 0.0, 0.0, 0.0], true),
             None => (burn_row(look), look.burn),
         }
@@ -2058,7 +2058,7 @@ impl Tile {
                 if let Payload::MeshInstance(mi) = &mut en.payload {
                     mi.model = model;
                     mi.p4[3] = opacity_w(p.opacity);
-                    (mi.p6, mi.burning) = self.burn_of(elem, &p);
+                    (mi.p6, mi.burning) = self.burn_of(elem, k, &p);
                 }
             }
 
