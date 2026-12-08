@@ -765,6 +765,31 @@ impl Warp for PieceWarp<'_> {
 
         out
     }
+
+    fn joint_lines(&self) -> Vec<crate::warp::CornerFace> {
+        let (scale, x0) = (self.piece.scale, self.profile.x.0);
+        let (sn, cs) = self.piece.yaw.sin_cos();
+        let mut out = self.corner_faces();
+        for k in 0..2 {
+            // The piece's end without a corner (a section's corner faces are the ends of its first and last pieces only): square across
+            // the wall at its distance, the same line from the next piece.
+            let (s, end) = if k == 0 { (self.piece.s.0, self.section.0) } else { (self.piece.s.1, self.section.1) };
+            if self.corner_face(k).is_some() && (s - end).abs() < 1e-6 {
+                continue;
+            }
+
+            let d = s - self.piece.s.0;
+            let plane =
+                if k == 0 { [-scale as f32, 0.0, (-(d + scale * x0)) as f32] } else { [scale as f32, 0.0, (d + scale * x0) as f32] };
+            let (c, dir, _) = self.along(s);
+            let at = self.local([c[0], 0.0, c[1]]);
+            let t = [-dir[1], dir[0]];
+            let t = [t[0] * cs + t[1] * sn, -t[0] * sn + t[1] * cs];
+            out.push(crate::warp::CornerFace { plane, at: [at[0] as f32, at[2] as f32], dir: [t[0] as f32, t[1] as f32] });
+        }
+
+        out
+    }
 }
 
 /// A step section of a step piece onto its place in a piece: its x range onto the step's distances, z across the wall as the piece, y

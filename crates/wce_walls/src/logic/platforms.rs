@@ -205,6 +205,9 @@ pub(super) fn on_face_grid(s: &[[f32; 3]], w: &[[f32; 3]], faces: &[CornerFace])
     out
 }
 
+/// The depth (z) grid of a firing line's end at a corner's face (`place_lines`).
+const LINE_DEPTH_GRID: f32 = 0.01;
+
 /// Firing lines cut where the platforms are (a line along the wall, the length of the piece, would be a chord of a curve: off the
 /// walkway; user 2026-11-04), moved and turned, each part on the strip of its platform that is under it; those whose middle `keep`
 /// refuses, or whose platform kept no strip, left out.
@@ -265,6 +268,16 @@ pub(super) fn place_lines(
 
             if (e[0] - s[0]).hypot(e[2] - s[2]) < 0.05 {
                 return None;
+            }
+
+            // An end on a corner's face, or near it (the warp puts it on the face), at a depth on a grid of `LINE_DEPTH_GRID`: the base's
+            // lines are not quite level across the wall (7.49996 at one end of `barbarian_fort_straight`'s, 7.49918 at the other), and a
+            // corner's two pieces clip theirs from opposite ends of the base, so they met the face 0.8 mm apart.
+            for q in [&mut s, &mut e] {
+                if planes.iter().any(|&[a, b, c]| a.abs() > 1e-6 && ((a * q[0] + b * q[2] - c) / a).abs() < crate::pieces::NEAR_FACE as f32)
+                {
+                    q[2] = (q[2] / LINE_DEPTH_GRID).round() * LINE_DEPTH_GRID;
+                }
             }
 
             l.set_start(point3(s));
@@ -347,7 +360,7 @@ pub(super) fn warp_outline(o: &mut Outline3d, warp: &dyn Warp, step: f32, planes
         return;
     }
 
-    let faces = warp.corner_faces();
+    let faces = warp.joint_lines();
     let warped = subdivide(&points, closed, step).into_iter().map(|(p, _)| warp.point(p)).collect::<Vec<_>>();
     let warped = face_edges_on_grid(&warped, closed, &faces).into_iter().map(|(p, _)| p).collect::<Vec<_>>();
     set_outline(o, clean_xz(&warped, closed, &faces));
@@ -374,7 +387,7 @@ pub(super) fn warp_footprint(ring: &mut Vec<FootprintCorner>, warp: &dyn Warp, s
     }
 
     let closed = points.len() > 2;
-    let faces = warp.corner_faces();
+    let faces = warp.joint_lines();
     let warped = subdivide(&points, closed, step).into_iter().map(|(p, from)| (warp.point(p), from)).collect::<Vec<_>>();
     let warped = face_edges_on_grid(&warped.iter().map(|w| w.0).collect::<Vec<_>>(), closed, &faces)
         .into_iter()
