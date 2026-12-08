@@ -8,10 +8,13 @@
 //!
 //! The rule (the user's description of the game): a damaged wall shows its columns, so a pillar stands between it and an intact
 //! neighbour; once both walls on either side of a joint are destroyed, the pillar between them is destroyed too.
-//! ASSUMPTION: the engine's pairing of neighbours was not traced; here two walls are neighbours at a joint when both attach a column there
-//! (their columns within 0.5 m of each other): every column of such a joint is drawn broken, a column alone stands. The two broken
-//! columns of a joint are halves of one: barbarian_fort_bridgingcolumn_left's broken state is only a trench of disturbed soil (a terrain
-//! blend mesh), the _right one's holds the splintered posts and the rubble; drawing only one of them left a hole at the joint.
+//! Here two walls are neighbours at a joint when both attach a column there (their columns within 0.5 m of each other): every column
+//! of such a joint is drawn broken, a column alone stands. The engine pairs differently (docs/re/buildings.md, Linux
+//! `BUILDING_PIECE::auxiliary_linked_destruction`): only the building's `m_next` / `m_previous` neighbours, and an attached building
+//! of each whose boxes meet (scaled by 1.1) on the line between the two pieces' centres; a column alone stands there too. The two
+//! broken columns of a joint are halves of one: barbarian_fort_bridgingcolumn_left's broken state is only a trench of disturbed soil
+//! (a terrain blend mesh), the _right one's holds the splintered posts and the rubble; drawing only one of them left a hole at the
+//! joint.
 //!
 //! The same mechanism attaches other buildings too: the walls' `torch_sconce` torches (on their intact states), drawn the same way.
 //!
@@ -27,7 +30,8 @@
 //! embers and a light, from the piece's triangles; empire.retail.dll fn 0x104bb1e0 attaches it, its emitters emit from the entity's mesh,
 //! `AllowEmitFromMesh`), whatever its `.meta` holds. The fire preview (fire.rs) plays the later stages the same way: the collapse and the
 //! aftermath. The capture smoke and the timed fires belong to battle events and are not shown.
-//! ASSUMPTION: an effect's `scale` is applied like a placed VFXInstance's; its bone and its string flag are not used.
+//! ASSUMPTION: an effect's `scale` is applied like a placed VFXInstance's; its bone (`node_index`) and its string flag (`is_tracking`)
+//! are not used.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;

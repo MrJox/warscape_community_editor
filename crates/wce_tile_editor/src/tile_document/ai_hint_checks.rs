@@ -9,7 +9,7 @@ use wce_siege::{P, ZoneKind};
 use super::TileDocument;
 use super::siege::{exported, world_points};
 
-/// The hint types the game drops when the battle loads (`FUN_10287560`'s first pass): no list, no effect.
+/// The hint types the game drops when the battle loads (`FUN_10287560`'s first pass) and no other reader takes: no effect.
 pub(crate) const DROPPED: &[&str] = &[
     "AIH_DEFENSIVE_LINE",
     "AIH_DEAD_GROUND",
@@ -20,7 +20,6 @@ pub(crate) const DROPPED: &[&str] = &[
     "AIH_COVER",
     "AIH_AMBUSH_BUILDINGS",
     "AIH_REDOUBT",
-    "AIH_SUITABLE_GROUND_BOMBARDMENT",
     "AIH_SUITABLE_DEPLOYABLE_GABIONADE",
     "AIH_SUITABLE_DEPLOYABLE_FOUGASSE",
     "AIH_SUITABLE_DEPLOYABLE_CHEVAUX_DE_FRISE",
@@ -43,20 +42,19 @@ pub(crate) const SIEGE_GRAPH: &[&str] = &[
 ];
 
 /// Loaded, then read by nothing but the debug draw.
-const NEVER_READ: &[&str] = &[
+const NEVER_READ: &[&str] = &["AIH_BEACH_LANDING_FORT_APPROACH"];
+
+/// Loaded and used (the battle AI's terrain analyser, `TA_ANALYSER_AI_HINTS::analyse`, reads the map's hints directly).
+const USED: &[&str] = &[
     "AIH_DEFENSIVE_HILL",
     "AIH_BRIDGE_CROSSING",
     "AIH_COVER_LINE",
-    "AIH_BEACH_LANDING_FORT_APPROACH",
     "AIH_AMBUSH_MELEE_LINE",
     "AIH_AMBUSH_MISSILE_LINE",
     "AIH_AMBUSH_CAVALRY_LINE",
     "AIH_AMBUSH_ASSAULT_AREA",
     "AIH_AMBUSH_FIREBALL_LINE",
-];
-
-/// Loaded and used.
-const USED: &[&str] = &[
+    "AIH_SUITABLE_GROUND_BOMBARDMENT",
     "AIH_AMBUSH_FOREST",
     "AIH_FORT_APPROACH",
     "AIH_BEACH_LANDING",
@@ -163,8 +161,27 @@ fn length(p: &[P]) -> f64 {
     p.windows(2).map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1])).sum()
 }
 
-fn in_rect(p: P, (lo, hi): (P, P)) -> bool {
-    p[0] >= lo[0] && p[1] >= lo[1] && p[0] <= hi[0] && p[1] <= hi[1]
+/// Whether any part of the segment `a`-`b` is in the rectangle (the game's `LINE_2::intersects(AABB_2)`): clipped to each slab in turn.
+fn segment_meets_rect(a: P, b: P, (lo, hi): (P, P)) -> bool {
+    let (mut t0, mut t1) = (0.0_f64, 1.0_f64);
+    for axis in 0..2 {
+        let d = b[axis] - a[axis];
+        if d == 0.0 {
+            if a[axis] < lo[axis] || a[axis] > hi[axis] {
+                return false;
+            }
+            continue;
+        }
+
+        let (u, v) = ((lo[axis] - a[axis]) / d, (hi[axis] - a[axis]) / d);
+        t0 = t0.max(u.min(v));
+        t1 = t1.min(u.max(v));
+        if t0 > t1 {
+            return false;
+        }
+    }
+
+    true
 }
 
 /// Whether a point is in a zone group as the game counts it (`FUN_10dc3b60`): +1 for each additive polygon holding it, -1 for each
@@ -227,9 +244,9 @@ pub fn check(hints: &[Hint], zones: &[Zone], bounds: Option<(P, P)>, siege: bool
             continue;
         }
 
-        // The battlefield test, per segment (taken here as "an end on the tile").
+        // The battlefield test, per segment: any part of it on the playable area (`TA_ANALYSER_AI_HINTS::analyse`).
         let on: Vec<bool> = match bounds {
-            Some(b) => pts.windows(2).map(|w| in_rect(w[0], b) || in_rect(w[1], b)).collect(),
+            Some(b) => pts.windows(2).map(|w| segment_meets_rect(w[0], w[1], b)).collect(),
             None => vec![true],
         };
         if ALL_INSIDE.contains(&kind) {
@@ -237,7 +254,7 @@ pub fn check(hints: &[Hint], zones: &[Zone], bounds: Option<(P, P)>, siege: bool
                 problem(
                     &mut problems,
                     h,
-                    "a segment off the tile: the game keeps this type only when all of it is on the battlefield".into(),
+                    "a segment wholly off the tile: the game keeps this type only when every segment reaches the battlefield".into(),
                 );
                 continue;
             }
@@ -361,9 +378,18 @@ mod tests {
 
     #[test]
     fn dropped_and_unused_types_are_a_note_only() {
-        let r = check(&[hint("AIH_IMPASSIBLE", &square(10.0, 20.0)), hint("AIH_COVER_LINE", &[[1.0, 1.0], [5.0, 5.0]])], &[], TILE, false);
+        let r = check(
+            &[
+                hint("AIH_IMPASSIBLE", &square(10.0, 20.0)),
+                hint("AIH_BEACH_LANDING_FORT_APPROACH", &[[1.0, 1.0], [5.0, 5.0]]),
+                hint("AIH_COVER_LINE", &[[1.0, 1.0], [5.0, 5.0]]),
+            ],
+            &[],
+            TILE,
+            false,
+        );
         assert!(r.problems.is_empty(), "{:?}", r.problems);
-        assert_eq!(r.no_effect, vec![("AIH_COVER_LINE".into(), 1), ("AIH_IMPASSIBLE".into(), 1)]);
+        assert_eq!(r.no_effect, vec![("AIH_BEACH_LANDING_FORT_APPROACH".into(), 1), ("AIH_IMPASSIBLE".into(), 1)]);
     }
 
     #[test]
@@ -377,6 +403,8 @@ mod tests {
                 hint("AIH_AMBUSH_DEFENDER_INITIAL_PATH", &[[10.0, 10.0], [-20.0, -20.0], [-40.0, -40.0]]),
                 hint("AIH_RIVER_EDGE", &[[-50.0, 1.0], [10.0, 1.0]]),
                 hint("AIH_NONSENSE", &[[1.0, 1.0], [5.0, 5.0]]),
+                // Both ends off the tile, the segment across it: on the battlefield.
+                hint("AIH_COVER_LINE", &[[-10.0, 500.0], [1010.0, 500.0]]),
             ],
             &[],
             TILE,
@@ -388,7 +416,7 @@ mod tests {
         assert!(texts[1].contains("needs 3"));
         assert!(texts[2].contains("shorter"));
         assert!(texts[3].contains("off the tile"));
-        assert!(texts[4].contains("a segment off the tile"));
+        assert!(texts[4].contains("a segment wholly off the tile"));
         assert!(texts[5].contains("not a hint type"));
     }
 

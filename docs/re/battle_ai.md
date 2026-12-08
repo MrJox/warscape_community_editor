@@ -33,13 +33,17 @@ The `AIH_*` enum (table at RVA 0x1d32790; TEd's own names at 0x1d32700, some mar
 | 38 | `AIH_AMBUSH_FIREBALL_LINE` | yes | +0xb0 | all inside |
 | 39 | `AIH_DEFAULT_DEPLOYMENT_LINE` | yes | +0x08 | shares the list with 17 |
 
-- **Types marked "no" are dropped when the battle loads**: no list, no effect. In Attila `AIH_IMPASSIBLE` blocks nothing (use no-go
-  regions), `AIH_CHOKE_POINT`, `AIH_DEFENSIVE_LINE`, `AIH_COVER`, `AIH_GOOD_CAVALRY_GROUND`, `AIH_DEAD_GROUND`, `AIH_TOWN_CLUSTER` and
-  `AIH_FORDING_POINT` do nothing. (Kit tiles' fords carry `AIH_BRIDGE_CROSSING`, not `AIH_FORDING_POINT`, which fits.)
+- **Types marked "no" are dropped when the battle loads**: no list, no effect (but the terrain analyser, below, reads
+  `AIH_SUITABLE_GROUND_BOMBARDMENT` lines, and directed points of types 0, 5, 8, 9, 10). In Attila `AIH_IMPASSIBLE` blocks nothing
+  (use no-go regions), and as lines `AIH_CHOKE_POINT`, `AIH_DEFENSIVE_LINE`, `AIH_COVER`, `AIH_GOOD_CAVALRY_GROUND`, `AIH_DEAD_GROUND`,
+  `AIH_TOWN_CLUSTER` and `AIH_FORDING_POINT` do nothing. (Kit tiles' fords carry `AIH_BRIDGE_CROSSING`, not `AIH_FORDING_POINT`, which
+  fits.)
 - **Every kept hint** needs 2+ points and a length of at least 0.01 (`FUN_10550bb0`), else it is dropped silently.
 - **The battlefield test** (`FUN_101e1e80` picks the rule, `FUN_101dfa30` walks the segments, `FUN_116a06d0` on battlefield +0x84 tests
-  each, probably "inside the playable area"): the types marked "all inside" are kept only if **every** segment passes; the others if
-  **any** segment does. A bridge crossing or ambush line that pokes past the playable border is dropped whole.
+  each; Linux `AI_HINT_DATA_PROVIDER::load_data` and `hint_type_should_be_wholly_within_playable_area`, the test
+  `LINE_2::intersects(AABB_2)` against the playable area's box): the types marked "all inside" are kept only if **every** segment
+  passes; the others if **any** segment does. A segment passes when any part of it is in the box, so only a segment wholly outside the
+  playable area drops a bridge crossing or ambush line.
 
 ### Who reads the lists
 
@@ -69,10 +73,13 @@ whole store on (`FUN_1052e880`, set-up at 0x137eac). No other code reaches the l
   - **Fauna fields.** `FUN_102ee710`, in the battle fauna's code (between `fauna_seagull` and `fauna_turtle_dove`, run from the battle
     tick), makes one field per river edge: the polyline, radii 200 / 200, strength 1 (vtable 0x11b222c4: within the inner / outer
     radius, a pull toward the nearest point with a (1 - (d / r)^3) falloff, a random point near the line). The fort perimeter gets 50 /
-    200, strength 3; buildings with flag +0x3d a point field 200 / 200, strength 2. So, inferred, where ambient animals gather. The pull
-    is to the nearest point: symmetric, the line's direction does not count.
+    200, strength 3; buildings with flag +0x3d a point field 200 / 200, strength 2. Linux: these are
+    `FAUNA_MANAGER::create_static_attractors` (`FAUNA_ATTRACTOR_SPLINE` / `_CIRCLE`), read through
+    `FAUNA_MANAGER::generate_attraction_vector` by `FAUNA_CONTROLLER_BIRD::add_flying_waypoint`: they draw the ambient birds' flight.
+    The pull is to the nearest point: symmetric, the line's direction does not count.
   - What a river edge needs, then: the loader's rules (2+ points, 0.01 long, one segment on the battlefield). Open, its direction (CA's
-    two banks run opposite ways), its spacing and its heights (the markers hold x, z only) are never read.
+    two banks run opposite ways), its spacing and its heights (the markers hold x, z only) are never read by these two. The terrain
+    analyser (below) also hands every point to the AI's `RIVER_FEATURE`; what that makes of direction and spacing is not traced.
   - The editor's (`river_fords.rs`, `make_river_hint_shapes`; exported in the layer `WCE rivers`, normal export; `compile.rs` writes type
     20, open, x / 2, extent - z / 2): an open line along each bank at the ribbon's half width, a point every 20 m, for every river with its
     terrain patch on. That meets every rule. TEd's and the kit's rivers (patch off) get none: on a custom tile whose only rivers are those,
@@ -81,19 +88,40 @@ whole store on (`FUN_1052e880`, set-up at 0x137eac). No other code reaches the l
   **world +0x2578**, read by the alliance AI (`FUN_1060ae90`), the ambush / battle set-up (`FUN_10400eb0` from `FUN_102d0d40`), ship
   movement (`FUN_10402b30`: a landing within 16 of a point), the siege graph build (`FUN_1027bfc0`), and others (`FUN_101a4a00`,
   `FUN_10df0a60`, `FUN_10df3860`). Where ships put troops ashore; not decoded further.
-- **+0x8c (ambush defender path)**: `FUN_1017de70` is "this is an ambush battle": the battle type at set-up +0x98 is 1 (or a tweak,
-  `FUN_100c0130`, probably `FORCE_AMBUSH_BATTLE`) **and** the map has an `AIH_AMBUSH_DEFENDER_INITIAL_PATH`. `FUN_102d0d40` (battle set-up)
-  builds the ambush from it. An ambush map without that path is not an ambush.
+- **+0x8c (ambush defender path)**: `FUN_1017de70` is "this is an ambush battle": the battle type at set-up +0x98 is 1 (or the tweak
+  `FORCE_AMBUSH_BATTLE`, `FUN_100c0130`; Linux `MANAGER::is_ambush_battle`) **and** the map has an
+  `AIH_AMBUSH_DEFENDER_INITIAL_PATH`. `FUN_102d0d40` (battle set-up) builds the ambush from it. An ambush map without that path is not
+  an ambush.
 - **+0xa4 (ambush forest)**: `FUN_105f60f0` (the polygons' centroids; branches on the fort object).
 - **+0xbc..+0x110 (siege graph)**: `FUN_10266550` makes the settlement AI's **street graph only if there are area, intersection or entry
   nodes**, and the **wall graph only if there are wall area nodes, wall edges or palisades**. A settlement map with no siege AI layout gets
   no settlement AI at all (inferred: the defender then behaves as in a field battle).
 - **The debug draw** `FUN_105efdf0` ("Display Hint Lines", compiled out of the retail menus) draws +0x08, +0x14, +0x20, +0x38, +0x44,
   +0x50, +0x5c, +0x68, +0x74, +0x80, +0x8c, +0x98, +0xa4, +0xb0.
-- **Read by nothing but the debug draw, so no effect in Attila**: `AIH_DEFENSIVE_HILL` (+0x14), `AIH_BEACH_LANDING_FORT_APPROACH` (+0x38),
+- **Read from the store by nothing but the debug draw**: `AIH_DEFENSIVE_HILL` (+0x14), `AIH_BEACH_LANDING_FORT_APPROACH` (+0x38),
   `AIH_BRIDGE_CROSSING` (+0x44), `AIH_COVER_LINE` (+0x5c), `AIH_AMBUSH_MISSILE_LINE` (+0x68), `AIH_AMBUSH_MELEE_LINE` (+0x74),
   `AIH_AMBUSH_CAVALRY_LINE` (+0x80), `AIH_AMBUSH_ASSAULT_AREA` (+0x98), `AIH_AMBUSH_FIREBALL_LINE` (+0xb0). They are loaded (and
-  checked against the battlefield) and drawn, then never used (probably leftovers kept in the format; not checked against other games).
+  checked against the battlefield) and drawn, then never used from the store. **But the battle AI's terrain analyser reads them**
+  (Linux build, below): "no effect" holds for the store only.
+
+### The terrain analyser (Linux build, 2026-12-08)
+
+`AI_TERRAIN_ANALYSER` registers `TA_ANALYSER_AI_HINTS` as a land analyser; `land_battle_analyse` runs it from
+`MANAGER::default_deployment`. `TA_ANALYSER_AI_HINTS::analyse` walks the battle map's hint markers itself (not the store), with the
+same playable-area rule, and makes the AI's terrain features:
+
+- polylines: `AIH_DEFENSIVE_HILL` (2+ points) a `TA_FEATURE_HILL`; `AIH_SUITABLE_GROUND_BOMBARDMENT` (2 points) a
+  `TA_FEATURE_SUITABLE_ARTILLERY_LOCATION`; `AIH_FORT_APPROACH` a `TA_FEATURE_FORT_APPROACH`; `AIH_BRIDGE_CROSSING` a
+  `TA_FEATURE_RIVER_CROSSING`; `AIH_BEACH_LANDING` a `TA_FEATURE_LANDING_POINT`; `AIH_RIVER_EDGE` a spline of the battle's
+  `RIVER_FEATURE` (`add_river_edge_spline`, every point); `AIH_COVER_LINE` its first segment to `RIVER_FEATURE::add_cover_line`; the
+  ambush melee, missile, cavalry and fireball lines (first to last point) and the assault area to `AI_AMBUSH_LAYOUT`;
+- directed points of types 0, 5, 8, 9, 10: a `TA_FEATURE_DEFENSIVE_POINT`.
+
+Users seen: the battle plan `GBP_RIVER_DEFENCE` / `GBP_RIVER_ASSAULT` (`AI_BATTLE_GTA::set_objectives` ->
+`set_river_crossing_*_objectives` -> `determine_river_crossing_locations`, which takes the `AIH_BRIDGE_CROSSING` features and has
+`RIVER_FEATURE::generate_crossing_layout` build crossings from them) and
+`GBP_AMBUSH` (the ambush layout). The other features' users are
+not traced. So bridge crossings, cover lines, river edges' geometry and the ambush lines do reach the battle AI.
 
 ## Approach positions: where an army deploys from (confirmed)
 
@@ -143,8 +171,10 @@ At battle set-up `FUN_1016f720` calls `FUN_106643c0`, which places every army of
 So **an army never splits its deployment over several approach positions**. In a siege, several attacking armies (the main army and
 allies or reinforcements present at the start) take the first, second, third ... land position in turn; a lone attacker always takes
 the **first** one, every battle. Which line is "first" is the order of the approach list: the loader's walk over the map's hint lines,
-file order within the type as far as seen (inferred), `AIH_FORT_APPROACH` and `AIH_DEFAULT_DEPLOYMENT_LINE` mixed, minus the lines
-that fail the zone test. Spreading out later is the battle AI's business (the siege assault and its tactics, not traced).
+minus the lines that fail the zone test. Linux `AI_HINT_DATA_PROVIDER::load_data` walks the marker table by key
+(`CONST_FLAT_MARKER_ITERATOR`: one leaf per hint type, in the leaves' hash-map order, then each leaf's index buffer), so the
+`AIH_FORT_APPROACH` and `AIH_DEFAULT_DEPLOYMENT_LINE` lines come as two blocks, not mixed; within a type, file order (inferred, the
+index buffer's order isn't traced). Spreading out later is the battle AI's business (the siege assault and its tactics, not traced).
 
 For the editor: Generate SiegeAI writes its eight approach lines by angle from +x (`approaches`, i = 0..7), so a lone AI attacker on a
 generated layout deploys at the first one that fit, the east one when it fits (inferred from the order above).

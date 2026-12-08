@@ -24,8 +24,9 @@ check it.
 
 ## Which files the editor draws
 
-- A piece draws its plain file at its level. A two-state piece draws its closed state. **ASSUMPTION**: a placed gate, ramp or lever
-  stands closed. Check: a settlement battle at deployment, gates closed or open.
+- A piece draws its plain file at its level. A two-state piece draws its closed state. A placed gate, ramp or lever stands closed: a
+  piece with toggle items gets its gate object at `BPGS_CLOSED`, and opens at setup only when the battle's
+  `m_battle_setup_info.m_gates_open` is set (`EMPIREBATTLE::BUILDING_PIECE::BUILDING_PIECE`).
 - A piece with no plain intact file draws its **working animation** (`*_looped_anim`, `*_weighted_anim`), posed in its first frame.
   Its other levels use that animation's file of the level when there is one, else the plain file (the ram's broken body is a plain
   `destruct02`). Never drawn: collapses (`_destructNN_anim`, `_destruction_weighted_anim`) and gate swings.
@@ -70,8 +71,12 @@ halves of one: `barbarian_fort_bridgingcolumn_left`'s broken state is only a tre
 
 The editor's rule (from the user's description of the game): a damaged wall shows its columns; where two walls' columns meet (within
 0.5 m) and both walls are destroyed, both columns are drawn broken.
-**ASSUMPTIONS**: the engine's neighbour pairing was not traced (here it is positional, 0.5 m); a column at a joint with only one wall
-destroyed stands; an attached building takes the attaching piece's transform and no destruction of its own otherwise. Check: in game,
+The engine's pairing (`EMPIREBATTLE::BUILDING_PIECE::auxiliary_linked_destruction`) is not positional: when a destroyed piece's level
+has attached ("auxiliary") buildings, it looks at its building's `m_next` and `m_previous` neighbours (`EMPIREBATTLE::BUILDING`; what
+links them was not traced). If the neighbour's piece 0 is destroyed and has attached buildings too, each attached building of this
+piece whose 2D box the line from this piece's centre to the neighbour's box centre crosses is paired with each of the neighbour's whose
+box overlaps its box scaled by 1.1; both of a pair are destroyed (in a battle after a random 0.3 to 1.5 s). So a column at a joint with
+only one wall destroyed stands (on this path). ASSUMPTION: an attached building takes the attaching piece's transform. Check: in game,
 destroy one wall of a straight run, then its neighbour, and compare the joint with the editor's (`tile_edit <elem> destruction_level`).
 
 ## Logic file fields to decode properly in rpfm (2026-11-05)
@@ -84,21 +89,30 @@ names or with wrong descriptions. Renamed in rpfm's develop on 2026-12-04 (08396
   into the state's `collision_3d.triangles`. Together they cover every hull triangle exactly once, and there are always as many lists
   as `action_vfx` entries (the 15 m straight wall: 7 and 7 over its 104 triangles; the stepped bastion: 3 and 3 over 293; each end
   strip: 1 and 1, all its triangles). Read: list N is the hull triangles of `action_vfx` N (which effect a hit on that part of the
-  hull plays). ASSUMPTION: the pairing by index was not traced in the exe. rpfm's name now: `action_vfx_triangles`. A
+  hull plays). ASSUMPTION: the pairing by index was not traced in the exe. The game's names (Linux `DESTRUCTION_LEVEL`, read last in
+  `BUILDING_DESCRIPTION::stream_in` for version > 12): `action_vfx` and `action_vfx_attachments` are `incendiary_points[0]` and `[1]`
+  (the fire points of the closed state and, for a gate not closed, the open one: `BUILDING_PIECE::incendiary_effect_transform`), and
+  `action_vfx_triangles` and `bin_data_2` are `influence_map[0]` and `[1]` (`WS_SURFACE_INFLUENCE_MAP::m_vertex_influences`, u16
+  lists).
+  rpfm's name now: `action_vfx_triangles`. A
   rewritten hull must keep it in step (each new triangle in its source triangle's lists): with stale lists the cursor and selection
   over the wall misbehaved. Indices are i16: a hull of more than 32 767 triangles cannot be described.
-- **`bin_data_2`** (`Vec<Vec<i16>>`): empty in every wall piece seen (rpfm: "present in some Three Kingdoms gates"); probably the same
-  for another list of effects.
+- **`bin_data_2`** (`Vec<Vec<i16>>`): empty in every wall piece seen (rpfm: "present in some Three Kingdoms gates"):
+  `influence_map[1]`, the same for `incendiary_points[1]` (the open state of a gate; above).
 - **`collision_3d` triangles** (`CollisionTriangle`): `zero_1`, `zero_2`, `zero_3` (now `edge_index_1..3`) are not zero: they are the edge's number in the
   triangle (0, 1, 2) in every file seen; `face_index_1..3` repeat `face_index`; `across_face_index_N` is the triangle across edge N
   (-1 on an open edge; the walls' hulls are closed, none). `zero_4` is 0.
 - **Hull winding and closure**: hull triangles face out ((v2 - v1) x (v3 - v1), a positive volume). Most hulls are closed, not all: the
   door section's intact state has 6 open edges, the stepped bastion's 3 and 17.
-- **`collision_3d`** (`Collision3d`): `uk_1` 1 and `uk_2` 0 in the walls; its `bounding_box` is all zeros in the files seen (the
+- **`collision_3d`** (`Collision3d`): `uk_1` 1 and `uk_2` 0 in the walls (Linux `EMPIREUTILITY::RIGID_DATA`: `matrix_index` and
+  `parent_index`, read from logic version 7); its `bounding_box` is all zeros in the files seen (the
   state's own `bounding_box` is the hull's extent). Each level's box holds its hull and platforms, and the building's box all its
   levels (the stepped bastion, 2026-11-05).
-- **The state's `uk_2`** -1, **`uk_7`** 0, **`f_1`** 0.0 in every wall piece seen.
-- **Platforms**: `flag_1..3` all false on walls (the editor draws flag_2 as ground, flag_3 as a siege ramp: unconfirmed). The game's
+- **The state's `uk_2`** -1, **`uk_7`** 0, **`f_1`** 0.0 in every wall piece seen. `uk_2` is the level's `hit_points_threshold` (a u32,
+  so -1 is 0xffffffff), and the state's `bounding_box` its `extents` (Linux `DESTRUCTION_LEVEL`).
+- **Triangles' other fields** (Linux `UTILITYLIB::TRIANGLE::TRIANGLE`): rpfm's `padding` byte is `used` (a bool), `zero_4` is `type`.
+- **Platforms**: `flag_1..3` all false on walls. They are `no_teleport`, `is_ground` and `disabled` (docs/re/platforms_and_bridges.md);
+  the editor draws flag_2 as ground and flag_3 as a siege ramp, which it is not. The game's
   pieces join platforms edge to edge (the stepped bastion's stair shares its top edge's two corners with the landing); whether it
   joins edges that only overlap was not found, so generated pieces weld theirs.
 - **Platform winding**: every platform of the game's pieces (the walls', the door section's, the stepped bastion's, its sloped stair
@@ -126,9 +140,15 @@ pieces' files of the game and the TDD packs parse to the byte with this layout:
   the torch head), i32 bone, and for version 3 and from 5 an f32 scale (fn 0x116a8680);
 - `VOLUMETRIC_EFFECT` (2): string effect, then 20 f32 (fn 0x116a9c00), read as a position (3) and rotation (4) (zero, and the identity or all zero, in
   every file seen), the box's centre (3) and size (3) in the piece's model space, the box's rotation (4, the identity in every file seen),
-  3 more (zero in every file seen). **ASSUMPTION** (centre and size): the walls' boxes span their pieces (`roman_fort_straight` piece01:
+  3 more (zero in every file seen). The game's names (`UTILITYLIB::META_DATA_VOLUMETRIC_EFFECT::read`): `position`, `orientation`,
+  `volume_position`, `volume_dimensions`, `volume_orientation`, `emission_position`. **ASSUMPTION** (centre and size, not corner): the
+  walls' boxes span their pieces (`roman_fort_straight` piece01:
   20 x 18 x 12 m around (0, 6.5, 4.3)), the houses' theirs (`barbarian_ahouse_1`: 10.2 x 7 x 12.8 m around (0, 2.9, 0.2));
-- `SOUND_BUILDING` (2): 20 bytes (not decoded).
+- `SOUND_BUILDING` (2): 20 bytes: u32 `sound_event_id`, `position` (3 f32), f32 `drop_speed`
+  (`UTILITYLIB::META_DATA_SOUND_BUILDING::read`).
+
+The entry's tag is the game's `filter`, the `EFFECT`'s string flag `is_tracking` and its bone `node_index`
+(`UTILITYLIB::META_DATA_EFFECT`).
 
 Tags seen on standing pieces (counts over the game and TDD): `ip_fire` (fire and smoke loops, ~1400), `capture` (capture smoke, 507),
 `fire_transition` (108), `fire` (timed fire and smoke, 74), and untagged (the torch fires, the Carthage lighthouse's `enviro_vfx_fire_loop`,
@@ -142,8 +162,8 @@ piece's own). In every game: a burning piece's `burning_entity` over its mesh (b
 - `ip_fire` means "while the building is on fire", and a tile's `burn = true` building starts burning;
 - `capture` plays on a captured capture point, `fire_transition` / `fire` during the burning sequence;
 - the effect's `scale` multiplies like a VFXInstance's scale;
-- the string flag and the bone (-1 on almost all; 0 on 21 entries) are not used: what they do is unknown (the flag may be "attached to
-  a bone" or "looping").
+- the string flag and the bone (-1 on almost all; 0 on 21 entries) are not used. Their names are `is_tracking` and `node_index`; what
+  the engine does with them in Attila was not traced.
 
 ### What gates a piece's effects (2026-11-07, Attila's `empire.retail.dll`)
 
@@ -300,8 +320,10 @@ TEd (`~/wce_re/ted_proj`) and the kit's Warscape.AssemblyKit.dll (`~/wce_re/bob_
     30 s, `_TWO_` 15 s, `BUILDING_LITE_BURN_SHADER_AMOUNT` 0.3, `BUILDING_LITE_MAX_BURN_SHADER_AMOUNT` 1.0.
   - The char (fn 0x10438340, while the entity's flag 0x8 at +0x7a is set; it sets render flag 0x200): with t the time since the fire
     started (+0x50), the burn amount is 0.3 * t / 18 during stage one (0 to 0.3); after it, 0.3 while the second timer (+0x58) is 0,
-    then 0.3 + 0.7 * t2 / 10 over stage two, and 1 from there. Which event starts +0x58 was not traced; the screenshots (below) fit
-    "the fire went out": the char is strongest once the flames are gone.
+    then 0.3 + 0.7 * t2 / 10 over stage two, and 1 from there. t2 is the time since the piece was destroyed
+    (`BUILDING_PIECE_PROXY::m_destroyed_duration`, set in `EMPIREBATTLE::BUILDING_DISPLAY::model_updated`; read in
+    `BUILDING_DISPLAY::build_fire_render_data`), so a burning piece stays at 0.3 until it collapses. (The Linux decompile clamps stage
+    two's value below at 1 − 0.3, not 0.3; not checked against the disassembly.)
   - The effects (fn 0x104bb1e0): `burning_entity`, then `burning_entity_collapse` / `entity_collapse` / `burning_entity_aftermath`;
     the entity type 0xb (the small ones) takes the `_small` set (`burning_entity_small`, `burning_entity_small_collapse`,
     `entity_small_collapse`, no aftermath); `burning_entity_pre_smoke` comes first when a virtual of the entity (vtable +0x20) says so.

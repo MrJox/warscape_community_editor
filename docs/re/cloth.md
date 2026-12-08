@@ -8,7 +8,8 @@ the cloth or from the model and `CollisionShape` spheres keeping the cloth off t
 (`rmv2_mats` and a scratch v6 dump of one sail model per ship class, 11 models, 2026-11-11), then Attila's `empire.retail.dll` in Ghidra
 (project `attila`). Addresses are RVAs (image base 0x10000000; `FUN_1xxxxxxx` = RVA `0xxxxxxx`). Everything here was read in the decompiled
 code or checked on the data unless marked **ASSUMPTION**. Source files named by the strings: `Warscape\Source\systems\rigid\RigidMesh_v2.cpp`
-(the tweakers), `EmpireBattle\Source\view\Naval\Rigging\*.cpp`.
+(the tweakers), `EmpireBattle\Source\view\Naval\Rigging\*.cpp`. C++ names (`WARSCAPE::...`, `EMPIREBATTLE::...`)
+are the Linux x64 build's symbols (2026-12-08).
 
 Units: model units are metres, time in seconds. All the simulation runs in the **sail model's own space** (the ship's model space): pinned
 particles stay where the file puts them and the ship's motion reaches the cloth only through the wind vector, which is given in model space.
@@ -60,11 +61,12 @@ checked against the alpha on every bone). The material's u32 after the bone coun
   particle `v1` of block `b1`; −1 = not attached. An attached end has weight 1 and sits on that particle (within 0.008). In the data one end at
   most is attached, the other is pinned; 31 of the 341 ropes have both ends pinned. Attached ends sit on rigid blocks or on sail particles
   (sail corners and edges).
-- `uk_1` ≈ 0.031 (0.037 on the thick stays): the drawn ribbon's **half width** in model units (see "Rope drawing"); the simulation does not
-  read it.
-- `uk_2` (0, 3, 8, 16, 32, 64): the node index released when the rope breaks under ship damage (`FUN_11801e60` frees node `uk_2`: weight 1,
-  unpinned, and detaches the rope entry with that node). **ASSUMPTION** on the meaning; irrelevant without damage.
-- Node `uk_1`: decreasing along the rope through ~0.5 at the middle; **the texture's v** (see "Rope drawing"), not read by the simulation.
+- `uk_1` ≈ 0.031 (0.037 on the thick stays): the drawn ribbon's **half width** in model units (`ROPE_HEADER_V6::m_radius`; see "Rope
+  drawing"); the simulation does not read it.
+- `uk_2` (0, 3, 8, 16, 32, 64): `ROPE_HEADER_V6::m_low_point_index`, the node released when the rope breaks under ship damage
+  (`FUN_11801e60` / `WARSCAPE::RIGID_ROPE_INSTANCE::break_rope` frees it: weight 1, unpinned, and detaches the cloth connection on that
+  node); irrelevant without damage.
+- Node `uk_1` (`ROPE_POINT::m_texture_coord`): decreasing along the rope through ~0.5 at the middle; **the texture's v** (see "Rope drawing"), not read by the simulation.
   The loader (`FUN_117c8f90`) also makes a per-node arc length 0..1 (mesh +0x584) that the vertex builder is passed but does not read.
 - Material params: f32 2 = mass multiplier (1.0 or 1.7), f32 3 = **rest-length multiplier** (mesh +0x114: 0.8 on the long sagging stays, 1.0 on
   the others; scales every link's rest length, so 0.8 pulls the stays taut).
@@ -86,7 +88,9 @@ the file position, a = 0, d = 0: **at rest, zero velocity**.
 2. Each cloth (`FUN_11899620`): pinned particles follow their parent bones (none on ships); forces (`FUN_117fef10`) with W = ctx wind ×
    `rigid_simulation_force_scale`; stepping (`FUN_1188d310`); bone palette (`FUN_11890e10`).
 3. Each rope not attached to a cloth (`FUN_11899590`): rope forces with the rope wind (below), stepping with the rope stiffness.
-4. Each rope: break test (`FUN_11801e40`: breaks when ctx +0x14 > the rope's threshold at +0x70; source of the threshold not traced).
+4. Each rope: break test (`FUN_11801e40`, `WARSCAPE::SIMULATION_INSTANCE::update_simulation`: breaks when the context's
+   `m_ropes_break_damage` (ctx +0x14) > the rope's `m_break_threshold` (+0x70), set per rope to 0.7 + u, u uniform in 0..1 from a shared
+   MSVC LCG (`RIGID_ROPE_MESH::create_simulation_instance`); with the default tweakers only ropes under 1.0 ever break).
 
 ### Stepping (`FUN_1188d310`)
 Fixed step **h = `rigid_simulation_interval` = 0.05 s** (20 Hz) with an accumulator: `dt = min(frame dt, 0.1)`, `acc += dt`, then
@@ -123,8 +127,9 @@ handle vertex moves 5 % of the way back to rest. Rigid blocks also skip the side
 W = the frame's wind (model space, includes gravity; below) × force_scale. Let `n̂ = (W.x, W.z)/|(W.x, W.z)|` (zero if W has no horizontal
 part), side `S = (n̂.z, 0, −n̂.x)`, along `A = (n̂.x, 0, n̂.z)`.
 - **Side-force perturbation** (sails): `k = 2π / max(spacing, 0.01)` with spacing = `rigid_simulation_side_force_perturbation_spacing` (3.5 m),
-  `τ = speed × t` with speed = `..._perturbation_speed` (1.0) and t the clock (the sim's time source, vtable +0x104; **ASSUMPTION** the battle
-  time in seconds), `q = x + φ` with φ a per-sail random offset (three LCG values in 0..1000, `FUN_117f94c0`):
+  `τ = speed × t` with speed = `..._perturbation_speed` (1.0) and t the clock (the sim's time source, vtable +0x104: `SCENE::get_elapsed_time`,
+  the scene's `m_update_data.m_elapsed_time`, kept apart from its real time; **ASSUMPTION** the battle time in seconds, its writer not
+  traced), `q = x + φ` with φ a per-sail random offset (three LCG values in 0..1000, `FUN_117f94c0`):
   `m = 1 + scale·(sin(k·(S·q + τ)) + sin(k·(q.y + τ)) + sin(k·(A·q + τ)))/3` with scale = `..._perturbation_scale` (1.0).
   The particle's wind is `Wp = (W.x·m, 0, W.z·m)`. Rigid blocks: `Wp = (W.x, 0, W.z)`.
 - **Pressure**: with N the particle's normal (+0x5c4, from the last skinning pass; the rest normals before the first):
@@ -141,6 +146,10 @@ part), side `S = (n̂.z, 0, −n̂.x)`, along `A = (n̂.x, 0, n̂.z)`.
 
 Rope stiffness (`FUN_1188d530`/`FUN_1188d9b0`): `rigid_rope_flex` (1.0) × the rope's f32 param 3, or 1.0 once the rope is broken. It multiplies
 the rest lengths. Free ropes step exactly like a cloth (same h, D, N, sphere collisions every 3rd iteration) with no attached ropes.
+A rope's links are relaxed first to last, but **last to first when its last end is tied** (`attachments` v1 ≠ −1:
+`ROPE_HEADER_V6::m_last_connection` clears `RIGID_ROPE_MESH::m_traverse_points_first_to_last`; read by
+`CLOTH_SIMULATION::apply_seperation_constraint` and `slave_apply_seperation_constraint`), attached or free. Rope nodes are pinned when
+`w < 0.5`, as cloth particles (`RIGID_ROPE_INSTANCE::init_particles`).
 
 ### Skinning: bones from particles
 Per particle k (`FUN_11814990` at runtime, `FUN_11814c00` for the rest pose from the raw vertex positions, `FUN_118141a0` inverts it):
@@ -151,9 +160,9 @@ Per particle k (`FUN_11814990` at runtime, `FUN_11814c00` for the rest pose from
 - Rest: `F0_k` from the file positions, inverted once (3×3 adjugate / determinant; kept as is when the determinant is tiny).
 - Each frame `X_k = F_k · F0_k⁻¹` (`FUN_11890e10`), and the bone's palette is `[X_k · R_iᵀ | x_k]` (R_i the bone's file rotation), applied
   after the bone's inverse bind `[R_i | −R_i p0]`. Effective transform of a display vertex bound to bone i (particle k):
-  **`v' = X_k (v − p0_k) + x_k`**, blended over the 4 weights. At rest it is the identity. **ASSUMPTION**: where the inverse bind is multiplied in
-  (the 4-bone shader `weightedcommon.hlsl` `vs30_main_4_bones` fetches one 3×4 matrix per bone, so the CPU does it); the result is the only
-  one that leaves the rest pose undeformed.
+  **`v' = X_k (v − p0_k) + x_k`**, blended over the 4 weights. At rest it is the identity. The CPU multiplies the inverse bind in:
+  `WEIGHTED_CLOTH_MESH::transfer_simulation_positions` writes the posed bones, `WEIGHTED_CLOTH_MESH::add_instance` applies
+  `m_inverse_tpose_matrix_stack` to a copy (`ANIMATION_MATRIX_STACK::apply_tpose_inv_matrix_stack`) and passes no inverse to the shader.
 - Rigid blocks have one triangle, so all three bones get the same rotation: the block moves rigidly.
 - Normalisation in the triangle frames, the normal sum and the collision distance uses the **bit-trick square root**
   `sqrt(x) ≈ f32::from_bits(((x.to_bits() as i32 − 0x3F80_0000) >> 1) + 0x3F80_0000)` (then `1/that`); vectors come out slightly off unit length.
@@ -221,8 +230,9 @@ What was checked (2026-11-11):
   on the heavy liburnians), an empty `sub_systems` and at most `version 1.0`, `rope_width 0.05`; and `RigidModels/naval/Variant/` holds only oars: the path never runs.
 - **`models_naval` part sail states, empty.** The damage part's u32 after its name (docs/formats/models_naval.md, "u32 unknown (0)") is
   the count of a list of wstrings read by `FUN_10fe9620` and mapped `stationary` → 1, `battle_sail` → 2, `half_sail` → 3 (other names
-  dropped): **ASSUMPTION** the sail states in which that part is shown (Empire's furled / half / battle sail meshes). 0 in every Attila
-  and Rome II row.
+  dropped; `DAMAGE_MODEL::m_sail_configurations`, enum `SAIL_CONFIGURATION_DATA_TYPE`, whose `SCDT_FULL_SAIL` 4 no name gives):
+  **ASSUMPTION** the sail states in which that part is shown (Empire's furled / half / battle sail meshes; no reader found). 0 in every
+  Attila and Rome II row.
 - **The sail order is movement only.** `BCQ_SHIP_ORDER_SET_SAIL` (a battle command, handler `FUN_10452230`) sets the ship's speed
   setting (`FUN_1037fbf0`, ship +0x1078: 1, 2, 4, 8, 16) and its speed fraction (`FUN_1037c940`: 0, 0.25, 0.5, 1.0, 0.5). No display code
   reads +0x1078 (every reader is in battle logic).
@@ -258,19 +268,22 @@ in the sail model's space). Node i (of n) gives vertex 2i (A) then 2i+1 (B), 12 
 - Tangent: `d_i = normalize(p_i+1 − p_i)`, or (1, 0, 0) when |p_i+1 − p_i|² ≤ 0.001. Node 0 takes d_0, the last node d_n−2, every other node
   `(d_i−1 + d_i) × 0.5` (not renormalised; the shaders normalise it).
 - TEXCOORD1.y and TEXCOORD2 are not read by the rigid techniques (below). The (0, 0) for odd B comes from a zero-filled static (RVA
-  0x2a62fe4; **ASSUMPTION** never written).
+  0x2a62fe4): `RIGID_ROPE_INSTANCE::update_verts`' local `tl_uv` (0, 0), with `tr_uv` (1, 0), `bl_uv` (0, 1), `br_uv` (1, 1) (vertex
+  fields `RIGID_ROPE_VERTEX`: `position`, `tangent`, `texture_uv`, `width`, `alpha`, `orig_uv`).
 - Draw: vertex count = 2n (vtable +0x44 `FUN_11863bd0`); the index-count slots (+0x3c, +0x40 → +0x48) return the same 2n, one part (+0x4c
-  returns 1), and the frame update uploads vertices only. **ASSUMPTION** (topology call not traced): a **triangle strip** A0 B0 A1 B1 …,
-  2n − 2 triangles; with A on the +side every triangle has the same screen winding. Cull state not traced.
+  returns 1), and the frame update uploads vertices only. A **triangle strip** A0 B0 A1 B1 … (`RIGID_ROPE_MESH::RIGID_ROPE_MESH` sets
+  `m_primitive_type = PT_TRIANGLESTRIP`; `fill_indices` writes 0..2n − 1), 2n − 2 triangles; with A on the +side every triangle has the
+  same screen winding. Cull state not traced.
 
 **Technique: rigid.** Vtable +0x58 (`FUN_11890500`) returns 0x3b (`ROPE_SHADER` "gbuffer_rigid": `vs30_main_rigid` /
 `ps30_main_gbuffer_rigid`) or, for the shadow pass, 1 ("shadowmap_rigid": `vs30_depth_rigid` / `ps30_depth`). The world techniques
 ("gbuffer" 0x3a, "shadowmap" 0; `ROPE_SHADER` built by `FUN_116edf60`) belong to another class, `DYNAMIC_ROPE_MESH` (vtable 0x1ccebd0, ctor
 `FUN_118c34b0`, made by the "Dynamic Node" `FUN_118c3090`): 0x30-byte vertices drawn as quads (index count = vertices / 4 × 6), not the
 ship ropes. The draw call (vtable slot 67 `FUN_117f5f70`) copies the instance's 3×4 model → world matrix into the render item (the rigid
-technique's POSITION1..3 rows) and queues it only while the render context's +0xb8 (also its depth sort key, rounded and clamped to 0xffff;
-**ASSUMPTION** the camera distance) is below `rigid_rope_culling_threshold` (4000). **ASSUMPTION**: POSITION4.w is the ship's burn value
-(the item's other words were not mapped).
+technique's POSITION1..3 rows) and queues it only while the render context's +0xb8 (`RIGID_PARAMS::m_distance_sort`, also its depth sort
+key, rounded and clamped to 0xffff; `RIGID_ROPE_MESH::add_instance`) is below `rigid_rope_culling_threshold` (4000). POSITION4.w is
+`RIGID_PARAMS::m_burn_amount` (the instance's fourth row is (0, 0, 0, burn)): max(`SHIP_DISPLAY_SAILS_BURN_VALUE` (0), the ship's burn value
+× `_BURN_MULTIPLIER` (1)), set for every mesh of the ship variant by `SHIP_DAMAGE_VARIANT_INSTANCE::render_ship_variant`.
 
 What `vs30_main_rigid` does with them: side = the view-space tangent's perpendicular `normalize(t_view.y, −t_view.x, 0)`, and the view-space
 position moves by **side × TEXCOORD1.x × |(row0.x, row1.x, row2.x)|** (the instance matrix's x-axis length). So the ribbon is 2r wide in
@@ -280,7 +293,8 @@ game's cylinder shading is mirrored left to right against the geometry.
 
 **Textures** (vtable slot 26 `FUN_118870c0`, bound as `t_diffuse_map`, `t_normal_map`, `t_dissolve_map`, `t_fire_map`): the mesh's own texture
 slots +0x160, +0x164, +0x184, +0x1d4 when set, else `RigidModels/naval/Textures/rope_unwrapped_diffuse.dds`, `..._normal.dds`,
-`CommonTextures/dissolve.dds`, `CommonTextures/vfx_fire_diffuse`. **ASSUMPTION** +0x160/+0x164 are the material's diffuse and normal: the
+`CommonTextures/dissolve.dds`, `CommonTextures/vfx_fire_diffuse`. +0x160/+0x164 are the material's diffuse and normal
+(`RIGID_ROPE_MESH::set_fx_mesh_parameters` binds `m_textures` slots 0, 1 and 9 (dissolve), else the defaults, and `m_fire_map_texture`): the
 ship rope materials list `attila_repeating_rope_diffuse.dds` / `_normal.dds` (128×256, DXT1 and DXT5), so those are drawn. The gbuffer pixel
 shader samples only the diffuse (alpha test at 84/255), the normal (x = R, y = A, z = B) and `s_fire_map`; its only constant buffer is
 `camera_VS_PS` (`time_in_sec` scrolls the fire). No rope tint or colour constant. It writes albedo `sqrt(diffuse)` (fire blended in by
@@ -308,11 +322,12 @@ ShipEntityDisplay.cpp` (the tweaker), the ship display (`FUN_10273420`) and its 
   ship model space port is −x (docs/formats/models_naval.md), so a left blade at −x is outboard.
 - Clips: 20 fps, one track (rotation; `_end` also translation). Rows 2.0 s, looping (first frame = last). Ends 3.3 s (roman_six,
   egyptian_eight; 2.0 s roman_four): the oar slides +x (inboard) to 6.385 m and rolls ≈83° about −x, final from ≈2.6 s: oars shipped,
-  horizontal. Some end clips name another bone (`roman_six/oar_left_l2_end.anim`: `bone_oar_left_l3_lod01`); **ASSUMPTION** the game
-  binds the single track whatever its name.
+  horizontal. Some end clips name another bone (`roman_six/oar_left_l2_end.anim`: `bone_oar_left_l3_lod01`); the game takes the clip's
+  first matrix whatever its name (`SHIP_ENTITY_DISPLAY::OAR_ANIMATIONS::rowing_animation_matrix`).
 - Sockets: the `models_naval` custom positions, kind by name (`FUN_11009ff0`, substring match): `flag` 0, `oar_left_l1..l3` 6..8,
   `oar_right_l1..l3` 9..11. `FUN_102407e0` makes one oar per position of kind 6..11 from its xyz only (the u32 and the (0, 1, 0) are not
-  read); kind 0's first point is kept (+0x38 of that object; its use not traced).
+  read; `SHIP_ENTITY_DISPLAY::SHIP_TYPE::SHIP_TYPE` makes one per placement); kind 0's first point is kept (+0x38 of that object:
+  `SHIP_TYPE::m_flag_position`, the last `flag` position's, copied to `PROXY::m_flag_position`; its reader not found).
 - Level → row: the row's `oar_upper`, `oar_middle`, `oar_lower` (ship row +0xfc, +0x100, +0x104) feed `_l3`, `_l2`, `_l1`. The loader
   (`FUN_10239b80`) loads lower, middle, upper × (model + left row clip, looping; model + left end clip, once), then the same with the right
   clips: row-clip instances at index kind − 6 (resource +0xc, 0xc8 bytes each), end-clip instances likewise (+0x18).
@@ -326,8 +341,9 @@ time T (+0x1c, starts at 0), a target (+0x20) and an "end clip" flag (+0x30). Ea
 differ by up to 5 frames. Drawn time:
 - end flag clear: the row clip at `fmod(T, L) (+ L if T < 0) + o_i`, L = the row clip length of kind 6 (`oar_left_l1`'s row, 2.0 s), the
   clip looping (`FUN_10280eb0`, `FUN_10256d30`);
-- end flag set: the end clip at `T + o_i` (`FUN_102562a0`), **ASSUMPTION** clamped to its last frame (it was loaded "once" and T grows
-  without bound in state 6).
+- end flag set: the end clip at `T + o_i` (`FUN_102562a0`), clamped to its last frame: the end clips are registered without `AF_LOOP`
+  (`OAR_ANIMATIONS::OAR_ANIMATIONS`; the row clips with it), and `UTILITYLIB::ANIMATION::create_matrix_stack` clamps a non-looping clip's
+  key frame to the last.
 
 **States** (`FUN_102bb100`, each frame; clock = battle time, ms × 0.001 at battle +0x643bc; dt = clock − last clock):
 
@@ -336,7 +352,7 @@ differ by up to 5 frames. Drawn time:
 | 0 idle | frozen | clear |
 | 1 rowing | T += dt | clear |
 | 2 backing water | T −= dt | clear |
-| 3 → 4 stopping | target = T + L − fmod(T, L), then T += dt until T ≥ target, T = target (the stroke finished), → 5 | clear |
+| 3 → 4 stopping | target = T + L − fmod(clock, L) (the clock's, not T's: `OARS::update_animation_times`), then T += dt until T ≥ target, T = target, → 5 | clear |
 | 5 → 6 | T = 0, then T += dt | set |
 | 7 → 8 → 2 | T = min(T, end clip length), then T −= dt until ≤ 0, T = 0, → 2 | set |
 
@@ -344,8 +360,9 @@ Transitions (`FUN_10290450`, from the ship display update `FUN_102904e0`): in 0,
 → 3; else if it is moving (`FUN_105fb3d0`: its movement controller +0x718's vtable +0x24, else ship +0x194 ∈ {1, 2}) and ship +0xb1c ≠ 1
 → 1 when ship +0x4de is set, 2 when not; else → 0. In 6: flag cleared → 7. +0x4de is 1 by default and 0 while the ship backs away
 (`FUN_103ebff0`, `FUN_10238900`), so forward rowing plays the row clip forward. +0xb15 is set by `FUN_106027a0` (from `FUN_1025be40`, a
-position test) and cleared by `FUN_10602a00` (from `FUN_10238900`, which also sets the ship backing): **ASSUMPTION** beaching / landing.
-+0xb1c = 1: not traced (oars freeze).
+position test) and cleared by `FUN_10602a00` (from `FUN_10238900`, which also sets the ship backing): it is `SHIP_ENTITY::m_is_beached`
+(`SHIP_ENTITY_DISPLAY::OARS::model_updated` tests `is_beached`, `is_rowing`, `is_sinking` and `m_move_forward`). +0xb1c = 1 is
+`SHIP_ENTITY::is_sinking` (`m_float_state == FS_SINKING`): a sinking ship's oars go idle.
 
 **Speed does not change the rate**: T runs 1:1 with battle time while moving. `SHIP_OAR_*` are all sound (`NavalSoundTracker.cpp`,
 `FUN_104e3df0`, which reads the same oar time): `SHIP_OAR_DRUM_MIN_SPEED` 0.5, `_DRUM_TIME` 1.0, `_EFFORT_TIME` 0.15, `_IMPACT_TIME` 1.85,
@@ -394,8 +411,8 @@ those meshes), not a different model.
 - a random walk (`FUN_10619800`, the MSVC LCG): strength s += (u − 0.5) / `naval_flag_wind_strength_change` (1.0), clamped to
   [`_strength_min` 1, `_strength_max` 10]; angle a (65536 = 360°) += round((u − 0.5) rad / `naval_flag_wind_direction_change` (10)),
   clamped to ±10°; wind = 10 · s · (sin a, 0, cos a) (the engine's angle table: +0 sin, +4 cos), so 10..100 along +z ± 10°;
-- that flag's rigid-sim update (`FUN_10622040`) with context (wind.x, −9.8, wind.z, 0…) and first argument 0.01 (**ASSUMPTION** the dt,
-  a fixed 0.01 per frame), only while battle +0x643c4 ≠ 0;
+- that flag's rigid-sim update (`FUN_10622040`, `CLOTH_FLAG::update_simulation`, which adds the −9.8) with context (wind.x, −9.8,
+  wind.z, 0…) and a fixed dt of 0.01 per drawn frame (`NAVAL_FLAG_INSTANCE::draw`), only while battle +0x643c4 ≠ 0;
 - `naval_flag_wind_show_strength` (false) prints "Naval Wind strength…". The walk is per frame, so frame-rate dependent.
 
 **For the editor**: nothing to add for pennants: the sails' recipe with the ship's wind.
@@ -432,18 +449,22 @@ Ship side (`EmpireBattle`): `SHIP_DISPLAY_WIND_SCALE` 30, `SHIP_DISPLAY_MIN_FORW
 `SHIP_DISPLAY_SAILS_PROJECTILE_EFFECT_MULTIPLIER` 0.1, `SHIP_DISPLAY_SAIL_ROPES_BREAK_VALUE` 0, `..._ROPES_BREAK_DAMAGE_MULTIPLIER` 1,
 `SHIP_DISPLAY_SAILS_DAMAGE_SPEED` 1.0 /s and `SHIP_DISPLAY_SAILS_BURN_SPEED` 0.03 /s (the sail damage and burn values' rates, under "The wind"),
 `ship_display_max_sail_simulations_per_frame` 8, `ship_display_num_sail_simulations_per_thread` 2, `ship_display_multi_thread_sail_simulation`
-true, `ship_display_update_all_sail_simulations` false (these four have no code reader besides the registration: their effect, likely a
-per-frame budget of sails updated, is not traced), `RIGGING_UPDATE_ALL_SAILS` false, `render_disable_ship_verlet` false (read by `FUN_10473c10`,
-not traced). `MAX_OAR_ANIM_OFFSET` 0.25 ("Oars"); the `naval_flag_wind_*` set ("Pennants": `_clip_distance` 200, `_display_enabled` true,
-`_show_strength` false, `_strength_min` 1, `_strength_max` 10, `_strength_change` 1, `_direction_change` 10; registrations at RVA
-0x3d440..0x3d650).
+true, `ship_display_update_all_sail_simulations` false (the sail budget, below), `RIGGING_UPDATE_ALL_SAILS` false and
+`render_disable_ship_verlet` false (read by `FUN_10473c10`; Linux: `RIGGING::MANAGER::update` and `NAVAL_OBJECT_DISPLAY::draw_rigging`,
+Empire's unused rigging, not the cloth). `MAX_OAR_ANIM_OFFSET` 0.25 ("Oars"); the `naval_flag_wind_*` set ("Pennants": `_clip_distance`
+200, `_display_enabled` true, `_show_strength` false, `_strength_min` 1, `_strength_max` 10, `_strength_change` 1, `_direction_change` 10;
+registrations at RVA 0x3d440..0x3d650).
+
+**The sail budget** (`SHIP_ENTITY_DISPLAY::MANAGER::draw`, each frame): the visible sail simulations (one per ship part with one) are sorted,
+those never updated first, then by squared distance from the camera to their part's origin, nearest first; the first N are updated with the
+frame's game update time, N = min(count, max(never-updated count, min(`_max_sail_simulations_per_frame`, threads × `_per_thread`))), threads
+= 1 when not multi-threaded; all of them when `_update_all_sail_simulations`. The others are not stepped that frame and do not catch up
+(the time is not accumulated for them).
 
 ## Not traced
-- How many sails are simulated per frame (the `ship_display_*` budget) and what dt a skipped sail then gets.
-- The rope break threshold (+0x70) and the rope particle builder (pinned assumed `w < 0.5` as for the cloth).
-- Where the sail burn value (+0x690) and the `SHIP_DISPLAY_SAILS_DAMAGE_VALUE` / `_BURN_VALUE` / `_MULTIPLIER` tweakers go (**ASSUMPTION**
-  the sail material's damage / burn look, not the simulation).
-- What ship +0x70c / +0x710 are (the sail damage target).
+- What the variant's render parameters do in its shaders: `RIGID_PARAMS::m_damage_amount` = max(`SHIP_DISPLAY_SAILS_DAMAGE_VALUE` (0), sail
+  damage d × `_DAMAGE_MULTIPLIER` (1)) and `m_burn_amount` (the burn value (+0x690), as "Rope drawing"), both set for every mesh of the
+  ship variant by `SHIP_DAMAGE_VARIANT_INSTANCE::render_ship_variant`; not the simulation. Zero for a ship at full health, unburnt.
 
 ## Key RVAs
 | RVA | What |

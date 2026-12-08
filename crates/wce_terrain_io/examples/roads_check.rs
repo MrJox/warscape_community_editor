@@ -1,5 +1,5 @@
 //! A campaign's roads at its start (`wce_terrain_io::attila::roads`): the regions at each road level, the regions whose key has a text
-//! with their value and level, and whether the settlements' cells lie in their own region (`HEX_MAP_DATA`'s region byte).
+//! with their value and level, and whether the settlements' cells lie in their own region (`HEX_MAP_DATA`'s region field).
 //!
 //!   cargo run --release -p wce_terrain_io --example roads_check -- <game dir> <campaign, e.g. main_attila> <map, e.g. main_attila_map> [region filter]
 

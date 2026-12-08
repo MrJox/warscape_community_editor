@@ -14,7 +14,8 @@
 //! Heights (ASSUMPTION, see the module docs of `context` in wce_tile for the game's formula): the game puts every tile on the map's LF
 //! (`LF * 3000 - 20 + the tile's height`). The open tile's ground is drawn on it too, relative to the median LF under it (its objects and
 //! picking keep its own heights: off by the LF's variation under it, which the report gives); the neighbours' objects are lifted by the LF at
-//! their position.
+//! their position, as the game lifts an `lf_relative` building, a far building and a prop (Linux
+//! `BATTLE_MAP_DEFINITION::adjust_object_heights`, `TERRAIN_SETUP::get_lf_height`).
 
 pub mod cache;
 pub mod custom_mesh;

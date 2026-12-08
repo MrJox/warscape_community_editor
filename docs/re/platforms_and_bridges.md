@@ -25,9 +25,11 @@ at 0x10e62eb).
     - 0x19 = `flag_2`, read if version > 4;
     - 0x1a = `flag_3`, read if version > 5.
 
-  This is rpfm's order (`cs2_parsed/versions/v13.rs`: normal, vertices, `flag_1`, `flag_2`, `flag_3`).
-- After the platforms, the parser reads +0x90 (u32) and +0x94. Another vector of 0x38-byte elements sits at +0x10c / +0x110 / +0x114.
-  Neither was identified.
+  This is rpfm's order (`cs2_parsed/versions/v13.rs`: normal, vertices, `flag_1`, `flag_2`, `flag_3`). The Linux build names them
+  (`EMPIREUTILITY::BUILDING_DESCRIPTION::stream_in` into `BUILDING_PLATFORM_DESCRIPTION`): `flag_1` = `no_teleport`, `flag_2` =
+  `is_ground`, `flag_3` = `disabled`.
+- After the platforms, the parser reads +0x90 (u32) and +0x94: the level's `hit_points_threshold` and `extents` (an `AABB_3`; Linux
+  `DESTRUCTION_LEVEL`). Another vector of 0x38-byte elements sits at +0x10c / +0x110 / +0x114, not identified.
 
 ## The building's flags (building info +0xfc)
 
@@ -40,18 +42,21 @@ at 0x10e62eb).
   - generic / house 9, incidental 0xb, ruins 0xc, rural 0xd, townhall 0xe, warehouse 0xf, windmill 0x10, beacon 0x12;
   - fort_tower 0x13, fort_wall 0x14, vaultable 0x15, **ground_platform 0x16**, key_building_* 0x17–0x1b, coastal_battery 0x1c,
     unbreachable_fort_wall 0x1d, anything else 0x1e.
-  - 7 and 8 are two categories whose strings were not recorded.
+  - 7 and 8 are fence and gate (Linux enum `BATTLEFIELD_BUILDING_CATEGORY_TYPE`: `BBCT_FENCE` 7, `BBCT_GATE` 8; also `BBCT_HUT` 10,
+    `BBCT_FARM` 17; ground_platform is `BBCT_FLOOR_TILE`).
 
-The bits that matter for movement are all set from the category:
+The bits that matter for movement are all set from the category. The dword is the bit-field at `EMPIREBATTLE::BUILDING` +0x160 in the
+Linux build (set in `EMPIREBATTLE::BUILDING::BUILDING`); its DWARF names are in the table:
 
 | Bit | Set when (`FUN_10632440`) | Read by |
 |---|---|---|
-| 0x2 | fort_wall, 8, unbreachable_fort_wall, fort_tower; or any piece level whose entry +0xb0 ≠ 0 | not traced |
-| 0x4 | fort_wall, 8, unbreachable_fort_wall; fort_tower only if a piece level's entry +0x88 ≠ 0 | ground snap tolerance (below) |
-| **0x8** | **category == bridge (3)** | ground snap tolerance; the pathfinder's bridge cost (below) |
-| 0x10 | incidental or boulder | not traced |
-| **0x20** | **category == ground_platform (0x16)** | the platform constructor: every platform of the building is "ground" |
-| 0x200 | none of 0x8 / 0x20 / 0x80, not incidental, row +0x4d == 0, and (no 0x4, or 0x40, or fort_tower) | not traced; seems to be the building as an obstacle |
+| 0x2 `m_must_be_owned` | fort_wall, gate, unbreachable_fort_wall, fort_tower; or any piece level whose entry +0xb0 ≠ 0 | not traced |
+| 0x4 `m_is_fort_wall` | fort_wall, gate, unbreachable_fort_wall; fort_tower only if a piece level has platforms (+0x88 ≠ 0) | ground snap tolerance (below) |
+| **0x8 `m_is_bridge`** | **category == bridge (3)** | ground snap tolerance; the pathfinder's bridge cost (below) |
+| 0x10 `m_is_incidental` | incidental or boulder | not traced |
+| **0x20 `m_is_floor_tile`** | **category == ground_platform (0x16)** | the platform constructor: every platform of the building is "ground" |
+| 0x40 `m_has_gate`, 0x80 `m_is_cover_object` | | |
+| 0x200 `m_started_as_occupiable` | none of 0x8 / 0x20 / 0x80, not incidental, row +0x4d (`m_auxiliary`) == 0, and (no 0x4, or 0x40, or fort_tower) | not traced |
 
 `FUN_10632440` also reads other bits from the `building_list` record (bytes +0x50, +0x53, +0x54, +0x78 → bits 18, 20, 21, 22) and the
 row (+0x3c bit 0 → 0x100). Those are not about movement.
@@ -74,10 +79,13 @@ every platform record of each level. For each one it:
 The constructor `FUN_10635360` (vtables 0x1b5271c, 0x1b52768, 0x1b19760) keeps `this + 0x78` = building and `this + 0x7c` = level. It
 packs these flags into byte +0x82:
 
-- **bit 2 = `flag_1`**;
-- **bit 3 = `flag_2` OR the building's 0x20 bit (ground_platform category)**;
-- bit 5 = its 9th argument, always 0 from `FUN_1068cf20`. **`flag_3` (record byte 0x1a) is not passed in, so building platforms do not
-  use it** on this path. No other reader of 0x1a was found (not searched exhaustively).
+- **bit 2 = `flag_1`** (`m_no_teleport`);
+- **bit 3 = `flag_2` OR the building's 0x20 bit (ground_platform category)** (`m_terrain_platform`);
+- bit 5 = its 9th argument, always 0 from `FUN_1068cf20`. **`flag_3` (record byte 0x1a, `disabled`) is not passed in, so building
+  platforms do not use it** on this path. No other reader of 0x1a was found (not searched exhaustively).
+
+The Linux build inlines the same construction in `EMPIREBATTLE::BUILDING_PIECE::process_static_platforms_pipes_and_cameras` (bits in
+`BUILDING_PLATFORM` +0xba; `disabled` not passed there either).
 
 It also sets `this[0x18]` = 8 for windmill (0x10) and key_building 0x17, and 9 for 0x1b.
 
@@ -85,12 +93,15 @@ It also sets `this[0x18]` = 8 for windmill (0x10) and key_building 0x17, and 9 f
 
 | Slot | Function | Returns |
 |---|---|---|
-| 0x30 | `FUN_1067b620` | bit 3: "ground" (`flag_2`, or a ground_platform building) |
-| 0x34 | `FUN_10697ad0` | sets bit 4 (0x10); its caller was not traced |
-| 0x38 | `FUN_1065f100` | bit 3 or bit 4 |
-| 0x3c | `FUN_1065ee50` | the ground snap tolerance (below) |
+| 0x30 | `FUN_1067b620` (`is_terrain_platform`) | bit 3: "ground" (`flag_2`, or a ground_platform building) |
+| 0x34 | `FUN_10697ad0` (`set_considered_as_ground`) | sets bit 4 (0x10); called by `PATHFINDING_DB::determine_ground_platforms` |
+| 0x38 | `FUN_1065f100` (`considered_as_ground`) | bit 3 or bit 4 |
+| 0x3c | `FUN_1065ee50` (`connect_ground_tolerance`) | the ground snap tolerance (below) |
 | 0x40 | `FUN_10676910` | the short at +0x80 |
-| 0x48 | `FUN_106882e0` | bit 2: `flag_1` |
+| 0x48 | `FUN_106882e0` (`no_teleport`) | bit 2: `flag_1` |
+
+(Names: the Linux build's `EMPIREBATTLE::BUILDING_PLATFORM` methods.) `determine_ground_platforms` sets bit 4 on every platform whose
+pathfinding area also holds a zone with no platform (the ground), so such a platform counts as ground too.
 
 Other walkable surfaces answer the same slots with constants (vtables 0x1b1a094, 0x1b213f4, 0x1b2a420, 0x1b28ce4, 0x1b2a470,
 0x1b2a4c0):
@@ -99,8 +110,8 @@ Other walkable surfaces answer the same slots with constants (vtables 0x1b1a094,
 - slot 0x48 is always 1;
 - slot 0x3c is `FUN_10265530`, which returns 0.1.
 
-So `flag_1` is a property every non-building surface has and that building platforms have only when the flag is set. What it allows
-was not traced.
+So `flag_1` is a property every non-building surface has (`EMPIREBATTLE::PLATFORM::no_teleport` returns true) and that building
+platforms have only when the flag is set. Its name is `no_teleport`; what its readers do with it was not traced.
 
 ### Ground snap tolerance (slot 0x3c, `FUN_1065ee50`)
 
@@ -313,8 +324,8 @@ the kit's `bridge_wood_2_end` (1 of 1 foot edges along its outline). So the gene
 - The ground regions' type and +0x5c flag, and `FUN_1034f9a0`'s type rules beyond "0 never with 1".
 - `FUN_1169dfe0` (point in a region), and whether any code assumes a convex platform. Nothing in the paths above limits corner counts
   or rejects collinear corners.
-- What `flag_1` allows (slot 0x48), and what sets bit 4 (slot 0x34).
-- `flag_3`'s use anywhere (not on the building platform path).
+- What the readers of `flag_1` (`no_teleport`, slot 0x48) do with it.
+- `flag_3`'s (`disabled`) use anywhere (not on the building platform path).
 - **`orange_thingies` (`vertex_type`)**: not seen read on the ground-triangulation path. The in-game observation in
   [buildings.md](buildings.md) is that extending one without the other kept units off the difference. Also not seen: what the
   collision outlines' corner types ("hard" 0, "soft" 1, other 2) change, and the "outline" / "gate" / "secondary" paths.

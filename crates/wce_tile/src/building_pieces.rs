@@ -9,7 +9,8 @@ pub fn destruct_number(file: &str) -> u32 {
 /// Whether a file of a building's folder is a piece the tile draws standing: not a mesh of an animation (`..._destruct01_anim`, the collapse
 /// between two levels, the gate swings, the siege engines' wheels), and of a piece with two states (`_gate_open` / `_gate_closed`,
 /// `_ramp_...`, `_lever_...`) only the closed one. Drawing them all put a level's collapse mesh, offset, over the standing piece.
-/// ASSUMPTION: a placed gate, ramp or lever stands closed (the engine's choice of state was not traced).
+/// A placed gate, ramp or lever stands closed: the engine starts a toggle piece at `BPGS_CLOSED` unless the battle's setup has its
+/// gates open (Linux `EMPIREBATTLE::BUILDING_PIECE::BUILDING_PIECE`).
 pub fn static_piece(file: &str) -> bool {
     let stem = file.strip_suffix(".rigid_model_v2").unwrap_or(file);
     !stem.ends_with("_anim") && !stem.ends_with("_open")

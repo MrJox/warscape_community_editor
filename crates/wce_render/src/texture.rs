@@ -335,7 +335,7 @@ fn build_dds(dev: &ID3D11Device, l: &DdsLayout, data: &[u8], data_offset: usize,
 }
 
 /// Loads a DDS file. `srgb`: the view uses the _SRGB variant of the format (colour maps; the engine samples diffuse and specular
-/// colour maps as sRGB, an assumption pending a capture check).
+/// colour maps as sRGB: `SHARED_RIGID_SHADER`'s diffuse, damage, burn, specular colour, gloss, detail and decal diffuse samplers).
 ///
 /// # Errors
 ///

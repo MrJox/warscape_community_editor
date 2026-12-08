@@ -7,8 +7,9 @@
 //!   char rises from 0.3 to 1.
 //! - Then the burnt building: char 1, the aftermath's smoke going on, until the preview is stopped.
 //!
-//! ASSUMPTION: stage two follows stage one at once (the engine starts its second timer on an event that was not traced; the screenshots
-//! of a burnt longhouse fit "the fire went out"), and the collapse effects play at its start. The engine's `burning_entity_pre_smoke` (for
+//! Stage two follows stage one at once here. The engine's second timer is the time since the burning piece was destroyed
+//! (`BUILDING_PIECE_PROXY::m_destroyed_duration`, Linux `BUILDING_DISPLAY::build_fire_render_data`): a piece that stands keeps 0.3.
+//! ASSUMPTION: the collapse effects play at its start. The engine's `burning_entity_pre_smoke` (for
 //! entities whose virtual says so) and `burning_entity_small` set (entity type 0xb) are not played: which buildings take them is not known.
 
 use std::collections::HashMap;

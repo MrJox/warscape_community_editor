@@ -3,9 +3,10 @@
 //! The engine's variation (`VARIANT_MESH_VARIATION`, `VARIANT_MESH_PART`, `VARIANT_MESH_PART_SLOT`): per slot a roll against its `probability`,
 //! then one alternative; a `VARIANT_MESH_REFERENCE` stands for the file it names. The picks here use the editor's own generator: the same seed
 //! gives the same soldier in the editor, not the soldier the game would pick. Each node draws from a generator of its own (the seed and its
-//! place in the tree), so [`Pins`] that force one slot leave the others as they were. **ASSUMPTION** (by their names and values, not traced): the
-//! probability is how often a slot is filled, every alternative is as likely (the files weight one by listing it again), `maskN` is the faction
-//! colour the mask's channel N takes, and a tint applies to the mask's first channel, varied by its `random_range` from soldier to soldier.
+//! place in the tree), so [`Pins`] that force one slot leave the others as they were. The game (Linux `VARIANT_MESH_PART_SLOT::generate_variation`):
+//! the probability is how often a slot is filled, and the alternatives are equally likely (the files weight one by listing it again) but only the
+//! first 1 / 4 / 5 of them by unit quality (low / medium and high / ultra, `variant_max_variations`); here every alternative. **ASSUMPTION** (not
+//! traced): `maskN` is the faction colour the mask's channel N takes, and a tint applies to the mask's first channel.
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -14,6 +15,9 @@ use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_formats::variant_mesh::{Alternative, NodePath, Slot, VariantMesh, VariantMeshFile, texture_array};
 use wce_vfs::normalize;
+
+/// The children a slot picks among: the game's `variant_max_variations` tweaker (5), its ultra unit quality.
+const VARIANT_MAX_VARIATIONS: usize = 5;
 
 /// The bytes of an in-pack file; `None` when it isn't there.
 pub type Reader<'a> = dyn Fn(&str) -> Option<Vec<u8>> + 'a;
@@ -259,8 +263,8 @@ impl Assembler<'_> {
             return;
         }
 
-        // A ship's list of points: a part on each, picked each time. **ASSUMPTION**: `use_different_attach_point_parts` (on every such slot of
-        // Attila's ships) asks for that.
+        // A ship's list of points: a part on each, picked each time, as `use_different_attach_point_parts` (on every such slot of Attila's ships)
+        // asks (the game's `generate_variation`: at the high variation quality; otherwise one pick serves every point).
         if self.ship
             && let Some(points) = slot.attach_point.as_deref().filter(|a| a.contains(','))
         {
@@ -275,9 +279,15 @@ impl Assembler<'_> {
         }
 
         // The roll and the pick are drawn whatever a pin says, so a pin changes nothing else.
+        // The game (`VARIANT_MESH_PART_SLOT::generate_variation`) picks among the first `variant_max_variations` (5, the ultra unit
+        // quality; 4 on medium and high, 1 on low) children, its `VARIANT_MESH`es before its `VARIANT_MESH_REFERENCE`s.
+        let order: Vec<usize> = (0..slot.alternatives.len())
+            .filter(|&k| matches!(slot.alternatives[k], Alternative::Mesh(_)))
+            .chain((0..slot.alternatives.len()).filter(|&k| matches!(slot.alternatives[k], Alternative::Reference { .. })))
+            .collect();
         let mut rng = Rng(key(self.seed, at.key));
         let roll = rng.unit();
-        let mut pick = rng.below(slot.alternatives.len());
+        let mut pick = order[rng.below(order.len().min(VARIANT_MAX_VARIATIONS))];
         // Above the focus file, the way to it.
         let towards = if self.pins.show_focus && at.path.is_none() {
             (0..slot.alternatives.len()).find(|&k| match &slot.alternatives[k] {
@@ -328,20 +338,17 @@ impl Assembler<'_> {
             let decal_pick = at.pin(&self.pins.decals).copied().unwrap_or(decal_pick);
             let tint_pick = rng.below(mesh.tints.len());
             let tint = mesh.tints.get(at.pin(&self.pins.tints).copied().unwrap_or(tint_pick));
-            // Each soldier's tint off the mesh's by its random range: brighter or darker, a little warmer or cooler. **ASSUMPTION**: the
-            // engine's use of `random_range` isn't traced; the soldiers of a unit differ by it (1.0 on the shields' wood of Attila's units).
+            // Each soldier's tint off the mesh's by its random range, a percentage of brightness (`VARIANT_MESH_PART_SLOT::generate_variation`):
+            // rgb times `1 + random_range / 100 * (2u - 1)`, no hue change, no clamp (1.0 on the shields' wood of Attila's units: +-1 %).
             let shade = rng.unit().mul_add(2.0, -1.0);
-            let hue: [f32; 3] = std::array::from_fn(|_| rng.unit().mul_add(2.0, -1.0));
             self.out.parts.push(AssembledPart {
                 model: model.clone(),
                 decal_diffuse: decal(self.read, mesh.decal_diffuse.as_deref(), decal_pick),
                 decal_normal: decal(self.read, mesh.decal_normal.as_deref(), decal_pick),
                 masks: std::array::from_fn(|i| mesh.masks[i].filter(|m| *m < 3).unwrap_or(i as u8)),
                 tint: tint.map_or([0.0; 4], |t| {
-                    let r = t.random_range.clamp(0.0, 1.0);
-                    let c = [t.red, t.green, t.blue].map(|v| v * (1.0 + 0.3 * r * shade));
-                    let c: [f32; 3] = std::array::from_fn(|i| (c[i] * (1.0 + 0.1 * r * hue[i])).clamp(0.0, 1.0));
-                    [c[0], c[1], c[2], 1.0]
+                    let m = 1.0 + t.random_range / 100.0 * shade;
+                    [t.red * m, t.green * m, t.blue * m, 1.0]
                 }),
                 attach: attach.clone(),
                 node: at.path.clone(),

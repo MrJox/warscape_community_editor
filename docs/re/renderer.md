@@ -6,11 +6,11 @@ Status legend: **verified** (disassembly of the shader and/or empire.retail.dll)
 
 | # | Pass | Game shader(s) | Notes |
 | --- | --- | --- | --- |
-| 1 | Sky cubemap | `skydome.hlsl` vs30_main + ps30_skygen | verified: engine renders the sky into a cubemap ("EnvMapGen", fn 0x18e00e0). 256² RGBA16F here (size: assumption) |
+| 1 | Sky cubemap | `skydome.hlsl` vs30_main + ps30_skygen | the game fills its sky cube on the CPU (`SKY_DOME::generate_sky` -> `SKYBOX_GENERATOR::FillFace`; ps30_skygen is the `main_hardware` technique, used only with `SKY_DOME_MESH::m_use_hardware_sky`, which `SKY_DOME::options_setup` clears); 1024² (512² at sky level 0), R11G11B10F with HDR (`SKY_DOME::options_setup`). The EnvMapGen cube (fn 0x18e00e0, `SKY_DOME::bake_env_map`) is a separate 256² one |
 | 2 | G-buffer | `rigidcommon.hlsl` vs30_main + `rigidstandard.hlsl` ps30_gbuffer / _alpha_test | 5 targets, layout below |
 | 3 | Sky (forward) | `skydome.hlsl` ps30_main | samples the sky cube; below-horizon directions clamp to the horizon |
 | 4 | Directional light | `directionallight.hlsl` ps30_slm_highdef (shadows_hardware_gather_5_0, sm_5_0) | full-screen, stencil = geometry. Ambient cube + env. specular + sun |
-| 4b | Fog | `battlefog.hlsl` ps30_main | over geometry (stencil), alpha-blended (assumption); sky cube + sun-lit fog colour |
+| 4b | Fog | `battlefog.hlsl` ps30_main | SRC_ALPHA / INV_SRC_ALPHA, rgb writes only, no depth or stencil test (`BATTLE_FOG_SHADER::BATTLE_FOG_SHADER`); the editor limits it to geometry (stencil 1); sky cube + sun-lit fog colour |
 | 5 | Luma stats | `hdr_tone_mapper.hlsl` downsample_image_store_luma, hdr_luma_to_quarter_size_luma_stats, downsample_quarter_size_luma_stats | the "quarter" image, a fixed 256 x 256 (rgb + luma), then a min/max/avg pyramid halving to 1x1 |
 | 6 | Exposure | determine_black_and_white_points | 1x1 ping-pong; `prev + (target-prev)*(1-speed)^(30*dt)`; read back (4-frame ring) into `constant_tone_mapping_buffer` |
 | 7 | Bloom | high_pass_luminance_cutoff, blur_x, blur_y | 256 x 256, 11-tap |
@@ -24,15 +24,20 @@ specular pass, terrain and grass.
 
 | RT | Content | Format |
 | --- | --- | --- |
-| 0 `gbuffer_channel_1` | normal / max(abs) * 0.5 + 0.5, .w gloss | RGBA8 (assumption) |
-| 1 `gbuffer_channel_2` | sqrt(albedo), .w mask | RGBA8 (assumption) |
+| 0 `gbuffer_channel_1` | normal / max(abs) * 0.5 + 0.5, .w gloss | A8R8G8B8 |
+| 1 `gbuffer_channel_2` | sqrt(albedo), .w mask | A8R8G8B8 |
 | 2 `gbuffer_channel_3` | specular colour, .w material id / 255 | RGBA8 |
-| 3 `gbuffer_channel_4` | z / w, cleared to 1 (the game reads its depth buffer here: "G-buffer channel 4" below) | R32F (assumption) |
-| 4 | per-instance value (rigidcommon VS t0 lookup) | R32F (assumption) |
+| 3 `gbuffer_channel_4` | z / w, cleared to 1 (the game reads its depth buffer here: "G-buffer channel 4" below) | R32F here; the game's is its R24G8 depth buffer (R32F "GBUFFER R32F DEPTH RT" only without a readable depth buffer) |
+| 4 | per-instance value (rigidcommon VS t0 lookup) | R32_UINT here; the game binds no fifth target |
 
 Render target formats, verified later (2026-10-08, the dumps): G-buffer A8R8G8B8 and R32F, HDR A16B16G16R16F, SSAO R16F.
+`GBUFFER_VIEW::options_setup`: three colour targets A8R8G8B8 (else R8G8B8A8), then the depth (R24G8_TYPELESS / D24S8 with
+`gbuffer_enable_readable_depth_buffer`).
 
-Colour textures (diffuse, specular) are sampled through sRGB views (assumption: the sqrt/square packing only makes sense for linear albedo).
+Colour textures are sampled through sRGB views: `SHARED_RIGID_SHADER::SHARED_RIGID_SHADER` gives `m_SRGBTexture` to the samplers
+of `s_diffuse_map`, `s_diffuse_damage_map`, `s_diffuse_burn_map`, `s_specular_colour_map`, `s_gloss_map`, `s_detail_map`,
+`s_decal_diffuse` (and `s_texel_density_map`); normal, mask, ambient, dirt and the rest are linear. The projected decals load their
+diffuse with `TF_SRGB`.
 
 ## Vertex/instance input (rigidcommon vs30_main), verified
 
@@ -46,12 +51,12 @@ Matrices: clip.i = dot(pos, row i) — row-major upload, column-vector maths.
 | --- | --- | --- |
 | `skydome_PS` colours | **verified** (3 dumps): fn 0x18e3700 computes pow 2.2 * scale * min(L, 5) * 5000 / 1200 into the sky node, fn 0x1923b50 copies it. L = LIGHTING `cubemap_sun_colour_scale`, or `sun_colour_scale` when that is 0 (fn 0x17594b0 on the lighting block at scene+0x1d64: +0x34 sun_colour_scale, +0xc0 cubemap_sun_colour_scale). 5000 = engine float var (dll+0x2a37730)+0x48 = 25000 * 0.2 when dll global +0x71658 > 0 (HDR), else 1 |
 | `lighting_VS_PS.sun_direction/sun_colour` | verified: `set_sun(dir, colour)` normalises dir, copies colour (fn 0x178a230); callers not yet traced |
-| sun azimuth/elevation convention | **assumption** (azimuth from +Z towards +X) |
+| sun azimuth/elevation convention | **verified** (`SCENE::LIGHTING::get_light_direction_vector`, `EULER_ANGLE::direction_vector`): degrees; to the sun (cos el sin az, sin el, cos el cos az), azimuth from +Z towards +X; the light direction is its negation |
 | ambient cube (custom) | **verified** (rain + snow dumps): pow 2.2 * ambient_cube_hdr_scaler, no ambient_scale; lr = (left, right), tb = (top, bottom), fb = (front, back) |
 | `luma_stats_buffer` | verified by names: absolute/max black, min/absolute white 1:1 from HDR |
-| `colour_matrix` | **verified** fn 0x172c100: Overlay * Hue * Saturation(Haeberli 0.3086/0.6094/0.0820) * Contrast(pivot 0.5) * Brightness(x engine factor [this+0xe0]); hue rotation sign layout assumption |
+| `colour_matrix` | **verified** fn 0x172c100: Overlay * Hue * Saturation(Haeberli 0.3086/0.6094/0.0820) * Contrast(pivot 0.5) * Brightness(x engine factor [this+0xe0]); hue rows (t+c, t+q, t-q), (t-q, t+c, t+q), (t+q, t-q, t+c), q = sin / sqrt 3, copied to `colour_matrix` untransposed (`HDR_TO_FRAME_VIEW::build_colour_matrix`, `begin_render_hdr_to_frame`) |
 | S-curve LUT | **verified** 256x1 RGBA16F: per channel the cubic Bezier (0,0), (1/3, low_tones_bias_c), (2/3, high_tones_bias_c), (1,1), 5120 samples binned to the nearest texel (fn 0x174a780, upload fn 0x17940b0, biases from the HDR block in fn 0x17284a0). lock_rgb_relative_tones only links channels in the engine debug panel |
-| colorimetry gamma | assumption 2.2 (graphics option) |
+| colorimetry gamma | assumption 2.2 (graphics option: `WS_ENGINE_IMP::m_gamma_correction_setting`, `gfx_gamma_setting`; the writer of `colorimetry_VS_PS.g_gamma_output` was not found) |
 | **HDR light scale** | **verified** (dumps, "Point lights" below): with `g_hdr_on` the lighting and fog shaders multiply light colours by 0.004 (1/250); ambient by 360*0.004. The engine's `sun_colour` is linear(colour) * scale * 5000 (`MAX_HDR_SUN_COLOUR_SCALE` 25000 * 0.2) |
 
 ## Building mesh materials (2026-10-18)
@@ -68,7 +73,9 @@ ShipAmbientmap 530 (all drawn before), and:
   are turned about y by the angle in the material's `uk_4` (1.2217 rad = 70 degrees for eastern_agora_2storey_building_01). Corners: 0..3
   the top face (0 -> 3 along x, 0 -> 1 along z), 4..7 below them (all 176). Drawn by the decal pass (rigidprojecteddecal `ps30_diffuse`) at
   the building's world matrix times the box, opaque, not tiled. The game registers `main` (pass 2) and `main_bugged` (pass 8, `ps30_diffuse_bugged`:
-  the box axes not normalised) techniques; which one a model decal takes was not traced. The decal also covers what is next to the ruin
+  the box axes not normalised) techniques; a ProjectedDecalV2 / V3 mesh takes `main` (`RIGID_PROJECTED_DECAL_MESH`'s second
+  constructor sets `m_self_scale`, which `technique_type` maps to TT_MAIN), a ProjectedDecal (67) mesh `main_bugged` (TT_MAIN_ALT).
+  The decal also covers what is next to the ruin
   inside its box (a neighbour's roof), as the shader only fades by how much a surface faces the box's y axis.
 - **Uk54 / Uk56 / Uk57** (7 models: `carthage_cothon_ring_v6`, `greek_agora_*`, `greek_statue_*`): the same geometry four times, no
   textures, a `texture_directory` that is not in the packs, and `filters` `Dry=On` / `Snow=On` (54), `Burning=On` (56), `Rain=On` (57)
@@ -175,8 +182,9 @@ Rebuilt from the DLL plus the live objects in the memory dump (`wce_scene` `clou
 - sprite fn 0x18d82a0 stores the instance data cloud_plane.hlsl reads (TEXCOORD1..5), checked on 741 live sprites.
 - Dome constants per plane type (dump): near radius 608000 / centre -592800 / jitter 0.5 / atlas 2x2;
   far 972800 / -912000 / 0 / 1x2. Cell angle = 2*acos(-centre/radius)/grid_size (both planes).
-- PS constants (dump): transmitted/reflected raw, shadow colour pow 2.2, horizon_alpha_start 0.7 -> 0.97 (assumed 1-(1-x)/10).
-Open: drift with cloud_velocity (update body not decoded), g_wind_alignment, blend state (assumed alpha).
+- PS constants (dump): transmitted/reflected raw, shadow colour pow 2.2, horizon_alpha_start / end = x * 0.1 + 0.9
+  (`CLOUD_PLANE_MESH::set_fx_mesh_parameters`). `g_wind_alignment` = atan2(wind.y, wind.x) of the weather node's wind (same function);
+  blend SRC_ALPHA / INV_SRC_ALPHA, depth test without writes (`CLOUD_PLANE_SHADER::CLOUD_PLANE_SHADER`). Drift: below (2026-10-28).
 
 ## Open-item investigation (2026-10-07, second pass)
 
@@ -234,8 +242,10 @@ Disp8 note: fields below 0x80 are encoded as one byte, so `multi_disp.py`/`disp_
 - Textures (fn 0x116dd4e0): lense_flare_1 = commontextures/green_dot_flare.dds, 2 = streaks_flare.dds, 3 = rays_flare.dds.
 - Constants (fn 0x1172b1b0): sun_position = camera + to_sun * 7600 (checked in two dumps), sun_flare = SUN_MESH
   sun_flare (loader fn 0x118dd040 clamps 0..1), time = battle clock, half_texel_offset = 0.5 / size, vignette_strength 1.
-- sun_occlusion: read from the sun node (vfunc +0x80, not decoded). Editor: visible fraction of the sun disc from two
-  occlusion queries (ASSUMPTION; matches 0 with the sun off screen in the dry dump).
+- sun_occlusion (`SKY_DOME::get_sun_occlusion`, `SUN_MESH::start_pass`): one occlusion query's visible pixels over the sun quad's
+  projected area (size * sun_scale at the sun's view depth, w * h / 4 of its projected extents, at least 1), clamped 0..1; 0 when
+  the sun is behind the camera. Editor: visible fraction of the sun disc from two occlusion queries (both clipped by the screen,
+  unlike the game's area).
 
 ## Depth of field (2026-10-08)
 
@@ -268,7 +278,7 @@ Dry dump comparison (game computed cube = cbuffer / ambient_scale 0.8):
 | -z | 2.69 3.06 3.19 | 2.68 3.51 3.53 | 4.74 4.97 3.87 | |
 
 So the game skips the sun disc. Clouds are needed for the top face but the editor's clouds add about twice the game's
-amount (the dump's cloud layout is random and unknown; horizon_alpha_start's remap is still an assumption). Open.
+amount (the dump's cloud layout is random and unknown; horizon_alpha_start's remap is verified, above). Open.
 
 Follow-up (2026-10-08): the dry dump's own 743 cloud sprites (extracted from memory, loaded with an environment variable of the C++
 editor, since removed) give the same editor cube (+y 7.19 7.13 6.14) as the editor's random field, so the gap is not the cloud layout.
@@ -463,10 +473,11 @@ the game's `..._full_res_ms`, and `reflections_blur.hlsl` `blur_x` / `blur_y_ful
 - **The gloss maps are sampled sRGB** (found on the way): the game's G-buffer holds the rigid materials' gloss map linearised (roof
   channel 1 .w 0.0078 and channel 2 .w 0.0235 where the editor had 0.094 and 0.157, their sRGB decodes 0.009 and 0.021). The editor
   read them linear: glossiness and the reflection weight 5 to 10 x too high (with this pass, white roofs). Fixed (`model_cache.rs`).
-- ASSUMPTIONS: the march reads the light buffer (the low-settings capture bound a placeholder there: screen-space reflections off);
+- The march reads the light buffer (`DEFERRED_ENVIRONMENT_SPECULAR_VIEW::draw`: the light view's target 0), the jitter is
+  `CommonTextures/jitter3.dds` (`options_setup`), the stencil the G-buffer's depth target. ASSUMPTIONS:
   `s_terrain` is a constant ground colour (0.49, 0.43, 0.30), the average of the map's far diffuse at Rome (the editor builds no far
   diffuse); the stencil is a texture of 1s (the editor's depth has no stencil; the sky's specular colour is 0, so it adds nothing there);
-  the jitter is the SSAO's (256 x 256, the pass reads its first 64 x 64).
+  the editor's jitter is the SSAO's (256 x 256, the pass reads its first 64 x 64), not the game's file.
 
 ### The cube at max settings (2026-10-30, memory dump)
 
@@ -513,8 +524,8 @@ the wind. The river, which reflects the cube, is the game's dark slate now. The 
 - The editor draws with the `_bugged` pair (`ps30_parallax_bugged` for the parallax decals) and TEd's signed scale. The first coast fix
   took the scale's magnitudes with the plain shader, which put the beach the right way up but left turned non-square decals sheared;
   it was undone. Decals inside models (ruins' rubble, ProjectedDecalV2) have their box's z turned over so they keep the orientation they
-  had. ASSUMPTION: which technique the engine picks per decal was not traced; the `_bugged` one is the one that maps the boxes the game's
-  files give exactly.
+  had. The game draws ProjectedDecal (67) meshes, every kit decal model, with `main_bugged`, and ProjectedDecalV2 / V3 meshes with
+  `main` (`RIGID_PROJECTED_DECAL_MESH::technique_type`, `m_self_scale`): the editor's model decals differ there.
 
 ## G-buffer channel 4 (2026-10-31, RenderDoc)
 
@@ -569,8 +580,8 @@ the wind. The river, which reflects the cube, is the game's dark slate now. The 
     history, events 448), and the pixel shader's own test (the pixel's world position from the depth copy taken after the buildings,
     event 425, against the half sizes) limits x and z only: y's bound is scale.y squared / 2 against 0.75 y, never reached.
   - So decals paint what lies within about 0.375 m of the ground under them, buildings included (a doorstep, a low deck, a plinth), and
-    nothing higher. Not traced: where 0.75 and the origin's height come from (a constant, or fitted to the terrain under the footprint;
-    this tile is flat), and whether TEd's house roof (painted in TEd) means TEd builds its boxes from `scale.y` while the game does not.
+    nothing higher. 0.75 and the origin's height come from the refit below (0.25 under + 0.5 over the flat ground). Not traced: whether
+    TEd's house roof (painted in TEd) means TEd builds its boxes from `scale.y` while the game does not.
   - The editor keeps its rule (decals on the ground and TerrainBlend meshes only, boxes from `scale.y`) until that is traced: marking
     buildings with boxes from `scale.y` smears road and camp decals over tents and walls (2026-10-31), which the game does not.
 - **Traced (2026-11-16, empire.retail.dll): the game refits battle prop decals to the terrain.** Three tweakables (static initialisers at
@@ -763,7 +774,7 @@ The resolve (`ps30_terrain_to_gbuffer_ss`) blends from the tiles' ground to a ma
   (0.05..1) when `g_shroud_enabled`.
 - The overlay camera (fn 0x11729930, `overlay_camera_push` 0.7): the view's rotation and fov moved back horizontally by
   d = 0.7 x 8 x |(ray_xz . forward_xz) / ray_y|, the ray from the eye to the near plane's bottom middle; near + d, far - d (the 8 fitted
-  from five captures, its writer not traced).
+  from five captures: `TERRAIN_OVERLAY_VIEW`'s `m_min_height` 0 and `m_max_height` 8, set in its constructor; `begin_render`).
 - Lakes: the tiles' water planes through `waterplane.hlsl` `vs30_water_campaign_lake` / `ps30_campaign_lake`.
 
 ### Shadows (V)

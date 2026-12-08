@@ -87,6 +87,7 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 
 | Plan | Covers | State |
 |---|---|---|
+| [re_audit_followups.md](docs/plans/re_audit_followups.md) | code changes from the RE assumption audit (Linux build) | audit and contained fixes done 2026-12-08; renderer, unit, tile and campaign items open |
 | [editor_todo.md](docs/plans/editor_todo.md) | editor-wide ideas | siege AI problems on save, Rome 2 ship checks, piers, the shared scene (to discuss) |
 | [ux_todo.md](docs/plans/ux_todo.md) | small UX items | where the display toggles go, weather chips, map Save as, draggable, tooltips |
 | [autosave.md](docs/plans/autosave.md) | autosave and recovery | built 2026-11-14; prefab stages and an interactive try |
@@ -109,6 +110,12 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 - **Fixes to port to rpfm_lib** (a pass later, user 2026-11-06; until then the editor works around them):
   - `rigidmodel`: a `Weighted` vertex's second weight. rpfm reads byte 3, unused and always 0; the shaders use `1 - w` of byte 2. Reads only:
     the bytes round-trip. Worked around by `wce_render::anim_pose::vertex_weights`.
+  - `building technical` (v13) field names, from the Linux build (docs/re/platforms_and_bridges.md, buildings.md):
+    `Platform.flag_1/2/3` `no_teleport`, `is_ground`, `disabled`; `Collision3d.uk_1/uk_2` `matrix_index`, `parent_index`;
+    `CollisionTriangle.padding` / `zero_4` `used` / `type`; `Destruct.uk_2` `hit_points_threshold`, `bounding_box` `extents`;
+    `SoftCollisions.uk_1` `matrix_node_index`, `point_1` radius and height; `FileRef.uk_1` `matrix_node_index`; `EFLine.parent_index`
+    `platform_id`; `action_vfx` / `action_vfx_attachments` `incendiary_points`, `action_vfx_triangles` / `bin_data_2` `influence_map`.
+    Also check `docking_points` / `docking_lines` (docs/plans/re_audit_followups.md).
   - `anim`: only the header is decoded; `wce_formats::anim` reads versions 4 and 5 whole, and the bones without a track take the skeleton's
     pose. Also `anim_meta`, the variant mesh parser and the fragments, if they should live there.
 - **After the final baseline, not before** (user 2026-11-07: accuracy to the game first, improvements on top of it once everything important renders properly):

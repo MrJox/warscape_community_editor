@@ -226,9 +226,18 @@ fn compare(ship: &ShipLogic, x: &Xml, root: usize) -> Vec<String> {
         }
     }
 
-    for section in ["cannons", "ef_artillery_info"] {
-        if x.child(root, section).is_some_and(|s| !x.0.elements()[s].children.is_empty()) {
-            fail(section, "the XML has entries; the table's layout for them is unknown".to_owned());
+    if x.child(root, "cannons").is_some_and(|s| !x.0.elements()[s].children.is_empty()) {
+        fail("cannons", "the XML has entries; the table's layout for them is unknown".to_owned());
+    }
+
+    let emitters = x.all(root, "emitters", "emitter");
+    if emitters.len() != ship.emitters.len() {
+        fail("emitters", format!("{} in the table, {} in the XML", ship.emitters.len(), emitters.len()));
+    }
+    for (m, &e) in ship.emitters.iter().zip(&emitters) {
+        let same = m.name == x.text(e, "name") && m.effect == x.text(e, "effect") && close(&m.position, &x.point(e), TOLERANCE);
+        if !same || m.kind != models_naval::custom_position_kind_of(&m.name) {
+            fail("emitters", format!("{} differs", m.name));
         }
     }
 

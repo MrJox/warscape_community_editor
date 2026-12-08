@@ -732,7 +732,7 @@ fn models_naval() -> ModelsNaval {
                 plane: [0.0, 1.0, 0.0, -1.8],
             }],
         }],
-        pipes: vec![Pipe { id: 31, unknown: 2, start_deck_piece: -1, end_deck_piece: 12, points: vec![[1.0; 3], [2.0; 3], [3.0; 3]] }],
+        pipes: vec![Pipe { id: 31, data_type: 2, start_deck_piece: -1, end_deck_piece: 12, points: vec![[1.0; 3], [2.0; 3], [3.0; 3]] }],
         damage_parts: vec![DamagePart { name: "bow_01".into(), states: vec!["battle_sail".into()], panels: vec![vec![[1.0; 3]; 3]] }],
         collision: vec![CollisionFace { name: "c".into(), index: 1, vertices: [[0.0; 3], [1.0; 3], [2.0; 3]] }],
         ef_lines: vec![EfLine { name: "EFLine001".into(), purpose: 23, ends: [[0.0; 3], [1.0; 3]], direction: [-1.0, 0.0, 0.0] }],
@@ -741,6 +741,7 @@ fn models_naval() -> ModelsNaval {
             kind: 8,
             placements: vec![PosAndDir { position: [4.5, 1.3, -7.4], direction: [0.0, 1.0, 0.0] }],
         }],
+        emitters: vec![],
     };
 
     let mut other = ship.clone();

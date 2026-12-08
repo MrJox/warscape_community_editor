@@ -35,7 +35,9 @@ Every other type (the deprecated ones, the siege graph's) is dropped here. The f
   if **every** segment is inside it; the others (20 river edge among them) if **any** segment is (`FUN_101dfa30` with the tests
   `FUN_101c1c90` / `FUN_101c1ae0`).
 
-So a crossing or cover line that pokes out of the playable area is thrown away; a river edge only needs one segment inside.
+A segment counts as inside when any part of it is (Linux: `LINE_2::intersects(AABB_2)`, a clip test, in
+`AI_HINT_DATA_PROVIDER::load_data`). So a crossing or cover line with a segment wholly outside the playable area is thrown away; a
+river edge only needs one segment touching it.
 
 ## Who reads the river lists
 
@@ -44,8 +46,12 @@ own virtual methods, functions near its constructor and its add method (`FUN_102
 
 - **`AIH_BRIDGE_CROSSING` (+0x44) and `AIH_COVER_LINE` (+0x5c): only the AI debug overlay.** `FUN_105efdf0` draws the store's lists, one
   toggle per group of the debug menu built by `FUN_105be570` ("Battle AI Debug Display/Display Hint Lines/..."); *River or Limes
-  Battle* (debug +0x88) draws +0x50, +0x44 and +0x5c. Nothing else in the dll reads either list. In Attila they look like leftovers:
-  the AI does not use them.
+  Battle* (debug +0x88) draws +0x50, +0x44 and +0x5c. Nothing else in the dll reads either list.
+- **But the battle AI reads the hints from the map itself** (Linux build, 2026-12-08, [battle_ai.md](battle_ai.md), "The terrain
+  analyser"): `TA_ANALYSER_AI_HINTS::analyse` makes a `TA_FEATURE_RIVER_CROSSING` per `AIH_BRIDGE_CROSSING`, gives each river edge's
+  points to the battle's `RIVER_FEATURE` (`add_river_edge_spline`) and each cover line's first segment to `add_cover_line`. The battle
+  plans `GBP_RIVER_DEFENCE` / `GBP_RIVER_ASSAULT` (`AI_BATTLE_GTA::determine_river_crossing_locations`) build their crossings from the
+  crossing features (`RIVER_FEATURE::generate_crossing_layout`). So none of the three is a leftover.
 - **`AIH_RIVER_EDGE` (+0x50): two readers, both ambience, not AI.**
   - The battle audio's water grid (built by `FUN_10260ce0`, called from `FUN_10241140`): the job `FUN_1024f710` sets a flag on every
     grid cell whose water is above the ground (`FUN_103e0b90`): **8 if the battlefield has at least one river edge, 4 if it has none**.
@@ -56,16 +62,17 @@ own virtual methods, functions near its constructor and its add method (`FUN_102
   - `FUN_102ee710` (run once by `FUN_10320470`, which then updates every 20 ticks): one field object per river edge (and per fort
     perimeter, and per item of `world+0x2418` with its +0x3d flag), vtable 0x11b222c4: the nearest point on the line within a radius
     200, a force falling off as 1 - (d / 200)^3, strength 3, and random points near the line. It sits with the ambient fauna code
-    (`battle_flock_startled` 0x10314650, `battle_whale_spout` 0x10320560): ASSUMPTION (not traced to the caller) that these are the
-    ambient wildlife's places and steering fields.
+    (`battle_flock_startled` 0x10314650, `battle_whale_spout` 0x10320560). Confirmed in the Linux build: they are the fauna's
+    attractors (`FAUNA_MANAGER::create_static_attractors`, a `FAUNA_ATTRACTOR_SPLINE` per river edge, radii 200 / 200), read by
+    `FAUNA_MANAGER::generate_attraction_vector` for `FAUNA_CONTROLLER_BIRD::add_flying_waypoint`: they steer the ambient birds.
 
 ## Battle types
 
 - Custom battle types (`FUN_113049d0` / `FUN_1158f750`, the `battle_types` table): 5 `river_crossing_battle` (*River Crossing Battle*,
   shown in custom battle) and 6 `limes` (*Limes*); campaign battle types (0x11d31f20): `land_bridge` (*Bridge Battle*).
 - The AI's task types (0x11d28e60) have six crossing tasks: 16 `defend_crossing`, 17 `block_crossing`, 18 `assault_crossing`, 19
-  `outflank_crossing`, 20 `seize_crossing`, 21 `dtt_move_between_crossings`. Since no AI code reads the crossing or cover hints, these
-  tasks must find their crossings another way (the pathfinder's bridges and shallow water?): **not traced**.
+  `outflank_crossing`, 20 `seize_crossing`, 21 `dtt_move_between_crossings`. The battle AI's river plans take their crossings from the
+  crossing hints (above); whether these tasks use them is **not traced**.
 - `battle_bridge_subculture_jcts` (subculture -> `simple_bridge` / `refined_bridge` building keys) is empty in vanilla Attila and in TDD.
 
 ## How the AI finds crossings (2026-11-25, partial)
@@ -87,8 +94,9 @@ constant, tiny type getters. The task names table is read only by the task log d
 Correction to a first reading: `FUN_10632440` and `FUN_10253f00` switch on the **building category** (`**(row + 0x10)`: 3 bridge,
 0x14 fort wall, 0x16 ground platform ...), not on the task type.
 
-So: the AI does not find crossings through hints; whether its crossing tasks run at all in Attila, and if so from what (the
-pathfinder's graph over bridges and shallow water is the likely source), is open. Next: an in-game look (a custom *River Crossing
+So, as read in the Windows dll: no task code reads the store's hints. The Linux build shows the other path (above): the battle plans'
+river crossings come from the `AIH_BRIDGE_CROSSING` hints through the terrain analyser. Whether the crossing **tasks** (16..21) run,
+and what picks `GBP_RIVER_*`, is open. Next: an in-game look (a custom *River Crossing
 Battle* on a tile with a bridge and a ford, with the debug overlay), or the pathfinder's ground type reads.
 
 ## The AI debug overlay cannot be turned on in retail (2026-11-25)
@@ -129,14 +137,15 @@ on `river_crossing/2x2_riv_bl_lt_road_lb_rt` showed nothing. The chain runs: the
 
 ## What it means for the editor
 
-- `AIH_BRIDGE_CROSSING` and `AIH_COVER_LINE` change nothing in Attila's battles (as read here). Writing them is harmless and keeps the
-  kit's layout, which may matter to Rome 2 or Thrones of Britannia (not checked: their dlls are other builds).
-- `AIH_RIVER_EDGE` matters for the sound: a map with rivers but no river edge gets the still-water ambience. The editor's rivers already
+- `AIH_BRIDGE_CROSSING` and `AIH_COVER_LINE` feed the battle AI's river plans (Linux build, above): a river map should carry them as
+  the kit's tiles do (Rome 2 and Thrones of Britannia not checked: their dlls are other builds).
+- `AIH_RIVER_EDGE` matters for the sound, the birds and the AI's `RIVER_FEATURE`: a map with rivers but no river edge gets the
+  still-water ambience. The editor's rivers already
   export their edges (docs/plans/rivers.md).
 
 ## Not traced
 
 - Whether the crossing tasks run (above), and how a `land_bridge` / `river_crossing_battle` picks its map and deployment.
 - How deep / shallow water ground types limit movement.
-- What flag 4 against 8 changes in each sound (the four `FUN_104d5800` queries' masks), and the field objects' consumer.
+- What flag 4 against 8 changes in each sound (the four `FUN_104d5800` queries' masks).
 - Whether Rome 2 and Thrones of Britannia read the crossing and cover lists.

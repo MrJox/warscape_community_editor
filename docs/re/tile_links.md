@@ -10,7 +10,8 @@ The links of a tile live in its database entry (`TILE_LINK_TARGETS` / `TILE_LINK
 - The river splines' end points lie on the target cells (osgiliath: both ends).
 
 - **`base_x / base_y`** (2026-10-28, a reading of the code, not checked in game): `TILE_LINK::base_point`. The game's fill never reads it
-  (`docs/re/battle_maps.md`, "The fit"); the export's link blend does (ToolDataBuilderDll `FUN_10015610`, called from the blend
+  (`docs/re/battle_maps.md`, "The fit"; the Linux game has only `WARSCAPE::TILE_DATABASE::TILE_LINK::set_base_point`, no getter); the
+  export's link blend does (ToolDataBuilderDll `FUN_10015610`, called from the blend
   `FUN_10015fd0`): for each rotation the link set's linking tile may take (`_settings.xml` `TILE_SET linking_tile`: 1 x 1 tiles,
   `river\1x1_blend`, `roads\1x1_straight`, `sea\1x1`...), it turns the base point in the linking tile's space
   (`rotate_in_tile_space`) and adds the link's point inverted: the cell of this tile, next to the link, where that linking tile's terrain is

@@ -88,7 +88,8 @@ pub struct Slot {
     /// A bone without its `bn_` (`weapon_03`), an attachment point of the parent mesh (`crest_centre`), or a list of them (ships).
     pub attach_point: Option<String>,
 
-    /// How likely the slot is filled at all (absent: always; ASSUMPTION, by its name and values, not traced).
+    /// How likely the slot is filled at all (absent: always; the game, Linux `VARIANT_MESH_PART_SLOT::generate_variation`: empty when a draw in
+    /// 0..1 exceeds it; unparsable: 0).
     pub probability: Option<f32>,
     pub alternatives: Vec<Alternative>,
 }
@@ -102,8 +103,9 @@ pub struct VariantMeshFile {
     pub repaired: bool,
 }
 
-fn number(doc: &XmlDoc, element: usize, name: &str) -> f32 {
-    doc.get(element, name).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0)
+/// A `TINT` attribute as the game reads it (`VARIANT_MESH_PART::load_from_definition`): `absent` when missing, 0 when unparsable.
+fn tint_number(doc: &XmlDoc, element: usize, name: &str, absent: f32) -> f32 {
+    doc.get(element, name).map_or(absent, |v| v.trim().parse().unwrap_or(0.0))
 }
 
 fn text(doc: &XmlDoc, element: usize) -> String {
@@ -130,10 +132,10 @@ fn mesh(doc: &XmlDoc, element: usize) -> VariantMesh {
         match doc.elements()[child].name.as_str() {
             "TINT" => out.tints.push(Tint {
                 element: child,
-                red: number(doc, child, "red"),
-                green: number(doc, child, "green"),
-                blue: number(doc, child, "blue"),
-                random_range: number(doc, child, "random_range"),
+                red: tint_number(doc, child, "red", 1.0),
+                green: tint_number(doc, child, "green", 1.0),
+                blue: tint_number(doc, child, "blue", 1.0),
+                random_range: tint_number(doc, child, "random_range", 0.0),
             }),
             "META_DATA" => {
                 out.meta_data.push(text(doc, child));
@@ -164,7 +166,7 @@ fn slot(doc: &XmlDoc, element: usize) -> Slot {
         element,
         name: doc.get(element, "name").unwrap_or_default(),
         attach_point: doc.get(element, "attach_point"),
-        probability: doc.get(element, "probability").and_then(|v| v.trim().parse().ok()),
+        probability: doc.get(element, "probability").map(|v| v.trim().parse().unwrap_or(0.0)),
         alternatives,
     }
 }

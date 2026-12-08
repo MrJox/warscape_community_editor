@@ -5,17 +5,19 @@
 //! - u32 version (2), u32 entry count, then per entry: its kind (u16 length, bytes), u32 entry version, f32 start and end time, for entry
 //!   versions >= 2 a tag (string: `ip_fire`, `capture`, `fire_transition`, `fire`, empty), then by kind ([`grammar`]). Some entries, mostly
 //!   in old clips, have no version word: start, end, no tag, and the fields of the oldest form.
-//! - `EFFECT` (versions 1 to 5) and `BLOOD` (5): the effect (`vfx/<name>.xml`), a string ("true" / "false", not known), the position (3 floats) and
-//!   rotation (quaternion x y z w) in the piece's model space, an i32 bone (-1: none), and for version 3 and from 5 an f32 scale (the
-//!   engine's reader, fn 0x116a8680; the string is a flag, "true" / "false").
+//! - `EFFECT` (versions 1 to 5) and `BLOOD` (5): the effect (`vfx/<name>.xml`), a string ("true" / "false": the engine's `is_tracking`),
+//!   the position (3 floats) and rotation (quaternion x y z w) in the piece's model space, an i32 bone (-1: none), and for version 3 and
+//!   from 5 an f32 scale (the engine's reader, fn 0x116a8680; Linux `META_DATA_EFFECT::read`).
 //! - `VOLUMETRIC_EFFECT` (2): the effect, then 20 floats (the engine's reader, fn 0x116a9c00, reads them as 20 dwords), read here as:
 //!   a position (3) and a rotation (4) (seen: zero, and the identity or all
 //!   zero), the box's centre (3) and size (3) in the piece's model space, the box's rotation (4, the identity in every file seen) and 3
-//!   floats (zero in every file seen). ASSUMPTION: centre and size (the walls' boxes span their pieces: 20 x 18 x 12 m around
-//!   (0, 6.5, 4.3) for a 20 m wall); the engine was not traced.
+//!   floats (zero in every file seen): the engine's `META_DATA_VOLUMETRIC_EFFECT` (Linux) names them `position`, `orientation`,
+//!   `volume_position`, `volume_dimensions`, `volume_orientation`, `emission_position` (the walls' boxes span their pieces: 20 x 18 x 12 m
+//!   around (0, 6.5, 4.3) for a 20 m wall).
 //! - `SOUND_BUILDING` (2): 20 bytes (not read).
 //! - A clip's entries: `RHAND_POSE`, `LHAND_POSE`, `FACE_POSE` (pose number, weight), `WEAPON_RHAND`, `WEAPON_LHAND`, `WEAPON_HIP`, `WEAPON_ON`
-//!   (a number, and from version 3 two floats), `SPLICE` (another clip, its time range and weights, not traced), `PROP`, `ANIMATED_PROP`
+//!   (a number, and from version 3 two floats), `SPLICE` (another clip, its reference clip, the torso, left arm, right arm and legs
+//!   weights, blend in / out, `is_additive`, `is_weapon_pose`, `stretch`: Linux `META_DATA_SPLICE`), `PROP`, `ANIMATED_PROP`
 //!   (a model, a clip, position, rotation, bone, up to two numbers) and the sounds and positions the game logic reads.
 
 use crate::bytes::{ByteReader, format_reader};

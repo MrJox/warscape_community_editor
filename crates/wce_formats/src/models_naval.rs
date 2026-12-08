@@ -6,7 +6,7 @@
 //! logic.xml writes the same points with y and z swapped (z up, y forward): the table's `[x, y, z]` is the XML's `x, z, y`, no sign flips.
 //!
 //! The table decodes byte for byte and [`encode`] writes it back identically; fields whose meaning isn't known keep their raw values, and
-//! the counts that are always zero in the games (cannons, the trailing list) fail the decode when they aren't.
+//! the cannon count, always zero in the games, fails the decode when it isn't.
 
 use crate::bytes::{ByteReader, format_reader};
 
@@ -53,6 +53,9 @@ pub struct ShipLogic {
     pub collision: Vec<CollisionFace>,
     pub ef_lines: Vec<EfLine>,
     pub custom_positions: Vec<CustomPosition>,
+
+    /// The logic.xml's `<emitters>` (none in either game's vanilla rows).
+    pub emitters: Vec<Emitter>,
 }
 
 /// A ship camera (`navalcam_01`, `navalcam_02`; from the kit's `ship_cameras.cs2`, not logic.xml).
@@ -61,7 +64,7 @@ pub struct Camera {
     pub name: String,
 
     /// Row major: rows 0 to 2 the camera's x, y and z axes (w 0), row 3 its position and, in place of w, the vertical field of view in
-    /// radians (0.817 in every row; **assumption**).
+    /// radians (0.817 in every row; **assumption**: the game keeps the matrix whole and no reader of that w was found).
     pub matrix: [f32; 16],
 }
 
@@ -73,8 +76,8 @@ pub struct Bobby {
     pub radius: f32,
     pub position: [f32; 3],
 
-    /// The breach sphere (a hole letting water in, **assumption**): radius 0 and offset 0 when the XML has none. The offset is the XML's,
-    /// relative to the bobby (**assumption**).
+    /// The breach (`BOBBY_DESCR::BREACH_DESCR`): a hole at the bobby's position plus the offset, water flowing through it at `intake_rate`
+    /// × π × radius² (`EMPIREBATTLE::BOBBY::BREACH::intake`); radius 0 and offset 0 when the XML has none.
     pub breach_radius: f32,
     pub breach_offset: [f32; 3],
 
@@ -112,14 +115,15 @@ pub struct DeckCorner {
     pub hard: bool,
 }
 
-/// A rope (Rome II only; Attila's ships have none): a polyline, its ends tied to deck pieces.
+/// A pipe (Rome II only; Attila's ships have none): a deck link (ladder, stair, rope ...), a polyline, its ends tied to deck pieces.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pipe {
-    /// The XML id's number less 100 (`mpipe_rope_131` is 31; **assumption** from the one kit ship with pipes).
+    /// The XML id's last two characters as a number (`mpipe_rope_131` is 31; `NAVAL_MODEL_RECORD::PIPE::parse`).
     pub id: u32,
 
-    /// 2 for the four-point ropes, 1 for the two-point ones; meaning unknown.
-    pub unknown: u32,
+    /// The pipe's type (`PIPE::m_pipe_data_type`, enum `PIPE_DATA_TYPE`), from the id's first matching substring: `ladder` 0, `stair` 1,
+    /// `rope` 2, `rigging` 3, `door` 4, `jump` 5, else 6. Rome II: 2 for the four-point ropes, 1 (stairs) for the two-point ones.
+    pub data_type: u32,
 
     /// The deck pieces the first and last points are tied to (-1: none).
     pub start_deck_piece: i32,
@@ -135,7 +139,8 @@ pub struct DamagePart {
     /// `bow_01`, `port_02`, `misc_12`, ...
     pub name: String,
 
-    /// The sail states the part is shown in (`stationary`, `battle_sail`, `half_sail`: 1, 2, 3 to `FUN_10fe9620`); empty in every row of
+    /// The sail states the part is shown in (`DAMAGE_MODEL::m_sail_configurations`, `SAIL_CONFIGURATION_DATA_TYPE`: `stationary`,
+    /// `battle_sail`, `half_sail` are 1, 2, 3 to `FUN_10fe9620`, other names dropped); empty in every row of
     /// Attila's and Rome 2's, whose sails have no states (docs/re/cloth.md, "Sail states").
     pub states: Vec<String>,
 
@@ -224,6 +229,22 @@ pub struct PosAndDir {
     pub position: [f32; 3],
 
     /// From the `<position>` element's direction attributes; (0, 1, 0) when it has none (every Attila row).
+    pub direction: [f32; 3],
+}
+
+/// An effect emitter (the game's `NAVAL_MODEL_RECORD::CUSTOM_EMITTER`): a named point playing a particle effect.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Emitter {
+    pub name: String,
+
+    /// From the name, as a custom position's ([`custom_position_kind_of`]).
+    pub kind: u32,
+
+    /// The XML's `effect` attribute.
+    pub effect: String,
+    pub position: [f32; 3],
+
+    /// From `x_dir` / `y_dir` / `z_dir`; (0, 1, 0) when the XML has none.
     pub direction: [f32; 3],
 }
 
@@ -397,12 +418,12 @@ fn ship(r: &mut Reader) -> Result<ShipLogic> {
         }
 
         let id = r.u32()?;
-        let unknown = r.u32()?;
+        let data_type = r.u32()?;
         let start_deck_piece = r.i32()?;
         let mut points = (0..n - 1).map(|_| Ok(r.floats()?)).collect::<Result<Vec<_>>>()?;
         let end_deck_piece = r.i32()?;
         points.push(r.floats()?);
-        Ok(Pipe { id, unknown, start_deck_piece, end_deck_piece, points })
+        Ok(Pipe { id, data_type, start_deck_piece, end_deck_piece, points })
     })?;
 
     r.zero("cannon count")?;
@@ -420,7 +441,8 @@ fn ship(r: &mut Reader) -> Result<ShipLogic> {
             placements: r.list(24, |r| Ok(PosAndDir { position: r.floats()?, direction: r.floats()? }))?,
         })
     })?;
-    r.zero("trailing count")?;
+    let emitters =
+        r.list(26, |r| Ok(Emitter { name: r.wide()?, kind: r.u32()?, effect: r.wide()?, position: r.floats()?, direction: r.floats()? }))?;
     Ok(ShipLogic {
         key,
         rigging_file,
@@ -436,6 +458,7 @@ fn ship(r: &mut Reader) -> Result<ShipLogic> {
         collision,
         ef_lines,
         custom_positions,
+        emitters,
     })
 }
 
@@ -553,7 +576,7 @@ pub fn encode(table: &ModelsNaval) -> Result<Vec<u8>> {
 
             w.count(p.points.len())?;
             w.u32(p.id);
-            w.u32(p.unknown);
+            w.u32(p.data_type);
             w.u32(p.start_deck_piece as u32);
             rest.iter().for_each(|v| w.floats(v));
             w.u32(p.end_deck_piece as u32);
@@ -601,7 +624,14 @@ pub fn encode(table: &ModelsNaval) -> Result<Vec<u8>> {
             }
         }
 
-        w.u32(0);
+        w.count(s.emitters.len())?;
+        for e in &s.emitters {
+            w.wide(&e.name)?;
+            w.u32(e.kind);
+            w.wide(&e.effect)?;
+            w.floats(&e.position);
+            w.floats(&e.direction);
+        }
     }
 
     Ok(w.0)
@@ -660,7 +690,13 @@ mod tests {
                     plane: [0.0, 1.0, 0.0, -1.8],
                 }],
             }],
-            pipes: vec![Pipe { id: 31, unknown: 2, start_deck_piece: -1, end_deck_piece: 12, points: vec![[1.0; 3], [2.0; 3], [3.0; 3]] }],
+            pipes: vec![Pipe {
+                id: 31,
+                data_type: 2,
+                start_deck_piece: -1,
+                end_deck_piece: 12,
+                points: vec![[1.0; 3], [2.0; 3], [3.0; 3]],
+            }],
             damage_parts: vec![DamagePart {
                 name: "bow_01".into(),
                 states: vec!["battle_sail".into()],
@@ -675,6 +711,13 @@ mod tests {
                     PosAndDir { position: [4.5, 1.3, -7.4], direction: [0.0, 1.0, 0.0] },
                     PosAndDir { position: [4.5, 1.3, 7.4], direction: [0.0, 0.0, 1.0] },
                 ],
+            }],
+            emitters: vec![Emitter {
+                name: "steamfunnel".into(),
+                kind: 1,
+                effect: "smoke_funnel".into(),
+                position: [0.0, 6.0, 1.5],
+                direction: [0.0, 1.0, 0.0],
             }],
         };
 
@@ -701,16 +744,18 @@ mod tests {
     }
 
     #[test]
-    fn rejects_leftovers_and_unknown_lists() {
-        let mut bytes = encode(&sample()).unwrap();
+    fn rejects_leftovers_and_short_lists() {
+        let mut table = sample();
+        table.rows.last_mut().unwrap().emitters.clear();
+        let mut bytes = encode(&table).unwrap();
         bytes.push(0);
         assert!(decode(&bytes).unwrap_err().contains("left over"));
 
-        // The last row's trailing count, made non-zero.
+        // The last row's emitter count, made non-zero with no emitter after it.
         bytes.pop();
         let n = bytes.len();
         bytes[n - 4] = 1;
-        assert!(decode(&bytes).unwrap_err().contains("trailing count"));
+        assert!(decode(&bytes).is_err());
         assert!(decode(&bytes[..n - 2]).is_err());
     }
 }

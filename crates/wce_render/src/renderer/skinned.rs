@@ -62,7 +62,8 @@ pub(crate) struct SkinnedGpuInstance {
     /// TEXCOORD3: .x the palette's first texel, .y scales the fourth faction colour.
     palette: [f32; 4],
 
-    /// TEXCOORD4 to 5: passed to the pixel shader; 0 leaves the colour and gloss alone (`.zw` of TEXCOORD4, not traced: dirt and blood?).
+    /// TEXCOORD4 to 5: passed to the pixel shader; 0 leaves the colour and gloss alone. The engine's (`WEIGHTED_MESH_V5::add_matrix_instance`):
+    /// TEXCOORD4 decal index, alpha, selection and hidden highlight; TEXCOORD5 blood weight count, dismember threshold, damage, burn.
     params: [[f32; 4]; 2],
 
     /// TEXCOORD6: the tint, rgb and in `.w` the colour mask channel it applies to (1 to 3; 0: none).
@@ -167,9 +168,10 @@ fn layout_of(stride: u32) -> Vec<InputElement> {
     el
 }
 
-/// The G-buffer pixel shader of a mesh: its material's family and, for skin, the entry the skin lighting reads (`_skin`; `_skin_slm` writes
-/// what the standard lighting reads, and the engine's choice between them isn't traced). **ASSUMPTION** until compared with the game: `_noclip`
-/// for the materials that aren't alpha-tested.
+/// The G-buffer pixel shader of a mesh: its material's family and, for skin, the entry the skin lighting reads (`_skin`; the engine takes
+/// `_skin_slm` only when the device turns stencil writes off), `_noclip` for the materials that aren't alpha-tested
+/// (`WEIGHTED_MESH_V5::technique_type`). Differs from the engine: it never picks `_no_faction_colour`, which the engine takes for a mesh
+/// without a colour mask (docs/re/units.md).
 fn gbuffer_ps(m: &GpuMesh) -> String {
     // A sail: `weightedcloth`, which has no dirt or decal variants: it always samples its dirt map and mask (the mesh's `dirt`), and its
     // damage and fire maps (bound in `draw_skinned_gbuffer`).
