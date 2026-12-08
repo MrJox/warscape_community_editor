@@ -193,7 +193,6 @@ pub fn generate(input: &Input) -> Layout {
             // Its deepest point, joined to the streets.
             let Some(&k) = cells.iter().max_by(|&&a, &&b| space.clearance[a].total_cmp(&space.clearance[b])) else { continue };
             if !banned.contains(&k) && space.join(g, k) {
-                WHY.with(|w| w.set("open ground"));
                 added |= push_seed(&mut seeds, g, k, NodeKind::Area, 0.0);
             }
         }
@@ -234,32 +233,6 @@ pub fn generate(input: &Input) -> Layout {
         for &i in small.iter().rev() {
             banned.insert(seeds[i].cell);
             seeds.remove(i);
-        }
-    }
-
-    // DIAGNOSTIC: `SIEGE_WHY=x,z,r` lists the seeds within r of (x, z), the rule that made each and its node.
-    if let Ok(v) = std::env::var("SIEGE_WHY") {
-        let f: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-        if let [x, z, r] = f[..] {
-            for (i, sd) in seeds.iter().enumerate() {
-                let c = ground.g.centre(sd.cell);
-                if dist(c, [x, z]) <= r {
-                    let n = &out.nodes[i];
-                    eprintln!(
-                        "WHY seed {i} {:?} at ({:.0}, {:.0}) by \"{}\" keep {} moved {}: node at ({:.0}, {:.0}) box {:.0}x{:.0}",
-                        sd.kind,
-                        c[0],
-                        c[1],
-                        sd.why,
-                        sd.keep,
-                        sd.moved,
-                        n.centre[0],
-                        n.centre[1],
-                        dist(n.bbox[0], n.bbox[1]),
-                        dist(n.bbox[1], n.bbox[2])
-                    );
-                }
-            }
         }
     }
 
@@ -649,7 +622,6 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
         quay.sort_by(|&a, &b| to_sea[a].total_cmp(&to_sea[b]));
         let mut placed = 0;
         for k in quay {
-            WHY.with(|w| w.set("quay"));
             if placed < MAX_QUAY_ENTRIES && push_seed(&mut seeds, g, k, NodeKind::Entry, QUAY_APART) {
                 placed += 1;
             }
@@ -660,7 +632,6 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
     for (c, _) in space.entry_ground.clone() {
         match nearest(g, c, |k| space.skel[k], 16.0) {
             Some(k) => {
-                WHY.with(|w| w.set("palisade opening"));
                 push_seed(&mut seeds, g, k, NodeKind::Entry, 30.0);
             }
             None => {
@@ -682,7 +653,6 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
             && space.join(g, k)
         {
             // Its own seed, else the one next to it holds it.
-            WHY.with(|w| w.set("capture"));
             push_seed(&mut seeds, g, k, NodeKind::Area, 8.0);
             let p = g.centre(k);
             if let Some(s) = seeds.iter_mut().min_by(|a, b| dist(g.centre(a.cell), p).total_cmp(&dist(g.centre(b.cell), p))) {
@@ -705,7 +675,6 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
         let behind = || nearest(g, target, |k| space.free[k] && town.interior[k], 24.0).filter(|&k| space.join(g, k));
         match on_street.or_else(behind) {
             Some(k) => {
-                WHY.with(|w| w.set("gate"));
                 if push_seed(&mut seeds, g, k, NodeKind::Area, 25.0) {
                     let s = seeds.last_mut().expect("just pushed");
                     (s.keep, s.gate) = (true, true);
@@ -721,11 +690,9 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
             if let Some(k) = nearest(g, p, |k| space.free[k] && town.interior[k], 12.0)
                 && !seeds.iter().any(|s| dist(g.centre(s.cell), g.centre(k)) < LADDERS_APART)
                 && space.join(g, k)
+                && push_seed(&mut seeds, g, k, NodeKind::Area, LADDERS_APART)
             {
-                WHY.with(|w| w.set("ladder"));
-                if push_seed(&mut seeds, g, k, NodeKind::Area, LADDERS_APART) {
-                    seeds.last_mut().expect("just pushed").keep = true;
-                }
+                seeds.last_mut().expect("just pushed").keep = true;
             }
         }
     }
@@ -740,10 +707,8 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
         if near_exit[k] {
             // Back from the edge along the skeleton.
             let k = walk_back(g, skel, k, 6);
-            WHY.with(|w| w.set("exit (dead end near a way out)"));
             push_seed(&mut seeds, g, k, NodeKind::Entry, 40.0);
         } else {
-            WHY.with(|w| w.set("dead end"));
             push_seed(&mut seeds, g, k, NodeKind::Area, 40.0);
         }
     }
@@ -751,7 +716,6 @@ fn node_seeds(input: &Input, ground: &Ground, town: &Settlement, space: &mut Spa
     // Big intersections: where three real streets meet (not spurs off a building's corner); one where junctions are close.
     for k in (0..g.len()).filter(|&k| skel[k] && !spurs[k]) {
         if crossings(g, skel, k) >= 3 && real_branches(g, skel, spurs, clearance, k) >= 3 {
-            WHY.with(|w| w.set("big intersection"));
             push_seed(&mut seeds, g, k, NodeKind::Intersection, JUNCTIONS_APART);
         }
     }
@@ -975,56 +939,6 @@ fn shapes_and_streets(input: &Input, ground: &Ground, space: &Space, seeds: &[Se
         let ok = |p: P| g.at(p).is_some_and(|k| inside_of[k] == i && !blocked[k]);
         if let Some(r) = largest_box(g.centre(s.cell), &s.anchors, boxes[i].u, &ok) {
             boxes[i] = r;
-        }
-    }
-
-    // DIAGNOSTIC (2026-12-08): `SIEGE_WHY=x,z,r`: for each node seeded within r of (x, z), what stops each side of its rectangle one
-    // unit further out (the points of the pushed side's new edge that fail, by reason), and the aspect cap.
-    if let Ok(v) = std::env::var("SIEGE_WHY")
-        && let [x, z, rad] = v.split(',').filter_map(|x| x.trim().parse::<f64>().ok()).collect::<Vec<_>>()[..]
-    {
-        for (i, sd) in seeds.iter().enumerate().filter(|(_, sd)| dist(g.centre(sd.cell), [x, z]) <= rad) {
-            let r = boxes[i];
-            eprintln!(
-                "BOX seed {i} \"{}\": centre ({:.0}, {:.0}), {:.1} x {:.1} (axis {:.0} deg); its Boundary {} points",
-                sd.why,
-                r.c[0],
-                r.c[1],
-                2.0 * r.hx,
-                2.0 * r.hz,
-                r.u[1].atan2(r.u[0]).to_degrees(),
-                boundaries[i].len()
-            );
-            for side in 0..4 {
-                let t = r.pushed(side, 1.0);
-                let (a, b) = t.edge(side);
-                let n = dist(a, b).ceil().max(1.0) as usize;
-                let mut why: BTreeMap<String, usize> = BTreeMap::new();
-                for k in 0..=n {
-                    let f = k as f64 / n as f64;
-                    let p = [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f];
-                    let reason = match g.at(p) {
-                        None => "off the map".to_owned(),
-                        Some(c) if ground.nogo[c] => "no-go".to_owned(),
-                        Some(c) if ground.walls[c] => "wall".to_owned(),
-                        Some(c) if ground.buildings[c] => "building".to_owned(),
-                        Some(c) if ground.sea[c] => "sea".to_owned(),
-                        Some(c) if inside_of[c] == i => continue,
-                        Some(c) if inside_of[c] == usize::MAX => "outside its Boundary (no node's)".to_owned(),
-                        Some(c) => format!("node {}'s ground", inside_of[c]),
-                    };
-                    *why.entry(reason).or_default() += 1;
-                }
-
-                let shaped = t.hx.max(t.hz) <= MAX_ASPECT * t.hx.min(t.hz) || t.hx.max(t.hz) <= r.hx.max(r.hz);
-                eprintln!(
-                    "  side {side}: {} of {} points fail {:?}{}",
-                    why.values().sum::<usize>(),
-                    n + 1,
-                    why,
-                    if shaped { "" } else { "; and the 3:1 cap" }
-                );
-            }
         }
     }
 
@@ -1672,14 +1586,6 @@ struct Seed {
     keep: bool,
     gate: bool,
     moved: bool,
-
-    /// DIAGNOSTIC (2026-12-08): the rule that made it.
-    why: &'static str,
-}
-
-thread_local! {
-    /// DIAGNOSTIC: the rule pushing seeds now.
-    static WHY: std::cell::Cell<&'static str> = const { std::cell::Cell::new("?") };
 }
 
 /// A node at cell k unless one is within `apart` (0: always). Returns whether it was added.
@@ -1689,7 +1595,7 @@ fn push_seed(seeds: &mut Vec<Seed>, g: &Grid, k: usize, kind: NodeKind, apart: f
         return false;
     }
 
-    seeds.push(Seed { cell: k, kind, anchors: vec![], keep: false, gate: false, moved: false, why: WHY.with(std::cell::Cell::get) });
+    seeds.push(Seed { cell: k, kind, anchors: vec![], keep: false, gate: false, moved: false });
     true
 }
 
