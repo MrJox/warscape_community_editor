@@ -51,20 +51,30 @@ lights have `ps30_skinlm_*` entries next to the `slm` one the renderer uses (`DI
 
 Instance inputs, from `ps30_gbuffer` and `ps30_gbuffer_skin` (2-bone numbering): `v12` is the tint, rgb with `.w` 1, 2 or 3 picking the
 colour mask channel it applies to (VMD `TINT`, `mask0..2`), read by the non-skin entries only: `.w` 0 leaves the mask to the faction colours,
-any other value sets the other channels white; `v9.y` scales the fourth faction colour; `v9.zw` offset the dirt map's uv (0 here; the engine's
-value per soldier is not traced); `v10.zw`
-blend the colour and gloss towards something (**ASSUMPTION**: dirt and blood levels; 0 leaves them alone); `v11.y` reaches the pixel shader
-unused here; the pixel selection id is `t1` at `instance id + cb1[4].w`, as the rigid shaders. Skin puts its mask in the third target, which
-is how the light pass can tell it.
+any other value sets the other channels white; `v9.y` scales the fourth faction colour; `v9.zw` offset the dirt map's uv (0 here);
+`v10.zw` blend the colour and gloss towards something (0 leaves them alone); `v11.y` reaches the pixel shader unused here; the pixel
+selection id is `t1` at `instance id + cb1[4].w`, as the rigid shaders. Skin puts its mask in the third target, which is how the light
+pass can tell it.
+
+What the engine writes there (Linux build: `WEIGHTED_INSTANCE_DATA_VERTEX`, its `create_input_layout_desc` (TEXCOORD3..7 in field
+order) and `WEIGHTED_MESH_V5::add_matrix_instance`): TEXCOORD3 (`v9`) = animation texture line, `blood_amount` (`RIGID_PARAMS`,
+clamped 0..1), `uv_offset` (the soldier's `DECAL_DIRT_PARAMS::m_offset_uv`, each axis only when the material's `random_tile_u` /
+`random_tile_v` is set, else 0); TEXCOORD4 (`v10`) = decal texture index, alpha, `selection_effect_amount`,
+`hidden_effect_amount` (so `v10.zw` is the selection and hidden highlight, not dirt and blood); TEXCOORD5 (`v11`) = blood weight count,
+`dismember_clip_threshold`, `damage_amount`, `burn_amount`; TEXCOORD6 = the tint; TEXCOORD7.xy = burn amount and burn glow.
 
 Skin lighting (2026-11-07). The engine registers a lighting pass per model with a number: default 0, `slm` 1, `ulm` 2, `skinlm` 3
-(fn 0x116e4b60, and 0x116d4720 the same for the sun) and its lights compare the stencil with mask 3 (capture), so skin pixels are stencil 3
-(**ASSUMPTION**, read from those; no capture has skin). `ps30_gbuffer_skin` writes the colour unsquared and the skin mask in channel 3, for
-`skinlm`; `ps30_gbuffer_skin_slm` writes what `slm` reads, and which the engine uses when is not traced.
+(fn 0x116e4b60, and 0x116d4720 the same for the sun) and its lights compare the stencil with mask 3 (capture), so skin pixels are stencil 3:
+the `_skin` G-buffer techniques write stencil ref 3, `_skin_slm` ref 1 (Linux `WEIGHTED_SKIN_BASE_SHADER` constructor).
+`ps30_gbuffer_skin` writes the colour unsquared and the skin mask in channel 3, for `skinlm`; `ps30_gbuffer_skin_slm` writes what `slm`
+reads, and the engine takes it only when the device database turns stencil writes off (`ENABLE_STENCIL_WRITE`,
+`WS_ENGINE_IMP::get_stencil_write`): normally `_skin`.
 
-Not known: the engine's choice of entry. The names give material to family (Weighted, WeightedDirtmap -> `weightedwithdirt`,
-WeightedDecal -> `weightedwithdecal`, WeightedDecalDirtmap -> `weightedwithdecaldirt`, the same for WeightedSkin*), `_skin` for the
-WeightedSkin types, `_noclip` by the alpha mode (only 1 is alpha-tested). **ASSUMPTION** until screenshots agree.
+The engine's choice of entry (Linux `WEIGHTED_MESH_V5::technique_type`): material to family by mesh class (`WEIGHTED_MESH_V5`,
+`WEIGHTED_MESH_WITH_DIRTMAP_V5`, `_WITH_DECAL_V5`, `_WITH_DECAL_DIRTMAP_V5`, the `WEIGHTED_SKIN_MESH*` ones for skin); `_noclip` when
+the alpha mode isn't `IP_ALPHA_MODE_TEST` (only 1 is alpha-tested); `_no_faction_colour` when the mesh has no colour mask (texture
+slot 3, which `set_fx_mesh_parameters` binds as `m_colour_mask_map_texture`) or only the default one; blood and fire variations switch
+to the `withblood` / `withburn` shaders (`get_technique_pass`). Screenshots haven't checked it yet.
 
 ## Animations
 
@@ -85,18 +95,35 @@ WeightedSkin types, `_noclip` by the alpha mode (only 1 is alpha-tested). **ASSU
   `animations/animation_tables/animation_tables.txt` groups fragments by name with their `skeleton_type`.
 - Clip `.meta` entries (27 kinds, `anim_meta::Meta`), by count: sounds, `RHAND_POSE` / `LHAND_POSE`, `WEAPON_RHAND` / `LHAND` / `HIP` / `ON`, `SPLICE`
   (another clip over part of this one), `BLOOD`, `PROP`, `ANIMATED_PROP`. Bows are `ANIMATED_PROP`s: the bow's model with its own clip,
-  on a bone. Finger poses come from the hand entries, which is why clips have no finger tracks. A pose number's clip is not traced (the
-  campaign's `hand_poses` folders hold such poses).
+  on a bone. Finger poses come from the hand entries, which is why clips have no finger tracks. A pose number N is the fragment's
+  `HAND_POSE_*` slot N (0 `RELAX`, 1 `FLAX`, 2 `FLAT`, 3 `SHIELD`, 4 `SPEAR_CLENCH`, 5 `SWORD_ANGLED`, 6 `SWORD_STAND`, 7
+  `SWORD_STRAIGHT`, 8 `POINT`; Linux `EMPIREUTILITY::s_hand_pose_mapping`, `battle_entity_hand_pose`); a clip with no entry for a hand
+  takes `HAND_POSE_RELAX` (`ENTITY_MAN_TRACKER::mp_apply_face_hand_poses_metadata_impl`). The campaign's `hand_poses` folders hold its
+  own.
+- How a soldier's weapon slots show (Linux `ENTITY_MAN_TRACKER::display_weapon_bone`, per frame): a clip with a `WEAPON_ON` entry for
+  the bone shows it only between the entry's start and end (both 0: always); otherwise a `PROP` / `ANIMATED_PROP` entry active on that
+  bone hides it (the prop takes its place); otherwise the fragment's `weapon_bone_N` flags decide. Torch bearers hide bones 1 and 2,
+  standard bearers always show bone 1. The slots it switches are named, not attached: [variant_mesh_slots.md](variant_mesh_slots.md).
 
 ## Assembly
 
 - `variantmeshdefinition` is XML: `VARIANT_MESH` (`model`, `decal_diffuse`, `decal_normal`, `imposter_model`, `mask0..2`),
-  `VARIANT_MESH_REFERENCE` (`definition`), `SLOT` (`name`, `attach_point`, `probability`: 0 to 1, how often it is filled, **ASSUMPTION**),
-  `TINT` (`red`, `green`, `blue`, `random_range`), `META_DATA` (text: `female`). TDD ships 11 definitions that aren't well-formed XML
-  (doubled quotes, stray end tags): the loader skips them with a warning. One `mask3`, ignored. A slot with
-  several children picks one (**ASSUMPTION**: uniform random); a variant nests its own slots.
-- `attach_point`: `weapon_01..05` (the root bones `bn_weapon_NN`, which clips animate) and `crest_centre` (**ASSUMPTION**: an attachment
-  point in the helmet's RMV2, as `material.attachment_points`). Static weapons and shields follow the bone's world matrix: checked, shield on
+  `VARIANT_MESH_REFERENCE` (`definition`), `SLOT` (`name`, `attach_point`, `probability`: 0 to 1, how often it is filled; absent 1,
+  unparsable 0), `TINT` (`red`, `green`, `blue`, `random_range`; each absent 1.0, unparsable 0), `META_DATA` (text: `female`). TDD
+  ships 11 definitions that aren't well-formed XML (doubled quotes, stray end tags): the loader skips them with a warning. The engine
+  reads `mask0..3` (values 0 to 3; others ignored); one file has a `mask3`. A slot's children are its `VARIANT_MESH`es, then its
+  `VARIANT_MESH_REFERENCE`s; a variant nests its own slots. (Linux `VARIANT_MESH_PART_SLOT::load_from_definition`,
+  `VARIANT_MESH_PART::load_from_definition`.)
+- The roll (Linux `VARIANT_MESH_PART_SLOT::generate_variation`, the game's `CA::Rand`, an LCG): a slot is empty when `probability` < 1
+  and a draw in 0..1 exceeds it; then one child, uniform over the **first** min(children, cap) of them, the cap by the unit quality
+  setting: 1 on low, 4 on medium and high, `variant_max_variations` (5) on ultra. Then a `TINT` of the mesh, uniform (unless forced),
+  its rgb times `1 + random_range / 100 * (2u - 1)`, u uniform in 0..1: `random_range` is a percentage of brightness, no hue change. A
+  decal is picked uniformly from the mesh's decal array.
+- `attach_point`: `weapon_01..05` (the root bones `bn_weapon_NN`, which clips animate) and `crest_centre`: a comma-separated list of
+  attachment points of the nearest enclosing `VARIANT_MESH` with a model (its RMV2's LOD 0 `attachment_points`, names compared exactly;
+  Linux `VARIANT_MESH_PART_SLOT::parse_attach_points`, `RIGID_SCENE_NODE_V2::get_attach_point`). With several points and
+  `use_different_attach_point_parts`, at the high variation quality each point gets its own random child; otherwise one pick
+  serves them all. Static weapons and shields follow the bone's world matrix: checked, shield on
   the forearm and sword in the hand in the stand and walk clips.
 - Mounts: a rider's table names its mount's (`mount_table rome_mount_horse_sword_shield`), as it names `skeleton_type_cinematic rome_man`.
   Rider and horse clips (`RIDER_STAND` with the horse's `STAND`) are in one frame with one origin and the same length: both figures at the same

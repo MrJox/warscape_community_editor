@@ -45,7 +45,9 @@ event effects. No campaign storm system.
 - Leftovers: `terrain/campaigns/<map>/environment/{spring,summer,autumn,winter}.lighting` (`terrain.pack`) and
   `rigidmodels/skybox/default_campaign_*.lighting` (`models.pack`) are old euler-format files (`sun_direction`, `light_colour`,
   `hdr_*`...) that nothing in the game loads; every file of the maps' `lighting/` folders has the new set. `default.environment` (a
-  full battle-style sky, identical in Attila, TDD, Rome 2): no campaign reader found (a hypothesis, not checked). The weather plan's
+  full battle-style sky, identical in Attila, TDD, Rome 2): no campaign reader found (a hypothesis, not checked; the Linux build's
+  strings name only `Weather\default\default.environment`, the battle weather's fallback in
+  `WEATHER_AUTO_GENERATOR::pick_environment_file`, and `Weather/frontend/frontend.environment`). The weather plan's
   survey (2026-10-06) took the `environment/` files for the campaign's lighting; the campaign survey (2026-11-16) corrected it.
 - Porthole / UI lighting: `porthole/**.lighting`, same format.
 

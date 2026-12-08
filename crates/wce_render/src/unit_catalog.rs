@@ -508,15 +508,16 @@ impl UnitCatalog {
     }
 }
 
-/// The men of a unit of `num_men` at the game's `gfx_unit_size` (0 small .. 3 ultra). **ASSUMPTION** (from what the game's size names are known to give,
-/// not traced): a quarter of the table's men per step, ultra the table's; an odd count rounds up.
+/// The men of a unit of `num_men` at the game's `gfx_unit_size` (0 small .. 3 ultra): the table's men times 0.35, 0.5, 0.75 or 1.0, rounded
+/// to the nearest (Linux `EMPIRECOMMON::unit_scales`, `EMPIRE::calculate_num_men_in_unit`).
 pub fn men_at_size(unit: &LandUnit, size: u32) -> u32 {
+    const UNIT_SCALES: [f32; 4] = [0.35, 0.5, 0.75, 1.0];
     let men = unit.num_men.max(1);
     if !unit.scales {
         return men;
     }
 
-    (men * (size.min(3) + 1)).div_ceil(4).max(1)
+    ((men as f32 * UNIT_SCALES[size.min(3) as usize] + 0.5).floor() as u32).max(1)
 }
 
 /// Where the men of a unit stand: `(x, z)` in metres, about its middle, the front rank towards +z, where it faces. `ranks` ranks of equal files, the
@@ -571,7 +572,7 @@ mod tests {
     #[test]
     fn the_size_setting_scales_what_may_scale() {
         let mut unit = LandUnit { num_men: 160, scales: true, ..LandUnit::default() };
-        assert_eq!([0, 1, 2, 3, 9].map(|s| men_at_size(&unit, s)), [40, 80, 120, 160, 160]);
+        assert_eq!([0, 1, 2, 3, 9].map(|s| men_at_size(&unit, s)), [56, 80, 120, 160, 160]);
         unit.num_men = 2;
         assert_eq!(men_at_size(&unit, 0), 1);
         unit.scales = false;

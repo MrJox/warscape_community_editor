@@ -106,7 +106,10 @@ traced in the DLL, marked in the code):
 - CPU emission: rate from EmissionRateCurve (min/max lerp), SpawnAreaBox = centred box size, SpawnSpread = elevation,
   SpawnArc = azimuth, StartTime < 0 pre-warms with the spawn shader's 0.2 s sub-steps. Alive counts agree with the
   dumps (rain 3000/s * 1.4 s * 2 references = 8400 vs 8426 alive).
-- Curve texture: colour start -> mid at lerp_time -> end (assumption); width 256 (the scale baker's).
+- Curve texture, colour rows (`EFFECT_BEHAVIOUR_MANAGER::evaluate_colour_curve`): 256 columns at t = x / 256; `lerp_time` is one
+  range (t0, t1) for both rows: start -> mid over [0, t0], mid held to t1, mid -> end over [t1, 1] (each span + 1e-6); without a
+  `lerp_time` range (0, 1), the mid colour throughout. Row 0 the min colours, row 1 the max. The editor still lerps start -> mid -> end
+  at each row's own lerp time, over x / 255.
 - Scale rows (verified 2026-10-28, baker fn 0x182c3c0 -> fn 0x182ba40, descriptor: UseSingleScale +0x14c, Start +0x154/+0x158, Mid +0x160/+0x164,
   End +0x16c/+0x170, MidPointTime +0x178, Variation +0x180): with UseSingleScale, Mid and End are set to Start (x and y stay separate, no
   copy of x into y), so the scale is constant over the life. Row 0 = curve * (1 - |Variation|), row 1 = curve * (1 + |Variation|), z and w 0;

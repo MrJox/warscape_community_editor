@@ -133,7 +133,8 @@ const MARINE_SPACING: f32 = 0.7;
 /// The most an oar's clip is offset from the others' (s; the tweaker `MAX_OAR_ANIM_OFFSET`).
 const MAX_OAR_ANIM_OFFSET: f32 = 0.25;
 
-/// The weapon lines: the primary weapon's, the secondary's (**ASSUMPTION**, by their names).
+/// The weapon lines: the primary weapon's, the secondary's (`SHIP_ENTITY_CREW::setup_weaponry`; a special weapon at the line's centre,
+/// turned to its horizontal facing).
 const ENGINE_PLACEMENT: u32 = 22;
 const SECONDARY_ENGINE_PLACEMENT: u32 = 23;
 
@@ -159,7 +160,7 @@ fn on_line(line: &EfLine) -> Float4x4 {
 }
 
 /// The oar of a custom position's kind (6 to 8 port, levels 1 to 3; 9 to 11 starboard) with the ship's oar kinds (upper, middle, lower): its model
-/// and its row clip. **ASSUMPTION**: level 1 is the lowest row.
+/// and its row clip. Level 1 is the lowest row (`OAR_ANIMATIONS::OAR_ANIMATIONS`: `oar_lower` feeds kinds 6 and 9).
 fn oar_model(catalog: &UnitCatalog, oars: &[String; 3], kind: u32) -> Option<(String, String)> {
     let (starboard, level) = match kind {
         6..=8 => (false, kind - 6),
@@ -212,7 +213,7 @@ pub fn fit_plane(points: &[([f32; 2], f32, f32)]) -> (f32, f32, f32) {
 /// lines highest first (by their middle's height; equal ones in the file's order), on each `trunc(L / 0.7)` slots (at least one) 0.7 m apart,
 /// centred, from its first end, facing the line's direction on the level. The first `men` slots; fewer when the lines hold fewer.
 /// **ASSUMPTION**: the unit takes the slots in this order (the code that fills its list from the ship's template isn't traced; it gives the
-/// game's look: the stern platform first).
+/// game's look: the stern platform first; `SHIP::place_marines`, for the debug-only ship crew, fills the lines in this order).
 pub fn crew_spots(logic: &ShipLogic, men: u32) -> Vec<[f32; 4]> {
     let mut lines: Vec<&EfLine> = logic.ef_lines.iter().filter(|l| l.purpose == MARINES).collect();
     let middle = |l: &EfLine| (l.ends[0][1] + l.ends[1][1]) * 0.5;

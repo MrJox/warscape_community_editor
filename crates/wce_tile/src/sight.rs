@@ -318,8 +318,9 @@ pub fn viewshed(g: &Grid, o: &Observer) -> (Vec<u8>, Counts) {
     (out, counts)
 }
 
-/// The world's gravity (m/s²) for a projectile whose table gives none. ASSUMPTION: the engine's own is not traced.
-pub const GRAVITY: f32 = 9.81;
+/// The world's gravity (m/s²) for a projectile whose table gives none: the engine's `EMPIRECOMMON::PROJECTILE_GRAVITY_VECTOR` = (0, -9.8, 0)
+/// (Attila's projectile records have no gravity field).
+pub const GRAVITY: f32 = 9.8;
 
 impl Projectile {
     /// The projectile in a grid's units (`metres` metres to one: [`Grid::metres`]): its ranges, speed and gravity divided by it, the
@@ -335,9 +336,10 @@ impl Projectile {
 pub const AIM: f32 = 0.55;
 
 /// What a unit shoots (its `projectiles` row): how far (metres, `effective_range` and `minimum_range`), how steep at most (radians,
-/// `max_elevation`), how fast (m/s, `muzzle_velocity`) and the gravity it falls by (m/s², positive). ASSUMPTION: a shot is a plain
-/// parabola at the muzzle velocity, no air resistance (`high_air_resistance` is not used); a shot takes the low arc that lands on the
-/// target, and the high one too only with `high_arc` (a unit lobbing over what is in its way). How the engine picks its arc, and when it
+/// `max_elevation`), how fast (m/s, `muzzle_velocity`) and the gravity it falls by (m/s², positive). A shot is a plain
+/// parabola at the muzzle velocity (the game's trajectory preview, Linux `FIRST_PERSON_MANAGER::calculate_trajectory_path`:
+/// `p0 + v t + g t² / 2`); ASSUMPTION: the flight itself has no air resistance either (`high_air_resistance` is not used); a shot
+/// takes the low arc that lands on the target, and the high one too only with `high_arc` (a unit lobbing over what is in its way). How the engine picks its arc, and when it
 /// refuses to fire, is not traced.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Projectile {

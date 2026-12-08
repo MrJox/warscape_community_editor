@@ -148,9 +148,10 @@ const _: () = assert!(
 );
 
 /// The AI hint types' colours (`hint_type`; what the game does with each: docs/re/battle_ai.md), so that the hints tell apart at a
-/// glance: those the game uses strong and far apart, those it loads and never reads (no effect in Attila) paler. The types it drops on
-/// load share a grey, a siege graph type (never read from a plain hint) a dark red, any other the AI hint's own yellow.
-pub const AI_HINT_LOOKS: [(&str, [f32; 3]); 16] = [
+/// glance: the deployment, siege and river types strongest, the terrain analyser's paler, the one it loads and never reads (no effect in
+/// Attila) last. The types it drops on load share a grey, a siege graph type (never read from a plain hint) a dark red, any other the AI
+/// hint's own yellow.
+pub const AI_HINT_LOOKS: [(&str, [f32; 3]); 17] = [
     // Used.
     ("AIH_DEFAULT_DEPLOYMENT_LINE", [1.0, 0.85, 0.2]),
     ("AIH_FORT_APPROACH", [1.0, 0.62, 0.7]),
@@ -159,16 +160,18 @@ pub const AI_HINT_LOOKS: [(&str, [f32; 3]); 16] = [
     ("AIH_RIVER_EDGE", [0.45, 0.8, 1.0]),
     ("AIH_BEACH_LANDING", [0.95, 0.78, 0.5]),
     ("AIH_AMBUSH_DEFENDER_INITIAL_PATH", [0.45, 0.35, 1.0]),
-    // Loaded, never read.
+    // Read by the terrain analyser.
     ("AIH_DEFENSIVE_HILL", [0.72, 0.6, 0.42]),
     ("AIH_BRIDGE_CROSSING", [0.55, 0.65, 0.82]),
     ("AIH_COVER_LINE", [0.6, 0.78, 0.6]),
-    ("AIH_BEACH_LANDING_FORT_APPROACH", [0.85, 0.65, 0.72]),
     ("AIH_AMBUSH_MELEE_LINE", [0.8, 0.55, 0.55]),
     ("AIH_AMBUSH_MISSILE_LINE", [0.78, 0.75, 0.5]),
     ("AIH_AMBUSH_CAVALRY_LINE", [0.62, 0.58, 0.8]),
     ("AIH_AMBUSH_ASSAULT_AREA", [0.72, 0.5, 0.68]),
     ("AIH_AMBUSH_FIREBALL_LINE", [0.85, 0.6, 0.42]),
+    ("AIH_SUITABLE_GROUND_BOMBARDMENT", [0.7, 0.45, 0.3]),
+    // Loaded, never read.
+    ("AIH_BEACH_LANDING_FORT_APPROACH", [0.85, 0.65, 0.72]),
 ];
 
 /// The colour of the hint types the game drops on load.

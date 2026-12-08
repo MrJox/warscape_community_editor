@@ -259,7 +259,9 @@ pub fn build_emitter_constants(em: &VfxEmitterDef, chain: Option<&VfxChain>) -> 
                 k.ps_alpha_crush_params[3] = m.f("variation", 0.0);
             }
 
-            // ASSUMPTION: start -> mid until lerp_time, mid -> end after it; the min row uses the min colours and lerp time.
+            // The game (`EFFECT_BEHAVIOUR_MANAGER::evaluate_colour_curve`) differs: lerp_time is one range (t0, t1) for both rows,
+            // start -> mid over [0, t0], mid held to t1, mid -> end over [t1, 1] (each span + 1e-6), t = x / 256; no lerp_time
+            // property: (0, 1).
             "vs_colour" => {
                 k.behaviour_mask[0] |= COLOUR;
                 let (mut a0, mut a1, mut b0, mut b1, mut c0, mut c1) = ([1.0; 4], [1.0; 4], [1.0; 4], [1.0; 4], [1.0; 4], [1.0; 4]);

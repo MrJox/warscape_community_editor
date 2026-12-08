@@ -2,6 +2,7 @@
 
 `db/models_naval_tables/models_naval`: one row per ship model, its plain columns and its compiled ship logic. rpfm's schema doesn't
 cover it; the reader is `wce_formats::models_naval` (decode and a byte-identical encode), the gate `models_naval_check` (2026-11-11).
+C++ names (`NAVAL_MODEL_RECORD::...`) are the Linux x64 build's symbols (2026-12-08).
 
 | Game | Size | Version | Rows |
 |---|---|---|---|
@@ -46,22 +47,30 @@ Row:
 | collision | list<face> | `<collision>` |
 | ef lines | list<ef_line> | `<ef_lines>` |
 | custom positions | list<custom_position> | `<custom_positions>` |
-| trailing | u32 | always 0; **ASSUMPTION** the `<ef_artillery_info>` list (empty in both kits), written last |
+| emitters | list<emitter> | `<emitters>` (read for table versions > 5, `NAVAL_MODEL_RECORD::BUILDER::BUILDER`); empty in every row |
 
 The kit's `logic_folder` column (`ships\attila_dromon\`) has no field: the logic sections are what it compiled to.
 
 - camera: wstring name (`navalcam_01`, `navalcam_02`; from the kit's `ship_cameras.cs2`), 16 f32. Rows 0-2 are an orthonormal basis
-  with w 0, row 3 a position and, in w, 0.817 in every row: **ASSUMPTION** the vertical field of view in radians (46.8 degrees).
+  with w 0, row 3 a position and, in w, 0.817 in every row: **ASSUMPTION** the vertical field of view in radians (46.8 degrees). The
+  game keeps the matrix whole (`CAMERA_DATA::transform`) and only tests whether a row has cameras
+  (`NAVAL_PROXY::use_cameras_as_viewpoints`); no reader of that w was found.
 - bobby: u32 id, f32 mass, f32 radius, vec3 position, f32 breach radius, vec3 breach offset (both 0 when the XML has no `<breach>`),
-  list<u32> connections (bobby ids). **ASSUMPTION** the breach is where water comes in once holed, its offset relative to the bobby.
+  list<u32> connections (bobby ids). The breach (`BOBBY_DESCR::BREACH_DESCR`) is a hole at the bobby's position plus the offset; water
+  flows through it at `intake_rate` × π × radius² (`EMPIREBATTLE::BOBBY::BREACH::intake`, `BOBBY::check_breaches`).
 - deck: wstring id (`deck01`; Rome II's raiders `deck_01_main`, `deck_02`, `deck_03`), u32 index (1, 2, 3 in order), list<piece>.
   - piece: u32 id (from 1), list<corner>, f32[4] plane: unit normal and d with `n . p + d = 0` for its corners (normal up).
   - corner: vec3, u8 type: 0 `clear`, 1 `hard`.
-- pipe (a rope): u32 point count n (2 or 4), u32 id, u32 unknown, i32 first point's deck piece, n-1 vec3 (the first n-1 points), i32
-  last point's deck piece, vec3 last point. The XML's `<segment deck_piece="..">` carries the attribute only on the first and last
-  segment; -1 is none. The id is the XML id's number less 100 (`mpipe_rope_131` is 31) in the one oracle: **ASSUMPTION** in general.
-  The unknown is 2 for four-point ropes, 1 for two-point ones (whose ends are tied to deck pieces 11..60).
-- part: wstring name (`bow_01`, `port_02`, `starb_01`, `stern_02`, `misc_12`; a ship's `<name>_dm1` / `_dm2` models), list<wstring> sail states (`stationary`, `battle_sail`, `half_sail`, read by `FUN_10fe9620` as 1, 2, 3; empty in every row: Attila's and Rome 2's sails have no states, docs/re/cloth.md), list<panel>; panel: list<vec3> (3 or 4 vertices).
+- pipe (a deck link: ladder, stair, rope ...): u32 point count n (2 or 4), u32 id, u32 type, i32 first point's deck piece, n-1 vec3
+  (the first n-1 points), i32 last point's deck piece, vec3 last point. The XML's `<segment deck_piece="..">` carries the attribute only
+  on the first and last segment; -1 is none. The id is the XML id's last two characters as a number (`mpipe_rope_131` is 31;
+  `NAVAL_MODEL_RECORD::PIPE::parse`). The type (`PIPE::m_pipe_data_type`, enum `PIPE_DATA_TYPE`) is set from the id, the first
+  substring that matches: `ladder` 0, `stair` 1, `rope` 2, `rigging` 3, `door` 4, `jump` 5, else 6. Rome II: 2 on the four-point
+  ropes, 1 (stairs) on the two-point ones (whose ends are tied to deck pieces 11..60).
+- part: wstring name (`bow_01`, `port_02`, `starb_01`, `stern_02`, `misc_12`; a ship's `<name>_dm1` / `_dm2` models), list<wstring>
+  sail states (`DAMAGE_MODEL::m_sail_configurations`, enum `SAIL_CONFIGURATION_DATA_TYPE`: `stationary`, `battle_sail`, `half_sail`
+  read by `FUN_10fe9620` / `NAVAL_MODEL_RECORD::BUILDER::BUILDER` as 1, 2, 3, other names dropped; empty in every row: Attila's and
+  Rome 2's sails have no states, docs/re/cloth.md), list<panel>; panel: list<vec3> (3 or 4 vertices).
 - face: wstring name (`logic_collision3d`, some ships `logic_collision3D`), u32 index (from 1), 3 vec3 (no count).
 - ef_line: wstring name (`EFLine001`), u32 purpose, vec3 end, vec3 end, vec3 direction. The XML's direction (length about 0.38) is
   stored normalised. The purpose is the game's entity formation purpose enum, named as the XML's `action` (the names are in
@@ -80,6 +89,9 @@ The kit's `logic_folder` column (`ships\attila_dromon\`) has no field: the logic
   (`CP_STEAM_FUNNEL_SMOKE`); contains `wheel` or `paddle` 2 (`CP_PADDLE_WHEEL`); contains `mast` 4 (`CP_MAST`); contains `propellor` 3
   (`CP_SCREW_PROPELLOR`); contains `oar_left_l1`..`l3` 6..8, `oar_right_l1`..`l3` 9..11; anything else 12 (`CP_END_OAR_INDEX`). Attila
   uses 0 and 6..11. The editor's `models_naval::custom_position_kind_of` follows these rules.
+- emitter (`NAVAL_MODEL_RECORD::CUSTOM_EMITTER`, written by `CUSTOM_EMITTER::parse`): wstring name, u32 kind (`string_to_custom_piece`
+  of the name), wstring effect, vec3 position, vec3 direction, both x, z, y from the XML; the direction from `x_dir` / `y_dir` /
+  `z_dir` when all three are present, else (0, 1, 0).
 
 ## What the sections are for
 
@@ -94,10 +106,12 @@ The kit's `logic_folder` column (`ships\attila_dromon\`) has no field: the logic
   y 1.854, 1.6 cm above the main deck (1.838), facing the bow; so placing a unit's men on a ship is filling its Marines lines (or the
   firing lines) in order, not sampling the deck polygons. The deck mesh is where they walk once they leave a line (boarding, fighting).
 - **Engine_placement / Secondary_engine_placement** lines place the primary and secondary naval weapon: on `attila_dromon_large` one
-  each, 3.63 m wide across the ship at the bow (z 20.26, y 3.215) and the stern (z -22.44, y 4.484), facing the bow. **ASSUMPTION** the
-  weapon model goes at the line's midpoint, facing `direction`.
-- **Custom positions** are the oar sockets (one oar model per placement, from the row's oar columns; **ASSUMPTION** `_l1`.. `_l3` pick
-  lower / middle / upper) and the flag.
+  each, 3.63 m wide across the ship at the bow (z 20.26, y 3.215) and the stern (z -22.44, y 4.484), facing the bow. A fighting tower,
+  grappling engine or fire pot goes at the line's centre (`m_centre_location`), turned to its horizontal facing
+  (`SHIP_ENTITY_CREW::setup_weaponry` -> `add_special_weapon`); an autonomous engine (`att_shp_scorpio`) is made there without a
+  position (where it stands was not traced).
+- **Custom positions** are the oar sockets (one oar model per placement, from the row's oar columns; `_l1`, `_l2`, `_l3` take
+  `oar_lower`, `oar_middle`, `oar_upper`: `SHIP_ENTITY_DISPLAY::OAR_ANIMATIONS::OAR_ANIMATIONS`) and the flag.
 - **Damage parts** are the hit panels of the ship's damage models (`<part>_dm1`, `_dm2`); **collision** the triangles ships and
   projectiles hit; **bobbies** the buoyancy simulation's spheres.
 
@@ -108,8 +122,8 @@ key (`att_shp_dromon_siphon` -> `att_shp_dromon_large`); `naval_units.primary_na
 `naval_weapons.key`, which has a `type` (`naval_weapons_enums`: autonomous_engine, fighting_towers, fire_pots, grappling_engine) and
 either `models_entity_weaponry` -> `models_entity_weapons` (`model_file`, e.g. `fire_siphon_dromon`, and `logic_file`
 `RigidModels/naval/naval_weaponry/fire_siphon_dromon/fire_siphon_dromon.meta_data`) or `autonomous_engine` ->
-`battlefield_engines_autonomous` (`att_shp_scorpio`; its model through `battlefield_engines.model`). **ASSUMPTION** the primary weapon
-goes on the `Engine_placement` line and the secondary on `Secondary_engine_placement`.
+`battlefield_engines_autonomous` (`att_shp_scorpio`; its model through `battlefield_engines.model`). The primary weapon goes on the
+`Engine_placement` line and the secondary on `Secondary_engine_placement` (`SHIP_ENTITY_CREW::setup_weaponry`).
 
 ## Men aboard
 
@@ -160,10 +174,11 @@ mod the slot count), then a swap pass (`FUN_1022d3f0`, 0x22d3f0) that keeps swap
 squared horizontal distances from each man to his slot (an Overflow slot counts double, 0x641290). Each paired man then gets his slot's
 position and facing. At deployment the units' slot lists are fed in list order to their formations (`FUN_103ad660`, 0x3ad660, slot `k`
 -> position `k` with the slot's facing).
-**ASSUMPTION** (the code that fills a naval unit's slot list from the ship's `marines` formation was not traced): the list is the ship's
-Marines slots in the order above, and men placed at deployment start on their slots, so the swap pass changes nothing: **the first N
-slots get the N men**. That fills the highest decks first (the heavy liburnian's 148 heavy marines: the 32 stern-platform slots, then 116
-of the 167 main-deck slots), which matches the game's screenshots (rows on the raised decks and on the main deck, facing the bow). Men
+**ASSUMPTION** (the code that fills a naval unit's slot list from the ship's `marines` formation was not traced): the list is the
+ship's Marines slots in the order above, and men placed at deployment start on their slots, so the swap pass changes nothing: **the
+first N slots get the N men** (as `SHIP::place_marines` places the ship's own marine crew, made only under the debug flag
+`g_add_crew`). That fills the highest decks first (the heavy liburnian's 148 heavy marines: the 32 stern-platform slots, then 116 of
+the 167 main-deck slots), which matches the game's screenshots (rows on the raised decks and on the main deck, facing the bow). Men
 beyond the slot count share slots (index mod count) in that code; **ASSUMPTION** no Attila naval unit is larger than its ship's slots.
 
 Buildings use another selection (`FUN_10593bb0`, 0x593bb0): starting from the slot nearest the unit's position, it grows outwards by
@@ -177,5 +192,5 @@ idle; Disembark, Boarding and Engine lines are for those actions and the naval w
 
 ## Unknown
 
-The pipe's second u32, the custom position's u32 (1) and vector (0, 1, 0), the camera's last float, the
-trailing count's meaning. The reader keeps them raw and fails on a non-zero cannon or trailing count, whose layouts no row shows.
+The camera's last float. The reader keeps it raw and fails on a non-zero cannon count (no row shows the layout) or emitter count (the
+layout is above; the reader does not implement it).

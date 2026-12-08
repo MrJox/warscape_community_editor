@@ -90,7 +90,7 @@ pub struct Cities {
     /// The aqueducts of the regions with an aqueduct building.
     pub aqueducts: Vec<Aqueduct>,
 
-    /// The settlements' sprawl at the start (ASSUMPTION: every sprawl cell in the zone of a slot with a building, at a level from its tier).
+    /// The settlements' sprawl at the start: every sprawl cell in the zone of a linked slot, at its start level (`sprawl_level`).
     pub sprawl: Vec<SprawlPiece>,
 
     /// Every sprawl hex record of the startpos (`SPRAWL_HEX_MAP_DATA`) by its cell: in a footprint, in a zone, water, the road shape and
@@ -219,8 +219,9 @@ pub(crate) fn leaf<'a>(group: &'a [NodeType], after: Option<&str>, n: usize) -> 
     group[start..].iter().take_while(|c| after.is_some() || as_record(c).is_none()).filter(|c| as_record(c).is_none()).nth(n - 1)
 }
 
-/// A main slot's building of a major settlement, which the game walls and whose sprawl levels it draws (fn 0x10a60880; ASSUMPTION:
-/// its region is its province's capital, read here from the building: Attila's and TDD's `_major_` chains, Thrones' great halls,
+/// A main slot's building of a major settlement, which the game walls and whose sprawl levels it draws (fn 0x10a60880,
+/// `SETTLEMENT_EXPANSION_MANAGER::has_walls`: its region is its province's capital; read here from the building as a stand-in:
+/// Attila's and TDD's `_major_` chains, Thrones' great halls,
 /// `vik_great_hall_<n>`, one in each of its 33 provinces; capture V2: Anglesey's walled).
 fn is_major(building: &str) -> bool {
     building.contains("_major_") || building.contains("great_hall")

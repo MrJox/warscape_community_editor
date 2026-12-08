@@ -325,7 +325,7 @@ fn neighbours(map_data: &[u8]) -> Result<Vec<Vec<usize>>, String> {
 
 /// The region (index) of every content texel: the hex cell whose centre is nearest the texel's centre (x = (tx + 0.5) / 2, z = (ty +
 /// 0.5) / 2), cells as docs/formats/campaign_borders.md has them; ties to the first of columns c0 - 1 .. c0 + 2, rows r0 - 1 .. r0 + 1.
-fn texel_regions(hex: &HexMap, (tw, th): (usize, usize)) -> Vec<u8> {
+fn texel_regions(hex: &HexMap, (tw, th): (usize, usize)) -> Vec<u16> {
     let (hw, hh) = (i64::from(hex.w), i64::from(hex.h));
     let colw = hex.world.0 / (hw - 1) as f64;
     let rowh = 3f64.sqrt() * colw / 1.5;

@@ -20,8 +20,10 @@
 //! Parallax (ps30_parallax_bugged): the same shader plus three steps of parallax mapping. The `_parallax.dds` maps hold the normal in .w / .y like the
 //! `_normal.dds` ones and a height in .z; the uv moves by (height - 0.5) / 2 along the view direction in the box's frame, times POSITION4.w,
 //! the instance's `parallax_scale`. POSITION6 (an offset and a turn about y inside the box, which only the parallax shader reads) is 0.
-//! ASSUMPTION: the engine draws a decal with ps30_parallax when its model has a `_parallax.dds` map (the models are all `ProjectedDecal`, with
-//! no texture list; the technique choice was not traced). Without it those decals read the height as nothing and lose their relief.
+//! The engine picks the parallax shader from the decal mesh's header, not from the files (`RIGID_PROJECTED_DECAL_MESH`'s `m_type`, the
+//! u32 at the ProjectedDecal header's +0x100, the V2 / V3 header's +0x118: 1 parallax, loading `_parallax.dds`; 0 diffuse,
+//! `_normal.dds`), and first tries the season's files (`<base>_<season>_diffuse.dds` and so on). The editor still tells parallax by a
+//! `_parallax.dds` existing. Without it those decals read the height as nothing and lose their relief.
 
 use std::collections::BTreeMap;
 

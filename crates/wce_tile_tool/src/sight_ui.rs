@@ -45,7 +45,7 @@ pub(crate) struct SightUnits {
 }
 
 /// A `projectiles` row as the sight's ballistics take it: degrees to radians; the table's gravity when it gives one (positive), else the
-/// world's ([`GRAVITY`], ASSUMPTION).
+/// world's ([`GRAVITY`]; Attila's table has no gravity column, its engine uses 9.8).
 pub(crate) fn projectile_of(m: &Missile) -> Projectile {
     Projectile {
         range: m.effective_range.max(0.0),

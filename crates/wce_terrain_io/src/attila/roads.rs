@@ -1,32 +1,42 @@
-//! A campaign's roads as the game shows them at its start: the kit's map paints every road `roads_climate` (level 0: `tile_map.png`'s
-//! roads are all that set's colour on `main_attila_map`), and the game upgrades a road's tiles by the road level of the region it runs
-//! through (docs/re/terry.md, "Roads").
+//! A campaign's roads as the game shows them at its start, approximated per region: the kit's map paints every road `roads_climate`
+//! (level 0: `tile_map.png`'s roads are all that set's colour on `main_attila_map`), and the game upgrades a road's tiles by the road's
+//! level (docs/re/terry.md, "Roads").
 //!
-//! - A region's road value: the sum of the road effect (`att_effect_building_road`: the effects ending `_building_road`, scope
+//! - A region's road value here: the sum of the road effect (`att_effect_building_road`: the effects ending `_building_road`, scope
 //!   `region_to_region_own`, no other source in the db: no technology or effect bundle gives it) of its buildings in the startpos
-//!   (`REGION_SLOT`s' `BUILDING_BASE`, as [`super::cities`] reads them), `building_effects_junction`'s `value`.
-//! - Its level: how many of the campaign's `campaign_map_roads` thresholds the value reaches: Attila's main campaign `att_road_lv_1` 0,
-//!   `att_road_lv_2` 10, `att_road_lv_3` 40 (`turns_required_to_upgrade_to` 1), so every region has level 1 at least.
-//! - At the start every road is drawn at level 1 ([`START_LEVEL`]): a level above it takes its turns first. The game's turn-1
-//!   screenshots show a pale road in every region, none left as the kit's `roads_climate`, and capture C (2026-11-20, the start's fog
-//!   of war) shows Rome's road (its region level 2 or more) as `roads`' pale track, where the regions' levels drew `roads_stone`.
+//!   (`REGION_SLOT`s' `BUILDING_BASE`, as [`super::cities`] reads them), `building_effects_junction`'s `value`. The game levels roads,
+//!   not regions: `pathfinding.ppd`'s roads, each with region pairs and hex edges; a road's value the highest over its pairs of the
+//!   two regions' values times 0.5 (`CAMPAIGN_PATHFINDER::ROAD::update_for_startpos`); this module reads no `pathfinding.ppd`.
+//! - Its level here: how many of the campaign's `campaign_map_roads` thresholds the value reaches (Attila's main campaign
+//!   `att_road_lv_1` 0, `att_road_lv_2` 10, `att_road_lv_3` 40), so every region has level 1 at least. The game's level is 0-based: the
+//!   index of the last threshold reached in the sorted rows, equal thresholds merged (`CAMPAIGN_PATHFINDER::CAMPAIGN_PATHFINDER`), so
+//!   `att_road_lv_1` is level 0 (`roads_climate` stays), `lv_2` 1 (`roads`), `lv_3` 2 (`roads_stone`).
+//! - The start view draws every road at level 1 ([`START_LEVEL`]). The game sets each road's level at once on a new campaign
+//!   (`CAMPAIGN_PATHFINDER::update_for_startpos`, no turns; turns only for later changes), so its start is the roads' own levels.
 //! - Its tiles: level n > 0 the `road0_to_road<n>` group of `terrain/tiles/campaign/tile_upgrades.xml`, the highest there is above it
 //!   (`roads_climate` to `roads` at 1, `roads_stone` at 2 and 3; the linking tile `1x1_straight` has no upgrade and stays), the game's
-//!   `FUN_1186de70` (empire.retail.dll). ASSUMPTION: level 3 takes level 2's group (the file has no `road0_to_road3`).
+//!   `FUN_1186de70` (empire.retail.dll). Level 3 taking level 2's group is this module's fallback; with the game's 0-based levels
+//!   Attila's top level is 2, so no `road0_to_road3` is needed.
 //! - Where a road runs: `map_data.esf`'s `HEX_MAP_DATA` (1016 x 720 on `main_attila_map`), 7 bytes a hex cell, row 0 the south edge:
-//!   byte 0 the region (an index into `REGIONS_BLOCK`; 171 there `att_reg_terra_incognita`, the sea and what is off the map), byte 5
-//!   the cell's road edges (a 6-bit mask: 9, 18, 36 straight through, 5, 10, 20, 40, 17, 34 bends), byte 6 its river's.
+//!   bytes 0 and 1 a u16 whose bits 0 to 8 are the region (an index into `REGIONS_BLOCK`; 171 there `att_reg_terra_incognita`, the sea
+//!   and what is off the map) and bits 9 to 15 its area (`HEX_MAP_DATA::load`; read here as byte 0 alone, right under 256 regions),
+//!   byte 2 the ground type, 3 the climate type, 4 the attrition, byte 5 the cell's road edges (a 6-bit mask: 9, 18, 36 straight
+//!   through, 5, 10, 20, 40, 17, 34 bends), byte 6 its river's.
 //!
-//! A road cell's level change applies `road<old>_to_road<new>` at the cell's centre, to the tile there (`FUN_10b28060`); so a tile takes
-//! the level of the road cells whose centres lie in it (ASSUMPTION: the highest; the game's order of cells is not known), and a tile
-//! without one stays.
+//! A road cell's level change applies `road<old>_to_road<new>` at the cell's centre, to the tile there (`FUN_10b28060`,
+//! `CAMPAIGN_TERRAIN_DISPLAY::update_road_level`); a tile once upgraded no longer matches a later `road0_to_` group, so it takes the
+//! level of the first of its road cells the game updates (`pathfinding.ppd`'s roads in order, each road's edges in order). Here: the
+//! highest of the road cells whose centres lie in it (an approximation), and a tile without one stays.
 //!
 //! The farmland, the same way: the map's `dynamic_resources.esf` (`CAMPAIGN_DYNAMIC_RESOURCES`) lists per region (its key 0xfe00 + the
 //! region's index) areas of hex cells (row 0 the south edge) with a building superchain, a level and an upgrade group
-//! (`att_sch_agriculture`, 1 to 3, `farmland_mediterranean` or `farmland_northern` on `main_attila_map`). An area is farmland when
-//! the region has a building of that superchain (`building_chains`' `building_superchain`) whose chain level (`building_levels`'
-//! `level`: 0 for `att_bld_all_agriculture_generic_1`, 1 for the `_2`s) reaches the area's: its grass, mud and snow tiles take the
-//! group's farmland tiles, as the roads': the tiles holding an area cell's centre. ASSUMPTION: that comparison (the game's is not decompiled).
+//! (`att_sch_agriculture`, 1 to 3, `farmland_mediterranean` or `farmland_northern` on `main_attila_map`). An area is reached when the
+//! region has a building of that superchain (`building_chains`' `building_superchain`) whose chain level (`building_levels`' `level`:
+//! 0 for `att_bld_all_agriculture_generic_1`, 1 for the `_2`s) reaches the area's, as the game's
+//! `REGION_DYNAMIC_RESOURCES_MANAGER::REGION_DYNAMIC_RESOURCES_MANAGER`; its cells' tiles (the tiles holding a cell's centre) take the
+//! group's farmland tiles. Every cell of a reached area is drawn; the game farms only part of one of the area's cell lists, picked
+//! and grown at random (`REGION_DYNAMIC_RESOURCE::on_new_game`, `REGION_DYNAMIC_RESOURCE_AREA::begin_exploration`; docs/re/terry.md,
+//! "Farmland").
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -38,7 +48,7 @@ use wce_tile::battle_map::context::PlacedMap;
 
 use super::cities::{CELL_RAW_HEIGHT, CELL_RAW_WIDTH, as_record, child, leaf, str_of, table_rows, u32_of};
 
-/// The road level every road has at a campaign's start (see the module's notes): the regions' own levels apply after turns.
+/// The road level the start view draws every road at (see the module's notes; the game starts each road at its own level).
 pub const START_LEVEL: usize = 1;
 
 /// The road set the kit's maps paint (level 0).
@@ -201,9 +211,9 @@ impl HexMap {
         self.cells[(r as usize * self.w as usize + c as usize) * CELL_BYTES + k]
     }
 
-    /// A cell's region (its index).
-    pub fn region(&self, cell: (u32, u32)) -> u8 {
-        self.byte(cell, 0)
+    /// A cell's region (its index): the low 9 bits of the cell's first u16 (`HEX_MAP_CELL::m_region_area_index`; the high 7 the area).
+    pub fn region(&self, cell: (u32, u32)) -> u16 {
+        u16::from_le_bytes([self.byte(cell, 0), self.byte(cell, 1)]) & 0x1ff
     }
 
     /// A cell's road edges (0: no road).
@@ -455,8 +465,8 @@ impl CampaignRoads {
                 continue;
             }
 
-            // The highest level of the road cells' centres in the tile (ASSUMPTION: the game applies them one by one, and a tile once
-            // upgraded no longer matches a later `road0_to_` group; the order is not known).
+            // The highest level of the road cells' centres in the tile (an approximation: the game applies them one by one, in
+            // `pathfinding.ppd`'s road and edge order, and a tile once upgraded no longer matches a later `road0_to_` group).
             let level = cells_of(p.rect()).filter_map(|c| roads.get(&c)).copied().max().unwrap_or(0);
             if level == 0 {
                 continue;

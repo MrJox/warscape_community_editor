@@ -128,6 +128,18 @@ struct RopeRig {
     /// The tied node (0 or the last) and the cloth particle it is tied to; unused on a free rope.
     node: usize,
     particle: usize,
+
+    /// Links relaxed last to first: the game's `m_traverse_points_first_to_last` is false when the rope's last end is tied
+    /// (`m_last_connection` set, `RIGID_ROPE_MESH::RIGID_ROPE_MESH`), free rope or not.
+    reverse: bool,
+}
+
+impl RopeRig {
+    /// The link indices in the game's relaxation order (`CLOTH_SIMULATION::apply_seperation_constraint`).
+    fn link_order(&self) -> impl Iterator<Item = usize> + use<> {
+        let (n, reverse) = (self.rests.len(), self.reverse);
+        (0..n).map(move |i| if reverse { n - 1 - i } else { i })
+    }
 }
 
 /// A rigid block's handle (docs/re/cloth.md, "Handle tension"): the link from the rope's particle to a pinned one, and the third particle.
@@ -278,10 +290,12 @@ impl ClothRig {
                 v,
                 node: usize::MAX,
                 particle: usize::MAX,
+                reverse: false,
             };
 
             // Tied to a cloth particle: `attachments` = [v0, b0, v1, b1] (node 0 to particle v0 of block b0, the last node to v1 of b1).
             let at = rope.attachments();
+            r.reverse = at.z != -1;
             let tie = [(at.x, at.y, 0), (at.z, at.w, n - 1)].into_iter().find(|&(v, b, _)| v >= 0 && b >= 0);
             let cloth = tie.and_then(|(v, b, node)| Some((sim_of_block.get(b as usize).copied().flatten()?, v as usize, node)));
             match cloth {
@@ -531,8 +545,8 @@ impl Cloth {
                     tied.w = s;
                 }
 
-                for (k, &rest) in rig.rests.iter().enumerate() {
-                    let (a, b) = (k, k + 1);
+                for k in rig.link_order() {
+                    let (rest, a, b) = (rig.rests[k], k, k + 1);
                     if a == rig.node || b == rig.node {
                         let other = if a == rig.node { b } else { a };
                         let mut o = rope[other];
@@ -676,7 +690,8 @@ fn free_rope_step(rig: &RopeRig, nodes: &mut [Particle], h: f32, spheres: &[(V3,
             }
         }
 
-        for (k, &rest) in rig.rests.iter().enumerate() {
+        for k in rig.link_order() {
+            let rest = rig.rests[k];
             if let Some((p1, p2)) = pair(nodes, k, k + 1) {
                 let (w1, w2) = (p1.w, p2.w);
                 relax(p1, p2, rest, w1, w2);
@@ -806,8 +821,16 @@ mod tests {
     #[test]
     fn a_free_rope_hangs_between_its_pinned_ends() {
         let nodes: Vec<Particle> = (0..5).map(|k| Particle::at([k as f32, 0.0, 0.0], if k == 0 || k == 4 { 0.0 } else { 1.0 })).collect();
-        let rope =
-            super::RopeRig { nodes, rests: vec![1.1; 4], mass: 5.0, radius: 0.03, v: vec![0.0; 5], node: usize::MAX, particle: usize::MAX };
+        let rope = super::RopeRig {
+            nodes,
+            rests: vec![1.1; 4],
+            mass: 5.0,
+            radius: 0.03,
+            v: vec![0.0; 5],
+            node: usize::MAX,
+            particle: usize::MAX,
+            reverse: false,
+        };
         let rig = ClothRig { free: vec![rope], ..ClothRig::default() };
         let mut sim = ClothSim::new(&rig, 1);
         for k in 0..300 {

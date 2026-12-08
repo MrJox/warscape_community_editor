@@ -182,8 +182,8 @@ z / w), the per-tile maps and samplers, and `ps_mapping_array`'s filling; the it
 - Draw order and states of passes 1 and 2 in the engine (blend state of the material pass into G-buffer channels 1-3, stencil), from a dump or from the call
   order in `empire.retail.dll` (the terrain node's render function).
 - Depth convention: `ps_depth` writes the view-space z (`T1.x`), while pass 2 feeds `(ndc.xy, depth channel, 1)` through the matrix at `camera_VS_PS + 336`
-  (named `inv_view_projection`) and divides by w. `renderer.md` records the rigid G-buffer depth as z/w ("assumption"); check which one the depth channel holds
-  before building pass 2 (the answer decides whether the matrix is the plain inverse view-projection).
+  (named `inv_view_projection`) and divides by w. Settled: the game's depth channel is its depth buffer (`GBUFFER_VIEW::options_setup`,
+  `renderer.md` "G-buffer channel 4"), so the matrix is the plain inverse view-projection.
 - The patch mesh: grid resolution and instance layout of `vsIn_P0..P3` for `vs30_geom_new` (the shader only fixes that P0 is a vertex of a regular grid and P1..P3 the world
   rows); LOD scheme between patches.
 - How `g_height_map_lf_scale/hf_scale` relate to the LF height units (raw 478/440 per the skill) and to the tile `height_map_0.png`.

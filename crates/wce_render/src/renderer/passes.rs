@@ -75,7 +75,7 @@ impl Renderer {
         let mut view = self.camera_view(if self.env.active { 0.5 } else { 1.0 });
 
         // The environment cube is taken from one point for reflections and the ambient: what is kilometres away adds nothing to it
-        // (ASSUMPTION: the game's EnvMapGen range was not traced; 2 km).
+        // (the editor's 2 km; the game's EnvMapGen camera has far 972800, `SKY_DOME::bake_env_map`).
         if self.env.active {
             view.max_distance = ENV_CUBE_RANGE;
         }
@@ -540,7 +540,8 @@ impl Renderer {
     /// screen-space march through the depth, hits taken from the light buffer; else the environment cube, below the horizon the map's ground
     /// colour lit by the sun) and its blur radius and weight; reflections_blur blurs it in x, then in y, multiplied by the specular colour and
     /// the weight, added to the light buffer. The parameters are the capture's.
-    /// ASSUMPTIONS: the light buffer as the march's source (the low-settings capture bound a placeholder there); the ground colour is a
+    /// The light buffer is the march's source (`DEFERRED_ENVIRONMENT_SPECULAR_VIEW::draw`: the light view's target 0); the game's
+    /// `t_jitter` is `CommonTextures/jitter3.dds`, the editor's the SSAO's. ASSUMPTIONS: the ground colour is a
     /// constant (`ground_colour_srv`); every pixel passes the stencil test (the game's geometry has low bits 1, the sky 0, whose specular
     /// colour is 0 anyway).
     pub(crate) fn pass_environment_specular(&mut self) {

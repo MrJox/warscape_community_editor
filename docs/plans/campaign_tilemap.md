@@ -195,7 +195,8 @@ As built 2026-11-19 to 2026-11-21 (the step-by-step detail is in the git history
   plateau the highest of the mesh's long fans.
 - **Climates:** the map's climate names extend from the packs' database (TDD's `wasteland`, `mordor_a`); `Frame::offer_plain` takes
   the offering grass tile's texture groups for the plain material.
-- **Roads:** at the start every road is level 1 (`roads::START_LEVEL`; docs/re/terry.md, "Roads").
+- **Roads:** the editor caps every road at level 1 (`roads::START_LEVEL`); the game sets each `pathfinding.ppd` road's level at once on
+  a new campaign (docs/re/terry.md, "Roads"; the rework is in docs/plans/re_audit_followups.md).
 - **Settlements:** ports turned by their anchor hex's coast rotation (9 of 9), connecting towers half a turn more (204 of 204); the
   walls' `_inverse` side by "the edge before the turn leads into the zones"; the flags are the wall pieces' `Cloth` blocks
   (`flag1_lod01`), drawn rigid (`GpuMesh::flag`) in the owner's `faction_banners` colours (`FactionColours::flags_only`,

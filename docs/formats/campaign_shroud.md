@@ -31,7 +31,8 @@ the Western Roman Empire, turn 1, frame 6628) by the `shroud_check` example: 97.
 - Region owners: `CAMPAIGN_PREOPEN_MAP_INFO/REGION_OWNERSHIPS_BY_THEATRE/REGION_OWNERSHIPS` (region key, faction key). Stances:
   `OLD_DIPLOMACY_RELATIONSHIP` (docs/formats/campaign_borders.md, `diplomacy`).
 - `map_data.esf`: `REGIONS_BLOCK/REGION_DATA` (the regions in index order), their `CONNECTIVITY_DIRECT_*` records (traversable or not,
-  same or other: each group's first `u16` a neighbour's index), `HEX_MAP_DATA` (byte 0 of a cell its region).
+  same or other: each group's first `u16` a neighbour's index), `HEX_MAP_DATA` (a cell's first `u16`, bits 0 to 8, its region:
+  `HEX_MAP_DATA::load`, `REGION_AREA_INDEX`; byte 0 alone while there are under 256 regions).
 
 ## The turn-1 model (fitted)
 

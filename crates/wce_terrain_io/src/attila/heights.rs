@@ -122,8 +122,9 @@ pub fn campaign_lf_dds(field: &PagedU16, k: u32) -> Vec<u8> {
 }
 
 /// A campaign map's `lf_height_map.data`: the CHMF of a sample a cell, the LF's sample at each cell's corner (every `n`-th, `n` the LF's
-/// samples a cell; converted as the DDS's); its header's two counts 1 and `n` (BOB's: regions of 16 x 16 samples all the same; ASSUMPTION
-/// the samples a cell and the LF's samples a cell).
+/// samples a cell; converted as the DDS's); its header's two counts 1 and `n` (BOB's: regions of 16 x 16 samples all the same): the
+/// samples a cell and the LF's samples a cell (the game's `COMPRESSED_HEIGHT_MAP::convert` writes `height_pixels_per_tile` and
+/// `pixels_per_tile`, docs/re/terry.md).
 pub fn campaign_lf_data(field: &PagedU16, cells: (u32, u32)) -> Vec<u8> {
     let n = (field.width() / cells.0.max(1)).max(1);
     let (fw, fh) = (field.width(), field.height());

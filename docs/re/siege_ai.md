@@ -24,7 +24,8 @@ No ids: an edge's nodes come from geometry. Every vanilla instance has `add_boun
 - **Loader** `FUN_10287560` (RVA 0x287560): records sorted per hint type into the battle's hint store; `AIH_FORT_APPROACH` and
   `AIH_DEFAULT_DEPLOYMENT_LINE` share a list, `AIH_FORT_PERIMETER` its own.
 - **Ingest** (`FUN_1024e3f0` nodes, `FUN_1024e5a0` edges): polyline 0 needs 2+ points and a size >= 0.01, and passes a per-segment
-  spatial test (probably within the battlefield), else the record is **dropped silently**. An edge with 3+ polylines takes 1 and 2 as its
+  spatial test (any segment touching the playable area's box: Linux `AI_HINT_DATA_PROVIDER::load_data`'s `$_239` / `$_240`
+  lambdas, `LINE_2::intersects(AABB_2)`), else the record is **dropped silently**. An edge with 3+ polylines takes 1 and 2 as its
   boundaries.
 - **A record with no polyline crashes the battle load:** the ingest reads polyline 0's point count without checking that the list is
   empty (a null read at `+4`). Seen in a Rome II crash dump (2026-12-06: a `SAET_STREET` and a `SAET_WALL` exported without a

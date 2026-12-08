@@ -13,8 +13,10 @@
 //!
 //! The fields come from rpfm's `Cs2Parsed` (its serde form: the fields are private); where the spec in the file-formats notes and rpfm
 //! differ (rpfm reads the windows, doors, cannons and docking points of v13 as counts only), rpfm is what round-trips the shipped files.
-//! ASSUMPTION: a soft collision's `point_1` is its (radius, height), as the spec lists them; a docking line lies on the piece's ground
-//! plane (its points are 2D) a little above it.
+//! A soft collision's `point_1` is its (radius, height) and its `uk_1` the node it follows (Linux
+//! `EMPIREUTILITY::SOFT_COLLISION_OBJECT_DATA`: `matrix_node_index`, `radius`, `height`). ASSUMPTION: a docking line lies on the
+//! piece's ground plane (its points are 2D) a little above it; rpfm's `docking_lines` sit where the game reads the level's
+//! `camera_points` (name and 4 x 4 matrix each), and the game's `docking_points` are what rpfm reads as a bare count.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Cursor;
@@ -124,7 +126,7 @@ impl TechKind {
             Self::Platforms => (
                 "Platforms",
                 1,
-                "Walkable platforms (floors, walkways, tower tops), filled. Green: treated as ground; blue: raised; orange: a siege tower's ramp.",
+                "Walkable platforms (floors, walkways, tower tops), filled. Green: treated as ground; blue: raised; grey: disabled.",
                 [0.3, 0.55, 1.0],
             ),
             Self::Pipes => (
@@ -485,8 +487,10 @@ fn parse_level(d: &Destruct) -> TechLevel {
             continue;
         }
 
+        // The game's names: flag_1 `no_teleport`, flag_2 `is_ground`, flag_3 `disabled` (docs/re/platforms_and_bridges.md): disabled grey,
+        // ground green, the others blue.
         let rgb = if *p.flag_3() {
-            [1.0, 0.6, 0.2]
+            [0.55, 0.55, 0.55]
         } else if *p.flag_2() {
             [0.3, 0.9, 0.4]
         } else {

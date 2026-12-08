@@ -246,8 +246,9 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   the block's samples as `a * f32(1 / 65535)` summed row by row from 0 in f32, divided by the block's size, times 65535, truncated (not a
   chain of halvings: that is ±1 off). `lf_height_map.data`: CHMF v5 of a sample a cell, the LF point-sampled at each cell's corner (every
   8th sample; converted as the DDS's), 16 x 16 samples a region, the last row of regions past the map holding the LF's edge samples; the
-  header's two counts 1 and 8 (the samples a cell and the LF's samples a cell, ASSUMPTION), which a decoder reading them as samples a
-  cell takes for 16 x 128.
+  header's two counts 1 and 8 (the samples a cell and the LF's samples a cell: the game's `WARSCAPE::COMPRESSED_HEIGHT_MAP::convert`
+  writes `height_pixels_per_tile` and `pixels_per_tile` = LF width / tile map width, `::load` reads them as
+  `m_height_pixels_per_tile` and `m_normal_pixels_per_tile`), which a decoder reading them as samples a cell takes for 16 x 128.
 - **The fill**: as a battle map's (docs/re/battle_maps.md) with the campaign database's shared geometry and `also_place_tile_set`; the
   battle field has the campaign's header (`is_campaign` 1, LF position 0, 0, origin offset 0, -height).
 - `locations.blm` is 28 bytes (`BLMF`, 8, 0, width, height, 0, 0) and both masks empty.
@@ -295,35 +296,45 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   `(x / g_wp_world_size.x, 1 - z / g_wp_world_size.y)` from the map's south-west corner, lit by the sun and ambient, blended with the
   refraction by depth, plus the sky's reflection; output `colour * overlay.a + overlay.rgb`.
 - **Roads** (2026-11-05): the kit's `tile_map.png` paints every road `roads_climate` (level 0; `main_attila_map`: 59 084 cells of
-  (149, 104, 38), none of `roads` or `roads_stone`), and the game upgrades a road's tiles by its region's level:
-  - Levels (corrected 2026-11-05 from the game's turn-1 screenshots: a pale road in every region): a region's level is how many
-    thresholds its value passes, so `att_road_lv_1` (threshold 0) is `road1` (`roads`), `lv_2` `road2` (`roads_stone`), `lv_3` the
-    highest group there is (`road2`; ASSUMPTION); `roads_climate` (`road0`) is never left on Attila's main map.
-  - At the start every road is level 1 (2026-11-20): capture C, at the start (its fog of war the start's), shows Rome's road as
-    `roads`' pale track where its region's level is 2 or more; a level above 1 takes its turns (`turns_required_to_upgrade_to`) first.
-    The editor's start view draws level 1 everywhere (`roads::START_LEVEL`) and still reports the regions' levels.
-  - a region's road value is the sum of `att_effect_building_road` (scope `region_to_region_own`; 96 buildings, no technology or
-    effect bundle gives it) over its buildings in the startpos; its level the last `campaign_map_roads` row of the campaign whose
-    `threshold` it reaches (`main_attila`: `att_road_lv_1` 0, `att_road_lv_2` 10, `att_road_lv_3` 40; `turns_required_to_upgrade_to`
-    1). The startpos stores no road state;
+  (149, 104, 38), none of `roads` or `roads_stone`), and the game upgrades a road's tiles by the road's level (Linux build,
+  2026-12-08):
+  - Roads are the map's `pathfinding.ppd` roads (`CAMPAIGN_PATHFINDER_DATA_SOURCE`; `ROAD::construct`: a u32 count of region pairs,
+    the pairs as u16 1-based region indices, 0 none; a u16 count of hex edges, each u16 column, u16 row, u8 direction), not regions.
+  - Levels: the campaign's `campaign_map_roads` rows sorted by `threshold`, rows of an equal threshold merged
+    (`CAMPAIGN_PATHFINDER::CAMPAIGN_PATHFINDER`); a level is an index into that list, so `att_road_lv_1` (threshold 0) is `road0`
+    (`roads_climate`, left as the kit paints it), `lv_2` `road1` (`roads`), `lv_3` `road2` (`roads_stone`).
+  - A road's value: the highest over its region pairs of (a's + b's `CAMPAIGN_BONUS_VALUE_ID_BASIC_ROADS`) times 0.5; its level the
+    last row whose threshold the value reaches (`ROAD::update_for_startpos`). The bonus is `att_effect_building_road` (scope
+    `region_to_region_own`; 96 buildings, no technology or effect bundle gives it; `main_attila`: `att_road_lv_1` 0, `att_road_lv_2`
+    10, `att_road_lv_3` 40; `turns_required_to_upgrade_to` 1).
+  - A new campaign sets every road's level at once (`CAMPAIGN_MODEL::CAMPAIGN_MODEL` ->
+    `CAMPAIGN_PATHFINDER::update_for_startpos`): no turns. Later changes go one level a step after `turns_required_to_upgrade_to` /
+    `_downgrade_from` rounds (`ROAD::round_started`); a save keeps each road's current level, target and turns (`ROAD::save`). This
+    replaces the earlier reading "every road level 1 at the start, a higher level after its turns" (capture C, 2026-11-20: Rome's road
+    drawn `roads`, its region's own level 2 or more): the pair's mean explains it (not checked against the values). The editor still
+    draws level 1 everywhere (`roads::START_LEVEL`);
   - level n > 0: `terrain/tiles/campaign/tile_upgrades.xml`'s `road0_to_road<n>` (`roads_climate` -> `roads` -> `roads_stone`, 30
     tiles each, same names and variations; the linking tile `1x1_straight` has none and stays). The file's other groups:
     `road<a>_to_road<b>` for every other pair, `farmland_mediterranean` and `farmland_northern` (grass, mud and snow tiles to farmland,
-    53 each). Applied by `FUN_1186de70` with a group list its callers (`FUN_11806d80`, `FUN_1181e380`) pass; `FUN_10b44670` takes the
-    highest road level of the 19 hex cells around a settlement;
+    53 each). Applied by `FUN_1186de70` with a group list its callers (`FUN_11806d80`, `FUN_1181e380`) pass; `FUN_10b44670`
+    (`CAMPAIGN_PATHFINDER::highest_road_level<19>`) takes the highest road level of the 19 hex cells around a settlement;
   - where roads run: `map_data.esf`'s `HEX_MAP_DATA` (u32 1016, u32 720, 5 120 640 bytes): 7 bytes a hex cell, row 0 the south edge.
-    Byte 0 the region (an index into `REGIONS_BLOCK`; 171 `att_reg_terra_incognita`, the sea and off the map: all 186 settlements'
-    main cells are in their own region), byte 5 the road's edges (a 6-bit mask: 9, 18, 36 straight through, 5, 10, 20, 40, 17, 34
-    bends, 21 and 42 junctions; 15 027 cells), byte 6 the river's (10 770 cells); bytes 1 to 4 not read (byte 2 has 13 values, byte 3
-    5, byte 4 9: ground or climate kinds, ASSUMPTION). The game keeps 8 bytes a cell at run time, a road edge as `'~'` minus its level
-    (`FUN_10b9d440`).
+    Bytes 0 and 1 a u16 `REGION_AREA_INDEX` (`HEX_MAP_DATA::load`): bits 0 to 8 the region (an index into `REGIONS_BLOCK`; 171
+    `att_reg_terra_incognita`, the sea and off the map: all 186 settlements' main cells are in their own region), bits 9 to 15 the
+    region's area; byte 2 the ground type (13 values), 3 the climate type (5), 4 the attrition (9), byte 5 the road's edges (a 6-bit
+    mask: 9, 18, 36 straight through, 5, 10, 20, 40, 17, 34 bends, 21 and 42 junctions; 15 027 cells), byte 6 the river's (10 770
+    cells). The game keeps 8 bytes a cell at run time (`HEX_MAP_CELL`), and a road edge as `'~'` minus its level (an index into the
+    level's movement costs; `FUN_10b9d440`, `CAMPAIGN_PATHFINDER::CAMPAIGN_PATHFINDER`).
   The editor draws them so in the view (Terrain panel: "roads and farmland at the campaign's start").
-  - 2026-11-05, how the game applies them (`FUN_10b28060`): it keeps a road level per hex cell (a hash keyed `row * 1016 + column`);
-    when a cell's level changes it formats `road%u_to_road%u` (old, new) and has the terrain apply that group at the cell's world
-    position (vtable +0x10c): the tile under the cell's centre. A tile upgraded no longer matches another cell's `road0_to_` group, so
-    a tile takes the level of the first of its road cells the game updates. The editor: the highest level of the road cells whose
-    centres lie in the tile (ASSUMPTION: the order is not known); a tile without one stays (main_attila: 1 605 road tiles upgraded).
-    Farmland the same way, by its area cells' centres (483 tiles).
+  - 2026-11-05, how the game applies them (`FUN_10b28060`, `CAMPAIGN_TERRAIN_DISPLAY::update_road_level`): it keeps a road level per
+    hex cell (a hash keyed `row * 1016 + column`); when a cell's level changes it formats `road%u_to_road%u` (old, new) and has the
+    terrain apply that group at the cell's world position (`TERRAIN_SCENE_NODE::upgrade_tile`: every tile whose bounds hold the point,
+    looked up by its current tile). A tile upgraded no longer matches another cell's `road0_to_` group, so a tile takes the level of
+    the first of its road cells the game updates. The order (`CAMPAIGN_PATHFINDER::update_road_levels`, `ROAD::update_road_level`):
+    `pathfinding.ppd`'s roads in file order, each road's hex edges in order, level-0 roads skipped; a cell on two roads gets
+    `road<a>_to_road<b>` from the second. The editor: the highest level of the road cells whose centres lie in the tile (an
+    approximation; it reads no `pathfinding.ppd`); a tile without one stays (main_attila: 1 605 road tiles upgraded). Farmland the
+    same way, by its explored cells' centres (483 tiles).
   - A level-0 road hardly shows, as the data has it: `roads_climate`'s tiles have `climate` on all four channels and their
     `blend_map.tif` is 100 % one layer (channel 1, variation 2: the climate's ground), so only their heights and normals differ from
     the ground. `roads` paints its strip with `sand_a` (3 % of a 2x2 straight), `roads_stone` with `farm` variation 1 (7 %).
@@ -365,10 +376,12 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
 - **Sprawl and walls drawn** (2026-11-05): the runtime piece chooser takes the piece's shape and turn from fields of the sprawl hex,
   and the startpos stores them per cell: on land the road shape and rotation (fields 9, 10: `sprawl_edge_1`, `_13`, `_14`, `_135`...),
   on water the coast's (13, 14; Attila has no `sea_sprawl` display rows: none drawn). Only the level is runtime (0: none built). The
-  editor draws a piece on every zone cell (not a footprint's) of a slot with a building, at level = the building's tier halved, rounded
-  up, 1 to 3 (ASSUMPTION; Rome, `roman_west_city_major_3`: 2), turned clockwise by its sixths (RPFM's neighbour order runs clockwise
-  from the next row, north). Walls (`FUN_10aecb70`, `FUN_10af7850`): a major settlement's main slot's wall walk (`SLOT_WALL_ARRAY`, in
-  order), each cell `wall_<shape>` of the directions to the walk's neighbours (RPFM's `EdgePiece::from_mask`), `gatehouse_` where the
+  editor draws a piece on every zone cell (not a footprint's) of a linked slot, at the start's level ("Settlements at the start",
+  "Levels"; the building's tier plays no part), turned clockwise by its sixths (RPFM's neighbour order runs clockwise from the next
+  row, north). Later turns raise them (`SPRAWL_UPGRADE_CONTROLLER::upgrade_land_slot_sprawl`: per update one random hex of a slot's
+  area below level 3 goes up one while the area's levels sum below round(3 x its cells x min((building level + 1) x 0.25, 1)).
+  Walls (`FUN_10aecb70`, `FUN_10af7850`): a major settlement's main slot's wall walk (`SLOT_WALL_ARRAY`, in order), each cell
+  `wall_<shape>` of the directions to the walk's neighbours (RPFM's `EdgePiece::from_mask`), `gatehouse_` where the
   map's road edges cross it, `river_gatehouse_` its river edges, `_inverse` when the edge before its turn ((turn + 5) % 6) leads into
   the main zone (a straight `14` turned half a turn instead; the side by the RenderDoc captures, 2026-11-21: V2's Aberffro and
   capture A's Rome draw `wall_13` where the earlier "out of" gave `wall_13_inverse` at the same turn, the reverse too, and every
@@ -400,7 +413,8 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
     with the draw on a seed of the region's key (`cities::expansion_order`).
   - Sprawl: every cell of a linked slot's zone but the footprints, at the level below ("Levels"); the game's paths between the slots
     (fn 0x10a57080, not decoded) fill a few cells of other zones (Rome's slot 5).
-  - Walls (only where fn 0x10a60880 holds; in the captures exactly the `_major_` cities): the outer edge of the zones of the main
+  - Walls (only where fn 0x10a60880 holds, `SETTLEMENT_EXPANSION_MANAGER::has_walls`: the region is its province's capital; in
+    the captures exactly the `_major_` cities): the outer edge of the zones of the main
     slot, the port and the first k linked slots, k the secondary slots with a building before the first without (fn 0x10a3e9f0); a
     wall cell between two linked zones is none. `SLOT_WALL_ARRAY` is loaded but the ring traced at run time (fn 0x10a7d360): the
     linked slots' walks on the union's edge give it. Capture A, the five walled cities the game and the editor linked alike: 22 / 24,
@@ -429,11 +443,19 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   `REGION_RESOURCE_INFO_AREAS_BLOCK` groups (a building superchain, u32 level 1..3, an upgrade group; 531: all `att_sch_agriculture`,
   317 `farmland_mediterranean`, 214 `farmland_northern`) holding `REGION_RESOURCE_AREAS_BLOCK` u16 arrays of hex cells (col, row; row 0
   the south edge: their region byte is the block's region). The engine reads them in `FUN_10bfce40` / `FUN_10c009a0` / `FUN_10c013a0`
-  (an area: +4 the superchain, +8 the level, +0x18 the group, +0x14 its cell lists); the comparison with the region's buildings was not
-  found. ASSUMPTION: an area is farmland when the region has a building of the superchain whose chain level (`building_levels.level`:
-  `generic_1` 0, the `_2`s 1) reaches the area's level (main_attila: 17 of 531 areas, 721 tiles; with chain level + 1, 66). Its grass,
-  mud and snow tiles take the group's (`grass_03\1x1` -> `farmland_northern\1x1`, a tile of 100 % `farm` variation 0: striped fields,
-  dark olive like the grass), by the area of the tile's centre cell (ASSUMPTION). The view draws it with the roads.
+  (an area: +4 the superchain, +8 the level, +0x18 the group, +0x14 its cell lists). Linux build (2026-12-08): a region gets a
+  dynamic resource for each such block whose superchain one of its buildings has and whose level is at most that building's level
+  (`building_levels.level`: `generic_1` 0, the `_2`s 1; `REGION_DYNAMIC_RESOURCES_MANAGER::REGION_DYNAMIC_RESOURCES_MANAGER` tries
+  the building's level down to 0; main_attila: 17 of 531 blocks, 721 tiles). It is not the whole block: a new campaign
+  (`REGION_DYNAMIC_RESOURCE::on_new_game`) picks one of its cell lists at random and explores 4 or 8 random cells of it (50 % each;
+  tweakers `NUM_EXPLORATION_POINTS_ON_AREA_CREATION_MIN` / `_MAX`), none in the settlement's zone of effect, within the fill
+  threshold of the building's level (`AREA_PERCENT_FULL_THRESHOLD_LEVEL_1..3`: 90, 95, 100 %), then one growth update
+  (`REGION_DYNAMIC_RESOURCE_AREA::begin_exploration`, `::update`: random neighbours, `CHANCE_TO_OPEN_EXPLORATION_POINT`,
+  `CHANCE_TO_DEVELOP_NEW_HEX`, capped by `AREA_PERCENT_FILL_LEVEL_CAP_BUILDING_LEVEL_0..3`: 85, 90, 95, 100 %), all from the
+  campaign's shared random state; later turns grow it. Each explored cell has the tile under its centre take the block's group
+  (`CAMPAIGN_TERRAIN_DISPLAY::change_resource_tile`): grass, mud and snow tiles (`grass_03\1x1` -> `farmland_northern\1x1`, a tile
+  of 100 % `farm` variation 0: striped fields, dark olive like the grass). The view draws every cell of a reached block's lists, with
+  the roads.
 - **Forests**: `campaign_maps/<map>/display/trees/trees.campaign_tree_list` (packs only): u32 version 3, f32 bounds (0, 0, 678.5,
   556.14 on the main map: x east, z north over the whole map, not square to its cells), u32 models, per model a u16-length path and a u32
   count of 15-byte trees (f32 x y z, u8 0/1, u8 0..5, u8 15). By the bounds all but 6 of 17 576 sampled trees stand on land
@@ -445,7 +467,10 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
   times the model's first mesh's pivot (`v_pivot`), not turned (exact for every tree matched one to one). The diffuse follows the
   season: the models name `<base>_diffuse.dds`, the game's spring frame binds `<base>_sp_diffuse.dds` (the packs have `_sp`, `_au`,
   `_wi`, `_sn`, `_br` beside the plain one; a texture without them, `pine_tree_diffuse.dds`, drawn plain); its `s_dissolve_map` is
-  `commontextures/dissolve.dds` (`campaign_frame --textures`). Which suffix summer, snow and `_br` take: not traced.
+  `commontextures/dissolve.dds` (`campaign_frame --textures`). The suffixes (`MESH_V5_PARAMS::process_header`, on the campaign
+  map): each of `_sp`, `_su`, `_au`, `_wi` (`get_season_shortname`) inserted before `_diffuse` loads, when the file exists, into the
+  season's slot (`TEXTURE_PARAM_DIFFUSE_SP` .. `_WI`), `_sn` into `TEXTURE_PARAM_DIFFUSE_SNOW`, `_br` into `TEXTURE_PARAM_DIFFUSE_BURN`
+  (burnt trees); the packs have no `_su`. Which slot a frame binds (summer without `_su`, snow) is the draw's: not traced.
 - **Props' seasons**: `prop_marker.markers`' `seasons` / the `.terry`'s `ECSeasonMask`: main_attila_map's `fallen_leaves` and
   `fallen_leaves_medium` (7 838 decal patches) are autumn's alone, many animals spring's or winter's (`campaign_prop_seasons`); the
   game's spring frame draws no leaves. The view draws the props of its season (2026-11-19; the effects already were).
@@ -492,7 +517,9 @@ docs/plans/campaign_tilemap.md, 2026-11-22; captures: docs/re/renderer.md, "The 
 - Who the map shows: the characters who lead a force or stand alone (not on a settlement's cell, nor an army's: a horde's family);
   garrison commanders never. The art set's row by faction leader, season (`winter` rows in winter), rank 0 (all at a start), adult; land,
   at sea (an army standing on water: its `sea_uniform`) or navy (`navy_uniform`, afloat on the sea's level). A model unit is a world unit
-  (capture T2). `CHARACTER_MODEL_SCALE` is 1.0, times a per-entity factor not traced (and 0.4 in some settlement case).
+  (capture T2). The scale: `CHARACTER_MODEL_SCALE` 1.0 on land, `SHIP_MODEL_SCALE` 0.45 at sea, that times 0.4 for a port's
+  garrison commander (`CHARACTER_RENDER_DETAILS::base_character_scale`), times the animation's model scale: the walk info's
+  `scale` (`CAMPAIGN_ANIMATION_SETS_WALK_INFO`, `LOCOMOTION_ANIMATION_STATE::find_animation`) while walking, 1.0 when idle.
 - An army's banner (captures A and T0): the campaign flagpole and its legacy emblem's `banner_decorator` (`MILITARY_FORCE_LEGACY` [5]
   -> `military_force_legacy_emblems`; none: `nomadic_emblem_07`, the DLLs' fallback), the faction's skin's models else the default's;
   all at one point 0.40 west, 0.11 south of the army's and 0.80 over its feet, scale 0.65 (`ARMY_FLAG_SCALE`), unturned. Agents and
@@ -500,8 +527,10 @@ docs/plans/campaign_tilemap.md, 2026-11-22; captures: docs/re/renderer.md, "The 
   (265.20, 256.47) (V2; its rule not found).
 - Faction colours (Thrones, V2): standards and figures take `rigid_faction_colours` = the faction's `faction_uniform_colours` and its
   `faction_banners` primary. The game permutes the three uniform colours on some meshes (V2's skinned draws; its rule not found).
-  Settlement flags (the wall pieces' `Cloth` blocks) take the owner's `faction_banners` primary, secondary, tertiary and black; Thrones'
-  tertiaries are all black, so whether the third is the tertiary or black is not known on Attila.
+  Settlement flags (the wall pieces' `Cloth` blocks) take the owner's `faction_banners` primary, secondary, tertiary and black;
+  Thrones' tertiaries are all black, so whether the third is the tertiary or black is not known on Attila (the game's colour group,
+  `FACTION_COLOUR_GROUP_MANAGER`, holds six: `faction_uniform_colours` primary, secondary, tertiary, then `faction_banners`' three;
+  no black; which the cloth reads: not traced).
 
 ## Terrain layers in a newer Terry's project (Warhammer III, `nuln_map_reduced_wh1`, 2026-11-07)
 

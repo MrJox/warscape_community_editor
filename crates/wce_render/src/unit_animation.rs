@@ -12,16 +12,18 @@
 //!   reference. The regions by bone name are **ASSUMPTION**: the engine's `SPLICE_INFO` works by depths in the skeleton.
 //! - A clip's `PROP` and `ANIMATED_PROP` entries hold another model on a bone from their start to the clip's end (their end is their start): the bow
 //!   that bends while shooting, with a skeleton and a clip of its own. That clip is in the figure's space, so such a prop is placed at the figure's origin
-//!   (checked: the bow comes to the left hand). **ASSUMPTION** (not traced): it takes the place of the static part on its bone, the rigid bow of the
-//!   definition, and its clip runs from the entry's start.
+//!   (checked: the bow comes to the left hand). It takes the place of the static part on its bone, the rigid bow of the definition (the game,
+//!   Linux `ENTITY_MAN_TRACKER::display_weapon_bone`: an active `PROP` / `ANIMATED_PROP` on a weapon bone hides that bone's slot). **ASSUMPTION**
+//!   (not traced): its clip runs from the entry's start.
 //! - `WEAPON_ON` shows what a weapon bone carries, from its start: a clip with such an entry hides that bone's parts until then. `bn_weapon_05` is the
-//!   ammunition's (arrows, darts): it jumps within a frame in half its clips even with its flag on, so its parts show only under a `WEAPON_ON`
-//!   (**ASSUMPTION**, both: the arrow appears in the archer's hand, no dart hangs in the air).
+//!   ammunition's (arrows, darts): it jumps within a frame in half its clips even with its flag on, so its parts show only under a `WEAPON_ON`.
+//!   This differs from the game (`display_weapon_bone`): a `WEAPON_ON` for the bone shows it only between its start and end (both 0: always),
+//!   with none the fragment's `weapon_bone_N` flags decide, and bone 5 has no rule of its own.
 //!
 //! - A clip travels (`bn_hips` from its first to its last frame: the battle moves the entity along) and a schedule stays where it is: that travel, on the
 //!   ground plane, is taken out of the clip's root bones as it goes, so a walk loops on the spot. A timeline moving a unit would add it back: [`Clip::travel`].
 //!
-//! Not used: `weapon_bone_N` flags and `WEAPON_RHAND`, `_LHAND`, `_HIP`. The clips' tracks carry the weapons (the poses are right without them), and over
+//! Not used: `weapon_bone_N` flags (the game uses them, above) and `WEAPON_RHAND`, `_LHAND`, `_HIP`. The clips' tracks carry the weapons (the poses are right without them), and over
 //! 1500 to 2500 clips neither says where a bone is or whether it jumps: on and off bones are near the body alike, `WEAPON_RHAND` of a sword has it in the
 //! hand 503 times and away 128. They look like the battle logic's state, not motion. Not here yet: `stretch`, face poses.
 

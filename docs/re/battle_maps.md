@@ -130,8 +130,12 @@ plains (aa .. ad) elsewhere.
   the tile's frame), BOB's mesh has no squares there, and the loch's own placements lie under them. The map context now sinks a
   masked tile's ground over the cells its mask leaves out (`template::Mask`). Left: the coast tiles' beaches show sand in the editor
   where the game, outside the battle's area, shows grass (its distance material, not traced).
-- Not traced: whether the game lifts a tile's buildings by the LF too (the building list's y is used as it is; on the kit maps the LF
-  under the settlements is flat, so it doesn't show there).
+- The game lifts a tile's buildings by the LF: once the tiles' lists are merged (each moved by its tile's transform,
+  `BATTLEFIELD_BUILDING_LIST::transform_buildings`), Linux `BATTLE_MAP_DEFINITION::adjust_object_heights` adds to an `lf_relative`
+  building's y the LF height at its x, z (`TERRAIN_SETUP::get_lf_height`: `(LF - vertical offset) * scale`), to a `relative` one's the
+  terrain height (`get_height`); `absolute` ones keep theirs. Far buildings and props (but those flagged 4 inside the battle, which
+  take the terrain height) get the LF height too. TEd writes `lf_relative` everywhere; on the kit maps the LF under the settlements is
+  flat, so it doesn't show there.
 
 ## The map context in the editor (Tile panel > Map context; commands `map_context`, `map_context_settle`, `map_context_cache`)
 
@@ -361,7 +365,9 @@ border, 1 m a pixel; 900 of the kit's 915 tiles have them, the 15 without are ne
   0.9933 (63), 1 from 64. Corners fade more than the product of their edges' weights (0.10 against 0.38 at (32, 32) of plains/2x2): the
   editor's open tile takes the product (ASSUMPTION), and does not tell sea-linked edges (-20 in the export) apart.
 - The packed tile has `hf_height_map.data` ("CHMF" version 5, 1025 x 1025, min / max floats -20 / 22.1): the game's copy of the final
-  heights, presumably. It also has a tree list per climate (`rome_med.tree_list.bin` ...).
+  heights: the battle loads it as the tile's high-frequency heights (Linux `TERRAIN_SETUP::load_hf_heightmaps`,
+  `get_battle_heights`, through `get_tile_high_freq_height_raw_data`). It also has a tree list per climate (`rome_med.tree_list.bin`
+  ...).
 
 ## Radar (`loading_screen_radar.jpg`; black box, 2026-11-11)
 
