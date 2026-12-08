@@ -247,10 +247,10 @@ impl TileTool {
 
             gui::end_child();
             if let Some(t) = open_entry {
-                let msg = match &t.packs_folder {
-                    Some(folder) => self.extract_or_ask(e, folder),
-                    None => self.open_tile(e, &t.entry.display().to_string(), "").unwrap_or_else(|m| format!("open failed: {m}")),
-                };
+                let msg = self.open_later(e, &crate::open_progress::title_of(&t.entry), move |tool, e| match &t.packs_folder {
+                    Some(folder) => tool.extract_or_ask(e, folder),
+                    None => tool.open_tile(e, &t.entry.display().to_string(), "").unwrap_or_else(|m| format!("open failed: {m}")),
+                });
                 e.status(&msg, false);
             }
         }

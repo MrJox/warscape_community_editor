@@ -899,6 +899,9 @@ pub struct TileTool {
     /// The Map context section (the tiles around the open one).
     pub(crate) context: crate::context_panel::ContextUi,
 
+    /// The window saying a tile is opening (`open_progress.rs`).
+    pub(crate) opening: crate::open_progress::OpenProgress,
+
     /// The game's tile data for opening and saving exported tiles (read once per game folder).
     pub(crate) exported_game: Option<Arc<wce_tile_io::attila::workflow::Game>>,
 
@@ -1287,6 +1290,7 @@ impl Default for TileTool {
             minimap: Default::default(),
             reference: Default::default(),
             context: Default::default(),
+            opening: Default::default(),
             exported_game: None,
             export_skip: vec![],
             game_preload: None,
@@ -4386,11 +4390,15 @@ impl TileTool {
         gui::end();
         if let Some((xml, variation, key, variation_name)) = open {
             // A pack tile: its folder (`terrain/tiles/<kind>/.../<variation>`) extracted (asked first when a project is there).
-            let msg = if packs {
-                self.extract_or_ask(e, &format!("{key}/{}", variation_name.to_lowercase()))
-            } else {
-                self.open_tile(e, &xml, &variation).unwrap_or_else(|m| format!("open failed: {m}"))
-            };
+            let short = key.strip_prefix("terrain/tiles/").and_then(|k| k.split_once('/')).map_or(key.as_str(), |(_, rest)| rest);
+            let title = format!("{short} {variation_name}");
+            let msg = self.open_later(e, &title, move |t, e| {
+                if packs {
+                    t.extract_or_ask(e, &format!("{key}/{}", variation_name.to_lowercase()))
+                } else {
+                    t.open_tile(e, &xml, &variation).unwrap_or_else(|m| format!("open failed: {m}"))
+                }
+            });
             e.status(&msg, false);
         }
     }
@@ -4663,7 +4671,9 @@ impl TileTool {
 
         if let Some(i) = reopen {
             let file = en.file().display().to_string();
-            let msg = self.open_tile(e, &file, &i.to_string()).unwrap_or_else(|m| format!("open failed: {m}"));
+            let title = en.file().file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let msg = self
+                .open_later(e, &title, move |t, e| t.open_tile(e, &file, &i.to_string()).unwrap_or_else(|m| format!("open failed: {m}")));
             e.status(&msg, false);
             return;
         }
@@ -6062,6 +6072,7 @@ impl Tool for TileTool {
     }
 
     fn update(&mut self, e: &mut Editor) {
+        self.update_open_progress(e);
         self.follow_tile(e);
         self.update_launch(e);
         self.scene_unit = crate::units::unit(e);
@@ -6368,6 +6379,7 @@ impl Tool for TileTool {
         self.draw_launch_prompt(e);
         self.draw_launch_progress(e);
         self.draw_quick_add(e);
+        self.draw_open_progress(e);
     }
 
     fn fixes(&self) -> Vec<std::sync::Arc<dyn wce_editor::fixes::Fix>> {
@@ -6609,7 +6621,9 @@ impl Tool for TileTool {
                         ("All files".to_owned(), "*.*".to_owned()),
                     ];
                     if let Some(p) = file_dialog(false, Path::new(""), &filters) {
-                        let msg = self.open_tile(e, &p.display().to_string(), "").unwrap_or_else(|m| format!("open failed: {m}"));
+                        let msg = self.open_later(e, &crate::open_progress::title_of(&p), move |t, e| {
+                            t.open_tile(e, &p.display().to_string(), "").unwrap_or_else(|m| format!("open failed: {m}"))
+                        });
                         e.status(&msg, false);
                     }
                 }
@@ -6621,7 +6635,8 @@ impl Tool for TileTool {
                 if gui::menu_item("Open exported tile...", None, false, true)
                     && let Some(dir) = wce_editor::steam_detect::pick_folder("Exported tile folder (terrain/tiles/.../<variation>)")
                 {
-                    let msg = self.extract_or_ask(e, &dir.display().to_string());
+                    let msg = self
+                        .open_later(e, &crate::open_progress::title_of(&dir), move |t, e| t.extract_or_ask(e, &dir.display().to_string()));
                     e.status(&msg, false);
                 }
 
