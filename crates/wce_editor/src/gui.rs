@@ -1363,10 +1363,10 @@ pub use sys::{
     ImGuiWindowFlags_AlwaysAutoResize as WINDOW_ALWAYS_AUTO_RESIZE, ImGuiWindowFlags_HorizontalScrollbar as WINDOW_HORIZONTAL_SCROLLBAR,
     ImGuiWindowFlags_MenuBar as WINDOW_MENU_BAR, ImGuiWindowFlags_NoBringToFrontOnFocus as WINDOW_NO_BRING_TO_FRONT,
     ImGuiWindowFlags_NoCollapse as WINDOW_NO_COLLAPSE, ImGuiWindowFlags_NoDocking as WINDOW_NO_DOCKING,
-    ImGuiWindowFlags_NoMove as WINDOW_NO_MOVE, ImGuiWindowFlags_NoNavFocus as WINDOW_NO_NAV_FOCUS,
-    ImGuiWindowFlags_NoResize as WINDOW_NO_RESIZE, ImGuiWindowFlags_NoSavedSettings as WINDOW_NO_SAVED_SETTINGS,
-    ImGuiWindowFlags_NoScrollWithMouse as WINDOW_NO_SCROLL_WITH_MOUSE, ImGuiWindowFlags_NoScrollbar as WINDOW_NO_SCROLLBAR,
-    ImGuiWindowFlags_NoTitleBar as WINDOW_NO_TITLE_BAR,
+    ImGuiWindowFlags_NoFocusOnAppearing as WINDOW_NO_FOCUS_ON_APPEARING, ImGuiWindowFlags_NoMove as WINDOW_NO_MOVE,
+    ImGuiWindowFlags_NoNavFocus as WINDOW_NO_NAV_FOCUS, ImGuiWindowFlags_NoResize as WINDOW_NO_RESIZE,
+    ImGuiWindowFlags_NoSavedSettings as WINDOW_NO_SAVED_SETTINGS, ImGuiWindowFlags_NoScrollWithMouse as WINDOW_NO_SCROLL_WITH_MOUSE,
+    ImGuiWindowFlags_NoScrollbar as WINDOW_NO_SCROLLBAR, ImGuiWindowFlags_NoTitleBar as WINDOW_NO_TITLE_BAR,
 };
 pub const CHILD_AUTO_RESIZE: i32 =
     sys::ImGuiChildFlags_AutoResizeX | sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;

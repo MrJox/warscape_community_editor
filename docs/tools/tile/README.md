@@ -9,12 +9,18 @@ word filters, kept in `[tools.tile] favourites` / `recent` (`tile_marks` logs th
 the packs'), File > Open tile... (an entry `.xml`, a `tile.ted`), `--tile <target>` or the `tile <target> [variation]` command, where
 the target is an entry file, a name (`assembly_kit/osgiliath_test`, or the entry's file name), a variation folder, a tile folder (opens
 its first variation) or a `tile.ted`. A folder or `tile.ted` resolves its entry from the path; outside a kit there is none and the tile
-opens with a warning and no height scale. The **Tile** panel shows the entry read-only (colour, size, flags, ground groups, a variation
-chooser that opens the other variation in this one's place, the variations' height / normal / overlap values, links and targets). A
-`TileDocument` wraps a `TileProject` (the lossless `TedScene` and the `HeightField`), and everything it does is a `Command` on the
-document's stack: attribute edits on the scene (moves, rotations, polygon points) merge per gesture, structural edits (duplicate,
-delete, add building, polygons, layers) keep whole-document snapshots, and a brush stroke is one entry however many steps it took.
-Items are element indices + 1 (item 0 is the terrain), so the shared selection, inspector, gizmo and history work on them.
+opens with a warning and no height scale. While a tile opens, an **Opening tile** modal (`open_progress.rs`, centred) shows the step
+and a bar: an open from the panels and menus (Tiles, the tile database, File > Open tile... / Open exported tile..., the Tile panel's
+variation chooser) waits until the modal has been drawn (Dear ImGui hides a self-sizing window in the frame it appears), so it is on
+screen during the freeze; any new tile document (a command, a prompt, a reload) then shows putting it on the scene, its first frame,
+and what still streams in (models, trees, grass, the map context's first ring); it closes once nothing has loaded for 0.3 s (after 120
+s at most). Fixed-step runs never draw it (their UI opens still wait a frame). The **Tile** panel shows the entry read-only (colour,
+size, flags, ground groups, a variation chooser that opens the other variation in this one's place, the variations' height / normal /
+overlap values, links and targets). A `TileDocument` wraps a `TileProject` (the lossless `TedScene` and the `HeightField`), and
+everything it does is a `Command` on the document's stack: attribute edits on the scene (moves, rotations, polygon points) merge per
+gesture, structural edits (duplicate, delete, add building, polygons, layers) keep whole-document snapshots, and a brush stroke is one
+entry however many steps it took. Items are element indices + 1 (item 0 is the terrain), so the shared selection, inspector, gizmo and
+history work on them.
 
 ## Topics
 

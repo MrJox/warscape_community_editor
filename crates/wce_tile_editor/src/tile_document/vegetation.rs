@@ -123,6 +123,16 @@ pub(crate) struct TreeList {
 }
 
 impl Tile {
+    /// Whether the trees are being generated (on their thread), or are about to be after a change (the opening progress shows it).
+    pub fn generating_trees(&self) -> bool {
+        self.trees.job.is_some() || self.trees.pending.is_some()
+    }
+
+    /// Whether the grass is being generated (on its thread).
+    pub fn generating_grass(&self) -> bool {
+        self.grass.job.is_some()
+    }
+
     /// The matrix an instance's model is drawn with: [`Tile::world_matrix`], tilted to the terrain for a tree.
     pub fn drawn_matrix(&self, elem: usize) -> Float4x4 {
         let w = self.world_matrix(elem);
