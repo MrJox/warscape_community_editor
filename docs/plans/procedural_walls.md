@@ -235,6 +235,16 @@ procedural walls row.
   (`profile::available_bases`): Rome 2 has five (barbarian, roman, greek, egyptian and persian forts); a Rome 2 tile with a roman and a
   greek wall passes `wall_pack_check <pack> schema_rom2.ron rome_2`.
 
+## Status (2026-12-08)
+
+Branch `siege-ai-refactor` (not committed), a battle crash on gondorianfieldcity in the ground triangulation (docs/re/
+platforms_and_bridges.md, "How units get on and off"), fed by the buildings' collision outlines: the export's 141 generated pieces had
+hard outlines with 171 spikes, 42 crossings, 20 sides under 0.1, and footprints / outlines along a mitre's line (a corner copy cut away
+whole left the cut's line, written as a ring: 279); the base piece has none. Now a bent outline or footprint is made clean seen from
+above (`logic::platforms::clean_xz`: repeats, sides under 0.1, spikes, crossings; a ring with no area is none) and one a corner cuts away
+whole is none; none left in the export, `wall_generate_check` passes, the export's pack otherwise the same pieces. Next: the user's game
+test.
+
 ## Status (2026-12-07)
 
 Branch `walls-platform-simplify` (not committed): the gondorianfieldcity platform round of 2026-12-06 .. 07 (decisions above: straight-

@@ -56,6 +56,24 @@ pub struct LogicSummary {
     /// Its collision hull seen from above (x, z): the triangles of `collision_3d` reaching 1.5 units up or more (the radar's footprint
     /// of a house, whose logic has no outlines).
     pub hull: Vec<[P; 3]>,
+
+    /// Its platforms at the walkway's level (its top ones, within 1.5 units): part of the wall's body. A barbarian wall's `footprint` is
+    /// only a strip along its outer face, its walkway the stone wall; the platforms below it (its earth bank, steps) are walked on.
+    pub walk: Vec<Vec<P>>,
+
+    /// How high its top platforms are (units; 0 without platforms).
+    pub top: f64,
+
+    /// The foot (x, z) of each pipe that climbs from the ground (under 1.5 units) to a platform 3 units up or more: its ladders and
+    /// stairs (not a siege tower's ladders and ramps).
+    pub access: Vec<P>,
+}
+
+impl LogicSummary {
+    /// What of a fort piece blocks units (its body): its footprint, its collision outlines and its walkway.
+    pub fn body(&self) -> impl Iterator<Item = &Vec<P>> {
+        self.footprint.iter().chain(&self.hard).chain(&self.walk)
+    }
 }
 
 /// A logic file summed up; `None` when it doesn't read.
@@ -117,6 +135,22 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
             }
         }
 
+        for pipe in d.pipes() {
+            use rpfm_lib::files::cs2_parsed::PipeType as T;
+            if matches!(pipe.line_type(), T::LadderLeft | T::LadderRight | T::JumpRamp) {
+                continue;
+            }
+
+            let pts: Vec<[f64; 3]> = pipe.line().outline().iter().map(|q| at(f(*q.x()), f(*q.y()), f(*q.z()))).collect();
+            let (Some(lo), Some(hi)) = (pts.iter().min_by(|a, b| a[1].total_cmp(&b[1])), pts.iter().max_by(|a, b| a[1].total_cmp(&b[1])))
+            else {
+                continue;
+            };
+            if lo[1] < 1.5 && hi[1] >= 3.0 {
+                out.access.push([lo[0], lo[2]]);
+            }
+        }
+
         out.gate |= !d.gates().is_empty();
         out.fort |= d.ef_lines().iter().any(|l| {
             use rpfm_lib::files::cs2_parsed::EFLineType as T;
@@ -146,6 +180,10 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
     out.footprint = footprints;
 
     let top = tops.iter().map(|t| t.0).fold(f64::MIN, f64::max);
+    out.top = top.max(0.0);
+    if top >= 3.0 {
+        out.walk = tops.iter().filter(|t| t.0 >= top - 1.5).map(|t| t.1.iter().map(|q| [q[0], q[2]]).collect()).collect();
+    }
     let (z0, z1) =
         tops.iter().filter(|t| t.0 >= top - 1.0).flat_map(|t| &t.1).fold((f64::MAX, f64::MIN), |(a, b), q| (a.min(q[2]), b.max(q[2])));
     let z = if top >= 3.0 && z1 >= z0 { (z0 + z1) / 2.0 } else { 0.0 };
@@ -153,6 +191,21 @@ pub fn logic_summary(bytes: &[u8]) -> Option<LogicSummary> {
     out.ends = (f(*bb.min_x()), f(*bb.max_x()), z);
 
     Some(out)
+}
+
+/// A closed ring with points added every `step` along its sides (a bend moves them; a long side's ends alone would not bend).
+fn dense_ring(r: &[P], step: f64) -> Vec<P> {
+    let mut out = vec![];
+    for i in 0..r.len() {
+        let (a, b) = (r[i], r[(i + 1) % r.len()]);
+        let n = ((b[0] - a[0]).hypot(b[1] - a[1]) / step).ceil().max(1.0) as usize;
+        out.extend((0..n).map(|k| {
+            let t = k as f64 / n as f64;
+            [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]
+        }));
+    }
+
+    out
 }
 
 /// A transform's rows (row vectors, translation in row 3) as f64.
@@ -339,7 +392,7 @@ impl Tile {
                             .collect()
                     })
                     .collect();
-                part.wall = Some(WallPiece { footprint, platforms: vec![], walkway: vec![], gate: false, ends: [at, at] });
+                part.wall = Some(WallPiece { footprint, ends: [at, at], ..WallPiece::default() });
             }
 
             return part;
@@ -352,10 +405,17 @@ impl Tile {
             [p.x, p.z]
         };
         let place = |rings: &[Vec<P>]| -> Vec<Vec<P>> { rings.iter().map(|r| r.iter().map(|p| at(p[0], p[1])).collect()).collect() };
-        let mut footprint = place(&l.footprint);
-        footprint.extend(place(&l.hard));
+        let footprint = place(&l.body().cloned().collect::<Vec<_>>());
         let (x0, x1, z) = l.ends;
-        let piece = WallPiece { footprint, platforms: place(&l.platforms), walkway: vec![], gate: l.gate, ends: [at(x0, z), at(x1, z)] };
+        let piece = WallPiece {
+            footprint,
+            platforms: place(&l.platforms),
+            walkway: vec![],
+            gate: l.gate,
+            ends: [at(x0, z), at(x1, z)],
+            height: l.top,
+            access: l.access.iter().map(|p| at(p[0], p[1])).collect(),
+        };
         if l.fort || l.gate {
             part.wall = Some(piece);
         } else {
@@ -454,10 +514,53 @@ impl Tile {
             right.reverse();
             left.extend(right);
             let ends = [walk[0], walk[walk.len() - 1]];
-            Some(WallPiece { footprint: vec![left], platforms: vec![], walkway: walk, gate: false, ends })
+            Some(WallPiece { footprint: vec![left], walkway: walk, ends, ..WallPiece::default() })
         };
-        let along = |plan: &wce_walls::solver::Plan, profile: &wce_walls::profile::Profile| {
-            band(&plan.samples.iter().map(|s| (s.centre, s.foot, s.dir)).collect::<Vec<_>>(), profile)
+        // A procedural wall (or a kit wall's stretch) as its generated pieces stand: each one's logic file (its base's) bent along the
+        // wall as the piece is (`PieceWarp`): its footprint and collision outlines (what the Boundaries follow), its platforms, its ways up.
+        // The band keeps the walkway's line (the wall edges); its own footprint, the profile's depth, only where the base's footprint does
+        // not span the wall's depth (a barbarian piece's is a strip along its outer face: it would close no outline).
+        let along = |plan: &wce_walls::solver::Plan, profile: &wce_walls::profile::Profile| -> Vec<WallPiece> {
+            let mut band = band(&plan.samples.iter().map(|s| (s.centre, s.foot, s.dir)).collect::<Vec<_>>(), profile);
+            let Some(l) = read(profile.key) else { return band.into_iter().collect() };
+            // The wall's body (its footprint, collision outlines and walkway) must reach across from its outer face to its walkway.
+            let (z0, z1) = l.body().flatten().fold((f64::MAX, f64::MIN), |(a, b), p| (a.min(p[1]), b.max(p[1])));
+            if l.walk.is_empty() || z1 - z0 < 2.0 {
+                return band.into_iter().collect();
+            }
+
+            let ground = |_: f64, _: f64| 0.0;
+            let mut out: Vec<WallPiece> = vec![];
+            for piece in wce_walls::pieces::pieces(plan, profile).into_iter().filter(|p| !p.rigid) {
+                let l = piece.base.and_then(&read).unwrap_or_else(|| l.clone());
+                let warp = wce_walls::pieces::PieceWarp::new(plan, profile, piece, &ground);
+                let at = |q: &P| {
+                    let s = warp.scene([q[0], 0.0, q[1]]);
+                    [s[0], s[2]]
+                };
+                // Points every unit along the rings first: a long side bends with the wall.
+                let place = |rings: &mut dyn Iterator<Item = &Vec<P>>| -> Vec<Vec<P>> {
+                    rings.filter(|r| r.len() >= 3).map(|r| dense_ring(r, 1.0).iter().map(at).collect()).collect()
+                };
+                out.push(WallPiece {
+                    footprint: place(&mut l.body()),
+                    platforms: place(&mut l.platforms.iter()),
+                    height: l.top,
+                    access: l.access.iter().map(at).collect(),
+                    ..WallPiece::default()
+                });
+            }
+
+            if out.is_empty() {
+                return band.into_iter().collect();
+            }
+
+            if let Some(b) = &mut band {
+                b.footprint.clear();
+            }
+
+            out.extend(band);
+            out
         };
 
         // A game's piece placed as it is (a tower, a bastion, a cap, a kit wall's piece): what blocks of it, from its logic file, as a fort
@@ -467,10 +570,16 @@ impl Tile {
             let (sn, cs) = p.yaw.sin_cos();
             let at = |x: f64, z: f64| -> P { [p.origin[0] + x * cs - z * sn, p.origin[2] + x * sn + z * cs] };
             let place = |rings: &[Vec<P>]| -> Vec<Vec<P>> { rings.iter().map(|r| r.iter().map(|q| at(q[0], q[1])).collect()).collect() };
-            let mut footprint = place(&l.footprint);
-            footprint.extend(place(&l.hard));
+            let footprint = place(&l.body().cloned().collect::<Vec<_>>());
             let (x0, x1, z) = l.ends;
-            Some(WallPiece { footprint, platforms: place(&l.platforms), walkway: vec![], gate: false, ends: [at(x0, z), at(x1, z)] })
+            Some(WallPiece {
+                footprint,
+                platforms: place(&l.platforms),
+                ends: [at(x0, z), at(x1, z)],
+                height: l.top,
+                access: l.access.iter().map(|q| at(q[0], q[1])).collect(),
+                ..WallPiece::default()
+            })
         };
 
         // Procedural walls, with their towers and bastions and the caps past their free ends (the game's pieces: they stand out of the
@@ -536,7 +645,8 @@ impl Tile {
             }
 
             let p = world_transform(sc, e).position;
-            input.captures.push(Capture { at: [p.x, p.z], major: sc.get(e, "type").as_deref() == Some("CLT_MAJOR") });
+            let tower = sc.get(e, "database_type").as_deref() == Some("capture_point_tower_only");
+            input.captures.push(Capture { at: [p.x, p.z], major: sc.get(e, "type").as_deref() == Some("CLT_MAJOR"), tower });
         }
 
         // The walls' towers' capture locations: made with them (wce_walls::towers), not elements until an export or a conversion.
@@ -546,7 +656,7 @@ impl Tile {
             }
 
             for c in self.wall_tower_captures(e) {
-                input.captures.push(Capture { at: [c.at[0], c.at[2]], major: false });
+                input.captures.push(Capture { at: [c.at[0], c.at[2]], major: false, tower: true });
             }
         }
 
@@ -667,6 +777,63 @@ impl Tile {
     /// vegetation's (the Problems section has it): each instance's own (`FUN_00452180` for the polygons: the points inside the tile's area,
     /// consecutive duplicates dropped; the siege AI nodes' and edges' shapes; a deployment zone's polygons). Each with its element: TEd's
     /// message where it has one.
+    /// The buildings whose `capture_location` names no capture location the export writes: none by that name (TEd links a building to
+    /// the `CaptureLocationInstance` whose name it gives), or only ones in layers not exported. The walls' towers' capture locations
+    /// (made with them, written by the exports) count. And the other way: a capture location of a type held through a building (a
+    /// tower's, `capture_point_tower_only`; a gate's, `capture_point_gate_only`) that no exported building names: it is written with no
+    /// building to hold it.
+    pub fn capture_reference_errors(&self) -> Vec<(usize, String)> {
+        let sc = self.tscene();
+        let mut exported_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut hidden_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        for e in sc.find_all("CaptureLocationInstance") {
+            let name = sc.name(e).to_owned();
+            if exported(sc, e) {
+                exported_names.insert(name);
+            } else {
+                hidden_names.insert(name);
+            }
+        }
+
+        for w in wce_walls::scene::all_walls(sc).into_iter().filter(|&w| exported(sc, w)) {
+            exported_names.extend(self.wall_tower_captures(w).into_iter().map(|c| c.name));
+        }
+
+        let mut out = vec![];
+        for &e in &self.instances {
+            let Some(wanted) = sc.get(e, "capture_location").filter(|c| !c.trim().is_empty()) else { continue };
+            if !exported(sc, e) || exported_names.contains(wanted.as_str()) {
+                continue;
+            }
+
+            let why = if hidden_names.contains(wanted.as_str()) { "is only in a layer that is not exported" } else { "does not exist" };
+            out.push((
+                e,
+                format!("its capture location '{wanted}' {why} (the game links the building to a capture location that is not there)"),
+            ));
+        }
+
+        // Tower and gate capture locations no building holds.
+        let named: std::collections::BTreeSet<String> = self
+            .instances
+            .iter()
+            .filter(|&&e| exported(sc, e))
+            .filter_map(|&e| sc.get(e, "capture_location"))
+            .filter(|c| !c.trim().is_empty())
+            .collect();
+        for e in sc.find_all("CaptureLocationInstance").into_iter().filter(|&e| exported(sc, e)) {
+            let ty = sc.get(e, "database_type").unwrap_or_default();
+            if (ty.ends_with("_tower_only") || ty.ends_with("_gate_only")) && !named.contains(&sc.name(e)) {
+                out.push((
+                    e,
+                    format!("a {ty} capture location no building names (`capture_location`): exported with no building to hold it"),
+                ));
+            }
+        }
+
+        out
+    }
+
     pub fn integrity_errors(&self) -> Vec<(usize, String)> {
         let sc = self.tscene();
         let (w, h) = (self.extent_x() as f32, self.extent_z() as f32);
@@ -1038,7 +1205,7 @@ impl TileDocument {
         let mut layout = layout;
         let report = wce_siege::check::check(&layout);
         layout.warnings.extend(report.problems.iter().map(|p| format!("check: {p}")));
-        layout.warnings.extend(wce_siege::check::check_captures(&layout, &input.captures));
+        layout.warnings.extend(wce_siege::check::check_captures(&layout, &input));
         layout.warnings.extend(wce_siege::check::check_steep(&layout, &input.steep).into_iter().map(|w| format!("check: {w}")));
 
         let root = self.tile().tscene().scene_graph().ok_or("this tile has no SCENE_GRAPH")?;

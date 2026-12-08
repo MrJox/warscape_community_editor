@@ -18,14 +18,19 @@ buttons.
 
 A node's Inspector also has **Adjust the Boundary to what is around it** (`TileDocument::adjust_node_boundary`, `node_adjust_boundary
 [range m]` from a script; one undo entry), with its **range** beside it (metres from the node's centre, at least to its Bounding Box's
-corners; 0, the default, is automatic: as the generator, 30 to 60 units for an area node by the room around it; kept in the Tile
-settings, `boundary_reach`): the Boundary made again as the generator makes each node's (`wce_siege::generate::node_boundary`): the
-free ground (no no-go region, steep ground, building, fort piece or sea) nearest to the node along the ground, within the range, with
-its rectangle, grown 3 units onto the faces of the buildings and fort pieces around it. It stops at the edges of the no-go regions (a
-map's no-go regions are often drawn to ease the buildings' line for the pathfinder) and of the other nodes' Boundaries, within the
-raster's 2 units: it comes up to another node's Boundary (they touch, as CA's neighbours do, which is what an area connection crosses)
-and leaves the ground hidden behind it seen from its centre, so that it never goes round it; a node without a Boundary has the ground
-nearer to it. It replaces the Boundary in place. Drawing a shape from a holder's buttons, or adjusting its Boundary, leaves the holder
+corners; 0, the default, is automatic: the generator's, 150 units; kept in the Tile settings, `boundary_reach`): the Boundary made
+again as the generator makes each node's (`wce_siege::generate::node_boundary`): the free ground (no no-go region, steep ground,
+building, fort piece or sea) nearest to the node along the ground, within the range, with its rectangle (tendrils under 6 units wide
+taken off), grown 3 units onto the faces of the buildings around it. It stops at the edges of the no-go regions (a map's no-go regions
+are often drawn to ease the buildings' line for the pathfinder), on the fort pieces' faces, and at the other nodes' Boundaries, within
+the raster's 2 units: it comes up to another node's Boundary (they touch, as CA's neighbours do, which is what an area connection
+crosses) and leaves the ground hidden behind it seen from its centre, so that it never goes round it; a node without a Boundary has the
+ground nearer to it. Where it runs into a street (a run of its sides off every face), it is **capped**: cut by the shortest straight line
+from a face before the run to one after, nearest the node, that misses its Bounding Box, stays on free ground and crosses none of its
+other sides; the rest of its sides off the faces are straightened within 3 units. Last it is **laid on the outlines** it runs along (the
+no-go regions, the fort pieces' collision outlines, the steep ground): a point within 3.5 units of one goes onto it, and between two
+such points it follows the outline's corners the short way round, never onto another node's Boundary (and not when that would leave
+out its Bounding Box's centre). It replaces the Boundary in place. Drawing a shape from a holder's buttons, or adjusting its Boundary, leaves the holder
 selected (its shapes are picked only to be edited by hand), on redo too.
 
 A street edge's Inspector has **Fit the street boundaries to the nodes it joins** (`TileDocument::fit_street_sides`, `street_fit` from
@@ -48,6 +53,11 @@ publishes what is below a holder as it does a group's). A click picks a polygon 
 markers (a building there, selectable, wins): the one whose drawn outline is within a handle's size of the click, else the smallest
 closed one the click is inside (`Tile::pick_polygon`; shown, selectable ones of shown types), so a holder's shapes are picked by a
 click on them.
+
+A **capture location's type** (`database_type`) is a choice of the game's capture point types (`capture_point_types_tables`, read
+with rpfm's schema once per game; Attila's list without it, `tile_document::capture_types`), each with the battle UI's icon of the type
+on its left (`ui/battle ui/capture_point_icons/<icon_name>.png`, read from the packs when the list first shows: `Inspector::
+edit_choice_icons`, `choice_icon`).
 
 A **capture location's boundary** has presets, TEd's own shapes: *Circle* (`PS_CIRCLE`, its `radius` and 20 points), *Semicircle*
 (`PS_SEMICIRCLE`, its `radius` and 21 points over half a turn) and *Square* (`PS_RECTANGLE`, 4 corners), beside *Polygon*

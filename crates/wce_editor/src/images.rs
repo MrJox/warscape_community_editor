@@ -98,6 +98,11 @@ impl ImageTextures {
         self.views.push((key.to_owned(), srv.clone(), w, h));
     }
 
+    /// The ready pictures whose key starts with `prefix`: key, texture id.
+    pub fn ready_with_prefix(&self, prefix: &str) -> std::collections::HashMap<String, u64> {
+        self.ready.iter().filter(|(k, _)| k.starts_with(prefix)).map(|(k, r)| (k.clone(), r.id)).collect()
+    }
+
     pub fn get(&self, key: &str) -> Option<ImageRef> {
         self.ready.get(key).copied()
     }
@@ -176,11 +181,20 @@ impl ImageTextures {
 /// The file can't be read or is not such a PNG.
 pub fn read_png_rgba8(path: &std::path::Path) -> Result<(u32, u32, Vec<u8>), String> {
     let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    let png = wce_formats::png_file::PngFile::parse(&bytes).map_err(|err| format!("{}: {err:?}", path.display()))?;
+    png_rgba8(&bytes).map_err(|err| format!("{}: {err}", path.display()))
+}
+
+/// [`read_png_rgba8`] of a PNG's bytes (a picture of the game's files).
+///
+/// # Errors
+///
+/// The bytes are not such a PNG.
+pub fn png_rgba8(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
+    let png = wce_formats::png_file::PngFile::parse(bytes).map_err(|err| format!("{err:?}"))?;
     let rgba = match (png.bit_depth, png.color_type) {
         (8, 6) => png.pixels,
         (8, 2) => png.pixels.as_chunks::<3>().0.iter().flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
-        (d, t) => return Err(format!("{}: a PNG of 8-bit RGB or RGBA is needed (this one: {d}-bit, colour type {t})", path.display())),
+        (d, t) => return Err(format!("a PNG of 8-bit RGB or RGBA is needed (this one: {d}-bit, colour type {t})")),
     };
 
     Ok((png.width, png.height, rgba))

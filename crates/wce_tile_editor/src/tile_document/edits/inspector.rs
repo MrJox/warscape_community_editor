@@ -75,6 +75,11 @@ impl TileDocument {
 
         // The rows of TEd's Property Editor, in its order.
         ins.section("Properties");
+        // A building linking a capture location the export does not write (missing, or not exported: such links have crashed the game).
+        if let Some((_, msg)) = self.tile().capture_reference_errors().into_iter().find(|&(x, _)| x == e) {
+            ins.mark_fields(vec![("capture_location".to_owned(), msg)]);
+        }
+
         let mut shown = self.shown_attrs(e);
         for prop in schema {
             shown.push(prop.attr);
@@ -1230,7 +1235,7 @@ impl TileDocument {
             .flat_map(|(e, v)| {
                 writes(*e, v)
                     .into_iter()
-                    .filter(|(a, w)| doc.get(*e, a).is_none() && !(w.is_empty() && prop.kind == Kind::Text))
+                    .filter(|(a, w)| doc.get(*e, a).is_none() && !(w.is_empty() && optional_text(prop)))
                     .map(|(a, w)| (*e, a, w))
             })
             .collect::<Vec<_>>();
@@ -1340,7 +1345,7 @@ impl TileDocument {
         }
 
         // An empty optional text that is not in the file stays out of it (TEd writes `capture_location` only when it has one).
-        missing.retain(|(_, v)| !(v.is_empty() && matches!(prop.kind, Kind::Text)));
+        missing.retain(|(_, v)| !(v.is_empty() && optional_text(prop)));
         let n = self.tile().tscene().name(elem);
         let name = format!("Set {} of {}", prop.attr, if n.is_empty() { tag.clone() } else { n });
 
@@ -1549,4 +1554,9 @@ fn linked_attrs(sc: &wce_tile::ted_scene::TedScene, elem: usize, attr: &str, val
     }
 
     vec![]
+}
+
+/// A row whose empty value is no value: text, and a building's capture location (TEd writes `capture_location` only when it has one).
+fn optional_text(prop: &Prop) -> bool {
+    prop.kind == Kind::Text || prop.attr == "capture_location"
 }

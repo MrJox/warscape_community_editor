@@ -1728,6 +1728,29 @@ impl Tile {
             ("road_type", Kind::Enum(_), _) => Prop { kind: Kind::Enum(self.road_types()), ..*prop },
             ("road_fence_type", Kind::Enum(_), _) => Prop { kind: Kind::Enum(self.road_fence_types(None)), ..*prop },
             ("road_fence_joiners", Kind::Enum(_), _) => Prop { kind: Kind::Enum(self.road_fence_joiner_choices()), ..*prop },
+            // A building's capture location: none, then the map's capture locations by name (those not exported said so).
+            ("capture_location", Kind::Enum(_), _) => {
+                let sc = self.tscene();
+                let mut names: Vec<(String, String)> = sc
+                    .find_all("CaptureLocationInstance")
+                    .into_iter()
+                    .map(|c| {
+                        let n = sc.name(c).to_owned();
+                        let label = if super::siege::exported(sc, c) { n.clone() } else { format!("{n} (not exported)") };
+                        (n, label)
+                    })
+                    .filter(|(n, _)| !n.is_empty())
+                    .collect();
+                names.sort();
+                names.dedup_by(|a, b| a.0 == b.0);
+                names.insert(0, (String::new(), "(none)".to_owned()));
+                Prop { kind: Kind::Enum(super::roads::leaked_pairs(names)), ..*prop }
+            }
+            // A capture location's type: the game's capture point types (its table), each its icon in the list.
+            ("database_type", Kind::Enum(_), files) => {
+                let types = super::capture_types::types(files);
+                Prop { kind: Kind::Enum(super::roads::leaked_pairs(types.iter().map(|(k, _)| (k.clone(), k.clone())).collect())), ..*prop }
+            }
             _ => *prop,
         }
     }
@@ -1808,9 +1831,21 @@ pub(crate) fn edit_value(prop: &Prop, cur: &str, present: bool, levels: i64, ins
                 idx = choices.len() as i32 - 1;
             }
 
-            if ins.edit_choice(field, label, &mut idx, &choices)
-                && let Some((f, _)) = usize::try_from(idx).ok().and_then(|i| table.get(i))
-            {
+            // A capture location's type: each entry with the game's icon of the type (the battle UI's).
+            let icons: Vec<Option<u64>> = if field == "database_type" {
+                table
+                    .iter()
+                    .map(|(f, _)| super::capture_types::icon_of(f).and_then(|i| ins.choice_icon(&super::capture_types::icon_path(&i))))
+                    .collect()
+            } else {
+                vec![]
+            };
+            let changed = if icons.iter().any(Option::is_some) {
+                ins.edit_choice_icons(field, label, &mut idx, &choices, &icons)
+            } else {
+                ins.edit_choice(field, label, &mut idx, &choices)
+            };
+            if changed && let Some((f, _)) = usize::try_from(idx).ok().and_then(|i| table.get(i)) {
                 new = Some((*f).to_owned());
             }
         }

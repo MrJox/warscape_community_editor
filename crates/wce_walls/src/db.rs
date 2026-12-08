@@ -30,7 +30,16 @@ pub struct CopiedRows {
 pub fn copy_rows(files: &dyn Files, schema: &Schema, renames: &[(String, String)]) -> Result<CopiedRows, String> {
     let paths = files.list("db/", "");
 
-    let needles = renames.iter().flat_map(|(base, _)| [base.as_bytes().to_vec(), utf16(base)]).collect::<Vec<_>>();
+    // The bases once each (many renames share a base: a wall's pieces are copies of a few): searched for in every table file, and tried
+    // on every row once.
+    let mut bases: Vec<&str> = vec![];
+    for (base, _) in renames {
+        if !bases.iter().any(|b| b.eq_ignore_ascii_case(base)) {
+            bases.push(base);
+        }
+    }
+
+    let needles = bases.iter().flat_map(|base| [base.as_bytes().to_vec(), utf16(base)]).collect::<Vec<_>>();
     let mut out = CopiedRows { tables: BTreeMap::new(), sources: BTreeMap::new() };
     let mut seen = BTreeSet::new();
     for path in paths {
@@ -46,8 +55,14 @@ pub fn copy_rows(files: &dyn Files, schema: &Schema, renames: &[(String, String)
         let db = DB::decode(&mut Cursor::new(&bytes), &Some(extra)).map_err(|e| format!("{path}: {e}"))?;
         let id = db.column_position_by_name("key").unwrap_or(0);
         for row in db.data().iter() {
+            let named: Vec<&str> = bases.iter().copied().filter(|base| row.iter().any(|c| is_text(c, base))).collect();
+            if named.is_empty() {
+                continue;
+            }
+
+            // In the renames' order, as before.
             for (base, new) in renames {
-                if !row.iter().any(|c| is_text(c, base)) {
+                if !named.iter().any(|b| b.eq_ignore_ascii_case(base)) {
                     continue;
                 }
 

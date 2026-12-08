@@ -19,6 +19,7 @@ mod baked_river;
 pub mod biomes;
 pub mod brush;
 pub mod building_splines;
+pub mod capture_types;
 pub mod checks;
 pub mod coast;
 mod collapse;

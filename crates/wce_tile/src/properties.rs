@@ -188,7 +188,8 @@ const BUILDING: &[Prop] = base3d![
     ruled("scale", Kind::Vec3, Rule::WhenExportedAsProp),
     ruled("dockable", Kind::Bool, Rule::FortWallOrUnbreachable),
     p("toggleable", Kind::Bool),
-    p("capture_location", Kind::Text),
+    // The capture location it belongs to (its name): the document gives the map's (`Tile::game_choices`); none leaves it out of the file.
+    p("capture_location", Kind::Enum(&[])),
 ];
 
 const SIMPLE_MESH: &[Prop] = base3d![
@@ -240,7 +241,8 @@ const LAYER: &[Prop] = &[p("flags", Kind::Flags), p("position", Kind::Position),
 
 const CAPTURE_LOCATION: &[Prop] = base3d![
     p("type", Kind::Enum(en::CAPTURE_TYPE)),
-    p("database_type", Kind::Text),
+    // The game's capture point types (`capture_point_types_tables`): the document gives the list (`Tile::game_choices`).
+    p("database_type", Kind::Enum(&[])),
     p("flag_position", Kind::Vec3),
     p("min_num_players", Kind::Int(0, 100)),
     p("max_num_players", Kind::Int(0, 100)),

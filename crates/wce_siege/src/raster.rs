@@ -498,6 +498,78 @@ pub fn simplify_loop(lp: &[P], tol: f64) -> Vec<P> {
     first
 }
 
+/// An outline (closed) or a line made clean for the engine, which sweeps and triangulates them (a degenerate one crashes it): points
+/// repeated and spikes (a side going straight back over the one before, within half a degree) taken out; where two sides cross, the loop
+/// between them cut off at the crossing (a line keeps its two ends; an outline its larger part). Repeated until none is left.
+pub fn clean(pts: &[P], closed: bool) -> Vec<P> {
+    let mut p = pts.to_vec();
+    let cross = |o: P, a: P, b: P| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    for _ in 0..200 {
+        let min = if closed { 3 } else { 2 };
+        // Repeats.
+        p.dedup_by(|a, b| dist(*a, *b) < 1e-3);
+        if closed && p.len() > 1 && dist(p[0], p[p.len() - 1]) < 1e-3 {
+            p.pop();
+        }
+
+        if p.len() <= min {
+            return p;
+        }
+
+        // A spike: its point taken out.
+        let n = p.len();
+        let range = if closed { 0..n } else { 1..n - 1 };
+        let spike = range.into_iter().find(|&i| {
+            let (a, b, c) = (p[(i + n - 1) % n], p[i], p[(i + 1) % n]);
+            let (u, v) = ([b[0] - a[0], b[1] - a[1]], [c[0] - b[0], c[1] - b[1]]);
+            let (lu, lv) = (u[0].hypot(u[1]), v[0].hypot(v[1]));
+            u[0] * v[0] + u[1] * v[1] < 0.0 && cross(a, b, c).abs() <= 0.01 * lu * lv
+        });
+        if let Some(i) = spike {
+            p.remove(i);
+            continue;
+        }
+
+        // Two sides that cross: the loop between them cut off.
+        let sides = if closed { n } else { n - 1 };
+        let mut cut = None;
+        'find: for i in 0..sides {
+            for j in i + 2..sides {
+                if closed && i == 0 && j == sides - 1 {
+                    continue;
+                }
+
+                let (a, b, c, d) = (p[i], p[(i + 1) % n], p[j], p[(j + 1) % n]);
+                let (d1, d2, d3, d4) = (cross(c, d, a), cross(c, d, b), cross(a, b, c), cross(a, b, d));
+                if (d1 > 0.0) != (d2 > 0.0) && (d3 > 0.0) != (d4 > 0.0) && d1 != 0.0 && d2 != 0.0 && d3 != 0.0 && d4 != 0.0 {
+                    let t = d1 / (d1 - d2);
+                    cut = Some((i, j, [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]));
+                    break 'find;
+                }
+            }
+        }
+
+        let Some((i, j, x)) = cut else { return p };
+        let mut outer: Vec<P> = p[..=i].to_vec();
+        outer.push(x);
+        outer.extend_from_slice(&p[(j + 1).min(n)..]);
+        if closed {
+            let mut inner: Vec<P> = vec![x];
+            inner.extend_from_slice(&p[i + 1..=j]);
+            p = if area2(&inner).abs() > area2(&outer).abs() { inner } else { outer };
+        } else {
+            p = outer;
+        }
+    }
+
+    p
+}
+
+/// The distance from p to a closed ring's outline.
+pub fn seg_dist_ring(p: P, ring: &[P]) -> f64 {
+    (0..ring.len()).map(|i| seg_dist(p, ring[i], ring[(i + 1) % ring.len()])).fold(f64::MAX, f64::min)
+}
+
 pub fn dist(a: P, b: P) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
@@ -559,5 +631,25 @@ mod tests {
         let t = g.thin(&m);
         let n = t.iter().filter(|&&s| s).count();
         assert!((25..=36).contains(&n), "{n}");
+    }
+
+    /// What the engine cannot take is taken out of an outline: a repeated point, a spike, a loop where two sides cross (its larger part
+    /// kept); a line keeps its ends.
+    #[test]
+    fn clean_takes_out_repeats_spikes_and_loops() {
+        let square = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 0.0], [10.0, 10.0], [10.0, 15.0], [10.0, 10.0], [0.0, 10.0]];
+        assert_eq!(clean(&square, true), vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]);
+
+        // A bow tie with a small loop: the large part stays.
+        let tie = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [4.0, 10.0], [6.0, 12.0], [6.0, 9.0], [0.0, 10.0]];
+        let c = clean(&tie, true);
+        assert!(crate::check::bad_ring(&c, true).is_none(), "{c:?}");
+        assert!(area2(&c).abs() / 2.0 > 90.0, "{c:?}");
+
+        // A line with a loop: its ends kept.
+        let line = vec![[0.0, 0.0], [10.0, 0.0], [10.0, 5.0], [5.0, 5.0], [5.0, -5.0], [20.0, -5.0]];
+        let c = clean(&line, false);
+        assert!(crate::check::bad_ring(&c, false).is_none(), "{c:?}");
+        assert_eq!((c[0], c[c.len() - 1]), ([0.0, 0.0], [20.0, -5.0]));
     }
 }
