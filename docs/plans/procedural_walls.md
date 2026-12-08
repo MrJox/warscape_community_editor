@@ -235,6 +235,20 @@ procedural walls row.
   (`profile::available_bases`): Rome 2 has five (barbarian, roman, greek, egyptian and persian forts); a Rome 2 tile with a roman and a
   greek wall passes `wall_pack_check <pack> schema_rom2.ron rome_2`.
 
+## Status (2026-12-08, later)
+
+Branch `siege-ai-refactor`. Every kind of the generated pieces' logic, placed in the world as exported, measured against its
+neighbours (scratch audit, not in the repo): on gondorianfieldcity, no points of two pieces nearer than 0.1 without being one, none within
+0.1 of another's side, none inside another's ring, for hard outlines, footprints, platforms, firing lines and pipes (from 93 / 94 / 43 /
+45 near points). How: a point within 0.1 of a mitre face is put on it from the corner (`PieceWarp::face_point`); an outline's or
+footprint's edge along a joint (a mitre face or a plain joint, `Warp::joint_lines`) gets the same points from both pieces; a firing
+line's end at a face is on a 0.01 depth grid; the centre line's bends are measured on the line as drawn (`solver::centre_line_marked`:
+the estimate missed handle curves and centripetal ones; five of the tile's walls got a corner where they folded); and after all pieces
+are made, `logic::weld` welds their logic in the world (points within 0.1 one, a point near a side put on it, a ring's thin loops
+taken out). Left as they are: pairs of door pipes 0.13 apart in one piece (the door section's own), and two platforms of one piece over
+each other at wall 21's 59 degree corner (a piece squashed to a third, before these changes too). The meshes are not compared: the
+pieces' meshes share no vertices at their joints in any version. Next: the user's game test.
+
 ## Status (2026-12-08)
 
 Branch `siege-ai-refactor` (not committed), a battle crash on gondorianfieldcity in the ground triangulation (docs/re/

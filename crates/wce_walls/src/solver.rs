@@ -579,6 +579,47 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
         }
     }
 
+    // The line as drawn, its bends measured on it: a point whose half segment bends tighter than `fold_radius` is a corner, and the line
+    // drawn again (the estimate above samples each segment 64 times and takes a uniform Catmull-Rom where no handle is written; the line
+    // is centripetal, which bends tighter where the points are unevenly spaced, and a handle's Bezier bends tightest between those samples: gondorianfieldcity's wall_id 15 bent with a radius of 6.4 where the estimate saw none under 11, and its stair's
+    // firing lines folded back over the next piece's, 2026-12-08).
+    for _ in 0..n {
+        let (line, at) = draw_line(points, handles, &is_corner);
+        // Each half segment that folds makes its point a corner; the half next to a corner (or an end), the point at the segment's other
+        // end (gondorianfieldcity's wall_id 15 hooked 127 degrees with a radius of 4 next to its first point).
+        let bends = |a: usize, b: usize| min_radius(&line[a.min(b)..=a.max(b)].iter().map(|q| q.0).collect::<Vec<_>>()) < fold_radius;
+        let mut folding = vec![];
+        for i in 0..n.saturating_sub(1) {
+            let mid = (at[i] + at[i + 1]) / 2;
+            for (own, other, half) in [(i, i + 1, (at[i], mid + 1)), (i + 1, i, (mid, at[i + 1]))] {
+                if !bends(half.0, half.1) {
+                    continue;
+                }
+
+                if !is_corner[own] {
+                    folding.push(own);
+                } else if !is_corner[other] {
+                    folding.push(other);
+                }
+            }
+        }
+        if folding.is_empty() {
+            return (line, is_corner);
+        }
+
+        for i in folding {
+            is_corner[i] = true;
+        }
+    }
+
+    (draw_line(points, handles, &is_corner).0, is_corner)
+}
+
+/// The line through the points with these corners ([`centre_line_marked`]), and where each point is in it.
+fn draw_line(points: &[[f64; 2]], handles: &[Handles], is_corner: &[bool]) -> (MarkedLine, Vec<usize>) {
+    let n = points.len();
+    let written = |i: usize, side: usize| handles.get(i).and_then(|h| h[side]);
+    let mut at_index = vec![0; n];
     let mut line: Vec<([f64; 2], Option<usize>)> = vec![];
     let breaks = is_corner.iter().enumerate().filter(|(_, c)| **c).map(|(i, _)| i).collect::<Vec<_>>();
     for w in breaks.windows(2) {
@@ -612,6 +653,10 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
         }
 
         let skip = usize::from(!line.is_empty());
+        for j in 0..m {
+            at_index[w[0] + j] = line.len() + j * per - skip;
+        }
+
         for (k, p) in dense.into_iter().enumerate().skip(skip) {
             let at = if k == 0 {
                 Some(w[0])
@@ -624,7 +669,7 @@ pub fn centre_line_marked(points: &[[f64; 2]], sharp: &[bool], handles: &[Handle
         }
     }
 
-    (line, is_corner)
+    (line, at_index)
 }
 
 /// The tightest radius the line bends with around point `i` were it a curve there: over the half of each of its two segments next to it,
@@ -1286,10 +1331,11 @@ mod tests {
     fn a_handle_turns_the_wall_and_makes_a_sharp_turn_a_curve() {
         // A right angle at (50, 0): a corner without handles; with its handles written across it, a curve through it.
         let pts = [[0.0, 0.0], [50.0, 0.0], [50.0, 50.0]];
-        let (_, plain) = centre_line_marked(&pts, &[false; 3], &[], 8.0);
+        let (_, plain) = centre_line_marked(&pts, &[false; 3], &[], 7.0);
         assert!(plain[1], "a corner");
         let handles = [[None, None], [Some([35.0, -15.0]), Some([65.0, 15.0])], [None, None]];
-        let (line, corners) = centre_line_marked(&pts, &[false; 3], &handles, 8.0);
+        // Its tightest bend, next to the ends, has a radius of 7.2: a wall reaching 7 from its line keeps the curve.
+        let (line, corners) = centre_line_marked(&pts, &[false; 3], &handles, 7.0);
         assert!(!corners[1], "no corner with handles");
         // Just past the point (the middle sample: both segments have as many), the line runs as its handle does (+x and +z together).
         let at = (line.len() - 1) / 2;
@@ -1309,9 +1355,9 @@ mod tests {
         let at = line.iter().position(|(_, m)| *m == Some(1)).expect("the point's sample");
         let (before, step) = (line[at - 1].0, [(pts[1][0] - pts[0][0]) / at as f64, (pts[1][1] - pts[0][1]) / at as f64]);
         assert!((before[0] - (pts[1][0] - step[0])).abs() < 1e-6 && (before[1] - (pts[1][1] - step[1])).abs() < 1e-6, "{before:?}");
-        // Handles 45 long: a curve wide enough (its tightest radius about 21), no corner.
+        // Handles 45 long: a curve wide enough for a wall reaching 15 (its tightest radius 15.7, next to the first point), no corner.
         let wide = [[None, None], [Some([168.0, 334.0]), Some([258.0, 334.0])], [None, None]];
-        assert!(!centre_line_marked(&pts, &[false; 3], &wide, 16.0).1[1], "a curve");
+        assert!(!centre_line_marked(&pts, &[false; 3], &wide, 15.0).1[1], "a curve");
     }
 
     #[test]

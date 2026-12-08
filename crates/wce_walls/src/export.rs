@@ -402,6 +402,35 @@ pub fn lower_walls(
         scene.remove(e)?;
     }
 
+    // The pieces' logic welded where it stands (`logic::weld`): each piece is made alone, and neighbours' outlines, footprints, platforms
+    // and lines came within millimetres of each other without meeting, under the game's ground triangulation's tolerance.
+    let made = out.bases.iter().map(|(k, _)| k.to_lowercase()).collect::<std::collections::HashSet<_>>();
+    let mut placed: HashMap<String, Vec<usize>> = HashMap::new();
+    for e in scene.find_all("BUILDING_INSTANCE") {
+        let key = scene.get(e, "key").unwrap_or_default().to_lowercase();
+        if made.contains(&key) {
+            placed.entry(key).or_default().push(e);
+        }
+    }
+
+    let mut welded = vec![];
+    for (path, bytes) in &mut out.files {
+        let lower = path.to_lowercase();
+        let Some(key) = lower.strip_suffix("_tech.cs2.parsed").and_then(|p| p.rsplit('/').next()) else { continue };
+        // A piece placed more than once (or not at all) stays as it was made.
+        let Some(&[e]) = placed.get(key).map(Vec::as_slice) else { continue };
+        let w = wce_tile::world_transform::world_transform(scene, e);
+        welded.push(crate::logic::weld::Placed { bytes, position: w.position, rotation: w.rotation });
+    }
+
+    let notes = crate::logic::weld::weld(&mut welded)?;
+    if notes.merged + notes.onto_sides > 0 {
+        out.notes.push(format!(
+            "welded the pieces' logic: {} points made one, {} put onto a neighbour's side, {} thin loops taken out",
+            notes.merged, notes.onto_sides, notes.loops
+        ));
+    }
+
     Ok(out)
 }
 

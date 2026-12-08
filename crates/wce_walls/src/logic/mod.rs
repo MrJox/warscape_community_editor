@@ -22,6 +22,7 @@ use crate::warp::{CornerFace, Cuts, Warp, clip_to, inside, newell, normalised, s
 mod collision;
 mod piece_ends;
 mod platforms;
+pub mod weld;
 
 use collision::*;
 pub use piece_ends::PieceEnd;

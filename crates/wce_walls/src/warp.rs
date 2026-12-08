@@ -28,6 +28,13 @@ pub trait Warp {
     fn corner_faces(&self) -> Vec<CornerFace> {
         vec![]
     }
+
+    /// The lines where this piece meets the next of its wall, as [`Warp::corner_faces`]: the mitred corners' faces, and where a piece
+    /// meets the next without a corner, the line its end goes onto. An outline's edge along one gets the same points from both pieces
+    /// (`logic::platforms::face_edges_on_grid`). The corners' faces by default.
+    fn joint_lines(&self) -> Vec<CornerFace> {
+        self.corner_faces()
+    }
 }
 
 /// A mitred corner's face: its plane in the source's frame (`a x + b z = c`), and in the frame points are put in, the corner's point
@@ -64,15 +71,23 @@ impl Warp for Shifted<'_> {
     }
 
     fn corner_faces(&self) -> Vec<CornerFace> {
-        self.inner
-            .corner_faces()
-            .into_iter()
-            .map(|f| {
-                let [a, b, c] = f.plane;
-                CornerFace { plane: [a, b, c - a * self.dx], ..f }
-            })
-            .collect()
+        shift_faces(self.inner.corner_faces(), self.dx)
     }
+
+    fn joint_lines(&self) -> Vec<CornerFace> {
+        shift_faces(self.inner.joint_lines(), self.dx)
+    }
+}
+
+/// Faces of a warp for its source moved along x by `dx` ([`Shifted`]).
+fn shift_faces(faces: Vec<CornerFace>, dx: f32) -> Vec<CornerFace> {
+    faces
+        .into_iter()
+        .map(|f| {
+            let [a, b, c] = f.plane;
+            CornerFace { plane: [a, b, c - a * dx], ..f }
+        })
+        .collect()
 }
 
 /// If a point is inside every half-plane (`a x + b z <= c`).
