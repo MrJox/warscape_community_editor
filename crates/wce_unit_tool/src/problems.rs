@@ -71,12 +71,12 @@ impl Checker<'_> {
             }
         }
 
-        for k in 0..3 {
+        for k in 0..4 {
             let name = format!("mask{k}");
             if let Some(v) = doc.doc.get(mesh.element, &name)
-                && !matches!(v.trim(), "0" | "1" | "2")
+                && !matches!(v.trim(), "0" | "1" | "2" | "3")
             {
-                self.add(path, format!("{name} is '{v}': a faction colour is 0, 1 or 2"));
+                self.add(path, format!("{name} is '{v}': a faction colour is 0 to 3"));
             }
         }
 
@@ -193,7 +193,7 @@ mod tests {
         );
         let file = VariantMeshFile::parse(
             br#"<VARIANT_MESH>
-                <SLOT name="body" probability="1.5"><VARIANT_MESH model="a.rigid_model_v2" decal_diffuse="d" mask0="3"/><VARIANT_MESH model="gone.rigid_model_v2"/></SLOT>
+                <SLOT name="body" probability="1.5"><VARIANT_MESH model="a.rigid_model_v2" decal_diffuse="d" mask0="4"/><VARIANT_MESH model="gone.rigid_model_v2"/></SLOT>
                 <SLOT name="w" attach_point="weapon_07"><VARIANT_MESH_REFERENCE definition="self.variantmeshdefinition"/></SLOT>
             </VARIANT_MESH>"#
                 .to_vec(),

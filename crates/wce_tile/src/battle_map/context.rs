@@ -26,6 +26,91 @@ pub const VERTICAL_OFFSET: f64 = 20.0;
 /// taken as Attila's.
 pub const SEA_LF_HEIGHT: f64 = 400.0;
 
+/// Half the side of the battle's square (metres, about the battle's centre): a prop with `clamp_to_surface` inside it takes the terrain's
+/// height, outside it the LF's (Linux `BATTLE_MAP_DEFINITION::adjust_object_heights`, the constants -1024 and 1024).
+pub const BATTLE_HALF_SIDE_M: f64 = 1024.0;
+
+/// A building's `position_type` in a building list (`BATTLEFIELD_BUILDING_POSITION_TYPE`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PositionType {
+    /// 0: the file's y over the terrain's height there (LF and the tile's own).
+    Relative,
+    /// 1: the file's y as it is.
+    Absolute,
+    /// 2: the file's y over the LF there; every shipped building, and all TEd writes.
+    LfRelative,
+}
+
+impl PositionType {
+    /// From a building list's value (`None` for an unknown one).
+    pub fn from_u32(v: u32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Relative),
+            1 => Some(Self::Absolute),
+            2 => Some(Self::LfRelative),
+            _ => None,
+        }
+    }
+}
+
+/// An object of a battle map as the game lifts it once the tiles' lists are merged.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MapObject {
+    Building(PositionType),
+    FarBuilding,
+    /// A prop marker (models and decals), with its `clamp_to_surface` flag (bit 2 of its flags).
+    Prop {
+        clamp_to_surface: bool,
+    },
+    ParticleEmitter,
+    /// A point light, with its `lf_relative` flag (false in a version 1 or 2 marker).
+    PointLight {
+        lf_relative: bool,
+    },
+}
+
+/// What the game adds to an object's y.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lift {
+    /// The LF's height at its x, z (`TERRAIN_SETUP::get_lf_height`).
+    Lf,
+    /// The terrain's height at its x, z: the LF and the tile's own (`TERRAIN_SETUP::get_height`).
+    Terrain,
+    /// Nothing.
+    None,
+}
+
+impl MapObject {
+    /// What the game adds to the object's y (Linux `BATTLE_MAP_DEFINITION::adjust_object_heights`); `in_battle`: whether its x and z
+    /// (metres from the battle's centre) are both within [`BATTLE_HALF_SIDE_M`].
+    pub fn lift(self, in_battle: bool) -> Lift {
+        match self {
+            Self::Building(PositionType::LfRelative) | Self::FarBuilding | Self::ParticleEmitter => Lift::Lf,
+            Self::Building(PositionType::Relative) => Lift::Terrain,
+            Self::Building(PositionType::Absolute) => Lift::None,
+            Self::Prop { clamp_to_surface } => {
+                if clamp_to_surface && in_battle {
+                    Lift::Terrain
+                } else {
+                    Lift::Lf
+                }
+            }
+            Self::PointLight { lf_relative } => {
+                if lf_relative {
+                    Lift::Lf
+                } else {
+                    Lift::Terrain
+                }
+            }
+        }
+    }
+}
+
+/// Whether a point (metres from the battle's centre) is inside the battle's square, as [`MapObject::lift`] takes it.
+pub fn in_battle(x: f64, z: f64) -> bool {
+    (-BATTLE_HALF_SIDE_M..=BATTLE_HALF_SIDE_M).contains(&x) && (-BATTLE_HALF_SIDE_M..=BATTLE_HALF_SIDE_M).contains(&z)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapPlacement {
     /// The tile's location (`terrain\tiles\battle\<set>\<size>`) and the variation's.
@@ -592,5 +677,20 @@ mod tests {
         // The neighbour cell's corners map onto a 128 x 128 square of the open frame.
         let (p0, p1) = (a.apply(0.0, 0.0), a.apply(128.0, 128.0));
         assert!(((p0.0 - p1.0).abs() - 128.0).abs() < 1e-9 && ((p0.1 - p1.1).abs() - 128.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn objects_are_lifted_as_the_game_adjusts_their_heights() {
+        let b = |v| MapObject::Building(PositionType::from_u32(v).unwrap());
+        assert_eq!((b(0).lift(true), b(1).lift(true), b(2).lift(true)), (Lift::Terrain, Lift::None, Lift::Lf));
+        assert!(PositionType::from_u32(3).is_none());
+        assert_eq!(MapObject::FarBuilding.lift(true), Lift::Lf);
+        assert_eq!(MapObject::ParticleEmitter.lift(true), Lift::Lf);
+        // A clamped prop takes the terrain inside the battle's square only.
+        let clamped = MapObject::Prop { clamp_to_surface: true };
+        assert_eq!((clamped.lift(in_battle(1024.0, -10.0)), clamped.lift(in_battle(1025.0, 0.0))), (Lift::Terrain, Lift::Lf));
+        assert_eq!(MapObject::Prop { clamp_to_surface: false }.lift(true), Lift::Lf);
+        assert_eq!(MapObject::PointLight { lf_relative: false }.lift(false), Lift::Terrain);
+        assert_eq!(MapObject::PointLight { lf_relative: true }.lift(true), Lift::Lf);
     }
 }

@@ -22,8 +22,9 @@
 //! the instance's `parallax_scale`. POSITION6 (an offset and a turn about y inside the box, which only the parallax shader reads) is 0.
 //! The engine picks the parallax shader from the decal mesh's header, not from the files (`RIGID_PROJECTED_DECAL_MESH`'s `m_type`, the
 //! u32 at the ProjectedDecal header's +0x100, the V2 / V3 header's +0x118: 1 parallax, loading `_parallax.dds`; 0 diffuse,
-//! `_normal.dds`), and first tries the season's files (`<base>_<season>_diffuse.dds` and so on). The editor still tells parallax by a
-//! `_parallax.dds` existing. Without it those decals read the height as nothing and lose their relief.
+//! `_normal.dds`), and first tries the season's files (`<base>_<season>_diffuse.dds` and so on). The editor tells parallax by a
+//! `_parallax.dds` existing, looked for first: over Attila's 209 decal models the header's type is 1 exactly where one exists (2 have a
+//! `_normal.dds` as well, type 1). No vanilla decal has seasonal files; the editor doesn't look for them.
 
 use std::collections::BTreeMap;
 
@@ -107,7 +108,7 @@ pub(crate) struct DecalGpu {
 struct DecalTextures {
     diffuse: String,
 
-    /// `_normal.dds`, or else `_parallax.dds` (may be missing).
+    /// `_parallax.dds`, or else `_normal.dds` (may be missing).
     normal: Option<String>,
 
     /// The normal map is a `_parallax.dds` one: drawn with ps30_parallax.
@@ -194,14 +195,14 @@ impl Renderer {
         );
     }
 
-    /// The diffuse and normal map of a decal model (`<model>_diffuse.dds`, `_normal.dds` or else `_parallax.dds`).
+    /// The diffuse and normal map of a decal model (`<model>_diffuse.dds`, `_parallax.dds` or else `_normal.dds`).
     fn decal_textures(&mut self, model: &str) -> DecalTextures {
         if let Some(t) = self.decals.textures.get(model) {
             return t.clone();
         }
 
         let base = model.strip_suffix(".rigid_model_v2").unwrap_or(model);
-        let normal = [format!("{base}_normal.dds"), format!("{base}_parallax.dds")].into_iter().find(|p| self.files.exists(p));
+        let normal = [format!("{base}_parallax.dds"), format!("{base}_normal.dds")].into_iter().find(|p| self.files.exists(p));
         let parallax = normal.as_deref().is_some_and(|n| n.ends_with("_parallax.dds"));
         let t = DecalTextures { diffuse: format!("{base}_diffuse.dds"), normal, parallax };
         self.decals.textures.insert(model.to_owned(), t.clone());

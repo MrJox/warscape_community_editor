@@ -452,7 +452,7 @@ fn run(out: &Path, env_path: &str) -> Result<usize, String> {
                     tint: [0.0; 4],
                     decal_diffuse: None,
                     decal_normal: None,
-                    masks: [0, 1, 2],
+                    masks: [0, 1, 2, 3],
                     bone: None,
                     offset: SKINNED_NO_OFFSET,
                 })

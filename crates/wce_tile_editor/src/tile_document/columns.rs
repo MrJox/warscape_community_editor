@@ -11,7 +11,10 @@
 //! Here two walls are neighbours at a joint when both attach a column there (their columns within 0.5 m of each other): every column
 //! of such a joint is drawn broken, a column alone stands. The engine pairs differently (docs/re/buildings.md, Linux
 //! `BUILDING_PIECE::auxiliary_linked_destruction`): only the building's `m_next` / `m_previous` neighbours, and an attached building
-//! of each whose boxes meet (scaled by 1.1) on the line between the two pieces' centres; a column alone stands there too. The two
+//! of each whose boxes meet (scaled by 1.1) on the line between the two pieces' centres; a column alone stands there too. Nothing the
+//! editor reads (nor any data: the building list has no link) sets `m_next` / `m_previous`; in Attila nothing found sets them at all
+//! (null in `BUILDING`'s constructor, `MANAGER::create_walls_and_fields` empty), yet in game the column between two destroyed neighbouring
+//! walls breaks (checked 2026-12-08), so something untraced links them. The positional rule stays: it gives what the game shows. The two
 //! broken columns of a joint are halves of one: barbarian_fort_bridgingcolumn_left's broken state is only a trench of disturbed soil
 //! (a terrain blend mesh), the _right one's holds the splintered posts and the rubble; drawing only one of them left a hole at the
 //! joint.
@@ -424,8 +427,8 @@ impl Tile {
             let Some(key) = self.tscene().get(e, "key").map(|k| k.to_lowercase()) else { return (out, pieces) };
             let burns = self.tscene().get(e, "burn").is_some_and(|v| v.trim() == "true");
             let piece_burns = (0..m.pieces.len()).any(|k| self.piece_props(e, k).is_some_and(|p| p.burn));
-            let preview = self.fire_look(e).map(|(_, stage)| stage);
-            if !burns && !piece_burns && preview.is_none() && !self.relevant_building(&key) {
+            let previewed = self.fire_time(e).is_some();
+            if !burns && !piece_burns && !previewed && !self.relevant_building(&key) {
                 return (out, pieces);
             }
 
@@ -442,6 +445,7 @@ impl Tile {
                 let levels = m.piece_levels.get(k).copied().unwrap_or(m.levels).max(1);
                 let state = level.clamp(0, i64::from(levels) - 1) as usize;
                 let piece_world = props.as_ref().map_or(world, |p| world * piece_local(p));
+                let preview = self.fire_look(e, k).map(|(_, stage)| stage);
                 let stage = preview.unwrap_or_else(|| u8::from(props.as_ref().map_or(burns, |p| p.burn || burns)));
                 pieces.push((piece_world, self.piece_file(piece, level, levels), e, stage));
                 let Some(states) = piece_name(piece).and_then(|n| logic.as_ref()?.columns.get(&n).cloned()) else { continue };

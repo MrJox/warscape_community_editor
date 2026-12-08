@@ -219,10 +219,9 @@ pub(crate) fn leaf<'a>(group: &'a [NodeType], after: Option<&str>, n: usize) -> 
     group[start..].iter().take_while(|c| after.is_some() || as_record(c).is_none()).filter(|c| as_record(c).is_none()).nth(n - 1)
 }
 
-/// A main slot's building of a major settlement, which the game walls and whose sprawl levels it draws (fn 0x10a60880,
-/// `SETTLEMENT_EXPANSION_MANAGER::has_walls`: its region is its province's capital; read here from the building as a stand-in:
-/// Attila's and TDD's `_major_` chains, Thrones' great halls,
-/// `vik_great_hall_<n>`, one in each of its 33 provinces; capture V2: Anglesey's walled).
+/// A main slot's building of a major settlement by its name: Attila's and TDD's `_major_` chains, Thrones' great halls,
+/// `vik_great_hall_<n>`, one in each of its 33 provinces (capture V2: Anglesey's walled). The stand-in for a province capital
+/// ([`DisplayTables::is_capital`]) when the db's provinces aren't read.
 fn is_major(building: &str) -> bool {
     building.contains("_major_") || building.contains("great_hall")
 }
@@ -373,9 +372,9 @@ fn expansion_order(slots: &[ExpansionSlot], steps: usize, region: &str) -> Vec<u
 }
 
 /// A sprawl cell's level at the start (fns 0x10a56c50, 0x10a56d10, 0x10a1bd60; docs/re/terry.md, "Settlements at the start"): each
-/// step after the first levels the zones of the slots linked so far, before it links its own; in a capital (fn 0x10a60880: the
-/// editor's `_major_` settlements) a cell whose slot is linked draws `1 + [r < 0.75] + [r' < 0.1]` and keeps the highest, so a zone
-/// draws once a later step: the main slot's and the port's every step, the last slot linked's never (level 1). RenderDoc, capture A:
+/// step after the first levels the zones of the slots linked so far, before it links its own; in a capital (fn 0x10a60880,
+/// `has_walls`: a province's capital, [`DisplayTables::is_capital`]) a cell whose slot is linked draws `1 + [r < 0.75] + [r' < 0.1]`
+/// and keeps the highest, so a zone draws once a later step: the main slot's and the port's every step, the last slot linked's never (level 1). RenderDoc, capture A:
 /// Rome, Mediolanum, Lugdunum, Ravenna and Londinium, one zone at level 1 in each (the last linked), the others' cells at 2 and 3.
 /// The draws are the campaign's shared random state's: DEVIATION, the same draws on a seed of the region's key, the cell and the step.
 /// `linked_at`: the step the cell's slot was linked at (0 the main slot and the port); `steps`: the secondary slots linked.
@@ -481,6 +480,10 @@ pub struct DisplayTables {
     /// `<culture>_city_<n>` chains, `rom_Settlement_Major`, against its towns' and resource settlements' `rom_SettlementMinor`; Attila's
     /// and Thrones' have none, their names say it: `is_major`).
     pub majors: std::collections::HashSet<String>,
+
+    /// The provinces' capitals (`region_to_province_junctions`' `is_capital`): the settlements the game walls and levels the sprawl of
+    /// (`SETTLEMENT_EXPANSION_MANAGER::has_walls`: the region is its province's `m_capital`).
+    pub capitals: std::collections::HashSet<String>,
 }
 
 impl DisplayTables {
@@ -541,6 +544,11 @@ impl DisplayTables {
 
         let levels = rows("building_levels_tables");
         t.with_aqueduct = levels.iter().filter(|r| get(r, "has_aqueduct") == "true").map(|r| get(r, "level_name")).collect();
+        t.capitals = rows("region_to_province_junctions_tables")
+            .iter()
+            .filter(|r| get(r, "is_capital") == "true")
+            .map(|r| get(r, "region"))
+            .collect();
         t.majors = levels
             .iter()
             .filter(|r| get(r, "building_instance_key").to_lowercase().ends_with("settlement_major"))
@@ -552,6 +560,12 @@ impl DisplayTables {
     /// A main slot's building of a major settlement: by its name (`is_major`) or by the table (`majors`; Rome 2's).
     pub fn is_major(&self, building: &str) -> bool {
         is_major(building) || self.majors.contains(building)
+    }
+
+    /// Whether a region's settlement is walled and its sprawl levelled as a capital's: the region is its province's capital
+    /// ([`Self::capitals`]); without the db's provinces (none read), its main slot's building is a major settlement's (`is_major`).
+    pub fn is_capital(&self, region: &str, main_building: Option<&str>) -> bool {
+        if self.capitals.is_empty() { main_building.is_some_and(|b| self.is_major(b)) } else { self.capitals.contains(region) }
     }
 
     /// The model of a sprawl piece for a faction in a settlement holding `buildings`: the rows for one of its buildings first, then the
@@ -606,7 +620,24 @@ pub fn world_bounds(map_data: &[u8]) -> Option<[f64; 4]> {
     (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
 }
 
-/// The settlements of a campaign from its map's `map_data.esf`, its startpos and the display tables.
+/// The provinces' capitals of a startpos (`CAMPAIGN_ENV/CAMPAIGN_MODEL/CAMPAIGN_MAP_DATA/PROVINCES_DATA/PROVINCE_DATA_ARRAY`: each
+/// `PROVINCE_DATA`'s texts the province's key, then its capital region's key, then its regions in a `PROVINCE_DATA_ARRAY`; Attila's main
+/// campaign: 62); empty when the startpos has none.
+pub fn province_capitals(startpos_root: &RecordNode) -> std::collections::HashSet<String> {
+    ["CAMPAIGN_ENV", "CAMPAIGN_MODEL", "CAMPAIGN_MAP_DATA", "PROVINCES_DATA", "PROVINCE_DATA_ARRAY"]
+        .iter()
+        .try_fold(startpos_root, |r, n| child(r, n))
+        .into_iter()
+        .flat_map(|a| a.children().iter().flatten().filter_map(as_record))
+        .filter(|r| r.name() == "PROVINCE_DATA")
+        .filter_map(|r| r.children().first()?.iter().filter(|n| as_record(n).is_none()).filter_map(str_of).nth(1).map(str::to_owned))
+        .filter(|k| !k.is_empty())
+        .collect()
+}
+
+/// The settlements of a campaign from its map's `map_data.esf`, its startpos and the display tables. A settlement is walled and its
+/// sprawl levelled as a capital's when its region is its province's capital (`SETTLEMENT_EXPANSION_MANAGER::has_walls`): the
+/// startpos's provinces ([`province_capitals`]), else [`DisplayTables::is_capital`].
 ///
 /// # Errors
 ///
@@ -669,6 +700,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
 
     // The startpos's factions and regions.
     let sp_root = as_record(sp.root_node()).ok_or("startpos.esf: no root record")?;
+    let capitals = province_capitals(sp_root);
     let world_rec =
         ["CAMPAIGN_ENV", "CAMPAIGN_MODEL", "WORLD"].iter().try_fold(sp_root, |r, n| child(r, n)).ok_or("startpos.esf: no WORLD")?;
     let mut factions: HashMap<u32, String> = HashMap::new();
@@ -783,7 +815,8 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
             // search between the slots adds (fn 0x10a4cfe0, not decoded; capture A: none to four a settlement).
             let faction = owner.clone();
             let held: Vec<&str> = kinds.iter().filter_map(|(_, b, _)| b.as_deref()).collect();
-            let capital = kinds.iter().any(|(k, b, _)| k == "primary" && b.as_deref().is_some_and(|b| tables.is_major(b)));
+            let main = kinds.iter().find(|(k, _, _)| k == "primary").and_then(|(_, b, _)| b.as_deref());
+            let capital = if capitals.is_empty() { tables.is_capital(key, main) } else { capitals.contains(key) };
             // Per sprawl cell: the zones' slots, the map's road and river edges, their union.
             let mut cell_info: HashMap<(u16, u16), (i64, i64, i64, i64)> = HashMap::new();
             if let Some(blocks) = expansion.and_then(|d| child(d, "SPRAWL_BLOCK")) {
@@ -895,12 +928,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
             // turn instead), as the game's `FUN_10aecb70` / `FUN_10af7850` choose them (the side by the captures: V2's Aberffro and capture
             // A's Rome draw `wall_13` where "out of" gave `_inverse` at the same turn, and every straight 14 half a turn from it); a
             // connecting tower between two cells of a walk.
-            let walled = cities
-                .slots
-                .iter()
-                .rev()
-                .take_while(|s| s.region == key)
-                .any(|s| s.index == 0 && s.building.as_deref().is_some_and(|b| tables.is_major(b)));
+            let walled = capital;
             let walks: Vec<Vec<(u16, u16)>> =
                 exp_slots.iter().filter(|s| ringed.contains(&s.index) && !s.walk.is_empty()).map(|s| s.walk.clone()).collect();
             let inside = |c: (u16, u16)| cell_info.get(&c).is_some_and(|i| (0..32).any(|k| i.0 & (1 << k) != 0 && ringed.contains(&k)));

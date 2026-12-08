@@ -146,7 +146,7 @@ struct ShipShown {
     model: String,
     elem: usize,
     world: Float4x4,
-    sail: Option<([u8; 3], [[f32; 3]; 4])>,
+    sail: Option<([u8; 4], [[f32; 3]; 4])>,
 
     /// A sail's palette this frame (its cloth's bones); not what tells one entity from another.
     palette: Option<Arc<Vec<[f32; 12]>>>,

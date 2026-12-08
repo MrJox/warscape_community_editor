@@ -170,14 +170,15 @@ fn layout_of(stride: u32) -> Vec<InputElement> {
 
 /// The G-buffer pixel shader of a mesh: its material's family and, for skin, the entry the skin lighting reads (`_skin`; the engine takes
 /// `_skin_slm` only when the device turns stencil writes off), `_noclip` for the materials that aren't alpha-tested
-/// (`WEIGHTED_MESH_V5::technique_type`). Differs from the engine: it never picks `_no_faction_colour`, which the engine takes for a mesh
-/// without a colour mask (docs/re/units.md).
+/// (`WEIGHTED_MESH_V5::technique_type`), and `_no_faction_colour` for a mesh without a colour mask of its own (slot 3 empty or the engine's
+/// stand-in: [`GpuMesh::colour_mask`]; docs/re/units.md).
 fn gbuffer_ps(m: &GpuMesh) -> String {
     // A sail: `weightedcloth`, which has no dirt or decal variants: it always samples its dirt map and mask (the mesh's `dirt`), and its
     // damage and fire maps (bound in `draw_skinned_gbuffer`).
     if m.kind == MeshKind::WeightedCloth {
         let noclip = if m.alpha_mode == 1 { "" } else { "_noclip" };
-        return format!("dx11_sm_3_0_weightedcloth.hlsl_ps_ps30_gbuffer{noclip}");
+        let faction = if m.colour_mask { "" } else { "_no_faction_colour" };
+        return format!("dx11_sm_3_0_weightedcloth.hlsl_ps_ps30_gbuffer{noclip}{faction}");
     }
 
     let family = match (m.dirt, m.decal) {
@@ -189,7 +190,8 @@ fn gbuffer_ps(m: &GpuMesh) -> String {
 
     let skin = if m.kind == MeshKind::WeightedSkin { "_skin" } else { "" };
     let noclip = if m.alpha_mode == 1 { "" } else { "_noclip" };
-    format!("dx11_sm_3_0_{family}.hlsl_ps_ps30_gbuffer{skin}{noclip}")
+    let faction = if m.colour_mask { "" } else { "_no_faction_colour" };
+    format!("dx11_sm_3_0_{family}.hlsl_ps_ps30_gbuffer{skin}{noclip}{faction}")
 }
 
 /// The G-buffer pixel shader of a static mesh on a bone.
@@ -319,7 +321,7 @@ impl Renderer {
                     .unwrap_or(model.lods.len());
                 let count = if lod == 0 { model.meshes.len() } else { model.lods[lod - 1].meshes.len() };
                 let f = s.faction_colours;
-                let faction = [f[usize::from(part.masks[0])], f[usize::from(part.masks[1])], f[usize::from(part.masks[2])], f[3]];
+                let faction = part.masks.map(|m| f[usize::from(m)]);
                 for mesh in 0..count {
                     let decal = [part.decal_diffuse.clone(), part.decal_normal.clone()];
                     let run = Run { model: model.clone(), lod, mesh, faction, casts_shadow: s.casts_shadow, decal, first: 0, count: 1 };
@@ -721,6 +723,7 @@ mod tests {
                 diffuse_path: String::new(),
                 normal_path: String::new(),
                 unlit: false,
+                colour_mask: true,
                 displacement: None,
                 bmin,
                 bmax,
@@ -737,6 +740,9 @@ mod tests {
             "dx11_sm_3_0_weightedwithdirt.hlsl_ps_ps30_gbuffer_skin_noclip"
         );
         assert_eq!(gbuffer_ps(&mesh(MeshKind::WeightedSkin, false, true, 1)), "dx11_sm_3_0_weightedwithdecal.hlsl_ps_ps30_gbuffer_skin");
+        let unmasked = |kind, alpha_mode| gbuffer_ps(&GpuMesh { colour_mask: false, ..mesh(kind, false, false, alpha_mode) });
+        assert_eq!(unmasked(MeshKind::WeightedSkin, -1), "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_skin_noclip_no_faction_colour");
+        assert_eq!(unmasked(MeshKind::WeightedCloth, 1), "dx11_sm_3_0_weightedcloth.hlsl_ps_ps30_gbuffer_no_faction_colour");
     }
 
     #[test]

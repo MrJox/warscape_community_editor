@@ -298,9 +298,10 @@ impl UnitTool {
                     model: p.clone(),
                     decal_diffuse: None,
                     decal_normal: None,
-                    masks: [0, 1, 2],
+                    masks: [0, 1, 2, 3],
                     tint: [0.0; 4],
                     attach: Attach::None,
+                    weapons: 0,
                     node: None,
                 }],
                 Thing::Definition(p) => {

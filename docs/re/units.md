@@ -74,7 +74,8 @@ The engine's choice of entry (Linux `WEIGHTED_MESH_V5::technique_type`): materia
 `WEIGHTED_MESH_WITH_DIRTMAP_V5`, `_WITH_DECAL_V5`, `_WITH_DECAL_DIRTMAP_V5`, the `WEIGHTED_SKIN_MESH*` ones for skin); `_noclip` when
 the alpha mode isn't `IP_ALPHA_MODE_TEST` (only 1 is alpha-tested); `_no_faction_colour` when the mesh has no colour mask (texture
 slot 3, which `set_fx_mesh_parameters` binds as `m_colour_mask_map_texture`) or only the default one; blood and fire variations switch
-to the `withblood` / `withburn` shaders (`get_technique_pass`). Screenshots haven't checked it yet.
+to the `withblood` / `withburn` shaders (`get_technique_pass`). The editor follows it except for blood and fire, taking a mask that
+doesn't load or is the engine's stand-in (`commontextures/default_*`) as the default one. Screenshots haven't checked it yet.
 
 ## Animations
 
@@ -107,11 +108,11 @@ to the `withblood` / `withburn` shaders (`get_technique_pass`). Screenshots have
 
 ## Assembly
 
-- `variantmeshdefinition` is XML: `VARIANT_MESH` (`model`, `decal_diffuse`, `decal_normal`, `imposter_model`, `mask0..2`),
+- `variantmeshdefinition` is XML: `VARIANT_MESH` (`model`, `decal_diffuse`, `decal_normal`, `imposter_model`, `mask0..3`),
   `VARIANT_MESH_REFERENCE` (`definition`), `SLOT` (`name`, `attach_point`, `probability`: 0 to 1, how often it is filled; absent 1,
   unparsable 0), `TINT` (`red`, `green`, `blue`, `random_range`; each absent 1.0, unparsable 0), `META_DATA` (text: `female`). TDD
   ships 11 definitions that aren't well-formed XML (doubled quotes, stray end tags): the loader skips them with a warning. The engine
-  reads `mask0..3` (values 0 to 3; others ignored); one file has a `mask3`. A slot's children are its `VARIANT_MESH`es, then its
+  reads `mask0..3` (values 0 to 3; others ignored, the channel keeps its own colour), as the editor does; one file has a `mask3`. A slot's children are its `VARIANT_MESH`es, then its
   `VARIANT_MESH_REFERENCE`s; a variant nests its own slots. (Linux `VARIANT_MESH_PART_SLOT::load_from_definition`,
   `VARIANT_MESH_PART::load_from_definition`.)
 - The roll (Linux `VARIANT_MESH_PART_SLOT::generate_variation`, the game's `CA::Rand`, an LCG): a slot is empty when `probability` < 1

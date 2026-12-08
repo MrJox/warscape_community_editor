@@ -286,14 +286,9 @@ impl TileDocument {
         let time = self.tile().fire_time(e);
         let state = match time {
             Some(t) => {
-                let (amount, stage) = super::super::fire::fire_at(t);
-                let what = if stage == 1 {
-                    "flames"
-                } else if t < super::super::fire::STAGE_ONE_SECONDS + super::super::fire::STAGE_TWO_SECONDS {
-                    "collapse"
-                } else {
-                    "burnt"
-                };
+                // A standing piece's char: a destroyed piece's goes on from its destruction (fire.rs).
+                let (amount, _) = super::super::fire::fire_at(t);
+                let what = if t < super::super::fire::STAGE_ONE_SECONDS { "flames" } else { "burning" };
                 format!("{t:.0} s: {what} {amount:.2}")
             }
 

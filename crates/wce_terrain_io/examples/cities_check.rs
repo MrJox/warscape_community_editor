@@ -34,6 +34,25 @@ fn main() {
         std::fs::read(std::path::Path::new(&a[0]).join(format!("data/campaigns/{campaign}/startpos.esf"))).expect("startpos.esf");
     let cities = read(&map_data, &startpos, &tables).expect("cities");
     println!("world {:?}, grid {:?}, {} slots", cities.world, cities.grid, cities.slots.len());
+
+    // The walled settlements: the provinces' capitals (the startpos's, else the db's) against the main slots' `_major_` buildings (the
+    // older stand-in).
+    let sp = <rpfm_lib::files::esf::ESF as rpfm_lib::files::Decodeable>::decode(&mut std::io::Cursor::new(&startpos), &None).expect("esf");
+    let capitals = match sp.root_node() {
+        rpfm_lib::files::esf::NodeType::Record(r) => wce_terrain_io::attila::cities::province_capitals(r),
+        _ => Default::default(),
+    };
+    let capitals = if capitals.is_empty() { tables.capitals.clone() } else { capitals };
+    let mains: Vec<_> = cities.slots.iter().filter(|s| s.index == 0).collect();
+    let major = |s: &&wce_terrain_io::attila::cities::CitySlot| s.building.as_deref().is_some_and(|b| tables.is_major(b));
+    let differ: Vec<String> =
+        mains.iter().filter(|s| capitals.contains(&s.region) != major(s)).map(|s| format!("{} ({:?})", s.region, s.building)).collect();
+    println!(
+        "walled: {} province capitals, {} main slots with a major building, {} differ: {differ:?}",
+        capitals.len(),
+        mains.iter().filter(|s| major(s)).count(),
+        differ.len()
+    );
     for n in &cities.notes {
         println!("  {n}");
     }

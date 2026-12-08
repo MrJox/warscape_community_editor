@@ -34,7 +34,7 @@ pub struct ShipPart {
     pub local: Float4x4,
 
     /// The faction colour each channel of the colour mask takes.
-    pub masks: [u8; 3],
+    pub masks: [u8; 4],
 
     /// Its decals and tint, from its definition (a shield's emblem): drawn with a `skinned` part.
     pub decal_diffuse: Option<String>,
@@ -311,7 +311,7 @@ impl ShipModel {
                         model,
                         node: None,
                         local,
-                        masks: [0, 1, 2],
+                        masks: [0, 1, 2, 3],
                         decal_diffuse: None,
                         decal_normal: None,
                         tint: [0.0; 4],

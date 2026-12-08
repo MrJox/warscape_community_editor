@@ -1100,9 +1100,21 @@ fn a_fires_char_moves_the_instances_and_nothing_else() {
     assert_eq!(scene.structure_revision(), structure, "nothing is built again");
     assert!(!scene.burn_since(&mut cursor).unwrap().is_empty(), "the renderer is told");
 
-    // The next stage changes what plays: that is built.
+    // Past stage one a standing piece keeps its flames and 0.3: nothing is built again.
     d.tile_mut().update_fire(&mut scene, 20.0);
+    assert!((burn(&scene).0 - 0.3).abs() < 1e-6, "a standing piece holds the first stage's char");
+    assert_eq!(scene.structure_revision(), structure);
+
+    // Destroyed (piece01 at its last level), it takes the second stage: what plays changes, and that is built.
+    assert!(d.set_attribute(building, "destruction_level", "1"));
+    d.publish(&mut scene, layer);
+    let structure = scene.structure_revision();
+    d.tile_mut().update_fire(&mut scene, 21.0);
     assert!(scene.structure_revision() != structure);
+    assert_eq!(d.tile().fire_look(building, 0).map(|l| l.1), Some(2), "the destroyed piece");
+    assert_eq!(d.tile().fire_look(building, 1).map(|l| l.1), Some(1), "piece02 has one level: it stands");
+    d.tile_mut().update_fire(&mut scene, 22.0);
+    assert!((d.tile().fire_look(building, 0).unwrap().0 - 0.7).abs() < 1e-6, "the game's floor");
 }
 
 #[test]

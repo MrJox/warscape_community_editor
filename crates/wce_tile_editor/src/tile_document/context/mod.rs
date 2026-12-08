@@ -13,9 +13,9 @@
 //!
 //! Heights (ASSUMPTION, see the module docs of `context` in wce_tile for the game's formula): the game puts every tile on the map's LF
 //! (`LF * 3000 - 20 + the tile's height`). The open tile's ground is drawn on it too, relative to the median LF under it (its objects and
-//! picking keep its own heights: off by the LF's variation under it, which the report gives); the neighbours' objects are lifted by the LF at
-//! their position, as the game lifts an `lf_relative` building, a far building and a prop (Linux
-//! `BATTLE_MAP_DEFINITION::adjust_object_heights`, `TERRAIN_SETUP::get_lf_height`).
+//! picking keep its own heights: off by the LF's variation under it, which the report gives; the game lifts each of them by the LF at its own
+//! x, z); the neighbours' objects are lifted as the game lifts them, each by its kind and position type (`map_object`, wce_tile's
+//! `MapObject::lift`, Linux `BATTLE_MAP_DEFINITION::adjust_object_heights`): with what the editor reads, all by the LF at their position.
 
 pub mod cache;
 pub mod custom_mesh;
@@ -30,7 +30,7 @@ use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_scene::lf_derive::LfDerive;
 use wce_scene::render_scene::{LfMap, LfSamples, Payload, RenderScene, Terrain, TerrainImage, TerrainMaterial, Water, WaterVertex};
-use wce_tile::battle_map::context::{Affine2, CELL, LfField, MapPlacement, PlacedMap, SEA_LF_HEIGHT, Spot};
+use wce_tile::battle_map::context::{Affine2, CELL, LfField, Lift, MapObject, MapPlacement, PlacedMap, PositionType, SEA_LF_HEIGHT, Spot};
 
 use super::{MATERIAL_IDS, NORMAL_IDS, next_id};
 use crate::terrain_bake::TerrainLook;
@@ -247,6 +247,21 @@ fn untilted(rows: &[[f32; 4]; 3]) -> Option<Float4x4> {
     let mut m = Float4x4::IDENTITY;
     m.m[..3].copy_from_slice(rows);
     Some(m)
+}
+
+/// What a neighbour's entity is to the game's height adjustment (`MapObject::lift`, Linux `BATTLE_MAP_DEFINITION::adjust_object_heights`),
+/// from what the editor has. tile.ted has no position type: TEd exports every building `lf_relative`, the binary tiles of the packs have
+/// no other (the decompile reports any other as a loss), so a model is an `lf_relative` building (a prop model is lifted the same). The
+/// decals are props whose `clamp_to_surface` TEd and the compile write false (so the battle's square does not matter: `lift(false)`), the
+/// lights `lf_relative` (version 3 markers, the compile's 1). Grass, trees and rivers are not in the game's lists: generated on, or part of,
+/// the tile's ground, whose own heights they already have, so they take the LF as the ground does.
+fn map_object(p: &Payload) -> MapObject {
+    match p {
+        Payload::Decal(_) => MapObject::Prop { clamp_to_surface: false },
+        Payload::VfxEmitter(_) => MapObject::ParticleEmitter,
+        Payload::PointLight(_) => MapObject::PointLight { lf_relative: true },
+        _ => MapObject::Building(PositionType::LfRelative),
+    }
 }
 
 /// The x, z of an entity's position.
@@ -1529,7 +1544,7 @@ impl Frame {
         }
     }
 
-    /// A placement's entities moved into the frame (`frame`) and lifted by the LF at their position.
+    /// A placement's entities moved into the frame (`frame`) and lifted as the game lifts them ([`map_object`]): the LF at their position.
     fn place_entities(&self, t: &Template, lod: Lod, frame: Float4x4, out: &mut Vec<(Float4x4, Payload)>) {
         let n = if lod == Lod::Near { t.entities.len() } else { t.mid };
         for (w, payload) in &t.entities[..n] {
@@ -1583,7 +1598,12 @@ impl Frame {
                 self.unstretch(&mut world);
             }
             let (x, z) = position(&world);
-            let lift = self.lift(x, z);
+            let lift = match map_object(payload).lift(false) {
+                Lift::Lf => self.lift(x, z),
+                // The tile's own height under it too (its own frame's point), as the drawn ground there is.
+                Lift::Terrain => self.lift(x, z) + t.own.height(f64::from(w.m[0][3]), f64::from(w.m[2][3])),
+                Lift::None => 0.0,
+            };
             world.m[1][3] += lift;
 
             // A tree's untilted matrix (POSITION5..7: the tree shaders blend it with the world one per vertex, `untilted_rows`) moves with

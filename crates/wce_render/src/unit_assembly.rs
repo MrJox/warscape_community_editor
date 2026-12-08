@@ -43,11 +43,16 @@ pub struct AssembledPart {
     pub decal_normal: Option<String>,
 
     /// The faction colour each channel of the colour mask takes.
-    pub masks: [u8; 3],
+    pub masks: [u8; 4],
 
     /// rgb and the mask channel it applies to (0: none).
     pub tint: [f32; 4],
     pub attach: Attach,
+
+    /// The weapons it is under, bit `n - 1` for weapon `n`: a slot named `weapon_1` (1), `weapon_2` (2), `shield` (3), `weapon_3` (4) or
+    /// `weapon_4` (5), exact case, anywhere above it. The game shows or hides those slots as their weapon bone is displayed, whatever the
+    /// part is attached to ([`weapon_of_slot`]). 0 on a ship's parts.
+    pub weapons: u8,
 
     /// Where it comes from in the focus file ([`Pins::focus`], the root definition by default): its mesh, or the reference it was reached
     /// through (another file's meshes are that reference's). `None`: not from the focus file.
@@ -173,6 +178,19 @@ struct Assembler<'a> {
     ship: bool,
 }
 
+/// The weapon bone (1 to 5) that shows a soldier's slot of this name (Linux `ENTITY_MAN_TRACKER::VARIANT_MESH_EQUIPMENT`'s `slot_data`,
+/// looked up byte for byte): `weapon_1` and `weapon_2` bones 1 and 2, `shield` bone 3, `weapon_3` and `weapon_4` bones 4 and 5.
+pub fn weapon_of_slot(name: &str) -> Option<u32> {
+    match name {
+        "weapon_1" => Some(1),
+        "weapon_2" => Some(2),
+        "shield" => Some(3),
+        "weapon_3" => Some(4),
+        "weapon_4" => Some(5),
+        _ => None,
+    }
+}
+
 /// A ship's piece in a damaged state: `bow_01_dm2` (`_dm1` is the piece intact).
 fn damaged(slot: &str) -> bool {
     slot.rsplit_once("_dm").is_some_and(|(_, n)| n.parse::<u32>().is_ok_and(|n| n > 1))
@@ -185,6 +203,9 @@ struct At {
     key: u64,
     path: Option<NodePath>,
     pinned: bool,
+
+    /// [`AssembledPart::weapons`] of the slots above.
+    weapons: u8,
 }
 
 impl At {
@@ -196,7 +217,7 @@ impl At {
             p.push(place);
         }
 
-        Self { key: key(self.key, place as u64 + 1), path, pinned: self.pinned }
+        Self { key: key(self.key, place as u64 + 1), path, pinned: self.pinned, weapons: self.weapons }
     }
 
     /// Into a reference's file: the focus file's root, or a file below or above it.
@@ -316,7 +337,13 @@ impl Assembler<'_> {
             },
         };
 
-        let at = at.child(pick);
+        let mut at = at.child(pick);
+        if !self.ship
+            && let Some(n) = weapon_of_slot(&slot.name)
+        {
+            at.weapons |= 1 << (n - 1);
+        }
+
         match &slot.alternatives[pick] {
             Alternative::Mesh(mesh) => self.mesh(mesh, &at, parent, &attach, depth),
             Alternative::Reference { definition, .. } => {
@@ -345,12 +372,13 @@ impl Assembler<'_> {
                 model: model.clone(),
                 decal_diffuse: decal(self.read, mesh.decal_diffuse.as_deref(), decal_pick),
                 decal_normal: decal(self.read, mesh.decal_normal.as_deref(), decal_pick),
-                masks: std::array::from_fn(|i| mesh.masks[i].filter(|m| *m < 3).unwrap_or(i as u8)),
+                masks: std::array::from_fn(|i| mesh.masks[i].filter(|m| *m < 4).unwrap_or(i as u8)),
                 tint: tint.map_or([0.0; 4], |t| {
                     let m = 1.0 + t.random_range / 100.0 * shade;
                     [t.red * m, t.green * m, t.blue * m, 1.0]
                 }),
                 attach: attach.clone(),
+                weapons: at.weapons,
                 node: at.path.clone(),
             });
         }
@@ -371,8 +399,11 @@ pub fn assemble(read: &Reader, definition: &str, seed: u64) -> Option<AssembledU
 /// file the definition references with its edits, `read` gives that file's edited text and `pins.focus` names it.
 pub fn assemble_with(read: &Reader, file: &VariantMeshFile, seed: u64, pins: &Pins) -> AssembledUnit {
     let mut a = Assembler { read, seed, pins, files: HashMap::new(), leads: HashMap::new(), out: AssembledUnit::default(), ship: false };
-    let root =
-        if pins.focus.is_none() { At { key: 0, path: Some(vec![]), pinned: true } } else { At { key: 0, path: None, pinned: false } };
+    let root = if pins.focus.is_none() {
+        At { key: 0, path: Some(vec![]), pinned: true, weapons: 0 }
+    } else {
+        At { key: 0, path: None, pinned: false, weapons: 0 }
+    };
     a.mesh(&file.root, &root, None, &Attach::None, 0);
     a.out
 }
@@ -381,8 +412,11 @@ pub fn assemble_with(read: &Reader, file: &VariantMeshFile, seed: u64, pins: &Pi
 /// `pins` as [`assemble_with`] (a file the ship references, its sails, shown with its edits where it is referenced: `pins.focus`).
 pub fn assemble_ship_with(read: &Reader, file: &VariantMeshFile, seed: u64, pins: &Pins) -> AssembledUnit {
     let mut a = Assembler { read, seed, pins, files: HashMap::new(), leads: HashMap::new(), out: AssembledUnit::default(), ship: true };
-    let root =
-        if pins.focus.is_none() { At { key: 0, path: Some(vec![]), pinned: true } } else { At { key: 0, path: None, pinned: false } };
+    let root = if pins.focus.is_none() {
+        At { key: 0, path: Some(vec![]), pinned: true, weapons: 0 }
+    } else {
+        At { key: 0, path: None, pinned: false, weapons: 0 }
+    };
     a.mesh(&file.root, &root, None, &Attach::None, 0);
     a.out
 }
@@ -397,7 +431,7 @@ fn assemble_as(read: &Reader, definition: &str, seed: u64, ship: bool) -> Option
     let pins = Pins::default();
     let mut a = Assembler { read, seed, pins: &pins, files: HashMap::new(), leads: HashMap::new(), out: AssembledUnit::default(), ship };
     let root = a.file(definition)?;
-    a.mesh(&root.root, &At { key: 0, path: Some(vec![]), pinned: true }, None, &Attach::None, 0);
+    a.mesh(&root.root, &At { key: 0, path: Some(vec![]), pinned: true, weapons: 0 }, None, &Attach::None, 0);
     Some(a.out)
 }
 
@@ -407,7 +441,7 @@ mod tests {
 
     use wce_formats::variant_mesh::VariantMeshFile;
 
-    use super::{Attach, Pins, SlotPin, assemble, assemble_ship, assemble_with, damaged};
+    use super::{Attach, Pins, SlotPin, assemble, assemble_ship, assemble_with, damaged, weapon_of_slot};
 
     fn files() -> HashMap<String, Vec<u8>> {
         let mut f = HashMap::new();
@@ -436,8 +470,13 @@ mod tests {
         let read = |p: &str| f.get(p).cloned();
         let u = assemble(&read, "A.variantmeshdefinition", 1).expect("assembles");
         assert_eq!(u.parts.iter().map(|p| p.model.as_str()).collect::<Vec<_>>(), ["body.rigid_model_v2", "shield.rigid_model_v2"]);
-        assert_eq!((u.parts[0].masks, u.parts[0].attach.clone()), ([2, 0, 1], Attach::None));
+        assert_eq!((u.parts[0].masks, u.parts[0].attach.clone()), ([2, 0, 1, 3], Attach::None));
         assert_eq!(u.parts[1].attach, Attach::Bone("bn_weapon_03".to_owned()));
+        assert_eq!((u.parts[0].weapons, u.parts[1].weapons), (0, 0b1), "under `weapon_1`, whatever it is attached to");
+        assert_eq!(
+            ["weapon_1", "weapon_2", "shield", "weapon_3", "weapon_4", "Shield", "weapon_5"].map(weapon_of_slot),
+            [Some(1), Some(2), Some(3), Some(4), Some(5), None, None]
+        );
         assert_eq!(u.parts[1].tint, [1.0, 0.5, 0.25, 1.0]);
         assert!(matches!(u.parts[1].decal_diffuse.as_deref(), Some("p/one.dds" | "p/two.dds")));
         assert_eq!(u.missing, ["gone.variantmeshdefinition"]);

@@ -232,6 +232,10 @@ pub struct GpuMesh {
     /// camp_attila 2026-11-16: the rigid shaders with g_unlit 1, the only draw with it).
     pub unlit: bool,
 
+    /// Its material has a colour mask (texture slot 3, `s_colour_mask_map`) that loads and isn't an engine stand-in: else a weighted mesh
+    /// takes the `_no_faction_colour` G-buffer shaders (`WEIGHTED_MESH_V5::technique_type`: slot 3 empty or `m_textures_default`).
+    pub colour_mask: bool,
+
     /// The tessellation displacement map (RMV2 texture type 6, linear), if the material has one: with tessellation on the G-buffer pass
     /// draws the mesh tessellated (the game's `gbuffer_displacement_sm5`).
     pub displacement: Option<SharedTexture>,
@@ -1328,6 +1332,8 @@ impl ModelInner {
                 .map(|t| t.path().replace('\\', "/"))
                 .unwrap_or_default(),
             unlit: is_campaign_skybox(path),
+            colour_mask: material_texture_path(textures, path, material, TextureType::Mask)
+                .is_some_and(|p| !p.starts_with("commontextures/default_")),
             displacement: material
                 .textures()
                 .iter()
@@ -1395,6 +1401,7 @@ impl ModelInner {
             diffuse_path: material_texture_path(textures, path, material, TextureType::Diffuse).unwrap_or_default(),
             normal_path: String::new(),
             unlit: false,
+            colour_mask: false,
             displacement: None,
             bmin: Float3::new(lo[0], lo[1], lo[2]),
             bmax: Float3::new(hi[0], hi[1], hi[2]),
@@ -2065,6 +2072,7 @@ fn build_patch(
         diffuse_path: String::new(),
         normal_path: String::new(),
         unlit: false,
+        colour_mask: false,
         displacement: None,
         bmin: Float3::default(),
         bmax: Float3::new((w - 1) as f32 * t.step, maxy - miny, (h - 1) as f32 * t.step),

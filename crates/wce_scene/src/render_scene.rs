@@ -163,8 +163,8 @@ pub struct SkinnedPart {
     pub decal_diffuse: Option<String>,
     pub decal_normal: Option<String>,
 
-    /// The faction colour each channel of the colour mask takes (0 to 2).
-    pub masks: [u8; 3],
+    /// The faction colour (0 to 3) each channel of the colour mask takes (`mask0..3`; by default its own).
+    pub masks: [u8; 4],
 
     /// A part that isn't skinned (a shield, a weapon, a crest): the entry of [`SkinnedInstance::bones`] that carries it. Without one its static
     /// meshes follow their material's bone and its weighted ones are skinned; with one, only its static meshes are drawn.

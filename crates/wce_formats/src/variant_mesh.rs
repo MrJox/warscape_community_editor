@@ -1,7 +1,7 @@
 //! Variant mesh definitions (`.variantmeshdefinition`): what a unit's model is made of. XML, kept in an [`XmlDoc`] so that an editor can
 //! change a value and leave the rest of the file as it was.
 //!
-//! `VARIANT_MESH` is a mesh (`model`, its decals and imposter, `mask0..2`) with `TINT`s and `SLOT`s, or just a group of slots; `SLOT` (`name`,
+//! `VARIANT_MESH` is a mesh (`model`, its decals and imposter, `mask0..3`) with `TINT`s and `SLOT`s, or just a group of slots; `SLOT` (`name`,
 //! `attach_point`, `probability`) holds the alternatives for one part, `VARIANT_MESH`es and `VARIANT_MESH_REFERENCE`s (`definition`, another file). The game
 //! picks among a slot's alternatives; picking is not this module's business.
 //!
@@ -55,8 +55,8 @@ pub struct VariantMesh {
     pub decal_normal: Option<String>,
     pub imposter_model: Option<String>,
 
-    /// `mask0`, `mask1`, `mask2`.
-    pub masks: [Option<u8>; 3],
+    /// `mask0` to `mask3`.
+    pub masks: [Option<u8>; 4],
     pub tints: Vec<Tint>,
 
     /// The text of its `META_DATA` elements (`female`).
@@ -124,7 +124,7 @@ fn mesh(doc: &XmlDoc, element: usize) -> VariantMesh {
         decal_diffuse: attr("decal_diffuse"),
         decal_normal: attr("decal_normal"),
         imposter_model: attr("imposter_model"),
-        masks: [mask("mask0"), mask("mask1"), mask("mask2")],
+        masks: [mask("mask0"), mask("mask1"), mask("mask2"), mask("mask3")],
         ..VariantMesh::default()
     };
 
@@ -516,7 +516,7 @@ mod tests {
         assert_eq!((skin.name.as_str(), skin.alternatives.len()), ("skin", 2));
         let Alternative::Mesh(m) = &skin.alternatives[0] else { panic!("a mesh") };
         assert_eq!(m.model.as_deref(), Some("a/b.rigid_model_v2"));
-        assert_eq!(m.masks, [Some(2), None, Some(1)]);
+        assert_eq!(m.masks, [Some(2), None, Some(1), None]);
         assert_eq!((m.tints[0].green, m.tints[0].random_range), (0.5, 0.1));
         assert_eq!(m.meta_data, ["female"]);
         assert_eq!(

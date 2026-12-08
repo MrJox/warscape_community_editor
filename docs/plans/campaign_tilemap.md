@@ -117,7 +117,8 @@ Settlements and walls:
 - **Flag colours on Attila:** the rule (the owner's `faction_banners` primary, secondary, tertiary, black) is V2's; Thrones'
   tertiaries are all black, so whether the third is the tertiary or black is not known: check on an Attila capture's flags.
 - **The land slots' and `sprawl_edge_0`'s turns:** a draw of the campaign's shared random state, not reproducible from the startpos's
-  `RandSeed` (DEVIATION: a draw on each slot's own seed; docs/re/terry.md). The farmland rule and the road cap are ASSUMPTIONS.
+  `RandSeed` (DEVIATION: a draw on each slot's own seed; docs/re/terry.md). The farmland is the game's seeding on a fixed seed (one
+  possible start, DEVIATION); the roads' levels are the game's (docs/re/terry.md, "Roads", "Farmland").
 
 Characters and armies:
 - **Thrones' banner offset:** the game's standard stands at (265.18, 256.38) for Anaraud at (265.20, 256.47); the editor uses
@@ -195,8 +196,10 @@ As built 2026-11-19 to 2026-11-21 (the step-by-step detail is in the git history
   plateau the highest of the mesh's long fans.
 - **Climates:** the map's climate names extend from the packs' database (TDD's `wasteland`, `mordor_a`); `Frame::offer_plain` takes
   the offering grass tile's texture groups for the plain material.
-- **Roads:** the editor caps every road at level 1 (`roads::START_LEVEL`); the game sets each `pathfinding.ppd` road's level at once on
-  a new campaign (docs/re/terry.md, "Roads"; the rework is in docs/plans/re_audit_followups.md).
+- **Roads:** each `pathfinding.ppd` road at the level the game sets on a new campaign, applied to the tiles in the game's order
+  (`attila::pathfinding`, `roads::CampaignRoads::upgrade_events`; docs/re/terry.md, "Roads"); a map without a ppd keeps the older
+  per-region level capped at 1 (`roads::START_LEVEL`). Farmland: a few cells of one list per reached area, seeded
+  (`roads::seed_farmland`). Walls: the provinces' capitals (`cities::province_capitals`).
 - **Settlements:** ports turned by their anchor hex's coast rotation (9 of 9), connecting towers half a turn more (204 of 204); the
   walls' `_inverse` side by "the edge before the turn leads into the zones"; the flags are the wall pieces' `Cloth` blocks
   (`flag1_lod01`), drawn rigid (`GpuMesh::flag`) in the owner's `faction_banners` colours (`FactionColours::flags_only`,

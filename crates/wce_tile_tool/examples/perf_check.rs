@@ -112,6 +112,7 @@ fn mesh() -> GpuMesh {
         palette_base: 0,
         flag: false,
         unlit: false,
+        colour_mask: true,
     }
 }
 
