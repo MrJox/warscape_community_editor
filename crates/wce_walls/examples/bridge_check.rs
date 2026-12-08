@@ -40,14 +40,14 @@ fn pt(q: &Point3d) -> [f64; 3] {
     [f64::from(*q.x()), f64::from(*q.y()), f64::from(*q.z())]
 }
 
-/// The intact platforms of a logic file, as their corners, and whether each is a ground one (`flag_2`).
+/// The intact platforms of a logic file, as their corners, and whether each is a ground one (`is_ground`).
 fn platforms(bytes: &[u8]) -> Vec<(Vec<[f64; 3]>, bool)> {
     let parsed = Cs2Parsed::decode(&mut Cursor::new(bytes), &None).expect("a logic file");
     let mut out = vec![];
     for piece in parsed.pieces() {
         let Some(d) = piece.destructs().first() else { continue };
         for p in d.platforms() {
-            out.push((p.vertices().outline().iter().map(pt).collect::<Vec<_>>(), *p.flag_2()));
+            out.push((p.vertices().outline().iter().map(pt).collect::<Vec<_>>(), *p.is_ground()));
         }
     }
 
@@ -388,7 +388,7 @@ fn main() {
 
         // Past each end of the deck. With end pieces (the kit's split bridge, laid as by hand): each end piece's ramp shares an edge (two
         // corners or more) with a platform of the deck and drops from it to its foot, and there is no ground platform. Without: a plain
-        // ramp then a ground platform (`flag_2`) running into the ground, the ramp's piece's footprint reaching as far.
+        // ramp then a ground platform (`is_ground`) running into the ground, the ramp's piece's footprint reaching as far.
         let mut bad_ends = 0;
         let same = |a: &[f64; 3], b: &[f64; 3]| (a[0] - b[0]).abs() < 0.01 && (a[1] - b[1]).abs() < 0.01 && (a[2] - b[2]).abs() < 0.01;
         let shared = |a: &[[f64; 3]], b: &[[f64; 3]]| a.iter().filter(|q| b.iter().any(|n| same(n, q))).count();

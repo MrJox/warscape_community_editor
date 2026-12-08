@@ -5,7 +5,7 @@
 //! "tower" in their name) and of the procedural walls join where two of their platforms have an edge with the same two corners, run the
 //! other way (the joint rule below). Two buildings whose platforms come close along an edge (facing each other within [`WALL_NEAR`] across,
 //! [`WALL_RISE`] in height, along at least [`WALL_OVERLAP`]) but join nowhere are a break in the wall walk: units on the walls stop there.
-//! A palisade's walk is a ground platform (`flag_2`, green): it is taken the same way (ASSUMPTION: the joint rule holds for them too; the
+//! A palisade's walk is a ground platform (`is_ground`, green): it is taken the same way (ASSUMPTION: the joint rule holds for them too; the
 //! game gives them no region of their own, and how it links them was not traced).
 //!
 //! A bridge is the platforms of the buildings whose `battlefield_buildings` category is `bridge`, and of the procedural roads' generated
@@ -14,7 +14,7 @@
 //!   "outline" nor "gate"; corners within [`CORNER`] in x / z) and the ground at both corners is within the platform's snap tolerance of it
 //!   (1.0 for bridges and walls, 0.1 otherwise);
 //! - two platforms **join** along an edge with the same two corners, run the other way (within [`CORNER`]; heights within [`JOINT_HEIGHT`]);
-//! - a ground platform (`flag_2`, or any platform of a `ground_platform` building; green in the tech overlay) is no platform at all: units
+//! - a ground platform (`is_ground`, or any platform of a `ground_platform` building; green in the tech overlay) is no platform at all: units
 //!   walk the ground there, and the ground there is the platform (a kit bridge's ramps end on such platforms, well above the terrain: the
 //!   vanilla river crossings' `bridge_wood_complete` is ~2.3 game units over it). This is an inference from the kit's working bridges
 //!   (user, 2026-11-11), not traced.
@@ -176,7 +176,7 @@ struct Gathered {
     platforms: Vec<Platform>,
     outlines: Vec<[Float3; 2]>,
 
-    /// The ground platforms (`flag_2`, or a `ground_platform` building's): the ground units walk there. With their owners, for the wall
+    /// The ground platforms (`is_ground`, or a `ground_platform` building's): the ground units walk there. With their owners, for the wall
     /// walks (a palisade's walk is one).
     grounds: Vec<Vec<Float3>>,
     owned_grounds: Vec<Platform>,
@@ -488,7 +488,7 @@ impl Tile {
             report.walls += 1;
         }
 
-        // A palisade's walk is a ground platform (`flag_2`): units walk it as the ground, and two of them that do not meet are a break as
+        // A palisade's walk is a ground platform (`is_ground`): units walk it as the ground, and two of them that do not meet are a break as
         // well (units stuck on a piece, siege towers that do not reach the walk).
         let grounds = g.owned_grounds.len();
         let mut platforms = g.platforms;
@@ -609,7 +609,7 @@ impl Tile {
 }
 
 impl Tile {
-    /// A building's walk surfaces against the ground, for `wall_pairs detail`: per platform its kind (ground: `flag_2`), its corners' heights,
+    /// A building's walk surfaces against the ground, for `wall_pairs detail`: per platform its kind (ground: `is_ground`), its corners' heights,
     /// and the terrain under them minus them (positive: the terrain is above the walk).
     pub fn walk_heights(&mut self, e: usize) -> Vec<String> {
         let mut out = vec![];

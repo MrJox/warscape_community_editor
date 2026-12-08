@@ -13,7 +13,7 @@
 //!
 //! The fields come from rpfm's `Cs2Parsed` (its serde form: the fields are private); where the spec in the file-formats notes and rpfm
 //! differ (rpfm reads the windows, doors, cannons and docking points of v13 as counts only), rpfm is what round-trips the shipped files.
-//! A soft collision's `point_1` is its (radius, height) and its `uk_1` the node it follows (Linux
+//! A soft collision's `radius_height` is its (radius, height) and its `matrix_node_index` the node it follows (Linux
 //! `EMPIREUTILITY::SOFT_COLLISION_OBJECT_DATA`: `matrix_node_index`, `radius`, `height`). ASSUMPTION: a docking line lies on the
 //! piece's ground plane (its points are 2D) a little above it; rpfm's `docking_lines` sit where the game reads the level's
 //! `camera_points` (name and 4 x 4 matrix each), and the game's `docking_points` are what rpfm reads as a bare count.
@@ -324,7 +324,7 @@ struct TechLevel {
     /// The collision outlines (else the state's box as a rectangle): what the collision detection compares.
     rings: Vec<Vec<Float3>>,
 
-    /// The platforms (their corners, and whether each is a ground one: `flag_2`), and the plain collision outlines (named with neither
+    /// The platforms (their corners, and whether each is a ground one: `is_ground`), and the plain collision outlines (named with neither
     /// "outline" nor "gate": those the game cuts into the ground's triangulation corner for corner), for the bridge check (`bridges.rs`).
     platforms: Vec<(Vec<Float3>, bool)>,
     plain_outlines: Vec<Vec<Float3>>,
@@ -475,7 +475,7 @@ fn parse_level(d: &Destruct) -> TechLevel {
     }
 
     for s in d.soft_collisions() {
-        let (radius, height) = (*s.point_1().x(), *s.point_1().y());
+        let (radius, height) = (*s.radius_height().x(), *s.radius_height().y());
         if radius > 0.0 {
             push(TechKind::SoftCollisions, None, Shape::Circle { at: matrix_of(s.transform()), radius, height });
         }
@@ -487,17 +487,17 @@ fn parse_level(d: &Destruct) -> TechLevel {
             continue;
         }
 
-        // The game's names: flag_1 `no_teleport`, flag_2 `is_ground`, flag_3 `disabled` (docs/re/platforms_and_bridges.md): disabled grey,
+        // The platform flags (docs/re/platforms_and_bridges.md): disabled grey,
         // ground green, the others blue.
-        let rgb = if *p.flag_3() {
+        let rgb = if *p.disabled() {
             [0.55, 0.55, 0.55]
-        } else if *p.flag_2() {
+        } else if *p.is_ground() {
             [0.3, 0.9, 0.4]
         } else {
             [0.3, 0.55, 1.0]
         };
 
-        platforms.push((pts.clone(), *p.flag_2()));
+        platforms.push((pts.clone(), *p.is_ground()));
         push(TechKind::Platforms, Some(rgb), Shape::Fill(pts.clone()));
         push(TechKind::Platforms, Some(rgb), Shape::Lines { pts, closed: true });
     }
@@ -530,7 +530,7 @@ fn parse_level(d: &Destruct) -> TechLevel {
         push(TechKind::ArrowEmitters, None, Shape::Axes(matrix_of(e.transform()), 1.5));
     }
 
-    for v in d.action_vfx().iter().chain(d.action_vfx_attachments()) {
+    for v in d.incendiary_points_1().iter().chain(d.incendiary_points_2()) {
         push(TechKind::ActionVfx, None, Shape::Axes(matrix_of(v.matrix_1()), 1.2));
     }
 
@@ -538,7 +538,7 @@ fn parse_level(d: &Destruct) -> TechLevel {
         push(TechKind::FileRefs, None, Shape::Axes(matrix_of(f.transform()), 2.0));
     }
 
-    if let Some((lo, hi)) = cube(d.bounding_box()) {
+    if let Some((lo, hi)) = cube(d.extents()) {
         push(TechKind::Bounds, Some([0.55, 0.55, 0.6]), Shape::Box(lo, hi));
         if rings.is_empty() {
             rings.push(vec![

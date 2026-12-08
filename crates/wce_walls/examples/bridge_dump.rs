@@ -47,8 +47,10 @@ fn main() {
                         .iter()
                         .map(|q| format!("({:.2},{:.2},{:.2})", f64::from(*q.x()), f64::from(*q.y()), f64::from(*q.z())))
                         .collect::<Vec<_>>();
-                    let flags =
-                        Some([("flag_1", p.flag_1()), ("flag_2", p.flag_2()), ("flag_3", p.flag_3())].map(|(k, x)| format!("{k}={x}")));
+                    let flags = Some(
+                        [("no_teleport", p.no_teleport()), ("is_ground", p.is_ground()), ("disabled", p.disabled())]
+                            .map(|(k, x)| format!("{k}={x}")),
+                    );
                     println!("  {} {flags:?}", text.join(" "));
                 }
             }

@@ -212,7 +212,7 @@ pub fn warp_logic_framed(
             // The collision hull bent with the piece (and the corner's copies' hulls with them): it stayed the base's, straight and
             // flat over steps and half a piece off (user 2026-11-04: the stairs showed as not walkable, the hull over their platform).
             let sinks = splices.iter().filter_map(|sp| Some((sp.replaces?, sp.sink?))).collect::<Vec<_>>();
-            // `action_vfx_triangles` groups the hull's triangles by their indices (the straight wall's 7 groups cover its 104 triangles once each;
+            // `influence_map_1` groups the hull's triangles by their indices (the straight wall's 7 groups cover its 104 triangles once each;
             // a piece's single group, all of them): each new triangle goes into the groups of the triangle it was cut from (user
             // 2026-11-05: the remade hull kept the base's groups, 440 of 544 triangles in none, the 104 named others).
             let groups_of = |bins: &[Vec<i16>]| {
@@ -225,8 +225,8 @@ pub fn warp_logic_framed(
 
                 of
             };
-            let mut groups = d.action_vfx_triangles().len();
-            let base_of = groups_of(d.action_vfx_triangles());
+            let mut groups = d.influence_map_1().len();
+            let base_of = groups_of(d.influence_map_1());
             let (mut hull, mut hull_groups) = (vec![], vec![]);
             for (t, poly) in collision_polygons(d.collision_3d(), warp, cuts, &planes, &sinks, drop_zy.map(|(z, _)| z)) {
                 hull_groups.push(base_of.get(&t).cloned().unwrap_or_default());
@@ -234,8 +234,8 @@ pub fn warp_logic_framed(
             }
 
             for (sp, sd) in &shapes {
-                let of = groups_of(sd.action_vfx_triangles());
-                groups = groups.max(sd.action_vfx_triangles().len());
+                let of = groups_of(sd.influence_map_1());
+                groups = groups.max(sd.influence_map_1().len());
                 for (t, poly) in collision_polygons(sd.collision_3d(), sp.warp, cuts, &sp.warp.clip_planes(), &[], None) {
                     hull_groups.push(of.get(&t).cloned().unwrap_or_default());
                     hull.push(poly);
@@ -257,7 +257,7 @@ pub fn warp_logic_framed(
                         b.into_iter().map(|t| i16::try_from(t).map_err(|_| format!("{name}: hull triangle {t} past an i16"))).collect()
                     })
                     .collect::<Result<Vec<Vec<i16>>, String>>()?;
-                d.set_action_vfx_triangles(bins);
+                d.set_influence_map_1(bins);
             }
 
             for (sp, mut sd) in shapes {
@@ -301,13 +301,13 @@ pub fn warp_logic_framed(
                 notes.warnings.push(format!("{name}: gates kept as they are"));
             }
 
-            warp_box(d.bounding_box_mut(), warp, step);
+            warp_box(d.extents_mut(), warp, step);
 
             // The level's box holds all of it (the game's is its hull's extent): a corner's copies, merged in from a length away, were
             // outside it by up to a whole piece.
             let mut pts = d.collision_3d().vertices().iter().map(p3).collect::<Vec<_>>();
             pts.extend(d.platforms().iter().flat_map(|p| outline(p.vertices())));
-            grow_box(d.bounding_box_mut(), &pts);
+            grow_box(d.extents_mut(), &pts);
         }
     }
 
@@ -362,7 +362,7 @@ pub fn warp_logic_framed(
         .iter()
         .flat_map(|p| p.destructs())
         .flat_map(|d| {
-            let b = d.bounding_box();
+            let b = d.extents();
             [[*b.min_x(), *b.min_y(), *b.min_z()], [*b.max_x(), *b.max_y(), *b.max_z()]]
         })
         .collect::<Vec<_>>();
@@ -509,11 +509,11 @@ fn warp_transforms(v: &mut Cs2Parsed, warp: &dyn Warp) {
                 warp_matrix(x.matrix_1_mut(), warp);
             }
 
-            for x in d.action_vfx_mut() {
+            for x in d.incendiary_points_1_mut() {
                 warp_matrix(x.matrix_1_mut(), warp);
             }
 
-            for x in d.action_vfx_attachments_mut() {
+            for x in d.incendiary_points_2_mut() {
                 warp_matrix(x.matrix_1_mut(), warp);
             }
         }
@@ -548,11 +548,15 @@ fn warp_matrix(t: &mut Transform4x4, warp: &dyn Warp) {
 }
 
 /// A platform: its normal, its corners in order, and its three flags.
-pub(crate) fn platform(normal: [f32; 3], corners: impl IntoIterator<Item = [f32; 3]>, [flag_1, flag_2, flag_3]: [bool; 3]) -> Platform {
+pub(crate) fn platform(
+    normal: [f32; 3],
+    corners: impl IntoIterator<Item = [f32; 3]>,
+    [no_teleport, is_ground, disabled]: [bool; 3],
+) -> Platform {
     let mut p = Platform::default();
     p.set_normal(point3(normal));
     set_outline(p.vertices_mut(), corners);
-    p.set_flag_1(flag_1).set_flag_2(flag_2).set_flag_3(flag_3);
+    p.set_no_teleport(no_teleport).set_is_ground(is_ground).set_disabled(disabled);
     p
 }
 
@@ -601,7 +605,7 @@ mod tests {
     /// A firing line on platform `parent`.
     fn ef_line(start: [f32; 3], end: [f32; 3], direction: [f32; 3], parent: u32) -> EFLine {
         let mut l = EFLine::default();
-        l.set_start(point3(start)).set_end(point3(end)).set_direction(point3(direction)).set_parent_index(parent);
+        l.set_start(point3(start)).set_end(point3(end)).set_direction(point3(direction)).set_platform_id(parent);
         l
     }
 
@@ -676,7 +680,7 @@ mod tests {
             &|_| true,
             &mut notes,
         );
-        let under = |l: &EFLine| outline(platforms[*l.parent_index() as usize].vertices());
+        let under = |l: &EFLine| outline(platforms[*l.platform_id() as usize].vertices());
         let parapet = under(&lines[0]);
         assert!(parapet.iter().all(|q| q[2] <= 3.0 + 1e-3), "the parapet's line on {parapet:?}");
         let outer = under(&lines[1]);
@@ -738,7 +742,7 @@ mod tests {
             [3, 4, 7],
         ];
         let mut hull = hull_of(&corners, &faces);
-        hull.set_name("piece01_destruct01_collision3d".to_owned()).set_uk_1(1);
+        hull.set_name("piece01_destruct01_collision3d".to_owned()).set_matrix_index(1);
         let bend = crate::warp::Bend::turning(-10.0, 10.0, 0.6);
         let flat = hull.clone();
         let polys =
@@ -1062,7 +1066,7 @@ mod tests {
         merge_platforms(&mut d);
         let ps = d.platforms();
         assert_eq!(ps.len(), 2, "{ps:?}");
-        let parents = d.ef_lines().iter().map(|l| *l.parent_index() as usize).collect::<Vec<_>>();
+        let parents = d.ef_lines().iter().map(|l| *l.platform_id() as usize).collect::<Vec<_>>();
         assert_eq!(parents[0], parents[1]);
         assert_ne!(parents[0], parents[2]);
         let flat = outline(ps[parents[0]].vertices());
@@ -1157,7 +1161,7 @@ mod tests {
 
         let mut d = Destruct::default();
         d.set_name("piece01_destruct01".to_owned())
-            .set_bounding_box(cube.clone())
+            .set_extents(cube.clone())
             .set_platforms(vec![platform([0.0, 1.0, 0.0], walk, [true, false, true])])
             .set_collision_outlines(vec![outline_0])
             .set_footprints(vec![vec![corner(-10.0, 0.0, 1), corner(10.0, 0.0, 0), corner(10.0, 9.0, 0)]])

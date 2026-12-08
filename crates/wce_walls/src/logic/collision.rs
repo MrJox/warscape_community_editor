@@ -309,11 +309,11 @@ pub(super) fn write_collision(c: &mut Collision3d, polys: &[Vec<[f32; 3]>]) -> V
         .map(|(f, t)| {
             let mut o = CollisionTriangle::default();
             o.set_face_index(f as i32);
-            o.set_padding(0);
+            o.set_used(0);
             o.set_vertex_1(t[0] as i32);
             o.set_vertex_2(t[1] as i32);
             o.set_vertex_3(t[2] as i32);
-            o.set_zero_4(0);
+            o.set_triangle_type(0);
             let edge = |k: usize| {
                 let (a, b) = (t[k], t[(k + 1) % 3]);
                 let across = edges.get(&(a.min(b), a.max(b))).and_then(|fs| fs.iter().find(|&&g| g != f)).map_or(-1, |&g| g as i32);

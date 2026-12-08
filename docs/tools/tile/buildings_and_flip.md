@@ -46,7 +46,7 @@ pieces' logic files, made with the pieces (the meshes' intact state), each piece
 new pieces (`scripts/tile_wall_tech.txt`); `wall_tech_check [gaps stacked loose]` checks the selected walls' pieces together in the
 world (stretches no footprint covers, platforms over one another, formation line ends on no platform; with numbers, a test). The state
 drawn is the instance's: its saved `destruction_level`, a piece's own (the Inspector), and a hidden piece draws nothing; a piece whose
-`show_collision` is ticked draws its collision whatever the chip says. ASSUMPTION: a soft collision's `point_1` is (radius, height); a
+`show_collision` is ticked draws its collision whatever the chip says. ASSUMPTION: a soft collision's `radius_height` is (radius, height); a
 docking line lies 0.2 above its piece's ground plane (no shipped Attila file has one). Commands: `tile_tech [all | none | on|off
 <kind>... | scope all|selected | range <m> | xray|highest|detect on|off | fill <0..1>]` (no argument logs the settings; kinds
 `collision gates outlines soft footprints platforms pipes formation docking arrows actionfx attached emitters bounds flag`), test

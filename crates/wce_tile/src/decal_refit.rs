@@ -5,7 +5,7 @@
 //! box paints the ground and what stands on it up to half a unit over the ground, not the tents and walls above; a box already shorter is
 //! kept, wherever it is (a decal on a bridge's deck).
 //!
-//! NOT DONE: the game's measure also takes the points of the ground surfaces overlapping the footprint (building platforms with `flag_2`,
+//! NOT DONE: the game's measure also takes the points of the ground surfaces overlapping the footprint (building platforms with `is_ground`,
 //! or of a `ground_platform` building, and one unidentified class; they lie at about the ground's height); and it refits only decals whose
 //! footprint is inside the map's bounds (all here).
 

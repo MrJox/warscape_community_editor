@@ -144,7 +144,7 @@ fn run() -> Result<(), String> {
                 }
                 for l in d.ef_lines() {
                     lines += 1;
-                    orphans += usize::from(*l.parent_index() as usize >= n);
+                    orphans += usize::from(*l.platform_id() as usize >= n);
                 }
             }
 
