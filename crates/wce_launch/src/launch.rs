@@ -122,6 +122,11 @@ pub struct Battle<'a> {
     /// The tile's deployment zones (a tile alone; at a map position the map's own are the game's): each army's area is the one of its
     /// `deployment_area_alliance_index`, its unit inside it. None: the whole tile for both, as the benchmarks have it.
     pub zones: &'a [Zone],
+
+    /// A siege map launched alone: a settlement battle (`settlement_standard`) as at a settlement's placement. A tile alone was always
+    /// `land_normal`, and on a walled siege map the AI attacker then planned as for an unwalled town, round the siege AI's entry nodes
+    /// (CA's walled cities have none): a divide by zero at `+502e7e` as the deployment began (user 2026-12-08, gondorianfieldcity).
+    pub siege: bool,
 }
 
 /// A tile's deployment zone in the battle's frame (a tile alone: scene units from the tile's centre, +y its +z; docs/re/game_command_
@@ -187,7 +192,7 @@ pub fn battle_xml(b: &Battle) -> String {
     let (dx, dy) = ((half.0 * 0.93).round(), (half.1 * 0.93).round());
     let reach = (half.0.min(half.1) * 0.4).round();
     let playable = (half.0.min(half.1) * 2.0 * 0.88).round();
-    let settlement = matches!(b.map, BattleMap::Position { settlement: true, .. });
+    let settlement = b.siege || matches!(b.map, BattleMap::Position { settlement: true, .. });
 
     let boundary = |kind: &str| {
         format!(
@@ -697,6 +702,27 @@ mod tests {
     }
 
     /// A tile with CA's zones: the defender's a square round the centre, the attacker's the map less a hole round it. Each army takes
+    /// A siege map launched alone is a settlement battle, the attacker to capture it; another tile alone a field battle.
+    #[test]
+    fn a_siege_tile_alone_is_a_settlement_battle() {
+        let s = attila_army();
+        let xml = |siege: bool| {
+            battle_xml(&Battle {
+                map: BattleMap::Tile("terrain/tiles/battle/assembly_kit/x/medium".to_owned()),
+                cells: (8, 8),
+                weather: weather(),
+                sea_surface: String::new(),
+                army: &s,
+                facts: &wce_vfs::GameProfile::ATTILA.launch,
+                zones: &[],
+                siege,
+            })
+        };
+        let (siege, field) = (xml(true), xml(false));
+        assert!(siege.contains("<type>settlement_standard</type>") && siege.contains("<capture_settlement>"), "{siege}");
+        assert!(field.contains("<type>land_normal</type>") && !field.contains("<capture_settlement>"), "{field}");
+    }
+
     /// the zone of its index as it is, its unit inside it clear of the edges.
     #[test]
     fn a_tile_alone_takes_its_deployment_zones() {
@@ -715,6 +741,7 @@ mod tests {
             army: &s,
             facts: &wce_vfs::GameProfile::ATTILA.launch,
             zones: &zones,
+            siege: false,
         });
         assert!(x.contains("<boundary type='standard subtractive'>\n\t\t\t\t\t<position x='-400' y='-400'/>"));
         assert!(!x.contains("y='952'"), "a whole-tile area was written");
@@ -754,6 +781,7 @@ mod tests {
             army: &s,
             facts: &facts,
             zones: &[],
+            siege: false,
         });
         assert!(x.contains("<name>terrain/tiles/battle/plains/8x8/8x8_aa</name>"));
         assert!(!x.contains("tile_map_position"));
@@ -786,6 +814,7 @@ mod tests {
             army: &s,
             facts: &game.launch,
             zones: &[],
+            siege: false,
         });
         assert!(x.contains("<faction>rom_rome</faction>") && x.contains("<unit_type type=\"Rom_Hastati\"/>"));
         assert!(x.contains("<faction>rom_suebi</faction>") && x.contains("<unit_type type=\"Ger_Spear_Levy\"/>"));
@@ -812,6 +841,7 @@ mod tests {
             army: &s,
             facts: &wce_vfs::GameProfile::ATTILA.launch,
             zones: &[],
+            siege: false,
         });
         assert!(x.contains(
             "</battle_description>

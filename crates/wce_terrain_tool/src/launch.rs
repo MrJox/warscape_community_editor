@@ -82,6 +82,7 @@ pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String
         army: &army,
         facts: &profile.launch,
         zones: &[],
+        siege: false,
     })
 }
 

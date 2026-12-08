@@ -25,6 +25,9 @@ use crate::tool::{ExportInputs, TileTool, document_id};
 /// only when no game runs (a running game reads its loose files there).
 const STAGING: &str = "launch";
 
+/// The key (folder name) of the custom battle map a siege map is launched on (`Plan::siege_map`).
+const LAUNCH_MAP: &str = "wce_launch_siege";
+
 /// The working directory of the loose files, in a launch's folder.
 const LOOSE: &str = "game";
 
@@ -75,6 +78,15 @@ struct Plan {
 
     /// The tile's deployment zones in the battle's frame (a tile alone).
     zones: Vec<launch::Zone>,
+
+    /// A siege map (`Battle::siege`).
+    siege: bool,
+
+    /// A siege map launched alone: what its custom battle map is built from, the variations with 15 m walls and its name. The battle is
+    /// fought on that map (`terrain/battles/<LAUNCH_MAP>/`, its `map_info.xml` of type `siege`) instead of on the tile: a settlement map
+    /// does not play as one without that type (user 2026-12-08; the tile alone made a fort battle and the AI attacker's deployment
+    /// divided by zero).
+    siege_map: Option<(crate::pack_export::MapInputs, std::collections::BTreeSet<String>, String)>,
 
     /// The editor's mounted files (the release, its mod packs, its loose folders), and its mod packs that are in `data\`.
     vfs: Option<Arc<Vfs>>,
@@ -128,7 +140,23 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
         notes.push(did);
     }
 
-    let map = plan.position.take().unwrap_or_else(|| BattleMap::Tile(folder.clone()));
+    let mut map = plan.position.take().unwrap_or_else(|| BattleMap::Tile(folder.clone()));
+    if let Some((inputs, walls_15m, name)) = plan.siege_map.take() {
+        let variation = folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
+        let row = crate::pack_export::MapRow {
+            key: LAUNCH_MAP.to_owned(),
+            map_type: "siege",
+            folder: folder.clone(),
+            name,
+            walls_15m: walls_15m.contains(&variation),
+        };
+        // The map's folder, without the tile's XML entry (`map_files`' first file): the launch ships the tile's database itself.
+        let built = crate::pack_export::map_files(std::slice::from_ref(&row), &inputs)?;
+        files.extend(built.into_iter().skip(1));
+        notes.push(format!("the siege map {} (map_info.xml type siege)", crate::pack_export::map_folder(LAUNCH_MAP)));
+        map = BattleMap::Tile(format!("{}/", crate::pack_export::map_folder(LAUNCH_MAP)));
+    }
+
     let xml = launch::battle_xml(&Battle {
         map,
         cells: plan.cells,
@@ -137,6 +165,7 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
         army: &plan.army,
         facts: &plan.game.launch,
         zones: &plan.zones,
+        siege: plan.siege,
     });
     files.push((launch::BATTLE_XML.to_owned(), xml.as_bytes().to_vec()));
 
@@ -489,6 +518,22 @@ impl TileTool {
         };
         let viewed = variation.map(|v| vec![v]);
         let loose = settings.delivery == LaunchDelivery::Loose;
+        // A siege map: its To mod pack type, else a settlement tile set's (as at a map placement).
+        let siege = {
+            let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
+            let kept = tile_settings.pack_exports.get(&d.source_key()).map(|x| crate::pack_export::map_type(&x.map_type));
+            kept == Some("siege") || location.split('/').nth(3).is_some_and(|set| set.starts_with("settlement"))
+        };
+        let siege_map = if siege && position.is_none() {
+            let kept = {
+                let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
+                tile_settings.pack_exports.get(&d.source_key()).cloned().unwrap_or_default()
+            };
+            let name = if kept.name.trim().is_empty() { info.variation.clone() } else { kept.name.trim().to_owned() };
+            Some((self.map_inputs(e)?, kept.walls_15m.clone(), name))
+        } else {
+            None
+        };
         let plan = Plan {
             // A combined project: the variation launched.
             inputs: self.export_inputs(e, viewed.as_deref())?,
@@ -502,6 +547,8 @@ impl TileTool {
             position,
             climate: alone_climate,
             zones,
+            siege,
+            siege_map,
             vfs: e.vfs().cloned(),
             mods,
             copy_to: (!dry_run).then(|| data.join(LAUNCH_PACK)),
