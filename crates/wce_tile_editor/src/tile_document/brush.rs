@@ -19,16 +19,33 @@ pub struct Footprint {
 }
 
 impl TileDocument {
-    /// The footprints of the tile's instances (not the polygons, groups and layers).
+    /// The footprints of the tile's instances (not the polygons, groups and layers), without the flat ones ([`Self::is_flat`]: a water
+    /// plane or a ground piece is not in a tree's way, and a big one's circle would cover the brush wherever it is).
     pub fn footprints(&self) -> Vec<Footprint> {
         let t = self.tile();
         let sc = t.tscene();
         t.instances()
             .iter()
             .copied()
-            .filter(|&e| !t.is_polygon(e) && sc.doc().elements()[e].children.is_empty())
+            .filter(|&e| !t.is_polygon(e) && sc.doc().elements()[e].children.is_empty() && !self.is_flat(e))
             .map(|e| self.footprint(e))
             .collect()
+    }
+
+    /// Whether an instance's model has no height to speak of (under 5 cm, scaled): something lying on the ground, which things can stand
+    /// on. Not a tree, nor one whose model has not loaded.
+    pub fn is_flat(&self, e: usize) -> bool {
+        const FLAT: f64 = 0.05;
+        let t = self.tile();
+        let sc = t.tscene();
+        if sc.type_of(e) == "VEGETATION_INSTANCE" {
+            return false;
+        }
+
+        t.model_of(e).filter(|m| m.ok && m.resolved).is_some_and(|m| {
+            let sy = sc.scale(e).map_or(1.0, |s| s.y.abs());
+            f64::from(m.bmax.y - m.bmin.y) * sy / t.unit() < FLAT
+        })
     }
 
     /// An instance's footprint: where it is, and its model's radius across (a tree's, and one whose model has not loaded: 0).
