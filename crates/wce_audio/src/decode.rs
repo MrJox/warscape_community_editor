@@ -161,20 +161,28 @@ fn audio_packets(data: &[u8], first: usize) -> Result<Vec<(usize, usize)>> {
     Ok(packets)
 }
 
-/// Decodes a WEM file.
+/// A WEM's Vorbis stream rebuilt as standard Vorbis packets (what ww2ogg does, without the Ogg pages).
+pub(crate) struct VorbisStream {
+    pub channels: u16,
+    pub sample_rate: u32,
+    /// The frames the sound has (Wwise decodes a little past them: the last granule's extra).
+    pub total_frames: u64,
+    /// The identification header packet.
+    pub ident: Vec<u8>,
+    /// The setup header packet.
+    pub setup: Vec<u8>,
+    /// The audio packets, each with its block size.
+    pub packets: Vec<(Vec<u8>, u32)>,
+}
+
+/// Rebuilds a WEM's packets as standard Vorbis.
 ///
 /// # Errors
 ///
-/// When the file is not a Wwise Vorbis WEM (0x42-byte `fmt `) or a 16-bit Wwise PCM one, or its packets do not decode.
-pub fn decode_wem(bytes: &[u8]) -> Result<Pcm> {
+/// When the file is not a Wwise Vorbis WEM with a 0x42-byte `fmt `.
+pub(crate) fn vorbis_stream(bytes: &[u8]) -> Result<VorbisStream> {
     let wem = Wem::read(bytes)?;
     let format = wem.format().ok_or_else(|| AudioError::Invalid("no fmt chunk".into()))?;
-    if format.codec == CODEC_PCM && format.bits_per_sample == 16 && format.channels > 0 {
-        let data = wem.chunk(b"data").ok_or_else(|| AudioError::Invalid("no data chunk".into()))?;
-        let whole = data.len() - data.len() % (2 * usize::from(format.channels));
-        let samples = data[..whole].chunks_exact(2).map(|s| f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0).collect();
-        return Ok(Pcm { channels: format.channels, sample_rate: format.sample_rate, samples });
-    }
     if format.codec != CODEC_VORBIS {
         return Err(AudioError::Unsupported(format!("codec {:#06x}", format.codec)));
     }
@@ -195,22 +203,17 @@ pub fn decode_wem(bytes: &[u8]) -> Result<Pcm> {
     ident.extend_from_slice(&0u32.to_le_bytes());
     ident.push(header.blocksize_0_exp | (header.blocksize_1_exp << 4));
     ident.push(1);
-
-    let ident = read_header_ident(&ident).map_err(|e| AudioError::Vorbis(format!("identification header: {e:?}")))?;
-    let setup = read_header_setup(&setup, ident.audio_channels, (ident.blocksize_0, ident.blocksize_1))
-        .map_err(|e| AudioError::Vorbis(format!("setup header: {e:?}")))?;
+    let blocksizes = [1u32 << header.blocksize_0_exp, 1u32 << header.blocksize_1_exp];
 
     let mode_bits = ilog(block_flags.len() as u32 - 1);
-    let packets = audio_packets(data, header.vorbis_data_offset as usize)?;
+    let spans = audio_packets(data, header.vorbis_data_offset as usize)?;
     let mode_of = |&(at, size): &(usize, usize)| -> Option<usize> {
         (size > 0).then(|| BitReader::new(&data[at..at + size]).read(mode_bits) as usize)
     };
 
-    let mut pwr = PreviousWindowRight::new();
-    let mut samples = Vec::with_capacity(header.total_frames as usize * channels as usize);
+    let mut packets = Vec::with_capacity(spans.len());
     let mut previous_long = false;
-    for (i, packet) in packets.iter().enumerate() {
-        let (at, size) = *packet;
+    for (i, &(at, size)) in spans.iter().enumerate() {
         let mut r = BitReader::new(&data[at..at + size]);
         let mut w = BitWriter::new();
         w.write(0, 1);
@@ -218,19 +221,55 @@ pub fn decode_wem(bytes: &[u8]) -> Result<Pcm> {
         w.write(mode as u32, mode_bits);
         let long = *block_flags.get(mode).ok_or_else(|| AudioError::Invalid(format!("packet {i}: mode {mode}")))?;
         if long {
-            let next_long = packets.get(i + 1).and_then(mode_of).and_then(|m| block_flags.get(m).copied()).unwrap_or(false);
+            let next_long = spans.get(i + 1).and_then(mode_of).and_then(|m| block_flags.get(m).copied()).unwrap_or(false);
             w.write(u32::from(previous_long), 1);
             w.write(u32::from(next_long), 1);
         }
         previous_long = long;
         let rest = r.left();
         w.copy(&mut r, rest);
+        packets.push((w.into_bytes(), blocksizes[usize::from(long)]));
+    }
 
-        let decoded: InterleavedSamples<f32> = read_audio_packet_generic(&ident, &setup, &w.into_bytes(), &mut pwr)
-            .map_err(|e| AudioError::Vorbis(format!("packet {i}: {e:?}")))?;
+    Ok(VorbisStream {
+        channels: format.channels,
+        sample_rate: format.sample_rate,
+        total_frames: u64::from(header.total_frames),
+        ident,
+        setup,
+        packets,
+    })
+}
+
+/// Decodes a WEM file.
+///
+/// # Errors
+///
+/// When the file is not a Wwise Vorbis WEM (0x42-byte `fmt `) or a 16-bit Wwise PCM one, or its packets do not decode.
+pub fn decode_wem(bytes: &[u8]) -> Result<Pcm> {
+    let wem = Wem::read(bytes)?;
+    let format = wem.format().ok_or_else(|| AudioError::Invalid("no fmt chunk".into()))?;
+    if format.codec == CODEC_PCM && format.bits_per_sample == 16 && format.channels > 0 {
+        let data = wem.chunk(b"data").ok_or_else(|| AudioError::Invalid("no data chunk".into()))?;
+        let whole = data.len() - data.len() % (2 * usize::from(format.channels));
+        let samples = data[..whole].chunks_exact(2).map(|s| f32::from(i16::from_le_bytes([s[0], s[1]])) / 32768.0).collect();
+        return Ok(Pcm { channels: format.channels, sample_rate: format.sample_rate, samples });
+    }
+
+    let stream = vorbis_stream(bytes)?;
+    let ident = read_header_ident(&stream.ident).map_err(|e| AudioError::Vorbis(format!("identification header: {e:?}")))?;
+    let setup = read_header_setup(&stream.setup, ident.audio_channels, (ident.blocksize_0, ident.blocksize_1))
+        .map_err(|e| AudioError::Vorbis(format!("setup header: {e:?}")))?;
+
+    let channels = usize::from(stream.channels);
+    let mut pwr = PreviousWindowRight::new();
+    let mut samples = Vec::with_capacity(stream.total_frames as usize * channels);
+    for (i, (packet, _)) in stream.packets.iter().enumerate() {
+        let decoded: InterleavedSamples<f32> =
+            read_audio_packet_generic(&ident, &setup, packet, &mut pwr).map_err(|e| AudioError::Vorbis(format!("packet {i}: {e:?}")))?;
         samples.extend_from_slice(&decoded.samples);
     }
 
-    samples.truncate(header.total_frames as usize * channels as usize);
-    Ok(Pcm { channels: format.channels, sample_rate: format.sample_rate, samples })
+    samples.truncate(stream.total_frames as usize * channels);
+    Ok(Pcm { channels: stream.channels, sample_rate: stream.sample_rate, samples })
 }

@@ -2,13 +2,15 @@
 //! and objects as readable trees), Audio Search (names across every bank) and Audio Object (the selected object's fields).
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use wce_audio::decode::{Pcm, decode_wem};
 use wce_audio::edit::EditSet;
 use wce_audio::encode::{DEFAULT_QUALITY, QUALITIES, encode_wem};
+use wce_audio::export::{Format as ExportFormat, export_wem};
 use wce_audio::import::read_sound;
 use wce_audio::library::{MediaRef, PlayNode, SoundLibrary, action_name};
 use wce_audio::music::{group_kind, item_tree};
@@ -18,6 +20,7 @@ use wce_audio_format::bank::kind_name;
 use wce_audio_format::hirc::{Layout, MusicPlaylist, NodeBase, Object};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
+use wce_editor::icons;
 use wce_editor::tool::Tool;
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_vfs::files::Files;
@@ -30,6 +33,18 @@ mod game_data;
 mod player_view;
 
 /// What a click asked for; done after the panel is drawn.
+/// What an export takes the sounds of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExportSource {
+    /// Everything an object plays (a sound, a container's variations, an event's sounds).
+    Object(u32),
+    /// Every sound of a bank: its sounds' and music tracks' media and the media it holds.
+    Bank(usize),
+}
+
+/// An export running on a worker: (files written, the failures, where they went).
+type ExportResult = (usize, Vec<String>, PathBuf);
+
 enum Request {
     Play(MediaRef, String),
     PlayAny(Arc<PlayNode>),
@@ -40,6 +55,8 @@ enum Request {
     PlayFrom(MediaRef, String, f32),
     /// Stops the player (a row's Stop).
     Stop,
+    /// Export what an object plays or a bank's sounds as files other programs play; the file or folder (`None`: ask).
+    Export(ExportSource, ExportFormat, Option<PathBuf>),
     /// Replace a media file's audio with a sound file the user picks.
     Replace(u32),
     /// Add a sound file the user picks to a random/sequence container.
@@ -148,6 +165,10 @@ pub struct AudioTool {
     quality: Option<u8>,
     /// A sound file being encoded on a worker: its name, the result, and what it goes to.
     encoding: Option<(String, Receiver<Result<Vec<u8>, String>>, ImportTarget)>,
+    /// An export running on a worker.
+    exporting: Option<Receiver<ExportResult>>,
+    /// `audio_export`: "<ogg | wav> <object id | bank:name> <path>", an export made from a script.
+    pending_export: Option<String>,
     /// The game's references (built on a worker after the banks).
     references: Option<Arc<ReferenceIndex>>,
     references_loading: Option<Receiver<(ReferenceIndex, game_data::GameData)>>,
@@ -254,6 +275,19 @@ impl AudioTool {
             self.preview_loading = None;
         }
         self.start_preview();
+
+        if let Some(rx) = &self.exporting
+            && let Ok((written, failed, place)) = rx.try_recv()
+        {
+            self.exporting = None;
+            let place = place.display();
+            match failed.first() {
+                None => e.status(&format!("Audio: exported {written} sound(s) to {place}"), false),
+                Some(first) => {
+                    e.status(&format!("Audio: exported {written} sound(s) to {place}; {} failed (first: {first})", failed.len()), true)
+                }
+            }
+        }
 
         if let Some((name, rx, target)) = &self.encoding
             && let Ok(result) = rx.try_recv()
@@ -395,6 +429,7 @@ impl AudioTool {
                     self.start_decode(e, &media, &label);
                 }
                 Request::Replace(media) => self.import(e, ImportTarget::Replace(media)),
+                Request::Export(source, format, to) => self.export(e, source, format, to),
                 Request::AddVariation(container) => self.import(e, ImportTarget::Add(container)),
                 Request::AddMusic(playlist, after) => self.import(e, ImportTarget::AddMusic(playlist, after)),
                 Request::PathMusic(switch, keys, like) => self.import(e, ImportTarget::PathMusic(switch, keys, like)),
@@ -569,14 +604,132 @@ impl AudioTool {
     /// The bytes of a media file as edited (an unsaved replace or addition first).
     fn media_bytes(&self, media: &MediaRef) -> Option<Vec<u8>> {
         let (lib, files) = (self.library.as_ref()?, self.files.as_ref()?);
-        let id = media.id();
+        self.edited_media_bytes(media.id()).or_else(|| lib.media_bytes(media, files.as_ref()))
+    }
+
+    /// A media file's bytes when an unsaved edit replaced or added it.
+    fn edited_media_bytes(&self, id: u32) -> Option<Vec<u8>> {
+        let lib = self.library.as_ref()?;
         if let Some(bytes) = self.edits.loose.get(&lib.wem_path(id)) {
             return Some(bytes.clone());
         }
-        if let Some(bytes) = self.edits.banks.values().find_map(|b| b.media(id)) {
-            return Some(bytes.to_vec());
+        self.edits.banks.values().find_map(|b| b.media(id)).map(<[u8]>::to_vec)
+    }
+
+    /// Exports the sounds of an object or a bank, as edited, on a worker: one sound to a file, several to a folder (named after
+    /// their objects). `to` is the file or folder; `None` asks with a dialog.
+    fn export(&mut self, e: &mut Editor, source: ExportSource, format: ExportFormat, to: Option<PathBuf>) {
+        if self.exporting.is_some() {
+            e.status("Audio: an export is still running", true);
+            return;
         }
-        lib.media_bytes(media, files.as_ref())
+        let (Some(lib), Some(files)) = (self.library.clone(), self.files.clone()) else { return };
+
+        let (roots, held, what) = match source {
+            ExportSource::Object(id) => {
+                let kind = lib.object(id).map_or(0, |(_, o, _)| o.kind);
+                (vec![id], vec![], self.edits.names.get(&id).cloned().unwrap_or_else(|| lib.label(id, kind)))
+            }
+            ExportSource::Bank(b) => {
+                let Some(entry) = lib.banks.get(b) else { return };
+                let bank = self.edits.banks.get(&b).unwrap_or(&entry.bank);
+                let roots = bank.objects().iter().filter(|o| matches!(o.kind, 2 | 11)).map(|o| o.id).collect();
+                (roots, bank.media_index().iter().map(|m| m.id).collect(), entry.name.clone())
+            }
+        };
+
+        // (name, media) of each sound file, once each.
+        let mut sounds = vec![];
+        let mut seen = HashSet::new();
+        for id in roots {
+            if let Some(tree) = self.tree(id) {
+                collect_media(&tree, &tree.label, &mut seen, &mut sounds);
+            }
+        }
+        if let ExportSource::Bank(bank) = source {
+            for id in held {
+                if seen.insert(id) {
+                    sounds.push((format!("#{id}"), MediaRef::InBank { bank, id }));
+                }
+            }
+        }
+        let missing = sounds.iter().filter(|(_, m)| matches!(m, MediaRef::Missing { .. })).count();
+        sounds.retain(|(_, m)| !matches!(m, MediaRef::Missing { .. }));
+        if sounds.is_empty() {
+            e.status(&format!("Audio: {what} plays no sound file to export"), true);
+            return;
+        }
+
+        let ext = format.extension();
+        let (place, paths) = if sounds.len() == 1 {
+            let path = match to {
+                Some(p) if p.is_dir() => p.join(format!("{}.{ext}", file_name(&sounds[0].0))),
+                Some(p) => p,
+                None => {
+                    let filters = [(format.label().to_owned(), format!("*.{ext}"))];
+                    let initial = format!("{}.{ext}", file_name(&sounds[0].0));
+                    let Some(p) = wce_vfs::steam_detect::file_dialog(true, Path::new(&initial), &filters) else { return };
+                    p
+                }
+            };
+            (path.clone(), vec![path])
+        } else {
+            let dir = match to {
+                Some(p) => p,
+                None => {
+                    let title = format!("Export {} sounds of {what} ({})", sounds.len(), format.label());
+                    let Some(p) = wce_vfs::steam_detect::pick_folder(&title) else { return };
+                    p
+                }
+            };
+            let mut taken = HashSet::new();
+            let paths = sounds
+                .iter()
+                .map(|(name, media)| {
+                    let mut stem = file_name(name);
+                    if !taken.insert(stem.to_lowercase()) {
+                        stem = format!("{stem} #{}", media.id());
+                        taken.insert(stem.to_lowercase());
+                    }
+                    dir.join(format!("{stem}.{ext}"))
+                })
+                .collect();
+            (dir, paths)
+        };
+
+        let jobs: Vec<(PathBuf, String, MediaRef, Option<Vec<u8>>)> = sounds
+            .into_iter()
+            .zip(paths)
+            .map(|((name, media), path)| {
+                let edited = self.edited_media_bytes(media.id());
+                (path, name, media, edited)
+            })
+            .collect();
+        let count = jobs.len();
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut failed: Vec<String> = (0..missing).map(|_| "a sound file is in no bank and no pack".to_owned()).collect();
+            let mut written = 0;
+            if let Some(dir) = jobs.first().and_then(|j| j.0.parent())
+                && let Err(err) = std::fs::create_dir_all(dir)
+            {
+                failed.insert(0, format!("{}: {err}", dir.display()));
+            }
+            for (path, name, media, edited) in jobs {
+                let result = edited
+                    .or_else(|| lib.media_bytes(&media, files.as_ref()))
+                    .ok_or_else(|| "not found in the banks or packs".to_owned())
+                    .and_then(|wem| export_wem(&wem, format, &name).map_err(|err| err.to_string()))
+                    .and_then(|bytes| std::fs::write(&path, bytes).map_err(|err| err.to_string()));
+                match result {
+                    Ok(()) => written += 1,
+                    Err(why) => failed.push(format!("{name}: {why}")),
+                }
+            }
+            let _ = tx.send((written, failed, place));
+        });
+        e.status(&format!("Audio: exporting {count} sound(s) of {what}..."), false);
+        self.exporting = Some(rx);
     }
 
     fn start_decode(&mut self, e: &mut Editor, media: &MediaRef, label: &str) {
@@ -732,6 +885,7 @@ impl AudioTool {
         gui::input_text("##banks", Some("Filter banks"), &mut self.bank_filter, 128, 0);
         let filter = self.bank_filter.to_lowercase();
         let shown: Vec<usize> = (0..lib.banks.len()).filter(|&i| filter.is_empty() || lib.banks[i].name.contains(&filter)).collect();
+        let can_export = self.exporting.is_none();
         if gui::begin_child("bank list", v2(0.0, 0.0), 0, 0) {
             gui::clipped(shown.len(), |row| {
                 let i = shown[row];
@@ -747,7 +901,16 @@ impl AudioTool {
                     self.list_filter.clear();
                 }
                 if gui::is_item_hovered() {
-                    gui::set_tooltip(&format!("{}\nbank version {}, {what}", b.path, b.version));
+                    gui::set_tooltip(&format!("{}\nbank version {}, {what}\nRight-click to export its sounds.", b.path, b.version));
+                }
+                if gui::begin_popup_context_item(&format!("bankmenu{i}")) {
+                    for format in ExportFormat::ALL {
+                        let label = format!("{}  Export all sounds as {}...", icons::DOWNLOAD, format.label());
+                        if gui::menu_item(&label, None, false, can_export) {
+                            requests.push(Request::Export(ExportSource::Bank(i), format, None));
+                        }
+                    }
+                    gui::end_popup();
                 }
             });
         }
@@ -1059,6 +1222,23 @@ impl AudioTool {
             && let Some(tree) = self.tree(id)
         {
             requests.push(Request::PlayAny(tree));
+        }
+        gui::same_line();
+        if gui::button(&format!("{}  Export...", icons::DOWNLOAD)) {
+            gui::open_popup("export_object");
+        }
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "Saves what this plays as files any player opens, as edited: one sound to a file, several (variations,\nan event's sounds) to a folder. Ogg keeps the game's own Vorbis data where it can.",
+            );
+        }
+        if gui::begin_popup("export_object") {
+            for format in ExportFormat::ALL {
+                if gui::menu_item(&format!("{}...", format.label()), None, false, self.exporting.is_none()) {
+                    requests.push(Request::Export(ExportSource::Object(id), format, None));
+                }
+            }
+            gui::end_popup();
         }
         gui::separator();
 
@@ -1422,6 +1602,44 @@ fn playlist_view(
         }
         gui::pop_id();
     }
+}
+
+/// The sound files a tree plays, once each: (the name of the object playing it, where it is). A music track's sources take the
+/// track's name.
+fn collect_media(node: &PlayNode, parent: &str, seen: &mut HashSet<u32>, out: &mut Vec<(String, MediaRef)>) {
+    let name = if node.kind == 0 { parent } else { node.label.as_str() };
+    if let Some(media) = &node.media
+        && seen.insert(media.id())
+    {
+        out.push((name.to_owned(), media.clone()));
+    }
+    for child in &node.children {
+        collect_media(child, name, seen, out);
+    }
+}
+
+/// A name made safe as a file name on every platform.
+fn file_name(name: &str) -> String {
+    let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
+    let clean = clean.trim().trim_end_matches('.').trim();
+    if clean.is_empty() { "sound".to_owned() } else { clean.chars().take(120).collect() }
+}
+
+/// `audio_export`'s arguments: "<ogg | wav> <object id | bank:name> <path>".
+fn parse_export(text: &str, lib: &SoundLibrary) -> Option<(ExportSource, ExportFormat, PathBuf)> {
+    let mut words = text.splitn(3, ' ');
+    let format = match words.next()?.to_lowercase().as_str() {
+        "ogg" => ExportFormat::Ogg,
+        "wav" => ExportFormat::Wav,
+        _ => return None,
+    };
+    let target = words.next()?;
+    let source = match target.strip_prefix("bank:") {
+        Some(name) => ExportSource::Bank(lib.banks.iter().position(|b| b.name.eq_ignore_ascii_case(name))?),
+        None => ExportSource::Object(target.trim_start_matches('#').parse().ok()?),
+    };
+    let path = words.next()?.trim();
+    (!path.is_empty()).then(|| (source, format, PathBuf::from(path)))
 }
 
 /// The edits an object offers: replace a sound's audio, add a variation to a random container, its volume and pitch.
@@ -1897,7 +2115,7 @@ impl Tool for AudioTool {
 
     fn register_commands(&self, c: &mut CommandRegistry<Editor>) {
         type Slot = fn(&mut AudioTool) -> &mut Option<String>;
-        let commands: [(&str, &str, &str, Slot); 7] = [
+        let commands: [(&str, &str, &str, Slot); 8] = [
             ("audio_bank", "audio_bank <bank name>", "Shows a bank in Audio Bank", |t| &mut t.pending.0),
             ("audio_search", "audio_search <text>", "Searches every bank's names (Audio Search)", |t| &mut t.pending.1),
             ("audio_select", "audio_select <name | id>", "Selects a sound object (Audio Object) and shows its bank", |t| &mut t.pending.2),
@@ -1909,6 +2127,12 @@ impl Tool for AudioTool {
             ("audio_volume", "audio_volume <object id> <dB>", "Sets an object's volume (an edit of the Audio edits document)", |t| {
                 &mut t.pending_volume
             }),
+            (
+                "audio_export",
+                "audio_export <ogg | wav> <object id | bank:name> <file or folder>",
+                "Exports what an object plays, or a bank's sounds, as Ogg Vorbis or WAV files",
+                |t| &mut t.pending_export,
+            ),
         ];
         for (name, usage, help, slot) in commands {
             c.add(name, usage, help, move |e, args| {
@@ -1937,6 +2161,14 @@ impl Tool for AudioTool {
             ) {
                 (Some(id), Some(db)) => requests.push(Request::SetProperty(id, 0, Some(db))),
                 _ => e.status(&format!("audio_volume: \"{text}\" is not <object id> <dB>"), true),
+            }
+        }
+        if let Some(lib) = self.library.clone()
+            && let Some(text) = self.pending_export.take()
+        {
+            match parse_export(&text, &lib) {
+                Some((source, format, path)) => requests.push(Request::Export(source, format, Some(path))),
+                None => e.status(&format!("audio_export: \"{text}\" is not <ogg | wav> <object id | bank:name> <path>"), true),
             }
         }
         self.banks_panel(&mut requests);
