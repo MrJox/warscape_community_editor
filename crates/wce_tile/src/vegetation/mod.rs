@@ -326,6 +326,46 @@ pub fn tree_list(
     generate::to_tree_list(inputs, &chosen, model_exists)
 }
 
+/// A category's generated trees before BOB adds the static ones: the tree list made again for other static trees ([`Self::tree_list`])
+/// without running the generator. The generator depends on the heights, the painting, the exclusion polygons, the seed and the category,
+/// never on the static trees (they are added to its map after it), so the editor keeps this while those stay the same.
+pub struct GeneratedTrees {
+    live: ca_map::CaMap<ca_map::Vec2Key, Chosen>,
+    category: String,
+
+    /// The inputs it was generated from, without the painting and the candidates (the list's heights and frame are all it reads).
+    inputs: TileInputs,
+}
+
+impl std::fmt::Debug for GeneratedTrees {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GeneratedTrees").field("category", &self.category).field("chosen", &self.live.len()).finish_non_exhaustive()
+    }
+}
+
+impl GeneratedTrees {
+    /// The tree generator's map of a category (as [`tree_list`] makes it).
+    pub fn generate(mut inputs: TileInputs, params: &GenerationParams, category: usize, seeds: Seeds) -> Self {
+        let density = params.densities.get(category).map_or(0.0, |d| d.trees);
+        let live = generate::generate_map(params, &inputs, category, params::TREE | params::PROP, seeds.trees, density);
+        inputs.blend = vec![];
+        inputs.candidate_cache = Default::default();
+        let category = params.categories.get(category).cloned().unwrap_or_default();
+        Self { live, category, inputs }
+    }
+
+    /// The exclusion polygons it was generated with (those [`static_trees_for`] collects the static trees by).
+    pub fn exclusions(&self) -> &[Vec<(f32, f32)>] {
+        &self.inputs.exclusions
+    }
+
+    /// The tree list with `statics` added: what [`tree_list`] gives for them.
+    pub fn tree_list(&self, params: &GenerationParams, statics: &[StaticTree], model_exists: &dyn Fn(&str) -> bool) -> Vec<ListTree> {
+        let statics: Vec<Chosen> = statics.iter().map(|s| static_chosen(params, &self.category, s, model_exists)).collect();
+        generate::to_tree_list(&self.inputs, &generate::with_statics(self.live.clone(), &statics), model_exists)
+    }
+}
+
 /// A category's tree list (as [`tree_list`]) and the tree generator's props (the first part of [`generated_props`]) from one run of the
 /// tree generator: BOB runs it twice with the same category, mask, seed and density, which give the same map (the generator depends on
 /// nothing else), and the tree list's static trees are added to a copy of it. Each `None` when not asked for.

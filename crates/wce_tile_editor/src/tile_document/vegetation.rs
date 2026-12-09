@@ -12,8 +12,10 @@
 //! converts their key to (`per_climate_tree_conversions.xml`, as BOB writes them into the list).
 //!
 //! When the trees can't be generated (no kit vegetation parameters, as Rome 2's; a tile outside a kit's raw_data; no seeds), the packed list
-//! of the climate is drawn instead, as shipped. The trees are generated again when what they are made from changes
-//! (`follow_vegetation_inputs`). The packed lists are also read to convert a decompiled project's whole-tile exclusion polygon
+//! of the climate is drawn instead, as shipped. The trees are generated again when what the generator reads changes (the heights, the
+//! painting, the seeds, the exclusion polygons: `follow_vegetation_inputs`). A change of the trees placed by hand does not generate them
+//! again: the generator does not read them, so the list is made again from the kept generator's map (`relist_trees`), with the static trees
+//! added as BOB adds them (those in a polygon take a place in the list's order, which turns the trees of their model after them). The packed lists are also read to convert a decompiled project's whole-tile exclusion polygon
 //! (`static_cover`).
 
 use std::collections::{BTreeMap, HashSet};
@@ -30,7 +32,7 @@ use wce_scene::render_scene::{EntityId, LayerId, MeshInstance, Payload, RenderSc
 use wce_foundation::math::Double3;
 use wce_tile::ted_scene::TedScene;
 use wce_tile::tile_project::TileProject;
-use wce_tile::vegetation::{self, GenerationParams};
+use wce_tile::vegetation::{self, GeneratedTrees, GenerationParams};
 use wce_tile::world_transform::world_transform;
 
 use super::{TERRAIN, Tile, TileDocument};
@@ -103,13 +105,13 @@ pub(crate) struct TreeList {
     /// The tile's packed lists, looked up once (`packed_tree_lists`).
     pub packed_names: std::cell::OnceCell<Vec<String>>,
 
-    /// What the trees and the grass were made from, and the climate the grass was drawn in (`follow_vegetation_inputs`).
-    pub made_from: Option<(u64, u64, String)>,
+    /// What the trees and the grass were made from (`follow_vegetation_inputs`'s `Made`).
+    pub made_from: Option<Made>,
 
     /// The history, heights, painting and climate when they were last looked at; a change seen and since when (it is acted on once things
     /// have been still for a moment).
     pub gate: Option<u64>,
-    pub pending: Option<((u64, u64, String), std::time::Instant)>,
+    pub pending: Option<(Made, std::time::Instant)>,
 
     /// What the entities show (the list's name, empty for none, and whether vegetation is hidden), and their ids.
     pub shown: Option<(String, bool)>,
@@ -119,7 +121,21 @@ pub(crate) struct TreeList {
     pub params: std::cell::OnceCell<Option<Arc<GenerationParams>>>,
 
     /// The list being generated (`tree_list`), its trees drawn once it is done; the ones drawn before stay until then.
-    pub job: Option<Job<Vec<ListTree>>>,
+    pub job: Option<Job<(Vec<ListTree>, Arc<GeneratedTrees>)>>,
+
+    /// The generator's map the shown list was made from (its name's), kept while the generator's inputs stay the same: a change of the
+    /// trees placed by hand makes the list again from it (`relist_trees`) instead of generating the trees again.
+    pub generated: Option<(String, Arc<GeneratedTrees>)>,
+}
+
+/// What the vegetation was made from, as hashes (`follow_vegetation_inputs`): the tree generator's inputs (the heights, the painting, the
+/// seeds, the exclusion polygons), the trees placed by hand, the grass's inputs, and the climate the grass was drawn in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Made {
+    generator: u64,
+    by_hand: u64,
+    grass: u64,
+    climate: String,
 }
 
 impl Tile {
@@ -384,32 +400,53 @@ impl Tile {
 
     /// Drops the decoded or generated list, so the next update reads or generates it again (after editing the seeds, the exclusions...).
     pub fn reload_tree_list(&mut self) {
-        // A generation of the tile as it was is not wanted any more.
+        self.trees.generated = None;
+        self.relist_trees();
+    }
+
+    /// Makes the list again from the generator's map it was made from, for the trees placed by hand as they are now (BOB adds those inside
+    /// an exclusion polygon to the list after generating: they take a place in its order, and so turn the trees after them). The trees
+    /// are generated again only when there is no such map (a packed list, nothing generated yet): the generator does not read them.
+    pub(crate) fn relist_trees(&mut self) {
+        // A list of the tile as it was is not wanted any more.
         self.trees.job = None;
         self.trees.name.clear();
         self.trees.shown = None;
     }
 
     /// BOB's trees for a list (a category) from the tile as it is now, on a thread of its own: what it reads of the tile is taken here
-    /// (the heights, the painting, the seeds, the static trees), the generator runs there.
-    fn start_tree_job(&self, name: &str) -> Result<Job<Vec<ListTree>>, String> {
+    /// (the heights, the painting, the seeds, the static trees), the generator runs there. With the generator's map of that list kept
+    /// (`TreeList::generated`), only the static trees are added to it again.
+    fn start_tree_job(&self, name: &str) -> Result<Job<(Vec<ListTree>, Arc<GeneratedTrees>)>, String> {
         let params = self.generation_params().ok_or("no Assembly Kit vegetation parameters")?;
         let category = params.category(name).ok_or_else(|| format!("no vegetation category {name}"))?;
         // A combined project's variation as its own scene (the others' polygons and trees are not its).
         let scene = self.project.variation_scene()?;
+        let files = self.files.clone();
+        let exists = move |p: &str| files.as_deref().is_none_or(|f| f.exists(&p.replace('\\', "/").to_lowercase()));
+        let label = name.to_owned();
+        if let Some((_, generated)) = self.trees.generated.as_ref().filter(|(n, _)| n == name) {
+            let generated = generated.clone();
+            let statics = vegetation::static_trees_for(&scene, generated.exclusions());
+            return Ok(Job::start(name.to_owned(), move || {
+                let start = std::time::Instant::now();
+                let list = generated.tree_list(&params, &statics, &exists);
+                log::info(format!("{label}: {} trees listed again in {:.2} s", list.len(), start.elapsed().as_secs_f32()));
+                Ok((list_of_generated(&list), generated))
+            }));
+        }
+
         let seeds = vegetation::seeds(&scene).ok_or("tile.ted has no <Vegetation> seeds")?;
         // The tile's parts copied here; made into the generator's inputs on the job's thread.
         let source = vegetation::tile_input_source(&self.project)?;
         let statics = vegetation::static_trees_for(&scene, source.exclusions());
-        let files = self.files.clone();
-        let label = name.to_owned();
         Ok(Job::start(name.to_owned(), move || {
             let inputs = source.build()?;
-            let exists = |p: &str| files.as_deref().is_none_or(|f| f.exists(&p.replace('\\', "/").to_lowercase()));
             let start = std::time::Instant::now();
-            let generated = vegetation::tree_list(&inputs, &params, category, seeds, &statics, &exists);
-            log::info(format!("{label}: {} trees generated in {:.2} s", generated.len(), start.elapsed().as_secs_f32()));
-            Ok(list_of_generated(&generated))
+            let generated = Arc::new(GeneratedTrees::generate(inputs, &params, category, seeds));
+            let list = generated.tree_list(&params, &statics, &exists);
+            log::info(format!("{label}: {} trees generated in {:.2} s", list.len(), start.elapsed().as_secs_f32()));
+            Ok((list_of_generated(&list), generated))
         }))
     }
 
@@ -419,10 +456,18 @@ impl Tile {
         let Some(result) = job.take() else { return false };
         let name = job.name.clone();
         self.trees.job = None;
-        let trees = result.unwrap_or_else(|error| {
-            log::warn(format!("generating the {name} trees: {error}"));
-            vec![]
-        });
+        let trees = match result {
+            Ok((trees, generated)) => {
+                self.trees.generated = Some((name.clone(), generated));
+                trees
+            }
+
+            Err(error) => {
+                log::warn(format!("generating the {name} trees: {error}"));
+                self.trees.generated = None;
+                vec![]
+            }
+        };
         self.trees.name = name;
         self.trees.trees = Arc::new(trees);
         self.trees.shown = None;
@@ -488,11 +533,14 @@ impl Tile {
             let mut grass = std::hash::DefaultHasher::new();
             (heights, blend, vegetation::grass_seed(sc)).hash(&mut grass);
 
-            let mut trees = std::hash::DefaultHasher::new();
-            (heights, blend, vegetation::seeds(sc).map(|s| (s.trees, s.decals, s.vfx))).hash(&mut trees);
+            // The tree generator's inputs.
+            let mut generator = std::hash::DefaultHasher::new();
+            (heights, blend, vegetation::seeds(sc).map(|s| (s.trees, s.decals, s.vfx))).hash(&mut generator);
             for outline in vegetation::exclusions(sc) {
-                outline.iter().for_each(|(x, z)| (x.to_bits(), z.to_bits()).hash(&mut trees));
+                outline.iter().for_each(|(x, z)| (x.to_bits(), z.to_bits()).hash(&mut generator));
             }
+
+            let mut trees = std::hash::DefaultHasher::new();
 
             // The trees placed by hand: from the index when it says how things are (their key, scale and placement by number; reading
             // three attribute texts of every tree after each edit was 2.5 ms on wildmen_city_a/medium).
@@ -516,7 +564,7 @@ impl Tile {
                 }
             }
 
-            let now = (trees.finish(), grass.finish(), climate);
+            let now = Made { generator: generator.finish(), by_hand: trees.finish(), grass: grass.finish(), climate };
             match &self.trees.made_from {
                 // The first look: what was made (or is about to be) is made from this.
                 None => self.trees.made_from = Some(now),
@@ -532,13 +580,17 @@ impl Tile {
 
         self.trees.pending = None;
         let Some(made) = self.trees.made_from.replace(now.clone()) else { return };
-        if made.0 != now.0 {
+        if made.generator != now.generator {
             self.reload_tree_list();
+        } else if made.by_hand != now.by_hand {
+            // The generated trees stay where they are; the list is made again for the trees placed by hand (and drawn without those
+            // standing where one now does).
+            self.relist_trees();
         }
 
-        if made.1 != now.1 {
+        if made.grass != now.grass {
             self.reload_grass();
-        } else if made.2 != now.2 {
+        } else if made.climate != now.climate {
             // The same patches, the climate's models.
             self.grass.shown = None;
         }
