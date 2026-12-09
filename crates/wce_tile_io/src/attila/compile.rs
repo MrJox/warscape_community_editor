@@ -69,6 +69,15 @@ fn vec3_of(n: &Node, attr: &str) -> Option<[f32; 3]> {
     Some([*v.first()?, *v.get(1)?, *v.get(2)?])
 }
 
+/// An instance's `scale`: a vector, or one number for all three axes; 1 without one.
+fn scale_of(n: &Node) -> [f32; 3] {
+    match floats_of(n, "scale").as_deref() {
+        Some(&[s]) => [s; 3],
+        Some(&[x, y, z, ..]) => [x, y, z],
+        _ => [1.0; 3],
+    }
+}
+
 /// Every positioned node below `n` (in document order) with its world matrix and its layer's export type and name.
 fn walk<'a>(n: &'a Node, world: Option<[f32; 16]>, export: &'a str, layer: &'a str, out: &mut Vec<Placed<'a>>) {
     walk_at(n, world, export, layer, out, 0);
@@ -279,7 +288,9 @@ fn building_record(p: &Placed, extent_z: f32, ctx: &CompileContext, lite: bool, 
     b.set("key", Value::Str(key.to_owned()));
     b.set("position", Value::Vec3([f64::from(x * 0.5), f64::from(y), f64::from(extent_z - z * 0.5)]));
     b.set("orientation", Value::Floats(quaternion(w).iter().map(|&v| f64::from(v)).collect()));
-    b.set("scale", Value::Vec3([1.0; 3]));
+    // The building's own scale (mirrored: a negative component; the orientation stays a rotation): the game reads it and applies it only
+    // with twdll's building scale hook (docs/plans/building_scale.md); the frame's z flip leaves a scale along the local axes as it is.
+    b.set("scale", Value::Vec3(scale_of(n).map(f64::from)));
     b.set("starting_damage", Value::Float(f64::from(damage)));
     for (k, attr, default) in [
         ("on_fire", "burn", false),
@@ -1451,6 +1462,7 @@ fn bmd_building(b: &Node) -> Result<Json, String> {
     let p = b.get("position").and_then(Value::as_vec3).ok_or_else(|| format!("building {key} without a position"))?.map(|v| v as f32);
     let q = b.get("orientation").and_then(Value::as_floats).ok_or_else(|| format!("building {key} without an orientation"))?;
     let q = |i: usize| jf(q.get(i).copied().unwrap_or(0.0) as f32);
+    let s = b.get("scale").and_then(Value::as_vec3).unwrap_or([1.0; 3]).map(|v| v as f32);
     let mut t = serde_json::Map::new();
     for r in 0..4 {
         for c in 0..3 {
@@ -1462,7 +1474,7 @@ fn bmd_building(b: &Node) -> Result<Json, String> {
     Ok(serde_json::json!({
         "serialise_version": 3, "building_id": "", "parent_id": 0, "building_key": key,
         "position_type": "BBPT_LF_RELATIVE", "transform": t, "position": { "x": jf(p[0]), "y": jf(p[1]), "z": jf(p[2]) },
-        "orientation": { "i": q(0), "j": q(1), "k": q(2), "w": q(3) }, "scale": { "x": jf(1.0), "y": jf(1.0), "z": jf(1.0) },
+        "orientation": { "i": q(0), "j": q(1), "k": q(2), "w": q(3) }, "scale": { "x": jf(s[0]), "y": jf(s[1]), "z": jf(s[2]) },
         "properties": {
             "serialise_version": 0, "building_id": "", "starting_damage_unary": jf(record_f32(b, "starting_damage")), "on_fire": flag("on_fire"),
             "start_disabled": flag("start_disabled"), "weak_point": flag("weak_point"), "ai_breachable": flag("ai_breachable"),
@@ -1971,11 +1983,10 @@ fn instances_where(raw: &Tile, class: &str, keep: impl Fn(&Node) -> bool) -> Vec
         .filter(|p| p.node.class == class && keep(p.node))
         .map(|p| {
             let mut m = p.world;
-            if let Some(s) = vec3_of(p.node, "scale") {
-                for r in 0..3 {
-                    for c in 0..3 {
-                        m[r * 4 + c] *= s[c];
-                    }
+            let s = scale_of(p.node);
+            for r in 0..3 {
+                for c in 0..3 {
+                    m[r * 4 + c] *= s[c];
                 }
             }
 

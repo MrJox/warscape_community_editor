@@ -1,10 +1,11 @@
 //! Flip: items mirrored across a vertical plane, moved or as a copy.
 //!
-//! A model cannot be mirrored (the game ignores a building's scale, docs/re/buildings.md), so an item keeps its own handedness: it goes to
-//! its mirrored place with its heading reflected, as a rotation. What holds other items is not turned, each item inside goes to its own
-//! mirrored place: turned as one, a group's layout would come out rotated, not mirrored. Polygons and splines have their points mirrored,
-//! and a procedural wall its side too: left and right of its line change places, and its outer face has to stay the outer one. A river of
-//! TEd's goes where the game has it and takes its real heights: its file's factor would pull it down on raised ground (`river_files`).
+//! A model cannot be mirrored (the game draws a mirrored model inside out, docs/plans/building_scale.md), so an item keeps its own
+//! handedness: it goes to its mirrored place with its heading reflected, as a rotation. What holds other items is not turned, each
+//! item inside goes to its own mirrored place: turned as one, a group's layout would come out rotated, not mirrored. Polygons and
+//! splines have their points mirrored, and a procedural wall its side too: left and right of its line change places, and its outer
+//! face has to stay the outer one. A river of TEd's goes where the game has it and takes its real heights: its file's factor would
+//! pull it down on raised ground (`river_files`).
 
 use wce_foundation::math::{Double3, Double3x3, Float3};
 use wce_tile::new_instances::WALL_SPLINE;

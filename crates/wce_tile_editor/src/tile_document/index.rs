@@ -396,6 +396,7 @@ struct Parse<'a> {
     doc: &'a wce_formats::xml_doc::XmlDoc,
     view: Option<&'a wce_tile::variations::View>,
     game_layers: Option<u8>,
+    building_scale: bool,
 
     /// By type id: a layer, a type that is never an instance.
     layer: Vec<bool>,
@@ -414,6 +415,7 @@ impl<'a> Parse<'a> {
             doc: t.project.scene.doc(),
             view: t.project.view.as_ref(),
             game_layers: t.display.game_layers,
+            building_scale: t.building_scale,
             layer: names
                 .iter()
                 .map(|s| matches!(s.as_str(), "LayerInstance" | "UserInstanceGroup" | "INSTANCE_GROUP" | "SCENE_GRAPH"))
@@ -473,9 +475,10 @@ impl<'a> Parse<'a> {
                 };
             }
 
-            // The game draws a building at scale 1 unless it exports as a prop: so does the viewport.
+            // Without twdll's building scale hook the game draws a building at scale 1 unless it exports as a prop: so does the viewport.
             let value = |name: &str| raw(name).map(|r| text(r).into_owned());
-            let unscaled = els[i].name == "BUILDING_INSTANCE"
+            let unscaled = !self.building_scale
+                && els[i].name == "BUILDING_INSTANCE"
                 && !wce_tile::export_as_prop::exports_as_prop(
                     value(wce_tile::export_as_prop::EXPORT_AS_PROP_ATTR).as_deref(),
                     value("capture_location").as_deref(),
@@ -631,9 +634,10 @@ impl Tile {
             )
     }
 
-    /// The scale an element is drawn at: its own, but 1 for a building that is not exported as a prop, as the game draws it.
+    /// The scale an element is drawn at: its own, but 1 for a building that is not exported as a prop when the game ignores a building's
+    /// scale (`building_scale` off), as the game draws it.
     fn shown_scale(&self, elem: usize) -> [f32; 3] {
-        if self.tscene().type_of(elem) == "BUILDING_INSTANCE" && !self.exports_as_prop(elem) {
+        if !self.building_scale && self.tscene().type_of(elem) == "BUILDING_INSTANCE" && !self.exports_as_prop(elem) {
             return [1.0; 3];
         }
 

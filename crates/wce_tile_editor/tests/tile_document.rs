@@ -369,53 +369,52 @@ fn the_grid_of_a_building_is_teds_and_every_row_edits_the_file() {
     assert_eq!(text(&d), original);
 }
 
+// While the game applies a building's scale (twdll's building scale hook, `Tile::building_scale`, on until the editor can tell from the
+// mod packs; docs/plans/building_scale.md). The state without the hook (only a prop has a scale) gets its test with that detection.
 #[test]
-fn a_buildings_scale_works_only_as_a_prop() {
+fn a_buildings_scale_is_drawn_and_never_mirrored() {
     use wce_foundation::math::Float4x4;
+    use wce_tile_editor::tile_document::FlipPlane;
 
     let (_dir, mut d) = open();
     let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
     let item = SourceRef { doc: d.id(), item: item_of(b) };
     let scale = |d: &TileDocument| d.tile().tscene().doc().get(b, "scale");
-    let drawn = |d: &TileDocument| {
+    let axis = |d: &TileDocument, c: usize| {
         let m = d.tile().world_matrix(b).m;
-        (m[0][0] * m[0][0] + m[1][0] * m[1][0] + m[2][0] * m[2][0]).sqrt()
+        (m[0][c] * m[0][c] + m[1][c] * m[1][c] + m[2][c] * m[2][c]).sqrt()
     };
-    let one = drawn(&d);
+    let handedness = |d: &TileDocument| {
+        let m = d.tile().world_matrix(b).m;
+        let det = m[0][0] * (m[1][1] * m[2][2] - m[2][1] * m[1][2]) - m[1][0] * (m[0][1] * m[2][2] - m[2][1] * m[0][2])
+            + m[2][0] * (m[0][1] * m[1][2] - m[1][1] * m[0][2]);
+        det.signum()
+    };
+    let one = axis(&d, 0);
     let row = |rows: &[String], f: &str| rows.iter().any(|r| r == f || r == &format!("text:{f}") || r.starts_with(&format!("{f}.")));
 
-    // A building: no row, and the gizmo does nothing.
-    assert!(!row(&inspect(&mut d, b, None), "scale"));
+    // The row is there and the gizmo works: its factor is since the drag began, so its steps do not add up; the next drag goes on from
+    // there.
+    assert!(row(&inspect(&mut d, b, None), "scale"));
     d.scale_items(&[item], [2.0; 3], &Float4x4::IDENTITY, 1);
-    assert_eq!(scale(&d), None);
-
-    // A prop: the gizmo's factor is since the drag began, so its steps do not add up; the next drag goes on from there.
-    inspect(&mut d, b, Some(("wce_export_as_prop", Edit::Bool(true))));
-    assert!(row(&inspect(&mut d, b, None), "scale"));
-    d.scale_items(&[item], [2.0; 3], &Float4x4::IDENTITY, 2);
-    d.scale_items(&[item], [3.0, 2.0, 2.0], &Float4x4::IDENTITY, 2);
+    d.scale_items(&[item], [3.0, 2.0, 2.0], &Float4x4::IDENTITY, 1);
     assert_eq!(scale(&d).as_deref(), Some("vector(3,2,2)"));
-    d.scale_items(&[item], [2.0, 1.0, 1.0], &Float4x4::IDENTITY, 3);
+    d.scale_items(&[item], [2.0, 1.0, 1.0], &Float4x4::IDENTITY, 2);
     assert_eq!(scale(&d).as_deref(), Some("vector(6,2,2)"));
-    assert!((drawn(&d) / one - 6.0).abs() < 1e-4, "the viewport follows");
+    assert!((axis(&d, 0) / one - 6.0).abs() < 1e-4, "the viewport follows");
+    assert!((axis(&d, 1) / one - 2.0).abs() < 1e-4, "non-uniform");
 
-    // Off again: the value stays, greyed out, and the building is drawn as the game draws it.
-    inspect(&mut d, b, Some(("wce_export_as_prop", Edit::Bool(false))));
-    assert!(row(&inspect(&mut d, b, None), "scale"));
+    // A negative axis would mirror it, which the game draws inside out: the sign is dropped, from the gizmo and a typed value alike.
+    let before = handedness(&d);
+    d.scale_items(&[item], [-1.0, 1.0, 1.0], &Float4x4::IDENTITY, 3);
     assert_eq!(scale(&d).as_deref(), Some("vector(6,2,2)"));
-    assert!((drawn(&d) - one).abs() < 1e-5, "{} {one}", drawn(&d));
-    d.scale_items(&[item], [2.0; 3], &Float4x4::IDENTITY, 4);
-    assert_eq!(scale(&d).as_deref(), Some("vector(6,2,2)"));
+    d.set_common(&[b], "scale", "vector(-4,1,1)").unwrap();
+    assert_eq!(scale(&d).as_deref(), Some("vector(4,1,1)"));
 
-    // A capture location keeps it a building, marked or not: one of the map's, chosen in the list (none first).
-    inspect(&mut d, b, Some(("wce_export_as_prop", Edit::Bool(true))));
-    assert!((drawn(&d) / one - 6.0).abs() < 1e-4);
-    let graph = d.tile().tscene().scene_graph().unwrap();
-    d.create("CaptureLocationInstance", graph, &Create::Point(Float3::new(10.0, 0.0, 10.0)), "").unwrap();
-    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
-    inspect(&mut d, b, Some(("capture_location", Edit::Choice(1))));
-    assert!(d.tile().tscene().get(b, "capture_location").is_some_and(|c| !c.is_empty()), "a capture location chosen");
-    assert!((drawn(&d) - one).abs() < 1e-5);
+    // Flip keeps its handedness: it goes to its mirrored place, turned, its scale as it was.
+    d.flip(&[b], FlipPlane { x: 40.0, z: 0.0, angle: 30.0 }, None).unwrap();
+    assert_eq!(scale(&d).as_deref(), Some("vector(4,1,1)"));
+    assert_eq!(handedness(&d), before);
 }
 
 #[test]

@@ -249,6 +249,7 @@ impl TileDocument {
                     d.attrs.get(wce_tile::export_as_prop::EXPORT_AS_PROP_ATTR).map(String::as_str),
                     d.attrs.get("capture_location").map(String::as_str),
                 ),
+                building_scale: self.tile().building_scale,
             };
             match access(prop, &ctx) {
                 Access::Hidden => continue,
