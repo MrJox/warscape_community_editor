@@ -14,8 +14,9 @@
 //! When the trees can't be generated (no kit vegetation parameters, as Rome 2's; a tile outside a kit's raw_data; no seeds), the packed list
 //! of the climate is drawn instead, as shipped. The trees are generated again when what the generator reads changes (the heights, the
 //! painting, the seeds, the exclusion polygons: `follow_vegetation_inputs`). A change of the trees placed by hand does not generate them
-//! again: the generator does not read them, so the list is made again from the kept generator's map (`relist_trees`), with the static trees
-//! added as BOB adds them (those in a polygon take a place in the list's order, which turns the trees of their model after them). The packed lists are also read to convert a decompiled project's whole-tile exclusion polygon
+//! again: the generator does not read them. One outside the exclusion polygons changes nothing of the list (it is drawn by itself); one in
+//! a polygon is added to the list by BOB, so the list is made again from the kept generator's map (`relist_trees`) with the static trees
+//! added as BOB adds them: the list's unstable sort then orders the trees of every model differently, which turns nearly all of them. The packed lists are also read to convert a decompiled project's whole-tile exclusion polygon
 //! (`static_cover`).
 
 use std::collections::{BTreeMap, HashSet};
@@ -129,10 +130,12 @@ pub(crate) struct TreeList {
 }
 
 /// What the vegetation was made from, as hashes (`follow_vegetation_inputs`): the tree generator's inputs (the heights, the painting, the
-/// seeds, the exclusion polygons), the trees placed by hand, the grass's inputs, and the climate the grass was drawn in.
+/// seeds, the exclusion polygons), the trees placed by hand in or at an exclusion polygon (those BOB adds to the list), all the trees placed
+/// by hand, the grass's inputs, and the climate the grass was drawn in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Made {
     generator: u64,
+    listed: u64,
     by_hand: u64,
     grass: u64,
     climate: String,
@@ -429,9 +432,7 @@ impl Tile {
             let generated = generated.clone();
             let statics = vegetation::static_trees_for(&scene, generated.exclusions());
             return Ok(Job::start(name.to_owned(), move || {
-                let start = std::time::Instant::now();
                 let list = generated.tree_list(&params, &statics, &exists);
-                log::info(format!("{label}: {} trees listed again in {:.2} s", list.len(), start.elapsed().as_secs_f32()));
                 Ok((list_of_generated(&list), generated))
             }));
         }
@@ -536,14 +537,18 @@ impl Tile {
             // The tree generator's inputs.
             let mut generator = std::hash::DefaultHasher::new();
             (heights, blend, vegetation::seeds(sc).map(|s| (s.trees, s.decals, s.vfx))).hash(&mut generator);
-            for outline in vegetation::exclusions(sc) {
+            let exclusions = vegetation::exclusions(sc);
+            for outline in &exclusions {
                 outline.iter().for_each(|(x, z)| (x.to_bits(), z.to_bits()).hash(&mut generator));
             }
 
-            let mut trees = std::hash::DefaultHasher::new();
-
-            // The trees placed by hand: from the index when it says how things are (their key, scale and placement by number; reading
-            // three attribute texts of every tree after each edit was 2.5 ms on wildmen_city_a/medium).
+            // The trees placed by hand, all of them and those BOB adds to the list (in an exclusion polygon; within 1 cm of one too, as
+            // their positions here are not BOB's to the last bit): from the index when it says how things are (their key, scale and
+            // placement by number; reading three attribute texts of every tree after each edit was 2.5 ms on wildmen_city_a/medium).
+            let (mut listed, mut trees) = (std::hash::DefaultHasher::new(), std::hash::DefaultHasher::new());
+            let near = vegetation::ExclusionTest::new(exclusions);
+            let unit = self.unit() as f32;
+            let in_list = |p: Float3| near.near(p.x * unit, p.z * unit, 0.01 * unit);
             let doc = sc.doc();
             let ix = &self.idx;
             if ix.valid && ix.type_.len() == doc.elements().len() {
@@ -551,20 +556,35 @@ impl Tile {
                     for &e in self.instances.iter().filter(|&&e| ix.type_[e] == veg) {
                         let p = self.world_position(e);
                         let key = ix.key[e].map(|k| ix.keys[k as usize].as_str());
-                        (p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), key, ix.scale[e].map(f32::to_bits), ix.mode[e]).hash(&mut trees);
+                        let tree = (p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), key, ix.scale[e].map(f32::to_bits), ix.mode[e]);
+                        tree.hash(&mut trees);
+                        if in_list(p) {
+                            tree.hash(&mut listed);
+                        }
                     }
                 }
             } else {
                 for &e in &self.instances {
                     if sc.type_of(e) == "VEGETATION_INSTANCE" {
                         let p = self.world_position(e);
-                        (p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), doc.get(e, "key"), doc.get(e, "scale"), doc.get(e, "surface_mode"))
-                            .hash(&mut trees);
+                        let tree = (
+                            p.x.to_bits(),
+                            p.y.to_bits(),
+                            p.z.to_bits(),
+                            doc.get(e, "key"),
+                            doc.get(e, "scale"),
+                            doc.get(e, "surface_mode"),
+                        );
+                        tree.hash(&mut trees);
+                        if in_list(p) {
+                            tree.hash(&mut listed);
+                        }
                     }
                 }
             }
 
-            let now = Made { generator: generator.finish(), by_hand: trees.finish(), grass: grass.finish(), climate };
+            let now =
+                Made { generator: generator.finish(), listed: listed.finish(), by_hand: trees.finish(), grass: grass.finish(), climate };
             match &self.trees.made_from {
                 // The first look: what was made (or is about to be) is made from this.
                 None => self.trees.made_from = Some(now),
@@ -582,9 +602,11 @@ impl Tile {
         let Some(made) = self.trees.made_from.replace(now.clone()) else { return };
         if made.generator != now.generator {
             self.reload_tree_list();
-        } else if made.by_hand != now.by_hand {
-            // The generated trees stay where they are; the list is made again for the trees placed by hand (and drawn without those
-            // standing where one now does).
+        } else if made.listed != now.listed || (made.by_hand != now.by_hand && self.trees.generated.is_none()) {
+            // The generated trees stay where they are; the list is made again for the trees placed by hand that BOB adds to it. They take
+            // a place in it, and the list's sort (MSVC's, not stable) then orders the trees of every model differently, which turns
+            // nearly all of them (their yaws follow the order): all are drawn again. A packed list (nothing generated) is read again for
+            // any of them, as before. A tree placed by hand anywhere else is drawn by itself and changes nothing of the list.
             self.relist_trees();
         }
 

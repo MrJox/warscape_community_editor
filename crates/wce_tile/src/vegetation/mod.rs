@@ -65,6 +65,47 @@ pub fn grass_params_path(project: &TileProject) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+/// Whether points are in or near the exclusion polygons ([`exclusions`]): a bounding box per polygon first, then the polygon.
+pub struct ExclusionTest {
+    polys: Vec<((f32, f32), (f32, f32), Vec<(f32, f32)>)>,
+}
+
+impl ExclusionTest {
+    pub fn new(polys: Vec<Vec<(f32, f32)>>) -> Self {
+        let polys = polys
+            .into_iter()
+            .map(|p| {
+                let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
+                for &(x, z) in &p {
+                    lo = (lo.0.min(x), lo.1.min(z));
+                    hi = (hi.0.max(x), hi.1.max(z));
+                }
+                (lo, hi, p)
+            })
+            .collect();
+        Self { polys }
+    }
+
+    /// Whether (x, z) (the generator's frame) is in a polygon or within `margin` of its outline: [`static_trees_for`]'s test with room for
+    /// a position computed another way (in f64, or from the editor's index).
+    pub fn near(&self, x: f32, z: f32, margin: f32) -> bool {
+        self.polys.iter().any(|(lo, hi, p)| {
+            if x < lo.0 - margin || x > hi.0 + margin || z < lo.1 - margin || z > hi.1 + margin {
+                return false;
+            }
+
+            generate::point_in(p, x, z)
+                || (0..p.len()).any(|i| {
+                    let (a, b) = (p[i], p[(i + 1) % p.len()]);
+                    let (dx, dz) = (b.0 - a.0, b.1 - a.1);
+                    let len2 = dx * dx + dz * dz;
+                    let t = if len2 > 0.0 { (((x - a.0) * dx + (z - a.1) * dz) / len2).clamp(0.0, 1.0) } else { 0.0 };
+                    (x - (a.0 + t * dx)).hypot(z - (a.1 + t * dz)) <= margin
+                })
+        })
+    }
+}
+
 /// The `VegetationExclusionPolygonInstance` outlines in the generator's frame, which is tile.ted's scene (x, z); hidden ones too.
 pub fn exclusions(scene: &TedScene) -> Vec<Vec<(f32, f32)>> {
     exclusion_outlines(scene).into_iter().map(|(_, p)| p).collect()
