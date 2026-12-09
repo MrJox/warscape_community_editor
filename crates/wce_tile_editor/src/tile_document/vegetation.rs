@@ -124,6 +124,10 @@ pub(crate) struct TreeList {
     /// The list being generated (`tree_list`), its trees drawn once it is done; the ones drawn before stay until then.
     pub job: Option<Job<(Vec<ListTree>, Arc<GeneratedTrees>)>>,
 
+    /// Whether the trees placed by hand at these positions (x, z bits) are in or at an exclusion polygon, for the polygons of that hash
+    /// (`follow_vegetation_inputs`).
+    pub in_polygon: (u64, std::collections::HashMap<(u32, u32), bool>),
+
     /// The generator's map the shown list was made from (its name's), kept while the generator's inputs stay the same: a change of the
     /// trees placed by hand makes the list again from it (`relist_trees`) instead of generating the trees again.
     pub generated: Option<(String, Arc<GeneratedTrees>)>,
@@ -530,6 +534,7 @@ impl Tile {
         let gate = g.finish();
         if self.trees.gate != Some(gate) {
             self.trees.gate = Some(gate);
+            let (cached_for, mut cached) = std::mem::take(&mut self.trees.in_polygon);
             let sc = self.tscene();
             let mut grass = std::hash::DefaultHasher::new();
             (heights, blend, vegetation::grass_seed(sc)).hash(&mut grass);
@@ -538,17 +543,29 @@ impl Tile {
             let mut generator = std::hash::DefaultHasher::new();
             (heights, blend, vegetation::seeds(sc).map(|s| (s.trees, s.decals, s.vfx))).hash(&mut generator);
             let exclusions = vegetation::exclusions(sc);
+            let mut outlines = std::hash::DefaultHasher::new();
             for outline in &exclusions {
-                outline.iter().for_each(|(x, z)| (x.to_bits(), z.to_bits()).hash(&mut generator));
+                outline.iter().for_each(|(x, z)| (x.to_bits(), z.to_bits()).hash(&mut outlines));
             }
+            let outlines = outlines.finish();
+            outlines.hash(&mut generator);
 
             // The trees placed by hand, all of them and those BOB adds to the list (in an exclusion polygon; within 1 cm of one too, as
             // their positions here are not BOB's to the last bit): from the index when it says how things are (their key, scale and
             // placement by number; reading three attribute texts of every tree after each edit was 2.5 ms on wildmen_city_a/medium).
+            // Whether a tree is in a polygon is kept by its position while the polygons stay the same: testing all of them after each
+            // edit took 22 ms on middle_men_port_a (4,410 trees in polygons of many points; a debug build).
             let (mut listed, mut trees) = (std::hash::DefaultHasher::new(), std::hash::DefaultHasher::new());
-            let near = vegetation::ExclusionTest::new(exclusions);
+            if cached_for != outlines {
+                cached.clear();
+            }
+            let mut seen = std::collections::HashMap::with_capacity(cached.len());
+            let near = vegetation::ExclusionTest::new(exclusions, 0.01 * self.unit() as f32);
             let unit = self.unit() as f32;
-            let in_list = |p: Float3| near.near(p.x * unit, p.z * unit, 0.01 * unit);
+            let mut in_list = |p: Float3| {
+                let at = (p.x.to_bits(), p.z.to_bits());
+                *seen.entry(at).or_insert_with(|| cached.get(&at).copied().unwrap_or_else(|| near.near(p.x * unit, p.z * unit)))
+            };
             let doc = sc.doc();
             let ix = &self.idx;
             if ix.valid && ix.type_.len() == doc.elements().len() {
@@ -582,7 +599,7 @@ impl Tile {
                     }
                 }
             }
-
+            self.trees.in_polygon = (outlines, seen);
             let now =
                 Made { generator: generator.finish(), listed: listed.finish(), by_hand: trees.finish(), grass: grass.finish(), climate };
             match &self.trees.made_from {
