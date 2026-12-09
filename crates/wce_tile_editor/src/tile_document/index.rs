@@ -1096,8 +1096,7 @@ impl Tile {
         ix.valid = ok;
         let fresh = ok && ix.keys.iter().any(|k| !self.models.contains_key(k));
         self.idx = ix;
-        #[cfg(debug_assertions)]
-        if ok {
+        if ok && self.check_index {
             self.check_patched_index();
         }
         if fresh {
@@ -1108,8 +1107,7 @@ impl Tile {
         ok
     }
 
-    /// Debug builds: the patched index says what a full build says of every element.
-    #[cfg(debug_assertions)]
+    /// The patched index says what a full build says of every element (`TileDocument::set_index_checks`).
     fn check_patched_index(&mut self) {
         let patched = std::mem::take(&mut self.idx);
         self.build_index();
@@ -1208,8 +1206,9 @@ impl Tile {
         let fresh = ix.keys.iter().any(|k| !self.models.contains_key(k));
         self.idx = ix;
         r.patched = Some((types, went));
-        #[cfg(debug_assertions)]
-        self.check_patched_index();
+        if self.check_index {
+            self.check_patched_index();
+        }
         if fresh {
             self.resolve_buildings();
         }

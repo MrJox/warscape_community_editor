@@ -35,6 +35,13 @@ const TED: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 "#;
 
 /// A loose tile (no kit) with a height map.
+/// A document whose element index patches are checked against a full build after each structural edit (`set_index_checks`).
+fn checked(project: TileProject, files: Option<std::sync::Arc<dyn wce_vfs::files::Files>>) -> TileDocument {
+    let mut d = TileDocument::new(project, files);
+    d.set_index_checks(true);
+    d
+}
+
 fn open() -> (tempfile::TempDir, TileDocument) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::File::create(dir.path().join("tile.ted")).unwrap().write_all(TED.as_bytes()).unwrap();
@@ -50,7 +57,7 @@ fn open() -> (tempfile::TempDir, TileDocument) {
         ..Default::default()
     };
     std::fs::write(dir.path().join("height_map_0.png"), png.write().unwrap()).unwrap();
-    let doc = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let doc = checked(TileProject::open(dir.path()).unwrap(), None);
     (dir, doc)
 }
 
@@ -428,11 +435,11 @@ fn the_scale_gizmo_works_on_everything_with_a_scale() {
     // A fresh document of the tile with the four types in it.
     let text = add(&mut d, "SIMPLE_MESH_INSTANCE", "vector(1,2,3)");
     std::fs::write(_dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(_dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(_dir.path()).unwrap(), None);
     for (tag, scale) in [("ProjectedDecalInstance", "vector(12,20,-3)"), ("VFXInstance", "0.15"), ("VEGETATION_INSTANCE", "1")] {
         let text = add(&mut d, tag, scale);
         std::fs::write(_dir.path().join("tile.ted"), text).unwrap();
-        d = TileDocument::new(TileProject::open(_dir.path()).unwrap(), None);
+        d = checked(TileProject::open(_dir.path()).unwrap(), None);
     }
 
     let find = |d: &TileDocument, tag: &str| d.tile().tscene().find_all(tag)[0];
@@ -581,7 +588,7 @@ fn edits_of_a_part_of_the_tile_leave_the_scene_as_a_new_publish_would() {
     let tile = dir.path().join("tile.ted");
     let open_text = |text: &[u8]| {
         std::fs::write(&tile, text).unwrap();
-        TileDocument::new(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(HouseFiles)))
+        checked(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(HouseFiles)))
     };
 
     let mut d = open_text(two_layers().as_bytes());
@@ -775,7 +782,7 @@ fn an_item_added_or_removed_leaves_the_scene_as_a_new_publish_would_without_maki
     let tile = dir.path().join("tile.ted");
     let open_text = |text: &[u8]| {
         std::fs::write(&tile, text).unwrap();
-        TileDocument::new(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(HouseFiles)))
+        checked(TileProject::open(dir.path()).unwrap(), Some(std::sync::Arc::new(HouseFiles)))
     };
 
     let mut d = open_text(two_layers.as_bytes());
@@ -875,7 +882,7 @@ fn a_flip_leaves_a_splines_unused_handles_turns_a_walls_side_and_mirrors_a_shelt
     );
     let (dir, _) = open();
     std::fs::write(dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let original = self::text(&d);
     let unit = d.tile().unit();
     let sc = d.tile().tscene();
@@ -934,7 +941,7 @@ fn a_flip_keeps_what_follows_the_landscape_as_high_above_the_ground() {
     );
     let (dir, _) = open();
     std::fs::write(dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let sc = d.tile().tscene();
     let (land, free) = (sc.find_all("SplineRiverInstance")[0], sc.find_all("SplineRiverInstance")[1]);
     let unit = d.tile().unit();
@@ -992,7 +999,7 @@ fn a_flipped_river_of_teds_goes_where_the_game_has_it_and_keeps_its_real_heights
     );
     let (dir, _) = open();
     std::fs::write(dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let original = self::text(&d);
     let sc = d.tile().tscene();
     let river = sc.find_all("SplineRiverInstance")[0];
@@ -1046,7 +1053,7 @@ fn a_flip_of_a_prefab_reference_stays_a_reference_with_its_items_as_overrides_an
     );
     let (dir, _) = open();
     std::fs::write(dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let original = self::text(&d);
     let unit = d.tile().unit();
     let sc = d.tile().tscene();
@@ -1134,7 +1141,7 @@ fn a_flip_mirrors_places_and_headings_undoes_at_once_and_can_copy() {
     );
     let (dir, _) = open();
     std::fs::write(dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let original = self::text(&d);
     let unit = d.tile().unit();
     let sc = d.tile().tscene();
@@ -1297,7 +1304,7 @@ fn open_with_blend() -> (tempfile::TempDir, TileDocument) {
     }
 
     std::fs::write(dir.path().join("blend_map.tif"), bytes).unwrap();
-    let doc = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let doc = checked(TileProject::open(dir.path()).unwrap(), None);
     (dir, doc)
 }
 
@@ -1431,7 +1438,7 @@ fn open_with_house() -> (tempfile::TempDir, TileDocument) {
     let (dir, d) = open();
     let project = TileProject::open(dir.path()).unwrap();
     drop(d);
-    let d = TileDocument::new(project, Some(std::sync::Arc::new(HouseFiles)));
+    let d = checked(project, Some(std::sync::Arc::new(HouseFiles)));
     (dir, d)
 }
 
@@ -2219,7 +2226,7 @@ fn import_from_the_kit_puts_the_walls_back_in_place_of_their_pieces() {
     let kit_text = TED.replacen("            </children>\n        </SCENE_GRAPH>", pieces, 1);
     let kit = tempfile::tempdir().unwrap();
     std::fs::write(kit.path().join("tile.ted"), &kit_text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(kit.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(kit.path()).unwrap(), None);
     let before = text(&d);
 
     assert_eq!(d.restore_walls(&walls).unwrap(), 1);
@@ -2264,7 +2271,7 @@ fn a_road_pieces_guides_show_on_the_prefab_stage_only() {
     );
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("tile.ted"), &ted).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let check = |d: &TileDocument| {
         let t = d.tile();
         let guides = t.tscene().find_all(wce_tile::new_instances::ROAD_GUIDE);
@@ -2582,7 +2589,7 @@ fn a_prefabs_layer_goes_onto_the_stage_and_back() {
     let dir = tempfile::tempdir().unwrap();
     let group = b"<UserInstanceGroup flags=\" OIF_VISIBLE\" position=\"vector(0,0,0)\" name=\"rocks\" orientation=\"euler(0,0,0)\">\n    <children>\n        <BUILDING_INSTANCE position=\"vector(1,0,0)\" key=\"rock\" name=\"rock\"/>\n    </children>\n</UserInstanceGroup>\n";
     let s = StageSettings { cells: 1, density: 32, ..Default::default() };
-    let mut d = TileDocument::new(make(&dir.path().join("stage"), &s, group).unwrap(), None);
+    let mut d = checked(make(&dir.path().join("stage"), &s, group).unwrap(), None);
 
     // The stage's pixels are 8 apart: a 5 x 5 layer at that spacing, raised on its +x half, its footprint all of it.
     let mut t = PrefabTerrain::empty([-16.0, -16.0], 8.0, 5, 5);
@@ -2602,7 +2609,7 @@ fn a_prefabs_layer_goes_onto_the_stage_and_back() {
     assert_eq!(back.coverage, t.coverage);
 
     // An empty stage holds none.
-    let mut empty = TileDocument::new(make(&dir.path().join("stage2"), &s, group).unwrap(), None);
+    let mut empty = checked(make(&dir.path().join("stage2"), &s, group).unwrap(), None);
     empty.begin_stage(None).unwrap();
     assert!(empty.stage_layer().is_some() && empty.stage_terrain(false, 4.0).is_none());
 }
@@ -2614,7 +2621,7 @@ fn on_a_stage_a_nested_prefabs_ground_goes_under_the_prefabs_own() {
     let dir = tempfile::tempdir().unwrap();
     let group = b"<UserInstanceGroup flags=\" OIF_VISIBLE\" position=\"vector(0,0,0)\" name=\"camp\" orientation=\"euler(0,0,0)\">\n    <children>\n        <UserInstanceGroup flags=\" OIF_VISIBLE\" position=\"vector(0,0,0)\" name=\"rocks\" orientation=\"euler(0,0,0)\" wce_prefab=\"rocks\">\n            <children>\n                <BUILDING_INSTANCE position=\"vector(1,0,0)\" key=\"rock\" name=\"rock\"/>\n            </children>\n        </UserInstanceGroup>\n    </children>\n</UserInstanceGroup>\n";
     let s = StageSettings { cells: 1, density: 32, ..Default::default() };
-    let mut d = TileDocument::new(make(&dir.path().join("stage"), &s, group).unwrap(), None);
+    let mut d = checked(make(&dir.path().join("stage"), &s, group).unwrap(), None);
     d.begin_stage(None).unwrap();
     d.set_prefab_ground(Some(rocks_ground(false, 5, 8.0)));
     d.refresh_terrain();
@@ -2655,7 +2662,7 @@ fn on_a_stage_what_is_on_the_landscape_stands_on_the_ground_and_saves_as_it_was(
     let dir = tempfile::tempdir().unwrap();
     let group = b"<UserInstanceGroup flags=\" OIF_VISIBLE\" position=\"vector(0,0,0)\" name=\"path\" orientation=\"euler(0,0,0)\">\n    <children>\n        <BUILDING_INSTANCE position=\"vector(4,2.08,0)\" key=\"border\" name=\"border\" surface_mode=\"MSM_LANDSCAPE\"/>\n        <BUILDING_INSTANCE position=\"vector(-4,2,0)\" key=\"post\" name=\"post\" surface_mode=\"MSM_FREEFORM\"/>\n    </children>\n</UserInstanceGroup>\n";
     let s = StageSettings { cells: 1, density: 32, ..Default::default() };
-    let mut d = TileDocument::new(make(&dir.path().join("stage"), &s, group).unwrap(), None);
+    let mut d = checked(make(&dir.path().join("stage"), &s, group).unwrap(), None);
     let g = d.stage_group().unwrap();
     let file_children = d.children_text(g);
     d.begin_stage(None).unwrap();
@@ -2744,7 +2751,7 @@ fn undoing_an_entry_attribute_the_entry_did_not_have_takes_it_away() {
     let raw = tempfile::tempdir().unwrap();
     let t = NewTile { name: "undo_attr".to_owned(), cells_x: 1, cells_y: 1, height: 0.0, density: DEFAULT_DENSITY, seed: 7 };
     let dir = create(&t, raw.path(), &[]).unwrap();
-    let mut d = TileDocument::new(TileProject::open(&dir).unwrap(), None);
+    let mut d = checked(TileProject::open(&dir).unwrap(), None);
     let entry = |d: &TileDocument| d.project().entry.as_ref().unwrap().save();
     let original = entry(&d);
 
@@ -2766,7 +2773,7 @@ fn a_property_whose_twin_the_file_lacks_is_one_undo_entry() {
     let dir = tempfile::tempdir().unwrap();
     let ted = TED.replace(" is_generated=\"false\"", "");
     std::fs::write(dir.path().join("tile.ted"), &ted).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let before = text(&d);
     let p = d.tile().tscene().find_all("AI_HINT_POLYGON_INSTANCE")[0];
     let prop = Prop { attr: "generated", kind: Kind::Bool, rule: Rule::Normal, twin: Some("is_generated") };
@@ -2817,7 +2824,7 @@ fn open_with_texture_groups() -> (tempfile::TempDir, TileDocument) {
     let entry = "<TILE serialise_version='3' location='terrain\\tiles\\battle\\test\\1x1' tile_set='test' width='1' height='1'>\
                  <TEXTURE_GROUP red='grass' green='mud' blue='forest' alpha='rock'/><VARIATIONS/></TILE>";
     p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.as_bytes().to_vec()).unwrap());
-    let mut d = TileDocument::new(p, None);
+    let mut d = checked(p, None);
     d.tile_mut().load_blend().unwrap();
     (dir, d)
 }
@@ -2977,7 +2984,7 @@ fn texture_rules_lay_ground_types_under_the_users() {
     let entry = "<TILE serialise_version='3' location='terrain\\tiles\\battle\\test\\1x1' tile_set='test' width='1' height='1'>\
                  <TEXTURE_GROUP red='grass' green='mud' blue='forest' alpha='rock'/><VARIATIONS/></TILE>";
     p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.as_bytes().to_vec()).unwrap());
-    let mut d = TileDocument::new(p, None);
+    let mut d = checked(p, None);
     d.tile_mut().load_blend().unwrap();
     let rgb = |d: &TileDocument, x, y| d.project().ground.as_ref().unwrap().rgb(x, y);
 
@@ -3230,7 +3237,7 @@ fn a_road_leaves_the_tile_by_the_middle_of_the_edge_its_link_says() {
     );
     p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.into_bytes()).unwrap());
     (p.info.cells_x, p.info.cells_y) = (2, 2);
-    let d = TileDocument::new(p, None);
+    let d = checked(p, None);
     let points = d.tile().road_link_points().iter().map(|q| (q.x, q.z)).collect::<Vec<_>>();
     assert_eq!(points, [(0.0, 64.0), (192.0, 0.0)]);
 }
@@ -3331,7 +3338,7 @@ fn open_with_river_links_and(maps: bool) -> (tempfile::TempDir, TileDocument) {
     p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.into_bytes()).unwrap());
     (p.info.cells_x, p.info.cells_y) = (2, 2);
     p.info.found = true;
-    (dir, TileDocument::new(p, None))
+    (dir, checked(p, None))
 }
 
 #[test]
@@ -4524,7 +4531,7 @@ fn editing_a_kit_rivers_foam_marks_it_for_the_river_shader() {
     );
     let (dir, _) = open();
     std::fs::write(dir.path().join("tile.ted"), text).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let river = d.tile().tscene().find_all("SplineRiverInstance")[0];
     assert!(!d.tile().river_point_values_drawn(), "an Attila battle tile");
 
@@ -4862,7 +4869,7 @@ fn the_deployment_zones_are_compared_each_against_the_other() {
     );
     std::fs::write(dir.path().join("tile.ted"), ted).unwrap();
     std::fs::copy(src.path().join("height_map_0.png"), dir.path().join("height_map_0.png")).unwrap();
-    let mut d = TileDocument::new(TileProject::open(dir.path()).unwrap(), None);
+    let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
     let mut scene = wce_scene::render_scene::RenderScene::default();
     let layer = scene.add_layer(1, "tile");
     Document::republish(&mut d, &mut scene, layer, &wce_editor_core::command::Dirty::default());
@@ -4908,10 +4915,10 @@ fn a_sea_tiles_coast_lays_its_shore_along_the_coastline_saves_and_undoes() {
     std::fs::write(dir.join("height_map_0.png"), png.write().unwrap()).unwrap();
     let mut p = TileProject::open(&dir).unwrap();
     p.height = Some(wce_tile::height_field::HeightField::from_png(&png, -10.0, 40.0).unwrap());
-    let land = TileDocument::new(TileProject::open(&dir).unwrap(), None);
+    let land = checked(TileProject::open(&dir).unwrap(), None);
     assert!(!land.tile().is_sea_tile(), "no location: no sea, whatever its folder");
     p.info.location = "terrain\\tiles\\battle\\sea_coast\\test".to_owned();
-    let mut d = TileDocument::new(p, None);
+    let mut d = checked(p, None);
     assert!(d.tile().is_sea_tile());
     assert_eq!(d.tile().coast(), None);
 
@@ -4956,7 +4963,7 @@ fn a_sea_tiles_land_edges_at_the_seas_level_are_no_coast() {
     };
     let mut p = TileProject::open(&dir).unwrap();
     p.height = Some(wce_tile::height_field::HeightField::from_png(&png, 0.0, 40.0).unwrap());
-    let mut d = TileDocument::new(p, None);
+    let mut d = checked(p, None);
     d.set_coast(Some(Coast::new(wce_tile::shores::ROCKY_COAST)));
     d.finish_shores();
     assert_eq!(d.tile().coastline_length(), None);

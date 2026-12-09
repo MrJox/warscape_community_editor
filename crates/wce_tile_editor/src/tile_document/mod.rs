@@ -685,6 +685,9 @@ pub struct Tile {
     pub(crate) gesture: u64,
     pub(crate) structure_version: u64,
 
+    /// Each patch of the element index checked against a full build (`set_index_checks`: the tests).
+    pub(crate) check_index: bool,
+
     /// Counts the changes of a combined project's variations shown: what is drawn of the tile from above (the minimap) follows them.
     pub(crate) view_version: u64,
     pub(crate) hint: Option<Vec<u64>>,
@@ -1162,6 +1165,7 @@ impl TileDocument {
             edits_seen: 0,
             gesture: 0x100,
             structure_version: 1,
+            check_index: false,
             view_version: 0,
             hint: None,
             stroke_open: false,
@@ -1326,6 +1330,13 @@ impl TileDocument {
 
     pub fn project(&self) -> &TileProject {
         &self.tile().project
+    }
+
+    /// Tests: every patch of the element index (a structural edit, done or undone) is checked against a full build, and panics where they
+    /// differ. Off in the editor: on a large tile the full build took 85 ms of each edit in a debug build.
+    #[doc(hidden)]
+    pub fn set_index_checks(&mut self, on: bool) {
+        self.tile_mut().check_index = on;
     }
 
     /// Sets the entry's `raw_data_tri_density` to the one the height map fits (`TileProject::fix_map_density`): a file fix of the entry,
