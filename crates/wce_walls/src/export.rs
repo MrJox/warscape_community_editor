@@ -127,7 +127,9 @@ pub fn lower_walls(
             (k.clone(), logic.map(|b| crate::kit::joints(&b)).unwrap_or_default())
         })
         .collect::<HashMap<_, _>>();
-    let anchors = scene::anchors(scene, &|k| known.get(k).copied().flatten(), &|k| joints.get(k).cloned().unwrap_or_default());
+    let anchors = scene::anchors(scene, &|k| known.get(k).copied().flatten(), &|k| joints.get(k).cloned().unwrap_or_default(), &|e| {
+        scene::own_scale(scene, e)
+    });
     let radius = |k: &str| known.get(k).copied().flatten().map_or(4.0, |(a, b)| (b - a) / 2.0);
 
     // The layouts, pieces and doors first: the keys decide which rows are copied.

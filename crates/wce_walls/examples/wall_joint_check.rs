@@ -94,9 +94,14 @@ fn run() -> Result<(), String> {
         wce_walls::logic::joint_extent_x(&b).ok().map(|(a, b)| (f64::from(a), f64::from(b)))
     };
     ends.extend(
-        wce_walls::scene::anchors(&scene, &extent, &|k| {
-            vfs.read(&format!("rigidmodels/buildings/{k}/{k}_tech.cs2.parsed")).map(|b| wce_walls::kit::joints(&b)).unwrap_or_default()
-        })
+        wce_walls::scene::anchors(
+            &scene,
+            &extent,
+            &|k| {
+                vfs.read(&format!("rigidmodels/buildings/{k}/{k}_tech.cs2.parsed")).map(|b| wce_walls::kit::joints(&b)).unwrap_or_default()
+            },
+            &|e| wce_walls::scene::own_scale(&scene, e),
+        )
         .into_iter()
         .map(|a| (a.elem, a.key.clone(), Double3::new(a.at[0], a.at[1], a.at[2]), a.axis)),
     );

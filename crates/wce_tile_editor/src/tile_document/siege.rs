@@ -375,6 +375,9 @@ impl Tile {
         // (`siege_barricade_wall_1_encampment`) are its palisade, on its line at their origin.
         let key = sc.get(e, "key").unwrap_or_default();
         let lower = key.to_lowercase();
+
+        // The building's own scale, along its axes (as the game applies it: twdll's building scale hook).
+        let s = self.shown_scale(e).map(f64::from);
         if lower.contains("barricade") {
             if lower.contains("encampment") {
                 let w = world_transform(sc, e);
@@ -386,7 +389,7 @@ impl Tile {
                     .map(|r| {
                         r.iter()
                             .map(|p| {
-                                let q = w.position + w.rotation * Double3::new(p[0], 0.0, p[1]);
+                                let q = w.position + w.rotation * Double3::new(p[0] * s[0], 0.0, p[1] * s[2]);
                                 [q.x, q.z]
                             })
                             .collect()
@@ -401,7 +404,7 @@ impl Tile {
         let Some(l) = self.logic_of(&key) else { return part };
         let w = world_transform(sc, e);
         let at = |x: f64, z: f64| -> P {
-            let p = w.position + w.rotation * Double3::new(x, 0.0, z);
+            let p = w.position + w.rotation * Double3::new(x * s[0], 0.0, z * s[2]);
             [p.x, p.z]
         };
         let place = |rings: &[Vec<P>]| -> Vec<Vec<P>> { rings.iter().map(|r| r.iter().map(|p| at(p[0], p[1])).collect()).collect() };
@@ -413,7 +416,7 @@ impl Tile {
             walkway: vec![],
             gate: l.gate,
             ends: [at(x0, z), at(x1, z)],
-            height: l.top,
+            height: l.top * s[1],
             access: l.access.iter().map(|p| at(p[0], p[1])).collect(),
         };
         if l.fort || l.gate {

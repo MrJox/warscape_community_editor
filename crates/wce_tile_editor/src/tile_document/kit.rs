@@ -403,6 +403,10 @@ impl TileDocument {
         }
 
         let mut msg = msg;
+        if let Some(w) = report.resized_warning() {
+            wce_foundation::log::warn(format!("Save for Assembly Kit: {w}"));
+            msg += &format!("; {w}");
+        }
         if let (Some(entry), Some(from_raw)) = (self.project().entry.as_ref(), self.project().raw_root.clone()) {
             copy_entry(entry.file(), &from_raw, kit_raw, &kind_of(&folder))?;
 
@@ -585,7 +589,19 @@ impl TileDocument {
             }
 
             wce_foundation::log::info(format!("Save for Assembly Kit, {}: {msg}", m.variation));
-            said.push(format!("{} ({})", m.variation, report.summary()));
+            match report.resized_warning() {
+                Some(w) => {
+                    wce_foundation::log::warn(format!("Save for Assembly Kit, {}: {w}", m.variation));
+                    said.push(format!(
+                        "{} ({}; {} resized building(s) not supported in TEd)",
+                        m.variation,
+                        report.summary(),
+                        report.resized_buildings.len()
+                    ));
+                }
+
+                None => said.push(format!("{} ({})", m.variation, report.summary())),
+            }
         }
 
         let made = made.into_iter().map(|x| x.made).collect::<Vec<_>>();

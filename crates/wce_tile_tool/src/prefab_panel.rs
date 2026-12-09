@@ -448,7 +448,11 @@ impl TileTool {
             log::info(format!("Save prefab for Assembly Kit: {line}"));
         }
 
-        Ok(format!("{key} saved for the Assembly Kit: {} ({})", path.display(), report.summary()))
+        let warning = report.resized_warning().map_or_else(String::new, |w| {
+            log::warn(format!("Save prefab for Assembly Kit: {w}"));
+            format!("; {w}")
+        });
+        Ok(format!("{key} saved for the Assembly Kit: {} ({}){warning}", path.display(), report.summary()))
     }
 
     /// The "Save as prefab" dialog (opened from a group's menu in the Scene panel).

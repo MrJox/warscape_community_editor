@@ -323,7 +323,9 @@ impl Tile {
     /// The ends of the fort buildings (`wce_walls::scene::anchors`), their frames from [`Tile::frame_extent`], a corner's from its
     /// joints ([`Tile::anchor_joints`]).
     pub fn wall_anchors(&self) -> Vec<Anchor> {
-        wce_walls::scene::anchors(self.tscene(), &|k| self.frame_extent(k), &|k| self.anchor_joints(k))
+        wce_walls::scene::anchors(self.tscene(), &|k| self.frame_extent(k), &|k| self.anchor_joints(k), &|e| {
+            self.shown_scale(e).map(f64::from)
+        })
     }
 
     /// A fort piece's joints as the kit reads them (`wce_walls::kit::joints`: its end caps, else its walk's ends), read once; empty

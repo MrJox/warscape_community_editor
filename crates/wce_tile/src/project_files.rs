@@ -492,6 +492,10 @@ pub fn mark_wce_text(mut text: Vec<u8>) -> Vec<u8> {
 pub struct TedReport {
     pub polyfilled: Vec<String>,
     pub dropped: Vec<String>,
+
+    /// The buildings whose scale is not 1 (each `'name' (scale)`): TEd has no building scale, so they come out at their model's size
+    /// there (their scale is among `dropped` too). The saves warn about them (docs/plans/building_scale.md, decision 4).
+    pub resized_buildings: Vec<String>,
 }
 
 impl TedReport {
@@ -500,6 +504,27 @@ impl TedReport {
             (0, 0) => "nothing TEd lacks".to_owned(),
             (p, d) => format!("{p} written as TEd can hold them, {d} dropped (TEd has no such thing)"),
         }
+    }
+
+    /// The warning about the resized buildings, none without any.
+    #[must_use]
+    pub fn resized_warning(&self) -> Option<String> {
+        (!self.resized_buildings.is_empty()).then(|| {
+            format!(
+                "{} resized building(s) are not supported in TEd: their scale is left out, so TEd shows them at their model's size \
+                 (the game exports of the editor keep it): {}",
+                self.resized_buildings.len(),
+                self.resized_buildings.join(", ")
+            )
+        })
+    }
+}
+
+/// A scale of 1 on every axis: one number or a vector.
+fn is_unit_scale(text: &str) -> bool {
+    match crate::properties::parse_vec3_text(text) {
+        Some(v) => v.iter().all(|a| (a - 1.0).abs() < 1e-6),
+        None => text.trim().parse::<f32>().is_ok_and(|s| (s - 1.0).abs() < 1e-6),
     }
 }
 
@@ -595,7 +620,13 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(
         for a in &el.attrs {
             // TEd has no scale on a building (a building that exports as a prop is models by now).
             if el.name == "BUILDING_INSTANCE" && a.name == "scale" && !building_scale {
-                report.dropped.push(format!("scale of BUILDING_INSTANCE '{}'", fresh.get(e, "name").unwrap_or_default()));
+                let name = fresh.get(e, "name").unwrap_or_default();
+                let value = fresh.get(e, "scale").unwrap_or_default();
+                if !is_unit_scale(&value) {
+                    report.resized_buildings.push(format!("'{name}' ({})", value.trim()));
+                }
+
+                report.dropped.push(format!("scale of BUILDING_INSTANCE '{name}'"));
                 let mut start = a.value_off - 2 - a.name.len();
                 while start > 0 && text[start - 1].is_ascii_whitespace() {
                     start -= 1;
@@ -795,15 +826,21 @@ mod tests {
 
     #[test]
     fn a_buildings_scale_does_not_reach_ted() {
-        let wce = b"<project version=\"16\" wce_version=\"1\">\n    <BUILDING_INSTANCE key=\"a\" scale=\"vector(2,2,2)\" name=\"a\"/>\n    <SIMPLE_MESH_INSTANCE key=\"b\" scale=\"vector(2,2,2)\" name=\"b\"/>\n</project>\n".to_vec();
+        let wce = b"<project version=\"16\" wce_version=\"1\">\n    <BUILDING_INSTANCE key=\"a\" scale=\"vector(2,2,2)\" name=\"a\"/>\n    <SIMPLE_MESH_INSTANCE key=\"b\" scale=\"vector(2,2,2)\" name=\"b\"/>\n    <BUILDING_INSTANCE key=\"c\" scale=\"vector(1,1,1)\" name=\"c\"/>\n</project>\n".to_vec();
         let (ted, report) = to_ted(wce).unwrap();
         let ted = String::from_utf8(ted).unwrap();
         assert!(
             ted.contains("<BUILDING_INSTANCE key=\"a\" name=\"a\"/>")
-                && ted.contains("<SIMPLE_MESH_INSTANCE key=\"b\" scale=\"vector(2,2,2)\""),
+                && ted.contains("<SIMPLE_MESH_INSTANCE key=\"b\" scale=\"vector(2,2,2)\"")
+                && ted.contains("<BUILDING_INSTANCE key=\"c\" name=\"c\"/>"),
             "{ted}"
         );
-        assert_eq!(report.dropped.len(), 1, "{report:?}");
+        assert_eq!(report.dropped.len(), 2, "{report:?}");
+
+        // A warning names the resized one alone (a scale of 1 loses nothing).
+        assert_eq!(report.resized_buildings, ["'a' (vector(2,2,2))"]);
+        assert!(report.resized_warning().is_some_and(|w| w.starts_with("1 resized building(s) are not supported in TEd")));
+        assert_eq!(to_ted(b"<project version=\"16\"/>\n".to_vec()).unwrap().1.resized_warning(), None);
     }
 
     #[test]

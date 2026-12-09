@@ -69,11 +69,13 @@ pub fn is_procedural(scene: &TedScene, elem: usize) -> bool {
 /// (`extent(key)`: the logic file's box) at z = 0; but a building with a joint that does not face along its x axis (a corner, a corner
 /// tower, a turn: `joints(key)`, `kit::joints`) has its joints, each with its own way out and outer side, set on the frame line as a
 /// straight's are (as far across from its joint as the joint facing along x is from z = 0). A corner's ends are on two arms: its box's
-/// x extent put one end on neither, and a wall coming in along the other arm could not reach its joint.
+/// x extent put one end on neither, and a wall coming in along the other arm could not reach its joint. `scale`: the building's own
+/// scale as the game draws it (twdll's building scale hook; 1 on every axis without it), along its axes.
 pub fn anchors(
     scene: &TedScene,
     extent: &dyn Fn(&str) -> Option<(f64, f64)>,
     joints: &dyn Fn(&str) -> Vec<crate::logic::PieceEnd>,
+    scale: &dyn Fn(usize) -> [f64; 3],
 ) -> Vec<Anchor> {
     let mut out = vec![];
     for e in scene.find_all("BUILDING_INSTANCE") {
@@ -84,9 +86,10 @@ pub fn anchors(
         }
 
         let w = world_transform(scene, e);
+        let s = scale(e).map(|v| v.abs().max(1e-6));
         let ends = joints(&key);
         if ends.len() >= 2 && ends.iter().any(|j| j.out[0].abs() < ALONG_X) {
-            out.extend(turn_anchors(e, &key, &ends, &w));
+            out.extend(turn_anchors(e, &key, &ends, &w, s));
             continue;
         }
 
@@ -94,7 +97,7 @@ pub fn anchors(
         let x_axis = w.rotation * Double3::new(1.0, 0.0, 0.0);
         let outer = w.rotation * Double3::new(0.0, 0.0, -1.0);
         for x in [lo, hi] {
-            let p = w.position + w.rotation * Double3::new(x, 0.0, 0.0);
+            let p = w.position + w.rotation * Double3::new(x * s[0], 0.0, 0.0);
             out.push(Anchor {
                 elem: e,
                 key: key.clone(),
@@ -108,30 +111,46 @@ pub fn anchors(
     out
 }
 
+/// A building's own scale as written (1 on every axis without one): what the game applies with twdll's building scale hook, for
+/// [`anchors`] where nothing else says how the building is drawn (the exports).
+pub fn own_scale(scene: &TedScene, elem: usize) -> [f64; 3] {
+    scene.scale(elem).map_or([1.0; 3], |s| [s.x, s.y, s.z])
+}
+
 /// A joint faces along a piece's x axis when its way out's x is at least this (the cosine of about 8 degrees).
 const ALONG_X: f32 = 0.99;
 
 /// The anchors of a building with a joint off its x axis ([`anchors`]): each joint on the frame line, through the instance's transform.
-fn turn_anchors(elem: usize, key: &str, ends: &[crate::logic::PieceEnd], w: &wce_tile::world_transform::WorldTransform) -> Vec<Anchor> {
+fn turn_anchors(
+    elem: usize,
+    key: &str,
+    ends: &[crate::logic::PieceEnd],
+    w: &wce_tile::world_transform::WorldTransform,
+    s: [f64; 3],
+) -> Vec<Anchor> {
     // How far a joint is from the frame line, towards the inside (against its outer side): the joint along x's z over z = 0, its outer
     // side being -z (a straight's: 1.75 for the roman set).
     let across = ends.iter().find(|j| j.out[0].abs() >= ALONG_X && j.side != [0.0, 0.0]).map_or(0.0, |j| f64::from(-j.at[2] * j.side[1]));
-    let flat = |x: f64, z: f64| {
-        let r = w.rotation * Double3::new(x, 0.0, z);
+    // Directions through the scale too, so that a stretched corner's arms turn with it: a way out scales with the piece, a side (a normal
+    // of its outline) against it.
+    let flat = |v: Double3| {
+        let r = w.rotation * v;
         let l = r.x.hypot(r.z);
         if l > 1e-9 { [r.x / l, r.z / l] } else { [0.0, 0.0] }
     };
+    let along = |x: f64, z: f64| flat(Double3::new(x * s[0], 0.0, z * s[2]));
+    let side = |x: f64, z: f64| flat(Double3::new(x / s[0], 0.0, z / s[2]));
     ends.iter()
         .map(|j| {
             let (sx, sz) = (f64::from(j.side[0]), f64::from(j.side[1]));
-            let local = Double3::new(f64::from(j.at[0]) + sx * across, 0.0, f64::from(j.at[2]) + sz * across);
+            let local = Double3::new((f64::from(j.at[0]) + sx * across) * s[0], 0.0, (f64::from(j.at[2]) + sz * across) * s[2]);
             let p = w.position + w.rotation * local;
             Anchor {
                 elem,
                 key: key.to_owned(),
                 at: [p.x, w.position.y, p.z],
-                axis: flat(f64::from(j.out[0]), f64::from(j.out[1])),
-                outer: flat(sx, sz),
+                axis: along(f64::from(j.out[0]), f64::from(j.out[1])),
+                outer: side(sx, sz),
             }
         })
         .collect()
@@ -439,10 +458,16 @@ mod tests {
             PieceEnd { at: [-18.25, 15.0, 20.0], out: [0.0, 1.0], side: [-1.0, 0.0] },
         ];
         let w = WorldTransform { position: Double3::new(100.0, 5.0, 200.0), rotation: Double3x3::IDENTITY };
-        let a = turn_anchors(7, "corner", &ends, &w);
+        let a = turn_anchors(7, "corner", &ends, &w, [1.0; 3]);
         let near = |p: [f64; 3], q: [f64; 3]| (p[0] - q[0]).abs() < 1e-6 && (p[1] - q[1]).abs() < 1e-6 && (p[2] - q[2]).abs() < 1e-6;
         assert!(near(a[0].at, [100.0, 5.0, 200.0]), "{:?}", a[0]);
         assert!(near(a[1].at, [80.0, 5.0, 220.0]), "the other arm's end, as far out as the first's: {:?}", a[1]);
+        assert_eq!((a[0].axis, a[1].axis), ([1.0, 0.0], [0.0, 1.0]));
+        assert_eq!((a[0].outer, a[1].outer), ([0.0, -1.0], [-1.0, 0.0]));
+
+        // Scaled (twdll's building scale hook): its joints go with its axes, its arms' directions stay along them.
+        let a = turn_anchors(7, "corner", &ends, &w, [2.0, 1.0, 0.5]);
+        assert!(near(a[1].at, [60.0, 5.0, 210.0]), "{:?}", a[1]);
         assert_eq!((a[0].axis, a[1].axis), ([1.0, 0.0], [0.0, 1.0]));
         assert_eq!((a[0].outer, a[1].outer), ([0.0, -1.0], [-1.0, 0.0]));
     }
