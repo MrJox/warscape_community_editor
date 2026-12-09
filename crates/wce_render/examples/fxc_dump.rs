@@ -83,17 +83,14 @@ fn stage_name(ty: u32) -> &'static str {
 ///
 /// `code` is the bytecode the reflection read.
 unsafe fn create(dev: &ID3D11Device, ty: u32, code: &[u8]) -> bool {
-    // SAFETY: the caller's contract.
-    unsafe {
-        match ty {
-            0 => dev.create_pixel_shader(code).is_ok(),
-            1 => dev.create_vertex_shader(code).is_ok(),
-            2 => dev.create_geometry_shader(code).is_ok(),
-            3 => dev.create_hull_shader(code).is_ok(),
-            4 => dev.create_domain_shader(code).is_ok(),
-            5 => dev.create_compute_shader(code).is_ok(),
-            _ => false,
-        }
+    match ty {
+        0 => dev.create_pixel_shader(code).is_ok(),
+        1 => dev.create_vertex_shader(code).is_ok(),
+        2 => dev.create_geometry_shader(code).is_ok(),
+        3 => dev.create_hull_shader(code).is_ok(),
+        4 => dev.create_domain_shader(code).is_ok(),
+        5 => dev.create_compute_shader(code).is_ok(),
+        _ => false,
     }
 }
 

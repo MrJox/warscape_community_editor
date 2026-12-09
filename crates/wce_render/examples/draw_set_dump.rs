@@ -77,6 +77,7 @@ fn mesh(rng: &mut Rng, y: bool) -> GpuMesh {
         palette_base: 0,
         flag: false,
         unlit: false,
+        colour_mask: false,
     }
 }
 
