@@ -22,7 +22,7 @@ use std::sync::Arc;
 
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
-use wce_scene::render_scene::{Payload, RenderScene};
+use wce_scene::render_scene::{EntityId, Payload, RenderScene, StructureChange};
 
 use super::*;
 use crate::draw_set::Frustum;
@@ -56,10 +56,14 @@ pub(crate) struct GrassGpu {
     inst_capacity: usize,
     bs: Option<ID3D11BlendState>,
 
-    /// The scene's grass, rebuilt when the scene changes (its address and structure revision: the patches are in the payload, an entity
-    /// moving does not move them).
+    /// The scene's grass, rebuilt when the scene changes (its address, or a structural change that touches grass: the patches are in the
+    /// payload, an entity moving does not move them), the structure revision and log position it follows from, the first id it has not
+    /// seen, and the grass entities' ids.
     scene_id: usize,
     revision: u64,
+    structure_cursor: u64,
+    next_entity: EntityId,
+    ids: Vec<EntityId>,
     sets: Vec<GrassSet>,
 
     /// The scene's vegetation season (see `RenderScene::vegetation_season`), and which texture variants exist.
@@ -86,11 +90,24 @@ impl Renderer {
             return;
         }
 
+        // Another entity came or went (a tree placed, a building moved to a layer): the grass stays as it is unless one of its entities, or
+        // a new one, is grass. Rebuilt, 700 000 patches took 80 ms of a frame (a debug build) at every edit on middle_men_port_a.
+        if g.scene_id == id && Self::grass_unchanged(g, scene) {
+            g.revision = scene.structure_revision();
+            return;
+        }
+
+        wce_prof!("render.collect_grass");
         g.scene_id = id;
         g.revision = scene.structure_revision();
+        g.structure_cursor = 0;
+        let _ = scene.structure_since(&mut g.structure_cursor);
+        g.next_entity = scene.next_id();
+        g.ids.clear();
         g.sets.clear();
         for e in scene.entities() {
             let Payload::Grass(grass) = &e.payload else { continue };
+            g.ids.push(e.id);
             if !scene.drawable(e) || grass.instances.is_empty() {
                 continue;
             }
@@ -112,6 +129,41 @@ impl Renderer {
                 pa[0].total_cmp(&pb[0]).then(pa[1].total_cmp(&pb[1])).then(a.instances.len().cmp(&b.instances.len()))
             })
         });
+    }
+
+    /// Whether the structural changes since the last collection leave the grass as it is (and the collection then follows them): only
+    /// removals of other entities, other entities' payloads, and entities added that are not grass. False for anything else (a visibility
+    /// or layer change, a log that no longer reaches back).
+    fn grass_unchanged(g: &mut GrassGpu, scene: &RenderScene) -> bool {
+        let mut cursor = g.structure_cursor;
+        let Some(log) = scene.structure_since(&mut cursor) else { return false };
+        let is_grass = |id: EntityId| g.ids.binary_search(&id).is_ok();
+        for c in &log {
+            match c {
+                StructureChange::Removed(r) => {
+                    let at = g.ids.partition_point(|&id| id < r.start);
+                    if g.ids.get(at).is_some_and(|&id| id < r.end) {
+                        return false;
+                    }
+                }
+                StructureChange::Payload(id) => {
+                    if is_grass(*id) || scene.find(*id).is_some_and(|e| matches!(e.payload, Payload::Grass(_))) {
+                        return false;
+                    }
+                }
+                StructureChange::Other => return false,
+            }
+        }
+
+        let all = scene.entities();
+        let first = all.partition_point(|e| e.id < g.next_entity);
+        if all[first..].iter().any(|e| matches!(e.payload, Payload::Grass(_))) {
+            return false;
+        }
+
+        g.structure_cursor = cursor;
+        g.next_entity = scene.next_id();
+        true
     }
 
     /// A vegetation mesh's diffuse: its season's variant (the game's texture resolver FUN_1186c880, with seasons:
