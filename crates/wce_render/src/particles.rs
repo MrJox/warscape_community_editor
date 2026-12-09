@@ -461,10 +461,9 @@ pub struct EffectPointLight {
 
 /// The StaticPointLight meshes of a rigid model: (light name, pivot).
 fn model_lights(bytes: &[u8]) -> Vec<(String, Float3)> {
-    use rpfm_lib::files::rigidmodel::RigidModel;
     use rpfm_lib::files::rigidmodel::materials::MaterialType;
-    use rpfm_lib::files::{Decodeable, DecodeableExtraData};
-    let Ok(model) = RigidModel::decode(&mut std::io::Cursor::new(bytes), &Some(DecodeableExtraData::default())) else { return vec![] };
+
+    let Ok(model) = wce_formats::rigid_model::decode(bytes) else { return vec![] };
     let Some(lod) = model.lods().first() else { return vec![] };
     lod.mesh_blocks()
         .iter()

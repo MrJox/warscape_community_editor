@@ -4,11 +4,7 @@
 //! mesh (weapons, shields, bosses) is carried by its part's bone or its material's matrix index, its part's offset and its material's
 //! pivot. Collision shapes, ropes and the other formats are left out.
 
-use std::io::Cursor;
-
-use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_scene::render_scene::SkinnedPart;
 
@@ -44,7 +40,7 @@ fn matrix_of(rows: &[f32; 12]) -> Float4x4 {
 impl PartGeometry {
     /// A model's file read; `None` when it doesn't decode or has no LOD.
     pub fn decode(bytes: &[u8]) -> Option<Self> {
-        let model = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).ok()?;
+        let model = wce_formats::rigid_model::decode(bytes).ok()?;
         let lod = model.lods().first()?;
         let mut blocks = vec![];
         for block in lod.mesh_blocks() {

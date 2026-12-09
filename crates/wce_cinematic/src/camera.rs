@@ -9,7 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::curves::{around, point};
-use crate::scene::{CameraKey, Interp, ScalarKey};
+use crate::scene::{CameraKey, DofKey, Interp, ScalarKey};
 
 /// The vertical field of view of a camera without lens keys (degrees).
 pub const DEFAULT_FOV: f32 = 40.0;
@@ -44,16 +44,19 @@ pub enum Channel {
     Location,
     Rotation,
     Lens,
+    /// Depth of field (user, 2026-12-09: on the camera, as its lens): the game's `change_depth_of_field` values.
+    Dof,
 }
 
 impl Channel {
-    pub const ALL: [Channel; 3] = [Channel::Location, Channel::Rotation, Channel::Lens];
+    pub const ALL: [Channel; 4] = [Channel::Location, Channel::Rotation, Channel::Lens, Channel::Dof];
 
     pub fn name(self) -> &'static str {
         match self {
             Channel::Location => "Location",
             Channel::Rotation => "Rotation",
             Channel::Lens => "Lens",
+            Channel::Dof => "Depth of field",
         }
     }
 
@@ -63,6 +66,7 @@ impl Channel {
             Channel::Location => "location",
             Channel::Rotation => "rotation",
             Channel::Lens => "lens",
+            Channel::Dof => "dof",
         }
     }
 
@@ -81,6 +85,9 @@ pub struct CameraRig {
     /// The vertical field of view, degrees (the Lua `move_to`'s unit).
     #[serde(default)]
     pub lens: Vec<ScalarKey>,
+    /// Depth of field; none keyed: the scene's (no blur).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dof: Vec<DofKey>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub look_at: Option<LookAt>,
     /// Scenes of format 1: one key holding a place, a point looked at and a field of view. Read, converted into the channels by
@@ -160,6 +167,7 @@ impl CameraRig {
         self.location.sort_by(|a, b| a.t.total_cmp(&b.t));
         self.rotation.sort_by(|a, b| a.t.total_cmp(&b.t));
         self.lens.sort_by(|a, b| a.t.total_cmp(&b.t));
+        self.dof.sort_by(|a, b| a.t.total_cmp(&b.t));
         for i in 1..self.rotation.len() {
             let before = self.rotation[i - 1].value;
             let r = &mut self.rotation[i].value;
@@ -179,6 +187,21 @@ impl CameraRig {
 
     /// Every key's time over the channels, sorted, the same time once.
     pub fn times(&self) -> Vec<f64> {
+        let mut t: Vec<f64> = self
+            .location
+            .iter()
+            .map(|k| k.t)
+            .chain(self.rotation.iter().map(|k| k.t))
+            .chain(self.lens.iter().map(|k| k.t))
+            .chain(self.dof.iter().map(|k| k.t))
+            .collect();
+        t.sort_by(f64::total_cmp);
+        t.dedup_by(|a, b| (*a - *b).abs() < 1e-6);
+        t
+    }
+
+    /// The view's key times (location, rotation, lens: not the depth of field), sorted, the same time once.
+    pub fn view_times(&self) -> Vec<f64> {
         let mut t: Vec<f64> =
             self.location.iter().map(|k| k.t).chain(self.rotation.iter().map(|k| k.t)).chain(self.lens.iter().map(|k| k.t)).collect();
         t.sort_by(f64::total_cmp);
@@ -192,6 +215,7 @@ impl CameraRig {
             Channel::Location => self.location.iter().map(|k| k.t).collect(),
             Channel::Rotation => self.rotation.iter().map(|k| k.t).collect(),
             Channel::Lens => self.lens.iter().map(|k| k.t).collect(),
+            Channel::Dof => self.dof.iter().map(|k| k.t).collect(),
         }
     }
 
@@ -208,6 +232,25 @@ impl CameraRig {
         scalar_at(&self.lens, t).unwrap_or(DEFAULT_FOV)
     }
 
+    /// The depth of field at `t`: None without keys.
+    pub fn dof_at(&self, t: f64) -> Option<crate::eval::DofState> {
+        let times: Vec<f64> = self.dof.iter().map(|k| k.t).collect();
+        let (i, j, u) = around(&times, t)?;
+        let values: Vec<[f32; 3]> = self.dof.iter().map(|k| [k.focus_distance, k.focal_length, k.blur_size]).collect();
+        let [focus_distance, focal_length, blur_size] = point(&values, &times, i, j, u, self.dof[i].interp);
+        Some(crate::eval::DofState { focus_distance, focal_length, blur_size })
+    }
+
+    /// Keys the depth of field at `t` (the key there takes the value, else a new one).
+    pub fn set_dof(&mut self, t: f64, d: &crate::eval::DofState, interp: Interp) {
+        let key = DofKey { t, focus_distance: d.focus_distance, focal_length: d.focal_length, blur_size: d.blur_size, interp };
+        match key_at(&self.dof, |k| k.t, t) {
+            Some(i) => self.dof[i] = DofKey { interp: self.dof[i].interp, ..key },
+            None => self.dof.push(key),
+        }
+        self.normalize();
+    }
+
     /// The interpolation of a channel's key at `t`, or of the key before it.
     pub fn interp_at(&self, c: Channel, t: f64) -> Interp {
         let pick = |times: Vec<f64>, interps: Vec<Interp>| around(&times, t).map_or(Interp::Smooth, |(i, _, _)| interps[i]);
@@ -215,6 +258,7 @@ impl CameraRig {
             Channel::Location => pick(self.channel_times(c), self.location.iter().map(|k| k.interp).collect()),
             Channel::Rotation => pick(self.channel_times(c), self.rotation.iter().map(|k| k.interp).collect()),
             Channel::Lens => pick(self.channel_times(c), self.lens.iter().map(|k| k.interp).collect()),
+            Channel::Dof => pick(self.channel_times(c), self.dof.iter().map(|k| k.interp).collect()),
         }
     }
 
@@ -290,6 +334,9 @@ impl CameraRig {
         for k in self.lens.iter_mut().filter(|k| (k.t - from).abs() < 1e-3) {
             k.t = to;
         }
+        for k in self.dof.iter_mut().filter(|k| (k.t - from).abs() < 1e-3) {
+            k.t = to;
+        }
         self.normalize();
     }
 }
@@ -357,5 +404,21 @@ mod tests {
         assert!(close(u, [0.0, 1.0, 0.0]), "{u:?}");
         let rolled = up([0.0, 0.0, 90.0]);
         assert!(close(rolled, [-1.0, 0.0, 0.0]) || close(rolled, [1.0, 0.0, 0.0]), "{rolled:?}");
+    }
+
+    #[test]
+    fn depth_of_field_is_keyed_like_the_lens() {
+        let mut rig = CameraRig::default();
+        assert!(rig.dof_at(1.0).is_none());
+        let d = |f: f32| crate::eval::DofState { focus_distance: f, focal_length: 4.0, blur_size: 1.0 };
+        rig.set_dof(4.0, &d(40.0), Interp::Linear);
+        rig.set_dof(0.0, &d(20.0), Interp::Linear);
+        assert_eq!(rig.dof.iter().map(|k| k.t).collect::<Vec<_>>(), [0.0, 4.0]);
+        assert!((rig.dof_at(2.0).unwrap().focus_distance - 30.0).abs() < 1e-4);
+        assert_eq!(rig.channel_times(Channel::Dof), [0.0, 4.0]);
+        // The view's beat ignores it.
+        assert!(rig.view_times().is_empty());
+        rig.retime(4.0, 8.0);
+        assert_eq!(rig.dof[1].t, 8.0);
     }
 }

@@ -28,7 +28,10 @@ So thousands of soldiers are one instanced draw per mesh, each with an offset in
 
 ## Meshes
 
-All 3,210 models under `variantmeshes/_variantmodels` decode with rpfm_lib, no failures. Tally of LOD 0 blocks in the unit folders:
+All 3,210 models under `variantmeshes/_variantmodels` decode with rpfm_lib, no failures. Mods do worse: rpfm_lib (develop c4d6c8d)
+has no reader for material types 80 (`WeightedSkinDecal`), 81 (`WeightedSkinDecalDirtmap`) and 26 (`NonRenderable`), and fails the
+whole file. 80 and 81 have the default layout of 77 / 78; 26 blocks draw nothing. `wce_formats::rigid_model::decode` reads them
+(the block headers patched, the types restored); every editor reads models through it. Tally of LOD 0 blocks in the unit folders:
 
 | Material | Vertex format | Where | Needed |
 |---|---|---|---|

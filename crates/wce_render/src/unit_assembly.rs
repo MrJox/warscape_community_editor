@@ -9,10 +9,7 @@
 //! traced): `maskN` is the faction colour the mask's channel N takes, and a tint applies to the mask's first channel.
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::rigidmodel::RigidModel;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_formats::variant_mesh::{Alternative, NodePath, Slot, VariantMesh, VariantMeshFile, texture_array};
 use wce_vfs::normalize;
 
@@ -127,7 +124,7 @@ fn key(parent: u64, place: u64) -> u64 {
 /// An attachment point of a model.
 fn attachment_point(read: &Reader, model: &str, name: &str) -> Option<(u32, [f32; 12])> {
     let bytes = read(model)?;
-    let model = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).ok()?;
+    let model = wce_formats::rigid_model::decode(&bytes).ok()?;
     model.lods().first()?.mesh_blocks().iter().flat_map(|b| b.material().attachment_points()).find(|p| p.name() == name).map(|p| {
         let m = p.matrix();
         (*p.bone_id(), std::array::from_fn(|i| m[(i / 4, i % 4)]))
@@ -137,7 +134,7 @@ fn attachment_point(read: &Reader, model: &str, name: &str) -> Option<(u32, [f32
 /// The attachment points of a model (LOD 0), by name: what a slot's `attach_point` can name besides the weapon bones.
 pub fn attachment_points(read: &Reader, model: &str) -> Vec<String> {
     let Some(bytes) = read(&normalize(model)) else { return vec![] };
-    let Ok(model) = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())) else { return vec![] };
+    let Ok(model) = wce_formats::rigid_model::decode(&bytes) else { return vec![] };
     let mut names: Vec<String> = model
         .lods()
         .first()

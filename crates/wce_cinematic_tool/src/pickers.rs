@@ -153,9 +153,10 @@ pub fn slot_missing(slot: &str, own: Option<&[String]>) -> bool {
         && slot != AUTO_SLOT
         && !slot.starts_with(wce_cinematic::scene::FILE_SLOT)
         && own.is_some_and(|s| {
-            // A rider's list is his `RIDER_` slots alone.
-            let mounted = s.iter().all(|x| x.starts_with("RIDER_"));
-            !s.is_empty() && wce_cinematic::scene::resolve_slot(slot, s, mounted).is_empty()
+            // A rider's list is his riding slots alone (`RIDER_`, `VO_RIDER_`, `WAVERING_RIDER_`); a mount's has none of them.
+            let mounted = s.iter().all(|x| x.contains("RIDER_"));
+            let stance = wce_cinematic::scene::Stance { mounted, missile: false };
+            !s.is_empty() && wce_cinematic::scene::resolve_slot(slot, s, stance).is_empty()
         })
 }
 

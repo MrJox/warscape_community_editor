@@ -225,9 +225,8 @@ impl Tile {
 
     /// The larger of a grass model's x and z extents (LOD 0), in metres.
     fn grass_model_size(&self, path: &str) -> Option<f32> {
-        use rpfm_lib::files::rigidmodel::RigidModel;
         let bytes = self.files.as_deref()?.read(path).ok()?;
-        let model = RigidModel::decode(&mut Cursor::new(bytes), &Some(Default::default())).ok()?;
+        let model = wce_formats::rigid_model::decode(&bytes).ok()?;
         let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
         for block in model.lods().first()?.mesh_blocks() {
             for v in block.mesh().vertices() {

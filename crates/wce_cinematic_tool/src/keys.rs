@@ -3,7 +3,16 @@
 //! their interpolation and what a tooltip says of them.
 
 use wce_cinematic::camera::Channel;
-use wce_cinematic::scene::{Interp, Project, TrackContent};
+use wce_cinematic::scene::{Interp, Project, SECTION_LISTS, TrackContent};
+
+/// The row lanes' names, front row first.
+const ROW_NAMES: [&str; wce_cinematic::scene::MAX_ROWS] =
+    ["Row 1", "Row 2", "Row 3", "Row 4", "Row 5", "Row 6", "Row 7", "Row 8", "Row 9", "Row 10", "Row 11", "Row 12"];
+
+/// A list of a unit's that holds sections ([`SECTION_LISTS`]).
+pub fn is_sections(list: &str) -> bool {
+    SECTION_LISTS.contains(&list)
+}
 
 /// Which key: the track, the list in it, the index.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -17,8 +26,11 @@ pub struct KeyRef {
 pub fn lists(c: &TrackContent) -> Vec<(&'static str, &'static str)> {
     match c {
         TrackContent::Camera(_) => Channel::ALL.iter().map(|ch| (ch.list(), ch.name())).collect(),
-        TrackContent::Unit { .. } => {
-            vec![("path", "Movement"), ("actions", "Animation"), ("men", "Men"), ("visible", "Visible"), ("mount", "Mounted")]
+        TrackContent::Unit { rows, .. } => {
+            let mut v = vec![("path", "Movement"), ("actions", "Animation")];
+            v.extend((0..rows.len().min(ROW_NAMES.len())).filter_map(|r| Some((wce_cinematic::scene::row_list(r)?, ROW_NAMES[r]))));
+            v.extend([("weapon", "Weapon"), ("men", "Men"), ("visible", "Visible"), ("mount", "Mounted"), ("mount_actions", "Mount's")]);
+            v
         }
         TrackContent::Cuts { .. } => vec![("cuts", "Cuts")],
         TrackContent::Sound { .. } => vec![("events", "Sounds")],
@@ -35,7 +47,8 @@ pub fn list_times(c: &TrackContent, list: &str) -> Vec<f64> {
         (TrackContent::Camera(rig), l) => Channel::of_list(l).map(|ch| rig.channel_times(ch)).unwrap_or_default(),
         (TrackContent::Cuts { cuts }, _) => cuts.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { path, .. }, "path") => path.iter().map(|k| k.t).collect(),
-        (TrackContent::Unit { actions, .. }, "actions") => actions.iter().map(|k| k.t).collect(),
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => c.sections(l).map(|v| v.iter().map(|k| k.t).collect()).unwrap_or_default(),
+        (TrackContent::Unit { weapon, .. }, "weapon") => weapon.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { men, .. }, "men") => men.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { visible, .. }, "visible") => visible.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { mount, .. }, "mount") => mount.iter().map(|k| k.t).collect(),
@@ -58,7 +71,7 @@ pub fn key_times(c: &TrackContent) -> Vec<(&'static str, usize, f64)> {
 /// A key that lasts: (start, end) of an animation section, a subtitle line, an effect, a music cue (to its stop).
 pub fn key_span(c: &TrackContent, list: &str, i: usize, clip_end: f64) -> Option<(f64, f64)> {
     match (c, list) {
-        (TrackContent::Unit { actions, .. }, "actions") => actions.get(i).map(|a| (a.t, a.end())),
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => c.sections(l)?.get(i).map(|a| (a.t, a.end())),
         (TrackContent::Subtitles { lines }, _) => lines.get(i).map(|l| (l.t, l.end)),
         (TrackContent::Vfx { instances }, _) => instances.get(i).map(|v| (v.start, v.end)),
         (TrackContent::Music { cues }, _) => cues.get(i).map(|m| (m.t, m.stop.unwrap_or(clip_end))),
@@ -78,11 +91,17 @@ pub fn set_key_time(c: &mut TrackContent, list: &str, i: usize, t: f64) {
             Some(Channel::Location) => at(&mut rig.location, i, |k| k.t = t),
             Some(Channel::Rotation) => at(&mut rig.rotation, i, |k| k.t = t),
             Some(Channel::Lens) => at(&mut rig.lens, i, |k| k.t = t),
+            Some(Channel::Dof) => at(&mut rig.dof, i, |k| k.t = t),
             None => {}
         },
         (TrackContent::Cuts { cuts }, _) => at(cuts, i, |k| k.t = t),
         (TrackContent::Unit { path, .. }, "path") => at(path, i, |k| k.t = t),
-        (TrackContent::Unit { actions, .. }, "actions") => at(actions, i, |k| k.t = t),
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => {
+            if let Some(v) = c.sections_mut(l) {
+                at(v, i, |k| k.t = t);
+            }
+        }
+        (TrackContent::Unit { weapon, .. }, "weapon") => at(weapon, i, |k| k.t = t),
         (TrackContent::Unit { men, .. }, "men") => at(men, i, |k| k.t = t),
         (TrackContent::Unit { visible, .. }, "visible") => at(visible, i, |k| k.t = t),
         (TrackContent::Unit { mount, .. }, "mount") => at(mount, i, |k| k.t = t),
@@ -109,8 +128,8 @@ pub fn set_key_time(c: &mut TrackContent, list: &str, i: usize, t: f64) {
 /// The end of a key that lasts moves to `end` (at least `least` after its start).
 pub fn set_span_end(c: &mut TrackContent, list: &str, i: usize, end: f64, least: f64) {
     match (c, list) {
-        (TrackContent::Unit { actions, .. }, "actions") => {
-            if let Some(a) = actions.get_mut(i) {
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => {
+            if let Some(a) = c.sections_mut(l).and_then(|v| v.get_mut(i)) {
                 a.length = (end - a.t).max(least);
             }
         }
@@ -137,8 +156,8 @@ pub fn set_span_end(c: &mut TrackContent, list: &str, i: usize, end: f64, least:
 /// it plays at its end stays, so the part cut off its front adds to its offset (none before the animation's own start).
 pub fn set_span_start(c: &mut TrackContent, list: &str, i: usize, start: f64, least: f64) {
     match (c, list) {
-        (TrackContent::Unit { actions, .. }, "actions") => {
-            if let Some(a) = actions.get_mut(i) {
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => {
+            if let Some(a) = c.sections_mut(l).and_then(|v| v.get_mut(i)) {
                 let end = a.end();
                 let rate = if a.rate > 0.0 { f64::from(a.rate) } else { 1.0 };
                 // Not before the animation's start (offset 0).
@@ -180,11 +199,17 @@ pub fn remove_key(c: &mut TrackContent, list: &str, i: usize) {
             Some(Channel::Location) => rm(&mut rig.location, i),
             Some(Channel::Rotation) => rm(&mut rig.rotation, i),
             Some(Channel::Lens) => rm(&mut rig.lens, i),
+            Some(Channel::Dof) => rm(&mut rig.dof, i),
             None => {}
         },
         (TrackContent::Cuts { cuts }, _) => rm(cuts, i),
         (TrackContent::Unit { path, .. }, "path") => rm(path, i),
-        (TrackContent::Unit { actions, .. }, "actions") => rm(actions, i),
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => {
+            if let Some(v) = c.sections_mut(l) {
+                rm(v, i);
+            }
+        }
+        (TrackContent::Unit { weapon, .. }, "weapon") => rm(weapon, i),
         (TrackContent::Unit { men, .. }, "men") => rm(men, i),
         (TrackContent::Unit { visible, .. }, "visible") => rm(visible, i),
         (TrackContent::Unit { mount, .. }, "mount") => rm(mount, i),
@@ -206,6 +231,7 @@ pub fn key_interp(c: &TrackContent, list: &str, i: usize) -> Option<Interp> {
             Channel::Location => rig.location.get(i).map(|k| k.interp),
             Channel::Rotation => rig.rotation.get(i).map(|k| k.interp),
             Channel::Lens => rig.lens.get(i).map(|k| k.interp),
+            Channel::Dof => rig.dof.get(i).map(|k| k.interp),
         },
         (TrackContent::Unit { path, .. }, "path") => path.get(i).map(|k| k.interp),
         (TrackContent::Fade { keys } | TrackContent::Letterbox { keys }, _) => keys.get(i).map(|k| k.interp),
@@ -221,6 +247,7 @@ pub fn set_key_interp(c: &mut TrackContent, list: &str, i: usize, m: Interp) {
             Some(Channel::Location) => rig.location.get_mut(i).into_iter().for_each(|k| k.interp = m),
             Some(Channel::Rotation) => rig.rotation.get_mut(i).into_iter().for_each(|k| k.interp = m),
             Some(Channel::Lens) => rig.lens.get_mut(i).into_iter().for_each(|k| k.interp = m),
+            Some(Channel::Dof) => rig.dof.get_mut(i).into_iter().for_each(|k| k.interp = m),
             None => {}
         },
         (TrackContent::Unit { path, .. }, "path") => path.get_mut(i).into_iter().for_each(|k| k.interp = m),
@@ -260,6 +287,9 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
                 .lens
                 .get(i)
                 .map_or_else(String::new, |k| format!("Lens {:.0} mm ({:.1} degrees)", crate::inspect::focal_length(k.value), k.value)),
+            Some(Channel::Dof) => rig.dof.get(i).map_or_else(String::new, |k| {
+                format!("Depth of field: focus {:.1} m, sharp over {:.1} m, blur {:.2}", k.focus_distance, k.focal_length, k.blur_size)
+            }),
             None => String::new(),
         },
         (TrackContent::Cuts { cuts }, _) => cuts.get(i).map_or_else(String::new, |k| {
@@ -271,7 +301,7 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
             let abrupt = if k.no_transition { ", no transition" } else { "" };
             format!("Move to {:.1}, {:.1} ({gait}{abrupt})", k.position[0], k.position[1])
         }),
-        (TrackContent::Unit { actions, .. }, "actions") => actions.get(i).map_or_else(String::new, |a| {
+        (c @ TrackContent::Unit { .. }, l) if is_sections(l) => c.sections(l).and_then(|v| v.get(i)).map_or_else(String::new, |a| {
             let mut s = format!("{}: {:.2} s", slot_label(&a.slot), a.length);
             if a.looped {
                 s += ", looped";
@@ -285,6 +315,9 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
             s
         }),
         (TrackContent::Unit { men, .. }, "men") => men.get(i).map_or_else(String::new, |k| format!("{} men", k.men)),
+        (TrackContent::Unit { weapon, .. }, "weapon") => weapon.get(i).map_or_else(String::new, |k| {
+            if k.weapon.is_empty() { "Weapon: the unit's default".into() } else { format!("Weapon: {}", k.weapon) }
+        }),
         (TrackContent::Unit { visible, .. }, "visible") => {
             visible.get(i).map_or_else(String::new, |k| if k.visible { "Shown".into() } else { "Hidden".into() })
         }
@@ -327,7 +360,7 @@ mod tests {
     use wce_cinematic::scene::ActionKey;
 
     fn unit(actions: Vec<ActionKey>) -> TrackContent {
-        TrackContent::Unit { unit: 1, path: vec![], actions, men: vec![], visible: vec![], mount: vec![] }
+        TrackContent::unit(1, vec![], actions)
     }
 
     #[test]
@@ -346,8 +379,8 @@ mod tests {
     }
 
     #[test]
-    fn a_camera_has_three_lists() {
+    fn a_camera_has_four_lists() {
         let c = TrackContent::Camera(wce_cinematic::camera::CameraRig::default());
-        assert_eq!(lists(&c).iter().map(|l| l.0).collect::<Vec<_>>(), ["location", "rotation", "lens"]);
+        assert_eq!(lists(&c).iter().map(|l| l.0).collect::<Vec<_>>(), ["location", "rotation", "lens", "dof"]);
     }
 }

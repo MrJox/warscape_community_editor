@@ -1074,6 +1074,10 @@ pub struct Renderer {
     pub(crate) tonemap: ToneMap,
     pub(crate) depth_range: DepthRange,
 
+    /// This frame shows a view unrelated to the last one (`cut_view`): the exposure snaps and the read-backs (exposure points, depth
+    /// range) wait for this frame's data instead of using an earlier view's.
+    pub(crate) cut: bool,
+
     /// This frame's snowing intensities: the weather's, and with snow regions the snowy cells' (at least the weather's); the one the
     /// shaders have now (weather_shared.g_snowing_intensity).
     pub(crate) snow_weather: f32,
@@ -1284,6 +1288,7 @@ impl Renderer {
             wind: WindSim::default(),
             tonemap: ToneMap::new(dev),
             depth_range: DepthRange::default(),
+            cut: false,
             snow_weather: 0.0,
             snow_region: None,
             snow_bound: 0.0,
@@ -1836,6 +1841,10 @@ impl Renderer {
         }
 
         self.release_unused();
+        if self.cut {
+            // The last frame's depth range belongs to the other view; the cascades take the quality row's until this frame's is read.
+            self.depth_range.valid = false;
+        }
 
         self.grass.season.clone_from(&scene.vegetation_season);
         if !self.climate.eq_ignore_ascii_case(&scene.climate) {
@@ -2191,6 +2200,13 @@ impl Renderer {
         self.gpu_timer.end_frame();
         null_ps_srvs(&self.ctx, 16);
         self.ctx.set_render_targets(&[], None);
+        self.cut = false;
+    }
+
+    /// The next frame shows a view unrelated to the last one (a camera cut): its exposure settles at once, and its shadow cascades
+    /// don't fit an earlier view's depth range.
+    pub fn cut_view(&mut self) {
+        self.cut = true;
     }
 
     /// The particles (`gpu_timer`'s "particles"): the weather's precipitation (vfx1 of the WEATHER definition) and the placed effects

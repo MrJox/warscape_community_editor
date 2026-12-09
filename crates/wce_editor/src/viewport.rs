@@ -55,6 +55,10 @@ pub struct Viewport {
     /// The settings' camera options (the editor copies them in), and edge scrolling.
     pub camera_options: CameraOptions,
     pub edge_scroll: bool,
+
+    /// A tool holds the view as it set it (the cinematic preview following its camera keys): while the controls are idle, the
+    /// controller leaves it alone (no ground clearance, limits or smoothing moving it off the keyed view).
+    pub view_held: bool,
     obstacles: crate::camera_world::ObstacleProbe,
     target: RenderTarget,
     texture: Option<dear_imgui_rs::TextureId>,
@@ -171,6 +175,7 @@ impl Default for Viewport {
             mode: CameraMode::default(),
             camera_options: CameraOptions::default(),
             edge_scroll: false,
+            view_held: false,
             obstacles: Default::default(),
             target: RenderTarget::default(),
             texture: None,
@@ -424,6 +429,15 @@ impl Viewport {
 /// Runs the camera controller over the scene's ground and obstacles.
 pub fn update_camera(e: &mut Editor, input: &CameraInput) {
     let vp = &mut e.viewport;
+    let idle = input.dx == 0.0
+        && input.dy == 0.0
+        && input.wheel == 0.0
+        && !(input.rotate || input.pan || input.forward || input.back || input.left || input.right)
+        && !(input.turn_left || input.turn_right)
+        && input.edge == [0.0; 2];
+    if vp.view_held && idle {
+        return;
+    }
     let opts = vp.camera_options;
     let far = vp.controller_ref().lens().zfar;
     let mut world = crate::camera_world::ViewportWorld {

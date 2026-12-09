@@ -75,6 +75,9 @@ pub fn sample() -> Project {
             men: vec![MenKey { t: 0.0, men: 120 }],
             visible: vec![VisibleKey { t: 0.0, visible: true }],
             mount: vec![],
+            weapon: vec![],
+            mount_actions: vec![],
+            rows: vec![],
         },
     ));
     c.tracks.push(t(

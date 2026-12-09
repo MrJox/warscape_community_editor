@@ -473,8 +473,6 @@ impl Tile {
     /// A piece file's triangles in its model space (metres; the blocks' pivots applied, the projected decals left out), from its first
     /// LOD; cached. What an effect that emits from the piece's mesh spawns on.
     pub(super) fn piece_triangles(&mut self, file: &str) -> Option<EmitMesh> {
-        use rpfm_lib::files::Decodeable;
-        use rpfm_lib::files::rigidmodel::RigidModel;
         use rpfm_lib::files::rigidmodel::materials::MaterialType;
 
         if let Some(m) = self.collapses.piece_meshes.get(file) {
@@ -482,7 +480,7 @@ impl Tile {
         }
 
         let found = self.files.as_deref().and_then(|f| f.read(file).ok()).and_then(|bytes| {
-            let model = RigidModel::decode(&mut std::io::Cursor::new(bytes), &Some(Default::default())).ok()?;
+            let model = wce_formats::rigid_model::decode(&bytes).ok()?;
             let mut tris = vec![];
             for block in model.lods().first()?.mesh_blocks() {
                 let decal = matches!(

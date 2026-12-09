@@ -65,7 +65,44 @@ struct Row {
     depth: u8,
     /// Opens into a row per list.
     parent: bool,
+    /// Steps in from the left (a track in a group: one more than its depth).
+    indent: u8,
+    /// A group's head (no track): its key, colour and tracks.
+    group: Option<(String, [f32; 4], Vec<u32>)>,
 }
+
+/// The groups the timeline's tracks fall in, as the Scene panel shows the scene (user, 2026-12-09): the battle's own tracks, each
+/// army's units, the cameras, the effects.
+fn group_of(p: &Project, c: &TrackContent, faction_name: impl Fn(&str) -> String) -> (String, String, [f32; 4]) {
+    let grey = [0.8, 0.8, 0.85, 1.0];
+    match c {
+        TrackContent::Camera(_) | TrackContent::Cuts { .. } => ("cameras".into(), format!("{}  Cameras", icons::CAMERA), grey),
+        TrackContent::Vfx { .. } => ("effects".into(), format!("{}  Effects", icons::SPARKLES), grey),
+        TrackContent::Unit { unit, .. } => {
+            match p.units.iter().find(|u| u.id == *unit).and_then(|u| p.armies.get(u.army).map(|a| (u.army, a))) {
+                Some((i, a)) => {
+                    (format!("army{i}"), format!("{}  {}", icons::FLAG, faction_name(&a.faction)), crate::outliner::side_colour(a.alliance))
+                }
+                None => ("units".into(), format!("{}  Other units", icons::USERS), grey),
+            }
+        }
+        _ => ("battle".into(), format!("{}  Battle", icons::CLAPPERBOARD), grey),
+    }
+}
+
+/// The groups' order: the Scene panel's.
+fn group_rank(key: &str) -> (u8, usize) {
+    match key {
+        "battle" => (0, 0),
+        "cameras" => (2, 0),
+        "effects" => (3, 0),
+        "units" => (1, usize::MAX),
+        k => (1, k.trim_start_matches("army").parse().unwrap_or(0)),
+    }
+}
+
+/// The track rows' height at a zoom of 1 is the frame's; Alt+wheel or the Rows control makes them taller.
+const ROW_SCALE: (f32, f32) = (1.0, 4.0);
 
 /// The Timeline's own state.
 #[derive(Default)]
@@ -77,10 +114,14 @@ pub struct TimelineState {
     view: Option<(f64, f64)>,
     /// Tracks closed to one row.
     collapsed: HashSet<u32>,
+    /// Groups closed to their head.
+    closed_groups: HashSet<String>,
+    /// The rows' height over the frame's (0: 1).
+    row_scale: f32,
     /// The right-click menu: its row, the time clicked, the keys under the mouse.
     menu: Option<(usize, f64, Vec<KeyRef>)>,
     /// A section asked for at a time on a unit's track (the + or the menu): the animation picker's popup.
-    add_section: Option<(u32, f64)>,
+    add_section: Option<(u32, f64, &'static str)>,
     /// The lanes were hovered last frame (the Timeline's keys work then).
     pub hovered: bool,
 }
@@ -351,6 +392,15 @@ impl SceneUi {
         if gui::is_item_hovered() {
             gui::set_tooltip("The whole clip across the lanes  ·  Ctrl+wheel: zoom  ·  Shift+wheel or middle drag: pan");
         }
+        gui::same_line();
+        let mut scale = if self.tl.row_scale > 0.0 { self.tl.row_scale } else { 1.0 };
+        gui::set_next_item_width(80.0);
+        if gui::slider_float("##rowscale", &mut scale, ROW_SCALE.0, ROW_SCALE.1, "rows %.1fx") {
+            self.tl.row_scale = scale;
+        }
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The rows' height (Alt+wheel over the tracks)");
+        }
     }
 
     fn add_track_menu(&mut self, e: &mut Editor, p: &Project, clip: &Clip) {
@@ -362,7 +412,8 @@ impl SceneUi {
             add = Some(("Camera Cuts", None));
         }
         gui::separator();
-        for kind in ["Sound", "Music", "Subtitles", "Fade", "Letterbox", "Depth of field", "Weather", "VFX"] {
+        // Depth of field is a camera's channel (its Inspector), no longer a track of its own (user, 2026-12-09).
+        for kind in ["Sound", "Music", "Subtitles", "Fade", "Letterbox", "Weather", "VFX"] {
             if gui::selectable(kind, false, 0) {
                 add = Some((kind, None));
             }
@@ -395,27 +446,64 @@ impl SceneUi {
     }
 
     /// The rows of the clip's tracks.
-    fn rows(&self, clip: &Clip) -> Vec<Row> {
+    fn rows(&self, p: &Project, clip: &Clip) -> Vec<Row> {
         let mut rows = vec![];
+        let mut groups: Vec<(String, String, [f32; 4], Vec<&wce_cinematic::scene::Track>)> = vec![];
         for tr in &clip.tracks {
+            let (key, label, col) = group_of(p, &tr.content, |f| self.lists.faction_name(f));
+            match groups.iter_mut().find(|g| g.0 == key) {
+                Some(g) => g.3.push(tr),
+                None => groups.push((key, label, col, vec![tr])),
+            }
+        }
+        groups.sort_by_key(|g| group_rank(&g.0));
+        for (key, label, col, tracks) in groups {
+            let open = !self.tl.closed_groups.contains(&key);
+            rows.push(Row {
+                track: u32::MAX,
+                list: None,
+                label: format!("{label}  ({})", tracks.len()),
+                depth: 0,
+                parent: true,
+                indent: 0,
+                group: Some((key, col, tracks.iter().map(|t| t.id).collect())),
+            });
+            if open {
+                self.track_rows(&mut rows, &tracks);
+            }
+        }
+        rows
+    }
+
+    /// A group's tracks' rows.
+    fn track_rows(&self, rows: &mut Vec<Row>, tracks: &[&wce_cinematic::scene::Track]) {
+        let row = |track: u32, list: Option<&'static str>, label: String, depth: u8, parent: bool| Row {
+            track,
+            list,
+            label,
+            depth,
+            parent,
+            indent: depth + 1,
+            group: None,
+        };
+        for tr in tracks.iter().copied() {
             let lists = keys::lists(&tr.content);
             if lists.len() > 1 {
-                rows.push(Row { track: tr.id, list: None, label: tr.name.clone(), depth: 0, parent: true });
+                rows.push(row(tr.id, None, tr.name.clone(), 0, true));
                 if !self.tl.collapsed.contains(&tr.id) {
                     // A unit on foot has no Mounted row (unless it has keys there).
                     let rides = match &tr.content {
                         TrackContent::Unit { unit, mount, .. } => !mount.is_empty() || self.mountable.contains(unit),
                         _ => true,
                     };
-                    for (l, name) in lists.into_iter().filter(|(l, _)| *l != "mount" || rides) {
-                        rows.push(Row { track: tr.id, list: Some(l), label: name.to_owned(), depth: 1, parent: false });
+                    for (l, name) in lists.into_iter().filter(|(l, _)| !matches!(*l, "mount" | "mount_actions") || rides) {
+                        rows.push(row(tr.id, Some(l), name.to_owned(), 1, false));
                     }
                 }
             } else {
-                rows.push(Row { track: tr.id, list: Some(lists[0].0), label: tr.name.clone(), depth: 0, parent: false });
+                rows.push(row(tr.id, Some(lists[0].0), tr.name.clone(), 0, false));
             }
         }
-        rows
     }
 
     /// The track names and their buttons, the ruler, the lanes with their keys and sections, and what the mouse does there.
@@ -425,7 +513,8 @@ impl SceneUi {
         let (v0, v1) = self.tl.view.unwrap_or((0.0, len));
         let avail = gui::content_region_avail();
         let names_w = 230.0f32;
-        let row_h = gui::frame_height() + 4.0;
+        let scale = if self.tl.row_scale > 0.0 { self.tl.row_scale } else { 1.0 };
+        let row_h = (gui::frame_height() + 4.0) * scale;
         let origin = gui::cursor_screen_pos();
         let area_x = origin.x + names_w;
         // Room on the right for the tracks' scrollbar, so that the ruler and the lanes line up.
@@ -486,7 +575,7 @@ impl SceneUi {
         let tracks_h = (avail.y - ruler_h - 2.0).max(row_h);
         gui::begin_child("##tracks", v2(0.0, tracks_h), 0, gui::WINDOW_NO_SCROLL_WITH_MOUSE);
         let draw = gui::window_draw_list();
-        let rows = self.rows(clip);
+        let rows = self.rows(p, clip);
         let lanes_top = gui::cursor_screen_pos().y;
         let lanes_h = rows.len() as f32 * row_h;
 
@@ -528,13 +617,50 @@ impl SceneUi {
         let mut key_list: Option<(u32, &'static str)> = None;
         let lane_clip = |d: &gui::DrawList| d.push_clip_rect(v2(area_x, lanes_top), v2(area_x + area_w, lanes_top + lanes_h));
         for (r, row) in rows.iter().enumerate() {
-            let Some(track) = clip.tracks.iter().find(|t| t.id == row.track) else { continue };
             let y = lanes_top + r as f32 * row_h;
+            if let Some((key, col, members)) = &row.group {
+                // A group's head: opens and closes it; its lane shows its tracks' keys.
+                gui::push_id_int(r as i32 + 1);
+                gui::set_cursor_screen_pos(v2(origin.x, y + 1.0));
+                let open = !self.tl.closed_groups.contains(key);
+                if gui::invisible_button("##group", v2(names_w - 12.0, row_h - 4.0), 0) {
+                    if open {
+                        self.tl.closed_groups.insert(key.clone());
+                    } else {
+                        self.tl.closed_groups.remove(key);
+                    }
+                }
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(if open { "Click: close the group" } else { "Click: open the group" });
+                }
+                gui::pop_id();
+                let c = v2(origin.x + 7.0, y + row_h * 0.5);
+                let tc = gui::col32(190, 190, 200, 255);
+                if open {
+                    draw.triangle_filled(v2(c.x - 4.5, c.y - 2.5), v2(c.x + 4.5, c.y - 2.5), v2(c.x, c.y + 3.5), tc);
+                } else {
+                    draw.triangle_filled(v2(c.x - 2.5, c.y - 4.5), v2(c.x - 2.5, c.y + 4.5), v2(c.x + 3.5, c.y), tc);
+                }
+                let colour = gui::col32((col[0] * 255.0) as u8, (col[1] * 255.0) as u8, (col[2] * 255.0) as u8, 255);
+                draw.text(v2(origin.x + 18.0, y + (row_h - gui::text_line_height()) * 0.5), colour, &row.label);
+                draw.rect_filled(v2(area_x, y), v2(area_x + area_w, y + row_h - 2.0), gui::col32(44, 46, 54, 255), 2.0);
+                lane_clip(&draw);
+                let cy = y + row_h * 0.5;
+                for tr in clip.tracks.iter().filter(|t| members.contains(&t.id) && !t.muted) {
+                    for t in tr.content.times() {
+                        let x = to_x(t);
+                        draw.line(v2(x, cy - 4.0), v2(x, cy + 4.0), gui::col32(150, 150, 165, 200), 1.0);
+                    }
+                }
+                draw.pop_clip_rect();
+                continue;
+            }
+            let Some(track) = clip.tracks.iter().find(|t| t.id == row.track) else { continue };
             let selected = self.track == Some(track.id);
             let on = !track.muted;
             gui::push_id_int(r as i32 + 1);
             // The name column: open / close, on / off, the name, the + .
-            let x = origin.x + f32::from(row.depth) * 16.0;
+            let x = origin.x + f32::from(row.indent) * 16.0;
             gui::set_cursor_screen_pos(v2(x, y + 1.0));
             if row.parent {
                 let open = !self.tl.collapsed.contains(&track.id);
@@ -599,6 +725,48 @@ impl SceneUi {
                 if gui::menu_item(if track.muted { "Turn on" } else { "Turn off" }, None, false, true) {
                     let (id, cid) = (track.id, clip.id);
                     pending = Some(("mute track".into(), Box::new(move |p: &mut Project| for_track(p, cid, id, |t| t.muted = !t.muted))));
+                }
+                // Rows (user, 2026-12-09): a lane per row of the unit, front first; a row without sections plays the unit's.
+                if let TrackContent::Unit { unit, rows, .. } = &track.content {
+                    let ranks = self.durations.lock().map_or(0, |d| d.rows_of(*unit)).min(wce_cinematic::scene::MAX_ROWS);
+                    let split = rows.len();
+                    if gui::menu_item(&format!("{}  Split into rows", icons::SPLIT), None, false, ranks > split) {
+                        let (id, cid) = (track.id, clip.id);
+                        pending = Some((
+                            "split into rows".into(),
+                            Box::new(move |p: &mut Project| {
+                                for_track(p, cid, id, |t| {
+                                    if let TrackContent::Unit { rows, .. } = &mut t.content {
+                                        rows.resize(ranks.max(rows.len()), vec![]);
+                                    }
+                                })
+                            }),
+                        ));
+                    }
+                    if gui::is_item_hovered_allow_disabled() {
+                        gui::set_tooltip(&if ranks == 0 {
+                            "A lane for each row of the unit (once its men show in the viewport)".to_owned()
+                        } else {
+                            format!(
+                                "A lane for each of its {ranks} rows, front row first: a row's sections play instead of the unit's; a                                  matched combat made on a row lane pairs that row with the opponent's same row"
+                            )
+                        });
+                    }
+                    if gui::menu_item("Remove empty row lanes", None, false, rows.iter().any(Vec::is_empty)) {
+                        let (id, cid) = (track.id, clip.id);
+                        pending = Some((
+                            "remove empty rows".into(),
+                            Box::new(move |p: &mut Project| {
+                                for_track(p, cid, id, |t| {
+                                    if let TrackContent::Unit { rows, .. } = &mut t.content {
+                                        while rows.last().is_some_and(Vec::is_empty) {
+                                            rows.pop();
+                                        }
+                                    }
+                                })
+                            }),
+                        ));
+                    }
                 }
                 if gui::menu_item(&format!("{}  Delete track", icons::TRASH_2), None, false, true) {
                     let (id, cid) = (track.id, clip.id);
@@ -739,7 +907,7 @@ impl SceneUi {
                             }
                             None => {
                                 let x = to_x(t);
-                                let missing = matches!(&track.content, TrackContent::Unit { .. }) && list == "actions";
+                                let missing = matches!(&track.content, TrackContent::Unit { .. }) && keys::is_sections(list);
                                 let col = if sel {
                                     wce_editor::theme::u32(wce_editor::theme::palette().highlight)
                                 } else if missing {
@@ -791,10 +959,14 @@ impl SceneUi {
         };
         let under = if hovered { hit_at(mouse) } else { None };
         // Wheel: Ctrl zooms about the mouse, Shift pans (on the ruler too); alone over the tracks, it scrolls them.
-        if !ctrl && !shift && !ruler_hovered && io.MouseWheel != 0.0 && gui::is_window_hovered_with_children() {
+        let alt = io.KeyAlt;
+        if alt && io.MouseWheel != 0.0 && gui::is_window_hovered_with_children() {
+            self.tl.row_scale = (scale * 1.15f32.powf(io.MouseWheel)).clamp(ROW_SCALE.0, ROW_SCALE.1);
+        }
+        if !ctrl && !shift && !alt && !ruler_hovered && io.MouseWheel != 0.0 && gui::is_window_hovered_with_children() {
             gui::set_scroll_y((gui::scroll_y() - io.MouseWheel * row_h * 2.0).clamp(0.0, gui::scroll_max_y()));
         }
-        if (hovered || ruler_hovered) && io.MouseWheel != 0.0 {
+        if (hovered || ruler_hovered) && !alt && io.MouseWheel != 0.0 {
             let wheel = f64::from(io.MouseWheel);
             if ctrl {
                 let at = from_x(mouse.x);
@@ -959,7 +1131,7 @@ impl SceneUi {
                         self.key = None;
                     }
                     self.time = frames(from_x(mouse.x), fps).clamp(0.0, clip.length);
-                    if let Some(rw) = rows.get(row) {
+                    if let Some(rw) = rows.get(row).filter(|rw| rw.group.is_none()) {
                         self.track = Some(rw.track);
                         self.tl_set_list(rw.list);
                     }
@@ -985,8 +1157,8 @@ impl SceneUi {
             }
             gui::end_popup();
         }
-        if let Some((track, t)) = self.tl.add_section {
-            self.section_picker(e, p, clip, track, t);
+        if let Some((track, t, lane)) = self.tl.add_section {
+            self.section_picker(e, p, clip, track, t, lane);
         }
 
         gui::set_cursor_screen_pos(v2(origin.x, lanes_top + lanes_h + 4.0));
@@ -1063,12 +1235,12 @@ impl SceneUi {
         let (top, bot) = (y + 2.0, y + row_h - 4.0);
         let hi = wce_editor::theme::u32(wce_editor::theme::palette().highlight);
         let (name, k, natural) = match (&track.content, list) {
-            (TrackContent::Unit { unit, actions, .. }, "actions") => {
-                let a = &actions[i];
+            (c @ TrackContent::Unit { unit, .. }, l) if keys::is_sections(l) => {
+                let a = &c.sections(l).expect("a section lane")[i];
                 let su = p.unit(*unit);
-                let own = su.and_then(|u| self.slots.get(u.slots_key())).cloned();
+                let own = su.and_then(|u| self.lane_slots(u, l));
                 let missing = crate::pickers::slot_missing(&a.slot, own.as_deref().map(Vec::as_slice));
-                let natural = su.and_then(|u| self.anim_length(u, &a.slot));
+                let natural = su.and_then(|u| self.lane_anim_length(u, l, &a.slot));
                 let mut name = keys::slot_label(&a.slot);
                 if missing {
                     name = format!("{}  {name}: the unit hasn't it", icons::TRIANGLE_ALERT);
@@ -1164,31 +1336,28 @@ impl SceneUi {
             }
             // A section: loop, fit to its animation.
             if let [k] = under
-                && k.list == "actions"
-                && let Some(TrackContent::Unit { unit, actions, .. }) = clip.tracks.iter().find(|tr| tr.id == k.track).map(|tr| &tr.content)
-                && let Some(a) = actions.get(k.index)
+                && keys::is_sections(k.list)
+                && let Some(content @ TrackContent::Unit { unit, .. }) =
+                    clip.tracks.iter().find(|tr| tr.id == k.track).map(|tr| &tr.content)
+                && let Some(a) = content.sections(k.list).and_then(|v| v.get(k.index))
             {
                 let looped = a.looped;
                 if gui::menu_item(&format!("{}  Loop", icons::REPEAT), None, looped, true) {
                     let k = k.clone();
                     edit(e, "section loop", move |p| {
                         for_track(p, cid, k.track, |tr| {
-                            if let TrackContent::Unit { actions, .. } = &mut tr.content
-                                && let Some(a) = actions.get_mut(k.index)
-                            {
+                            if let Some(a) = tr.content.sections_mut(k.list).and_then(|v| v.get_mut(k.index)) {
                                 a.looped = !looped;
                             }
                         });
                     });
                 }
-                let natural = p.unit(*unit).and_then(|u| self.anim_length(u, &a.slot));
+                let natural = p.unit(*unit).and_then(|u| self.lane_anim_length(u, k.list, &a.slot));
                 if gui::menu_item("Fit to the animation's length", None, false, natural.is_some()) {
                     let (k, d, rate, offset) = (k.clone(), natural.unwrap_or(1.0), a.rate, a.offset);
                     edit(e, "section length", move |p| {
                         for_track(p, cid, k.track, |tr| {
-                            if let TrackContent::Unit { actions, .. } = &mut tr.content
-                                && let Some(a) = actions.get_mut(k.index)
-                            {
+                            if let Some(a) = tr.content.sections_mut(k.list).and_then(|v| v.get_mut(k.index)) {
                                 a.length = f64::from(((d - offset) / if rate > 0.0 { rate } else { 1.0 }).max(0.05));
                             }
                         });
@@ -1215,7 +1384,7 @@ impl SceneUi {
         let Some(row) = row else { return };
         let Some(track) = clip.tracks.iter().find(|tr| tr.id == row.track) else { return };
         let what = match (row.list, &track.content) {
-            (Some("actions"), _) => "Add an animation here...".to_owned(),
+            (Some(l), _) if keys::is_sections(l) => "Add an animation here...".to_owned(),
             (None, TrackContent::Camera(_)) => "Key the camera here (all channels)".to_owned(),
             (Some(_), _) | (None, _) => format!("Add a key here ({:.2} s)", t),
         };
@@ -1231,7 +1400,7 @@ impl SceneUi {
     }
 
     /// The animation picker for a new section of a unit's track at `t`.
-    fn section_picker(&mut self, e: &mut Editor, p: &Project, clip: &Clip, track: u32, t: f64) {
+    fn section_picker(&mut self, e: &mut Editor, p: &Project, clip: &Clip, track: u32, t: f64, lane: &'static str) {
         let Some(TrackContent::Unit { unit, .. }) = clip.tracks.iter().find(|tr| tr.id == track).map(|tr| &tr.content) else {
             self.tl.add_section = None;
             return;
@@ -1239,27 +1408,33 @@ impl SceneUi {
         let Some(su) = p.unit(*unit).cloned() else { return };
         gui::open_popup("##addsection");
         if gui::begin_popup("##addsection") {
-            gui::text(&format!("An animation for {} at {t:.2} s", su.name));
-            let own = self.slots.get(su.slots_key()).cloned();
+            let whose = match (lane, wce_cinematic::scene::list_row(lane)) {
+                ("mount_actions", _) => format!("{}'s mounts", su.name),
+                (_, Some(r)) => format!("{} row {}", su.name, r + 1),
+                _ => su.name.clone(),
+            };
+            gui::text(&format!("An animation for {whose} at {t:.2} s"));
+            let own = self.lane_slots(&su, lane);
             let items = crate::pickers::slot_items(own.as_deref().map(Vec::as_slice));
             if let Some(slot) = crate::pickers::picker(&mut self.filters, "newsection", "Pick an animation...", &items, 320.0) {
-                let length = self.section_length(&su, &slot);
+                let length = self.section_length(&su, lane, &slot);
                 let cid = clip.id;
                 edit(e, "add animation", |p| {
                     for_track(p, cid, track, |tr| {
-                        if let TrackContent::Unit { actions, .. } = &mut tr.content {
+                        if let Some(actions) = tr.content.sections_mut(lane) {
                             actions.push(ActionKey::new(t, &slot, length));
                         }
                     });
                 });
-                self.select_key_at(e, track, "actions", t);
+                self.select_key_at(e, track, lane, t);
                 self.tl.add_section = None;
                 gui::close_current_popup();
             }
-            if !self.matched_pairs_for(&su).is_empty() {
+            if lane != "mount_actions" && !self.matched_pairs_for(&su).is_empty() {
                 gui::separator();
                 if gui::selectable(&format!("{}  Matched combat with another unit...", icons::SWORDS), false, 0) {
                     self.matched.open = Some((track, t));
+                    self.matched.lane = lane;
                     self.tl.add_section = None;
                     gui::close_current_popup();
                 }
@@ -1282,11 +1457,11 @@ impl SceneUi {
         self.track = Some(track);
         self.tl_set_list(list);
         match (&tr.content, list) {
-            (TrackContent::Unit { .. }, Some("actions")) => {
-                self.tl.add_section = Some((track, self.time));
+            (TrackContent::Unit { .. }, Some(l)) if keys::is_sections(l) => {
+                self.tl.add_section = Some((track, self.time, l));
             }
             (TrackContent::Unit { .. }, None) => {
-                self.tl.add_section = Some((track, self.time));
+                self.tl.add_section = Some((track, self.time, "actions"));
             }
             _ => {
                 self.add_key_to(e, &p, &clip, track, list);
@@ -1399,7 +1574,10 @@ fn plus_tip(c: &TrackContent, list: Option<&str>) -> String {
         (TrackContent::Camera(_), Some("location")) => "Key its location at the playhead (it won't turn)".into(),
         (TrackContent::Camera(_), Some("rotation")) => "Key its rotation at the playhead (it won't move)".into(),
         (TrackContent::Camera(_), Some(_)) => "Key its lens at the playhead".into(),
-        (TrackContent::Unit { .. }, Some("actions") | None) => "Add an animation at the playhead".into(),
+        (TrackContent::Unit { .. }, Some("mount_actions")) => "Add an animation of the mounts at the playhead".into(),
+        (TrackContent::Unit { .. }, Some(l)) if keys::is_sections(l) => "Add an animation at the playhead".into(),
+        (TrackContent::Unit { .. }, None) => "Add an animation at the playhead".into(),
+        (TrackContent::Unit { .. }, Some("weapon")) => "A weapon key at the playhead".into(),
         (TrackContent::Unit { .. }, Some("path")) => "A movement key at the playhead (where the unit is then)".into(),
         (TrackContent::Unit { .. }, Some("men")) => "A men key at the playhead".into(),
         (TrackContent::Unit { .. }, Some(_)) => "A visibility key at the playhead".into(),

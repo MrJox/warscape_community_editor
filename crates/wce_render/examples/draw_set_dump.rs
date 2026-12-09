@@ -59,6 +59,7 @@ fn mesh(rng: &mut Rng, y: bool) -> GpuMesh {
         stride: 32,
         dirt: false,
         decal: false,
+        colour_mask: false,
         bone: -1,
         decal_rect: [0.0; 4],
         kind: Default::default(),

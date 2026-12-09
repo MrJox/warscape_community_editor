@@ -195,7 +195,7 @@ impl Renderer {
         self.cbs.set_f(
             "auto_exposure_buffer",
             "g_auto_exposure_dt",
-            &[if self.clock.frame == 0 || self.settings.settled_exposure { 1000.0 } else { dt }],
+            &[if self.clock.frame == 0 || self.settings.settled_exposure || self.cut { 1000.0 } else { dt }],
         );
         self.bind_post(&points, &self.states.s_clamp_point.clone());
         bind_srv(&self.ctx, &points, "g_prev_black_and_white_points_sampler", self.tonemap.points[prev].t.srv.as_ref());
@@ -217,8 +217,10 @@ impl Renderer {
             self.ctx.copy_resource(staging, tex);
         }
 
-        if self.clock.frame + 1 >= READBACK_RING as u64
-            && let Some(staging) = self.tonemap.staging[((self.clock.frame + 1) % READBACK_RING as u64) as usize].clone()
+        // On a cut the copy just made is read (waiting): the older ones are the other view's.
+        let back = if self.cut { 0 } else { 1 };
+        if (self.cut || self.clock.frame + 1 >= READBACK_RING as u64)
+            && let Some(staging) = self.tonemap.staging[((self.clock.frame + back) % READBACK_RING as u64) as usize].clone()
             && let Some(p) = map_read(&self.ctx, &staging, 0, true).and_then(|ms| ms.read::<[f32; 4]>())
         {
             self.tonemap.debug_points = p;
@@ -720,9 +722,11 @@ impl Renderer {
         if let (Some(staging), Some(src)) = (&self.depth_range.chain_staging[copy], &last) {
             self.ctx.copy_resource(staging, src);
         }
+        // On a cut (Renderer::cut_view) the copy just made is read, waiting: the others hold the last view's range.
+        let (read, wait) = if self.cut { (Some(copy), true) } else { (read, self.settings.deterministic) };
 
         let Some(src) = read.and_then(|r| self.depth_range.chain_staging[r].clone()) else { return };
-        let Some([lo, hi]) = map_read(&self.ctx, &src, 0, self.settings.deterministic).and_then(|ms| ms.read::<[f32; 2]>()) else {
+        let Some([lo, hi]) = map_read(&self.ctx, &src, 0, wait).and_then(|ms| ms.read::<[f32; 2]>()) else {
             return;
         };
         // Game units; the range is kept in scene units.

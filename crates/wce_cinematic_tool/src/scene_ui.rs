@@ -81,6 +81,8 @@ pub struct SceneUi {
     pub lists: std::sync::Arc<GameLists>,
     /// Each unit's animation slots (`main_units` key -> sorted), as the preview reads them: the action keys' choices.
     pub slots: std::collections::HashMap<String, std::sync::Arc<Vec<String>>>,
+    /// The weapons each unit's men have (fragment, missile), as they load: the Weapon keys' choices.
+    pub weapons: std::collections::HashMap<String, std::sync::Arc<Vec<(String, bool)>>>,
     /// The units' tables, once the preview has read them: the characters and command groups.
     pub catalog: Option<std::sync::Arc<wce_render::unit_catalog::UnitCatalog>>,
     /// The scene's units that ride (a land unit with a mount): the ones with a Mounted row.
@@ -410,9 +412,23 @@ impl SceneUi {
         self.durations.lock().ok()?.get(unit, slot)
     }
 
+    /// The slots a unit's lane can play: the mount's for its mounts' lane, else the men's.
+    pub fn lane_slots(&self, unit: &SceneUnit, lane: &str) -> Option<std::sync::Arc<Vec<String>>> {
+        if lane == "mount_actions" {
+            self.slots.get(&format!("{}{}", unit.slots_key(), crate::preview::MOUNT_SLOTS)).cloned()
+        } else {
+            self.slots.get(unit.slots_key()).cloned()
+        }
+    }
+
+    /// How long an animation of a unit's lane is (the mounts' lane: the mount's own clip).
+    pub fn lane_anim_length(&self, unit: &SceneUnit, lane: &str, slot: &str) -> Option<f32> {
+        self.durations.lock().ok()?.get_in(unit, lane, slot)
+    }
+
     /// A new section's length: its animation's, else two seconds.
-    pub fn section_length(&self, unit: &SceneUnit, slot: &str) -> f64 {
-        self.anim_length(unit, slot).map_or(2.0, f64::from).max(0.1)
+    pub fn section_length(&self, unit: &SceneUnit, lane: &str, slot: &str) -> f64 {
+        self.lane_anim_length(unit, lane, slot).map_or(2.0, f64::from).max(0.1)
     }
 
     /// A key at the playhead on a track's list (none: its first; a camera's own row: every channel), holding the value there. A
@@ -456,10 +472,26 @@ impl SceneUi {
                         Some("location") => rig.set_location(t, position, Interp::Smooth),
                         Some("rotation") => rig.set_rotation(t, rotation, Interp::Smooth),
                         Some("lens") => rig.set_fov(t, fov, Interp::Smooth),
+                        // The value there, else focused where it looks.
+                        Some("dof") => {
+                            let reach = rig
+                                .view_at(t, None)
+                                .map_or(30.0, |v| (0..3).map(|i| (v.target[i] - v.position[i]).powi(2)).sum::<f32>().sqrt());
+                            let d = rig.dof_at(t).unwrap_or(wce_cinematic::eval::DofState {
+                                focus_distance: reach,
+                                focal_length: (reach * 0.25).max(2.0),
+                                blur_size: 0.8,
+                            });
+                            rig.set_dof(t, &d, Interp::Smooth);
+                        }
                         _ => rig.set_view(t, position, rotation, fov, Interp::Smooth),
                     }
                 }
-                TrackContent::Unit { unit, path, men, visible, mount, .. } => match list {
+                TrackContent::Unit { unit, path, men, visible, mount, weapon, .. } => match list {
+                    Some("weapon") => {
+                        weapon.retain(|k| (k.t - t).abs() > 1e-6);
+                        weapon.push(WeaponKey { t, weapon: String::new() });
+                    }
                     Some("men") => men.push(MenKey { t, men: frame.units.iter().find(|s| s.unit == *unit).map_or(1, |s| s.men) }),
                     Some("visible") => visible.push(VisibleKey { t, visible: true }),
                     // A new key swaps: dismounts a unit riding there, mounts one on foot.
@@ -615,9 +647,16 @@ impl SceneUi {
                         changed |= interp_row(&mut c.interp);
                     }
                 }
+                Some(wce_cinematic::camera::Channel::Dof) => {
+                    if let Some(c) = rig.dof.get_mut(k.index) {
+                        time_row!(c.t);
+                        changed |= dof_rows(c);
+                        changed |= interp_row(&mut c.interp);
+                    }
+                }
                 None => {}
             },
-            TrackContent::Unit { unit, path, actions, men, visible, mount } => match k.list {
+            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows } => match k.list {
                 "path" => {
                     if let Some(c) = path.get_mut(k.index) {
                         time_row!(c.t);
@@ -646,11 +685,26 @@ impl SceneUi {
                         }
                     }
                 }
-                "actions" => {
-                    if let Some(c) = actions.get_mut(k.index) {
+                list if wce_cinematic::scene::SECTION_LISTS.contains(&list) => {
+                    let lane = match list {
+                        "actions" => Some(actions),
+                        "mount_actions" => Some(mount_actions),
+                        l => wce_cinematic::scene::list_row(l).and_then(|r| rows.get_mut(r)),
+                    };
+                    if let Some(c) = lane.and_then(|l| l.get_mut(k.index)) {
                         time_row!(c.t);
-                        gui::row("Animation");
-                        let own = p.unit(*unit).and_then(|u| self.slots.get(u.slots_key())).cloned();
+                        gui::row(if list == "mount_actions" { "Mount's" } else { "Animation" });
+                        // The mounts' lane: the mount's own slots.
+                        let own = p
+                            .unit(*unit)
+                            .and_then(|u| {
+                                if list == "mount_actions" {
+                                    self.slots.get(&format!("{}{}", u.slots_key(), crate::preview::MOUNT_SLOTS))
+                                } else {
+                                    self.slots.get(u.slots_key())
+                                }
+                            })
+                            .cloned();
                         if let Some(k) = picker(
                             &mut self.filters,
                             "slot",
@@ -688,7 +742,7 @@ impl SceneUi {
                             );
                         }
                         // How long it plays and how: the animation's own length beside it.
-                        let natural = p.unit(*unit).and_then(|u| self.anim_length(u, &c.slot));
+                        let natural = p.unit(*unit).and_then(|u| self.lane_anim_length(u, list, &c.slot));
                         let mut len = c.length as f32;
                         gui::row("Length");
                         gui::set_next_item_width(-60.0);
@@ -751,17 +805,21 @@ impl SceneUi {
                         if gui::is_item_hovered() {
                             gui::set_tooltip("Where the animation stands in the unit's frame: x and z (metres), a turn (degrees)");
                         }
-                        if self.is_paired(&clip, *unit, c.t) {
+                        if list != "mount_actions" && self.is_paired(&clip, *unit, list, c.t) {
                             gui::same_line();
                             if gui::small_button(&format!("{}##fitpair", icons::MAGNET)) {
-                                refit = Some((*unit, c.t));
+                                refit = Some((*unit, list, c.t));
                             }
                             if gui::is_item_hovered() {
                                 gui::set_tooltip("Lays this matched pair on where both men are when it starts, so they don't jump");
                             }
                         }
-                        if !self.lists.matched.is_empty() && gui::button(&format!("{}  Matched combat here...", icons::SWORDS)) {
+                        if list != "mount_actions"
+                            && !self.lists.matched.is_empty()
+                            && gui::button(&format!("{}  Matched combat here...", icons::SWORDS))
+                        {
                             self.matched.open = Some((track.id, c.t));
+                            self.matched.lane = list;
                         }
                         if gui::is_item_hovered() {
                             gui::set_tooltip("A pair of the game's matched clips for this unit and another, from this section's start");
@@ -776,6 +834,27 @@ impl SceneUi {
                         if gui::drag_int_range("##men", &mut m, 1.0, 0, 1000, "%d") {
                             c.men = m.max(0) as u32;
                             changed = true;
+                        }
+                    }
+                }
+                "weapon" => {
+                    if let Some(c) = weapon.get_mut(k.index) {
+                        time_row!(c.t);
+                        gui::row("Weapon");
+                        let own = p.unit(*unit).and_then(|u| self.weapons.get(u.slots_key())).cloned().unwrap_or_default();
+                        let mut names = vec!["The unit's default".to_owned()];
+                        names.extend(own.iter().map(|(f, missile)| format!("{} ({})", f, if *missile { "missile" } else { "melee" })));
+                        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                        let mut at = own.iter().position(|(f, _)| *f == c.weapon).map_or(0, |i| i as i32 + 1);
+                        if gui::combo("##weapon", &mut at, &refs) {
+                            c.weapon = if at == 0 { String::new() } else { own[at as usize - 1].0.clone() };
+                            changed = true;
+                        }
+                        if gui::is_item_hovered() {
+                            gui::set_tooltip(
+                                "The weapon in hand from here: a fragment of the unit's animations. The default is its missile weapon if it \
+                                 has one (bow out), else its melee one",
+                            );
                         }
                     }
                 }
@@ -915,9 +994,8 @@ impl SceneUi {
             TrackContent::DepthOfField { keys } => {
                 if let Some(c) = keys.get_mut(k.index) {
                     time_row!(c.t);
-                    changed |= float_row("Focus distance", &mut c.focus_distance, 0.5, "Metres");
-                    changed |= float_row("Focal length", &mut c.focal_length, 0.5, "mm");
-                    changed |= float_row("Blur", &mut c.blur_size, 0.05, "Blur size");
+                    gui::text_disabled("A scene's old track: cameras key their own (their Inspector, Depth of field)");
+                    changed |= dof_rows(c);
                     changed |= interp_row(&mut c.interp);
                 }
             }
@@ -979,8 +1057,8 @@ impl SceneUi {
             self.delete_keys(e);
             return;
         }
-        if let Some((unit, t)) = refit {
-            self.refit_matched(e, &clip, unit, t);
+        if let Some((unit, lane, t)) = refit {
+            self.refit_matched(e, &clip, unit, lane, t);
             return;
         }
         if changed {
@@ -1302,6 +1380,35 @@ fn float_row(label: &str, v: &mut f32, speed: f32, tip: &str) -> bool {
     r
 }
 
+/// A depth of field's rows: the game's `change_depth_of_field` values under the names of what they do in its shader
+/// (`hdr_to_screen` with ENABLE_DEPTH_OF_FIELD: blur = 1 - exp(-(depth - focus)^2 / range^2), mixed in by the blur amount;
+/// docs/re/renderer.md "Depth of field").
+pub(crate) fn dof_rows(c: &mut wce_cinematic::scene::DofKey) -> bool {
+    let mut changed = false;
+    gui::row("Focus distance");
+    gui::set_next_item_width(-1.0);
+    changed |= gui::drag_float("##dof_focus", &mut c.focus_distance, 0.25, 0.0, 500.0, "%.1f m");
+    if gui::is_item_hovered() {
+        gui::set_tooltip("How far from the camera it is sharp, metres (the game caps it at 500)");
+    }
+    gui::row("Sharp zone");
+    gui::set_next_item_width(-1.0);
+    changed |= gui::drag_float("##dof_range", &mut c.focal_length, 0.1, 0.1, 1000.0, "%.1f m");
+    if gui::is_item_hovered() {
+        gui::set_tooltip(
+            "Metres before and after the focus over which it blurs: small, a thin sharp slice; large, nearly all sharp (the game's \
+             focal_length value: a distance, not a lens)",
+        );
+    }
+    gui::row("Blur");
+    gui::set_next_item_width(-1.0);
+    changed |= gui::slider_float("##dof_blur", &mut c.blur_size, 0.0, 1.5, "%.2f");
+    if gui::is_item_hovered() {
+        gui::set_tooltip("How much of the blur is mixed in out of focus: 0 none, 1 all (above 1 the game's shader overshoots: halos)");
+    }
+    changed
+}
+
 fn interp_row(i: &mut Interp) -> bool {
     let mut k = match i {
         Interp::Step => 0,
@@ -1345,7 +1452,7 @@ pub fn add_track(p: &mut Project, clip: u32, kind: &str, unit: Option<u32>, envi
     let content = match kind {
         "Camera" => TrackContent::Camera(wce_cinematic::camera::CameraRig::default()),
         "Camera Cuts" => TrackContent::Cuts { cuts: vec![] },
-        "Unit" => TrackContent::Unit { unit: unit?, path: vec![], actions: vec![], men: vec![], visible: vec![], mount: vec![] },
+        "Unit" => TrackContent::unit(unit?, vec![], vec![]),
         "Sound" => TrackContent::Sound { events: vec![] },
         "Music" => TrackContent::Music { cues: vec![] },
         "Subtitles" => TrackContent::Subtitles { lines: vec![] },

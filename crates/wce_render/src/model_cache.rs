@@ -6,7 +6,6 @@
 //! D3D11 creates buffers and textures from any thread, so the whole job (read, decode, buffers, textures) runs in the worker.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Cursor;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 
@@ -14,7 +13,6 @@ use rayon::prelude::*;
 use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::rigidmodel::materials::{MaterialType, TextureType};
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_d3d11::*;
 use wce_foundation::jobs::{Handle, JobPool, io_pool};
 use wce_foundation::log::{self, LogLevel};
@@ -749,6 +747,14 @@ fn texture_candidates(model: &str, path: &str) -> Vec<String> {
         (!ext.eq_ignore_ascii_case("dds")).then(|| format!("{stem}.dds"))
     };
     let mut out: Vec<String> = dds(path).into_iter().collect();
+    // A path the Assembly Kit's exporter left absolute (`e:/.../assembly_kit/working_data/variantmeshes/...`: TDD's Rohan tunics' colour
+    // mask, Rohan helmet 3, the orcs' accessories and hair; the materials survey, 2026-12-09): the packs have the file below
+    // `working_data`. ASSUMPTION: the game finds it there too (not traced; the modders shipped the file at that path).
+    if let Some(at) = path.to_ascii_lowercase().find("/working_data/") {
+        let rest = &path[at + "/working_data/".len()..];
+        out.push(rest.to_owned());
+        out.extend(dds(rest));
+    }
     if let Some((dir, _)) = model.rsplit_once('/') {
         let local = format!("{dir}/{}", path.rsplit_once('/').map_or(path, |(_, n)| n));
         let local_dds = dds(&local);
@@ -1025,8 +1031,7 @@ impl ModelInner {
 
         let mut model = {
             wce_prof!("model.parse");
-            let extra = DecodeableExtraData::default();
-            RigidModel::decode(&mut Cursor::new(&bytes), &Some(extra)).map_err(|error| format!("rmv2: {error}"))?
+            wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
         };
 
         // A mesh that only exists as an animation (anim_pose.rs) is drawn in its first frame; one bone's blocks are drawn as stored, in the
@@ -1162,6 +1167,9 @@ impl ModelInner {
             (_, f @ (VertexFormat::Weighted | VertexFormat::Cinematic | VertexFormat::Static)) if skinned && weighted.is_some() => {
                 (weighted?.0, *f)
             }
+            // A default material on skinned vertices (`rohan_chainmail_skirt_long_over_scale`, 22 meshes in TDD; the materials survey,
+            // 2026-12-09): the weighted shaders, which read the same textures. ASSUMPTION: the game's choice for it isn't traced.
+            (MaterialType::DefaultMaterial, f @ (VertexFormat::Weighted | VertexFormat::Cinematic)) if skinned => (MeshKind::Weighted, *f),
             (MaterialType::DefaultMaterial | MaterialType::Dirtmap, VertexFormat::Static) if skinned => {
                 (if *mesh.material_type() == MaterialType::Dirtmap { MeshKind::Dirtmap } else { MeshKind::Standard }, VertexFormat::Static)
             }

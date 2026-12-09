@@ -12,9 +12,20 @@ are keyed at the playhead; one undo entry a drag), clicks and box select in the 
 this view, battle preview), the **Timeline** (clips, tracks, keys; a double-click adds a key; the Camera Cuts track says which camera
 is live when: the clip's shots), the **Layout** (the field from above), **Logic** (the battle's node graph). **Cameras** are objects
 (Camera tracks: drawn with the frame they see, moved and turned by the gizmo, an Inspector with the focal length, Look through it, Key
-this view into it, Cut to it here). A unit's animation keys offer its own animations (by family; red when it has not the one keyed). A
+this view into it, Cut to it here). A camera's **Depth of field** is one of its channels, keyed like its lens (Inspector > Depth of
+field, its own lane under the camera): focus distance and sharp zone in metres and the blur amount, the battle's
+`cam:change_depth_of_field` values; the live camera's applies, and a cut to a camera without one turns it off. The graphics options'
+`gfx_depth_of_field` 0 turns it off here as in the game (the Inspector says so). A scene's old Depth of field track moves onto its
+cameras when it opens. A unit's animation keys offer its own animations (by family; red when it has not the one keyed). A
 run of keys plays as one sequence, each animation blending into the next; a key may name a `.anim` of the packs (`file:`, a matched
-combat's clip) and place it (x, z, turn). Each man is one of 12 soldiers of his unit, picked by his place; a unit's command group
+combat's clip) and place it (x, z, turn). A unit's track has lanes: **Animations**; **Row 1..n** (track menu > Split into rows: a
+lane per rank of the unit, front first; a row's sections play instead of the unit's, and a matched combat made on a row lane pairs that
+row with the opponent's same row); **Weapon** (keys switching the weapon fragment: the unit starts with its missile weapon when it has
+one, so archers stand in `SHOOT_STAND`); for riders **Mount's** (the mount's own animations; empty: it follows the rider). A rider's
+weapon pose (`RIDER_CARRY_WEAPON`, the lance's charge) is laid over the riding clip whose legs it matches, the horse playing that
+clip. The Timeline groups its tracks as the Scene panel does (Battle, each army, Cameras, Effects; click a group to close it) and its
+rows grow taller with Alt+wheel or the *rows* slider. A keyed camera is held as keyed (no smoothing or limits pull it off; it may look
+straight up), and a cut resets the exposure and the shadows' depth range so the first frames of a shot don't flicker. Each man is one of 12 soldiers of his unit, picked by his place; a unit's command group
 (officers, standard bearers, musicians) stands before or behind it (*Command group*), and a unit can be one *Character* alone (an
 officer, standard bearer, musician or a general's uniform, on the unit's mount) in movies. File > Open scene file... opens a scene's
 `project.json` from anywhere. The scene lists (the Scene panel's, File > Open cinematic scene) show the projects folder's scenes and

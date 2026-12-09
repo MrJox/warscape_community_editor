@@ -30,7 +30,7 @@ impl AnimatedProp {
     pub fn load(read: &Reader, model: &str) -> Option<Self> {
         let path = clip_path(model)?;
         let head = Animation::decode(&read(&path)?, 1)?;
-        let set = AnimationSet { skeleton: head.skeleton.clone(), slots: Default::default() };
+        let set = AnimationSet { skeleton: head.skeleton.clone(), ..AnimationSet::default() };
         let rig = Rig::load(read, &set)?;
         let clip = rig.clip(read, &FragmentEntry { filename: path, ..FragmentEntry::default() })?;
         Some(Self { model: model.to_owned(), rig, clip: Arc::new(clip) })
