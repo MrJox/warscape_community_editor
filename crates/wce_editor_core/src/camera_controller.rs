@@ -474,7 +474,9 @@ impl CameraController for TotalWarCamera {
         self.eye = cam.eye;
         let (yaw, pitch) = heading_and_tilt(cam.target - cam.eye);
         self.yaw = yaw;
-        self.pitch = pitch.clamp(Self::MIN_PITCH, Self::MAX_PITCH);
+        // A view given is kept as given, up to straight up (a cinematic's camera on the ground looking up); the controls' own
+        // range is narrower.
+        self.pitch = pitch.clamp(Self::MIN_PITCH, -Self::MIN_PITCH);
         self.focus_dist = length(cam.target - cam.eye).max(1.0);
         self.snap();
     }

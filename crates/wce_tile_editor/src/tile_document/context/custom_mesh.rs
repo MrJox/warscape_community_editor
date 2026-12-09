@@ -103,9 +103,7 @@ fn byte4([x, y, z, w]: [f32; 4]) -> [u8; 4] {
 ///
 /// The model does not decode, or has no level with triangles.
 pub fn from_model(bytes: &[u8], albedo: String, id: u64, depth: f32) -> Result<CustomTerrainMesh, String> {
-    use rpfm_lib::files::{Decodeable, DecodeableExtraData};
-    let model = rpfm_lib::files::rigidmodel::RigidModel::decode(&mut std::io::Cursor::new(bytes), &Some(DecodeableExtraData::default()))
-        .map_err(|e| e.to_string())?;
+    let model = wce_formats::rigid_model::decode(bytes).map_err(|e| e.to_string())?;
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     let mut lods = vec![];
     for (k, lod) in model.lods().iter().enumerate() {

@@ -8,12 +8,9 @@
 //! oars row with their `models_oars` clips ([`ShipModel::part_at`]).
 
 use std::collections::HashMap;
-use std::io::Cursor;
 use std::sync::Arc;
 
-use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::rigidmodel::materials::MaterialType;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_formats::anim::Animation;
 use wce_formats::models_naval::{EfLine, ShipLogic};
 use wce_foundation::math::{Float3, Float4x4, cross, normalize, rotation_y, translation};
@@ -72,7 +69,7 @@ pub struct PartMeshes {
 pub fn part_meshes(read: &Reader, model: &str) -> PartMeshes {
     let solid = PartMeshes { solid: true, ..PartMeshes::default() };
     let Some(bytes) = read(model) else { return solid };
-    let Ok(m) = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())) else { return solid };
+    let Ok(m) = wce_formats::rigid_model::decode(&bytes) else { return solid };
     let mut out = PartMeshes::default();
     for block in m.lods().first().map(|l| l.mesh_blocks().as_slice()).unwrap_or_default() {
         match block.mesh().material_type() {

@@ -18,7 +18,6 @@ use std::path::Path;
 
 use rpfm_lib::files::bmd::common::{Matrix, Transform4x4};
 use rpfm_lib::files::cs2_parsed::{Cs2Parsed, Destruct, FileRef, Vfx};
-use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData, Encodeable};
 use rpfm_lib::games::pfh_file_type::PFHFileType;
 use wce_formats::anim_meta::{MetaEffect, meta_effects};
@@ -43,7 +42,7 @@ type Triangle = [[f32; 3]; 3];
 
 /// The triangles of a model's first level of detail.
 fn triangles(bytes: &[u8]) -> Vec<Triangle> {
-    let Ok(model) = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())) else { return vec![] };
+    let Ok(model) = wce_formats::rigid_model::decode(bytes) else { return vec![] };
     let mut out = vec![];
     for block in model.lods().first().into_iter().flat_map(|l| l.mesh_blocks()) {
         let pivot = block.material().v_pivot();

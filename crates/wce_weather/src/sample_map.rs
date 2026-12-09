@@ -6,12 +6,9 @@
 //! meshes' file bounds are in the building's frame (the renderer adds each mesh's pivot to its vertices).
 
 use std::collections::BTreeMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::rigidmodel::materials::MaterialType;
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_foundation::std_random::{Mt19937, shuffle};
 use wce_scene::render_scene::{DocumentId, LayerId, MeshInstance, Payload, RenderScene, SourceRef, Terrain};
@@ -51,9 +48,7 @@ const EMPTY_MAX: Float3 = Float3 { x: -1e30, y: -1e30, z: -1e30 };
 
 /// A piece is usable when the renderer can draw it (the version the model cache reads): standard meshes of the static vertex format in LOD 0. Its bounds are the file's mesh boxes.
 fn piece_info(files: &dyn Files, path: &str, errors: &mut Vec<String>) -> Option<PieceInfo> {
-    let model = files.read(path).and_then(|bytes| {
-        RigidModel::decode(&mut Cursor::new(&bytes), &Some(DecodeableExtraData::default())).map_err(|error| error.to_string())
-    });
+    let model = files.read(path).and_then(|bytes| wce_formats::rigid_model::decode(&bytes).map_err(|error| error.to_string()));
     let model = match model {
         // Nothing the game draws (versions 1 and 3): not a piece, not an error either.
         Ok(model) if wce_formats::rigid_model::placeholder_version(*model.version()) => return None,

@@ -10,7 +10,12 @@ layer, the movie viewer, the scene editor and its preview, both exports, the log
 UX pass on the Tile tool's model and Launch in game. Left: every in-game check, the items each step lists, and the Tile tool's other
 tools below (3 to 8).
 
-Status (2026-12-06, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes, the
+Status (2026-12-09, `fix/cinematic-feedback-2`): the tester's second round ("Tester feedback, round 2"): points 1, 4, 5 (gore), 6, 8 to
+12 built (see "What was built" there); 2 audited and its gaps fixed (unit materials, below); 7 redone (depth of field on the camera,
+the preview fix); 3 and 5's position errors wait for the tester's examples. Not committed; not checked in game; render checks: the
+scripted look at riders and archers, and the camera's depth of field on and off.
+
+Status before (2026-12-06, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes, the
 movement transitions, matched combat (the audit, the jumps fixed, riders and dogs), dismounting and the export remake (item 2) done.
 Next: the user tries MP4 and the ffmpeg download (no ffmpeg on the dev machine); the gate's first per-shot movie differed between
 runs once from its frame 135 (4.5 s; rendered pictures, not the encoder; identical in an earlier run): find the flaky render; cavalry weapons wait on the tester. In game: the
@@ -589,6 +594,81 @@ Decided for what is left:
    2 s, riding again from 4 s. Left: the unit's spacing on foot stays its cavalry spacing.
 5. **Cavalry weapons** (lance vs sword, cavalry matched combat): waiting on the tester for an example unit and what they saw.
    **open**
+
+## Tester feedback, round 2 (user, 2026-12-09)
+
+Branch `fix/cinematic-feedback-2`, from `fix/cinematic-feedback-1` (not merged into master yet). The twelve points, with what was found:
+
+1. **Cavalry: unarmed by default; a path without a slot key dismounts the rider at its start.** Found: a rider's weapon fragments have
+   no `RIDER_STAND`: their `RIDER_CARRY_WEAPON` (48 lines in vanilla and TDD, most under `.../additive/`) is a pose laid over the unarmed
+   riding clip. Measured on `lance_stand_pose.anim`: it is `horse_rider_stand.anim`'s first frame with the spine, arms and weapon bones
+   changed (hips and legs within 0.2 degrees). `lance_charge_pose.anim` (the lance's `RIDER_CHARGE`) is the gallop's first frame the
+   same way (legs within 0.3 degrees, 25 to 40 degrees off the stand's). So such a clip is **additive over the base clip whose lower
+   body it matches**, and the editor played it, or nothing, as a whole pose. The dismount: a path's start asks for `STAND_TO_WALK` (and
+   the turning starts); a rider has no `RIDER_` one and `rider_slots` fell back to the on-foot clip of his table's unarmed fragment.
+2. **Tints, decals, dirt maps not loaded on some units.** Needs the tester's unit keys (the materials work on the units checked so far).
+3. **Performance, export impossible.** Needs the tester's scene, machine (GPU, VRAM) and export settings.
+4. **Camera on the ground looking up; Game limits off bugs out; flicker on wild cuts.** Found: the viewport's Total War controller
+   clamps the pitch to 1.2 rad up (69 degrees) when it is given the keyed camera, and keeps its own ground limits every frame whatever
+   the scene's Game limits say, so the keyed view and the controller fight.
+5. **Matched combat: occasional position errors; flesh floating in kill animations.** Found: a prop with a clip of its own (the gore
+   pieces) is placed at the figure's origin less the clip's travel, without the segment's root (`Segment::root`, which a matched pair's
+   placement uses), so it stays where the pair was made.
+6. **Timeline: vertical zoom and groups.** Decided: the Outliner's grouping in the Timeline (collapsible), and a track-height zoom.
+7. **Depth of field on the camera.** First kept as its own track kind; then (user, 2026-12-09) "doesn't work" and moved onto the camera
+   like its lens (see "What was built").
+8. and 11. **Rows.** Decided: a unit's track gets a Rows setting (from its men and width); each row has its own animation lane under the
+   unit, an empty lane follows the unit's. Matched combat pairs row N with row N of the target unit.
+9. **Rider and mount apart; weapon types from the fragments; VO_RIDER slots.** Decided: riders take a Weapon key (the unit's weapon
+   fragments), their weapon layer applied on its own; a Mount lane under the unit follows the rider unless keyed. `VO_RIDER_*` were
+   left out of a rider's list (only `RIDER_` slots were offered).
+10. and 12. **Ranged units stand with their melee weapon.** Found: a missile fragment has no `STAND`: it has `SHOOT_STAND`,
+    `SHOOT_WALK_n`, `SHOOT_RUN_n`, their idles and transitions. Decided: a unit with a missile weapon starts in missile stance (its
+    generic slots resolve to the `SHOOT_` ones), and the Weapon key switches.
+
+Weapons by data (fragment names don't say: TDD has `dale_longbow_fragment`, `rom_horse_rider_galadhrim_bow`...): a fragment is a weapon
+when it holds `RIDER_CARRY_WEAPON`, a missile slot (`FIRE`, `SHOOT_STAND`, `RIDER_FIRE_*`) or, after the table's first, `STAND`. Missile
+when it holds a missile slot and no `ATTACK_1` / `RIDER_ATTACK_1`. Of 82 rider tables: 31 melee + missile, 23 melee, 13 none, 7 two melee
+(sword and lance), 4 two missile.
+
+### What was built (2026-12-09)
+
+- **Weapons** (`wce_render::unit_animation`): `AnimationSet::weapons` from the fragments, a chosen weapon ranks its fragment first in
+  the merge; the default is the missile weapon when there is one. Scene: a unit track's `weapon` keys (Weapon lane, a combo).
+- **Rider layers**: `RIDER_CARRY_WEAPON` and `/additive/` clips are `Layer`s, applied over the base clip with the nearest lower body
+  (`RIDER_STAND`, `RIDER_GALLOP`...); the carry pose stays on while he rides; the mount plays the layer's base (a charge gallops).
+- **Rider slots** (`scene::rider_slots`): a rider never falls back to on-foot clips (the dismount at a path's start); `STAND_TO_WALK`
+  and the turning starts have no rider clip; `VO_RIDER_*` are offered.
+- **Missile stance** (`scene::Stance`, `missile_slot`): STAND / WALK / RUN families resolve to `SHOOT_*` first.
+- **Mount lane** (`mount_actions`): the mount's own table's slots, its sections' lengths its own clips'; empty, it follows the rider.
+- **Row lanes** (`rows`, at most 12): the preview splits the men by rank and plays each rank's lane; matched combat on a row lane
+  (`MatchedUi::lane`) uses that row's place (`Durations::row_offset`) and writes both sides into the same row lane.
+- **Gore**: an animated prop follows the segment's root (`translation * rotation_y * translation`), so kill pieces stay with the pair.
+- **Camera**: `Viewport::view_held` (the controller leaves a keyed view alone while the input is idle), `set_camera` clamps pitch to
+  ±1.55 rad; `Renderer::cut_view` on a cut (another camera, or more than 25 m in a frame): the exposure snaps, the tone mapper and
+  the depth range read this frame's data, the cascades skip the last view's range.
+- **Timeline**: groups as in the Scene panel (Battle, armies, Cameras, Effects; a head row shows its tracks' keys), row height 1x to
+  4x (Alt+wheel, the *rows* slider).
+- **Depth of field** (point 7, user 2026-12-09): why testers saw none: the preview put a keyed depth of field only into the battle's
+  environment when that file read, so a scene without one (or a path that doesn't resolve) never blurred; it now goes into the scene's
+  own lighting then (`Preview::unlit`). The renderer also drops it with `gfx_depth_of_field` 0, as the game does: the Inspector says so.
+  Moved onto the camera: `CameraRig::dof` (`Channel::Dof`, a `dof` lane, `dof_at` / `set_dof`), the live camera's in `eval`; the
+  Inspector's Depth of field section (on/off, focus, *sharp zone* = the shader's `focal_length`, a distance in metres not a lens; blur
+  capped at 1.5, above 1 the shader overshoots); the battle export writes each shot's `cam:change_depth_of_field` (the value at the
+  cut, a change per key span, off at a cut to a camera without one); the view's step beat ignores it (`view_times`). An old Depth of
+  field track moves onto its clip's cameras on load (`Project::dof_onto_cameras`); Add track no longer offers it. Script command
+  `camera_dof`. Render check: `on` / `off` captures of a keyed camera differ as expected.
+- **Unit materials** (point 2, "without unit keys"): a survey of every VMD and rigid model in vanilla + TDD 1.2.0
+  (`wce_render` example `unit_materials_survey`) found decals, dirt maps and decal + dirt maps resolved for all but one missing file
+  (`british_horse_body_decal_diffuse.dds`). Fixed: rpfm_lib can't read `WeightedSkinDecal` (80), `WeightedSkinDecalDirtmap` (81) and
+  `NonRenderable` (26) blocks, so such a file failed whole (`winfried_head`, orc skins, ship flags, two gates): every editor now reads
+  models through `wce_formats::rigid_model::decode` (rpfm, else the blocks patched: 80/81 read as 77/78 and given their type back, 26
+  cut); Assembly Kit paths (`.../working_data/...`) in a model's textures fall back to the pack path after `working_data`
+  (**ASSUMPTION**: what the game does); a skinned `DefaultMaterial` mesh (22 TDD meshes) draws as Weighted (**ASSUMPTION**). TDD
+  data: 111 tinted Weighted meshes have no mask texture and 13 name a mask in no pack (the shader multiplies the tint by the mask);
+  the tint's mask channel (`.w` = 1) stays an ASSUMPTION.
+- Not done: support for the new lanes in the battle export (movie only: `support.rs` says Approximate); the tester's examples for
+  2, 3 and 5.
 
 ## Open questions and risks
 

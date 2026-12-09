@@ -70,6 +70,24 @@ fn decode_run(key: &str) -> Option<Vec<wce_cinematic::eval::RunClip>> {
 
 const RUN_KEY: &str = "RUN";
 
+/// Added to a unit's slots key for its mount's slots (the mounts' lane's choices).
+pub const MOUNT_SLOTS: &str = "#mount";
+
+/// Between the parts of a model key's slot: the men's slot or run, the weapon, the mounts' run.
+const KEY_PART: char = '\u{1d}';
+
+/// A model key's slot: the men's slot or run, the weapon in hand (empty: the default), the mounts' own run (empty: they follow).
+fn compose_key(slot: &str, weapon: &str, mount_run: &[wce_cinematic::eval::RunClip]) -> String {
+    let mount = if mount_run.is_empty() { String::new() } else { encode_run(mount_run) };
+    format!("{slot}{KEY_PART}{weapon}{KEY_PART}{mount}")
+}
+
+/// [`compose_key`]'s parts.
+fn split_key(key: &str) -> (&str, &str, &str) {
+    let mut parts = key.splitn(3, KEY_PART);
+    (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""))
+}
+
 /// Soldiers made per unit, slot: each man is one of them, by his place.
 const VARIATIONS: u64 = 12;
 /// Men of a command group or characters made per key: one man each.
@@ -128,12 +146,30 @@ pub struct Durations {
     known: HashMap<(String, String), Option<f32>>,
     motions: HashMap<(String, String), Option<wce_cinematic::path_motion::Motion>>,
     vfs: Option<Arc<wce_vfs::Vfs>>,
+    /// Each unit's rows' middles (metres along its facing from its middle, front row first), as the preview last stood them.
+    rows: HashMap<u32, Vec<f32>>,
+}
+
+/// How a loaded man holds himself: riding (unless `on_foot`) and his default weapon's kind.
+fn stance_of(m: &UnitModel, on_foot: bool) -> wce_cinematic::scene::Stance {
+    wce_cinematic::scene::Stance { mounted: m.mount.is_some() && !on_foot, missile: m.man.set.missile() }
 }
 
 /// Shared by the preview (which loads the men) and the Timeline (which asks).
 pub type SharedDurations = Arc<std::sync::Mutex<Durations>>;
 
 impl Durations {
+    /// Where a unit's row stands: its middle, metres along the unit's facing from the unit's middle. None before the preview showed
+    /// the unit, or past its last row.
+    pub fn row_offset(&self, unit: u32, row: usize) -> Option<f32> {
+        self.rows.get(&unit)?.get(row).copied()
+    }
+
+    /// A unit's rows (their middles), as many as it has.
+    pub fn rows_of(&self, unit: u32) -> usize {
+        self.rows.get(&unit).map_or(0, Vec::len)
+    }
+
     /// How long a unit's animation is (a slot, its family's first variant, or a `file:` clip), seconds. None while its men load, or
     /// when it hasn't it.
     pub fn get(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<f32> {
@@ -148,9 +184,26 @@ impl Durations {
         let played = if slot.starts_with(wce_cinematic::scene::FILE_SLOT) {
             Some(slot.to_owned())
         } else {
-            wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some()).first().map(|s| (*s).to_owned())
+            wce_cinematic::scene::resolve_slot(slot, &own, stance_of(m, false)).first().map(|s| (*s).to_owned())
         };
         let d = played.and_then(|s| m.slot_duration(&read, &s));
+        self.known.insert(key, d);
+        d
+    }
+
+    /// How long an animation of a unit's lane is: the mounts' (`mount_actions`: a slot of the mount's own table), else the men's.
+    pub fn get_in(&mut self, unit: &wce_cinematic::scene::SceneUnit, lane: &str, slot: &str) -> Option<f32> {
+        if lane != "mount_actions" {
+            return self.get(unit, slot);
+        }
+        let key = (format!("{}{MOUNT_SLOTS}", unit.slots_key()), slot.to_owned());
+        if let Some(d) = self.known.get(&key) {
+            return *d;
+        }
+        let vfs = self.vfs.clone()?;
+        let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
+        let read = |p: &str| vfs.read(p).ok();
+        let d = m.mount_slot_duration(&read, slot);
         self.known.insert(key, d);
         d
     }
@@ -165,7 +218,7 @@ impl Durations {
         let played = if slot.starts_with(wce_cinematic::scene::FILE_SLOT) {
             Some(slot.to_owned())
         } else {
-            wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some()).first().map(|s| (*s).to_owned())
+            wce_cinematic::scene::resolve_slot(slot, &own, stance_of(m, false)).first().map(|s| (*s).to_owned())
         };
         m.slot_root(&read, &played?, t)
     }
@@ -201,7 +254,7 @@ impl Durations {
         let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
         let read = |p: &str| vfs.read(p).ok();
         let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
-        let played = wce_cinematic::scene::resolve_slot(slot, &own, m.mount.is_some() && !on_foot).first().map(|s| (*s).to_owned());
+        let played = wce_cinematic::scene::resolve_slot(slot, &own, stance_of(m, on_foot)).first().map(|s| (*s).to_owned());
         let motion = played
             .and_then(|s| m.slot_motion(&read, &s, MOTION_SAMPLES))
             .map(|(duration, track, turn)| wce_cinematic::path_motion::Motion { duration, track, turn });
@@ -226,6 +279,8 @@ pub struct Preview {
     failed: HashSet<ModelKey>,
     /// The animation slots each unit's men have (`main_units` key -> sorted slots), as its soldiers load: the action keys' choices.
     pub slots: HashMap<String, Arc<Vec<String>>>,
+    /// The weapons each unit's men have (fragment, missile), as its soldiers load: the Weapon keys' choices.
+    pub weapons: HashMap<String, Arc<Vec<(String, bool)>>>,
     /// How long a unit's animations are, read as they are asked for (the Timeline's sections, a new section's length).
     pub durations: SharedDurations,
     layer: Option<(DocumentId, LayerId)>,
@@ -242,12 +297,18 @@ pub struct Preview {
     pub game_limits: bool,
     /// The keyed view last given to the viewport (while it follows the keys).
     applied: Option<wce_cinematic::eval::CameraState>,
+    /// The camera track that keyed view came from.
+    applied_from: Option<u32>,
+    /// The scene's lighting before the preview first lit it: what a battle without an environment (or with one that doesn't read) is
+    /// lit by, so a keyed depth of field still has an environment to go in (it was dropped there: testers, 2026-12-09).
+    unlit: Option<EnvironmentParams>,
     pub status: String,
 }
 
 impl Preview {
     /// Drops everything from the scene (another scene opened, the tool closes its document).
     pub fn clear(&mut self, e: &mut Editor) {
+        e.viewport.view_held = false;
         if let Some((_, layer)) = self.layer.take() {
             e.scene.remove_layer(layer);
         }
@@ -306,9 +367,18 @@ impl Preview {
                                 d.models.insert(k, m[0].clone());
                             }
                         }
-                        self.slots.entry(known).or_insert_with(|| {
-                            Arc::new(m[0].slots().into_iter().filter(|s| !mounted || s.starts_with("RIDER_")).map(str::to_owned).collect())
+                        // A rider's list: his riding slots (`RIDER_`, and his gestures and looks: `VO_RIDER_`, `WAVERING_RIDER_`).
+                        self.slots.entry(known.clone()).or_insert_with(|| {
+                            Arc::new(m[0].slots().into_iter().filter(|s| !mounted || s.contains("RIDER_")).map(str::to_owned).collect())
                         });
+                        if mounted {
+                            self.slots
+                                .entry(format!("{known}{MOUNT_SLOTS}"))
+                                .or_insert_with(|| Arc::new(m[0].mount_slots().into_iter().map(str::to_owned).collect()));
+                        }
+                        self.weapons
+                            .entry(known)
+                            .or_insert_with(|| Arc::new(m[0].weapons().iter().map(|w| (w.fragment.clone(), w.missile)).collect()));
                         self.models.insert(key, Arc::new(m));
                     }
                     Ok(_) => {
@@ -333,30 +403,32 @@ impl Preview {
             let count = if who == Who::Soldier { VARIATIONS } else { CHARACTER_VARIATIONS };
             let models: Result<Vec<UnitModel>, String> = (0..count)
                 .map(|v| {
+                    let v_index = v as usize;
                     let mut m = UnitModel::load_as(&read, &catalog, &k.0, &k.1, &who, seed.wrapping_add(v))?;
+                    let (slot, weapon, mount_run) = split_key(&k.2);
+                    if !weapon.is_empty() {
+                        m.set_weapon(&read, Some(weapon));
+                    }
                     if k.4 {
                         m.dismount(&read);
                     }
                     // The key's slot, or one of its family's variants a soldier (the men take the soldiers in turn: not in step); a slot
                     // the unit's animations don't have keeps its standing pose. A rider plays his own (`RIDER_`) slots; the horse follows.
                     let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
-                    let mounted = m.mount.is_some();
+                    let stance = stance_of(&m, false);
                     let pick = |slot: &str| -> String {
                         if slot.starts_with(wce_cinematic::scene::FILE_SLOT) {
                             return slot.to_owned();
                         }
-                        let variants = wce_cinematic::scene::resolve_slot(slot, &own, mounted);
+                        let variants = wce_cinematic::scene::resolve_slot(slot, &own, stance);
                         variants.get(v as usize % variants.len().max(1)).map_or_else(|| slot.to_owned(), |s| (*s).to_owned())
                     };
-                    if let Some(run) = decode_run(&k.2) {
-                        // A run of keys: one sequence, each clip for its key's time, blending from the one before.
-                        let clips: Vec<SequenceClip> = run
-                            .iter()
+                    let sequence = |run: &[wce_cinematic::eval::RunClip], pick: &dyn Fn(&str) -> String| -> Vec<SequenceClip> {
+                        run.iter()
                             .map(|c| SequenceClip {
                                 slot: pick(&c.slot),
                                 length: c.length as f32,
                                 root: c.place.map_or([0.0; 3], |[x, z, turn]| [x, z, turn.to_radians()]),
-                                // A clip of the packs (a matched combat's) moves as it was made; a slot's stays on the spot.
                                 travel: c.slot.starts_with(wce_cinematic::scene::FILE_SLOT),
                                 blend_in: RUN_BLEND,
                                 looped: c.looped,
@@ -364,11 +436,26 @@ impl Preview {
                                 rate: c.rate,
                                 locked: c.locked,
                             })
-                            .collect();
+                            .collect()
+                    };
+                    if let Some(run) = decode_run(slot) {
+                        // A run of keys: one sequence, each clip for its key's time, blending from the one before. A clip of the
+                        // packs (a matched combat's) moves as it was made; a slot's stays on the spot.
+                        let clips = sequence(&run, &pick);
                         let _ = m.play_sequence(&read, &clips);
-                    } else if k.2 != "STAND" {
-                        let s = pick(&k.2);
+                    } else if slot != "STAND" || !weapon.is_empty() || stance.missile {
+                        // Standing too when the weapon is told or out (an archer's `SHOOT_STAND`).
+                        let s = pick(slot);
                         let _ = m.play(&read, &s);
+                    }
+                    // The mounts' own lane: their slots as the mount's table has them.
+                    if let Some(run) = decode_run(mount_run) {
+                        let mount_own: Vec<String> = m.mount_slots().into_iter().map(str::to_owned).collect();
+                        let mount_pick = |slot: &str| -> String {
+                            let v = wce_cinematic::scene::slot_variants(slot, &mount_own);
+                            v.get(v_index % v.len().max(1)).map_or_else(|| slot.to_owned(), |s| (*s).to_owned())
+                        };
+                        let _ = m.play_mount_sequence(&read, &sequence(&run, &mount_pick));
                     }
                     Ok(m)
                 })
@@ -445,7 +532,9 @@ impl Preview {
             frame.dof.as_ref().map_or([0; 3], |d| [d.focus_distance, d.focal_length, d.blur_size].map(|v| (v * 100.0).round() as u32));
         let lit = (from.clone(), to.clone(), (blend * 1000.0).round() as u32, dof);
         if self.lit.as_ref() != Some(&lit) {
-            let a = self.environment(e, &from);
+            let a = self
+                .environment(e, &from)
+                .or_else(|| Some(self.unlit.get_or_insert_with(|| e.scene.environment.active.clone().unwrap_or_default()).clone()));
             let b = if to.is_empty() || to == from { None } else { self.environment(e, &to) };
             if let Some(a) = a {
                 let mut params = match b {
@@ -481,12 +570,44 @@ impl Preview {
                 let Some(u) = project.unit(s.unit) else { continue };
                 let Some(land) = catalog.land_units.get(&u.unit) else { continue };
                 let faction = project.armies.get(u.army).map_or(String::new(), |a| a.faction.clone());
-                // A run of action keys: one model playing the run (its key the run's clips), timed from the run's first key.
-                let slot = if s.run.is_empty() { s.slot.clone() } else { encode_run(&s.run) };
-                let mut groups: Vec<(String, Vec<[f32; 2]>)> = vec![];
+                // A run of action keys: one model playing the run (its key the run's clips), timed from the run's first key. The
+                // weapon in hand and the mounts' own run are in the key too.
+                let keyed = |slot: String| compose_key(&slot, &s.weapon, &s.mount_run);
+                let slot = keyed(if s.run.is_empty() { s.slot.clone() } else { encode_run(&s.run) });
+                let mount_t = (!s.mount_run.is_empty()).then(|| (frame.t - s.mount_start).max(0.0) as f32);
+                // Groups of men playing one model: (who, the key's slot, when it started, a run, their places).
+                let mut groups: Vec<(String, String, f64, bool, Vec<[f32; 2]>)> = vec![];
                 if u.character.is_empty() {
                     let ranks = ranks_for_width(s.men, u.width, land.spacing[0]);
-                    groups.push((String::new(), formation(s.men, ranks, land.spacing)));
+                    let places = formation(s.men, ranks, land.spacing);
+                    // The rows' middles (for matched combat by rows), front first.
+                    let rows_z: Vec<f32> = (0..ranks.clamp(1, s.men.max(1)))
+                        .map(|r| ((ranks.clamp(1, s.men.max(1)) - 1) as f32 * 0.5 - r as f32) * land.spacing[1])
+                        .collect();
+                    if let Ok(mut d) = self.durations.lock() {
+                        d.rows.insert(u.id, rows_z);
+                    }
+                    // A row playing a lane of its own: its men apart, on its run.
+                    let files = s.men.div_ceil(ranks.clamp(1, s.men.max(1))).max(1) as usize;
+                    let mut own = (String::new(), slot.clone(), s.slot_start, !s.run.is_empty(), vec![]);
+                    let mut by_row: Vec<(String, String, f64, bool, Vec<[f32; 2]>)> = vec![];
+                    for (k, at) in places.into_iter().enumerate() {
+                        let rank = (k / files) as u32;
+                        match s.rows.iter().find(|r| r.row == rank) {
+                            Some(r) => {
+                                let key = keyed(encode_run(&r.run));
+                                match by_row.iter_mut().find(|g| g.1 == key && g.2 == r.slot_start) {
+                                    Some(g) => g.4.push(at),
+                                    None => by_row.push((String::new(), key, r.slot_start, true, vec![at])),
+                                }
+                            }
+                            None => own.4.push(at),
+                        }
+                    }
+                    if !own.4.is_empty() {
+                        groups.push(own);
+                    }
+                    groups.extend(by_row);
                     // A man alone has none: he is a character, not a unit.
                     if u.command
                         && s.men > 1
@@ -498,20 +619,20 @@ impl Preview {
                         let places = command_places(men.len(), ranks.clamp(1, s.men.max(1)), land.spacing[1], g.front);
                         for (key, at) in men.into_iter().zip(places) {
                             let who = format!("{}{key}", wce_cinematic::scene::CHARACTER_PERSONALITY);
-                            match groups.iter_mut().find(|(w, _)| *w == who) {
-                                Some((_, list)) => list.push(at),
-                                None => groups.push((who, vec![at])),
+                            match groups.iter_mut().find(|g| g.0 == who) {
+                                Some(g) => g.4.push(at),
+                                None => groups.push((who, slot.clone(), s.slot_start, !s.run.is_empty(), vec![at])),
                             }
                         }
                     }
                 } else {
-                    groups.push((u.character.clone(), vec![[0.0, 0.0]]));
+                    groups.push((u.character.clone(), slot.clone(), s.slot_start, !s.run.is_empty(), vec![[0.0, 0.0]]));
                 }
 
                 let place = translation(Float3::new(s.position[0] / units, 0.0, s.position[1] / units)) * rotation_y(s.facing);
-                for (g, (who, at)) in groups.into_iter().enumerate() {
+                for (g, (who, slot, start, is_run, at)) in groups.into_iter().enumerate() {
                     let key: ModelKey = (u.unit.clone(), faction.clone(), slot.clone(), who.clone(), s.dismounted);
-                    let stand: ModelKey = (u.unit.clone(), faction.clone(), "STAND".into(), who, s.dismounted);
+                    let stand: ModelKey = (u.unit.clone(), faction.clone(), keyed("STAND".into()), who, s.dismounted);
                     let models = match self.models.get(&key).or_else(|| self.models.get(&stand)) {
                         Some(m) => m.clone(),
                         None => {
@@ -528,18 +649,20 @@ impl Preview {
                     // A moving slot's clips play by the ground covered (their own travel over their length), so feet don't slide; other
                     // slots by the time since they started.
                     let anim_t = match natural_speed(&models[0]) {
-                        Some(v) if used.2 == s.slot && s.speed > 0.05 => s.slot_distance / v,
-                        _ => (frame.t - s.slot_start).max(0.0) as f32,
+                        Some(v) if !is_run && split_key(&used.2).0 == s.slot && s.speed > 0.05 => s.slot_distance / v,
+                        _ => (frame.t - start).max(0.0) as f32,
                     };
-                    let offsets = if s.run.is_empty() { &LOOP_OFFSETS } else { &RUN_OFFSETS };
+                    let offsets = if is_run { &RUN_OFFSETS } else { &LOOP_OFFSETS };
                     let alone = at.len() == 1;
                     for (k, [x, z]) in at.into_iter().enumerate() {
                         // Each man one of the soldiers and a little out of step, by his place (a man alone: the first, in time).
                         let h = man_hash(u.seed.wrapping_add(g as u32 * 7919), k);
                         let variation = (h % models.len() as u64) as usize;
                         let offset = if alone { 0 } else { ((h >> 32) % offsets.len() as u64) as usize };
-                        let t = if s.run.is_empty() { anim_t + offsets[offset] } else { (anim_t - offsets[offset]).max(0.0) };
-                        let pose = poses.entry((used.clone(), variation, offset)).or_insert_with(|| models[variation].instances(t, true));
+                        let t = if is_run { (anim_t - offsets[offset]).max(0.0) } else { anim_t + offsets[offset] };
+                        let mt = mount_t.map(|m| (m - RUN_OFFSETS[offset]).max(0.0));
+                        let pose =
+                            poses.entry((used.clone(), variation, offset)).or_insert_with(|| models[variation].instances_with(t, mt, true));
                         let mut man = place * translation(Float3::new(x / units, 0.0, z / units)) * rotation_y(s.figure_turn);
                         if let Some(h) = ground {
                             man.m[1][3] = h(man.m[0][3] * units, man.m[2][3] * units) / units;
@@ -604,6 +727,8 @@ impl Preview {
             }
         }
 
+        // Following the keys, the viewport keeps the keyed view as given until the user flies it.
+        e.viewport.view_held = !self.free_camera && frame.camera.is_some();
         if !self.free_camera
             && let Some(c) = &frame.camera
         {
@@ -620,10 +745,22 @@ impl Preview {
             // Set when the keyed view changes (the playhead moved, a key was edited, another camera): in between the viewport is the
             // user's to fly, the piloted camera's view until it is keyed (K) or the playhead moves.
             if self.applied.as_ref() != Some(&c) {
+                // A cut (another camera, or a jump no keyed move makes in a frame): the renderer drops what it carried over from the
+                // last view (the exposure's adaptation, the shadows' depth range), which flickered for a few frames.
+                let cut = self.applied.as_ref().is_some_and(|a| {
+                    self.applied_from != frame.live_camera || {
+                        let d = [0, 1, 2].map(|i| a.position[i] - c.position[i]);
+                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > CUT_DISTANCE
+                    }
+                });
+                if cut && let Some(r) = e.renderer.as_mut() {
+                    r.cut_view();
+                }
                 let cam = camera_of(&c, units);
                 e.viewport.controller().set_camera(&cam);
                 e.viewport.controller().lens_mut().fov_y = cam.fov_y;
                 self.applied = Some(c);
+                self.applied_from = frame.live_camera;
             }
         } else {
             self.applied = None;
@@ -680,6 +817,9 @@ fn natural_speed(m: &UnitModel) -> Option<f32> {
     let metres = (x * x + z * z).sqrt() * m.scale;
     (length > 0.0 && metres > 0.1).then(|| metres / length)
 }
+
+/// Metres the keyed camera moves between two shown frames beyond which the view counts as a cut.
+const CUT_DISTANCE: f32 = 25.0;
 
 /// The renderer's camera for a keyed camera (metres to the scene's units, the FOV from degrees).
 pub fn camera_of(c: &wce_cinematic::eval::CameraState, units: f32) -> Camera {

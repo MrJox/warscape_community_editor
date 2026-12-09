@@ -10,10 +10,11 @@ license.workspace = true
 libz-sys = { version = "1", default-features = false, features = ["libc", "static"] }
 memchr = "2"
 rayon = "1"
+# Its rigid models, read through `rigid_model::decode` (the material types it refuses).
+rpfm_lib.workspace = true
 thiserror = "2"
 
 [dev-dependencies]
-rpfm_lib.workspace = true
 tempfile = "3"
 
 [lints]

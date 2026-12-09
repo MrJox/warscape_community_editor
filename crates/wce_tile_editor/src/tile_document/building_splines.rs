@@ -193,13 +193,11 @@ impl Tile {
             .map(|[x, z]| Footprint { x: (f64::from(x.0), f64::from(x.1)), z: (f64::from(z.0), f64::from(z.1)) })
             .filter(real);
         let from_files = || {
-            use rpfm_lib::files::Decodeable;
-            use rpfm_lib::files::rigidmodel::RigidModel;
             let files = files?;
             let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
             for path in self.preview_building(key, 0) {
                 let Ok(bytes) = files.read(&path) else { continue };
-                let Ok(model) = RigidModel::decode(&mut std::io::Cursor::new(bytes), &Some(Default::default())) else { continue };
+                let Ok(model) = wce_formats::rigid_model::decode(&bytes) else { continue };
                 for block in model.lods().first().map(|l| l.mesh_blocks().as_slice()).unwrap_or_default() {
                     for v in block.mesh().vertices() {
                         let p = v.position();

@@ -297,6 +297,8 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
     let mut sfx_count = 0;
     let mut bars = false;
     let mut skip_camera = None;
+    // Whether a shot before left the depth of field on (a camera without one then turns it off).
+    let mut dof_on = false;
 
     // The camera: shot by shot (the Camera Cuts; without cuts the first camera all along), each a cut to its camera at the shot's
     // start and its path baked into steps until the next cut.
@@ -318,6 +320,7 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
             rig.view_at(t, look).expect("a camera with a place")
         };
         actions.extend(camera_moves(rig, &view, ms(from), ms(to).min(length)));
+        actions.extend(camera_dof(rig, from, to.min(clip.length), &mut dof_on));
         let c = view(clip.length);
         skip_camera = Some((c.position, c.target));
     }
@@ -330,7 +333,7 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
         }
         match &track.content {
             TrackContent::Camera { .. } | TrackContent::Cuts { .. } => {}
-            TrackContent::Unit { unit, path, actions: slots, men, visible, mount } => {
+            TrackContent::Unit { unit, path, actions: slots, men, visible, mount, .. } => {
                 let Some(su) = project.unit(*unit) else { continue };
                 let su_var = format!("SU_{}", su.id);
                 let width = f(su.width);
@@ -526,8 +529,11 @@ fn cutscene_lua(project: &Project, clip: &Clip, player: usize, speeds: &crate::e
 
 /// How a camera moves on from its keys at `t` over all its channels: a jump where any channel steps, smooth where every one is.
 fn rig_interp(rig: &crate::camera::CameraRig, t: f64) -> Interp {
-    let interps: Vec<Interp> =
-        crate::camera::Channel::ALL.into_iter().filter(|c| !rig.channel_times(*c).is_empty()).map(|c| rig.interp_at(c, t)).collect();
+    let interps: Vec<Interp> = crate::camera::Channel::ALL
+        .into_iter()
+        .filter(|c| *c != crate::camera::Channel::Dof && !rig.channel_times(*c).is_empty())
+        .map(|c| rig.interp_at(c, t))
+        .collect();
     if interps.contains(&Interp::Step) {
         Interp::Step
     } else if interps.iter().all(|i| *i == Interp::Smooth) {
@@ -550,7 +556,7 @@ fn camera_moves(
         interp: Interp,
     }
     let mut actions: Vec<(u64, String)> = vec![];
-    let keys: Vec<Mark> = rig.times().into_iter().map(|t| Mark { t, interp: rig_interp(rig, t) }).collect();
+    let keys: Vec<Mark> = rig.view_times().into_iter().map(|t| Mark { t, interp: rig_interp(rig, t) }).collect();
     let times: Vec<f64> = keys.iter().map(|k| k.t).collect();
     let at = |t: f64| {
         let c = view(t);
@@ -605,6 +611,43 @@ fn camera_moves(
         actions.push((when, format!("cam:move_to({}, {}, {}, {MOVE_FLAG}, {})", v3(p), v3(tg), f(dur), f(fov))));
     }
     actions
+}
+
+/// A camera's depth of field over a shot (`from` to `to`, seconds): its value at the cut at once, then each key's change to the next
+/// over the time between them (`cam:change_depth_of_field`'s duration). A camera without one turns off what a shot before left on
+/// (blur 0: the frame as it is).
+fn camera_dof(rig: &crate::camera::CameraRig, from: f64, to: f64, on: &mut bool) -> Vec<(u64, String)> {
+    let call = |dur: f64, d: &crate::eval::DofState| {
+        format!("cam:change_depth_of_field({}, {}, {}, {})", f(dur as f32), f(d.focus_distance), f(d.focal_length), f(d.blur_size))
+    };
+    let mut out = vec![];
+    let Some(start) = rig.dof_at(from) else {
+        if std::mem::take(on) {
+            out.push((ms(from), call(0.0, &crate::eval::DofState { focus_distance: 0.0, focal_length: 1000.0, blur_size: 0.0 })));
+        }
+        return out;
+    };
+    *on = true;
+    out.push((ms(from), call(0.0, &start)));
+    for (k, key) in rig.dof.iter().enumerate() {
+        let Some(next) = rig.dof.get(k + 1) else { break };
+        if next.t <= from || key.t >= to {
+            continue;
+        }
+        let a = key.t.max(from);
+        let target =
+            crate::eval::DofState { focus_distance: next.focus_distance, focal_length: next.focal_length, blur_size: next.blur_size };
+        if key.interp == Interp::Step {
+            if next.t < to {
+                out.push((ms(next.t), call(0.0, &target)));
+            }
+        } else {
+            // Within the shot: the value at its end when the next key is past it.
+            let (b, end) = if next.t <= to { (next.t, target) } else { (to, rig.dof_at(to).unwrap_or(target)) };
+            out.push((ms(a), call(b - a, &end)));
+        }
+    }
+    out
 }
 
 fn v3(p: [f32; 3]) -> String {
@@ -665,5 +708,27 @@ mod tests {
         // Camera 1 until then, camera 2 after.
         assert!(moves.iter().filter(|(t, _)| *t < 4000).all(|(_, l)| l.contains("cam:move_to(v(0.00")), "{moves:#?}");
         assert!(moves.iter().filter(|(t, _)| *t >= 4000).all(|(_, l)| l.contains("cam:move_to(v(100.00")), "{moves:#?}");
+    }
+
+    #[test]
+    fn a_camera_keys_its_depth_of_field() {
+        let mut rig = CameraRig::default();
+        let d = |f: f32| crate::eval::DofState { focus_distance: f, focal_length: 5.0, blur_size: 0.8 };
+        rig.set_dof(2.0, &d(20.0), Interp::Linear);
+        rig.set_dof(6.0, &d(60.0), Interp::Linear);
+        let mut on = false;
+        let calls = camera_dof(&rig, 0.0, 10.0, &mut on);
+        assert!(on);
+        assert_eq!(calls[0], (0, "cam:change_depth_of_field(0.00, 20.00, 5.00, 0.80)".to_owned()), "{calls:#?}");
+        assert_eq!(calls[1], (2000, "cam:change_depth_of_field(4.00, 60.00, 5.00, 0.80)".to_owned()), "{calls:#?}");
+        // A shot cut in the middle of the change goes on from where it is.
+        let mut on = false;
+        let calls = camera_dof(&rig, 4.0, 10.0, &mut on);
+        assert_eq!(calls[0], (4000, "cam:change_depth_of_field(0.00, 40.00, 5.00, 0.80)".to_owned()), "{calls:#?}");
+        assert_eq!(calls[1], (4000, "cam:change_depth_of_field(2.00, 60.00, 5.00, 0.80)".to_owned()), "{calls:#?}");
+        // A camera without one turns off the one before.
+        let calls = camera_dof(&CameraRig::default(), 10.0, 12.0, &mut on);
+        assert_eq!(calls, vec![(10000, "cam:change_depth_of_field(0.00, 0.00, 1000.00, 0.00)".to_owned())]);
+        assert!(!on);
     }
 }

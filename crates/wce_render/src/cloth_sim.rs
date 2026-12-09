@@ -5,11 +5,7 @@
 //!
 //! [`ClothRig`] is what the file says (loaded once, shared); [`ClothSim`] is one sail model's state.
 
-use std::io::Cursor;
-
-use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::rigidmodel::materials::{MaterialType, TextureType};
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 
 type V3 = [f32; 3];
 
@@ -213,7 +209,7 @@ impl ClothRig {
 
     /// A model's cloth, if it has any (`None` without a `WeightedCloth` mesh paired with its `sim_` block).
     pub fn load(bytes: Vec<u8>) -> Option<Self> {
-        let model = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).ok()?;
+        let model = wce_formats::rigid_model::decode(&bytes).ok()?;
         let blocks = model.lods().first()?.mesh_blocks();
         let name = |k: usize| blocks[k].material().name().to_owned();
 

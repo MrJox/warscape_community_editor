@@ -1900,6 +1900,41 @@ impl Tool for CinematicTool {
             }
             queue(e, Pending::CameraKey([v[0], v[1], v[2]], [v[3], v[4], v[5]], v[6]))
         });
+        c.add(
+            "camera_dof",
+            "camera_dof <focus m> <sharp zone m> <blur> | off",
+            "Keys the depth of field of the current clip's first camera at the playhead (off: removes its keys)",
+            |e, a| {
+                let v: Vec<f32> = a.iter().filter_map(|x| x.parse().ok()).collect();
+                let off = a.first().is_some_and(|x| x == "off");
+                if !off && v.len() != 3 {
+                    return CommandResult::fail("usage: camera_dof focus range blur | off");
+                }
+                let r = e.with_tool::<CinematicTool, _>(|t, e| {
+                    let p = scene_doc(e).map(|d| d.project().clone())?;
+                    let clip = t.scene.current_clip(&p)?;
+                    let track = clip.tracks.iter().find(|tr| matches!(tr.content, TrackContent::Camera(_)))?.id;
+                    let (id, at) = (clip.id, t.scene.time);
+                    edit(e, "camera depth of field", |p| {
+                        for_track(p, id, track, |tr| {
+                            if let TrackContent::Camera(rig) = &mut tr.content {
+                                if off {
+                                    rig.dof.clear();
+                                } else {
+                                    let d = wce_cinematic::eval::DofState { focus_distance: v[0], focal_length: v[1], blur_size: v[2] };
+                                    rig.set_dof(at, &d, Interp::Smooth);
+                                }
+                            }
+                        });
+                    });
+                    Some(())
+                });
+                match r {
+                    Some(Some(())) => CommandResult::success("camera depth of field keyed"),
+                    _ => CommandResult::fail("no scene, clip or camera"),
+                }
+            },
+        );
         c.add("clip_blur", "clip_blur 0|1", "Motion blur in the current clip's movie", |e, a| {
             let on = a.first().is_none_or(|x| x != "0");
             let r = e.with_tool::<CinematicTool, _>(|t, e| {
@@ -2285,6 +2320,7 @@ impl Tool for CinematicTool {
                 self.preview.update(e, doc, &p, &frame, heights.as_ref().map(|h| h as &dyn Fn(f32, f32) -> f32));
                 if self.scene.slots.len() != self.preview.slots.len() {
                     self.scene.slots = self.preview.slots.clone();
+                    self.scene.weapons = self.preview.weapons.clone();
                 }
                 if self.scene.catalog.is_none()
                     && let Some(c) = self.preview.catalog()

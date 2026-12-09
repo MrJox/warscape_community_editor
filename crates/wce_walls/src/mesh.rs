@@ -4,12 +4,10 @@
 //! as chords), the new vertices interpolated from the old; then positions are warped, normals, tangents and bitangents turned, the boxes
 //! recomputed. The pivot, UVs and materials are kept.
 
-use std::io::Cursor;
-
 use nalgebra::{Matrix3, Vector2, Vector3, Vector4};
+use rpfm_lib::files::Encodeable;
 use rpfm_lib::files::rigidmodel::vertices::Vertex;
 use rpfm_lib::files::rigidmodel::{Mesh, RigidModel};
-use rpfm_lib::files::{Decodeable, DecodeableExtraData, Encodeable};
 
 use crate::warp::{Cuts, Warp, turn3};
 
@@ -747,7 +745,7 @@ pub fn warp_collapse(mesh_bytes: &[u8], anim_bytes: &[u8], warp: &dyn Warp, cuts
 }
 
 fn decode(bytes: &[u8]) -> Result<RigidModel, String> {
-    RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).map_err(|e| format!("rmv2: {e}"))
+    wce_formats::rigid_model::decode(bytes).map_err(|e| format!("rmv2: {e}"))
 }
 
 fn encode(model: &mut RigidModel) -> Result<Vec<u8>, String> {

@@ -10,10 +10,7 @@
 //! drawn here from float vertices: position, uv, normal, tangent, bitangent, colour (the wind's weights, `uk_1`'s bytes).
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::rigidmodel::RigidModel;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_foundation::wce_prof;
 use wce_scene::render_scene::{BannerCloth, RenderScene};
 
@@ -58,7 +55,7 @@ pub(crate) struct ClothGpu {
 
 /// A `TextureComboVertexWind` model's first mesh as float vertices and its indices.
 fn read_cloth(bytes: &[u8]) -> Option<(Vec<f32>, Vec<u32>)> {
-    let model = RigidModel::decode(&mut Cursor::new(bytes), &Some(DecodeableExtraData::default())).ok()?;
+    let model = wce_formats::rigid_model::decode(bytes).ok()?;
     let block = model.lods().first()?.mesh_blocks().first()?;
     let mesh = block.mesh();
     let unit = |v: f32| v * 0.5 + 0.5;

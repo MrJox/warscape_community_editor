@@ -269,7 +269,7 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
             "The whole unit plays it from the playhead, as long as the animation is (a section on its Animation row); in a battle only \
              a taunt plays",
         ) {
-            let length = ui.section_length(&q.units[ix], &slot);
+            let length = ui.section_length(&q.units[ix], "actions", &slot);
             let tid = track.or_else(|| add_track(q, c.id, "Unit", Some(id), ""));
             if let Some(tid) = tid {
                 for_track(q, c.id, tid, |tr| {
@@ -532,7 +532,7 @@ pub fn fov_of_focal_length(mm: f32) -> f32 {
 
 /// A camera: its name, its look-at, its lens and where it is at the playhead (an edit keys only the channel it changes: moving it
 /// never turns it), whether it is live, and what to do with it.
-fn camera(_e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: &mut Project, track: u32) {
+fn camera(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: &mut Project, track: u32) {
     use wce_cinematic::camera::LookAt;
     let t = ui.time;
     let Some(clip) = q.clips.iter().find(|c| c.tracks.iter().any(|tr| tr.id == track)).cloned() else { return };
@@ -545,7 +545,17 @@ fn camera(_e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, 
     r.note("name", c);
     let TrackContent::Camera(rig) = &mut tr.content else { return };
     r.ins.text("live", "Shown", if live { "Live at the playhead" } else { "Not live at the playhead: cut to it to show it" });
-    r.ins.text("keys", "Keys", &format!("{} location, {} rotation, {} lens", rig.location.len(), rig.rotation.len(), rig.lens.len()));
+    r.ins.text(
+        "keys",
+        "Keys",
+        &format!(
+            "{} location, {} rotation, {} lens, {} depth of field",
+            rig.location.len(),
+            rig.rotation.len(),
+            rig.lens.len(),
+            rig.dof.len()
+        ),
+    );
     // What it looks at: its own rotation, a point, or a unit.
     let mut names = vec!["Nothing (its rotation keys)".to_owned(), "A point".to_owned()];
     names.extend(units.iter().map(|(_, n)| format!("Unit: {n}")));
@@ -604,6 +614,51 @@ fn camera(_e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, 
     }
     if c_rot {
         rig.set_rotation(t, [rot[0], rot[1], now.rotation[2]], Interp::Smooth);
+    }
+
+    // Depth of field (user, 2026-12-09: on the camera, as its lens): the game's change_depth_of_field values, keyed at the playhead.
+    r.ins.section("Depth of field");
+    let reach = (0..3).map(|i| (now.target[i] - now.position[i]).powi(2)).sum::<f32>().sqrt();
+    let mut on = !rig.dof.is_empty();
+    r.ins.hint("Blur what is nearer or further than the focus (the battle's cam:change_depth_of_field); off: no keys, no blur");
+    let c_on = r.ins.edit_bool("dof_on", "Depth of field", &mut on);
+    r.note("dof_on", c_on);
+    if c_on {
+        if on {
+            // Focused where it looks (its look-at), a few metres sharp each side, most of the blur.
+            let focus = if aimed { reach } else { 30.0 };
+            let d = wce_cinematic::eval::DofState { focus_distance: focus, focal_length: (focus * 0.25).max(2.0), blur_size: 0.8 };
+            rig.set_dof(t, &d, Interp::Smooth);
+        } else {
+            rig.dof.clear();
+        }
+    }
+    if on && e.renderer.as_ref().is_some_and(|r| !r.settings.depth_of_field) {
+        r.ins.text("dof_off", "", "The graphics options have depth of field off (gfx_depth_of_field 0): no blur here, nor in the game");
+    }
+    if let Some(mut d) = rig.dof_at(t) {
+        r.ins.hint("How far from the camera it is sharp, metres (the game caps it at 500)");
+        let c1 = r.ins.edit_float("dof_focus", "Focus distance", &mut d.focus_distance, 0.25, 0.0, 500.0);
+        r.note("dof_focus", c1);
+        r.ins.hint("Metres before and after the focus over which it blurs: small, a thin sharp slice; large, nearly all sharp");
+        let c2 = r.ins.edit_float("dof_range", "Sharp zone", &mut d.focal_length, 0.1, 0.1, 1000.0);
+        r.note("dof_range", c2);
+        r.ins.hint("How much blur is mixed in out of focus: 0 none, 1 all (above 1 the game's shader overshoots: halos)");
+        let c3 = r.ins.edit_slider("dof_blur", "Blur", &mut d.blur_size, 0.0, 1.5);
+        r.note("dof_blur", c3);
+        let focus_look = aimed
+            && r.ins.button(
+                "dof_look",
+                &format!("{}  Focus on what it looks at ({reach:.1} m)", icons::FOCUS),
+                (d.focus_distance - reach).abs() > 0.05,
+            );
+        if focus_look {
+            d.focus_distance = reach;
+            r.picked = Some("camera focus".into());
+        }
+        if c1 || c2 || c3 || focus_look {
+            rig.set_dof(t, &d, Interp::Smooth);
+        }
     }
     camera_buttons(r, ui, create, track, live);
 }
@@ -673,6 +728,7 @@ fn camera_key(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, q: &mut Project, t
                 rig.location.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
                 rig.rotation.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
                 rig.lens.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
+                rig.dof.iter_mut().filter(|k| k.t > after).for_each(|k| k.t += shift);
             }
         }
         r.ins.hint("A key halfway to the next, where the camera passes then (location and rotation)");

@@ -24,7 +24,7 @@ fn how() -> How {
     }
 }
 
-fn side_colour(alliance: u32) -> [f32; 4] {
+pub(crate) fn side_colour(alliance: u32) -> [f32; 4] {
     match alliance {
         0 => [0.36, 0.55, 0.9, 1.0],
         1 => [0.86, 0.36, 0.32, 1.0],

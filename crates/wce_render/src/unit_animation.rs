@@ -34,7 +34,7 @@ use std::sync::Arc;
 use wce_formats::anim::{Animation, BoneLocal};
 use wce_formats::anim_meta::Meta;
 use wce_formats::anim_tables::{AnimationTable, FragmentEntry, parse_fragment};
-use wce_foundation::math::{Float3, Float4x4, translation};
+use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_scene::render_scene::{SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart};
 
 use crate::anim_pose::{inverse_binds, palette, world_pose};
@@ -54,31 +54,153 @@ const HAND_POSES: [&str; 9] = [
     "HAND_POSE_POINT",
 ];
 
+/// A fragment's slots.
+type FragmentSlots = HashMap<String, Vec<FragmentEntry>>;
+
+/// A weapon of a table: one of its fragments.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Weapon {
+    /// The fragment's name, as the table lists it.
+    pub fragment: String,
+
+    /// A missile weapon's (bow, javelin, sling...), else a melee one's.
+    pub missile: bool,
+}
+
+/// What a fragment is, by the slots it holds (the names don't say: TDD's `dale_longbow_fragment`, `rom_horse_rider_galadhrim_bow`): a
+/// weapon when it holds a rider's `RIDER_CARRY_WEAPON`, a missile slot or (after the table's first fragment, the unarmed one) `STAND`;
+/// a missile weapon when it holds a missile slot and no first attack. None: the unarmed base, cinematics, matched combat.
+fn weapon_class(first: bool, slots: &FragmentSlots) -> Option<bool> {
+    let missile = slots.keys().any(|k| k == "FIRE" || k == "SHOOT_STAND" || k.starts_with("RIDER_FIRE_"));
+    let melee = slots.contains_key("ATTACK_1") || slots.contains_key("RIDER_ATTACK_1");
+    let weapon = missile || slots.contains_key("RIDER_CARRY_WEAPON") || (!first && slots.contains_key("STAND"));
+    weapon.then_some(missile && !melee)
+}
+
 /// A table's clips, by slot.
 #[derive(Clone, Debug, Default)]
 pub struct AnimationSet {
     pub skeleton: String,
 
-    /// The later fragments of a table override the earlier ones' slots (**ASSUMPTION**: a weapon's fragment over the unarmed one).
+    /// The table's slots for the weapon in hand: the later fragments override the earlier ones' slots, the weapon's own fragments last
+    /// (**ASSUMPTION**: how the engine picks a weapon's fragment isn't traced; this is what the data supports).
     pub slots: HashMap<String, Vec<FragmentEntry>>,
+
+    /// Each fragment's slots, in the table's order.
+    pub(crate) fragments: Vec<(String, FragmentSlots)>,
+
+    /// The table's weapons, in its order.
+    pub weapons: Vec<Weapon>,
+
+    /// The weapon in hand (an index into `weapons`).
+    pub weapon: Option<usize>,
 }
 
 impl AnimationSet {
     pub fn load(read: &Reader, table: &AnimationTable) -> Self {
-        let mut slots = HashMap::<String, Vec<FragmentEntry>>::new();
+        let mut fragments = vec![];
         for name in &table.fragments {
             let Some(bytes) = read(&format!("animations/animation_fragments/{name}.txt")) else { continue };
             let Some(fragment) = parse_fragment(&String::from_utf8_lossy(&bytes)) else { continue };
-            let mut own = HashMap::<String, Vec<FragmentEntry>>::new();
+            let mut own = FragmentSlots::new();
             for e in fragment.entries.into_iter().filter(|e| !e.filename.is_empty()) {
                 own.entry(e.slot.clone()).or_default().push(e);
             }
 
-            slots.extend(own);
+            fragments.push((name.clone(), own));
         }
 
-        Self { skeleton: table.skeleton.clone(), slots }
+        let weapons = fragments
+            .iter()
+            .enumerate()
+            .filter_map(|(k, (name, slots))| weapon_class(k == 0, slots).map(|missile| Weapon { fragment: name.clone(), missile }))
+            .collect();
+        let mut set = Self { skeleton: table.skeleton.clone(), fragments, weapons, ..Self::default() };
+        set.set_weapon(None);
+        set
     }
+
+    /// The weapon a unit holds unless told: its missile weapon if it has one (the game's missile units stand with it out), else its
+    /// melee weapon; the last of the table's of that kind (the one that wins its slots).
+    pub fn default_weapon(&self) -> Option<usize> {
+        let last = |missile: bool| self.weapons.iter().rposition(|w| w.missile == missile);
+        last(true).or_else(|| last(false))
+    }
+
+    /// Takes the weapon of `fragment` in hand (none, or one the table hasn't: the default one): the slots of the other fragments, then
+    /// of the other kind's weapons, then of this kind's, this one's last.
+    pub fn set_weapon(&mut self, fragment: Option<&str>) {
+        self.weapon = fragment.and_then(|f| self.weapons.iter().position(|w| w.fragment == f)).or_else(|| self.default_weapon());
+        let chosen = self.weapon.map(|w| self.weapons[w].clone());
+        let rank = |name: &str| match (self.weapons.iter().find(|w| w.fragment == name), &chosen) {
+            (None, _) => 0,
+            (Some(_), None) => 1,
+            (Some(w), Some(c)) if w.fragment == c.fragment => 4,
+            (Some(w), Some(c)) if w.missile == c.missile => 3,
+            (Some(_), Some(_)) => 2,
+        };
+        let mut order: Vec<&(String, FragmentSlots)> = self.fragments.iter().collect();
+        order.sort_by_key(|(name, _)| rank(name));
+        let mut slots = HashMap::new();
+        for (_, own) in order {
+            slots.extend(own.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+
+        self.slots = slots;
+    }
+
+    /// The weapon in hand is a missile weapon.
+    pub fn missile(&self) -> bool {
+        self.weapon.is_some_and(|w| self.weapons[w].missile)
+    }
+}
+
+/// A clip laid over another one, as the difference from its reference: a rider's weapon pose (`RIDER_CARRY_WEAPON`, the lance's
+/// `RIDER_CHARGE`). Measured: `lance_stand_pose.anim` is `horse_rider_stand.anim`'s first frame with the spine, arms and weapon bones
+/// changed (hips and legs within 0.2 degrees), `lance_charge_pose.anim` the gallop's the same way. The game lays it over whatever the
+/// rider's body plays (**ASSUMPTION**: the engine's layering isn't traced; the poses only make sense so).
+#[derive(Clone, Debug, Default)]
+pub struct Layer {
+    pub anim: Animation,
+
+    /// What it is the difference from: the first frame of `base`.
+    pub reference: Vec<BoneLocal>,
+
+    /// The slot whose clip it was made over: its lower body matches.
+    pub base: String,
+}
+
+impl Layer {
+    /// `locals` (a pose of the skeleton) with the layer at `t` added.
+    fn apply(&self, t: f32, locals: &mut [BoneLocal]) {
+        let over = self.anim.sample(t.rem_euclid(self.anim.duration().max(1e-3)));
+        for ((l, base), over) in locals.iter_mut().zip(&self.reference).zip(&over) {
+            *l = add_local(*l, *base, *over);
+        }
+    }
+}
+
+/// The base clips a rider's layer may be made over, and a man's on foot.
+const RIDER_BASES: [&str; 5] = ["RIDER_STAND", "RIDER_WALK", "RIDER_TROT", "RIDER_CANTER", "RIDER_GALLOP"];
+const FOOT_BASES: [&str; 3] = ["STAND", "WALK_1", "RUN_1"];
+
+/// A slot a rider's weapon pose (`RIDER_CARRY_WEAPON`) lies over: his riding body (standing, the gaits, their transitions, turns and
+/// steps). Not his weapon's actions, his deaths, his mounting.
+fn carries(slot: &str) -> bool {
+    slot.strip_prefix("RIDER_").is_some_and(|s| {
+        ["STAND", "WALK", "TROT", "CANTER", "GALLOP", "TURN", "STEP"].iter().any(|p| s.starts_with(p)) && !s.contains("DEATH")
+    })
+}
+
+/// How far apart two poses' lower bodies are (hips and legs): the sum of their rotations' angles, radians.
+fn lower_body_distance(bones: &[String], a: &[BoneLocal], b: &[BoneLocal]) -> f32 {
+    bones
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.as_str() == "bn_hips" || region(n) == Some(3))
+        .filter_map(|(i, _)| Some((a.get(i)?.1, b.get(i)?.1)))
+        .map(|(p, q)| 2.0 * p.iter().zip(&q).map(|(x, y)| x * y).sum::<f32>().abs().min(1.0).acos())
+        .sum()
 }
 
 /// A model a clip holds on a bone.
@@ -132,6 +254,12 @@ pub struct Clip {
 pub struct Segment {
     pub clip: Arc<Clip>,
     pub slot: String,
+
+    /// The slot whose clip moves the body: the slot, or a layer's base (a mount follows it).
+    pub body: String,
+
+    /// A clip of the slot laid over the body's ([`Layer`]); none: the figure's weapon pose where it carries one.
+    pub layer: Option<Arc<Layer>>,
 
     /// How long it plays: the clip's duration, or the rider's segment's on a mount.
     pub length: f32,
@@ -441,10 +569,19 @@ pub struct Figure {
 
     /// A sequence played once ([`UnitModel::play_sequence`]): its last frame holds after its end. Else the segments loop.
     pub held: bool,
+
+    /// A rider's weapon pose, laid over his riding body ([`carries`]): his weapon's `RIDER_CARRY_WEAPON`.
+    pub carry: Option<Arc<Layer>>,
 }
 
 /// How long a schedule is, in clips, for a slot with idles.
 const SCHEDULE_CLIPS: usize = 8;
+
+/// A line that is a layer over another clip ([`Layer`]): a rider's weapon pose, or a clip the game keeps with its layers
+/// (`.../additive/...`).
+fn is_layer(e: &FragmentEntry) -> bool {
+    e.slot == "RIDER_CARRY_WEAPON" || e.filename.contains("/additive/")
+}
 
 /// A line of a slot, by `selection_weight`, among the ones without `single_frame_variant`. A slot of nothing but those plays its first: the flag is on
 /// plain looping clips too (the horse's `STAND` is two such lines, `horse_stand` first), and what it does in the engine isn't traced.
@@ -501,7 +638,35 @@ impl Figure {
         let set = AnimationSet::load(read, table);
         let rig = Rig::load(read, &set).ok_or_else(|| format!("skeleton '{}' does not load", set.skeleton))?;
         let parts = assemble(read, &variant_path(variant), seed).ok_or_else(|| format!("variant '{variant}' does not load"))?;
-        Ok(Self { parts, rig, set, segments: vec![], held: false })
+        Ok(Self { parts, rig, set, segments: vec![], held: false, carry: None })
+    }
+
+    /// A clip of `entry` as a layer: its reference the first frame of the base slot (among the rider's or a man's on foot) whose lower
+    /// body is nearest its first frame's.
+    fn layer(&self, read: &Reader, entry: &FragmentEntry) -> Option<Layer> {
+        let mut anim = Animation::decode(&read(&wce_vfs::normalize(&entry.filename))?, usize::MAX)?;
+        anim.on_skeleton(&self.rig.skeleton);
+        let first = anim.sample(0.0);
+        let bases: &[&str] = if entry.slot.starts_with("RIDER_") { &RIDER_BASES } else { &FOOT_BASES };
+        let (base, reference) = bases
+            .iter()
+            .filter_map(|b| {
+                let e = self.set.slots.get(*b)?.iter().find(|e| !is_layer(e))?;
+                let mut a = Animation::decode(&read(&wce_vfs::normalize(&e.filename))?, 1)?;
+                a.on_skeleton(&self.rig.skeleton);
+                Some(((*b).to_owned(), a.sample(0.0)))
+            })
+            .min_by(|(_, a), (_, b)| {
+                let d = |p: &[BoneLocal]| lower_body_distance(&self.rig.skeleton.bones, &first, p);
+                d(a).total_cmp(&d(b))
+            })?;
+        Some(Layer { anim, reference, base })
+    }
+
+    /// Takes his weapon's pose: the weapon in hand's `RIDER_CARRY_WEAPON`, a line by the seed.
+    fn arm(&mut self, read: &Reader, rng: &mut Rng) {
+        let entry = self.set.slots.get("RIDER_CARRY_WEAPON").and_then(|lines| pick(lines, rng)).cloned();
+        self.carry = entry.and_then(|e| self.layer(read, &e)).map(Arc::new);
     }
 
     /// A segment of a slot; `length` 0: the clip's. A clip's own skeleton wins over the table's: a mod's rider is on one of its own.
@@ -517,6 +682,17 @@ impl Figure {
             }
             None => pick(self.set.slots.get(slot)?, rng)?.clone(),
         };
+        // The weapons shown are the slot's own line's (a layer's, as the carried lance's: ASSUMPTION, not its base's).
+        let equipment = (!slot.starts_with(FILE_SLOT)).then(|| entry.equipment_display());
+        // A layer plays over its base: the clip is the base's, the layer the slot's.
+        let (entry, layer, body) = match is_layer(&entry).then(|| self.layer(read, &entry)).flatten() {
+            Some(layer) => {
+                let base = self.set.slots.get(&layer.base).and_then(|lines| lines.iter().find(|e| !is_layer(e))).cloned()?;
+                let body = layer.base.clone();
+                (base, Some(Arc::new(layer)), body)
+            }
+            None => (entry, None, slot.to_owned()),
+        };
         let mut clip = self.rig.clip(read, &entry)?;
         let own = clip.anim.skeleton.clone();
         if own != self.rig.skeleton.skeleton
@@ -528,8 +704,7 @@ impl Figure {
 
         let blend_in = entry.flag("blend_in_time").and_then(|b| b.parse().ok()).unwrap_or(0.0);
         let length = if length > 0.0 { length } else { clip.anim.duration().max(1e-3) };
-        let equipment = (!slot.starts_with(FILE_SLOT)).then(|| entry.equipment_display());
-        Some(Segment { clip: Arc::new(clip), slot: slot.to_owned(), length, blend_in, equipment, ..Segment::default() })
+        Some(Segment { clip: Arc::new(clip), slot: slot.to_owned(), body, layer, length, blend_in, equipment, ..Segment::default() })
     }
 
     /// The slots of a schedule for `slot`: the slot alone, or mixed with its idles.
@@ -583,6 +758,10 @@ impl Figure {
         let in_place = |seg: &Segment, t: f32| {
             let clip = &seg.clip;
             let mut locals = self.rig.locals(clip, t);
+            let carried = self.carry.as_ref().filter(|_| carries(&seg.body));
+            if let Some(layer) = seg.layer.as_ref().or(carried) {
+                layer.apply(t, &mut locals);
+            }
             let [x, z] = seg.removed(t);
             let [ox, oz, turn] = seg.root;
             let (sin, cos) = turn.sin_cos();
@@ -683,9 +862,12 @@ impl Figure {
             };
 
             // A clip of its own is authored in the figure's space, as the figure's are: the bone only says what it replaces.
+            // Placed as the figure's root is: the travel taken out, then turned and moved by the segment's root (a matched pair's
+            // place); without it a kill's gore stayed where the pair was made.
             let [x, z] = self.segments[k].removed(inside);
+            let [ox, oz, turn] = self.segments[k].root;
             let carrier = if prop.anim.is_some() {
-                translation(Float3::new(-x, 0.0, -z))
+                translation(Float3::new(ox, 0.0, oz)) * rotation_y(turn) * translation(Float3::new(-x, 0.0, -z))
             } else {
                 world.get(prop.bone as usize).copied().unwrap_or(Float4x4::IDENTITY)
             };
@@ -820,7 +1002,14 @@ impl UnitModel {
         let white = [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]];
         let colours = catalog.colours_as(entry, faction, kind).unwrap_or(white);
         let mut model = Self { man, mount: figure, scale, faction_colours: colours, phase: 0.0, seed };
-        let slots: &[&str] = if model.mount.is_some() { &["RIDER_STAND", "STAND", "MISSING_ANIM"] } else { &["STAND", "MISSING_ANIM"] };
+        model.arm(read);
+        let slots: &[&str] = if model.mount.is_some() {
+            &["RIDER_STAND", "STAND", "MISSING_ANIM"]
+        } else if model.man.set.missile() {
+            &["SHOOT_STAND", "STAND", "MISSING_ANIM"]
+        } else {
+            &["STAND", "MISSING_ANIM"]
+        };
         if !slots.iter().any(|s| model.play(read, s)) {
             return Err(format!("none of the slots {slots:?} in table '{animation}'"));
         }
@@ -832,7 +1021,35 @@ impl UnitModel {
     /// has the slots on foot beside his `RIDER_` ones). Nothing for a man on foot.
     pub fn dismount(&mut self, read: &Reader) {
         if self.mount.take().is_some() {
-            let _ = self.play(read, "STAND");
+            self.man.carry = None;
+            let _ = (self.man.set.missile() && self.play(read, "SHOOT_STAND")) || self.play(read, "STAND");
+        }
+    }
+
+    /// The weapons his table has, in its order.
+    pub fn weapons(&self) -> &[Weapon] {
+        &self.man.set.weapons
+    }
+
+    /// The weapon in hand ([`AnimationSet::weapon`]).
+    pub fn weapon(&self) -> Option<&Weapon> {
+        self.man.set.weapon.and_then(|w| self.man.set.weapons.get(w))
+    }
+
+    /// Takes the weapon of `fragment` in hand (none, or one he hasn't: his default one): its slots and, riding, its pose. What he
+    /// plays is played again by the caller.
+    pub fn set_weapon(&mut self, read: &Reader, fragment: Option<&str>) {
+        self.man.set.set_weapon(fragment);
+        self.arm(read);
+    }
+
+    /// The rider's weapon pose, by the seed; none on foot.
+    fn arm(&mut self, read: &Reader) {
+        if self.mount.is_some() {
+            let mut rng = Rng(self.seed ^ 0x2545_F491_4F6C_DD1D);
+            self.man.arm(read, &mut rng);
+        } else {
+            self.man.carry = None;
         }
     }
 
@@ -868,7 +1085,7 @@ impl UnitModel {
 
         let lengths: Vec<f32> = self.man.segments.iter().map(|s| s.length).collect();
         if let Some(mount) = &mut self.mount {
-            let of_mount: Vec<String> = self.man.segments.iter().map(|s| mount_slot(&mount.set, &s.slot)).collect();
+            let of_mount: Vec<String> = self.man.segments.iter().map(|s| mount_slot(&mount.set, &s.body)).collect();
             mount.play(read, &of_mount, &lengths, &mut rng);
         }
 
@@ -907,7 +1124,7 @@ impl UnitModel {
         let lengths: Vec<f32> = segments.iter().map(|s| s.length).collect();
         let roots: Vec<([f32; 3], bool, bool, f32)> = segments.iter().map(|s| (s.root, s.travel, s.locked, s.blend_in)).collect();
         let timing: Vec<(bool, f32, f32)> = segments.iter().map(|s| (s.looped, s.offset, s.rate)).collect();
-        let slots: Vec<String> = segments.iter().map(|s| s.slot.clone()).collect();
+        let slots: Vec<String> = segments.iter().map(|s| s.body.clone()).collect();
         self.man.segments = segments;
         self.man.held = true;
         if let Some(mount) = &mut self.mount {
@@ -964,13 +1181,60 @@ impl UnitModel {
 
     /// What the scene draws at `t` (seconds). A man and his mount share one frame and one origin: their clips are made so.
     pub fn instances(&self, t: f32, casts_shadow: bool) -> Vec<UnitInstance> {
+        self.instances_with(t, None, casts_shadow)
+    }
+
+    /// [`Self::instances`], the mount at its own time `mount_t` when it plays a sequence of its own ([`Self::play_mount_sequence`]).
+    pub fn instances_with(&self, t: f32, mount_t: Option<f32>, casts_shadow: bool) -> Vec<UnitInstance> {
         let t = t + self.phase;
         let mut out = self.man.instances(t, self.scale, self.faction_colours, casts_shadow);
         if let Some(mount) = &self.mount {
-            out.extend(mount.instances(t, 1.0, self.faction_colours, casts_shadow).into_iter().map(|i| UnitInstance { mount: true, ..i }));
+            let mt = mount_t.map_or(t, |m| m + self.phase);
+            out.extend(mount.instances(mt, 1.0, self.faction_colours, casts_shadow).into_iter().map(|i| UnitInstance { mount: true, ..i }));
         }
 
         out
+    }
+
+    /// The slots the mount can play, sorted; none on foot.
+    /// How long a slot of the mount's table is (seconds): None on foot or when the mount hasn't it.
+    pub fn mount_slot_duration(&mut self, read: &Reader, slot: &str) -> Option<f32> {
+        let mut rng = Rng(self.seed ^ 0x6A09_E667_F3BC_C908);
+        let mount = self.mount.as_mut()?;
+        mount.segment(read, slot, &mut rng, 0.0).map(|s| s.clip.anim.duration())
+    }
+
+    pub fn mount_slots(&self) -> Vec<&str> {
+        let mut slots: Vec<&str> = self.mount.iter().flat_map(|m| m.set.slots.keys().map(String::as_str)).collect();
+        slots.sort_unstable();
+        slots
+    }
+
+    /// The mount plays `clips` of its own table once, one after the other, as [`Self::play_sequence`] plays the man's (its time is
+    /// its own: [`Self::instances_with`]). False on foot, or when none plays.
+    pub fn play_mount_sequence(&mut self, read: &Reader, clips: &[SequenceClip]) -> bool {
+        let mut rng = Rng(self.seed ^ 0x6A09_E667_F3BC_C908);
+        let Some(mount) = &mut self.mount else { return false };
+        let mut segments = vec![];
+        for (k, c) in clips.iter().enumerate() {
+            let length = c.length.max(1e-3);
+            let Some(mut s) = mount.segment(read, &c.slot, &mut rng, length).or_else(|| mount.segment(read, "STAND", &mut rng, length))
+            else {
+                continue;
+            };
+            (s.root, s.travel, s.locked) = (c.root, c.travel, c.locked);
+            s.blend_in = if k == 0 { 0.0 } else { s.blend_in.max(c.blend_in) };
+            (s.looped, s.offset, s.rate) = (c.looped, c.offset, c.rate);
+            segments.push(s);
+        }
+        if segments.is_empty() {
+            return false;
+        }
+
+        carry_travel(&mut segments);
+        mount.segments = segments;
+        mount.held = true;
+        true
     }
 }
 

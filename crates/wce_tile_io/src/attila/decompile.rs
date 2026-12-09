@@ -302,10 +302,9 @@ fn mesh_filled(
     spacing: f64,
     (min, max): (f32, f32),
 ) -> Option<(Vec<u16>, f32, f32, MeshGap)> {
-    use rpfm_lib::files::rigidmodel::RigidModel;
     let file = binary.files.iter().find(|f| f.path.eq_ignore_ascii_case("mesh.rigid_model_v2"))?;
     let bytes = file.data.bytes().ok()?;
-    let model = RigidModel::decode(&mut std::io::Cursor::new(&bytes[..]), &Some(rpfm_lib::files::DecodeableExtraData::default())).ok()?;
+    let model = wce_formats::rigid_model::decode(&bytes[..]).ok()?;
     // The samples' spacing in the mesh's units: the height map's, but half that where the mesh spans half its grid (Rome 2's campaign
     // tiles: `mediterranean_mountains/large_short_30_l`'s 576 x 736 samples at spacing 8, its mesh 2304 x 2944, the game's instance 0.00261
     // world units a mesh unit, 128 a cell: 4 a sample; at 8 the mesh went into a quarter of the tile, its mountain in a corner).

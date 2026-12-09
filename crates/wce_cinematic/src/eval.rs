@@ -105,6 +105,32 @@ pub struct UnitState {
     pub path_run: bool,
     /// Each man turned this much from the unit's facing (radians): a turning start turns the formation as its men turn themselves.
     pub figure_turn: f32,
+    /// The weapon in hand (a fragment of the unit's table; empty: its default).
+    pub weapon: String,
+    /// The mounts' own run (from `mount_start`); empty: the mounts follow their riders.
+    pub mount_run: Vec<RunClip>,
+    pub mount_start: f64,
+    /// The rows playing runs of their own lanes now; a row not listed plays the unit's.
+    pub rows: Vec<RowState>,
+}
+
+/// A row of a unit playing its own lane's run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RowState {
+    /// 0: the front row.
+    pub row: u32,
+    pub slot: String,
+    pub slot_start: f64,
+    pub run: Vec<RunClip>,
+}
+
+/// A lane's run at `t` (its sections sorted by start): the run's start, the section playing and the run.
+fn lane_run(lane: &[crate::scene::ActionKey], t: f64, end: f64) -> Option<(f64, String, Vec<RunClip>)> {
+    let mut sorted = lane.to_vec();
+    sorted.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let (start, run) = action_run(&sorted, t, end)?;
+    let slot = sorted.iter().rev().find(|k| k.t <= t).map_or_else(String::new, |k| k.slot.clone());
+    Some((start, slot, run))
 }
 
 /// A section in its run: its animation, how long it plays (to its end, or to the next section's start where they overlap), where
@@ -236,7 +262,7 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             // After the units: a camera may look at one.
             TrackContent::Camera(rig) => rigs.push((track.id, rig)),
             TrackContent::Cuts { .. } => {}
-            TrackContent::Unit { unit, path, actions, men, visible, mount } => {
+            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows } => {
                 let Some(su) = project.unit(*unit) else { continue };
                 // Dismounted: the men's own speeds and transitions, on foot (else the unit's: its mount's).
                 let dismounted = mount.iter().rev().find(|k| k.t <= t).is_some_and(|k| !k.mounted);
@@ -261,6 +287,18 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                 state.men = men.iter().rev().find(|k| k.t <= t).map_or(su.men, |k| k.men);
                 state.visible = visible.iter().rev().find(|k| k.t <= t).is_none_or(|k| k.visible);
                 state.dismounted = dismounted;
+                state.weapon = weapon.iter().rev().find(|k| k.t <= t).map_or_else(String::new, |k| k.weapon.clone());
+                if !dismounted && let Some((start, _, run)) = lane_run(mount_actions, t, clip.length) {
+                    (state.mount_start, state.mount_run) = (start, run);
+                }
+                state.rows = rows
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(r, lane)| {
+                        let (slot_start, slot, run) = lane_run(lane, t, clip.length)?;
+                        Some(RowState { row: r as u32, slot, slot_start, run })
+                    })
+                    .collect();
                 animated.push(su.id);
                 f.units.push(state);
             }
@@ -338,16 +376,24 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             run: vec![],
             path_run: false,
             figure_turn: 0.0,
+            weapon: String::new(),
+            mount_run: vec![],
+            mount_start: 0.0,
+            rows: vec![],
         });
     }
     f.units.sort_by_key(|u| u.unit);
-    for (id, rig) in rigs {
+    for &(id, rig) in &rigs {
         if let Some(c) = rig.view_at(t, look_at_point(rig, &f.units)) {
             f.cameras.push((id, c));
         }
     }
     f.live_camera = live_camera(clip, t).filter(|id| f.cameras.iter().any(|(c, _)| c == id));
     f.camera = f.live_camera.and_then(|id| f.cameras.iter().find(|(c, _)| *c == id)).map(|(_, c)| c.clone());
+    // The live camera's depth of field, when it has one keyed (a scene's old Depth of field track gave it otherwise).
+    if let Some(d) = f.live_camera.and_then(|id| rigs.iter().find(|(c, _)| *c == id)).and_then(|(_, rig)| rig.dof_at(t)) {
+        f.dof = Some(d);
+    }
     f
 }
 
@@ -480,6 +526,10 @@ fn unit_on_path(id: u32, start: [f32; 2], start_facing: f32, path: &[PathKey], s
         run: vec![],
         path_run: false,
         figure_turn: 0.0,
+        weapon: String::new(),
+        mount_run: vec![],
+        mount_start: 0.0,
+        rows: vec![],
     };
     if path.is_empty() {
         return state;
@@ -727,7 +777,7 @@ mod tests {
             id: 77,
             name: "u".into(),
             muted: false,
-            content: TrackContent::Unit { unit: 1, path: vec![], actions: format_one, men: vec![], visible: vec![], mount: vec![] },
+            content: TrackContent::unit(1, vec![], format_one),
         });
         p.normalize();
         let TrackContent::Unit { actions: keys, .. } = p.clip(clip).unwrap().tracks[1].content.clone() else { unreachable!() };
@@ -810,7 +860,13 @@ mod tests {
             id: track,
             name: "Equites".into(),
             muted: false,
-            content: TrackContent::Unit { unit, path, actions: vec![], men: vec![], visible: vec![], mount },
+            content: {
+                let mut c = TrackContent::unit(unit, path, vec![]);
+                if let TrackContent::Unit { mount: m, .. } = &mut c {
+                    *m = mount;
+                }
+                c
+            },
         });
         let clip = p.clip(clip_id).unwrap().clone();
         let mut speeds = SpeedTable::new();
@@ -837,7 +893,7 @@ mod tests {
             id: track,
             name: "Cohors".into(),
             muted: false,
-            content: TrackContent::Unit { unit, path, actions: vec![], men: vec![], visible: vec![], mount: vec![] },
+            content: TrackContent::unit(unit, path, vec![]),
         });
         let clip = p.clip(clip_id).unwrap().clone();
         let speeds = SpeedTable::new();
@@ -893,7 +949,7 @@ mod tests {
             id: track,
             name: "u".into(),
             muted: false,
-            content: TrackContent::Unit { unit, path, actions: vec![], men: vec![], visible: vec![], mount: vec![] },
+            content: TrackContent::unit(unit, path, vec![]),
         });
         let clip = p.clip(clip_id).unwrap().clone();
         let speeds = SpeedTable::new();

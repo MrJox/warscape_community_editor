@@ -198,6 +198,16 @@ pub enum TrackContent {
         /// Mounted or dismounted from each key on (a mounted unit's men without their mounts, on foot); none: mounted.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         mount: Vec<MountKey>,
+        /// The weapon in hand from each key on (a fragment of the unit's table); none: the unit's default (its missile weapon if it
+        /// has one).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        weapon: Vec<WeaponKey>,
+        /// The mounts' own sections (slots of the mount's table); where there is none, the mount follows its rider.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        mount_actions: Vec<ActionKey>,
+        /// The rows' own sections, front row first; where a row has none, it plays the unit's. As many lanes as the user split.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rows: Vec<Vec<ActionKey>>,
     },
     Sound {
         events: Vec<SoundEvent>,
@@ -343,9 +353,11 @@ pub fn slot_variants<'a>(slot: &str, own: &'a [String]) -> Vec<&'a str> {
 }
 
 /// The slots a mounted man plays for a key's slot, in order of preference: his `RIDER_` ones (the movement's gaits as the horse's:
-/// walk, canter, gallop), then the slot itself.
+/// walk, canter, gallop; the movement's transitions as the riders' that exist), then `RIDER_<slot>`. Never the slot on foot: a rider
+/// playing a clip of his table's unarmed fragment on foot looks dismounted. A slot already a rider's (`RIDER_`, `VO_RIDER_`,
+/// `WAVERING_RIDER_`) is itself. A start or a turn into a walk has no rider's clip: nothing.
 pub fn rider_slots(slot: &str) -> Vec<String> {
-    if slot.starts_with("RIDER_") {
+    if slot.contains("RIDER_") {
         return vec![slot.to_owned()];
     }
     let gait: &[&str] = match slot_family(slot) {
@@ -353,17 +365,53 @@ pub fn rider_slots(slot: &str) -> Vec<String> {
         "WALK" => &["RIDER_WALK"],
         "RUN" => &["RIDER_CANTER", "RIDER_TROT"],
         "CHARGE" => &["RIDER_CHARGE", "RIDER_GALLOP"],
+        "WALK_TO_STAND" => &["RIDER_WALK_TO_STAND"],
+        "RUN_TO_STAND" => &["RIDER_CANTER_TO_STAND", "RIDER_TROT_TO_STAND"],
+        "WALK_TO_RUN" => &["RIDER_WALK_TO_TROT"],
+        "RUN_TO_WALK" => &["RIDER_TROT_TO_WALK"],
+        "STAND_TO_WALK" => return vec![],
+        s if s.starts_with("TURN_") && s.contains("_TO_WALK_") => return vec![],
         _ => &[],
     };
     let mut out: Vec<String> = gait.iter().map(|s| (*s).to_owned()).collect();
     out.push(format!("RIDER_{slot}"));
-    out.push(slot.to_owned());
     out
 }
 
+/// A man on foot in missile stance plays a slot's `SHOOT_` one where he has it: standing, walking, running, their idles, transitions
+/// and turns (`STAND` as `SHOOT_STAND`, `WALK_TO_STAND` as `SHOOT_WALK_TO_SHOOT_STAND`, `TURN_LEFT_90` as `SHOOT_TURN_LEFT_90`).
+pub fn missile_slot(slot: &str) -> Option<String> {
+    let shoot = |s: &str| match s {
+        "STAND" | "WALK" | "RUN" => Some(format!("SHOOT_{s}")),
+        _ => None,
+    };
+    if shoot(slot_family(slot)).is_some() {
+        return Some(format!("SHOOT_{slot}"));
+    }
+    if let Some(rest) = slot.strip_prefix("STAND_IDLE_") {
+        return Some(format!("SHOOT_STAND_IDLE_{rest}"));
+    }
+    if let Some((a, b)) = slot.split_once("_TO_") {
+        return Some(format!("SHOOT_{a}_TO_{}", shoot(b).unwrap_or_else(|| b.to_owned())));
+    }
+    slot.starts_with("TURN_").then(|| format!("SHOOT_{slot}"))
+}
+
+/// How a man holds himself, for [`resolve_slot`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Stance {
+    /// On a mount (his `RIDER_` slots).
+    pub mounted: bool,
+
+    /// His missile weapon out (his `SHOOT_` slots on foot).
+    pub missile: bool,
+}
+
 /// What a key's slot plays among a man's slots: [`slot_variants`] of the slot, or for a rider of the first of [`rider_slots`] he has.
-/// A man on foot (a rider dismounted too) plays a rider's slot's own: `RIDER_CELEBRATE_1` as `CELEBRATE_1`, the gaits as his.
-pub fn resolve_slot<'a>(slot: &str, own: &'a [String], mounted: bool) -> Vec<&'a str> {
+/// A man on foot (a rider dismounted too) plays a rider's slot's own: `RIDER_CELEBRATE_1` as `CELEBRATE_1`, the gaits as his; in missile
+/// stance, its [`missile_slot`] first. A man whose table has no `RIDER_` slot at all plays on foot even mounted (a chariot's crew).
+pub fn resolve_slot<'a>(slot: &str, own: &'a [String], stance: Stance) -> Vec<&'a str> {
+    let mounted = stance.mounted && own.iter().any(|s| s.starts_with("RIDER_"));
     if !mounted {
         let on_foot = match slot.strip_prefix("RIDER_") {
             Some("CANTER" | "TROT") => "RUN",
@@ -371,6 +419,14 @@ pub fn resolve_slot<'a>(slot: &str, own: &'a [String], mounted: bool) -> Vec<&'a
             Some(s) => s,
             None => slot,
         };
+        if stance.missile
+            && let Some(shoot) = missile_slot(on_foot)
+        {
+            let v = slot_variants(&shoot, own);
+            if !v.is_empty() {
+                return v;
+            }
+        }
         return slot_variants(on_foot, own);
     }
     rider_slots(slot).iter().map(|s| slot_variants(s, own)).find(|v| !v.is_empty()).unwrap_or_default()
@@ -378,7 +434,7 @@ pub fn resolve_slot<'a>(slot: &str, own: &'a [String], mounted: bool) -> Vec<&'a
 
 #[cfg(test)]
 mod slot_tests {
-    use super::{CHARACTER_PERSONALITY, SceneUnit, resolve_slot, slot_family, slot_variants};
+    use super::{CHARACTER_PERSONALITY, SceneUnit, Stance, missile_slot, resolve_slot, slot_family, slot_variants};
 
     #[test]
     fn a_unit_of_before_has_its_command_group_and_no_character() {
@@ -396,13 +452,39 @@ mod slot_tests {
     fn a_rider_plays_his_own() {
         let own: Vec<String> =
             ["RUN_1", "RIDER_CANTER", "RIDER_CELEBRATE_1", "RIDER_CELEBRATE_2", "CELEBRATE_1"].map(str::to_owned).to_vec();
-        assert_eq!(resolve_slot("RUN", &own, true), ["RIDER_CANTER"]);
-        assert_eq!(resolve_slot("CELEBRATE", &own, true), ["RIDER_CELEBRATE_1", "RIDER_CELEBRATE_2"]);
-        assert_eq!(resolve_slot("RUN", &own, false), ["RUN_1"]);
-        assert!(resolve_slot("CHARGE", &own, true).is_empty());
+        let (riding, on_foot) = (Stance { mounted: true, missile: false }, Stance::default());
+        assert_eq!(resolve_slot("RUN", &own, riding), ["RIDER_CANTER"]);
+        assert_eq!(resolve_slot("CELEBRATE", &own, riding), ["RIDER_CELEBRATE_1", "RIDER_CELEBRATE_2"]);
+        assert_eq!(resolve_slot("RUN", &own, on_foot), ["RUN_1"]);
+        assert!(resolve_slot("CHARGE", &own, riding).is_empty());
+        // Never his clip on foot while riding: a path's start has no rider's clip.
+        let own: Vec<String> = ["STAND_TO_WALK", "RIDER_WALK", "RIDER_WALK_TO_STAND"].map(str::to_owned).to_vec();
+        assert!(resolve_slot("STAND_TO_WALK", &own, riding).is_empty());
+        assert!(resolve_slot("TURN_LEFT_TO_WALK_90", &own, riding).is_empty());
+        assert_eq!(resolve_slot("WALK_TO_STAND", &own, riding), ["RIDER_WALK_TO_STAND"]);
         // Dismounted: a rider's slot as on foot.
-        assert_eq!(resolve_slot("RIDER_CANTER", &own, false), ["RUN_1"]);
-        assert_eq!(resolve_slot("RIDER_CELEBRATE_1", &own, false), ["CELEBRATE_1"]);
+        let own: Vec<String> = ["RUN_1", "CELEBRATE_1", "RIDER_CANTER"].map(str::to_owned).to_vec();
+        assert_eq!(resolve_slot("RIDER_CANTER", &own, on_foot), ["RUN_1"]);
+        assert_eq!(resolve_slot("RIDER_CELEBRATE_1", &own, on_foot), ["CELEBRATE_1"]);
+    }
+
+    #[test]
+    fn an_archer_in_missile_stance_plays_his_shoot_slots() {
+        let own: Vec<String> =
+            ["STAND", "SHOOT_STAND", "SHOOT_STAND_IDLE_1", "SHOOT_WALK_1", "SHOOT_WALK_TO_SHOOT_STAND", "WALK_1", "ATTACK_1"]
+                .map(str::to_owned)
+                .to_vec();
+        let shooting = Stance { mounted: false, missile: true };
+        assert_eq!(resolve_slot("STAND", &own, shooting), ["SHOOT_STAND"]);
+        assert_eq!(resolve_slot("WALK", &own, shooting), ["SHOOT_WALK_1"]);
+        assert_eq!(resolve_slot("WALK_TO_STAND", &own, shooting), ["SHOOT_WALK_TO_SHOOT_STAND"]);
+        assert_eq!(resolve_slot("ATTACK", &own, shooting), ["ATTACK_1"], "no shoot slot: his own");
+        assert_eq!(resolve_slot("STAND", &own, Stance::default()), ["STAND"]);
+        assert_eq!(missile_slot("TURN_LEFT_TO_WALK_90").as_deref(), Some("SHOOT_TURN_LEFT_TO_WALK_90"));
+        assert_eq!(missile_slot("STAND_TO_WALK").as_deref(), Some("SHOOT_STAND_TO_SHOOT_WALK"));
+        assert_eq!(missile_slot("RUN_TO_STAND").as_deref(), Some("SHOOT_RUN_TO_SHOOT_STAND"));
+        assert_eq!(missile_slot("WALK_2").as_deref(), Some("SHOOT_WALK_2"));
+        assert_eq!(missile_slot("STAND_IDLE_3").as_deref(), Some("SHOOT_STAND_IDLE_3"));
     }
 
     #[test]
@@ -435,6 +517,30 @@ pub struct VisibleKey {
 pub struct MountKey {
     pub t: f64,
     pub mounted: bool,
+}
+
+/// From `t` on, the unit holds the weapon of a fragment of its table (empty: its default weapon).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WeaponKey {
+    pub t: f64,
+    pub weapon: String,
+}
+
+/// The most row lanes a unit has.
+pub const MAX_ROWS: usize = 12;
+
+/// The lists of a unit's track that hold sections: its Animation lane, its mounts' lane, its row lanes.
+pub const SECTION_LISTS: [&str; 2 + MAX_ROWS] =
+    ["actions", "mount_actions", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9", "row10", "row11", "row12"];
+
+/// A row lane's list name (row 0: the front row).
+pub fn row_list(row: usize) -> Option<&'static str> {
+    SECTION_LISTS.get(2 + row).copied().filter(|_| row < MAX_ROWS)
+}
+
+/// The row of a row lane's list name.
+pub fn list_row(list: &str) -> Option<usize> {
+    list.strip_prefix("row").and_then(|n| n.parse::<usize>().ok()).filter(|n| (1..=MAX_ROWS).contains(n)).map(|n| n - 1)
 }
 
 /// Added to a unit's key for its dismounted men: their speeds (the man's entity's) and their path's transitions (on foot).
@@ -667,6 +773,35 @@ impl Project {
         }
     }
 
+    /// A clip's Depth of field track (before 2026-12-09) becomes its cameras' depth of field channel: the keys copied into each of the
+    /// clip's cameras that has none, the track removed. A clip without cameras keeps it (the evaluation still reads it).
+    fn dof_onto_cameras(&mut self) {
+        for clip in &mut self.clips {
+            let keys: Vec<DofKey> = clip
+                .tracks
+                .iter()
+                .filter(|t| !t.muted)
+                .flat_map(|t| match &t.content {
+                    TrackContent::DepthOfField { keys } => keys.clone(),
+                    _ => vec![],
+                })
+                .collect();
+            let has_dof = clip.tracks.iter().any(|t| matches!(t.content, TrackContent::DepthOfField { .. }));
+            let cameras = clip.tracks.iter().filter(|t| matches!(t.content, TrackContent::Camera(_))).count();
+            if !has_dof || cameras == 0 {
+                continue;
+            }
+            for t in &mut clip.tracks {
+                if let TrackContent::Camera(rig) = &mut t.content
+                    && rig.dof.is_empty()
+                {
+                    rig.dof = keys.clone();
+                }
+            }
+            clip.tracks.retain(|t| !matches!(t.content, TrackContent::DepthOfField { .. }));
+        }
+    }
+
     /// The project as written to `project.json`.
     pub fn to_json(&self) -> String {
         let mut s = serde_json::to_string_pretty(self).expect("a project always serialises");
@@ -690,12 +825,54 @@ impl Project {
             .chain(p.clips.iter().flat_map(|c| c.tracks.iter().map(|t| t.id)))
             .max();
         p.next_id = p.next_id.max(max.map_or(1, |m| m + 1));
+        p.dof_onto_cameras();
         p.normalize();
         Ok(p)
     }
 }
 
 impl TrackContent {
+    /// A unit's sections of a list of [`SECTION_LISTS`] (a row lane the unit hasn't: none).
+    pub fn sections(&self, list: &str) -> Option<&Vec<ActionKey>> {
+        let TrackContent::Unit { actions, mount_actions, rows, .. } = self else { return None };
+        match list {
+            "actions" => Some(actions),
+            "mount_actions" => Some(mount_actions),
+            l => rows.get(list_row(l)?),
+        }
+    }
+
+    /// [`Self::sections`], to change; a row lane is made (with the ones before it) when asked for.
+    pub fn sections_mut(&mut self, list: &str) -> Option<&mut Vec<ActionKey>> {
+        let TrackContent::Unit { actions, mount_actions, rows, .. } = self else { return None };
+        match list {
+            "actions" => Some(actions),
+            "mount_actions" => Some(mount_actions),
+            l => {
+                let row = list_row(l)?;
+                if rows.len() <= row {
+                    rows.resize(row + 1, vec![]);
+                }
+                rows.get_mut(row)
+            }
+        }
+    }
+
+    /// A unit's track with nothing keyed but its path and sections.
+    pub fn unit(unit: u32, path: Vec<PathKey>, actions: Vec<ActionKey>) -> Self {
+        TrackContent::Unit {
+            unit,
+            path,
+            actions,
+            men: vec![],
+            visible: vec![],
+            mount: vec![],
+            weapon: vec![],
+            mount_actions: vec![],
+            rows: vec![],
+        }
+    }
+
     pub fn kind_name(&self) -> &'static str {
         match self {
             TrackContent::Camera(_) => "Camera",
@@ -780,4 +957,34 @@ fn sections_of_format_one(actions: &mut Vec<ActionKey>, clip_end: f64) {
 pub fn sanitize_key(name: &str) -> String {
     let s: String = name.trim().chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect();
     if s.is_empty() { "wce_battle".into() } else { s }
+}
+
+#[cfg(test)]
+mod dof_tests {
+    use super::*;
+    use crate::camera::CameraRig;
+
+    #[test]
+    fn an_old_depth_of_field_track_moves_onto_the_cameras() {
+        let mut p = Project::new("Test", "attila");
+        let key = DofKey { t: 1.0, focus_distance: 30.0, focal_length: 6.0, blur_size: 0.8, interp: Interp::Smooth };
+        let track = |id: u32, content: TrackContent| Track { id, name: format!("t{id}"), muted: false, content };
+        p.clips.push(Clip {
+            id: 1,
+            name: "Clip".into(),
+            length: 10.0,
+            fps: 30,
+            tracks: vec![
+                track(2, TrackContent::Camera(CameraRig::default())),
+                track(3, TrackContent::DepthOfField { keys: vec![key.clone()] }),
+            ],
+            skippable: true,
+            motion_blur: false,
+        });
+        let q = Project::from_json(&p.to_json()).unwrap();
+        let tracks = &q.clips.last().unwrap().tracks;
+        assert_eq!(tracks.len(), 1);
+        let TrackContent::Camera(rig) = &tracks[0].content else { panic!() };
+        assert_eq!(rig.dof, vec![key]);
+    }
 }
