@@ -2,6 +2,13 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [Unreleased]
+
+### Added
+
+- **Export sounds**: the Audio tool saves a sound, all of a container's or event's sounds, or every sound of a bank as Ogg Vorbis
+  or WAV files that any player opens (Attila, Rome 2 and Thrones of Britannia).
+
 ## [0.1.6] - 2026-12-06
 
 ### Added

@@ -88,6 +88,17 @@ Wwise 2014.1.3 converting test WAVs for every Vorbis quality 0 to 10, 1, 2, 4, 5
   codebook plus 144 (92 for the 512/512 blocksize setups). The sizes are kept in a table (`wce_audio::setup_allocs`, 35 setups: the
   grid's and vanilla's); a formula from the codebooks came close (about 4 bytes per used entry) but not exact.
 
+## Export (`wce_audio::export`)
+
+- **Ogg**: the rebuilt standard packets (what [`decode`] feeds lewton) in Ogg pages: the identification header alone on page 0, the
+  comment (vendor, `TITLE`) and setup headers on page 1, audio pages closed at the first packet boundary past 4 KB. Granules: a
+  packet ends previous/4 + own/4 frames after the one before (none for the first); the last page's granule is the header's frame
+  count, which cuts the samples Wwise decodes past the end, so the Ogg decodes to exactly what `decode_wem` gives.
+- **Channel order**: Wwise keeps WAVE order (FL FR FC LFE SL SR). Vorbis's is the same for 1, 2 and 4 channels, so those are stream
+  copies; for 3, 5 and 6 channels (Vorbis: L C R / FL C FR RL RR / + LFE last) the channels would be swapped in a player, so these
+  are decoded, reordered and encoded again (aoTuV at the sound's own rate, quality 0.6). Thrones' 16-bit PCM WEMs are encoded too.
+- **WAV**: 16-bit PCM; above 2 channels WAVE_FORMAT_EXTENSIBLE with Wwise's speaker mask (3: 0x7, 4: 0x603, 5: 0x607, 6: 0x60F).
+
 ## Encoding (docs/plans/audio.md, step 1)
 
 aoTuV (libvorbis 1.3.x with aoTuV's encoder) produces Wwise's own setups: at quality 0.4 the setup of Wwise's Voice preset byte

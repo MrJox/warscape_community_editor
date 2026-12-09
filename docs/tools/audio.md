@@ -10,7 +10,17 @@ game's uses as warnings, *New event playing this*, *Add to the animation trigger
 replaced from WAV, Ogg or WEM, variations added and removed, properties, music playlists and switches, unit voice lines) are one
 document, "Audio edits": Edit > Undo / Redo, History, File > Save (the edited banks and files under the project's loose folder, the
 names given in the editor in `audio/names.txt`), File > Revert. Commands: `audio_bank`, `audio_search`, `audio_select`, `audio_expand`,
-`audio_show`, `audio_volume`, `audio_animation`.
+`audio_show`, `audio_volume`, `audio_animation`, `audio_export`.
+
+## Export
+
+Sounds leave the editor as files other programs play, as edited (unsaved replacements included): **Audio Object > Export...** saves
+what the selected object plays (one sound to a file; a container's variations or an event's sounds to a folder, one file each, named
+after their objects), and right-clicking a bank in **Audio Banks** exports all its sounds (its sounds' and music tracks' files and the
+media it holds). Formats: Ogg Vorbis (the WEM's own Vorbis data, no re-encode, where Vorbis and WAVE share the channel order; 3, 5
+and 6-channel sounds and Thrones' PCM WEMs are encoded at aoTuV quality 0.6) and 16-bit PCM WAV (WAVE_FORMAT_EXTENSIBLE with Wwise's
+speaker mask above 2 channels). `wce_audio::export`; format notes in [wem.md](../formats/wem.md), "Export"; gate `audio_export_check`.
+`audio_export <ogg | wav> <object id | bank:name> <file or folder>` does the same from a script, without dialogs.
 
 ## Games
 

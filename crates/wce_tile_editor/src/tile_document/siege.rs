@@ -532,7 +532,7 @@ impl Tile {
             let ground = |_: f64, _: f64| 0.0;
             let mut out: Vec<WallPiece> = vec![];
             for piece in wce_walls::pieces::pieces(plan, profile).into_iter().filter(|p| !p.rigid) {
-                let l = piece.base.and_then(&read).unwrap_or_else(|| l.clone());
+                let l = piece.base.and_then(read).unwrap_or_else(|| l.clone());
                 let warp = wce_walls::pieces::PieceWarp::new(plan, profile, piece, &ground);
                 let at = |q: &P| {
                     let s = warp.scene([q[0], 0.0, q[1]]);

@@ -290,7 +290,7 @@ pub fn encode_wem(pcm: &Pcm, quality: u8) -> Result<Vec<u8>> {
         return Err(AudioError::Invalid("an empty sound".into()));
     }
 
-    let (setup, packets) = unsafe { run_encoder(pcm, f32::from(quality) / 10.0)? };
+    let Encoded { setup, packets, .. } = unsafe { run_encoder(pcm, SETUP_RATE, f32::from(quality) / 10.0)? };
     let (ww_setup, block_flags) = wwise_setup(&setup, u32::from(channels))?;
     let hash = fnv::bytes(&ww_setup);
     let (alloc, alloc64) =
@@ -299,7 +299,7 @@ pub fn encode_wem(pcm: &Pcm, quality: u8) -> Result<Vec<u8>> {
     let mode_bits = ilog(block_flags.len() as u32 - 1);
     let blocksizes = [256u64, 2048];
     let (mut audio, mut max_packet, mut decoded, mut previous) = (vec![], 0usize, 0u64, None);
-    for (bytes, bits) in &packets {
+    for EncodedPacket { bytes, bits, .. } in &packets {
         let mut r = BitReader::new(bytes);
         r.read(1);
         let mode = r.read(mode_bits);
@@ -368,13 +368,31 @@ pub fn encode_wem(pcm: &Pcm, quality: u8) -> Result<Vec<u8>> {
     Ok(wem)
 }
 
-/// Runs aoTuV: the standard setup packet and every audio packet with its exact bit count.
-unsafe fn run_encoder(pcm: &Pcm, quality: f32) -> Result<(Vec<u8>, Vec<(Vec<u8>, usize)>)> {
+/// A standard Vorbis stream from aoTuV.
+pub(crate) struct Encoded {
+    /// The identification header packet (as for the rate given to [`run_encoder`]).
+    pub ident: Vec<u8>,
+    /// The setup header packet.
+    pub setup: Vec<u8>,
+    pub packets: Vec<EncodedPacket>,
+}
+
+/// An audio packet from aoTuV.
+pub(crate) struct EncodedPacket {
+    pub bytes: Vec<u8>,
+    /// The encoder's exact bit count.
+    pub bits: usize,
+    /// The Ogg granule position (the frames decoded by the end of this packet).
+    pub granule: i64,
+}
+
+/// Runs aoTuV with the setup chosen for `rate`: the headers and every audio packet with its exact bit count.
+pub(crate) unsafe fn run_encoder(pcm: &Pcm, rate: i64, quality: f32) -> Result<Encoded> {
     unsafe {
         let channels = usize::from(pcm.channels);
         let mut vi = MaybeUninit::<vorbis_info>::zeroed().assume_init();
         vorbis_info_init(&mut vi);
-        if vorbis_encode_init_vbr(&mut vi, channels as _, SETUP_RATE as _, quality) != 0 {
+        if vorbis_encode_init_vbr(&mut vi, channels as _, rate as _, quality) != 0 {
             vorbis_info_clear(&mut vi);
             return Err(AudioError::Vorbis("aoTuV refused the settings".into()));
         }
@@ -389,11 +407,12 @@ unsafe fn run_encoder(pcm: &Pcm, quality: f32) -> Result<(Vec<u8>, Vec<(Vec<u8>,
         let mut headers = [MaybeUninit::<ogg_packet>::zeroed().assume_init(); 3];
         let [h0, h1, h2] = &mut headers;
         vorbis_analysis_headerout(&mut vd, &mut vc, h0, h1, h2);
+        let ident = std::slice::from_raw_parts(h0.packet, h0.bytes as usize).to_vec();
         let setup = std::slice::from_raw_parts(h2.packet, h2.bytes as usize).to_vec();
 
         let mut packets = vec![];
         let mut pending_bits = std::collections::VecDeque::new();
-        let mut drain = |vd: &mut vorbis_dsp_state, vb: &mut vorbis_block, packets: &mut Vec<(Vec<u8>, usize)>| {
+        let mut drain = |vd: &mut vorbis_dsp_state, vb: &mut vorbis_block, packets: &mut Vec<EncodedPacket>| {
             while vorbis_analysis_blockout(vd, vb) == 1 {
                 vorbis_analysis(vb, std::ptr::null_mut());
                 pending_bits.push_back(vb.opb.endbyte as usize * 8 + vb.opb.endbit as usize);
@@ -402,7 +421,7 @@ unsafe fn run_encoder(pcm: &Pcm, quality: f32) -> Result<(Vec<u8>, Vec<(Vec<u8>,
                 while vorbis_bitrate_flushpacket(vd, &mut op) == 1 {
                     let bytes = std::slice::from_raw_parts(op.packet, op.bytes as usize).to_vec();
                     let bits = pending_bits.pop_front().unwrap_or(bytes.len() * 8);
-                    packets.push((bytes, bits));
+                    packets.push(EncodedPacket { bytes, bits, granule: op.granulepos });
                 }
             }
         };
@@ -430,7 +449,7 @@ unsafe fn run_encoder(pcm: &Pcm, quality: f32) -> Result<(Vec<u8>, Vec<(Vec<u8>,
         vorbis_dsp_clear(&mut vd);
         vorbis_comment_clear(&mut vc);
         vorbis_info_clear(&mut vi);
-        Ok((setup, packets))
+        Ok(Encoded { ident, setup, packets })
     }
 }
 

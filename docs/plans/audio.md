@@ -10,6 +10,11 @@ State (2026-11-22): decided with the user 2026-11-19 (the decisions below); buil
 (feature `audio`, in the `release` set). Left: the in-game checks and the items under "Open". How the tool works for a user:
 docs/tools/audio.md.
 
+Export (2026-12-09, branch `feature/audio-export`, decided with the user): Ogg Vorbis and WAV, no MP3 (an encoder would be a new
+dependency); a sound, everything an object plays, or a whole bank; as edited (unsaved edits included). `wce_audio::export`, the Audio
+Object's Export button, the Audio Banks right-click menu, `audio_export`, gate `audio_export_check` (every WEM of Attila, Rome 2 and
+Thrones). Left: the user opening the files in other players.
+
 ## Decisions (user, 2026-11-19)
 
 | Area | Decision |
