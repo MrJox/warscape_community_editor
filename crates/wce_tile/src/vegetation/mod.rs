@@ -68,29 +68,32 @@ pub fn grass_params_path(project: &TileProject) -> Option<PathBuf> {
 /// Whether points are in or near the exclusion polygons ([`exclusions`]): a bounding box per polygon first, then the polygon.
 pub struct ExclusionTest {
     polys: Vec<((f32, f32), (f32, f32), Vec<(f32, f32)>)>,
+    margin: f32,
 }
 
 impl ExclusionTest {
-    pub fn new(polys: Vec<Vec<(f32, f32)>>) -> Self {
+    /// `margin`: how near the outline a point outside counts (the generator's frame).
+    pub fn new(polys: Vec<Vec<(f32, f32)>>, margin: f32) -> Self {
         let polys = polys
             .into_iter()
             .map(|p| {
                 let (mut lo, mut hi) = ((f32::MAX, f32::MAX), (f32::MIN, f32::MIN));
                 for &(x, z) in &p {
-                    lo = (lo.0.min(x), lo.1.min(z));
-                    hi = (hi.0.max(x), hi.1.max(z));
+                    lo = (lo.0.min(x - margin), lo.1.min(z - margin));
+                    hi = (hi.0.max(x + margin), hi.1.max(z + margin));
                 }
                 (lo, hi, p)
             })
             .collect();
-        Self { polys }
+        Self { polys, margin }
     }
 
-    /// Whether (x, z) (the generator's frame) is in a polygon or within `margin` of its outline: [`static_trees_for`]'s test with room for
-    /// a position computed another way (in f64, or from the editor's index).
-    pub fn near(&self, x: f32, z: f32, margin: f32) -> bool {
+    /// Whether (x, z) (the generator's frame) is in a polygon or within the margin of its outline: [`static_trees_for`]'s test with room
+    /// for a position computed another way (in f64, or from the editor's index).
+    pub fn near(&self, x: f32, z: f32) -> bool {
+        let margin = self.margin;
         self.polys.iter().any(|(lo, hi, p)| {
-            if x < lo.0 - margin || x > hi.0 + margin || z < lo.1 - margin || z > hi.1 + margin {
+            if x < lo.0 || x > hi.0 || z < lo.1 || z > hi.1 {
                 return false;
             }
 
