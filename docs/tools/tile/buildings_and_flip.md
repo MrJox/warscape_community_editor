@@ -4,22 +4,23 @@
 
 (`wce_tile::export_as_prop`, a checkbox of a building in the Inspector, kept in tile.wce as `wce_export_as_prop`; newer games' tools
 have it, Attila's TEd does not): the building stays a building in the editor, and an export writes it as plain models, one
-`SIMPLE_MESH_INSTANCE` per piece at the building's place, scale and destruction level (the game ignores a building's scale, so the
-Inspector's **scale** row and the Scale gizmo work on a building only while it exports as a prop; off again the value is kept and
-greyed out, and the viewport draws scale 1, as the game does; docs/re/buildings.md), so that it has no collision, destruction, effects
-or logic and leaves the building lists, the terrain stamps and the capture locations (`TileDocument::text_for_export`: the game export
-and Save for Assembly Kit read the same converted text; tile.wce keeps the building). A building's **capture location** row is a
-choice of the map's capture locations by name (none first, those not exported said so; none leaves `capture_location` out of the file);
-one it names that is missing or not exported is marked on the row and is a scene integrity problem (`Tile::capture_reference_errors`:
-such links have crashed the game). A building with a `capture_location` has the
-checkbox greyed out, with a tooltip saying why (that one, with a piece that has no plain mesh (the siege engines), or without models in
-the mounted files stays a building, and the log says why). BOB takes every simple mesh for a water plane and stops at the first that is
-not one: the models' names end in `__wce_prop` and the editor's stage B leaves them out (`compile::water_planes`), so the water map
-does not change; TEd's own export has no such exception, and Save for Assembly Kit warns when water planes come after such a model. In
-a prefab: the box on an item of a placed copy is that copy's override, Edit prefab's is the prefab's and reaches every tile that places
-it; both convert when the tile is exported. Save prefab for Assembly Kit converts them too (`PrefabLibrary::save_for_kit`), as a tile's
-save does, and says in the log that a tile placing the prefab loses the water planes after those models in TEd's own export: the prefab
-cannot know them.
+`SIMPLE_MESH_INSTANCE` per piece at the building's place, scale and destruction level (without twdll's building scale hook the game
+ignores a building's scale, docs/re/buildings.md; with it, `Tile::building_scale`, the **scale** row, the Scale gizmo and the viewport
+take every building's scale, which the building lists carry, docs/plans/building_scale.md; without it they work on a building only
+while it exports as a prop, off again the value is kept and greyed out, and the viewport draws scale 1, as the game does), so that it
+has no collision, destruction, effects or logic and leaves the building lists, the terrain stamps and the capture locations
+(`TileDocument::text_for_export`: the game export and Save for Assembly Kit read the same converted text; tile.wce keeps the
+building). A building's **capture location** row is a choice of the map's capture locations by name (none first, those not exported
+said so; none leaves `capture_location` out of the file); one it names that is missing or not exported is marked on the row and is a
+scene integrity problem (`Tile::capture_reference_errors`: such links have crashed the game). A building with a `capture_location` has
+the checkbox greyed out, with a tooltip saying why (that one, with a piece that has no plain mesh (the siege engines), or without
+models in the mounted files stays a building, and the log says why). BOB takes every simple mesh for a water plane and stops at the
+first that is not one: the models' names end in `__wce_prop` and the editor's stage B leaves them out (`compile::water_planes`), so
+the water map does not change; TEd's own export has no such exception, and Save for Assembly Kit warns when water planes come after
+such a model. In a prefab: the box on an item of a placed copy is that copy's override, Edit prefab's is the prefab's and reaches
+every tile that places it; both convert when the tile is exported. Save prefab for Assembly Kit converts them too
+(`PrefabLibrary::save_for_kit`), as a tile's save does, and says in the log that a tile placing the prefab loses the water planes
+after those models in TEd's own export: the prefab cannot know them.
 
 ## Building technology
 
@@ -60,13 +61,13 @@ a vertical plane, through the selection's centre to begin with, with a gizmo of 
 and along the plane, the square between them and a ring that turns it, shown whatever the toolbar's gizmo mode is; `gizmo_reach`'s
 `Handles::Ground`); a press off the gizmo puts the plane on the ground there. The Inspector has Move / Copy, its place and angle, Align
 X, Align Z, Move plane into view and Flip. Each item goes to its mirrored place with its heading reflected, as a rotation: a model
-cannot be mirrored (the game ignores a building's scale), so it keeps its own handedness. A group's items each go to their own mirrored
-place, polygons and splines have their points mirrored (a spline's unused handles stay 0,0,0), a procedural wall changes `wall_flip` so
-that its outer face stays the outer one (left and right of its line change places), a shelter's target goes with it, landscape items
-stand on the terrain where they land, and landscape polygons and splines stay as high above it, point by point. A river of TEd's goes
-where the game has it (its file's height) and takes its real heights. One undo entry. Only what moved is published again; items added
-or removed renumber the elements after them, which the scene and all that is kept by element follow (`tile_document/shift.rs`) instead
-of publishing the tile again.
+keeps its own handedness (the game draws a mirrored model inside out, docs/plans/building_scale.md). A group's items each go to their
+own mirrored place, polygons and splines have their points mirrored (a spline's unused handles stay 0,0,0), a procedural wall changes
+`wall_flip` so that its outer face stays the outer one (left and right of its line change places), a shelter's target goes with it,
+landscape items stand on the terrain where they land, and landscape polygons and splines stay as high above it, point by point. A river
+of TEd's goes where the game has it (its file's height) and takes its real heights. One undo entry. Only what moved is published again;
+items added or removed renumber the elements after them, which the scene and all that is kept by element follow
+(`tile_document/shift.rs`) instead of publishing the tile again.
 
 ## Flip the whole tile
 

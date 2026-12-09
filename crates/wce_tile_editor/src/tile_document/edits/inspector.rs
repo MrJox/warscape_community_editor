@@ -474,6 +474,7 @@ impl TileDocument {
             present: text.is_some(),
             capture_location,
             export_as_prop: t.exports_as_prop(e),
+            building_scale: t.building_scale,
         };
         let access = wce_tile::properties::access(prop, &ctx);
         if access == Access::Hidden {
@@ -697,6 +698,7 @@ impl TileDocument {
             present: doc.get(e, prop.attr).is_some(),
             capture_location,
             export_as_prop: t.exports_as_prop(e),
+            building_scale: t.building_scale,
         };
         wce_tile::properties::access(prop, &ctx)
     }
@@ -1218,7 +1220,14 @@ impl TileDocument {
     pub fn set_property_each(&mut self, elems: &[usize], prop: &Prop, values: &[String], gesture: u64) -> bool {
         let attrs = std::iter::once(prop.attr).chain(prop.twin).collect::<Vec<_>>();
         let n = self.tile().tscene().doc().elements().len();
-        let pairs = elems.iter().copied().zip(values.iter().cloned()).filter(|(e, _)| *e < n).collect::<Vec<_>>();
+        let sc = self.tile().tscene();
+        let pairs = elems
+            .iter()
+            .copied()
+            .zip(values.iter())
+            .filter(|(e, _)| *e < n)
+            .map(|(e, v)| (e, drawable_value(sc, e, prop, v)))
+            .collect::<Vec<_>>();
 
         // The attributes missing (an empty optional text stays out of the file, as `set_property` keeps it).
         let sc = self.tile().tscene();
@@ -1327,6 +1336,7 @@ impl TileDocument {
 
         let sc = t.tscene();
         let tag = sc.type_of(elem).to_owned();
+        let value = &drawable_value(sc, elem, prop, value);
         let mut steps = vec![];
         let mut missing = vec![];
         let writes =
@@ -1542,6 +1552,23 @@ fn rotation_index(value: Option<&str>) -> i32 {
 
 /// What else an attribute's edit changes with it, in the same undo entry: an AI hint's type decides whether it is a closed area or an open
 /// line (`polygon_closed`), as CA's tiles have it.
+/// A building's scale as the game can draw it: every axis positive. A negative one would mirror the model, which the game draws inside out
+/// (back faces culled on reversed triangles, docs/plans/building_scale.md), so its sign is dropped. Any other value is kept as written.
+fn drawable_value(sc: &wce_tile::ted_scene::TedScene, elem: usize, prop: &Prop, value: &str) -> String {
+    if prop.attr != "scale" || sc.type_of(elem) != "BUILDING_INSTANCE" {
+        return value.to_owned();
+    }
+
+    if let Some(v) = wce_tile::properties::parse_vec3_text(value).filter(|v| v.iter().any(|a| *a < 0.0)) {
+        return format_vec3(v.map(f32::abs));
+    }
+
+    match value.trim().parse::<f32>() {
+        Ok(s) if s < 0.0 => format_float(-s),
+        _ => value.to_owned(),
+    }
+}
+
 fn linked_attrs(sc: &wce_tile::ted_scene::TedScene, elem: usize, attr: &str, value: &str) -> Vec<(&'static str, String)> {
     if attr == "hint_type" && sc.type_of(elem) == "AI_HINT_POLYGON_INSTANCE" {
         let closed = super::super::ai_hint_closed(Some(value));

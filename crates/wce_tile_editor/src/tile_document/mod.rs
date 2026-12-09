@@ -592,6 +592,11 @@ pub struct Tile {
     /// from: read again when the prefab's contents change.
     pub(crate) prefab_cache: HashMap<String, (Vec<u8>, Arc<wce_tile::prefab_refs::BaseContents>)>,
 
+    /// The game applies a building's own scale (twdll's building scale hook, docs/plans/building_scale.md): buildings are drawn at their
+    /// scale and it can be edited; off, as without the hook, only a building exported as a prop has one. On until the editor can tell
+    /// from the selected mod packs whether the hook is there.
+    pub(crate) building_scale: bool,
+
     /// The Scale gizmo's drag: its gesture and the scale each item had when it began.
     pub(crate) scale_drag: Option<(u64, std::collections::BTreeMap<usize, [f32; 3]>)>,
 
@@ -1284,6 +1289,7 @@ impl TileDocument {
             context_lf: None,
             prefab_cache: HashMap::new(),
             scale_drag: None,
+            building_scale: true,
         };
 
         tile.build_index();

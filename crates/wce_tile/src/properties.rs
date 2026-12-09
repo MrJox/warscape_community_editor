@@ -92,8 +92,8 @@ pub enum Rule {
     /// Export as prop: greyed out, and off, for a building with a capture location, which has to stay a building (`export_as_prop`).
     NoCaptureLocation,
 
-    /// A building's `scale`, which reaches the game only on a prop: edited there, greyed out with its value on a building that has one and
-    /// is not exported as a prop, else not in the grid.
+    /// A building's `scale`: edited while the game can apply it (twdll's building scale hook, `RuleContext::building_scale`) or the
+    /// building exports as a prop; otherwise greyed out with its value on a building that has one, else not in the grid.
     WhenExportedAsProp,
 }
 
@@ -544,6 +544,9 @@ pub struct RuleContext<'a> {
 
     /// The building exports as a prop (`export_as_prop::exports_as_prop`).
     pub export_as_prop: bool,
+
+    /// The game applies a building's own scale (twdll's building scale hook; docs/plans/building_scale.md).
+    pub building_scale: bool,
 }
 
 /// Whether the property is in the grid and whether it can be edited.
@@ -599,7 +602,7 @@ pub fn access(prop: &Prop, ctx: &RuleContext) -> Access {
             }
         }
         Rule::WhenExportedAsProp => {
-            if ctx.export_as_prop {
+            if ctx.export_as_prop || ctx.building_scale {
                 Access::Edit
             } else if ctx.present {
                 Access::ReadOnly
@@ -768,6 +771,7 @@ mod tests {
         assert_eq!(access(scale, &RuleContext::default()), Access::Hidden, "never set, not a prop");
         assert_eq!(access(scale, &RuleContext { present: true, ..Default::default() }), Access::ReadOnly, "kept, greyed out");
         assert_eq!(access(scale, &RuleContext { export_as_prop: true, ..Default::default() }), Access::Edit);
+        assert_eq!(access(scale, &RuleContext { building_scale: true, ..Default::default() }), Access::Edit, "the game scales buildings");
     }
 
     #[test]

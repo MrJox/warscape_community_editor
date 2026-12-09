@@ -1,0 +1,148 @@
+# Plan: scaled battle buildings (editor + twdll)
+
+**Status** (2026-12-09): branches `building-scale` here (from `master`) and in `../twdll` (from `tdd-runtime`, always), both
+uncommitted. Done: decisions (below); E0 (debugger prototype); W1 and most of W2 (`Tile::building_scale` always on until W0); E1
+(`twdll.battle.EnableBuildingScale`, API 11: works in game from a test `battle_scripted.lua`, no debugger). Mirroring dropped for the
+first version (decision 5, 2026-12-09): the game draws a mirrored building inside out; Flip keeps a building's handedness and the
+editor keeps building scales positive. Next: the Save for Assembly Kit warning (decision 4), the remaining W2 consumers, walls / towers
+and projectiles on a settlement battle map, lite and far buildings (E2), the `TDD_ENGINE` option (TDD's loader is not on this
+machine), `tw-test` (user). Harness: E0 results; E1 test in "E1 results".
+
+## Goal
+
+A `BUILDING_INSTANCE` keeps its `scale` (today honoured only when it exports as a prop) and the game draws and simulates it at that
+scale: a real building (collision, destruction, platforms, capture links, effects), not a prop. Two parts: the editor writes the scale
+into every building list it exports and shows it as the game will; twdll makes the game apply the scale it already reads.
+
+## What is known
+
+- **The data path already exists.** `building_list` / BMD `Building` records carry a vec3 scale; the game reads it into the 0x88-byte
+  map record (+0x40) and never uses it (in-game test and static reading, `docs/re/buildings.md` "A building's scale"). So no side
+  channel is needed: the twdll hook reads the scale from the record the building was made from. Without twdll the map still loads,
+  with buildings at scale 1.
+- **Engine, static reading of 1.6.0** (RVAs; full notes in `%TEMP%\wce_scratch\scale_re\notes.md`, to move into
+  `docs/re/buildings.md` once checked in game):
+  - Every full building goes through `0x632440`, which writes one world matrix (`BUILDING+0x74`, by `0x698340`, the only writer
+    found) and then makes the pieces (`0x698780` -> `0x634940`). `BUILDING+0x38` points into its record, so the scale is reachable.
+    Pieces have no matrix of their own (vtable slot 0x1c returns the building's).
+  - **Follow that matrix** (scale for free once it is scaled before the pieces are made): near rendering (`0x4bdad0`, also places
+    attached VFX, windows, doors), the pieces' world AABBs (`0x634940`, `0x6989f0`), the collapse kill zone, selection / hover / aim
+    points, navigation outlines (`0x655c60`), 2D segment records, per-level point lists, platforms (`0x68cf20`; normals are not
+    inverse-transposed, so a non-uniform scale tilts walkable planes).
+  - **Re-derive from position + int16 heading** (stay unscaled, need their own fix-ups): wall lines (`0x653590`), the pieces' 2D
+    oriented boxes (`0x634940`, `0x670180`, `0x6989f0`; sizes from the model), attached objects (`0x663f80`), the building's `+0xcc`
+    helper, far buildings (`0x4bbd10`, 0x20-byte records without a scale or a link back to the record), the full/lite/outside
+    classification bounds (`0x170b20`, `0x159a30`).
+  - Lite buildings (`0x50bfe0`) build their own matrix at `lite+0x2c` from the record.
+  - Type data (models, lite and destruction render groups) is cached per type: the scale must be per instance at the use sites.
+  - **Not traced**: projectile / unit collision against the collision meshes (whether they invert the matrix by transposing, which a
+    scale breaks), LOD / impostors / shadows, tower firing points, gates, ladders, docks, point lights, who fills the far list.
+- **Editor** (consumers listed by file in the investigation; summary):
+  - The scale is dropped on the way out: `project_files.rs` `to_ted_keeping` removes it (so `to_ted_for_compile` too),
+    `compile.rs` `building_record` writes `[1, 1, 1]` and takes the quaternion from the world matrix, and `bmd_building` hard-codes
+    1 again. Decompile counts a non-1 scale as a loss and drops it.
+  - The height stamps (`compile::buildings` -> `rasterise_max_heights`) already multiply by the scale: they scale once it is kept.
+  - Assume scale 1: the viewport gate (`index.rs` `shown_scale`), the Inspector rule `WhenExportedAsProp`, pick radii, the
+    selection / gizmo frame (`WorldTransform` has no scale), siege AI input (`siege.rs` `building_siege`), radar, walls anchors and
+    tower captures, building splines and road joiners, the VFX sizes of columns / collapse, biomes and shores placement, flip.
+  - Already use the raw scale without the gate: brush footprint, texture rules, thumbnails.
+
+## E0 results (2026-12-08, in game, debugger prototype)
+
+Harness: `%TEMP%\wce_scratch\scale_proto` (`make_test.py` writes a scaled copy of a vanilla `building_list` and a battle XML,
+`build.sh` packs them as `data\wce_scale_proto.pack`, `scale_bp.py` starts the game under a debugger that scales the matrix at
+`+698524`; `scale_bp2.py` adds checks at the display copy and the draw calls; `count_bp.py` counts calls). Tile
+`town_greek_plains/8x8/aa` (settlement tiles alone crash the battle: use a plain or town tile).
+
+- A battle XML needs a `<weather>` with an `<environment_key>`: without one the battle crashes at load (`+1c3b50`).
+- **Scaling `BUILDING+0x74` at `+698524` scales the drawn building** (every building at 2.5: bigger in game, the user's eyes). The
+  first run looked unscaled only because the nearest scaled building was 250 m from the camera.
+- The display copies the matrix later, in `register_near_buildings` (`+4bdad0`, ~3 s after the last building; Linux build:
+  `BUILDING_DISPLAY::register_near_buildings`, piece `m_transform`), and every frame passes it to
+  `BUILDING_DISPLAY::add_instance` -> `RIGID_SCENE_NODE_V2::add_instance`, which keeps the full 3 x 3: checked live (the copies of
+  148 scaled buildings had the scaled column norms; scaled matrices reached the draw calls).
+- **The camera collides with the scaled shapes**, so the collision the camera tests follows the matrix. Units, distance, shadows
+  looked right to the user at 2.5 (uniform); projectiles not tested yet (no shot across a building could be set up).
+- Round 3 (one town cluster: mirrored (-1, 1, 1), tall (1, 2, 1), wide-thin (2, 1, 0.6), 2.5; towers; walls 1.5 taller): mirrored
+  buildings looked right at first sight, **stretched ones look right** (shading too), **units path around every scaled shape**. So
+  the full building needs no fix-up beyond the matrix for drawing, collision and paths at a positive scale. Mirrored ones are drawn
+  inside out (E1 results).
+- Not covered yet: projectiles (the enemy was not in sight: the armies' placement from the battle frame formula in `make_test.py` is
+  unverified), garrisonable buildings and walkable walls (none on this tile; settlement tiles crash as a lone map, so they need a
+  battle map, as Launch in game does for siege maps), lite buildings (`+50bfe0`, not scaled by this hook) and far buildings
+  (`+4bbd10`, records outside the playable area, not scaled).
+- A breakpoint inside `+4bdad0` or on the draw calls leads to a crash a few seconds later (`+16171cd`); without them the battle
+  runs (30+ min).
+- Symbols: the Linux build's Ghidra database (`attila_linux_64_twdll.gzf`, user's downloads) names the engine's functions; run
+  read-only with Ghidra 12.2 / JDK 27 through `D:\wce_scratch\gl.cmd <script> <args>` (temp on D:, ~20 s a run).
+- Still to check in game: projectiles, distant forms, walls and towers.
+
+## E1 results (2026-12-09, in game, twdll hook)
+
+- `twdll.battle.EnableBuildingScale` (`../twdll` `src/attila/building_scale.cpp`): a 6-byte jump at `+698524` (signature from
+  `+69851d`, one match) to a stub that multiplies the matrix's columns 0..2 by `BATTLEFIELD_BUILDING::m_scale` (the entry
+  `BUILDING::m_battlefield_building_info`, `+0x38`, points into at `+0x7c`; engine header names), then runs the replaced compare.
+- Test: the E0 tile, the DLL copied as `wce_twdll_test.dll` in the game folder and a `lua_scripts/battle_scripted.lua` in the test
+  pack that loads it and enables the hook (`build.sh` packs it). The log shows it on before the battle ctor; the scaled buildings
+  look as with the debugger (user).
+- **Mirrored buildings show reversed faces** (user): a negative determinant reverses the triangles' winding and the game draws
+  rigid models with back faces culled (shadow casters: none culled). The engine has no mirrored-instance path (no such names in the
+  Linux build). A fix would send mirrored instances to a front-culled batch or a mesh copy with reversed indices: not researched.
+
+## Steps
+
+**E0. Prototype in the game (no code).** A tile with a few buildings at scale 2 and (1, 2, 1) in `building_list`; a debugger
+breakpoint after `0x698340` multiplies the matrix columns by the record's scale. Check in a battle, one by one: size, shadow, LOD
+switch at distance, units walking around and on it (walls, a tower), projectiles hitting it, destruction and debris, collapse kill zone,
+capture of a linked tower, fire and torches, the far / lite forms. This settles most of the untraced list black box first; trace
+statically only what misbehaves.
+
+**E1. twdll: full buildings.** A hook on the piece creation call in `0x698340` (or a mid-hook after the matrix write) that scales
+columns 0..2 by the record's scale when it is not 1; fix-ups for the oriented-box sizes and the wall lines; then whatever E0 showed.
+Signatures checked unique; inert at scale 1.
+
+**E2. twdll: lite and far buildings, classification bounds.** Far buildings need a link from a far record back to its building
+record (or a re-implementation of `0x4bbd10`): the heaviest part.
+
+**E3. twdll: install timing and delivery.** Buildings are made when the battle loads; a hook installed by `battle_scripted.lua` may be
+too late (and whether `package.loadlib` works in the battle state is still open). Options: install from the campaign / frontend
+state and leave it installed (it does nothing at scale 1), as the frontend patches do. API version bump, a `TDD_ENGINE` option in
+TDD's loader (decision 3), docs, and the marker W0 settles.
+
+**W1. Editor: write the scale.** `building_record` and `bmd_building` take the node's scale and the quaternion from the unscaled
+rotation (a mirrored building: rotation with determinant +1, the sign in the scale); `to_ted_for_compile` keeps it; `to_ted` for
+the kit keeps dropping it and Save for Assembly Kit warns with the list (decision 4); decompile keeps a non-1 scale as an attribute
+(round trips stay byte-identical). Gates: compile of a scaled tile, BMD equivalence unchanged at scale 1.
+
+**W2. Editor: the capability and the UI.** The W0 check gives a per-game "engine building scale" capability from the selected mod
+packs (decision 6). With it: the viewport and Inspector stop gating the scale on export as prop; pick radii, selection frame
+(`WorldTransform` gains a scale, or the building callers apply it), siege AI input, radar, walls anchors, tower captures, building
+splines, roads and VFX sizes take the scale; building scales stay positive and flip keeps a building's handedness (decision 5).
+Without it: today's behaviour, and a notice on tiles that carry scaled buildings. Tests that assert scale-1 behaviour become
+capability-dependent (`a_buildings_scale_is_for_props`; `a_buildings_scale_works_only_as_a_prop` is now
+`a_buildings_scale_is_drawn_and_never_mirrored`, the capability's on state; the off state gets its test with W0;
+`a_buildings_scale_does_not_reach_ted` stays and checks the warning).
+
+## Decisions (user, 2026-12-08)
+
+1. **Scope**: battle buildings only (tiles, and so prefabs and escalation BMDs). No campaign-map buildings for now.
+2. **Non-uniform scale** is supported. So E1 must renormalise platform normals (inverse transpose) and scale the oriented boxes per
+   axis; E0 checks walkable buildings (walls, towers) at a non-uniform scale on purpose.
+3. **Delivery**: in TDD's twdll loader (a `TDD_ENGINE` option). W3 (Launch in game packing the loader) is dropped: Launch in game
+   relies on the selected mod packs carrying it.
+4. **Assembly Kit / TEd**: Save for Assembly Kit keeps dropping the scale and **warns** that resized buildings are not supported in
+   TEd (listing them), instead of the quiet report line.
+5. **Mirroring**: dropped for the first version (2026-12-09; was "flip mirrors buildings with a negative scale"). The game draws a
+   mirrored building inside out (E1 results); flip keeps a building's handedness, and the editor drops the sign of a negative
+   building scale (Inspector, Scale gizmo, multi-edit). A later version may add it with a draw-path fix.
+6. **No twdll, no scaling**: the editor allows resizing a building (Inspector row, Scale gizmo) only when a pack
+   carrying twdll with the scale hook is among the game's selected mod packs (`settings.mod_packs()`). Otherwise today's behaviour
+   stays (scale only through export as prop, buildings drawn at 1, flip keeps handedness). A tile whose buildings are scaled, opened
+   without that pack, keeps the values, draws them at 1 and says why.
+7. **Games**: Attila only. The capability check is per game, so other games simply never report it.
+
+## Open
+
+- **W0. How the editor recognises the pack**: what in TDD's pack marks twdll with the scale hook (the loader file, the embedded DLL's
+  version resource, the API version, a manifest). Decide with the twdll side so the check needs no game run; the minimum API is
+  the one that adds the hook.

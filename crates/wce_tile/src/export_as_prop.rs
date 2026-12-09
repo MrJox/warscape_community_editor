@@ -25,7 +25,7 @@ pub const CAPTURE_LOCATION_TIP: &str =
     "A capture location links this building, so it has to stay a building: clear its capture_location to export it as a prop.";
 
 /// Why the Inspector greys out the scale of a building that does not export as a prop.
-pub const SCALE_TIP: &str = "The game ignores the scale of a building: it only applies to a building exported as a prop. Kept here for when Export as prop is on again.";
+pub const SCALE_TIP: &str = "Without twdll's building scale hook the game ignores the scale of a building: it only applies to a building exported as a prop. Kept here for when Export as prop is on again.";
 
 /// Whether a building exports as a prop, from its attributes' values: marked, and no capture location keeps it a building. The one thing
 /// the scale of a building depends on: the game ignores it otherwise (docs/re/buildings.md).

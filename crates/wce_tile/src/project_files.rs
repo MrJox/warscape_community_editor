@@ -511,23 +511,24 @@ impl TedReport {
 ///
 /// The text does not read.
 pub fn to_ted(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
-    to_ted_keeping(wce, &[])
+    to_ted_keeping(wce, &[], false)
 }
 
 /// The `wce_` attributes the editor's own compile reads, which [`to_ted_for_compile`] keeps: a river of the editor's
 /// (`river_files::SHADER_RIVER_ATTRS`) carries its foam in its vertices for the editor's river shader (`wce_tile_io::attila::river`).
 pub const COMPILE_ATTRS: [&str; 2] = crate::river_files::SHADER_RIVER_ATTRS;
 
-/// [`to_ted`] for the editor's own compile (an export, a launch), not for TEd: the attributes of [`COMPILE_ATTRS`] stay.
+/// [`to_ted`] for the editor's own compile (an export, a launch), not for TEd: the attributes of [`COMPILE_ATTRS`] stay, and so does a
+/// building's `scale` (the building lists carry it; the game applies it with twdll's building scale hook, docs/plans/building_scale.md).
 ///
 /// # Errors
 ///
 /// The text does not read.
 pub fn to_ted_for_compile(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
-    to_ted_keeping(wce, &COMPILE_ATTRS)
+    to_ted_keeping(wce, &COMPILE_ATTRS, true)
 }
 
-fn to_ted_keeping(wce: Vec<u8>, keep: &[&str]) -> Result<(Vec<u8>, TedReport), String> {
+fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(Vec<u8>, TedReport), String> {
     let mut scene = TedScene::parse_any(wce)?;
     let mut report = TedReport::default();
 
@@ -592,8 +593,8 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str]) -> Result<(Vec<u8>, TedReport), S
     let mut rounded = 0;
     for (e, el) in fresh.elements().iter().enumerate() {
         for a in &el.attrs {
-            // TEd has no scale on a building (a building that exports as a prop is models by now), and the game ignores it.
-            if el.name == "BUILDING_INSTANCE" && a.name == "scale" {
+            // TEd has no scale on a building (a building that exports as a prop is models by now).
+            if el.name == "BUILDING_INSTANCE" && a.name == "scale" && !building_scale {
                 report.dropped.push(format!("scale of BUILDING_INSTANCE '{}'", fresh.get(e, "name").unwrap_or_default()));
                 let mut start = a.value_off - 2 - a.name.len();
                 while start > 0 && text[start - 1].is_ascii_whitespace() {

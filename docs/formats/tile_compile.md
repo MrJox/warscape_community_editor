@@ -41,7 +41,8 @@ kit's escalation layers hold their content in normal sub-layers: "Gates and Towe
   `.cs2.parsed`): without the building's `destruct_thresholds` (`battlefield_buildings`) level / max; with them 0, 1 at max, else
   threshold[level - 1].
 - `on_fire` = `burn`; `weak_point`, `ai_breachable`, `dockable`, `indestructible`, `toggleable` from the instance (defaults false, true,
-  true, false, false); `start_disabled` false, `position_type` 2 (`lf_relative`), scale 1.
+  true, false, false); `start_disabled` false, `position_type` 2 (`lf_relative`), the instance's scale (1 without one; a single number
+  for all three axes; TEd's own export writes 1, it has no building scale).
 - `lite`: the building's position inside a `LiteBuildingZone` of a normal layer (the main list only).
 
 Measured over the packs (1,654 tile folders, 4,063,006 buildings): keys and every flag identical; positions identical or within the
