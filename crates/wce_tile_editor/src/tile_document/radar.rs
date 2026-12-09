@@ -258,8 +258,9 @@ impl Tile {
                 continue;
             }
             let w = world_transform(sc, e);
+            let s = self.shown_scale(e).map(f64::from);
             let place = |p: &P| -> P {
-                let q = w.position + w.rotation * Double3::new(p[0], 0.0, p[1]);
+                let q = w.position + w.rotation * Double3::new(p[0] * s[0], 0.0, p[1] * s[2]);
                 [q.x / u, q.z / u]
             };
             let red = {

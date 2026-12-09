@@ -214,7 +214,7 @@ fn rebuild_wall(project: &mut TileProject, vfs: &Vfs) -> Result<(), String> {
     };
     let joints =
         |key: &str| vfs.read(&format!("{}{key}_tech.cs2.parsed", folder(key))).map(|b| wce_walls::kit::joints(&b)).unwrap_or_default();
-    let all = anchors(&project.scene, &extent, &joints);
+    let all = anchors(&project.scene, &extent, &joints, &|e| wce_walls::scene::own_scale(&project.scene, e));
     let gate = nearest(&all, GATE_END)
         .filter(|a| a.key.to_lowercase().contains("_fort_gateway_"))
         .ok_or("no gate end at the run's start")?

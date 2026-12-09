@@ -636,7 +636,7 @@ impl Tile {
 
     /// The scale an element is drawn at: its own, but 1 for a building that is not exported as a prop when the game ignores a building's
     /// scale (`building_scale` off), as the game draws it.
-    fn shown_scale(&self, elem: usize) -> [f32; 3] {
+    pub(crate) fn shown_scale(&self, elem: usize) -> [f32; 3] {
         if !self.building_scale && self.tscene().type_of(elem) == "BUILDING_INSTANCE" && !self.exports_as_prop(elem) {
             return [1.0; 3];
         }
@@ -763,9 +763,11 @@ impl Tile {
     /// What a click ray tests against.
     pub fn marker_radius(&self, elem: usize) -> f32 {
         if let Some(m) = self.model_of(elem).filter(|m| m.ok) {
-            // Model space; drawn divided by the unit scale (world_matrix).
-            let e = (m.bmax - m.bmin) * (1.0 / self.unit() as f32);
-            return (0.5 * e.x.max(e.y).max(e.z)).clamp(2.0, 80.0);
+            // Model space; drawn at its scale divided by the unit scale (world_matrix).
+            let s = if self.idx.valid && elem < self.idx.scale.len() { self.idx.scale[elem] } else { self.shown_scale(elem) };
+            let e = m.bmax - m.bmin;
+            let size = (e.x * s[0].abs()).max(e.y * s[1].abs()).max(e.z * s[2].abs()) / self.unit() as f32;
+            return (0.5 * size).clamp(2.0, 80.0);
         }
 
         if self.idx.valid && elem < self.idx.type_.len() {
