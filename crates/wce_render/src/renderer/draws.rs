@@ -285,7 +285,13 @@ impl Renderer {
     pub(crate) fn campaign_trees(&self) -> Option<crate::draw_set::CampaignTrees> {
         let (view, ..) = self.camera.last.filter(|_| self.camera.campaign)?;
         let forward = Float3::new(view.m[2][0], view.m[2][1], view.m[2][2]);
-        Some(crate::draw_set::CampaignTrees { forward, units: self.camera.units, quality: self.settings.tree_quality })
+        let s = &self.settings;
+        Some(crate::draw_set::CampaignTrees {
+            forward,
+            units: self.camera.units,
+            quality: s.tree_quality,
+            building_quality: s.building_quality,
+        })
     }
 
     /// The quality options' LOD rules: Attila's and Thrones of Britannia's LODs switched off by the building, unit and tree levels (all at
@@ -599,8 +605,10 @@ impl Renderer {
                 mi.faction_colours.as_ref(),
                 e.id,
             );
-            if scene.layer(e.layer).is_some_and(|l| l.name == wce_scene::render_scene::CONTEXT_LAYER) {
-                self.draw_lists.draws.mark_context(item);
+            match scene.layer(e.layer).map(|l| l.name.as_str()) {
+                Some(wce_scene::render_scene::CONTEXT_LAYER) => self.draw_lists.draws.mark_context(item),
+                Some(wce_scene::render_scene::CAMPAIGN_PROP_LAYER) => self.draw_lists.draws.mark_campaign_prop(item),
+                _ => {}
             }
             if let Some(slot) = self.draw_lists.item_of_entity.get_mut(e.id as usize) {
                 *slot = item;

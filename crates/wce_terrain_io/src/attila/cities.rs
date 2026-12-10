@@ -124,11 +124,21 @@ pub struct SprawlPiece {
     pub region: String,
     pub cell: (u16, u16),
     pub world: (f64, f64),
-    /// `sprawl_edge_<shape digits>`, `sea_sprawl_edge_<digits>`, `sea_sprawl_default`.
+    /// `sprawl_edge_<shape digits>`, `sea_sprawl_edge_<digits>`, `sea_sprawl_default`; the walls' `wall_`, `gatehouse_`,
+    /// `river_gatehouse_<digits>[_inverse]`, `tower`, `end_tower` ([`SprawlPiece::is_wall`]).
     pub piece: String,
     pub level: u32,
     pub turn: u32,
     pub model: Option<String>,
+}
+
+impl SprawlPiece {
+    /// A piece of the walls: the game stands them 0.01 world units over the ground (`CAMPAIGN_SETTLEMENT_DISPLAY::draw_walls`: the hex's
+    /// elevation + 0.01, a tower's the mean of its two hexes').
+    #[must_use]
+    pub fn is_wall(&self) -> bool {
+        ["wall_", "gatehouse_", "river_gatehouse_", "tower", "end_tower"].iter().any(|k| self.piece.starts_with(k))
+    }
 }
 
 /// A hex's neighbour in the game's direction `i` (0 .. 5, fn 0x10a67bc0: bit 1 << i; RPFM's clockwise order): (c, r + 1), (c + 1, r +
@@ -1078,8 +1088,8 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         model,
                     });
 
-                    // Its towers, halfway to a linked hex (ASSUMPTION: on the ground there; the game stands them at the mean of the two
-                    // hexes' elevations + 0.01), turned by the edge (+ half a turn when the edge before it is not outside the wall): a
+                    // Its towers, halfway to a linked hex (ASSUMPTION: on the ground there + 0.01 (`SprawlPiece::is_wall`); the game
+                    // stands them at the mean of the two hexes' elevations + 0.01), turned by the edge (+ half a turn when the edge before it is not outside the wall): a
                     // connecting `tower` on each link north, north-east or south-east (each link drawn once, from one side); where some
                     // but not all links lead next to the sea, one `end_tower` (the last such link's) on those instead.
                     let mut end_tower = None;

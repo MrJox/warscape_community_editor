@@ -157,6 +157,7 @@ fn main() {
             max_distance: 0.0,
             quality: Default::default(),
             no_context: false,
+            campaign_trees: None,
         };
 
         println!("frustum {:016x}", floats(view.frustum.p.iter().flat_map(|p| p.n.iter().chain(std::iter::once(&p.d)))));

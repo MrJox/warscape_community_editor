@@ -52,6 +52,11 @@ pub struct Viewport {
     orbit: OrbitCamera,
     mode: CameraMode,
 
+    /// The campaign camera's lens from the shown map's `campaign_variables` (`set_campaign_limits`), and the last lens asked for
+    /// (`set_campaign_lens`: campaign, game units, the game's field of view), to apply the table's once it is read.
+    campaign_table_lens: Option<[f32; 3]>,
+    lens_asked: (bool, f32, f32),
+
     /// The settings' camera options (the editor copies them in), and edge scrolling.
     pub camera_options: CameraOptions,
     pub edge_scroll: bool,
@@ -173,6 +178,8 @@ impl Default for Viewport {
             fly: FlyCamera::default(),
             orbit: OrbitCamera::default(),
             mode: CameraMode::default(),
+            campaign_table_lens: None,
+            lens_asked: (false, 1.0, 0.0),
             camera_options: CameraOptions::default(),
             edge_scroll: false,
             view_held: false,
@@ -285,26 +292,38 @@ impl Viewport {
         }
     }
 
-    /// The vertical field of view and the near plane of every camera mode's lens: on a campaign map the game's campaign camera's
-    /// (`campaign_fov_y`: the game's, `MapFacts::campaign_fov_mrad`; near 1 world unit: `game_units` world units a scene unit, and its far plane at least
-    /// [`Lens::CAMPAIGN_FAR`] world units, which the far ring streams to), else the battle camera's ([`Lens::default`]).
     /// A campaign map's camera limits for every mode's lens (`Lens::campaign_limits`); none on a battle map.
-    /// `coupled`: the tilt follows the distance (`Lens::campaign_coupled`).
-    pub fn set_campaign_limits(&mut self, limits: Option<[f32; 4]>, coupled: bool) {
-        for lens in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
-            lens.campaign_limits = limits;
-            lens.campaign_coupled = coupled && limits.is_some();
+    /// `coupled`: the tilt follows the distance (`Lens::campaign_coupled`). `lens`: the campaign camera's vertical field of view,
+    /// near and far planes (world units) from the map's `campaign_variables` (`camera_fov`, `camera_near_z`, `camera_far_z`, which
+    /// `CAMPAIGN_CAMERA` is built with), when it has them; the campaign lens takes them over the game's defaults.
+    pub fn set_campaign_limits(&mut self, limits: Option<[f32; 4]>, coupled: bool, lens: Option<[f32; 3]>) {
+        for l in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
+            l.campaign_limits = limits;
+            l.campaign_coupled = coupled && limits.is_some();
+        }
+        if self.campaign_table_lens != lens {
+            self.campaign_table_lens = lens;
+            let (campaign, units, fov) = self.lens_asked;
+            if campaign {
+                self.set_campaign_lens(campaign, units, fov);
+            }
         }
     }
 
+    /// The vertical field of view and the near plane of every camera mode's lens: on a campaign map the game's campaign camera's
+    /// (the map's `campaign_variables` lens, `set_campaign_limits`, else `campaign_fov_y`, the game's `MapFacts::campaign_fov_mrad`,
+    /// a near of 1 world unit and a far of [`Lens::CAMPAIGN_FAR`]; `game_units` world units a scene unit; the far plane at least that,
+    /// which the far ring streams to), else the battle camera's ([`Lens::default`]).
     pub fn set_campaign_lens(&mut self, campaign: bool, game_units: f32, campaign_fov_y: f32) {
+        self.lens_asked = (campaign, game_units, campaign_fov_y);
         let battle = Lens::default();
         let unit = 1.0 / game_units.max(1e-9);
-        let (fov_y, znear) = if campaign { (campaign_fov_y, unit) } else { (battle.fov_y, battle.znear) };
+        let [fov, near, far] = self.campaign_table_lens.unwrap_or([campaign_fov_y, 1.0, Lens::CAMPAIGN_FAR]);
+        let (fov_y, znear) = if campaign { (fov, near * unit) } else { (battle.fov_y, battle.znear) };
         for lens in [&mut self.total_war.lens, &mut self.top_down.lens, &mut self.walk.lens, &mut self.fly.lens, &mut self.orbit.lens] {
             (lens.fov_y, lens.znear) = (fov_y, znear);
             if campaign {
-                lens.zfar = lens.zfar.max(Lens::CAMPAIGN_FAR * unit);
+                lens.zfar = lens.zfar.max(far * unit);
             }
         }
     }
