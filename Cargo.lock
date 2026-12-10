@@ -2078,6 +2078,7 @@ name = "wce_render"
 version = "0.1.6"
 dependencies = [
  "bytemuck",
+ "image",
  "rayon",
  "rpfm_lib",
  "thiserror",

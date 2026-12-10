@@ -111,6 +111,7 @@ fn mesh() -> GpuMesh {
         snow: false,
         palette_base: 0,
         flag: false,
+        cloth_vertices: None,
         unlit: false,
         colour_mask: true,
     }

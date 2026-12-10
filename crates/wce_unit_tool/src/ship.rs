@@ -13,14 +13,16 @@ use std::sync::Arc;
 use wce_editor::editor::Editor;
 use wce_formats::variant_mesh::{Alternative, NodePath, VariantMesh, VariantMeshFile};
 use wce_foundation::math::{Float3, Float4x4, scaling, translation};
+use wce_render::cloth_sim::FLAG_CLIP_DISTANCE;
 use wce_render::model_cache::State;
+use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::{ShipModel, ShipPart, part_meshes};
 use wce_render::skinned_geometry::ray_triangle;
 use wce_render::unit_assembly::{AssembledPart, Pins, assemble_ship_with};
 use wce_render::unit_catalog::variant_path;
 use wce_scene::render_scene::{
-    DocumentId, EntityId, LayerId, MODEL_ROPES_SUFFIX, MODEL_SKINNED_SUFFIX, MeshInstance, Overlay, Payload, SKINNED_NO_OFFSET,
-    SkinnedInstance, SkinnedPart, SourceRef,
+    DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MODEL_SKINNED_SUFFIX, MeshInstance, Overlay, Payload,
+    SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart, SourceRef,
 };
 use wce_vfs::normalize;
 
@@ -31,6 +33,9 @@ const SHIP_ITEM: u64 = 1000;
 
 /// The item of the outline's mask of the selected skinned parts and sails.
 const SHIP_MASK_ITEM: u64 = 2;
+
+/// The ship's cloth flags' item: not a part of its definition (a click on one picks nothing).
+const SHIP_FLAG_ITEM: u64 = 3;
 
 /// The sails' palette at rest: every cloth bone where the file has it (as the tile's references draw a sail without its cloth).
 const SAIL_BONES: usize = 4096;
@@ -68,6 +73,10 @@ pub(super) struct ShipState {
 
     /// The outline's mask of the selected skinned parts and sails (the renderer outlines rigid meshes only).
     mask: Option<EntityId>,
+
+    /// Its cloth flags in motion and their entities, while the camera is near enough (`ship_flags`).
+    flags: Vec<FlagCloth>,
+    flag_entities: Vec<EntityId>,
 }
 
 /// Whether a definition is a ship's: a `unit_variants_ships` row names it, or its slots are pieces with damage states (`_dm1`).
@@ -169,6 +178,7 @@ impl UnitTool {
     pub(super) fn clear_ship(&mut self, e: &mut Editor) {
         e.scene.remove_ids(&self.ship.entities);
         self.ship.entities.clear();
+        self.clear_flags(e);
         if let Some(m) = self.ship.mask.take() {
             e.scene.remove_ids(&[m]);
         }
@@ -234,6 +244,9 @@ impl UnitTool {
                 e.scene.remove_ids(&[m]);
             }
 
+            e.scene.remove_ids(&self.ship.flag_entities);
+            self.ship.flag_entities.clear();
+            self.ship.flags.clear();
             self.ship.model = Some(model);
             self.ship.key = Some(key);
             self.ship.outlined = None;
@@ -269,6 +282,7 @@ impl UnitTool {
             }
         }
 
+        self.update_flags(e, id, layer, place, units);
         if !self.ship.framed
             && let Some(radius) = self.ship_radius(e, units)
         {
@@ -278,6 +292,54 @@ impl UnitTool {
         }
 
         self.outline_ship(e, id, layer);
+    }
+
+    fn clear_flags(&mut self, e: &mut Editor) {
+        e.scene.remove_ids(&self.ship.flag_entities);
+        self.ship.flag_entities.clear();
+        self.ship.flags.clear();
+    }
+
+    /// The ship's cloth flags, one drawn frame on: in the scene while the camera is within `naval_flag_wind_clip_distance` of the ship
+    /// (game units), each stepped by its wind. The ship stands still with no heading: a flag is where its marker puts it.
+    fn update_flags(&mut self, e: &mut Editor, id: DocumentId, layer: LayerId, place: Float4x4, units: f32) {
+        let Some(model) = &self.ship.model else { return };
+        let origin = place.transform_point(Float3::default());
+        let near = wce_foundation::math::length(origin - e.viewport.camera().eye) * units <= FLAG_CLIP_DISTANCE;
+        if !near || model.flags.is_empty() {
+            if !self.ship.flag_entities.is_empty() {
+                self.clear_flags(e);
+            }
+
+            return;
+        }
+
+        if self.ship.flags.len() != model.flags.len() {
+            self.ship.flags =
+                model.flags.iter().enumerate().map(|(k, f)| FlagCloth::new(f, self.seed.wrapping_add(0xF1A6 + k as u64))).collect();
+        }
+
+        let t = e.clock.time() as f32;
+        for cloth in &mut self.ship.flags {
+            cloth.step(t);
+        }
+
+        if self.ship.flag_entities.is_empty() {
+            for (flag, cloth) in model.flags.iter().zip(&self.ship.flags) {
+                let payload = Payload::MeshInstance(MeshInstance {
+                    model: flag.model.clone(),
+                    faction_colours: Some(FactionColours { colours: flag.colours, flags_only: false }),
+                    cloth: Some(cloth.frame(flag)),
+                    ..MeshInstance::default()
+                });
+                let source = SourceRef { doc: id, item: SHIP_FLAG_ITEM };
+                self.ship.flag_entities.push(e.scene.add(layer, place * flag.marker, payload, source));
+            }
+        } else {
+            for ((entity, flag), cloth) in self.ship.flag_entities.iter().zip(&model.flags).zip(&self.ship.flags) {
+                e.scene.update_cloth(*entity, place * flag.marker, cloth.positions.clone());
+            }
+        }
     }
 
     /// The faction colours the ship is drawn with, once it is made.

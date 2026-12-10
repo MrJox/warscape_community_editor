@@ -118,6 +118,9 @@ pub struct ShipModel {
 
     /// The definitions and models named that could not be read.
     pub missing: Vec<String>,
+
+    /// Its cloth flags (`ship_flags`): only the ships whose folder has a `flags.rigid_model_v2`.
+    pub flags: Vec<crate::ship_flags::ShipFlag>,
 }
 
 /// The EF lines' purpose a ship's men stand on (`models_naval::EF_PURPOSES`): Marines. The ship builds no slots for the others (`FUN_10268910`;
@@ -349,7 +352,8 @@ impl ShipModel {
 
         let white = [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]];
         let faction_colours = catalog.colours.get(faction).copied().unwrap_or(white);
-        Self { unit: unit.unwrap_or_default().to_owned(), variant: variant.to_owned(), parts, logic, faction_colours, missing }
+        let flags = naval.map(|n| crate::ship_flags::ship_flags(read, catalog, n, faction)).unwrap_or_default();
+        Self { unit: unit.unwrap_or_default().to_owned(), variant: variant.to_owned(), parts, logic, faction_colours, missing, flags }
     }
 
     /// Where `men` stand aboard and which way each faces ([`crew_spots`]); none without its logic.

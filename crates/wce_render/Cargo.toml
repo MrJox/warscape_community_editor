@@ -7,6 +7,8 @@ license.workspace = true
 
 [dependencies]
 bytemuck = { version = "1", features = ["derive"] }
+# The ship flags' pictures (PNG); the same crate as wce_ui_model's.
+image = { version = "0.25", default-features = false, features = ["png"] }
 rayon = "1"
 rpfm_lib.workspace = true
 wce_assets = { path = "../wce_assets" }

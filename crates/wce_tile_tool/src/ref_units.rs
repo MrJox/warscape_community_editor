@@ -16,14 +16,15 @@ use wce_editor::editor::Editor;
 use wce_editor::gui;
 use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_foundation::settings::rpfm_schema_path;
-use wce_render::cloth_sim::{ClothSim, ship_wind};
+use wce_render::cloth_sim::{ClothSim, FLAG_CLIP_DISTANCE, ship_wind};
+use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::ShipModel;
 use wce_render::unit_animation::{UnitInstance, UnitModel};
 use wce_render::unit_catalog::{UnitCatalog, formation, men_at_size};
 use wce_scene::environment::read_game_graphics_values;
 use wce_scene::render_scene::{
-    DocumentId, EntityId, LayerId, MODEL_ROPES_SUFFIX, MeshInstance, Payload, RopeLine, Ropes, SKINNED_NO_OFFSET, SkinnedInstance,
-    SkinnedPart, SourceRef,
+    ClothFrame, DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MeshInstance, Payload, RopeLine, Ropes,
+    SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart, SourceRef,
 };
 use wce_tile_editor::tile_document::{REF_HUMAN, REF_SHIP, REF_UNIT, TileDocument, item_of};
 
@@ -156,6 +157,9 @@ struct ShipShown {
 
     /// A decal or weighted part (the shields along the sides), drawn by the skinned path at rest.
     rest_part: Option<SkinnedPart>,
+
+    /// A cloth flag: its particles this frame and textures, and its colours.
+    flag: Option<(ClothFrame, [[f32; 3]; 4])>,
 }
 
 /// The bones of a ship's sails' palette at rest: more than all the sails of any of Attila's sail models have, one after another.
@@ -208,6 +212,9 @@ pub struct RefUnits {
     /// Per ship element and part, its sails' cloth (the game's simulation), and the time it was last run.
     sails: HashMap<(usize, usize), ClothSim>,
     sails_time: Option<f32>,
+
+    /// Per ship element and flag, its cloth flag (`ship_flags`); only the ships near enough the camera have theirs.
+    flags: HashMap<(usize, usize), FlagCloth>,
 
     /// Per ship element, its heading (degrees) this frame, for the scripts.
     headings: BTreeMap<usize, f32>,
@@ -569,6 +576,8 @@ impl RefUnits {
         let sails_dt = self.sails_time.map_or(0.0, |was| (sails_t - was).max(0.0));
         self.sails_time = Some(sails_t);
         self.sails.retain(|(elem, _), _| references.iter().any(|r| r.elem == *elem && r.kind == Kind::Ship));
+        self.flags.retain(|(elem, _), _| references.iter().any(|r| r.elem == *elem && r.kind == Kind::Ship));
+        let eye = e.viewport.camera().eye;
         // Each man: where he stands (x, y, z) and a turn of his own about y (aboard: his slot's facing).
         let mut men_of: HashMap<usize, Vec<[f32; 4]>> = HashMap::new();
         let units = e.scene.game_units.max(1e-3);
@@ -621,6 +630,25 @@ impl RefUnits {
                                 self.sails.entry((r.elem, k)).or_insert_with(|| ClothSim::new(rig, r.wanted.seed.wrapping_add(k as u64)));
                             sim.update(sails_dt, sails_t, wind);
                         }
+                    }
+
+                    // Its flags: each its own wind, one step a drawn frame (`NAVAL_FLAG_INSTANCE::draw`), while the camera is within
+                    // `naval_flag_wind_clip_distance` of the ship (game units); farther, they are not drawn.
+                    let origin = place.transform_point(Float3::default());
+                    let near = wce_foundation::math::length(origin - eye) * units <= FLAG_CLIP_DISTANCE;
+                    for (k, flag) in ship.flags.iter().enumerate() {
+                        if !near {
+                            self.flags.remove(&(r.elem, k));
+                            continue;
+                        }
+
+                        let seed = r.wanted.seed.wrapping_add(0xF1A6 + k as u64);
+                        let cloth = self.flags.entry((r.elem, k)).or_insert_with(|| FlagCloth::new(flag, seed));
+                        if cloth.model != flag.model {
+                            *cloth = FlagCloth::new(flag, seed);
+                        }
+
+                        cloth.step(sails_t);
                     }
 
                     ship_places.insert(r.elem, (place, ship, r.colours, r.rowing));
@@ -721,6 +749,7 @@ impl RefUnits {
         let mut elems: Vec<&usize> = ships.keys().collect();
         elems.sort_unstable();
         let mut want: Vec<ShipShown> = vec![];
+        let units = e.scene.game_units.max(1e-3);
         for &elem in elems {
             let (place, ship, colours, rowing) = &ships[&elem];
             let mut faction = ship.faction_colours;
@@ -731,7 +760,16 @@ impl RefUnits {
             for (k, p) in ship.parts.iter().enumerate() {
                 let world = *place * ShipModel::part_at(p, time, *rowing);
                 if p.what.solid {
-                    want.push(ShipShown { model: p.model.clone(), elem, world, sail: None, palette: None, ropes: None, rest_part: None });
+                    want.push(ShipShown {
+                        model: p.model.clone(),
+                        elem,
+                        world,
+                        sail: None,
+                        palette: None,
+                        ropes: None,
+                        rest_part: None,
+                        flag: None,
+                    });
                 }
 
                 if p.what.skinned {
@@ -744,6 +782,7 @@ impl RefUnits {
                         palette: None,
                         ropes: None,
                         rest_part,
+                        flag: None,
                     });
                 }
 
@@ -761,6 +800,7 @@ impl RefUnits {
                         palette: None,
                         ropes,
                         rest_part: None,
+                        flag: None,
                     });
                 } else if p.what.ropes {
                     want.push(ShipShown {
@@ -771,6 +811,7 @@ impl RefUnits {
                         palette: None,
                         ropes: None,
                         rest_part: None,
+                        flag: None,
                     });
                 }
 
@@ -784,8 +825,31 @@ impl RefUnits {
                         palette,
                         ropes: None,
                         rest_part: None,
+                        flag: None,
                     });
                 }
+            }
+
+            // Its cloth flags: the marker's translation through the ship's world, the marker's own rotation and the scene's scale, not
+            // the ship's heading or its roll on the waves (`NAVAL_FLAG_INSTANCE::draw`).
+            for (k, flag) in ship.flags.iter().enumerate() {
+                let Some(cloth) = self.flags.get(&(elem, k)) else { continue };
+                let m = &flag.marker.m;
+                let at = place.transform_point(Float3::new(m[0][3], m[1][3], m[2][3]));
+                let mut turn = flag.marker;
+                (turn.m[0][3], turn.m[1][3], turn.m[2][3]) = (0.0, 0.0, 0.0);
+                let world = translation(at) * scaling(1.0 / units) * turn;
+                let frame = cloth.frame(flag);
+                want.push(ShipShown {
+                    model: flag.model.clone(),
+                    elem,
+                    world,
+                    sail: None,
+                    palette: None,
+                    ropes: None,
+                    rest_part: None,
+                    flag: Some((frame, flag.colours)),
+                });
             }
         }
 
@@ -798,11 +862,17 @@ impl RefUnits {
             self.ship_entities = want
                 .iter()
                 .map(|w| {
-                    let payload = match w.sail {
+                    let payload = match (w.sail, &w.flag) {
+                        (_, Some((frame, colours))) => Payload::MeshInstance(MeshInstance {
+                            model: w.model.clone(),
+                            faction_colours: Some(FactionColours { colours: *colours, flags_only: false }),
+                            cloth: Some(frame.clone()),
+                            ..MeshInstance::default()
+                        }),
                         _ if w.ropes.is_some() => Payload::Ropes(w.ropes.clone().unwrap_or_default()),
 
                         // Its cloth's bones, or at rest: every cloth bone where the file has it.
-                        Some((_, faction_colours)) if w.rest_part.is_some() => Payload::SkinnedInstance(SkinnedInstance {
+                        (Some((_, faction_colours)), None) if w.rest_part.is_some() => Payload::SkinnedInstance(SkinnedInstance {
                             parts: w.rest_part.clone().into_iter().collect(),
                             palette: rest.clone(),
                             bones: rest.clone(),
@@ -811,7 +881,7 @@ impl RefUnits {
                             faction_scale: 0.0,
                         }),
 
-                        Some((masks, faction_colours)) => {
+                        (Some((masks, faction_colours)), None) => {
                             let part = SkinnedPart {
                                 model: w.model.clone(),
                                 tint: [0.0; 4],
@@ -833,13 +903,15 @@ impl RefUnits {
                         }
 
                         // The ropes read POSITION4.w as their burn.
-                        None if w.model.ends_with(MODEL_ROPES_SUFFIX) => Payload::MeshInstance(MeshInstance {
+                        (None, None) if w.model.ends_with(MODEL_ROPES_SUFFIX) => Payload::MeshInstance(MeshInstance {
                             model: w.model.clone(),
                             lod: false,
                             p4: [0.0; 4],
                             ..MeshInstance::default()
                         }),
-                        None => Payload::MeshInstance(MeshInstance { model: w.model.clone(), lod: true, ..MeshInstance::default() }),
+                        (None, None) => {
+                            Payload::MeshInstance(MeshInstance { model: w.model.clone(), lod: true, ..MeshInstance::default() })
+                        }
                     };
 
                     e.scene.add(layer, w.world, payload, SourceRef { doc: id, item: item_of(w.elem) })
@@ -848,7 +920,9 @@ impl RefUnits {
         } else {
             // Every frame on the waves: moves the scene follows without going over itself again; a sail takes its cloth's bones.
             for (&entity, (shown, wanted)) in self.ship_entities.iter().zip(self.ship_shown.iter().zip(&want)) {
-                if let Some(ropes) = &wanted.ropes {
+                if let Some((frame, _)) = &wanted.flag {
+                    e.scene.update_cloth(entity, wanted.world, frame.positions.clone());
+                } else if let Some(ropes) = &wanted.ropes {
                     e.scene.update_ropes(entity, wanted.world, ropes.clone());
                 } else if let (Some(palette), Some(Payload::SkinnedInstance(s))) =
                     (&wanted.palette, e.scene.find(entity).map(|en| &en.payload))

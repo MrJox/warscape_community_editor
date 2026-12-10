@@ -17,6 +17,7 @@ pub mod render_target;
 pub mod renderer;
 pub mod sea_surface;
 pub mod shader_lib;
+pub mod ship_flags;
 pub mod ship_model;
 pub mod skinned_geometry;
 pub mod texture;

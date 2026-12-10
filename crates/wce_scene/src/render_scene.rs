@@ -216,6 +216,38 @@ pub struct MeshInstance {
 
     /// Its material masks' colours (`rigid_faction_colours`), a faction's (a campaign army's banner, a settlement's flags); none: white.
     pub faction_colours: Option<FactionColours>,
+
+    /// A vertex cloth (a ship's cloth flag): its model's `Cloth` block drawn where its particles are this frame, with its own textures.
+    pub cloth: Option<ClothFrame>,
+}
+
+/// A vertex cloth's frame (`RIGID_VERTEX_CLOTH_MESH`, docs/re/cloth.md, "Cloth flags"): the game writes the particles into the vertex buffer
+/// every frame, vertex i and its back face's copy i + n at particle i, and keeps the normals and tangents at rest.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClothFrame {
+    /// Where its particles are (model space).
+    pub positions: Arc<Vec<[f32; 3]>>,
+
+    /// Its diffuse replaced by this picture (a faction flag's, composed).
+    pub diffuse: Option<Arc<RgbaImage>>,
+
+    /// Its colour mask replaced by this texture (a unit flag's).
+    pub mask: Option<String>,
+}
+
+/// A picture made by the editor (sRGB RGBA8, rows top to bottom), told from others by its key: two with the same key are the same.
+#[derive(Clone, Debug)]
+pub struct RgbaImage {
+    pub key: String,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+impl PartialEq for RgbaImage {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
 }
 
 /// A mesh instance's material masks' colours (`rigid_faction_colours`, linear).
@@ -245,6 +277,7 @@ impl Default for MeshInstance {
             p7: p(3),
             burning: false,
             faction_colours: None,
+            cloth: None,
         }
     }
 }
@@ -1646,6 +1679,15 @@ impl RenderScene {
         } else {
             self.update_payload(id, Payload::SkinnedInstance(instance));
         }
+    }
+
+    /// A vertex cloth's particles, every frame: as [`Self::update_world_quiet`] (the renderer reads them every frame), nothing else changes.
+    pub fn update_cloth(&mut self, id: EntityId, world: Float4x4, positions: Arc<Vec<[f32; 3]>>) {
+        let Some(Payload::MeshInstance(MeshInstance { cloth: Some(cloth), .. })) = self.find_mut(id).map(|e| &mut e.payload) else {
+            return;
+        };
+        cloth.positions = positions;
+        self.update_world_quiet(id, world);
     }
 
     /// Moving ropes' nodes, every frame: as [`Self::update_pose`], without anything moving on (the renderer reads them every frame).

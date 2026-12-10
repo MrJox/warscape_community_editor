@@ -420,6 +420,7 @@ impl StartFigures {
                         p7: [p16[12], p16[13], p16[14], p16[15]],
                         burning: false,
                         faction_colours: Some(wce_scene::render_scene::FactionColours { colours, flags_only: false }),
+                        cloth: None,
                     };
                     let id = e.scene.add(self.layer, world, Payload::MeshInstance(mesh), SourceRef { doc, item: u64::MAX });
                     if let Some(en) = e.scene.find_mut(id) {

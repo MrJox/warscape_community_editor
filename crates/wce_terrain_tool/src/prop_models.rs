@@ -630,6 +630,7 @@ impl PropModels {
                 p7: [p16[12], p16[13], p16[14], p16[15]],
                 burning: false,
                 faction_colours: None,
+                cloth: None,
             };
             out.push((prop.key, world, Some(Payload::MeshInstance(mesh)), prop.item));
         }
@@ -722,6 +723,7 @@ impl PropModels {
                     p7: [p16[12], p16[13], p16[14], p16[15]],
                     burning: false,
                     faction_colours: None,
+                    cloth: None,
                 };
                 (i, world, Payload::MeshInstance(mesh))
             };
@@ -807,6 +809,7 @@ impl PropModels {
                     p7: [p16[12], p16[13], p16[14], p16[15]],
                     burning: false,
                     faction_colours: c.owners.get(&slot.region).and_then(|o| flags.get(o)).copied(),
+                    cloth: None,
                 };
                 out.push((CITY_KEY | i as u64, world, Some(Payload::MeshInstance(mesh)), u64::MAX));
                 self.city_count += 1;
@@ -836,6 +839,7 @@ impl PropModels {
                     p7: [p16[12], p16[13], p16[14], p16[15]],
                     burning: false,
                     faction_colours: None,
+                    cloth: None,
                 };
                 out.push((CITY_KEY | AQUEDUCT_KEY | i as u64, world, Some(Payload::MeshInstance(mesh)), u64::MAX));
                 self.city_count += 1;
@@ -867,6 +871,7 @@ impl PropModels {
                     p7: [p16[12], p16[13], p16[14], p16[15]],
                     burning: false,
                     faction_colours: c.owners.get(&sp.region).and_then(|o| flags.get(o)).copied(),
+                    cloth: None,
                 };
                 out.push((CITY_KEY | SPRAWL_KEY | i as u64, world, Some(Payload::MeshInstance(mesh)), u64::MAX));
                 self.city_count += 1;
