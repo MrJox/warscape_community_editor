@@ -279,6 +279,18 @@ pub(crate) fn slot_of(slot: &RecordNode) -> (String, Option<String>, Option<Stri
     (String::new(), None, None)
 }
 
+/// A startpos slot's abandoned state: its `REGION_BUILDING_MANAGER`'s `m_is_abandoned` and `m_has_ever_changed_building`, the last two
+/// fields `operator<<(REGION_BUILDING_MANAGER)` writes (Attila: every slot of its ruined regions at the start, `att_reg_dacia_apulum`
+/// among them); (false, false) for another layout (Rome 2's `BUILDING_MANAGER`).
+pub(crate) fn slot_abandoned(slot: &RecordNode) -> (bool, bool) {
+    let Some(g) = child(slot, "REGION_BUILDING_MANAGER").and_then(|m| m.children().first()) else { return (false, false) };
+    let last: Vec<&NodeType> = g.iter().filter(|n| as_record(n).is_none()).rev().take(2).collect();
+    match last[..] {
+        [NodeType::Bool(changed), NodeType::Bool(abandoned)] => (*abandoned.value(), *changed.value()),
+        _ => (false, false),
+    }
+}
+
 /// The game's edge connection types (`sprawl_hex_edge_connection_type_ids`): the shapes a piece is named by (`1_4` is 9).
 const CONNECTION_TYPES: [u32; 14] = [0, 1, 3, 5, 7, 9, 11, 15, 19, 21, 23, 27, 31, 63];
 
@@ -563,8 +575,16 @@ pub struct DisplayTables {
     /// The rebel factions (`factions.is_rebel`): their settlements take the default set.
     pub rebels: std::collections::HashSet<String>,
 
-    /// model id -> model path (its normal state).
+    /// model id -> model path by the row's `state` ([`ModelState`]): normal (a row without one, else of another state than these),
+    /// `building_state_abandoned` and `building_state_abandoned_since_start` (Attila's ruins at the start drawn as wilderness,
+    /// `ruins/wilderness_slot1` against the normal `ruined_slot_1` and the abandoned `ruined_slot_1`).
     pub models: HashMap<String, String>,
+    pub abandoned: HashMap<String, String>,
+    pub since_start: HashMap<String, String>,
+
+    /// The model ids of the sprawl rows keyed as an abandoned settlement's (Thrones' `wall_14_abandoned_generic_lvl_1`: ruins), left
+    /// out of a lookup in the normal state (ASSUMPTION: by the key, where their rows have no state).
+    pub abandoned_keyed: std::collections::HashSet<String>,
 
     /// The aqueducts by region (`campaign_settlement_display_aqueducts`), and the building levels with `has_aqueduct`.
     pub aqueducts: Vec<Aqueduct>,
@@ -578,6 +598,30 @@ pub struct DisplayTables {
     /// The provinces' capitals (`region_to_province_junctions`' `is_capital`): the settlements the game walls and levels the sprawl of
     /// (`SETTLEMENT_EXPANSION_MANAGER::has_walls`: the region is its province's `m_capital`).
     pub capitals: std::collections::HashSet<String>,
+}
+
+/// A display model's state (`BUILDING_MODEL_STATE`, the display rows' `state`), as far as the editor tells them apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelState {
+    Normal,
+    Abandoned,
+    SinceStart,
+}
+
+impl ModelState {
+    /// The states a lookup asks for in turn (`SETTLEMENT_BUILDING_SET::get_model`, `get_wall_model`, `get_tower_model`,
+    /// `CAMPAIGN_SETTLEMENT_DISPLAY_RESOURCES::get_model`): `abandoned_since_start` first in a settlement whose main slot is abandoned
+    /// and never changed its building (`since_start`), then a wall's or tower's on an abandoned hex `abandoned` (`ruined`), others
+    /// the normal state.
+    #[must_use]
+    pub fn lookup(since_start: bool, ruined: bool) -> &'static [ModelState] {
+        match (since_start, ruined) {
+            (true, true) => &[ModelState::SinceStart, ModelState::Abandoned],
+            (true, false) => &[ModelState::SinceStart, ModelState::Normal],
+            (false, true) => &[ModelState::Abandoned],
+            (false, false) => &[ModelState::Normal],
+        }
+    }
 }
 
 impl DisplayTables {
@@ -613,19 +657,34 @@ impl DisplayTables {
                 // Keyed by the level alone (Rome 2's `3c_rome_city_aurelian_walls_5` rows of `aurelian_sprawl_*` and Attila's 8 ruins
                 // rows are that building's model, not sprawl).
                 t.ids.entry(level).or_default().push(row);
-            } else if !piece.is_empty() && !get(&r, "key").contains("abandoned") {
-                // An abandoned settlement's pieces (Thrones' `wall_14_abandoned_generic_lvl_1`: ruins) are another model state's
-                // (ASSUMPTION: by the key; the game picks a lookup's model by the hex's state), not a held one's.
+            } else if !piece.is_empty() {
+                // An abandoned settlement's pieces (Thrones' `wall_14_abandoned_generic_lvl_1`: ruins) are another model state's, not a
+                // held one's (`abandoned_keyed`); the abandoned pieces themselves (`sprawl_abandoned_hex`, `abandoned_slot`) are not.
+                if !piece.contains("abandoned") && get(&r, "key").contains("abandoned") {
+                    t.abandoned_keyed.insert(row[3].clone());
+                }
                 t.sprawl.entry((piece, get(&r, "sprawl_piece_level").parse().unwrap_or(0))).or_default().push(row);
             }
         }
 
-        for r in rows("campaign_settlement_display_buildings_tables") {
-            let flagged = ["is_slum", "is_sieged", "is_blockaded"].iter().any(|k| get(&r, k) == "true");
-            let path = get(&r, "building_path").replace('\\', "/").to_lowercase();
-            let id = Some(get(&r, "model_id")).filter(|m| !m.is_empty()).unwrap_or_else(|| get(&r, "display_building_key"));
-            if !flagged && !path.is_empty() {
-                t.models.entry(id).or_insert(path);
+        // The normal state's rows first (an id's rows of the other states came first in some tables: `ruined_slot_1` is
+        // `abandoned_slot_generic`'s normal model and its `building_state_abandoned` one).
+        let buildings = rows("campaign_settlement_display_buildings_tables");
+        for normal in [true, false] {
+            for r in &buildings {
+                let flagged = ["is_slum", "is_sieged", "is_blockaded"].iter().any(|k| get(r, k) == "true");
+                let path = get(r, "building_path").replace('\\', "/").to_lowercase();
+                let id = Some(get(r, "model_id")).filter(|m| !m.is_empty()).unwrap_or_else(|| get(r, "display_building_key"));
+                let state = get(r, "state");
+                if flagged || path.is_empty() || state.is_empty() != normal {
+                    continue;
+                }
+                let map = match state.as_str() {
+                    "building_state_abandoned_since_start" => &mut t.since_start,
+                    "building_state_abandoned" => &mut t.abandoned,
+                    _ => &mut t.models,
+                };
+                map.entry(id).or_insert(path);
             }
         }
 
@@ -676,12 +735,27 @@ impl DisplayTables {
         self.pick(self.ids.get(building)?, faction)
     }
 
+    /// [`Self::sprawl_model`] and [`Self::model`] in the first of `states` the set has a model in ([`ModelState::lookup`]).
+    pub fn sprawl_model_in(&self, piece: &str, level: u32, faction: &str, states: &[ModelState]) -> Option<&str> {
+        self.pick_in(self.sprawl.get(&(piece.to_owned(), level))?, faction, states)
+    }
+
+    pub fn model_in(&self, building: &str, faction: &str, states: &[ModelState]) -> Option<&str> {
+        self.pick_in(self.ids.get(building)?, faction, states)
+    }
+
     /// The model of a lookup's rows in a faction's building set (`CAMPAIGN_SETTLEMENT_DISPLAY_RESOURCES::find_building_set`): ONE set,
     /// the faction's if it has any row, else its subculture's, else its culture's, else the default set; a rebel faction or none (empty)
     /// the default set. A lookup the set has no model for falls back to the default set only (`draw_walls`' second `get_wall_model`).
     /// Of the set's rows the first with a model (DEVIATION: the game picks the hex's `m_variation_id` modulo the lookup's models, a
     /// draw of the campaign's start).
     fn pick(&self, rows: &[[String; 4]], faction: &str) -> Option<&str> {
+        self.pick_in(rows, faction, &[ModelState::Normal])
+    }
+
+    /// [`Self::pick`] in the first of `states` the set has a model in (`find_model_from_lookup` asked in turn), then the same in the
+    /// default set.
+    fn pick_in(&self, rows: &[[String; 4]], faction: &str, states: &[ModelState]) -> Option<&str> {
         let sub = self.subculture.get(faction).map_or("", String::as_str);
         let cult = self.culture.get(sub).map_or("", String::as_str);
         // The set as the key column its rows fill (0 faction, 1 subculture, 2 culture, 3 default) and the key.
@@ -697,7 +771,18 @@ impl DisplayTables {
             (3, "")
         };
         let in_set = |r: &[String; 4], (col, key): (usize, &str)| (0..col).all(|i| r[i].is_empty()) && (col == 3 || r[col] == key);
-        let find = |set: (usize, &str)| rows.iter().filter(|r| in_set(r, set)).find_map(|r| self.models.get(&r[3]).map(String::as_str));
+        let find = |set: (usize, &str)| {
+            states.iter().find_map(|state| {
+                let (models, normal) = match state {
+                    ModelState::Normal => (&self.models, true),
+                    ModelState::Abandoned => (&self.abandoned, false),
+                    ModelState::SinceStart => (&self.since_start, false),
+                };
+                rows.iter()
+                    .filter(|r| in_set(r, set) && !(normal && self.abandoned_keyed.contains(&r[3])))
+                    .find_map(|r| models.get(&r[3]).map(String::as_str))
+            })
+        };
         find(set).or_else(|| if set.0 == 3 { None } else { find((3, "")) })
     }
 }
@@ -872,6 +957,12 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 .find(|(k, _, _)| k == "primary")
                 .and_then(|(_, b, c)| b.as_ref().and(c.clone()))
                 .unwrap_or_else(|| owner.clone());
+            // Abandoned slots (`slot_abandoned`); the settlement's sprawl is abandoned with its main slot (`abandoned_state_changed`
+            // at a new campaign: a town's hexes take its main slot's state; a capital's, its walls' step back to none, all of them),
+            // and drawn in the state `abandoned_since_start` while that slot never changed its building.
+            let abandoned_slots: Vec<(bool, bool)> = slots.iter().map(|s| slot_abandoned(s)).collect();
+            let main_state = kinds.iter().position(|(k, _, _)| k == "primary").map_or((false, false), |i| abandoned_slots[i]);
+            let (abandoned, since_start) = (main_state.0, main_state.0 && !main_state.1);
             let mut placed_secondary = 0;
             for (index, slot) in slots.iter().enumerate() {
                 let (kind, building, faction) = slot_of(slot);
@@ -905,8 +996,16 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 };
 
                 // The building's set (`CAMPAIGN_SETTLEMENT_DISPLAY::update_slots`): its creator's (`BUILDING_BASE::faction_creator`;
-                // without one, the owner's).
-                let model = building.as_deref().and_then(|b| tables.model(b, faction.as_deref().unwrap_or(&owner))).map(str::to_owned);
+                // without one, the owner's). An abandoned slot's building draws the set's `abandoned_slot` piece instead
+                // (`CAMPAIGN_SETTLEMENT_DISPLAY_RESOURCES::get_model`).
+                let set = faction.as_deref().unwrap_or(&owner);
+                let model = building
+                    .as_deref()
+                    .and_then(|b| match abandoned_slots[index].0 {
+                        true => tables.sprawl_model_in("abandoned_slot", 1, set, ModelState::lookup(since_start, false)),
+                        false => tables.model_in(b, set, ModelState::lookup(since_start, false)),
+                    })
+                    .map(str::to_owned);
                 match (&building, &model) {
                     (None, _) => no_building += 1,
                     (Some(b), None) => {
@@ -979,14 +1078,18 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         .and_then(|k| if first.contains(&k) { Some(0) } else { order.iter().position(|&o| o == k).map(|p| p + 1) })
                         .unwrap_or(0);
                     let level = sprawl_level(key, (c as u16, r as u16), linked_at, order.len(), capital);
-                    let (piece, turn) = if water != 0 {
+                    let (piece, turn, level) = if water != 0 {
                         let shape = coast_shape as u32;
                         let piece = if [3, 7, 15, 31].contains(&shape) {
                             format!("sea_sprawl_edge_{}", shape_digits(shape))
                         } else {
                             "sea_sprawl_default".to_owned()
                         };
-                        (piece, coast_turn as u32)
+                        (piece, coast_turn as u32, level)
+                    } else if abandoned {
+                        // An abandoned settlement's land hexes: `sprawl_abandoned_hex` of level 1, whatever their roads
+                        // (`SETTLEMENT_BUILDING_SET::get_model`; Attila's `ruins/wilderness01` .. `06` at the start).
+                        ("sprawl_abandoned_hex".to_owned(), land_turn(key, usize::from(c as u16) << 16 | usize::from(r as u16)), 1)
                     } else {
                         // A hex without a road shape takes a turn the game draws when the campaign starts (fn 0x10a315f0: from its
                         // shared random state; not reproducible): DEVIATION, the same draw on a seed of the hex's own (`land_turn`).
@@ -995,11 +1098,11 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         } else {
                             road_turn as u32
                         };
-                        (format!("sprawl_edge_{}", shape_digits(road_shape as u32)), turn)
+                        (format!("sprawl_edge_{}", shape_digits(road_shape as u32)), turn, level)
                     };
 
                     let cell = (c as u16, r as u16);
-                    let model = tables.sprawl_model(&piece, level, &faction).map(str::to_owned);
+                    let model = tables.sprawl_model_in(&piece, level, &faction, ModelState::lookup(since_start, false)).map(str::to_owned);
                     cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell, world: centre(cell), piece, level, turn, model });
                 }
             }
@@ -1044,8 +1147,11 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 let walls: Vec<(u16, u16)> = active.iter().flat_map(|s| s.walk.iter().copied()).collect();
                 let hexes = wall_hexes(&wall_trace(&walls, &|c| cell_info.contains_key(&c)));
                 let next_to_sea = |c: (u16, u16)| cell_info.get(&c).is_some_and(|i| i.sea_edges != 0);
-                // Walls, gates and towers are of level 1 (`update_wall_info` sets the level 1; `generate_models_id`'s `%s_%d`).
+                // Walls, gates and towers are of level 1 (`update_wall_info` sets the level 1; `generate_models_id`'s `%s_%d`); an
+                // abandoned settlement's in the abandoned states (its hexes abandoned: Attila's ruined walls, its towers at the start
+                // wilderness).
                 let level = 1;
+                let ruins = ModelState::lookup(since_start, abandoned);
                 for h in &hexes {
                     // `CAMPAIGN_SETTLEMENT_DISPLAY::draw_walls`: one piece a hex, none on the sea, none without a wall edge to a hex of
                     // the sprawl map (`SETTLEMENT_EXPANSION_WALL_HEX_INFO::connection_infos`) or with all of them next to the sea.
@@ -1062,8 +1168,8 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                     // The piece (`SETTLEMENT_BUILDING_SET::get_wall_model`): `wall_<type>`, `gatehouse_<type>` where the hex has road
                     // or river edges (a road's where it has road edges; `set_wall_info`, the game does not ask whether they cross the
                     // wall), `river_gatehouse_<type>` else; `_inverse` when the edge before its turn ((turn + 5) % 6) is not outside the
-                    // wall, except a straight `1_4`, turned half a turn instead. ASSUMPTION: the hex's model state is normal (not
-                    // abandoned or damaged).
+                    // wall, except a straight `1_4`, turned half a turn instead. Its model state the settlement's (`ruins`; ASSUMPTION:
+                    // not damaged).
                     let (shape, rot) = connection_type(h.edges);
                     let kind = match (info.road_mask != 0 && shape != 0, info.road_edges != 0) {
                         (false, _) => "wall_",
@@ -1077,7 +1183,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         (true, _) => (format!("{base}_inverse"), rot),
                         _ => (base, rot),
                     };
-                    let model = tables.sprawl_model(&piece, level, &faction).map(str::to_owned);
+                    let model = tables.sprawl_model_in(&piece, level, &faction, ruins).map(str::to_owned);
                     cities.sprawl.push(SprawlPiece {
                         region: key.to_owned(),
                         cell: h.cell,
@@ -1105,12 +1211,12 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                             end_tower = Some((world, turn));
                             continue;
                         }
-                        let model = tables.sprawl_model("tower", level, &faction).map(str::to_owned);
+                        let model = tables.sprawl_model_in("tower", level, &faction, ruins).map(str::to_owned);
                         let piece = "tower".to_owned();
                         cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell: h.cell, world, piece, level, turn, model });
                     }
                     if let Some((world, turn)) = end_tower {
-                        let model = tables.sprawl_model("end_tower", level, &faction).map(str::to_owned);
+                        let model = tables.sprawl_model_in("end_tower", level, &faction, ruins).map(str::to_owned);
                         let piece = "end_tower".to_owned();
                         cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell: h.cell, world, piece, level, turn, model });
                     }

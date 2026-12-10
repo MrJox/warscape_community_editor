@@ -160,6 +160,43 @@ const LOADED_STEP: usize = 16;
 /// camera crossed into the next, a 40 - 90 ms frame every 45 degrees; the whole circle costs nothing a steady frame shows.
 const TREE_REACH: f32 = 240.0;
 
+/// How far from the camera's target the large props are gathered (world units): the game draws a large one at any distance
+/// (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`), to the far plane 120 ahead of the eye (`CampaignTrees::prop_drawn`), the eye some
+/// 50 units from the target; the trees' reach.
+const LARGE_PROP_REACH: f64 = TREE_REACH as f64;
+
+/// A prop is large when its model's bounds' half-diagonal times its transform's largest axis scale is over this (world units;
+/// `campaign_prop_large_size_threshold`, 1.0): drawn at any distance (flag 0x80, `CAMPAIGN_PROP_DISPLAY::update_props_from_list`).
+const PROP_LARGE_SIZE_THRESHOLD: f32 = 1.0;
+
+/// Each prop model's bounds' half-diagonal (model units; the file's meshes' boxes, every LOD), read on a thread for a props list.
+type ModelSizes = Arc<std::sync::OnceLock<HashMap<String, f32>>>;
+
+/// The half-diagonal of the rigid model at `path`'s bounds (the union of its meshes' boxes); none: unread.
+fn model_half_diagonal(files: &dyn wce_vfs::files::Files, path: &str) -> Option<f32> {
+    let bytes = files.read(path).ok()?;
+    let model = wce_formats::rigid_model::decode(&bytes).ok()?;
+    let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+    for block in model.lods().iter().flat_map(|l| l.mesh_blocks()) {
+        let (a, b) = (block.mesh().min_bb(), block.mesh().max_bb());
+        for i in 0..3 {
+            lo[i] = lo[i].min(a[i]);
+            hi[i] = hi[i].max(b[i]);
+        }
+    }
+
+    (lo[0] <= hi[0]).then(|| 0.5 * ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2)).sqrt())
+}
+
+impl Prop {
+    /// Whether it is large (`PROP_LARGE_SIZE_THRESHOLD`) by its model's half-diagonal in `sizes`; an unread model: not.
+    fn large(&self, sizes: &HashMap<String, f32>) -> bool {
+        let m = &self.matrix;
+        let scale = (0..3).map(|c| (m[c * 4].powi(2) + m[c * 4 + 1].powi(2) + m[c * 4 + 2].powi(2)).sqrt()).fold(0.0f32, f32::max);
+        sizes.get(&self.model).is_some_and(|h| h * scale > PROP_LARGE_SIZE_THRESHOLD)
+    }
+}
+
 /// A prop: its key (a `.terry` entity's id, else MARKER_KEY | its record), `.terry` position, model and transform (`campaign::matrix`'s
 /// layout), and the item a click selects (u64::MAX: none).
 struct Prop {
@@ -371,6 +408,9 @@ pub struct PropModels {
     /// `.terry`); its props are not pickable.
     props: Option<(DocumentId, u64, Vec<Prop>)>,
 
+    /// The props list's models' sizes (its document and `.terry` revision), which pick the large props gathered past `radius_cells`.
+    sizes: Option<(DocumentId, u64, ModelSizes)>,
+
     /// The shown campaign's trees (its document and the season they were read for; none: no list).
     trees: Option<(DocumentId, u32, Option<Arc<CampaignTrees>>)>,
 
@@ -433,6 +473,7 @@ impl Default for PropModels {
             built: None,
             count: 0,
             props: None,
+            sizes: None,
             trees: None,
             tree_count: 0,
             sight: None,
@@ -497,7 +538,9 @@ impl PropModels {
         });
         let full = (d.terry_revision.load(std::sync::atomic::Ordering::Relaxed) * 16 + u64::from(self.season_bit & 15)) * 65_536 + mask_key;
         // The settlements' buildings again as tiles come (in steps: each brings the ground they stand on).
-        let ground_rev = (loaded / LOADED_STEP) as u64 * 2 + u64::from(cities_ready);
+        // The props' model sizes arriving too (the large props far from the target).
+        let sizes_ready = self.sizes.as_ref().is_some_and(|(id, _, s)| *id == doc && s.get().is_some());
+        let ground_rev = ((loaded / LOADED_STEP) as u64 * 2 + u64::from(cities_ready)) * 2 + u64::from(sizes_ready);
         let revision = full * 1_000_003 + ground_rev;
         // The season's snow mask (the scene's), which decides the effects' snow zone and the trees' snow.
         let mask = e.scene.campaign_snow.as_ref().map(|s| s.mask.clone());
@@ -589,6 +632,24 @@ impl PropModels {
             self.props = Some((doc, key.1, list));
         }
 
+        // By the `.terry`'s revision alone: the props list's own key changes as tiles come and as the sizes arrive.
+        let terry_rev = d.terry_revision.load(std::sync::atomic::Ordering::Relaxed);
+        if self.sizes.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != terry_rev) {
+            let cell: ModelSizes = Arc::new(std::sync::OnceLock::new());
+            let mut models: Vec<String> =
+                self.props.as_ref().map_or_else(Vec::new, |(_, _, l)| l.iter().map(|p| p.model.clone()).collect());
+            models.sort_unstable();
+            models.dedup();
+            let (files, out) = (e.files(), cell.clone());
+            std::thread::spawn(move || {
+                let sizes = files.map_or_else(HashMap::new, |f| {
+                    models.into_iter().filter_map(|m| model_half_diagonal(f.as_ref(), &m).map(|h| (m, h))).collect()
+                });
+                let _ = out.set(sizes);
+            });
+            self.sizes = Some((doc, terry_rev, cell));
+        }
+
         // The placed effects: the `.terry`'s `ECVFX` as BOB exports them (`campaign::particle_markers`), else the packs' file.
         let terry_rev = d.terry_revision.load(std::sync::atomic::Ordering::Relaxed);
         if self.effects.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != terry_rev) {
@@ -639,9 +700,12 @@ impl PropModels {
         // which the game draws nothing of).
         let sight = self.sight.clone();
         let unexplored = |x: f64, z: f64| sight.as_deref().is_some_and(|s| !s.explored(x, z * tf.z_stretch));
+        // Past `r`, the large props alone (to `LARGE_PROP_REACH`), once their models' sizes are read.
+        let sizes = self.sizes.as_ref().and_then(|(_, _, s)| s.get());
         for prop in props.iter().filter(|p| p.seasons & self.season_bit != 0) {
             let (w, m) = (prop.at, prop.matrix);
-            if (w[0] - tx).hypot(w[2] - tz) > r || unexplored(w[0], w[2]) {
+            let d = (w[0] - tx).hypot(w[2] - tz);
+            if d > LARGE_PROP_REACH || (d > r && !sizes.is_some_and(|s| prop.large(s))) || unexplored(w[0], w[2]) {
                 continue;
             }
 

@@ -1916,10 +1916,12 @@ impl Frame {
             (j1 as f64 / n as f64 * f64::from(h)).ceil() as i32,
         ];
 
-        // The tiles drawn: not a cliff, not a sea tile. A cell takes the highest of their own heights over it, as `ground_at` does (a
-        // masked tile's ground slopes down where another lies: Attila's `large_oval_60_r` over the grass tiles in its mask's holes,
-        // taken alone, sank them 256 m).
-        let drawn = |i: usize| !(source.is_custom)(i) && !self.on_sea_lf(i);
+        // The tiles drawn: every blend tile but the sea's, custom-mesh ones (the cliffs) too (`render_far_terrain_area`: the tiles with
+        // `TRM_BLEND`, not `m_sea_tile`). A cell takes the highest of their own heights over it, as `ground_at` does (a masked tile's
+        // ground slopes down where another lies: Attila's `large_oval_60_r` over the grass tiles in its mask's holes, taken alone, sank
+        // them 256 m). A cliff has no heights of its own (0 over the LF: its mesh is the relief): its blend colours the texels no other
+        // tile paints, and leaves the heights alone. Attila's packs ship no cliff with a blend map; the kits' have some.
+        let drawn = |i: usize| !self.on_sea_lf(i);
 
         let diffuse = Arc::make_mut(&mut far.diffuse);
         let relief = Arc::make_mut(&mut far.relief);
@@ -1946,6 +1948,10 @@ impl Frame {
             let p = &self.map.placements[i];
             let r = p.rect();
             let Some(t) = (source.template)(i) else { return true };
+            let cliff = (source.is_custom)(i);
+            if cliff && t.material_far.as_ref().is_none_or(|m| !m.baked) {
+                return true;
+            }
             let inverse = p.to_map().inverse();
             // The texels whose cells lie in its rectangle.
             let (u0, u1) = (texel(r[0], w).floor() as i64, texel(r[2], w).ceil() as i64);
@@ -1963,6 +1969,15 @@ impl Frame {
                     }
                     let (at, local) = (j as usize * n + k as usize, (j as usize - j0) * ww + (k as usize - k0));
                     let (lx, lz) = inverse.apply(mx, my);
+                    if cliff {
+                        if !painted[local]
+                            && let Some(c) = t.far_colour(lx, lz)
+                        {
+                            diffuse[at * 4..at * 4 + 4].copy_from_slice(&c);
+                            painted[local] = true;
+                        }
+                        continue;
+                    }
                     let own = t.own.height(lx, lz);
                     if own <= best[local] {
                         continue;

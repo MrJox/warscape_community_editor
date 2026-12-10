@@ -1,10 +1,10 @@
 # Campaign rendering: a pass against the symbolized engine
 
-**Status (2026-12-10, branch `campaign-render-pass`):** audit done; first batch committed (6b7ca446). Second batch (uncommitted at
-writing): shadow cascades by quality, the lens from `campaign_variables`, the river offset by game, props' reach, farmland's trees,
-walls + 0.01. Open: custom tiles in the far bake, navy docks and abandoned hexes, large props past the gathered radius. Checked:
-`cargo check`, a scripted run on `main_attila_map`; not against the game (captures on the Windows drive), no TDD run yet. Harness:
-`~/wce_re/scratch/campaign_pass/run/` (settings copy, `camp.txt`, `camp2.txt`).
+**Status (2026-12-10, branch `campaign-render-pass`):** audit done; batches 1 and 2 committed (6b7ca446, 94f2b45f). Third batch
+(uncommitted at writing): large props gathered to 240 units, custom tiles in the far bake, abandoned settlements' model states. All
+findings closed or kept with a reason. Checked: scripted runs on `main_attila_map` (default camera, Apulum) and
+`rom_third_age_map`; not against the game (captures on the Windows drive). Harness: `~/wce_re/scratch/campaign_pass/run/`
+(settings copy, `camp*.txt`, `large.txt`, `far.txt`, `apulum.txt`, `tdd.txt`).
 
 The campaign view (docs/plans/campaign_tilemap.md, docs/plans/campaign_environment.md) was built in November 2026 from partly named
 Windows decompiles and the user's RenderDoc captures. The fully symbolized Ghidra database of Attila's Linux build
@@ -59,9 +59,9 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
 - [x] **`ps30_blend`'s `g_normal_scales`** (`WARSCAPE::setup_terrain_shader`: the tile database's normal_lf / tile / terrain scales,
   campaign 1.3 / 1.2 / 0.8, battle 1.0 / 2.0 / 0.5) and `g_far_tile_distance` (`terrain_far_shader_distance` 1500): the editor has
   (1, 1, 1) and 1e9. Battles too.
-- [~] **The far bake** (`TERRAIN_SCENE_NODE::render_far_terrain_worker` / `_area`): cleared to 0 where no blend tile draws (the
-  olive / pink far ground; done); tiles by `TRM_BLEND` (flags 0x200) and not sea, custom tiles not left out (open: the editor leaves
-  custom tiles out, their blend not baked).
+- [x] **The far bake** (`TERRAIN_SCENE_NODE::render_far_terrain_worker` / `_area`): cleared to 0 where no blend tile draws (the
+  olive / pink far ground); tiles by `TRM_BLEND` (flags 0x200) and not sea, custom tiles too: a cliff's blend (kit tiles only: the
+  packs ship none) colours the texels no other tile paints, its heights (0 over the LF) left alone.
 - [-] Far bake 4096: the game's GL build bakes 4096 too (`create_terrain_view_textures`; D3D 8192). DEVIATION reworded.
 - [x] **The tiles' blend square around the eye** (`begin_calculate_visible_tiles`: AABB against eye.xz ± `terrain_far_blend_end` 37):
   the editor's ring is round the target.
@@ -115,10 +115,13 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
   their mean + 0.01,
   turn edge·60° (+π when the outside bit (idx+5)%6 is clear); `end_tower` where some, not all, connections lead next to sea; wall y
   elevation + 0.01; variation `m_variation_id % count`.
-- [~] **Sea sprawl names** (edge / default already so; navy docks (a docked fleet's hex) and abandoned hexes need the startpos' fleets
-  in ports and abandoned regions: not read) (`sea_sprawl_navy_dock`, `sea_sprawl_edge_` for shapes 3, 7, 15, 31, else
-  `sea_sprawl_default`;
-  `sprawl_abandoned_hex`).
+- [-] **Navy docks** (`set_contained_navy_display_hex`: the first sea hex of slot 1's footprint, fixed at a new campaign, no fleet):
+  neither Attila's nor TDD's tables have a `sea_sprawl_navy_dock` row, so the game draws the ordinary sea piece there, as the editor
+  does. Not modelled until a game has the rows.
+- [x] **Abandoned settlements** (`REGION_BUILDING_MANAGER::m_is_abandoned`, `m_has_ever_changed_building`; `abandoned_state_changed`,
+  `get_model`, `get_wall_model`, `get_tower_model`): their hexes `sprawl_abandoned_hex`, their slots `abandoned_slot`, walls and
+  towers in the abandoned states, `abandoned_since_start` first (Attila's ruined regions: wilderness, ruined walls). The display
+  rows' `state` now kept apart (normal, abandoned, since start): the editor took an id's first row of any state.
 - [-] Land-slot turns, linking order, sprawl variations: time-seeded per new campaign (comment corrected; DEVIATION stays).
 - [-] Settlement path cells (`create_valid_zoe`, `hexes_can_be_made_part_of_settlement`): not decoded (a 1229-line function).
 - [x] Figures' colour permutation: already the engine's (variant mesh `mask0..3`). Open item closed.
@@ -138,8 +141,9 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
 - [x] **Placed effects** (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`): see Water. XZ distance, frustum, shroud seen; stopped only when
   the display cache rebuilds.
 - [x] **Destruction flags**: shown outside a destruction zone only with `visible_outside_destruction_zone` (props and effects).
-- [x] **Props' reach** (the props on `CAMPAIGN_PROP_LAYER`, culled by `CampaignTrees::prop_drawn`; still gathered within 64 world units
-  of the target: a large prop farther is not drawn) (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): 3D distance to the eye ≤
+- [x] **Props' reach** (the props on `CAMPAIGN_PROP_LAYER`, culled by `CampaignTrees::prop_drawn`; gathered within 64 world units
+  of the target, the large ones (their models' file bounds, read on a thread) within 240)
+  (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): 3D distance to the eye ≤
   `campaign_props_max_distance` 60
   × building quality; large props (half-diagonal × scale > 1) always; shroud-seen unless a water plane. The editor: 96 cells round
   the target.

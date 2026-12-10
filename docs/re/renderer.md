@@ -842,8 +842,9 @@ Read for docs/plans/campaign_render_pass.md (names are the Linux build's; values
   `g_far_tile_distance` `terrain_far_shader_distance` (1500). The tiles' blend instances are those whose box meets the square of
   `terrain_far_blend_end` (37 on the campaign, `adjust_for_quality`) around the eye (`begin_calculate_visible_tiles`).
 - **Far material** (`TERRAIN_SCENE_NODE::render_far_terrain_worker`, `render_far_terrain_area`): each section cleared to 0, then the
-  blend meshes of the tiles with `TRM_BLEND` (flags 0x200) that are not sea tiles, accumulated by weight and divided by it; 0 where
-  nothing draws. 8192 a side on D3D, 4096 on GL (`create_terrain_view_textures`).
+  blend meshes of the tiles with `TRM_BLEND` (flags 0x200) that are not sea tiles, custom-geometry ones too (the instance matrix
+  takes `m_custom_geom`), accumulated by weight and divided by it; 0 where nothing draws. 8192 a side on D3D, 4096 on GL
+  (`create_terrain_view_textures`). Attila's packs ship no cliff tile with a blend map; 62 of its kit's do.
 - **LF normals** (`register_needed`): `lf_normal.dds`, else `terrain/textures/common/flat_normal.dds`.
 - **Custom tiles' textures** (`RIGID_TERRAIN_CUSTOM_TILE_MESH`): the model's stem + `_<climate>_diffuse.dds` if it exists, else
   `_diffuse.dds`; with no climate `default_diffuse.dds` appended to the stem.
@@ -864,7 +865,9 @@ Read for docs/plans/campaign_render_pass.md (names are the Linux build's; values
 - **The far cut** (`CAMPAIGN_DISPLAY_QUADTREE::update_cache`, `CAMPAIGN_VIEW::distance_clipping_plane`): quadtree nodes wholly behind
   the plane 120 (`clipping_plane_distance`) ahead of the eye are dropped, for trees, props, buildings and effects.
 - **Props** (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): within `campaign_props_max_distance` (60) × the building quality's
-  scalar of the eye (3D), or always when large (half-diagonal × scale > 1); shroud-seen unless a water plane.
+  scalar of the eye (3D), or always when large (flag 0x80, `update_props_from_list`: the model's box half-diagonal times the largest
+  of the transform's three axis lengths over `campaign_prop_large_size_threshold`, 1.0); shroud-seen unless a water plane. On
+  `main_attila_map` 255 prop models; 73 large props past 64 units of the default camera's target.
 - **Sun shadows by quality** (`SHADOW_MAP_VIEW::options_setup`, both battles and the campaign): low none; medium two cascades in a
   1024 map, each a 512 x 1024 half, split row SDQ_HIGH (0); high three in a 2048 map (quadrants, the fourth unused), row
   SDQ_VERY_HIGH (1); ultra four, row SDQ_ULTRA (2; terrain shadows on the campaign only here). The split ends past the count are
@@ -877,8 +880,18 @@ Read for docs/plans/campaign_render_pass.md (names are the Linux build's; values
   `library_vfx_trail_ribbon_explosion` (battle projectiles); on the campaign the started effect stays where the rigid is.
 - **Walls' pieces** (`draw_walls`, `get_wall_model`, `get_tower_model`): 0.01 over the hex's elevation (a tower: the mean of its two
   hexes'), the model `m_variation_id` modulo the lookup's: a draw of `m_create_sprawl` (0 .. 20) at a new campaign, time-seeded.
-  Sea sprawl (`get_sprawl_model`): `sea_sprawl_navy_dock` on the hex holding a docked navy (`m_contained_navy_display_hex`), an
-  abandoned or escalation-damaged land hex `sprawl_abandoned_hex`.
+  Sea sprawl (`SETTLEMENT_BUILDING_SET::get_model`): `sea_sprawl_navy_dock` (level 1) on `m_contained_navy_display_hex`, set once at
+  a new campaign (`set_contained_navy_display_hex`): the first sea hex of the footprint of slot index 1, else the army's display hex;
+  no fleet involved. A hex of an active slot's footprint draws nothing. Neither Attila's nor TDD's tables have a navy dock row, and
+  a lookup that finds none falls to the ordinary sea piece.
+- **Abandoned settlements** (`REGION_BUILDING_MANAGER::m_is_abandoned`, `m_has_ever_changed_building`: the last two fields its
+  `operator<<` writes; Attila's grand campaign starts with about a dozen, every slot of each flagged, their main slot a `*_ruins`
+  level). At a new campaign `abandoned_state_changed` makes every sprawl hex abandoned with the main slot (a town: the main slot's
+  flag; a capital: its walls step back to none, all its hexes). Lookups ask `building_state_abandoned_since_start` first while the
+  main slot is abandoned and has never changed its building, then: a land sprawl hex `sprawl_abandoned_hex` (level 1) in the normal
+  state; an abandoned slot's building the `abandoned_slot` piece (level 1) in the normal state; a wall or tower on an abandoned hex
+  `building_state_abandoned` (`get_wall_model`, `get_tower_model`); each in the faction's set, then the default set. Attila: hexes
+  and towers `ruins/wilderness01` .. `06`, slots `wilderness_slot1` .. `3`, walls and gates `ruins_wall_*`, `ruins_gatehouse_*`.
 - **Effects' wind** (`VFX_SCENE_NODE::get_wind`): no weather node on the campaign: (0.1, 0, 0) × `VFX_WIND_SCALE_FACTOR` 20, the
   variance that size.
 - **Settlements** (`CAMPAIGN_SETTLEMENT_DISPLAY`, `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour`): every model's colour group is the
