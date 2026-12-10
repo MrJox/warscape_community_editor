@@ -1421,6 +1421,9 @@ pub struct OverlayLine {
 
     /// The last curve's column at t = 1 is drawn (the game's chains end there).
     pub close_end: bool,
+
+    /// Narrowed when the camera is close (an external border's: `BORDERS_RENDER_DATA::draw`).
+    pub narrows: bool,
 }
 
 /// One cubic Bézier of a line: its control points (x, z), its 16 columns' t, its uv offset and scale.

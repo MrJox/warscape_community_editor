@@ -1,6 +1,6 @@
 //! The geometry, shadow and lighting passes.
 
-use wce_foundation::math::{Float3, Float4x4, cross, inverse, normalize, translation};
+use wce_foundation::math::{Float3, Float4x4, cross, dot, inverse, length, normalize, translation};
 use wce_foundation::wce_prof;
 use wce_scene::camera::Camera;
 
@@ -760,8 +760,17 @@ impl Renderer {
         let far_q = n + row[0] + row[1] + row[2] + row[3];
         let (mut start, mut scale) = (n, 1.0f32);
         self.depth_range.far = far_q;
-        if self.depth_range.valid {
-            let (lo, hi) = (self.depth_range.min * u, (self.depth_range.max * u).min(far_q) * 1.05);
+        // The analysed range is taken only when the camera moved more than `shadow_split_campaign_min_distance_delta` (0.01 game units;
+        // the battle's the same) or turned past `shadow_split_min_cosine_angle_delta` (0.999998), and on the first frame; a still camera
+        // keeps the splits it had (`SHADOW_MAP_VIEW::update_shadow_near_far_distances`).
+        let forward = normalize(cam.target - cam.eye);
+        let moved = self.depth_range.tracked.is_none_or(|(eye, dir)| length(cam.eye - eye) * u > 0.01 || dot(forward, dir) < 0.999_998);
+        if moved && self.depth_range.valid {
+            self.depth_range.applied = Some((self.depth_range.min, self.depth_range.max));
+            self.depth_range.tracked = Some((cam.eye, forward));
+        }
+        if let Some((min, max)) = self.depth_range.applied {
+            let (lo, hi) = (min * u, (max * u).min(far_q) * 1.05);
             if lo < hi {
                 start = lo;
                 scale = (hi - lo).max(1.0) / (far_q - n);
@@ -946,6 +955,7 @@ impl Renderer {
                     lod_scale: self.settings.lod_scale,
                     min_radius: texel_c[c] * self.settings.shadow_min_texels,
                     quality: self.lod_quality(),
+                    campaign_trees: self.campaign_trees(),
                     ..Default::default()
                 })
                 .collect();

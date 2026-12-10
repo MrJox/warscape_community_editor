@@ -20,9 +20,9 @@ pub const CLIFF_TEXTURE: &str = "terrain/textures/battle/cliff/0_su";
 
 /// A campaign map's cliffs' albedo: every cliff draw of the game's campaign frames binds this texture, whatever the region's climate
 /// or the season (RenderDoc: captures A (spring, 60 draws) and F (61), Attila's main campaign; its top mip's SHA1 is the pack file's,
-/// 1024 x 1024 BC3 sRGB). The battle cliff texture the editor drew before was twice as bright and of another rock. Where the engine
-/// names it was not traced (fn 0x117ca6f0 builds the name from a base passed down from 0x1185b0c0's callers; the campaign database's
-/// `layer_exempt_1` is `rock_b`: a guess for the group).
+/// 1024 x 1024 BC3 sRGB). The battle cliff texture the editor drew before was twice as bright and of another rock. The engine names it
+/// from the custom mesh model's texture stem by [`albedo`]'s rule (`RIGID_TERRAIN_CUSTOM_TILE_MESH`): this file is a stem's
+/// `_diffuse.dds` with no climate's file next to it.
 pub const CAMPAIGN_CLIFF_ALBEDO: &str = "terrain/textures/campaign/default/rock_b/3_su_diffuse.dds";
 
 /// A unit vector component as the game's byte: truncated, as BOB's (-0.0056 is 126, 0.0043 is 128).
@@ -30,11 +30,13 @@ fn unorm(v: f32) -> u8 {
     ((v * 0.5 + 0.5).clamp(0.0, 1.0) * 255.0) as u8
 }
 
-/// The albedo of a climate: `<name>_<climate>_diffuse.dds` when the packs have it, else `<name>_default_diffuse.dds` (the engine's
-/// fallback as far as it was read: the only complete pair besides the climates').
+/// The albedo of a climate as `RIGID_TERRAIN_CUSTOM_TILE_MESH` names it: `<name>_<climate>_diffuse.dds` when the packs have it, else
+/// `<name>_diffuse.dds`; with no climate `<name>default_diffuse.dds` (the name's own, no `_`; the editor takes `_diffuse.dds` when the packs
+/// lack that, as a tile with no climate yet draws no cliff in the game).
 pub fn albedo(name: &str, climate: &str, files: &dyn Files) -> String {
-    let own = format!("{name}_{}_diffuse.dds", climate.to_lowercase());
-    if !climate.is_empty() && files.exists(&own) { own } else { format!("{name}_default_diffuse.dds") }
+    let own =
+        if climate.is_empty() { format!("{name}default_diffuse.dds") } else { format!("{name}_{}_diffuse.dds", climate.to_lowercase()) };
+    if files.exists(&own) { own } else { format!("{name}_diffuse.dds") }
 }
 
 /// The mesh of a CS2 of a tile `depth` long (z, scene units), with `albedo` and `id`.

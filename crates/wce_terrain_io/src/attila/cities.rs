@@ -28,9 +28,8 @@
 //! A leaf's name is RPFM's: `NAME+n` the n-th leaf after the record `NAME` in its group (records skipped), `^+n` the n-th before any.
 //!
 //! Positions: a cell's world position is its top-left corner (RPFM's `MapScale::world_position`; odd columns half a cell down), x east and
-//! y north over the world's size, the same frame as the forests' `trees.campaign_tree_list` (`terrain_tool::prop_models`). ASSUMPTION:
-//! a model stands at its cell's centre, unturned; the game's own placement (orientation, the settlement's attachment points, its sprawl
-//! and walls) is not read yet.
+//! y north over the world's size, the same frame as the forests' `trees.campaign_tree_list` (`terrain_tool::prop_models`). A model
+//! stands at its cell's centre, turned by its sixths; the sprawl and the walls follow the game's start (`read`).
 
 use std::collections::HashMap;
 use std::io::Cursor;
@@ -147,9 +146,11 @@ fn port_turn(anchor: (u16, u16), water: &dyn Fn((u16, u16)) -> bool) -> u32 {
     (0..6).find(|&i| game_neighbour(anchor, i).is_some_and(water) && game_neighbour(anchor, (i + 1) % 6).is_some_and(water)).unwrap_or(0)
 }
 
-/// A main or secondary slot's turn (and a sprawl hex's without a road shape: `index` its cell). The game's is a draw of the campaign's shared random state (`x = x * 0x343fd + 0x269ec3`, turn
-/// `min((x >> 16) * 6 / 0xffff, 5)`), seeded by the startpos's `RandSeed` and shared with every other draw of a new campaign: not
-/// reproducible. DEVIATION: the same draw on a seed of the slot's own (its region's key and index), so that each slot keeps a turn.
+/// A main or secondary slot's turn (and a sprawl hex's without a road shape: `index` its cell). The game's is a draw of the campaign's
+/// shared random state (`x = x * 0x343fd + 0x269ec3`, turn `min((x >> 16) * 6 / 0xffff, 5)`), seeded when a new campaign starts from
+/// the time (`FRONT_END::start_campaign` -> `EMPIREUTILITY::random_seed()`), not from the startpos, and shared with every other draw
+/// of the new campaign: two new campaigns of one start differ, not reproducible. DEVIATION: the same draw on a seed of the slot's own
+/// (its region's key and index), so that each slot keeps a turn.
 fn land_turn(region: &str, index: usize) -> u32 {
     let seed = region.bytes().chain((index as u32).to_le_bytes()).fold(0x811c_9dc5u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
     let x = seed.wrapping_mul(0x343fd).wrapping_add(0x0026_9ec3);
@@ -243,15 +244,17 @@ fn first_cell(r: &RecordNode) -> Option<(u16, u16)> {
     })
 }
 
-/// A startpos slot's type (`primary`, `port`, `secondary`...), its building and, when the slot names it, the building's faction:
-/// Attila's and Thrones' `REGION_BUILDING_MANAGER+3` and `REGION_BUILDING_MANAGER/BUILDING_BASE ^+2`; Rome 2's `BUILDING_MANAGER+3` and
-/// `BUILDING_MANAGER/BUILDING` `^+4` (its faction `^+5`).
+/// A startpos slot's type (`primary`, `port`, `secondary`...), its building and the building's creator faction (`faction_creator`,
+/// whose building set the building's model comes from): Attila's and Thrones' `REGION_BUILDING_MANAGER+3` and
+/// `REGION_BUILDING_MANAGER/BUILDING_BASE` `^+2` (its creator `^+5`, `BUILDING_BASE::write_to_file`: index, level, health, max
+/// health, creator, government); Rome 2's `BUILDING_MANAGER+3` and `BUILDING_MANAGER/BUILDING` `^+4` (its faction `^+5`).
 pub(crate) fn slot_of(slot: &RecordNode) -> (String, Option<String>, Option<String>) {
     let Some(sg) = slot.children().first() else { return (String::new(), None, None) };
     let text = |n: Option<&NodeType>| n.and_then(str_of).filter(|s| !s.is_empty()).map(str::to_owned);
     if let Some(m) = child(slot, "REGION_BUILDING_MANAGER") {
-        let building = child(m, "BUILDING_BASE").and_then(|b| b.children().first().and_then(|bg| text(leaf(bg, None, 2))));
-        return (text(leaf(sg, Some("REGION_BUILDING_MANAGER"), 3)).unwrap_or_default(), building, None);
+        let bg = child(m, "BUILDING_BASE").and_then(|b| b.children().first());
+        let (building, creator) = (bg.and_then(|bg| text(leaf(bg, None, 2))), bg.and_then(|bg| text(leaf(bg, None, 5))));
+        return (text(leaf(sg, Some("REGION_BUILDING_MANAGER"), 3)).unwrap_or_default(), building, creator);
     }
 
     if let Some(m) = child(slot, "BUILDING_MANAGER") {
@@ -266,31 +269,108 @@ pub(crate) fn slot_of(slot: &RecordNode) -> (String, Option<String>, Option<Stri
     (String::new(), None, None)
 }
 
-/// The neighbour of a hex cell in a direction (RPFM's `coords.rs`: 0 the next row, then clockwise; odd columns half a row up).
-fn hex_neighbour((c, r): (u16, u16), d: u32) -> Option<(u16, u16)> {
-    const ODD: [(i32, i32); 6] = [(0, 1), (1, 1), (1, 0), (0, -1), (-1, 0), (-1, 1)];
-    const EVEN: [(i32, i32); 6] = [(0, 1), (1, 0), (1, -1), (0, -1), (-1, -1), (-1, 0)];
-    let (dx, dy) = if c % 2 == 1 { ODD } else { EVEN }.get(d as usize).copied()?;
-    Some((u16::try_from(i32::from(c) + dx).ok()?, u16::try_from(i32::from(r) + dy).ok()?))
+/// The game's edge connection types (`sprawl_hex_edge_connection_type_ids`): the shapes a piece is named by (`1_4` is 9).
+const CONNECTION_TYPES: [u32; 14] = [0, 1, 3, 5, 7, 9, 11, 15, 19, 21, 23, 27, 31, 63];
+
+/// An edge mask as a connection type and its clockwise turn in sixths, as `SETTLEMENT_EXPANSION_SPRAWL_HEX::set_wall_info` finds them
+/// (for the wall and for the sprawl under it): the mask turned back a sixth at a time (bit 0 to bit 5) until it is one of
+/// [`CONNECTION_TYPES`], the turn the steps taken; (0, 0) for an empty mask.
+fn connection_type(mask: u32) -> (u32, u32) {
+    let mask = mask & 63;
+    if mask == 0 {
+        return (0, 0);
+    }
+    let mut m = mask;
+    for k in 0..6 {
+        if CONNECTION_TYPES.contains(&m) {
+            return (m, k);
+        }
+        m = (m >> 1) | ((m & 1) << 5);
+    }
+    (0, 0)
 }
 
-/// The direction of a neighbouring cell.
-fn hex_direction(a: (u16, u16), b: (u16, u16)) -> Option<u32> {
-    (0..6).find(|&d| hex_neighbour(a, d) == Some(b))
+/// A hex of a settlement's sprawl map (`SPRAWL_HEX_MAP_DATA`): its road edges (`m_road_connections`, field 4), road and river edges
+/// (`m_edge_connections`, field 7), on the sea (`m_is_on_sea`, field 6) and its edges to the sea (`m_sea_connections`, field 11).
+struct CellInfo {
+    road_edges: i64,
+    road_mask: i64,
+    water: bool,
+    sea_edges: i64,
 }
 
-/// An edge mask as a piece shape and a rotation (RPFM's `EdgePiece::from_mask`: the smallest rotation with its first two edges set, else
-/// the smallest; the rotation the smallest turning it into the mask).
-fn edge_piece(mask: u32) -> (u32, u32) {
-    let rot = |m: u32, k: u32| ((m << k) | (m >> ((6 - k) % 6))) & 63;
-    let shape =
-        (0..6).map(|k| rot(mask, k)).filter(|m| m & 3 == 3).min().unwrap_or_else(|| (0..6).map(|k| rot(mask, k)).min().unwrap_or(0));
-    (shape, (0..6).find(|&k| rot(shape, k) == mask).unwrap_or(0))
+/// An entry of a settlement's wall (`SETTLEMENT_EXPANSION_LEVEL_WALL_HEX_INFO`): its hex, its wall's edges (a bit a game direction,
+/// `game_neighbour`) and the edges found outside the wall.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct WallEntry {
+    cell: (u16, u16),
+    edges: u32,
+    outside: u32,
+}
+
+/// A settlement's wall as a new campaign traces it (`SETTLEMENT_EXPANSION_INFO::setup_wall`): one outer contour around `walls` (the
+/// union of the active slots' `SLOT_WALL_ARRAY` hexes, in slot then array order). It starts at the first hex of the greatest column,
+/// looking south (bit 8), the start's outside edges 4 (south-east). From each hex it looks clockwise: a neighbour that is not a wall
+/// hex adds its edge to the hex's outside edges; a wall hex is stepped onto, the next look starting a sixth clockwise of the way back.
+/// A hex stepped onto that is in the settlement's sprawl map (`in_map`) is recorded: the previous entry gains the edge stepped
+/// through and its outside edges, the new one the edge back. It ends looking south-east (bit 4) from the start; the last entry is
+/// then joined to the first and takes the start's outside edges. A hex can be recorded more than once.
+fn wall_trace(walls: &[(u16, u16)], in_map: &dyn Fn((u16, u16)) -> bool) -> Vec<WallEntry> {
+    let set: std::collections::HashSet<(u16, u16)> = walls.iter().copied().collect();
+    let start = walls.iter().fold((0u16, 0u16), |s, &h| if h.0 > s.0 { h } else { s });
+    let mut entries: Vec<WallEntry> = vec![];
+    let (mut cur, mut d, mut start_outside, mut outside) = (start, 8u32, 4u32, 0u32);
+    // The trace of a closed contour visits each hex a few times at most; the bound only guards against a malformed array.
+    for _ in 0..(walls.len() + 1) * 64 {
+        if d == 4 && cur == start {
+            break;
+        }
+        let next = game_neighbour(cur, d.trailing_zeros()).filter(|n| set.contains(n));
+        let Some(n) = next else {
+            if cur == start {
+                start_outside |= d;
+            } else {
+                outside |= d;
+            }
+            d = if d == 0x20 { 1 } else { d * 2 };
+            continue;
+        };
+        let back = if d < 5 { d * 8 } else { d >> 3 };
+        if in_map(n) {
+            if let Some(last) = entries.last_mut() {
+                last.edges |= d;
+                last.outside |= outside;
+                outside = 0;
+            }
+            entries.push(WallEntry { cell: n, edges: back, outside: 0 });
+        }
+        cur = n;
+        d = if back == 0x20 { 1 } else { back * 2 };
+    }
+
+    if let (Some(first), Some(last)) = (entries.first().map(|e| e.cell), entries.last_mut()) {
+        last.edges |= (0..6).find(|&i| game_neighbour(last.cell, i) == Some(first)).map_or(0, |i| 1 << i);
+        last.outside |= start_outside;
+    }
+    entries
+}
+
+/// A wall's hexes with their edges and outside edges as `SETTLEMENT_EXPANSION_MANAGER::update_wall_info` sets them: per entry in order,
+/// the last entry of a hex replacing the earlier ones (`set_wall_info`); the hexes in their first entry's order.
+fn wall_hexes(entries: &[WallEntry]) -> Vec<WallEntry> {
+    let mut out: Vec<WallEntry> = vec![];
+    for e in entries {
+        match out.iter_mut().find(|o| o.cell == e.cell) {
+            Some(o) => *o = *e,
+            None => out.push(*e),
+        }
+    }
+    out
 }
 
 /// A startpos slot of a settlement's expansion map (`SLOT_MAP_DATA`): its index (0 the main slot, 1 the port, then the secondary
 /// ones), whether its cell is set, its zone's mask (the record's last number: the slots its zone touches, a bit an index; Mediolanum's
-/// main slot 12: slots 2 and 3) and its wall walk.
+/// main slot 12: slots 2 and 3) and its wall hexes.
 struct ExpansionSlot {
     index: usize,
     set: bool,
@@ -322,10 +402,10 @@ fn expansion_slots(data: &RecordNode) -> Vec<ExpansionSlot> {
         .collect()
 }
 
-/// A slot's wall walk (`SLOT_WALL_ARRAY`, in order); none of fewer than three cells.
+/// A slot's wall hexes (`SLOT_WALL_ARRAY`, in order).
 fn wall_walks_of(slot: &RecordNode) -> Vec<(u16, u16)> {
     let Some(walls) = child(slot, "SLOT_WALL_ARRAY") else { return vec![] };
-    let cells: Vec<(u16, u16)> = walls
+    walls
         .children()
         .iter()
         .filter_map(|g| {
@@ -335,8 +415,7 @@ fn wall_walks_of(slot: &RecordNode) -> Vec<(u16, u16)> {
             });
             Some((v.next()?, v.next()?))
         })
-        .collect();
-    if cells.len() > 2 { cells } else { vec![] }
+        .collect()
 }
 
 /// The order a new campaign links a settlement's secondary slots in (fn 0x10a7cda0, 0x10a57e60; docs/re/terry.md, "Settlements at
@@ -461,13 +540,18 @@ pub struct DisplayTables {
     /// building level -> (faction, subculture, culture, model id) rows.
     pub ids: HashMap<String, Vec<[String; 4]>>,
 
-    /// (sprawl piece type, level) -> (faction, subculture, culture, model id) rows (the same table's `sprawl_piece_type` rows).
+    /// (sprawl piece type, level) -> (faction, subculture, culture, model id) rows (the same table's `sprawl_piece_type` rows without a
+    /// building level: a row with one is the level's, its sprawl piece ignored, `SETTLEMENT_BUILDING_SET::add_building`).
     pub sprawl: HashMap<(String, u32), Vec<[String; 4]>>,
 
-    /// The sprawl rows that name a building level (`building_level_key`): they stand for the others only in a settlement holding that
-    /// building (Rome 2's `3c_rome_city_aurelian_walls_5`, 103 rows of `aurelian_sprawl_*`; Attila's 8 ruins rows). (sprawl piece type,
-    /// level) -> (building level, row).
-    pub sprawl_by_building: HashMap<(String, u32), Vec<(String, [String; 4])>>,
+    /// The building sets (`CAMPAIGN_SETTLEMENT_DISPLAY_RESOURCES::init`): a row is its faction's set's, else its subculture's, else its
+    /// culture's, else the default set's; the factions, subcultures and cultures with a set (any row of theirs).
+    pub faction_sets: std::collections::HashSet<String>,
+    pub subculture_sets: std::collections::HashSet<String>,
+    pub culture_sets: std::collections::HashSet<String>,
+
+    /// The rebel factions (`factions.is_rebel`): their settlements take the default set.
+    pub rebels: std::collections::HashSet<String>,
 
     /// model id -> model path (its normal state).
     pub models: HashMap<String, String>,
@@ -494,6 +578,9 @@ impl DisplayTables {
         let mut t = Self::default();
         for r in rows("factions_tables") {
             t.subculture.insert(get(&r, "key"), get(&r, "subculture"));
+            if get(&r, "is_rebel") == "true" {
+                t.rebels.insert(get(&r, "key"));
+            }
         }
 
         for r in rows("cultures_subcultures_tables") {
@@ -505,20 +592,21 @@ impl DisplayTables {
             // Attila's row names its model id; Rome 2's row key is its model id (`display_building_key` of the next table).
             let model = Some(get(&r, "building_model_id")).filter(|m| !m.is_empty()).unwrap_or_else(|| get(&r, "key"));
             let row = [get(&r, "faction"), get(&r, "sub_culture"), get(&r, "culture"), model];
+            match (row[0].is_empty(), row[1].is_empty(), row[2].is_empty()) {
+                (false, _, _) => t.faction_sets.insert(row[0].clone()),
+                (true, false, _) => t.subculture_sets.insert(row[1].clone()),
+                (true, true, false) => t.culture_sets.insert(row[2].clone()),
+                _ => false,
+            };
             let piece = get(&r, "sprawl_piece_type");
-            // An abandoned settlement's pieces (Thrones' `wall_14_abandoned_generic_lvl_1`: ruins) are not a held one's: by faction and
-            // culture as empty as the held one's row before them, the walls of every capital were ruins (capture V2: Aberffro).
-            if !piece.is_empty() && !get(&r, "key").contains("abandoned") {
-                let at = (piece, get(&r, "sprawl_piece_level").parse().unwrap_or(0));
-                // A row for a building: Rome took Rome 2's Aurelian sprawl (the first of its culture's rows) for every Roman city.
-                match level.is_empty() {
-                    true => t.sprawl.entry(at).or_default().push(row.clone()),
-                    false => t.sprawl_by_building.entry(at).or_default().push((level.clone(), row.clone())),
-                }
-            }
-
             if !level.is_empty() {
+                // Keyed by the level alone (Rome 2's `3c_rome_city_aurelian_walls_5` rows of `aurelian_sprawl_*` and Attila's 8 ruins
+                // rows are that building's model, not sprawl).
                 t.ids.entry(level).or_default().push(row);
+            } else if !piece.is_empty() && !get(&r, "key").contains("abandoned") {
+                // An abandoned settlement's pieces (Thrones' `wall_14_abandoned_generic_lvl_1`: ruins) are another model state's
+                // (ASSUMPTION: by the key; the game picks a lookup's model by the hex's state), not a held one's.
+                t.sprawl.entry((piece, get(&r, "sprawl_piece_level").parse().unwrap_or(0))).or_default().push(row);
             }
         }
 
@@ -568,32 +656,39 @@ impl DisplayTables {
         if self.capitals.is_empty() { main_building.is_some_and(|b| self.is_major(b)) } else { self.capitals.contains(region) }
     }
 
-    /// The model of a sprawl piece for a faction in a settlement holding `buildings`: the rows for one of its buildings first, then the
-    /// others; of those, the row of its faction, else its subculture, else its culture, else for all.
-    pub fn sprawl_model(&self, piece: &str, level: u32, faction: &str, buildings: &[&str]) -> Option<&str> {
-        let at = (piece.to_owned(), level);
-        let held: Vec<[String; 4]> = self
-            .sprawl_by_building
-            .get(&at)
-            .map(|rows| rows.iter().filter(|(b, _)| buildings.contains(&b.as_str())).map(|(_, r)| r.clone()).collect())
-            .unwrap_or_default();
-        (!held.is_empty()).then(|| self.pick(&held, faction)).flatten().or_else(|| self.pick(self.sprawl.get(&at)?, faction))
+    /// The model of a sprawl piece (a wall, a tower...) at a level in the building set of `faction` ([`Self::pick`]).
+    pub fn sprawl_model(&self, piece: &str, level: u32, faction: &str) -> Option<&str> {
+        self.pick(self.sprawl.get(&(piece.to_owned(), level))?, faction)
     }
 
+    /// The model of a building level in the building set of `faction` ([`Self::pick`]).
     pub fn model(&self, building: &str, faction: &str) -> Option<&str> {
         self.pick(self.ids.get(building)?, faction)
     }
 
-    /// The model of rows for a faction: the row of its faction, else its subculture, else its culture, else for all.
+    /// The model of a lookup's rows in a faction's building set (`CAMPAIGN_SETTLEMENT_DISPLAY_RESOURCES::find_building_set`): ONE set,
+    /// the faction's if it has any row, else its subculture's, else its culture's, else the default set; a rebel faction or none (empty)
+    /// the default set. A lookup the set has no model for falls back to the default set only (`draw_walls`' second `get_wall_model`).
+    /// Of the set's rows the first with a model (DEVIATION: the game picks the hex's `m_variation_id` modulo the lookup's models, a
+    /// draw of the campaign's start).
     fn pick(&self, rows: &[[String; 4]], faction: &str) -> Option<&str> {
         let sub = self.subculture.get(faction).map_or("", String::as_str);
         let cult = self.culture.get(sub).map_or("", String::as_str);
-        let pick = |f: &dyn Fn(&[String; 4]) -> bool| rows.iter().find(|r| f(r));
-        let row = pick(&|r| !r[0].is_empty() && r[0] == faction)
-            .or_else(|| pick(&|r| r[0].is_empty() && !r[1].is_empty() && r[1] == sub))
-            .or_else(|| pick(&|r| r[0].is_empty() && r[1].is_empty() && !r[2].is_empty() && r[2] == cult))
-            .or_else(|| pick(&|r| r[0].is_empty() && r[1].is_empty() && r[2].is_empty()))?;
-        self.models.get(&row[3]).map(String::as_str)
+        // The set as the key column its rows fill (0 faction, 1 subculture, 2 culture, 3 default) and the key.
+        let set: (usize, &str) = if faction.is_empty() || self.rebels.contains(faction) {
+            (3, "")
+        } else if self.faction_sets.contains(faction) {
+            (0, faction)
+        } else if !sub.is_empty() && self.subculture_sets.contains(sub) {
+            (1, sub)
+        } else if !cult.is_empty() && self.culture_sets.contains(cult) {
+            (2, cult)
+        } else {
+            (3, "")
+        };
+        let in_set = |r: &[String; 4], (col, key): (usize, &str)| (0..col).all(|i| r[i].is_empty()) && (col == 3 || r[col] == key);
+        let find = |set: (usize, &str)| rows.iter().filter(|r| in_set(r, set)).find_map(|r| self.models.get(&r[3]).map(String::as_str));
+        find(set).or_else(|| if set.0 == 3 { None } else { find((3, "")) })
     }
 }
 
@@ -748,18 +843,25 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 .and_then(|m| child(m, "SETTLEMENT_EXPANSION_MAP_DATA"));
             // The slots a new campaign links (`expansion_order`): the main slot and the port, then one a secondary slot with a building,
             // in the region's order; its j-th secondary building stands at the j-th linked slot (fn 0x10a56c50, 0x10a420a0), not at its
-            // own index. The wall rings the main slot, the port and the first k linked, k the secondary slots with a building before the
-            // first without (fn 0x10a3e9f0). RenderDoc, capture A: Mediolanum's zones the game filled are its main slot's and three
-            // others', its walls theirs and no other slot's.
+            // own index. The wall rings the main slot, the port and every linked one: each secondary slot with a building, in the
+            // region's order, empty ones passed over, moves the wall out a step
+            // (`SETTLEMENT_EXPANSION_MANAGER::expand_into_active_secondary_slots`; ASSUMPTION: its expansion area always fits, the
+            // step's `expand_into_area` not modelled).
             let exp_slots = expansion.map(expansion_slots).unwrap_or_default();
             let kinds: Vec<(String, Option<String>, Option<String>)> = slots.iter().map(|s| slot_of(s)).collect();
             let secondary_kind = |k: &str| k != "primary" && k != "port";
             let built = kinds.iter().filter(|(k, b, _)| secondary_kind(k) && b.is_some()).count();
-            let walled_steps = kinds.iter().filter(|(k, _, _)| secondary_kind(k)).take_while(|(_, b, _)| b.is_some()).count();
+            let walled_steps = built;
             let order = expansion_order(&exp_slots, built, key);
             let first: std::collections::HashSet<usize> = exp_slots.iter().filter(|s| s.index < 2 && s.set).map(|s| s.index).collect();
             let linked: std::collections::HashSet<usize> = first.iter().copied().chain(order.iter().copied()).collect();
-            let ringed: std::collections::HashSet<usize> = first.iter().copied().chain(order.iter().take(walled_steps).copied()).collect();
+            // The settlement's building set (`CAMPAIGN_SETTLEMENT_DISPLAY::update`, its sprawl and walls): the faction that built it
+            // (`SETTLEMENT::settlement_built_by_faction`: its main slot's building's creator, else the owner).
+            let built_by = kinds
+                .iter()
+                .find(|(k, _, _)| k == "primary")
+                .and_then(|(_, b, c)| b.as_ref().and(c.clone()))
+                .unwrap_or_else(|| owner.clone());
             let mut placed_secondary = 0;
             for (index, slot) in slots.iter().enumerate() {
                 let (kind, building, faction) = slot_of(slot);
@@ -792,11 +894,9 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                     continue;
                 };
 
-                // The owner: the region's settlement's (Attila, Thrones), else the building's own (Rome 2's slots name it).
-                let model = building
-                    .as_deref()
-                    .and_then(|b| tables.model(b, faction.as_deref().filter(|_| owner.is_empty()).unwrap_or(&owner)))
-                    .map(str::to_owned);
+                // The building's set (`CAMPAIGN_SETTLEMENT_DISPLAY::update_slots`): its creator's (`BUILDING_BASE::faction_creator`;
+                // without one, the owner's).
+                let model = building.as_deref().and_then(|b| tables.model(b, faction.as_deref().unwrap_or(&owner))).map(str::to_owned);
                 match (&building, &model) {
                     (None, _) => no_building += 1,
                     (Some(b), None) => {
@@ -813,12 +913,11 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
             // the piece the cell's road or coast shape names, turned by its rotation, at its level (`sprawl_level`: in a capital 1 to 3
             // by the step its slot was linked at, else 1); the building's tier plays no part. Not drawn: the cells the game's path
             // search between the slots adds (fn 0x10a4cfe0, not decoded; capture A: none to four a settlement).
-            let faction = owner.clone();
-            let held: Vec<&str> = kinds.iter().filter_map(|(_, b, _)| b.as_deref()).collect();
+            let faction = built_by.clone();
             let main = kinds.iter().find(|(k, _, _)| k == "primary").and_then(|(_, b, _)| b.as_deref());
             let capital = if capitals.is_empty() { tables.is_capital(key, main) } else { capitals.contains(key) };
-            // Per sprawl cell: the zones' slots, the map's road and river edges, their union.
-            let mut cell_info: HashMap<(u16, u16), (i64, i64, i64, i64)> = HashMap::new();
+            // The settlement's sprawl map (`SETTLEMENT_EXPANSION_MANAGER::m_sprawl_map`): its sprawl hexes.
+            let mut cell_info: HashMap<(u16, u16), CellInfo> = HashMap::new();
             if let Some(blocks) = expansion.and_then(|d| child(d, "SPRAWL_BLOCK")) {
                 for sg in blocks.children() {
                     let Some(hex) = sg.iter().filter_map(as_record).find(|r| r.name() == "SPRAWL_HEX_MAP_DATA") else { continue };
@@ -845,14 +944,14 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                         road_shape,
                         road_turn,
                         zone_slots,
-                        _,
+                        sea_edges,
                         coast_shape,
                         coast_turn,
                     ] = v[..]
                     else {
                         continue;
                     };
-                    cell_info.insert((c as u16, r as u16), (zone_slots, road_edges, river_edges, road_mask));
+                    cell_info.insert((c as u16, r as u16), CellInfo { road_edges, road_mask, water: water != 0, sea_edges });
                     cities.hexes.insert(
                         (c as u16, r as u16),
                         [in_footprint, in_zone, water, road_shape, road_turn, coast_shape, coast_turn, road_edges, river_edges, road_mask],
@@ -890,7 +989,7 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                     };
 
                     let cell = (c as u16, r as u16);
-                    let model = tables.sprawl_model(&piece, level, &faction, &held).map(str::to_owned);
+                    let model = tables.sprawl_model(&piece, level, &faction).map(str::to_owned);
                     cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell, world: centre(cell), piece, level, turn, model });
                 }
             }
@@ -908,7 +1007,9 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 .map(|(i, _)| i)
                 .collect();
             for i in empty {
-                cities.slots[i].model = tables.sprawl_model("empty_slot", 1, &owner, &held).map(str::to_owned);
+                // The set of the faction that built the settlement, else (a rebel) the owner's (`update_slots`).
+                let by = if tables.rebels.contains(&built_by) { &owner } else { &built_by };
+                cities.slots[i].model = tables.sprawl_model("empty_slot", 1, by).map(str::to_owned);
             }
             let turns: Vec<(usize, u32)> = cities
                 .slots
@@ -921,96 +1022,100 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
                 cities.slots[i].turn = turn;
             }
 
-            // The walls of a major settlement (RPFM: Attila walls its major settlements): every slot's wall walk (`SLOT_WALL_ARRAY`, in
-            // order), the cells on the outer edge of the zones' union only (ASSUMPTION: the game drops the walls between touching zones),
-            // each cell a `wall_<shape>` of the directions to the walk's previous and next cells, `gatehouse_` where a road crosses
-            // (`river_gatehouse_` a river), `_inverse` when the edge before its turn leads into the zones (a straight 14 is turned half a
-            // turn instead), as the game's `FUN_10aecb70` / `FUN_10af7850` choose them (the side by the captures: V2's Aberffro and capture
-            // A's Rome draw `wall_13` where "out of" gave `_inverse` at the same turn, and every straight 14 half a turn from it); a
-            // connecting tower between two cells of a walk.
-            let walled = capital;
-            let walks: Vec<Vec<(u16, u16)>> =
-                exp_slots.iter().filter(|s| ringed.contains(&s.index) && !s.walk.is_empty()).map(|s| s.walk.clone()).collect();
-            let inside = |c: (u16, u16)| cell_info.get(&c).is_some_and(|i| (0..32).any(|k| i.0 & (1 << k) != 0 && ringed.contains(&k)));
-            let outer = |c: (u16, u16)| (0..6).any(|d| !hex_neighbour(c, d).is_some_and(inside));
-            // Not on water (fn 0x10b2a7e0 draws a wall cell that is active and not water): a port's zone rings the harbour, where the game
-            // has no wall (capture V2, Aberffro's ring stood in the sea).
-            let on_wall: std::collections::HashSet<(u16, u16)> =
-                walks.iter().flatten().copied().filter(|&c| outer(c) && !water(c)).collect();
-            if walled && !on_wall.is_empty() {
-                // A wall's cell keeps its sprawl (capture A, Rome: `roman_sprawl_edge_14_lvl2` and a wall on one cell), its piece's
-                // shape traced again from the cell's road and river edges and the wall's two (fn 0x10a7c610: the hex's road shape
-                // from `maphex + 9 | inmask`), so that its houses follow the wall. Walls, gates and towers are of level 1 (fn
-                // 0x10af4df0's `%s_%d`).
+            // The walls of a walled settlement (`SETTLEMENT_EXPANSION_MANAGER::has_walls`: a province's capital): one contour around
+            // the wall hexes of its active slots, the main slot, the port and the linked ones in that order (`wall_trace`), each hex's
+            // edges and outside edges its last entry's (`wall_hexes`).
+            if capital {
+                let active: Vec<&ExpansionSlot> = exp_slots
+                    .iter()
+                    .filter(|s| first.contains(&s.index))
+                    .chain(order.iter().take(walled_steps).filter_map(|i| exp_slots.iter().find(|s| s.index == *i)))
+                    .collect();
+                let walls: Vec<(u16, u16)> = active.iter().flat_map(|s| s.walk.iter().copied()).collect();
+                let hexes = wall_hexes(&wall_trace(&walls, &|c| cell_info.contains_key(&c)));
+                let next_to_sea = |c: (u16, u16)| cell_info.get(&c).is_some_and(|i| i.sea_edges != 0);
+                // Walls, gates and towers are of level 1 (`update_wall_info` sets the level 1; `generate_models_id`'s `%s_%d`).
                 let level = 1;
-                let mut wall_masks: HashMap<(u16, u16), u32> = HashMap::new();
-                for walk in &walks {
-                    let n = walk.len();
-                    for (i, &cell) in walk.iter().enumerate().filter(|(_, c)| on_wall.contains(c)) {
-                        let (prev, next) = (walk[(i + n - 1) % n], walk[(i + 1) % n]);
-                        let mask = [prev, next].iter().filter_map(|&o| hex_direction(cell, o)).fold(0u32, |m, d| m | (1 << d));
-                        if mask.count_ones() != 2 {
-                            continue;
-                        }
-
-                        *wall_masks.entry(cell).or_default() |= mask;
-                        let (shape, rot) = edge_piece(mask);
-                        let zone_mask = (0..6).filter(|&d| hex_neighbour(cell, d).is_some_and(inside)).fold(0u32, |m, d| m | (1 << d));
-                        let edge = 1 << ((rot + 5) % 6);
-                        let inward = zone_mask & edge == edge;
-                        // A gate where the cell has road or river edges (field 7), a road's where it has road edges (field 4): fn
-                        // 0x10a7c5c0; the game does not ask whether they cross the wall.
-                        let (roads, both) = cell_info.get(&cell).map_or((0, 0), |i| (i.1 as u32, i.3 as u32));
-                        let kind = if both == 0 || shape == 0 {
-                            "wall_"
-                        } else if roads != 0 {
-                            "gatehouse_"
-                        } else {
-                            "river_gatehouse_"
-                        };
-                        let base = format!("{kind}{}", shape_digits(shape));
-                        let (piece, turn) = match (inward, shape) {
-                            (true, 9) => (base, (rot + 3) % 6),
-                            (true, _) => (format!("{base}_inverse"), rot),
-                            _ => (base, rot),
-                        };
-
-                        let model = tables
-                            .sprawl_model(&piece, level, &faction, &held)
-                            .or_else(|| tables.sprawl_model(&piece.replacen(kind, "wall_", 1), level, &faction, &held))
-                            .map(str::to_owned);
-                        cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell, world: centre(cell), piece, level, turn, model });
+                for h in &hexes {
+                    // `CAMPAIGN_SETTLEMENT_DISPLAY::draw_walls`: one piece a hex, none on the sea, none without a wall edge to a hex of
+                    // the sprawl map (`SETTLEMENT_EXPANSION_WALL_HEX_INFO::connection_infos`) or with all of them next to the sea.
+                    let Some(info) = cell_info.get(&h.cell) else { continue };
+                    let links: Vec<(u32, (u16, u16))> = (0..6)
+                        .filter(|&i| h.edges & (1 << i) != 0)
+                        .filter_map(|i| game_neighbour(h.cell, i).filter(|n| cell_info.contains_key(n)).map(|n| (i, n)))
+                        .collect();
+                    let at_sea = links.iter().filter(|(_, n)| next_to_sea(*n)).count();
+                    if info.water || links.is_empty() || at_sea >= links.len() {
+                        continue;
                     }
 
-                    // A connecting tower between each two cells of the walk (`FUN_10aecb70`: halfway, turned by the step's direction, half a
-                    // turn more when the edge before it leads out of the zone; `FUN_10af7610` names it `tower`). The game's are half a turn
-                    // from that reading (RenderDoc, capture A: 204 of 204 towers): turned by three sixths more.
-                    for (i, &cell) in walk.iter().enumerate().filter(|(_, c)| on_wall.contains(c)) {
-                        let next = walk[(i + 1) % n];
-                        let Some(d) = hex_direction(cell, next).filter(|_| on_wall.contains(&next)) else { continue };
-                        let zone_mask = (0..6).filter(|&e| hex_neighbour(cell, e).is_some_and(inside)).fold(0u32, |m, e| m | (1 << e));
-                        let turn = if zone_mask & (1 << ((d + 5) % 6)) == 0 { d } else { (d + 3) % 6 };
-                        let (a, b) = (centre(cell), centre(next));
-                        let model = tables.sprawl_model("tower", level, &faction, &held).map(str::to_owned);
-                        cities.sprawl.push(SprawlPiece {
-                            region: key.to_owned(),
-                            cell,
-                            world: ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0),
-                            piece: "tower".to_owned(),
-                            level,
-                            turn,
-                            model,
-                        });
+                    // The piece (`SETTLEMENT_BUILDING_SET::get_wall_model`): `wall_<type>`, `gatehouse_<type>` where the hex has road
+                    // or river edges (a road's where it has road edges; `set_wall_info`, the game does not ask whether they cross the
+                    // wall), `river_gatehouse_<type>` else; `_inverse` when the edge before its turn ((turn + 5) % 6) is not outside the
+                    // wall, except a straight `1_4`, turned half a turn instead. ASSUMPTION: the hex's model state is normal (not
+                    // abandoned or damaged).
+                    let (shape, rot) = connection_type(h.edges);
+                    let kind = match (info.road_mask != 0 && shape != 0, info.road_edges != 0) {
+                        (false, _) => "wall_",
+                        (true, true) => "gatehouse_",
+                        (true, false) => "river_gatehouse_",
+                    };
+                    let inverse = h.outside & (1 << ((rot + 5) % 6)) == 0;
+                    let base = format!("{kind}{}", shape_digits(shape));
+                    let (piece, turn) = match (inverse, shape) {
+                        (true, 9) => (base, (rot + 3) % 6),
+                        (true, _) => (format!("{base}_inverse"), rot),
+                        _ => (base, rot),
+                    };
+                    let model = tables.sprawl_model(&piece, level, &faction).map(str::to_owned);
+                    cities.sprawl.push(SprawlPiece {
+                        region: key.to_owned(),
+                        cell: h.cell,
+                        world: centre(h.cell),
+                        piece,
+                        level,
+                        turn,
+                        model,
+                    });
+
+                    // Its towers, halfway to a linked hex (ASSUMPTION: on the ground there; the game stands them at the mean of the two
+                    // hexes' elevations + 0.01), turned by the edge (+ half a turn when the edge before it is not outside the wall): a
+                    // connecting `tower` on each link north, north-east or south-east (each link drawn once, from one side); where some
+                    // but not all links lead next to the sea, one `end_tower` (the last such link's) on those instead.
+                    let mut end_tower = None;
+                    for &(i, n) in &links {
+                        let end = at_sea > 0 && next_to_sea(n);
+                        if !end && i > 2 {
+                            continue;
+                        }
+                        let turn = if h.outside & (1 << ((i + 5) % 6)) == 0 { (i + 3) % 6 } else { i };
+                        let (a, b) = (centre(h.cell), centre(n));
+                        let world = ((a.0 + b.0) / 2.0, (a.1 + b.1) / 2.0);
+                        if end {
+                            end_tower = Some((world, turn));
+                            continue;
+                        }
+                        let model = tables.sprawl_model("tower", level, &faction).map(str::to_owned);
+                        let piece = "tower".to_owned();
+                        cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell: h.cell, world, piece, level, turn, model });
+                    }
+                    if let Some((world, turn)) = end_tower {
+                        let model = tables.sprawl_model("end_tower", level, &faction).map(str::to_owned);
+                        let piece = "end_tower".to_owned();
+                        cities.sprawl.push(SprawlPiece { region: key.to_owned(), cell: h.cell, world, piece, level, turn, model });
                     }
                 }
 
+                // A wall hex keeps its sprawl (capture A, Rome: `roman_sprawl_edge_14_lvl2` and a wall on one cell), its piece the
+                // connection type of its road and river edges and the wall's (`set_wall_info`'s underlying connection type), so that
+                // its houses follow the wall.
                 for p in cities.sprawl.iter_mut().filter(|p| p.region == key && p.piece.starts_with("sprawl_edge_")) {
-                    let Some(&wall) = wall_masks.get(&p.cell) else { continue };
-                    let roads = cell_info.get(&p.cell).map_or(0, |i| i.3 as u32);
-                    let (shape, rot) = edge_piece((roads | wall) & 63);
+                    let Some(h) = hexes.iter().find(|h| h.cell == p.cell) else { continue };
+                    let roads = cell_info.get(&p.cell).map_or(0, |i| i.road_mask as u32);
+                    let (shape, rot) = connection_type(roads | h.edges);
                     p.piece = format!("sprawl_edge_{}", shape_digits(shape));
                     p.turn = rot;
-                    p.model = tables.sprawl_model(&p.piece, p.level, &faction, &held).map(str::to_owned);
+                    p.model = tables.sprawl_model(&p.piece, p.level, &faction).map(str::to_owned);
                 }
             }
         }
@@ -1036,4 +1141,49 @@ pub fn read(map_data: &[u8], startpos: &[u8], tables: &DisplayTables) -> Result<
     }
 
     Ok(cities)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connection_types_turn_back_to_the_games_shapes() {
+        assert_eq!(connection_type(0), (0, 0));
+        assert_eq!(connection_type(9), (9, 0));
+        assert_eq!(connection_type(18), (9, 1));
+        assert_eq!(connection_type(36), (9, 2));
+        assert_eq!(connection_type(33), (3, 5));
+        assert_eq!(connection_type(13), (19, 2));
+        assert_eq!(connection_type(63), (63, 0));
+    }
+
+    #[test]
+    fn a_ring_of_hexes_is_one_wall_piece_a_hex() {
+        for centre in [(10u16, 10u16), (11, 10)] {
+            let ring: Vec<(u16, u16)> = (0..6).filter_map(|i| game_neighbour(centre, i)).collect();
+            let hexes = wall_hexes(&wall_trace(&ring, &|_| true));
+            assert_eq!(hexes.len(), 6, "{hexes:?}");
+            for h in &hexes {
+                // Two edges, each to a hex of the ring; the centre is inside: never an outside edge.
+                assert_eq!(h.edges.count_ones(), 2, "{h:?}");
+                for i in (0..6).filter(|i| h.edges & (1 << i) != 0) {
+                    assert!(game_neighbour(h.cell, i).is_some_and(|n| ring.contains(&n)), "{h:?}");
+                }
+                let to_centre = (0..6).find(|&i| game_neighbour(h.cell, i) == Some(centre)).unwrap();
+                assert_eq!(h.outside & (1 << to_centre), 0, "{h:?}");
+                assert_ne!(h.outside, 0, "{h:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn hexes_outside_the_sprawl_map_are_walked_but_not_recorded() {
+        let centre = (10u16, 10u16);
+        let ring: Vec<(u16, u16)> = (0..6).filter_map(|i| game_neighbour(centre, i)).collect();
+        let gone = ring[3];
+        let hexes = wall_hexes(&wall_trace(&ring, &|c| c != gone));
+        assert_eq!(hexes.len(), 5);
+        assert!(hexes.iter().all(|h| h.cell != gone));
+    }
 }

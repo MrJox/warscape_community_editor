@@ -792,6 +792,15 @@ impl Figure {
     }
 
     /// The figure at `t`, then the props the clip holds by then.
+    /// A bone's point at `t` (model space), by name; none without it or a clip.
+    pub fn bone_point(&self, name: &str, t: f32) -> Option<Float3> {
+        let (k, inside) = self.at(t)?;
+        let bone = self.rig.bone(name)? as usize;
+        let world = world_pose(&self.rig.skeleton.parents, &self.locals_at(k, inside));
+        let m = world.get(bone)?;
+        Some(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]))
+    }
+
     pub(crate) fn instances(&self, t: f32, scale: f32, faction_colours: [[f32; 3]; 4], casts_shadow: bool) -> Vec<UnitInstance> {
         let Some((k, inside)) = self.at(t) else { return vec![] };
         let clip = &self.segments[k].clip;

@@ -173,6 +173,14 @@ impl Renderer {
     pub(crate) fn vegetation_diffuse(&mut self, mesh: &crate::model_cache::GpuMesh) -> Option<ID3D11ShaderResourceView> {
         use crate::model_cache::MeshKind;
         let srv = |t: Option<crate::model_cache::SharedTexture>| t.and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
+        // A campaign tree in deep snow (its `#snow` model): its snow diffuse, `_sn`, when the packs have it.
+        if mesh.kind == MeshKind::CampaignVegetation
+            && mesh.snow
+            && let Some(view) = self.diffuse_variant(mesh, "sn").and_then(|p| srv(self.textures.get(&p, true)))
+        {
+            return Some(view);
+        }
+
         let season = self.grass.season.clone();
         let seasonal = (!season.is_empty()).then(|| self.diffuse_variant(mesh, &season)).flatten();
         let blended = self.settings.alpha_blend > 0 && self.game != super::game::RenderGame::Rome2;

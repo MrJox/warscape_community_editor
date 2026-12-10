@@ -179,6 +179,10 @@ struct PlacedEffect {
 
     /// `visible_inside_snow_zone`, `visible_outside_snow_zone`.
     snow: [bool; 2],
+
+    /// `visible_outside_destruction_zone`: the map at its start has no destruction zone, so without it the effect does not play
+    /// (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`).
+    outside_destruction: bool,
 }
 
 /// A campaign snow mask (`snow_mask_*.dds`: L8, row 0 the map's north edge) for the placed effects' snow zone.
@@ -213,11 +217,21 @@ impl SnowGrid {
 
         self.values[row as usize * self.width + col as usize]
     }
+
+    /// The value at a point given as fractions of the map (u east, v south from the north edge), rounded to the nearest pixel as a tree's
+    /// display position is (`CAMPAIGN_VIEW::has_deep_snow_at_display_position`).
+    fn at_fraction(&self, u: f64, v: f64) -> u8 {
+        let col = ((u * self.width as f64).round().max(0.0) as usize).min(self.width - 1);
+        let row = ((v * self.height as f64).round().max(0.0) as usize).min(self.height - 1);
+        self.values[row * self.width + col]
+    }
 }
 
-/// A placed effect is in the snow zone where the season's mask reaches this (ASSUMPTION: the game's test not traced; in the captures
-/// a rain spot at 255 was off and a snow spot at 0 off, none at the values between).
-const SNOW_ZONE: u8 = 128;
+/// A placed effect (and a prop) is in the snow zone where the season's mask is one of these values exactly
+/// (`CAMPAIGN_TERRAIN_VFX::change_season`, `CAMPAIGN_PROP_DISPLAY::season_change`, `CAMPAIGN_VIEW::has_deep_snow_at_display_position`).
+fn snow_zone(v: u8) -> bool {
+    v == 0xC4 || v == 0xFF
+}
 
 /// The effects of a `particle_emitter_marker.markers` (their group's key the effect).
 fn marker_effects(bytes: &[u8]) -> Vec<PlacedEffect> {
@@ -252,7 +266,8 @@ fn marker_effects(bytes: &[u8]) -> Vec<PlacedEffect> {
             let flag = |name: &str| !matches!(get(name), Some(Value::U8(0)));
             let snow = [flag("visible_inside_snow_zone"), flag("visible_outside_snow_zone")];
             let at = [f64::from(matrix[12]), f64::from(matrix[13]), f64::from(matrix[14])];
-            Some(PlacedEffect { key: EFFECT_KEY | i as u64, at, effect, matrix: *matrix, scale, seasons, snow })
+            let outside_destruction = flag("visible_outside_destruction_zone");
+            Some(PlacedEffect { key: EFFECT_KEY | i as u64, at, effect, matrix: *matrix, scale, seasons, snow, outside_destruction })
         })
         .collect()
 }
@@ -447,11 +462,18 @@ impl PropModels {
         let quarter = (self.radius_cells / 4.0).max(1.0) * tf.cell;
         // The settlements arriving (read on a thread) build the models again.
         let cities_ready = self.cities.as_ref().is_some_and(|(id, c)| *id == doc && c.get().is_some());
-        let full = d.terry_revision.load(std::sync::atomic::Ordering::Relaxed) * 16 + u64::from(self.season_bit & 15);
+        // The season's snow mask too: it decides which trees are in deep snow.
+        let mask_key = e.scene.campaign_snow.as_ref().map_or(0, |s| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            s.mask.hash(&mut h);
+            h.finish() & 0xffff
+        });
+        let full = (d.terry_revision.load(std::sync::atomic::Ordering::Relaxed) * 16 + u64::from(self.season_bit & 15)) * 65_536 + mask_key;
         // The settlements' buildings again as tiles come (in steps: each brings the ground they stand on).
         let ground_rev = (loaded / LOADED_STEP) as u64 * 2 + u64::from(cities_ready);
         let revision = full * 1_000_003 + ground_rev;
-        // The season's snow mask (the scene's), which decides the effects' snow zone.
+        // The season's snow mask (the scene's), which decides the effects' snow zone and the trees' snow.
         let mask = e.scene.campaign_snow.as_ref().map(|s| s.mask.clone());
         if self.snow.as_ref().map(|s| &s.0) != mask.as_ref() {
             self.snow = mask.map(|m| {
@@ -490,7 +512,8 @@ impl PropModels {
                     let reader = crate::tool::startpos_reader(&files, dir.as_deref());
                     let start = wce_terrain_io::attila::start::find(&schema, &name, &list, &read, &reader).ok()?;
                     let cities = wce_terrain_io::attila::cities::read(&map_data, &start.startpos, &tables).ok()?;
-                    let flags = flag_colours(&schema, &list, &read);
+                    let thrones = game.key == wce_foundation::game::GameProfile::THRONES_OF_BRITANNIA.key;
+                    let flags = flag_colours(&schema, &list, &read, thrones);
                     Some(Arc::new(Settlements { cities, flags }))
                 })();
                 let _ = out.set(cities);
@@ -636,8 +659,7 @@ impl PropModels {
         }
 
         // The placed effects of the season near the camera, in the props' frame; their scale in the shaders' units (the renderer's
-        // `scale * units`) is the marker's, as the game's instances (RenderDoc: the instance's scale the marker's). The destruction zone's
-        // flags are not read: every vanilla marker shows inside and outside it.
+        // `scale * units`) is the marker's, as the game's instances (RenderDoc: the instance's scale the marker's).
         self.effect_count = 0;
         self.effect_names.clear();
         self.effect_near = None;
@@ -645,16 +667,16 @@ impl PropModels {
         let effects = self.effects.as_ref().map_or(&[][..], |(_, _, l)| l.as_slice());
         for fx in effects {
             let w = fx.at;
-            if fx.seasons & self.season_bit == 0 || (w[0] - tx).hypot(w[2] - tz) > EFFECT_RADIUS {
+            if fx.seasons & self.season_bit == 0 || !fx.outside_destruction || (w[0] - tx).hypot(w[2] - tz) > EFFECT_RADIUS {
                 continue;
             }
 
-            // The snow zone: the season's mask at the marker (fn 0x10b053d0's flag bits 2 / 4; no mask: outside).
+            // The snow zone: the season's mask at the marker (flag bits 2 / 4; no mask: outside).
             let inside = self
                 .snow
                 .as_ref()
                 .and_then(|s| s.1.as_ref())
-                .is_some_and(|g| g.at(w[0], w[2], f64::from(frame.map.width) * tf.cell) >= SNOW_ZONE);
+                .is_some_and(|g| snow_zone(g.at(w[0], w[2], f64::from(frame.map.width) * tf.cell)));
             if !fx.snow[usize::from(!inside)] {
                 continue;
             }
@@ -703,8 +725,13 @@ impl PropModels {
             let size = 0.4 / e.scene.game_units.max(1e-9);
             let (cx, cy) = (cx as f32, cy as f32);
             let reach = (TREE_REACH * trees.cells_per_unit).max(rc);
+            // A tree in deep snow takes its model's snow diffuse (`CAMPAIGN_TREE_DISPLAY::season_change`, the season's mask 0xC4 or 0xFF
+            // at it; `RIGID_MESH_CAMPAIGN_VEGETATION_V5::set_instance_batch_changes`): filed under its `#snow` model.
+            let snow_grid = self.snow.as_ref().and_then(|s| s.1.as_ref());
+            let (mw, mh) = (f64::from(frame.map.width.max(1)), f64::from(frame.map.height.max(1)));
             let tree = |i: u32| {
                 let (m, x, y, turn, file_y) = trees.trees[i as usize];
+                let snowy = snow_grid.is_some_and(|g| snow_zone(g.at_fraction(f64::from(x) / mw, f64::from(y) / mh)));
                 let (fx, fz) = frame.from_map.apply(f64::from(x), f64::from(y));
                 let (s, c) = (f32::from(turn) * std::f32::consts::FRAC_PI_3).sin_cos();
                 let mut world = Float4x4::IDENTITY;
@@ -713,8 +740,9 @@ impl PropModels {
                 world.m[1] = [0.0, size, 0.0, file_y * unit];
                 world.m[2] = [-s * size, 0.0, c * size, fz as f32];
                 let p16 = DEFAULT_INSTANCE_PARAMS;
+                let model = &trees.models[usize::from(m)];
                 let mesh = MeshInstance {
-                    model: trees.models[usize::from(m)].clone(),
+                    model: if snowy { format!("{model}{}", wce_scene::render_scene::MODEL_SNOW_SUFFIX) } else { model.clone() },
                     casts_shadow: true,
                     lod: true,
                     p4: [p16[0], p16[1], p16[2], p16[3]],
@@ -1011,16 +1039,20 @@ impl PropModels {
 struct Settlements {
     cities: wce_terrain_io::attila::cities::Cities,
 
-    /// By faction: what its settlements' flags take (`GpuMesh::flag`, the walls' and gatehouses' `Cloth` blocks): its `faction_banners`
-    /// primary, secondary and tertiary, linear, and black (capture V2: Gwined's FCFCFC / A91400 / 000000 / 0, Northymbre's, ...).
+    /// By faction: what its settlements' models take (`settlement_colours`).
     flags: HashMap<String, FactionColours>,
 }
 
-/// The factions' flag colours (`Settlements::flags`).
+/// The factions' settlement colours (`Settlements::flags`), from their `faction_banners` (sRGB, made linear). Attila: the owner's banner
+/// primary in every channel, on every model of the settlement (`CAMPAIGN_SETTLEMENT_DISPLAY` takes `m_primary_banner_colour`,
+/// `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour` gives it to the whole colour group). Thrones (`thrones`): its primary, secondary,
+/// tertiary and black on the flags (`GpuMesh::flag`) alone, the rest white (capture V2: Gwined's FCFCFC / A91400 / 000000 / 0 on the
+/// flags, the walls white).
 fn flag_colours(
     schema: &rpfm_lib::schema::Schema,
     list: &dyn Fn(&str) -> Vec<String>,
     read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    thrones: bool,
 ) -> HashMap<String, FactionColours> {
     let linear = |hex: Option<&String>| -> [f32; 3] {
         let hex = hex.map_or("", |h| h.trim().trim_start_matches('#'));
@@ -1032,8 +1064,13 @@ fn flag_colours(
     let mut out = HashMap::new();
     for r in wce_terrain_io::attila::cities::table_rows(schema, "faction_banners_tables", list, read) {
         let Some(key) = r.get("key") else { continue };
-        let colours = [linear(r.get("primary_hex")), linear(r.get("secondary_hex")), linear(r.get("tertiary_hex")), [0.0; 3]];
-        out.entry(key.clone()).or_insert(FactionColours { colours, flags_only: true });
+        let primary = linear(r.get("primary_hex"));
+        let colours = if thrones {
+            FactionColours { colours: [primary, linear(r.get("secondary_hex")), linear(r.get("tertiary_hex")), [0.0; 3]], flags_only: true }
+        } else {
+            FactionColours { colours: [primary; 4], flags_only: false }
+        };
+        out.entry(key.clone()).or_insert(colours);
     }
     out
 }

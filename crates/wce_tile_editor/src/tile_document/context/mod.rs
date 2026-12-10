@@ -174,7 +174,8 @@ const NO_CLIMATE: u8 = u8::MAX;
 
 /// A campaign map's far material as the game's terrain resolve reads it (`s_far_diffuse_map`, `s_far_normal_map`: docs/re/terrain.md,
 /// "Far blend"): the whole map's ground in one square image over the map's rectangle, row 0 its north edge. The game's are 8192 a side,
-/// made at load (RenderDoc, capture A); `size` here (DEVIATION: smaller, the blend starts 9 world units from the eye).
+/// made at load (RenderDoc, capture A) on its D3D build, 4096 on its GL build (`TERRAIN_SCENE_NODE::create_terrain_view_textures`); `size`
+/// here.
 #[derive(Clone, Debug, Default)]
 pub struct FarMap {
     pub size: u32,
@@ -465,6 +466,15 @@ fn game_lf_normals(lf: &mut LfMap, to_map: &Affine2, map: &PlacedMap, raw_root: 
                 _ => {
                     let Some((f, field)) = files.zip(map.lf.as_ref()) else { return false };
                     let m = chunk_mosaic(f, name, field.w, field.h);
+                    // No file at all: the game binds `terrain/textures/common/flat_normal.dds` (`TERRAIN_SCENE_NODE::register_needed`),
+                    // so the ground is lit flat, not by its slopes.
+                    if m.is_none() && f.read(&format!("terrain/campaigns/{name}/normals/normal_0.dds")).is_err() {
+                        let (w, h) = lf.normal_size();
+                        let px = [255u8, 255, 0, 128].repeat((w * h) as usize);
+                        lf.normal = TerrainImage { w: w as u32, h: h as u32, rgba: Some(Arc::new(px)) };
+                        wce_foundation::log::info(format!("map context: {name} has no LF normal map: the ground lit flat, as the game's"));
+                        return true;
+                    }
                     if m.is_none() && f.read(&format!("terrain/campaigns/{name}/normals/normal_0.dds")).is_ok() {
                         wce_foundation::log::warn(format!(
                             "map context: {name}'s normal chunks are not a grid of 576-pixel chunks over its {} x {} LF",
@@ -1854,8 +1864,8 @@ impl Frame {
     }
 
     /// The map's far material (`FarMap`), `size` texels a side: each texel the far colour of the tile drawing its cell (the first one over
-    /// it, as the blocks take them; a cliff's or a sea tile's cells are the sea), else the sea bed under the sea or the climate's plain
-    /// colour; the normal from the LF and the tiles' own heights. Every tile is opened once, in placement order (slow on a whole map:
+    /// it, as the blocks take them; not a cliff's or a sea tile's), else clear (0) as the game's; the normal from the LF and the tiles'
+    /// own heights (DEVIATION: the game's is its blend pass's normal target). Every tile is opened once, in placement order (slow on a whole map:
     /// run it away from the UI thread). `stop` ends it early (None).
     pub fn far_map(&self, size: u32, source: &BlockSource, stop: &dyn Fn() -> bool) -> Option<FarMap> {
         let n = size as usize;
@@ -1972,24 +1982,9 @@ impl Frame {
             return None;
         }
 
-        // The rest: the sea bed under the sea (the LF under it, or the cells of sea tiles and cliffs with no land tile: Attila's sea
-        // tiles north of the Tiber's mouth lie on land LF up to 52 m, which baked the climate's green there, a flat far off where the
-        // game has open sea), else the climate's plain ground (each climate's worked out once: `mean` is not shared between threads);
-        // their heights the LF's.
-        let mut plain: HashMap<u8, [u8; 4]> = HashMap::new();
-        for &c in &self.climate {
-            plain.entry(c).or_insert_with(|| self.plain_colour(c, source.mean));
-        }
-        let (mut sea_tile, mut land_tile) = (vec![false; (w * h) as usize], vec![false; (w * h) as usize]);
-        for (i, p) in self.map.placements.iter().enumerate() {
-            let mark = if (source.is_custom)(i) || self.on_sea_lf(i) { &mut sea_tile } else { &mut land_tile };
-            let r = p.rect();
-            for y in r[1].max(window[1]).max(0)..r[3].min(window[3]).min(h) {
-                for x in r[0].max(window[0]).max(0)..r[2].min(window[2]).min(w) {
-                    mark[(y * w + x) as usize] = true;
-                }
-            }
-        }
+        // The rest stays clear, (0, 0, 0, 0) in both maps, as the game's bake leaves the texels no tile draws
+        // (`TERRAIN_SCENE_NODE::render_far_terrain_area`: each section cleared, the tiles' blend meshes accumulated and divided by their
+        // weight, 0 where none); the sea's own pass draws over the sea's. Their heights the LF's, for the neighbours' normals.
         diffuse[j0 * n * 4..j1 * n * 4]
             .par_chunks_mut(n * 4)
             .zip(heights.par_chunks_mut(ww))
@@ -1999,22 +1994,13 @@ impl Frame {
                 let j = j0 + jj;
                 for kk in 0..ww {
                     let k = k0 + kk;
-                    let (x, z) = frame_of(k, j);
                     if hs[kk].is_nan() {
+                        let (x, z) = frame_of(k, j);
                         hs[kk] = self.lift(x, z);
                     }
-                    if done[kk] {
-                        continue;
+                    if !done[kk] {
+                        row[k * 4..k * 4 + 4].fill(0);
                     }
-                    let (mx, my) = self.to_map.apply(x, z);
-                    let (cx, cy) = ((mx.floor() as i32).clamp(0, w - 1), (my.floor() as i32).clamp(0, h - 1));
-                    let at = (cy * w + cx) as usize;
-                    let c = if self.lift(x, z) < self.sea_y() || (sea_tile[at] && !land_tile[at]) {
-                        SEA_BED
-                    } else {
-                        plain.get(&self.climate[at]).copied().unwrap_or(SEA_BED)
-                    };
-                    row[k * 4..k * 4 + 4].copy_from_slice(&c);
                 }
             });
 
@@ -2030,6 +2016,10 @@ impl Frame {
             }
             for kk in 0..ww {
                 let k = k0 + kk;
+                if !painted[(j - j0) * ww + kk] {
+                    row[k * 4..k * 4 + 4].fill(0);
+                    continue;
+                }
                 if edge(k, k0, k1) {
                     continue;
                 }

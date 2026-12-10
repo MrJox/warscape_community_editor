@@ -810,8 +810,67 @@ The resolve (`ps30_terrain_to_gbuffer_ss`) blends from the tiles' ground to a ma
 
 - The precipitation is the lighting's `WEATHER definition_name`, drawn around the eye at scale 1 in the campaign world's units (the rain
   capture: `rain_heavy_BTL`, the 30-unit recycle box).
-- Placed effects (fns 0x10af7dc0, 0x10b053d0, 0x10acca10): an effect plays while in view (within 1.15 of the screen's half size, in
-  front) and within 80 units of the eye, whatever its CullDistances; stopped, it stops emitting and its particles live on. `autoplay`
-  and `use_in_outfield` are never read on the campaign. Snow zone: the season's snow mask at the marker. `burst_rigid` carriers start
-  their `property_event OnRigidSpawn` effects once per rigid born (fns 0x1187aed0, 0x11863820, 0x1183fa30, 0x11895130). The
-  `scene_view_type` 2 `cloud_heavy` is simulated but never drawn.
+- Placed effects (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`): an effect plays each frame its point is seen through the local faction's
+  shroud, its node of the map's quadtree (depth 7) is in view and ahead of the 120-unit plane, and it is under
+  `render_vfx_far_distance` (80) from the eye across the ground (x, z), whatever its CullDistances; it is stopped only when the display
+  cache is rebuilt, and stopped, it stops emitting and its particles live on. `autoplay` and `use_in_outfield` are never read on the
+  campaign. Flags: snow zone in / out (2 / 4), destruction zone in / out (8 / 0x10); a new map has no destruction zone, so an effect
+  without `visible_outside_destruction_zone` never plays. Snow zone: the season's snow mask at the marker's hex is 0xC4 or 0xFF
+  exactly. `burst_rigid` carriers start their `property_event OnRigidSpawn` effects once per rigid born (fns 0x1187aed0, 0x11863820,
+  0x1183fa30, 0x11895130). The `scene_view_type` 2 `cloud_heavy` is simulated but never drawn.
+
+### The engine's rules, from the symbolized Linux build (2026-12-10)
+
+Read for docs/plans/campaign_render_pass.md (names are the Linux build's; values match the Windows build's where both were read).
+
+- **Lighting spheres** (`SCENE_ENVIRONMENT::accumulate`, `lerp_environments`): the spheres in file order, then the global with weight
+  `1 - Σw` (Σw > 1: every field divided by Σw). Every number is the weighted sum as the files store it: the sun's colour too (made
+  linear, `ca_pow(c, 2.2)`, only after, in `SCENE::set_shared_lighting`), the sun's azimuth (no wrap) and the wind's direction. The
+  custom ambient cube and the depth of field are on when any input has them. The weather (definition name, group, index) is the input's
+  of the strictly greatest weight (the earlier on a tie). Thrones' V2 capture shows its fold instead
+  (`MapFacts::campaign_weather_fold`). `m_fog_precipitation_intensity`, `m_terrain_relative_height_fog` and `m_lock_rgb_relative_tones`
+  are not blended.
+- **Light grid** (`SCENE::update_env`): the row coordinate is `(aabb_h - cam.z) - 1`, then `/ cell - 0.5`.
+- **Snow masks** (`TERRAIN_SCENE_NODE::set_current_season_index`): `snow_mask_<s><n>`, then the stages below, then `snow_mask_<s>`.
+- **Shadow splits** (`SHADOW_MAP_VIEW::update_shadow_near_far_distances`, `SHADOW_MAP_VIEW_CAMERA_TRACKER::update`): the depth
+  analysis's range (far × 1.05) is taken only when the camera moved more than 0.01 (`shadow_split_campaign_min_distance_delta`, the
+  battle's the same) or turned past cos 0.999998, on the first frame, or when forced; a teleport takes the static splits. Quality
+  (`SHADOW_MAP_VIEW::options_setup`): ultra 4 splits at 2048, high 3 at 2048, medium 2 at 1024, low none; the terrain casts on the
+  campaign at ultra only.
+- **Terrain blend** (`WARSCAPE::setup_terrain_shader`): `ps30_blend`'s `g_normal_scales` are the tile database's `normal_lf_scale`,
+  `normal_tile_scale`, `normal_terrain_scale` (campaign 1.3, 1.2, 0.8; battle 1.0, 2.0, 0.5), `g_blend_gain` `terrain_blend_gain` (1),
+  `g_far_tile_distance` `terrain_far_shader_distance` (1500). The tiles' blend instances are those whose box meets the square of
+  `terrain_far_blend_end` (37 on the campaign, `adjust_for_quality`) around the eye (`begin_calculate_visible_tiles`).
+- **Far material** (`TERRAIN_SCENE_NODE::render_far_terrain_worker`, `render_far_terrain_area`): each section cleared to 0, then the
+  blend meshes of the tiles with `TRM_BLEND` (flags 0x200) that are not sea tiles, accumulated by weight and divided by it; 0 where
+  nothing draws. 8192 a side on D3D, 4096 on GL (`create_terrain_view_textures`).
+- **LF normals** (`register_needed`): `lf_normal.dds`, else `terrain/textures/common/flat_normal.dds`.
+- **Custom tiles' textures** (`RIGID_TERRAIN_CUSTOM_TILE_MESH`): the model's stem + `_<climate>_diffuse.dds` if it exists, else
+  `_diffuse.dds`; with no climate `default_diffuse.dds` appended to the stem.
+- **Sea and lakes** (`register_needed`, `set_shader_constants`): the campaign's own `SURFACE_MANAGER` from `sea/campaign_sea` and
+  `wind_level_4_swell` whatever the weather; `SEA_DISPLAY` not a battle's loads `sea/campaign_water_detail_normal.dds`; a 1 x 1 sea bed
+  (`g_ps_sea_info.xy` 0). The sea's and lakes' transparency and the surfaces' repeats are the tile database's
+  `campaign_sea_transparency_scale` (35), `campaign_lake_transparency_scale` (30), `campaign_sea_uv_scale` (0.1), unless the tweaks
+  `campaign_sea_transparency_override` / `campaign_sea_uv_scale` are above 0. Model water planes (`RIGID_WATER_MESH_V5`): the model's
+  second texture, else `BattleTerrain/river/river_normal`. Rivers: `g_vertical_offset` for `RS_RIVER`, not `RS_RIVER_V2`.
+- **Borders** (`BORDERS_RENDER_DATA::draw`): external chains are `m_width` (0.225) × clamp((W − 22) / 22, 0.75, 1), W the ground's
+  width (y = 0) between the screen's edges at its middle row (`EMPIRECAMPAIGN::frustum_width`); internal chains are not narrowed.
+- **Vegetation** (`RIGID_NODE_ENTRY_V2::adjust_for_quality`, `RIGID_SCENE_NODE_V2::add_campaign_vegetation_instance`): a tree's LODs at
+  `campaign_tree_lod0..3_distance` (30, 60, 90, 120) × the trees quality's scalar (0.25 .. 1), the last at 10 000; a grass model's
+  (path with "grass") one LOD to 60. Distance: the depth along the view times `(1 - 1.35) q / 4 + 1.35`. In deep snow (the mask 0xC4 or
+  0xFF at the display position) a tree takes its SNOW texture (`CAMPAIGN_TREE_DISPLAY::season_change`,
+  `RIGID_MESH_CAMPAIGN_VEGETATION_V5::set_instance_batch_changes`). The tree list's first byte is `m_can_be_removed`: removable trees
+  on explored farmland are hidden (`update_all_trees_hidden_state`).
+- **The far cut** (`CAMPAIGN_DISPLAY_QUADTREE::update_cache`, `CAMPAIGN_VIEW::distance_clipping_plane`): quadtree nodes wholly behind
+  the plane 120 (`clipping_plane_distance`) ahead of the eye are dropped, for trees, props, buildings and effects.
+- **Props** (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): within `campaign_props_max_distance` (60) × the building quality's
+  scalar of the eye (3D), or always when large (half-diagonal × scale > 1); shroud-seen unless a water plane.
+- **Effects' wind** (`VFX_SCENE_NODE::get_wind`): no weather node on the campaign: (0.1, 0, 0) × `VFX_WIND_SCALE_FACTOR` 20, the
+  variance that size.
+- **Settlements** (`CAMPAIGN_SETTLEMENT_DISPLAY`, `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour`): every model's colour group is the
+  owner's banner primary, in all channels (sRGB). **Figures** (`FACTION_COLOUR_GROUP_MANAGER`): a faction's group needs both its
+  `faction_uniform_colours` and `faction_banners` rows, else white. **Army flags** (`CHARACTER_RENDER_DETAILS::render_character`): at
+  the general's `battle_skeletons.weapon1_node` (`bn_weapon_01`) as posed, on land, + `ARMY_FLAG_Y_OFFSET` 0.2, × `ARMY_FLAG_SCALE`
+  0.65; none in the SETTLE stance.
+- **New campaign's random state** (`FRONT_END::start_campaign`, `EMPIREUTILITY::random_seed`): the wall clock (seconds × 1000 + ms)
+  unless `constant_random_seed`; farmland, sprawl variations and slot turns differ in every new campaign.

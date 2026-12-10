@@ -430,9 +430,18 @@ BOB's `Terry file` and `Tilemap` on `terrain/campaigns/main_attila_map` (a scrat
     startpos's `CAMPAIGN_MAP_DATA/PROVINCES_DATA/PROVINCE_DATA_ARRAY`, each `PROVINCE_DATA` the province's key, then its capital's region
     key, then its regions; `main_attila`: 62, the same cities as the `_major_` buildings; the editor reads them, `cities::province_capitals`,
     else the db's `region_to_province_junctions.is_capital`, else the `_major_` names): the outer edge of the zones of the main
-    slot, the port and the first k linked slots, k the secondary slots with a building before the first without (fn 0x10a3e9f0); a
-    wall cell between two linked zones is none. `SLOT_WALL_ARRAY` is loaded but the ring traced at run time (fn 0x10a7d360): the
-    linked slots' walks on the union's edge give it. Capture A, the five walled cities the game and the editor linked alike: 22 / 24,
+    slot, the port and every linked slot: each secondary slot with a building, in the region's order, empty ones passed over, moves
+    the wall a step (`SETTLEMENT_EXPANSION_MANAGER::expand_into_active_secondary_slots`, when its area fits); a wall cell between two
+    linked zones is none. The ring is traced at run time (`SETTLEMENT_EXPANSION_INFO::setup_wall`): over the union of the active
+    slots' `SLOT_WALL_ARRAY` hexes, one outer contour from the first hex of the greatest column, looking south with that hex's outside
+    mask 4, turning clockwise (a non-wall neighbour's direction goes into the outside mask; on a wall hex the next look starts a sixth
+    clockwise of the way back), recording only hexes of the sprawl map, until it looks south-east from the start; the last entry of a
+    hex wins (`set_wall_info`). `draw_walls`: one piece a hex, none on sea, at level 0, with no wall-edge neighbour in the sprawl map or
+    all of them next to the sea; `_inverse` where the outside bit (rot + 5) % 6 is clear (the straight `1_4` turned half a turn
+    instead; gatehouses too); towers only on the N, NE, SE links, halfway between the centres, at their mean height + 0.01, turned by
+    the edge (half a turn when the outside bit is clear); `end_tower` where some, not all, links lead next to the sea; walls at the
+    elevation + 0.01, variation `m_variation_id % count`. Building sets (`find_building_set`): one set, the faction's if it has rows,
+    else the subculture's, the culture's, the default; a missing piece from the default set only; a slot's by its building's creator. Capture A, the five walled cities the game and the editor linked alike: 22 / 24,
     21 / 25, 26 / 29, 25 / 27, 15 / 16 of the game's wall cells (by its models' index counts) are the editor's. Gates (fn 0x10a7c5c0):
     where the cell has road or river edges (field 7), a road's where it has road edges (field 4), not only where a road crosses.
     Walls, gates and towers are of level 1 (fn 0x10af4df0).
@@ -558,14 +567,16 @@ docs/plans/campaign_tilemap.md, 2026-11-22; captures: docs/re/renderer.md, "The 
   `scale` (`CAMPAIGN_ANIMATION_SETS_WALK_INFO`, `LOCOMOTION_ANIMATION_STATE::find_animation`) while walking, 1.0 when idle.
 - An army's banner (captures A and T0): the campaign flagpole and its legacy emblem's `banner_decorator` (`MILITARY_FORCE_LEGACY` [5]
   -> `military_force_legacy_emblems`; none: `nomadic_emblem_07`, the DLLs' fallback), the faction's skin's models else the default's;
-  all at one point 0.40 west, 0.11 south of the army's and 0.80 over its feet, scale 0.65 (`ARMY_FLAG_SCALE`), unturned. Agents and
-  fleets carry none (T2's spy; a fleet's sail is its flag). Thrones' standard stands elsewhere: (265.18, 256.38) for Anaraud at
-  (265.20, 256.47) (V2; its rule not found).
+  all at one point, scale 0.65 (`ARMY_FLAG_SCALE`), unturned: on land the general's weapon bone (`battle_skeletons.weapon1_node`,
+  `bn_weapon_01`) as posed, 0.2 over it (`ARMY_FLAG_Y_OFFSET`; `CHARACTER_RENDER_DETAILS::render_character`), none in the SETTLE
+  stance (the captures' 0.40 west, 0.11 south, 0.80 up was that bone in the idle pose; Thrones' other point its skeleton's). Agents
+  and fleets carry none (T2's spy; a fleet's sail is its flag).
 - Faction colours (Thrones, V2): standards and figures take `rigid_faction_colours` = the faction's `faction_uniform_colours` and its
-  `faction_banners` primary. The game permutes the three uniform colours on some meshes (V2's skinned draws; its rule not found).
-  Settlement flags (the wall pieces' `Cloth` blocks) take the owner's `faction_banners` primary, secondary, tertiary and black;
-  Thrones' tertiaries are all black, so whether the third is the tertiary or black is not known on Attila (the game's colour group,
-  `FACTION_COLOUR_GROUP_MANAGER`, holds six: `faction_uniform_colours` primary, secondary, tertiary, then `faction_banners`' three;
+  `faction_banners` primary. The game permutes the first four colours per mesh by the variant mesh's `mask0..3`.
+  Settlement flags (the wall pieces' `Cloth` blocks) take the owner's `faction_banners` primary, secondary, tertiary and black on
+  Thrones (V2). Attila: every channel of every settlement model is the owner's banner primary (`CAMPAIGN_SETTLEMENT_DISPLAY`,
+  `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour`; Thrones' tertiaries are all black, so V2 could not tell), and a faction without both
+  colour rows draws white (the game's colour group, `FACTION_COLOUR_GROUP_MANAGER`, holds six: `faction_uniform_colours` primary, secondary, tertiary, then `faction_banners`' three;
   no black; which the cloth reads: not traced).
 
 ## Terrain layers in a newer Terry's project (Warhammer III, `nuln_map_reduced_wh1`, 2026-11-07)

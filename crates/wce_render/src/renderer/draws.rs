@@ -276,8 +276,16 @@ impl Renderer {
             min_ratio: self.settings.min_pixels * self.camera.px_ratio,
             lod_scale: self.settings.lod_scale * lod_scale_factor,
             quality: self.lod_quality(),
+            campaign_trees: self.campaign_trees(),
             ..Default::default()
         }
+    }
+
+    /// On a campaign map, its vegetation's rule from the main camera (`draw_set::CampaignTrees`).
+    pub(crate) fn campaign_trees(&self) -> Option<crate::draw_set::CampaignTrees> {
+        let (view, ..) = self.camera.last.filter(|_| self.camera.campaign)?;
+        let forward = Float3::new(view.m[2][0], view.m[2][1], view.m[2][2]);
+        Some(crate::draw_set::CampaignTrees { forward, units: self.camera.units, quality: self.settings.tree_quality })
     }
 
     /// The quality options' LOD rules: Attila's and Thrones of Britannia's LODs switched off by the building, unit and tree levels (all at

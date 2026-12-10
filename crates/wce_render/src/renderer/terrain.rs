@@ -2250,6 +2250,7 @@ impl Renderer {
             None
         };
 
+        let tile = self.tile_params(if campaign { "campaign" } else { "battle" });
         // The constants every material shares, set once (they were rebuilt per material: a map context's 192 tiles spent 11 ms a frame
         // building and comparing the 32 KB mapping array); per material only its four layers' scales change below.
         let cbs = &mut self.cbs;
@@ -2272,7 +2273,9 @@ impl Renderer {
             cbs.set_f("ps_height_map_cb", "g_mid_distance_slope", &[0.96, 3.0]);
         }
         cbs.set_f("ps_height_map_cb", "g_channel_offsets", &[0.0; 4]);
-        cbs.set_f("ps_height_map_cb", "g_normal_scales", &[1.0, 1.0, 1.0]);
+        // `ps30_blend`'s normal scales from the tile database (`WARSCAPE::setup_terrain_shader`; the resolve's instance of the buffer, which
+        // a battle's dump showed as (1, 1, 1), does not read them).
+        cbs.set_f("ps_height_map_cb", "g_normal_scales", &tile.normal_scales);
         cbs.set_f("ps_height_map_cb", "g_blend_gain", &[1.0]);
         cbs.set_f("ps_height_map_cb", "g_far_tile_distance", &[1.0e9]);
         cbs.set_f("ps_height_map_cb", "g_far_blend_range", &[1.0e9, 2.0e9]);

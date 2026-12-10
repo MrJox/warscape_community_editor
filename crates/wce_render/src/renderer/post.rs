@@ -109,6 +109,11 @@ pub(crate) struct DepthRange {
 
     /// The shadow range's far end (game units: the camera's near and the quality row), the reduction's hard limit; set by the shadow pass.
     pub far: f32,
+
+    /// The range the splits use (scene units, min and max) and the camera (eye, unit forward) it was taken at: the engine takes a new
+    /// one only when the camera moved or turned enough (`SHADOW_MAP_VIEW_CAMERA_TRACKER::update`).
+    pub applied: Option<(f32, f32)>,
+    pub tracked: Option<(wce_foundation::math::Float3, wce_foundation::math::Float3)>,
 }
 
 impl DepthRange {
@@ -126,7 +131,17 @@ impl DepthRange {
 
 impl Default for DepthRange {
     fn default() -> Self {
-        Self { frame: 0, valid: false, min: 1.0, max: 781.0, chain: vec![], chain_staging: Default::default(), far: 781.0 }
+        Self {
+            frame: 0,
+            valid: false,
+            min: 1.0,
+            max: 781.0,
+            chain: vec![],
+            chain_staging: Default::default(),
+            far: 781.0,
+            applied: None,
+            tracked: None,
+        }
     }
 }
 

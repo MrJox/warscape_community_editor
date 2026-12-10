@@ -107,11 +107,11 @@ impl LightGrid {
     /// ten campaign captures: the sun colour to 0.2 %): the grid's points at its cells' centres over `bounds` (the map's width and
     /// height in `.terry` units, row 0 at the north edge), the point's index clamped to the grid and its fraction to 0 .. 1. `at` is in
     /// the game's world (x, z north): its z stretched by `CAMPAIGN_Z_SCALE`, the bounds' not (as the engine has them), so the rows lie
-    /// a little south of the map's fifths.
+    /// a little south of the map's fifths. The row's coordinate is a world unit short of the edge's distance (`SCENE::update_env`).
     pub fn weights(&self, at: [f64; 2], bounds: [f64; 2]) -> [(usize, f64); 4] {
         let (w, h) = (self.width, self.height);
         let cell = [bounds[0] / w as f64, bounds[1] / h as f64];
-        let f = [at[0] / cell[0] - 0.5, (bounds[1] - at[1]) / cell[1] - 0.5];
+        let f = [at[0] / cell[0] - 0.5, (bounds[1] - at[1] - 1.0) / cell[1] - 0.5];
         let axis = |f: f64, n: usize| {
             let i0 = (f.floor().max(0.0) as usize).min(n - 1);
             let i1 = (i0 + 1).min(n - 1);
@@ -171,37 +171,41 @@ impl EnvironmentCollection {
     }
 }
 
-/// The weighted sum of environments (weights summing to 1; those of 0 left out), as a chain of the cross-fade in the order given (the
-/// spheres', then the global): each next one blended in by its share of the weight so far, which for the numeric fields is the
-/// weighted sum. Switches and names (the weather) are the cross-fade's: a next one's when its share reaches a half, so not always the
-/// heaviest's (Thrones' V2 over Anglesey: `bri_sp` 0.420 (dry), `scot_sp` 0.156, `ire_sp` 0.424 (rain): the game's dry, its lighting
-/// the weighted sum to 4 digits; ASSUMPTION: the game folds in the spheres' order, as this). ASSUMPTION: the sun's azimuth goes the
-/// shorter way round. The sun colour is blended linear (each file's to the power 2.2, the sum back to 1 / 2.2: RenderDoc, camp_attila
-/// over Britain, england_sp 0.958 + europe_sp 0.042).
-pub fn blend_weighted(items: &[(f64, &EnvironmentParams)]) -> Option<EnvironmentParams> {
+/// The weighted sum of environments (weights summing to 1, in the engine's order: the spheres', then the global; those of 0 left
+/// out), as `SCENE_ENVIRONMENT::accumulate` over `lerp_environments`: every number the weighted sum, the sun's colour too (blended as
+/// the files have it, gamma-corrected only after: `SCENE::set_shared_lighting`) and the sun's azimuth (summed, no wrap); the custom
+/// ambient cube and depth of field on when any input has them; the wind's direction summed, never random. The weather (its definition
+/// name) is the heaviest input's, the earlier on a tie (the engine replaces it only for a strictly greater weight); with `fold`
+/// (Thrones: `MapFacts::campaign_weather_fold`) a cross-fade fold's instead: a next one's when its share of the weight so far reaches a
+/// half (RenderDoc V2 over Anglesey: `bri_sp` 0.420 (dry), `scot_sp` 0.156, `ire_sp` 0.424 (rain), the game's dry). Other switches and
+/// names (the sun's texture, the sky) follow the fold.
+pub fn blend_weighted(items: &[(f64, &EnvironmentParams)], fold: bool) -> Option<EnvironmentParams> {
     let items: Vec<(f64, &EnvironmentParams)> = items.iter().copied().filter(|(w, _)| *w > 1e-6).collect();
-    let gamma = |c: wce_foundation::math::Float3, k: f32| {
-        wce_foundation::math::Float3::new(c.x.max(0.0).powf(k), c.y.max(0.0).powf(k), c.z.max(0.0).powf(k))
-    };
-    let linear: Vec<(f64, EnvironmentParams)> = items
-        .iter()
-        .map(|&(w, p)| {
-            let mut p = p.clone();
-            p.sun_colour = gamma(p.sun_colour, 2.2);
-            (w, p)
-        })
-        .collect();
-    let (first, rest) = linear.split_first()?;
+    let (first, rest) = items.split_first()?;
     let mut acc = first.1.clone();
     let mut total = first.0;
     for (w, p) in rest {
         total += w;
-        let t = (w / total) as f32;
-        // Switches and names: blend_environments takes the nearer side's.
-        acc = blend_environments(&acc, p, t);
+        acc = blend_environments(&acc, p, (w / total) as f32);
     }
 
-    acc.sun_colour = gamma(acc.sun_colour, 1.0 / 2.2);
+    let sum = |f: &dyn Fn(&EnvironmentParams) -> f32| items.iter().map(|(w, p)| *w as f32 * f(p)).sum::<f32>();
+    acc.sun_azimuth = sum(&|p| p.sun_azimuth);
+    acc.wind_dir_degrees = sum(&|p| p.wind_dir_degrees);
+    acc.wind_dir_random = false;
+    acc.use_custom_ambient = items.iter().any(|(_, p)| p.use_custom_ambient);
+    acc.use_dof = items.iter().any(|(_, p)| p.use_dof);
+    if !fold {
+        let mut heaviest = (0.0, first.1);
+        for &(w, p) in &items {
+            if w > heaviest.0 {
+                heaviest = (w, p);
+            }
+        }
+
+        acc.weather_definition = heaviest.1.weather_definition.clone();
+    }
+
     Some(acc)
 }
 
@@ -279,22 +283,37 @@ mod tests {
         a.sun_colour_scale = 1.0;
         b.sun_colour_scale = 2.0;
         c.sun_colour_scale = 4.0;
-        let r = blend_weighted(&[(0.5, &a), (0.25, &b), (0.25, &c)]).unwrap();
+        let r = blend_weighted(&[(0.5, &a), (0.25, &b), (0.25, &c)], false).unwrap();
         assert!((r.sun_colour_scale - 2.0).abs() < 1e-5);
     }
 
     #[test]
-    fn weather_is_the_folds_not_the_heaviests() {
+    fn weather_heaviest_or_thrones_fold() {
         // Thrones' V2: Britain's dry, Scotland's none, Ireland's rain a little heavier than Britain's; the game's dry.
         let mut bri = EnvironmentParams::default();
         let scot = EnvironmentParams::default();
         let mut ire = EnvironmentParams::default();
         bri.weather_definition = "dry gusty".to_owned();
         ire.weather_definition = "C_rain gusty".to_owned();
-        let r = blend_weighted(&[(0.420, &bri), (0.156, &scot), (0.424, &ire)]).unwrap();
-        assert_eq!(r.weather_definition, "dry gusty");
+        let v2 = [(0.420, &bri), (0.156, &scot), (0.424, &ire)];
+        assert_eq!(blend_weighted(&v2, true).unwrap().weather_definition, "dry gusty");
         // Past a half of the total so far, the next one's.
-        let r = blend_weighted(&[(0.3, &bri), (0.7, &ire)]).unwrap();
-        assert_eq!(r.weather_definition, "C_rain gusty");
+        assert_eq!(blend_weighted(&[(0.3, &bri), (0.7, &ire)], true).unwrap().weather_definition, "C_rain gusty");
+        // Attila's: the heaviest, the earlier on a tie.
+        assert_eq!(blend_weighted(&v2, false).unwrap().weather_definition, "C_rain gusty");
+        assert_eq!(blend_weighted(&[(0.5, &bri), (0.5, &ire)], false).unwrap().weather_definition, "dry gusty");
+    }
+
+    #[test]
+    fn sun_colour_and_azimuth_summed_as_stored() {
+        let mut a = EnvironmentParams::default();
+        let mut b = EnvironmentParams::default();
+        a.sun_colour = wce_foundation::math::Float3::new(1.0, 0.0, 0.0);
+        b.sun_colour = wce_foundation::math::Float3::new(0.0, 0.0, 0.0);
+        a.sun_azimuth = 350.0;
+        b.sun_azimuth = 10.0;
+        let r = blend_weighted(&[(0.5, &a), (0.5, &b)], false).unwrap();
+        assert!((r.sun_colour.x - 0.5).abs() < 1e-6);
+        assert!((r.sun_azimuth - 180.0).abs() < 1e-4);
     }
 }

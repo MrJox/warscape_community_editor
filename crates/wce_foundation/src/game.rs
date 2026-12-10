@@ -165,6 +165,11 @@ pub struct MapFacts {
     /// The campaign camera's tilt follows its distance (Rome 2's fn 0x107979f0, docs/re/rome2_renderer.md "Campaign camera": captures F1
     /// and E fit it); else the two are free within their limits (Attila).
     pub campaign_camera_coupled: bool,
+
+    /// The campaign's weather (its definition name) among the lighting spheres is picked by a cross-fade fold in the spheres' order (a
+    /// next one's when its share of the weight so far reaches a half: Thrones, RenderDoc V2 over Anglesey); else the heaviest input's,
+    /// the earlier on a tie (Attila's `SCENE_ENVIRONMENT::accumulate`).
+    pub campaign_weather_fold: bool,
 }
 
 /// A pack in the priority order.
@@ -235,6 +240,7 @@ impl GameProfile {
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
             campaign_camera_coupled: false,
+            campaign_weather_fold: false,
         },
     };
 
@@ -330,6 +336,7 @@ impl GameProfile {
             campaign_custom_y_milli: 2000,
             campaign_sea_pass: false,
             campaign_camera_coupled: true,
+            campaign_weather_fold: false,
         },
     };
 
@@ -376,6 +383,7 @@ impl GameProfile {
             campaign_custom_y_milli: 1000,
             campaign_sea_pass: true,
             campaign_camera_coupled: false,
+            campaign_weather_fold: true,
         },
     };
 
