@@ -1242,12 +1242,49 @@ fn fit(line: &Line, p: [f64; 2], heading: f64, s_from: f64, span: f64) -> Option
     Some((d + wrap(heading - way).abs() * HEADING_WEIGHT + over, at))
 }
 
-/// The cost of laying `w` at a joint, with the best `depth - 1` ways after it that join it (each later one counting less); `None` when it
-/// goes back or leads nowhere.
-fn ahead(line: &Line, ways: &[&Way], w: &Way, (p, heading): ([f64; 2], f64), at: f64, depth: usize) -> Option<f64> {
+/// The ground a wall is laid over, as the choice of its pieces weighs it (phase 4): its height (scene y at x, z: below the wall's own
+/// layer), and how far off a piece's level it may be before it costs (half the culture's smallest step: no step brings it closer).
+struct Over<'a> {
+    ground: &'a dyn Fn(f64, f64) -> f64,
+    slack: f64,
+}
+
+/// What a scene unit of the ground off a piece's level (past [`Over::slack`]) costs, in scene units of straying from the line: the wall
+/// strays from its line to step where the line curves (a step goes straight) rather than stand high over the ground or cut into it.
+const LEVEL_WEIGHT: f64 = 2.0;
+
+impl Over<'_> {
+    /// How far the ground is off a piece's level between its joints `p` and `q` (the level going from `levels[0]` to `levels[1]` along a
+    /// step), past the slack, on average.
+    fn off(&self, p: [f64; 2], q: [f64; 2], levels: [f64; 2]) -> f64 {
+        const AT: [f64; 4] = [0.25, 0.5, 0.75, 1.0];
+        let sum = AT
+            .iter()
+            .map(|t| {
+                let g = (self.ground)(p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t);
+                ((g - levels[0] - (levels[1] - levels[0]) * t).abs() - self.slack).max(0.0)
+            })
+            .sum::<f64>();
+        sum / AT.len() as f64
+    }
+}
+
+/// The cost of laying `w` at a joint (the wall's level there: `level`), with the best `depth - 1` ways after it that join it (each later
+/// one counting less): how well it follows the line and, over a ground, how near its level is to it. `None` when it goes back or leads
+/// nowhere.
+fn ahead(
+    line: &Line,
+    ways: &[&Way],
+    over: Option<&Over>,
+    w: &Way,
+    (p, heading, level): ([f64; 2], f64, f64),
+    at: f64,
+    depth: usize,
+) -> Option<f64> {
     let (_, q, h) = place(w, p, heading, 0.0);
     let (e, at1) = fit(line, q, h, at, f64::from(w.span))?;
-    let e = e + PIECE_COST - LENGTH_WORTH * f64::from(w.span);
+    let next_level = level + f64::from(w.exit.at[1] - w.entry.at[1]);
+    let e = e + PIECE_COST - LENGTH_WORTH * f64::from(w.span) + over.map_or(0.0, |o| o.off(p, q, [level, next_level]) * LEVEL_WEIGHT);
     if depth <= 1 || at1 >= line.length() - 1e-6 {
         return Some(e);
     }
@@ -1256,7 +1293,7 @@ fn ahead(line: &Line, ways: &[&Way], w: &Way, (p, heading): ([f64; 2], f64), at:
     let next = ways
         .iter()
         .filter(|w2| meets(&w.exit_edges, &w2.entry_edges))
-        .filter_map(|&w2| ahead(line, ways, w2, (q, h), at1, depth - 1))
+        .filter_map(|&w2| ahead(line, ways, over, w2, (q, h, next_level), at1, depth - 1))
         .fold(f64::MAX, f64::min);
     (next < f64::MAX).then_some(e + next * 0.7)
 }
@@ -1290,9 +1327,6 @@ const FINISH_REACH: f64 = 3.5;
 /// higher or lower.
 const WALK_SLACK: f64 = 0.5;
 
-/// How much worse (straights of straying) a step laid in place of a curve or kink may follow the line than the piece it replaces.
-const STEP_DETOUR: f64 = 0.3;
-
 /// A procedural stretch at an attached end: about a straight long (from half of one to one and a half).
 const STRETCH_MIN: f64 = 0.5;
 const STRETCH_MAX: f64 = 1.5;
@@ -1315,8 +1349,9 @@ pub fn lay(line: &[[f64; 2]], cat: &Catalogue, options: LayOptions) -> KitLayout
 }
 
 /// [`lay`] over the ground (phase 4; scene y at x, z, the ground **without** the wall's own height layer: docs/plans/kit_walls.md rule 1):
-/// where an in-line piece is laid, a step of the culture's that joins there takes its place when the ground ahead (over the next piece and
-/// a half) is nearer the level it steps to than the level the wall is at (only where it helps, rule 2). Without a ground, flat.
+/// the culture's in-line steps are chosen as its other pieces are, each choice weighed by how well it and the best two after it follow the
+/// line and by how far the ground under them is off their level past half a step ([`LEVEL_WEIGHT`]): a step only where it brings the wall
+/// nearer the ground (rule 2), also where the line curves (the wall strays a little to step). Without a ground, flat.
 #[must_use]
 pub fn lay_on(line: &[[f64; 2]], cat: &Catalogue, options: LayOptions, ground: Option<&dyn Fn(f64, f64) -> f64>) -> KitLayout {
     if options.ends[0].is_none() && options.ends[1].is_some() && line.len() >= 2 {
@@ -1417,6 +1452,12 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
     let straight = f64::from(longest.span);
     let walk = f64::from(longest.entry.at[1]);
     out.walk = walk;
+
+    // Over a ground the steps are chosen as the other pieces are, the ground's distance from the level counting with the line's.
+    let over = ground
+        .zip(steps.iter().map(|s| f64::from(s.rise.abs())).min_by(f64::total_cmp))
+        .map(|(g, rise)| Over { ground: g, slack: rise * 0.5 });
+    let choices = if over.is_some() { laid.iter().chain(&steps).copied().collect::<Vec<_>>() } else { laid.clone() };
     let outer = |way: f64| {
         let o = outer_of([way.cos() as f32, way.sin() as f32]);
         if right { [-f64::from(o[0]), -f64::from(o[1])] } else { [f64::from(o[0]), f64::from(o[1])] }
@@ -1535,22 +1576,16 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
             None => {}
         }
 
-        let best = laid
+        // Of the pieces (and over a ground the steps), the one that with the best two after it follows the line and the ground best.
+        let best = choices
             .iter()
             .filter(|w| meets(&edges, &w.entry_edges))
-            .filter_map(|&w| ahead(&line, &laid, w, (p, heading), at, AHEAD).map(|c| (w, c)))
+            .filter_map(|&w| ahead(&line, &choices, over.as_ref(), w, (p, heading, walk_at - walk), at, AHEAD).map(|c| (w, c)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((mut w, _)) = best else {
             out.notes.push(format!("{}: no piece goes on from the joint at ({:.1}, {:.1})", cat.base, p[0], p[1]));
             break;
         };
-
-        // A step in its place where the ground ahead is nearer the level it goes to.
-        if let Some(g) = ground
-            && let Some(s) = step_for(w, &steps, &laid, &line, &edges, (p, heading), at, walk_at - walk, straight, g)
-        {
-            w = s;
-        }
 
         // A tower or door section in its place: of the same shape, joining as it does (not a step's).
         let span = f64::from(w.span);
@@ -1645,40 +1680,6 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
 /// Whether a piece goes on in line (no turn, no jog).
 fn in_line(w: &Way) -> bool {
     w.turn.abs() < IN_LINE && w.shift.abs() < JOG_SHIFT
-}
-
-/// A step in place of `w` where the ground ahead (`g`, from half to one and a half of `w`'s span ahead of `p`) is nearer the level it goes
-/// to than `level` is: one of `steps` that joins `edges` and that a `laid` piece goes on from. In place of an in-line piece; in place of a
-/// curve or a kink too where the ground is a whole step or more off, when the step follows the line nearly as well (a long curve up a
-/// hill would otherwise keep its level and be cut into it).
-fn step_for<'a>(
-    w: &Way,
-    steps: &[&'a Way],
-    laid: &[&Way],
-    line: &Line,
-    edges: &[JointEdge],
-    (p, heading): ([f64; 2], f64),
-    at: f64,
-    level: f64,
-    straight: f64,
-    g: &dyn Fn(f64, f64) -> f64,
-) -> Option<&'a Way> {
-    let d = [heading.cos(), heading.sin()];
-    let span = f64::from(w.span);
-    let there = [0.5, 0.75, 1.0, 1.25, 1.5].iter().map(|k| g(p[0] + d[0] * span * k, p[1] + d[1] * span * k)).sum::<f64>() / 5.0;
-    let off = |rise: f64| (there - level - rise).abs();
-    let cost = |x: &Way| ahead(line, laid, x, (p, heading), at, AHEAD);
-    let best_cost = if in_line(w) { None } else { cost(w) };
-    steps
-        .iter()
-        .copied()
-        .filter(|s| meets(edges, &s.entry_edges) && laid.iter().any(|n| meets(&s.exit_edges, &n.entry_edges)))
-        .filter(|s| off(f64::from(s.rise)) < off(0.0))
-        .filter(|s| {
-            in_line(w)
-                || off(0.0) >= f64::from(s.rise.abs()) && best_cost.zip(cost(s)).is_some_and(|(b, c)| c <= b + straight * STEP_DETOUR)
-        })
-        .min_by(|a, b| off(f64::from(a.rise)).total_cmp(&off(f64::from(b.rise))))
 }
 
 /// The caps of the free ends (`options.caps`, an end not on a building): a cap's one joint on the wall's end (`ends`, first and last: the
@@ -2037,6 +2038,63 @@ mod tests {
         );
         let bump = |x: f64, _: f64| if x < 100.0 { 0.0 } else { 4.0 };
         assert!(lay_on(&line, &c, LayOptions::default(), Some(&bump)).placed.iter().all(|p| p.role != Role::Step));
+    }
+
+    #[test]
+    fn a_wall_steps_down_a_slope_while_its_line_curves() {
+        // Rome 2's test map (2026-12-10): down a hill along a line curving all the way, the steps (which go straight) were refused in
+        // place of the curves, and the wall stood a whole step and more over the ground for most of the slope. The ground counts with the
+        // line in the choice of every piece: it strays a little to step.
+        let mut c = culture_with_steps();
+        let straight = c.pieces[0].clone();
+        for (key, s, degrees) in [
+            ("x_fort_curve_left", 1.0f32, 10f32),
+            ("x_fort_curve_right", -1.0, 10.0),
+            ("x_fort_tight_curve_left", 1.0, 20.0),
+            ("x_fort_tight_curve_right", -1.0, 20.0),
+        ] {
+            let turn = degrees.to_radians();
+            let joints = vec![
+                PieceEnd { at: [-10.0, 15.0, 0.0], out: [-1.0, 0.0], side: [0.0, 1.0] },
+                PieceEnd {
+                    at: [-10.0 + 20.0 * (turn / 2.0).cos(), 15.0, s * 20.0 * (turn / 2.0).sin()],
+                    out: [turn.cos(), s * turn.sin()],
+                    side: [-s * turn.sin(), turn.cos()],
+                },
+            ];
+            let m = classify(key, &joints).unwrap();
+            assert_eq!(m.role, Role::Curve);
+            c.pieces.push(KitPiece {
+                key: key.to_owned(),
+                role: m.role,
+                joints,
+                span: m.span,
+                turn: m.turn,
+                rise: m.rise,
+                shift: m.shift,
+                ..straight.clone()
+            });
+        }
+
+        // Half a circle that the gentle curves follow (20 long, 10 degrees each; the tight ones turn back to it after a step), the ground
+        // dropping a step every 40 along it.
+        let r = 10.0 / 5f64.to_radians().sin();
+        let line = (0..=72).map(|i| f64::from(i) * 2.5f64.to_radians()).map(|a| [r * a.sin(), r - r * a.cos()]).collect::<Vec<_>>();
+        let along = |x: f64, z: f64| {
+            let a = x.atan2(r - z);
+            r * if a < -std::f64::consts::FRAC_PI_2 { a + std::f64::consts::TAU } else { a }
+        };
+        let ground = |x: f64, z: f64| -along(x, z) * 0.25;
+        let laid = lay_on(&line, &c, LayOptions::default(), Some(&ground));
+        let rows = || laid.placed.iter().map(|p| (&p.key, p.levels)).collect::<Vec<_>>();
+        assert!(laid.placed.iter().filter(|p| p.role == Role::Step).count() >= 5, "{:?}", rows());
+        for p in &laid.placed {
+            let m = [(p.joints[0][0] + p.joints[1][0]) / 2.0, (p.joints[0][1] + p.joints[1][1]) / 2.0];
+            let off = ground(m[0], m[1]) - (p.levels[0] + p.levels[1]) / 2.0;
+            assert!(off.abs() <= 10.0, "{} at {m:?} is {off:.1} off the ground: {:?}", p.key, rows());
+        }
+
+        assert!(laid.stray < 10.0, "{}", laid.stray);
     }
 
     #[test]

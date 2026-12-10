@@ -9,7 +9,8 @@ phase, each phase reviewed by the user before the next.
 
 **Status (2026-11-22):** phases 1 to 5, the review fixes and follow-ups 6 to 8 built (2026-11-12 .. 13); since then the fit follows
 the line along a window rather than by its nearest point anywhere (2026-11-14), and a combined project's variations each lay their kit
-walls (2026-11-15). The step-by-step logs and their test runs are in the git history (scratch scripts `~/wce_re/scratch/kitwall/`).
+walls (2026-11-15). 2026-12-10 (branch `investigate/kit-wall-r2-test`): procedural stretches faced the wrong way (now solved flipped:
+the kit's outer side is the procedural walls' other side); steps chosen with the ground in the pieces' cost (phase 4). The step-by-step logs and their test runs are in the git history (scratch scripts `~/wce_re/scratch/kitwall/`).
 
 ## Decisions (user, 2026-11-12)
 
@@ -94,9 +95,13 @@ building of its own; `wall_info` reports the pieces, the stray and how short of 
 
 ## Phase 4: slopes
 
-- **Steps** (`kit::lay_on`, the ground as a function): a step of the culture's takes an in-line piece's place when the ground ahead is
-  nearer the level the step goes to (rule 2); since the review a step may also replace a curve or a kink where the ground is a whole step
-  or more off (`STEP_DETOUR`). Each piece records its level at its joints (`Placed::levels`).
+- **Steps** (`kit::lay_on`, the ground as a function): the culture's in-line steps are candidates like its other pieces; each choice
+  (with the best two after it) costs how far it strays from the line plus how far the ground under it is off its level past half a step
+  (`Over`, `LEVEL_WEIGHT` 2 straying units per unit of height), so a step goes only where it brings the wall nearer the ground (rule 2),
+  also where the line curves. Each piece records its level at its joints (`Placed::levels`). Before 2026-12-10 a step took an in-line
+  piece's place, or a curve's within `STEP_DETOUR` of its line fit: down Rome 2's test hill along a line curving all the way, the steps
+  were refused and the wall stood up to 11 over the ground (now 5; on four more walls across that map 7.6-14.9 -> 3.0-5.3, the most the
+  walls stray 7.8-12.7 -> 7.8-18.9, the worst at a free end).
 - **One source of truth** (rule 1): the layout reads the ground below the wall's own height layer (`Tile::ground_below`).
 - **The height layer** (`Tile::kit_wall_ground`): owned `wall:<key>#<signature>` (the key its `wall_id`, given when a wall is made and to
   an older one on load); under each piece's base the ground is set to the piece's level, ramped along a step, feathered over 4 m (an
