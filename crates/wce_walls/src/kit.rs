@@ -1062,7 +1062,7 @@ impl Stretch {
             points: vec![self.from, self.to],
             sharp: vec![false, false],
             handles: vec![[None, Some(out)], [Some(into), None]],
-            flip: false,
+            flip: true,
             tolerance,
             ends: [Some(self.from_level), Some(self.to_level)],
             end_planes: [Some(self.from_way), Some(self.to_way)],
@@ -2068,6 +2068,19 @@ mod tests {
         let w = ways(&step);
         assert_eq!(w.len(), 2);
         assert!(w.iter().any(|w| w.rise > 5.0) && w.iter().any(|w| w.rise < -5.0), "up one way, down the other");
+    }
+
+    #[test]
+    fn a_stretch_has_its_outer_face_on_the_kit_pieces_side() {
+        // A procedural wall's outer face is on its pieces' -z side (`solver`), a kit wall's on `outer_of` (+z): a stretch is laid
+        // flipped, or it shows its back between the kit pieces and the building (Rome 2's test map, 2026-12-10).
+        let st = Stretch { from: [0.0, 0.0], from_way: [1.0, 0.0], from_level: 0.0, to: [40.0, 0.0], to_way: [1.0, 0.0], to_level: 0.0 };
+        let profile = crate::profile::test_profile("barbarian_fort_straight").unwrap();
+        let plan = crate::solver::solve(&st.input(0.5), profile, &|_, _| 0.0);
+        let outer = outer_of([1.0, 0.0]);
+        let mid = &plan.samples[plan.samples.len() / 2];
+        let across = (mid.foot[0] - mid.centre[0]) * f64::from(outer[0]) + (mid.foot[1] - mid.centre[1]) * f64::from(outer[1]);
+        assert!(across > 1.0, "the outer foot {:?} is on the kit's outer side of {:?}", mid.foot, mid.centre);
     }
 
     #[test]
