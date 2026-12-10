@@ -1,11 +1,11 @@
 # Plan: scaled battle buildings (editor + twdll)
 
-**Status** (2026-12-09): branches `building-scale` here (from `master`; 6b002c1d, e1f43720) and in `../twdll` (from `tdd-runtime`,
-always; db381ba, 3f077f3). Done: decisions (below); E0 (debugger prototype); W1; E1 (`twdll.battle.EnableBuildingScale`, API 11:
-works in game from a test `battle_scripted.lua`, no debugger); E2 (lite buildings, works in game; far buildings need nothing);
-mirroring dropped (decision 5); the Save for Assembly Kit warning (decision 4, `TedReport::resized_warning`); W2's consumers (W2
-status). Uncommitted: biome rocks' sizes (`rock_scale`, W2 status); the *Enable non-vanilla features* setting (decision 6, revised
-2026-12-10; W0 dropped); every type's scale row right under position and orientation. Next (after the user's tests): walls / towers
+**Status** (2026-12-10): branches `building-scale` here (from `master`; 6b002c1d, e1f43720, 6401bee3) and in `../twdll` (from
+`tdd-runtime`, always; db381ba, 3f077f3). Done: decisions (below); E0 (debugger prototype); W1; E1 (`twdll.battle.EnableBuildingScale`,
+API 11: works in game from a test `battle_scripted.lua`, no debugger); E2 (lite buildings, works in game; far buildings need
+nothing); mirroring dropped (decision 5); the Save for Assembly Kit warning (decision 4, `TedReport::resized_warning`); W2's consumers
+(W2 status); biome rocks' sizes (`rock_scale`, W2 status); the *Enable non-vanilla features* setting (decision 6, revised 2026-12-10;
+W0 dropped); every type's scale row right under position and orientation. Next (after the user's tests): walls / towers
 and projectiles on a settlement battle map (user), `tw-test` (user). Harness: E0 results; E1 test in "E1 results"; E2 in "E2
 results"; Launch in game test setup in "Launch in game test".
 
