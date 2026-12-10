@@ -593,9 +593,12 @@ pub struct Tile {
     pub(crate) prefab_cache: HashMap<String, (Vec<u8>, Arc<wce_tile::prefab_refs::BaseContents>)>,
 
     /// The game applies a building's own scale (twdll's building scale hook, docs/plans/building_scale.md): buildings are drawn at their
-    /// scale and it can be edited; off, as without the hook, only a building exported as a prop has one. On until the editor can tell
-    /// from the selected mod packs whether the hook is there.
+    /// scale and it can be edited; off, as without the hook, only a building exported as a prop has one. The game's "Enable non-vanilla
+    /// features" setting (`TileDocument::set_non_vanilla_features`); off until it is given.
     pub(crate) building_scale: bool,
+
+    /// `building_scale` changed (the index is built again then): the next view update publishes everything again.
+    pub(crate) building_scale_changed: bool,
 
     /// The Scale gizmo's drag: its gesture and the scale each item had when it began.
     pub(crate) scale_drag: Option<(u64, std::collections::BTreeMap<usize, [f32; 3]>)>,
@@ -1289,7 +1292,8 @@ impl TileDocument {
             context_lf: None,
             prefab_cache: HashMap::new(),
             scale_drag: None,
-            building_scale: true,
+            building_scale: false,
+            building_scale_changed: false,
         };
 
         tile.build_index();
@@ -1460,6 +1464,23 @@ impl TileDocument {
         t.refresh_texture_rules();
         t.refresh_biomes(false);
         t.refresh_shores(false);
+    }
+
+    /// The game's "Enable non-vanilla features" setting: buildings' own scale is drawn, edited, generated (biome rocks) and exported only
+    /// with it (docs/plans/building_scale.md). A change draws everything again.
+    pub fn set_non_vanilla_features(&mut self, on: bool) {
+        if self.tile().building_scale != on {
+            let t = self.tile_mut();
+            t.building_scale = on;
+            t.siege_follows(&wce_editor_core::command::Dirty::default());
+            t.rebuild_items(true);
+            t.building_scale_changed = true;
+        }
+    }
+
+    /// The non-vanilla features are on (`set_non_vanilla_features`).
+    pub fn non_vanilla_features(&self) -> bool {
+        self.tile().building_scale
     }
 
     /// Whether a drag is under way in the viewport or a panel: the rivers' terrain and what follows the water wait for its end.

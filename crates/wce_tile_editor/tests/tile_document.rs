@@ -393,6 +393,10 @@ fn a_buildings_scale_is_drawn_and_never_mirrored() {
     let one = axis(&d, 0);
     let row = |rows: &[String], f: &str| rows.iter().any(|r| r == f || r == &format!("text:{f}") || r.starts_with(&format!("{f}.")));
 
+    // Without the non-vanilla features (the game's setting, off at first): no row, drawn at the model's size whatever the file says.
+    assert!(!row(&inspect(&mut d, b, None), "scale"));
+    d.set_non_vanilla_features(true);
+
     // The row is there and the gizmo works: its factor is since the drag began, so its steps do not add up; the next drag goes on from
     // there.
     assert!(row(&inspect(&mut d, b, None), "scale"));
@@ -415,6 +419,12 @@ fn a_buildings_scale_is_drawn_and_never_mirrored() {
     d.flip(&[b], FlipPlane { x: 40.0, z: 0.0, angle: 30.0 }, None).unwrap();
     assert_eq!(scale(&d).as_deref(), Some("vector(4,1,1)"));
     assert_eq!(handedness(&d), before);
+
+    // Off again: kept in the file, unused (drawn at the model's size, no row).
+    d.set_non_vanilla_features(false);
+    assert_eq!(scale(&d).as_deref(), Some("vector(4,1,1)"));
+    assert!((axis(&d, 0) / one - 1.0).abs() < 1e-4, "drawn at the model's size: {}", axis(&d, 0) / one);
+    assert!(!row(&inspect(&mut d, b, None), "scale"));
 }
 
 #[test]
@@ -4545,7 +4555,7 @@ fn editing_a_kit_rivers_foam_marks_it_for_the_river_shader() {
 
     // The compile keeps the mark, TEd's copy doesn't.
     let export = d.text_for_export(false).unwrap();
-    let compile = String::from_utf8(wce_tile::project_files::to_ted_for_compile(export.clone()).unwrap().0).unwrap();
+    let compile = String::from_utf8(wce_tile::project_files::to_ted_for_compile(export.clone(), true).unwrap().0).unwrap();
     assert!(compile.contains("wce_river_shader=\"1\""));
     let ted = String::from_utf8(wce_tile::project_files::to_ted(export).unwrap().0).unwrap();
     assert!(!ted.contains("wce_river_shader"));

@@ -544,13 +544,14 @@ pub fn to_ted(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
 pub const COMPILE_ATTRS: [&str; 2] = crate::river_files::SHADER_RIVER_ATTRS;
 
 /// [`to_ted`] for the editor's own compile (an export, a launch), not for TEd: the attributes of [`COMPILE_ATTRS`] stay, and so does a
-/// building's `scale` (the building lists carry it; the game applies it with twdll's building scale hook, docs/plans/building_scale.md).
+/// building's `scale` with `building_scale` (the game's non-vanilla features: the building lists carry it, the game applies it with
+/// twdll's building scale hook, docs/plans/building_scale.md); without, it goes as for TEd.
 ///
 /// # Errors
 ///
 /// The text does not read.
-pub fn to_ted_for_compile(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
-    to_ted_keeping(wce, &COMPILE_ATTRS, true)
+pub fn to_ted_for_compile(wce: Vec<u8>, building_scale: bool) -> Result<(Vec<u8>, TedReport), String> {
+    to_ted_keeping(wce, &COMPILE_ATTRS, building_scale)
 }
 
 fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(Vec<u8>, TedReport), String> {
@@ -704,7 +705,7 @@ mod tests {
         let wce = b"<project version=\"16\" wce_version=\"1\">\n    <scene>\n        <SplineRiverInstance name=\"r\" wce_river_height=\"game\" wce_shores=\"1\"/>\n    </scene>\n</project>\n".to_vec();
         let ted = String::from_utf8(to_ted(wce.clone()).unwrap().0).unwrap();
         assert!(!ted.contains("wce_"), "{ted}");
-        let compile = String::from_utf8(to_ted_for_compile(wce).unwrap().0).unwrap();
+        let compile = String::from_utf8(to_ted_for_compile(wce, true).unwrap().0).unwrap();
         assert!(compile.contains("wce_river_height=\"game\"") && !compile.contains("wce_shores"), "{compile}");
     }
 
@@ -715,7 +716,7 @@ mod tests {
         let (ted, report) = to_ted(wce.clone()).unwrap();
         assert!(!String::from_utf8(ted).unwrap().contains("wce_"));
         assert!(report.dropped.is_empty(), "{:?}", report.dropped);
-        let (compile, report) = to_ted_for_compile(wce).unwrap();
+        let (compile, report) = to_ted_for_compile(wce, true).unwrap();
         assert!(!String::from_utf8(compile).unwrap().contains("wce_has_sea"));
         assert!(report.dropped.is_empty(), "{:?}", report.dropped);
     }
@@ -841,6 +842,16 @@ mod tests {
         assert_eq!(report.resized_buildings, ["'a' (vector(2,2,2))"]);
         assert!(report.resized_warning().is_some_and(|w| w.starts_with("1 resized building(s) are not supported in TEd")));
         assert_eq!(to_ted(b"<project version=\"16\"/>\n".to_vec()).unwrap().1.resized_warning(), None);
+    }
+
+    /// The compile keeps a building's scale with the non-vanilla features only; a mesh keeps its own either way.
+    #[test]
+    fn the_compile_keeps_a_buildings_scale_with_the_non_vanilla_features() {
+        let wce = b"<project version=\"16\" wce_version=\"1\">\n    <BUILDING_INSTANCE key=\"a\" scale=\"vector(2,2,2)\" name=\"a\"/>\n    <SIMPLE_MESH_INSTANCE key=\"b\" scale=\"vector(2,2,2)\" name=\"b\"/>\n</project>\n".to_vec();
+        let on = String::from_utf8(to_ted_for_compile(wce.clone(), true).unwrap().0).unwrap();
+        assert!(on.contains("<BUILDING_INSTANCE key=\"a\" scale=\"vector(2,2,2)\""), "{on}");
+        let off = String::from_utf8(to_ted_for_compile(wce, false).unwrap().0).unwrap();
+        assert!(off.contains("<BUILDING_INSTANCE key=\"a\" name=\"a\"/>") && off.contains("key=\"b\" scale=\"vector(2,2,2)\""), "{off}");
     }
 
     #[test]

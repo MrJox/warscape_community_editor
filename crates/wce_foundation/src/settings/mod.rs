@@ -197,6 +197,11 @@ pub struct GameSettings {
     /// Mod pack file names in the data folder, read on top of the game's release packs.
     pub mod_packs: Vec<String>,
 
+    /// Features the game does not support by itself and the mods must bring (twdll's hooks: buildings' own scale), on. Off: the editor
+    /// shows and exports what the vanilla game does; the data of these features stays in the files, unused.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub non_vanilla_features: bool,
+
     /// The Assembly Kits (each the folder that holds `raw_data`): files kept as TEd and BOB read them, read by the tools and written only by
     /// "Save for Assembly Kit"; the first one wins where a tile or a prefab is in several. None: the kit found in the game folder.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -661,6 +666,11 @@ impl Settings {
     /// The mod packs: `$WCE_MOD_PACKS` (`;` separated), else the file's.
     pub fn mod_packs(&self) -> Vec<String> {
         env_list("WCE_MOD_PACKS").unwrap_or_else(|| self.game_settings().mod_packs)
+    }
+
+    /// The current game's non-vanilla features (what the mod packs must bring: twdll's hooks) are on.
+    pub fn non_vanilla_features(&self) -> bool {
+        self.games.get(&self.game).is_some_and(|g| g.non_vanilla_features)
     }
 
     /// The loose folders: `$WCE_OVERLAY` (`;` separated), else the file's.

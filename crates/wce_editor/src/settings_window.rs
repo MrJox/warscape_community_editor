@@ -520,6 +520,12 @@ impl Editor {
         self.mod_pack_checks_at(&game, profile, &chosen, LABEL_WIDTH);
 
         let Some(d) = self.settings_window.draft.as_mut() else { return };
+        gui::set_cursor_pos_x(LABEL_WIDTH);
+        gui::checkbox("Enable non-vanilla features", &mut d.game_mut().non_vanilla_features);
+        help(
+            "Features the game does not support by itself, which the mod packs must bring (twdll's hooks): buildings' own scale. Off, the editor shows and exports what the vanilla game does; their values stay in the files, unused, until this is on again.",
+        );
+
         gui::separator_text("Assembly Kit and projects");
         label("Assembly Kits");
         folder_list("assembly_kits", &mut d.game_mut().assembly_kits);

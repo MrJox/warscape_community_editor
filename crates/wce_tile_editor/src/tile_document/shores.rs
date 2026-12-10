@@ -494,7 +494,9 @@ impl Tile {
                 ] {
                     for p in list {
                         let at = Double3::new(f64::from(p.x) * unit, f64::from(p.y) * unit, f64::from(p.z) * unit);
-                        let Some(mut text) = item_text(kind, &p.key, at, p.scale, p.yaw, unit) else { continue };
+                        // Shore buildings at scale 1: their layers' sizes are spacings, not sizes, for buildings.
+                        let scale = if kind == "BUILDING_INSTANCE" { 1.0 } else { p.scale };
+                        let Some(mut text) = item_text(kind, &p.key, at, scale, p.yaw, unit) else { continue };
                         // A lily and a splash float: at the water's height, not on the bed.
                         if kind == "VFXInstance" || keys.lilies.contains(&p.key) {
                             text = super::draft::with_root_attr(&text, "surface_mode", "MSM_FREEFORM");
@@ -508,7 +510,7 @@ impl Tile {
                 for c in &shore.cliffs {
                     let p = &c.placed;
                     let at = Double3::new(f64::from(p.x) * unit, f64::from(p.y) * unit, f64::from(p.z) * unit);
-                    let Some(mut text) = item_text("BUILDING_INSTANCE", &p.key, at, p.scale, p.yaw, unit) else { continue };
+                    let Some(mut text) = item_text("BUILDING_INSTANCE", &p.key, at, 1.0, p.yaw, unit) else { continue };
                     if c.up[1] < 1.0 - 1e-6 {
                         text = super::draft::tilted(&text, Double3::new(f64::from(c.up[0]), f64::from(c.up[1]), f64::from(c.up[2])));
                     }

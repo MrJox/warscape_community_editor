@@ -110,6 +110,7 @@ impl Tile {
             heights as u64,
             changes,
             std::sync::Arc::as_ptr(&self.biome_sets) as usize as u64,
+            u64::from(self.building_scale),
         ] {
             eat(&v.to_le_bytes());
         }
@@ -142,6 +143,7 @@ impl Tile {
         };
         let mut shared = 0xcbf2_9ce4_8422_2325u64;
         fnv(&mut shared, &self.biome_roads_hash().to_le_bytes());
+        fnv(&mut shared, &[u8::from(self.building_scale)]);
         for s in self.biome_sets.iter() {
             fnv(&mut shared, s.name.as_bytes());
             for e in &s.entries {
@@ -224,12 +226,18 @@ impl Tile {
         self.biome_parts = parts;
     }
 
+    /// `biome` as it is generated here: its rocks at their model's size without the non-vanilla features (their sizes need twdll's
+    /// building scale), its `rock_scale` kept in the file.
+    pub(crate) fn as_generated(&self, biome: Biome) -> Biome {
+        if self.building_scale { biome } else { Biome { rock_scale: (1.0, 1.0), ..biome } }
+    }
+
     /// The job making the areas `missing` (element, signature).
     fn start_biomes(&self, missing: &[(usize, u64)]) -> super::jobs::Job<Vec<(u64, Vec<BiomeItem>)>> {
         let areas = self.biome_areas_seen.areas.iter().filter(|(a, s)| missing.contains(&(a.elem, *s))).cloned().collect::<Vec<_>>();
         let unit = self.unit();
         let sets = self.biome_sets.clone();
-        let biomes = areas.iter().map(|(a, _)| self.biome_named(&a.biome)).collect::<Vec<_>>();
+        let biomes = areas.iter().map(|(a, _)| self.biome_named(&a.biome).map(|b| self.as_generated(b))).collect::<Vec<_>>();
         let p = &self.project;
         let (mx, mz) = (p.mpp_x(), p.mpp_z());
         let fields = p.height.as_ref().map(|hf| wce_tile::texture_rules::Fields::from_height_field(hf, (mx, mz), unit));
@@ -387,7 +395,7 @@ impl Tile {
         let h = side * 0.5;
         let poly = [(-h, -h), (h, -h), (h, h), (-h, h)];
         // Its inside: no edge band (a patch this small would be all edge).
-        let inside = Biome { edge: 0.0, ..biome.clone() };
+        let inside = Biome { edge: 0.0, ..self.as_generated(biome.clone()) };
         let made = wce_tile::biomes::generate(&inside, &inside.resolve(sets), &poly, &|_, _| 0.0, &|_, _| false, 7);
         let unit = self.unit();
         let mut out = vec![];
@@ -419,6 +427,10 @@ pub(super) fn item_text(kind: &str, key: &str, at: Double3, scale: f32, yaw: f32
     let mut text = wce_tile::new_instances::element_text(&n).ok()?;
     if kind == "BUILDING_INSTANCE" {
         text = with_root_attr(&text, "surface_mode", "MSM_FREEFORM");
+        // A building's scale (a biome's rock sizes) only when it is not 1: the game applies it with twdll's building scale.
+        if scale != 1.0 {
+            text = with_root_attr(&text, "scale", &scale.to_string());
+        }
     } else {
         text = with_root_attr(&text, "scale", &scale.to_string());
     }
@@ -532,5 +544,21 @@ impl Command<Tile> for BiomesCommand {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_rock_carries_its_size_only_when_it_has_one() {
+        let scale = |s: f32| {
+            let text = item_text("BUILDING_INSTANCE", "gaul_rock_01", Double3::new(1.0, 2.0, 3.0), s, 0.0, 1.0).unwrap();
+            let sc = TedScene::parse_any(text).unwrap();
+            sc.scale(0)
+        };
+        assert_eq!(scale(1.0), None, "a rock at its model's size has no scale");
+        assert_eq!(scale(1.25), Some(Double3::new(1.25, 1.25, 1.25)));
     }
 }

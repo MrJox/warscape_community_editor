@@ -431,6 +431,16 @@ pub(crate) fn number_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut f
     })
 }
 
+/// A biome's size range (smallest, largest) by its file attribute's name (`biomes set`).
+pub(crate) fn range_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut (f32, f32)> {
+    Some(match name {
+        "tree_scale" => &mut b.tree_scale,
+        "undergrowth_scale" => &mut b.undergrowth_scale,
+        "rock_scale" => &mut b.rock_scale,
+        _ => return None,
+    })
+}
+
 /// What a biome grows of one sort by its file attribute's name (`biomes set`).
 pub(crate) fn props_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut Props> {
     Some(match name {
@@ -527,6 +537,15 @@ impl TileTool {
         changed |= size_row("treesize", "Tree sizes", "The trees' sizes, smallest to largest (times the model's)", &mut b.tree_scale);
         if advanced {
             changed |= size_row("undersize", "Plant sizes", "The undergrowth's sizes, smallest to largest", &mut b.undergrowth_scale);
+            // Rocks are buildings: their sizes need the non-vanilla features (twdll's building scale).
+            if e.settings().non_vanilla_features() {
+                changed |= size_row(
+                    "rocksize",
+                    "Rock sizes",
+                    "The rocks' sizes, smallest to largest (times the model's). The mod packs must bring twdll's building scale",
+                    &mut b.rock_scale,
+                );
+            }
             changed |= metres_row(
                 "spacing",
                 "Tree spacing",
