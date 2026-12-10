@@ -880,7 +880,7 @@ fn a_flip_leaves_a_splines_unused_handles_turns_a_walls_side_and_mirrors_a_shelt
                                 <point position="20,0,5" controlIn="16,0,5" controlOut="0,0,0"/>
                             </points>
                         </SplineRiverInstance>
-                        <WceWallSpline flags=" OIF_VISIBLE|OIF_ACTIVE" lf_offset="0" position="vector(0,0,0)" name="w" surface_mode="MSM_FREEFORM" orientation="euler(0,0,0)" polygon_closed="0" wall_base="barbarian_fort_straight">
+                        <WceWallSpline flags=" OIF_VISIBLE|OIF_ACTIVE" lf_offset="0" position="vector(0,0,0)" name="w" surface_mode="MSM_FREEFORM" orientation="euler(0,0,0)" polygon_closed="0" wall_base="barbarian_fort_straight" wall_side="kit">
                             <points>
                                 <point position="60,0,60"/>
                                 <point position="80,0,60"/>

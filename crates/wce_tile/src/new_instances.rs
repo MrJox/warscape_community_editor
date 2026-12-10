@@ -21,6 +21,12 @@ pub const WALL_PROCEDURAL: &str = "wall_procedural";
 /// without one when it is opened (`project_files::migrate_walls`).
 pub const WALL_ID: &str = "wall_id";
 
+/// Which side a wall's `wall_flip` is of: [`WALL_SIDE_KIT`], the kit walls' (an unflipped wall's outer face on the kit pieces' outer side,
+/// a procedural wall's turned to it, user 2026-12-10), on a wall made or opened since. A wall without it was saved before: a procedural one's
+/// `wall_flip` is turned as it opens (`project_files::migrate_walls`), so that it faces as it did.
+pub const WALL_SIDE: &str = "wall_side";
+pub const WALL_SIDE_KIT: &str = "kit";
+
 /// A wall's "Procedural" checkbox: on when it is not said (a wall from before the checkbox).
 #[must_use]
 pub fn wall_procedural(value: Option<&str>) -> bool {
@@ -137,6 +143,7 @@ pub const EDITOR_TEMPLATES: &[InstanceTemplate] = &[
             ("wall_base", "barbarian_fort_straight"),
             ("wall_tolerance", "0.5"),
             ("wall_flip", "false"),
+            (WALL_SIDE, WALL_SIDE_KIT),
             ("wall_access_every", "200"),
             ("wall_defence_every", "0"),
         ],

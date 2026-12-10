@@ -890,20 +890,32 @@ mod tests {
 }
 
 /// The walls of a scene brought to the current version as the tile opens: a `WceWallSpline` saved before its "Procedural" checkbox
-/// (`new_instances::WALL_PROCEDURAL` absent) has it on. The scene is read again from its text when anything changed, so that it opens with
-/// it and unmodified (saving writes it).
+/// (`new_instances::WALL_PROCEDURAL` absent) has it on; one saved before `new_instances::WALL_SIDE` gets it, a procedural one with its
+/// `wall_flip` turned (the procedural walls' side was the kit walls' other one), so that it faces as it did. The scene is read again from its
+/// text when anything changed, so that it opens with it and unmodified (saving writes it).
 ///
 /// # Errors
 ///
 /// The changed text does not read.
 pub fn migrate_walls(mut scene: TedScene) -> Result<TedScene, String> {
-    use crate::new_instances::{WALL_ID, WALL_PROCEDURAL, WALL_SPLINE};
+    use crate::new_instances::{WALL_ID, WALL_PROCEDURAL, WALL_SIDE, WALL_SIDE_KIT, WALL_SPLINE, wall_procedural};
     let walls = scene.find_all(WALL_SPLINE);
     let old = walls.iter().copied().filter(|&e| scene.doc().get(e, WALL_PROCEDURAL).is_none()).collect::<Vec<_>>();
     let id = |s: &TedScene, e: usize| s.doc().get(e, WALL_ID).and_then(|v| v.trim().parse::<u32>().ok()).filter(|&i| i > 0);
     let unnamed = walls.iter().copied().filter(|&e| id(&scene, e).is_none()).collect::<Vec<_>>();
-    if old.is_empty() && unnamed.is_empty() {
+    let unsided = walls.iter().copied().filter(|&e| scene.doc().get(e, WALL_SIDE).is_none()).collect::<Vec<_>>();
+    if old.is_empty() && unnamed.is_empty() && unsided.is_empty() {
         return Ok(scene);
+    }
+
+    // Before the checkbox is set (a wall without it is procedural all the same).
+    for e in unsided {
+        if wall_procedural(scene.doc().get(e, WALL_PROCEDURAL).as_deref()) {
+            let flip = scene.doc().get(e, "wall_flip").is_some_and(|v| crate::properties::parse_bool(&v));
+            scene.set_attr(e, "wall_flip", if flip { "false" } else { "true" });
+        }
+
+        scene.set_attr(e, WALL_SIDE, WALL_SIDE_KIT);
     }
 
     for e in old {
@@ -934,6 +946,20 @@ mod wall_migration_tests {
         let id = |e: usize| scene.doc().get(e, crate::new_instances::WALL_ID).unwrap_or_default();
         assert_eq!((id(walls[0]).as_str(), id(walls[1]).as_str()), ("1", "2"), "each an id");
         assert!(!scene.modified(), "it opens unmodified");
+    }
+
+    #[test]
+    fn procedural_walls_saved_before_the_kit_side_open_flipped_once() {
+        let text = br#"<project version="17"><scene><SCENE_GRAPH><children><WceWallSpline name="a" wall_id="1"/><WceWallSpline name="b" wall_id="2" wall_procedural="true" wall_flip="true"/><WceWallSpline name="c" wall_id="3" wall_procedural="false" wall_flip="false"/><WceWallSpline name="d" wall_id="4" wall_procedural="true" wall_flip="false" wall_side="kit"/></children></SCENE_GRAPH></scene></project>"#;
+        let scene = migrate_walls(TedScene::parse(text.to_vec()).unwrap()).unwrap();
+        let walls = scene.find_all(crate::new_instances::WALL_SPLINE);
+        let get = |e: usize, a: &str| scene.doc().get(e, a).unwrap_or_default();
+        let flips = walls.iter().map(|&e| get(e, "wall_flip")).collect::<Vec<_>>();
+        assert_eq!(flips, ["true", "false", "false", "false"], "the procedural ones turned, the kit one and the one already sided kept");
+        assert!(walls.iter().all(|&e| get(e, crate::new_instances::WALL_SIDE) == "kit"));
+        assert!(!scene.modified(), "it opens unmodified");
+        let again = migrate_walls(TedScene::parse(scene.save()).unwrap()).unwrap();
+        assert_eq!(again.save(), scene.save(), "once only");
     }
 
     #[test]

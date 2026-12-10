@@ -84,6 +84,11 @@ pub trait Inspector {
         let _ = format;
     }
 
+    /// A note on a line of its own, in the warning colour, wrapped to the panel: why the button above is greyed out, and the like.
+    fn warning_note(&mut self, text: &str) {
+        let _ = text;
+    }
+
     /// A button, greyed out when not `enabled`; true when it was clicked.
     fn button(&mut self, field: &str, label: &str, enabled: bool) -> bool {
         let _ = (field, label, enabled);

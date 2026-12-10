@@ -183,7 +183,10 @@ procedural walls row.
 ## Design (as built)
 
 - **Model:** `WceWallSpline`, stored like a polygon (`<points>`, `polygon_closed="0"`) with `wall_base`, `wall_tolerance`, `wall_flip`,
-  `wall_access_every`, `wall_defence_every` and per point `sharp`. Ends are not stored as attached: an end on a fort building's end (within
+  `wall_access_every`, `wall_defence_every`, `wall_side` and per point `sharp`. `wall_flip` is of the kit walls' side since 2026-12-10
+  (`wall_side="kit"`): an unflipped wall's outer face is on the kit pieces' outer side (`kit::outer_of`, +z of its way), the solver flipped
+  for it (`scene::layout`); a wall saved before (no `wall_side`) has its `wall_flip` turned as it opens if procedural
+  (`project_files::migrate_walls`), so that it faces as it did. Ends are not stored as attached: an end on a fort building's end (within
   0.5 units; snapped within 8) is attached, at that building's level and along its axis.
 - **Kit table** (`wce_walls::profile::bases()`, from the app's `tables/<game>/walls.toml` and the mods' and the user's `walls_*.toml` over it (TDD's bases: `walls_tdd.toml`, `mod_key` `tdd_pack1_main_`), one per game since 2026-11-16: the user adds or changes a base there without a rebuild, read on each tile opening; families as templates of the numbers, each base's pieces and its own numbers over them): per base straight its family profile, step pieces and stair range, door section, caps and
   defences.

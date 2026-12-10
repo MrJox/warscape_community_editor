@@ -611,14 +611,16 @@ impl Tile {
 
             // Its run of pieces as a procedural wall's (the joints its line: a barbarian piece's footprint is a strip along its outer face
             // only, which closes no outline); the caps, towers and bastions, which stand out of the wall's depth, from their logic files.
+            // The outer foot on the kit's outer side, +z of the way (`kit::outer_of`; the procedural solver's `outer_face` is at -z).
             let run = layout.placed.iter().filter(|p| p.role != wce_walls::kit::Role::Cap).collect::<Vec<_>>();
+            let outer_face = -profile.outer_face;
             let mut points = vec![];
             for (k, pl) in run.iter().enumerate() {
                 let (a, b) = (pl.joints[0], pl.joints[1]);
                 let l = (b[0] - a[0]).hypot(b[1] - a[1]).max(1e-9);
                 let dir = [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
                 let z_axis = [-dir[1], dir[0]];
-                let foot = |c: [f64; 2]| [c[0] + z_axis[0] * profile.outer_face, c[1] + z_axis[1] * profile.outer_face];
+                let foot = |c: [f64; 2]| [c[0] + z_axis[0] * outer_face, c[1] + z_axis[1] * outer_face];
                 // Every `solver::STEP` along, as a procedural wall's samples.
                 let n = (l / wce_walls::solver::STEP).ceil().max(1.0) as usize;
                 for i in usize::from(k > 0)..=n {
