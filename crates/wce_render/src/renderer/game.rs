@@ -42,4 +42,11 @@ impl RenderGame {
     pub(crate) fn has_campaign_vegetation(self) -> bool {
         self != Self::Rome2
     }
+
+    /// Whether the game scales its shadow cascades to a depth buffer analysis (`shadow_map_depth_buffer_analysis`, `analyse_depth`).
+    /// Rome 2's packs have no such shaders and its cascades take no analysis (docs/re/rome2_renderer.md: the splits from the camera's
+    /// near plus the row of lengths): nothing asks for them there.
+    pub(crate) fn has_depth_analysis(self) -> bool {
+        self != Self::Rome2
+    }
 }
