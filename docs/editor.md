@@ -338,6 +338,12 @@ fills in the Steam library's folder of it (registry `SteamPath` + `libraryfolder
 toolbar's game list > Mod packs... and the Settings window's Game page) has a search field, and drops the chosen packs that are no
 longer in the game's data folder (named above the list; saving the settings removes them).
 
+**Enable non-vanilla features** (Settings > Game, under the mod packs; `non_vanilla_features` of the game's table, off by default)
+turns on, for that game, the features the game does not support by itself and the selected mod packs must bring (twdll's hooks).
+Today: a building's own scale (docs/plans/building_scale.md), drawn, edited (Inspector, Scale gizmo), generated (biome rocks' sizes)
+and exported only with it. Off, the editor shows and exports what the vanilla game does; the values stay in the files, unused, and
+come back when it is on.
+
 `frame_cap` (Settings > General, *Performance*, command `frame_cap`, environment `WCE_FRAME_CAP`; default 60, 0 = none) holds an
 interactive session to that many frames per second: rendering the scene as fast as a fast laptop display refreshes kept the GPU at 100
 % until it throttled itself (to 180 MHz of 3090 on the RTX 5070 Ti laptop, 10x slower frames). Shots, captures and frames while a

@@ -2120,6 +2120,12 @@ impl Tile {
             return;
         }
 
+        // The non-vanilla features turned on or off: every building's shown scale, and what is placed from it.
+        if std::mem::take(&mut self.building_scale_changed) {
+            let layer = self.layer;
+            self.publish_items(scene, layer, true);
+        }
+
         {
             wce_prof!("tile.view.sync_terrain_layers");
             self.sync_terrain_layers();

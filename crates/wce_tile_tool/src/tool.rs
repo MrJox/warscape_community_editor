@@ -256,6 +256,9 @@ pub(crate) struct ExportInputs {
 
     /// A tile with procedural walls: the game files and rpfm's schema (its path).
     walls: Option<(Arc<dyn wce_vfs::files::Files>, PathBuf)>,
+
+    /// The game's non-vanilla features are on: buildings keep their own scale (twdll's building scale; else it is left out).
+    building_scale: bool,
 }
 
 /// A project an export compiles: its variation folder, its scene as tile.wce text, its kit walls as the editor laid them, and whether
@@ -326,8 +329,16 @@ impl ExportInputs {
         for (project_dir, text, kit_walls, generated) in std::mem::take(&mut self.parts) {
             // A tile with procedural walls: lowered to buildings of their own, which go into a pack with the tile.
             if let (true, Some((files, _)), Some(schema)) = (generated, &self.walls, &schema) {
-                let (pack, saved, notes) =
-                    wce_walls::export::save_exported_walls(&game, files.as_ref(), schema, &project_dir, text, out, &kit_walls)?;
+                let (pack, saved, notes) = wce_walls::export::save_exported_walls(
+                    &game,
+                    files.as_ref(),
+                    schema,
+                    &project_dir,
+                    text,
+                    out,
+                    &kit_walls,
+                    self.building_scale,
+                )?;
                 no_terrain(&saved.display().to_string(), &notes)?;
                 for n in &notes {
                     log::info(format!("{}: {n}", saved.display()));
@@ -337,7 +348,7 @@ impl ExportInputs {
                 continue;
             }
 
-            let (scene, _) = wce_tile::project_files::to_ted_for_compile(text)?;
+            let (scene, _) = wce_tile::project_files::to_ted_for_compile(text, self.building_scale)?;
             let (saved, notes) = wce_tile_io::attila::workflow::save_exported_scene(&game, &project_dir, Some(scene), out)?;
             no_terrain(&saved.display().to_string(), &notes.notes)?;
             for n in &notes.notes {
@@ -380,12 +391,21 @@ impl ExportInputs {
 
             // A tile with procedural walls: lowered to buildings of their own, whose pieces and rows go into the pack with the tile.
             let (folder, notes) = if let (true, Some((files, _)), Some(schema)) = (generated, &self.walls, &schema) {
-                let (folder, notes) = wce_walls::export::save_walls_to_pack(&game, files.as_ref(), schema, &dir, text, pack, &kit_walls)?;
+                let (folder, notes) = wce_walls::export::save_walls_to_pack(
+                    &game,
+                    files.as_ref(),
+                    schema,
+                    &dir,
+                    text,
+                    pack,
+                    &kit_walls,
+                    self.building_scale,
+                )?;
                 no_terrain(&folder, &notes)?;
                 (folder, notes)
             } else {
                 // Compiled first, written only with its terrain.
-                let (scene, _) = wce_tile::project_files::to_ted_for_compile(text)?;
+                let (scene, _) = wce_tile::project_files::to_ted_for_compile(text, self.building_scale)?;
                 let (folder, files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
                 no_terrain(&folder, &notes.notes)?;
                 wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
@@ -2193,7 +2213,8 @@ impl TileTool {
         let generated = parts.iter().any(|p| p.3);
         let walls = if generated { Some((e.files().ok_or("no game files are mounted")?, walls_schema_path(e)?)) } else { None };
         let pending = if game.is_none() { self.game_preload.take() } else { None };
-        Ok(ExportInputs { files, kits, game, pending, parts, walls })
+        let building_scale = e.settings().non_vanilla_features();
+        Ok(ExportInputs { files, kits, game, pending, parts, walls, building_scale })
     }
 
     /// Saves the open tile, then writes it as an exported tile (stages A, B and C) with the tile database's files into a mod pack
@@ -6094,6 +6115,10 @@ impl Tool for TileTool {
         }
 
         crate::biomes_panel::feed_sets(self, e);
+        let non_vanilla = e.settings().non_vanilla_features();
+        if let Some(d) = document(e) {
+            d.set_non_vanilla_features(non_vanilla);
+        }
 
         if document(e).is_some_and(|d| d.wants_road_prefabs()) {
             let lib = self.prefab_library(e);

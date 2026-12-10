@@ -524,6 +524,7 @@ pub fn save_exported_walls(
     scene: Vec<u8>,
     out: &Path,
     kit: &[KitWall],
+    building_scale: bool,
 ) -> Result<(PathBuf, PathBuf, Vec<String>), String> {
     // An extracted tile goes back to its own name, as the compile does.
     let folder = tile_folder(project_dir).ok_or_else(|| format!("{} is not under terrain/tiles/", project_dir.display()))?;
@@ -532,7 +533,7 @@ pub fn save_exported_walls(
     let ground = |x: f64, z: f64| project.height_at(x / unit, z / unit);
     let mut scene = TedScene::parse_any(scene)?;
     let lowered = lower_walls(&mut scene, &ground, files, schema, &key_prefix(&folder), None, kit)?;
-    let (ted, _) = wce_tile::project_files::to_ted_for_compile(scene.save())?;
+    let (ted, _) = wce_tile::project_files::to_ted_for_compile(scene.save(), building_scale)?;
     let bases = lowered.bases.iter().cloned().collect::<HashMap<_, _>>();
     let base_of = |k: &str| bases.get(k).cloned();
     let (dir, compiled) = save_exported_with(game, project_dir, Some(ted), out, &base_of)?;
@@ -588,6 +589,7 @@ pub fn save_walls_to_pack(
     scene: Vec<u8>,
     pack: &Path,
     kit: &[KitWall],
+    building_scale: bool,
 ) -> Result<(String, Vec<String>), String> {
     let folder = tile_folder(project_dir).ok_or_else(|| format!("{} is not under terrain/tiles/", project_dir.display()))?;
     let project = TileProject::open(project_dir).map_err(|e| e.to_string())?;
@@ -596,7 +598,7 @@ pub fn save_walls_to_pack(
     let mut scene = TedScene::parse_any(scene)?;
     let prefix = key_prefix(&folder);
     let lowered = lower_walls(&mut scene, &ground, files, schema, &prefix, None, kit)?;
-    let (ted, _) = wce_tile::project_files::to_ted_for_compile(scene.save())?;
+    let (ted, _) = wce_tile::project_files::to_ted_for_compile(scene.save(), building_scale)?;
     let bases = lowered.bases.iter().cloned().collect::<HashMap<_, _>>();
     let base_of = |k: &str| bases.get(k).cloned();
     let (folder, mut pack_files, compiled) = wce_tile_io::attila::workflow::exported_pack_files(game, project_dir, Some(ted), &base_of)?;

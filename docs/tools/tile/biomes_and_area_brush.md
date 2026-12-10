@@ -18,7 +18,14 @@ An edit of the Inspector's settings goes to the tile once no field is being edit
 biome of that name: its areas and waters follow, and it is saved with the tile. A biome the tile does not keep stays a draft until it is
 drawn, given to an area or a water, or saved as a preset. `biomes set <field> <value>` edits the draft the same way (a `<BIOME>`
 attribute: `trees`, `undergrowth`, `rocks` as `set:<name>` or `keys:<key> <key>...`; `tree_density`, `undergrowth_density`,
-`rock_density`, `tree_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`, `edge_undergrowth`).
+`rock_density`, `tree_spacing`, `edge`, `edge_tree_scale`, `edge_tree_density`, `edge_undergrowth`; the size ranges `tree_scale`,
+`undergrowth_scale`, `rock_scale` as `<smallest> <largest>`).
+
+The rocks' sizes (the advanced view's *Rock sizes*, `rock_scale`, 1 by default and then not written) are written as each rock's
+building scale, and only when it is not 1; the game draws it with twdll's building scale (`twdll.battle.EnableBuildingScale`,
+[plans/building_scale.md](../../plans/building_scale.md)). They need the game's *Enable non-vanilla features* setting
+([editor.md](../../editor.md)): without it the row is hidden and the rocks are generated at scale 1, the biome keeping its sizes. A size
+changes only the rocks' sizes, not where they stand. Shore biomes' stones and rocks stay at scale 1.
 
 ## Area brush
 

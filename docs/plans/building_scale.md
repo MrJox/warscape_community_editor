@@ -1,11 +1,13 @@
 # Plan: scaled battle buildings (editor + twdll)
 
-**Status** (2026-12-09): branches `building-scale` here (from `master`; first commit 6b002c1d) and in `../twdll` (from
-`tdd-runtime`, always; db381ba). Done: decisions (below); E0 (debugger prototype); W1; E1 (`twdll.battle.EnableBuildingScale`, API
-11: works in game from a test `battle_scripted.lua`, no debugger); mirroring dropped (decision 5, 2026-12-09). Uncommitted: the Save
-for Assembly Kit warning (decision 4, `TedReport::resized_warning`) and W2's consumers (W2 status); in twdll, E2 (lite buildings,
-works in game). Next: walls / towers and projectiles on a settlement battle map (user, later), `tw-test` (user), biome and shore
-rocks' scale (later), W0. Harness: E0 results; E1 test in "E1 results"; E2 in "E2 results".
+**Status** (2026-12-09): branches `building-scale` here (from `master`; 6b002c1d, e1f43720) and in `../twdll` (from `tdd-runtime`,
+always; db381ba, 3f077f3). Done: decisions (below); E0 (debugger prototype); W1; E1 (`twdll.battle.EnableBuildingScale`, API 11:
+works in game from a test `battle_scripted.lua`, no debugger); E2 (lite buildings, works in game; far buildings need nothing);
+mirroring dropped (decision 5); the Save for Assembly Kit warning (decision 4, `TedReport::resized_warning`); W2's consumers (W2
+status). Uncommitted: biome rocks' sizes (`rock_scale`, W2 status); the *Enable non-vanilla features* setting (decision 6, revised
+2026-12-10; W0 dropped); every type's scale row right under position and orientation. Next (after the user's tests): walls / towers
+and projectiles on a settlement battle map (user), `tw-test` (user). Harness: E0 results; E1 test in "E1 results"; E2 in "E2
+results"; Launch in game test setup in "Launch in game test".
 
 ## Goal
 
@@ -101,6 +103,16 @@ Harness: `%TEMP%\wce_scratch\scale_proto` (`make_test.py` writes a scaled copy o
   type, angle, visible; no scale), which the editor never writes; `MANAGER::add_building` skips main-list buildings outside the
   height grid, so a scaled building never becomes a far one.
 
+## Launch in game test (2026-12-09)
+
+Launch in game uses the selected mod packs: the battle loads twdll through the user's `twdll_loader_attila.pack`
+(`lua_scripts/battle_scripted.lua` loads `twdll.dll` from the game folder and calls `EnableSiegeApproachSplit`), not through the
+prototype pack. Set up for the user's tests: `twdll.dll` is a scratch build of `wce-battle-fixes` plus both building-scale hooks
+(worktree `D:\wce_scratch\twdll_test`, API 11; no branch changed), and the loader also calls `EnableBuildingScale(true)` (guarded).
+Checked with the loader pack and the test map: the log shows API 11, both hooks found and `EnableBuildingScale: on` before the battle
+ctor. Originals in `D:\wce_scratch\backup_twdll_test` (`twdll.dll.api9`, the loader pack); the prototype pack is
+`data\wce_scale_proto.pack.off`. Put back when the tests are done.
+
 ## Steps
 
 **E0. Prototype in the game (no code).** A tile with a few buildings at scale 2 and (1, 2, 1) in `building_list`; a debugger
@@ -139,8 +151,9 @@ capability-dependent (`a_buildings_scale_is_for_props`; `a_buildings_scale_works
 (`marker_radius`, every scaled type); the siege AI input (`building_siege`: footprints, platforms, ends and access points along x / z,
 the height by y); the radar's houses; the fort buildings' wall anchors (`wce_walls::scene::anchors` takes the scale: the editor's
 shown one, the exports' `own_scale`; joints scale with the axes, ways out and sides stay normalised). Left as they are: the gizmo
-pivot (no scale for any type, by design), building splines (rotation only), road pieces (their own scale). Open: biome and shore
-rocks are still written at scale 1 (writing the generator's scale would change every biome when regenerated: the user's call); the
+pivot (no scale for any type, by design), building splines (rotation only), road pieces (their own scale). Biome rocks take the
+biome's `rock_scale` (1 by default, so existing biomes regenerate as they were); shore biomes' buildings stay at scale 1 (their
+layers' sizes are spacings for buildings). Open: the
 VFX of columns and collapse keep their effect size (whether the game scales a scaled building's attached VFX is not known).
 
 ## Decisions (user, 2026-12-08)
@@ -156,14 +169,14 @@ VFX of columns and collapse keep their effect size (whether the game scales a sc
 5. **Mirroring**: dropped for the first version (2026-12-09; was "flip mirrors buildings with a negative scale"). The game draws a
    mirrored building inside out (E1 results); flip keeps a building's handedness, and the editor drops the sign of a negative
    building scale (Inspector, Scale gizmo, multi-edit). A later version may add it with a draw-path fix.
-6. **No twdll, no scaling**: the editor allows resizing a building (Inspector row, Scale gizmo) only when a pack
-   carrying twdll with the scale hook is among the game's selected mod packs (`settings.mod_packs()`). Otherwise today's behaviour
-   stays (scale only through export as prop, buildings drawn at 1, flip keeps handedness). A tile whose buildings are scaled, opened
-   without that pack, keeps the values, draws them at 1 and says why.
+6. **No twdll, no scaling** (revised 2026-12-10): a per-game setting, *Enable non-vanilla features* (Settings > Game,
+   `GameSettings::non_vanilla_features`, off by default), stands for "the mod packs bring twdll's hooks" and will cover the later
+   twdll features too; no detection of the packs (W0 dropped). With it: the scale is drawn, edited (Inspector row, Scale gizmo),
+   generated (biome rocks) and exported. Without it: kept in the file but unused: buildings drawn at 1, no row, the exports leave it
+   out (`to_ted_for_compile(.., building_scale)`), biome rocks generated at 1 with their Rock sizes row hidden. A building exported as
+   a prop keeps its scale either way.
 7. **Games**: Attila only. The capability check is per game, so other games simply never report it.
 
 ## Open
 
-- **W0. How the editor recognises the pack**: what in TDD's pack marks twdll with the scale hook (the loader file, the embedded DLL's
-  version resource, the API version, a manifest). Decide with the twdll side so the check needs no game run; the minimum API is
-  the one that adds the hook.
+- **W0** (dropped 2026-12-10): recognising the pack that carries twdll; replaced by the setting (decision 6).

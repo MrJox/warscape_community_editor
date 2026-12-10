@@ -9,12 +9,13 @@
 //! ```text
 //! <BIOME wce_version="1" name="Pine forest" trees="keys:pine.pine_h spruce.spruce_g" undergrowth="set:dry shrubs" rocks=""
 //!        tree_density="0.02" tree_spacing="4" undergrowth_density="0.08" rock_density="0.004" edge="12" edge_tree_scale="0.6"
-//!        edge_tree_density="0.4" edge_undergrowth="2" tree_scale="0.85 1.15" undergrowth_scale="0.8 1.2">
+//!        edge_tree_density="0.4" edge_undergrowth="2" tree_scale="0.85 1.15" undergrowth_scale="0.8 1.2" rock_scale="0.8 1.5">
 //!     <rule name="Needles" group="forest" variation="1"/>
 //! </BIOME>
 //! ```
 //!
-//! Densities are per square metre; a tile's file holds several `<BIOME>` elements under a `<BIOMES>` root.
+//! Densities are per square metre; a tile's file holds several `<BIOME>` elements under a `<BIOMES>` root. `rock_scale` is written only
+//! when it is not `1 1` (a file without it: rocks at their model's size).
 
 use std::path::{Path, PathBuf};
 
@@ -116,6 +117,10 @@ pub struct Biome {
     pub tree_scale: (f32, f32),
     pub undergrowth_scale: (f32, f32),
 
+    /// The rocks' sizes (times the model's), written as their buildings' scale: the game draws it with twdll's building scale
+    /// (docs/plans/building_scale.md), else at the model's size.
+    pub rock_scale: (f32, f32),
+
     /// Texture rules laid inside its areas (a shore biome: along its waters, `edge` metres out from them).
     pub rules: Vec<Rule>,
 
@@ -146,6 +151,7 @@ impl Default for Biome {
             edge_undergrowth: 2.0,
             tree_scale: (0.85, 1.15),
             undergrowth_scale: (0.8, 1.2),
+            rock_scale: (1.0, 1.0),
             rules: vec![],
             shore: false,
             layers: vec![],
@@ -200,6 +206,10 @@ impl Biome {
             pair(self.tree_scale),
             pair(self.undergrowth_scale),
         );
+        if self.rock_scale != (1.0, 1.0) {
+            out += &format!(" rock_scale=\"{}\"", pair(self.rock_scale));
+        }
+
         if self.shore {
             out += " shore=\"1\"";
         }
@@ -252,6 +262,7 @@ impl Biome {
             edge_undergrowth: num("edge_undergrowth", d.edge_undergrowth),
             tree_scale: pair("tree_scale", d.tree_scale),
             undergrowth_scale: pair("undergrowth_scale", d.undergrowth_scale),
+            rock_scale: pair("rock_scale", d.rock_scale),
             rules: rules.collect(),
             shore: doc.get(e, "shore").as_deref().map(str::trim) == Some("1"),
             layers: (e + 1..end).filter(|&i| els[i].name == "layer").filter_map(|i| Layer::from_attrs(&|k: &str| doc.get(i, k))).collect(),
@@ -502,7 +513,8 @@ pub struct Items {
 
 impl Biome {
     /// Its trees, undergrowth and rocks as layers (`crate::layers`), each drawing on its own: the trees sparser and smaller through the
-    /// edge band and `tree_spacing` apart, the undergrowth denser there and clear of the trees, the rocks even and 2 m apart.
+    /// edge band and `tree_spacing` apart, the undergrowth denser there and clear of the trees, the rocks even, 2 m apart and
+    /// `rock_scale` in size.
     #[must_use]
     pub fn standard_layers(&self) -> Vec<Layer> {
         let grid = |salt: u64, density: f32, band: Option<Band>, spacing: f32, size: (f32, f32), clear_of: Option<(String, f32)>| Grid {
@@ -563,8 +575,7 @@ impl Biome {
                     Some(("trees".to_owned(), 0.8)),
                 ),
             ),
-            // Even, at scale 1 (the game ignores a building's scale).
-            layer("rocks", Kind::Building, grid(ROCKS_SALT, self.rock_density, None, 2.0, (1.0, 1.0), None)),
+            layer("rocks", Kind::Building, grid(ROCKS_SALT, self.rock_density, None, 2.0, self.rock_scale, None)),
         ]
     }
 }
@@ -882,7 +893,23 @@ mod tests {
             assert!((p.y - p.x * 0.1).abs() < 1e-4);
         }
 
-        assert!(items.rocks.iter().all(|r| r.scale == 1.0), "rocks at scale 1");
+        assert!(items.rocks.iter().all(|r| r.scale == 1.0), "rocks at scale 1 by default");
+    }
+
+    #[test]
+    fn rocks_take_the_biomes_sizes_and_the_same_places() {
+        let tri = vec![(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)];
+        let plain = generate(&wood(), &resolved(), &tri, &|_, _| 0.0, &|_, _| false, 3).rocks;
+        let sized = Biome { rock_scale: (0.8, 1.5), ..wood() };
+        let rocks = generate(&sized, &resolved(), &tri, &|_, _| 0.0, &|_, _| false, 3).rocks;
+        assert_eq!(rocks.len(), plain.len());
+        assert!(rocks.iter().zip(&plain).all(|(a, b)| (a.x, a.z, a.yaw) == (b.x, b.z, b.yaw)), "only their size changes");
+        assert!(rocks.iter().all(|r| (0.8..=1.5).contains(&r.scale)));
+        assert!(rocks.iter().any(|r| r.scale != rocks[0].scale), "sizes vary");
+
+        let back = parse(sized.element_text("").as_bytes()).unwrap().remove(0);
+        assert_eq!(back.rock_scale, (0.8, 1.5));
+        assert!(!wood().element_text("").contains("rock_scale"), "not written at 1");
     }
 
     #[test]

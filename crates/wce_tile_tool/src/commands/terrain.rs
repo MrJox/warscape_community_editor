@@ -1408,6 +1408,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     } else if let Some(slot) = crate::biomes_panel::number_field(&mut b, &field) {
                         let Some(v) = number(&value) else { return fail("usage: biomes set <field> <value>") };
                         *slot = v;
+                    } else if let Some(slot) = crate::biomes_panel::range_field(&mut b, &field) {
+                        let ends = value.split_whitespace().map(number).collect::<Option<Vec<f32>>>();
+                        let Some(&[lo, hi]) = ends.as_deref() else {
+                            return fail(format!("usage: biomes set {field} <smallest> <largest>"));
+                        };
+                        *slot = (lo, hi);
                     } else {
                         return fail(format!("no biome field {field}"));
                     }

@@ -92,8 +92,8 @@ pub enum Rule {
     /// Export as prop: greyed out, and off, for a building with a capture location, which has to stay a building (`export_as_prop`).
     NoCaptureLocation,
 
-    /// A building's `scale`: edited while the game can apply it (twdll's building scale hook, `RuleContext::building_scale`) or the
-    /// building exports as a prop; otherwise greyed out with its value on a building that has one, else not in the grid.
+    /// A building's `scale`: edited while the game can apply it (the non-vanilla features: twdll's building scale hook,
+    /// `RuleContext::building_scale`) or the building exports as a prop; otherwise not in the grid (a value it has stays in the file).
     WhenExportedAsProp,
 }
 
@@ -171,7 +171,9 @@ macro_rules! polygon {
     };
 }
 
+// Every type's scale is right under its position and orientation (TEd lists a building's, a tree's and a VFX's further down).
 const BUILDING: &[Prop] = base3d![
+    ruled("scale", Kind::Vec3, Rule::WhenExportedAsProp),
     p("key", Kind::Text),
     p("opacity", Kind::Slider(0.0, 1.0)),
     ruled("dirt_level", Kind::Slider(0.0, 1.0), Rule::Hidden),
@@ -185,7 +187,6 @@ const BUILDING: &[Prop] = base3d![
     ruled("ai_breachable", Kind::Bool, Rule::FortWall),
     p("indestructible", Kind::Bool),
     ruled(crate::export_as_prop::EXPORT_AS_PROP_ATTR, Kind::Bool, Rule::NoCaptureLocation),
-    ruled("scale", Kind::Vec3, Rule::WhenExportedAsProp),
     ruled("dockable", Kind::Bool, Rule::FortWallOrUnbreachable),
     p("toggleable", Kind::Bool),
     // The capture location it belongs to (its name): the document gives the map's (`Tile::game_choices`); none leaves it out of the file.
@@ -212,14 +213,14 @@ const SIMPLE_MESH: &[Prop] = base3d![
 const DECAL: &[Prop] = base3d![p("scale", Kind::Vec3), p("parallax_scale", Kind::Float), p("tiled", Kind::Bool)];
 
 // The scale of a tree is a byte in the tree lists, times 127 (`ListTree::scale_byte`): past 2 it wraps. TEd's grid does not show it.
-const VEGETATION: &[Prop] = base3d![p("key", Kind::Text), p("scale", Kind::Slider(0.0, 2.0))];
+const VEGETATION: &[Prop] = base3d![p("scale", Kind::Slider(0.0, 2.0)), p("key", Kind::Text)];
 
 const VFX: &[Prop] = base3d![
+    p("scale", Kind::Float),
     p("vfx", Kind::Text),
     p("name", Kind::Text),
     p("autoplay", Kind::Bool),
     p("use_in_outfield", Kind::Bool),
-    p("scale", Kind::Float),
     p("seasons", Kind::Seasons),
 ];
 
@@ -604,8 +605,6 @@ pub fn access(prop: &Prop, ctx: &RuleContext) -> Access {
         Rule::WhenExportedAsProp => {
             if ctx.export_as_prop || ctx.building_scale {
                 Access::Edit
-            } else if ctx.present {
-                Access::ReadOnly
             } else {
                 Access::Hidden
             }
@@ -769,7 +768,7 @@ mod tests {
     fn a_buildings_scale_is_for_props() {
         let scale = schema("BUILDING_INSTANCE").unwrap().iter().find(|p| p.attr == "scale").unwrap();
         assert_eq!(access(scale, &RuleContext::default()), Access::Hidden, "never set, not a prop");
-        assert_eq!(access(scale, &RuleContext { present: true, ..Default::default() }), Access::ReadOnly, "kept, greyed out");
+        assert_eq!(access(scale, &RuleContext { present: true, ..Default::default() }), Access::Hidden, "kept in the file, not shown");
         assert_eq!(access(scale, &RuleContext { export_as_prop: true, ..Default::default() }), Access::Edit);
         assert_eq!(access(scale, &RuleContext { building_scale: true, ..Default::default() }), Access::Edit, "the game scales buildings");
     }
