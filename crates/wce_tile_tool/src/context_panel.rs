@@ -392,7 +392,15 @@ impl ContextUi {
 
     /// The rings and camera settings of the panel.
     fn rings(&self) -> Rings {
-        Rings { near: self.near, mid: self.mid, ground: self.ground, far: self.far, view_distance: self.view_distance, follow: self.follow }
+        Rings {
+            near: self.near,
+            mid: self.mid,
+            ground: self.ground,
+            far: self.far,
+            view_distance: self.view_distance,
+            follow: self.follow,
+            from_eye: false,
+        }
     }
 
     /// A new streamer on the scene: the layer (emptied), the sea, the open tile clipped to its cells and drawn on the map's LF.

@@ -256,7 +256,7 @@ const FAR_SETTLE: std::time::Duration = std::time::Duration::from_millis(500);
 /// bake's own set when the workers' is full (`BAKE_BUDGET`).
 const OPEN_AHEAD: usize = 128;
 
-/// The side of a campaign map's far material (the game's is 8192: `FarMap`).
+/// The side of a campaign map's far material: the game's on its GL build (`TERRAIN_SCENE_NODE::create_terrain_view_textures`; 8192 on D3D).
 pub const FAR_MAP_SIZE: u32 = 4096;
 
 thread_local! {

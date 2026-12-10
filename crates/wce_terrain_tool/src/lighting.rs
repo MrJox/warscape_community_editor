@@ -175,7 +175,7 @@ impl CampaignLighting {
             items.push((to_global, &self.files[f].1));
         }
 
-        if let Some(p) = wce_scene::campaign_lighting::blend_weighted(&items) {
+        if let Some(p) = wce_scene::campaign_lighting::blend_weighted(&items, e.game().map.campaign_weather_fold) {
             e.set_weather_params(&self.key, p);
         }
 

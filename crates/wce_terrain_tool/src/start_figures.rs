@@ -48,6 +48,9 @@ const CLOTH_RISE: f32 = 0.538;
 /// one point, this far west and south of the army's (world units, not turned with it) and this far over its feet, at this scale
 /// (the DLL's `ARMY_FLAG_SCALE`), unturned; each piece's instance there plus its pivot, as the renderer adds it.
 const BANNER_OFFSET: (f64, f64) = (-0.40, -0.11);
+
+/// An army's flag over its general's weapon bone (world units: the DLL's `ARMY_FLAG_Y_OFFSET`).
+const ARMY_FLAG_Y_OFFSET: f32 = 0.2;
 const BANNER_RISE: f32 = 0.80;
 const BANNER_SCALE: f32 = 0.65;
 
@@ -316,15 +319,25 @@ impl StartFigures {
             }
             let (fx, fz) = frame.from_map.apply(x, y);
             let y = if p.navy { ground(fx, fz).max(frame.sea_y()) } else { ground(fx, fz) };
+            let place = translation(Float3::new(fx as f32, y, fz as f32)) * rotation_y(p.facing);
             if !p.banner.is_empty() {
                 let (offset, rise, scale) = match (loaded.standard, p.navy) {
                     (false, _) => (BANNER_OFFSET, BANNER_RISE, BANNER_SCALE),
                     (true, false) => (BANNER_OFFSET, STANDARD_FOOT.0, 1.0),
                     (true, true) => ((0.0, 0.0), STANDARD_FOOT.1, 1.0),
                 };
-                let (bx, bz) = to_frame(p.world.0 + offset.0, p.world.1 + offset.1);
+                // Attila's army on land: its flag at the general's weapon bone as posed now, `ARMY_FLAG_Y_OFFSET` over it
+                // (`CHARACTER_RENDER_DETAILS::render_character`, `draw`); the capture's offset where the figure has no such bone.
+                let bone = (!loaded.standard && !p.navy)
+                    .then(|| p.figure.flag_point(time))
+                    .flatten()
+                    .map(|b| (place * wce_foundation::math::scaling(k)).transform_point(b));
+                let ((bx, bz), base) = match bone {
+                    Some(b) => ((f64::from(b.x), f64::from(b.z)), b.y + ARMY_FLAG_Y_OFFSET * k),
+                    None => (to_frame(p.world.0 + offset.0, p.world.1 + offset.1), y + rise * k),
+                };
                 for (j, (model, own)) in p.banner.iter().enumerate() {
-                    let mut world = translation(Float3::new(bx as f32, y + (rise + own) * k, bz as f32));
+                    let mut world = translation(Float3::new(bx as f32, base + own * k, bz as f32));
                     for row in 0..3 {
                         world.m[row][row] = k * scale;
                     }
@@ -332,7 +345,7 @@ impl StartFigures {
                     banners.push(((i, j), world, model.as_str(), p.figure.colours));
                 }
                 if let Some((cloth, strength, wind)) = &p.cloth {
-                    let mut world = translation(Float3::new(bx as f32, y + (rise + CLOTH_RISE) * k, bz as f32));
+                    let mut world = translation(Float3::new(bx as f32, base + CLOTH_RISE * k, bz as f32));
                     for row in 0..3 {
                         world.m[row][row] = k * scale;
                     }
@@ -348,7 +361,6 @@ impl StartFigures {
                     });
                 }
             }
-            let place = translation(Float3::new(fx as f32, y, fz as f32)) * rotation_y(p.facing);
             for figure in p.figure.instances(time, true) {
                 let mut world = place;
                 let s = k * figure.scale * if p.navy { loaded.ship_scale } else { 1.0 };

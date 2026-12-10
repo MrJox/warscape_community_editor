@@ -232,13 +232,10 @@ impl Renderer {
                 return;
             }
         }
-        // Rome 2's water planes (`waterplane.hlsl`) read their normal as (r, a, b) * 2 - 1, an RGB normal map with b up; its
-        // `sea/water_detail_normal.dds` is the other layout (DXT5nm: r 1, b 0, the normal in g and a), which tilted every normal and
-        // turned the sun's specular term (sun_colour unscaled) into a white glare over the lakes. The river's normal map has the layout.
-        // ASSUMPTION: which map the engine binds to RIGID_WATER_SHADER's `t_normal` was not traced (the plane's model names none).
-        let rome2 = self.game == super::game::RenderGame::Rome2;
-        let nt =
-            self.textures.get(if rivers || rome2 { "battleterrain/river/river_normal.dds" } else { "sea/water_detail_normal.dds" }, false);
+        // The water planes' `t_normal`: the model's second texture when it names one, else the river's normal map
+        // (`RIGID_WATER_MESH_V5::set_fx_mesh_parameters`; its constructor loads `BattleTerrain/river/river_normal`), an RGB normal map
+        // with b up as `waterplane.hlsl` reads it ((r, a, b) * 2 - 1). The models' own second texture is not bound yet (TODO: per draw).
+        let nt = self.textures.get("battleterrain/river/river_normal.dds", false);
         let f4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
         let layout = if rivers {
             let mut el = vec![element(c"POSITION", 0, f4, 0, 0, false), element(c"POSITION", 1, f4, 0, 16, false)];
@@ -339,7 +336,8 @@ impl Renderer {
             if let Some(sea) = scene.campaign_sea.as_ref().filter(|_| scene.campaign)
                 && let (Some(lvs), Some(lps)) = (self.shader(LAKE_VS), self.shader(LAKE_PS))
             {
-                self.cbs.set_f("OceanSharedConstants", "g_transparency_exponential_scale", &[super::ocean::CAMPAIGN_LAKE_TRANSPARENCY]);
+                let lake = self.tile_params("campaign").campaign_lake_transparency;
+                self.cbs.set_f("OceanSharedConstants", "g_transparency_exponential_scale", &[lake]);
                 self.upload();
                 self.bind(&lvs);
                 self.bind(&lps);

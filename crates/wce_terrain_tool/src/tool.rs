@@ -209,11 +209,15 @@ fn campaign_snow(e: &Editor, id: DocumentId, s: &Streamer, season: &str) -> Opti
     // (`snow_mask_wi`), stage n after it `snow_mask_<season><n>`. RenderDoc (the user's captures, 2026-11-18): the game's mask texture
     // (`s_mask_map`, R8G8 2032 x 1441) is `snow_mask_wi` exactly in a winter turn at stage 0, and empty on turn 1 in spring (Attila
     // ships no `snow_mask_sp`): the snowy peaks of its spring are the terrain's own textures. (Before: stage + 1, `snow_mask_sp1` on
-    // turn 1.) ASSUMPTION: a stage's missing mask falls back to the season's own.
+    // turn 1.) A stage's missing mask falls back to the stages below it, then the season's own
+    // (`TERRAIN_SCENE_NODE::set_current_season_index`).
     let stage = d.view_roads.as_ref().and_then(|r| r.climate_stage).unwrap_or(0);
     let files = e.files()?;
-    let own = format!("terrain/campaigns/{name}/snow_mask_{season}.dds");
-    let names = if stage == 0 { vec![own] } else { vec![format!("terrain/campaigns/{name}/snow_mask_{season}{stage}.dds"), own] };
+    let names: Vec<String> = (1..=stage)
+        .rev()
+        .map(|n| format!("terrain/campaigns/{name}/snow_mask_{season}{n}.dds"))
+        .chain([format!("terrain/campaigns/{name}/snow_mask_{season}.dds")])
+        .collect();
     let mask = names.into_iter().find(|m| files.exists(m))?;
     let pixel_scale = kit_roots(e)
         .iter()

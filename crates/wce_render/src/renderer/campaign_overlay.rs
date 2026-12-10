@@ -57,7 +57,7 @@ pub(crate) struct OverlayGpu {
     pub view_proj: Option<Float4x4>,
 
     /// The lines' buffers (for `CampaignLines::id`): vertices, indices, each line's (first index, count).
-    lines: Option<(u64, Option<ID3D11Buffer>, Option<ID3D11Buffer>, Vec<(u32, u32)>)>,
+    lines: Option<((u64, u32), Option<ID3D11Buffer>, Option<ID3D11Buffer>, Vec<(u32, u32)>)>,
 }
 
 impl Renderer {
@@ -246,6 +246,27 @@ impl Renderer {
     /// TEXCOORD1 (t, uv offset, uv scale, +-half width: + the v = 1 side). RenderDoc, camp_attila: Back culling (here none: either
     /// winding), the overlay's blend, no depth.
     fn draw_overlay_lines(&mut self, scene: &RenderScene) {
+        self.draw_overlay_lines_at(scene);
+    }
+
+    /// The width (game units) of the ground plane at height `y` (scene) between the screen's left and right edges at its middle row, from
+    /// the main camera; very large when a ray misses it.
+    fn ground_width(&self, y: f32) -> f32 {
+        let Some((view, proj, ..)) = self.camera.last else { return f32::MAX };
+        let inv = wce_foundation::math::inverse(&(proj * view));
+        let at = |x: f32| -> Option<Float3> {
+            let p = |z: f32| inv.transform_point(Float3::new(x, 0.0, z));
+            let (a, b) = (p(0.0), p(1.0));
+            let t = (y - a.y) / (b.y - a.y);
+            (b.y != a.y && t > 0.0).then(|| a + (b - a) * t)
+        };
+        match (at(-1.0), at(1.0)) {
+            (Some(l), Some(r)) => wce_foundation::math::length(r - l) * self.camera.units,
+            _ => f32::MAX,
+        }
+    }
+
+    fn draw_overlay_lines_at(&mut self, scene: &RenderScene) {
         let Some(lines) = scene.campaign_lines.clone() else { return };
         let (Some(vs), Some(ps)) = (self.shader(BORDER_VS), self.shader(BORDER_PS)) else { return };
         let f4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
@@ -255,7 +276,12 @@ impl Renderer {
             element(c"TEXCOORD", 1, f4, 0, 32, false),
         ];
         let Some(layout) = self.layout(&vs, "campaign_border", &el) else { return };
-        if self.overlay.lines.as_ref().is_none_or(|l| l.0 != lines.id) {
+        // The external borders narrow as the camera comes close: their width times clamp((W - 22) / 22, 0.75, 1), W the width of the
+        // ground (y = 0, the sea's level) between the screen's left and right edges at its middle row (`BORDERS_RENDER_DATA::draw`,
+        // `EMPIRECAMPAIGN::frustum_width`), in steps of a hundredth.
+        let narrow = (((self.ground_width(scene.sea_level) - 22.0) / 22.0).clamp(0.75, 1.0) * 100.0).round() / 100.0;
+        let key = (lines.id, narrow.to_bits());
+        if self.overlay.lines.as_ref().is_none_or(|l| l.0 != key) {
             let mut verts: Vec<f32> = vec![];
             let mut idx: Vec<u32> = vec![];
             let mut ranges = vec![];
@@ -268,7 +294,8 @@ impl Renderer {
                     let last = k + 1 == n && line.close_end;
                     let ts = c.ts.iter().copied().chain(last.then_some(1.0));
                     for t in ts {
-                        for side in [-line.half_width, line.half_width] {
+                        let half = if line.narrows { line.half_width * narrow } else { line.half_width };
+                        for side in [-half, half] {
                             verts.extend([c.cp[0][0], c.cp[0][1], c.cp[1][0], c.cp[1][1], c.cp[2][0], c.cp[2][1], c.cp[3][0], c.cp[3][1]]);
                             verts.extend([t, c.uv[0], c.uv[1], side]);
                         }
@@ -288,7 +315,7 @@ impl Renderer {
             let vb =
                 (!verts.is_empty()).then(|| immutable_buffer(&self.dev, bytemuck::cast_slice(&verts), D3D11_BIND_VERTEX_BUFFER)).flatten();
             let ib = (!idx.is_empty()).then(|| immutable_buffer(&self.dev, bytemuck::cast_slice(&idx), D3D11_BIND_INDEX_BUFFER)).flatten();
-            self.overlay.lines = Some((lines.id, vb, ib, ranges));
+            self.overlay.lines = Some((key, vb, ib, ranges));
         }
 
         let Some((_, Some(vb), Some(ib), ranges)) = self.overlay.lines.clone() else { return };

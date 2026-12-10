@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use wce_foundation::math::{Float3, Float4x4, length};
+use wce_foundation::math::{Float3, Float4x4, dot, length};
 use wce_foundation::wce_prof;
 use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, EntityId, FactionColours};
 
@@ -98,6 +98,9 @@ struct ModelEntry {
 
     /// The engine's model type (`GpuModel::material`) for the quality options' LOD switching.
     material: u16,
+
+    /// A campaign map's vegetation (every mesh `MeshKind::CampaignVegetation`): whether a grass model ([`CampaignTrees`]).
+    campaign_vegetation: Option<bool>,
 }
 
 /// A batch: a mesh of a model at one LOD (0 is the model's own meshes).
@@ -153,6 +156,62 @@ pub struct View {
 
     /// Skip the map context's items (`mark_context`).
     pub no_context: bool,
+
+    /// A campaign map's view: its vegetation's LODs and far cut as the engine's ([`CampaignTrees`]).
+    pub campaign_trees: Option<CampaignTrees>,
+}
+
+/// How a campaign map's vegetation (`MeshKind::CampaignVegetation` models) is chosen, as the engine's: the distance is the depth along
+/// the view, `max(0, (p - eye) . forward)`, times `(1 - tree_lod_scaler) q / 4 + tree_lod_scaler` (`tree_lod_scaler` 1.35, q the trees
+/// quality 0 .. 3; `RIGID_SCENE_NODE_V2::add_campaign_vegetation_instance`); a tree's LODs switch at `campaign_tree_lod0..3_distance`
+/// (30, 60, 90, 120) times the quality's scalar (0.25 .. 1), its last at 10 000 (`campaign_tree_always_draw_last_lod`); a grass model
+/// (its path names grass) has one, to 60 (`RIGID_NODE_ENTRY_V2::adjust_for_quality`); none past either is drawn. Nothing wholly behind
+/// the plane `clipping_plane_distance` (120) ahead of the eye is drawn (`CAMPAIGN_VIEW::distance_clipping_plane`, per node of the map's
+/// quadtree in the game: here per item).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CampaignTrees {
+    /// The camera's forward direction (scene).
+    pub forward: Float3,
+
+    /// Campaign world units per scene unit.
+    pub units: f32,
+
+    /// `gfx_tree_quality` (0 .. 3).
+    pub quality: i32,
+}
+
+const CAMPAIGN_TREE_LOD: [f32; 4] = [30.0, 60.0, 90.0, 120.0];
+const CAMPAIGN_TREE_LAST_LOD: f32 = 10_000.0;
+const CAMPAIGN_GRASS_LOD: f32 = 60.0;
+const CAMPAIGN_TREE_LOD_SCALER: f32 = 1.35;
+const CAMPAIGN_CLIPPING_PLANE: f32 = 120.0;
+
+impl CampaignTrees {
+    /// The LOD of a campaign vegetation model with `lods` levels (`grass`: a grass model) for an item at `centre` with `radius` (scene),
+    /// seen from `eye`; none: not drawn.
+    fn lod(&self, eye: Float3, centre: Float3, radius: f32, lods: usize, grass: bool) -> Option<usize> {
+        let ahead = dot(centre - eye, self.forward) * self.units;
+        if ahead - radius * self.units > CAMPAIGN_CLIPPING_PLANE {
+            return None;
+        }
+
+        let q = self.quality.clamp(0, 3);
+        let d = ahead.max(0.0) * ((1.0 - CAMPAIGN_TREE_LOD_SCALER) * q as f32 * 0.25 + CAMPAIGN_TREE_LOD_SCALER);
+        if grass {
+            return (d < CAMPAIGN_GRASS_LOD).then_some(0);
+        }
+
+        let scalar = (q + 1) as f32 * 0.25;
+        let last = lods.max(1) - 1;
+        (0..=last).find(|&l| {
+            let reach = if l == last {
+                CAMPAIGN_TREE_LAST_LOD
+            } else {
+                CAMPAIGN_TREE_LOD.get(l).copied().unwrap_or(CAMPAIGN_TREE_LAST_LOD) * scalar
+            };
+            d < reach
+        })
+    }
 }
 
 /// The quality options' LOD rules in battle (docs/re/graphics_options.md).
@@ -233,6 +292,7 @@ impl Default for View {
             max_distance: 0.0,
             quality: LodQuality::default(),
             no_context: false,
+            campaign_trees: None,
         }
     }
 }
@@ -392,7 +452,13 @@ impl DrawSet {
             lod_first: vec![],
             lod_batch: vec![],
             material: m.material,
+            campaign_vegetation: None,
         };
+        let vegetation =
+            std::iter::once(&m.meshes).chain(m.lods.iter().map(|l| &l.meshes)).flatten().all(|g| g.kind == MeshKind::CampaignVegetation);
+        if vegetation && !m.meshes.is_empty() {
+            me.campaign_vegetation = Some(m.path.to_lowercase().contains("grass"));
+        }
 
         let lods = std::iter::once((&m.meshes, m.distance)).chain(m.lods.iter().map(|l| (&l.meshes, l.distance)));
         for (lod, (meshes, distance)) in lods.enumerate() {
@@ -672,7 +738,11 @@ impl DrawSet {
 
         let me = &self.models[self.model[i] as usize];
         let mut lod = 0usize;
-        if f & LOD != 0 {
+        if let (Some(grass), Some(ct)) = (me.campaign_vegetation, v.campaign_trees) {
+            let lods = me.lod_first.len() - 1;
+            let Some(l) = ct.lod(v.eye, Float3::new(s[0], s[1], s[2]), s[3], lods, grass) else { return };
+            lod = l;
+        } else if f & LOD != 0 {
             let (dx, dy, dz) = (s[0] - v.eye.x, s[1] - v.eye.y, s[2] - v.eye.z);
             let dist = (dx * dx + dy * dy + dz * dz).sqrt();
             if s[3] < dist * v.min_ratio || s[3] < v.min_radius {

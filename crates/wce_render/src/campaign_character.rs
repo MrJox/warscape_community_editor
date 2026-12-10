@@ -194,8 +194,8 @@ impl CampaignCatalog {
             c.uniforms.entry(r[0].to_lowercase()).or_insert_with(|| r[1].to_lowercase());
         }
         // The colours the game gives a faction's campaign models (`rigid_faction_colours`, Attila's capture A and Thrones' V2): its
-        // `faction_uniform_colours` (primary, secondary, tertiary) and its `faction_banners` primary; `factions`' own colours where a
-        // faction has no row (Thrones' `factions` give Gwined a black secondary and uniform, the game's are red and green).
+        // `faction_uniform_colours` (primary, secondary, tertiary) and its `faction_banners` primary, never `factions`' own (Thrones'
+        // give Gwined a black secondary and uniform, the game's are red and green).
         let uniforms: HashMap<String, [String; 3]> = rows(
             files,
             schema,
@@ -224,9 +224,12 @@ impl CampaignCatalog {
             &["key", "primary_colour_hex", "secondary_colour_hex", "uniform_colour_hex", "skin", "subculture"],
         ) {
             c.subcultures.entry(r[0].clone()).or_insert_with(|| r[5].clone());
-            let [a, b, u] = uniforms.get(&r[0]).cloned().unwrap_or_else(|| [r[1].clone(), r[2].clone(), r[3].clone()]);
-            let banner = banners.get(&r[0]).unwrap_or(&r[1]);
-            c.colours.entry(r[0].clone()).or_insert([hex_colour(&a), hex_colour(&b), hex_colour(&u), hex_colour(banner)]);
+            // Both rows or none: a faction without them has no colour group and draws white (`FACTION_COLOUR_GROUP_MANAGER`).
+            let colours = match (uniforms.get(&r[0]), banners.get(&r[0])) {
+                (Some([a, b, u]), Some(banner)) => [hex_colour(a), hex_colour(b), hex_colour(u), hex_colour(banner)],
+                _ => [hex_colour("FFFFFF"); 4],
+            };
+            c.colours.entry(r[0].clone()).or_insert(colours);
             c.skins.entry(r[0].clone()).or_insert_with(|| r[4].to_lowercase());
         }
         for r in rows(files, schema, "military_force_legacy_emblems", &["key", "banner_decorator"]) {
@@ -430,10 +433,19 @@ pub struct CampaignFigure {
     phase: f32,
 }
 
+/// The weapon bone the army's flag stands at (`battle_skeletons.weapon1_node`).
+pub const WEAPON_1_NODE: &str = "bn_weapon_01";
+
 impl CampaignFigure {
     /// What the scene draws at `t` (seconds), in the model's units (metres).
     pub fn instances(&self, t: f32, casts_shadow: bool) -> Vec<UnitInstance> {
         self.figure.instances(t + self.phase, 1.0, self.colours, casts_shadow)
+    }
+
+    /// Where its army's flag stands at `t` (model space): its weapon bone's point (`battle_skeletons.weapon1_node`, `bn_weapon_01` in
+    /// every Attila skeleton; `CHARACTER_RENDER_DETAILS::render_character`).
+    pub fn flag_point(&self, t: f32) -> Option<wce_foundation::math::Float3> {
+        self.figure.bone_point(WEAPON_1_NODE, t + self.phase)
     }
 
     /// Its models, for waiting on them.

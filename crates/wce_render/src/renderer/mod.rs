@@ -55,6 +55,7 @@ mod targets;
 mod terrain;
 mod terrain_custom;
 mod terrain_rome2;
+mod tile_params;
 mod water;
 
 pub(crate) use draws::SceneDraws;
@@ -1064,6 +1065,9 @@ pub struct Renderer {
     pub(crate) skinned: skinned::SkinnedDraws,
     pub(crate) ropes: ropes::RopeDraws,
     pub(crate) vertex_cloths: cloth_flags::ClothDraws,
+
+    /// The tile databases' render parameters, per kind (`tile_params`).
+    pub(crate) tile_params: HashMap<&'static str, tile_params::TileParams>,
     pub(crate) camera: CameraState,
     pub(crate) clock: FrameClock,
     pub(crate) draw_stats: DrawStats,
@@ -1280,6 +1284,7 @@ impl Renderer {
             skinned: skinned::SkinnedDraws::default(),
             ropes: ropes::RopeDraws::default(),
             vertex_cloths: cloth_flags::ClothDraws::default(),
+            tile_params: HashMap::new(),
             camera: CameraState::default(),
             clock: FrameClock::default(),
             draw_stats: DrawStats::default(),
@@ -1812,9 +1817,10 @@ impl Renderer {
         let def = self.particles.effect().definition.clone();
         // The wind's angle runs from +x towards +z: the scene's turn takes it the other way round.
         let degrees = self.wind_direction_degrees(env) - self.world_yaw;
-        self.wind.update(Some(&def), degrees, time_s, self.clock.dt);
+        // A campaign map has no weather node: its effects' wind is the engine's fallback, 0.1 x `VFX_WIND_SCALE_FACTOR` along x, and the
+        // variance's size that wind's (`VFX_SCENE_NODE::get_wind`, `calculate_wind_direction`).
+        self.wind.update(if campaign { None } else { Some(&def) }, degrees, time_s, self.clock.dt);
         if campaign {
-            self.wind.vfx_velocity = Float3::new(2.0, 0.0, 0.0);
             self.wind.smoothed = wce_foundation::math::Float2 { x: 0.0, y: 0.0 };
             self.wind.direction = wce_foundation::math::Float2 { x: 0.0, y: 0.0 };
         }
@@ -1847,6 +1853,7 @@ impl Renderer {
         if self.cut {
             // The last frame's depth range belongs to the other view; the cascades take the quality row's until this frame's is read.
             self.depth_range.valid = false;
+            (self.depth_range.applied, self.depth_range.tracked) = (None, None);
         }
 
         self.grass.season.clone_from(&scene.vegetation_season);

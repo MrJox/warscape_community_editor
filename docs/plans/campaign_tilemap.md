@@ -148,13 +148,13 @@ Environment and performance:
 - **The forests to 240 world units around the target:** their GPU cost not measured (wants an idle window: `perf` at captures A and F
   against `TREE_REACH` 0). The whole circle (2026-11-23; it was the half ahead, by the view's eighth): the same steady frame at TDD's
   views A and B, 96 000 draw items against 76 000, and no rebuild as the camera turns.
-- **The far ground's colour** varying between runs (olive or pink where no tile data; parked 2026-11-07).
-- **`enviro_vfx_lake_fog`** draws a cloud over Rauros where the game's T1 frame has none (a visibility rule not traced).
-- **Not traced:** where the engine names the campaign cliff texture (fn 0x117ca6f0); the storm clouds' VFX wind source; why the lowest
-  of overlapping lake-mesh triangles is the ground (ASSUMPTION); the cascades' near end at T1 (3.64 against 3.13).
+- Settled by docs/plans/campaign_render_pass.md (2026-12-10): the far ground's colour (clear where no tile draws), the lake fog over
+  Rauros (the placed effects' rule), the cliff texture's name, the storm clouds' wind, the cascades' near end (the splits' refresh).
+- **Not traced:** why the highest of overlapping lake-mesh triangles is the ground (the editor's reconstruction: the engine draws the
+  mesh itself, no height grid).
 - **Seen, not fixed:** the road a little wider than the game's (C); faint cell lines in the shallow water up close (A); a model at
-  +2.8 m over A's bay; `gfx view albedo` black in an offscreen campaign capture; the far bake made at 4096 a side (DEVIATION: the
-  game's 8192); edited LF normals made from the heights (DEVIATION); 94 of 135 of V1's shaders named (the Thrones fxc set).
+  +2.8 m over A's bay; `gfx view albedo` black in an offscreen campaign capture; the far bake made at 4096 a side (the game's GL build's size;
+  its D3D build's 8192); edited LF normals made from the heights (DEVIATION); 94 of 135 of V1's shaders named (the Thrones fxc set).
 
 ## Progress
 
@@ -191,8 +191,8 @@ As built 2026-11-19 to 2026-11-21 (the step-by-step detail is in the git history
   and the alpha-tested casters as the game's (docs/re/renderer.md, "The campaign map", "Shadows"): F's splits within 0.2 %.
 - **Samplers:** the overlay's lines, the rivers' `s_lf_colour` and `shroud_cloud.dds` as the game's (docs/re/renderer.md, "The campaign
   map", "The ground's inputs").
-- **Lakes and custom tiles:** `terrain_heights::mesh_heights` (`wce_tile_io`) takes every mesh triangle and the lowest where they
-  overlap (Rauros within 1 - 2 m); `decompile::mesh_filled` no longer sinks a height map's missing blocks to the map's minimum; Snowdon's
+- **Lakes and custom tiles:** `terrain_heights::mesh_heights` (`wce_tile_io`) takes every mesh triangle and the highest where they
+  overlap (fan triangles longer than 512 left out) (Rauros within 1 - 2 m); `decompile::mesh_filled` no longer sinks a height map's missing blocks to the map's minimum; Snowdon's
   plateau the highest of the mesh's long fans.
 - **Climates:** the map's climate names extend from the packs' database (TDD's `wasteland`, `mordor_a`); `Frame::offer_plain` takes
   the offering grass tile's texture groups for the plain material.

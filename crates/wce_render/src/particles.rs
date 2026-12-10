@@ -552,17 +552,17 @@ fn game_rand(state: &mut u32) -> f32 {
     (*state >> 16) as f32 * 1.525_902_2e-5
 }
 
-/// A campaign map's placed effect plays within this many units of the eye and in view: its position within this many times the screen's
-/// half size from the centre, in front of the camera (RenderDoc, five campaign captures: every effect playing within 80 of the eye and
-/// in view, the farthest 79.3 / 75.6 / 80.8, those in view from 83 out stopped, those behind stopped, whatever their CullDistances; the
-/// game's per-frame test not traced: ASSUMPTION per effect, the game's is likely per node of its spatial tree). A stopped effect stops
-/// emitting and its particles live on. The effects rigids start keep playing.
+/// A campaign map's placed effect plays while its point is within this many units of the eye across the ground (x, z: the vertical
+/// left out) and its node of the map's spatial tree is in view (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`, `render_vfx_far_distance`;
+/// the shroud's seen test as well, the editor's view all seen). The tree's nodes (depth 7) are taken as the point within this many
+/// times the screen's half size (RenderDoc, five campaign captures: those in view from 83 out stopped, those behind stopped). A stopped
+/// effect stops emitting and its particles live on. The effects rigids start keep playing.
 pub const CAMPAIGN_EFFECT_REACH: f32 = 80.0;
 const CAMPAIGN_EFFECT_SCREEN: f32 = 1.15;
 
 /// Whether a campaign map's placed effect at `p` (game units, from the render origin) plays: in view and within reach of the eye.
 fn campaign_effect_plays(view_proj: &Float4x4, eye: Float3, p: Float3) -> bool {
-    if length(p - eye) > CAMPAIGN_EFFECT_REACH {
+    if (p.x - eye.x).hypot(p.z - eye.z) >= CAMPAIGN_EFFECT_REACH {
         return false;
     }
 

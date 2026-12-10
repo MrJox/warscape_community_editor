@@ -37,12 +37,16 @@ pub struct Rings {
 
     /// The rings follow the camera (else they stay around the frame's open tile).
     pub follow: bool,
+
+    /// Following, they are around the camera's eye (a campaign map's: the game adds a tile's blend where its box meets the square of
+    /// `terrain_far_blend_end` around the eye, `begin_calculate_visible_tiles`), else around what it looks at.
+    pub from_eye: bool,
 }
 
 impl Default for Rings {
     /// A battle map's.
     fn default() -> Self {
-        Self { near: 8, mid: 24, ground: 24, far: 64, view_distance: GAME_FAR_PLANE, follow: true }
+        Self { near: 8, mid: 24, ground: 24, far: 64, view_distance: GAME_FAR_PLANE, follow: true, from_eye: false }
     }
 }
 
@@ -54,7 +58,15 @@ impl Rings {
     #[must_use]
     pub fn campaign(cells_per_unit: f64) -> Self {
         let cells = |units: f64| (units * cells_per_unit).ceil().max(1.0) as i32;
-        Self { near: cells(9.0), mid: cells(37.0), ground: cells(37.0), far: cells(128.0), view_distance: GAME_FAR_PLANE, follow: true }
+        Self {
+            near: cells(9.0),
+            mid: cells(37.0),
+            ground: cells(37.0),
+            far: cells(128.0),
+            view_distance: GAME_FAR_PLANE,
+            follow: true,
+            from_eye: true,
+        }
     }
 }
 
@@ -221,21 +233,22 @@ impl MapView {
         e.scene.sea_level = s.frame().bias_y();
         log::info(format!("map context: {}", s.frame().lf_note()));
         self.streamer = Some(s);
-        let at = self.focus(e, rings.follow).unwrap_or_default();
+        let at = self.focus(e, rings).unwrap_or_default();
         let frame = self.streamer.as_ref().expect("set").frame().clone();
         let sea =
             add_range(&mut e.scene, self.layer, id, std::iter::once(frame.sea(at, self.sea_reach(rings))).chain(extra(&frame)).collect());
         (self.sea, self.sea_at) = (Some(sea.start), at);
     }
 
-    /// The focus of the rings: what the camera looks at (the orbit's target, the fly camera's eye), or the frame's open tile.
-    pub fn focus(&self, e: &Editor, follow: bool) -> Option<(f64, f64)> {
+    /// The focus of the rings: what the camera looks at (the orbit's target, the fly camera's eye) or its eye (`Rings::from_eye`), or the
+    /// frame's open tile.
+    pub fn focus(&self, e: &Editor, rings: &Rings) -> Option<(f64, f64)> {
         let s = self.streamer.as_ref()?;
-        if !follow {
+        if !rings.follow {
             return Some(s.open_centre());
         }
 
-        let p = e.viewport.pivot();
+        let p = if rings.from_eye { e.viewport.camera().eye } else { e.viewport.pivot() };
         Some((f64::from(p.x), f64::from(p.z)))
     }
 
@@ -341,7 +354,7 @@ impl MapView {
             e.viewport.set_campaign_lens(e.scene.campaign, e.scene.game_units, fov);
             self.lens_of = Some(lens);
         }
-        let Some(focus) = self.focus(e, r.follow) else { return false };
+        let Some(focus) = self.focus(e, r) else { return false };
         let widened = self.follow_view(e, focus, r);
         let reach = self.sea_reach(r);
         let Some(s) = self.streamer.as_mut() else { return false };
@@ -362,7 +375,7 @@ impl MapView {
 
     /// Waits for every chunk around the focus and puts them on the scene (scripts).
     pub fn settle(&mut self, e: &mut Editor, r: &Rings) {
-        let Some(focus) = self.focus(e, r.follow) else { return };
+        let Some(focus) = self.focus(e, r) else { return };
         self.follow_view(e, focus, r);
         let Some(s) = self.streamer.as_mut() else { return };
         let changes = s.run_to_idle(focus);

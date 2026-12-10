@@ -168,6 +168,7 @@ fn scene_lines(o: &CampaignOverlay, map: &str, id: u64) -> CampaignLines {
             fades: [0.0, 0.0],
             curves: curves(&s.curves),
             close_end: true,
+            narrows: false,
         })
         .collect();
     lines.extend(o.borders.iter().map(|b| OverlayLine {
@@ -178,6 +179,7 @@ fn scene_lines(o: &CampaignOverlay, map: &str, id: u64) -> CampaignLines {
         fades: [BORDER_FADE, BORDER_FADE],
         curves: curves(&b.curves),
         close_end: true,
+        narrows: !b.internal,
     }));
     CampaignLines { id, lines }
 }

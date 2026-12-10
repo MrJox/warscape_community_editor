@@ -49,6 +49,13 @@ const R2_SHADOWS_PREFIX: &str = "dx11_enable_shadows_shadows_hardware_gather_5_0
 /// Rome 2's campaign sea's normal map (`s_normal`; RenderDoc, Rome 2's campaign capture A).
 const R2_CAMPAIGN_SEA_NORMAL: &str = "terrain/textures/common/campaign_water_lf_normal.dds";
 
+/// The campaign sea's surfaces and detail normals (`TERRAIN_SCENE_NODE::register_needed`; `SEA_DISPLAY` not a battle's loads the
+/// campaign detail normals), for the sea and the lakes alike (`TERRAIN_SCENE_NODE::set_shader_constants`).
+const CAMPAIGN_SEA_SURFACE: &str = "sea/campaign_sea";
+const CAMPAIGN_SWELL_SURFACE: &str = "wind_level_4_swell";
+const CAMPAIGN_DETAIL_NORMAL: &str = "sea/campaign_water_detail_normal.dds";
+const BATTLE_DETAIL_NORMAL: &str = "sea/water_detail_normal.dds";
+
 /// The sea's pixel shader at a gfx_water_quality level (`sm_4_0`; Rome 2's `sm_3_0`).
 fn ocean_ps(quality: i32, rome2: bool) -> String {
     format!("dx11_sm_{}_0_ocean.hlsl_ps_ps30_main_{}_water_quality", if rome2 { 3 } else { 4 }, super::water::water_level(quality))
@@ -77,9 +84,6 @@ const SEA_BED_RANGE: [f32; 2] = [-20.0, 25.0];
 /// How far (game units) the render origin may be from the battle's centre for the sea to be drawn around the centre.
 const OCEAN_ORIGIN_REACH: f32 = 8192.0;
 const TRANSPARENCY_EXPONENTIAL_SCALE: f32 = 4.0;
-
-/// A campaign map's lakes' `g_transparency_exponential_scale` (RenderDoc, camp_attila 2026-11-16: the instanced lake quads 30, the sea 35).
-pub(crate) const CAMPAIGN_LAKE_TRANSPARENCY: f32 = 30.0;
 
 /// The sea quadtree: its leaves are `CHUNK_CELLS` cells a side; a node is split while the camera is nearer than `SPLIT_DISTANCE`
 /// times its size (game units), down to `MIN_CHUNK` (0.5 m cells). The planes are laid out in `CHUNK_SIZE` squares first.
@@ -386,9 +390,13 @@ impl Renderer {
         winds.into_iter().find(|w| w.key == wind).map(|w| w.sea_surface).filter(|s| !s.is_empty())
     }
 
-    /// The sea of the settings' wind: the table rows, the two surfaces, their textures and the whitecaps (once per wind).
-    fn ocean_sea_state(&mut self) {
-        let key = self.settings.sea_state.clone();
+    /// The sea of the settings' wind: the table rows, the two surfaces, their textures and the whitecaps (once per wind). A campaign
+    /// map's sea has its own surfaces whatever the weather (`TERRAIN_SCENE_NODE::register_needed`: `sea/campaign_sea` and
+    /// `wind_level_4_swell`), when the packs have them; the row stays the wind's (the campaign's own values are set at the draw).
+    fn ocean_sea_state(&mut self, campaign: bool) {
+        let campaign = campaign && self.files.exists(CAMPAIGN_SEA_SURFACE);
+        let wind = self.settings.sea_state.clone();
+        let key = if campaign { format!("{wind} (campaign)") } else { wind.clone() };
         if self.water.ocean.sea_state.as_deref() == Some(key.as_str()) {
             return;
         }
@@ -400,14 +408,17 @@ impl Renderer {
         let read = |path: &str| files.read(path).map_err(|e| format!("{path}: {e}"));
         let load = || -> Result<(SeaRow, SeaSurface, SeaSurface), String> {
             let winds = parse_wind_levels(&read("db/wind_levels_tables/wind_levels")?).ok_or("wind_levels_tables: not read")?;
-            let wind = winds.iter().find(|w| w.key == key).ok_or_else(|| format!("no wind level '{key}'"))?;
+            let wind = winds.iter().find(|w| w.key == wind).ok_or_else(|| format!("no wind level '{wind}'"))?;
             let rows = parse_sea_surfaces(&read("db/sea_surfaces_tables/sea_surfaces")?).ok_or("sea_surfaces_tables: not read")?;
             let row =
                 rows.into_iter().find(|r| r.key == wind.sea_surface).ok_or_else(|| format!("no sea surface '{}'", wind.sea_surface))?;
-            let sea =
-                SeaSurface::parse(&read(&format!("{}_sea", row.key))?).ok_or_else(|| format!("{}_sea: not a sea surface", row.key))?;
-            let swell =
-                SeaSurface::parse(&read(&format!("{}_swell", row.key))?).ok_or_else(|| format!("{}_swell: not a sea surface", row.key))?;
+            let (sea, swell) = if campaign {
+                (CAMPAIGN_SEA_SURFACE.to_owned(), CAMPAIGN_SWELL_SURFACE.to_owned())
+            } else {
+                (format!("{}_sea", row.key), format!("{}_swell", row.key))
+            };
+            let sea = SeaSurface::parse(&read(&sea)?).ok_or_else(|| format!("{sea}: not a sea surface"))?;
+            let swell = SeaSurface::parse(&read(&swell)?).ok_or_else(|| format!("{swell}: not a sea surface"))?;
             Ok((row, sea, swell))
         };
 
@@ -606,7 +617,9 @@ impl Renderer {
     /// A campaign lake's pixel shader inputs (`waterplane.hlsl` ps30_campaign_lake: the campaign sea's less the overlay), as the sea's.
     pub(crate) fn bind_campaign_lake_inputs(&self, ps: &GameShader, colour_map: &str) {
         let srv = |t: Option<crate::model_cache::SharedTexture>| t.and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
-        let detail = srv(self.textures.get("sea/water_detail_normal.dds", false)).or_else(|| self.res.black_srv.clone());
+        let detail = srv(self.textures.get(CAMPAIGN_DETAIL_NORMAL, false))
+            .or_else(|| srv(self.textures.get(BATTLE_DETAIL_NORMAL, false)))
+            .or_else(|| self.res.black_srv.clone());
         let colour = srv(self.textures.get(colour_map, false)).or_else(|| self.res.white_srv.clone());
         let o = &self.water.ocean;
         let (sea_srv, swell_srv) =
@@ -691,7 +704,7 @@ impl Renderer {
             self.ocean_sea_bed(scene);
         }
         self.ocean_neutral();
-        self.ocean_sea_state();
+        self.ocean_sea_state(campaign.is_some());
 
         // The planes' chunk layouts, made again when a plane's version (or the sea's origin) moves on.
         let o = self.ocean_origin(scene);
@@ -849,6 +862,7 @@ impl Renderer {
             ..Default::default()
         });
 
+        let tile = self.tile_params("campaign");
         let (sea_uv, swell_uv, heights) = self.water.ocean.sea.as_ref().map_or((1.0 / 70.0, 1.0 / 800.0, [0.0, 0.0]), |s| {
             (1.0 / s.sea.patch, 1.0 / s.swell.patch, [s.sea.height_min, s.sea.height_max - s.sea.height_min])
         });
@@ -905,14 +919,15 @@ impl Renderer {
             cbs.set_m("waterplane_VS", "g_overlay_view_projection", ovp.data());
             cbs.set_f("campaign_CB", "g_wp_world_size", &[c.size[0] * u, c.size[1] * u]);
             // The game's campaign values (RenderDoc, camp_attila 2026-11-16, the sea draw; the campaign world's units): the surfaces'
-            // repeats, the refraction, the transparency (35; the lakes 30, `CAMPAIGN_LAKE_TRANSPARENCY`), the sea info.
+            // repeats, the refraction, the transparency and the surfaces' repeats from the tile database (`tile_params`: 35, the lakes 30, 0.1), the sea info.
             cbs.set_f("campaign_CB", "g_wp_normal_scales", &[15.0, 15.0, 2.0, 2.0]);
             cbs.set_f("campaign_CB", "g_refraction_offset", &[-0.2]);
             cbs.set_f("campaign_CB", "g_refraction_scale", &[4.1]);
-            cbs.set_f("campaign_ocean_cb", "g_sea_uv_scale", &[0.1]);
-            cbs.set_f("campaign_ocean_cb", "g_swell_uv_scale", &[0.1]);
-            cbs.set_f("OceanSharedConstants", "g_transparency_exponential_scale", &[35.0]);
-            cbs.set_f("OceanSharedConstants", "g_ps_sea_info", &[0.0, 0.0, -3.482, 6.983]);
+            cbs.set_f("campaign_ocean_cb", "g_sea_uv_scale", &[tile.campaign_sea_uv_scale]);
+            cbs.set_f("campaign_ocean_cb", "g_swell_uv_scale", &[tile.campaign_sea_uv_scale]);
+            cbs.set_f("OceanSharedConstants", "g_transparency_exponential_scale", &[tile.campaign_sea_transparency]);
+            // A 1 x 1 sea bed (0, 0), the surfaces' extents (capture A's -3.482, 6.983: `sea/campaign_sea`'s).
+            cbs.set_f("OceanSharedConstants", "g_ps_sea_info", &[0.0, 0.0, heights[0], heights[1]]);
             cbs.set_f("shroud_PS", "g_shroud_enabled", &[if self.shroud.fog_on { 1.0 } else { 0.0 }]);
             // Rome 2's cloud shade over the sea: uv = world (x, z) * 0.01 + the moving offset (the capture's (0.555, 0.886, 0.01,
             // 0.998); the w no shader reads).
@@ -938,7 +953,10 @@ impl Renderer {
         self.bind(&ps);
 
         let srv = |t: Option<crate::model_cache::SharedTexture>| t.and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
-        let detail = srv(self.textures.get("sea/water_detail_normal.dds", false)).or_else(|| self.res.black_srv.clone());
+        let detail_file = if campaign.is_some() { CAMPAIGN_DETAIL_NORMAL } else { BATTLE_DETAIL_NORMAL };
+        let detail = srv(self.textures.get(detail_file, false))
+            .or_else(|| srv(self.textures.get(BATTLE_DETAIL_NORMAL, false)))
+            .or_else(|| self.res.black_srv.clone());
         let foam = srv(self.textures.get("sea/combined_foam.dds", false)).or_else(|| self.res.black_srv.clone());
         let ctx = &self.ctx;
         let o = &self.water.ocean;
