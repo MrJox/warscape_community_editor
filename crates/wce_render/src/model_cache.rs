@@ -146,7 +146,7 @@ pub enum MeshKind {
     /// towards (0.03, 0.025, 0.02), dulls the specular and bends the normal.
     Dirtmap,
 
-    /// ShipAmbientmap (many buildings, despite the name): rigidambientmapmesh, rigidstandard with the diffuse multiplied by a baked ambient
+    /// StandardAmbient (many buildings): rigidambientmapmesh, rigidstandard with the diffuse multiplied by a baked ambient
     /// occlusion map (`s_ambient_map`) at the second uv.
     AmbientMap,
 
@@ -971,7 +971,7 @@ fn model_top(model: &RigidModel) -> Option<ModelTop> {
                 | MaterialType::TiledDirtmap
                 | MaterialType::TerrainBlend
                 | MaterialType::Dirtmap
-                | MaterialType::ShipAmbientmap
+                | MaterialType::StandardAmbient
                 | MaterialType::Weighted
         );
         if !solid {
@@ -1044,7 +1044,7 @@ impl ModelInner {
             pose_first_frame(&mut model, stem, &self.read);
         }
 
-        // Versions 1 and 3 hold nothing the game draws (the Greek agora's untextured Uk54 / Uk56 / Uk57 blocks): nothing, quietly.
+        // Versions 1 and 3 hold nothing the game draws (the Greek agora's untextured StandardV4 / BurningFrameV3 / RainV3 blocks): nothing, quietly.
         if wce_formats::rigid_model::placeholder_version(*model.version()) {
             return Ok(None);
         }
@@ -1179,7 +1179,7 @@ impl ModelInner {
             (MaterialType::TiledDirtmap, VertexFormat::Static) => (MeshKind::TiledDirtmap, VertexFormat::Static),
             (MaterialType::TerrainBlend, VertexFormat::Static) => (MeshKind::TerrainBlend, VertexFormat::Static),
             (MaterialType::Dirtmap, VertexFormat::Static) => (MeshKind::Dirtmap, VertexFormat::Static),
-            (MaterialType::ShipAmbientmap, VertexFormat::Static) => (MeshKind::AmbientMap, VertexFormat::Static),
+            (MaterialType::StandardAmbient, VertexFormat::Static) => (MeshKind::AmbientMap, VertexFormat::Static),
 
             // Posed on the CPU (pose_first_frame): drawn as a static mesh.
             (MaterialType::Weighted, VertexFormat::Weighted) => (MeshKind::Standard, VertexFormat::Static),
@@ -1370,7 +1370,7 @@ impl ModelInner {
             })
             .collect();
         let vs: Vec<f32> = rope.nodes().iter().map(|n| *n.texture_v()).collect();
-        let (vertices, indices, lo, hi) = rope_geometry(&nodes, &vs, *rope.half_width())?;
+        let (vertices, indices, lo, hi) = rope_geometry(&nodes, &vs, *rope.radius())?;
         let vb = immutable_buffer(self.dev.device(), &vertices, D3D11_BIND_VERTEX_BUFFER)?;
         let ib = immutable_buffer(
             self.dev.device(),

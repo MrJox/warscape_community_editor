@@ -58,6 +58,11 @@ fn read_cloth(bytes: &[u8]) -> Option<(Vec<f32>, Vec<u32>)> {
     let model = wce_formats::rigid_model::decode(bytes).ok()?;
     let block = model.lods().first()?.mesh_blocks().first()?;
     let mesh = block.mesh();
+    // No vertices: a NonRenderable block (26, indices only), which the game doesn't draw.
+    if mesh.vertices().is_empty() {
+        return None;
+    }
+
     let unit = |v: f32| v * 0.5 + 0.5;
     let mut vertices = Vec::with_capacity(mesh.vertices().len() * VERTEX_FLOATS);
     for v in mesh.vertices() {

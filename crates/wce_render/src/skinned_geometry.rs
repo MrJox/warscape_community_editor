@@ -4,6 +4,7 @@
 //! mesh (weapons, shields, bosses) is carried by its part's bone or its material's matrix index, its part's offset and its material's
 //! pivot. Collision shapes, ropes and the other formats are left out.
 
+use rpfm_lib::files::rigidmodel::materials::MaterialType;
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
 use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_scene::render_scene::SkinnedPart;
@@ -44,6 +45,11 @@ impl PartGeometry {
         let lod = model.lods().first()?;
         let mut blocks = vec![];
         for block in lod.mesh_blocks() {
+            // A NonRenderable block (26) has indices but no vertices: nothing the game draws.
+            if *block.mesh().material_type() == MaterialType::NonRenderable {
+                continue;
+            }
+
             let material = block.material();
             let format = *material.vertex_format();
             let skinned = match format {

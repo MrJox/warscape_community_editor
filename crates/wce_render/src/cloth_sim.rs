@@ -246,8 +246,9 @@ impl ClothRig {
             }
         }
 
-        // The ropes tied to a cloth particle: `attachments` = [v0, b0, v1, b1] (node 0 to particle v0 of block b0, the last node to v1 of b1).
-        for block in blocks.iter().filter(|b| *b.mesh().material_type() == MaterialType::Rope) {
+        // The ropes tied to a cloth particle (node 0 to particle `first_connection` of block `first_mesh_index`, the last node to
+        // `last_connection` of `last_mesh_index`).
+        for block in blocks.iter().filter(|b| matches!(b.mesh().material_type(), MaterialType::Rope | MaterialType::RopeV5)) {
             let (material, rope) = (block.material(), block.material().rope());
             let n = rope.nodes().len();
             if n < 2 {
@@ -282,17 +283,18 @@ impl ClothRig {
                 nodes,
                 rests,
                 mass: ROPE_MASS * param(2, 1.0),
-                radius: *rope.half_width(),
+                radius: *rope.radius(),
                 v,
                 node: usize::MAX,
                 particle: usize::MAX,
                 reverse: false,
             };
 
-            // Tied to a cloth particle: `attachments` = [v0, b0, v1, b1] (node 0 to particle v0 of block b0, the last node to v1 of b1).
-            let at = rope.attachments();
-            r.reverse = at.z != -1;
-            let tie = [(at.x, at.y, 0), (at.z, at.w, n - 1)].into_iter().find(|&(v, b, _)| v >= 0 && b >= 0);
+            // Tied to a cloth particle: node 0 to particle `first_connection` of block `first_mesh_index`, the last node to
+            // `last_connection` of `last_mesh_index`.
+            let (first, last) = ((*rope.first_connection(), *rope.first_mesh_index()), (*rope.last_connection(), *rope.last_mesh_index()));
+            r.reverse = last.0 != -1;
+            let tie = [(first.0, first.1, 0), (last.0, last.1, n - 1)].into_iter().find(|&(v, b, _)| v >= 0 && b >= 0);
             let cloth = tie.and_then(|(v, b, node)| Some((sim_of_block.get(b as usize).copied().flatten()?, v as usize, node)));
             match cloth {
                 Some((c, v, node)) if v < rig.cloths[c].particles.len() => {

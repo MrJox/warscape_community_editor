@@ -67,11 +67,14 @@ fn main() {
 
         if !mat.rope().nodes().is_empty() {
             println!(
-                "   rope: {} nodes, half width {}, break node {}, attachments {:?}, first {:?}",
+                "   rope: {} nodes, radius {}, low point {}, connections {} (mesh {}) / {} (mesh {}), first {:?}",
                 mat.rope().nodes().len(),
-                mat.rope().half_width(),
-                mat.rope().break_node(),
-                mat.rope().attachments(),
+                mat.rope().radius(),
+                mat.rope().low_point_index(),
+                mat.rope().first_connection(),
+                mat.rope().first_mesh_index(),
+                mat.rope().last_connection(),
+                mat.rope().last_mesh_index(),
                 mat.rope().nodes().first().map(|n| *n.position())
             );
         }

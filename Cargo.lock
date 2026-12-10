@@ -465,7 +465,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1290,7 +1290,7 @@ dependencies = [
 [[package]]
 name = "rpfm_lib"
 version = "5.3.4"
-source = "git+https://github.com/Frodo45127/rpfm.git?branch=develop#5dcf0067f62ed8f702b8063ef4a632b47d2a0287"
+source = "git+https://github.com/Frodo45127/rpfm.git?branch=develop#7f1da054b17e7c8545679aa84fd9c2d5f36ce0ab"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
@@ -1343,7 +1343,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1611,7 +1611,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
