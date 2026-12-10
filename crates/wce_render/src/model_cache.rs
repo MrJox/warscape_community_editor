@@ -252,6 +252,9 @@ pub struct GpuMesh {
     /// A flag: a `Cloth` block of a model without sails (a campaign wall's or gatehouse's `flag1_lod01`), drawn as a rigid mesh in its
     /// owner's banner colours (`FactionColours::flags_only`; capture V2: the game's draws of Aberffro's).
     pub flag: bool,
+
+    /// A flag's vertex bytes as uploaded (static layout): a vertex cloth instance (`MeshInstance::cloth`) writes its particles into a copy.
+    pub cloth_vertices: Option<Arc<Vec<u8>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1354,6 +1357,7 @@ impl ModelInner {
             // Its bone count for now: [`palette_bases`] makes it the first bone.
             palette_base: if kind == MeshKind::WeightedCloth { material.cloth_bones().len() as u32 } else { 0 },
             flag: *mesh.material_type() == MaterialType::Cloth,
+            cloth_vertices: (*mesh.material_type() == MaterialType::Cloth && format == VertexFormat::Static).then(|| Arc::new(vertices)),
         })
     }
 
@@ -1416,6 +1420,7 @@ impl ModelInner {
             snow: false,
             palette_base: 0,
             flag: false,
+            cloth_vertices: None,
         })
     }
 
@@ -2087,6 +2092,7 @@ fn build_patch(
         snow: false,
         palette_base: 0,
         flag: false,
+        cloth_vertices: None,
     };
 
     let cells = (ci1 - ci0).max(cj1 - cj0);

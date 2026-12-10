@@ -35,9 +35,9 @@ Every editor reads models through `wce_formats::rigid_model::decode` (rpfm_lib's
 
 NonRenderable blocks are named locators: the engine makes a `RIGID_NO_RENDER_MESH` (`renderable` false, `add_instance` empty) that keeps
 the block's name and 3x4 matrix, so code can ask the model for a piece's matrix by name (`get_piece_matrix`). Ships use them: a ship's
-`<ship folder>/flags.rigid_model_v2` (`SHIP_ENTITY_DISPLAY::MANAGER::register_ship`) holds blocks such as `naval_faction_flag_01_lod1`
+`ships/<models_naval key>/flags.rigid_model_v2` (`SHIP_ENTITY_DISPLAY::MANAGER::register_ship`) holds blocks such as `naval_faction_flag_01_lod1`
 and `naval_group_flag_01_lod1`; for each of its four flag names the game takes that piece's matrix and, when it is not the identity,
-hangs a cloth flag (`CLOTH_FLAG`, the faction's or the unit's) there. The editor doesn't place ship flags yet.
+hangs a cloth flag (`CLOTH_FLAG`, the faction's or the unit's) there (docs/re/cloth.md, "Cloth flags").
 
 Tally of LOD 0 blocks in the unit folders:
 

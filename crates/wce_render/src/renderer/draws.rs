@@ -561,6 +561,11 @@ impl Renderer {
                 m = resolve(self, &path, e);
             }
 
+            // A vertex cloth draws its own copy of its model (`cloth_flags`).
+            let m = match (m, &mi.cloth) {
+                (Some(m), Some(cloth)) => self.cloth_model(e.id, &m, cloth).or(Some(m)),
+                (m, _) => m,
+            };
             let Some(m) = m else {
                 if self.models.state(&path) != State::Failed {
                     self.draw_lists.waiting += 1;

@@ -131,6 +131,9 @@ pub struct NavalUnit {
 
     /// `naval_units.category` (`light_ship`...).
     pub category: String,
+
+    /// `naval_units.class` (`shp_mel`, `shp_mis`, `shp_art`, `shp_trn`, ...).
+    pub class: String,
     pub primary_weapon: String,
     pub secondary_weapon: String,
 }
@@ -165,6 +168,12 @@ pub struct UnitCatalog {
 
     /// By faction: primary, secondary and uniform colours, linear, as the shaders multiply them (**ASSUMPTION**: the tables' 0..255 are sRGB).
     pub colours: HashMap<String, [[f32; 3]; 4]>,
+
+    /// By faction: `faction_uniform_colours`' primary, secondary and tertiary colours, linear as [`Self::colours`] (a ship's faction flag).
+    pub uniform_colours: HashMap<String, [[f32; 3]; 3]>,
+
+    /// By faction: its flags' folder (`factions.flags_path` without its `data/`: `ui/flags/<it>`, lower case).
+    pub flags_paths: HashMap<String, String>,
 
     /// `unit_variants_colours`: a unit's own colours, by (`unit_variants` row's name, faction, soldier type: `soldier`, `officer`,
     /// `standard_bearer`, `musician`), as [`Self::colours`]. They take the faction's place for that unit (**ASSUMPTION**: not compared
@@ -314,11 +323,16 @@ impl UnitCatalog {
         })
         .collect();
         // `naval_units` (key, ship, category, primary and secondary weapon) and `ship_dbs` (key, model).
-        let naval: HashMap<String, Vec<String>> =
-            rows(vfs, schema, "naval_units", &["key", "ship", "category", "primary_naval_weapon", "secondary_naval_weapon"])?
-                .into_iter()
-                .map(|r| (r[0].clone(), r))
-                .collect();
+        let naval: HashMap<String, Vec<String>> = rows_with(
+            vfs,
+            schema,
+            "naval_units",
+            &["key", "ship", "category", "primary_naval_weapon", "secondary_naval_weapon"],
+            &["class"],
+        )?
+        .into_iter()
+        .map(|r| (r[0].clone(), r))
+        .collect();
         let ship_models: HashMap<String, String> =
             rows(vfs, schema, "ship_dbs", &["key", "model"])?.into_iter().map(|r| (r[0].clone(), r[1].clone())).collect();
 
@@ -344,6 +358,7 @@ impl UnitCatalog {
                     ship: n[1].clone(),
                     model: ship_models.get(&n[1]).cloned().unwrap_or_default(),
                     category: n[2].clone(),
+                    class: n[5].clone(),
                     primary_weapon: n[3].clone(),
                     secondary_weapon: n[4].clone(),
                 });
@@ -401,6 +416,17 @@ impl UnitCatalog {
         // rpfm_lib merges each colour's three columns into one, `RRGGBB`.
         for r in rows(vfs, schema, "factions", &["key", "primary_colour_hex", "secondary_colour_hex", "uniform_colour_hex"])? {
             c.colours.entry(r[0].clone()).or_insert([hex_colour(&r[1]), hex_colour(&r[2]), hex_colour(&r[3]), [0.0; 3]]);
+        }
+
+        for r in rows_with(vfs, schema, "factions", &["key"], &["flags_path"])? {
+            let path = r[1].replace('\\', "/").to_lowercase();
+            // Rome 2's name the data folder: `data/ui/flags/rome`.
+            c.flags_paths.entry(r[0].clone()).or_insert_with(|| path.trim_matches('/').trim_start_matches("data/").to_owned());
+        }
+
+        let columns = ["primary_colour_hex", "secondary_colour_hex", "tertiary_colour_hex"];
+        for r in rows_with(vfs, schema, "faction_uniform_colours", &["faction_name"], &columns)? {
+            c.uniform_colours.entry(r[0].clone()).or_insert([hex_colour(&r[1]), hex_colour(&r[2]), hex_colour(&r[3])]);
         }
 
         // Optional: a version of the table without the merged hex columns (rpfm's) is left out.

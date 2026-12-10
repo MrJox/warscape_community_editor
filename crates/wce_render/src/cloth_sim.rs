@@ -765,6 +765,108 @@ impl ClothSim {
     }
 }
 
+/// A vertex cloth (`RIGID_VERTEX_CLOTH_INSTANCE`: a ship's cloth flag): a model's `Cloth` block simulated on its own, its particles the
+/// block's first vertices, no display mesh, ropes or colliders (docs/re/cloth.md, "Cloth flags").
+#[derive(Clone, Debug)]
+pub struct VertexClothRig(CloRig);
+
+impl VertexClothRig {
+    /// The first `Cloth` block of a model's LOD 0; `None` without one.
+    pub fn of(model: &rpfm_lib::files::rigidmodel::RigidModel) -> Option<Self> {
+        let blocks = model.lods().first()?.mesh_blocks();
+        let block = blocks.iter().find(|b| *b.mesh().material_type() == MaterialType::Cloth)?;
+        cloth_of(block, vec![], 0).map(Self)
+    }
+
+    /// How many particles it has: the block's vertices are them, then their back faces' copies.
+    pub fn particles(&self) -> usize {
+        self.0.particles.len()
+    }
+}
+
+/// One vertex cloth's state.
+#[derive(Clone, Debug)]
+pub struct VertexClothSim {
+    cloth: Cloth,
+    acc: f32,
+}
+
+impl VertexClothSim {
+    /// At rest, the wind's phases from `seed`.
+    pub fn new(rig: &VertexClothRig, seed: u64) -> Self {
+        Self { cloth: Cloth::new(&rig.0, seed), acc: 0.0 }
+    }
+
+    /// The frame (`RIGID_VERTEX_CLOTH_INSTANCE::update_simulation`): the forces of `wind` (the cloth's space, gravity included) at time
+    /// `t`, then as many fixed steps as `dt` holds.
+    pub fn update(&mut self, dt: f32, t: f32, wind: V3) {
+        self.cloth.forces(wind, t);
+        self.acc += dt.clamp(0.0, MAX_DT);
+        let mut stepped = false;
+        while self.acc >= INTERVAL {
+            self.cloth.step(INTERVAL, &[]);
+            self.acc -= INTERVAL;
+            stepped = true;
+        }
+
+        if stepped {
+            self.cloth.skin();
+        }
+    }
+
+    /// Where its particles are (the cloth's space).
+    pub fn positions(&self) -> Vec<V3> {
+        self.cloth.particles.iter().map(|p| p.x).collect()
+    }
+}
+
+/// The naval flags' tweakers (`naval_flag_wind_*`): the walk's strength step divisor, limits and direction step divisor, the time each
+/// drawn frame steps a flag's cloth (`NAVAL_FLAG_INSTANCE::draw`), and how far from the camera flags are drawn and simulated.
+const FLAG_WIND_STRENGTH_CHANGE: f32 = 1.0;
+const FLAG_WIND_STRENGTH_MIN: f32 = 1.0;
+const FLAG_WIND_STRENGTH_MAX: f32 = 10.0;
+const FLAG_WIND_DIRECTION_CHANGE: f32 = 10.0;
+pub const FLAG_FRAME_DT: f32 = 0.01;
+pub const FLAG_CLIP_DISTANCE: f32 = 200.0;
+
+/// ±10 degrees in the engine's angle units (65536 a turn).
+const FLAG_WIND_MAX_ANGLE: i16 = 0x71C;
+
+/// A cloth flag's wind (`CLOTH_FLAG_WIND`): a random walk of its strength and direction, one step a drawn frame, blowing along the flag's
+/// +z (docs/re/cloth.md, "Cloth flags").
+#[derive(Clone, Debug)]
+pub struct FlagWind {
+    strength: f32,
+    angle: i16,
+    rand: u32,
+}
+
+impl FlagWind {
+    /// The constructor's state (strength 0.5, angle 0). The game draws from the battle's random generator; here each flag has its own,
+    /// from `seed`.
+    pub fn new(seed: u64) -> Self {
+        Self { strength: 0.5, angle: 0, rand: (seed ^ (seed >> 32)) as u32 }
+    }
+
+    /// One step (`CLOTH_FLAG_WIND::update`), and the flag's linear force: the wind, then gravity (`CLOTH_FLAG::update_simulation`).
+    pub fn step(&mut self) -> V3 {
+        let draw = |r: &mut u32| {
+            *r = r.wrapping_mul(0x343FD).wrapping_add(0x26_9EC3);
+            (*r >> 16) as f32 / 65535.0 - 0.5
+        };
+
+        // The game keeps only the second draw as its generator's state: each step moves it on by two all the same.
+        let mut r = self.rand;
+        self.strength = (draw(&mut r) / FLAG_WIND_STRENGTH_CHANGE + self.strength).clamp(FLAG_WIND_STRENGTH_MIN, FLAG_WIND_STRENGTH_MAX);
+        let turn = (draw(&mut r) / FLAG_WIND_DIRECTION_CHANGE * 10_430.378).round() as i16;
+        self.rand = r;
+        self.angle = self.angle.wrapping_add(turn).clamp(-FLAG_WIND_MAX_ANGLE, FLAG_WIND_MAX_ANGLE);
+        let a = f32::from(self.angle) * std::f32::consts::TAU / 65536.0;
+        let w = 10.0 * self.strength;
+        [a.sin() * w, -GRAVITY, a.cos() * w]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CloRig, ClothRig, ClothSim, Particle, frames_of, m3_inverse, m3_mul, quick_sqrt, relax, ship_wind};

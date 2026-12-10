@@ -405,19 +405,55 @@ W.x = 0 hangs (65..85°): the 10 Gauss-Seidel iterations let gravity bend the st
 is not this recipe's result: in the editor the cause is the inputs or the plumbing (the cloth not stepping, the wind, the palette slots of
 those meshes), not a different model.
 
-**The other flags, unused in Attila.** `ShipEntityDisplay.cpp` has a separate flag system: models
-`VariantMeshes/_VariantModels/ships/<display folder>/flags.rigid_model_v2` with nodes `naval_group_flag_01..04_lod1` and
-`naval_faction_flag_01..04_lod1` (`FUN_102a4f20`), kept on the ship display (+0x668). No vanilla Attila pack has a `flags.rigid_model_v2`
-(2026-11-11; only a mod pack does), so none of this runs. What it would do, per flag each frame (`FUN_10272dd0` → `FUN_10272e30`), when
-`naval_flag_wind_display_enabled` (true) and the camera is nearer than `naval_flag_wind_clip_distance` (200):
-- a random walk (`FUN_10619800`, the MSVC LCG): strength s += (u − 0.5) / `naval_flag_wind_strength_change` (1.0), clamped to
-  [`_strength_min` 1, `_strength_max` 10]; angle a (65536 = 360°) += round((u − 0.5) rad / `naval_flag_wind_direction_change` (10)),
-  clamped to ±10°; wind = 10 · s · (sin a, 0, cos a) (the engine's angle table: +0 sin, +4 cos), so 10..100 along +z ± 10°;
-- that flag's rigid-sim update (`FUN_10622040`, `CLOTH_FLAG::update_simulation`, which adds the −9.8) with context (wind.x, −9.8,
-  wind.z, 0…) and a fixed dt of 0.01 per drawn frame (`NAVAL_FLAG_INSTANCE::draw`), only while battle +0x643c4 ≠ 0;
-- `naval_flag_wind_show_strength` (false) prints "Naval Wind strength…". The walk is per frame, so frame-rate dependent.
+The ships' cloth flags are another system: "Cloth flags" below.
 
 **For the editor**: nothing to add for pennants: the sails' recipe with the ship's wind.
+
+## Cloth flags (2026-12-10)
+
+A separate system from the sails (Linux build; `docs/plans/ship_flags.md`). It runs only for ships whose folder has a
+`flags.rigid_model_v2`: none in vanilla Attila; in TDD `egyptian_eight` (used by the Gondor eights, `gondor_eight` and
+`gondor_eight_flagship`), `gondor_one_halfer` and `umbar_one_halfer` (no naval unit uses these two hulls).
+
+- **Where**: `SHIP_ENTITY_DISPLAY::MANAGER::register_ship` (0x00d75430) registers `VariantMeshes/_VariantModels/ships/<models_naval key>/
+  flags.rigid_model_v2` (the naval record's model, `ship_dbs.model`, not the ship's definition). Its blocks are NonRenderable markers
+  (`RIGID_NO_RENDER_MESH`: a name and a 3x4 matrix, never drawn). Unit flags first, for `naval_group_flag_01..04_lod1`, then faction flags
+  for `naval_faction_flag_01..04_lod1`: the piece's matrix (`get_piece_matrix`; again with `lod[0]` after the name when the first is the
+  identity), no flag while it stays the identity. Each flag is its own `CLOTH_FLAG`, with its own simulation instance and wind.
+- **Faction flag** (`create_cloth_flag_for_faction` 0x00d74760, one per faction): `UI/3DUI/models/default/naval_faction_flag.
+  rigid_model_v2` with its diffuse replaced by a picture made once: `UI/3DUI/textures/default/naval_flag_diffuse.png` (512 x 512) with
+  `<factions.flags_path>/mon_256.png` over it at (230, 15) (`CLOTH_FLAG::create_composite_texture` 0x00bff720: per channel
+  `over·a/255 + base·(255 − a)/255`, each term truncated, only where the emblem's alpha is not 0; the base's alpha kept; nothing when the
+  emblem doesn't fit strictly inside). The function reads the emblem's bytes 2, 1, 0 for the base's 0, 1, 2 though both pictures come from
+  `IMAGE_LOADER::create_image8888_from_file`: the emblem's red and blue are swapped (not checked in game). Colour group: the faction's
+  `faction_uniform_colours` primary, secondary, tertiary, primary.
+- **Unit flag** (`create_cloth_flag_for_unit` 0x00d74d60): by `naval_units.class` (`UNIT_CLASS` 14..17: `shp_mel`, `shp_mis`,
+  `shp_art`, `shp_trn`) and `.category` (`UCA_NAVAL_HEAVY` 6, `_MEDIUM` 7, `_LIGHT` 8) a (digit, letter) pair from
+  `"2b4b5b2c4c5c2d4d5d1a1a1b1c1d"`: melee heavy 2d, medium 4d, light 5d; missile medium 4b, light 5b; artillery heavy 2c, medium 4c, light
+  5c; anything else 2b (transports index a table by land categories only, so a ship's naval category falls to 2b). Model
+  `UI/3DUI/models/default/naval_flag_group_<letter>.rigid_model_v2`, mask replaced by `UI/3DUI/textures/default/naval_flag_group_<letter>_
+  0<digit>_mask.dds`. Colours (alliance colour, white, white, white), the alliance against the local player's army: player
+  (1.0, 0.7255, 0), ally (0.3333, 0.6863, 0.902), enemy (0.7686, 0.0784, 0).
+- **The cloth**: each model is one `Cloth` block (60, `RS_VERTEX_CLOTH_V5`, static vertices, opaque): a flat sheet in the model's x-y
+  plane, hoist at x = 0, top at y = 0, 1.067 high, 1.12..1.77 long; its first n vertices the particles (the rest their back faces),
+  pinned where the colour alpha is 0 (the hoist column; two columns on the unit flags). `CLOTH_FLAG` (0x00bff460) makes a
+  `RIGID_VERTEX_CLOTH_INSTANCE`: the sails' `CLOTH_SIMULATION`, no display mesh, ropes or colliders. `CLOTH_FLAG::update_simulation`
+  (0x00bff560): linear force (wind.x, wind.y − 9.8, wind.z); then as the sails' (× force scale, perturbation, normal pressure; "Forces")
+  and fixed 0.05 s steps.
+- **The wind** (`CLOTH_FLAG_WIND`, 0x00bff2e0 / 0x00bff310; one per flag): strength 0.5 and angle 0 at first. Each update draws two
+  values from the battle's MSVC LCG (×0x343FD + 0x269EC3; u = (x >> 16) / 65535): strength += (u − 0.5) / `naval_flag_wind_strength_change`
+  (1.0), clamped to [`_min` 1, `_max` 10]; angle (65536 a turn) += round((u − 0.5) / `naval_flag_wind_direction_change` (10) × 10430.378),
+  clamped to ±0x71C (10°); wind = 10 · s · (sin a, 0, cos a). `NAVAL_FLAG_INSTANCE::draw` (0x00d70380) updates it and steps the cloth with
+  dt 0.01 once per drawn frame (frame-rate dependent: at 60 fps a cloth step every 5 frames).
+- **Drawing**: the flag's matrix is the marker's rotation with the marker's translation taken through the ship's world: the ship's
+  heading is not applied, the wind always blows along world +z (not checked in game). `RIGID_VERTEX_CLOTH_MESH` writes the particles
+  into the vertex buffer every batch (`update_verts` 0x03413a00: vertex i and its back copy i + n, half floats, w 0), normals and tangents
+  at rest, and draws through `rigidstandard` (rigidcommon `vs30_main` reads only the position's xyz) with the 4-colour group.
+- **When**: only while the ship's proxy is visible, the ship is not critically damaged, `naval_flag_wind_display_enabled` (true), and the
+  camera within `naval_flag_wind_clip_distance` (200) of the ship's origin (`PROXY::draw` 0x00d71660).
+- **The editor** (`wce_render::ship_flags`, `cloth_sim::VertexClothSim` / `FlagWind`, `renderer/cloth_flags.rs`): as above, each flag's
+  wind from its own generator; the unit flag always the player's colour (no player in the editor). Each flag entity draws its own copy of
+  its model with a dynamic vertex buffer.
 
 ## Tweakers (defaults)
 `RigidMesh_v2.cpp` (registrations at RVA 0xb6910..0xb7210; float value at object +0x48):

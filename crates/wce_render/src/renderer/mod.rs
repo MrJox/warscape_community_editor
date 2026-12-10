@@ -36,6 +36,7 @@ pub use self::editor::{SurfaceGrid, SurfaceHit};
 mod banner_cloth;
 mod blend_mesh;
 mod campaign_overlay;
+mod cloth_flags;
 mod dof;
 mod nis;
 mod nis_coef;
@@ -1062,6 +1063,7 @@ pub struct Renderer {
     pub(crate) draw_lists: SceneDraws,
     pub(crate) skinned: skinned::SkinnedDraws,
     pub(crate) ropes: ropes::RopeDraws,
+    pub(crate) vertex_cloths: cloth_flags::ClothDraws,
     pub(crate) camera: CameraState,
     pub(crate) clock: FrameClock,
     pub(crate) draw_stats: DrawStats,
@@ -1277,6 +1279,7 @@ impl Renderer {
             draw_lists: SceneDraws::default(),
             skinned: skinned::SkinnedDraws::default(),
             ropes: ropes::RopeDraws::default(),
+            vertex_cloths: cloth_flags::ClothDraws::default(),
             camera: CameraState::default(),
             clock: FrameClock::default(),
             draw_stats: DrawStats::default(),
@@ -1920,6 +1923,7 @@ impl Renderer {
         self.textures.set_streaming(!self.settings.deterministic);
         self.textures.pump();
         self.build_draws(scene, cam.eye);
+        self.update_cloths(scene);
         self.place_effect_rigids();
         let waiting = self.draw_lists.waiting;
         self.begin_terrain_frame();
