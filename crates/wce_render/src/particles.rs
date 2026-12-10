@@ -517,6 +517,29 @@ fn rotate(m: &Float4x4, v: Float3) -> Float3 {
     )
 }
 
+/// An emitter's camera-distance fade (the game's `EMITTER_INSTANCE::emitter_distance_culling`, docs/re/particles.md): `cull` is its
+/// CullDistances (x, y, z, w), `scale` the effect's times the emitter instance's, `d` the camera distance. 0 under x and beyond w, a
+/// fade in from x to y, 1 up to z, a fade out from z to w (all times the scale; the far bias tweaker is 0). A rigid point light's
+/// radius is scaled by it.
+fn emitter_distance_fade(cull: [f32; 4], scale: f32, d: f32) -> f32 {
+    let [near, fade_in, fade_out, far] = cull.map(|c| c * scale);
+    if d < near || d > far {
+        return 0.0;
+    }
+
+    if d <= fade_in {
+        let span = fade_in - near;
+        return if span != 0.0 { (d - near) / span } else { 0.0 };
+    }
+
+    if d < fade_out {
+        return 1.0;
+    }
+
+    let span = far - fade_out;
+    if span != 0.0 { 1.0 - (d - fade_out) / span } else { 0.0 }
+}
+
 /// A world matrix's rotation without its scale, and the quaternion (x, y, z, w) of it.
 pub(crate) fn rotation_of(w: &Float4x4) -> (Float4x4, [f32; 4]) {
     let mut r = Float4x4::IDENTITY;
@@ -1613,8 +1636,9 @@ impl ParticleSystem {
     /// the fires keep one alive: BurstInterval and RigidLifeTime 64 s; the storms' lightning flashes 1-3 for 0.1 s every 30-60 s): the model's StaticPointLight is submitted every frame (fn 0x117f9800) at the rigid's matrix times
     /// the mesh pivot, with radius = the definition's * the matrix's scale (the rigid's ParticleScale curve, start -> mid -> end over its
     /// life, times the effect's scale), and the definition's colour, colour_scale, colour_min and animation (as the tile's lights, see
-    /// renderer/lights.rs). Lights beyond the emitter's CullDistances.w are skipped. ASSUMPTION: the per-instance phase (render context
-    /// +0x30) is 0; the rigid's position is SpawnPosition * scale (the fire lights have no spawn area).
+    /// renderer/lights.rs), the radius also times the emitter's camera-distance fade ([`emitter_distance_fade`]; none beyond it). The
+    /// phase is 0, as in the game (RIGID_PARAMS' m_light_offset, docs/re/particles.md). ASSUMPTION: the rigid's position is
+    /// SpawnPosition * scale (the fire lights have no spawn area), and the fade's distance is taken from it.
     pub fn effect_lights(&mut self, eye: Float3) -> Vec<EffectPointLight> {
         if (self.world_lights.is_empty() && self.effect.lights.is_empty()) || !self.enabled {
             return vec![];
@@ -1659,7 +1683,10 @@ impl ParticleSystem {
             d.vec("SpawnPosition", &mut sp);
             let base = pos + rotate(rot, Float3::new(sp[0], sp[1], sp[2]) * scale);
             bursts.update(d, clock, start);
-            if cull[3] > 0.0 && length(eye - base) > cull[3] {
+            // The camera-distance fade scales the radius. An emitter without CullDistances keeps its light (as before; the game's
+            // default for a missing property is not checked).
+            let fade = if cull[3] > 0.0 { emitter_distance_fade(cull, scale, length(eye - base)) } else { 1.0 };
+            if fade <= 0.0 {
                 return;
             }
 
@@ -1688,7 +1715,7 @@ impl ParticleSystem {
                     out.push(EffectPointLight {
                         pos: base + rotate(rot, *pivot * rigid_scale),
                         colour: def.colour.map(|c| c * level),
-                        radius: def.radius * rigid_scale,
+                        radius: def.radius * rigid_scale * fade,
                         smooth: def.smooth,
                     });
                 }
@@ -2704,6 +2731,19 @@ mod tests {
         let xml = format!(r#"<vfx><emitters><emitter type="burst_rigid" id="e">{props}</emitter></emitters></vfx>"#);
         let doc = wce_formats::xml_doc::XmlDoc::parse(xml.into_bytes()).unwrap();
         wce_assets::vfx_def::parse_vfx(&doc).emitters.remove(0)
+    }
+
+    #[test]
+    fn distance_fade_follows_the_cull_distances() {
+        // library_burning_entity_small at quality 0, effect scale 2: off under 10, in to 30, full to 400, out to 700.
+        let cull = [5.0, 15.0, 200.0, 350.0];
+        for (d, want) in [(9.0, 0.0), (20.0, 0.5), (30.0, 1.0), (300.0, 1.0), (550.0, 0.5), (701.0, 0.0)] {
+            assert!((emitter_distance_fade(cull, 2.0, d) - want).abs() < 1e-6, "distance {d}");
+        }
+
+        // No fade in when x = y; z = w cuts at z.
+        assert_eq!(emitter_distance_fade([0.0, 0.0, 201.0, 202.0], 1.0, 0.5), 1.0);
+        assert_eq!(emitter_distance_fade([0.0, 0.0, 500.0, 500.0], 1.0, 500.0), 0.0);
     }
 
     #[test]

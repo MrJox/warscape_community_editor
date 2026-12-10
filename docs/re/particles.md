@@ -261,7 +261,8 @@ Emitter update fn 0x1895130: per spawned particle (LCG 0x343fd / 0x269ec3 on ins
   rigid's ParticleScale curve * the effect's scale), a per-instance phase (render context +0x30). Building models carry no lights.
 - **Editor** (`particles.rs`): world instances after the weather's emitters (constants rows: weather, then each loaded effect's
   emitters; emitter instances 256 per texture row), the decoded spawn, CullDistances.w stops spawning, the instance's tint = the middle of
-  the reference draws (below); effect lights go into the point light pass. The weather spawn is unchanged (spawn_dump identical).
+  the reference draws (below); effect lights go into the point light pass, their radius times the emitter's distance fade (below).
+  The weather spawn is unchanged (spawn_dump identical).
 - **Verified assumptions** (2026-10-18):
   - Reference draws (fn 0x1181a930 -> fn 0x117f1860): per placed effect and reference, from the shared generator, one scale
     lerp(scale_min, scale_max) (into each emitter instance's +0x70: the owner's +0x70 is the effect's), then one blend for the tint
@@ -275,11 +276,23 @@ Emitter update fn 0x1895130: per spawned particle (LCG 0x343fd / 0x269ec3 on ins
     +0x78 = +0xb4 = 1.
   - The ring: fn 0x119eb652 (the CRT's sincosf) returns (sin, cos); x takes the cosine.
   - Seeds: all 509 vanilla emitters have RandomSeed -1 (random per instance in the game); the editor seeds from the entity id.
-  - Open: the rigid light's phase (the render parameters' +0x30 passed to fn 0x117f9800; 0 here, so every VFX fire light flickers in
-    sync, each with the right pattern). The parameters only pass through virtual calls; the static trace didn't reach their fill. To
-    settle it: in a battle with fires on screen, break on fn 0x118dc650 (the named-light submit) and log its fourth argument, or read the
-    live rigid-model instances in a memory dump. (The map's POINT_LIGHT_INSTANCEs' phase is done: `light_phase` in
-    `wce_tile_editor/src/tile_document/view.rs`.) Also open: the game's use of the marker's season mask.
+  - The rigid light's phase is 0 (verified 2026-12-10 in the Linux build): every VFX fire light flickers in sync, each with its
+    definition's pattern. The rigid emitters submit each rigid through `add_either_rigid_instance<SIMPLE_RIGID_BODY>`, which builds a
+    fresh `RIGID_PARAMS` with `m_light_offset` 0 (the render context's +0x30 above) and `m_alpha` = the rigid's alpha;
+    `RIGID_SCENE_NODE_V2::add_instance` passes `m_light_offset` as the phase (`instance_random_offset`) of
+    `LIGHTING_NODE::add_point_light_definition_instance` (the named-light submit), only when `m_is_light_enabled`. The battle's other
+    rigid draws (entities, buildings, ships, siege pieces, flags) set it to 0 as well. (The map's POINT_LIGHT_INSTANCEs' phase is
+    different: `light_phase` in `wce_tile_editor/src/tile_document/view.rs`.) Still open: the game's use of the marker's season mask.
+  - The light's radius scale is the rigid matrix's x axis length times `m_alpha`. For an emitter that is not a projected decal, a
+    rigid's alpha is the emitter instance's distance fade (`RIGID_EMITTER_INSTANCE::update_particle_alpha`; decal emitters use the
+    `VFX_RIGID_ALPHA_*` tweakers over the rigid's life instead). The fade (`EMITTER_INSTANCE::emitter_distance_culling`, also inlined in
+    the rigid emitters' `update`) is from the camera distance d and `CullDistances` (x, y, z, w) times s = the effect instance's scale *
+    the emitter instance's scale, with b = `VFX_FAR_DISTANCE_CULLING_BIAS` (0): 0 for d < x·s; (d − x·s) / (y·s − x·s) up to y·s;
+    1 up to z·s + b; then 1 − (d − z·s − b) / (w·s − z·s) down to 0 at w·s + b; beyond that the emitter is completely culled (no rigids
+    drawn). With x = y (most fire lights: 0, 0) there is no fade in. Of the 33 vanilla point-light emitters, the battle fires fade out
+    over their last 50-150 m (`library_vfx_fire_smoke_loop` 250-400, `library_burning_flora` 350-500 at quality 0), and the
+    `library_burning_*` and `burning_ground*` lights are off within 5·s of the camera and fade in to 15·s (35·s and 50·s at qualities 1
+    and 2, from 0).
 - **Rigid bursts** (fn 0x11895130): a burst at T makes round(lerp(RigidsPerBurst)) rigids spread over lerp(BurstIntervalLength), each
   living lerp(RigidLifeTime); the next burst is at T + lerp(BurstInterval) + length (Bursts of them unless InfiniteBursts). The fires'
   light keeps one rigid alive (64 s interval and life); the storm lightning (`library_vfx_weather_rain` lightning_point_light: 1-3
