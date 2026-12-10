@@ -263,13 +263,14 @@ mod tests {
         assert_eq!((g.width, g.height, g.seasons.len()), (2, 5, 4));
         assert_eq!(g.files(1)[3], "l/summer_11.lighting");
 
-        // Rome 2's capture A (Rome, the eye at 209, 276.67 in a map 678.5 x 481.19): rows 1 and 2 (0.375, 0.625), a little east.
+        // Rome 2's capture A (Rome, the eye at 209, 276.67 in a map 678.5 x 481.19): rows 1 and 2 (0.385, 0.615: the row a world unit
+        // short of the edge's distance, `SCENE::update_env`), a little east.
         let w = g.weights([209.0, 276.67], [678.5, 481.19]);
         let total: f64 = w.iter().map(|x| x.1).sum();
         assert!((total - 1.0).abs() < 1e-12);
         let row2: f64 = w.iter().filter(|x| x.0 / 2 == 2).map(|x| x.1).sum();
         let east: f64 = w.iter().filter(|x| x.0 % 2 == 1).map(|x| x.1).sum();
-        assert!((row2 - 0.625).abs() < 0.01 && (east - 0.116).abs() < 0.01, "{w:?}");
+        assert!((row2 - 0.615).abs() < 0.001 && (east - 0.116).abs() < 0.001, "{w:?}");
         // Past the edges: clamped to the corner entries.
         let w = g.weights([-50.0, 900.0], [678.5, 481.19]);
         assert!(w.iter().all(|x| x.0 == 0 || x.1 == 0.0) && w.iter().map(|x| x.1).sum::<f64>() > 0.999);
