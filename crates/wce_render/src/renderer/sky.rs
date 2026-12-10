@@ -298,7 +298,7 @@ impl Renderer {
         }
 
         self.env.valid = true;
-        self.cbs.set_f("shadowmap_PS", "g_iSplitCount", &[if self.settings.shadows { 4.0 } else { 0.0 }]);
+        self.cbs.set_f("shadowmap_PS", "g_iSplitCount", &[if self.sun_shadows_on() { self.shadow_map.count as f32 } else { 0.0 }]);
         self.env.active = false;
         self.cloud_layer.dt = save_dt;
         self.post.ao_result = save_ao;

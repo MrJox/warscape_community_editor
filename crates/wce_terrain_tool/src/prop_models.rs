@@ -35,6 +35,10 @@ pub struct CampaignTrees {
     /// (model, cell x, cell y (down), turn in sixths, the file's y).
     pub trees: Vec<(u16, f32, f32, u8, f32)>,
 
+    /// Per tree: its list position (x east, z north, the campaign world's units: the hex map's frame), when the list marks it
+    /// removable (the record's first byte, `m_can_be_removed`): farmland hides it (`CampaignTrees::hidden_by`).
+    pub removable: Vec<Option<(f32, f32)>>,
+
     /// Cells a unit of the list (its models' too: the game's vertex shader puts a model's vertices at the list's position plus 0.4 times
     /// theirs, `rigidcampaignvegetation.hlsl`; the 0.4 is the model cache's), across.
     pub cells_per_unit: f32,
@@ -99,7 +103,7 @@ impl CampaignTrees {
             return None;
         }
 
-        let (mut models, mut trees, mut at) = (vec![], vec![], 24);
+        let (mut models, mut trees, mut removable, mut at) = (vec![], vec![], vec![], 24);
         for m in 0..u32_at(20)? {
             let n = usize::from(u16::from_le_bytes([*b.get(at)?, *b.get(at + 1)?]));
             models.push(String::from_utf8_lossy(b.get(at + 2..at + 2 + n)?).to_lowercase().replace('\\', "/"));
@@ -114,6 +118,7 @@ impl CampaignTrees {
 
                 let (x, z) = (f32_at(o)?, f32_at(o + 8)?);
                 trees.push((m as u16, x / x1 * w as f32, (1.0 - z / z1) * h as f32, *b.get(o + 13)?, f32_at(o + 4)?));
+                removable.push((*b.get(o + 12)? != 0).then_some((x, z)));
             }
 
             at += 15 * count;
@@ -124,8 +129,21 @@ impl CampaignTrees {
             buckets.entry(((t.1 / BUCKET).floor() as i32, (t.2 / BUCKET).floor() as i32)).or_default().push(i as u32);
         }
 
-        Some(Self { models, trees, cells_per_unit: w as f32 / x1, buckets })
+        Some(Self { models, trees, removable, cells_per_unit: w as f32 / x1, buckets })
     }
+
+    /// Whether farmland hides tree `i`: a removable tree on a farmed hex cell (`CAMPAIGN_TREE_DISPLAY::update_all_trees_hidden_state`:
+    /// each farmland area's explored cells, `toggle_tree`: the removable trees whose position is in the cell).
+    fn hidden_by(&self, i: u32, farms: &Farms) -> bool {
+        self.removable[i as usize]
+            .is_some_and(|(x, z)| farms.roads.hex.cell_at(f64::from(x), f64::from(z)).is_some_and(|c| farms.cells.contains(&c)))
+    }
+}
+
+/// The farmland drawn at a campaign's start (`MapDocument::view_roads` with `roads_at_start`): its hex cells.
+struct Farms {
+    roads: Arc<wce_terrain_io::attila::roads::CampaignRoads>,
+    cells: std::collections::HashSet<(u32, u32)>,
 }
 
 /// What the drawn models are of: document, `.terry` revision, the cell the camera's target was in.
@@ -327,6 +345,9 @@ pub struct PropModels {
     pub radius_cells: f64,
     layer: LayerId,
 
+    /// The static props' own layer (`CAMPAIGN_PROP_LAYER`: the renderer draws them by the game's reach from the eye).
+    prop_layer: LayerId,
+
     /// The drawn models by key (a prop's `.terry` id, an effect's, a settlement building's; the trees: `trees_drawn`): a camera move adds
     /// and removes only the difference.
     drawn: wce_foundation::id_hash::IdMap<u64, EntityId>,
@@ -364,6 +385,9 @@ pub struct PropModels {
     pub sight: Option<Arc<wce_terrain_io::attila::shroud::CampaignShroud>>,
     trees_sight: Option<usize>,
 
+    /// The farmland the trees were last built against (its hex cells hide the removable trees), and its key (the roads' pointer).
+    farms: Option<Farms>,
+
     /// The shown map's placed effects (document, `.terry` revision), and the view's season as a bit of their `seasons` (spring 1,
     /// summer 2, autumn 4, winter 8; the tool sets it); those of the season near the camera are drawn.
     effects: Option<(DocumentId, u64, Vec<PlacedEffect>)>,
@@ -400,6 +424,7 @@ impl Default for PropModels {
             on: true,
             radius_cells: 96.0,
             layer: 0,
+            prop_layer: 0,
             drawn: Default::default(),
             built_full: None,
             built_ground: None,
@@ -412,6 +437,7 @@ impl Default for PropModels {
             tree_count: 0,
             sight: None,
             trees_sight: None,
+            farms: None,
             effects: None,
             snow: None,
             season_bit: 2,
@@ -712,6 +738,12 @@ impl PropModels {
         let sight_key = self.sight.as_ref().map(|s| Arc::as_ptr(s) as usize);
         let mut trees_all = again || sight_key != self.trees_sight;
         self.trees_sight = sight_key;
+        // Another farmland (or none): every tree again.
+        let roads = d.view_roads.clone().filter(|_| d.roads_at_start);
+        if roads.as_ref().map(Arc::as_ptr) != self.farms.as_ref().map(|f| Arc::as_ptr(&f.roads)) {
+            self.farms = roads.map(|roads| Farms { cells: roads.farms.iter().map(|(c, _)| *c).collect(), roads });
+            trees_all = true;
+        }
         if let Some((_, _, Some(trees))) = &self.trees {
             let (cx, cy) = frame.cell_of(f64::from(cam.target.x), f64::from(cam.target.z));
             let rc = self.radius_cells as f32;
@@ -757,14 +789,17 @@ impl PropModels {
             };
 
             // Where the faction has explored (the game's world: the `.terry`'s with z stretched, from the south-west corner).
+            // Not under the farmland drawn.
             let sight = self.sight.as_deref();
+            let farms = self.farms.as_ref();
             let explored = |i: &u32| {
-                sight.is_none_or(|s| {
+                let seen = sight.is_none_or(|s| {
                     let (_, x, y, _, _) = trees.trees[*i as usize];
                     let (fx, fz) = frame.from_map.apply(f64::from(x), f64::from(y));
                     let (gx, gz) = tf.from_frame(fx, fz);
                     s.explored(gx, gz * tf.z_stretch)
-                })
+                });
+                seen && farms.is_none_or(|f| !trees.hidden_by(*i, f))
             };
             match self.tree_disc.filter(|d| !trees_all && d.2 == reach) {
                 Some((ox, oy, _)) if (ox, oy) == (cx, cy) => {}
@@ -886,7 +921,9 @@ impl PropModels {
                 let (s, co) = (sp.turn as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
                 let mut world = Float4x4::IDENTITY;
                 world.m[0] = [co * k, 0.0, s * k, fx as f32];
-                world.m[1] = [0.0, k, 0.0, ground(fx, fz)];
+                // The walls 0.01 world units up (`SprawlPiece::is_wall`).
+                let lift = if sp.is_wall() { 0.01 / e.scene.game_units.max(1e-9) } else { 0.0 };
+                world.m[1] = [0.0, k, 0.0, ground(fx, fz) + lift];
                 world.m[2] = [-s * k, 0.0, co * k, fz as f32];
                 let p16 = DEFAULT_INSTANCE_PARAMS;
                 let mesh = MeshInstance {
@@ -906,8 +943,14 @@ impl PropModels {
             }
         }
 
-        if self.layer == 0 || e.scene.layer(self.layer).is_none() {
+        if self.layer == 0 || e.scene.layer(self.layer).is_none() || e.scene.layer(self.prop_layer).is_none() {
+            for l in [self.layer, self.prop_layer] {
+                if l != 0 && e.scene.layer(l).is_some() {
+                    e.scene.remove_layer(l);
+                }
+            }
             self.layer = e.scene.add_layer(doc, "prop models");
+            self.prop_layer = e.scene.add_layer(doc, wce_scene::render_scene::CAMPAIGN_PROP_LAYER);
             self.drawn.clear();
             self.trees_drawn.clear();
         }
@@ -953,7 +996,9 @@ impl PropModels {
         for (k, world, payload, item) in out {
             let Some(payload) = payload.filter(|_| !self.drawn.contains_key(&k)) else { continue };
 
-            let ent = e.scene.add(self.layer, world, payload, SourceRef { doc, item });
+            // The props (not the settlements' pieces nor the effects) on their own layer.
+            let layer = if k & (CITY_KEY | EFFECT_KEY) == 0 { self.prop_layer } else { self.layer };
+            let ent = e.scene.add(layer, world, payload, SourceRef { doc, item });
             // The trees can't be picked (nothing of the document's to select).
             if item == u64::MAX
                 && let Some(en) = e.scene.find_mut(ent)
@@ -1022,11 +1067,13 @@ impl PropModels {
     }
 
     pub fn clear(&mut self, e: &mut Editor) {
-        if self.layer != 0 {
-            e.scene.remove_layer(self.layer);
+        for l in [self.layer, self.prop_layer] {
+            if l != 0 {
+                e.scene.remove_layer(l);
+            }
         }
 
-        (self.layer, self.built, self.count) = (0, None, 0);
+        (self.layer, self.prop_layer, self.built, self.count) = (0, 0, None, 0);
         (self.built_full, self.built_ground, self.tree_disc) = (None, None, None);
         self.drawn.clear();
         self.trees_drawn.clear();

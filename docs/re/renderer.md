@@ -865,6 +865,20 @@ Read for docs/plans/campaign_render_pass.md (names are the Linux build's; values
   the plane 120 (`clipping_plane_distance`) ahead of the eye are dropped, for trees, props, buildings and effects.
 - **Props** (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): within `campaign_props_max_distance` (60) × the building quality's
   scalar of the eye (3D), or always when large (half-diagonal × scale > 1); shroud-seen unless a water plane.
+- **Sun shadows by quality** (`SHADOW_MAP_VIEW::options_setup`, both battles and the campaign): low none; medium two cascades in a
+  1024 map, each a 512 x 1024 half, split row SDQ_HIGH (0); high three in a 2048 map (quadrants, the fourth unused), row
+  SDQ_VERY_HIGH (1); ultra four, row SDQ_ULTRA (2; terrain shadows on the campaign only here). The split ends past the count are
+  FLT_MAX (`update_shadow_splits`), the far end the near plus the rows drawn, `g_fFadeRange.y` from the last split drawn and the one
+  before it (`set_shared_shadowmap_read_parameters`); `g_iSplitCount` the count.
+- **The campaign camera's lens** (`CAMPAIGN_CAMERA::CAMPAIGN_CAMERA`): `campaign_variables` `camera_fov`, `camera_near_z`,
+  `camera_far_z` (Attila's 1.4, 1, 500; TDD keeps them).
+- **Tracked started effects**: an `OnRigidSpawn` with action 1 ties its effect to the rigid. In Attila's packs three do:
+  `library_parts_fire_1` (a fire's rigid, which does not move), `library_parts_fsiphon_adds` and
+  `library_vfx_trail_ribbon_explosion` (battle projectiles); on the campaign the started effect stays where the rigid is.
+- **Walls' pieces** (`draw_walls`, `get_wall_model`, `get_tower_model`): 0.01 over the hex's elevation (a tower: the mean of its two
+  hexes'), the model `m_variation_id` modulo the lookup's: a draw of `m_create_sprawl` (0 .. 20) at a new campaign, time-seeded.
+  Sea sprawl (`get_sprawl_model`): `sea_sprawl_navy_dock` on the hex holding a docked navy (`m_contained_navy_display_hex`), an
+  abandoned or escalation-damaged land hex `sprawl_abandoned_hex`.
 - **Effects' wind** (`VFX_SCENE_NODE::get_wind`): no weather node on the campaign: (0.1, 0, 0) × `VFX_WIND_SCALE_FACTOR` 20, the
   variance that size.
 - **Settlements** (`CAMPAIGN_SETTLEMENT_DISPLAY`, `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour`): every model's colour group is the

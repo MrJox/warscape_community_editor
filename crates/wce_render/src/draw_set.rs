@@ -78,6 +78,9 @@ const DEAD: u8 = 8;
 /// The item is a map context's (the neighbour tiles around the open one), not the battle's own.
 const CONTEXT: u8 = 16;
 
+/// The item is a campaign map's prop (`CAMPAIGN_PROP_LAYER`): drawn by [`CampaignTrees::prop_drawn`].
+const CAMPAIGN_PROP: u8 = 32;
+
 /// Cull chunk size.
 const GRAIN: usize = 2048;
 
@@ -178,7 +181,14 @@ pub struct CampaignTrees {
 
     /// `gfx_tree_quality` (0 .. 3).
     pub quality: i32,
+
+    /// `gfx_building_quality` (0 .. 3): the props' reach.
+    pub building_quality: i32,
 }
+
+/// `campaign_props_max_distance`, and its scale by the building quality (`CAMPAIGN_PROP_DISPLAY::calculate_max_distance_squared`).
+const CAMPAIGN_PROPS_MAX_DISTANCE: f32 = 60.0;
+const CAMPAIGN_PROPS_QUALITY_SCALE: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
 
 const CAMPAIGN_TREE_LOD: [f32; 4] = [30.0, 60.0, 90.0, 120.0];
 const CAMPAIGN_TREE_LAST_LOD: f32 = 10_000.0;
@@ -187,6 +197,20 @@ const CAMPAIGN_TREE_LOD_SCALER: f32 = 1.35;
 const CAMPAIGN_CLIPPING_PLANE: f32 = 120.0;
 
 impl CampaignTrees {
+    /// Whether a campaign prop at `origin` (its matrix's translation, scene) with `radius` (its bounds' half-diagonal, scaled; scene) is
+    /// drawn from `eye` (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): a large one (radius over 1 world unit) always, else within
+    /// `campaign_props_max_distance` 60 world units of the eye (in 3D) times the building quality's scale (0.25 .. 1). The shroud's
+    /// part is the terrain tool's (only explored props are in the scene), the far plane the same as the trees'.
+    fn prop_drawn(&self, eye: Float3, origin: Float3, centre: Float3, radius: f32) -> bool {
+        let r = radius * self.units;
+        if dot(centre - eye, self.forward) * self.units - r > CAMPAIGN_CLIPPING_PLANE {
+            return false;
+        }
+
+        let reach = CAMPAIGN_PROPS_MAX_DISTANCE * CAMPAIGN_PROPS_QUALITY_SCALE[self.building_quality.clamp(0, 3) as usize];
+        r > 1.0 || length(origin - eye) * self.units <= reach
+    }
+
     /// The LOD of a campaign vegetation model with `lods` levels (`grass`: a grass model) for an item at `centre` with `radius` (scene),
     /// seen from `eye`; none: not drawn.
     fn lod(&self, eye: Float3, centre: Float3, radius: f32, lods: usize, grass: bool) -> Option<usize> {
@@ -646,6 +670,13 @@ impl DrawSet {
         }
     }
 
+    /// Marks an item as a campaign map's prop ([`CampaignTrees::prop_drawn`]).
+    pub fn mark_campaign_prop(&mut self, item: u32) {
+        if let Some(f) = self.flags.get_mut(item as usize) {
+            *f |= CAMPAIGN_PROP;
+        }
+    }
+
     pub fn cull(&self, v: &View, out: &mut Visible) {
         self.cull_split(v, out, None);
     }
@@ -737,6 +768,16 @@ impl DrawSet {
         }
 
         let me = &self.models[self.model[i] as usize];
+        if f & CAMPAIGN_PROP != 0
+            && let Some(ct) = v.campaign_trees
+        {
+            let w = &self.world[i];
+            let origin = Float3::new(w[0][3], w[1][3], w[2][3]);
+            if !ct.prop_drawn(v.eye, origin, Float3::new(s[0], s[1], s[2]), s[3]) {
+                return;
+            }
+        }
+
         let mut lod = 0usize;
         if let (Some(grass), Some(ct)) = (me.campaign_vegetation, v.campaign_trees) {
             let lods = me.lod_first.len() - 1;

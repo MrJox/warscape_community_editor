@@ -1,10 +1,10 @@
 # Campaign rendering: a pass against the symbolized engine
 
-**Status (2026-12-10, branch `campaign-render-pass`, not committed):** audit done (five areas); most findings fixed, see the marks
-below (`[~]` partly). Checked: `cargo check`, `cities` unit tests, a scripted run on `main_attila_map` (no errors; the view draws).
-Not compared with the game (the captures are on the Windows drive). Next: the open `[ ]` items (props' reach, removable trees, shadow
-quality, lens from `campaign_variables`, river offset by material, tracked effects), a TDD run, `cargo test -p wce_render -p
-wce_scene`, fmt and clippy, commit. Harness: `~/wce_re/scratch/campaign_pass/run/` (settings copy, `camp.txt`, `camp2.txt`).
+**Status (2026-12-10, branch `campaign-render-pass`):** audit done; first batch committed (6b7ca446). Second batch (uncommitted at
+writing): shadow cascades by quality, the lens from `campaign_variables`, the river offset by game, props' reach, farmland's trees,
+walls + 0.01. Open: custom tiles in the far bake, navy docks and abandoned hexes, large props past the gathered radius. Checked:
+`cargo check`, a scripted run on `main_attila_map`; not against the game (captures on the Windows drive), no TDD run yet. Harness:
+`~/wce_re/scratch/campaign_pass/run/` (settings copy, `camp.txt`, `camp2.txt`).
 
 The campaign view (docs/plans/campaign_tilemap.md, docs/plans/campaign_environment.md) was built in November 2026 from partly named
 Windows decompiles and the user's RenderDoc captures. The fully symbolized Ghidra database of Attila's Linux build
@@ -43,9 +43,11 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
 - [x] **Shadow splits refreshed only on a camera move** (`SHADOW_MAP_VIEW::update_shadow_near_far_distances`,
   `SHADOW_MAP_VIEW_CAMERA_TRACKER::update`: moved more than `shadow_split_campaign_min_distance_delta` 0.01 or turned past cos
   0.999998, or forced; static splits on a teleport): the editor refits every frame. Likely T1's cascade near (3.64 against 3.13).
-- [ ] **Shadow quality row and count** (`SHADOW_MAP_VIEW::options_setup`: ultra 4 splits 2048, high 3 2048, medium 2 1024, low none):
+- [x] **Shadow quality row and count** (`attila_cascades`, `shadow_bounds`: the medium halves, the FLT_MAX ends, the fade)
+  (`SHADOW_MAP_VIEW::options_setup`: ultra 4 splits 2048, high 3 2048, medium 2 1024, low none):
   the editor indexes the rows by quality with four cascades always. Same at the default.
-- [ ] **Lens from `campaign_variables`** (`CAMPAIGN_CAMERA`: `camera_fov`, `camera_near_z`, `camera_far_z`): constants now.
+- [x] **Lens from `campaign_variables`** (read with the camera limits; the viewport's campaign lens takes them; Attila's equal the
+  constants) (`CAMPAIGN_CAMERA`: `camera_fov`, `camera_near_z`, `camera_far_z`): constants now.
 - [x] **Light grid row −1** (`SCENE::update_env`): Rome 2's path.
 - [x] **Snow mask stages walk down** (`TERRAIN_SCENE_NODE::set_current_season_index`: `<s><n>`, `<s><n-1>` ... `<s>`).
 - [-] Coupled tilt and distance (`CAMPAIGN_CAMERA::calculate_camera_position`): capture A's eye doesn't fit it; not switched.
@@ -57,8 +59,9 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
 - [x] **`ps30_blend`'s `g_normal_scales`** (`WARSCAPE::setup_terrain_shader`: the tile database's normal_lf / tile / terrain scales,
   campaign 1.3 / 1.2 / 0.8, battle 1.0 / 2.0 / 0.5) and `g_far_tile_distance` (`terrain_far_shader_distance` 1500): the editor has
   (1, 1, 1) and 1e9. Battles too.
-- [x] **The far bake** (`TERRAIN_SCENE_NODE::render_far_terrain_worker` / `_area`): cleared to 0 where no blend tile draws (the
-  olive / pink far ground); tiles by `TRM_BLEND` (flags 0x200) and not sea, custom tiles not left out.
+- [~] **The far bake** (`TERRAIN_SCENE_NODE::render_far_terrain_worker` / `_area`): cleared to 0 where no blend tile draws (the
+  olive / pink far ground; done); tiles by `TRM_BLEND` (flags 0x200) and not sea, custom tiles not left out (open: the editor leaves
+  custom tiles out, their blend not baked).
 - [-] Far bake 4096: the game's GL build bakes 4096 too (`create_terrain_view_textures`; D3D 8192). DEVIATION reworded.
 - [x] **The tiles' blend square around the eye** (`begin_calculate_visible_tiles`: AABB against eye.xz ± `terrain_far_blend_end` 37):
   the editor's ring is round the target.
@@ -76,12 +79,14 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
   state's and `water_detail_normal`. Lakes the same.
 - [x] **Border width at close zoom** (`BORDERS_RENDER_DATA::draw`: external chains × clamp((W − 22) / 22, 0.75, 1), W the ground's
   width across the screen at mid-height).
-- [x] **Placed effects' rule** (xz distance and the flags; the shroud test only with the fog of war; the node cull still the point within 1.15 of the screen) (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`): seen by the shroud, xz distance < 80, snow zone the
+- [x] **Placed effects' rule** (xz distance and the flags; the shroud test only with the fog of war; the node cull still the point
+  within 1.15 of the screen) (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`): seen by the shroud, xz distance < 80, snow zone the
   mask at exactly 0xC4 or 0xFF at the hex, destruction flags (not destroyed: outside). Explains Rauros' lake fog.
 - [x] **Model water planes' normal** (`RIGID_WATER_MESH_V5`): the model's slot 1, else `battleterrain/river/river_normal.dds`.
 - [x] **Sea and lake constants from the tile database** (`set_shader_constants`: campaign sea / lake transparency, sea uv scale, with
   the tweak overrides). Same values in Attila and TDD.
-- [ ] **River `g_vertical_offset` by material** (`RS_RIVER` 1, `RS_RIVER_V2` 0).
+- [x] **River `g_vertical_offset` by material** (Attila's river blocks are type 90, `RS_RIVER_V2`: 0, as before; Rome 2's 48: 1)
+  (`RS_RIVER` 1, `RS_RIVER_V2` 0).
 - [x] Plan text: `mesh_heights` takes the highest triangle, not the lowest; the overlay's height 8 is the engine's.
 
 ### Settlements, walls, armies
@@ -96,17 +101,23 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
   wall-edge neighbours, or all of them next to sea. The editor walks each slot's array and can put two pieces on a cell.
 - [x] **Settlement colours (Attila)** (`CAMPAIGN_SETTLEMENT_DISPLAY`, `CAMPAIGN_BUILDING_RENDER_OBJECT::set_colour`): the owner's
   banner primary in every channel, sRGB, on every settlement model, not just flags. Thrones keeps P, S, T, black.
-- [x] **Army banner at the `weapon_1` bone** (`bn_weapon_01`, Attila's land armies; navies and Rome 2's standards as before) (`CHARACTER_RENDER_DETAILS::render_character`: the posed skeleton's weapon node, on land
+- [x] **Army banner at the `weapon_1` bone** (`bn_weapon_01`, Attila's land armies; navies and Rome 2's standards as before)
+  (`CHARACTER_RENDER_DETAILS::render_character`: the posed skeleton's weapon node, on land
   only) + `ARMY_FLAG_Y_OFFSET` 0.2, scale 0.65; none in SETTLE stance. The editor: a fixed (-0.40, -0.11). Explains Thrones'.
-- [x] **Building sets** (the creator read from `BUILDING_BASE`'s fifth field: not checked against startpos bytes) (`find_building_set`): one set (faction's if it has rows, else subculture's, culture's, default); a missing
+- [x] **Building sets** (the creator read from `BUILDING_BASE`'s fifth field: not checked against startpos bytes)
+  (`find_building_set`): one set (faction's if it has rows, else subculture's, culture's, default); a missing
   lookup falls back to the default set only; rows with a building level keyed by the level alone; a slot's set by the building's
   `faction_creator` (rebel or none: the owner). The editor cascades per piece and keys `sprawl_by_building`.
 - [x] **Figure colours without both rows white** (`FACTION_COLOUR_GROUP_MANAGER`: uniform and banner rows both needed, else white);
   rebels take the rebel setup's shadowed faction. The editor falls back to `factions`.
-- [~] **Walls' details** (towers' links, turns, `end_tower`, `_inverse` done; the + 0.01 heights and the variation by `m_variation_id` not: the pieces stand on the ground, the first variation) (`draw_walls`): towers on N, NE, SE connections only, at the two centres' midpoint, height their mean + 0.01,
+- [x] **Walls' details** (towers' links, turns, `end_tower`, `_inverse`, + 0.01 on the ground; the variation stays the first:
+  `m_variation_id` is a time-seeded draw) (`draw_walls`): towers on N, NE, SE connections only, at the two centres' midpoint, height
+  their mean + 0.01,
   turn edge·60° (+π when the outside bit (idx+5)%6 is clear); `end_tower` where some, not all, connections lead next to sea; wall y
   elevation + 0.01; variation `m_variation_id % count`.
-- [~] **Sea sprawl names** (edge / default already so; navy docks and abandoned hexes not read) (`sea_sprawl_navy_dock`, `sea_sprawl_edge_` for shapes 3, 7, 15, 31, else `sea_sprawl_default`;
+- [~] **Sea sprawl names** (edge / default already so; navy docks (a docked fleet's hex) and abandoned hexes need the startpos' fleets
+  in ports and abandoned regions: not read) (`sea_sprawl_navy_dock`, `sea_sprawl_edge_` for shapes 3, 7, 15, 31, else
+  `sea_sprawl_default`;
   `sprawl_abandoned_hex`).
 - [-] Land-slot turns, linking order, sprawl variations: time-seeded per new campaign (comment corrected; DEVIATION stays).
 - [-] Settlement path cells (`create_valid_zoe`, `hexes_can_be_made_part_of_settlement`): not decoded (a 1229-line function).
@@ -127,12 +138,16 @@ Each: what the engine does (Linux build's names), the fix. `[x]` fixed, `[ ]` to
 - [x] **Placed effects** (`CAMPAIGN_TERRAIN_VFX::update_visible_vfx`): see Water. XZ distance, frustum, shroud seen; stopped only when
   the display cache rebuilds.
 - [x] **Destruction flags**: shown outside a destruction zone only with `visible_outside_destruction_zone` (props and effects).
-- [ ] **Props' reach** (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): 3D distance to the eye ≤ `campaign_props_max_distance` 60
+- [x] **Props' reach** (the props on `CAMPAIGN_PROP_LAYER`, culled by `CampaignTrees::prop_drawn`; still gathered within 64 world units
+  of the target: a large prop farther is not drawn) (`CAMPAIGN_PROP_DISPLAY::update_props_from_list`): 3D distance to the eye ≤
+  `campaign_props_max_distance` 60
   × building quality; large props (half-diagonal × scale > 1) always; shroud-seen unless a water plane. The editor: 96 cells round
   the target.
-- [ ] **Removable trees under farmland hidden** (the tree list's first byte `m_can_be_removed`;
+- [x] **Removable trees under farmland hidden** (with the start's farmland drawn: the removable trees on its cells) (the tree list's
+  first byte `m_can_be_removed`;
   `CAMPAIGN_TREE_DISPLAY::update_all_trees_hidden_state`: on explored farmland cells). The second byte the rotation k·60° (V).
 - [x] **VFX wind (2, 0, 0)** on the campaign (`VFX_SCENE_NODE::get_wind`: no weather node, 0.1 × `VFX_WIND_SCALE_FACTOR` 20), the
   variance's magnitude 2: the editor's variance keeps the weather's (`renderer/mod.rs` wind update before the override).
-- [ ] Started effects: action 1 tracks its rigid / particle (`SpawnTrackedVFX`); the editor fixes it in place. Removal when
+- [-] Started effects (only `library_parts_fire_1` on the campaign, its rigid still: nothing moves): action 1 tracks its rigid /
+  particle (`SpawnTrackedVFX`); the editor fixes it in place. Removal when
   finished (V).

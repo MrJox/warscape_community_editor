@@ -1130,6 +1130,9 @@ impl Entity {
 /// baked shadows).
 pub const CONTEXT_LAYER: &str = "map context";
 
+/// The layer of a campaign map's props (the renderer draws them by the game's reach from the eye; `draw_set::CampaignTrees`).
+pub const CAMPAIGN_PROP_LAYER: &str = "campaign props";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Layer {
     pub id: LayerId,

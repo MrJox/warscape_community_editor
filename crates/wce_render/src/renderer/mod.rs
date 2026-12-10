@@ -359,6 +359,28 @@ pub(crate) fn rome2_cascades(level: i32) -> Option<(u32, usize, [f32; 4])> {
     }
 }
 
+/// Attila's cascades at a gfx_shadow_quality (`SHADOW_MAP_VIEW::options_setup`): the map's side, how many, and the split table's row
+/// (`SPLIT_DISTANCES_QUALITY`). None at low (0): no sun shadows. Medium (1): two in a 1024 map, each a 512 x 1024 half, row 0
+/// (SDQ_HIGH); high (2): three in 2048 (its quadrants, the fourth unused), row 1; ultra (3, and extreme, its copy): four, row 2.
+pub(crate) fn attila_cascades(level: i32) -> Option<(u32, usize, usize)> {
+    match level {
+        ..=0 => None,
+        1 => Some((1024, 2, 0)),
+        2 => Some((2048, 3, 1)),
+        _ => Some((2048, 4, 2)),
+    }
+}
+
+/// The cascades' rectangles in the atlas (uv: x0, y0, x1, y1; `options_setup`'s viewports): quadrants, or with two cascades the
+/// map's halves side by side (a split's side divided by 2 across and 1 down). Rome 2 keeps its quadrants (`rome2_cascades`).
+pub(crate) fn shadow_bounds(count: usize, rome2: bool) -> [[f32; 4]; 4] {
+    if count == 2 && !rome2 {
+        [[0.0, 0.0, 0.5, 1.0], [0.5, 0.0, 1.0, 1.0], [0.0, 1.0, 0.5, 1.0], [0.5, 1.0, 1.0, 1.0]]
+    } else {
+        passes::SHADOW_BOUNDS
+    }
+}
+
 /// Rome 2's water technique (0 low, 1 medium, 2 high, 3 ultra) at a gfx_water_quality: low to level 2, then medium, high and ultra (the
 /// water planes, fn 0x1147db20). The sea (fn 0x1147dbf0) takes ultra at 5 only with its coast amplitude mask in place, else high (a
 /// capture at Extreme drew high).
@@ -384,6 +406,15 @@ impl Renderer {
     /// Rome 2's sun shadows are drawn (the editor's switch, and gfx_shadow_quality above 0).
     pub(crate) fn rome2_shadows_on(&self) -> bool {
         self.settings.shadows && rome2_cascades(self.settings.shadow_quality).is_some()
+    }
+
+    /// The sun's shadows are drawn: the editor's switch, and a shadow level with cascades (none at 0 in either game).
+    pub(crate) fn sun_shadows_on(&self) -> bool {
+        if self.game == game::RenderGame::Rome2 {
+            self.rome2_shadows_on()
+        } else {
+            self.settings.shadows && attila_cascades(self.settings.shadow_quality).is_some()
+        }
     }
 }
 pub(crate) const READBACK_RING: usize = 4;
@@ -621,7 +652,7 @@ pub struct RenderSettings {
     /// gfx_distortion: the distortion composite.
     pub distortion: bool,
 
-    /// gfx_shadow_quality: the cascade split row (ShadowMapView +0x84).
+    /// gfx_shadow_quality: the cascades (`attila_cascades`, `rome2_cascades`).
     pub shadow_quality: i32,
 
     /// gfx_water_quality: the water planes' and the sea's pixel shaders (the engine's `water_low` .. `water_ultra`; Rome 2's extreme is

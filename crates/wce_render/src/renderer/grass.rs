@@ -369,13 +369,7 @@ impl Renderer {
         ps_samplers(&self.ctx, &ps, &self.states.s_wrap_linear);
         bind_srv(&self.ctx, &ps, "s_dissolve_map", dissolve.as_ref());
         for (c, vp) in light_vp.iter().enumerate() {
-            let half = self.shadow_map.size as f32 / 2.0;
-            self.ctx.set_viewports(&[viewport(
-                super::passes::SHADOW_BOUNDS[c][0] * self.shadow_map.size as f32,
-                super::passes::SHADOW_BOUNDS[c][1] * self.shadow_map.size as f32,
-                half,
-                half,
-            )]);
+            self.ctx.set_viewports(&[super::passes::shadow_viewport(self.shadow_map.bounds[c], self.shadow_map.size)]);
             self.cbs.set_m("camera_VS_PS", "view_projection", game_clip(vp, self.camera.terrain_units).data());
             self.upload();
             let mut first = 0u32;

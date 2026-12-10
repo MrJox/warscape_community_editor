@@ -12,17 +12,24 @@ use crate::draw_set::{Frustum, View as DrawView, Visible};
 use crate::model_cache::{GpuMesh, MeshKind, TEX_SLOTS};
 use crate::shader_lib::{bind_sampler, bind_srv};
 
-/// Battle rows of the split table (dll+0x1c88aa0), indexed by gfx_shadow_quality.
+/// Battle rows of the split table (dll+0x1c88aa0; `s_split_distances`), indexed by `SPLIT_DISTANCES_QUALITY` (`attila_cascades`' row;
+/// the fourth, SDQ_EXTREME, no level picks).
 const SHADOW_ROWS: [[f32; 4]; 4] =
     [[60.0, 180.0, 180.0, 180.0], [30.0, 90.0, 210.0, 210.0], [30.0, 90.0, 210.0, 450.0], [30.0, 90.0, 210.0, 450.0]];
 
-/// The campaign's rows: the same table's rows 4 to 7 (indexed mode * 4 + quality, the shadow view's +0x80 and +0x84; dumped at
+/// The campaign's rows: the same table's rows 4 to 7 (indexed mode * 4 + row, the shadow view's +0x80 and +0x84; dumped at
 /// dll+0x1c88aa0). ASSUMPTION: in the shaders' game units (the campaign database's 0.2 a scene unit), as the battle's are in theirs.
 const SHADOW_ROWS_CAMPAIGN: [[f32; 4]; 4] =
     [[10.0, 30.0, 30.0, 30.0], [5.0, 15.0, 35.0, 35.0], [5.0, 10.0, 20.0, 40.0], [5.0, 10.0, 20.0, 40.0]];
 
 /// The atlas quadrants of the four cascades.
 pub(crate) const SHADOW_BOUNDS: [[f32; 4]; 4] = [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]];
+
+/// A cascade's viewport: its atlas rectangle (`shadow_bounds`) in texels.
+pub(crate) fn shadow_viewport(b: [f32; 4], size: u32) -> D3D11_VIEWPORT {
+    let s = size as f32;
+    viewport(b[0] * s, b[1] * s, (b[2] - b[0]) * s, (b[3] - b[1]) * s)
+}
 
 impl Renderer {
     pub(crate) fn pass_gbuffer(&mut self) {
@@ -737,27 +744,36 @@ impl Renderer {
         // In game units, as the rows (the depth analysis is in scene units); the slices go back to scene units below. Mixed, every
         // cascade came out twice the game's length (coast dump: 9.9, 41, 134, 352, 819 against the editor's 9.8, 73, 261, 700, 1640).
         // Rome 2's cascades by its shadow level (`rome2_cascades`): none at 0, two to four of them; the atlas twice the tile's side.
+        // Attila's by its level likewise (`attila_cascades`): none at 0, two (halves of a 1024 map), three or four.
         let rome2 = self.game == super::game::RenderGame::Rome2;
-        let r2 = if rome2 { super::rome2_cascades(self.settings.shadow_quality) } else { None };
-        let shadows_on = self.settings.shadows && (!rome2 || r2.is_some());
-        let count = r2.map_or(4, |c| c.1);
-        let size = match r2 {
-            Some((tile, _, _)) => tile * 2,
-            None if rome2 => self.shadow_map.size,
-            None => SHADOW_SIZE,
+        let level = self.settings.shadow_quality;
+        let r2 = if rome2 { super::rome2_cascades(level) } else { None };
+        let attila = if rome2 { None } else { super::attila_cascades(level) };
+        let shadows_on = self.sun_shadows_on();
+        let count = r2.map(|c| c.1).or(attila.map(|c| c.1)).unwrap_or(4);
+        let size = match (r2, attila) {
+            (Some((tile, _, _)), _) => tile * 2,
+            (None, Some((side, _, _))) => side,
+            (None, None) if rome2 => self.shadow_map.size,
+            (None, None) => SHADOW_SIZE,
         };
 
         if self.shadow_map.size != size {
             self.shadow_map = ShadowMap::new(&self.dev, size);
         }
 
+        let bounds = super::shadow_bounds(count, rome2);
+        self.shadow_map.count = count;
+        self.shadow_map.bounds = bounds;
+
         let u = self.camera.units;
         let rows = if scene.campaign { &SHADOW_ROWS_CAMPAIGN } else { &SHADOW_ROWS };
-        let row = rows[self.settings.shadow_quality.clamp(0, 3) as usize];
+        let row = rows[attila.map_or(3, |c| c.2)];
         // The camera's near in game units, as the rows (on a campaign map a scene unit is not one: its near, 383 scene units, was taken
         // for 383 game units, and every split sat 383 units off the eye).
         let n = (cam.znear * u).max(1.0);
-        let far_q = n + row[0] + row[1] + row[2] + row[3];
+        // The far end sums the rows of the cascades drawn (`get_current_static_far_split_distance`).
+        let far_q = n + row[..count].iter().sum::<f32>();
         let (mut start, mut scale) = (n, 1.0f32);
         self.depth_range.far = far_q;
         // The analysed range is taken only when the camera moved more than `shadow_split_campaign_min_distance_delta` (0.01 game units;
@@ -777,6 +793,8 @@ impl Renderer {
             }
         }
 
+        // The ends past the cascades drawn stay at FLT_MAX (`update_shadow_splits`); they are computed here on the same rows so the
+        // unused slices below still fit (nothing draws into them), and the shader is given FLT_MAX.
         let mut splits = [0.0f32; 5];
         splits[0] = start;
         for i in 1..=4 {
@@ -789,8 +807,10 @@ impl Renderer {
             slice_near[i] = splits[i] - 0.1 * (splits[i] - splits[i - 1]);
         }
 
-        let fade_w = (splits[4] - splits[3]) * 0.2;
-        let fade_y = (splits[4] - (far_q - fade_w)).max(1e-4) / fade_w * 0.2;
+        // The fade over the last cascade drawn (`set_shared_shadowmap_read_parameters`: its end less the one before it, 0 with one).
+        let prev = if count > 1 { splits[count - 1] } else { 0.0 };
+        let fade_w = (splits[count] - prev) * 0.2;
+        let fade_y = (splits[count] - (far_q - fade_w)).max(1e-4) / fade_w * 0.2;
         for s in splits.iter_mut().chain(slice_near.iter_mut()) {
             *s /= u;
         }
@@ -870,12 +890,13 @@ impl Renderer {
             texel_c[c] = fit.width / tile;
 
             // World -> atlas uv (y down) + depth: the lighting shader's lookup.
-            let (bx, by) = (SHADOW_BOUNDS[c][0], SHADOW_BOUNDS[c][1]);
+            // The cascade's square light view squeezed into its rectangle (`calculate_split_matrix`: the viewport over the map).
+            let [x0, y0, x1, y1] = bounds[c];
             let mut to_uv = Float4x4::IDENTITY;
-            to_uv.m[0][0] = 0.25;
-            to_uv.m[0][3] = bx + 0.25;
-            to_uv.m[1][1] = -0.25;
-            to_uv.m[1][3] = by + 0.25;
+            to_uv.m[0][0] = 0.5 * (x1 - x0);
+            to_uv.m[0][3] = 0.5 * (x0 + x1);
+            to_uv.m[1][1] = -0.5 * (y1 - y0);
+            to_uv.m[1][3] = 0.5 * (y0 + y1);
             matrices[c * 16..c * 16 + 16].copy_from_slice(game_clip(&(to_uv * light_rel[c]), self.camera.units).data());
         }
 
@@ -983,13 +1004,7 @@ impl Renderer {
 
             for c in 0..count {
                 self.ctx.set_input_layout(Some(&layout));
-                let half = self.shadow_map.size as f32 / 2.0;
-                self.ctx.set_viewports(&[viewport(
-                    SHADOW_BOUNDS[c][0] * self.shadow_map.size as f32,
-                    SHADOW_BOUNDS[c][1] * self.shadow_map.size as f32,
-                    half,
-                    half,
-                )]);
+                self.ctx.set_viewports(&[shadow_viewport(bounds[c], self.shadow_map.size)]);
                 self.cbs.set_m("camera_VS_PS", "view_projection", game_clip(&light_rel[c], self.camera.units).data());
                 self.upload();
                 self.bind(&vs);
@@ -1126,12 +1141,12 @@ impl Renderer {
         // float[5], a 16-byte stride.
         let mut dist = [0.0f32; 17];
         for (i, split) in splits.iter().enumerate() {
-            dist[i * 4] = *split * self.camera.units;
+            dist[i * 4] = if i <= count || rome2 { *split * self.camera.units } else { f32::MAX };
         }
 
         self.cbs.set_f("shadowmap_PS", "g_split_distances", &dist);
         self.camera.split_distances = dist;
-        self.cbs.set_f("shadowmap_PS", "g_split_uv_texture_bounds", SHADOW_BOUNDS.as_flattened());
+        self.cbs.set_f("shadowmap_PS", "g_split_uv_texture_bounds", bounds.as_flattened());
         self.cbs.set_f("shadowmap_PS", "g_fFadeRange", &[0.1, fade_y]);
         self.cbs.set_f("shadowmap_PS", "g_sample_bias", &[0.0]);
         // The game's (RenderDoc, the campaign's capture A; no shader the editor runs reads it).

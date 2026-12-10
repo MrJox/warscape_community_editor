@@ -397,7 +397,7 @@ pub struct TerrainTool {
     rings_edited: [bool; 2],
 
     /// The shown campaign map's camera limits (`campaign_camera_limits`, read on a worker), by its document.
-    camera_limits: Option<(DocumentId, Arc<std::sync::OnceLock<Option<[f32; 4]>>>)>,
+    camera_limits: Option<(DocumentId, Arc<std::sync::OnceLock<CampaignCamera>>)>,
 
     /// A campaign map's season in the view (`sp`, `su`, `au`, `wi`): the ground's textures of that season and its snow mask.
     season: String,
@@ -619,19 +619,29 @@ fn lf_field(f: &wce_terrain::paged::PagedU16) -> LfField {
 /// which on Thrones' and TDD's (3 cells a unit) would be half the distance.
 const CAMPAIGN_PROP_REACH: f64 = 64.0;
 
-/// The game's campaign camera limits (`campaign_variables`: `camera_minimum_distance`, `camera_maximum_distance`,
-/// `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle`, the tilts from straight down, given as below the horizon), read on a
-/// worker; the game's own when the table has none (`MapFacts::campaign_camera_milli`: Rome 2's), else none.
-fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Option<[f32; 4]>>> {
+/// The game's campaign camera from its `campaign_variables`: the limits and the lens.
+#[derive(Clone, Copy, Debug, Default)]
+struct CampaignCamera {
+    /// `camera_minimum_distance`, `camera_maximum_distance`, `camera_minimum_tilt_angle`, `camera_maximum_tilt_angle` (the tilts from
+    /// straight down, given as below the horizon); the game's own when the table has none (`MapFacts::campaign_camera_milli`: Rome
+    /// 2's), else none.
+    limits: Option<[f32; 4]>,
+
+    /// `camera_fov`, `camera_near_z`, `camera_far_z` (radians, world units; `CAMPAIGN_CAMERA`'s constructor), when it has all three.
+    lens: Option<[f32; 3]>,
+}
+
+/// The shown campaign map's camera (`CampaignCamera`), read on a worker.
+fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<CampaignCamera>> {
     let cell = Arc::new(std::sync::OnceLock::new());
     let fallback = e.game().map.campaign_camera_milli.map(|v| v.map(|x| x as f32 / 1000.0));
     let (Some(files), Some(schema_path)) = (e.files(), wce_foundation::settings::rpfm_schema_path(e.game())) else {
-        let _ = cell.set(fallback);
+        let _ = cell.set(CampaignCamera { limits: fallback, lens: None });
         return cell;
     };
     let out = cell.clone();
     std::thread::spawn(move || {
-        let limits = (|| {
+        let camera = (|| {
             let schema = rpfm_lib::schema::Schema::load(&schema_path, None).ok()?;
             let list = |p: &str| files.list(p, "");
             let read = |p: &str| files.read(p).ok().map(|b| b.to_vec());
@@ -641,13 +651,22 @@ fn campaign_camera_limits(e: &Editor) -> Arc<std::sync::OnceLock<Option<[f32; 4]
             };
             // The tilts are from straight down (Attila's capture F1: 0.349 from it at its least, the table's 0.35), the limits' below the
             // horizon: the most below it is a quarter turn less the least from down.
-            let (least, most) = (value("camera_minimum_tilt_angle")?, value("camera_maximum_tilt_angle")?);
-            let quarter = std::f32::consts::FRAC_PI_2;
-            Some([value("camera_minimum_distance")?, value("camera_maximum_distance")?, quarter - most, quarter - least])
+            let limits = (|| {
+                let (least, most) = (value("camera_minimum_tilt_angle")?, value("camera_maximum_tilt_angle")?);
+                let quarter = std::f32::consts::FRAC_PI_2;
+                Some([value("camera_minimum_distance")?, value("camera_maximum_distance")?, quarter - most, quarter - least])
+            })();
+            let lens = (|| Some([value("camera_fov")?, value("camera_near_z")?, value("camera_far_z")?]))()
+                .filter(|[fov, near, far]| *fov > 0.0 && *near > 0.0 && far > near);
+            Some(CampaignCamera { limits, lens })
         })()
-        .or(fallback);
-        wce_foundation::log::info(format!("terrain: the campaign camera's limits (distance, tilt): {limits:?}"));
-        let _ = out.set(limits);
+        .unwrap_or_default();
+        let camera = CampaignCamera { limits: camera.limits.or(fallback), ..camera };
+        wce_foundation::log::info(format!(
+            "terrain: the campaign camera's limits (distance, tilt): {:?}, lens (fov, near, far): {:?}",
+            camera.limits, camera.lens
+        ));
+        let _ = out.set(camera);
     });
     cell
 }
@@ -2572,8 +2591,8 @@ impl Tool for TerrainTool {
         }
 
         // The campaign camera's limits while its map shows (the battle's otherwise).
-        let limits = self.camera_limits.as_ref().filter(|(d, _)| *d == self.shown).and_then(|(_, c)| c.get().copied().flatten());
-        e.viewport.set_campaign_limits(limits, e.game().map.campaign_camera_coupled);
+        let camera = self.camera_limits.as_ref().filter(|(d, _)| *d == self.shown).and_then(|(_, c)| c.get().copied()).unwrap_or_default();
+        e.viewport.set_campaign_limits(camera.limits, e.game().map.campaign_camera_coupled, camera.lens);
 
         // The map closed: its view goes with it.
         if self.shown != 0 && e.docs.find(self.shown).is_none() {

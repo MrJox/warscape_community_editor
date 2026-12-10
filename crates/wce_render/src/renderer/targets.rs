@@ -341,8 +341,12 @@ pub(crate) struct ShadowMap {
     pub dsv: Option<ID3D11DepthStencilView>,
     pub srv: Option<ID3D11ShaderResourceView>,
 
-    /// Its side: SHADOW_SIZE (Attila's dump), Rome 2's twice its level's tile (`rome2_cascades`).
+    /// Its side: Attila's by its level (`attila_cascades`; 2048 at ultra, its dump), Rome 2's twice its level's tile (`rome2_cascades`).
     pub size: u32,
+
+    /// The cascades drawn last frame and their rectangles in the atlas (uv; `shadow_bounds`).
+    pub count: usize,
+    pub bounds: [[f32; 4]; 4],
 }
 
 impl ShadowMap {
@@ -372,7 +376,13 @@ impl ShadowMap {
             ..Default::default()
         };
         sd.Anonymous.Texture2D.MipLevels = 1;
-        Self { dsv: dev.create_depth_stencil_view(&tex, Some(&dd)).ok(), srv: dev.create_shader_resource_view(&tex, Some(&sd)).ok(), size }
+        Self {
+            dsv: dev.create_depth_stencil_view(&tex, Some(&dd)).ok(),
+            srv: dev.create_shader_resource_view(&tex, Some(&sd)).ok(),
+            size,
+            count: 4,
+            bounds: super::passes::SHADOW_BOUNDS,
+        }
     }
 }
 

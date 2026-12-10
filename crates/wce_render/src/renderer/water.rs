@@ -169,7 +169,7 @@ impl Renderer {
         };
         let sea_ps = sea_ps(quality);
         let ultra = quality >= 3;
-        let shadows = if self.game == super::game::RenderGame::Rome2 { self.rome2_shadows_on() } else { self.settings.shadows };
+        let shadows = self.sun_shadows_on();
         let ps = match (rivers, shadows) {
             (true, true) => self.shader(RIVER_PS_SHADOWS).or_else(|| self.shader(RIVER_PS)),
             // Rome 2 ships the river's pixel shader with shadows only (none at shadow level 0 then: its maps empty).
@@ -270,7 +270,11 @@ impl Renderer {
         cbs.set_f("vs_height_map_cb", "g_lf_uv_offset", &[0.0]);
         cbs.set_f("river_CB", "g_world_size", &[1.0, 1.0]);
         cbs.set_f("river_CB", "g_flow_rate", &[0.0]);
-        cbs.set_f("river_CB", "g_vertical_offset", &[0.0]);
+        // 1 for `RS_RIVER` meshes (type 48: Rome 2's river blocks), 0 for `RS_RIVER_V2` (type 90: Attila's)
+        // (`RIGID_RIVER_MESH::set_fx_mesh_parameters`, `m_requires_offset` from `RIGID_MODEL_LOADER_V2::load_mesh`).
+        let offset = if self.game == super::game::RenderGame::Rome2 { 1.0 } else { 0.0 };
+        let cbs = &mut self.cbs;
+        cbs.set_f("river_CB", "g_vertical_offset", &[offset]);
         self.upload();
 
         null_ps_srvs(&self.ctx, 16);

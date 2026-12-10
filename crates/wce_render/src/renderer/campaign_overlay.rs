@@ -123,7 +123,7 @@ impl Renderer {
             .into_iter()
             .filter(|e| scene.drawable(e) && matches!(&e.payload, Payload::Water(w) if w.river && !w.verts.is_empty()))
             .collect();
-        let shadows = self.settings.shadows;
+        let shadows = self.sun_shadows_on();
         let vs = self.shader(OVERLAY_VS);
         let ps = if shadows { self.shader(OVERLAY_PS_SHADOWS).or_else(|| self.shader(OVERLAY_PS)) } else { self.shader(OVERLAY_PS) };
         let (Some(vs), Some(ps)) = (vs, ps) else { return };
