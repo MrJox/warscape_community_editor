@@ -7,7 +7,7 @@
 //! climate is not stored in the tile (a map's climate map says it), so it is a setting; a wrong guess looks different, not broken.
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons, theme};
+use wce_editor::{gui, icons};
 use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::terrain_bake::TerrainView;
 use wce_tile_editor::tile_document::TileDocument;
@@ -88,14 +88,10 @@ impl TileTool {
     /// The popup: the view (the blend, the views), the water depth view's tools, the water, the vegetation and the
     /// checks, laid out as the other chips' popups.
     fn draw_ground_popup(&mut self, e: &mut Editor, id: DocumentId) {
-        let failures = e.renderer.as_ref().map(|r| r.shader_failures().to_vec()).unwrap_or_default();
         let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         let mut look = d.tile().terrain_look().clone();
         let mut changed = false;
         gui::text_disabled("Ground");
-        for f in &failures {
-            gui::text_colored(theme::error(), &format!("game shader not loaded: {f}"));
-        }
 
         gui::separator_text("View");
         if gui::checkbox("Blended ground##ground", &mut look.blended) {

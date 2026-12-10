@@ -676,6 +676,10 @@ impl Renderer {
     /// (`g_num_samples_per_pixel` the screen over 256), then `ps30_downsize_data` takes 4 x 4 of them, down to one; the camera's
     /// `g_viewport_dimensions` and `g_render_target_dimensions` the target's. The one texel is read back two frames later.
     pub(crate) fn analyse_depth(&mut self) {
+        if !self.game.has_depth_analysis() {
+            return;
+        }
+
         let (Some(store), Some(down)) = (self.shader(DEPTH_ANALYSIS_STORE_PS), self.shader(DEPTH_ANALYSIS_DOWN_PS)) else { return };
         const SIDES: [u32; 5] = [256, 64, 16, 4, 1];
         if self.depth_range.chain.len() != SIDES.len() {
