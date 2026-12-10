@@ -1028,6 +1028,10 @@ pub struct EndJoint {
     /// Across the wall towards its outer face (x, z, unit), zero when not known.
     pub side: [f64; 2],
 
+    /// Where a procedural wall meets it (a stretch's end): the building's frame line there (`scene::anchors`), which its joint is off
+    /// by its depth (TDD's Gondor straights' end caps 1.75 inside, its tower_c's walkway ends 6).
+    pub frame: [f64; 2],
+
     /// The joint's walk height, and the level the building stands on (scene y).
     pub walk: f64,
     pub level: f64,
@@ -1462,6 +1466,16 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
         let o = outer_of([way.cos() as f32, way.sin() as f32]);
         if right { [-f64::from(o[0]), -f64::from(o[1])] } else { [f64::from(o[0]), f64::from(o[1])] }
     };
+    // A stretch is a procedural wall: its line is its base's frame line (z = 0), which the culture's joints are inside of by their depth
+    // (TDD's Gondor straights' end caps: 1.75; 0 where a joint says no outer side). Its end at a piece's joint is moved out onto it.
+    let across = {
+        let e = longest.entry;
+        if e.side[1].abs() > 0.5 { f64::from(-e.at[2] / e.side[1]) } else { 0.0 }
+    };
+    let on_frame = |p: [f64; 2], way: f64| {
+        let o = outer(way);
+        [p[0] + o[0] * across, p[1] + o[1] * across]
+    };
 
     // The line's attached ends made straight along their buildings' ways.
     let mut pts = line.to_vec();
@@ -1520,10 +1534,10 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
             at = straight.min(line.length() * 0.5);
             (p, heading) = line.point_at(at);
             out.stretches.push(Stretch {
-                from: j.at,
+                from: j.frame,
                 from_way: j.out,
                 from_level: j.walk - walk,
-                to: p,
+                to: on_frame(p, heading),
                 to_way: way_of(heading),
                 to_level: level,
             });
@@ -1649,10 +1663,10 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
             };
             out.notes.push(format!("the last end: {why}: a procedural stretch meets it{also}"));
             out.stretches.push(Stretch {
-                from: p,
+                from: on_frame(p, heading),
                 from_way: way_of(heading),
                 from_level: walk_at - walk,
-                to: j.at,
+                to: j.frame,
                 to_way: way_of(goal_way),
                 to_level: j.walk - walk,
             });
@@ -1845,7 +1859,7 @@ mod tests {
 
     /// A building's end at `at`, the wall leaving it along `out`, its walk `walk` over its level 0.
     fn joint(at: [f64; 2], out: [f64; 2], walk: f64) -> EndJoint {
-        EndJoint { at, out, side: [0.0, 0.0], walk, level: 0.0, edges: vec![] }
+        EndJoint { at, out, side: [0.0, 0.0], frame: at, walk, level: 0.0, edges: vec![] }
     }
 
     fn joined(laid: &KitLayout) {

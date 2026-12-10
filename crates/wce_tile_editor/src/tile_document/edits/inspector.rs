@@ -105,12 +105,18 @@ impl TileDocument {
         // A kit wall: made into the buildings of its pieces (kit_walls.rs).
         if tag == super::super::WALL_SPLINE && !wce_walls::scene::is_procedural(self.tile().tscene(), e) {
             let can = self.can_convert_wall(e);
-            ins.hint(&match &can {
-                Ok(n) => format!("Makes the wall's {n} pieces buildings of their own where they are (one undo). The wall is kept, hidden and not exported, \
-                    in a layer of its own inside its layer, and its ground becomes a height layer of yours"),
-                Err(why) => format!("Not now: {why}"),
-            });
-            if ins.button("convert_to_buildings", "Bake walls", can.is_ok()) {
+            if let Ok(n) = &can {
+                ins.hint(&format!("Makes the wall's {n} pieces buildings of their own where they are (one undo). The wall is kept, hidden and not exported, \
+                    in a layer of its own inside its layer, and its ground becomes a height layer of yours"));
+            }
+
+            // Lucide's brick-wall; greyed out, the reason under it (not only on hover).
+            let clicked = ins.button("convert_to_buildings", "\u{e581}  Bake walls", can.is_ok());
+            if let Err(why) = &can {
+                ins.warning_note(why);
+            }
+
+            if clicked {
                 match self.convert_wall_to_buildings(e) {
                     Ok(msg) => {
                         wce_foundation::log::info(&msg);

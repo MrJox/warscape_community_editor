@@ -202,7 +202,9 @@ pub fn layout(scene: &TedScene, elem: usize, anchors: &[Anchor], ground: &dyn Fn
 
     let profile = wall_profile(scene, elem)?;
     let tolerance = scene.get(elem, "wall_tolerance").and_then(|t| t.trim().parse::<f64>().ok()).unwrap_or(0.5).max(0.0);
-    let flip = scene.get(elem, "wall_flip").is_some_and(|v| parse_bool(&v));
+    // The solver's flip: its pieces' outer face (-z) on the kit pieces' side (`kit::outer_of`, +z of the way from the first point to the
+    // last) unless `wall_flip`, so that a wall keeps its side with Procedural on or off (user 2026-12-10).
+    let flip = !scene.get(elem, "wall_flip").is_some_and(|v| parse_bool(&v));
     let every = |attr: &str, default: f64| scene.get(elem, attr).and_then(|t| t.trim().parse::<f64>().ok()).unwrap_or(default).max(0.0);
     let (points, sharp) = wall_points(scene, elem);
     if points.len() < 2 {

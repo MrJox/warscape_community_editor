@@ -99,7 +99,9 @@ impl Tile {
         })?;
         let at = world(&e);
         let edges = logic.as_deref().map(|b| wce_walls::kit::joint_edges(b, &[e]).remove(0)).unwrap_or_default();
-        let joint = EndJoint { at: [at.x, at.z], out: flat(e.out), side: flat(e.side), walk: at.y, level: w.position.y, edges };
+        // A stretch meets it on the building's frame line, where a procedural wall would (the anchor), not on its joint.
+        let frame = [a.at[0], a.at[2]];
+        let joint = EndJoint { at: [at.x, at.z], out: flat(e.out), side: flat(e.side), frame, walk: at.y, level: w.position.y, edges };
         Some((joint, a.key.clone()))
     }
 
@@ -932,19 +934,21 @@ impl super::TileDocument {
     pub fn can_convert_wall(&self, elem: usize) -> Result<usize, String> {
         let t = self.tile();
         if !t.is_wall(elem) || wce_walls::scene::is_procedural(t.tscene(), elem) {
-            return Err("only a kit wall (Procedural off) is made of the game's pieces".to_owned());
+            return Err("Only a wall with Procedural off can be baked: a procedural wall is not made of the game's pieces.".to_owned());
         }
 
-        let Some(l) = t.kit_wall_report(elem) else { return Err("the wall is not laid (hidden, or still being made)".to_owned()) };
+        let Some(l) = t.kit_wall_report(elem) else {
+            return Err("The wall cannot be baked while it is hidden or still being laid.".to_owned());
+        };
         if !l.stretches.is_empty() {
-            return Err(format!(
-                "it has {} generated stretch(es) at its ends, which are no game pieces: move its ends until the pieces meet them",
-                l.stretches.len()
-            ));
+            return Err("The wall cannot be baked because no game piece fits the connection at its end, so a procedural piece was \
+                        used there instead.\n\nTo bake it, disconnect that end from the building or wall it joins; that removes \
+                        the procedural piece."
+                .to_owned());
         }
 
         if l.placed.is_empty() {
-            return Err("it has no pieces".to_owned());
+            return Err("The wall cannot be baked because it has no pieces.".to_owned());
         }
 
         Ok(l.placed.len())

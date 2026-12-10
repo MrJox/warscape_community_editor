@@ -190,6 +190,12 @@ impl Inspector for ImGuiInspector {
         out
     }
 
+    fn warning_note(&mut self, text: &str) {
+        gui::push_text_wrap_pos(0.0);
+        gui::text_colored(crate::theme::warning(), &format!("{} {text}", crate::icons::TRIANGLE_ALERT));
+        gui::pop_text_wrap_pos();
+    }
+
     fn button(&mut self, field: &str, label: &str, enabled: bool) -> bool {
         gui::begin_disabled(!enabled);
         let clicked = gui::small_button(&format!("{label}{}", self.id(field)));

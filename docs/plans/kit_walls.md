@@ -10,7 +10,13 @@ phase, each phase reviewed by the user before the next.
 **Status (2026-11-22):** phases 1 to 5, the review fixes and follow-ups 6 to 8 built (2026-11-12 .. 13); since then the fit follows
 the line along a window rather than by its nearest point anywhere (2026-11-14), and a combined project's variations each lay their kit
 walls (2026-11-15). 2026-12-10 (branch `investigate/kit-wall-r2-test`): procedural stretches faced the wrong way (now solved flipped:
-the kit's outer side is the procedural walls' other side); steps chosen with the ground in the pieces' cost (phase 4). The step-by-step logs and their test runs are in the git history (scratch scripts `~/wce_re/scratch/kitwall/`).
+the kit's outer side is the procedural walls' other side); steps chosen with the ground in the pieces' cost (phase 4); the kit walls' side is
+the reference: a procedural wall's solver is flipped unless `wall_flip` (`scene::layout`), so it faces as the kit wall of the same points
+and *Procedural* no longer turns a wall round (procedural walls saved before have their `wall_flip` turned as they open, `wall_side`); SiegeAI's
+band of a kit wall takes its outer foot on the kit's outer side (+z of the way; it was on the inner side); a stretch's ends are on the
+frame line its procedural pieces are centred on (the building's anchor, `EndJoint::frame`; the kit piece's joint moved out by the
+culture's joint depth), not on the joints (TDD's Gondor straights' end caps are 1.75 inside it, its tower_c's walkway ends 6: the
+stretch bent sideways into the building, gondorianfieldcitymedium). The step-by-step logs and their test runs are in the git history (scratch scripts `~/wce_re/scratch/kitwall/`).
 
 ## Decisions (user, 2026-11-12)
 
