@@ -62,7 +62,7 @@ Matrices: clip.i = dot(pos, row i) — row-major upload, column-vector maths.
 ## Building mesh materials (2026-10-18)
 
 LOD 0 meshes of the 2,279 models under `rigidmodels/buildings/` by material: DefaultMaterial 17,349, TiledDirtmap 2,842, TerrainBlend 699,
-ShipAmbientmap 530 (all drawn before), and:
+StandardAmbient 530 (all drawn before), and:
 - **Dirtmap** (8 models: `norse_statue_medium`, placed 223 times, and the `rock_desert_*` rocks): `rigidwithdirtmesh` G-buffer shaders
   (`ps30_gbuffer`, `_alpha_test`) on rigidcommon's vertex shader. rigidstandard plus `s_decal_dirt_map` at uv * `g_uv2_tile_interval`
   (`rigid_config_PS` +32, the material's floats 0 and 1, as for TiledDirtmap) + the instance's POSITION5.yz (0: not set by the tool),
@@ -70,14 +70,14 @@ ShipAmbientmap 530 (all drawn before), and:
   (0.03, 0.025, 0.02) and dulls the specular. Textures: `DecalDirtmap`, `DecalDirtmask`. Drawn (MeshKind::Dirtmap).
 - **ProjectedDecalV2 / V3** (176 meshes in 135 models, all in damaged `destruct02+` pieces: rubble): an 8 corner box, the material's name
   the texture base (`rigidmodels/buildings/textures/rubble_1` -> `_diffuse.dds`, `_normal.dds`), `decal_center` / `decal_size`; V3 boxes
-  are turned about y by the angle in the material's `uk_4` (1.2217 rad = 70 degrees for eastern_agora_2storey_building_01). Corners: 0..3
+  are turned about y by the angle in the material's `decal_angle` (1.2217 rad = 70 degrees for eastern_agora_2storey_building_01). Corners: 0..3
   the top face (0 -> 3 along x, 0 -> 1 along z), 4..7 below them (all 176). Drawn by the decal pass (rigidprojecteddecal `ps30_diffuse`) at
   the building's world matrix times the box, opaque, not tiled. The game registers `main` (pass 2) and `main_bugged` (pass 8, `ps30_diffuse_bugged`:
   the box axes not normalised) techniques; a ProjectedDecalV2 / V3 mesh takes `main` (`RIGID_PROJECTED_DECAL_MESH`'s second
   constructor sets `m_self_scale`, which `technique_type` maps to TT_MAIN), a ProjectedDecal (67) mesh `main_bugged` (TT_MAIN_ALT).
   The decal also covers what is next to the ruin
   inside its box (a neighbour's roof), as the shader only fades by how much a surface faces the box's y axis.
-- **Uk54 / Uk56 / Uk57** (7 models: `carthage_cothon_ring_v6`, `greek_agora_*`, `greek_statue_*`): the same geometry four times, no
+- **StandardV4 / BurningFrameV3 / RainV3** (54, 56, 57; 7 models: `carthage_cothon_ring_v6`, `greek_agora_*`, `greek_statue_*`): the same geometry four times, no
   textures, a `texture_directory` that is not in the packs, and `filters` `Dry=On` / `Snow=On` (54), `Burning=On` (56), `Rain=On` (57)
   (the engine's STANDARD_RIGID_NODE_FILTERS). Not drawn; only `greek_statue_hera` is placed (once).
 - **Weighted** (the battering rams' `_weighted_anim` models, placed by no tile): skinned. Not drawn.

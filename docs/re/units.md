@@ -28,10 +28,18 @@ So thousands of soldiers are one instanced draw per mesh, each with an offset in
 
 ## Meshes
 
-All 3,210 models under `variantmeshes/_variantmodels` decode with rpfm_lib, no failures. Mods do worse: rpfm_lib (develop c4d6c8d)
-has no reader for material types 80 (`WeightedSkinDecal`), 81 (`WeightedSkinDecalDirtmap`) and 26 (`NonRenderable`), and fails the
-whole file. 80 and 81 have the default layout of 77 / 78; 26 blocks draw nothing. `wce_formats::rigid_model::decode` reads them
-(the block headers patched, the types restored); every editor reads models through it. Tally of LOD 0 blocks in the unit folders:
+All 3,210 models under `variantmeshes/_variantmodels` decode with rpfm_lib, and so do the mods' (TDD): rpfm_lib reads every material
+type Attila's engine loads, 80 (`WeightedSkinDecal`) and 81 (`WeightedSkinDecalDirtmap`) with the default layout (`MESH_HEADER_V5`, as
+77 / 78), 26 (`NonRenderable`) as a name and a matrix with indices but no vertices, which draws nothing and which geometry readers skip.
+Every editor reads models through `wce_formats::rigid_model::decode` (rpfm_lib's read).
+
+NonRenderable blocks are named locators: the engine makes a `RIGID_NO_RENDER_MESH` (`renderable` false, `add_instance` empty) that keeps
+the block's name and 3x4 matrix, so code can ask the model for a piece's matrix by name (`get_piece_matrix`). Ships use them: a ship's
+`<ship folder>/flags.rigid_model_v2` (`SHIP_ENTITY_DISPLAY::MANAGER::register_ship`) holds blocks such as `naval_faction_flag_01_lod1`
+and `naval_group_flag_01_lod1`; for each of its four flag names the game takes that piece's matrix and, when it is not the identity,
+hangs a cloth flag (`CLOTH_FLAG`, the faction's or the unit's) there. The editor doesn't place ship flags yet.
+
+Tally of LOD 0 blocks in the unit folders:
 
 | Material | Vertex format | Where | Needed |
 |---|---|---|---|

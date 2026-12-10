@@ -73,7 +73,7 @@ pub fn part_meshes(read: &Reader, model: &str) -> PartMeshes {
     let mut out = PartMeshes::default();
     for block in m.lods().first().map(|l| l.mesh_blocks().as_slice()).unwrap_or_default() {
         match block.mesh().material_type() {
-            MaterialType::Rope => out.ropes |= block.material().rope().nodes().len() > 1,
+            MaterialType::Rope | MaterialType::RopeV5 => out.ropes |= block.material().rope().nodes().len() > 1,
             MaterialType::WeightedCloth => out.cloth = true,
 
             // The cloth simulation's own meshes (`sim_*`, grey test textures) and its colliders: never drawn.

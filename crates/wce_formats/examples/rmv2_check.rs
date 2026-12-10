@@ -55,10 +55,12 @@ fn standard_layout(t: MaterialType) -> bool {
             | M::TextureCombo
             | M::TextureComboVertexWind
             | M::StaticPointLight
-            | M::Uk27
-            | M::Uk54
-            | M::Uk56
-            | M::Uk57
+            | M::StandardSimple
+            | M::StandardV4
+            | M::BurningFrameV3
+            | M::RainV3
+            | M::NonRenderable
+            | M::RopeV5
             | M::AlphaBlend
             | M::Cloth
     )

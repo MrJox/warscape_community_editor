@@ -721,6 +721,11 @@ pub fn bank_boundary(piece: &KitPiece, mesh: &[u8]) -> Vec<[f32; 3]> {
     let top = walk_ground(a, b);
     let mut out = vec![];
     for block in lod.mesh_blocks() {
+        // A NonRenderable block (26) has indices but no vertices: nothing the game draws.
+        if *block.mesh().material_type() == rpfm_lib::files::rigidmodel::materials::MaterialType::NonRenderable {
+            continue;
+        }
+
         let pivot = block.material().v_pivot();
         let (v, ix) = (block.mesh().vertices(), block.mesh().indices());
         // Its back edge's height there, and a little over it: the top of the bank, where it meets the walk, is a boundary too.

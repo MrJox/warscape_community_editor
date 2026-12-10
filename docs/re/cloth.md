@@ -25,7 +25,7 @@ particles stay where the file puts them and the ship's motion reaches the cloth 
 - Two kinds of cloth: sails (`sim_dm1_misc_*`, tens to 170 particles) and **rigid blocks** (`sim_dm1_rigid_*`, one triangle, 3 particles, one
   of them pinned: pulley blocks and the like hanging on ropes).
 
-### Cloth material (rpfm `uk_7`, `uk_8`, `uk_9`; named `cloth_links`, `cloth_triangle_counts`, `cloth_triangles` since its commit c110c8bf4, with the rope's `half_width`, `break_node`, `texture_v` and the cloth bone's `free`)
+### Cloth material (rpfm `cloth_links`, `cloth_triangle_counts`, `cloth_triangles`; called `uk_7`, `uk_8`, `uk_9` below)
 The sim mesh is two-sided: vertices `0..n-1` are the particles, `n..2n-1` repeat them for the back faces (checked: identical positions in every
 model). `n` = the length of `uk_8`. The index buffer's first half uses only the particles.
 - **Particle state** comes from the vertex: position = the `Static` position's xyz (w is 1.0 in every sim vertex), weight `w` = colour alpha / 255;
@@ -50,29 +50,31 @@ One bone per particle (bone count = particle count; the `vertex_index`es are a p
   exporter's own frame and **cancels out** of the skinning (below).
 - `parent_index` (+0x74): a skeleton bone the pinned particle follows (`FUN_11896c60`); −1 on every ship bone, so nothing is driven.
 
-Not read by the simulation: `name` ("b"), `uk_1` (100, 200, 400), `uk_2` 12, `uk_3` 64, `uk_4` (the same 32-bit value for all bones of a mesh,
-an exporter pointer), `uk_5`/`uk_6` (24 for sails, 25 for rigid blocks), `uk_7` (1.0 free / 0.0 pinned: a copy of the sim vertex's pin state,
-checked against the alpha on every bone). The material's u32 after the bone count is 0 everywhere. Display f32 params 0/1 are 16.0.
+Not read by the simulation: `name` ("b": `BONE_DATA::m_name`, 32 UTF-16 characters; the second half of the field holds exporter leftovers,
+the same bytes in every bone of a mesh, kept by rpfm as `name_padding`) and `weight` (`m_weight`: 1.0 free / 0.0 pinned, a copy of the sim
+vertex's pin state, checked against the alpha on every bone). The material's u32 after the bone count (`main_bone_count`,
+`m_num_main_bones`) is 0 everywhere. Display f32 params 0/1 are 16.0.
 
 ### Rope material
-- Nodes `(position, weight, uk_1)`, links `(i, i+1, length)` in order, length = |node_i − node_i+1| exactly.
+- Nodes `(position, weight, texture_v)`, links `(i, i+1, length)` in order, length = |node_i − node_i+1| exactly.
 - `weight`: 0 = pinned in model space, 1 = free. Interior nodes are always 1.
-- `attachments = [v0, b0, v1, b1]`: node 0 is tied to particle `v0` of mesh block `b0` (the block's index in the LOD), the last node to
-  particle `v1` of block `b1`; −1 = not attached. An attached end has weight 1 and sits on that particle (within 0.008). In the data one end at
+- `first_connection`, `first_mesh_index`, `last_connection`, `last_mesh_index` (`ROPE_HEADER_V6::m_first_connection` and the rest; `v0, b0,
+  v1, b1` below): node 0 is tied to particle `v0` of mesh block `b0` (the block's index in the LOD, NonRenderable blocks included), the
+  last node to particle `v1` of block `b1`; −1 = not attached. An attached end has weight 1 and sits on that particle (within 0.008). In the data one end at
   most is attached, the other is pinned; 31 of the 341 ropes have both ends pinned. Attached ends sit on rigid blocks or on sail particles
   (sail corners and edges).
-- `uk_1` ≈ 0.031 (0.037 on the thick stays): the drawn ribbon's **half width** in model units (`ROPE_HEADER_V6::m_radius`; see "Rope
+- `radius` ≈ 0.031 (0.037 on the thick stays): the drawn ribbon's **half width** in model units (`ROPE_HEADER_V6::m_radius`; see "Rope
   drawing"); the simulation does not read it.
-- `uk_2` (0, 3, 8, 16, 32, 64): `ROPE_HEADER_V6::m_low_point_index`, the node released when the rope breaks under ship damage
+- `low_point_index` (0, 3, 8, 16, 32, 64): `ROPE_HEADER_V6::m_low_point_index`, the node released when the rope breaks under ship damage
   (`FUN_11801e60` / `WARSCAPE::RIGID_ROPE_INSTANCE::break_rope` frees it: weight 1, unpinned, and detaches the cloth connection on that
   node); irrelevant without damage.
-- Node `uk_1` (`ROPE_POINT::m_texture_coord`): decreasing along the rope through ~0.5 at the middle; **the texture's v** (see "Rope drawing"), not read by the simulation.
+- Node `texture_v` (`ROPE_POINT::m_texture_coord`): decreasing along the rope through ~0.5 at the middle; **the texture's v** (see "Rope drawing"), not read by the simulation.
   The loader (`FUN_117c8f90`) also makes a per-node arc length 0..1 (mesh +0x584) that the vertex builder is passed but does not read.
 - Material params: f32 2 = mass multiplier (1.0 or 1.7), f32 3 = **rest-length multiplier** (mesh +0x114: 0.8 on the long sagging stays, 1.0 on
   the others; scales every link's rest length, so 0.8 pulls the stays taut).
 
 ### CollisionShape
-Sphere centre and radius are explicit in the material (`uk_1` 0 everywhere; radius 1.106 on the liburnian's mast spheres). For ships they are
+Sphere centre and radius are explicit in the material (`collision_shape` 0 = SPHERE everywhere; radius 1.106 on the liburnian's mast spheres). For ships they are
 static in model space (`FUN_11894710` copies the centre; the bone-driven path `FUN_11894740`, which adds `rigid_collision_z_offset` to the
 centre's z, needs a skeleton). They sit along the masts, so the sails cannot fold through them.
 
@@ -146,7 +148,7 @@ part), side `S = (n̂.z, 0, −n̂.x)`, along `A = (n̂.x, 0, n̂.z)`.
 
 Rope stiffness (`FUN_1188d530`/`FUN_1188d9b0`): `rigid_rope_flex` (1.0) × the rope's f32 param 3, or 1.0 once the rope is broken. It multiplies
 the rest lengths. Free ropes step exactly like a cloth (same h, D, N, sphere collisions every 3rd iteration) with no attached ropes.
-A rope's links are relaxed first to last, but **last to first when its last end is tied** (`attachments` v1 ≠ −1:
+A rope's links are relaxed first to last, but **last to first when its last end is tied** (`last_connection` ≠ −1:
 `ROPE_HEADER_V6::m_last_connection` clears `RIGID_ROPE_MESH::m_traverse_points_first_to_last`; read by
 `CLOTH_SIMULATION::apply_seperation_constraint` and `slave_apply_seperation_constraint`), attached or free. Rope nodes are pinned when
 `w < 0.5`, as cloth particles (`RIGID_ROPE_INSTANCE::init_particles`).
@@ -245,9 +247,9 @@ So the editor's always-set sails are what the game shows. Nothing to add to `clo
 A simulated rope (the `Rope` mesh object of a sail model, vtable RVA 0x1cbe330, loader `FUN_117c8f90`) is drawn as a **camera-facing
 ribbon**: two vertices per node, rebuilt from the rope's particles every frame, offset sideways in the vertex shader. Not a tube.
 
-**Rope mesh fields** (loader): +0x574 node count, +0x578 the nodes (20 bytes: position, weight, `uk_1`), +0x57c/+0x580 the links, +0x584 the
+**Rope mesh fields** (loader): +0x574 node count, +0x578 the nodes (20 bytes: position, weight, `texture_v`), +0x57c/+0x580 the links, +0x584 the
 per-node arc length 0..1 (unused by the drawing), +0x588 the vertices (2 × nodes, 0x30 bytes each), +0x58c..+0x598 its fallback textures
-(below), +0x59c.. the material header as stored (+0x5b0 = the material's `uk_1`, +0x5b4 = `uk_2`).
+(below), +0x59c.. the material header as stored (+0x5b0 = the material's `radius`, +0x5b4 = `low_point_index`).
 
 **Vertices** (`FUN_1189a3e0`, called each frame by vtable slot 25 `FUN_1188a180` with the rope's sim object; the sim particle positions are
 in the sail model's space). Node i (of n) gives vertex 2i (A) then 2i+1 (B), 12 floats each:
@@ -256,13 +258,13 @@ in the sail model's space). Node i (of n) gives vertex 2i (A) then 2i+1 (B), 12 
 |---|---|---|
 | POSITION0 (xyz) | particle i's position | the same |
 | NORMAL0 (xyz) | tangent t_i | the same |
-| TEXCOORD0 (u, v) | (0, node i's `uk_1`) | (1, node i's `uk_1`) |
+| TEXCOORD0 (u, v) | (0, node i's `texture_v`) | (1, node i's `texture_v`) |
 | TEXCOORD1 (x, y) | (+r, 1.0) | (−r, 1.0) |
 | TEXCOORD2 (x, y) | (1, 1) for even i, (1, 0) for odd i | (0, 1) for even i, (0, 0) for odd i |
 
-- **r = the material's `uk_1`** (mesh +0x5b0) exactly, B its sign-flipped copy (xor 0x80000000). No constant, no tweaker, no taper: the width
-  is the same along the whole rope, and node `uk_1` never scales it.
-- **v = node `uk_1` as stored**, not computed. It is the exporter's texture coordinate along the rope: it runs from about 0.5 + L·k/2 down to
+- **r = the material's `radius`** (mesh +0x5b0) exactly, B its sign-flipped copy (xor 0x80000000). No constant, no tweaker, no taper: the width
+  is the same along the whole rope, and node `texture_v` never scales it.
+- **v = node `texture_v` as stored**, not computed. It is the exporter's texture coordinate along the rope: it runs from about 0.5 + L·k/2 down to
   0.5 − L·k/2 over the rope's length L, k = 3.1..5.0 texture repeats per metre (the 44 ropes of the spike's dumped sail model; e.g. 59.7 →
   −58.8 over 23.6 m). The 0..1 arc length at +0x584 is passed to the builder but not read.
 - Tangent: `d_i = normalize(p_i+1 − p_i)`, or (1, 0, 0) when |p_i+1 − p_i|² ≤ 0.001. Node 0 takes d_0, the last node d_n−2, every other node
@@ -301,11 +303,11 @@ shader samples only the diffuse (alpha test at 84/255), the normal (x = R, y = A
 POSITION4.w), RT2 = (1, 1, 1, 0).
 
 **For the editor** (its two vertices per node then had u 0 at −r, v = distance / (2r)): put **+r on u = 0 and −r on u = 1**, take **v from
-each node's `uk_1`** instead of the distance, and use the averaged tangent above. With v = distance / 2r the texture repeats every
+each node's `texture_v`** instead of the distance, and use the averaged tangent above. With v = distance / 2r the texture repeats every
 2r ≈ 0.06 m instead of every 1/k ≈ 0.2..0.3 m: 3..5× too many twists, so the strands look 3× finer (a thinner-looking rope), the twist
 drops into the smaller mips and, the DXT1 diffuse's cut-out texels being black, the albedo darkens. **ASSUMPTION** that this, not the
-width, is the "3× thinner, darker" difference: the game's width is the same ±r. Done (`cloth_sim.rs` keeps the material's and the nodes'
-`uk_1`); the editor draws the strips through the world technique (`renderer/ropes.rs`).
+width, is the "3× thinner, darker" difference: the game's width is the same ±r. Done (`cloth_sim.rs` keeps the material's `radius` and the nodes'
+`texture_v`); the editor draws the strips through the world technique (`renderer/ropes.rs`).
 
 ## Oars (2026-11-11)
 Not cloth: rigid models posed by a one-bone clip, driven by a per-ship state machine. Source: `EmpireBattle\...\view\Naval\ShipEntity\

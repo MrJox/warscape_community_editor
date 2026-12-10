@@ -6,6 +6,7 @@
 
 use nalgebra::{Matrix3, Vector2, Vector3, Vector4};
 use rpfm_lib::files::Encodeable;
+use rpfm_lib::files::rigidmodel::materials::MaterialType;
 use rpfm_lib::files::rigidmodel::vertices::Vertex;
 use rpfm_lib::files::rigidmodel::{Mesh, RigidModel};
 
@@ -107,7 +108,9 @@ pub fn treads(meshes: &[&[u8]], x: (f32, f32), z: (f32, f32)) -> Vec<(f32, f32, 
         let Ok(model) = decode(bytes) else { continue };
         let Some(lod) = model.lods().first() else { continue };
         let wood = lod.mesh_blocks().iter().any(is_wood);
-        for block in lod.mesh_blocks().iter().filter(|b| !wood || is_wood(b)) {
+        // A NonRenderable block (26) has indices but no vertices: nothing the game draws.
+        let drawn = |b: &&rpfm_lib::files::rigidmodel::MeshBlock| *b.mesh().material_type() != MaterialType::NonRenderable;
+        for block in lod.mesh_blocks().iter().filter(drawn).filter(|b| !wood || is_wood(b)) {
             let pivot = block.material().v_pivot();
             let (v, ix) = (block.mesh().vertices(), block.mesh().indices());
             for t in ix.chunks(3) {
@@ -524,7 +527,9 @@ fn turned(d: &mut Vector4<f32>, a: f32) {
 pub fn longest_edge(bytes: &[u8]) -> Result<f32, String> {
     let model = decode(bytes)?;
     let mut longest = 0.0f32;
-    for block in model.lods().iter().take(1).flat_map(|l| l.mesh_blocks()) {
+    // A NonRenderable block (26) has indices but no vertices: nothing the game draws.
+    let drawn = |b: &&rpfm_lib::files::rigidmodel::MeshBlock| *b.mesh().material_type() != MaterialType::NonRenderable;
+    for block in model.lods().iter().take(1).flat_map(|l| l.mesh_blocks()).filter(drawn) {
         let (v, ix) = (block.mesh().vertices(), block.mesh().indices());
         for t in ix.chunks_exact(3) {
             for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {

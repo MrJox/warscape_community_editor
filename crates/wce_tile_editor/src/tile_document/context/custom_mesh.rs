@@ -110,6 +110,11 @@ pub fn from_model(bytes: &[u8], albedo: String, id: u64, depth: f32) -> Result<C
         let (mut vertices, mut indices) = (vec![], vec![]);
         for block in lod.mesh_blocks() {
             let mesh = block.mesh();
+            // A NonRenderable block (26) has indices but no vertices: nothing the game draws.
+            if *mesh.material_type() == rpfm_lib::files::rigidmodel::materials::MaterialType::NonRenderable {
+                continue;
+            }
+
             let base = vertices.len() as u32;
             for v in mesh.vertices() {
                 let (p, n, t) = (v.position(), v.uk_1(), v.texture_coordinate());
