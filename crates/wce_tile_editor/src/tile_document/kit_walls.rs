@@ -489,19 +489,27 @@ impl Tile {
                     })
                     .collect::<Vec<_>>()
             };
-            if piece.area.len() >= 3 {
-                let axis = world(&wce_walls::kit::bank_axis(piece));
-                pads.push(Pad {
-                    area: world(&piece.area),
-                    parts: piece.area_parts.iter().map(|r| world(r)).collect(),
-                    joints: pl.joints,
-                    levels: pl.levels,
-                    bank: piece.bank.iter().map(|r| world(r)).collect(),
-                    // A metre over the bank's edge: its back is a platform, no precise fit needed (user 2026-12-06).
-                    bank_rise: piece.bank_rise + if piece.bank.is_empty() { 0.0 } else { BANK_LIFT },
-                    bank_profile: piece.bank_profile.iter().map(|q| [q[0], q[1] + BANK_LIFT]).collect(),
-                    bank_axis: [axis.first().copied().unwrap_or_default(), axis.last().copied().unwrap_or_default()],
-                });
+            pads.extend(Pad::of(piece, &world, pl.joints, pl.levels));
+        }
+
+        // The procedural stretches' pieces too (their base's or step's area and bank bent along the stretch as their meshes are,
+        // `wce_walls::pieces::PieceWarp`: x along the line from the base's start, z across it): the ground under them at their level.
+        for plan in self.kit_stretch_plans(elem, layout) {
+            let end = plan.samples.last().map_or(0.0, |sm| sm.s);
+            for pc in wce_walls::pieces::pieces(&plan, profile).iter().filter(|pc| !pc.rigid) {
+                let Some(piece) = cat.pieces.iter().find(|k| k.key == pc.base.unwrap_or(profile.key)) else { continue };
+                let at = |s: f64, z: f64| {
+                    // Past the stretch's ends (an overhang of the base), on along its way there.
+                    let sm = wce_walls::pieces::sample_at(&plan, s.clamp(0.0, end));
+                    let along = s - s.clamp(0.0, end);
+                    let (c, d) = (sm.centre, sm.dir);
+                    [c[0] + d[0] * along - d[1] * z, c[1] + d[1] * along + d[0] * z]
+                };
+                let world = |ring: &[[f32; 2]]| {
+                    ring.iter().map(|q| at(pc.s.0 + (f64::from(q[0]) - profile.x.0) * pc.scale, f64::from(q[1]))).collect::<Vec<_>>()
+                };
+                let levels = [wce_walls::solver::wall_level(&plan, pc.s.0), wce_walls::solver::wall_level(&plan, pc.s.1)];
+                pads.extend(Pad::of(piece, &world, [at(pc.s.0, 0.0), at(pc.s.1, 0.0)], levels));
             }
         }
 
@@ -739,6 +747,31 @@ struct Pad {
 }
 
 impl Pad {
+    /// A piece's pad, its rings put in the world by `world` (from the piece's frame); `None` for a piece with no area.
+    fn of(
+        piece: &wce_walls::kit::KitPiece,
+        world: &dyn Fn(&[[f32; 2]]) -> Vec<[f64; 2]>,
+        joints: [[f64; 2]; 2],
+        levels: [f64; 2],
+    ) -> Option<Self> {
+        if piece.area.len() < 3 {
+            return None;
+        }
+
+        let axis = world(&wce_walls::kit::bank_axis(piece));
+        Some(Self {
+            area: world(&piece.area),
+            parts: piece.area_parts.iter().map(|r| world(r)).collect(),
+            joints,
+            levels,
+            bank: piece.bank.iter().map(|r| world(r)).collect(),
+            // A metre over the bank's edge: its back is a platform, no precise fit needed (user 2026-12-06).
+            bank_rise: piece.bank_rise + if piece.bank.is_empty() { 0.0 } else { BANK_LIFT },
+            bank_profile: piece.bank_profile.iter().map(|q| [q[0], q[1] + BANK_LIFT]).collect(),
+            bank_axis: [axis.first().copied().unwrap_or_default(), axis.last().copied().unwrap_or_default()],
+        })
+    }
+
     /// How far `q` is from the ground the piece stands over (0 on it): its area, or a curve's parts.
     fn distance(&self, q: [f64; 2]) -> f64 {
         if self.parts.is_empty() {
