@@ -31,6 +31,7 @@ mod key_picker;
 pub mod kit_copy_prompt;
 pub mod kit_prompt;
 mod launch_climate;
+mod launch_dialog;
 pub mod launch_prompt;
 mod layers_panel;
 mod links_editor;

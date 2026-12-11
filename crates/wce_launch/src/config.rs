@@ -18,6 +18,12 @@ pub const MAX_ARMIES: usize = 4;
 /// The highest unit experience (gate G9).
 pub const MAX_EXPERIENCE: u8 = 9;
 
+/// The units an army takes in Attila's custom battles, and with *Big armies*, which allows at most [`BIG_MAX_FACTIONS`] factions in
+/// the battle (user, 2026-12-11).
+pub const UNIT_CAP: usize = 20;
+pub const BIG_UNIT_CAP: usize = 40;
+pub const BIG_MAX_FACTIONS: usize = 4;
+
 /// The battle's type, always the user's choice (decision 11: never guessed from the tile). Only types whose in-game gate passed are here
 /// (docs/re/battle_xml.md): a settlement without walls has none yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,6 +169,9 @@ pub struct LaunchConfig {
     /// Seconds.
     pub duration: u32,
     pub skip_deployment: bool,
+
+    /// Armies of up to [`BIG_UNIT_CAP`] units, at most [`BIG_MAX_FACTIONS`] factions in the battle.
+    pub big_armies: bool,
     pub weather: WeatherChoice,
 
     /// Alliance 0, the player's, and alliance 1. Each 1 to [`MAX_ARMIES`] armies.
@@ -180,6 +189,7 @@ impl Default for LaunchConfig {
             subculture: String::new(),
             duration: 3600,
             skip_deployment: false,
+            big_armies: false,
             weather: WeatherChoice::default(),
             defenders: vec![],
             attackers: vec![],
@@ -260,6 +270,11 @@ impl LaunchConfig {
                     error(format!("{name} has no units"));
                 }
 
+                if a.units.len() > self.unit_cap() {
+                    let big = if self.big_armies { " with big armies" } else { "" };
+                    error(format!("{name} has {} units: an army takes {}{big}", a.units.len(), self.unit_cap()));
+                }
+
                 if a.units.iter().chain(&a.wall_artillery).any(|u| u.key.trim().is_empty()) {
                     error(format!("{name} has a unit without a key"));
                 }
@@ -286,22 +301,30 @@ impl LaunchConfig {
             }
         }
 
+        let factions: std::collections::BTreeSet<&str> =
+            self.defenders.iter().chain(&self.attackers).map(|a| a.faction.as_str()).filter(|f| !f.is_empty()).collect();
+        if self.big_armies && factions.len() > BIG_MAX_FACTIONS {
+            p.push(Problem {
+                error: true,
+                text: format!("{} factions: big armies allow {BIG_MAX_FACTIONS} in the battle", factions.len()),
+            });
+        }
+
         let equipped = self.attackers.iter().any(|a| !a.assault_equipment.is_empty());
         if equipped && self.skip_deployment {
-            p.push(Problem {
-                error: false,
-                text: "the AI attacker uses its assault equipment only with a deployment phase (gate G5e)".to_owned(),
-            });
+            p.push(Problem { error: false, text: "without deployment the AI attackers don't use their assault equipment".to_owned() });
         }
 
         if equipped && self.defences.wall_health < 1.0 {
-            p.push(Problem {
-                error: false,
-                text: "walls below full health have holes, and the AI attacker then ignores its assault equipment (gate G5e)".to_owned(),
-            });
+            p.push(Problem { error: false, text: "with walls below 100 % the AI attackers don't use their assault equipment".to_owned() });
         }
 
         p
+    }
+
+    /// The units an army takes: [`BIG_UNIT_CAP`] with big armies, else [`UNIT_CAP`].
+    pub fn unit_cap(&self) -> usize {
+        if self.big_armies { BIG_UNIT_CAP } else { UNIT_CAP }
     }
 
     /// The errors, one line; None: it launches.
@@ -386,6 +409,23 @@ mod tests {
     }
 
     #[test]
+    fn big_armies_take_40_units_and_4_factions() {
+        let mut c = preset();
+        c.battle = Some(BattleType::Land);
+        c.attackers[0].units = vec![Unit::new("att_nor_saxon_spears"); 25];
+        assert!(c.refusal(&facts()).unwrap().contains("25 units: an army takes 20"));
+        c.big_armies = true;
+        assert_eq!(c.refusal(&facts()), None);
+        for f in ["att_fact_franci", "att_fact_gothi", "att_fact_ostrogothi"] {
+            c.attackers.push(Army { faction: f.to_owned(), units: vec![Unit::new("att_nor_saxon_spears")], ..Army::default() });
+        }
+
+        assert!(c.refusal(&facts()).unwrap().contains("5 factions: big armies allow 4"));
+        c.attackers.pop();
+        assert_eq!(c.refusal(&facts()), None);
+    }
+
+    #[test]
     fn map_type_is_shared() {
         let mut c = preset();
         c.take_map_type(Some("siege"));
@@ -410,7 +450,7 @@ mod tests {
         c.battle = Some(BattleType::Siege);
         assert_eq!(c.refusal(&facts()), None);
         c.skip_deployment = true;
-        assert!(c.problems(&facts()).iter().any(|p| !p.error && p.text.contains("deployment phase")));
+        assert!(c.problems(&facts()).iter().any(|p| !p.error && p.text.contains("without deployment")));
         assert!(c.refusal(&wce_vfs::GameProfile::ROME_2.launch).unwrap().contains("untested"));
     }
 

@@ -24,7 +24,8 @@ calls a `TileDocument` method, never edits tile.ted text itself.
 - Viewport chips: `ground_views.rs`, `tech_chip.rs`, `areas_chip.rs`, `placement_modes.rs`, `veg_brush.rs`; tools: `measure_tool.rs`,
   `flip_tool.rs`, `selection_tools.rs`, `eyedropper.rs`, `area_brush.rs`, `image_brush.rs`, `brush_slots.rs`, `camera_views.rs`.
 - Dialogs / prompts: `new_tile_dialog.rs`, `save_tile_as.rs`, `resize_tile.rs`, `tile_database.rs`, `combine_ui.rs`,
-  `height_import_dialog.rs`, `*_prompt.rs` (kit, kit copy, extract, share, launch).
+  `height_import_dialog.rs`, `*_prompt.rs` (kit, kit copy, extract, share, launch), `launch_dialog.rs` (Tile > Launch in
+  game...'s battle setup).
 - `prefab_tool.rs` — `PrefabTool` (prefabs edited on a stage); `settings.rs` — the `[tools.tile]` settings table.
 - `entity_types.rs` — icon and export label per tile.ted type; `units.rs` — metres in rows; `styled.rs` — re-exports
   `wce_editor::styled` (rows, toggles, segmented, buttons) and adds the texture rules' range bar.

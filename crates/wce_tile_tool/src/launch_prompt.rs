@@ -105,7 +105,7 @@ fn kept_map_type(e: &Editor, id: wce_scene::render_scene::DocumentId) -> Option<
 
 /// The preset of a variation with no last launch: one unit a side (the settings' keys: Settings > Tile) led by its faction's general
 /// (decision 9; from the mounted packs' lists, a tenth of a second), no type.
-fn launch_preset(e: &Editor) -> LaunchConfig {
+pub(crate) fn launch_preset(e: &Editor) -> LaunchConfig {
     let preset = LaunchConfig::preset(&e.tool_settings::<TileSettings>(SETTINGS_ID).launch_army.resolved(&e.game().launch));
     match e.files() {
         Some(files) => {
@@ -637,7 +637,7 @@ impl TileTool {
             }
 
             if config.battle == Some(BattleType::Siege) && position.is_some() && config.tile_upgrades.is_empty() {
-                return Err("a siege at a placement needs its walls chosen (tile_upgrades.xml groups and an escalation)".to_owned());
+                return Err("a siege at a placement needs its escalation level chosen (the tile's escalation layer)".to_owned());
             }
 
             // The last configuration of the variation, for Quick (decision 7).
@@ -835,7 +835,13 @@ impl TileTool {
 
     /// The battle's map when it is a position (`LaunchMap::MapContext`: the Map context's placement in the game's campaign map), `None` for
     /// the tile alone; with a note when the placement can't be used (the kit's maps are not in the game's packs).
-    fn launch_position(&self, game: &GameProfile, location: &str, cells: (u32, u32), mode: LaunchMap) -> (Option<BattleMap>, String) {
+    pub(crate) fn launch_position(
+        &self,
+        game: &GameProfile,
+        location: &str,
+        cells: (u32, u32),
+        mode: LaunchMap,
+    ) -> (Option<BattleMap>, String) {
         let (map, mut note) = self.launch_map_position(game, cells, mode);
         if map.is_none() && game.key == GameProfile::ROME_2.key {
             note.push_str(launch::ROME_2_ALONE_NOTE);

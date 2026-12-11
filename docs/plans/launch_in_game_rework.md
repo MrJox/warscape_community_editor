@@ -9,15 +9,23 @@ docs/tools/tile/saving_and_launch.md, "Launch in game".
 ## Status (2026-12-11)
 
 Branch `launch-rework`. Phase 0 done: the gates ran in game (re/battle_xml.md); every one passed but G7 (three alliances: two sides
-only) and G3a (gondorianfieldcity crashes as the AI moves, parked). What they settled: "What the gates settled" below. Phase 1 built,
-not committed: `wce_launch::config` (`LaunchConfig`, its file per variation, the checks), `battle_xml` from a configuration with golden
-XMLs per battle type, `tile_launch_game --config <file> | --quick`, `launch_config path|show|save`; checked by scripted dry runs (a
-siege of `western_city_a/small` alone writes G3x's elements, a coastal configuration is refused alone and writes G8's at its
-placement); in game (P1 in re/battle_xml.md) a full siege configuration played as written. Phase 1 committed (`bb56f3dc`). Phase 2 built,
-not committed: `wce_game_lists` (units, factions, cards, generals by `units_custom_battle_permissions.general_unit` without the naval
-ones, assault equipment in the game's order with its wall heights, wall artillery per faction, a tile's `tile_upgrades.xml` groups and
-escalations; gate `game_lists_check`), the table and loc reader moved to `wce_vfs::db`, the item picker and unit cards to `wce_editor`;
-the preset's armies led by their general (decision 9). **Next:** phase 3 (the dialog).
+only) and G3a (gondorianfieldcity crashes as the AI moves, parked). What they settled: "What the gates settled" below. Phase 1:
+`wce_launch::config` (`LaunchConfig`, its file per variation, the checks), `battle_xml` from a configuration with golden XMLs per
+battle type, `tile_launch_game --config <file> | --quick`, `launch_config path|show|save`; checked by scripted dry runs (a siege of
+`western_city_a/small` alone writes G3x's elements, a coastal configuration is refused alone and writes G8's at its placement); in game
+(P1 in re/battle_xml.md) a full siege configuration played as written. Phase 1 committed (`bb56f3dc`). Phase 2 committed (`d28b312b`):
+`wce_game_lists` (units, factions, cards, generals by `units_custom_battle_permissions.general_unit` without the naval ones, assault
+equipment in the game's order with its wall heights, wall artillery per faction, a tile's `tile_upgrades.xml` groups and escalations;
+gate `game_lists_check`), the table and loc reader moved to `wce_vfs::db`, the item picker and unit cards to `wce_editor`; the preset's
+armies led by their general (decision 9). Phase 3 built, not committed: Tile > Launch in game... opens the dialog
+(`wce_tile_tool/src/launch_dialog.rs`; mockups 1 and 2 without presets and the siege extras' editors), every action also the
+`launch_dialog` command; checked by a scripted run (scratch `p3.txt`: the dialog's shots, the checks, a dry run whose XML has the
+walls, the weather and the four armies as set). Not yet seen with the mouse by the user. Two-column layouts are child windows: a table
+cell offsets `same_line_at`, which the styled rows use. After the user's first look: *Walls* became the escalation level selector
+(decision 13), and the selected cards' experience got a row under their army and the keys 0 to 9 (the right-click menu works too:
+checked with scripted clicks). *Big armies* (decision 14): 40 units an army, 4 factions at most; gate G10 (40 units in game) not run
+yet. **Next:** phase 4 (assault equipment and wall artillery editors), then phase 5 (presets, Quick on F5, the dialog on Ctrl+F5; the
+old one-click entry becomes Quick).
 
 ## Why earlier attempts failed
 
@@ -90,6 +98,11 @@ plausible in the data but unproven. Gate G7 tests it; until it passes, the dialo
     uses it. To mod pack has no default type either and exports no map until one is chosen. Done: `pack_exports`' `map_type`, the
     dialog's *Type* (*Choose...*, Export disabled), `save_to_pack --type` and `tile_launch_game --type` (both keep it), and a launch
     without a type refused.
+13. **Walls go with the variation** (user, 2026-12-11): the walls are pre-placed in each variation, so the dialog offers no
+    `tile_upgrades.xml` group, only the escalation level (the tile's `escalation<n>` layers, the first by default). The
+    configuration's `tile_upgrades` then holds that one key.
+14. **Big armies** (user, 2026-12-11): armies of up to 40 units, at most 4 factions in the battle; otherwise 20 units an army.
+    The editor's checks only: the battle XML writes the units as given (gate G10 checks that the game plays them).
 
 ## Phase 0: the in-game gates (the user runs them; nothing in the dialog depends on a guess)
 
@@ -109,6 +122,7 @@ docs/re/battle_xml.md (what loads, what crashes and where, with the XML that did
 | G7 | Three alliances (each opposing the next) and four; then 4 armies a side | loads; who fights whom | failed: three alliances load, the player loses at once |
 | G8 | Coastal tile at a placement (sea surface known to be needed) | plays | passed (deployment, the sea level right, the AI moves); the minimap showed a neighbouring port's radar (re/battle_xml.md) |
 | G9 | Experience 0..9, a general with and without `<unit_capabilities>` | ranks shown | passed (ranks shown; general abilities not checked) |
+| G10 | *Big armies*: an army of 40 units through the battle XML (no element for the army size is known) | the 40 units play | not run |
 
 G3 is the gate everything else depends on: a settlement tile without a placement launches only as a custom-map tile (decision 6).
 The earlier crashes came from a settlement tile loaded as a land map. G3 therefore checks the map type: the same tile as a `siege`
@@ -161,8 +175,8 @@ settlement placement a siege.
 ### Checks before launch (in the dialog, live)
 
 - Every unit key, faction key and equipment key exists in the loaded packs (red chip and tooltip, Launch disabled).
-- Army size up to the cap (`m_max_units_per_army`'s value in the game's data; 20 in vanilla Attila, to be checked); at least one
-  unit per army.
+- Army size up to the cap: 20 units, 40 with *Big armies*, which allows at most 4 factions in the battle (user, 2026-12-11); at
+  least one unit per army.
 - A unit the faction cannot recruit (`units_custom_battle_permissions` or its equivalent) is a warning, not an error: tests often
   mix factions.
 - A battle type is chosen (no default); a settlement type needs a wall level chosen, from the tile set's upgrades or *No walls*.
@@ -286,7 +300,7 @@ Tile
    Today's launch becomes a config with the preset armies; its automatic siege detection goes (decision 11). *Built (2026-12-11).*
 2. **Shared game lists** (units, factions, cards, equipment keys, wall-artillery units, tile upgrades of a tile set) moved out of the
    Cinematic tool. *Built (2026-12-11).* Siege vehicles have no localised names in Attila: the dialog shows their keys as words.
-3. **The dialog**: battle and weather section, sides and armies, unit picker, live checks.
+3. **The dialog**: battle and weather section, sides and armies, unit picker, live checks. *Built (2026-12-11).*
 4. **Siege extras**: assault equipment and wall artillery (after G5, G6).
 5. **Presets and Quick.**
 6. **More sides** (after G7), **coastal** (after G8).
