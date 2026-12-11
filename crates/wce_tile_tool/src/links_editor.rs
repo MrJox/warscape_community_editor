@@ -3,7 +3,7 @@
 //! Each change is one undo entry (`TileDocument::set_links`; typing a number is one).
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons};
+use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
 use wce_formats::tile_entry::{TileLink, TileLinkTarget};
 use wce_scene::render_scene::DocumentId;
@@ -12,6 +12,7 @@ use wce_tile::battle_map::link_candidates::{Candidate, candidates, pair_ground};
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile_editor::tile_document::{TileDocument, link_rgb};
 
+use crate::styled;
 use crate::tool::TileTool;
 
 /// What a field of a link does (its tooltip).
@@ -20,10 +21,9 @@ const RULE_SET_TIP: &str = "The kind of tile (by its link set) the neighbour's c
 const CELL_TIP: &str = "The cell, 128 m: x along +x from 0, y from the +z edge. A rule names a neighbour's cell: x = -1 or the width, y = -1 or the height is just past an edge.";
 const TEST_TIP: &str = "Must be: a tile can only be put here if the neighbour's cell is of that link set (a map cell with no neighbour yet passes). Must not be: it is refused when it is.";
 const ENTRY_TIP: &str = "For rivers: the game takes the flow of a river tile from the is_entry of its river link on the side it was reached from (the river's flip).";
-const BLEND_TIP: &str =
-    "How many pixels of the neighbour's terrain are blended into this tile at that edge (the kit uses 64 mostly, 16, 24, 128).";
-const OFFLINE_TIP: &str = "Turns off the export's pre-blend at that edge (from the name; not tested).";
-const BASE_TIP: &str = "Only the export's edge blend reads it: an offset in the link set's linking tile (a 1 x 1 tile, turned as it may be) from the link's cell to the cell of this tile where that tile's terrain is blended in. (1, 0): one cell over, the kit's usual; (0, 0): the link's cell. A reading of the code, not checked in game.";
+const BLEND_TIP: &str = "How many pixels of the neighbour's terrain are blended into this tile at that edge.";
+const OFFLINE_TIP: &str = "The rule's no_offline_blend flag: no offline blend at that edge.";
+const BASE_TIP: &str = "For the export's edge blend: the offset from the link's cell to the cell of this tile where the link set's linking tile is blended in. (1, 0): one cell over, the usual; (0, 0): the link's cell.";
 
 /// The map's largest side and the size of its cells (pixels).
 const MAP_SIDE: f32 = 220.0;
@@ -50,12 +50,17 @@ impl TileTool {
         let picked =
             self.link_pick.and_then(|(t, i)| if t { targets.get(i).map(|t| (t.x, t.y)) } else { links.get(i).map(|l| (l.x, l.y)) });
         let mut clicked = None;
+        let (cell_on, cell_off) = (
+            theme::u32(theme::mix(theme::palette_background(), theme::text(), 0.18)),
+            theme::u32(theme::mix(theme::palette_background(), theme::text(), 0.06)),
+        );
+        let cross = theme::u32(theme::palette_background());
         for y in y0..=y1 {
             for x in x0..=x1 {
                 let lo = gui::v2(origin.x + (x - x0) as f32 * side, origin.y + (y - y0) as f32 * side);
                 let hi = gui::v2(lo.x + side - 1.0, lo.y + side - 1.0);
                 let on_tile = (0..width).contains(&x) && (0..height).contains(&y);
-                dl.rect_filled(lo, hi, if on_tile { gui::col32(58, 62, 68, 255) } else { gui::col32(34, 36, 40, 255) }, 0.0);
+                dl.rect_filled(lo, hi, if on_tile { cell_on } else { cell_off }, 0.0);
 
                 let here = links_at(targets, links, x, y);
                 let rule = here.iter().find(|h| !h.0).map(|h| &links[h.1]);
@@ -63,8 +68,8 @@ impl TileTool {
                 if let Some(l) = rule {
                     dl.rect_filled(lo, hi, set_colour(&l.link_set, 235), 0.0);
                     if l.test == "TLT_NOT_EQUALS" {
-                        dl.line(lo, hi, gui::col32(0, 0, 0, 255), 1.5);
-                        dl.line(gui::v2(lo.x, hi.y), gui::v2(hi.x, lo.y), gui::col32(0, 0, 0, 255), 1.5);
+                        dl.line(lo, hi, cross, 1.5);
+                        dl.line(gui::v2(lo.x, hi.y), gui::v2(hi.x, lo.y), cross, 1.5);
                     }
                 }
 
@@ -77,13 +82,13 @@ impl TileTool {
                     dl.text_sized(
                         size,
                         gui::v2(lo.x + (side - 1.0 - size) * 0.5, lo.y + (side - 1.0 - size) * 0.5),
-                        gui::col32(255, 255, 255, 255),
+                        theme::u32(theme::text()),
                         icons::FLAG,
                     );
                 }
 
                 if picked == Some((x, y)) {
-                    dl.rect(lo, hi, gui::col32(255, 255, 255, 255), 0.0, 2.0);
+                    dl.rect(lo, hi, theme::u32(theme::palette().highlight), 0.0, 2.0);
                 }
 
                 gui::set_cursor_screen_pos(lo);
@@ -233,9 +238,7 @@ impl TileTool {
         // The picked one.
         let pick = self.link_pick.filter(|&(t, i)| if t { i < targets.len() } else { i < links.len() });
         if pick.is_none() {
-            gui::text_disabled(
-                "Click a link to edit it, right click to remove it. An empty cell gets a new one: a rule around the tile, a target on it.",
-            );
+            gui::text_disabled("Click a cell to add or edit its link; right click removes it.");
         }
 
         if let Some((is_target, i)) = pick {
@@ -246,13 +249,10 @@ impl TileTool {
                 gui::text_disabled(&format!("{here} links in this cell: click it again for the next."));
             }
 
-            let int_field = |label: &str, v: &mut i32, tip: &str, g: &mut u64, key: u64| -> bool {
-                gui::set_next_item_width(110.0);
-                let c = gui::input_int(label, v);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(tip);
-                }
-
+            // A number typed: its gesture, so that typing it is one undo entry.
+            let int_field = |id: &str, v: &mut i32, width: f32, g: &mut u64, key: u64| -> bool {
+                gui::set_next_item_width(width);
+                let c = gui::input_int(id, v);
                 if c {
                     *g = key;
                 }
@@ -260,68 +260,66 @@ impl TileTool {
                 c
             };
 
+            // Two numbers on a row, half its width each.
+            let pair = |label: &str, tip: &str, ids: [&str; 2], v: [&mut i32; 2], g: &mut u64, keys: [u64; 2]| -> bool {
+                let r = styled::inspector_row(label, tip);
+                let half = (r.width - gui::item_spacing().x) * 0.5;
+                let [a, b] = v;
+                let ca = int_field(ids[0], a, half, g, keys[0]);
+                gui::same_line();
+                ca | int_field(ids[1], b, half, g, keys[1])
+            };
+
             if is_target {
                 let t = &mut targets[i];
                 let names = self.link_set_names(d, &t.tile_set);
-                if let Some(n) = set_combo("tile set##lt", &t.tile_set, &names, TARGET_SET_TIP) {
+                let r = styled::inspector_row("Tile set", TARGET_SET_TIP);
+                if let Some(n) = set_combo("##lt", &t.tile_set, &names, r.width) {
                     t.tile_set = n;
                     changed = Some("Change a link target");
                 }
 
-                if int_field("x##ltx", &mut t.x, CELL_TIP, &mut gesture, 0x10) | int_field("y##lty", &mut t.y, CELL_TIP, &mut gesture, 0x11)
-                {
+                if pair("Cell (x, y)", CELL_TIP, ["##ltx", "##lty"], [&mut t.x, &mut t.y], &mut gesture, [0x10, 0x11]) {
                     changed = Some("Move a link target");
                 }
             } else {
                 let l = &mut links[i];
                 let names = self.link_set_names(d, &l.link_set);
-                if let Some(n) = set_combo("link set##lr", &l.link_set, &names, RULE_SET_TIP) {
+                let r = styled::inspector_row("Link set", RULE_SET_TIP);
+                if let Some(n) = set_combo("##lr", &l.link_set, &names, r.width) {
                     l.link_set = n;
                     changed = Some("Change a link rule");
                 }
 
-                let mut test = i32::from(l.test == "TLT_NOT_EQUALS");
-                gui::set_next_item_width(140.0);
-                if gui::combo("test##lr", &mut test, &["must be", "must not be"]) {
-                    l.test = if test == 1 { "TLT_NOT_EQUALS" } else { "TLT_EQUALS" }.to_owned();
+                let r = styled::inspector_row("Test", TEST_TIP);
+                let current = usize::from(l.test == "TLT_NOT_EQUALS");
+                if let Some(k) = styled::segmented("lrtest", &["Must be", "Must not be"], Some(current), r.width) {
+                    l.test = if k == 1 { "TLT_NOT_EQUALS" } else { "TLT_EQUALS" }.to_owned();
                     changed = Some("Change a link rule");
                 }
 
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(TEST_TIP);
-                }
-
-                if int_field("x##lrx", &mut l.x, CELL_TIP, &mut gesture, 0x20) | int_field("y##lry", &mut l.y, CELL_TIP, &mut gesture, 0x21)
-                {
+                if pair("Cell (x, y)", CELL_TIP, ["##lrx", "##lry"], [&mut l.x, &mut l.y], &mut gesture, [0x20, 0x21]) {
                     changed = Some("Move a link rule");
                 }
 
                 let mut blend = l.blend_size as i32;
-                if int_field("blend size (px)##lrb", &mut blend, BLEND_TIP, &mut gesture, 0x22) {
+                let r = styled::inspector_row("Blend size (px)", BLEND_TIP);
+                if int_field("##lrb", &mut blend, r.width, &mut gesture, 0x22) {
                     l.blend_size = blend.clamp(0, 4096) as u32;
                     changed = Some("Change a link rule");
                 }
 
-                if gui::checkbox("is entry##lre", &mut l.is_entry) {
+                if styled::inspector_toggle_row("lre", "Is entry", &mut l.is_entry, ENTRY_TIP).1 {
                     changed = Some("Change a link rule");
                 }
 
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(ENTRY_TIP);
-                }
-
-                gui::same_line();
-                if gui::checkbox("no offline blend##lro", &mut l.no_offline_blend) {
+                gui::new_line();
+                if styled::inspector_toggle_row("lro", "No offline blend", &mut l.no_offline_blend, OFFLINE_TIP).1 {
                     changed = Some("Change a link rule");
                 }
 
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(OFFLINE_TIP);
-                }
-
-                if int_field("base x##lrbx", &mut l.base_x, BASE_TIP, &mut gesture, 0x23)
-                    | int_field("base y##lrby", &mut l.base_y, BASE_TIP, &mut gesture, 0x24)
-                {
+                gui::new_line();
+                if pair("Base (x, y)", BASE_TIP, ["##lrbx", "##lrby"], [&mut l.base_x, &mut l.base_y], &mut gesture, [0x23, 0x24]) {
                     changed = Some("Change a link rule");
                 }
             }
@@ -359,10 +357,10 @@ fn set_colour(set: &str, alpha: u8) -> u32 {
     gui::col32(r, g, b, alpha)
 }
 
-/// A combo of link set names; the picked one when it changed.
-fn set_combo(label: &str, current: &str, names: &[String], tip: &str) -> Option<String> {
+/// A combo of link set names over `width`; the picked one when it changed.
+fn set_combo(label: &str, current: &str, names: &[String], width: f32) -> Option<String> {
     let mut out = None;
-    gui::set_next_item_width(200.0);
+    gui::set_next_item_width(width);
     if gui::begin_combo(label, current) {
         for n in names {
             if gui::selectable(n, n == current, 0) && n != current {
@@ -371,10 +369,6 @@ fn set_combo(label: &str, current: &str, names: &[String], tip: &str) -> Option<
         }
 
         gui::end_combo();
-    }
-
-    if gui::is_item_hovered() {
-        gui::set_tooltip(tip);
     }
 
     out
@@ -411,7 +405,15 @@ impl TileTool {
         // The whole tile database: the kit's, or (a game whose kit has no tiles) the packs' in the map context's tree.
         let (version, raw) = (d.history().version(), self.context.raw_of(d));
         let fresh = self.link_candidates.as_ref().is_some_and(|c| c.0 == (id, version));
-        if !fresh && gui::small_button("Find them") {
+        if !fresh
+            && styled::wide_button(
+                &format!("{} Find tiles that can follow", icons::SEARCH),
+                gui::content_region_avail().x,
+                true,
+                "Finds every tile of the kit's database, at every turn and place along this tile's edges, whose links agree with this \
+                 tile's and that takes one of its joins.",
+            )
+        {
             self.prepare_neighbours(e);
             let raw = e.docs.find_as::<TileDocument>(id).and_then(|d| self.context.raw_of(d)).or(raw);
             match raw.as_deref().map(|r| crate::context_panel::database(&mut self.context, r)) {
@@ -429,12 +431,6 @@ impl TileTool {
             }
         }
 
-        if !fresh && gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Every tile of the kit's database, at every turn it may take and every place along this tile's edges, whose links and this tile's agree as BOB's fill tests them, and that carries one of this tile's joins on (a target its rule asks for). Found again after an edit.",
-            );
-        }
-
         let Some((stamp, open, found, db)) = self.link_candidates.clone() else {
             gui::tree_pop();
             return;
@@ -446,7 +442,7 @@ impl TileTool {
         }
 
         if stamp.1 != version {
-            gui::text_disabled("the links changed since: find them again");
+            gui::text_disabled("The links changed since: find them again.");
         }
 
         let mut show = None;
@@ -490,7 +486,7 @@ impl TileTool {
         }
     }
 
-    /// Script: finds the candidates (as "Find them"); their count per join of the open tile.
+    /// Script: finds the candidates (as "Find tiles that can follow"); their count per join of the open tile.
     pub(crate) fn find_link_candidates(&mut self, e: &mut Editor, id: DocumentId) -> Result<Vec<usize>, String> {
         self.prepare_neighbours(e);
         let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile")?;

@@ -10,7 +10,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             let el = primary(e);
             let Some(d) = document(e) else { return no_tile() };
-            let (Some(i), Some(on)) = (a.first().and_then(|x| x.parse::<usize>().ok()), a.get(1).map(|x| x == "on")) else {
+            let (Some(i), Some(on)) = (a.first().and_then(|x| x.parse::<usize>().ok()), a.get(1).and_then(|x| on_off(x))) else {
                 return fail("usage: wall_sharp <point index> on|off");
             };
             let Some(el) = el.filter(|&el| d.tile().is_wall(el)) else { return fail("no wall selected") };
@@ -25,7 +25,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         |e, a| {
             let el = primary(e);
             let Some(d) = document(e) else { return no_tile() };
-            let (Some(i), Some(on)) = (a.first().and_then(|x| x.parse::<usize>().ok()), a.get(1).map(|x| x == "on")) else {
+            let (Some(i), Some(on)) = (a.first().and_then(|x| x.parse::<usize>().ok()), a.get(1).and_then(|x| on_off(x))) else {
                 return fail("usage: road_sharp <point index> on|off");
             };
             let Some(el) = el.filter(|&el| d.tile().is_road(el)) else { return fail("no road selected") };
@@ -345,14 +345,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             ) else {
                 return fail("usage: on_walks <x m> <z m> <radius m>");
             };
-            let Some(d) = document(e) else { return fail("no tile open") };
+            let Some(d) = document(e) else { return no_tile() };
             let found = d.tile_mut().things_on_walks(x, z, r);
             ok(format!("{} on the walks\n{}", found.len(), found.join("\n")))
         },
     );
 
     c.add("siege_check", "siege_check", "check the tile's siege AI layout as the game needs it (wce_siege::check: the perimeter, the nodes' rectangles and boundaries, the edges' ends): its problems and notes", |e, _| {
-        let Some(d) = document(e) else { return fail("no tile open") };
+        let Some(d) = document(e) else { return no_tile() };
         let layout = d.tile().current_siege_layout();
         let r = wce_siege::check::check(&layout);
         ok(format!(
@@ -369,7 +369,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         let (Some(x), Some(z), Some(r)) = (a.first().and_then(|v| v.parse::<f64>().ok()), a.get(1).and_then(|v| v.parse::<f64>().ok()), a.get(2).and_then(|v| v.parse::<f64>().ok())) else {
             return fail("usage: wall_anchors <x m> <z m> <radius m>");
         };
-        let Some(d) = document(e) else { return fail("no tile open") };
+        let Some(d) = document(e) else { return no_tile() };
         let u = d.tile().unit();
         let out = d.tile().wall_anchors().into_iter().filter(|a| (a.at[0] / u - x).hypot(a.at[2] / u - z) <= r).map(|a| {
             format!("#{} {} at ({:.3}, {:.3}, {:.3}) axis ({:.3}, {:.3})", a.elem, a.key, a.at[0] / u, a.at[1] / u, a.at[2] / u, a.axis[0], a.axis[1])
@@ -381,7 +381,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         let (Some(x), Some(z), Some(r)) = (a.first().and_then(|v| v.parse::<f32>().ok()), a.get(1).and_then(|v| v.parse::<f32>().ok()), a.get(2).and_then(|v| v.parse::<f32>().ok())) else {
             return fail("usage: wall_pairs <x m> <z m> <radius m>");
         };
-        let Some(d) = document(e) else { return fail("no tile open") };
+        let Some(d) = document(e) else { return no_tile() };
         let t = d.tile_mut();
         let report = t.check_walls();
         let near = |t: &wce_tile_editor::tile_document::Tile, el: usize| {
@@ -498,10 +498,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // The preview: wce_tile_editor's tile_document/fire.rs.
     c.add(
         "tile_fire",
         "tile_fire play|stop|state [selected | #elem]",
-        "the burning sequence's preview of a building (fire.rs): play it from the start, stop it, or log where it is",
+        "the burning sequence's preview of a building: play it from the start, stop it, or log where it is",
         |e, a| {
             let sel = selected(e);
             let now = e.clock.time();
@@ -582,10 +583,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // The generator: docs/plans/siege_ai.md.
     c.add(
         "tile_generate_siege_ai",
         "tile_generate_siege_ai",
-        "Generate SiegeAI (docs/plans/siege_ai.md): the layout into its own layer, the old one not exported",
+        "Tile > Generate Siege AI: the layout into its own layer, the old one not exported",
         |e, _| {
             with_tile(e, |t, e| match t.generate_siege_ai_now(e) {
                 Ok(l) => ok(format!("{}{}", l.summary(), l.warnings.iter().map(|w| format!("\n  {w}")).collect::<String>())),

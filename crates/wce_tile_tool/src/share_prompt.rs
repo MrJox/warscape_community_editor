@@ -8,8 +8,8 @@
 use std::path::{Path, PathBuf};
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
 use wce_editor::steam_detect::file_dialog;
+use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
 use wce_foundation::log;
 use wce_tile::share::{self, ImportPlan, Share, ShareKind};
@@ -17,17 +17,13 @@ use wce_tile::share::{self, ImportPlan, Share, ShareKind};
 use crate::tool::{TileTool, document};
 
 /// What the menu items do (their tooltips).
-const SHARE_TIP: &str = "Writes the open tile's project into one zip to give to someone else: every variation of the tile, its database entry, and the \
-     prefabs of your projects it uses (with those they use, and the road pieces of its roads). Prefabs of the Assembly Kit are not copied: the zip names them. \
-     Save the tile first.";
-const IMPORT_TIP: &str = "Puts a project shared with Share project into your projects folder and opens its tile. When the tile or one of its prefabs is \
-     there already and differs, or when it uses prefabs, buildings, props, trees, decals or effects you do not have, it asks first; what it replaces is \
-     kept as .bak.";
-pub(crate) const SHARE_PREFAB_TIP: &str = "Writes the prefab on the stage into one zip to give to someone else: its file (with its ground), and the prefabs \
-     of your projects it uses (with those they use). Prefabs of the Assembly Kit are not copied: the zip names them. Save the prefab first.";
-pub(crate) const IMPORT_PREFAB_TIP: &str = "Puts a prefab shared with Share prefab into your projects' prefabs and opens it on the stage. When it or one of \
-     the prefabs it uses is there already and differs, or when it uses prefabs, buildings, props, trees, decals or effects you do not have, it asks \
-     first; what it replaces is kept as .bak.";
+const SHARE_TIP: &str = "Writes the saved tile's project, with the prefabs of your projects it uses, into one zip to give to someone else.";
+const IMPORT_TIP: &str = "Puts a project shared with Share project into your projects folder and opens its tile, asking first when it \
+     would replace files or uses what you lack.";
+pub(crate) const SHARE_PREFAB_TIP: &str =
+    "Writes the saved prefab, with the prefabs of your projects it uses, into one zip to give to someone else.";
+pub(crate) const IMPORT_PREFAB_TIP: &str = "Puts a prefab shared with Share prefab into your projects' prefabs and opens it on the stage, asking \
+     first when it would replace files or uses what you lack.";
 
 /// The most file names a list in the prompt shows.
 const LISTED: usize = 12;
@@ -180,10 +176,7 @@ impl TileTool {
             self.share_notice(ShareNotice {
                 title: titles(m.kind).0.to_owned(),
                 error: None,
-                hint: format!(
-                    "The {noun} uses prefabs that are neither in your projects nor in an Assembly Kit (deleted or renamed since): their references \
-                    will show nothing for the other user. Place them again or remove those references, then share again."
-                ),
+                hint: "Place these prefabs again or remove them, then share again.".to_owned(),
                 text: format!("Shared into {}, without some of its prefabs.", out.display()),
                 lists,
             });
@@ -335,13 +328,14 @@ impl TileTool {
 
     /// The question before an import replaces files or brings in what uses things the user lacks.
     pub(crate) fn draw_import_prompt(&mut self, e: &mut Editor) {
-        const ID: &str = "##import_shared";
+        const ID: &str = "###import_shared";
         if std::mem::take(&mut self.import_prompt_open) {
             gui::open_popup(ID);
         }
 
         gui::set_next_window_size_max(gui::v2(760.0, 680.0));
-        if !gui::begin_popup_modal(ID, None, gui::WINDOW_ALWAYS_AUTO_RESIZE | gui::WINDOW_NO_TITLE_BAR) {
+        let shown = self.import_prompt.as_ref().map_or(titles(ShareKind::Tile).1, |p| titles(p.plan.manifest.kind).1);
+        if !gui::begin_popup_modal(&format!("{shown}{ID}"), None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
             return;
         }
 
@@ -353,8 +347,6 @@ impl TileTool {
 
         let (kind, name) = (p.plan.manifest.kind, p.plan.manifest.name().to_owned());
         let title = titles(kind).1;
-        gui::text(title);
-        gui::separator();
         gui::push_text_wrap_pos(720.0);
         let list = |title: &str, names: &[String]| {
             if names.is_empty() {
@@ -383,12 +375,8 @@ impl TileTool {
         if p.plan.lacks() {
             gui::spacing();
             gui::text_colored(
-                wce_editor::theme::error(),
-                &format!(
-                    "The shared {} uses what your setup does not have (your projects, Assembly Kits and game files): it shows nothing, or a \
-                    stand-in, where those are. Get them from whoever shared it (the mod or the kit they come from), or replace them after.",
-                    kind.noun()
-                ),
+                theme::warning(),
+                &format!("{}  The shared {} uses what you do not have: it shows nothing there.", icons::TRIANGLE_ALERT, kind.noun()),
             );
             list("Prefabs", &p.plan.lacking_prefabs);
             for (k, keys) in p.plan.lacking_by_kind() {
@@ -408,12 +396,17 @@ impl TileTool {
         }
 
         gui::separator();
-        let go = gui::button(if p.plan.overwrites() { "Overwrite" } else { "Import anyway" });
+        let go = gui::button(&if p.plan.overwrites() {
+            format!("{}  Overwrite", icons::DOWNLOAD)
+        } else {
+            format!("{}  Import anyway", icons::DOWNLOAD)
+        });
         if gui::is_item_hovered() {
             gui::set_tooltip(if p.plan.overwrites() {
                 "Imports the shared files over yours; each file replaced or moved aside is kept as <name>.bak."
             } else {
-                "Imports it as it is: what you lack shows nothing until you have it."
+                "Imports it as it is: what you lack shows nothing until you get it from whoever shared it (the mod or the Assembly Kit it \
+                 comes from) or replace it."
             });
         }
 
@@ -437,7 +430,7 @@ impl TileTool {
 
     /// The dialog of a share's or an import's notice.
     pub(crate) fn draw_share_notice(&mut self) {
-        const ID: &str = "##share_notice";
+        const ID: &str = "###share_notice";
         if std::mem::take(&mut self.share_notice_open) {
             gui::open_popup(ID);
         }
@@ -450,15 +443,13 @@ impl TileTool {
             gui::COND_APPEARING,
             gui::v2(0.5, 0.5),
         );
-        if !gui::begin_popup_modal(ID, None, gui::WINDOW_ALWAYS_AUTO_RESIZE | gui::WINDOW_NO_TITLE_BAR) {
+        if !gui::begin_popup_modal(&format!("{}{ID}", n.title), None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
             return;
         }
 
-        gui::text(&n.title);
-        gui::separator();
         gui::push_text_wrap_pos(680.0);
         if let Some(why) = &n.error {
-            gui::text_colored(wce_editor::theme::error(), &format!("It failed: {why}"));
+            gui::text_colored(theme::error(), &format!("It failed: {why}"));
         }
 
         if !n.text.is_empty() {

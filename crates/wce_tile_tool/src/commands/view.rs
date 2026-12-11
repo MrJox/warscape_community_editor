@@ -6,11 +6,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     // ---- ground look
     c.add(
         "tile_terrain",
-        "tile_terrain blended|flat [climate] [season sp|su|au|wi]",
-        "the ground colour of the open tile: the blend map mixed from the climate's textures, or the plain tiled texture",
+        "tile_terrain blended|flat [climate] [sp|su|au|wi]",
+        "the ground colour of the open tile: the blend map mixed from the climate's textures, or the plain tiled texture (a season only \
+         after a climate)",
         |e, a| {
             let Some(id) = crate::tool::document_id(e).filter(|_| !a.is_empty()) else {
-                return fail("usage: tile_terrain blended|flat [climate] [season sp|su|au|wi]");
+                return fail("usage: tile_terrain blended|flat [climate] [sp|su|au|wi]");
             };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             let mut look = d.tile().terrain_look().clone();
@@ -62,7 +63,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_auto_nogo", "tile_auto_nogo [on|off]",
         "show or hide the automatic no-go areas (BOB's terrain_outlines.xml: the steep ground of the final heights) on the ground; their count", |e, a| {
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             match a.first().map(String::as_str) {
                 None => {}
@@ -83,9 +84,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "tile_sight", "tile_sight [on|off | unit <key|none>]",
-        "show or hide what the sight points (WceSightPoint) see, shaded on the ground, or set the selected ones' unit (one that shoots: what it can shoot from there); each visible point's share of the cells in its range seen whole, partly (heads only) and not at all, or hit and seen, hit by an arc only, out of reach", |e, a| {
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+        "tile_sight",
+        "tile_sight [on|off | unit <key|none>]",
+        "show or hide what the sight points see, shaded on the ground, or set the selected ones' unit (one that shoots: what it can \
+         shoot); logs each shown point's share of its range seen or hit",
+        |e, a| {
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let elems = crate::tool::selected(e);
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             match a.first().map(String::as_str) {
@@ -113,8 +117,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "tile_changes", "tile_changes [show|hide] [pick <n>]",
-        "what the open tile changed since it was last saved (the Tile panel's Changes since saved): the elements added, removed, changed, moved and reordered, and the ground's regions that differ, numbered as tile_changes_revert takes them; show / hide: marked in the viewport as when the section is open (show opens it too); pick: one marked bigger", |e, a| {
+        "tile_changes",
+        "tile_changes [show|hide] [pick <n>]",
+        "log the changes since the last save (Changes since saved), numbered for tile_changes_revert; show|hide: mark them in the \
+         viewport; pick: one marked bigger",
+        |e, a| {
             with_doc(e, |t, e| {
                 let mut words = a.iter();
                 while let Some(w) = words.next() {
@@ -127,7 +134,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                         "hide" => t.changes_pinned = false,
                         "pick" => {
                             let k = words.next().and_then(|n| n.parse::<usize>().ok());
-                            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+                            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
                             e.docs.find_as_mut::<TileDocument>(id).expect("a tile").pick_change(k);
                         }
 
@@ -135,7 +142,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     }
                 }
 
-                let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+                let Some(id) = crate::tool::document_id(e) else { return no_tile() };
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
                 match d.changes_now() {
                     Ok(None) => ok("the tile is as it was saved"),
@@ -149,9 +156,9 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_changes_revert",
         "tile_changes_revert <n>|all",
-        "puts change n of tile_changes back as it was saved (one undo entry), or all of them (an entry each; what can't be put back stays)",
+        "put change n of tile_changes back as it was saved (one undo entry), or all of them (an entry each; what can't be put back stays)",
         |e, a| {
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             match a.first().map(String::as_str) {
                 Some("all") => {
@@ -196,10 +203,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "tile_battle", "tile_battle [defenders <unit>|off] [shade off|reach|sight] [attackers <unit>|off] [zones on|off] [arcs low|high]",
-        "the battle checks (the Tile panel's): the defenders' unit (the firing check), the ground shaded by what their firing positions shoot or see together, the attackers' unit (which firing positions it can hit from its deployment zone), the deployment zones compared; logs what each gives", |e, a| {
+        "the Tile panel's battle checks: the defenders' unit for the firing check and the shading, the attackers' unit, the deployment \
+         zones compared; logs what each gives", |e, a| {
             with_doc(e, |t, e| {
                 t.battle_reveal = true;
-                let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+                let Some(id) = crate::tool::document_id(e) else { return no_tile() };
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
                 let disp = d.tile_mut().display_mut();
                 let mut words = a.iter().map(String::as_str);
@@ -227,7 +235,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_firing", "tile_firing [<unit>|off] [arcs low|high] [worst n]",
         "check every firing position of the walls and buildings with a unit that shoots (main_units key): how much of the ground in front of each it reaches; the positions by class and the n worst (10)", |e, a| {
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             let mut worst = 10;
             let mut k = 0;
@@ -259,7 +267,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("radar_save", "radar_save [force] [path.jpg|path.png]", "write the open tile's radar (docs/plans/radar.md: the minimap the game shows, drawn from the tile) as the game's JPEG (a PNG for a .png path), by default the tile folder's loading_screen_radar.jpg; force replaces a hand-made radar", |e, a| {
+    // The radar: docs/plans/radar.md.
+    c.add("radar_save", "radar_save [force] [path.jpg|path.png]", "write the open tile's radar (the game's minimap, drawn from the tile) as JPEG (PNG for a .png path), default the tile folder's loading_screen_radar.jpg; force: replace a hand-made one", |e, a| {
         with_tile(e, |t, e| {
             let id = crate::tool::document_id(e).ok_or("no tile");
             if let Ok(id) = id
@@ -275,12 +284,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "tile_height",
-        "tile_height <x> <z>",
+        "tile_height <x m> <z m>",
         "the terrain's height at a point of the open tile (world metres; TEd's cursor readout is twice these)",
         |e, a| {
             let Some(d) = document(e) else { return no_tile() };
             let (Some(x), Some(z)) = (a.first().and_then(|v| v.parse::<f32>().ok()), a.get(1).and_then(|v| v.parse::<f32>().ok())) else {
-                return fail("usage: tile_height <x> <z>");
+                return fail("usage: tile_height <x m> <z m>");
             };
 
             ok(format!("{:.3}", d.tile().terrain_height(x, z)))
@@ -540,13 +549,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // Combined projects' variations: docs/plans/tile_variations.md. --overlay switches a frame later.
     c.add(
-        "tile_variations_shown", "tile_variations_shown [--overlay] [<variation,...> | all]",
-        "the variations of a combined project shown (the Scene panel's header: a filter of the view, docs/plans/tile_variations.md); no argument logs them; --overlay: as a click on the header does (\"Updating...\" over the viewport first, the switch a frame later)",
+        "tile_variations_shown",
+        "tile_variations_shown [--overlay] [<variation,...> | all]",
+        "the variations of a combined project shown (the Scene panel's header, a view filter); no argument: log them; --overlay: as a \
+         click on the header (\"Updating...\" first)",
         |e, a| {
             let overlay = a.iter().any(|x| x == "--overlay");
             let a = a.iter().filter(|x| *x != "--overlay").cloned().collect::<Vec<_>>();
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             let vars = d.tile().variations().to_vec();
             if vars.is_empty() {
@@ -584,11 +596,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // Kinds: collision gates outlines soft footprints platforms pipes formation docking arrows actionfx attached emitters bounds flag.
     c.add(
         "tile_tech", "tile_tech [all | none | on|off <kind>... | scope all|selected | range <m> | xray|highest|detect on|off | fill <0..1>]",
-        "the building technology overlays (the chip at the viewport's top right): kinds are collision gates outlines soft footprints platforms pipes formation docking arrows actionfx attached emitters bounds flag; no argument logs the settings", |e, a| {
+        "the building technology overlays (the viewport's tech chip); a wrong kind lists the kinds; no argument: log the settings", |e, a| {
             use wce_tile_editor::tile_document::{KINDS, TechKind, TechScope};
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile") };
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
             let mut s = d.tile().display().tech.clone();
             let flag = |w: Option<&String>| match w.map(String::as_str) {
@@ -874,8 +887,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("tree_list", "tree_list [on | off | auto | <category>]", "the procedural trees, generated as BOB would (again on every call): on / off; a category of the kit's (default, a climate key) instead of the ground's climate; auto: the ground's climate again; no argument: log the categories", |e, a| {
-        let Some(d) = document(e) else { return fail("no tile open") };
+    c.add("tree_list", "tree_list [on | off | none | auto | <category>]", "the procedural trees, generated as BOB would (again on every call): on, off (or none); a kit category (default, or a climate key) instead of the ground's climate; auto: the ground's again; no argument: log the categories", |e, a| {
+        let Some(d) = document(e) else { return no_tile() };
         let t = d.tile_mut();
         let categories = t.tree_categories();
         match a.first().map(|s| s.to_lowercase()) {
@@ -902,7 +915,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         "grass on|off|regenerate",
         "draw the tile's grass near the camera, generated as BOB would: on / off; regenerate: again from the tile as it is",
         |e, a| {
-            let Some(d) = document(e) else { return fail("no tile open") };
+            let Some(d) = document(e) else { return no_tile() };
             let t = d.tile_mut();
             match a.first().map(String::as_str) {
                 Some("on") => t.display_mut().show_grass = true,

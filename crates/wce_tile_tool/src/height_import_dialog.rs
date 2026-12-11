@@ -5,9 +5,10 @@ use std::path::Path;
 
 use wce_editor::editor::Editor;
 use wce_editor::steam_detect::file_dialog;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, theme};
 use wce_tile_editor::tile_document::TileDocument;
 
+use crate::styled;
 use crate::tool::{TileTool, document};
 
 /// What the dialog holds while it is open.
@@ -33,6 +34,7 @@ impl TileTool {
 
     pub(crate) fn draw_height_import_dialog(&mut self, e: &mut Editor) {
         const TITLE: &str = "Import height map";
+        const WIDTH: f32 = 440.0;
         if std::mem::take(&mut self.height_import_open) {
             gui::open_popup(TITLE);
         }
@@ -47,20 +49,20 @@ impl TileTool {
             return;
         };
 
-        gui::text_wrapped(
-            "A picture's brightness as the tile's heights, stretched over the whole height map (the tile with its border), its top edge the \
-             tile's north as the top view shows it (as Gaea and World Machine draw theirs). Grey or colour PNG, 8 or 16 bit, or DDS.",
-        );
-        gui::set_next_item_width(360.0);
-        gui::input_text("##heightfile", Some("picture"), &mut d.path, 1024, 0);
+        gui::dummy(gui::v2(WIDTH, 0.0));
+        gui::text_disabled("A picture's brightness as the tile's heights, stretched over the whole height map.");
+        let r = styled::row("Picture", "The picture's path on disk: grey or colour PNG (8 or 16 bit), or DDS.");
+        let browse_w = gui::button_width(&format!("{}  Browse", icons::FOLDER_OPEN)) + gui::item_spacing().x;
+        gui::set_next_item_width((r.width - browse_w).max(60.0));
+        gui::input_text("##heightfile", Some("PNG or DDS"), &mut d.path, 1024, 0);
         if gui::is_item_hovered() {
-            gui::set_tooltip("The picture's path on disk (PNG or DDS).");
+            gui::set_tooltip("The picture's path on disk: grey or colour PNG (8 or 16 bit), or DDS.");
         }
 
         gui::same_line();
-        let browse = gui::button("Browse...");
+        let browse = gui::button(&format!("{}  Browse##heightfile", icons::FOLDER_OPEN));
         if gui::is_item_hovered() {
-            gui::set_tooltip("Picks the picture in a file dialog.");
+            gui::set_tooltip("Choose the picture.");
         }
 
         if browse {
@@ -70,47 +72,39 @@ impl TileTool {
             }
         }
 
-        gui::set_next_item_width(120.0);
         // In the game's metres (the dialog keeps the scene's units: `units.rs`).
         let u = self.scene_unit;
-        crate::units::drag_m("black (m)", &mut d.low, u, 0.1, -20_000.0, 20_000.0, "%.2f");
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The height of the picture's black, in metres as the editor shows them (it starts at the tile's lowest point).",
-            );
-        }
-
-        gui::set_next_item_width(120.0);
-        crate::units::drag_m("white (m)", &mut d.high, u, 0.1, -20_000.0, 20_000.0, "%.2f");
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The height of the picture's white (it starts at the tile's highest point); between the two, the grey's share.",
-            );
-        }
-
-        gui::checkbox("add to the heights", &mut d.add);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Off: the picture's heights replace the tile's. On: they are added to them (black and white as offsets).");
-        }
-
-        gui::checkbox("Gaea / World Machine height map (top = north)", &mut d.north_up);
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "On: the picture is a map seen from above, its top edge the tile's north, as Gaea, World Machine and most terrain tools \
-                 export them. Off: its rows as a tile's own height_map_0.png stores them, from the south edge up (for an edited copy of \
-                 a tile's height map, so that it comes back where it was).",
-            );
-        }
-
+        let r = styled::row("Black", "The height of the picture's black, in metres (it starts at the tile's lowest point).");
+        gui::set_next_item_width(r.width);
+        crate::units::drag_m("##heightblack", &mut d.low, u, 0.1, -20_000.0, 20_000.0, "%.2f m");
+        let r = styled::row("White", "The height of the picture's white (it starts at the tile's highest point); greys fall between.");
+        gui::set_next_item_width(r.width);
+        crate::units::drag_m("##heightwhite", &mut d.high, u, 0.1, -20_000.0, 20_000.0, "%.2f m");
+        styled::toggle_row(
+            "heightadd",
+            "Add to the heights",
+            &mut d.add,
+            "On: the picture's heights are added to the tile's (black and white as offsets). Off: they replace them.",
+        );
+        gui::new_line();
+        styled::toggle_row(
+            "heightnorth",
+            "Top edge is north",
+            &mut d.north_up,
+            "On: the picture's top edge is the tile's north, as Gaea and World Machine export maps. Off: its rows as a tile's \
+             height_map_0.png stores them, from the south edge up.",
+        );
+        gui::new_line();
         if !d.error.is_empty() {
-            gui::text_colored(theme::warning(), &d.error);
+            gui::text_colored(theme::error(), &d.error);
         }
 
         gui::separator();
-        let import = gui::button("Import");
+        let import = gui::button(&format!("{}  Import", icons::DOWNLOAD));
         if gui::is_item_hovered() {
             gui::set_tooltip("Sets the tile's heights from the picture, in one undo step.");
         }
+
         gui::same_line();
         let cancel = gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, true);
         if import {

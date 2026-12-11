@@ -38,16 +38,14 @@ use wce_vfs::GameProfile;
 use wce_vfs::files::Files;
 
 use crate::settings::{SETTINGS_ID, TileSettings};
+use crate::styled;
 use crate::tile_maps::TileMaps;
 use crate::tool::{ExportInputs, TileTool, document, document_id};
 use wce_tile_io::attila::workflow::Game;
 
 /// The map types `map_info.xml` takes (the game drops a map of any other), and what the dialog says of each.
-pub const MAP_TYPES: [(&str, &str); 3] = [
-    ("land", "A land battle (seen in game)"),
-    ("siege", "A siege: the defender holds the settlement (seen loading in game)"),
-    ("naval", "A naval battle (untested)"),
-];
+pub const MAP_TYPES: [(&str, &str); 3] =
+    [("land", "A land battle."), ("siege", "A siege: the defender holds the settlement."), ("naval", "A naval battle (untested).")];
 
 /// The team sizes the maps offer (TEd's custom battle maps have 4 a side).
 const TEAM_SIZE: u32 = 4;
@@ -425,7 +423,7 @@ impl TileTool {
 
     pub(crate) fn draw_pack_dialog(&mut self, e: &mut Editor) {
         const TITLE: &str = "Export to mod pack";
-        const WIDTH: f32 = 440.0;
+        const WIDTH: f32 = 520.0;
         if std::mem::take(&mut self.pack_dialog_open) {
             gui::open_popup(TITLE);
         }
@@ -440,83 +438,89 @@ impl TileTool {
             return;
         };
 
+        gui::dummy(gui::v2(WIDTH, 0.0));
+
         // The pack.
-        gui::text("Mod pack");
-        gui::set_next_item_width(WIDTH);
+        let pack_tip = "The pack the tile goes into: created if missing, the tile's folder in it replaced. Kept for this tile.";
+        let r = styled::row("Mod pack", pack_tip);
+        let browse_label = format!("{}  Browse##pack_export", icons::FOLDER_OPEN);
+        let browse_w = gui::button_width(&browse_label) + gui::item_spacing().x;
+        gui::set_next_item_width((r.width - browse_w).max(60.0));
         gui::input_text("##pack_export_pack", Some("the .pack file"), &mut d.values.pack, 1024, 0);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(pack_tip);
+        }
+
         gui::same_line();
-        if gui::button(&format!("{}  Browse##pack_export", icons::FOLDER_OPEN))
+        if gui::button(&browse_label)
             && let Some(p) = file_dialog(true, Path::new(&d.values.pack), &[("Mod pack".to_owned(), "*.pack".to_owned())])
         {
             d.values.pack = p.display().to_string();
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The pack the tile goes into (created if missing; the pack's files of the tile's folder are replaced). Kept for this tile.",
-            );
+            gui::set_tooltip("Choose the .pack file.");
         }
 
         // The map: by the tile maps, unless ticked or cleared here.
-        gui::spacing();
         let maps = self.tile_maps_for(e);
         let placed = maps.as_ref().map(|m| m.maps_of(&d.location));
         let by_scan = placed.as_ref().map(BTreeMap::is_empty);
         let mut map = d.values.map.or(by_scan).unwrap_or(false);
         gui::begin_disabled(d.values.map.is_none() && by_scan.is_none());
-        if gui::checkbox("Custom battle map##pack_export", &mut map) {
+        let (_, clicked) = styled::toggle_row("pack_export_map", "Custom battle map", &mut map, "");
+        gui::end_disabled();
+        if clicked {
             d.values.map = Some(map);
         }
 
-        gui::end_disabled();
         if gui::is_item_hovered_allow_disabled() {
             gui::set_tooltip(
-                "A map of the tile in the game's custom battle list (terrain/battles/<key>/: the tile at the centre, as TEd's custom battle maps). By default for a tile in no tile map of the loaded packs; a tile in one is fought on where the map has it.",
+                "Adds a map of the tile to the game's custom battle list. On by default for a tile in no tile map of the loaded \
+                 packs.",
             );
         }
 
-        match &placed {
-            None => gui::text_colored(theme::dim(), "Looking for the tile in the packs' tile maps..."),
-            Some(p) if p.is_empty() => gui::text_colored(theme::dim(), "The tile is in no tile map of the loaded packs."),
-            Some(p) => {
-                let list = p.iter().map(|(m, v)| format!("{} ({})", m.rsplit('/').next().unwrap_or(m), v.join(", "))).collect::<Vec<_>>();
-                gui::push_text_wrap_pos(WIDTH + 80.0);
-                gui::text_colored(theme::dim(), &format!("The tile is in the tile map(s): {}.", list.join("; ")));
-                gui::pop_text_wrap_pos();
-            }
-        }
-
         if d.values.map.is_some() && by_scan.is_some_and(|b| b != map) {
-            gui::same_line();
-            if gui::small_button("Reset##pack_export_map") {
+            if gui::reset_button("pack_export_map", false, "Back to the default: on only for a tile in no tile map of the loaded packs.") {
                 d.values.map = None;
             }
+
+            gui::same_line();
         }
 
+        gui::push_text_wrap_pos(0.0);
+        match &placed {
+            None => gui::text_colored(theme::dim(), "Looking for the tile in the packs' tile maps..."),
+            Some(p) if p.is_empty() => gui::text_colored(theme::dim(), "In no tile map of the loaded packs."),
+            Some(p) => {
+                let list = p.iter().map(|(m, v)| format!("{} ({})", m.rsplit('/').next().unwrap_or(m), v.join(", "))).collect::<Vec<_>>();
+                gui::text_colored(theme::dim(), &format!("In the tile map(s): {}.", list.join("; ")));
+            }
+        }
+
+        gui::pop_text_wrap_pos();
         let key = d.values.key.trim().to_owned();
         let bad_key = map && (key.is_empty() || key_part(&key) != key || d.row_keys.contains(&key.to_lowercase()));
         if map {
-            gui::set_next_item_width(WIDTH);
-            gui::input_text("Key##pack_export", Some("the map's folder"), &mut d.values.key, 256, 0);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The map's folder in the pack (terrain/battles/<this>/). Kept for this tile.");
-            }
-
+            let r = styled::row("Key", "The map's folder in the pack (terrain/battles/<key>/). Kept for this tile.");
+            gui::set_next_item_width(r.width);
+            gui::input_text("##pack_export_key", Some("the map's folder"), &mut d.values.key, 256, 0);
             if key.is_empty() || key_part(&key) != key {
-                gui::text_colored(theme::warning(), "A map's folder name has letters, digits and _ only.");
+                r.next_line();
+                gui::text_colored(theme::warning(), "Letters, digits and _ only.");
             } else if d.row_keys.contains(&key.to_lowercase()) {
-                gui::text_colored(theme::error(), "A battles table row has this key: the game would not add the map. Choose another.");
+                r.next_line();
+                gui::text_colored(theme::error(), "A battles table row has this key: the game would not add the map.");
             }
 
-            gui::set_next_item_width(WIDTH);
-            gui::input_text("Name##pack_export", Some("the key"), &mut d.values.name, 256, 0);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The map's name in the game's custom battle list (map_info.xml's display_name).");
-            }
-
-            gui::set_next_item_width(WIDTH);
+            let r = styled::row("Name", "The map's name in the game's custom battle list.");
+            gui::set_next_item_width(r.width);
+            gui::input_text("##pack_export_name", Some("the key"), &mut d.values.name, 256, 0);
+            let r = styled::row("Type", "The kind of battle the map is for.");
+            gui::set_next_item_width(r.width);
             let shown = map_type(&d.values.map_type);
-            if gui::begin_combo("Type##pack_export", shown) {
+            if gui::begin_combo("##pack_export_type", shown) {
                 for (t, what) in MAP_TYPES {
                     if gui::selectable(&format!("{t}##pack_export_type"), shown == t, 0) {
                         d.values.map_type = t.to_owned();
@@ -531,28 +535,31 @@ impl TileTool {
             }
 
             if shown == "naval" {
-                gui::text_colored(theme::error(), &format!("{}  Naval maps are untested.", icons::TRIANGLE_ALERT));
+                r.next_line();
+                gui::text_colored(theme::warning(), &format!("{}  Naval maps are untested.", icons::TRIANGLE_ALERT));
             }
 
             // A siege map's walls: 15 m or not, per variation.
             if shown == "siege" {
                 let one = d.map_variations.len() == 1;
-                for v in &d.map_variations {
+                let r = styled::row(
+                    "15 m walls",
+                    "The map's walls are 15 m stone walls, not 8 m ones; the game chooses the siege equipment by it. Kept for this \
+                     tile.",
+                );
+                for (i, v) in d.map_variations.iter().enumerate() {
+                    if i > 0 {
+                        r.next_line();
+                    }
+
                     let mut on = d.values.walls_15m.contains(v);
-                    let label = if one { "15 m walls##pack_export_15m".to_owned() } else { format!("15 m walls: {v}##pack_export_15m") };
+                    let label = if one { "##pack_export_15m".to_owned() } else { format!("{v}##pack_export_15m") };
                     if gui::checkbox(&label, &mut on) {
                         if on {
                             d.values.walls_15m.insert(v.clone());
                         } else {
                             d.values.walls_15m.remove(v);
                         }
-                    }
-
-                    if gui::is_item_hovered() {
-                        gui::set_tooltip(
-                            "The map's walls are 15 m (stone) walls, not 8 m ones: map_info.xml's has_15m_walls, which the game reads to \
-                             choose the siege equipment. Kept for this tile.",
-                        );
                     }
                 }
             }
@@ -570,11 +577,12 @@ impl TileTool {
             }
 
             if d.bin.as_ref().is_some_and(|(_, has)| *has) {
-                gui::push_text_wrap_pos(WIDTH + 80.0);
+                gui::push_text_wrap_pos(0.0);
                 gui::text_colored(
                     theme::warning(),
                     &format!(
-                        "{}  The pack has a tile_database.bin (from exports of tiles in tile maps): it is taken out, and those tiles' database changes in this pack are lost.",
+                        "{}  The pack's tile_database.bin is taken out: the database changes of tiles exported into it before are \
+                         lost.",
                         icons::TRIANGLE_ALERT
                     ),
                 );
@@ -583,9 +591,19 @@ impl TileTool {
         }
 
         gui::separator();
-        gui::begin_disabled(d.values.pack.trim().is_empty() || bad_key || (d.values.map.is_none() && by_scan.is_none()));
-        let export = gui::button(&format!("{}  Export", icons::PACKAGE));
-        gui::end_disabled();
+        let undecided = d.values.map.is_none() && by_scan.is_none();
+        let (enabled, tip) = if d.values.pack.trim().is_empty() {
+            (false, "Give the mod pack first.")
+        } else if bad_key {
+            (false, "Give the map a key that is free and has letters, digits and _ only.")
+        } else if undecided {
+            (false, "Waiting for the scan of the packs' tile maps.")
+        } else if map {
+            (true, "Saves the tile and compiles it into the mod pack, with its custom battle map.")
+        } else {
+            (true, "Saves the tile and compiles it into the mod pack.")
+        };
+        let export = styled::wide_button(&format!("{}  Export", icons::PACKAGE), 0.0, enabled, tip);
         gui::same_line();
         let cancel = gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, true);
         if export {
@@ -736,7 +754,7 @@ impl TileTool {
         } else {
             format!("{elapsed:.0} s")
         };
-        gui::progress_bar(fraction, 520.0, &overlay);
+        gui::progress_bar(fraction, crate::open_progress::PROGRESS_WIDTH, &overlay);
         gui::end_popup();
     }
 }

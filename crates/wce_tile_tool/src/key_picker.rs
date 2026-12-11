@@ -79,6 +79,7 @@ impl KeyPicker {
                 let icon = match kind {
                     "BUILDING_INSTANCE" => icons::BOX,
                     "ProjectedDecalInstance" => icons::STICKER,
+                    "VFXInstance" => icons::SPARKLES,
                     _ => icons::TREES,
                 };
                 let w = gui::calc_text_width(icon);
@@ -144,7 +145,8 @@ impl TileTool {
         keys
     }
 
-    /// A list of keys of a kind (`BUILDING_INSTANCE` or `VEGETATION_INSTANCE`) as pictures across `width`, and the picker to add to it;
+    /// A list of keys of an element type's (`BUILDING_INSTANCE`, `VEGETATION_INSTANCE`, `ProjectedDecalInstance` or `VFXInstance`) as
+    /// pictures across `width`, and the picker to add to it;
     /// `category`: the building category the picker shows first (empty: all). Whether the list changed.
     pub(crate) fn key_list(&mut self, e: &mut Editor, id: &str, kind: &str, keys: &mut Vec<String>, width: f32, category: &str) -> bool {
         let all = self.picker_keys(e, kind);
@@ -174,7 +176,7 @@ impl TileTool {
                         gui::set_tooltip(&if bad {
                             format!("{k}\nNot in the game's files: nothing is laid for it. Click to take it out.")
                         } else {
-                            format!("{k}\nClick to take it out")
+                            format!("{k}\nClick to take it out.")
                         });
                     }
                 }
@@ -190,7 +192,7 @@ impl TileTool {
                     }
 
                     if gui::is_item_hovered() {
-                        gui::set_tooltip("Pick keys from the game's");
+                        gui::set_tooltip("Pick keys from the game's files.");
                     }
                 }
             }
@@ -284,13 +286,13 @@ impl TileTool {
             }
 
             if gui::is_item_hovered() {
-                let what = if lit { "chosen: click to take it out" } else { "click to add it" };
+                let what = if lit { "Chosen. Click to take it out." } else { "Click to add it." };
                 gui::set_tooltip(&if category.is_empty() { format!("{key}\n{what}") } else { format!("{key} ({category})\n{what}") });
             }
         };
 
-        if buildings {
-            // Many: by lines in view only.
+        if kind != "VEGETATION_INSTANCE" {
+            // Many (buildings), or not named by species (decals' and effects' paths): by lines in view only.
             gui::clipped(rows.len().div_ceil(across), |l| {
                 for (n, &i) in rows[l * across..((l + 1) * across).min(rows.len())].iter().enumerate() {
                     if n > 0 {

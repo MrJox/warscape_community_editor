@@ -26,9 +26,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "open_exported",
         "open_exported <exported tile folder | terrain/tiles/... in the packs> [workspace folder] [--fresh]",
-        "open an exported tile: decompile it into a project at its own folder in the workspace (the projects), its tile.wce marked \
-         wce_extracted_tile, and open that; a project there already (extracted before, or the kit's tile saved) opens instead, unless \
-         --fresh: extracted over it (the Tiles panel and the menu ask first)",
+        "decompile an exported tile into a project in the workspace (default: the projects) and open it; a project there already opens \
+         instead, unless --fresh (extract over it, without asking)",
         |e, a| {
             let fresh = a.iter().any(|x| x == "--fresh");
             let a = a.iter().filter(|x| *x != "--fresh").collect::<Vec<_>>();
@@ -51,13 +50,14 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // Launch in game: docs/plans/launch_in_game.md. The pack is data\wce_launch.pack (removed when the game exits; used_mods.txt
+    // untouched); --dry-run writes the pack and the battle's XML into <output>/launch and logs the command line; --map tile is the
+    // tile alone in the editor's climate, context the Map context's placement.
     c.add(
-        "tile_launch_game", "tile_launch_game [--variation <v>] [--map tile|context] [--dry-run] [--ignore-movie-packs] [--async]",
-        "Launch in game (docs/plans/launch_in_game.md): export the open tile into data\\wce_launch.pack with a battle on it and start the game \
-         straight into that battle, with the editor's mod packs (used_mods.txt untouched; the pack is removed when the game exits). --dry-run: \
-         the pack and the battle's XML into <output>/launch, the command line in the log, no game. --async: as the menu, on a thread with the \
-         progress window (the command returns at once). --variation: a combined project's variation (else the first shown). --map: the \
-         battle map instead of Settings > Tile's (the tile alone in the editor's climate, the Map context's placement)",
+        "tile_launch_game",
+        "tile_launch_game [--variation <v>] [--map tile|context] [--dry-run] [--ignore-movie-packs] [--async]",
+        "Tile > Launch in game: export the open tile with a battle on it and start the game in that battle. --dry-run: no game; --async: \
+         as the menu, with the progress window; --map: instead of Settings > Tile's",
         |e, a| {
             // A combined project's variation: `--variation <v>` (else the first shown).
             let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
@@ -83,26 +83,22 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add(
-        "save_to_pack_dialog",
-        "save_to_pack_dialog",
-        "open File > Export > To mod pack's dialog for the open tile (pack_export.rs)",
-        |e, _| {
-            if document(e).is_none() {
-                return no_tile();
-            }
+    c.add("save_to_pack_dialog", "save_to_pack_dialog", "open File > Export > To mod pack...'s dialog for the open tile", |e, _| {
+        if document(e).is_none() {
+            return no_tile();
+        }
 
-            with_tile(e, |t, e| {
-                t.open_pack_dialog(e);
-                ok("")
-            })
-        },
-    );
+        with_tile(e, |t, e| {
+            t.open_pack_dialog(e);
+            ok("")
+        })
+    });
 
+    // The scan is tile_maps.rs; custom battle maps are left out.
     c.add(
         "tile_in_tile_maps",
         "tile_in_tile_maps",
-        "the tile maps of the mounted packs that place any variation of the open tile (tile_maps.rs: custom battle maps left out); none: To mod pack gives it a custom battle map",
+        "list the mounted packs' tile maps that place any variation of the open tile; none: To mod pack gives it a custom battle map",
         |e, _| {
             let Some(d) = document(e) else { return no_tile() };
             let location = d.project().info.location.clone();
@@ -131,8 +127,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
-        "save_exported", "save_exported [folder] [--variations a,b]",
-        "File > Export > As exported tile: save the open tile, then write it as an exported tile (stages A, B and C) and the tile database under the folder (default: its last one, else the projects folder); a combined project's variations ticked in the menu, or those of --variations",
+        "save_exported",
+        "save_exported [folder] [--variations a,b]",
+        "File > Export > As exported tile: save the open tile, then write it and the tile database under the folder (default: the last \
+         one); --variations: a combined project's, else those ticked in the menu",
         |e, a| {
             let (a, only) = variations_arg(a);
             let out = a.first().map_or_else(|| e.export_dir(crate::tool::EXPORTED_TILE_KEY), PathBuf::from);
@@ -140,9 +138,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // pack_export.rs: the pack's files of the tile's folder are replaced; --map writes terrain/battles/<key>/ with the tile's entry
+    // as XML and no tile_database.bin.
     c.add(
         "save_to_pack", "save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--15m-walls <variation,...|all>] [--name <name, to the next --option>]] [--async]",
-        "save the open tile, then write it as an exported tile into the mod pack (created if missing; the pack's files of the tile's folder replaced): with the tile database's files, or with --map a custom battle map of it (pack_export.rs: terrain/battles/<key>/, the tile's entry as XML, no tile_database.bin); a combined project's variations ticked in the menu, or those of --variations",
+        "File > Export > To mod pack: save the open tile, then export it into the pack (created if missing), with the tile database, or \
+         with --map as a custom battle map; --variations as save_exported",
         |e, a| {
             let (a, only) = variations_arg(a);
             let usage = "usage: save_to_pack <mod pack> [--variations a,b] [--map <key> [--type land|siege|naval] [--15m-walls <variation,...|all>] [--name <name>]]";
@@ -441,9 +442,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         ))
     });
 
+    // The fields: set, location, name, kind, width, height, red, green, blue, ground_red/green/blue/alpha, variations, variation, links,
+    // targets, scalable, random_rotatable, and the open variation's min_height, scale, normal_strength, overlap_border_size,
+    // raw_data_tri_density (an unknown field's failure lists them).
     c.add(
-        "assert_entry", "assert_entry <field> <value>",
-        "test: a field of the active tile's database entry (set, location, name, kind, width, height, red, green, blue, ground_red/green/blue/alpha, variations, variation, min_height, scale, normal_strength, overlap_border_size, raw_data_tri_density, links, targets, scalable, random_rotatable; `entry none` / `entry present`)",
+        "assert_entry", "assert_entry <field> <value> | assert_entry entry none|present",
+        "test: a field of the open tile's database entry has the value (a wrong field name lists the fields); entry none|present: whether it has one",
         |e, a| {
             let (Some(d), true) = (document(e), a.len() >= 2) else { return fail("usage: assert_entry <field> <value> (with a tile open)") };
             let p = d.project();
@@ -485,7 +489,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 "raw_data_tri_density" if v.is_some() => n(f64::from(v.expect("checked").raw_data_tri_density)),
                 other => {
                     return fail(format!(
-                        "unknown field '{other}'{}", if v.is_some() { "" } else { " (or the open folder is not one of the entry's variations)" },
+                        "unknown field '{other}'{} (set, location, name, kind, width, height, red, green, blue, ground_red, ground_green, \
+                         ground_blue, ground_alpha, variations, variation, links, targets, scalable, random_rotatable, min_height, scale, \
+                         normal_strength, overlap_border_size, raw_data_tri_density)",
+                        if v.is_some() { "" } else { " (or the open folder is not one of the entry's variations)" },
                     ));
                 }
             };
@@ -551,45 +558,57 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("new_tile", "new_tile <name> [x cells] [y cells] [height m] [density 32|64|128]", "a new battle tile, flat at the height, as a project (Tile > New tile...; defaults 8 8 10, density 128, or 32 above 16 cells), opened", |e, a| {
-        use wce_tile::new_tile;
-        let Some(name) = a.first() else { return fail("usage: new_tile <name> [x cells] [y cells] [height m] [density]") };
-        let name = match new_tile::check_name(name) {
-            Ok(n) => n,
-            Err(err) => return fail(&err),
-        };
+    c.add(
+        "new_tile",
+        "new_tile <name> [x cells] [y cells] [height m] [density 32|64|128]",
+        "File > New tile...: a new flat battle tile as a project, opened (defaults 8 8 10, density 128, or 32 above 16 cells)",
+        |e, a| {
+            use wce_tile::new_tile;
+            let Some(name) = a.first() else { return fail("usage: new_tile <name> [x cells] [y cells] [height m] [density]") };
+            let name = match new_tile::check_name(name) {
+                Ok(n) => n,
+                Err(err) => return fail(&err),
+            };
 
-        let number = |i: usize, default: f64| a.get(i).map_or(Some(default), |v| v.parse::<f64>().ok());
-        let (Some(x), Some(y), Some(height)) = (number(1, f64::from(new_tile::DEFAULT_CELLS)), number(2, f64::from(new_tile::DEFAULT_CELLS)), number(3, new_tile::DEFAULT_HEIGHT)) else {
-            return fail("the size and height are numbers");
-        };
+            let number = |i: usize, default: f64| a.get(i).map_or(Some(default), |v| v.parse::<f64>().ok());
+            let (Some(x), Some(y), Some(height)) = (
+                number(1, f64::from(new_tile::DEFAULT_CELLS)),
+                number(2, f64::from(new_tile::DEFAULT_CELLS)),
+                number(3, new_tile::DEFAULT_HEIGHT),
+            ) else {
+                return fail("the size and height are numbers");
+            };
 
-        let (cells_x, cells_y) = (x as u32, y as u32);
-        let density = match a.get(4) {
-            Some(d) => match d.parse::<u32>() {
-                Ok(d) => d,
-                Err(_) => return fail("the density is 32, 64 or 128"),
-            },
-            None => new_tile::suggested_density(cells_x, cells_y, new_tile::DEFAULT_DENSITY, false),
-        };
+            let (cells_x, cells_y) = (x as u32, y as u32);
+            let density = match a.get(4) {
+                Some(d) => match d.parse::<u32>() {
+                    Ok(d) => d,
+                    Err(_) => return fail("the density is 32, 64 or 128"),
+                },
+                None => new_tile::suggested_density(cells_x, cells_y, new_tile::DEFAULT_DENSITY, false),
+            };
 
-        let t = new_tile::NewTile { name, cells_x, cells_y, height, density, seed: new_tile::clock_seed() };
-        with_tile(e, |tool, e| tool.create_tile(e, &t).map_or_else(fail, ok))
-    });
+            let t = new_tile::NewTile { name, cells_x, cells_y, height, density, seed: new_tile::clock_seed() };
+            with_tile(e, |tool, e| tool.create_tile(e, &t).map_or_else(fail, ok))
+        },
+    );
 
     c.add("extract", "extract <exported tile folder | terrain/tiles/... in the packs>", "extract a tile as the Tiles panel's packs and File > Open exported tile... do: asked first when a project is there (open it, overwrite, cancel)", |e, a| {
         let Some(target) = a.first().cloned() else { return fail("usage: extract <exported tile folder | terrain/tiles/...>") };
         with_tile(e, |t, e| ok(t.extract_or_ask(e, &target)))
     });
 
-    c.add("migrate_extracted", "migrate_extracted", "move the projects of tiles extracted by older versions (<tile>_extracted) to their own names, marked as extracted tiles (Tile > Migrate old extracted projects)", |e, _| {
-        with_tile(e, |t, e| t.migrate_extracted(e).map_or_else(fail, ok))
-    });
+    c.add(
+        "migrate_extracted",
+        "migrate_extracted",
+        "move the projects of tiles extracted by older versions (<tile>_extracted) to their own names, marked as extracted tiles",
+        |e, _| with_tile(e, |t, e| t.migrate_extracted(e).map_or_else(fail, ok)),
+    );
 
     c.add(
         "save_tile_as",
         "save_tile_as <tile set> <name> <variation>",
-        "TEd's Save Tile As (File > Save tile as...): the open tile as another battle tile in the projects folder",
+        "File > Save tile as... (TEd's Save Tile As): the open tile as another battle tile in the projects folder",
         |e, a| {
             let (Some(set), Some(name), Some(v)) = (a.first().cloned(), a.get(1).cloned(), a.get(2).cloned()) else {
                 return fail("usage: save_tile_as <tile set> <name> <variation>");
@@ -599,7 +618,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("resize_tile", "resize_tile <x cells> <z cells> [centre | <x cell> <z cell>] [flat]", "TEd's Resize Tile (Tile > Resize tile...): the old tile centred (default) or at a cell, the new area carried out from the edges (or flat); saved and opened again", |e, a| {
+    c.add("resize_tile", "resize_tile <x cells> <z cells> [centre | <x cell> <z cell>] [flat]", "Tile > Resize tile... (TEd's Resize Tile): the old tile centred (default) or at a cell, the new area carried out from the edges (or flat); saved and opened again", |e, a| {
         let (Some(x), Some(z)) = (a.first().and_then(|v| v.parse::<i32>().ok()), a.get(1).and_then(|v| v.parse::<i32>().ok())) else { return fail("usage: resize_tile <x cells> <z cells> [centre | <x cell> <z cell>] [flat]") };
         let Some(id) = crate::tool::document_id(e) else { return no_tile() };
         let flat = a.iter().any(|v| v == "flat");
@@ -616,7 +635,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_set_new",
         "tile_set_new <name> [r g b]",
-        "a new tile set in the projects' tile database (Tile > Tile database... > New tile set); the colour picked when not given",
+        "Tile > Tile database... > New tile set: a new tile set in the projects' tile database; the colour picked when not given",
         |e, a| {
             let Some(name) = a.first().cloned() else { return fail("usage: tile_set_new <name> [r g b]") };
             let colour =
@@ -649,7 +668,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("new_tile_dialog", "new_tile_dialog", "open the New tile dialog (File > New tile...)", |e, _| {
+    c.add("new_tile_dialog", "new_tile_dialog", "File > New tile...: open the New tile dialog", |e, _| {
         with_tile(e, |t, _| {
             t.open_new_tile_dialog();
             ok("the New tile dialog opens")
@@ -659,7 +678,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "import_from_kit",
         "import_from_kit",
-        "open the Assembly Kit's copy of the open project (its next save replaces the project; an extracted tile is extracted again)",
+        "File > Revert > To the Assembly Kit's version: open the kit's copy of the open project (its next save replaces the project; an \
+         extracted tile is extracted again)",
         |e, _| with_tile(e, |t, e| t.import_from_kit(e).map_or_else(fail, ok)),
     );
 
@@ -750,7 +770,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("tile_ref", "tile_ref human|unit|ship <x m> <z m> [unit] [faction] [soldier] [slot] [rowing] | status", "places a reference: a soldier (ref_human), a whole unit of the game's unit size (ref_unit) or a naval unit's ship with its men aboard (ref_ship, on the water; `rowing`: its oars row); saved in tile.wce, never exported. status: what is loaded and drawn", |e, a| {
+    c.add("tile_ref", "tile_ref human|unit|ship <x m> <z m> [unit] [faction] [soldier] [slot] [rowing] | status", "place a reference soldier, a whole unit or a naval unit's ship with its men (rowing: its oars row); saved in tile.wce, never exported; status: what is drawn", |e, a| {
         let usage = "usage: tile_ref human|unit|ship <x m> <z m> [unit] [faction] [soldier] [slot] [rowing] | status";
         if a.first().is_some_and(|c| c == "status") {
             return with_tile(e, |t, _| ok(t.ref_units.summary()));

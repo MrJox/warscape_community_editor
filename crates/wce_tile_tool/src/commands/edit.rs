@@ -32,7 +32,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_select",
         "tile_select <type | element index | none> [add]",
-        "select the first instance of a type, or an element by index; `none` clears the selection",
+        "select the first instance of a type, or an element by index (add: added to the selection); none: clear the selection",
         |e, a| {
             let Some(d) = document(e) else { return no_tile() };
             let Some(what) = a.first() else { return fail("usage: tile_select <type | element index | none> [add]") };
@@ -210,34 +210,39 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("delete_item", "delete_item", "delete the selected instance", |e, _| {
+    c.add("delete_item", "delete_item", "delete the selected instance (layers, several items: see tile_delete)", |e, _| {
         let el = primary(e);
         let Some(d) = document(e) else { return no_tile() };
         if el.is_some_and(|el| d.remove(el)) { ok("deleted") } else { fail("nothing selected") }
     });
 
-    c.add("rotate", "rotate <degrees>", "rotate the selected instance about the world Y axis", |e, a| {
-        let el = primary(e);
-        let Some(d) = document(e) else { return no_tile() };
-        let Some(deg) = a.first().and_then(|x| number(x)) else { return fail("usage: rotate <degrees>") };
-        if el.is_some_and(|el| d.rotate(el, deg)) {
-            return ok("");
-        }
+    c.add(
+        "rotate",
+        "rotate <degrees>",
+        "turn the selected instance about the world Y axis, or a selected group or layer about its origin",
+        |e, a| {
+            let el = primary(e);
+            let Some(d) = document(e) else { return no_tile() };
+            let Some(deg) = a.first().and_then(|x| number(x)) else { return fail("usage: rotate <degrees>") };
+            if el.is_some_and(|el| d.rotate(el, deg)) {
+                return ok("");
+            }
 
-        // A group or layer: about its own origin.
-        let Some(g) = selected_group_or_layer(e) else { return fail("nothing selected") };
-        let Some(d) = document(e) else { return no_tile() };
-        let mut w = world_transform(d.tile().tscene(), g);
-        w.rotation = wce_foundation::math::Double3x3::rotation_y(f64::from(deg).to_radians()) * w.rotation;
-        if d.set_world_transform(g, &w, 0) { ok("") } else { fail("cannot turn it") }
-    });
+            // A group or layer: about its own origin.
+            let Some(g) = selected_group_or_layer(e) else { return fail("nothing selected") };
+            let Some(d) = document(e) else { return no_tile() };
+            let mut w = world_transform(d.tile().tscene(), g);
+            w.rotation = wce_foundation::math::Double3x3::rotation_y(f64::from(deg).to_radians()) * w.rotation;
+            if d.set_world_transform(g, &w, 0) { ok("") } else { fail("cannot turn it") }
+        },
+    );
 
     c.add(
-        "add_building", "add_building <key> [x m z m]",
+        "add_building", "add_building <key> [<x m> <z m>]",
         "add a building (a copy of the selected or the first one, with this key) in the working layer, on the ground at x z when given; selects it",
         |e, a| {
             let el = primary(e);
-            let Some(key) = a.first().cloned() else { return fail("usage: add_building <key> [x m z m]") };
+            let Some(key) = a.first().cloned() else { return fail("usage: add_building <key> [<x m> <z m>]") };
             with_tile(e, |t, e| {
                 let Some(d) = document(e) else { return no_tile() };
                 let at = (a.len() >= 3).then(|| Some((number(&a[1])?, number(&a[2])?))).flatten().map(|(x, z)| Float3::new(x, d.tile().terrain_height(x, z), z));
@@ -425,31 +430,36 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("new_layer", "new_layer <name>", "a new layer under the scene graph, selected", |e, a| {
+    c.add("new_layer", "new_layer <name>", "a new layer under the scene graph, selected (in another layer: see tile_new_layer)", |e, a| {
         let Some(d) = document(e) else { return no_tile() };
         let Some(name) = a.first() else { return fail("usage: new_layer <name>") };
         let graph = d.tile().tscene().scene_graph();
         d.add_layer(graph, name).map_or_else(fail, |_| ok(""))
     });
 
-    c.add("move_to_layer", "move_to_layer <layer name>", "move the selected instance into the layer with this name", |e, a| {
-        let el = primary(e);
-        let Some(d) = document(e) else { return no_tile() };
-        let Some(name) = a.first() else { return fail("usage: move_to_layer <layer name>") };
-        let Some(el) = el else { return fail("nothing selected") };
-        let sc = d.tile().tscene();
-        let Some(layer) = (0..sc.doc().elements().len()).find(|&i| sc.is_layer(i) && sc.name(i) == *name) else {
-            return fail(format!("no layer named '{name}'"));
-        };
+    c.add(
+        "move_to_layer",
+        "move_to_layer <layer name>",
+        "move the selected instance into the layer with this name (by path, several, before a sibling: see tile_move_to)",
+        |e, a| {
+            let el = primary(e);
+            let Some(d) = document(e) else { return no_tile() };
+            let Some(name) = a.first() else { return fail("usage: move_to_layer <layer name>") };
+            let Some(el) = el else { return fail("nothing selected") };
+            let sc = d.tile().tscene();
+            let Some(layer) = (0..sc.doc().elements().len()).find(|&i| sc.is_layer(i) && sc.name(i) == *name) else {
+                return fail(format!("no layer named '{name}'"));
+            };
 
-        d.move_to_layer(el, layer).map_or_else(fail, |_| ok(""))
-    });
+            d.move_to_layer(el, layer).map_or_else(fail, |_| ok(""))
+        },
+    );
 
     c.add("tile_flip_mode", "tile_flip_mode", "enter Flip mode for the selection, the plane through its centre", |e, _| {
         with_tile(e, |t, e| t.begin_flip(e).map_or_else(fail, ok))
     });
 
-    c.add("tile_flip_plane", "tile_flip_plane [<x m> <z m> <angle>]", "where Flip mode's plane is", |e, a| {
+    c.add("tile_flip_plane", "tile_flip_plane [<x m> <z m> <angle deg>]", "set where Flip mode's plane is; no argument: log it", |e, a| {
         if a.is_empty() {
             return with_tile(e, |t, _| {
                 t.flip.map_or_else(
@@ -460,7 +470,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         }
 
         let [x, z, angle] = [0, 1, 2].map(|i| a.get(i).and_then(|v| number(v)));
-        let (Some(x), Some(z), Some(angle)) = (x, z, angle) else { return fail("usage: tile_flip_plane <x m> <z m> <angle>") };
+        let (Some(x), Some(z), Some(angle)) = (x, z, angle) else { return fail("usage: tile_flip_plane [<x m> <z m> <angle deg>]") };
         with_tile(e, |t, _| match &mut t.flip {
             Some(f) => {
                 f.plane = wce_tile_editor::tile_document::FlipPlane { x, z, angle };
@@ -494,13 +504,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("place_turn", "place_turn <degrees>", "turn what is being placed, as R does by the rotate step", |e, a| {
-        let Some(deg) = a.first().and_then(|v| number(v)) else { return fail("usage: place_turn <degrees>") };
-        with_tile(e, |t, _| {
-            t.turn_placing(deg);
-            ok("")
-        })
-    });
+    c.add(
+        "place_turn",
+        "place_turn <degrees>",
+        "turn what is being placed by the degrees (Turn what is placed, default R, turns it by the rotate step)",
+        |e, a| {
+            let Some(deg) = a.first().and_then(|v| number(v)) else { return fail("usage: place_turn <degrees>") };
+            with_tile(e, |t, _| {
+                t.turn_placing(deg);
+                ok("")
+            })
+        },
+    );
 
     c.add(
         "create_type",
@@ -603,7 +618,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     return fail("nothing is being drawn");
                 }
 
-                let Some(d) = document(e) else { return fail("no tile open") };
+                let Some(d) = document(e) else { return no_tile() };
                 // A procedural road's or a river's point snaps to a link as a click's does.
                 let p = Float3::new(x, d.tile().terrain_height(x, z), z);
                 let hit = if t.road_link_snapping(None, d) { t.link_hit(d, None, p) } else { None };
@@ -666,7 +681,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add("tree_pick", "tree_pick <element>", "select an element as a click on its Scene panel row does: what was placed or painted stops, a line being drawn is finished, the Inspector shows it", |e, a| {
         let Some(el) = a.first().and_then(|x| x.parse::<u64>().ok()) else { return fail("usage: tree_pick <element>") };
         with_tile(e, |t, e| {
-            let Some(id) = crate::tool::document_id(e) else { return fail("no tile open") };
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             let points = t.draw_pts.len();
             e.selection.set(wce_scene::render_scene::SourceRef { doc: id, item: wce_tile_editor::tile_document::item_of(el as usize) });
             t.leave_for_selection(e);
@@ -729,7 +744,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("copy", "copy [cut]", "copy (or cut) the selection, as Ctrl+C / Ctrl+X", |e, a| {
+    c.add("copy", "copy [cut]", "Copy (or Cut) the selection (default Ctrl+C / Ctrl+X)", |e, a| {
         let cut = a.first().is_some_and(|x| x == "cut");
         with_tile(e, |t, e| {
             t.copy_selection(e, cut);
@@ -739,8 +754,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "paste",
-        "paste [<x m> <z m> | inplace]",
-        "paste the copied items: the first at a ground point (the rest around it), or where they were",
+        "paste [<x m> <z m>]",
+        "paste the copied items: the first at a ground point (the rest around it); no point: where they were",
         |e, a| {
             let at = (a.len() >= 2).then(|| Some((number(&a[0])?, number(&a[1])?))).flatten();
             with_tile(e, |t, e| {
@@ -788,7 +803,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "box_select",
         "box_select <x0 m> <z0 m> <x1 m> <z1 m>",
-        "B and a drag with the mouse from one ground point's pixel to another's (the box select)",
+        "Box select (default B) and a drag of the mouse from one ground point's pixel to another's",
         |e, a| {
             let parsed = (a.len() >= 4).then(|| Some((number(&a[0])?, number(&a[1])?, number(&a[2])?, number(&a[3])?))).flatten();
             let Some((x0, z0, x1, z1)) = parsed else { return fail("usage: box_select <x0 m> <z0 m> <x1 m> <z1 m>") };
@@ -805,7 +820,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("quick_add", "quick_add", "open the Create panel's quick-add popup (Space over the viewport)", |e, _| {
+    c.add("quick_add", "quick_add", "open the Create panel's quick-add popup (Add here..., default Space over the viewport)", |e, _| {
         with_tile(e, |t, _| {
             t.request_quick_add();
             ok("")

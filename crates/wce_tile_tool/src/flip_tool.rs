@@ -2,12 +2,13 @@
 //! (`TileDocument::flip`). The plane has a gizmo of its own that moves and turns it; a press off it puts the plane on the ground there.
 
 use wce_editor::editor::Editor;
-use wce_editor::gui::{self, label_column, row};
+use wce_editor::{gui, icons};
 use wce_foundation::math::Float4x4;
 use wce_scene::render_scene::{Overlay, overlay_colour};
 use wce_tile_editor::tile_document::{FlipPlane, Tile, TileDocument, TileFlipAxis};
 
 use crate::selection_tools::set_selection;
+use crate::styled;
 use crate::tool::{TileTool, document, document_id, selected};
 
 /// How far the plane is drawn along its line, how high, and every how many metres (metres).
@@ -15,32 +16,12 @@ const PLANE_REACH: f32 = 1024.0;
 const PLANE_HEIGHT: f32 = 60.0;
 const PLANE_STEP: f32 = 32.0;
 
-/// What the Whole tile buttons do (their tooltips).
-const WHOLE_TILE_TIP_X: &str = "Flips the whole tile about its middle: west and east change places. Every item of every layer (hidden and locked ones \
-     too), the height map, the textures, the ground types, the terrain layers and the tile's links go across, as one undo step; the plane above plays no part.";
-const WHOLE_TILE_TIP_Z: &str = "Flips the whole tile about its middle: north and south change places. Every item of every layer (hidden and locked ones \
-     too), the height map, the textures, the ground types, the terrain layers and the tile's links go across, as one undo step; the plane above plays no part.";
+/// What the Whole tile buttons do (their row's tooltip).
+const WHOLE_TILE_TIP: &str = "Flips the whole tile about its middle: every item of every layer (hidden and locked ones too), the \
+     height map, the textures, the ground types, the terrain layers and the links, as one undo step. The plane above plays no part.";
 
 /// The most lines drawn from the selection to where it would go.
 const MAX_LINES: usize = 128;
-
-/// One of two choices side by side, the current one lit.
-fn choice(label: &str, on: bool, width: f32, tip: &str) -> bool {
-    if on {
-        gui::push_style_color(gui::COL_BUTTON, gui::style_color(gui::COL_BUTTON_ACTIVE));
-    }
-
-    let clicked = gui::button_sized(label, gui::v2(width, 0.0));
-    if on {
-        gui::pop_style_color(1);
-    }
-
-    if gui::is_item_hovered() {
-        gui::set_tooltip(tip);
-    }
-
-    clicked
-}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct FlipMode {
@@ -173,21 +154,22 @@ impl TileTool {
         });
 
         gui::spacing();
-        let two = (gui::cursor_pos_x() + gui::content_region_avail().x - label_column() - gui::item_spacing().x) * 0.5;
-        row("Action");
-        if choice("Move##flip", !flip.copy, two, "The selection goes across the plane.") {
-            flip.copy = false;
-        }
-
-        gui::same_line();
-        if choice("Copy##flip", flip.copy, two, "A mirrored copy goes across, the selection stays.") {
-            flip.copy = true;
+        let r = styled::inspector_row(
+            "Action",
+            "Move: the selection goes across the plane. Copy: a mirrored copy goes across, the selection stays.",
+        );
+        if let Some(k) = styled::segmented("flipaction", &["Move", "Copy"], Some(usize::from(flip.copy)), r.width) {
+            flip.copy = k == 1;
         }
 
         gui::spacing();
         gui::separator_text("Plane");
-        row("Position (m)");
-        gui::set_next_item_width(-1.0);
+        let r = styled::inspector_row(
+            "Position (m)",
+            "A point the plane goes through: x and z, in metres. Its gizmo in the viewport moves and turns it; a press on the ground \
+             puts it there.",
+        );
+        gui::set_next_item_width(r.width);
         // In the game's metres (the plane is in the scene's units: `units.rs`).
         let u = self.scene_unit;
         let mut at = [flip.plane.x * u, flip.plane.z * u];
@@ -195,97 +177,74 @@ impl TileTool {
             [flip.plane.x, flip.plane.z] = [at[0] / u, at[1] / u];
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("A point the plane goes through: x and z, in metres.");
+        let r = styled::inspector_row("Angle", "The plane's heading: 0° flips along x, 90° along z.");
+        gui::set_next_item_width(r.width);
+        gui::drag_float("##flipangle", &mut flip.plane.angle, 0.5, -360.0, 360.0, "%.1f°");
+        let r =
+            styled::inspector_row("Align to", "X axis: the selection goes to the other side along x. Z axis: to the other side along z.");
+        let current = if flip.plane.angle == 0.0 {
+            Some(0)
+        } else if flip.plane.angle == 90.0 {
+            Some(1)
+        } else {
+            None
+        };
+        if let Some(k) = styled::segmented("flipalign", &["X axis", "Z axis"], current, r.width) {
+            flip.plane.angle = if k == 0 { 0.0 } else { 90.0 };
         }
 
-        row("Angle");
-        gui::set_next_item_width(-1.0);
-        gui::drag_float("##flipangle", &mut flip.plane.angle, 0.5, -360.0, 360.0, "%.1f deg");
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The plane's heading in degrees: 0 flips along x, 90 along z.");
-        }
-        row("Align to");
-        if choice(
-            "X axis##flip",
-            flip.plane.angle == 0.0,
-            two,
-            "The plane across the x axis: the selection goes to the other side along x.",
+        let r = styled::inspector_row("", "");
+        if styled::wide_button(
+            &format!("{} Move plane into view##flip", icons::LOCATE_FIXED),
+            r.width,
+            true,
+            "Puts the plane through the point the camera looks at; its angle stays.",
         ) {
-            flip.plane.angle = 0.0;
-        }
-
-        gui::same_line();
-        if choice(
-            "Z axis##flip",
-            flip.plane.angle == 90.0,
-            two,
-            "The plane across the z axis: the selection goes to the other side along z.",
-        ) {
-            flip.plane.angle = 90.0;
-        }
-
-        gui::set_cursor_pos_x(label_column());
-        if gui::button_sized("Move plane into view##flip", gui::v2(-1.0, 0.0)) {
             (flip.plane.x, flip.plane.z) = (camera.x, camera.z);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Puts the plane through the point the camera looks at; its angle stays.");
         }
 
         self.flip = Some(flip);
         gui::spacing();
         gui::separator();
         gui::spacing();
-        let done = gui::button_width("Done");
-        let wide = gui::content_region_avail().x - done - gui::item_spacing().x;
-        gui::begin_disabled(count == 0);
-        gui::push_style_color(gui::COL_BUTTON, gui::style_color(gui::COL_BUTTON_ACTIVE));
-        if gui::button_sized(if flip.copy { "Flip a copy##flipnow" } else { "Flip##flipnow" }, gui::v2(wide, 0.0)) {
+        let gap = gui::item_spacing().x;
+        let done = gui::button_width(&format!("{} Done", icons::CHECK));
+        let wide = gui::content_region_avail().x - done - gap;
+        if styled::primary_button(
+            &format!("{} {}##flipnow", icons::CHEVRONS_RIGHT_LEFT, if flip.copy { "Flip a copy" } else { "Flip" }),
+            wide,
+            count > 0,
+            "Mirrors the selection across the plane, moved or as a copy.",
+        ) {
             self.status = self.do_flip(e).unwrap_or_else(|why| why);
         }
 
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("Mirrors the selection across the plane (moved or as a copy, as chosen above).");
-        }
-
-        gui::pop_style_color(1);
-        gui::end_disabled();
         gui::same_line();
-        if gui::button("Done##flip") {
+        if styled::wide_button(&format!("{} Done##flip", icons::CHECK), done, true, "Leaves Flip mode (Esc too).") {
             self.flip = None;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Leaves Flip mode (Esc too).");
-        }
-
-        gui::spacing();
-        gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
-        gui::text_wrapped("Its gizmo moves and turns the plane; a press on the ground puts it there. Models are not mirrored: they turn.");
-        gui::pop_style_color(1);
+        gui::text_disabled("Models turn, they are not mirrored.");
 
         // The whole tile: everything in it, its terrain and its links, about its middle. The plane above plays no part.
         gui::spacing();
         gui::separator_text("Whole tile");
-        row("Flip along");
+        let r = styled::inspector_row("Swap", WHOLE_TILE_TIP);
+        let half = (r.width - gap) * 0.5;
         let mut axis = None;
-        if gui::button_sized("X##fliptile", gui::v2(two, 0.0)) {
+        if styled::wide_button("West and east##fliptile", half, true, "Flips the whole tile about its middle: west and east change places.")
+        {
             axis = Some(TileFlipAxis::X);
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(WHOLE_TILE_TIP_X);
-        }
-
         gui::same_line();
-        if gui::button_sized("Z##fliptile", gui::v2(two, 0.0)) {
+        if styled::wide_button(
+            "North and south##fliptile",
+            half,
+            true,
+            "Flips the whole tile about its middle: north and south change places.",
+        ) {
             axis = Some(TileFlipAxis::Z);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(WHOLE_TILE_TIP_Z);
         }
 
         // The flip of a big tile takes seconds: a message is shown first (`draw_flip_tile_busy`), then it runs.

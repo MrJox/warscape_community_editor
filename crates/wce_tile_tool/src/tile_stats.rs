@@ -66,7 +66,7 @@ impl TileTool {
         files.retain(|f| !f.0.ends_with(".bak"));
         files.sort_by_key(|f| std::cmp::Reverse(f.1));
         let disk = files.iter().map(|f| f.1).sum::<u64>();
-        if gui::tree_node(&format!("files on disk: {} in {}###stats_files", size(disk), files.len())) {
+        if gui::tree_node(&format!("Files on disk: {} in {}###stats_files", size(disk), files.len())) {
             for (n, b) in &files {
                 gui::text(&format!("{n}  {}", size(*b)));
             }
@@ -76,7 +76,7 @@ impl TileTool {
 
         if let Some(s) = frame {
             gui::text_disabled(&format!(
-                "last frame: {} instances, {} triangles seen by the camera; {} draw calls, {} triangles with the shadows",
+                "Last frame: {} instances, {} triangles seen by the camera; {} draw calls, {} triangles with the shadows",
                 s.camera_instances, s.camera_triangles, s.draw_calls, s.triangles
             ));
         }

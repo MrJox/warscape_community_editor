@@ -6,6 +6,7 @@
 use wce_cinematic::scene::{Project, SceneUnit, TrackContent};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
+use wce_editor::theme;
 use wce_editor::tool::{ViewportEvent, ViewportEventKind};
 use wce_foundation::math::Float3;
 
@@ -674,7 +675,7 @@ impl SceneView {
 
         // The scene's chips at the top left: play, the free camera, a camera key of this view, the battle preview.
         gui::set_cursor_screen_pos(v2(origin.x + 8.0, origin.y + 6.0));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##cinematicchips") {
             use wce_editor::chips::chip;
             use wce_editor::icons;

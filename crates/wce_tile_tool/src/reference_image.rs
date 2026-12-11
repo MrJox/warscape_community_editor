@@ -14,13 +14,14 @@ use std::path::{Path, PathBuf};
 use wce_editor::editor::Editor;
 use wce_editor::images::read_png_rgba8;
 use wce_editor::steam_detect::file_dialog;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons};
 use wce_editor_core::document::Document;
 use wce_formats::png_file::PngFile;
 use wce_foundation::log;
 use wce_foundation::math::Float3;
 
 use crate::settings::{ReferenceImage, ReferenceShow, SETTINGS_ID, TileSettings};
+use crate::styled;
 use crate::tool::{document, document_id};
 use wce_tile_editor::tile_document::TileDocument;
 
@@ -231,7 +232,8 @@ impl ReferenceUi {
             return;
         }
 
-        gui::set_next_item_width(-90.0);
+        let gap = gui::item_spacing().x;
+        gui::set_next_item_width(gui::content_region_avail().x - gui::frame_height() - gap);
         let enter =
             gui::input_text("##tilerefpath", Some("a plan or picture (.png)"), &mut self.s.path, 512, gui::INPUT_ENTER_RETURNS_TRUE);
         if gui::is_item_hovered() {
@@ -242,13 +244,9 @@ impl ReferenceUi {
 
         gui::same_line();
         let mut pick = None;
-        if gui::button("Load...##tileref") {
+        if styled::icon_button(icons::FOLDER_OPEN, "tileref_load", "Choose a PNG file to show.") {
             let start = Path::new(&self.s.path).parent().map(Path::to_path_buf).unwrap_or_default();
             pick = file_dialog(false, &start, &[("PNG".to_owned(), "*.png".to_owned())]);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Pick the picture.");
         }
 
         if enter && !self.s.path.trim().is_empty() {
@@ -266,96 +264,76 @@ impl ReferenceUi {
         }
 
         let mut changed = false;
-        for (show, name, tip) in [
-            (ReferenceShow::Off, "hidden", "The picture is not shown."),
-            (
-                ReferenceShow::Ground,
-                "on the ground",
-                "Laid on the tile from above, in metres: it stays where it is while the camera moves.",
-            ),
-            (
-                ReferenceShow::Screen,
-                "on the screen",
-                "Over the viewport, fitted to it: it does not follow the camera (hold the camera still, e.g. the top-down one).",
-            ),
-        ] {
-            if gui::radio_button(&format!("{name}##tilerefshow"), self.s.show == show) {
-                self.s.show = show;
-                changed = true;
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
-            }
-
-            gui::same_line();
+        const SHOWS: [ReferenceShow; 3] = [ReferenceShow::Off, ReferenceShow::Ground, ReferenceShow::Screen];
+        let r = styled::row(
+            "Show",
+            "Hidden: not shown. Ground: laid on the tile from above, in metres; it stays where it is while the camera moves. Screen: \
+             over the viewport, fitted to it; it lines up only while the camera stays still (the top-down one, say).",
+        );
+        let current = SHOWS.iter().position(|s| *s == self.s.show);
+        if let Some(k) = styled::segmented("tilerefshow", &["Hidden", "Ground", "Screen"], current, r.width) {
+            self.s.show = SHOWS[k];
+            changed = true;
         }
 
-        gui::new_line();
-        gui::set_next_item_width(-1.0);
-        changed |= gui::slider_float("##tilerefopacity", &mut self.s.opacity, 0.0, 1.0, "opacity %.2f");
-        if gui::is_item_hovered() {
-            gui::set_tooltip("How opaque the picture is: slide it to look from one to the other.");
-        }
+        let r = styled::row("Opacity", "How opaque the picture is: slide it to look from one to the other.");
+        gui::set_next_item_width(r.width);
+        changed |= gui::slider_float("##tilerefopacity", &mut self.s.opacity, 0.0, 1.0, "%.2f");
 
-        gui::begin_disabled(self.s.show != ReferenceShow::Ground);
-        gui::set_next_item_width(-110.0);
+        let on_ground = self.s.show == ReferenceShow::Ground;
+        gui::begin_disabled(!on_ground);
         // In the game's metres (kept in the scene's units: `units.rs`).
         let u = crate::units::unit(e);
         let mut centre = self.s.centre.map(|v| v * u);
-        if gui::drag_float2("centre (x, z m)##tileref", &mut centre, 1.0, "%.1f") {
+        let r = styled::row("Centre (m)", "Where the picture's centre is on the tile: x and z (the tile runs from 0 to its size).");
+        gui::set_next_item_width(r.width);
+        if gui::drag_float2("##tilerefcentre", &mut centre, 1.0, "%.1f") {
             self.s.centre = centre.map(|v| v / u);
             changed = true;
         }
 
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("Where the picture's centre is on the tile (metres; the tile runs from 0 to its size).");
-        }
-
-        gui::set_next_item_width(-110.0);
-        changed |= crate::units::drag_m("width (m)##tileref", &mut self.s.width, u, 1.0, 2.0, 200_000.0, "%.1f");
-        if gui::is_item_hovered_allow_disabled() {
-            let (w, h) = self.size.unwrap_or((1, 1));
-            gui::set_tooltip(&format!(
-                "How wide the picture is on the ground (metres; {:.1} m tall, its proportions kept: {:.3} m a pixel).",
+        let (w, h) = self.size.unwrap_or((1, 1));
+        let r = styled::row(
+            "Width (m)",
+            &format!(
+                "How wide the picture is on the ground ({:.1} m tall, its proportions kept: {:.3} m a pixel).",
                 self.s.width * u * h as f32 / w.max(1) as f32,
                 self.s.width * u / w.max(1) as f32
-            ));
-        }
+            ),
+        );
+        gui::set_next_item_width(r.width);
+        changed |= crate::units::drag_m("##tilerefwidth", &mut self.s.width, u, 1.0, 2.0, 200_000.0, "%.1f");
 
-        gui::set_next_item_width(-110.0);
-        changed |= gui::drag_float("turn (deg)##tileref", &mut self.s.rotation, 0.25, -360.0, 360.0, "%.2f");
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("The picture's turn, clockwise seen from above (north up).");
-        }
+        let r = styled::row("Turn", "The picture's turn, clockwise seen from above (north up).");
+        gui::set_next_item_width(r.width);
+        changed |= gui::drag_float("##tilerefturn", &mut self.s.rotation, 0.25, -360.0, 360.0, "%.2f°");
+        gui::end_disabled();
 
-        if gui::button("Fit to the tile##tileref") {
+        let half = (gui::content_region_avail().x - gap) * 0.5;
+        if styled::wide_button(
+            &format!("{} Fit to the tile##tileref", icons::FOCUS),
+            half,
+            on_ground,
+            "Lays the picture over the whole tile, inside it, unturned.",
+        ) {
             self.fit_to_tile(e);
         }
 
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("Lays the picture over the whole tile, inside it, unturned.");
-        }
-
-        gui::end_disabled();
         gui::same_line();
-        if gui::button("Remove##tileref") {
+        if styled::wide_button(
+            &format!("{} Remove##tileref", icons::TRASH_2),
+            half,
+            true,
+            "Forgets this tile's reference image (the file is not touched).",
+        ) {
             self.forget(e);
             self.s = ReferenceImage::default();
             self.save(e);
             return;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Forgets this tile's reference image (the file is not touched).");
-        }
-
         if changed {
             self.dirty = true;
-        }
-
-        if self.s.show == ReferenceShow::Screen {
-            gui::text_colored(theme::warning(), "On the screen: it lines up only while the camera stays still.");
         }
     }
 }

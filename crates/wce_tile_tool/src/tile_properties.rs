@@ -8,33 +8,28 @@ use wce_editor_core::document::Document;
 use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::tile_document::TileDocument;
 
+use crate::styled;
 use crate::tool::TileTool;
 
-/// The flags of the entry and what each does (their tooltips), with the kit's counts (battle, 626 entries).
+/// The flags of the entry and what each does (their tooltips).
 const FLAGS: [(&str, &str, &str); 4] = [
     (
         "random_rotatable",
         "Random rotatable",
-        "The map fill may turn the tile by 90, 180 or 270 degrees. Off for tiles that must keep their orientation (the wonders, Hadrian's wall, Rome: 8 of the kit's 626).",
+        "The map fill may turn the tile by 90, 180 or 270 degrees. Off for tiles that must keep their orientation.",
     ),
-    (
-        "encampable",
-        "Encampable",
-        "An army may set up its encampment on it (the kit's 9: plains, marsh and dunes of 2 x 2 and 2 x 3 cells). The game reads it; not traced further.",
-    ),
-    (
-        "scalable",
-        "Scalable",
-        "The kit's 10: the encampments, a few custom and settlement tiles. The game reads it; what it does was not traced.",
-    ),
-    ("requires_infield_lodding", "Infield lodding", "TEd turns it on for a new tile (583 of the kit's 626 have it). Not traced."),
+    ("encampable", "Encampable", "An army may set up its encampment on the tile."),
+    ("scalable", "Scalable", "The entry's scalable flag."),
+    ("requires_infield_lodding", "Infield lodding", "The entry's requires_infield_lodding flag; TEd turns it on for a new tile."),
 ];
 
-const HAS_SEA_TIP: &str = "The tile has the sea at 0 m round it: the minimap, the radar, the coast and the water level draw it, and a custom battle map of the tile (To mod pack) has it. The editor's own (kept in tile.wce, not in TEd's files). Unticked, the tile set says: the coastal sets' tiles (sea*, river_mouth*, *_ports) have it.";
+const HAS_SEA_TIP: &str = "The tile has the sea at 0 m round it: the minimap, the radar, the coast and the water level draw it. Unticked: \
+                           on when the tile set is coastal (sea*, river_mouth*, *_ports).";
 
-const NORMAL_TIP: &str = "The strength of the tile's exported normal map (the export bakes tile_normal from the heights with it; TEd's slider, 0.01 .. 50; the kit: 1, 2 or 0.25). The editor's view does not use it.";
+const NORMAL_TIP: &str =
+    "The strength of the normal map the export bakes from the tile's heights (0.01 to 50). The editor's view does not use it.";
 const COLOUR_TIP: &str = "The tile's colour in the battle maps' pictures (a map paints a cell with it to ask for this tile): it must differ from every other tile's.";
-const MASK_TIP: &str = "The tile's valid cells (TEd's subtile grid): a click turns a cell on or off. The map fill only puts the tile where its valid cells fit, and only those count as the tile's (an irregular tile: a coast, a wonder). All on: no mask.";
+const MASK_TIP: &str = "The tile's valid cells (TEd's subtile grid): a click turns a cell on or off. The map fill only puts the tile where its valid cells fit. All on: no mask.";
 
 impl TileTool {
     /// Inside the Tile database entry section.
@@ -63,26 +58,18 @@ impl TileTool {
         // Under the variations' table: it is this variation's.
         let mut edits: Vec<(bool, &str, String, u64)> = vec![];
         gui::spacing();
-        gui::row_tip("Normal strength", NORMAL_TIP);
-        gui::set_next_item_width(-1.0);
+        let r = styled::inspector_row("Normal strength", NORMAL_TIP);
+        gui::set_next_item_width(r.width);
         if gui::drag_float("##normalstrength", &mut normal, 0.01, 0.01, 50.0, "%.2f") {
             edits.push((true, "normal_strength", format!("{:.6}", normal.clamp(0.01, 50.0)), 0x12));
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(NORMAL_TIP);
-        }
-
-        gui::row_tip("Colour", COLOUR_TIP);
-        gui::set_next_item_width(-1.0);
+        let r = styled::inspector_row("Colour", COLOUR_TIP);
+        gui::set_next_item_width(r.width);
         if gui::color_edit3("##tilecolour", &mut colour, 0) {
             for (a, c) in ["red", "green", "blue"].into_iter().zip(colour) {
                 edits.push((false, a, format!("{:.6}", (c * 255.0).round().clamp(0.0, 255.0)), 0x11));
             }
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(COLOUR_TIP);
         }
 
         gui::spacing();
@@ -92,12 +79,13 @@ impl TileTool {
         let window_right = origin.x + gui::content_region_avail().x;
         let dl = gui::window_draw_list();
         let mut toggled = None;
+        let off = theme::u32(theme::mix(theme::palette_background(), theme::text(), 0.15));
         for y in 0..h {
             for x in 0..w {
                 let lo = gui::v2(origin.x + x as f32 * side, origin.y + y as f32 * side);
                 let hi = gui::v2(lo.x + side - 1.0, lo.y + side - 1.0);
                 let on = cells[y * w + x];
-                let col = if on { theme::u32(theme::palette().highlight) } else { gui::col32(60, 60, 60, 255) };
+                let col = if on { theme::u32(theme::palette().highlight) } else { off };
                 dl.rect_filled(lo, hi, col, 0.0);
                 gui::set_cursor_screen_pos(lo);
                 if gui::invisible_button(&format!("##mask{x}_{y}"), gui::v2(side - 1.0, side - 1.0), 0) {
@@ -142,36 +130,32 @@ impl TileTool {
         };
         gui::set_cursor_screen_pos(at);
         gui::begin_group();
+        let chip_w = gui::content_region_avail().x;
         for (i, (a, label, tip)) in FLAGS.iter().enumerate() {
-            let mut on = flags[i];
-            if gui::checkbox(&format!("{label}##{a}"), &mut on) {
-                edits.push((false, a, if on { "true" } else { "false" }.to_owned(), 0));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
+            if styled::toggle_chip(a, label, flags[i], chip_w, tip) {
+                edits.push((false, a, if flags[i] { "false" } else { "true" }.to_owned(), 0));
             }
         }
 
         // The tile's own, not the entry's (`tile.wce`'s root): unticked, its tile set says.
-        let sea_clicked = gui::checkbox("Has sea##wce_has_sea", &mut has_sea);
-        if gui::is_item_hovered() {
-            let tip = if sea_by_set { format!("{HAS_SEA_TIP}\n\nThis tile has it by its tile set.") } else { HAS_SEA_TIP.to_owned() };
-            gui::set_tooltip(&tip);
-        }
-
-        gui::set_next_item_width(-1.0);
-        gui::slider_float("##maskground", &mut self.cells_ground, 0.0, 1.0, "Ground %.2f");
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The ground's colour over the valid cells, at this opacity (the Minimap's colour view: north up, as the cells); 0 hides it.",
-            );
+        let tip = if sea_by_set { format!("{HAS_SEA_TIP} This tile has it by its tile set.") } else { HAS_SEA_TIP.to_owned() };
+        let sea_clicked = styled::toggle_chip("wce_has_sea", "Has sea", has_sea, chip_w, &tip);
+        if sea_clicked {
+            has_sea = !has_sea;
         }
 
         gui::end_group();
         let (_, hi) = gui::item_rect();
         gui::set_cursor_screen_pos(gui::v2(origin.x, hi.y.max(origin.y + if beside { grid_h } else { 0.0 }) + 4.0));
         gui::dummy(gui::v2(grid_w, 1.0));
+
+        // Under the cells, a row as Normal strength and Colour above.
+        let r = styled::inspector_row(
+            "Ground",
+            "The ground's colour over the valid cells, at this opacity (north up, as the cells); 0 hides it.",
+        );
+        gui::set_next_item_width(r.width);
+        gui::slider_float("##maskground", &mut self.cells_ground, 0.0, 1.0, "%.2f");
         if let Some(i) = toggled {
             let mut c = cells.clone();
             c[i] = !c[i];

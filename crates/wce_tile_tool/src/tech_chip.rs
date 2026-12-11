@@ -5,13 +5,13 @@
 //! session (they are a view setting of the tile, like the polygons', not kept in the settings file).
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons};
+use wce_editor::{gui, icons, theme};
 use wce_tile_editor::tile_document::{GROUPS, KINDS, TechKind, TechScope, TechSettings, TileDocument};
 
 use crate::ground_views::{begin_chip_popup, chip};
 use crate::tool::{TileTool, document_id};
 
-const SCOPE_TIP: &str = "All buildings: every building within the range of the camera (the nearest first; a limit keeps a whole city from being drawn).\n\
+const SCOPE_TIP: &str = "In range: every building within the range of the camera (the nearest first; a limit keeps a whole city from being drawn).\n\
 Selected: only the selected buildings, or the buildings in a selected layer or group, however far.";
 
 const XRAY_TIP: &str = "Draw the overlays over the buildings' models, as the collision hulls and the platforms are inside them. Off: what is behind a model is hidden by it.";
@@ -44,7 +44,7 @@ impl TileTool {
             "\nClick: choose what of the buildings' logic files to draw (collision, platforms, pipes, formation lines, emitters ...)",
         );
         gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - self.ground_chip_width - self.tech_chip_width - 12.0, origin.y + top));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##techchip") {
             if chip(s.any(), icons::SQUARE_DASHED, "techviews", &tip) {
                 gui::open_popup("techviews");

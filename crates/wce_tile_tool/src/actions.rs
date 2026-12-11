@@ -402,7 +402,7 @@ impl TileTool {
             paint_whole = self.paint_rows(d, &swatches, &mut edit_rules);
         }
 
-        // The shape: an image as the brush, else the falloff slider or the curve of the Brush Falloff window.
+        // The shape: an image as the brush, else the falloff slider or the curve of the Brush falloff window.
         if self.mode != TileMode::Ground {
             gui::separator_text("Shape");
             let (row, _) = styled::toggle_row(
@@ -437,10 +437,10 @@ impl TileTool {
             } else {
                 gui::text_disabled("off: the falloff below");
                 let (row, clicked) =
-                    styled::toggle_row("curve", "Curve", &mut curve.on, "The falloff as a curve drawn in the Brush Falloff window");
+                    styled::toggle_row("curve", "Curve", &mut curve.on, "The falloff as a curve drawn in the Brush falloff window");
                 curve_changed = clicked;
                 let label = if self.falloff_open { "Close the curve editor" } else { "Edit the curve..." };
-                if styled::wide_button(label, row.width, true, "Opens the Brush Falloff window, where the curve is drawn") {
+                if styled::wide_button(label, row.width, true, "Opens the Brush falloff window, where the curve is drawn") {
                     self.falloff_open = !self.falloff_open;
                 }
 

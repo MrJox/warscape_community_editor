@@ -92,12 +92,18 @@ fn accent() -> [f32; 4] {
     [c.x, c.y, c.z, c.w]
 }
 
+/// The fill of a lit choice or a main action: a held button's, as the editor's lit buttons are.
+fn lit() -> [f32; 4] {
+    let c = gui::style_color(gui::COL_BUTTON_ACTIVE);
+    [c.x, c.y, c.z, c.w]
+}
+
 /// A chip's colours: its fill and its text, lit or not, hovered or held.
 fn chip_colours(on: bool, hovered: bool, held: bool) -> ([f32; 4], [f32; 4]) {
     let base = frame_bg();
     let fill = match (on, hovered || held) {
-        (true, false) => theme::mix(base, accent(), 0.55),
-        (true, true) => theme::mix(base, accent(), 0.7),
+        (true, false) => lit(),
+        (true, true) => theme::mix(lit(), theme::text(), 0.12),
         (false, false) => base,
         (false, true) => theme::mix(base, theme::text(), 0.12),
     };
@@ -173,6 +179,12 @@ pub fn toggle_button(id: &str, label: &str, on: bool, width: f32, tip: &str) -> 
 
 /// Segmented chips: one of `options`, `current` lit (none: none is), over `width`; the one clicked.
 pub fn segmented(id: &str, options: &[&str], current: Option<usize>, width: f32) -> Option<usize> {
+    segmented_tips(id, options, &[], current, width)
+}
+
+/// [`segmented`] with a tooltip per option (`tips[i]`, missing or empty: none; an option's label too long for its chip shows as its
+/// tooltip then).
+pub fn segmented_tips(id: &str, options: &[&str], tips: &[&str], current: Option<usize>, width: f32) -> Option<usize> {
     let n = options.len().max(1);
     let h = gui::frame_height();
     let w = ((width - GAP * (n - 1) as f32) / n as f32).max(12.0);
@@ -189,8 +201,12 @@ pub fn segmented(id: &str, options: &[&str], current: Option<usize>, width: f32)
             picked = Some(i);
         }
 
-        if gui::is_item_hovered() && gui::calc_text_width(label) > w - 8.0 {
-            gui::set_tooltip(label);
+        if gui::is_item_hovered() {
+            match tips.get(i).filter(|t| !t.is_empty()) {
+                Some(tip) => gui::set_tooltip(tip),
+                None if gui::calc_text_width(label) > w - 8.0 => gui::set_tooltip(label),
+                None => {}
+            }
         }
 
         let (fill, text) = chip_colours(current == Some(i), gui::is_item_hovered(), gui::is_item_active());
@@ -235,6 +251,15 @@ pub fn wide_button(label: &str, width: f32, enabled: bool, tip: &str) -> bool {
         gui::set_tooltip(tip);
     }
 
+    clicked
+}
+
+/// [`wide_button`] lit as the main action of its section (Flip, Create).
+pub fn primary_button(label: &str, width: f32, enabled: bool, tip: &str) -> bool {
+    let c = lit();
+    gui::push_style_color(gui::COL_BUTTON, gui::v4(c[0], c[1], c[2], c[3]));
+    let clicked = wide_button(label, width, enabled, tip);
+    gui::pop_style_color(1);
     clicked
 }
 
@@ -464,8 +489,15 @@ pub fn swatch_gap() {
 
 /// An icon button of the editor's small-button look, with a tooltip.
 pub fn icon_button(icon: &str, id: &str, tip: &str) -> bool {
+    icon_button_enabled(icon, id, true, tip)
+}
+
+/// An icon button of the editor's small-button look, greyed out unless `enabled`, its tooltip shown disabled too.
+pub fn icon_button_enabled(icon: &str, id: &str, enabled: bool, tip: &str) -> bool {
+    gui::begin_disabled(!enabled);
     let clicked = gui::small_button(&format!("{icon}##{id}"));
-    if gui::is_item_hovered() {
+    gui::end_disabled();
+    if !tip.is_empty() && gui::is_item_hovered_allow_disabled() {
         gui::set_tooltip(tip);
     }
 

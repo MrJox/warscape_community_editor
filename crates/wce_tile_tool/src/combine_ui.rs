@@ -7,13 +7,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, theme};
 use wce_formats::tile_entry::TileEntry;
 use wce_tile::variations::combine::{Input, Origin, Report};
 use wce_tile::variations::merge::Stats;
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::context::TileProvider;
 
+use crate::styled;
 use crate::tool::{TileTool, document_id};
 
 /// A variation of the entry in the dialog.
@@ -357,59 +358,79 @@ impl TileTool {
             }
         }
 
-        gui::text(&format!("{}: its variations made one project in the projects.", ui.entry.location()));
-        gui::text_disabled("Tick those to combine (none is ticked at first). What each shares with the reference helps to choose: random");
-        gui::text_disabled("alternatives share little and gain little. The reference's terrain is the base the others' differ from.");
+        gui::text(&format!("{}: combine its variations into one project", ui.entry.location()));
+        gui::text_disabled("Tick at least two to combine (none is ticked at first).");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("What each shares with the reference helps to choose: random alternatives share little and gain little.");
+        }
+
         gui::separator();
         let at = |ui: &CombineUi, row: usize| ui.stats_rows.iter().position(|&r| r == row);
         let reference = ui.reference;
-        for i in 0..ui.rows.len() {
-            let ready = ui.rows[i].dir.is_some() && ui.job.is_none();
-            let label = ui.rows[i].variation.clone();
-            gui::begin_disabled(!ready);
-            gui::checkbox(&format!("{label}##combine_tick"), &mut ui.rows[i].ticked);
-            gui::end_disabled();
-            gui::same_line_at(150.0);
-            gui::text_disabled(ui.rows[i].origin.map_or("nowhere", Origin::label));
-            gui::same_line_at(230.0);
-            let share = match (&ui.stats, at(&ui, i), at(&ui, reference)) {
-                (Some(s), Some(a), Some(r)) if a == r => format!("{} instances, the reference", s.instances[a]),
-                (Some(s), Some(a), Some(r)) => {
-                    format!(
-                        "{} instances, {:.0}% of them shared with {}",
-                        s.instances[a],
-                        100.0 * s.share(a, r),
-                        ui.rows[reference].variation
-                    )
+        if gui::begin_table("combine_rows", 4, gui::TABLE_SIZING_FIXED_FIT, gui::v2(0.0, 0.0)) {
+            for i in 0..ui.rows.len() {
+                let ready = ui.rows[i].dir.is_some() && ui.job.is_none();
+                let label = ui.rows[i].variation.clone();
+                gui::table_next_row();
+                gui::table_next_column();
+                gui::begin_disabled(!ready);
+                gui::checkbox(&format!("{label}##combine_tick"), &mut ui.rows[i].ticked);
+                gui::end_disabled();
+                gui::table_next_column();
+                gui::text_disabled(ui.rows[i].origin.map_or("nowhere", Origin::label));
+                gui::table_next_column();
+                let share = match (&ui.stats, at(&ui, i), at(&ui, reference)) {
+                    (Some(s), Some(a), Some(r)) if a == r => format!("{} instances, the reference", s.instances[a]),
+                    (Some(s), Some(a), Some(r)) => {
+                        format!(
+                            "{} instances, {:.0}% of them shared with {}",
+                            s.instances[a],
+                            100.0 * s.share(a, r),
+                            ui.rows[reference].variation
+                        )
+                    }
+                    _ => String::new(),
+                };
+                gui::text(&share);
+                gui::table_next_column();
+                gui::begin_disabled(!ready);
+                if gui::radio_button(&format!("reference##combine_ref{i}"), reference == i) {
+                    ui.reference = i;
                 }
-                _ => String::new(),
-            };
-            gui::text(&share);
-            gui::same_line_at(560.0);
-            gui::begin_disabled(!ready);
-            if gui::radio_button(&format!("reference##combine_ref{i}"), reference == i) {
-                ui.reference = i;
+
+                gui::end_disabled();
+                if gui::is_item_hovered_allow_disabled() {
+                    gui::set_tooltip("The reference's terrain is the base the others' differ from");
+                }
             }
 
-            gui::end_disabled();
+            gui::end_table();
         }
 
         gui::separator();
-        gui::checkbox("Align heights", &mut ui.align);
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "For a level copied from another and saved again with another height range (its ground then stands a little higher or lower): it takes the other's heights where its stored samples are the same, and its range, and its buildings' own heights that only followed that shift go. Its export changes there (the report says how much); the others come back as they are.",
-            );
+        let align = "Align heights";
+        let w = gui::calc_text_width(align) + gui::frame_height() + 12.0;
+        if styled::toggle_chip(
+            "combine_align",
+            align,
+            ui.align,
+            w,
+            "For a level saved again with another height range: it takes the other's heights and range where its stored samples \
+             match, and drops building heights that only followed the shift. Its export changes there (the report says how much); the \
+             others come back as they are.",
+        ) {
+            ui.align = !ui.align;
         }
 
-        gui::text_disabled("Checked before anything is written: each variation must come back from the combined project as it is.");
-        gui::text_disabled("The projects that go in are moved to the projects' backup folder; the kit and the packs are not touched.");
+        gui::text_disabled("The projects combined go to the projects' backup folder; the kit and the packs are not touched.");
         if !ui.busy.is_empty() {
-            gui::text(&ui.busy);
+            gui::spinner(gui::text_line_height() * 0.35, 1.5, theme::dim());
+            gui::same_line();
+            gui::text_disabled(&ui.busy);
         }
 
         if !ui.error.is_empty() {
-            gui::text_colored(wce_editor::theme::palette().error, &ui.error);
+            gui::text_colored(theme::error(), &ui.error);
         }
 
         let ticked = ui.rows.iter().enumerate().filter(|(_, r)| r.ticked && r.dir.is_some()).map(|(i, _)| i).collect::<Vec<_>>();

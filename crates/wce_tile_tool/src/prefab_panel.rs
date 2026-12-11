@@ -21,6 +21,7 @@ use wce_tile::tile_project::{PrefabGroundSource, PrefabSource};
 use wce_tile_editor::tile_document::{TileDocument, item_of};
 
 use crate::scene_panel::{layer_by_key, layer_key};
+use crate::styled;
 use crate::tool::{TileTool, document, document_id, selected};
 
 /// The library in use and the prefab contents read from it (each once; dropped with the library), shared with the open tiles' projects.
@@ -125,17 +126,19 @@ impl TileTool {
         let sc = d.tile().tscene();
         let refs = sc.find_all("UserInstanceGroup").into_iter().filter(|&g| d.is_prefab_reference(g)).count();
         gui::text(&format!("{refs} prefab reference(s)"));
-        gui::text_wrapped(
-            "A reference's contents are its prefab's; select it, then one of its items (click it again, or in the Scene tree), and what you edit is an override, marked in the Inspector.",
-        );
-        if gui::button(&format!("{}  Turn copies of prefabs into references", icons::BOXES)) {
-            self.status = self.recognise_prefabs(e).unwrap_or_else(|err| err);
-        }
-
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Every instance group whose contents are exactly a prefab's becomes a reference to it (one undo entry). Done when a tile opens from the Assembly Kit.",
+                "A reference's contents are its prefab's. Select it, then one of its items (click it again, or in the Scene tree): what you edit is an override, marked in the Inspector.",
             );
+        }
+
+        if styled::wide_button(
+            &format!("{}  Turn copies of prefabs into references", icons::BOXES),
+            gui::content_region_avail().x,
+            true,
+            "Every instance group whose contents are exactly a prefab's becomes a reference to it (one undo entry). Done when a tile opens from the Assembly Kit.",
+        ) {
+            self.status = self.recognise_prefabs(e).unwrap_or_else(|err| err);
         }
     }
 
@@ -386,7 +389,7 @@ impl TileTool {
         Ok(format!("{key} unpacked into a plain group"))
     }
 
-    /// Writes an instance group as a new prefab `<prefab folder>/<folder>/<name>.xml` and names the group after it (so it is a copy of it).
+    /// Writes an instance group as a new prefab `<prefab folder>/<folder>/<name>.wce` and names the group after it (so it is a copy of it).
     ///
     /// # Errors
     ///
@@ -477,17 +480,23 @@ impl TileTool {
             return;
         };
 
-        gui::text_wrapped("The group is written as a prefab file and renamed after it, so that it is a copy of it.");
-        gui::set_next_item_width(320.0);
-        gui::input_text("Name", Some("the prefab's key (file name)"), name, 128, 0);
-        gui::set_next_item_width(320.0);
-        gui::input_text("Folder", Some("below art/prefabs, e.g. global/rocks"), folder, 256, 0);
+        use crate::prefab_tool::{PREFAB_FIELD_WIDTH, PREFAB_FOLDER_HINT, PREFAB_FOLDER_TIP, PREFAB_NAME_HINT, PREFAB_NAME_TIP};
+        gui::row_tip("Name", PREFAB_NAME_TIP);
+        gui::set_next_item_width(PREFAB_FIELD_WIDTH);
+        if gui::is_window_appearing() {
+            gui::set_keyboard_focus_here(0);
+        }
+
+        let submit = gui::input_text("##save_prefab_name", Some(PREFAB_NAME_HINT), name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
+        gui::row_tip("Folder", PREFAB_FOLDER_TIP);
+        gui::set_next_item_width(PREFAB_FIELD_WIDTH);
+        gui::input_text("##save_prefab_folder", Some(PREFAB_FOLDER_HINT), folder, 256, 0);
         if let Some(r) = roots.first() {
             gui::text_disabled(&format!("in {}", r.display()));
         }
 
         let (group_key, name, folder) = (group_key.clone(), name.clone(), folder.clone());
-        if gui::button("Save") {
+        if gui::button("Save") || submit {
             let group = document(e).and_then(|d| layer_by_key(d.tile().tscene(), &group_key));
             self.status = match group {
                 Some(g) => self.save_as_prefab(e, g, &name, &folder).unwrap_or_else(|err| err),
@@ -499,7 +508,7 @@ impl TileTool {
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("Writes the group as a new prefab file; the group becomes a reference to it.");
+            gui::set_tooltip("Writes the group as a new prefab file and renames it after it: the group becomes a reference to it.");
         }
 
         gui::same_line();
@@ -523,7 +532,6 @@ impl TileTool {
 /// The icon and type name a row of the Scene panel shows for a prefab copy.
 pub(crate) const PREFAB_ICON: &str = icons::COMPONENT;
 
-/// The colour of an edited copy's row marks.
 /// The new contents of a tile's copies of a prefab whose contents went from `old` to `new` (but `skip`'s): the references keep their
 /// overrides (what they differ by from the old contents) on top of the new ones, TEd's copies get the new ones; a reference that differs by
 /// more keeps its own contents (counted).

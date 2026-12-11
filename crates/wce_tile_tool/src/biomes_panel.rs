@@ -6,14 +6,14 @@
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons, theme};
+use wce_editor::{gui, icons};
 use wce_tile::biomes::{BIOME_ATTR, BUILTIN_FOLDER, Biome, Props, SEED_ATTR, presets_root};
 use wce_tile::texture_rules::Range;
 use wce_tile::vegetation_sets::{SetKind, VegetationSet};
 use wce_tile_editor::tile_document::Draft;
 
 use crate::styled;
-use crate::texture_rules_panel::RuleView;
+use crate::texture_rules_panel::{PresetAction, PresetTips, RuleView, preset_bar, preset_buttons_width};
 use crate::tool::{TileTool, document, document_id, primary};
 
 /// The window's state.
@@ -74,9 +74,7 @@ impl TileTool {
 
         if styled::inspector_header(
             &format!("{}  Biome (experimental)", icons::SHRUB),
-            "Trees, undergrowth, rocks and a texture laid in areas. An area is a vegetation exclusion polygon: the game's own trees give way \
-             to the biome's there. Its contents are made again whenever it, its biome or the ground changes. A shore biome is laid along \
-             a river's or a lake's water instead: given to the selected water.",
+            "Trees, undergrowth, rocks and a texture laid in areas.",
         ) {
             self.biomes.open = false;
             return;
@@ -141,18 +139,18 @@ impl TileTool {
         let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
         let painting = self.drawing && self.area_brush.paint;
         let drawing = self.drawing && !self.area_brush.paint;
-        if styled::toggle_chip(
+        if styled::toggle_button(
             "biome_draw",
             &format!("{}  Draw an area", icons::PLUS),
             drawing,
             half,
-            "Click its points on the ground, Enter or a double click to close it",
+            "Click its points on the ground, Enter or a double click to close it. An area is a vegetation exclusion polygon: the game's own trees give way to the biome's there.",
         ) {
             self.start_biome_area(e, false);
         }
 
         gui::same_line();
-        if styled::toggle_chip(
+        if styled::toggle_button(
             "brush",
             &format!("{}  Paint", icons::BRUSH),
             painting,
@@ -224,9 +222,7 @@ impl TileTool {
 
         let mut pick = None;
         let row = styled::row("Biome", "The built-in biomes and the projects' (raw_data/art/biomes)");
-        let buttons =
-            [icons::SAVE, icons::FILE_PLUS, icons::TRASH_2].iter().map(|i| gui::button_width(i)).sum::<f32>() + 3.0 * gui::item_spacing().x;
-        gui::set_next_item_width((row.width - buttons).max(100.0));
+        gui::set_next_item_width((row.width - preset_buttons_width()).max(100.0));
         if gui::begin_combo("##biome", &shown) {
             for b in presets.iter() {
                 let mut text = if b.folder == BUILTIN_FOLDER { format!("{} (built in)", b.name) } else { label(b) };
@@ -243,68 +239,25 @@ impl TileTool {
         }
 
         let file = current.as_ref().is_some_and(|b| b.path.is_some());
-        let mut result: Option<Result<String, String>> = None;
-        if self.biomes.save_as.is_none() && !self.biomes.delete_ask {
-            gui::same_line();
-            gui::begin_disabled(!file);
-            if gui::button(&format!("{}##savebiome", icons::SAVE)) {
-                result = Some(self.save_biome(e, None));
-            }
-
-            gui::end_disabled();
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("Save the biome into its file (a built-in one has none: Save as)");
-            }
-
-            gui::same_line();
-            if gui::button(&format!("{}##saveasbiome", icons::FILE_PLUS)) {
-                self.biomes.save_as = Some(String::new());
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Save as a new biome...");
-            }
-
-            gui::same_line();
-            gui::begin_disabled(!file);
-            if gui::button(&format!("{}##deletebiome", icons::TRASH_2)) {
-                self.biomes.delete_ask = true;
-            }
-
-            gui::end_disabled();
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("Delete the biome's file");
-            }
-        }
-
+        let tips = PresetTips {
+            save: "Save the biome into its file (a built-in one has none: Save as)",
+            save_as: "Save as a new biome",
+            delete: "Delete the biome's file",
+            hint: "the new biome's name",
+            noun: "biome",
+        };
+        let ui = &mut self.biomes;
+        let action = preset_bar("biomepreset", file, &draft.name, &tips, &mut ui.save_as, &mut ui.delete_ask);
         if let Some(b) = pick {
             self.biomes.draft = Some(b);
         }
 
-        if let Some(mut name) = self.biomes.save_as.take() {
-            gui::set_next_item_width(gui::content_region_avail().x - gui::button_width("Save") - gui::button_width("Cancel") - 24.0);
-            let enter = gui::input_text("##biomename", Some("the new biome's name"), &mut name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
-            gui::same_line();
-            let ok = gui::small_button("Save") || enter;
-            gui::same_line();
-            if ok && !name.trim().is_empty() {
-                result = Some(self.save_biome(e, Some(name.trim())));
-            } else if !gui::small_button("Cancel") {
-                self.biomes.save_as = Some(name);
-            }
-        } else if self.biomes.delete_ask {
-            gui::text_colored(theme::warning(), &format!("Delete the biome '{}'?", draft.name));
-            gui::same_line();
-            if gui::small_button("Delete") {
-                result = Some(self.delete_biome(e, &draft));
-                self.biomes.delete_ask = false;
-            }
-
-            gui::same_line();
-            if gui::small_button("Cancel") {
-                self.biomes.delete_ask = false;
-            }
-        }
+        let result = match action {
+            Some(PresetAction::Save) => Some(self.save_biome(e, None)),
+            Some(PresetAction::SaveAs(name)) => Some(self.save_biome(e, Some(&name))),
+            Some(PresetAction::Delete) => Some(self.delete_biome(e, &draft)),
+            None => None,
+        };
 
         if let Some(r) = result {
             self.status = r.unwrap_or_else(|err| err);
@@ -355,9 +308,15 @@ impl TileTool {
 
         let Some(area) = self.selected_biome_area(e) else { return };
         gui::separator_text(&format!("{}  Biome", icons::SHRUB));
+        styled::inspector_row("Biome", "The area's biome and the seed it is laid with");
         gui::text(&format!("{}, seed {}", area.biome, area.seed));
         let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
-        if gui::button_sized(&format!("{}  Edit its biome", icons::PENCIL), gui::v2(half, 0.0)) {
+        if styled::wide_button(
+            &format!("{}  Edit its biome", icons::PENCIL),
+            half,
+            true,
+            "Shows the area's biome in the Inspector: its settings, Draw an area and the brush",
+        ) {
             let biome = document(e).and_then(|d| d.tile().biome_named(&area.biome));
             self.open_biomes();
             if let Some(b) = biome {
@@ -365,20 +324,12 @@ impl TileTool {
             }
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Shows the area's biome in the Inspector: its settings, Draw an area and the brush");
-        }
-
         gui::same_line();
-        if gui::button_sized(&format!("{}  Reroll", icons::REFRESH_CW), gui::v2(half, 0.0)) {
+        if styled::wide_button(&format!("{}  Reroll", icons::REFRESH_CW), half, true, "Another layout of the same biome") {
             let seed = ((self.random.unit() * 1.0e6) as u32).to_string();
             if let Some(d) = document(e) {
                 d.set_attribute(area.elem, SEED_ATTR, &seed);
             }
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Another layout of the same biome");
         }
     }
 
@@ -388,21 +339,22 @@ impl TileTool {
         let Some(d) = document(e) else { return };
         let Some(area) = d.tile().biome_areas().into_iter().find(|a| a.elem == sel) else { return };
         gui::separator_text("The selected area");
+        styled::row("Biome", "The area's biome and the seed it is laid with");
         gui::text(&format!("{}, seed {}", area.biome, area.seed));
         let differs = d.tile().biome_named(&area.biome).is_none_or(|b| !same_values(&b, draft) || b.name != draft.name);
-        gui::begin_disabled(!differs);
-        if gui::button(&format!("Give it {}", draft.name)) {
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        if styled::wide_button(
+            &format!("{}  Give it {}", icons::CHECK, draft.name),
+            half,
+            differs,
+            "The area takes the biome as shown here (every area of that biome in the tile follows)",
+        ) {
             d.adopt_biome(draft);
             d.set_attribute(sel, BIOME_ATTR, &draft.name);
         }
 
-        gui::end_disabled();
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The area takes the biome as shown here (every area of that biome in the tile follows)");
-        }
-
         gui::same_line();
-        if gui::button(&format!("{}  Reroll", icons::REFRESH_CW)) {
+        if styled::wide_button(&format!("{}  Reroll", icons::REFRESH_CW), half, true, "Another layout of the same biome") {
             let seed = ((self.random.unit() * 1.0e6) as u32).to_string();
             if let Some(d) = document(e) {
                 d.set_attribute(sel, SEED_ATTR, &seed);
@@ -575,7 +527,7 @@ impl TileTool {
             changed |= slider_row(
                 "edgetrees",
                 "Trees there",
-                "At the boundary there are this much as many trees",
+                "At the boundary there are this many times as many trees",
                 &mut b.edge_tree_density,
                 0.0,
                 1.0,
@@ -584,7 +536,7 @@ impl TileTool {
             changed |= slider_row(
                 "edgeunder",
                 "Undergrowth there",
-                "At the boundary the undergrowth is this much as dense",
+                "At the boundary the undergrowth is this many times as dense",
                 &mut b.edge_undergrowth,
                 0.0,
                 10.0,
@@ -636,7 +588,7 @@ impl TileTool {
     ) -> bool {
         let mut changed = false;
         gui::push_id(label);
-        let row = styled::row(label, "A vegetation set of the projects, or keys of their own");
+        let row = styled::row(label, "A set from the projects, or keys of its own picked below");
         let preview = if p.set.is_empty() { format!("keys ({})", p.keys.len()) } else { p.set.clone() };
         gui::set_next_item_width(row.width);
         if gui::begin_combo("##set", &preview) {

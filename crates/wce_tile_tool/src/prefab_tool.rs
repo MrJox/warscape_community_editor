@@ -29,9 +29,17 @@ use wce_tile_editor::tile_document::{TileDocument, item_of};
 use crate::create_panel::{FolderRows, PROJECT_PREFAB_ICON, PROJECT_PREFAB_TIP, folder_order, folder_tree};
 use crate::settings::{SETTINGS_ID, TileSettings};
 use crate::tool::{Profile, TILE_TOOL_ID, TileTool};
+use crate::{styled, units};
 
 /// The tool's id: the owner of its stages.
 pub const PREFAB_TOOL_ID: &str = "prefab";
+
+/// The prefab dialogs' name and folder fields (here and the Tile tool's Save as prefab): their width, hints and tooltips.
+pub(crate) const PREFAB_FIELD_WIDTH: f32 = 260.0;
+pub(crate) const PREFAB_NAME_HINT: &str = "the prefab's key (file name)";
+pub(crate) const PREFAB_NAME_TIP: &str = "The prefab's name: its key and file name.";
+pub(crate) const PREFAB_FOLDER_HINT: &str = "below art/prefabs, e.g. global/rocks";
+pub(crate) const PREFAB_FOLDER_TIP: &str = "The prefab's folder below art/prefabs (optional).";
 
 /// What the stage's ground's size was found for: the stage, its history's and terrain's versions, the flag and the feather's bits.
 type SizeKey = (DocumentId, u64, bool, u32);
@@ -590,26 +598,16 @@ impl PrefabTool {
         // One row: New and Port (asked in the dialog), the view, the search. The stage's prefab is saved, reverted and exported from the
         // File menu (Ctrl+S, Revert, Save prefab as..., Export > For Assembly Kit); the status bar has what happened.
         for (icon, id, what, tip) in [
-            (
-                icons::PACKAGE_PLUS,
-                "newprefab",
-                Ask::New,
-                "New prefab...\nAn empty prefab in the projects' art/prefabs, opened on the stage.",
-            ),
+            (icons::PACKAGE_PLUS, "newprefab", Ask::New, "New prefab: an empty prefab in the projects' art/prefabs, opened on the stage."),
             (
                 icons::FOLDER_PLUS,
                 "portkits",
                 Ask::PortKits,
-                "Port Assembly Kit prefabs...\nEach Assembly Kit prefab without a projects' copy gets one in art/prefabs (the art resources' \
-                 folder, ready to publish), as saving an edit of it would; the kit's files are not touched.",
+                "Port Assembly Kit prefabs: a projects' copy in art/prefabs of each kit prefab without one. The kit's files are not touched.",
             ),
         ] {
-            if gui::selectable_sized(&format!("{icon}##{id}"), false, 0, gui::v2(gui::frame_height(), 0.0)) {
+            if styled::icon_button(icon, id, tip) {
                 ask_now = Some((what, String::new()));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
             }
 
             gui::same_line();
@@ -619,30 +617,21 @@ impl PrefabTool {
 
         // The view: a list, or a grid of pictures (the Create panel's thumbnails), kept in the settings.
         let grid = e.tool_settings::<TileSettings>(SETTINGS_ID).prefab_grid;
+        let h = gui::frame_height();
         for (on, icon, tip) in [
-            (false, icons::LIST_TREE, "A list"),
-            (
-                true,
-                icons::LAYOUT_GRID,
-                "Pictures: each prefab with its thumbnail, made as it comes into view while a prefab is on the stage",
-            ),
+            (false, icons::LIST_TREE, "List: the prefabs by folder."),
+            (true, icons::LAYOUT_GRID, "Pictures: each prefab with its thumbnail. New thumbnails are made while a prefab is on the stage."),
         ] {
-            if gui::selectable_sized(&format!("{icon}##prefabview{on}"), grid == on, 0, gui::v2(gui::frame_height(), 0.0)) && grid != on {
+            if styled::toggle_button(&format!("prefabview{on}"), icon, grid == on, h, tip) && grid != on {
                 e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.prefab_grid = on);
             }
 
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
-            }
-
-            gui::same_line();
+            gui::same_line_spacing(3.0);
         }
 
+        gui::same_line();
         gui::set_next_item_width(-1.0);
         gui::input_text("##prefab_filter", Some(&format!("{}  search", icons::SEARCH)), &mut self.filter, 256, 0);
-        if grid && crate::tool::document(e).is_none() {
-            gui::text_disabled("New thumbnails are made while a prefab is on the stage; the ones made before show.");
-        }
 
         // By folder, folders first, as the Create panel lists them; made again for another library or filter.
         let stamp = (Arc::as_ptr(&lib) as usize, self.filter.clone());
@@ -668,7 +657,11 @@ impl PrefabTool {
         let mut open = None;
         if gui::begin_child("prefab_list", gui::v2(0.0, 0.0), 0, 0) {
             if list.is_empty() {
-                gui::text_disabled(if filtering { "No prefab found." } else { "No prefabs: make one with New prefab (above)." });
+                if filtering {
+                    gui::text_disabled("No prefab found.");
+                } else {
+                    gui::text_disabled(&format!("No prefabs: make one with {} (above).", icons::PACKAGE_PLUS));
+                }
             }
 
             folder_tree("prefab_lib", folders, filtering, |rows| {
@@ -700,8 +693,7 @@ impl PrefabTool {
                     let p = &list[rows[r]];
                     let ours = p.wce && p.path.starts_with(&projects);
                     if ours {
-                        let c = theme::palette().success;
-                        gui::push_style_color(gui::COL_TEXT, gui::v4(c[0], c[1], c[2], c[3]));
+                        gui::push_style_color(gui::COL_TEXT, theme::v4(theme::palette().success));
                     }
 
                     let label = format!("{}  {}##{}/{}", if ours { PROJECT_PREFAB_ICON } else { icons::COMPONENT }, p.key, p.folder, p.key);
@@ -787,9 +779,12 @@ impl PrefabTool {
         let (what, key) = (*what, key.clone());
         let mut go = false;
         match what {
-            Ask::Delete => gui::text(&format!(
-                "Delete the projects' prefab {key}? Its file goes; tiles' references to it find the Assembly Kit's of that name, if any."
-            )),
+            Ask::Delete => {
+                gui::text(&format!("Delete the projects' prefab {key}?"));
+                gui::push_text_wrap_pos(gui::cursor_pos_x() + 420.0);
+                gui::text_disabled("Its file goes; tiles' references to it find the Assembly Kit's prefab of that name, if there is one.");
+                gui::pop_text_wrap_pos();
+            }
             Ask::PortKits => {
                 let lib = self.library(e);
                 let kit = lib.entries().filter(|p| !p.wce).count();
@@ -809,22 +804,17 @@ impl PrefabTool {
                     _ => "Its new name (references to the old one in tiles are not changed):",
                 });
 
-                gui::set_next_item_width(220.0);
+                gui::row_tip("Name", PREFAB_NAME_TIP);
+                gui::set_next_item_width(PREFAB_FIELD_WIDTH);
                 if gui::is_window_appearing() {
                     gui::set_keyboard_focus_here(0);
                 }
 
-                go |= gui::input_text("name##ask", None, name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
-                if what == Ask::New && gui::is_item_hovered() {
-                    gui::set_tooltip("The new prefab's name (its key and file name).");
-                }
-
+                go |= gui::input_text("##ask_name", Some(PREFAB_NAME_HINT), name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
                 if what != Ask::Rename {
-                    gui::set_next_item_width(220.0);
-                    gui::input_text("folder##ask", Some("below art/prefabs"), folder, 256, 0);
-                    if gui::is_item_hovered() {
-                        gui::set_tooltip("The new prefab's folder below art/prefabs (optional).");
-                    }
+                    gui::row_tip("Folder", PREFAB_FOLDER_TIP);
+                    gui::set_next_item_width(PREFAB_FIELD_WIDTH);
+                    gui::input_text("##ask_folder", Some(PREFAB_FOLDER_HINT), folder, 256, 0);
                 }
             }
         }
@@ -871,54 +861,49 @@ impl PrefabTool {
             return;
         }
 
+        // The stage is a battle tile: its values are kept in scene units and shown in the game's metres.
+        let u = self.stage(e).map_or(2.0, |d| d.tile().unit() as f32);
         let mut cells = self.stage_draft.cells as i32;
-        gui::set_next_item_width(120.0);
-        if gui::slider_int("cells a side", &mut cells, 1, 8) {
+        let r = styled::inspector_row("Cells a side", "The stage's size, in cells of 256 m a side. Takes effect on Apply.");
+        gui::set_next_item_width(r.width);
+        if gui::slider_int("##stage_cells", &mut cells, 1, 8) {
             self.stage_draft.cells = cells.clamp(1, 8) as u32;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The stage's size, in cells of 128 m a side. Takes effect on Apply.");
-        }
-
         let mut height = self.stage_draft.height as f32;
-        gui::set_next_item_width(120.0);
-        if gui::drag_float("ground height", &mut height, 0.5, -500.0, 2000.0, "%.1f") {
+        let r = styled::inspector_row("Ground height", "The height of the stage's flat ground. Takes effect on Apply.");
+        gui::set_next_item_width(r.width);
+        if units::drag_m("##stage_height", &mut height, u, 0.5, -1000.0, 4000.0, "%.1f m") {
             self.stage_draft.height = f64::from(height);
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The height of the stage's flat ground (m). Takes effect on Apply.");
-        }
-
         let densities = wce_tile::new_tile::DENSITIES;
-        let mut di = densities.iter().position(|&d| d == self.stage_draft.density).unwrap_or(densities.len() - 1) as i32;
-        gui::set_next_item_width(120.0);
-        if gui::combo("density", &mut di, &["32", "64", "128"]) {
-            self.stage_draft.density = densities[di.clamp(0, 2) as usize];
+        let di = densities.iter().position(|&d| d == self.stage_draft.density).unwrap_or(densities.len() - 1);
+        let r = styled::inspector_row(
+            "Density",
+            "Height map pixels a cell: the prefab's ground is saved at the stage's spacing (128: a pixel every 2 m). Takes effect on Apply.",
+        );
+        if let Some(k) = styled::segmented("stage_density", &["32", "64", "128"], Some(di), r.width) {
+            self.stage_draft.density = densities[k.min(densities.len() - 1)];
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Height map pixels a cell: the prefab's ground is saved at the stage's spacing (128: 1 m)");
-        }
-
-        if gui::button("Apply") && self.stage_draft != self.stage {
+        if styled::wide_button(
+            "Apply",
+            gui::content_region_avail().x,
+            self.stage_draft != self.stage,
+            "A new stage with these settings, the prefab opened on it again (save it first).",
+        ) {
             let r = self.set_stage(e, self.stage_draft.clone());
             self.report(e, r);
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("A new stage with these settings, the prefab opened on it again (save it first)");
-        }
-
-        gui::checkbox("Outlines of the ground", &mut self.outline);
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Orange: where the prefab's ground covers (sculpted or painted with the Ground brush). Yellow: how far the feather blends it into a tile, normalized.",
-            );
-        }
-
-        gui::text_disabled("The climate and season: the climate and season chips at the viewport's top left.");
+        styled::inspector_toggle_row(
+            "stage_outline",
+            "Ground outlines",
+            &mut self.outline,
+            "Orange: where the prefab's ground covers (sculpted or painted with the Ground brush). Yellow: how far the feather blends it into a tile, normalized. The climate and season are the chips at the viewport's top left.",
+        );
+        gui::new_line();
     }
 
     /// The prefab's own settings, saved in it (with its ground): its height layer's. In the Inspector, under the prefab's group.
@@ -932,26 +917,23 @@ impl PrefabTool {
         let doc = d.tile().tscene().doc();
         let mut normalize = doc.get(group, NORMALIZE_ATTR).is_some_and(|v| v == "true");
         let mut feather = doc.get(group, FEATHER_ATTR).and_then(|v| v.parse::<f32>().ok()).unwrap_or(DEFAULT_FEATHER as f32);
-        if gui::checkbox("Normalize ground", &mut normalize) {
+        let (_, clicked) = styled::inspector_toggle_row(
+            "prefab_normalize",
+            "Normalize ground",
+            &mut normalize,
+            "On: placed in a tile, the ground under the prefab's footprint is levelled to the height under its origin first, so it looks as it does here. Off: its ground adds to whatever ground it is put on. Saved in the prefab.",
+        );
+        gui::new_line();
+        if clicked {
             d.set_attribute(group, NORMALIZE_ATTR, if normalize { "true" } else { "false" });
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Saved in the prefab, with its ground. On: placed in a tile, the ground under the prefab's footprint is taken as this stage's \
-                plain (at the height under its origin) and its ground goes over it, so it looks as it does here. Off: its ground adds to whatever \
-                ground it is put on.",
-            );
-        }
-
         if normalize {
-            gui::set_next_item_width(120.0);
-            if gui::drag_float("feather", &mut feather, 0.1, 0.0, 100.0, "%.1f") {
+            let r = styled::inspector_row("Feather", "How far past the footprint the levelled ground blends into the tile's.");
+            gui::set_next_item_width(r.width);
+            // The prefab's ground is kept in the tile file's units (the game's metres: `prefab_terrain::Grid`).
+            if gui::drag_float("##prefab_feather", &mut feather, 0.1, 0.0, 100.0, "%.1f m") {
                 d.set_attribute(group, FEATHER_ATTR, &wce_tile::ted_scene::format_number(f64::from(feather.max(0.0))));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("How far past the footprint the levelled ground blends into the tile's");
             }
         }
 
@@ -963,10 +945,17 @@ impl PrefabTool {
             self.ground_size = (key, size);
         }
 
-        gui::text_disabled(&match self.ground_size.1 {
-            Some((w, h)) => format!("ground: {w:.0} x {h:.0}"),
-            None => "no ground: sculpt it, or paint its footprint with the Ground brush".to_owned(),
-        });
+        match self.ground_size.1 {
+            Some((w, h)) => {
+                styled::inspector_row("Ground", "The size of the prefab's ground.");
+                gui::text(&format!("{w:.0} x {h:.0} m"));
+            }
+
+            None => {
+                styled::inspector_row("Ground", "");
+                gui::text_disabled("None: sculpt it, or paint its footprint with the Ground brush.");
+            }
+        }
     }
 
     fn report(&mut self, e: &mut Editor, r: Result<String, String>) {

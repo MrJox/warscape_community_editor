@@ -3,7 +3,7 @@
 //! fill. Kept in the tool's settings, so it holds for every tile and the next session; the tool hands it to the document on show.
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons};
+use wce_editor::{gui, icons, theme};
 use wce_tile_editor::tile_document::sight::seen_colour;
 use wce_tile_editor::tile_document::{FILLED_TYPES, PolygonLook, SIGHT_LOOKS, TileDocument, polygon_colour};
 
@@ -54,14 +54,16 @@ impl TileTool {
         let shown = e.docs.find_as::<TileDocument>(id).is_some_and(|d| d.tile().display().show_polygons);
         let changed = !shown || look != PolygonLook::default();
         let tip = format!(
-            "Areas: outlines {:.2}, fills {:.2}\nClick: how the polygons' outlines and fills are drawn, for all of them and per type",
-            look.outline, look.fill
+            "Areas: outlines {:.2}, fills {:.2}{}\nClick: how the polygons' outlines and fills are drawn, for all of them and per type",
+            look.outline,
+            look.fill,
+            if shown { "" } else { ", hidden" },
         );
         gui::set_cursor_screen_pos(gui::v2(
             origin.x + size.x - self.ground_chip_width - self.tech_chip_width - self.areas_chip_width - 16.0,
             origin.y + top,
         ));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##areaschip") {
             if chip(changed, icons::LAND_PLOT, "areaviews", &tip) {
                 gui::open_popup("areaviews");
@@ -91,6 +93,29 @@ impl TileTool {
             ended = true;
         }
 
+        // Whether they are drawn, and how, first.
+        let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
+        let t = d.tile_mut();
+        let v = t.display_mut();
+        if gui::checkbox("Show polygons##areas", &mut v.show_polygons) {
+            t.polygons_shown_changed();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Draws the tile's polygons (areas) in the viewport.");
+        }
+
+        let v = t.display_mut();
+        if gui::checkbox("Over buildings##areas", &mut v.polygon_over_buildings) {
+            t.polygons_changed();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The polygons' fill and edges go smoothly over the buildings; off: they stay on the terrain.");
+        }
+
+        gui::separator();
+
         // A row: its reset (greyed out at the default), lined up on the left, the type's icon if it has one, then the slider.
         let mut row = |label: &str, tip: &str, icon: Option<([f32; 3], &str)>, v: &mut f32, default: f32| {
             if gui::reset_button(label, *v == default, &format!("Default: {default:.2}")) {
@@ -116,7 +141,6 @@ impl TileTool {
         row("Outlines##areas", OUTLINES_TIP, None, &mut look.outline, defaults.outline);
         row("All fills##areas", FILLS_TIP, None, &mut look.fill, defaults.fill);
 
-        let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
         let types = FILLED_TYPES.iter().copied().filter(|t| d.tile().type_counts().contains_key(*t)).collect::<Vec<_>>();
         if !types.is_empty() {
             gui::separator_text("Fill by type");
@@ -137,26 +161,6 @@ impl TileTool {
                 row(&format!("{name}##{key}"), SIGHT_TIP, Some((seen_colour(seen), icons::EYE)), &mut v, defaults.type_factor(key));
                 look.set_type_factor(key, v);
             }
-        }
-
-        gui::separator();
-        let t = d.tile_mut();
-        let v = t.display_mut();
-        if gui::checkbox("Show polygons##areas", &mut v.show_polygons) {
-            t.polygons_shown_changed();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Draws the tile's polygons (areas) in the viewport.");
-        }
-
-        let v = t.display_mut();
-        if gui::checkbox("Over buildings##areas", &mut v.polygon_over_buildings) {
-            t.polygons_changed();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The polygons' fill and edges go smoothly over the buildings; off: they stay on the terrain.");
         }
 
         self.areas = Some(look);

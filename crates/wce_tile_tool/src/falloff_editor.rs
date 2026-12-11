@@ -7,6 +7,7 @@ use wce_editor::{gui, theme};
 use wce_tile::falloff::{FalloffCurve, PRESETS};
 
 use crate::settings::{BrushCurve, SETTINGS_ID, TileSettings};
+use crate::styled;
 use crate::tool::TileTool;
 
 /// The canvas, pixels.
@@ -47,7 +48,7 @@ impl TileTool {
 
         let mut open = true;
         gui::set_next_window_size(gui::v2(W + 30.0, H + 120.0), gui::COND_FIRST_USE_EVER);
-        if !gui::begin("Brush Falloff", Some(&mut open), gui::WINDOW_NO_DOCKING | gui::WINDOW_ALWAYS_AUTO_RESIZE) {
+        if !gui::begin("Brush falloff###Brush Falloff", Some(&mut open), gui::WINDOW_NO_DOCKING | gui::WINDOW_ALWAYS_AUTO_RESIZE) {
             gui::end();
             self.falloff_open = open;
             return;
@@ -55,9 +56,14 @@ impl TileTool {
 
         let mut c = self.brush_curve(e);
         let before = c.clone();
-        gui::checkbox("use the curve", &mut c.on);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Off: the brushes' falloff slider");
+        if styled::toggle_chip(
+            "falloff_on",
+            "Use the curve",
+            c.on,
+            W,
+            "Shape the brushes with this curve; off, they use their falloff slider",
+        ) {
+            c.on = !c.on;
         }
 
         // The canvas: distance from the centre left to right, weight bottom to top.
@@ -71,6 +77,10 @@ impl TileTool {
             let s = to_screen(p);
             (s.x - m.x).hypot(s.y - m.y) <= PICK
         });
+
+        if hovered && !active {
+            gui::set_tooltip("Drag a point to move it; double-click adds one; right-click takes one away (not the ends)");
+        }
 
         if hovered && gui::is_mouse_clicked(0) {
             self.falloff_drag = near;
@@ -102,11 +112,15 @@ impl TileTool {
         }
 
         let dl = gui::window_draw_list();
+        let frame_bg = {
+            let f = gui::style_color(gui::COL_FRAME_BG);
+            [f.x, f.y, f.z, f.w]
+        };
         let (dim, grid, line, dot) = (
             theme::u32(theme::palette_background()),
-            gui::col32(90, 90, 90, 120),
+            theme::u32(theme::mix(frame_bg, theme::text(), 0.25)),
             theme::u32(theme::text()),
-            gui::col32(250, 190, 60, 255),
+            theme::u32(theme::palette().highlight),
         );
         dl.rect_filled(origin, gui::v2(origin.x + W, origin.y + H), dim, 0.0);
         for k in 1..4 {
@@ -152,7 +166,6 @@ impl TileTool {
             }
         }
 
-        gui::text_disabled("Drag a point; double-click adds one; right-click takes one away.");
         gui::end();
         self.falloff_open = open;
         if c != before || (self.falloff_unsaved && !active) {

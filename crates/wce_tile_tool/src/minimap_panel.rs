@@ -46,7 +46,52 @@ enum Base {
 
 /// The bases of the minimap only (after the ground views), with their names and the `minimap` command's words; the ground views' words.
 const OWN_BASES: [(Base, &str, &str); 3] =
-    [(Base::Height, "height", "height"), (Base::Radar, "radar", "radar"), (Base::None, "none", "none")];
+    [(Base::Height, "Height", "height"), (Base::Radar, "Radar", "radar"), (Base::None, "None", "none")];
+
+/// The data the overlays draw, in the colours the viewport and `wce_siege::svg` draw it in.
+const CONTOUR_MAJOR: u32 = col32(255, 238, 180, 220);
+const CONTOUR_MINOR: u32 = col32(255, 238, 180, 110);
+const NOGO_FILL: u32 = col32(255, 64, 38, 70);
+const NOGO_LINE: u32 = col32(255, 64, 38, 230);
+/// The deployment zones: the defender's (alliance 1), the attacker's, any other alliance's (r, g, b); a subtractive zone's fill.
+const ZONE_DEFENDER: (u8, u8, u8) = (70, 110, 255);
+const ZONE_ATTACKER: (u8, u8, u8) = (255, 70, 60);
+const ZONE_OTHER: (u8, u8, u8) = (240, 200, 40);
+const ZONE_SUBTRACTIVE_FILL: u32 = col32(0, 0, 0, 70);
+/// The siege AI's layout.
+const SIEGE_NOGO_FILL: u32 = col32(244, 120, 120, 90);
+const SIEGE_NOGO_LINE: u32 = col32(220, 110, 110, 220);
+const SIEGE_OBSTACLE: u32 = col32(200, 200, 200, 110);
+const SIEGE_GATE: u32 = col32(170, 51, 204, 220);
+const SIEGE_WALL: u32 = col32(110, 110, 110, 220);
+const SIEGE_PERIMETER: u32 = col32(51, 102, 204, 255);
+const SIEGE_NODE_AREA: (u8, u8, u8) = (34, 170, 34);
+const SIEGE_NODE_INTERSECTION: (u8, u8, u8) = (51, 102, 255);
+const SIEGE_NODE_ENTRY: (u8, u8, u8) = (204, 0, 204);
+const SIEGE_EDGE_STREET: u32 = col32(20, 20, 20, 230);
+const SIEGE_EDGE_AREA: u32 = col32(0, 187, 187, 255);
+const SIEGE_EDGE_WALL: u32 = col32(238, 0, 0, 255);
+const SIEGE_EDGE_PALISADE: u32 = col32(136, 85, 0, 255);
+const SIEGE_EDGE_SIDE: u32 = col32(238, 102, 170, 200);
+const SIEGE_APPROACH: u32 = col32(0, 136, 136, 255);
+const SIEGE_SEPARATOR: u32 = col32(136, 136, 0, 255);
+const SIEGE_DEPLOYMENT_LINE: u32 = col32(170, 0, 221, 255);
+const SIEGE_BEACH: u32 = col32(255, 136, 0, 255);
+const SIEGE_BEACH_APPROACH: u32 = col32(34, 187, 34, 255);
+const SIEGE_CAPTURE_RIM: u32 = col32(170, 136, 0, 255);
+const SIEGE_CAPTURE: u32 = col32(255, 204, 0, 255);
+
+/// A picture drawn untinted.
+const NO_TINT: u32 = col32(255, 255, 255, 255);
+
+/// A theme colour at `alpha`, for the draw list.
+fn faded(c: [f32; 4], alpha: f32) -> u32 {
+    theme::u32([c[0], c[1], c[2], alpha])
+}
+
+/// The tooltip of the Contours overlay.
+const CONTOURS_TIP: &str = "Lines along the ground at every height a step apart (the step of the ground views' Contour lines), every fifth \
+stronger: the slopes' steepness at a glance (lines close together: steep).";
 
 /// Seconds between two radars while the tile is edited (it waits for the buttons to be released too).
 const RADAR_EVERY: f64 = 1.0;
@@ -68,9 +113,9 @@ const VIEW_WORDS: [(TerrainView, &str); 5] = [
 fn base_name(base: Base) -> &'static str {
     match base {
         Base::Ground(v) => view_name(v),
-        Base::Height => "height",
-        Base::Radar => "radar",
-        Base::None => "none",
+        Base::Height => "Height",
+        Base::Radar => "Radar",
+        Base::None => "None",
     }
 }
 
@@ -469,7 +514,7 @@ impl MinimapUi {
 
         let dl = gui::window_draw_list();
         dl.push_clip_rect(lo, hi);
-        dl.rect_filled(lo, hi, col32(24, 25, 28, 255), 0.0);
+        dl.rect_filled(lo, hi, theme::u32(theme::mix(theme::palette_background(), [0.0, 0.0, 0.0, 1.0], 0.3)), 0.0);
         let base = match self.base {
             Base::Ground(TerrainView::Colour) => self.colour.image(e),
             Base::Ground(_) => self.ground.image(e),
@@ -479,13 +524,13 @@ impl MinimapUi {
         };
 
         if let Some((tex, [x0, z0, w, h])) = base {
-            dl.image(tex, frame.screen(x0, z0 + h), frame.screen(x0 + w, z0), v2(0.0, 1.0), v2(1.0, 0.0), col32(255, 255, 255, 255));
+            dl.image(tex, frame.screen(x0, z0 + h), frame.screen(x0 + w, z0), v2(0.0, 1.0), v2(1.0, 0.0), NO_TINT);
         }
 
         // The tile's edge (the area may hold the height map's border around it).
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
         let (ex, ez) = (d.tile().extent_x(), d.tile().extent_z());
-        dl.rect(frame.screen(0.0, ez), frame.screen(ex, 0.0), col32(255, 255, 255, 120), 0.0, 1.0);
+        dl.rect(frame.screen(0.0, ez), frame.screen(ex, 0.0), faded(theme::text(), 0.47), 0.0, 1.0);
 
         if self.show_cells {
             draw_cells(&dl, &frame, d);
@@ -555,7 +600,7 @@ impl MinimapUi {
     /// over the pill.
     fn draw_chip(&mut self, lo: Vec2) -> bool {
         gui::set_cursor_screen_pos(v2(lo.x + 6.0, lo.y + 6.0));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         let mut over = false;
         if gui::begin_pill("##minimapchip") {
             let note = if self.note.is_empty() { String::new() } else { format!("\n{}", self.note) };
@@ -566,7 +611,7 @@ impl MinimapUi {
 
             over |= gui::is_item_hovered();
             if begin_chip_popup("minimapbase") {
-                gui::text_disabled("Minimap");
+                gui::separator_text("Minimap");
                 let current = match self.base {
                     Base::Ground(v) => Some(v),
                     _ => None,
@@ -627,7 +672,7 @@ impl MinimapUi {
     }
 
     fn draw_overlays(&mut self) {
-        gui::text_disabled("Overlays");
+        gui::separator_text("Overlays");
         gui::checkbox("Siege AI##minimap", &mut self.show_siege);
         if gui::is_item_hovered() {
             gui::set_tooltip("The siege AI's layout: perimeter, nodes and edges, approaches, captures, the forts' pieces.");
@@ -652,7 +697,7 @@ impl MinimapUi {
 
         gui::checkbox("Contours##minimap", &mut self.show_contours);
         if gui::is_item_hovered() {
-            gui::set_tooltip(crate::ground_views::CONTOURS_TIP);
+            gui::set_tooltip(CONTOURS_TIP);
         }
 
         gui::checkbox("Camera##minimap", &mut self.show_camera);
@@ -664,7 +709,7 @@ impl MinimapUi {
     /// The fit pill at the bottom right of the map (`hi`): the whole tile again; false while the cursor is over it.
     fn draw_fit(&mut self, hi: Vec2) -> bool {
         gui::set_cursor_screen_pos(v2(hi.x - self.fit_size.x - 6.0, hi.y - self.fit_size.y - 6.0));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         let mut over = false;
         if gui::begin_pill("##minimapfit") {
             if chip(false, icons::FOCUS, "minimapfit", "Fit: the whole tile in the panel again (undoes the zoom and the pan)") {
@@ -1049,12 +1094,13 @@ fn draw_cells(dl: &gui::DrawList, f: &Frame, d: &TileDocument) {
         (f.screen(f64::from(x0), f64::from(z1)), f.screen(f64::from(x1), f64::from(z0)))
     };
 
+    let (off_fill, off_edge) = (faded(theme::palette_background(), 0.6), faded(theme::dim(), 0.45));
     for y in 0..h {
         for x in 0..w {
             if !cells[y * w + x] {
                 let (lo, hi) = rect(x, y);
-                dl.rect_filled(lo, hi, col32(0, 0, 0, 150), 0.0);
-                dl.rect(lo, hi, col32(140, 140, 140, 110), 0.0, 1.0);
+                dl.rect_filled(lo, hi, off_fill, 0.0);
+                dl.rect(lo, hi, off_edge, 0.0, 1.0);
             }
         }
     }
@@ -1070,11 +1116,10 @@ fn draw_cells(dl: &gui::DrawList, f: &Frame, d: &TileDocument) {
     }
 }
 
-/// The automatic no-go areas, filled red, as the NOGO polygons' colour in the viewport.
 /// The contour lines (the tile's, `Tile::contour_lines`): the major ones stronger; what is outside the map (`clip`) left out.
 fn draw_contours(dl: &gui::DrawList, f: &Frame, lines: &[wce_tile::contours::Contour], (lo, hi): (Vec2, Vec2)) {
     for c in lines {
-        let (colour, width) = if c.major { (col32(255, 238, 180, 220), 1.3) } else { (col32(255, 238, 180, 110), 1.0) };
+        let (colour, width) = if c.major { (CONTOUR_MAJOR, 1.3) } else { (CONTOUR_MINOR, 1.0) };
         for [a, b] in &c.segments {
             let (pa, pb) = (f.screen(f64::from(a[0]), f64::from(a[1])), f.screen(f64::from(b[0]), f64::from(b[1])));
             if pa.x.max(pb.x) < lo.x || pa.x.min(pb.x) > hi.x || pa.y.max(pb.y) < lo.y || pa.y.min(pb.y) > hi.y {
@@ -1086,11 +1131,12 @@ fn draw_contours(dl: &gui::DrawList, f: &Frame, lines: &[wce_tile::contours::Con
     }
 }
 
+/// The automatic no-go areas, filled red, as the NOGO polygons' colour in the viewport.
 fn draw_nogos(dl: &gui::DrawList, f: &Frame, nogos: &[Vec<[f32; 2]>]) {
     for poly in nogos {
         let pts = poly.iter().map(|p| f.screen(f64::from(p[0]), f64::from(p[1]))).collect::<Vec<_>>();
-        dl.concave_poly_filled(&pts, col32(255, 64, 38, 70));
-        dl.polyline(&pts, col32(255, 64, 38, 230), true, 1.5);
+        dl.concave_poly_filled(&pts, NOGO_FILL);
+        dl.polyline(&pts, NOGO_LINE, true, 1.5);
     }
 }
 
@@ -1118,9 +1164,9 @@ fn screen_pts(f: &Frame, unit: f64, pts: &[P]) -> Vec<Vec2> {
 fn draw_zones(dl: &gui::DrawList, f: &Frame, s: &MinimapSiege) {
     for (alliance, zone) in &s.zones {
         let (r, g, b) = match alliance.as_str() {
-            "1" => (70, 110, 255),
-            "0" | "" => (255, 70, 60),
-            _ => (240, 200, 40),
+            "1" => ZONE_DEFENDER,
+            "0" | "" => ZONE_ATTACKER,
+            _ => ZONE_OTHER,
         };
 
         for (kind, p) in &zone.polygons {
@@ -1132,7 +1178,7 @@ fn draw_zones(dl: &gui::DrawList, f: &Frame, s: &MinimapSiege) {
                 }
 
                 ZoneKind::Subtractive => {
-                    dl.concave_poly_filled(&pts, col32(0, 0, 0, 70));
+                    dl.concave_poly_filled(&pts, ZONE_SUBTRACTIVE_FILL);
                     dl.polyline(&pts, col32(r, g, b, 200), true, 1.0);
                 }
 
@@ -1152,29 +1198,29 @@ fn draw_siege(dl: &gui::DrawList, f: &Frame, s: &MinimapSiege) {
     let line = |p: &[P], col: u32, t: f32| dl.polyline(&screen_pts(f, u, p), col, false, t);
 
     for p in &input.nogo {
-        fill(p, col32(244, 120, 120, 90));
-        ring(p, col32(220, 110, 110, 220), 1.0);
+        fill(p, SIEGE_NOGO_FILL);
+        ring(p, SIEGE_NOGO_LINE, 1.0);
     }
 
     for p in &input.obstacles {
-        fill(p, col32(200, 200, 200, 110));
+        fill(p, SIEGE_OBSTACLE);
     }
 
     // The walls: their footprints' triangles, cut once (`MinimapSiege::wall_fills`).
     for (gate, tris) in &s.wall_fills {
-        let col = if *gate { col32(170, 51, 204, 220) } else { col32(110, 110, 110, 220) };
+        let col = if *gate { SIEGE_GATE } else { SIEGE_WALL };
         let at = |q: [f32; 2]| f.screen(f64::from(q[0]) / u, f64::from(q[1]) / u);
         for t in tris {
             dl.triangle_filled(at(t[0]), at(t[1]), at(t[2]), col);
         }
     }
 
-    ring(&l.perimeter, col32(51, 102, 204, 255), 2.0);
+    ring(&l.perimeter, SIEGE_PERIMETER, 2.0);
     for n in &l.nodes {
         let (r, g, b) = match n.kind {
-            NodeKind::Area => (34, 170, 34),
-            NodeKind::Intersection => (51, 102, 255),
-            NodeKind::Entry => (204, 0, 204),
+            NodeKind::Area => SIEGE_NODE_AREA,
+            NodeKind::Intersection => SIEGE_NODE_INTERSECTION,
+            NodeKind::Entry => SIEGE_NODE_ENTRY,
         };
 
         fill(&n.boundary, col32(r, g, b, 45));
@@ -1184,15 +1230,15 @@ fn draw_siege(dl: &gui::DrawList, f: &Frame, s: &MinimapSiege) {
 
     for e in &l.edges {
         let (col, t) = match e.kind {
-            EdgeKind::Street => (col32(20, 20, 20, 230), 1.5),
-            EdgeKind::AreaConnection => (col32(0, 187, 187, 255), 2.0),
-            EdgeKind::Wall => (col32(238, 0, 0, 255), 2.0),
-            EdgeKind::Palisade => (col32(136, 85, 0, 255), 2.5),
+            EdgeKind::Street => (SIEGE_EDGE_STREET, 1.5),
+            EdgeKind::AreaConnection => (SIEGE_EDGE_AREA, 2.0),
+            EdgeKind::Wall => (SIEGE_EDGE_WALL, 2.0),
+            EdgeKind::Palisade => (SIEGE_EDGE_PALISADE, 2.5),
         };
 
         line(&e.line, col, t);
         for side in &e.sides {
-            line(side, col32(238, 102, 170, 200), 1.0);
+            line(side, SIEGE_EDGE_SIDE, 1.0);
         }
     }
 
@@ -1204,30 +1250,30 @@ fn draw_siege(dl: &gui::DrawList, f: &Frame, s: &MinimapSiege) {
         }
     };
     for a in &l.approaches {
-        arrow(a, col32(0, 136, 136, 255));
+        arrow(a, SIEGE_APPROACH);
     }
 
     for p in &l.separators {
-        arrow(p, col32(136, 136, 0, 255));
+        arrow(p, SIEGE_SEPARATOR);
     }
 
     for a in &l.deployment_lines {
-        arrow(a, col32(170, 0, 221, 255));
+        arrow(a, SIEGE_DEPLOYMENT_LINE);
     }
 
     for p in &l.beaches {
-        arrow(p, col32(255, 136, 0, 255));
+        arrow(p, SIEGE_BEACH);
     }
 
     for a in &l.beach_approaches {
-        arrow(a, col32(34, 187, 34, 255));
+        arrow(a, SIEGE_BEACH_APPROACH);
     }
 
     for c in &input.captures {
         let at = f.screen(c.at[0] / u, c.at[1] / u);
         let r = if c.major { 5.0 } else { 3.5 };
-        dl.circle_filled(at, r + 1.0, col32(170, 136, 0, 255));
-        dl.circle_filled(at, r, col32(255, 204, 0, 255));
+        dl.circle_filled(at, r + 1.0, SIEGE_CAPTURE_RIM);
+        dl.circle_filled(at, r, SIEGE_CAPTURE);
     }
 }
 
@@ -1244,7 +1290,7 @@ fn draw_camera(dl: &gui::DrawList, f: &Frame, e: &Editor) {
         };
 
         let pts = [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)];
-        dl.polyline(&pts, col32(255, 255, 255, 220), true, 1.5);
+        dl.polyline(&pts, faded(theme::text(), 0.86), true, 1.5);
     }
 
     let eye = f.screen(f64::from(cam.eye.x), f64::from(cam.eye.z));
@@ -1261,18 +1307,19 @@ fn draw_camera(dl: &gui::DrawList, f: &Frame, e: &Editor) {
             v2(eye.x + (dx * c - dy * s) * reach, eye.y + (dx * s + dy * c) * reach)
         };
         let (a, b) = (side(-half), side(half));
-        dl.triangle_filled(eye, a, b, col32(255, 255, 255, 45));
-        dl.polyline(&[a, eye, b], col32(255, 255, 255, 220), false, 1.5);
+        dl.triangle_filled(eye, a, b, faded(theme::text(), 0.18));
+        dl.polyline(&[a, eye, b], faded(theme::text(), 0.86), false, 1.5);
     }
 
     if !matches!(e.viewport.mode(), CameraMode::Walk | CameraMode::Fly) {
         let t = f.screen(f64::from(cam.target.x), f64::from(cam.target.z));
-        dl.line(v2(t.x - 4.0, t.y), v2(t.x + 4.0, t.y), col32(255, 255, 255, 220), 1.5);
-        dl.line(v2(t.x, t.y - 4.0), v2(t.x, t.y + 4.0), col32(255, 255, 255, 220), 1.5);
+        let c = faded(theme::text(), 0.86);
+        dl.line(v2(t.x - 4.0, t.y), v2(t.x + 4.0, t.y), c, 1.5);
+        dl.line(v2(t.x, t.y - 4.0), v2(t.x, t.y + 4.0), c, 1.5);
     }
 
-    dl.circle_filled(eye, 4.0, col32(0, 0, 0, 200));
-    dl.circle_filled(eye, 3.0, col32(255, 230, 80, 255));
+    dl.circle_filled(eye, 4.0, faded(theme::palette_background(), 0.8));
+    dl.circle_filled(eye, 3.0, theme::u32(theme::palette().highlight));
 }
 
 /// An arrow to the map's north (the viewport's compass's), at the top right.
@@ -1287,9 +1334,9 @@ fn draw_north(dl: &gui::DrawList, hi: Vec2, lo: Vec2, north: [f32; 2]) {
     let tip = v2(c.x + dx * 11.0, c.y + dy * 11.0);
     let tail = v2(c.x - dx * 8.0, c.y - dy * 8.0);
     let (px, py) = (-dy * 5.0, dx * 5.0);
-    dl.circle_filled(c, 14.0, col32(0, 0, 0, 110));
-    dl.triangle_filled(tip, v2(tail.x + px, tail.y + py), v2(tail.x - px, tail.y - py), col32(235, 70, 60, 255));
-    dl.text(v2(tail.x - dx * 6.0 - 4.0, tail.y - dy * 6.0 - 7.0), col32(255, 255, 255, 230), "N");
+    dl.circle_filled(c, 14.0, faded(theme::palette_background(), 0.45));
+    dl.triangle_filled(tip, v2(tail.x + px, tail.y + py), v2(tail.x - px, tail.y - py), theme::u32(theme::error()));
+    dl.text(v2(tail.x - dx * 6.0 - 4.0, tail.y - dy * 6.0 - 7.0), faded(theme::text(), 0.9), "N");
 }
 
 /// The radar (rows from the north) as the game's JPEG: RGB (the alpha dropped), baseline, `RADAR_JPEG_QUALITY`, with `RADAR_MARK` as

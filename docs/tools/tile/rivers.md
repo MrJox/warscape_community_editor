@@ -149,7 +149,7 @@ needed. Commands `river_split <point>`, `river_join`.
 
 ## Crossings
 
-(step 6): *Fords* in a selected river's panel (`wce_fords`, `wce_ford_depth`), edited where they are: *Draw ford in the viewport*, then
+(step 6): *Fords* in a selected river's panel (`wce_fords`, `wce_ford_depth`), edited where they are: *Draw ford*, then
 a press on the river's water dragged along it makes one from there to where it is let go (one undo entry; the mode ends with it); the
 selected river shows each ford's outline on the water (its curved ends) with three handles, its start, middle and end, dragged along
 the river (one undo entry a drag), and its band in the profile drags the same way (its edges, its middle); the list takes one away

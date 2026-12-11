@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, theme};
 
 use crate::tool::TileTool;
 
@@ -52,7 +52,7 @@ impl TileTool {
         gui::text_colored(theme::warning(), "Extracting it again replaces that project: its edits are lost.");
         gui::separator();
         let mut done = None;
-        if gui::button("Open the project") {
+        if gui::button(&format!("{}  Open the project", icons::FOLDER_OPEN)) {
             done = Some(self.open_exported(e, &p.target, None, false));
         }
 
@@ -61,7 +61,7 @@ impl TileTool {
         }
 
         gui::same_line();
-        if gui::button("Overwrite") {
+        if gui::button(&format!("{}  Overwrite", icons::PACKAGE)) {
             done = Some(self.open_exported(e, &p.target, None, true));
         }
 

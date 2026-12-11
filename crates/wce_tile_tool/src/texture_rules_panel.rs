@@ -108,22 +108,23 @@ impl TileTool {
             ui.draft = Some((id, current.clone()));
         }
 
-        if styled::inspector_header(
-            &format!("{}  Texture rules", icons::LAYERS),
-            "Textures laid by the terrain: each rule puts a texture where its conditions hold (height, slope, hollows, distance to water, \
-             roads and buildings, where water runs), a later rule over an earlier one. They go into a terrain layer of their own under yours: what you \
-             paint stays over them. The layer is made again by itself when the terrain or the rules change.",
-        ) {
+        if styled::inspector_header(&format!("{}  Texture rules", icons::LAYERS), "Textures laid where each rule's conditions hold.") {
             self.rules_ui.open = false;
             return;
         }
 
-        // On or off, and how the rules show, on one line.
+        // On or off, and how the rules show.
         let on = current.is_some();
-        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
-        let toggled = styled::toggle_chip("ruleson", "Rules on this tile", on, half, "Texture rules on this tile, or none");
-        gui::same_line();
-        if let Some(i) = styled::segmented("mode", &["Simple", "Advanced"], Some(usize::from(self.rules_ui.advanced)), half) {
+        let toggled = styled::toggle_chip(
+            "ruleson",
+            "Rules on this tile",
+            on,
+            gui::content_region_avail().x,
+            "Each rule lays a texture where its conditions hold, a later rule over an earlier one. They fill a terrain layer of their \
+             own under yours, made again when the terrain or the rules change.",
+        );
+        let row = styled::row("Show", "The plain choices, or every number");
+        if let Some(i) = styled::segmented("mode", &["Simple", "Advanced"], Some(usize::from(self.rules_ui.advanced)), row.width) {
             self.rules_ui.advanced = i == 1;
         }
 
@@ -172,9 +173,7 @@ impl TileTool {
         };
 
         let mut pick = None;
-        let buttons =
-            [icons::SAVE, icons::FILE_PLUS, icons::TRASH_2].iter().map(|i| gui::button_width(i)).sum::<f32>() + 3.0 * gui::item_spacing().x;
-        gui::set_next_item_width((gui::content_region_avail().x - buttons).max(120.0));
+        gui::set_next_item_width((gui::content_region_avail().x - preset_buttons_width()).max(120.0));
         if gui::begin_combo("##preset", &shown) {
             for p in presets.iter() {
                 if gui::selectable(&label(p), p.name == set.preset, 0) {
@@ -186,69 +185,25 @@ impl TileTool {
         }
 
         let file = current.as_ref().is_some_and(|p| !p.is_builtin());
-        let mut result: Option<Result<String, String>> = None;
-        // The preset's buttons, after its combo.
-        if self.rules_ui.save_as.is_none() && !self.rules_ui.delete_ask {
-            gui::same_line();
-            gui::begin_disabled(!file);
-            if gui::button(&format!("{}##savepreset", icons::SAVE)) {
-                result = Some(self.save_rules_preset(e, &set, None));
-            }
-
-            gui::end_disabled();
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("Save the rules into their preset");
-            }
-
-            gui::same_line();
-            if gui::button(&format!("{}##saveas", icons::FILE_PLUS)) {
-                self.rules_ui.save_as = Some(String::new());
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Save as a new preset...");
-            }
-
-            gui::same_line();
-            gui::begin_disabled(!file);
-            if gui::button(&format!("{}##deletepreset", icons::TRASH_2)) {
-                self.rules_ui.delete_ask = true;
-            }
-
-            gui::end_disabled();
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("Delete the preset's file");
-            }
-        }
-
+        let tips = PresetTips {
+            save: "Save the rules into their preset",
+            save_as: "Save the rules as a new preset",
+            delete: "Delete the preset's file",
+            hint: "the new preset's name",
+            noun: "preset",
+        };
+        let ui = &mut self.rules_ui;
+        let action = preset_bar("rulespreset", file, &set.preset, &tips, &mut ui.save_as, &mut ui.delete_ask);
         if let Some(name) = pick {
             self.status = self.load_rules_preset(e, &name).unwrap_or_else(|err| err);
         }
 
-        if let Some(mut name) = self.rules_ui.save_as.take() {
-            gui::set_next_item_width(gui::content_region_avail().x - gui::button_width("Save") - gui::button_width("Cancel") - 24.0);
-            let enter = gui::input_text("##rulespreset", Some("the new preset's name"), &mut name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
-            gui::same_line();
-            let ok = gui::small_button("Save") || enter;
-            gui::same_line();
-            if ok && !name.trim().is_empty() {
-                result = Some(self.save_rules_preset(e, &set, Some(name.trim())));
-            } else if !gui::small_button("Cancel") {
-                self.rules_ui.save_as = Some(name);
-            }
-        } else if self.rules_ui.delete_ask {
-            gui::text_colored(theme::warning(), &format!("Delete the preset '{}'?", set.preset));
-            gui::same_line();
-            if gui::small_button("Delete") {
-                result = Some(self.delete_rules_preset(e, &set.preset));
-                self.rules_ui.delete_ask = false;
-            }
-
-            gui::same_line();
-            if gui::small_button("Cancel") {
-                self.rules_ui.delete_ask = false;
-            }
-        }
+        let result = match action {
+            Some(PresetAction::Save) => Some(self.save_rules_preset(e, &set, None)),
+            Some(PresetAction::SaveAs(name)) => Some(self.save_rules_preset(e, &set, Some(&name))),
+            Some(PresetAction::Delete) => Some(self.delete_rules_preset(e, &set.preset)),
+            None => None,
+        };
 
         if let Some(r) = result {
             self.status = r.unwrap_or_else(|err| err);
@@ -332,14 +287,13 @@ impl TileTool {
         edited |= rule_list("rules", "Rules (later over earlier)", &mut set.rules, &mut ui.selected, &groups, &swatches, "New rule");
         if let Some(r) = set.rules.get_mut(ui.selected) {
             gui::separator_text("The selected rule");
-            let row = styled::row("Viewport", "");
+            let row = styled::row("Viewport", "What the viewport shows of the selected rule");
             if styled::toggle_chip(
                 "showarea",
                 "Outline where it lays its texture",
                 ui.show_area,
                 row.width,
-                "Outlines in the viewport (orange) where the selected rule lays its texture (at least half of it), as though it were the \
-                 only rule",
+                "Outlines in orange where the selected rule lays at least half its texture, as though it were the only rule",
             ) {
                 ui.show_area = !ui.show_area;
             }
@@ -493,7 +447,7 @@ pub(crate) fn rule_list(
         gui::push_id_int(i as i32);
         edited |= gui::checkbox("##on", &mut r.enabled);
         if gui::is_item_hovered() {
-            gui::set_tooltip("On or off");
+            gui::set_tooltip("Rule on or off");
         }
 
         gui::same_line();
@@ -709,7 +663,7 @@ pub(crate) fn rule_fields(id: &str, r: &mut Rule, view: &RuleView) -> bool {
     let mut edited = false;
     gui::push_id(id);
 
-    let row = styled::row("Name", "");
+    let row = styled::row("Name", "The rule's name in the list");
     gui::set_next_item_width(row.width);
     edited |= gui::input_text("##name", None, &mut r.name, 128, 0);
 
@@ -740,14 +694,13 @@ pub(crate) fn rule_fields(id: &str, r: &mut Rule, view: &RuleView) -> bool {
         let now = *range_of(r, c.key);
         *range_of(r, c.key) = if now == shown { kept } else { now.map(|g| scaled(&g, 1.0 / k)) };
         if c.key == "water" && view.no_water && r.water.is_some_and(|w| w.hi.is_some()) {
-            gui::push_text_wrap_pos(0.0);
-            gui::text_colored(
-                theme::warning(),
-                "No water on this tile for the rules: no river, no lake's water plane, and no sea (not a coastal tile set: the game \
-                 leaves its ground under 0 m dry, though the viewport's sea covers it). Every place is endlessly far from water, so a \
-                 range with an upper end holds nowhere.",
-            );
-            gui::pop_text_wrap_pos();
+            gui::text_colored(theme::warning(), &format!("{}  No water on this tile: this range holds nowhere", icons::TRIANGLE_ALERT));
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "No river, no lake's water plane and no sea (not a coastal tile set: the game leaves its ground under 0 m dry, though \
+                     the viewport's sea covers it). Every place is endlessly far from water, so a range with an upper end holds nowhere.",
+                );
+            }
         }
     }
 
@@ -766,7 +719,7 @@ fn texture_rows(r: &mut Rule, view: &RuleView) -> bool {
     let slot = group_slot(groups, &r.group);
     let row = styled::row("Texture", "The tile's texture groups: the rule lays the one picked");
     if groups.is_empty() {
-        gui::text_colored(theme::warning(), "the tile has no texture groups");
+        gui::text_colored(theme::warning(), "The tile has no texture groups");
     } else {
         let size = styled::swatch_size(groups.len(), row.width, 64.0);
         for (i, g) in groups.iter().enumerate() {
@@ -783,7 +736,7 @@ fn texture_rows(r: &mut Rule, view: &RuleView) -> bool {
 
         if slot.is_none() {
             row.next_line();
-            gui::text_colored(theme::warning(), &format!("none of {} is in this tile: it lays nothing", r.group));
+            gui::text_colored(theme::warning(), &format!("None of {} is in this tile: it lays nothing", r.group));
         }
     }
 
@@ -813,7 +766,7 @@ fn texture_rows(r: &mut Rule, view: &RuleView) -> bool {
         gui::set_next_item_width(row.width);
         edited |= gui::input_text("##group", Some("rock|rock_b|mountain"), &mut r.group, 128, 0);
 
-        let row = styled::row("Mix", "Between two textures, a mix of both (1.3: 70 % of the second, 30 % of the third)");
+        let row = styled::row("Mix", "Between two textures, a mix of both (2.3: 70 % of the second, 30 % of the third)");
         gui::set_next_item_width(row.width);
         let mut shown = r.variation + 1.0;
         if gui::slider_float("##variation", &mut shown, 1.0, 4.0, "texture %.2f") {
@@ -870,11 +823,12 @@ fn condition_rows(r: &mut Rule, c: &Condition, advanced: bool, unit: f32) -> boo
     edited
 }
 
-/// A condition's numbers on one line: its low end, its high end (each a number, or "no limit"), how softly they blend.
-fn range_fields(key: &str, r: &mut Range, bar: &styled::Bar, width: f32) -> bool {
+/// A condition's numbers on one line: its low end, its high end (each a number, or "no limit"), how softly they blend (when the bar has
+/// fades).
+pub(crate) fn range_fields(key: &str, r: &mut Range, bar: &styled::Bar, width: f32) -> bool {
     let mut edited = false;
     let spacing = gui::item_spacing().x;
-    let field = (width - 2.0 * spacing) / 3.0;
+    let field = if bar.fade { (width - 2.0 * spacing) / 3.0 } else { (width - spacing) / 2.0 };
     let x_w = gui::button_width(icons::X);
     let decimals = if bar.step >= 1.0 {
         0
@@ -902,24 +856,22 @@ fn range_fields(key: &str, r: &mut Range, bar: &styled::Bar, width: f32) -> bool
             }
 
             None => {
-                if gui::button_sized(&format!("{name}: no limit##{key}{name}"), gui::v2(field, 0.0)) {
+                if styled::wide_button(&format!("{name}: no limit##{key}{name}"), field, true, "Click to give this end a value") {
                     *end = Some(first[i]);
                     edited = true;
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("Click to give this end a value");
                 }
             }
         }
     }
 
-    gui::same_line();
-    gui::set_next_item_width(field);
-    edited |=
-        gui::drag_float(&format!("##{key}fade"), &mut r.fade, bar.step * 0.5, 0.0, 1000.0, &format!("soft %.{decimals}f {}", bar.unit));
-    if gui::is_item_hovered() {
-        gui::set_tooltip("How far each end blends, centred on it");
+    if bar.fade {
+        gui::same_line();
+        gui::set_next_item_width(field);
+        edited |=
+            gui::drag_float(&format!("##{key}fade"), &mut r.fade, bar.step * 0.5, 0.0, 1000.0, &format!("soft %.{decimals}f {}", bar.unit));
+        if gui::is_item_hovered() {
+            gui::set_tooltip("How far each end blends, centred on it");
+        }
     }
 
     if let (Some(lo), Some(hi)) = (r.lo, r.hi)
@@ -942,15 +894,27 @@ fn breakup_rows(r: &mut Rule, advanced: bool, unit: f32) -> bool {
         let mut b = r.breakup.unwrap_or(Breakup { scale: 15.0, amount: 0.0 });
         gui::set_next_item_width(field);
         let mut changed = crate::units::drag_m("##bsize", &mut b.scale, unit, 0.2, 2.0, 1000.0, "size %.1f m");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The noise's size: how far apart its patches are");
+        }
+
         gui::same_line();
         gui::set_next_item_width(field);
         changed |= gui::drag_float("##bamount", &mut b.amount, 0.01, 0.0, 2.0, "amount %.2f");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("How far the noise moves the edges; 0 turns it off");
+        }
+
         gui::same_line();
         let mut seed = r.seed.min(i32::MAX as u32) as i32;
         gui::set_next_item_width(field);
-        if gui::input_int("##seed", &mut seed) {
+        if gui::drag_int_range("##seed", &mut seed, 1.0, 0, i32::MAX, "seed %d") {
             r.seed = seed.max(0) as u32;
             edited = true;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The noise's seed: another number, another pattern");
         }
 
         if changed {
@@ -1043,4 +1007,86 @@ fn outline(g: &Grid, cells: &[usize], colour: u32, o: &mut Overlay) {
             o.line(at(cx - h, cz - h), at(cx + h, cz - h), colour);
         }
     }
+}
+
+/// What a preset bar's buttons asked for.
+pub(crate) enum PresetAction {
+    Save,
+    SaveAs(String),
+    Delete,
+}
+
+/// A preset bar's tooltips, the name field's hint and what a preset is called (in Delete's question).
+pub(crate) struct PresetTips<'a> {
+    pub save: &'a str,
+    pub save_as: &'a str,
+    pub delete: &'a str,
+    pub hint: &'a str,
+    pub noun: &'a str,
+}
+
+/// The width of a preset bar's buttons after its combo, their spacing included.
+pub(crate) fn preset_buttons_width() -> f32 {
+    [icons::SAVE, icons::FILE_PLUS, icons::TRASH_2].iter().map(|i| gui::button_width(i)).sum::<f32>() + 3.0 * gui::item_spacing().x
+}
+
+/// After a preset's combo: Save, Save as and Delete (`file`: the preset has a file to save into or delete); while a new name is typed
+/// (`save_as`) or Delete is asked (`delete_ask`), the name's field or the question on the next line instead. What was asked for.
+pub(crate) fn preset_bar(
+    id: &str,
+    file: bool,
+    name: &str,
+    tips: &PresetTips,
+    save_as: &mut Option<String>,
+    delete_ask: &mut bool,
+) -> Option<PresetAction> {
+    let mut action = None;
+    gui::push_id(id);
+    if save_as.is_none() && !*delete_ask {
+        gui::same_line();
+        if styled::icon_button_enabled(icons::SAVE, "save", file, tips.save) {
+            action = Some(PresetAction::Save);
+        }
+
+        gui::same_line();
+        if styled::icon_button(icons::FILE_PLUS, "saveas", tips.save_as) {
+            *save_as = Some(String::new());
+        }
+
+        gui::same_line();
+        if styled::icon_button_enabled(icons::TRASH_2, "delete", file, tips.delete) {
+            *delete_ask = true;
+        }
+    } else if let Some(mut new) = save_as.take() {
+        let spacing = gui::item_spacing().x;
+        gui::set_next_item_width(
+            gui::content_region_avail().x - gui::button_width(icons::SAVE) - gui::button_width(icons::X) - 2.0 * spacing,
+        );
+        let enter = gui::input_text("##name", Some(tips.hint), &mut new, 128, gui::INPUT_ENTER_RETURNS_TRUE);
+        gui::same_line();
+        let ok = styled::icon_button_enabled(icons::SAVE, "ok", !new.trim().is_empty(), "Save under this name") || enter;
+        gui::same_line();
+        let cancel = styled::icon_button(icons::X, "cancel", "Cancel");
+        if ok && !new.trim().is_empty() {
+            action = Some(PresetAction::SaveAs(new.trim().to_owned()));
+        } else if !cancel {
+            *save_as = Some(new);
+        }
+    } else {
+        gui::align_text_to_frame_padding();
+        gui::text_colored(theme::warning(), &format!("Delete the {} '{name}'?", tips.noun));
+        gui::same_line();
+        if styled::icon_button(icons::TRASH_2, "yes", "Delete its file") {
+            action = Some(PresetAction::Delete);
+            *delete_ask = false;
+        }
+
+        gui::same_line();
+        if styled::icon_button(icons::X, "no", "Cancel") {
+            *delete_ask = false;
+        }
+    }
+
+    gui::pop_id();
+    action
 }
