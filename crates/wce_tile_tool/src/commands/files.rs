@@ -55,9 +55,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     // tile alone in the editor's climate, context the Map context's placement.
     c.add(
         "tile_launch_game",
-        "tile_launch_game [--variation <v>] [--map tile|context] [--dry-run] [--ignore-movie-packs] [--async]",
+        "tile_launch_game [--variation <v>] [--map tile|context] [--type land|siege|naval] [--xml <file> [--xml-only]] [--dry-run] [--ignore-movie-packs] [--async]",
         "Tile > Launch in game: export the open tile with a battle on it and start the game in that battle. --dry-run: no game; --async: \
-         as the menu, with the progress window; --map: instead of Settings > Tile's",
+         as the menu, with the progress window; --map: instead of Settings > Tile's; --type: the map's type, kept for the tile (To mod pack's too; the launch refuses a \
+         tile without one, the editor never chooses it); --xml: the battle XML from a file (UTF-8 or UTF-16) \
+         instead of the generated one, --xml-only: and no tile exported (the in-game gates, docs/plans/launch_in_game_rework.md)",
         |e, a| {
             // A combined project's variation: `--variation <v>` (else the first shown).
             let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
@@ -70,9 +72,31 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 Some("context") => Some(crate::settings::LaunchMap::MapContext),
                 Some(other) => return fail(format!("--map {other}: tile or context")),
             };
+            let map_type = match a.iter().position(|x| x == "--type").and_then(|i| a.get(i + 1)) {
+                None if a.iter().any(|x| x == "--type") => return fail("--type land|siege|naval"),
+                None => None,
+                Some(t) => match crate::pack_export::map_type(t) {
+                    Some(t) => Some(t),
+                    None => return fail(format!("--type {t}: land, siege or naval")),
+                },
+            };
+            let only = a.iter().any(|x| x == "--xml-only");
+            let test_xml = match a.iter().position(|x| x == "--xml") {
+                None if only => return fail("--xml-only needs --xml <file>"),
+                None => None,
+                Some(i) => match a.get(i + 1).filter(|p| !p.starts_with("--")) {
+                    Some(p) => Some(crate::launch_prompt::TestXml { path: p.into(), only }),
+                    None => return fail("--xml <file>"),
+                },
+            };
             with_tile(e, |t, e| {
                 t.launch.variation = variation;
                 t.launch.map = map;
+                t.launch.test_xml = test_xml;
+                // A type given here is the tile's from now on, To mod pack's too.
+                if let Some(ty) = map_type {
+                    crate::tool::TileTool::remember_map_type(e, ty);
+                }
                 // As the menu does: a tile whose terrain can't be compiled opens the question instead.
                 if menu && t.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
                     return ok("the terrain can't be compiled: the question is open");
@@ -150,6 +174,21 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             let Some(pack) = a.first().filter(|p| !p.starts_with("--")) else { return fail(usage) };
             let value = |flag: &str| a.iter().position(|x| x == flag).and_then(|i| a.get(i + 1)).filter(|v| !v.starts_with("--")).cloned();
             let name = a.iter().position(|x| x == "--name").map(|i| a[i + 1..].iter().take_while(|w| !w.starts_with("--")).cloned().collect::<Vec<_>>().join(" "));
+            // The map's type: --type (kept for Launch in game too), else the one kept for the tile; never a default.
+            let tile_key = document(e).map(|d| d.source_key());
+            let kept_type = tile_key.and_then(|k| {
+                e.tool_settings::<crate::settings::TileSettings>(crate::settings::SETTINGS_ID)
+                    .pack_exports
+                    .get(&k)
+                    .and_then(|x| crate::pack_export::map_type(&x.map_type))
+            });
+            let map_type = match value("--type") {
+                Some(t) => match crate::pack_export::map_type(&t) {
+                    Some(t) => Some(t),
+                    None => return fail(format!("--type {t}: land, siege or naval")),
+                },
+                None => kept_type,
+            };
             let export = match value("--map") {
                 None if a.iter().any(|x| x == "--map") => return fail(usage),
                 None => crate::pack_export::PackExport { pack: pack.clone(), map: Some(false), ..Default::default() },
@@ -157,7 +196,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     pack: pack.clone(),
                     map: Some(true),
                     key,
-                    map_type: value("--type").unwrap_or_else(|| "land".to_owned()),
+                    map_type: match map_type {
+                        Some(t) => t.to_owned(),
+                        None => return fail(crate::pack_export::TYPE_NOT_CHOSEN),
+                    },
                     name: name.unwrap_or_default(),
                     walls_15m: Default::default(),
                 },
@@ -171,6 +213,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             } else if a.iter().any(|x| x == "--15m-walls") {
                 return fail(usage);
             }
+            if let (Some(t), Some(_)) = (map_type, value("--type")) {
+                crate::tool::TileTool::remember_map_type(e, t);
+            }
+
             // --async: as the dialog, on a thread behind the progress window.
             if a.iter().any(|x| x == "--async") {
                 return with_tile(e, |t, e| match t.start_pack_export(e, &export, &[], only.as_deref()) {

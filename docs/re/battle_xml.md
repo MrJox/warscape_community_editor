@@ -1,0 +1,73 @@
+# Battle XML in game (Attila): the launch gates
+
+What the game does with a battle XML started by `game_startup_mode battle <xml>;` (docs/re/game_command_line.md), found one change at
+a time from a vanilla XML that is known to load. These are the gates of the Launch in game rework
+([plans/launch_in_game_rework.md](../plans/launch_in_game_rework.md), "Phase 0"). Each finding says how it is known: **game** (seen in
+game), **code** (read in the engine) or **inferred**.
+
+## How a gate is run
+
+`tile_launch_game --xml <file> [--xml-only]` (the Commands panel, with any battle tile open) launches with the file as the battle XML,
+as it is. `--xml-only` ships only the XML in `wce_launch.pack` and exports no tile: the map comes from the game or a mod pack chosen
+in the editor. Without it, the open tile is exported as usual and the XML replaces the generated one. The gate files are written by a
+scratch script from `script/benchmarks/siegeoflondinium/siegeoflondinium.xml` (data.pack), each changing one thing from the one before.
+They are not kept in the repo, because they are CA's file.
+
+## The vanilla siege (code, game files)
+
+`siegeoflondinium.xml`: alliance 0 is the defender (Western Roman Empire, `deployment_area_alliance_index` 1, ten units with
+`<unit_experience level>`, two `<building_mountable_artillery>` `att_rom_onager_bastion`). Alliance 1 is the attacker (Saxones, with
+`<assault_equipment><assault_equipment_item equipment_name="battering_ram_heavy">` and its position, and the
+`<victory_condition><capture_settlement>`). The battle is `settlement_standard`, with `<skip_deployment>`, `<boiling_oil>`, wall damage
+0.05 and the map `Terrain/battles/main_attila_map/` at `tile_map_position` (0.152559, 0.22547) with `<tile_upgrade>level1` and
+`escalation3`. Its `<battle_script>` Lua sits beside it in `script/benchmarks/siegeoflondinium/`.
+
+The benchmark skips deployment, so its AI attacker never plans one: the approach-line planner where the 2026-12-08 siege launch
+divided by zero (docs/re/battle_ai.md) does not run.
+
+## Settlement maps need their map type (user, 2026-12-11)
+
+The siege launch crashes of 2026-12-08 came from a settlement tile loaded as a **land** map (`map_info.xml` type `land`; before
+that, the tile as the map with `<type>land_normal</type>`). A settlement tile has to be a `siege` map. `wce_gondorianfieldcity` in
+`wce_tiles.pack`, used by G3a to G3c, is type `siege`.
+
+Keys (data.pack, tiles.pack): assault equipment `battlefield_siege_vehicles_custom_battles` (`battering_ram_light|medium|heavy`,
+`siege_ladder_8m|15m`, `siege_tower_8m|15m_light|medium|heavy`); wall artillery `mountable_artillery_units` (an onager bastion per
+culture, `att_rom_onager_bastion`...), per faction in `mountable_artillery_units_custom_battles`; the battle `tile_upgrades.xml`
+groups `level1` (a settlement's `minor` variation to `small`) and `level2` (to `medium`), plus culture and custom battle groups; no
+`escalation*` group (the benchmark's `escalation3` names none).
+
+## Results
+
+| Gate | File | Mods chosen | Result |
+| --- | --- | --- | --- |
+| G0 | `G0_londinium.xml` (the benchmark's script left out) | none | **game, 2026-12-11: loads, a siege, straight into the battle (no deployment phase)** |
+| G0d | `G0d_londinium_deploy.xml`: G0 with deployment (the AI attacker plans it) | none | **game, 2026-12-11: a deployment phase, then the AI attacked** |
+| G1 | `G1_two_armies_a_side.xml`: G0 with two armies a side, the second of each an allied faction (Eastern Romans, Franks) with units 6-10 / 10-19 | none | **game, 2026-12-11: loads; the two extra armies work as expected** |
+| G4a | `G4a_no_upgrade.xml`: G0 without `tile_upgrade` (`level1` gives Londinium's `small`; none leaves `minor`, unwalled) | none | **game, 2026-12-11: loads, has walls, the AI moves** (so `minor` is not unwalled here, or the upgrade is not what makes walls; whether the town differs from G0 not compared) |
+| G4b | `G4b_level2.xml`: G0 with `level2` (`medium`) | none | **game, 2026-12-11: loads; a bigger town with better walls; the AI works** (so `tile_upgrade` does pick the variation) |
+| G5 | `G5_assault_equipment.xml`: G0 with a ram, an 8 m tower and two 8 m ladders | none | **game, 2026-12-11: loads; the attacker has all four, the AI does not use them** (deployment skipped, as G0) |
+| G5d | `G5d_assault_equipment_deploy.xml`: G5 with deployment | none | **game, 2026-12-11: a deployment phase; the AI still ignores the equipment.** User: the settlement starts destroyed, with holes in the defences (G0 has `fortification_wall_damage` 0.05, `fortification_building_damage` 0.25: the walls at 5 % health) |
+| G5e | `G5e_equipment_intact_walls.xml`: G5d with `fortification_wall_damage` and `fortification_building_damage` 1.0 | none | **game, 2026-12-11: the AI uses the ram, tower and ladders.** The two values are health (1 intact); the dialog writes them, intact by default |
+| G6 | `G6_wall_artillery.xml`: G0 with four onagers on the walls, one at experience 5 | none | **game, 2026-12-11: four onagers on the walls, and they shoot** |
+| G7 | `G7_three_alliances.xml`: G0 with a third alliance, the attacker's army again as the Franks, 150 units east | none | **game, 2026-12-11: loads, but the player loses a few seconds after the battle starts.** Not usable: the dialog offers two sides (decision 1) |
+| G9 | `G9_experience_9.xml`: G0 with every unit at experience 9 and no general abilities | none | **game, 2026-12-11: loads; every unit shows the top rank; the generals are there** (their abilities not checked) |
+| G3a | `G3a_gondorian_skip_deploy.xml` (G0 on `terrain/battles/wce_gondorianfieldcity/`) | `wce_tiles.pack`, then the editor's mods (TDD 1.1, `morannon_blackgate_buildings`, `twdll_loader`) | **game, 2026-12-11: crash** after 103 s (below) |
+| G3b | `G3b_gondorian_deploy.xml` (G3a with deployment) | `wce_tiles.pack` | not run |
+| G3c | `G3c_gondorian_deploy_no_positions.xml` (G3b without unit positions) | `wce_tiles.pack` | not run |
+
+## G3a's crash (2026-12-11, `crash_report/D2026-12-11_T21-15-33.mdmp`)
+
+An access violation executing at `0x696c4645` (ASCII `EFli`): a virtual call through an object whose vtable pointer is text. The
+call chain (code): `+402b30` takes a list at `+0x2564` of the object at `[[ebp+8]+0xc4]` and calls `+301450`; that walks the list's
+entries (count at `+0xc`) and calls `+314300` on each; `+314300` loops over a pointer array (`[edi+0x50]`, count `[edi+0x4c]`) and
+calls each element's vtable `+0x10`. One of those elements is not a live object (freed, or a bad pointer). Not the 2026-12-08
+crashes (`+0x1c3b50`, a null read) nor the divide by zero at `+502e7e`. What the lists hold: not yet known.
+
+Run again without `twdll_loader` (the other mods as before): the same crash at the same moment (user: a few seconds after the AI
+started moving; `D2026-12-11_T21-19-25.mdmp`, the same chain, `eip` 2), so not twdll. Decompiled (Ghidra, `attila`): `+301450` walks
+a list of entries and returns the first whose objects (`+314300`: the pointer array at `+0x50`, count `+0x4c`, each asked its position
+through vtable `+0x10`) has one within a radius of a point; `+402b30` asks it while the AI plans a move. One of those objects is
+dead. **Parked** (user, 2026-12-11: this map is crashy for some reason; the rework goes on without it). Next time: what the entries and
+objects are (RTTI of a live one, a full dump with `attila_live.py`), and the same gate on another settlement map.
+

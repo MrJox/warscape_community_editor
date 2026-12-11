@@ -62,12 +62,15 @@ key the release's tables lack); the game's packs win over loose files (the relea
 pack that loads with a path the tile ships, a tile with procedural walls (their database rows) or no mounted files make that launch use
 the pack, with the reason in the log: in practice every tile. *Launch pack*: `data\wce_launch.pack` (a mod pack with a marker) named
 first, then every mod pack chosen in the editor. Files the tile uses from the editor's loose folders (an edited weather file) go along
-either way. The battle: the tile alone as the map (its variation folder; `land_normal`, the playable area and deployment scaled from
-the tile's size; a tile with deployment zones gives each army the zone of its `deployment_area_alliance_index`, the defender's inside
-the walls, the attacker's ring, and puts its unit in it, `launch::Zone`), or the Map context's placement in the game's campaign map
-(`tile_map_position` = the placement's centre cell / the map's size, y from the top; `settlement_standard` and the *Tile upgrades* for
-a settlement tile set; the kit's maps are not in the game's packs, so they fall back to the tile alone). The tile alone (also when a
-placement can't be used) is in the editor's climate (`launch_climate.rs`; `tile_launch_game --map tile|context`): the game draws a tile
+either way. The battle's type is the map type the user chose for the tile, shared with To mod pack (its dialog's *Type*, `save_to_pack
+--type`, `tile_launch_game --type`, kept in `pack_exports`): the editor never chooses it (user 2026-12-11), and a tile without one is
+not launched, nor a `naval` one yet. The battle: a `land` tile alone as the map (its variation folder; `land_normal`, the playable
+area and deployment scaled from the tile's size; a tile with deployment zones gives each army the zone of its
+`deployment_area_alliance_index`, the defender's inside the walls, the attacker's ring, and puts its unit in it, `launch::Zone`); a
+`siege` tile alone on a custom battle map built as To mod pack builds it (`terrain/battles/wce_launch_siege/`, `settlement_standard`);
+or the Map context's placement in the game's campaign map (`tile_map_position` = the placement's centre cell / the map's size, y from
+the top; `settlement_standard` and the *Tile upgrades* for a `siege` tile; the kit's maps are not in the game's packs, so they fall
+back to the tile alone). The tile alone (also when a placement can't be used) is in the editor's climate (`launch_climate.rs`; `tile_launch_game --map tile|context`): the game draws a tile
 alone in the `default` climate (summer), so the launch pack gives `default` the look of the climate and season the editor draws the
 ground with: the tile's texture groups' ground textures (the season's, else summer, else `default`'s) under `default`'s summer names,
 the climate's models of the grass list's keys under `default`'s names (a key it has no model for, `default`'s rock and mud patches,
@@ -89,7 +92,9 @@ launched. The process checks read `/proc` (Steam is its `steam` client). Before 
 and a movie-type pack in `data\` that is neither the game's nor `@wce_proc_data.pack` opens a question (*Launch anyway*). The tool
 waits for the game (its `update`) and removes the launch's folder and pack when it exits; the other launches' folders go only when no
 game runs (a dry run clears only dry runs' `d...` folders); what an editor closed meanwhile left is removed at its next start.
-`--dry-run` does everything but the game; `--async` runs as the menu does.
+`--dry-run` does everything but the game; `--async` runs as the menu does. `--xml <file>` launches with that file (UTF-8 or UTF-16) as
+the battle XML instead of the generated one, read before anything is written; with `--xml-only` no tile is exported and the launch
+pack holds only the XML (the in-game gates of [re/battle_xml.md](../../re/battle_xml.md)).
 
 ## Fixes
 

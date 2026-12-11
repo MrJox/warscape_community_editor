@@ -1041,6 +1041,10 @@ pub(crate) struct Launch {
 
     /// The map of the next launch instead of the settings' (`tile_launch_game --map`).
     pub(crate) map: Option<crate::settings::LaunchMap>,
+
+    /// The next launch's battle XML from a file instead of the generated one (`tile_launch_game --xml`; the in-game gates of
+    /// docs/plans/launch_in_game_rework.md).
+    pub(crate) test_xml: Option<crate::launch_prompt::TestXml>,
 }
 
 /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
@@ -2267,8 +2271,23 @@ impl TileTool {
         };
         // A combined project's variations, each written as a project of its own, each into its folder of the pack.
         let inputs = self.export_inputs(e, only.as_deref())?;
+        if export.map == Some(true) && crate::pack_export::map_type(&export.map_type).is_none() {
+            return Err(crate::pack_export::TYPE_NOT_CHOSEN.to_owned());
+        }
+
         let map_inputs = if export.map == Some(true) { Some(self.map_inputs(e)?) } else { None };
         Ok(crate::pack_export::PackJob { inputs, export: export.clone(), gone: gone.to_vec(), map_inputs })
+    }
+
+    /// Keeps the open tile's map type (`pack_exports`' `map_type`), shared by To mod pack and Launch in game: what one is given, the
+    /// other uses. A tile with no To mod pack values yet gets the dialog's first values with it.
+    pub(crate) fn remember_map_type(e: &mut Editor, t: &'static str) -> Option<()> {
+        let (key, mut values, _) = Self::pack_export_values(e)?;
+        values.map_type = t.to_owned();
+        e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| {
+            s.pack_exports.insert(key.clone(), values.clone());
+        });
+        Some(())
     }
 
     /// After a To mod pack: the game's tile data kept for the next export, the pack remembered for the game.
