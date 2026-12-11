@@ -1048,6 +1048,9 @@ pub(crate) struct Launch {
 
     /// The next launch's configuration (`tile_launch_game --config` / `--quick`); None: the variation's last one, else the preset.
     pub(crate) config: Option<crate::launch_prompt::ConfigSource>,
+
+    /// Tile > Launch in game...: the battle setup dialog and the game's lists it shows (`launch_dialog.rs`).
+    pub(crate) setup: crate::launch_dialog::LaunchUi,
 }
 
 /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
@@ -6495,6 +6498,7 @@ impl Tool for TileTool {
         self.draw_pack_dialog(e);
         self.draw_pack_progress(e);
         self.draw_terrain_prompt(e);
+        self.draw_launch_dialog(e);
         self.draw_launch_prompt(e);
         self.draw_launch_progress(e);
         self.draw_quick_add(e);
@@ -6581,6 +6585,18 @@ impl Tool for TileTool {
             gui::set_tooltip(
                 "Exports the tile into a launch pack (data\\wce_launch.pack, removed when the game exits), or as loose files, and starts \
                  the game straight into a battle on it; used_mods.txt is not touched. The delivery, the map and the armies: Settings > Tile.",
+            );
+        }
+
+        if gui::menu_item(&format!("{}  Launch in game...", icons::SWORDS), None, false, can_launch)
+            && let Err(m) = self.open_launch_dialog(e, None)
+        {
+            e.status(&format!("launch failed: {m}"), true);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "Sets up the battle first: the type, the walls, the weather and both sides' armies, kept per variation for the next launch.",
             );
         }
 

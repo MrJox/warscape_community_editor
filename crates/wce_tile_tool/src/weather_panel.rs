@@ -447,6 +447,16 @@ impl WeatherUi {
         (files, res.used_default_map)
     }
 
+    /// Every weather file of the list (the kit's environment map, else the packs' variation database), each once, sorted.
+    pub(crate) fn environments(&self) -> Vec<String> {
+        let Some(env) = &self.env else { return vec![] };
+        let res = env.matches("environment", &BTreeMap::new());
+        let mut files: Vec<String> = res.variations.iter().map(|v| v.filename().clone()).collect();
+        files.sort_by_key(|f| normalize(f));
+        files.dedup_by(|a, b| normalize(a) == normalize(b));
+        files
+    }
+
     fn remember(&self, e: &mut Editor) {
         if self.tile.is_empty() {
             return;

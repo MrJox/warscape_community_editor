@@ -74,7 +74,20 @@ type the user chose for the tile, shared with To mod pack (its dialog's *Type*, 
 (user 2026-12-11), and a tile without one is not launched, nor a `naval` one yet. The checks (`LaunchConfig::problems`): a type, one to
 four armies a side each with a faction and units, experience 0 to 9, assault equipment only for a siege's attackers and wall artillery
 only for its defenders (Attila only, `LaunchFacts::siege_extras`); a *Coastal* battle only at a placement; a siege at a placement only
-with its walls chosen. The battle: a `land` tile alone as the map (its variation folder; `land_normal`, the playable
+with its walls chosen. **Tile > Launch in game...** (`launch_dialog.rs`) edits the variation's configuration before launching: *Map*
+(the tile alone or the Map context's placement, kept in the settings), *Type* (*Choose...* until chosen), a siege's *Escalation* (the
+level loaded: one of the tile's escalation layers, its layers and the packs' `bmd_data_escalation<n>`, the first by default; the walls
+are the variation's own, so no `tile_upgrades.xml` group is offered) and *Defences*, *Duration*, *Skip deployment*, and the weather's
+overrides (*Editor's* or a value: the environment file, time of day, precipitation, season, wind as its sea surface); both sides'
+armies as unit cards (a faction picker, the count against 20, or 40 with *Big armies* (at most 4 factions then), the `...` menu:
+experience for all, clear, remove; a card's click selects, Ctrl several; the selected cards' experience from the row under their army
+or the keys 0 to 9; Delete removes; right-click: experience, duplicate, remove; a red frame for a key the packs lack; `+` opens *Add
+units*: the faction's units or all, counts and experience). The checks show live under the armies, red errors disabling *Launch*: the
+configuration's own, the map's, and the keys against the packs' lists (`wce_game_lists`; a unit the faction does not field, or wall
+artillery not in its list, is a warning). *Launch* keeps the configuration as the variation's last one and launches it. The
+`launch_dialog` command does each of its actions (`open`, `type`, `escalation`, `army`, `unit`, `weather`, `problems`, `launch
+[--dry-run]`, ...). The battle: a `land` tile alone as
+the map (its variation folder; `land_normal`, the playable
 area and deployment scaled from the tile's size; a tile with deployment zones gives each army the zone of its
 `deployment_area_alliance_index`, the defender's inside the walls, the attacker's ring, and puts its unit in it, `launch::Zone`); a
 `siege` tile alone on a custom battle map built as To mod pack builds it (`terrain/battles/wce_launch_siege/`, `settlement_standard`,

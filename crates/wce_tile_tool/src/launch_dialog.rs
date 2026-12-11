@@ -1,0 +1,1398 @@
+//! Tile > Launch in game...: the battle setup dialog (docs/plans/launch_in_game_rework.md, phase 3 and mockup 1). It edits the open
+//! variation's [`LaunchConfig`] (its last launch, else the preset): the battle (map, type, walls, defences, duration, deployment), the
+//! weather's overrides and both sides' armies with their units as cards, the checks shown live (an error disables Launch). Launch saves
+//! the configuration as the variation's last one and launches it (`launch_prompt.rs`). Every action is also the `launch_dialog`
+//! command's.
+
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+use wce_editor::editor::Editor;
+use wce_editor::pickers::{Filters, item_picker, matches, search_combo};
+use wce_editor::unit_cards::Cards;
+use wce_editor::{gui, icons, theme};
+use wce_game_lists::GameLists;
+use wce_launch::config::{Army, BattleType, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, Problem, Unit};
+
+use crate::launch_prompt::ConfigSource;
+use crate::settings::{LaunchMap, SETTINGS_ID, TileSettings};
+use crate::styled;
+use crate::tool::{TileTool, document};
+
+/// The popups' ids (their titles change: `###` keeps the id).
+const TITLE: &str = "###launch_dialog";
+const ADD_TITLE: &str = "###launch_add";
+
+/// A unit card in an army, pixels.
+const CARD_W: f32 = 46.0;
+const CARD_H: f32 = 92.0;
+
+/// The battle's lengths offered, minutes.
+const DURATIONS: [u32; 4] = [20, 40, 60, 90];
+
+const TIMES: [(&str, &str); 2] = [("day", "Day"), ("night", "Night")];
+const PRECIPITATIONS: [(&str, &str); 3] = [("dry", "Dry"), ("rain", "Rain"), ("snow", "Snow")];
+const SEASONS: [(&str, &str); 4] = [("Spring", "Spring"), ("Summer", "Summer"), ("Autumn", "Autumn"), ("Winter", "Winter")];
+
+/// A side of the battle: the attackers (alliance 1) or the defenders (alliance 0, the player's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(crate) enum Side {
+    Attackers,
+    Defenders,
+}
+
+impl Side {
+    const BOTH: [Self; 2] = [Self::Attackers, Self::Defenders];
+
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "attackers" | "attacker" => Ok(Self::Attackers),
+            "defenders" | "defender" => Ok(Self::Defenders),
+            _ => Err(format!("{s}: attackers or defenders")),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Attackers => "Attackers",
+            Self::Defenders => "Defenders",
+        }
+    }
+
+    fn armies(self, c: &LaunchConfig) -> &Vec<Army> {
+        match self {
+            Self::Attackers => &c.attackers,
+            Self::Defenders => &c.defenders,
+        }
+    }
+
+    fn armies_mut(self, c: &mut LaunchConfig) -> &mut Vec<Army> {
+        match self {
+            Self::Attackers => &mut c.attackers,
+            Self::Defenders => &mut c.defenders,
+        }
+    }
+}
+
+/// A unit in the dialog: its side, army and place in the army.
+type CardId = (Side, usize, usize);
+
+/// The Add units window: the army the units go to, their counts and experience.
+struct Adding {
+    side: Side,
+    army: usize,
+
+    /// Only the units the army's faction fields (custom battle permissions and unit variants), else every one.
+    own_only: bool,
+    experience: u8,
+    counts: BTreeMap<String, u32>,
+    filter: String,
+}
+
+/// The dialog's state while it is open.
+pub(crate) struct LaunchDialog {
+    /// Where the variation's last configuration is kept, and the one edited.
+    path: PathBuf,
+    pub(crate) config: LaunchConfig,
+
+    /// A combined project's variation launched (none: the tile's own), and its variations.
+    variation: Option<String>,
+    variations: Vec<String>,
+
+    /// The tile alone or at the Map context's placement; whether a placement is there (none: alone).
+    pub(crate) map: LaunchMap,
+    placed: bool,
+
+    /// The escalations offered: the tile's escalation layers and the packs'
+    /// `bmd_data_escalation<n>`).
+    escalations: Vec<String>,
+
+    /// The weather offered: every `.environment` of the weather list, the editor's file, the winds with their sea surfaces.
+    environments: Vec<String>,
+    editor_environment: String,
+    winds: Vec<(String, String)>,
+
+    selected: BTreeSet<CardId>,
+    adding: Option<Adding>,
+    add_open: bool,
+}
+
+/// What a click in the dialog does, applied after the drawing.
+enum Act {
+    Select(CardId, bool),
+    Experience(Vec<CardId>, u8),
+    Duplicate(Vec<CardId>),
+    Remove(Vec<CardId>),
+    AddArmy(Side),
+    RemoveArmy(Side, usize),
+    ClearArmy(Side, usize),
+    Faction(Side, usize, String),
+    ArmyExperience(Side, usize, u8),
+    OpenAdd(Side, usize),
+}
+
+/// The dialog and the game's lists it shows (read once per mount, on a worker).
+#[derive(Default)]
+pub(crate) struct LaunchUi {
+    pub(crate) dialog: Option<LaunchDialog>,
+    open_next: bool,
+    lists: Arc<GameLists>,
+    unit_keys: HashSet<String>,
+    faction_keys: HashSet<String>,
+    lists_mount: Option<u64>,
+    lists_rx: Option<Receiver<GameLists>>,
+    cards: Option<Cards>,
+    filters: Filters,
+
+    /// A combined project's variation chosen in the dialog: its configuration opened instead, after the frame.
+    reopen_variation: Option<String>,
+}
+
+impl LaunchUi {
+    /// The game's lists of the mounted packs: asked for on a worker when the mount changes; `wait`: until they are read (a script).
+    fn poll_lists(&mut self, e: &Editor, wait: bool) {
+        if let Some(files) = e.files()
+            && self.lists_mount != Some(files.mount_id())
+        {
+            self.lists_mount = Some(files.mount_id());
+            let (tx, rx) = channel();
+            let f = files.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(GameLists::load(f.as_ref()));
+            });
+            self.lists_rx = Some(rx);
+            self.cards = Some(Cards::new(files));
+        }
+
+        let Some(rx) = &self.lists_rx else { return };
+        let got = if wait { rx.recv().map_err(|_| TryRecvError::Disconnected) } else { rx.try_recv() };
+        match got {
+            Ok(l) => {
+                self.unit_keys = l.units.iter().map(|i| i.key.clone()).collect();
+                self.faction_keys = l.factions.iter().map(|i| i.key.clone()).collect();
+                self.lists = Arc::new(l);
+                self.lists_rx = None;
+            }
+            Err(TryRecvError::Disconnected) => self.lists_rx = None,
+            Err(TryRecvError::Empty) => {}
+        }
+    }
+
+    /// Whether the lists are read (the key checks need them).
+    fn loaded(&self) -> bool {
+        self.lists_rx.is_none() && !self.lists.factions.is_empty()
+    }
+
+    /// The configuration's problems: its own ([`LaunchConfig::problems`]), the map's (a coast needs its placement, a siege there its
+    /// walls) and the keys against the packs' lists.
+    fn problems(&self, d: &LaunchDialog, facts: &wce_vfs::LaunchFacts) -> Vec<Problem> {
+        let mut p = d.config.problems(facts);
+        let mut push = |error: bool, text: String| p.push(Problem { error, text });
+        match d.config.battle {
+            Some(BattleType::Coastal) if !d.placed => {
+                push(
+                    true,
+                    "a coastal battle needs the Map context placement: place the tile in a campaign map in the Map context".to_owned(),
+                );
+            }
+            Some(BattleType::Siege) if d.placed && d.config.tile_upgrades.is_empty() => {
+                push(true, "a siege at the Map context placement needs an escalation level, and this tile has none".to_owned());
+            }
+            _ => {}
+        }
+
+        if !self.loaded() {
+            return p;
+        }
+
+        let l = &self.lists;
+        for side in Side::BOTH {
+            for a in side.armies(&d.config) {
+                let name = if a.faction.is_empty() { side.label().to_owned() } else { l.faction_name(&a.faction) };
+                if !a.faction.is_empty() && !self.faction_keys.contains(&a.faction) {
+                    push(true, format!("{name}: no faction {} in the loaded packs", a.faction));
+                }
+
+                let own = l.units_of_faction.get(&a.faction);
+                let mut foreign = vec![];
+                for u in a.units.iter().chain(&a.wall_artillery) {
+                    if u.key.is_empty() {
+                        continue;
+                    }
+
+                    if !self.unit_keys.contains(&u.key) {
+                        push(true, format!("{name}: no unit {} in the loaded packs", u.key));
+                    } else if l.naval.contains(&u.key) {
+                        push(false, format!("{name}: {} is a ship's unit", l.unit_name(&u.key)));
+                    } else if own.is_some_and(|o| !o.contains(&u.key)) && !foreign.contains(&u.key) && a.units.contains(u) {
+                        foreign.push(u.key.clone());
+                    }
+                }
+
+                // Wall artillery: the faction's own list (`mountable_artillery_units_custom_battles`), not its field units.
+                let walls = l.wall_artillery_of_faction.get(&a.faction);
+                let mut other: Vec<String> = vec![];
+                for u in a.wall_artillery.iter().filter(|u| walls.is_some_and(|w| !w.contains(&u.key))) {
+                    if !other.contains(&u.key) {
+                        other.push(u.key.clone());
+                    }
+                }
+
+                if !other.is_empty() {
+                    let names: Vec<String> = other.iter().map(|k| l.unit_name(k)).collect();
+                    push(false, format!("{name} has no {} on its walls in custom battles (allowed)", names.join(", ")));
+                }
+
+                if !foreign.is_empty() {
+                    let names: Vec<String> = foreign.iter().map(|k| l.unit_name(k)).collect();
+                    push(false, format!("{name} does not field {} in custom battles (allowed)", names.join(", ")));
+                }
+
+                for q in &a.assault_equipment {
+                    if !q.key.is_empty() && !l.equipment.iter().any(|x| x.key == q.key) {
+                        push(true, format!("{name}: no assault equipment {} in the loaded packs", q.key));
+                    }
+                }
+            }
+        }
+
+        p
+    }
+
+    /// A new army for `side`: the faction of its last army (none: no faction), led by the faction's general (decision 9).
+    fn new_army(&self, c: &LaunchConfig, side: Side, faction: Option<&str>) -> Army {
+        let faction = faction.map_or_else(|| side.armies(c).last().map(|a| a.faction.clone()).unwrap_or_default(), str::to_owned);
+        let units = self.lists.general_of(&faction).map(|g| vec![Unit::new(g)]).unwrap_or_default();
+        Army { faction, units, ..Army::default() }
+    }
+
+    /// Applies a click.
+    fn act(&mut self, d: &mut LaunchDialog, act: Act) {
+        let c = &mut d.config;
+        match act {
+            Act::Select(id, add) => {
+                if !add {
+                    d.selected.clear();
+                    d.selected.insert(id);
+                } else if !d.selected.remove(&id) {
+                    d.selected.insert(id);
+                }
+            }
+            Act::Experience(ids, xp) => {
+                for (s, a, u) in ids {
+                    if let Some(unit) = s.armies_mut(c).get_mut(a).and_then(|a| a.units.get_mut(u)) {
+                        unit.experience = xp.min(MAX_EXPERIENCE);
+                    }
+                }
+            }
+            Act::Duplicate(ids) => {
+                for (s, a, u) in ids.into_iter().rev() {
+                    if let Some(army) = s.armies_mut(c).get_mut(a)
+                        && let Some(unit) = army.units.get(u).cloned()
+                    {
+                        army.units.insert(u + 1, unit);
+                    }
+                }
+
+                d.selected.clear();
+            }
+            Act::Remove(ids) => {
+                for (s, a, u) in ids.into_iter().rev() {
+                    if let Some(army) = s.armies_mut(c).get_mut(a)
+                        && u < army.units.len()
+                    {
+                        army.units.remove(u);
+                    }
+                }
+
+                d.selected.clear();
+            }
+            Act::AddArmy(side) => {
+                if side.armies(c).len() < MAX_ARMIES {
+                    let army = self.new_army(c, side, None);
+                    side.armies_mut(c).push(army);
+                }
+            }
+            Act::RemoveArmy(side, i) => {
+                if i < side.armies(c).len() {
+                    side.armies_mut(c).remove(i);
+                    d.selected.clear();
+                }
+            }
+            Act::ClearArmy(side, i) => {
+                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                    a.units.clear();
+                    a.assault_equipment.clear();
+                    a.wall_artillery.clear();
+                    d.selected.clear();
+                }
+            }
+            Act::Faction(side, i, faction) => {
+                let (old, new) = (
+                    side.armies(c).get(i).and_then(|a| self.lists.general_of(&a.faction)).map(str::to_owned),
+                    self.lists.general_of(&faction).map(str::to_owned),
+                );
+                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                    // The old faction's general, where the army has it, becomes the new one's (decision 9).
+                    match (old, new) {
+                        (Some(o), Some(n)) if o != n => {
+                            if let Some(u) = a.units.iter_mut().find(|u| u.key == o) {
+                                u.key = n;
+                            } else if !a.units.iter().any(|u| u.key == n) {
+                                a.units.insert(0, Unit::new(&n));
+                            }
+                        }
+                        (None, Some(n)) if !a.units.iter().any(|u| u.key == n) => a.units.insert(0, Unit::new(&n)),
+                        _ => {}
+                    }
+
+                    a.faction = faction;
+                }
+            }
+            Act::ArmyExperience(side, i, xp) => {
+                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                    for u in &mut a.units {
+                        u.experience = xp.min(MAX_EXPERIENCE);
+                    }
+                }
+            }
+            Act::OpenAdd(side, army) => {
+                d.adding = Some(Adding { side, army, own_only: true, experience: 0, counts: BTreeMap::new(), filter: String::new() });
+                d.add_open = true;
+            }
+        }
+    }
+}
+
+/// The tile's escalations: its layers exported as `Escalation<n>` (TEd's layer export types).
+fn layer_escalations(d: &wce_tile_editor::tile_document::TileDocument) -> Vec<String> {
+    let sc = d.tile().tscene();
+    sc.find_all("LayerInstance")
+        .into_iter()
+        .filter_map(|el| sc.get(el, "export_type"))
+        .filter_map(|t| t.trim_start_matches("LayerExportType_").strip_prefix("Escalation")?.parse::<u32>().ok())
+        .map(|n| format!("escalation{n}"))
+        .collect()
+}
+
+/// A siege's escalation: the configuration keeps only the tile's escalations (the walls are the variation's own: no `tile_upgrades.xml`
+/// group), one of them, the first when none is chosen (gate G3x: without one the walls stand without gates or towers).
+fn settle_escalation(d: &mut LaunchDialog) {
+    let c = &mut d.config;
+    if c.battle != Some(BattleType::Siege) {
+        return;
+    }
+
+    c.tile_upgrades.retain(|k| d.escalations.contains(k));
+    c.tile_upgrades.truncate(1);
+    if c.tile_upgrades.is_empty()
+        && let Some(first) = d.escalations.first()
+    {
+        c.tile_upgrades.push(first.clone());
+    }
+}
+
+/// A column of the dialog: a child window `width` wide (0: the rest of the line), as tall as what it holds. End it with
+/// `gui::end_child` whatever this returns.
+fn begin_column(id: &str, width: f32) -> bool {
+    gui::begin_child(id, gui::v2(width, 0.0), gui::CHILD_AUTO_RESIZE_Y, 0)
+}
+
+/// A short line of what the configuration launches (the summary under the sides' titles).
+fn side_summary(armies: &[Army]) -> String {
+    let units: usize = armies.iter().map(|a| a.units.len()).sum();
+    format!("{} arm{}, {units} unit{}", armies.len(), if armies.len() == 1 { "y" } else { "ies" }, if units == 1 { "" } else { "s" })
+}
+
+impl TileTool {
+    /// Opens Tile > Launch in game...: the variation's (`variation`, else the tile's) last configuration, else the preset.
+    ///
+    /// # Errors
+    ///
+    /// No tile open, or the kept configuration can't be read.
+    pub(crate) fn open_launch_dialog(&mut self, e: &mut Editor, variation: Option<&str>) -> Result<(), String> {
+        let (path, config, _) = self.launch_config(e, variation)?;
+        let d = document(e).ok_or("no tile is open")?;
+        let info = d.project().info.clone();
+        let variations = d.tile().variations().to_vec();
+        let variation = variation.filter(|v| variations.iter().any(|x| x == v)).map(str::to_owned);
+        let mut escalations = layer_escalations(d);
+        let location = info.location.replace('\\', "/").to_lowercase();
+        if let Some(files) = e.files() {
+            let shown = variation.clone().unwrap_or_else(|| info.variation.clone());
+            escalations.extend(wce_game_lists::tile_upgrades::escalations(files.as_ref(), &format!("{location}/{shown}")));
+        }
+
+        escalations.sort_by_key(|x| x.trim_start_matches("escalation").parse::<u32>().unwrap_or(u32::MAX));
+        escalations.dedup();
+        let environments = self.weather.environments();
+        let editor_environment = self.weather.choice().file.clone();
+        let winds = e
+            .renderer()
+            .map(|r| {
+                let states = r.sea_states();
+                states.into_iter().map(|w| (r.sea_surface_of(&w).unwrap_or_default(), w)).map(|(s, w)| (w, s)).collect()
+            })
+            .unwrap_or_default();
+        let map = e.tool_settings::<TileSettings>(SETTINGS_ID).launch.map;
+        self.launch.setup.dialog = Some(LaunchDialog {
+            path,
+            config,
+            variation,
+            variations,
+            map,
+            placed: false,
+            escalations,
+            environments,
+            editor_environment,
+            winds,
+            selected: BTreeSet::new(),
+            adding: None,
+            add_open: false,
+        });
+        self.launch.setup.open_next = true;
+        self.launch.setup.poll_lists(e, e.scripted_input());
+        Ok(())
+    }
+
+    /// Where the dialog's battle is: at the Map context's placement or alone.
+    fn update_launch_place(&self, e: &mut Editor, d: &mut LaunchDialog) {
+        let Some(t) = document(e) else { return };
+        let info = t.project().info.clone();
+        let location = info.location.replace('\\', "/").to_lowercase();
+        let (position, _) = self.launch_position(e.game(), &location, (info.cells_x, info.cells_y), d.map);
+        d.placed = position.is_some();
+    }
+
+    /// Launch: the configuration kept as the variation's last one, its type as the tile's (decision 12), then Launch in game with it.
+    /// `dry_run`: everything but the game. The message, or why not.
+    fn launch_from_dialog(&mut self, e: &mut Editor, dry_run: bool, ask: bool) -> Result<String, String> {
+        if let Some(d) = self.launch.setup.dialog.as_mut() {
+            settle_escalation(d);
+        }
+
+        let d = self.launch.setup.dialog.as_ref().ok_or("the Launch in game dialog is not open")?;
+        if let Some(t) = d.config.battle {
+            Self::remember_map_type(e, t.map_type());
+        }
+
+        let problems = self.launch.setup.problems(d, &e.game().launch);
+        if let Some(p) = problems.iter().find(|p| p.error) {
+            return Err(p.text.clone());
+        }
+
+        d.config.save(&d.path)?;
+        let d = self.launch.setup.dialog.take().ok_or("the Launch in game dialog is not open")?;
+        self.launch.config = Some(ConfigSource::File(d.path.clone()));
+        self.launch.variation = d.variation.clone();
+        self.launch.map = Some(d.map);
+        e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.launch.map = d.map);
+        if ask && self.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
+            return Ok("the terrain can't be compiled: the question is open".to_owned());
+        }
+
+        self.launch_in_game(e, dry_run, false, ask)
+    }
+
+    pub(crate) fn draw_launch_dialog(&mut self, e: &mut Editor) {
+        if std::mem::take(&mut self.launch.setup.open_next) {
+            gui::open_popup(TITLE);
+        }
+
+        let Some(mut d) = self.launch.setup.dialog.take() else { return };
+        self.launch.setup.poll_lists(e, false);
+        self.update_launch_place(e, &mut d);
+        let title = document(e).map(|t| {
+            let info = &t.project().info;
+            let tile = info.location.replace('\\', "/");
+            let tile = tile.rsplit('/').next().unwrap_or_default().to_owned();
+            format!("Launch in game: {tile} / {}{TITLE}", d.variation.clone().unwrap_or_else(|| info.variation.clone()))
+        });
+        let Some(title) = title else { return };
+        gui::set_next_window_size(gui::v2(1100.0, 720.0), gui::COND_APPEARING);
+        let mut open = true;
+        if !gui::begin_popup_modal(&title, Some(&mut open), gui::WINDOW_NO_SAVED_SETTINGS) {
+            return;
+        }
+
+        let mut close = !open;
+        let mut launch = false;
+        let mut reset = false;
+        let mut acts = vec![];
+        let footer = gui::frame_height_with_spacing() * 2.0 + gui::item_spacing().y * 2.0;
+        let problems = self.launch.setup.problems(&d, &e.game().launch);
+        let problems_h = problems.len().min(4) as f32 * gui::text_line_height_with_spacing();
+        if gui::begin_child("##launch_body", gui::v2(0.0, -(footer + problems_h)), 0, 0) {
+            self.draw_battle_and_weather(&mut d);
+            gui::spacing();
+            self.draw_sides(e, &mut d, &mut acts);
+        }
+
+        gui::end_child();
+
+        // The checks, live: errors first.
+        let mut sorted = problems.clone();
+        sorted.sort_by_key(|p| !p.error);
+        gui::push_text_wrap_pos(0.0);
+        for p in sorted.iter().take(4) {
+            let (icon, colour) = if p.error { (icons::CIRCLE_X, theme::error()) } else { (icons::TRIANGLE_ALERT, theme::warning()) };
+            gui::text_colored(colour, &format!("{icon}  {}", p.text));
+        }
+
+        if sorted.len() > 4 {
+            gui::same_line();
+            gui::text_disabled(&format!("(and {} more)", sorted.len() - 4));
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&sorted[4..].iter().map(|p| p.text.as_str()).collect::<Vec<_>>().join("\n"));
+            }
+        }
+
+        gui::pop_text_wrap_pos();
+        gui::separator();
+        if styled::wide_button(
+            &format!("{}  Reset to defaults", icons::UNDO_2),
+            0.0,
+            true,
+            "The preset: one army a side, led by its general; no type.",
+        ) {
+            reset = true;
+        }
+
+        let errors = problems.iter().any(|p| p.error);
+        let launch_label = format!("{}  Launch", icons::PLAY);
+        let w = gui::button_width("Cancel") + gui::button_width(&launch_label) + gui::item_spacing().x * 2.0;
+        gui::same_line_at(gui::window_width() - w - gui::style_frame_padding().x * 2.0);
+        if gui::button("Cancel")
+            || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active() && !gui::is_popup_open(ADD_TITLE)
+        {
+            close = true;
+        }
+
+        gui::same_line();
+        let tip = if errors {
+            "Fix the errors above first."
+        } else {
+            "Keeps this setup as the variation's last (Launch in game (Quick) launches it again) and starts the game in the battle."
+        };
+        if styled::primary_button(&launch_label, 0.0, !errors && self.launch.job.is_none() && self.launch.launched.is_none(), tip) {
+            launch = true;
+        }
+
+        // The keys 0 to 9 set the selected units' experience (not while typing).
+        if !gui::is_any_item_active() && !gui::is_popup_open(ADD_TITLE) && !d.selected.is_empty() {
+            for xp in 0..=MAX_EXPERIENCE {
+                if gui::is_key_pressed(gui::KEY_0 + i32::from(xp), false) {
+                    acts.push(Act::Experience(d.selected.iter().copied().collect(), xp));
+                }
+            }
+        }
+
+        // The Delete key removes the selected units (not while typing).
+        if !gui::is_any_item_active()
+            && !gui::is_popup_open(ADD_TITLE)
+            && gui::is_key_pressed(gui::KEY_DELETE, false)
+            && !d.selected.is_empty()
+        {
+            acts.push(Act::Remove(d.selected.iter().copied().collect()));
+        }
+
+        self.draw_add_units(&mut d);
+        if close || launch {
+            gui::close_current_popup();
+        }
+
+        gui::end_popup();
+        for a in acts {
+            self.launch.setup.act(&mut d, a);
+        }
+
+        if reset {
+            d.config = crate::launch_prompt::launch_preset(e);
+            d.selected.clear();
+        }
+
+        if close {
+            return;
+        }
+
+        self.launch.setup.dialog = Some(d);
+        if let Some(v) = self.launch.setup.reopen_variation.take()
+            && let Err(m) = self.open_launch_dialog(e, Some(&v))
+        {
+            e.status(&format!("launch dialog: {m}"), true);
+        }
+
+        if launch {
+            let msg = self.launch_from_dialog(e, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
+            e.status(&msg, false);
+        }
+    }
+
+    /// The battle (left) and the weather (right).
+    fn draw_battle_and_weather(&mut self, d: &mut LaunchDialog) {
+        // Child windows, not a table: a table's cell offsets `same_line_at`, which the styled rows use.
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        if !begin_column("##launch_battle", half) {
+            gui::end_child();
+            return;
+        }
+
+        gui::separator_text("Battle");
+        let c = &mut d.config;
+
+        // A combined project's variation: its own configuration (decision 7).
+        if !d.variations.is_empty() {
+            let r = styled::row("Variation", "The variation launched; each keeps its own last setup.");
+            gui::set_next_item_width(r.width);
+            let shown = d.variation.clone().unwrap_or_else(|| "(the first shown)".to_owned());
+            if gui::begin_combo("##launch_variation", &shown) {
+                for v in &d.variations {
+                    if gui::selectable(v, d.variation.as_ref() == Some(v), 0) {
+                        self.launch.setup.reopen_variation = Some(v.clone());
+                    }
+                }
+
+                gui::end_combo();
+            }
+        }
+
+        let r = styled::row("Map", "Where the battle is fought.");
+        let maps = ["Tile alone", "Map context placement"];
+        let tips = [
+            "The tile as its own custom battle map, in the editor's climate.",
+            "The tile at the Map context's placement in its campaign map (its neighbours, the map's climate); alone without one.",
+        ];
+        let current = usize::from(d.map == LaunchMap::MapContext);
+        if let Some(i) = styled::segmented_tips("launch_map", &maps, &tips, Some(current), r.width) {
+            d.map = if i == 1 { LaunchMap::MapContext } else { LaunchMap::Tile };
+        }
+
+        // The type: always the user's (decision 11).
+        let r = styled::row("Type", "The kind of battle. Export to mod pack uses it too.");
+        gui::set_next_item_width(r.width);
+        if gui::begin_combo("##launch_type", c.battle.map_or("Choose...", BattleType::label)) {
+            for t in BattleType::ALL {
+                if gui::selectable(t.label(), c.battle == Some(t), 0) {
+                    c.battle = Some(t);
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(match t {
+                        BattleType::Land => "A field battle.",
+                        BattleType::Siege => "The attackers assault the settlement's walls.",
+                        BattleType::Coastal => "A field battle on the coast, with the sea. Fought at the tile's Map context placement.",
+                    });
+                }
+            }
+
+            gui::end_combo();
+        }
+
+        if c.battle == Some(BattleType::Siege) {
+            Self::draw_walls(d);
+        }
+
+        let c = &mut d.config;
+        let r = styled::row("Duration", "How long the battle lasts.");
+        let labels: Vec<String> = DURATIONS.iter().map(|m| format!("{m} min")).collect();
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        let at = DURATIONS.iter().position(|m| m * 60 == c.duration);
+        if let Some(i) = styled::segmented("launch_duration", &refs, at, r.width) {
+            c.duration = DURATIONS[i] * 60;
+        }
+
+        styled::toggle_row(
+            "launch_skip_deployment",
+            "Skip deployment",
+            &mut c.skip_deployment,
+            "Starts the battle with the armies where they stand. Without deployment the AI attackers don't use their assault equipment.",
+        );
+        gui::new_line();
+        styled::toggle_row(
+            "launch_big_armies",
+            "Big armies",
+            &mut c.big_armies,
+            "Armies of up to 40 units instead of 20; at most 4 factions in the battle.",
+        );
+        gui::new_line();
+        gui::end_child();
+        gui::same_line();
+        if begin_column("##launch_weather", 0.0) {
+            gui::separator_text("Weather");
+            Self::draw_weather(&mut self.launch.setup.filters, d);
+        }
+
+        gui::end_child();
+    }
+
+    /// A siege's escalation level (the one `tile_upgrade` written: the tile's layer of gates and towers) and its defences. The walls
+    /// are the variation's own (user 2026-12-11): no `tile_upgrades.xml` group is offered.
+    fn draw_walls(d: &mut LaunchDialog) {
+        settle_escalation(d);
+        let c = &mut d.config;
+        let r = styled::row("Escalation", "Which of the tile's escalation layers the battle loads.");
+        if d.escalations.is_empty() {
+            gui::text_colored(theme::dim(), "The tile has no escalation layers.");
+        } else {
+            let labels: Vec<String> = d.escalations.iter().map(|k| format!("Level {}", k.trim_start_matches("escalation"))).collect();
+            let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+            let at = d.escalations.iter().position(|k| c.tile_upgrades.contains(k));
+            if let Some(i) = styled::segmented("launch_escalation", &refs, at, r.width) {
+                c.tile_upgrades = vec![d.escalations[i].clone()];
+            }
+        }
+
+        let r = styled::row("Defences", "Health of the walls and the buildings (100 %: intact), boiling oil on the gates.");
+        let third = (r.width - gui::item_spacing().x * 2.0) / 3.0;
+        let mut walls = c.defences.wall_health * 100.0;
+        gui::set_next_item_width(third);
+        if gui::slider_float("##launch_wall_health", &mut walls, 0.0, 100.0, "Walls %.0f %%") {
+            c.defences.wall_health = (walls / 100.0).clamp(0.0, 1.0);
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Below 100 % the walls have holes, and the AI attackers don't use their assault equipment.");
+        }
+
+        gui::same_line();
+        let mut buildings = c.defences.building_health * 100.0;
+        gui::set_next_item_width(third);
+        if gui::slider_float("##launch_building_health", &mut buildings, 0.0, 100.0, "Buildings %.0f %%") {
+            c.defences.building_health = (buildings / 100.0).clamp(0.0, 1.0);
+        }
+
+        gui::same_line();
+        let mut oil = c.defences.boiling_oil;
+        if styled::toggle_chip("launch_oil", "Boiling oil", oil, third, "The gates pour boiling oil on the attackers.") {
+            oil = !oil;
+            c.defences.boiling_oil = oil;
+        }
+    }
+
+    /// The weather's overrides: each the editor's unless chosen.
+    fn draw_weather(filters: &mut Filters, d: &mut LaunchDialog) {
+        let w = &mut d.config.weather;
+        let editor = |what: &str| format!("Editor's ({what})");
+        let r = styled::row("Environment", "The battle's .environment file; the editor's: the one the tile is lit with.");
+        gui::set_next_item_width(r.width - gui::frame_height() - gui::item_spacing().x);
+        let shown = if w.environment.is_empty() {
+            editor(d.editor_environment.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("the game's"))
+        } else {
+            w.environment.clone()
+        };
+        if let Some(p) = search_combo(
+            "##launch_environment",
+            "The battle's .environment file.",
+            filters.get_mut("launch_environment"),
+            &shown,
+            &d.environments,
+        ) {
+            w.environment = p;
+        }
+
+        gui::same_line();
+        if gui::reset_button("launch_environment", w.environment.is_empty(), "Back to the editor's weather.") {
+            w.environment.clear();
+        }
+
+        let choice = |id: &str, label: &str, tip: &str, value: &mut String, options: &[(&str, &str)]| {
+            let r = styled::row(label, tip);
+            let mut names = vec!["Editor's"];
+            names.extend(options.iter().map(|o| o.1));
+            let at = if value.is_empty() { Some(0) } else { options.iter().position(|o| o.0 == value.as_str()).map(|i| i + 1) };
+            if let Some(i) = styled::segmented(id, &names, at, r.width) {
+                *value = if i == 0 { String::new() } else { options[i - 1].0.to_owned() };
+            }
+        };
+        choice("launch_time", "Time of day", "Day or night; the editor's: its weather list's filter.", &mut w.time_of_day, &TIMES);
+        choice(
+            "launch_precipitation",
+            "Rain or snow",
+            "The precipitation; the editor's: its weather list's filter.",
+            &mut w.precipitation,
+            &PRECIPITATIONS,
+        );
+        choice("launch_season", "Season", "The season; the editor's: its terrain look's.", &mut w.season, &SEASONS);
+
+        let r = styled::row("Wind", "The battle's wind: the sea's surface (a coast's waves).");
+        gui::set_next_item_width(r.width);
+        let shown = if w.sea_surface.is_empty() {
+            "Editor's".to_owned()
+        } else {
+            d.winds.iter().find(|(_, s)| *s == w.sea_surface).map_or_else(|| w.sea_surface.clone(), |(k, _)| k.clone())
+        };
+        if gui::begin_combo("##launch_wind", &shown) {
+            if gui::selectable("Editor's", w.sea_surface.is_empty(), 0) {
+                w.sea_surface.clear();
+            }
+
+            for (wind, surface) in &d.winds {
+                if !surface.is_empty() && gui::selectable(wind, *surface == w.sea_surface, 0) {
+                    w.sea_surface = surface.clone();
+                }
+            }
+
+            gui::end_combo();
+        }
+    }
+
+    /// Both sides, side by side: their armies as cards.
+    fn draw_sides(&mut self, e: &mut Editor, d: &mut LaunchDialog, acts: &mut Vec<Act>) {
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        for side in Side::BOTH {
+            if side == Side::Defenders {
+                gui::same_line();
+            }
+
+            let open = begin_column(&format!("##launch_{}", side.label()), if side == Side::Attackers { half } else { 0.0 });
+            if !open {
+                gui::end_child();
+                continue;
+            }
+
+            gui::push_id(side.label());
+            let armies = side.armies(&d.config).clone();
+            gui::separator_text(&format!("{}  ({})", side.label(), side_summary(&armies)));
+            if side == Side::Defenders {
+                gui::text_colored(theme::dim(), "Alliance 0: the player's side.");
+            }
+
+            for i in 0..armies.len() {
+                gui::push_id_int(i as i32);
+                self.draw_army(e, d, side, i, acts);
+                gui::pop_id();
+            }
+
+            let full = armies.len() >= MAX_ARMIES;
+            let tip = if full { "A side has at most four armies." } else { "Another army on this side, led by its faction's general." };
+            if styled::wide_button(&format!("{}  Add army", icons::PLUS), 0.0, !full, tip) {
+                acts.push(Act::AddArmy(side));
+            }
+
+            gui::pop_id();
+            gui::end_child();
+        }
+    }
+
+    /// An army: its faction, count and menu, its units as cards, then [+].
+    fn draw_army(&mut self, e: &mut Editor, d: &LaunchDialog, side: Side, i: usize, acts: &mut Vec<Act>) {
+        let Some(a) = side.armies(&d.config).get(i) else { return };
+        let siege = d.config.battle == Some(BattleType::Siege);
+        let ui = &mut self.launch.setup;
+        let lists = ui.lists.clone();
+        let loaded = ui.loaded();
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
+        let open = gui::begin_child("##army", gui::v2(0.0, 0.0), gui::CHILD_AUTO_RESIZE_Y, 0);
+        gui::pop_style_color(1);
+        if !open {
+            gui::end_child();
+            return;
+        }
+
+        // The header: the faction, the count, the menu.
+        gui::align_text_to_frame_padding();
+        gui::text(icons::FLAG);
+        gui::same_line();
+        let cap = d.config.unit_cap();
+        let count = format!("{}/{cap}", a.units.len());
+        let right = gui::calc_text_width(&count) + gui::button_width("...") + gui::item_spacing().x * 3.0;
+        let width = (gui::content_region_avail().x - right).max(80.0);
+        let shown = if a.faction.is_empty() { "Choose a faction...".to_owned() } else { lists.faction_name(&a.faction) };
+        if let Some(f) = item_picker(&mut ui.filters, &format!("launch_faction_{side:?}_{i}"), &shown, &lists.factions, width) {
+            acts.push(Act::Faction(side, i, f));
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip(&format!("The army's faction ({}). Changing it swaps the army's general for the new faction's.", a.faction));
+        }
+
+        gui::same_line();
+        let over = a.units.len() > cap;
+        gui::text_colored(if over { theme::warning() } else { theme::dim() }, &count);
+        gui::same_line();
+        if gui::small_button("...##armymenu") {
+            gui::open_popup("##army_menu");
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The army's menu.");
+        }
+
+        if gui::begin_popup("##army_menu") {
+            if gui::begin_menu("Set experience for all") {
+                for xp in 0..=MAX_EXPERIENCE {
+                    if gui::menu_item(&xp.to_string(), None, false, true) {
+                        acts.push(Act::ArmyExperience(side, i, xp));
+                    }
+                }
+
+                gui::end_menu();
+            }
+
+            if gui::menu_item("Clear", None, false, !a.units.is_empty()) {
+                acts.push(Act::ClearArmy(side, i));
+            }
+
+            let last = side.armies(&d.config).len() <= 1;
+            if gui::menu_item(&format!("{}  Remove army", icons::TRASH_2), None, false, !last) {
+                acts.push(Act::RemoveArmy(side, i));
+            }
+
+            gui::end_popup();
+        }
+
+        // The cards, wrapped, then [+].
+        let spacing = gui::item_spacing().x;
+        let across = (((gui::content_region_avail().x + spacing) / (CARD_W + spacing)) as usize).max(1);
+        let images = &mut e.images;
+        for (u, unit) in a.units.iter().enumerate() {
+            if u % across != 0 {
+                gui::same_line();
+            }
+
+            let id = (side, i, u);
+            let at = gui::cursor_screen_pos();
+            let clicked = gui::invisible_button(&format!("##card{u}"), gui::v2(CARD_W, CARD_H), 0);
+            let hovered = gui::is_item_hovered();
+            if clicked {
+                let io = gui::io();
+                acts.push(Act::Select(id, io.KeyCtrl || io.KeyShift));
+            }
+
+            let known = !loaded || ui.unit_keys.contains(&unit.key);
+            if hovered {
+                let caste = lists.caste.get(&unit.key).cloned().unwrap_or_default();
+                let men = lists.men.get(&unit.key).map(|m| format!(", {m} men")).unwrap_or_default();
+                let missing = if known { "" } else { "\nNot in the loaded packs." };
+                gui::set_tooltip(&format!(
+                    "{}\n{}\n{caste}{men}, experience {}{missing}\nClick: select (Ctrl: several); Delete: remove; right-click: more.",
+                    lists.unit_name(&unit.key),
+                    unit.key,
+                    unit.experience
+                ));
+            }
+
+            if gui::begin_popup_context_item(&format!("##cardmenu{u}")) {
+                let targets: Vec<CardId> = if d.selected.contains(&id) { d.selected.iter().copied().collect() } else { vec![id] };
+                if gui::begin_menu("Experience") {
+                    for xp in 0..=MAX_EXPERIENCE {
+                        if gui::menu_item(&xp.to_string(), None, unit.experience == xp, true) {
+                            acts.push(Act::Experience(targets.clone(), xp));
+                        }
+                    }
+
+                    gui::end_menu();
+                }
+
+                if gui::menu_item(&format!("{}  Duplicate", icons::COPY), None, false, true) {
+                    acts.push(Act::Duplicate(targets.clone()));
+                }
+
+                if gui::menu_item(&format!("{}  Remove", icons::TRASH_2), Some("Delete"), false, true) {
+                    acts.push(Act::Remove(targets));
+                }
+
+                gui::end_popup();
+            }
+
+            let dl = gui::window_draw_list();
+            let hi = gui::v2(at.x + CARD_W, at.y + CARD_H);
+            let pic = lists.card(&unit.key, &a.faction).and_then(|c| ui.cards.as_mut()?.get(images, &c));
+            match pic {
+                Some(img) if img.w > 0 && img.h > 0 => {
+                    let k = (CARD_W / img.w as f32).min(CARD_H / img.h as f32);
+                    let (w, h) = (img.w as f32 * k, img.h as f32 * k);
+                    let o = gui::v2(at.x + (CARD_W - w) * 0.5, at.y + (CARD_H - h) * 0.5);
+                    dl.image(img.id, o, gui::v2(o.x + w, o.y + h), gui::v2(0.0, 0.0), gui::v2(1.0, 1.0), gui::col32(255, 255, 255, 255));
+                }
+                _ => {
+                    dl.rect_filled(at, hi, theme::u32(styled::frame_bg()), styled::ROUNDING);
+                    styled::centred_text(dl, at, hi, theme::dim(), icons::USERS);
+                }
+            }
+
+            // The experience in a corner, the frame: red for a key the packs lack, the accent when selected.
+            if unit.experience > 0 {
+                let label = unit.experience.to_string();
+                let s = gui::text_line_height();
+                let (b0, b1) = (gui::v2(hi.x - s - 2.0, at.y + 2.0), gui::v2(hi.x - 2.0, at.y + 2.0 + s));
+                dl.rect_filled(b0, b1, theme::u32(theme::pill_background()), styled::ROUNDING);
+                styled::centred_text(dl, b0, b1, styled::accent(), &label);
+            }
+
+            let (frame, thick) = if !known {
+                (theme::error(), 2.0)
+            } else if d.selected.contains(&id) {
+                (styled::accent(), 2.5)
+            } else if hovered {
+                (theme::text(), 1.5)
+            } else {
+                (theme::mix(styled::frame_bg(), theme::text(), 0.2), 1.0)
+            };
+            dl.rect(at, hi, theme::u32(frame), styled::ROUNDING, thick);
+        }
+
+        if !a.units.is_empty() && a.units.len() % across != 0 {
+            gui::same_line();
+        }
+
+        let add = format!("{}##addunits", icons::PLUS);
+        gui::begin_disabled(a.faction.is_empty() && !loaded);
+        if gui::button_sized(&add, gui::v2(CARD_W, CARD_H)) {
+            acts.push(Act::OpenAdd(side, i));
+        }
+
+        gui::end_disabled();
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip("Add units to this army.");
+        }
+
+        // The experience of the units selected in this army (also the keys 0 to 9, or a card's right-click menu).
+        let mine: Vec<CardId> = d.selected.iter().copied().filter(|&(s, n, _)| s == side && n == i).collect();
+        if !mine.is_empty() {
+            let r = styled::row("Experience", "The experience of the selected units. The keys 0 to 9 set it too.");
+            let xps: Vec<String> = (0..=MAX_EXPERIENCE).map(|x| x.to_string()).collect();
+            let refs: Vec<&str> = xps.iter().map(String::as_str).collect();
+            let levels: BTreeSet<u8> = mine.iter().filter_map(|&(_, _, u)| a.units.get(u)).map(|u| u.experience).collect();
+            let at = (levels.len() == 1).then(|| levels.first().map(|&x| usize::from(x))).flatten();
+            if let Some(x) = styled::segmented("launch_selected_xp", &refs, at, r.width.min(360.0)) {
+                acts.push(Act::Experience(mine.clone(), x as u8));
+            }
+
+            gui::same_line();
+            gui::text_colored(theme::dim(), &format!("{} selected", mine.len()));
+        }
+
+        // A siege's extras (phase 4 edits them): shown when the army has them.
+        if siege && !a.assault_equipment.is_empty() {
+            let list: Vec<String> = a.assault_equipment.iter().map(|q| format!("{} x{}", lists.equipment_name(&q.key), q.count)).collect();
+            gui::text_colored(theme::dim(), &format!("Assault equipment: {}", list.join(", ")));
+        }
+
+        if siege && !a.wall_artillery.is_empty() {
+            let list: Vec<String> = a.wall_artillery.iter().map(|u| lists.unit_name(&u.key)).collect();
+            gui::text_colored(theme::dim(), &format!("Wall artillery: {}", list.join(", ")));
+        }
+
+        gui::end_child();
+    }
+
+    /// The Add units window (mockup 2): the units with counts, the experience they get.
+    fn draw_add_units(&mut self, d: &mut LaunchDialog) {
+        if std::mem::take(&mut d.add_open) {
+            gui::open_popup(ADD_TITLE);
+        }
+
+        let Some(mut add) = d.adding.take() else { return };
+        let ui = &mut self.launch.setup;
+        let lists = ui.lists.clone();
+        let Some(army) = add.side.armies(&d.config).get(add.army).cloned() else { return };
+        let faction = lists.faction_name(&army.faction);
+        gui::set_next_window_size(gui::v2(820.0, 560.0), gui::COND_APPEARING);
+        let mut open = true;
+        if !gui::begin_popup_modal(&format!("Add units to {faction}{ADD_TITLE}"), Some(&mut open), gui::WINDOW_NO_SAVED_SETTINGS) {
+            return;
+        }
+
+        gui::set_next_item_width(260.0);
+        if gui::is_window_appearing() {
+            gui::set_keyboard_focus_here(0);
+        }
+
+        gui::input_text("##launch_add_filter", Some(&format!("{}  search: name or key", icons::SEARCH)), &mut add.filter, 128, 0);
+        gui::same_line();
+        let own = lists.units_of_faction.get(&army.faction);
+        let labels = [format!("{faction} only"), "All factions".to_owned()];
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        if let Some(i) = styled::segmented("launch_add_own", &refs, Some(usize::from(!add.own_only)), 320.0) {
+            add.own_only = i == 0;
+        }
+
+        let words: Vec<String> = add.filter.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let rows: Vec<&wce_game_lists::Item> = lists
+            .units
+            .iter()
+            .filter(|u| !lists.naval.contains(&u.key))
+            .filter(|u| !add.own_only || own.is_some_and(|o| o.contains(&u.key)))
+            .filter(|u| matches(&format!("{} {}", u.name, u.key), &words))
+            .collect();
+        let list_h = -(gui::frame_height_with_spacing() * 2.0 + gui::item_spacing().y * 2.0);
+        let flags = gui::TABLE_ROW_BG | gui::TABLE_SCROLL_Y | gui::TABLE_BORDERS_INNER_V;
+        if gui::begin_table("##launch_add_units", 4, flags, gui::v2(0.0, list_h)) {
+            gui::table_setup_scroll_freeze(0, 1);
+            gui::table_setup_column("Unit", gui::COLUMN_WIDTH_STRETCH, 2.0);
+            gui::table_setup_column("Key", gui::COLUMN_WIDTH_STRETCH, 2.0);
+            gui::table_setup_column("Class", gui::COLUMN_WIDTH_STRETCH, 1.0);
+            gui::table_setup_column("Count", gui::COLUMN_WIDTH_FIXED, 110.0);
+            gui::table_headers_row();
+            gui::clipped(rows.len(), |k| {
+                let u = rows[k];
+                gui::table_next_row();
+                gui::table_next_column();
+                gui::align_text_to_frame_padding();
+                gui::text(&u.name);
+                gui::table_next_column();
+                gui::text_colored(theme::dim(), &u.key);
+                gui::table_next_column();
+                gui::text_colored(theme::dim(), lists.caste.get(&u.key).map_or("", String::as_str));
+                gui::table_next_column();
+                gui::push_id_int(k as i32);
+                let n = add.counts.get(&u.key).copied().unwrap_or(0);
+                if styled::icon_button_enabled(icons::MINUS, "less", n > 0, "One fewer.") {
+                    if n <= 1 {
+                        add.counts.remove(&u.key);
+                    } else {
+                        add.counts.insert(u.key.clone(), n - 1);
+                    }
+                }
+
+                gui::same_line();
+                gui::text(&format!("{n:>2}"));
+                gui::same_line();
+                if styled::icon_button(icons::PLUS, "more", "One more.") {
+                    add.counts.insert(u.key.clone(), n + 1);
+                }
+
+                gui::pop_id();
+            });
+            gui::end_table();
+        }
+
+        if lists.units.is_empty() {
+            gui::text_disabled("Reading the game's units...");
+        } else if rows.is_empty() && add.own_only {
+            gui::text_disabled("None of this faction's units matches: try All factions.");
+        }
+
+        let r = styled::row("Experience", "The experience of the units added.");
+        let xps: Vec<String> = (0..=MAX_EXPERIENCE).map(|x| x.to_string()).collect();
+        let refs: Vec<&str> = xps.iter().map(String::as_str).collect();
+        if let Some(i) = styled::segmented("launch_add_xp", &refs, Some(usize::from(add.experience)), r.width.min(360.0)) {
+            add.experience = i as u8;
+        }
+
+        let adding: u32 = add.counts.values().sum();
+        let total = army.units.len() + adding as usize;
+        gui::same_line();
+        gui::text_colored(
+            if total > d.config.unit_cap() { theme::warning() } else { theme::dim() },
+            &format!("Army: {} + {adding} = {total} / {}", army.units.len(), d.config.unit_cap()),
+        );
+        gui::separator();
+        let mut close = !open;
+        let label = format!("{}  Add {adding} unit{}", icons::PLUS, if adding == 1 { "" } else { "s" });
+        let w = gui::button_width("Cancel") + gui::button_width(&label) + gui::item_spacing().x * 2.0;
+        gui::same_line_at(gui::window_width() - w - gui::style_frame_padding().x * 2.0);
+        if gui::button("Cancel##launch_add") || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active() {
+            close = true;
+        }
+
+        gui::same_line();
+        if styled::primary_button(&label, 0.0, adding > 0, "Adds the units at the end of the army.") {
+            if let Some(a) = add.side.armies_mut(&mut d.config).get_mut(add.army) {
+                for (key, n) in &add.counts {
+                    for _ in 0..*n {
+                        a.units.push(Unit { key: key.clone(), experience: add.experience });
+                    }
+                }
+            }
+
+            close = true;
+        }
+
+        if close {
+            gui::close_current_popup();
+        } else {
+            d.adding = Some(add);
+        }
+
+        gui::end_popup();
+    }
+
+    /// The `launch_dialog` command: opens, edits, shows, checks, launches or closes the dialog, as its clicks do.
+    pub(crate) fn launch_dialog_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
+        let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or_default();
+        let num = |i: usize| arg(i).parse::<usize>().map_err(|_| format!("{}: a number", arg(i)));
+        if arg(0) == "open" {
+            let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
+            self.open_launch_dialog(e, variation.as_deref())?;
+            return Ok("Launch in game's dialog is open".to_owned());
+        }
+
+        self.launch.setup.poll_lists(e, true);
+        if self.launch.setup.dialog.is_none() {
+            return Err("the Launch in game dialog is not open (launch_dialog open)".to_owned());
+        }
+
+        if let Some(mut d) = self.launch.setup.dialog.take() {
+            self.update_launch_place(e, &mut d);
+            self.launch.setup.dialog = Some(d);
+        }
+
+        let ui = &mut self.launch.setup;
+        let Some(mut d) = ui.dialog.take() else { return Err("the Launch in game dialog is not open".to_owned()) };
+        settle_escalation(&mut d);
+        let r = (|| -> Result<String, String> {
+            let c = &mut d.config;
+            match arg(0) {
+                "show" => c.to_toml(),
+                "problems" => {
+                    let p = ui.problems(&d, &e.game().launch);
+                    Ok(if p.is_empty() {
+                        "no problems".to_owned()
+                    } else {
+                        p.iter()
+                            .map(|p| format!("{}: {}", if p.error { "error" } else { "warning" }, p.text))
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    })
+                }
+                "type" => {
+                    c.battle = Some(match arg(1) {
+                        "land" => BattleType::Land,
+                        "siege" => BattleType::Siege,
+                        "coastal" => BattleType::Coastal,
+                        t => return Err(format!("type {t}: land, siege or coastal")),
+                    });
+                    Ok(format!("type {}", arg(1)))
+                }
+                "map" => {
+                    d.map = match arg(1) {
+                        "tile" => LaunchMap::Tile,
+                        "context" => LaunchMap::MapContext,
+                        m => return Err(format!("map {m}: tile or context")),
+                    };
+                    Ok(format!("map {}", arg(1)))
+                }
+                "escalation" => {
+                    let key = format!("escalation{}", arg(1).trim_start_matches("escalation"));
+                    if !d.escalations.contains(&key) {
+                        return Err(format!("escalation {}: the tile has {}", arg(1), d.escalations.join(", ")));
+                    }
+
+                    c.tile_upgrades = vec![key.clone()];
+                    Ok(key)
+                }
+                "defences" => {
+                    let pct = |i: usize| {
+                        arg(i).parse::<f32>().map(|v| (v / 100.0).clamp(0.0, 1.0)).map_err(|_| "defences <walls %> <buildings %> [oil]")
+                    };
+                    c.defences.wall_health = pct(1)?;
+                    c.defences.building_health = pct(2)?;
+                    c.defences.boiling_oil = arg(3) == "oil";
+                    Ok("defences set".to_owned())
+                }
+                "duration" => {
+                    c.duration = u32::try_from(num(1)?).map_err(|e| e.to_string())? * 60;
+                    Ok(format!("duration {} min", c.duration / 60))
+                }
+                "big_armies" => {
+                    c.big_armies = arg(1) == "on";
+                    Ok(format!("big armies {}: {} units an army", if c.big_armies { "on" } else { "off" }, c.unit_cap()))
+                }
+                "skip_deployment" => {
+                    c.skip_deployment = arg(1) == "on";
+                    Ok(format!("skip deployment {}", if c.skip_deployment { "on" } else { "off" }))
+                }
+                "weather" => {
+                    let v = if arg(2) == "editor" { String::new() } else { arg(2).to_owned() };
+                    let w = &mut c.weather;
+                    match arg(1) {
+                        "environment" => w.environment = v,
+                        "time" => w.time_of_day = v,
+                        "precipitation" => w.precipitation = v,
+                        "season" => w.season = v,
+                        "wind" => {
+                            w.sea_surface = if v.is_empty() {
+                                v
+                            } else {
+                                d.winds.iter().find(|(k, _)| *k == v).map(|(_, s)| s.clone()).ok_or(format!("no wind {v}"))?
+                            }
+                        }
+                        x => return Err(format!("weather {x}: environment, time, precipitation, season or wind")),
+                    }
+
+                    Ok(format!("weather {} {}", arg(1), arg(2)))
+                }
+                "army" => {
+                    let side = Side::parse(arg(2))?;
+                    let act = match arg(1) {
+                        "add" => {
+                            if side.armies(c).len() >= MAX_ARMIES {
+                                return Err(format!("the {} have {MAX_ARMIES} armies already", arg(2)));
+                            }
+
+                            let army = ui.new_army(c, side, a.get(3).map(String::as_str));
+                            side.armies_mut(c).push(army);
+                            return Ok(format!("{} armies", side.armies(c).len()));
+                        }
+                        "remove" => Act::RemoveArmy(side, num(3)?),
+                        "clear" => Act::ClearArmy(side, num(3)?),
+                        "faction" => Act::Faction(side, num(3)?, arg(4).to_owned()),
+                        "experience" => Act::ArmyExperience(side, num(3)?, num(4)? as u8),
+                        x => return Err(format!("army {x}: add, remove, clear, faction or experience")),
+                    };
+                    ui.act(&mut d, act);
+                    Ok(format!("{} armies", side.armies(&d.config).len()))
+                }
+                "unit" => {
+                    let (side, army) = (Side::parse(arg(2))?, num(3)?);
+                    let Some(units) = side.armies(c).get(army).map(|a| a.units.len()) else { return Err(format!("no army {army}")) };
+                    let act = match arg(1) {
+                        "add" => {
+                            let xp = a.get(5).and_then(|x| x.parse::<u8>().ok()).unwrap_or(0).min(MAX_EXPERIENCE);
+                            let n = a.get(6).and_then(|x| x.parse::<usize>().ok()).unwrap_or(1);
+                            let key = arg(4);
+                            if key.is_empty() {
+                                return Err("unit add <side> <army> <key> [experience] [count]".to_owned());
+                            }
+
+                            if let Some(a) = side.armies_mut(c).get_mut(army) {
+                                a.units.extend(std::iter::repeat_n(Unit { key: key.to_owned(), experience: xp }, n));
+                            }
+
+                            return Ok(format!("{} units", units + n));
+                        }
+                        "remove" => Act::Remove(vec![(side, army, num(4)?)]),
+                        "duplicate" => Act::Duplicate(vec![(side, army, num(4)?)]),
+                        "experience" => Act::Experience(vec![(side, army, num(4)?)], num(5)? as u8),
+                        x => return Err(format!("unit {x}: add, remove, duplicate or experience")),
+                    };
+                    ui.act(&mut d, act);
+                    Ok(format!("{} units", side.armies(&d.config).get(army).map_or(0, |a| a.units.len())))
+                }
+                "add_window" => {
+                    let (side, army) = (Side::parse(arg(1))?, num(2)?);
+                    if side.armies(c).get(army).is_none() {
+                        return Err(format!("no army {army}"));
+                    }
+
+                    ui.act(&mut d, Act::OpenAdd(side, army));
+                    Ok("the Add units window is open".to_owned())
+                }
+                "reset" => {
+                    *c = crate::launch_prompt::launch_preset(e);
+                    Ok("the preset".to_owned())
+                }
+                x => Err(format!(
+                    "launch_dialog {x}: open|show|problems|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|add_window|reset|launch|close"
+                )),
+            }
+        })();
+
+        match arg(0) {
+            "close" => Ok("closed".to_owned()),
+            "launch" => {
+                ui.dialog = Some(d);
+                let dry = a.iter().any(|x| x == "--dry-run");
+                self.launch_from_dialog(e, dry, false)
+            }
+            _ => {
+                ui.dialog = Some(d);
+                r
+            }
+        }
+    }
+}
