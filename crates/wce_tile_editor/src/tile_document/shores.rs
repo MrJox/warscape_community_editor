@@ -218,8 +218,11 @@ impl Tile {
             let biome = self.shore_biome_of(w.elem);
             w.keys = biome.layers.iter().map(|l| wce_tile::layers::Keys::of_props(&l.keys, &self.biome_sets)).collect();
             w.layers = biome.layers;
+            // The buildings' sizes need the game's building scale (the non-vanilla features); without, all at the model's.
             if self.building_scale {
                 w.sizes = biome.feature_sizes;
+            } else {
+                wce_tile::shores::at_model_size(&mut w.layers);
             }
         }
 
@@ -466,7 +469,6 @@ impl Tile {
         let keep_off = self.keep_off_with(false);
         // What they are made of: the tables' (`tables/<game>/shores.toml`).
         let keys = wce_tile::shores::keys().clone();
-        let building_scale = self.building_scale;
         super::jobs::Job::spawn("shores", move || {
             wce_foundation::wce_prof!("tile.shores");
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
@@ -516,9 +518,8 @@ impl Tile {
                 ] {
                     for p in list {
                         let at = Double3::new(f64::from(p.x) * unit, f64::from(p.y) * unit, f64::from(p.z) * unit);
-                        // A building at its size with the game's building scale (docs/plans/building_scale.md), else at the model's.
-                        let scale = if kind == "BUILDING_INSTANCE" && !building_scale { 1.0 } else { p.scale };
-                        let Some(mut text) = item_text(kind, &p.key, at, scale, p.yaw, unit) else { continue };
+                        // A building's size: 1 without the game's building scale (`shore_waters` gave its layers and features that).
+                        let Some(mut text) = item_text(kind, &p.key, at, p.scale, p.yaw, unit) else { continue };
                         // A lily and a splash float: at the water's height, not on the bed.
                         if kind == "VFXInstance" || keys.lilies.contains(&p.key) {
                             text = super::draft::with_root_attr(&text, "surface_mode", "MSM_FREEFORM");

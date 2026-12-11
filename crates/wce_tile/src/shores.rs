@@ -1233,12 +1233,14 @@ pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> Vec<Layer> {
     };
     let stones = Grid {
         clump: Some(Clump { salt: 0x1234_5678, size: STONE_RUN, base: 0.85, factor: 0.7, soft: 0.0, ford: None }),
+        size: Size { base: 0.8, spread: 0.5, num: Num::F },
         stand: Stand::Ground(0.05),
         off_ford_banks: true,
         ..grid(Draw::High, 2.0, Span::closed(-6.0, WATERLINE), Span::closed(-WATERLINE_HEIGHT, WATERLINE_HEIGHT), Span::ANY)
     };
     let bank_stones = Grid {
         by_amount: true,
+        size: Size { base: 0.8, spread: 0.6, num: Num::F },
         stand: Stand::Ground(0.1),
         off_ford_banks: true,
         ..grid(Draw::High, 0.02, Span::over(WATERLINE, Some(reach)), Span::ANY, Span::at_most(1.5))
@@ -1264,12 +1266,12 @@ pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> Vec<Layer> {
         [1, 2],
         Chance { noise: Some((0x2c1b_3c6d, 40.0, Span::over(0.62, None))), ..chance(Num::B, Draw::Low, 0.035) },
         from_edge(2.0, 2.0, Num::C),
-        Shape::Single { size: Size::ONE, sink: 0.6, turn: None },
+        Shape::Single { size: Size { base: 0.85, spread: 0.4, num: Num::F }, sink: 0.6, turn: None },
         Pick::Stride(Num::C, 31.0),
     );
     let mounds = Edge {
         chance: Chance { noise: Some((0x2c1b_3c6d, 40.0, Span::under(0.3))), ..chance(Num::B, Draw::High, 0.02) },
-        shape: Shape::Single { size: Size::ONE, sink: 1.2, turn: None },
+        shape: Shape::Single { size: Size { base: 0.8, spread: 0.5, num: Num::F }, sink: 1.2, turn: None },
         ..rocks.clone()
     };
 
@@ -1855,7 +1857,7 @@ impl Features for WaterFeatures<'_> {
 
 /// The shore of a water: its shore layers ([`shore_layers`]) over a half-metre grid round it and along a river's banks, each place by the
 /// ground there and its distance from the water's edge, off the places `blocked` says, then the river's own things (fords, cliff banks,
-/// rapids). `height`: the ground's.
+/// rapids). `height`: the ground's. Its buildings are at the model's size ([`at_model_size`]).
 pub fn place(
     water: &Water,
     s: &ShoreSettings,
@@ -1864,9 +1866,22 @@ pub fn place(
     blocked: &dyn Fn(f32, f32) -> bool,
     seed: u64,
 ) -> Shore {
-    let layers = shore_layers(keys, s);
+    let mut layers = shore_layers(keys, s);
+    at_model_size(&mut layers);
     let layer_keys = layers.iter().map(|l| Keys::of_props(&l.keys, &[])).collect::<Vec<_>>();
     place_layers(water, s, keys, &FeatureSizes::default(), &layers, &layer_keys, height, blocked, seed)
+}
+
+/// Layers with their buildings at the model's size (`1 1`), as the game draws them without twdll's building scale
+/// (docs/plans/building_scale.md): a building layer's sizes are for the game's non-vanilla features only.
+pub fn at_model_size(layers: &mut [Layer]) {
+    for l in layers.iter_mut().filter(|l| l.kind == Kind::Building) {
+        match &mut l.place {
+            Place::Grid(g) => g.size = Size::ONE,
+            Place::Edge(Edge { shape: Shape::Single { size, .. }, .. }) => *size = Size::ONE,
+            Place::Edge(_) => {}
+        }
+    }
 }
 
 /// [`place`] with the shore's layers given (a shore biome's) and their keys (`layer_keys`, resolved: [`Keys::of_props`]); `keys`: the
@@ -2166,6 +2181,43 @@ mod tests {
         // Some alone, some in clumps.
         let near = |a: &Placed| shore.rapids.iter().filter(|b| (a.x - b.x).hypot(a.z - b.z) < 12.0).count();
         assert!(shore.rapids.iter().any(|a| near(a) == 1) && shore.rapids.iter().any(|a| near(a) >= 3));
+    }
+
+    #[test]
+    fn the_shores_buildings_have_sizes_that_go_to_1_at_the_models_size_in_the_same_places() {
+        let w = Water::River {
+            line: vec![[0.0, 100.0], [600.0, 100.0]],
+            water: vec![0.0, 0.0],
+            half: vec![20.0, 20.0],
+            fords: vec![],
+            cliffs: vec![],
+            stretches: vec![],
+        };
+        let keys = ShoreKeys::default();
+        let s = ShoreSettings::of(0.5, 0.85);
+        let g = |_: f32, z: f32| ((z - 100.0).abs() - 20.0) * 0.3;
+        let sized_layers = shore_layers(&keys, &s);
+        let lay = |layers: &[Layer]| {
+            let lk = layers.iter().map(|l| Keys::of_props(&l.keys, &[])).collect::<Vec<_>>();
+            place_layers(&w, &s, &keys, &FeatureSizes::default(), layers, &lk, &g, &|_, _| false, 3)
+        };
+        let sized = lay(&sized_layers);
+        let mut plain_layers = sized_layers.clone();
+        at_model_size(&mut plain_layers);
+        let plain = lay(&plain_layers);
+        assert_eq!(plain, place(&w, &s, &keys, &g, &|_, _| false, 3), "the vanilla shore");
+
+        let buildings = |sh: &Shore| sh.stones.iter().chain(&sh.bank_pieces).cloned().collect::<Vec<_>>();
+        let (a, b) = (buildings(&plain), buildings(&sized));
+        assert!(!a.is_empty() && a.iter().all(|p| p.scale == 1.0));
+        assert!(b.iter().filter(|p| p.scale != 1.0).count() > b.len() / 2, "most sized");
+        assert!(b.iter().all(|p| (0.8..=1.4).contains(&p.scale)));
+        assert_eq!(a.len(), b.len());
+        assert!(
+            a.iter().zip(&b).all(|(a, b)| (a.key.as_str(), a.x, a.y, a.z, a.yaw) == (b.key.as_str(), b.x, b.y, b.z, b.yaw)),
+            "same places"
+        );
+        assert_eq!(plain.reeds, sized.reeds, "the plants as they were");
     }
 
     #[test]
