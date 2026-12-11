@@ -10,8 +10,8 @@ docs/tools/tile/saving_and_launch.md, "Launch in game".
 
 Branch `launch-rework`, not committed. Phase 0: `tile_launch_game --xml <file> [--xml-only]` and `--type` are built; the map type is
 the user's choice, shared with To mod pack (decisions 11, 12). Gates run in game (re/battle_xml.md): G0, G0d, G1, G4b, G5e, G6 and G9
-pass; G7 (three alliances) fails; G3a (gondorianfieldcity) crashes as the AI moves, parked. What they settled: "What the gates settled"
-below. **Next:** G3 on another settlement map exported as `siege` (the user's choice of tile), then G2 and G8; then phase 1.
+pass; G7 (three alliances) fails; G3a (gondorianfieldcity) crashes as the AI moves, parked; G3 on `western_city_a/small` loads with
+its gates once an escalation is named (G3x). What they settled: "What the gates settled" below. G2 and G8 pass. **Next:** phase 1, when the user says so.
 
 ## Why earlier attempts failed
 
@@ -95,13 +95,13 @@ docs/re/battle_xml.md (what loads, what crashes and where, with the XML that did
 | --- | --- | --- | --- |
 | G0 | The Siege of Londinium XML, unchanged, through `game_startup_mode battle` | loads and plays a siege | passed (also with deployment, G0d) |
 | G1 | G0 with the armies replaced (our factions and units, 2 armies a side) | plays | passed |
-| G2 | G0 with our settlement tile **at a campaign placement** (the Map context's) | plays a siege; the AI attacker deploys | not run |
-| G3 | Our settlement tile **on its own** as a custom map with `map_info.xml` type `siege` | plays a siege | gondorianfieldcity crashes as the AI moves (parked); another settlement map needed |
+| G2 | G0 with our settlement tile **at a campaign placement** (the Map context's) | plays a siege; the AI attacker deploys | passed (G5e at Londinium with our export of its tile: deployment, gates and towers, the AI uses its equipment) |
+| G3 | Our settlement tile **on its own** as a custom map with `map_info.xml` type `siege` | plays a siege `western_city_a/small`: loads with a deployment phase; gates and towers only with a `tile_upgrade` escalation (G3x); gondorianfieldcity crashes as the AI moves (parked) |
 | G4 | Wall levels: each `tile_upgrade` of the tile's set; no walls | the walls change | `level2` passed (bigger town, better walls); no upgrade still walled |
 | G5 | Assault equipment: rams, towers, ladders, by key and by count | the attacker has them | passed with intact walls and deployment (G5e); ignored at G0's 5 % wall health |
 | G6 | Wall artillery on the defender | mounted on the walls | passed |
 | G7 | Three alliances (each opposing the next) and four; then 4 armies a side | loads; who fights whom | failed: three alliances load, the player loses at once |
-| G8 | Coastal tile at a placement (sea surface known to be needed) | plays | not run |
+| G8 | Coastal tile at a placement (sea surface known to be needed) | plays | passed (deployment, the sea level right, the AI moves); the minimap showed a neighbouring port's radar (re/battle_xml.md) |
 | G9 | Experience 0..9, a general with and without `<unit_capabilities>` | ranks shown | passed (ranks shown; general abilities not checked) |
 
 G3 is the gate everything else depends on: a settlement tile without a placement launches only as a custom-map tile (decision 6).
@@ -289,7 +289,11 @@ Tile
 - Wall health and building health are written by the dialog (`fortification_wall_damage`, `fortification_building_damage`, health 0
   to 1), intact by default.
 - Wall artillery (G6) and experience 0 to 9 (G9) work as written.
-- Still open: our settlement tile alone as a siege (G3, on another map), a placement (G2), coastal (G8).
+- A settlement tile as its own custom map (G3w, G3x): its towers and gates are buildings in the tile's `bmd_data_escalation<n>.xml`
+  (2 and 3 add siege barricades), loaded only when the XML names `<tile_upgrade>escalation<n></tile_upgrade>`. Without one the walls
+  stand with no gates or towers. So *Walls* for a custom-map tile lists the tile's escalations and always writes one (the first by
+  default); for a tile at a placement it lists the `tile_upgrades.xml` groups (G4b).
+- At a placement (G2) our tile replaces the game's; a coast tile at a placement plays with deployment and the sea surface (G8).
 
 ## Open questions
 
