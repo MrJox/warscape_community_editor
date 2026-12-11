@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::Tool;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, styled, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
 use wce_editor_core::selection::Selection;
@@ -270,8 +270,12 @@ impl WeatherTool {
         }
 
         gui::set_next_item_width(-1.0);
-        if gui::input_text("##filter", Some("filter"), &mut self.filter, 256, 0) {
+        if gui::input_text("##filter", Some(&format!("{}  Search…", icons::SEARCH)), &mut self.filter, 256, 0) {
             self.listing_dirty = true;
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Lists only the files whose path contains this.");
         }
 
         if self.listing_dirty {
@@ -280,17 +284,21 @@ impl WeatherTool {
             self.listing_dirty = false;
         }
 
+        gui::align_text_to_frame_padding();
         gui::text_colored(theme::dim(), &format!("{} files", self.listing.len()));
+        let gallery = format!("{}  Gallery", icons::LAYOUT_GRID);
+        let w = gui::button_width(&gallery);
         gui::same_line();
-        if gui::small_button("Gallery") {
+        gui::set_cursor_pos_x(gui::cursor_pos_x() + (gui::content_region_avail().x - w).max(0.0));
+        if styled::wide_button(
+            &gallery,
+            w,
+            true,
+            "Thumbnails of the listed .environment files, each drawn on this scene from the camera: click one to open it.",
+        ) {
             self.gallery.open = true;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Thumbnails of the listed .environment files, each drawn on this scene from the camera: click one to open it.",
-            );
-        }
         gui::begin_child("list", gui::v2(0.0, 0.0), 0, 0);
         let mut open = None;
         let listing = &self.listing;
@@ -340,9 +348,14 @@ impl WeatherTool {
         let e_scene_season = e.scene.vegetation_season.clone();
         let Some(r) = e.renderer() else { return };
         let p = r.particles();
-        gui::checkbox("Precipitation", &mut p.enabled);
-        gui::same_line();
-        if gui::button("Restart") {
+        let (row, _) = styled::toggle_row(
+            "wfxprecip",
+            "Precipitation",
+            &mut p.enabled,
+            "Draws the weather definition's precipitation in the viewport.",
+        );
+        let restart = format!("{}  Restart", icons::REFRESH_CW);
+        if styled::wide_button(&restart, gui::button_width(&restart).min(row.width), true, "Starts the precipitation over.") {
             p.restart();
         }
 
@@ -351,65 +364,80 @@ impl WeatherTool {
         let emitters = fx.emitters.iter().map(|em| format!("{} / {} / {}", em.library, em.instance, em.name)).collect::<Vec<_>>();
         let notes = fx.notes.clone();
         let (alive, capacity, errors) = (p.alive(), p.capacity(), p.errors().to_vec());
-        gui::separator();
-        gui::text(&format!(
-            "Weather definition: {} ({}, severity {})",
-            if d.name.is_empty() { "(none)" } else { &d.name },
-            d.kind,
-            d.severity
-        ));
+        info_row(
+            "Definition",
+            "The weather definition in use: its name, kind and severity.",
+            &format!("{} ({}, severity {})", if d.name.is_empty() { "(none)" } else { &d.name }, d.kind, d.severity),
+        );
         let mut effects = if d.vfx1.is_empty() { "(none)".to_owned() } else { format!("vfx/{}.xml", d.vfx1) };
         if !d.vfx2.is_empty() {
             effects += &format!(", vfx/{}.xml", d.vfx2);
         }
 
-        gui::text(&format!("Effect: {effects}"));
+        info_row("Effect", "The weather definition's VFX files.", &effects);
         let random = self.last_params.wind_dir_random;
-        gui::text(&format!(
-            "Wind direction {:.1} deg{}",
-            r.wind_direction_degrees(&self.last_params),
-            if random { " (wind_dir_random: random per battle)" } else { "" },
-        ));
+        info_row(
+            "Wind direction",
+            "Degrees. With wind_dir_random in the file, the game picks it at random for each battle.",
+            &format!("{:.1}°{}", r.wind_direction_degrees(&self.last_params), if random { " (random per battle)" } else { "" }),
+        );
         if random {
             gui::same_line();
-            if gui::button("New battle direction") {
+            let label = format!("{}  New battle direction", icons::COMPASS);
+            if styled::wide_button(&label, gui::button_width(&label), true, "Rolls another random direction, as a new battle does.") {
                 r.settings.wind_dir_seed = r.settings.wind_dir_seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
             }
         }
 
         let w = r.wind();
-        gui::text(&format!(
-            "Wind {:.3} (min {}, max {}), last gust {:.3} for {:.2} s, next roll in {:.2} s",
-            w.strength,
-            printf_g_prec(f64::from(d.wind_size_min), 3),
-            printf_g_prec(f64::from(d.wind_size_max), 3),
-            w.gust_size,
-            w.gust_duration,
-            w.cooldown.max(0.0),
-        ));
-        gui::text(&format!(
-            "VFX wind ({:.2}, {:.2}, {:.2}), g_wind ({:.3}, {:.3})",
-            w.vfx_velocity.x, w.vfx_velocity.y, w.vfx_velocity.z, w.smoothed.x, w.smoothed.y,
-        ));
-        gui::separator();
-        gui::text("Battle (not stored in the weather files):");
+        info_row(
+            "Wind",
+            "The wind's strength now, and the weather definition's range for it.",
+            &format!(
+                "{:.3} (min {}, max {})",
+                w.strength,
+                printf_g_prec(f64::from(d.wind_size_min), 3),
+                printf_g_prec(f64::from(d.wind_size_max), 3),
+            ),
+        );
+        info_row(
+            "Gusts",
+            "The last gust's size and length, and when the next one is rolled.",
+            &format!("last {:.3} for {:.2} s, next roll in {:.2} s", w.gust_size, w.gust_duration, w.cooldown.max(0.0)),
+        );
+        info_row(
+            "VFX wind",
+            "The wind the particles move with.",
+            &format!("({:.2}, {:.2}, {:.2})", w.vfx_velocity.x, w.vfx_velocity.y, w.vfx_velocity.z),
+        );
+        info_row("g_wind", "The wind the shaders get (g_wind).", &format!("({:.3}, {:.3})", w.smoothed.x, w.smoothed.y));
+        styled::section("Battle", &[]);
+        gui::text_disabled("Not stored in the weather files.");
         // The battle's season the renderer sends (g_season_type: summer 1 and winter 3 measured, spring 0 and autumn 2 by their order;
         // no shader reads it). A tile's season (its climate and season chips) sets it while one is open.
         let from_tile = !e_scene_season.is_empty();
+        let season_tip = if from_tile {
+            "The battle's season (g_season_type): the open tile's season sets it (the tile's season chip)."
+        } else {
+            "The battle's season the game sends the shaders (g_season_type; no shader reads it: kept as the game has it)."
+        };
+        let row = styled::row("Season", season_tip);
         gui::begin_disabled(from_tile);
-        gui::set_next_item_width(200.0);
-        gui::combo("Season (g_season_type)", &mut r.settings.season, &["spring", "summer", "autumn", "winter"]);
+        gui::set_next_item_width(row.width);
+        gui::combo("##season", &mut r.settings.season, &["spring", "summer", "autumn", "winter"]);
         gui::end_disabled();
         if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(if from_tile {
-                "The open tile's season sets it (the tile's season chip)."
-            } else {
-                "The battle's season the game sends the shaders (no shader reads it: kept as the game has it)."
-            });
+            gui::set_tooltip(season_tip);
         }
-        gui::checkbox("Snow on the map (g_snow_mask)", &mut r.settings.snow_cover);
-        gui::separator();
-        gui::text(&format!("Particles: {alive} / {capacity}"));
+
+        let snow_tip = "Snow on the map's ground (g_snow_mask).";
+        let row = styled::row("Snow", snow_tip);
+        if styled::toggle_chip("wfxsnow", "On the map", r.settings.snow_cover, row.width, snow_tip) {
+            r.settings.snow_cover = !r.settings.snow_cover;
+        }
+
+        styled::section("Particles", &[]);
+        info_row("Alive", "The particles alive now, and the room for them.", &format!("{alive} / {capacity}"));
         for em in &emitters {
             gui::bullet_text(em);
         }
@@ -436,21 +464,38 @@ impl WeatherTool {
         };
 
         let mut v = VIEWS.iter().position(|(view, _)| *view == r.settings.view).unwrap_or(0) as i32;
-        gui::set_next_item_width(170.0);
-        if gui::combo("view", &mut v, &VIEWS.map(|(_, name)| name)) {
+        let row = styled::row("View", "What the viewport shows: the final image, or one of the renderer's buffers.");
+        gui::set_next_item_width(row.width);
+        if gui::combo("##view", &mut v, &VIEWS.map(|(_, name)| name)) {
             r.settings.view = view_of(v);
         }
 
         let errors = r.errors().to_vec();
+        let row = styled::row("Sample map", "The stand-in scene of buildings the files light while no tile is open.");
+        let reroll = format!("{}  Re-roll", icons::REFRESH_CW);
+        let sp = gui::item_spacing().x;
+        let labels = gui::calc_text_width("Seed") + gui::calc_text_width("Buildings");
+        let field = ((row.width - labels - gui::button_width(&reroll) - sp * 4.0) * 0.5).clamp(60.0, 140.0);
+        gui::text_colored(theme::dim(), "Seed");
         gui::same_line();
-        gui::set_next_item_width(90.0);
-        gui::input_int("seed", &mut self.scene_seed);
+        gui::set_next_item_width(field);
+        gui::input_int("##seed", &mut self.scene_seed);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The sample map's seed: another seed, another layout (Re-roll makes it).");
+        }
+
         gui::same_line();
-        gui::set_next_item_width(90.0);
-        gui::input_int("count", &mut self.scene_count);
+        gui::text_colored(theme::dim(), "Buildings");
+        gui::same_line();
+        gui::set_next_item_width(field);
+        gui::input_int("##count", &mut self.scene_count);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("How many buildings the sample map has (1 to 100; Re-roll makes it).");
+        }
+
         self.scene_count = self.scene_count.clamp(1, 100);
         gui::same_line();
-        if gui::button("Re-roll") {
+        if styled::wide_button(&reroll, gui::button_width(&reroll), true, "Makes the sample map again with this seed and count.") {
             self.reroll(e);
         }
 
@@ -461,7 +506,8 @@ impl WeatherTool {
             _ => "(none open: the default dry day)".to_owned(),
         };
 
-        gui::text_colored(theme::dim(), &format!("environment: {lit_by}"));
+        styled::row("Lit by", "The environment file that lights the viewport.");
+        gui::text(&lit_by);
         let shown = self.last_params.clone();
         self.visual.draw_panel(e, self.env_doc, &shown);
         if let Some(path) = self.mix.draw(e, self.env_doc) {
@@ -472,7 +518,7 @@ impl WeatherTool {
         self.draw_effects(e);
 
         if !errors.is_empty() {
-            gui::text_colored(theme::error(), "render errors (hover)");
+            gui::text_colored(theme::error(), &format!("{}  Render errors (hover)", icons::TRIANGLE_ALERT));
             if gui::is_item_hovered() {
                 gui::set_tooltip(&errors.iter().map(|e| format!("{e}\n")).collect::<String>());
             }
@@ -507,26 +553,29 @@ impl WeatherTool {
             gui::text_colored(theme::dim(), &if src.vfs_path.is_empty() { src.disk.display().to_string() } else { src.vfs_path.clone() });
             gui::same_line();
             gui::text_colored(theme::dim(), &format!("  [{}]", src.label));
-            if gui::button("Save") {
+            let save_label = format!("{}  Save", icons::SAVE);
+            let save_tip = format!("Saves the file to {}.", d.default_save_path().display());
+            if styled::wide_button(&save_label, gui::button_width(&save_label), true, &save_tip) {
                 save = true;
             }
 
             gui::same_line();
-            gui::begin_disabled(!d.modified());
-            if gui::button("Revert to saved") {
+            let revert_label = format!("{}  Revert", icons::UNDO_2);
+            if styled::wide_button(
+                &revert_label,
+                gui::button_width(&revert_label),
+                d.modified(),
+                "File > Revert > To saved: the file as it was when opened or last saved (not undoable).",
+            ) {
                 revert = true;
             }
 
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("File > Revert > To saved: the file as it was when opened or last saved (not undoable).");
+            gui::same_line();
+            gui::set_next_item_width(-1.0);
+            gui::input_text("##af", Some(&format!("{}  Filter attributes…", icons::SEARCH)), &mut self.attr_filter, 128, 0);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Shows only the attributes whose names contain this.");
             }
-
-            gui::end_disabled();
-            gui::same_line();
-            gui::set_next_item_width(220.0);
-            gui::input_text("##af", Some("filter attributes"), &mut self.attr_filter, 128, 0);
-            gui::same_line();
-            gui::text_colored(theme::dim(), &format!("-> {}", d.default_save_path().display()));
         }
 
         if gui::begin_tab_bar("views") {
@@ -793,6 +842,12 @@ impl WeatherTool {
     }
 }
 
+/// A row of the Weather effects section: a label (its tooltip) and a value shown as text.
+fn info_row(label: &str, tip: &str, value: &str) {
+    styled::row(label, tip);
+    gui::text(value);
+}
+
 /// Edits the first N components of a value through a fixed-size widget.
 fn edit_array<const N: usize>(f: &mut [f32], edit: impl FnOnce(&mut [f32; N]) -> bool) -> bool {
     let mut a = [0.0f32; N];
@@ -818,11 +873,11 @@ fn draw_changes(d: &XmlFileDocument) {
     if xml.structural_edits() > 0 {
         gui::text_colored(
             theme::modified(),
-            &format!(
-                "{} structural edit(s): elements or attributes added, removed or moved. Attribute changes below are relative to the last of them.",
-                xml.structural_edits()
-            ),
+            &format!("{} structural edit(s): the changes below are since the last one.", xml.structural_edits()),
         );
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Elements or attributes added, removed or moved.");
+        }
     }
 
     if gui::begin_table("chg", 3, gui::TABLE_ROW_BG | gui::TABLE_RESIZABLE | gui::TABLE_SCROLL_Y, gui::v2(0.0, 0.0)) {
@@ -933,15 +988,17 @@ impl Tool for WeatherTool {
     fn inspect(&mut self, e: &mut Editor, ins: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
         let Some(d) = active_xml(e).filter(|d| d.is_environment()) else { return false };
         gui::text_colored(theme::dim(), &d.title());
-        gui::text_colored(theme::dim(), "Hover a name for what it does. A dim name is not in the file yet: editing it adds it.");
+        gui::text_disabled("Hover a name for what it does; a dim one is added when edited.");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("A dim name is not in the file yet: editing it adds it.");
+        }
         let strips = crate::sky_strip::SkyStrips::images(e);
         let Some(d) = active_xml(e).filter(|d| d.is_environment()) else { return false };
         d.inspect_environment_with(ins, &mut |section, ins| {
             if section == "Sky" && !strips.is_empty() {
                 ins.hint(
-                    "The sky the game draws with this file (and the clouds and fog in it), looking up from the horizon towards the sun \
-                     and away from it, through the whole pipeline: each strip's exposure settles on what it sees, as the game's does when \
-                     the camera looks there.",
+                    "The game's sky with this file, looking up towards the sun and away from it; each strip's exposure settles on what \
+                     it sees.",
                 );
                 ins.images("sky_strips", "the sky, looking up", &strips);
             }

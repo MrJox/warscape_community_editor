@@ -26,8 +26,8 @@ calls a `TileDocument` method, never edits tile.ted text itself.
 - Dialogs / prompts: `new_tile_dialog.rs`, `save_tile_as.rs`, `resize_tile.rs`, `tile_database.rs`, `combine_ui.rs`,
   `height_import_dialog.rs`, `*_prompt.rs` (kit, kit copy, extract, share, launch).
 - `prefab_tool.rs` — `PrefabTool` (prefabs edited on a stage); `settings.rs` — the `[tools.tile]` settings table.
-- `entity_types.rs` — icon and export label per tile.ted type; `units.rs` — metres in rows; `styled.rs` — styled rows / segmented
-  controls of the texture rules and biomes windows.
+- `entity_types.rs` — icon and export label per tile.ted type; `units.rs` — metres in rows; `styled.rs` — re-exports
+  `wce_editor::styled` (rows, toggles, segmented, buttons) and adds the texture rules' range bar.
 
 ## Common tasks
 
@@ -38,8 +38,8 @@ calls a `TileDocument` method, never edits tile.ted text itself.
 
 ## Conventions
 
-- UI style: reuse `wce_editor`'s helpers (`gui.rs` wrappers, `theme.rs` named colours, `icons.rs` Lucide icons, `chips.rs`) and
-  this crate's `styled.rs`; look at the neighbouring panel first. No fixed colours.
+- UI style: reuse `wce_editor`'s helpers (`gui.rs` wrappers, `theme.rs` named colours, `icons.rs` Lucide icons, `chips.rs`, `styled.rs`
+  rows and controls); look at the neighbouring panel first. No fixed colours.
 - Every user action is also a command, so scripted runs (`wce --script`) exercise the same path.
 - Saving writes `tile.wce` to the projects folder; Save for Assembly Kit goes through `wce_tile::project_files::to_ted`.
 

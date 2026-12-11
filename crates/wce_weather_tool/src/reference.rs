@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use wce_editor::editor::Editor;
 use wce_editor::images::read_png_rgba8;
 use wce_editor::steam_detect::file_dialog;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, styled, theme};
 
 const KEY: &str = "weather_reference";
 
@@ -140,6 +140,7 @@ impl Reference {
         let Some(img) = e.images.get(KEY) else { return };
         let dl = gui::window_draw_list();
         let white = |a: f32| gui::col32(255, 255, 255, (a.clamp(0.0, 1.0) * 255.0) as u8);
+        let backdrop = theme::u32(theme::pill_background());
         match self.show {
             Show::Off => {}
             Show::Over => {
@@ -152,7 +153,7 @@ impl Reference {
                 let box_size = gui::v2(size.x * 0.33, size.y * 0.33);
                 let corner = gui::v2(origin.x + size.x - box_size.x - 10.0, origin.y + size.y - box_size.y - 10.0);
                 if let Some((lo, hi)) = self.fit(corner, box_size) {
-                    dl.rect_filled(gui::v2(lo.x - 3.0, lo.y - 3.0), gui::v2(hi.x + 3.0, hi.y + 3.0), gui::col32(10, 10, 12, 220), 3.0);
+                    dl.rect_filled(gui::v2(lo.x - 3.0, lo.y - 3.0), gui::v2(hi.x + 3.0, hi.y + 3.0), backdrop, 3.0);
                     dl.image(img.id, lo, hi, gui::v2(0.0, 0.0), gui::v2(1.0, 1.0), white(1.0));
                 }
             }
@@ -160,15 +161,15 @@ impl Reference {
 
         if let Some(p) = self.pick {
             let at = gui::v2(origin.x + p.at.0 * size.x, origin.y + p.at.1 * size.y);
-            dl.ellipse(at, gui::v2(7.0, 7.0), gui::col32(10, 10, 12, 230), 16, 3.0);
-            dl.ellipse(at, gui::v2(7.0, 7.0), gui::col32(255, 210, 80, 255), 16, 1.5);
+            dl.ellipse(at, gui::v2(7.0, 7.0), backdrop, 16, 3.0);
+            dl.ellipse(at, gui::v2(7.0, 7.0), theme::u32(theme::palette().highlight), 16, 1.5);
         }
 
         if self.picking {
             let text = "Click a spot to compare the screenshot and the render there (Esc: cancel)";
             let w = gui::calc_text_width(text);
             let top = gui::v2(origin.x + size.x * 0.5 - w * 0.5, origin.y + 64.0);
-            dl.rect_filled(gui::v2(top.x - 8.0, top.y - 4.0), gui::v2(top.x + w + 8.0, top.y + 18.0), gui::col32(10, 10, 12, 200), 4.0);
+            dl.rect_filled(gui::v2(top.x - 8.0, top.y - 4.0), gui::v2(top.x + w + 8.0, top.y + 18.0), backdrop, 4.0);
             dl.text(top, theme::u32(theme::modified()), text);
         }
     }
@@ -179,21 +180,21 @@ impl Reference {
             return;
         }
 
-        gui::set_next_item_width(-90.0);
+        let path_tip = "A PNG to match the look against: a game screenshot taken from where the viewport's camera is. Enter loads it.";
+        let row = styled::row("Screenshot", path_tip);
+        let load = format!("{}  Load…", icons::FOLDER_OPEN);
+        let load_w = gui::button_width(&load);
+        gui::set_next_item_width((row.width - load_w - gui::item_spacing().x).max(60.0));
         let enter = gui::input_text("##refpath", Some("a game screenshot (.png)"), &mut self.path, 512, gui::INPUT_ENTER_RETURNS_TRUE);
         if gui::is_item_hovered() {
-            gui::set_tooltip("A PNG to match the look against: a game screenshot taken from where the viewport's camera is.");
+            gui::set_tooltip(path_tip);
         }
 
         gui::same_line();
         let mut pick_file = None;
-        if gui::button("Load...") {
+        if styled::wide_button(&load, load_w, true, "Picks the screenshot.") {
             let start = Path::new(&self.path).parent().map(Path::to_path_buf).unwrap_or_default();
             pick_file = file_dialog(false, &start, &[("PNG".to_owned(), "*.png".to_owned())]);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Pick the screenshot.");
         }
 
         if enter && !self.path.trim().is_empty() {
@@ -210,43 +211,46 @@ impl Reference {
             return;
         }
 
-        for (show, name, tip) in [
-            (Show::Off, "hidden", "The screenshot is not shown (picks still compare against it)."),
-            (Show::Corner, "corner", "The screenshot in the viewport's bottom right corner."),
-            (Show::Over, "over", "The screenshot over the viewport, at the opacity beside."),
-        ] {
-            if gui::radio_button(&format!("{name}##refshow"), self.show == show) {
-                self.show = show;
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
-            }
-
-            gui::same_line();
+        const SHOWS: [Show; 3] = [Show::Off, Show::Corner, Show::Over];
+        let row = styled::row("Show", "Where the screenshot is shown.");
+        if let Some(k) = styled::segmented_tips(
+            "refshow",
+            &["Hidden", "Corner", "Over"],
+            &[
+                "The screenshot is not shown (picks still compare against it).",
+                "The screenshot in the viewport's bottom right corner.",
+                "The screenshot over the viewport, at the opacity below.",
+            ],
+            SHOWS.iter().position(|s| *s == self.show),
+            row.width,
+        ) {
+            self.show = SHOWS[k];
         }
 
-        gui::set_next_item_width(140.0);
+        let opacity_tip = "How opaque the screenshot is over the viewport: slide it to look from one to the other.";
+        let row = styled::row("Opacity", opacity_tip);
+        gui::set_next_item_width(row.width);
         gui::begin_disabled(self.show != Show::Over);
-        gui::slider_float("##refopacity", &mut self.opacity, 0.0, 1.0, "opacity %.2f");
+        gui::slider_float("##refopacity", &mut self.opacity, 0.0, 1.0, "%.2f");
         gui::end_disabled();
         if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("How opaque the screenshot is over the viewport: slide it to look from one to the other.");
+            gui::set_tooltip(opacity_tip);
         }
 
-        gui::same_line();
-        if gui::button("Compare a spot") {
-            self.picking = true;
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Then click the viewport: the screenshot's colour and the render's there, and how they differ. The file's colours are lit \
-                 and tone-mapped, so the picked colour is a guide for the edit, not written into the file.",
-            );
+        let row = styled::row("", "");
+        if styled::toggle_button(
+            "refpick",
+            &format!("{}  Compare a spot", icons::PIPETTE),
+            self.picking,
+            row.width,
+            "Then click the viewport: the screenshot's colour and the render's there, and how they differ (Esc: cancel). The \
+             picked colour guides the edit; it is not written into the file (the file's colours are lit and tone-mapped).",
+        ) {
+            self.picking = !self.picking;
         }
 
         if let Some(p) = &self.pick {
+            styled::row("Last spot", "The screenshot's colour and the render's at the spot compared last.");
             let sw = |c: [u8; 3]| [f32::from(c[0]) / 255.0, f32::from(c[1]) / 255.0, f32::from(c[2]) / 255.0, 1.0];
             for (c, name) in [(p.reference, "screenshot"), (p.render, "render")] {
                 let lo = gui::cursor_screen_pos();

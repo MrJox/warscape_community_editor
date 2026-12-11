@@ -21,6 +21,7 @@ pub mod pickers;
 pub mod project_prompts;
 pub mod settings_window;
 pub mod shortcuts;
+pub mod styled;
 pub use wce_vfs::steam_detect;
 pub mod theme;
 pub mod thumbnails;

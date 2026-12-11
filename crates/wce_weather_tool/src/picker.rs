@@ -11,11 +11,11 @@ use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationQuery};
 use rpfm_lib::files::{Decodeable, Encodeable};
 use wce_editor::editor::Editor;
 use wce_editor::steam_detect::file_dialog;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, styled, theme};
 use wce_vfs::{Vfs, normalize};
 use wce_weather::variation_rules::GameFacts;
 
-use crate::variation_editor::{VariationEditState, blocks_saving, draw_variation_editor, variation};
+use crate::variation_editor::{VariationEditState, blocks_saving, category_label, category_tip, draw_variation_editor, variation};
 
 const VDB_BIN: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
 const VDB_XML: &str = "warscape_asset_variation_db/warscape_asset_variation_db.xml";
@@ -303,8 +303,11 @@ impl WeatherPicker {
 
     /// Why the working copy must not be written, unless "save anyway" is ticked.
     fn refuse_saving(&self, db: &AssetVariationDb) -> Option<String> {
-        (blocks_saving(db, &self.facts) && !self.save_anyway)
-            .then(|| "Not saved: the game would lose weather with this database (see the problems in the Edit tab). Tick \"save anyway\" to write it regardless.".to_owned())
+        (blocks_saving(db, &self.facts) && !self.save_anyway).then(|| {
+            "Not saved: the game would lose weather with this database (see the problems in the Edit tab). Tick \"Save anyway\" \
+                 to write it regardless."
+                .to_owned()
+        })
     }
 
     /// Commands separated by ';' for automated tests: add-value:<category>=<value>, remove-value:<category>=<value>,
@@ -481,7 +484,7 @@ impl WeatherPicker {
     /// Converts a database file to the other format (by the extensions), without touching the working copy.
     fn convert(&mut self, from: &Path, to: &Path) {
         let converted = read_db(from).and_then(|db| match self.refuse_saving(&db) {
-            Some(_) => Err(format!("{} has problems for the game; open it to see them, or tick \"save anyway\"", from.display())),
+            Some(_) => Err(format!("{} has problems for the game; open it to see them, or tick \"Save anyway\"", from.display())),
             None => write_db(&db, to),
         });
 
@@ -506,7 +509,12 @@ impl WeatherPicker {
 
     /// Source, Open, Save, Save As, Convert, Undo / Redo / Revert; true when the window must stop drawing this frame (a new database was loaded).
     fn draw_file_bar(&mut self, e: &mut Editor, loose_dir: &Path) -> bool {
-        gui::set_next_item_width(420.0);
+        let source_tip = "The database in each pack; the game uses the .bin of the pack that wins";
+        let reload = format!("{}  Reload", icons::REFRESH_CW);
+        let open = format!("{}  Open...", icons::FOLDER_OPEN);
+        let r = styled::row("Database", source_tip);
+        let buttons = gui::button_width(&reload) + gui::button_width(&open) + 2.0 * gui::item_spacing().x;
+        gui::set_next_item_width((r.width - buttons).max(120.0));
         if gui::begin_combo("##source", &self.source) {
             let mut chosen = None;
             for (i, s) in self.sources.iter().enumerate() {
@@ -526,44 +534,46 @@ impl WeatherPicker {
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("The database in each pack; the game uses the .bin of the pack that wins");
+            gui::set_tooltip(source_tip);
         }
 
         gui::same_line();
-        if gui::button("Reload") {
+        if gui::button(&reload) {
             self.loaded = false;
             return true;
         }
 
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Reads the database from the packs again (the edits are dropped)");
+        }
+
         gui::same_line();
-        if gui::button("Open...")
+        if gui::button(&open)
             && let Some(path) = file_dialog(false, &loose_dir.join(VDB_BIN), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())])
         {
             self.load_file(&path);
             return true;
         }
 
-        let dirty = self.db.as_ref() != Some(&self.orig);
-        if dirty {
-            gui::text_colored(theme::warning(), "edited, not saved");
-        } else {
-            gui::text_colored(theme::dim(), "unchanged");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Opens a .bin or .xml database file");
         }
 
-        gui::same_line_at(140.0);
-        if gui::button("Save") {
+        let dirty = self.db.as_ref() != Some(&self.orig);
+        if gui::button(&format!("{}  Save", icons::SAVE)) {
             self.save(loose_dir, true, true);
         }
 
         if gui::is_item_hovered() {
             gui::set_tooltip(&format!(
-                "Writes warscape_asset_variation_db.xml and .bin (the game reads the .bin) into the project, read before the packs from then on:\n{}",
+                "Writes warscape_asset_variation_db.xml and .bin (the game reads the .bin) into the project, read before the packs \
+                 from then on:\n{}",
                 loose_dir.join("warscape_asset_variation_db").display()
             ));
         }
 
         gui::same_line();
-        if gui::button("Save As...")
+        if gui::button(&format!("{}  Save As...", icons::FILE))
             && let Some(path) = file_dialog(true, &loose_dir.join(VDB_BIN), &db_filters())
         {
             self.save_as(&path);
@@ -574,7 +584,7 @@ impl WeatherPicker {
         }
 
         gui::same_line();
-        if gui::button("Convert...")
+        if gui::button(&format!("{}  Convert...", icons::CHEVRONS_RIGHT_LEFT))
             && let Some(from) = file_dialog(false, &loose_dir.join(VDB_XML), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())])
             && let Some(to) = file_dialog(
                 true,
@@ -591,38 +601,66 @@ impl WeatherPicker {
 
         gui::same_line();
         gui::begin_disabled(self.undo.is_empty());
-        if gui::button("Undo")
+        if gui::button(&format!("{}##vdb_undo", icons::UNDO_2))
             && let Some(prev) = self.undo.pop()
         {
             self.redo.extend(self.db.replace(prev));
         }
 
         gui::end_disabled();
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip("Undo");
+        }
+
         gui::same_line();
         gui::begin_disabled(self.redo.is_empty());
-        if gui::button("Redo")
+        if gui::button(&format!("{}##vdb_redo", icons::REDO_2))
             && let Some(next) = self.redo.pop()
         {
             self.undo.extend(self.db.replace(next));
         }
 
         gui::end_disabled();
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip("Redo");
+        }
+
         if dirty {
             gui::same_line();
-            if gui::button("Revert") {
+            if gui::button(&format!("{}  Revert", icons::HISTORY)) {
                 self.undo.extend(self.db.replace(self.orig.clone()));
                 self.edit.reset();
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Back to the database as loaded or last saved (Undo brings the edits back)");
             }
         }
 
         gui::same_line();
-        gui::checkbox("save anyway", &mut self.save_anyway);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Writes the database even when the game would lose weather with it");
+        let anyway = "Save anyway";
+        if styled::toggle_chip(
+            "vdb_save_anyway",
+            anyway,
+            self.save_anyway,
+            gui::frame_height() + 10.0 + gui::calc_text_width(anyway),
+            "Writes the database even when the game would lose weather with it",
+        ) {
+            self.save_anyway = !self.save_anyway;
+        }
+
+        gui::same_line();
+        gui::align_text_to_frame_padding();
+        if dirty {
+            gui::text_colored(theme::modified(), &format!("{}  Edited, not saved", icons::PENCIL));
+        } else {
+            gui::text_disabled(&format!("{}  No changes", icons::CHECK));
         }
 
         if !self.message.is_empty() {
+            gui::push_text_wrap_pos(0.0);
             gui::text_colored(theme::warning(), &self.message.clone());
+            gui::pop_text_wrap_pos();
         }
 
         false
@@ -656,12 +694,12 @@ impl WeatherPicker {
 
         if self.db.is_none() {
             gui::text_colored(theme::error(), &format!("Cannot read the variation database: {}", self.error));
-            if gui::button("Retry") {
+            if gui::button(&format!("{}  Retry", icons::REFRESH_CW)) {
                 self.loaded = false;
             }
 
             gui::same_line();
-            if gui::button("Open...")
+            if gui::button(&format!("{}  Open...", icons::FOLDER_OPEN))
                 && let Some(path) =
                     file_dialog(false, &loose_dir.join(VDB_BIN), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())])
             {
@@ -707,12 +745,12 @@ impl WeatherPicker {
         self.pick_shown = true;
 
         let db = self.db.as_ref()?;
-        gui::separator();
-        gui::text("Battle conditions");
+        gui::separator_text("Battle conditions");
         for m in db.categories() {
             let cur = self.query.entry(m.name().clone()).or_default();
-            gui::set_next_item_width(260.0);
-            if gui::begin_combo(m.name(), cur) {
+            let r = styled::row(&category_label(m.name()), &category_tip(m.name()));
+            gui::set_next_item_width(r.width);
+            if gui::begin_combo(&format!("##{}", m.name()), cur) {
                 for v in m.values() {
                     if gui::selectable(v, v == cur, 0) {
                         *cur = v.clone();
@@ -723,14 +761,12 @@ impl WeatherPicker {
             }
         }
 
-        match db.query_mask(&self.query) {
-            Some(bits) => gui::text_colored(theme::dim(), &format!("query bits 0x{bits:08X}")),
-            None => {
-                gui::text_colored(theme::warning(), "A value of these conditions is in no list: the game's first query matches nothing.")
-            }
+        let bits = db.query_mask(&self.query);
+        if bits.is_none() {
+            gui::text_colored(theme::warning(), "A value of these conditions is in no list: the game's first query matches nothing.");
         }
 
-        gui::separator();
+        gui::separator_text("Candidates");
 
         let total_values = db.value_count();
         let r = candidates_of(db, &self.query);
@@ -748,17 +784,30 @@ impl WeatherPicker {
         if r.candidates.is_empty() {
             gui::text_colored(theme::error(), "The database has no environment file for these conditions.");
         } else {
-            gui::text(&format!(
-                "{} candidate(s); the game picks one uniformly at random ({:.1}% each).",
-                r.candidates.len(),
-                100.0 / r.candidates.len() as f64,
-            ));
+            let n = r.candidates.len();
+            gui::text(
+                &format!("{n} {}, each picked 1 in {n} ({:.1}%)", if n == 1 { "candidate" } else { "candidates" }, 100.0 / n as f64,),
+            );
+            if gui::is_item_hovered() {
+                let mut tip = "The game picks one of these files at random, each as likely.".to_owned();
+                if let Some(bits) = bits {
+                    tip += &format!("\nQuery flag bits: 0x{bits:08X}");
+                }
+
+                gui::set_tooltip(&tip);
+            }
+
             if gui::begin_table("cands", 4, gui::TABLE_ROW_BG | gui::TABLE_BORDERS | gui::TABLE_SCROLL_Y, gui::v2(0.0, 220.0)) {
                 gui::table_setup_column("File", gui::COLUMN_WIDTH_STRETCH, 0.0);
                 gui::table_setup_column("Allowed values", gui::COLUMN_WIDTH_FIXED, 100.0);
                 gui::table_setup_column("Pack", gui::COLUMN_WIDTH_FIXED, 170.0);
-                gui::table_setup_column("##open", gui::COLUMN_WIDTH_FIXED, 50.0);
-                gui::table_headers_row();
+                gui::table_setup_column("##open", gui::COLUMN_WIDTH_FIXED, 32.0);
+                gui::table_headers_row_tips(&[
+                    ("File", "The .environment file, as the database names it"),
+                    ("Allowed values", "How many of the database's values the file's variation allows (any: no conditions)"),
+                    ("Pack", "The pack the file is read from (the one that wins)"),
+                    ("##open", ""),
+                ]);
                 for (i, c) in r.candidates.iter().enumerate() {
                     let path = normalize(&c.filename);
                     let owner = vfs.as_ref().and_then(|v| v.owner(&path));
@@ -776,11 +825,11 @@ impl WeatherPicker {
                     gui::table_set_column_index(2);
                     match (owner, vfs.as_ref()) {
                         (Some(o), Some(vfs)) => gui::text(&vfs.packs()[o].name),
-                        _ => gui::text_colored(theme::error(), "missing in all packs"),
+                        _ => gui::text_colored(theme::error(), "in no pack"),
                     }
 
                     gui::table_set_column_index(3);
-                    if owner.is_some() && gui::small_button("Open") {
+                    if owner.is_some() && styled::icon_button(icons::FOLDER_OPEN, "open", "Open this file") {
                         open = Some(path.clone());
                     }
 
@@ -792,14 +841,11 @@ impl WeatherPicker {
         }
 
         // Reverse lookup for the open document.
-        gui::separator();
+        gui::separator_text("The open file");
         if active_environment.is_empty() {
-            gui::text_colored(
-                theme::dim(),
-                "Open an .environment file from the pack list to see the conditions under which the game picks it.",
-            );
+            gui::text_disabled("Open an .environment file to see when the game picks it.");
         } else {
-            gui::text(&format!("Open file: {active_environment}"));
+            gui::text(active_environment);
             let mut found = 0;
             if let Some(env) = db.entry("environment") {
                 for v in env.variations() {
@@ -808,7 +854,7 @@ impl WeatherPicker {
                     }
 
                     found += 1;
-                    gui::bullet_text("selected when:");
+                    gui::text_disabled(&format!("Picked when (variation {found}):"));
                     for (cat, allowed) in db.allowed_values(*v.flags()) {
                         let s = if allowed.is_empty() {
                             "(nothing - never matches)".to_owned()
@@ -818,13 +864,14 @@ impl WeatherPicker {
                             allowed.join(", ")
                         };
 
-                        gui::text(&format!("    {cat:<22} {s}"));
+                        styled::row(&category_label(cat), &category_tip(cat));
+                        gui::text_wrapped(&s);
                     }
                 }
             }
 
             if found == 0 {
-                gui::text_colored(theme::dim(), "No variation refers to this file: weather selection never picks it.");
+                gui::text_disabled("No variation refers to this file: weather selection never picks it.");
             }
         }
 

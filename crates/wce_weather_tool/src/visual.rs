@@ -9,7 +9,7 @@
 use wce_editor::editor::Editor;
 use wce_editor::shortcuts::{Action, Scope};
 use wce_editor::tool::{ViewportEvent, ViewportEventKind};
-use wce_editor::{gui, shortcuts, theme};
+use wce_editor::{gui, icons, shortcuts, styled, theme};
 use wce_editor_core::document::Document;
 use wce_formats::xml_doc::XmlDoc;
 use wce_foundation::math::Float3;
@@ -130,6 +130,11 @@ pub(crate) struct Visual {
 
     /// The frame's copy on its way back from the GPU (read once it is there: no wait).
     hist_readback: wce_render::image_io::Readback,
+}
+
+/// A toggle chip's width for its label.
+fn chip_width(label: &str) -> f32 {
+    gui::frame_height() + 10.0 + gui::calc_text_width(label)
 }
 
 /// The file's parameters as saved: the project's loose copy or the packs' (a file of the game), else the file on disk.
@@ -640,46 +645,73 @@ impl Visual {
     /// The Weather scene panel's part: Compare, Pick focus, then the tone curve and the histogram (read back only while it is open).
     pub(crate) fn draw_panel(&mut self, e: &mut Editor, doc: DocumentId, shown: &EnvironmentParams) {
         gui::begin_disabled(doc == 0);
-        gui::checkbox("Compare with saved", &mut self.compare);
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(&format!(
-                "Splits the viewport: the file as saved on the left of a line you drag, with the edits on the right (drawn by a renderer of its own, its exposure its own). Holding {} over the viewport shows the saved file in the whole view instead.",
+        let compare = format!("{}  Compare with saved", icons::CHEVRONS_RIGHT_LEFT);
+        if styled::toggle_button(
+            "weather_compare",
+            &compare,
+            self.compare,
+            gui::button_width(&compare),
+            &format!(
+                "Splits the viewport: the file as saved left of a line you drag, the edits right (each with its own renderer and \
+                 exposure). Hold {} over the viewport to see the saved file in the whole view.",
                 shortcuts::label(COMPARE).unwrap_or_default()
-            ));
+            ),
+        ) {
+            self.compare = !self.compare;
         }
 
         gui::same_line();
-        if gui::button("Pick focus") {
+        let focus = format!("{}  Pick focus", icons::CROSSHAIR);
+        if styled::toggle_button(
+            "weather_pick_focus",
+            &focus,
+            self.focus_armed,
+            gui::button_width(&focus),
+            "Then click what should be sharp in the viewport: its distance becomes the depth of field's focus (DOF_focus). \
+             Esc cancels.",
+        ) {
             self.focus_armed = true;
         }
 
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
-                "Then click what should be sharp in the viewport: its distance becomes the depth of field's focus (DOF_focus).",
-            );
-        }
-
         gui::same_line();
-        gui::checkbox("Fog distances", &mut self.fog_rings);
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
-                "Rings on the ground around the camera where the fog over it reaches 25, 50 and 75 %, as the game's fog shader works it out from the Fog section (the distance fog, the height fog over the ground, the clear distance's fade-in). They follow the camera, as the fog does.",
-            );
+        let rings = "Fog distances";
+        if styled::toggle_chip(
+            "weather_fog_rings",
+            rings,
+            self.fog_rings,
+            chip_width(rings),
+            "Rings on the ground around the camera where the fog reaches 25, 50 and 75 %, worked out as the game's fog shader \
+             does from the Fog section. They follow the camera, as the fog does.",
+        ) {
+            self.fog_rings = !self.fog_rings;
         }
 
         gui::end_disabled();
         if doc != 0 {
             gui::same_line();
-            gui::text_disabled(&format!("sun: drag its disc in the sky, or hold {}", shortcuts::label(SUN_DRAG).unwrap_or_default()));
-        }
+            gui::align_text_to_frame_padding();
+            gui::text_disabled(&format!("{}  Moving the sun", icons::INFO));
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&format!(
+                    "Move the sun: drag its disc in the sky, or hold {} and move the mouse.",
+                    shortcuts::label(SUN_DRAG).unwrap_or_default()
+                ));
+            }
 
-        if doc != 0 {
-            gui::text_disabled("preview without:");
+            let r = styled::row("Preview without", "Leaves parts of the file out of the viewport's preview: the file keeps them.");
+            let mut used = 0.0;
             for (i, (name, tip)) in SWITCHES.iter().enumerate() {
-                gui::same_line();
-                gui::checkbox(&format!("{name}##without"), &mut self.without[i]);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(&format!("{tip} Only the viewport's preview: the file keeps it."));
+                let w = chip_width(name);
+                if used > 0.0 && used + w <= r.width {
+                    gui::same_line();
+                } else if used > 0.0 {
+                    used = 0.0;
+                    r.next_line();
+                }
+
+                used += w + gui::item_spacing().x;
+                if styled::toggle_chip(&format!("without_{i}"), name, self.without[i], w, &format!("{tip} The file keeps it.")) {
+                    self.without[i] = !self.without[i];
                 }
             }
         }
@@ -703,7 +735,7 @@ impl Visual {
         gui::same_line();
         self.draw_histogram();
         if let Some(r) = e.renderer() {
-            gui::text_disabled(&format!("exposure now: black point {:.4}, white point {:.3}", r.luma_black(), r.luma_white()));
+            gui::text_disabled(&format!("Exposure now: black point {:.4}, white point {:.3}", r.luma_black(), r.luma_white()));
             if gui::is_item_hovered() {
                 gui::set_tooltip(
                     "The scene brightness the tone map takes as black and as white this frame: the game adapts them to the scene (auto_exposure_speed), within the HDR limits of the Exposure section.",
