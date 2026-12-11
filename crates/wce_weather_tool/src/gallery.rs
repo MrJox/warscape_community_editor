@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons, styled, theme};
 use wce_formats::xml_doc::XmlDoc;
 use wce_scene::camera::Camera;
 use wce_scene::environment::read_environment;
@@ -98,20 +98,26 @@ impl Gallery {
 
         self.open = open;
         let files = files.iter().filter(|f| f.ends_with(".environment")).take(MAX).cloned().collect::<Vec<_>>();
-        if gui::button("Refresh from this camera") {
+        let refresh = format!("{}  Refresh from this camera", icons::REFRESH_CW);
+        if styled::wide_button(
+            &refresh,
+            gui::button_width(&refresh),
+            true,
+            "Draws the thumbnails again from where the viewport's camera is now.",
+        ) {
             self.refresh(e);
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Draws the thumbnails again from where the viewport's camera is now.");
-        }
-
         gui::same_line();
-        gui::text_disabled(&format!(
-            "{} files of the Files panel's list{}, each on this scene; click one to open it",
-            files.len(),
-            if files.len() == MAX { " (the first ones: narrow it with its filter)" } else { "" }
-        ));
+        gui::align_text_to_frame_padding();
+        let first = if files.len() == MAX { " (the first)" } else { "" };
+        gui::text_disabled(&format!("{} files{first}; click one to open it", files.len()));
+        if gui::is_item_hovered() {
+            gui::set_tooltip(&format!(
+                "The .environment files the Files panel lists, each drawn on this scene{}.",
+                if files.len() == MAX { " (the first ones: narrow the list with its filter)" } else { "" }
+            ));
+        }
 
         let per_row = ((gui::content_region_avail().x + 8.0) / (THUMB.0 + 8.0)).floor().max(1.0) as usize;
         let mut picked = None;
@@ -131,7 +137,7 @@ impl Gallery {
                     let dl = gui::window_draw_list();
                     dl.image(img.id, lo, hi, gui::v2(0.0, 0.0), gui::v2(1.0, 1.0), gui::col32(255, 255, 255, 255));
                     if gui::is_item_hovered() {
-                        dl.rect(lo, hi, gui::col32(255, 210, 80, 255), 2.0, 2.0);
+                        dl.rect(lo, hi, theme::u32(styled::accent()), 2.0, 2.0);
                     }
                 }
 
@@ -143,7 +149,7 @@ impl Gallery {
 
                     gui::dummy(gui::v2(THUMB.0, THUMB.1));
                     let (lo, hi) = gui::item_rect();
-                    gui::window_draw_list().rect(lo, hi, gui::col32(80, 80, 80, 255), 2.0, 1.0);
+                    gui::window_draw_list().rect(lo, hi, theme::u32(theme::mix(styled::frame_bg(), theme::text(), 0.2)), 2.0, 1.0);
                 }
             }
 

@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use rpfm_lib::files::asset_variation_db::{AssetVariationDb, Variation, VariationQuery};
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, styled, theme};
 use wce_vfs::{Vfs, normalize};
 use wce_weather::variation_rules::{self, DEFAULT_MAP, GameFacts, Role, Severity};
 
@@ -14,7 +14,32 @@ const ROWS: &str = "season";
 const COLUMNS: [&str; 2] = ["precipitation", "time_of_day"];
 
 const FLAG_BITS: usize = 32;
-const ENGINE_COLOUR: [f32; 4] = [0.45, 0.62, 0.95, 1.0];
+
+/// A category's name to show: "Time of day" for time_of_day (the database's key stays in the tooltips).
+pub(crate) fn category_label(name: &str) -> String {
+    match name {
+        "climate_change_index" => "Climate change".to_owned(),
+        _ => {
+            let spaced = name.replace('_', " ");
+            let mut chars = spaced.chars();
+            chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+        }
+    }
+}
+
+/// What a category is, for its row's tooltip, with its key.
+pub(crate) fn category_tip(name: &str) -> String {
+    match name {
+        "map" => format!("The battle's campaign map ({name}). When no file matches it, the game asks again with '{DEFAULT_MAP}'."),
+        _ if variation_rules::engine_category(name).is_some() => format!("What the game sends as the battle's {name}."),
+        _ => format!("{name}: a category the game never asks for."),
+    }
+}
+
+/// A toggle chip's width for its label.
+fn chip_width(label: &str) -> f32 {
+    gui::frame_height() + 10.0 + gui::calc_text_width(label)
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct VariationEditState {
@@ -87,7 +112,7 @@ fn summary(db: &AssetVariationDb, flags: u32) -> String {
 
 fn role_label(role: Role) -> (&'static str, [f32; 4]) {
     match role {
-        Role::Engine => ("game", ENGINE_COLOUR),
+        Role::Engine => ("game", styled::accent()),
         Role::Data => ("data", theme::success()),
         Role::Unused => ("unused", theme::warning()),
     }
@@ -121,18 +146,24 @@ fn report<E: ToString>(st: &mut VariationEditState, result: Result<(), E>, done:
 /// Draws the editor; true when the database changed this frame.
 pub fn draw_variation_editor(db: &mut AssetVariationDb, st: &mut VariationEditState, vfs: Option<&Vfs>, facts: &GameFacts) -> bool {
     let mut changed = false;
-    gui::checkbox("Expert", &mut st.expert);
-    if gui::is_item_hovered() {
-        gui::set_tooltip(
-            "Unlocks the values and categories the game's code sends (season, precipitation, ...). Changing them costs battles their weather.",
-        );
+    if styled::toggle_chip(
+        "vdb_expert",
+        "Expert",
+        st.expert,
+        chip_width("Expert"),
+        "Unlocks the values and categories the game's code sends (season, precipitation, ...). Changing them costs battles their \
+         weather.",
+    ) {
+        st.expert = !st.expert;
     }
 
     gui::same_line();
     draw_bits(db);
 
     if !st.message.is_empty() {
+        gui::push_text_wrap_pos(0.0);
         gui::text_colored(theme::warning(), &st.message);
+        gui::pop_text_wrap_pos();
     }
 
     if db.entries().is_empty() {
@@ -140,8 +171,9 @@ pub fn draw_variation_editor(db: &mut AssetVariationDb, st: &mut VariationEditSt
     } else {
         st.entry = st.entry.min(db.entries().len() - 1);
         if db.entries().len() > 1 {
-            gui::set_next_item_width(200.0);
-            if gui::begin_combo("Entry", db.entries()[st.entry].key()) {
+            let r = styled::row("Entry", "The database's entry shown (environment: the battle weather files).");
+            gui::set_next_item_width(r.width);
+            if gui::begin_combo("##entry", db.entries()[st.entry].key()) {
                 for i in 0..db.entries().len() {
                     if gui::selectable(db.entries()[i].key(), i == st.entry, 0) {
                         st.entry = i;
@@ -226,8 +258,14 @@ fn draw_categories(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bo
                 gui::table_setup_column("Bit", gui::COLUMN_WIDTH_FIXED, 30.0);
                 gui::table_setup_column("Allowed by", gui::COLUMN_WIDTH_FIXED, 90.0);
                 gui::table_setup_column("Role", gui::COLUMN_WIDTH_FIXED, 60.0);
-                gui::table_setup_column("##actions", gui::COLUMN_WIDTH_FIXED, 130.0);
-                gui::table_headers_row();
+                gui::table_setup_column("##actions", gui::COLUMN_WIDTH_FIXED, 60.0);
+                gui::table_headers_row_tips(&[
+                    ("Value", "The value's name; where it can be edited, type a new one and press Enter to rename it"),
+                    ("Bit", "The value's flag bit"),
+                    ("Allowed by", "How many variations allow the value (those without conditions included)"),
+                    ("Role", "game: the game's code sends it; data: from the game files; unused: the game never sends it"),
+                    ("##actions", ""),
+                ]);
                 for (vi, value) in values.iter().enumerate() {
                     let role = variation_rules::value_role(&name, value);
                     let editable = role != Role::Engine || st.expert;
@@ -266,32 +304,31 @@ fn draw_categories(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bo
                     }
 
                     gui::table_set_column_index(4);
-                    if data && gui::small_button("Clone") {
+                    if data
+                        && styled::icon_button(
+                            icons::COPY,
+                            "clone",
+                            &format!(
+                                "Clone: a new {name} with the weather of '{value}' (every variation that allows '{value}' \
+                                 allows it too)"
+                            ),
+                        )
+                    {
                         st.clone = Some((name.clone(), value.clone()));
                         st.clone_name.clear();
-                    }
-
-                    if data && gui::is_item_hovered() {
-                        gui::set_tooltip(&format!(
-                            "A new {name} with the weather of '{value}': every variation that allows '{value}' allows it too"
-                        ));
                     }
 
                     if data {
                         gui::same_line();
                     }
 
-                    gui::begin_disabled(!editable);
-                    if gui::small_button("Remove") {
+                    let remove_tip = if editable {
+                        "Remove the value (later values' flag bits move; every variation keeps allowing the same values)".to_owned()
+                    } else {
+                        format!("Locked. {} Tick Expert to change it anyway.", variation_rules::engine_reason(&name, Some(value)))
+                    };
+                    if styled::icon_button_enabled(icons::TRASH_2, "remove", editable, &remove_tip) {
                         remove = Some(value.clone());
-                    }
-
-                    gui::end_disabled();
-                    if !editable && gui::is_item_hovered_allow_disabled() {
-                        gui::set_tooltip(&format!(
-                            "Locked. {} Tick Expert to change it anyway.",
-                            variation_rules::engine_reason(&name, Some(value))
-                        ));
                     }
 
                     gui::pop_id();
@@ -321,7 +358,15 @@ fn draw_categories(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bo
                 gui::set_next_item_width(240.0);
                 let enter = gui::input_text("##new", Some("new value"), typed, 128, gui::INPUT_ENTER_RETURNS_TRUE);
                 gui::same_line();
-                if (gui::button("Add value") || enter) && !typed.is_empty() {
+                let add = gui::button(&format!("{}  Add value", icons::PLUS));
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(
+                        "Adds the typed value (Enter does too). Later values' flag bits move; every variation keeps allowing \
+                         the same values.",
+                    );
+                }
+
+                if (add || enter) && !typed.is_empty() {
                     let typed = std::mem::take(typed);
                     let result = db.add_value(&name, &typed);
                     if result.is_err() {
@@ -332,7 +377,7 @@ fn draw_categories(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bo
                     changed |= report(st, result, format!("Added {typed}{note}"));
                 }
             } else {
-                gui::text_colored(theme::dim(), "The game only sends these values; a new one would never be asked for.");
+                gui::text_disabled("The game only sends these values; a new one would never be asked for.");
             }
 
             if !engine || st.expert {
@@ -340,13 +385,18 @@ fn draw_categories(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bo
                 gui::set_next_item_width(240.0);
                 let enter = gui::input_text("##rename_category", None, typed, 128, gui::INPUT_ENTER_RETURNS_TRUE);
                 gui::same_line();
-                if (gui::button("Rename category") || enter) && *typed != name {
+                let rename = gui::button(&format!("{}  Rename category", icons::PENCIL));
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("Gives the category the name typed (Enter does too)");
+                }
+
+                if (rename || enter) && *typed != name {
                     let to = typed.clone();
                     changed |= report(st, db.rename_category(&name, &to), format!("Renamed category {name} to {to}"));
                 }
 
                 gui::same_line();
-                if gui::button("Remove category") {
+                if gui::button(&format!("{}  Remove category", icons::TRASH_2)) {
                     changed |= report(st, db.remove_category(&name), format!("Removed category {name}"));
                 }
             }
@@ -362,16 +412,17 @@ fn draw_categories(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bo
         gui::set_next_item_width(240.0);
         let enter = gui::input_text("##newcat", Some("new category"), &mut st.new_category, 128, gui::INPUT_ENTER_RETURNS_TRUE);
         gui::same_line();
-        if (gui::button("Add category") || enter) && !st.new_category.is_empty() {
+        let add = gui::button(&format!("{}  Add category", icons::PLUS));
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Adds a category of the name typed (Enter does too); the game never asks for it");
+        }
+
+        if (add || enter) && !st.new_category.is_empty() {
             let name = std::mem::take(&mut st.new_category);
             changed |= report(st, db.add_category(&name), format!("Added category {name} - the game never asks for it"));
         }
     }
 
-    gui::text_colored(
-        theme::dim(),
-        "Adding or removing a value moves the flag bits of later values; every variation keeps allowing the same values.",
-    );
     changed
 }
 
@@ -385,7 +436,12 @@ fn draw_clone(db: &mut AssetVariationDb, st: &mut VariationEditState, category: 
     let enter = gui::input_text("##clone", Some("name"), &mut st.clone_name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
     gui::same_line();
     let mut changed = false;
-    if (gui::button("Create") || enter) && !st.clone_name.is_empty() {
+    let create = gui::button(&format!("{}  Create", icons::PLUS));
+    if gui::is_item_hovered() {
+        gui::set_tooltip(&format!("Adds the {category} named (Enter does too): every variation that allows '{from}' allows it too"));
+    }
+
+    if (create || enter) && !st.clone_name.is_empty() {
         let name = st.clone_name.clone();
         let hint = match category {
             "climate" => " (the game asks for it once the battle tile database has a climate of that name)",
@@ -399,7 +455,7 @@ fn draw_clone(db: &mut AssetVariationDb, st: &mut VariationEditState, category: 
     }
 
     gui::same_line();
-    if gui::button("Cancel") {
+    if gui::button(&format!("{}  Cancel", icons::X)) {
         st.clone = None;
     }
 
@@ -421,7 +477,6 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
     let key = db.entries()[st.entry].key().clone();
 
     // The other categories: one value each.
-    let mut on_line = 0;
     for category in db.categories().iter().filter(|c| c.name() != ROWS && !COLUMNS.contains(&c.name().as_str()) && !c.values().is_empty()) {
         let name = category.name();
         let values = category.values();
@@ -431,12 +486,9 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
             *current = values[0].clone();
         }
 
-        if on_line > 0 {
-            gui::same_line();
-        }
-
-        gui::set_next_item_width(170.0);
-        if gui::begin_combo(&format!("{name}##cov"), current) {
+        let r = styled::row(&category_label(name), &format!("{} The grid shows the battles with this value.", category_tip(name)));
+        gui::set_next_item_width(r.width);
+        if gui::begin_combo(&format!("##{name}cov"), current) {
             for v in values {
                 if gui::selectable(v, v == current, 0) {
                     *current = v.clone();
@@ -445,8 +497,6 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
 
             gui::end_combo();
         }
-
-        on_line = (on_line + 1) % 2;
     }
 
     st.coverage.retain(|name, _| db.category(name).is_some());
@@ -461,7 +511,7 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
     let map = st.coverage.get("map").cloned().unwrap_or_default();
     let columns = c0.iter().flat_map(|a| c1.iter().map(move |b| (a.clone(), b.clone()))).collect::<Vec<_>>();
     if gui::begin_table("coverage", 1 + columns.len() as i32, gui::TABLE_BORDERS | gui::TABLE_SIZING_FIXED_FIT, gui::v2(0.0, 0.0)) {
-        gui::table_setup_column(ROWS, gui::COLUMN_WIDTH_FIXED, 40.0);
+        gui::table_setup_column(&category_label(ROWS), gui::COLUMN_WIDTH_FIXED, 40.0);
         for (a, b) in &columns {
             gui::table_setup_column(&format!("{a}\n{b}"), gui::COLUMN_WIDTH_FIXED, 44.0);
         }
@@ -512,12 +562,13 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
         gui::end_table();
     }
 
-    gui::push_text_wrap_pos(0.0);
-    gui::text_colored(
-        theme::dim(),
-        "Files the game picks from. * only after asking again with default_map; red: no weather. Click a cell for its files. Values the game never sends are left out.",
-    );
-    gui::pop_text_wrap_pos();
+    gui::text_disabled("Files the game picks from (*: after default_map, red: none); click a cell for its files.");
+    if gui::is_item_hovered() {
+        gui::set_tooltip(
+            "The number of files the game picks from in each cell. *: only after asking again with default_map; red: no \
+             weather. Values the game never sends are left out.",
+        );
+    }
 
     // The picked cell: its files, and a new one for exactly its conditions.
     let Some(cell) = st.cell.clone().filter(|c| rows.contains(&c[0]) && c0.contains(&c[1]) && c1.contains(&c[2])) else { return false };
@@ -528,7 +579,7 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
     let picked = db.matches(&key, &q).variations.iter().map(|v| *v as *const Variation).collect::<Vec<_>>();
     for (i, v) in entry.variations().iter().enumerate().filter(|(_, v)| picked.contains(&(*v as *const Variation))) {
         gui::push_id_int(i as i32);
-        if gui::small_button("edit") {
+        if styled::icon_button(icons::SQUARE_PEN, "edit", "Edit its conditions (under Variations)") {
             st.selected = Some(i);
         }
 
@@ -540,7 +591,14 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
     gui::set_next_item_width(420.0);
     gui::input_text("##cellfile", Some("weather\\folder\\file.environment"), &mut st.cell_file, 300, 0);
     gui::same_line();
-    if gui::button("Add file here") && !st.cell_file.is_empty() {
+    let add = gui::button(&format!("{}  Add file here", icons::PLUS));
+    let tip = "The new variation allows exactly the values shown above the grid and this cell's; widen its conditions under \
+               Variations.";
+    if gui::is_item_hovered() {
+        gui::set_tooltip(tip);
+    }
+
+    if add && !st.cell_file.is_empty() {
         let allowed: BTreeMap<String, Vec<String>> = q.iter().map(|(k, v)| (k.clone(), vec![v.clone()])).collect();
         let flags = db.flags_for(&allowed);
         let variations = db.entries_mut()[st.entry].variations_mut();
@@ -548,12 +606,6 @@ fn draw_coverage(db: &mut AssetVariationDb, st: &mut VariationEditState) -> bool
         st.selected = Some(variations.len() - 1);
         st.message = "Added a file for exactly these conditions; widen them under Variations".to_owned();
         return true;
-    }
-
-    if gui::is_item_hovered() {
-        gui::set_tooltip(
-            "The new variation allows exactly the values shown above the grid and this cell's; widen its conditions under Variations.",
-        );
     }
 
     false
@@ -572,7 +624,11 @@ fn draw_variations(db: &mut AssetVariationDb, st: &mut VariationEditState, vfs: 
         gui::table_setup_column("File", gui::COLUMN_WIDTH_STRETCH, 3.0);
         gui::table_setup_column("Allowed when", gui::COLUMN_WIDTH_STRETCH, 2.0);
         gui::table_setup_column("##sel", gui::COLUMN_WIDTH_FIXED, 56.0);
-        gui::table_headers_row();
+        gui::table_headers_row_tips(&[
+            ("File", "The .environment file (red: in no pack); type to change it"),
+            ("Allowed when", "The values it is restricted to (any: no conditions)"),
+            ("##sel", ""),
+        ]);
         let filter = st.filter.to_lowercase();
         for i in 0..db.entries()[st.entry].variations().len() {
             let (filename, flags) = {
@@ -590,7 +646,7 @@ fn draw_variations(db: &mut AssetVariationDb, st: &mut VariationEditState, vfs: 
             let mut buf = filename.clone();
             let missing = vfs.is_some_and(|vfs| vfs.owner(&normalize(&filename)).is_none());
             if missing {
-                gui::push_style_color(gui::COL_FRAME_BG, gui::v4(0.45, 0.15, 0.15, 1.0));
+                gui::push_style_color(gui::COL_FRAME_BG, theme::v4(theme::palette().error_bg));
             }
 
             gui::set_next_item_width(-1.0);
@@ -609,7 +665,8 @@ fn draw_variations(db: &mut AssetVariationDb, st: &mut VariationEditState, vfs: 
             gui::table_set_column_index(1);
             gui::text(&summary(db, flags));
             gui::table_set_column_index(2);
-            if gui::small_button(if st.selected == Some(i) { "editing" } else { "edit" }) {
+            let width = gui::content_region_avail().x;
+            if styled::toggle_button("sel", "Edit", st.selected == Some(i), width, "Edit its conditions (below the list)") {
                 st.selected = Some(i);
             }
 
@@ -622,7 +679,12 @@ fn draw_variations(db: &mut AssetVariationDb, st: &mut VariationEditState, vfs: 
     gui::set_next_item_width(520.0);
     gui::input_text("##newfile", Some("weather\\folder\\file.environment"), &mut st.new_file, 300, 0);
     gui::same_line();
-    if gui::button("Add variation") && !st.new_file.is_empty() {
+    let add = gui::button(&format!("{}  Add variation", icons::PLUS));
+    if gui::is_item_hovered() {
+        gui::set_tooltip("Adds a variation of the file typed, every value allowed; narrow its conditions below");
+    }
+
+    if add && !st.new_file.is_empty() {
         let flags = db.flags_for(&BTreeMap::new());
         let variations = db.entries_mut()[st.entry].variations_mut();
         variations.push(variation(&std::mem::take(&mut st.new_file), flags));
@@ -660,11 +722,19 @@ fn draw_conditions(db: &mut AssetVariationDb, st: &mut VariationEditState, sel: 
             gui::table_next_row();
             gui::table_set_column_index(0);
             gui::align_text_to_frame_padding();
-            gui::text(m.name());
+            gui::text_colored(theme::dim(), &category_label(m.name()));
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&category_tip(m.name()));
+            }
+
             gui::same_line_at(150.0);
             if gui::small_button("All") {
                 *list = m.values().clone();
                 edited = true;
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Allows every value of the category");
             }
 
             gui::same_line();
@@ -673,11 +743,16 @@ fn draw_conditions(db: &mut AssetVariationDb, st: &mut VariationEditState, sel: 
                 edited = true;
             }
 
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Allows no value: the variation is never picked");
+            }
+
             gui::table_set_column_index(1);
             let width = gui::content_region_avail().x;
             let mut used = 0.0;
             for value in m.values() {
-                let w = gui::calc_text_width(value) + gui::text_line_height() + 3.0 * gui::style_frame_padding().x + gui::item_spacing().x;
+                let chip = chip_width(value);
+                let w = chip + gui::item_spacing().x;
                 if used > 0.0 && used + w <= width {
                     gui::same_line();
                 } else {
@@ -685,12 +760,12 @@ fn draw_conditions(db: &mut AssetVariationDb, st: &mut VariationEditState, sel: 
                 }
 
                 used += w;
-                let mut on = list.contains(value);
-                if gui::checkbox(value, &mut on) {
+                let on = list.contains(value);
+                if styled::toggle_chip(value, value, on, chip, "") {
                     if on {
-                        list.push(value.clone());
-                    } else {
                         list.retain(|x| x != value);
+                    } else {
+                        list.push(value.clone());
                     }
 
                     edited = true;
@@ -711,7 +786,7 @@ fn draw_conditions(db: &mut AssetVariationDb, st: &mut VariationEditState, sel: 
         changed = true;
     }
 
-    gui::text_colored(theme::dim(), &format!("flags {flags} (0x{flags:08X})"));
+    gui::text_disabled(&format!("flags {flags} (0x{flags:08X})"));
     gui::same_line();
     let variations = db.entries_mut()[st.entry].variations_mut();
     if gui::small_button("Any (flags 0)") {
@@ -719,16 +794,24 @@ fn draw_conditions(db: &mut AssetVariationDb, st: &mut VariationEditState, sel: 
         changed = true;
     }
 
+    if gui::is_item_hovered() {
+        gui::set_tooltip("No conditions: flags 0 allows every value");
+    }
+
     gui::same_line();
-    if gui::small_button("Duplicate") {
+    if gui::small_button(&format!("{}  Duplicate", icons::COPY)) {
         let copy = variations[sel].clone();
         variations.insert(sel + 1, copy);
         st.selected = Some(sel + 1);
         changed = true;
     }
 
+    if gui::is_item_hovered() {
+        gui::set_tooltip("A copy of the variation after it, selected");
+    }
+
     gui::same_line();
-    if gui::small_button("Delete") {
+    if gui::small_button(&format!("{}  Delete", icons::TRASH_2)) {
         variations.remove(sel);
         st.selected = None;
         changed = true;
@@ -744,17 +827,19 @@ fn draw_problems(db: &AssetVariationDb, facts: &GameFacts) {
     let notes = findings.iter().filter(|f| f.severity == Severity::Info).collect::<Vec<_>>();
     gui::separator();
     if problems.is_empty() && notes.len() == findings.len() {
-        gui::text_colored(theme::success(), "No problems for the game.");
+        gui::text_colored(theme::success(), &format!("{}  No problems for the game.", icons::CIRCLE_CHECK));
     }
 
     for p in &problems {
-        gui::text_colored(theme::error(), "!");
+        gui::text_colored(theme::error(), icons::CIRCLE_X);
         gui::same_line();
         gui::text_wrapped(p);
     }
 
     for f in findings.iter().filter(|f| f.severity != Severity::Info) {
-        gui::text_colored(if f.severity == Severity::Error { theme::error() } else { theme::warning() }, "!");
+        let (icon, colour) =
+            if f.severity == Severity::Error { (icons::CIRCLE_X, theme::error()) } else { (icons::TRIANGLE_ALERT, theme::warning()) };
+        gui::text_colored(colour, icon);
         gui::same_line();
         gui::text_wrapped(&f.text);
     }

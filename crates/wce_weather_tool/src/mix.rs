@@ -4,7 +4,7 @@
 //! as the cross-fade takes them) with every number the mix's (`XmlFileDocument::write_numbers_of`).
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons, styled};
 use wce_formats::xml_doc::XmlDoc;
 use wce_scene::environment::{EnvironmentParams, blend_environments, read_environment};
 use wce_scene::render_scene::DocumentId;
@@ -149,10 +149,11 @@ impl Mix {
         }
 
         let here = e.docs.find(doc).map(|d| d.source_key()).unwrap_or_default();
-        gui::set_next_item_width(-1.0);
+        let row = styled::row("Mix with", "The other .environment file of the mix (from the packs or the project).");
+        gui::set_next_item_width(row.width);
         if gui::begin_combo("##mixwith", if self.other.is_empty() { "(the file to mix with)" } else { &self.other }) {
             gui::set_next_item_width(-1.0);
-            gui::input_text("##mixfilter", Some("filter (words are and-ed)"), &mut self.filter, 128, 0);
+            gui::input_text("##mixfilter", Some(&format!("{}  Search… (all words must match)", icons::SEARCH)), &mut self.filter, 128, 0);
             let words = self.filter.to_lowercase();
             let mut picked = None;
             for f in self.files.iter().filter(|f| **f != here && words.split_whitespace().all(|w| f.contains(w))).take(LISTED) {
@@ -171,10 +172,12 @@ impl Mix {
             gui::set_tooltip("The other .environment file of the mix (from the packs or the project).");
         }
 
-        gui::set_next_item_width(-1.0);
-        gui::slider_float("##mixt", &mut self.t, 0.0, 1.0, "mix %.2f");
+        let mix_tip = "0: the open file, 1: the other one; in between, every number is mixed (the sun along the shorter arc).";
+        let row = styled::row("Mix", mix_tip);
+        gui::set_next_item_width(row.width);
+        gui::slider_float("##mixt", &mut self.t, 0.0, 1.0, "%.2f");
         if gui::is_item_hovered() {
-            gui::set_tooltip("0: the open file, 1: the other one; in between, every number is mixed (the sun along the shorter arc).");
+            gui::set_tooltip(mix_tip);
         }
 
         if self.name.is_empty() && !here.is_empty() {
@@ -182,23 +185,24 @@ impl Mix {
             self.name = format!("{stem}_mix.environment");
         }
 
-        gui::set_next_item_width(-110.0);
+        let name_tip = "The new file's path in the game's layout; it is written into the project's loose folder.";
+        let row = styled::row("New file", name_tip);
+        let save_label = format!("{}  Save the mix", icons::SAVE);
+        let save_w = gui::button_width(&save_label);
+        gui::set_next_item_width((row.width - save_w - gui::item_spacing().x).max(60.0));
         gui::input_text("##mixname", Some("weather/.../new.environment"), &mut self.name, 260, 0);
         if gui::is_item_hovered() {
-            gui::set_tooltip("The new file's path in the game's layout; it is written into the project's loose folder.");
+            gui::set_tooltip(name_tip);
         }
 
         gui::same_line();
-        gui::begin_disabled(self.other.is_empty());
-        let save = gui::button("Save the mix");
-        gui::end_disabled();
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
-                "Writes the mix as a new file, starting from the nearer of the two (its switches, texts and cloud layers) with every \
-                 number mixed. Battles pick weather files through the game's variation database: give it an entry (Selection > Weather \
-                 picker) for the game to use it.",
-            );
-        }
+        let save = styled::wide_button(
+            &save_label,
+            save_w,
+            !self.other.is_empty(),
+            "Writes the mix as a new file: the nearer of the two (its switches, texts and cloud layers) with every number mixed. \
+             For battles to use it, give it an entry in the Weather picker (View > Weather picker).",
+        );
 
         if !save {
             return None;

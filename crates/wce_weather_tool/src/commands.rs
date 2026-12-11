@@ -121,7 +121,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "weather_sun_disc",
         "weather_sun_disc",
-        "where the sun's disc is in the viewport image (pixels: x y), for a scripted drag of it; fails when it is not in view",
+        "the sun disc's place in the viewport image (x y, pixels), for scripted drags; fails when it is out of view",
         |e, _| {
             with_weather(e, |t, e| match t.visual.sun_disc_px(e) {
                 Some((x, y)) => ok(format!("{x} {y}")),
@@ -140,7 +140,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "weather_wind_tip",
         "weather_wind_tip",
-        "where the wind arrow's head is in the viewport image (pixels: x y), for a scripted drag of it; fails when it is not in view",
+        "the wind arrow head's place in the viewport image (x y, pixels), for scripted drags; fails when it is out of view",
         |e, _| {
             with_weather(e, |t, e| match t.visual.wind_tip_px(e) {
                 Some((x, y)) => ok(format!("{x} {y}")),
@@ -255,7 +255,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "weather_without",
         "weather_without <fog|clouds|precipitation|tone curve|colour grading|depth of field> on|off",
-        "a preview switch: that part of the file left out of the viewport's light (the file keeps it)",
+        "leave a part of the file out of the viewport's light (a preview switch: the file keeps it)",
         |e, a| {
             let (name, on) = match a.split_last() {
                 Some((last, rest)) if last == "on" || last == "off" => (rest.join(" "), last == "on"),
@@ -372,7 +372,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("pick", "pick <category>=<value>", "weather picker condition (opens the picker; repeatable)", |e, a| {
+    c.add("pick", "pick <category>=<value>", "set a weather picker condition and open the picker (repeatable)", |e, a| {
         let Some((category, value)) = a.first().and_then(|x| x.split_once('=')) else { return fail("usage: pick <category>=<value>") };
         if !e.game().features.variation_db {
             return fail(crate::picker::no_database(e.game()));
@@ -403,7 +403,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "vdb-script",
         "vdb-script \"add-value:climate=X;save:both\"",
-        "edit and save the weather database (for tests; see docs/re/variation_db.md)",
+        "test: edit and save the weather database from a script",
         |e, a| {
             let Some(script) = a.first() else { return fail("usage: vdb-script \"<commands>\"") };
             if !e.game().features.variation_db {
@@ -454,7 +454,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("no-flare", "no-flare", "lens flare off (the old --no-flare flag)", |e, _| {
+    c.add("no-flare", "no-flare", "turn the lens flare off", |e, _| {
         if let Some(r) = e.renderer() {
             r.settings.lens_flare = false;
         }
@@ -548,21 +548,16 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         if have as u64 == n.parse::<u64>().unwrap_or(0) { ok("") } else { fail(format!("{have} elements")) }
     });
 
-    c.add(
-        "diagnostics",
-        "diagnostics <file.txt>",
-        "write the renderer, wind and particle state (what weather_editor wrote next to every shot)",
-        |e, a| {
-            let Some(path) = a.first() else { return fail("usage: diagnostics <file.txt>") };
-            with_weather(e, |t, e| {
-                let text = weather_diagnostics(e, t);
-                match std::fs::write(path, text) {
-                    Ok(()) => ok(""),
-                    Err(_) => fail(format!("cannot write {path}")),
-                }
-            })
-        },
-    );
+    c.add("diagnostics", "diagnostics <file.txt>", "write the renderer, wind and particle state to a text file", |e, a| {
+        let Some(path) = a.first() else { return fail("usage: diagnostics <file.txt>") };
+        with_weather(e, |t, e| {
+            let text = weather_diagnostics(e, t);
+            match std::fs::write(path, text) {
+                Ok(()) => ok(""),
+                Err(_) => fail(format!("cannot write {path}")),
+            }
+        })
+    });
 
     c.add(
         "assert_saved",
