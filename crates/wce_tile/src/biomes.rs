@@ -15,7 +15,8 @@
 //! ```
 //!
 //! Densities are per square metre; a tile's file holds several `<BIOME>` elements under a `<BIOMES>` root. `rock_scale` is written only
-//! when it is not `1 1` (a file without it: rocks at their model's size).
+//! when it is not `1 1` (a file without it: rocks at their model's size); so are a shore biome's sizes of its water's own buildings
+//! (`ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale`: `crate::shores::FeatureSizes`).
 
 use std::path::{Path, PathBuf};
 
@@ -130,6 +131,9 @@ pub struct Biome {
 
     /// Layers of its own (`crate::layers`): a shore biome's.
     pub layers: Vec<Layer>,
+
+    /// A shore biome's sizes of its water's own buildings (fords' stones, rapids, waterfalls' and cliff banks' rocks), as `rock_scale`.
+    pub feature_sizes: crate::shores::FeatureSizes,
 }
 
 impl Default for Biome {
@@ -155,6 +159,7 @@ impl Default for Biome {
             rules: vec![],
             shore: false,
             layers: vec![],
+            feature_sizes: crate::shores::FeatureSizes::default(),
         }
     }
 }
@@ -214,6 +219,12 @@ impl Biome {
             out += " shore=\"1\"";
         }
 
+        for (attr, range) in crate::shores::FeatureSizes::ATTRS.iter().zip(self.feature_sizes.ranges()) {
+            if range != (1.0, 1.0) {
+                out += &format!(" {attr}=\"{}\"", pair(range));
+            }
+        }
+
         if self.rules.is_empty() && self.layers.is_empty() {
             out += "/>\n";
         } else {
@@ -266,6 +277,13 @@ impl Biome {
             rules: rules.collect(),
             shore: doc.get(e, "shore").as_deref().map(str::trim) == Some("1"),
             layers: (e + 1..end).filter(|&i| els[i].name == "layer").filter_map(|i| Layer::from_attrs(&|k: &str| doc.get(i, k))).collect(),
+            feature_sizes: {
+                let mut f = d.feature_sizes;
+                for (attr, range) in crate::shores::FeatureSizes::ATTRS.iter().zip(f.ranges_mut()) {
+                    *range = pair(attr, *range);
+                }
+                f
+            },
         }
     }
 
@@ -1027,6 +1045,17 @@ mod tests {
         let wood = Biome { name: "w".into(), ..Biome::default() };
         let text = wood.element_text("");
         assert!(!text.contains("shore=") && !text.contains("<layer"), "{text}");
+    }
+
+    #[test]
+    fn a_shore_biomes_feature_sizes_read_back_and_are_left_out_at_1() {
+        let b = crate::shores::shore_presets().remove(0);
+        assert!(!b.element_text("").contains("_scale=\"1 1\""), "sizes of 1 are not written");
+        let feature_sizes = crate::shores::FeatureSizes { rapids: (0.75, 1.5), end_rocks: (1.0, 2.0), ..Default::default() };
+        let sized = Biome { feature_sizes, ..b };
+        let text = sized.element_text("");
+        assert!(text.contains("rapids_scale=\"0.75 1.5\"") && !text.contains("ford_stone_scale"), "{text}");
+        assert_eq!(parse(text.as_bytes()).unwrap().remove(0).feature_sizes, feature_sizes);
     }
 
     #[test]

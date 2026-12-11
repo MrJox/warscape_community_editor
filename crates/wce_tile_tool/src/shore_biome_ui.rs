@@ -9,7 +9,7 @@ use wce_tile::texture_rules::Range;
 use wce_tile::vegetation_sets::{SetKind, VegetationSet};
 use wce_tile_editor::tile_document::shores::SHORE_BIOME_ATTR;
 
-use crate::biomes_panel::{metres_row, same_values, slider_row};
+use crate::biomes_panel::{metres_row, same_values, size_row, slider_row};
 use crate::styled;
 use crate::texture_rules_panel::RuleView;
 use crate::tool::{TileTool, document, primary};
@@ -70,6 +70,12 @@ fn size_fields(id: &str, base: &mut f32, spread: &mut f32) -> bool {
     }
 
     changed
+}
+
+/// Whether a layer's sizes are shown: a building's need the non-vanilla features (twdll's building scale; without, it is laid at the
+/// model's size whatever its layer says).
+fn sized(e: &mut Editor, kind: Kind) -> bool {
+    kind != Kind::Building || e.settings().non_vanilla_features()
 }
 
 impl TileTool {
@@ -133,6 +139,28 @@ impl TileTool {
                 let kind = if l.kind == Kind::Building { SetKind::Building } else { SetKind::Vegetation };
                 changed |= self.props_row_of(e, &l.name.clone(), &mut l.keys, sets, kind, picker_kind(l.kind));
                 gui::pop_id();
+            }
+        }
+
+        // The water's own buildings: their sizes need the non-vanilla features (twdll's building scale), as a biome's rocks.
+        if view.advanced && e.settings().non_vanilla_features() {
+            gui::separator_text("River features");
+            let f = &mut b.feature_sizes;
+            let rows: [(&str, &str, &str, &mut (f32, f32)); 4] = [
+                ("fordsize", "Ford stones", "The stones lining a ford's ends", &mut f.ford_stones),
+                ("rapidsize", "Rapids rocks", "The rapids' rocks out on the water (their tops stay as high over it)", &mut f.rapids),
+                (
+                    "fallsize",
+                    "Falls rocks",
+                    "A waterfall's rocks across its lip and at its foot (their tops stay as high)",
+                    &mut f.falls_rocks,
+                ),
+                ("endsize", "End rocks", "The rocks at a cliff bank's ends and round a waterfall, on the banks", &mut f.end_rocks),
+            ];
+            for (id, label, tip, v) in rows {
+                let tip =
+                    format!("{tip}: their sizes, smallest to largest (times the model's). The mod packs must bring twdll's building scale");
+                changed |= size_row(id, label, &tip, v);
             }
         }
 
@@ -277,7 +305,9 @@ impl TileTool {
                     5.0,
                 );
                 changed |= span_row("over", "Over the water", "How high the ground is over the water", &mut gr.over, u, -5.0, 10.0);
-                changed |= size_fields("size", &mut gr.size.base, &mut gr.size.spread);
+                if sized(e, l.kind) {
+                    changed |= size_fields("size", &mut gr.size.base, &mut gr.size.spread);
+                }
 
                 let row = styled::row("Stands", "On the ground (sunk by some metres), or floating on the water");
                 let water = matches!(gr.stand, Stand::Water);
@@ -329,7 +359,9 @@ impl TileTool {
                 );
                 match &mut ed.shape {
                     Shape::Single { size, sink, .. } => {
-                        changed |= size_fields("esize", &mut size.base, &mut size.spread);
+                        if sized(e, l.kind) {
+                            changed |= size_fields("esize", &mut size.base, &mut size.spread);
+                        }
 
                         changed |= metres_row("esink", "Sunk by", "How deep it is sunk into the ground", sink, u, -1.0, 3.0, "%.2f m");
                     }

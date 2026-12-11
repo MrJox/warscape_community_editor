@@ -282,6 +282,47 @@ impl Default for ShoreSettings {
     }
 }
 
+/// The sizes (times the model's: the least and the most) of a water's own buildings, not its layers': a ford's end stones, the rapids'
+/// rocks, a waterfall's rocks (across its lip and at its foot) and the rocks at a cliff bank's and a waterfall's ends. Written as their
+/// buildings' scale: the game draws it with twdll's building scale (docs/plans/building_scale.md), so the editor gives the default (all
+/// `1 1`) without it. A rock keeps its top where it was at size 1 (a rapids' rock over the water, a falls' rock over its lip).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FeatureSizes {
+    pub ford_stones: (f32, f32),
+    pub rapids: (f32, f32),
+    pub falls_rocks: (f32, f32),
+    pub end_rocks: (f32, f32),
+}
+
+impl Default for FeatureSizes {
+    fn default() -> Self {
+        Self { ford_stones: (1.0, 1.0), rapids: (1.0, 1.0), falls_rocks: (1.0, 1.0), end_rocks: (1.0, 1.0) }
+    }
+}
+
+impl FeatureSizes {
+    /// Each range's attribute in a shore biome's `<BIOME>` (`crate::biomes`), written only when not `1 1`.
+    pub const ATTRS: [&str; 4] = ["ford_stone_scale", "rapids_scale", "falls_rock_scale", "end_rock_scale"];
+
+    /// The ranges in [`Self::ATTRS`]' order.
+    #[must_use]
+    pub fn ranges(&self) -> [(f32, f32); 4] {
+        [self.ford_stones, self.rapids, self.falls_rocks, self.end_rocks]
+    }
+
+    pub fn ranges_mut(&mut self) -> [&mut (f32, f32); 4] {
+        [&mut self.ford_stones, &mut self.rapids, &mut self.falls_rocks, &mut self.end_rocks]
+    }
+}
+
+/// A size in a range for a number (0 .. 1): exactly 1 for `1 1`.
+fn size_in((lo, hi): (f32, f32), n: f32) -> f32 {
+    lo + (hi - lo) * n
+}
+
+/// The salt of the numbers the water's own buildings draw their sizes from (apart from those that place them: a size changes no place).
+const SIZE_SALT: u64 = 0x5e1f_51e5;
+
 /// The amounts a shore's reeds and stones can be set to, by name: how much of the shore they take (0 .. 1).
 pub const AMOUNTS: [(&str, f32); 4] = [("none", 0.0), ("few", 0.25), ("some", 0.5), ("thick", 0.85)];
 
@@ -603,11 +644,13 @@ pub fn falls_scale(drop: f32) -> f32 {
 /// - white water past the pool (the fords' `splash`);
 /// - a rock at each end of the lip on the banks (`cliff_ends`) and one either side of the pool.
 ///
-/// Where a building or a road stands (`blocked`), nothing; no effect where the ground stands over its water.
+/// Where a building or a road stands (`blocked`), nothing; no effect where the ground stands over its water. The rocks' sizes:
+/// `sizes`' falls rocks and end rocks.
 #[must_use]
 pub fn falls_pieces(
     f: &FallsSpot,
     keys: &ShoreKeys,
+    sizes: &FeatureSizes,
     height: &dyn Fn(f32, f32) -> f32,
     blocked: &dyn Fn(f32, f32) -> bool,
     seed: u64,
@@ -647,13 +690,15 @@ pub fn falls_pieces(
         let inner = half - LIP_BREAK_GAP;
         let count = if inner > 0.0 { ((2.0 * inner / LIP_BREAK_STEP) * LIP_BREAK_SHARE).round().max(1.0) as i32 } else { 0 };
         for k in 0..count {
-            let [_, b, c, d] = cell_numbers(seed ^ 0x0b5e_a7e5, i64::from(k), (f.at[1] * 4.0) as i64);
+            let [a, b, c, d] = cell_numbers(seed ^ 0x0b5e_a7e5, i64::from(k), (f.at[1] * 4.0) as i64);
             let gap = 2.0 * inner / count as f32;
             let off = -inner + gap * (k as f32 + 0.5) + (b - 0.5) * gap * 0.3;
             let Some(r) = reach.or(tallest).filter(|_| keys.rapids.len() == 1 || d < 0.75).or(tallest) else { break };
             let (x, z) = place(0.3 + 0.6 * c, off);
             if !blocked(x, z) {
-                out.rapids.push(Placed { key: r.key.clone(), x, y: f.lip + 0.8 + 1.2 * c - r.top, z, scale: 1.0, yaw: 360.0 * d });
+                let scale = size_in(sizes.falls_rocks, a);
+                let y = f.lip + 0.8 + 1.2 * c - r.top * scale;
+                out.rapids.push(Placed { key: r.key.clone(), x, y, z, scale, yaw: 360.0 * d });
                 breaks.push(off);
             }
         }
@@ -692,7 +737,7 @@ pub fn falls_pieces(
     // metre over the pool's water (over the lip's, they walled the curtain off seen from downstream); the water splashing on them.
     if !keys.rapids.is_empty() {
         for (k, off) in row(n(LIP_ROCK_STEP)).enumerate() {
-            let [a, b, c, _] = cell_numbers(seed ^ 0x1ed6_e5a1, k as i64, (f.at[0] * 4.0) as i64);
+            let [a, b, c, e] = cell_numbers(seed ^ 0x1ed6_e5a1, k as i64, (f.at[0] * 4.0) as i64);
             if a < 0.45 {
                 continue;
             }
@@ -700,7 +745,9 @@ pub fn falls_pieces(
             let r = &keys.rapids[(b * keys.rapids.len() as f32) as usize % keys.rapids.len()];
             let (x, z) = place(1.0 + 1.5 * c, off + (c - 0.5) * 2.0);
             if !blocked(x, z) {
-                out.rapids.push(Placed { key: r.key.clone(), x, y: f.foot + 0.6 + 0.6 * c - r.top, z, scale: 1.0, yaw: 360.0 * b });
+                let scale = size_in(sizes.falls_rocks, e);
+                let y = f.foot + 0.6 + 0.6 * c - r.top * scale;
+                out.rapids.push(Placed { key: r.key.clone(), x, y, z, scale, yaw: 360.0 * b });
                 effect(pick(&keys.falls_rock_splash, k), (x, z), f.foot, 1.0);
             }
         }
@@ -714,7 +761,9 @@ pub fn falls_pieces(
         let Some(key) = pick(&keys.cliff_ends, i + (r0 * 7.0) as usize) else { break };
         if !blocked(x, z) {
             let yaw = 360.0 * [r0, r1, r2, r3][i];
-            out.bank_pieces.push(Placed { key, x, y: height(x, z) - 0.6, z, scale: 1.0, yaw });
+            let [n, ..] = cell_numbers(seed ^ SIZE_SALT, (f.at[0] * 4.0) as i64, i as i64);
+            let scale = size_in(sizes.end_rocks, n);
+            out.bank_pieces.push(Placed { key, x, y: height(x, z) - 0.6 * scale, z, scale, yaw });
         }
     }
 
@@ -892,6 +941,7 @@ pub fn cliff_end_rocks(
     half: &[f32],
     c: &crate::river_bed::CliffBank,
     keys: &[String],
+    sizes: (f32, f32),
     height: &dyn Fn(f32, f32) -> f32,
     seed: u64,
 ) -> Vec<Placed> {
@@ -932,9 +982,10 @@ pub fn cliff_end_rocks(
                 continue;
             }
 
-            let [a, b, ..] = cell_numbers(seed ^ 0xc11f_e4d0, end as i64, n as i64);
+            let [a, b, c, _] = cell_numbers(seed ^ 0xc11f_e4d0, end as i64, n as i64);
             let key = pick(keys, (a * keys.len() as f32) as usize);
-            out.push(Placed { key: key.to_owned(), x, y: ground - CLIFF_END_ROCK_SINK, z, scale: 1.0, yaw: 360.0 * b });
+            let scale = size_in(sizes, c);
+            out.push(Placed { key: key.to_owned(), x, y: ground - CLIFF_END_ROCK_SINK * scale, z, scale, yaw: 360.0 * b });
         }
     }
 
@@ -960,7 +1011,15 @@ const RAPID_FORD: f32 = 12.0;
 /// A river's rapids: along it every [`RAPID_STEP`], where its settings there have them, now and then a rock or a clump of two to four
 /// across its water (a place across it by the seed), each sunk to stand 0.6 to 2 m out of the water (its table's top), turned by the
 /// seed, a splash on its upstream side; none by a ford, nor where `blocked` says.
-fn rapids(out: &mut Shore, water: &Water, s: &ShoreSettings, keys: &ShoreKeys, blocked: &dyn Fn(f32, f32) -> bool, seed: u64) {
+fn rapids(
+    out: &mut Shore,
+    water: &Water,
+    s: &ShoreSettings,
+    keys: &ShoreKeys,
+    sizes: (f32, f32),
+    blocked: &dyn Fn(f32, f32) -> bool,
+    seed: u64,
+) {
     let Water::River { line, water: levels, half, fords, .. } = water else { return };
     if keys.rapids.is_empty() || line.len() < 2 {
         return;
@@ -1001,8 +1060,10 @@ fn rapids(out: &mut Shore, water: &Water, s: &ShoreSettings, keys: &ShoreKeys, b
             }
 
             let rock = &keys.rapids[((e4 * 977.0) as usize) % keys.rapids.len()];
-            let y = level - rock.top + 0.6 + 1.4 * e3;
-            out.rapids.push(Placed { key: rock.key.clone(), x, y, z, scale: 1.0, yaw: 360.0 * e4 });
+            let [size, ..] = cell_numbers(seed ^ SIZE_SALT, k, 60 + j);
+            let scale = size_in(sizes, size);
+            let y = level - rock.top * scale + 0.6 + 1.4 * e3;
+            out.rapids.push(Placed { key: rock.key.clone(), x, y, z, scale, yaw: 360.0 * e4 });
             if !keys.splash.trim().is_empty() {
                 out.rapid_splashes.push(Placed {
                     key: keys.splash.clone(),
@@ -1611,6 +1672,7 @@ struct WaterFeatures<'a> {
     lake: Option<LakeCliffs>,
     s: &'a ShoreSettings,
     keys: &'a ShoreKeys,
+    sizes: &'a FeatureSizes,
     height: &'a dyn Fn(f32, f32) -> f32,
     blocked: &'a dyn Fn(f32, f32) -> bool,
     seed: u64,
@@ -1655,7 +1717,15 @@ fn lake_cliffs(water: &Water) -> Option<LakeCliffs> {
 /// A lake's cliff banks' pieces and end rocks, as a river's ([`cliff_pieces`], [`cliff_end_rocks`]) along its outline's walk: for each
 /// bank, the walk started halfway round from it (so that it lies within the walk, its ends where they are); all round, from anywhere,
 /// past both ends (no ramps, no end rocks).
-fn lake_cliff_pieces(out: &mut Shore, lake: &LakeCliffs, level: f32, keys: &ShoreKeys, height: &dyn Fn(f32, f32) -> f32, seed: u64) {
+fn lake_cliff_pieces(
+    out: &mut Shore,
+    lake: &LakeCliffs,
+    level: f32,
+    keys: &ShoreKeys,
+    sizes: &FeatureSizes,
+    height: &dyn Fn(f32, f32) -> f32,
+    seed: u64,
+) {
     let (walk, length, cliffs) = lake;
     for (n, c) in cliffs.iter().enumerate() {
         let seed = seed ^ (n as u64).wrapping_mul(0x9e37_79b9);
@@ -1677,7 +1747,7 @@ fn lake_cliff_pieces(out: &mut Shore, lake: &LakeCliffs, level: f32, keys: &Shor
         let water = vec![level; line.len()];
         let half = vec![0.0; line.len()];
         out.cliffs.extend(cliff_pieces(&line, &water, &half, &bank, &keys.cliffs, seed));
-        out.bank_pieces.extend(cliff_end_rocks(&line, &water, &half, &bank, &keys.cliff_ends, height, seed));
+        out.bank_pieces.extend(cliff_end_rocks(&line, &water, &half, &bank, &keys.cliff_ends, sizes.end_rocks, height, seed));
     }
 }
 
@@ -1732,11 +1802,12 @@ impl Features for WaterFeatures<'_> {
             return false;
         }
 
-        let [a, _, cc, d] = c.n;
+        let [a, b, cc, d] = c.n;
         let gaps = noise(self.seed ^ 0x0f0e_d0c1, c.x, c.z, 3.0);
         if gaps > 0.3 && a < 2.0 * (CELL * CELL) && !(self.blocked)(c.x, c.z) {
             let key = pick(&self.keys.ford_stones, (d * 61.0) as usize);
-            let placed = Placed { key: key.to_owned(), x: c.x, y: g - 0.05, z: c.z, scale: 1.0, yaw: 360.0 * cc };
+            let scale = size_in(self.sizes.ford_stones, b);
+            let placed = Placed { key: key.to_owned(), x: c.x, y: g - 0.05 * scale, z: c.z, scale, yaw: 360.0 * cc };
             out.push(Item { bucket: "stones".to_owned(), placed });
         }
 
@@ -1795,16 +1866,17 @@ pub fn place(
 ) -> Shore {
     let layers = shore_layers(keys, s);
     let layer_keys = layers.iter().map(|l| Keys::of_props(&l.keys, &[])).collect::<Vec<_>>();
-    place_layers(water, s, keys, &layers, &layer_keys, height, blocked, seed)
+    place_layers(water, s, keys, &FeatureSizes::default(), &layers, &layer_keys, height, blocked, seed)
 }
 
 /// [`place`] with the shore's layers given (a shore biome's) and their keys (`layer_keys`, resolved: [`Keys::of_props`]); `keys`: the
-/// table's, for the river's own things (fords, cliffs, rapids).
+/// table's, for the river's own things (fords, cliffs, rapids), `sizes` their sizes (the biome's).
 #[allow(clippy::too_many_arguments)]
 pub fn place_layers(
     water: &Water,
     s: &ShoreSettings,
     keys: &ShoreKeys,
+    sizes: &FeatureSizes,
     layers: &[Layer],
     layer_keys: &[Keys],
     height: &dyn Fn(f32, f32) -> f32,
@@ -1825,7 +1897,7 @@ pub fn place_layers(
     };
     let l = Lay { layers, keys: layer_keys, seed, height, blocked, amounts: &amounts, reach, step: BANK_STEP };
     let deep = if coast { COAST_DEEP } else { 12.0 };
-    let features = WaterFeatures { water, lake: lake_cliffs(water), s, keys, height, blocked, seed, reach, deep };
+    let features = WaterFeatures { water, lake: lake_cliffs(water), s, keys, sizes, height, blocked, seed, reach, deep };
     for item in lay(water, &features, &l) {
         match item.bucket.as_str() {
             "reeds" => out.reeds.push(item.placed),
@@ -1837,7 +1909,7 @@ pub fn place_layers(
 
     // A lake's cliff banks' pieces.
     if let (Some(lake), Water::Lake { water: level, .. }) = (&features.lake, water) {
-        lake_cliff_pieces(&mut out, lake, *level, keys, height, seed);
+        lake_cliff_pieces(&mut out, lake, *level, keys, sizes, height, seed);
     }
 
     // The cliff banks' pieces.
@@ -1845,13 +1917,13 @@ pub fn place_layers(
         for (n, c) in cliffs.iter().enumerate() {
             let seed = seed ^ (n as u64).wrapping_mul(0x9e37_79b9);
             out.cliffs.extend(cliff_pieces(line, levels, half, c, &keys.cliffs, seed));
-            out.bank_pieces.extend(cliff_end_rocks(line, levels, half, c, &keys.cliff_ends, height, seed));
+            out.bank_pieces.extend(cliff_end_rocks(line, levels, half, c, &keys.cliff_ends, sizes.end_rocks, height, seed));
         }
     }
 
     // The rapids.
     if let Water::River { .. } = water {
-        rapids(&mut out, water, s, keys, blocked, seed);
+        rapids(&mut out, water, s, keys, sizes.rapids, blocked, seed);
     }
 
     // The splashes: across each ford's two curved ends, every few metres, on the water.
@@ -2097,6 +2169,42 @@ mod tests {
     }
 
     #[test]
+    fn a_waters_own_buildings_take_their_sizes_in_the_same_places() {
+        let ford = crate::river_bed::Ford { at: 300.0, length: 30.0, depth: crate::river_bed::FORD_DEPTH };
+        let cliff = crate::river_bed::CliffBank { from: 400.0, to: 500.0, side: 1.0 };
+        let w = Water::River {
+            line: vec![[0.0, 100.0], [600.0, 100.0]],
+            water: vec![0.0, 0.0],
+            half: vec![20.0, 20.0],
+            fords: vec![ford],
+            cliffs: vec![cliff],
+            stretches: vec![],
+        };
+        let keys = ShoreKeys::default();
+        let g = |_: f32, z: f32| if (z - 100.0).abs() < 18.0 { -3.0 } else { 0.5 };
+        let s = ShoreSettings::of(0.0, 0.0).with_rapids(0.85);
+        let lay = |sizes: &FeatureSizes| place_layers(&w, &s, &keys, sizes, &[], &[], &g, &|_, _| false, 5);
+        let plain = lay(&FeatureSizes::default());
+        let sizes = FeatureSizes { ford_stones: (0.5, 0.7), rapids: (1.5, 2.0), falls_rocks: (1.0, 1.0), end_rocks: (2.0, 3.0) };
+        let sized = lay(&sizes);
+        let (stones, rapids, ends) = (&sized.stones, &sized.rapids, &sized.bank_pieces);
+        assert!(!stones.is_empty() && !rapids.is_empty() && !ends.is_empty(), "ford stones, rapids and cliff end rocks");
+        assert!(plain.stones.iter().chain(&plain.rapids).chain(&plain.bank_pieces).all(|p| p.scale == 1.0), "1 by default");
+        let within = |list: &[Placed], (lo, hi): (f32, f32)| list.iter().all(|p| (lo..=hi).contains(&p.scale));
+        assert!(within(stones, sizes.ford_stones) && within(rapids, sizes.rapids) && within(ends, sizes.end_rocks));
+        for (a, b) in [(&plain.stones, stones), (&plain.rapids, rapids), (&plain.bank_pieces, ends)] {
+            assert_eq!(a.len(), b.len());
+            assert!(a.iter().zip(b).all(|(a, b)| (a.key.as_str(), a.x, a.z, a.yaw) == (b.key.as_str(), b.x, b.z, b.yaw)), "same places");
+        }
+
+        // A rapids' rock keeps its top where it was.
+        for (a, b) in plain.rapids.iter().zip(rapids) {
+            let top = keys.rapids.iter().find(|k| k.key == a.key).unwrap().top;
+            assert!(((a.y + top) - (b.y + top * b.scale)).abs() < 1e-4, "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
     fn a_lakes_banks_take_decals_and_rocks_along_its_outline_either_way_round() {
         // A square lake 100 m a side, its water at 0; the ground meeting it at the outline, half a metre a metre, 2 m deep inside.
         let square = vec![[50.0, 50.0], [150.0, 50.0], [150.0, 150.0], [50.0, 150.0]];
@@ -2205,15 +2313,18 @@ mod tests {
         let line = vec![[0.0, 50.0], [200.0, 50.0]];
         let (water, half) = (vec![0.0, 0.0], vec![10.0, 10.0]);
         let keys = vec!["rock".to_owned()];
-        let rocks = cliff_end_rocks(&line, &water, &half, &CliffBank { from: 50.0, to: 150.0, side: 1.0 }, &keys, &|_, _| 2.0, 1);
+        let rocks =
+            cliff_end_rocks(&line, &water, &half, &CliffBank { from: 50.0, to: 150.0, side: 1.0 }, &keys, (1.0, 1.0), &|_, _| 2.0, 1);
         assert_eq!(rocks.len(), 4, "{rocks:?}");
         // Off its pieces' line (z 57) where their face is half its height (half its ramp, 24 m, in): one at their foot, one on the bank on.
         let near = |x: f32, z: f32| rocks.iter().any(|p| (p.x - x).abs() < 1e-3 && (p.z - z).abs() < 1e-3);
         assert!(near(62.0, 54.0) && near(56.0, 60.0) && near(138.0, 54.0) && near(144.0, 60.0), "{rocks:?}");
         assert!(rocks.iter().all(|p| p.y < 2.0), "sunk into the ground: {rocks:?}");
-        let deep = cliff_end_rocks(&line, &water, &half, &CliffBank { from: 50.0, to: 150.0, side: 1.0 }, &keys, &|_, _| -5.0, 1);
+        let deep =
+            cliff_end_rocks(&line, &water, &half, &CliffBank { from: 50.0, to: 150.0, side: 1.0 }, &keys, (1.0, 1.0), &|_, _| -5.0, 1);
         assert!(deep.is_empty(), "none in open water: {deep:?}");
-        let to_end = cliff_end_rocks(&line, &water, &half, &CliffBank { from: 50.0, to: 200.0, side: 1.0 }, &keys, &|_, _| 2.0, 1);
+        let to_end =
+            cliff_end_rocks(&line, &water, &half, &CliffBank { from: 50.0, to: 200.0, side: 1.0 }, &keys, (1.0, 1.0), &|_, _| 2.0, 1);
         assert_eq!(to_end.len(), 2, "{to_end:?}");
 
         // A tight bend (a right angle) with its cliff on the inside: no piece nearer the river than its offset.
@@ -2337,7 +2448,7 @@ mod tests {
         let lay = |name: &str| {
             let layers = coast_layers(&keys, name);
             let lk = layers.iter().map(|l| Keys::of_list(&l.keys.keys)).collect::<Vec<_>>();
-            place_layers(&w, &s, &keys, &layers, &lk, &ground, &|_, _| false, 7)
+            place_layers(&w, &s, &keys, &FeatureSizes::default(), &layers, &lk, &ground, &|_, _| false, 7)
         };
         let per_100m = |n: usize| n as f32 / 10.0;
 
@@ -2392,13 +2503,13 @@ mod tests {
         };
         // Flowing along +x, 20 m wide, from 0 down to -4.
         let f = FallsSpot { at: [50.0, 10.0], dir: [1.0, 0.0], width: 20.0, lip: 0.0, foot: -4.0 };
-        let p = falls_pieces(&f, &keys, &|_, _| -6.0, &|_, _| false, 3);
+        let p = falls_pieces(&f, &keys, &FeatureSizes::default(), &|_, _| -6.0, &|_, _| false, 3);
         let curtains = p.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
         // A 4 m drop: scale 2, a curtain every 2.2 m across 20 m.
         // Across 20 m, a curtain every 2.2 m (10) but where rocks break it.
         assert!((1..=10).contains(&curtains.len()), "{}", curtains.len());
         // Across 60 m, rocks break it here and there: over the lip, on it, the curtain cut either side.
-        let wide = falls_pieces(&FallsSpot { width: 60.0, ..f }, &keys, &|_, _| -6.0, &|_, _| false, 3);
+        let wide = falls_pieces(&FallsSpot { width: 60.0, ..f }, &keys, &FeatureSizes::default(), &|_, _| -6.0, &|_, _| false, 3);
         let sheet = wide.falls.iter().filter(|q| q.key == "curtain").collect::<Vec<_>>();
         let breaks = wide.rapids.iter().filter(|r| r.y + 5.0 > -0.1).collect::<Vec<_>>();
         assert!(!breaks.is_empty() && sheet.len() < 28, "{} curtain(s), {} break(s)", sheet.len(), breaks.len());
@@ -2421,7 +2532,7 @@ mod tests {
         assert_eq!(p.falls.iter().filter(|q| q.key == "rock_splash").count(), foot.len(), "a splash on each foot rock");
         assert_eq!(p.bank_pieces.len(), 4, "the lip's ends and the pool's sides");
         // Blocked everywhere: nothing.
-        let none = falls_pieces(&f, &keys, &|_, _| -6.0, &|_, _| true, 3);
+        let none = falls_pieces(&f, &keys, &FeatureSizes::default(), &|_, _| -6.0, &|_, _| true, 3);
         assert!(none.falls.is_empty() && none.rapids.is_empty() && none.bank_pieces.is_empty());
     }
 }
