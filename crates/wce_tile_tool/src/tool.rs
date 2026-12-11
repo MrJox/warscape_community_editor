@@ -3674,6 +3674,18 @@ impl TileTool {
             self.screenshot(e);
         }
 
+        // Launch in game (Quick) and its dialog (decision 10); a combined project's Quick launches the variation launched last.
+        if self.profile != Profile::Prefab && self.can_launch(e) {
+            if pressed("tile.launch_quick", false) {
+                let v = self.launch.variation.clone();
+                self.quick_launch(e, v.as_deref());
+            } else if pressed("tile.launch_dialog", false)
+                && let Err(m) = self.open_launch_dialog(e, self.launch.variation.clone().as_deref())
+            {
+                e.status(&format!("launch failed: {m}"), true);
+            }
+        }
+
         // A brush's key picks it, as its chip's row does (its own key again: back to selecting).
         for (id, mode) in BRUSH_SHORTCUTS {
             let prefab_lacks = self.profile == Profile::Prefab && matches!(mode, TileMode::Paint | TileMode::SmoothTextures);
@@ -5431,6 +5443,8 @@ const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
             held: true,
         },
         a("tile.screenshot", "Tile", "Screenshot of the viewport", &["F12"]),
+        a("tile.launch_quick", "Tile", "Launch in game (Quick): the variation's last battle setup again", &["F5"]),
+        a("tile.launch_dialog", "Tile", "Launch in game...: set the battle up first", &["Ctrl+F5"]),
         a("tile.turn_placing", "Tile: placing and drawing", "Turn what is placed", &["R"]),
         a("tile.turn_placing_back", "Tile: placing and drawing", "Turn what is placed back", &["Shift+R"]),
         a(
@@ -6545,50 +6559,10 @@ impl Tool for TileTool {
             );
         }
 
-        let label = &format!(
-            "{}  {}",
-            icons::PLAY,
-            if self.launch.job.is_some() {
-                "Launch in game (preparing)"
-            } else if self.launch.launched.is_some() {
-                "Launch in game (running)"
-            } else {
-                "Launch in game"
-            }
-        );
-        // A combined project's: which variation (its own export, its zones).
-        let can_launch = document(e).is_some() && self.launch.launched.is_none() && self.launch.job.is_none();
-        let launch_vars = document(e).map(|d| d.tile().variations().to_vec()).unwrap_or_default();
-        if launch_vars.is_empty() {
-            if gui::menu_item(label, None, false, can_launch) {
-                self.launch.variation = None;
-                if !self.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
-                    let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
-                    e.status(&msg, false);
-                }
-            }
-        } else if gui::begin_menu_enabled(label, can_launch) {
-            for v in &launch_vars {
-                if gui::menu_item(&format!("Launch {v}"), None, false, true) {
-                    self.launch.variation = Some(v.clone());
-                    if !self.terrain_blocked(e, crate::terrain_prompt::Then::Launch) {
-                        let msg = self.launch_in_game(e, false, false, true).unwrap_or_else(|m| format!("launch failed: {m}"));
-                        e.status(&msg, false);
-                    }
-                }
-            }
-
-            gui::end_menu();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Exports the tile into a launch pack (data\\wce_launch.pack, removed when the game exits), or as loose files, and starts \
-                 the game straight into a battle on it; used_mods.txt is not touched. The delivery, the map and the armies: Settings > Tile.",
-            );
-        }
-
-        if gui::menu_item(&format!("{}  Launch in game...", icons::SWORDS), None, false, can_launch)
+        // Launch in game... (the battle setup dialog) and Launch in game (Quick) (the variation's last setup again; decisions 5, 10).
+        let can_launch = self.can_launch(e);
+        let dialog_key = wce_editor::shortcuts::label("tile.launch_dialog");
+        if gui::menu_item(&format!("{}  Launch in game...", icons::SWORDS), dialog_key.as_deref(), false, can_launch)
             && let Err(m) = self.open_launch_dialog(e, None)
         {
             e.status(&format!("launch failed: {m}"), true);
@@ -6598,6 +6572,47 @@ impl Tool for TileTool {
             gui::set_tooltip(
                 "Sets up the battle first: the type, the walls, the weather and both sides' armies, kept per variation for the next launch.",
             );
+        }
+
+        let label = &format!(
+            "{}  {}",
+            icons::PLAY,
+            if self.launch.job.is_some() {
+                "Launch in game (preparing)"
+            } else if self.launch.launched.is_some() {
+                "Launch in game (running)"
+            } else {
+                "Launch in game (Quick)"
+            }
+        );
+        const NO_LAST: &str = "Launches the variation's last battle setup again. None yet: opens Launch in game... to set it up.";
+        // A combined project's: which variation (its own export, its zones).
+        let launch_vars = document(e).map(|d| d.tile().variations().to_vec()).unwrap_or_default();
+        if launch_vars.is_empty() {
+            let quick_key = wce_editor::shortcuts::label("tile.launch_quick");
+            if gui::menu_item(label, quick_key.as_deref(), false, can_launch) {
+                self.quick_launch(e, None);
+            }
+
+            if gui::is_item_hovered() {
+                let tip = self.quick_summary(e, None).map_or_else(|| NO_LAST.to_owned(), |s| format!("Launches the last setup again: {s}"));
+                gui::set_tooltip(&tip);
+            }
+        } else if gui::begin_menu_enabled(label, can_launch) {
+            for v in &launch_vars {
+                if gui::menu_item(&format!("Launch {v}"), None, false, true) {
+                    self.quick_launch(e, Some(v));
+                }
+
+                if gui::is_item_hovered() {
+                    let tip = self
+                        .quick_summary(e, Some(v))
+                        .map_or_else(|| NO_LAST.to_owned(), |s| format!("Launches the last setup again: {s}"));
+                    gui::set_tooltip(&tip);
+                }
+            }
+
+            gui::end_menu();
         }
 
         // A combined project's variations (docs/plans/tile_variations.md); a tile of several, combined. Apart from Launch in game: both

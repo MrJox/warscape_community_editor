@@ -5,7 +5,7 @@
 //! command's.
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
@@ -15,6 +15,7 @@ use wce_editor::unit_cards::Cards;
 use wce_editor::{gui, icons, theme};
 use wce_game_lists::GameLists;
 use wce_launch::config::{Army, BattleType, Equipment, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, Player, Problem, Unit};
+use wce_launch::presets::{self, ArmyPreset};
 
 use crate::launch_prompt::ConfigSource;
 use crate::settings::{LaunchMap, SETTINGS_ID, TileSettings};
@@ -25,6 +26,7 @@ use crate::tool::{TileTool, document};
 const TITLE: &str = "###launch_dialog";
 const ADD_TITLE: &str = "###launch_add";
 const EXTRAS_TITLE: &str = "###launch_extras";
+const PRESET_TITLE: &str = "###launch_preset";
 
 /// A unit card in an army, pixels.
 const CARD_W: f32 = 46.0;
@@ -37,7 +39,7 @@ const TIMES: [(&str, &str); 2] = [("day", "Day"), ("night", "Night")];
 const PRECIPITATIONS: [(&str, &str); 3] = [("dry", "Dry"), ("rain", "Rain"), ("snow", "Snow")];
 const SEASONS: [(&str, &str); 4] = [("Spring", "Spring"), ("Summer", "Summer"), ("Autumn", "Autumn"), ("Winter", "Winter")];
 
-/// A side of the battle: the attackers (alliance 1) or the defenders (alliance 0, the player's).
+/// A side of the battle: the attackers or the defenders (*You play* says which is the player's, alliance 0).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Side {
     Attackers,
@@ -188,6 +190,28 @@ pub(crate) struct LaunchDialog {
     add_open: bool,
     extras: Option<Extras>,
     extras_open: bool,
+
+    /// The army presets' folder (`<projects>/armies/<game>/`) and the Save / Load preset window.
+    presets_dir: PathBuf,
+    preset: Option<PresetWindow>,
+    preset_open: bool,
+}
+
+/// The Save as preset / Load preset window of an army (mockup 4).
+struct PresetWindow {
+    side: Side,
+    army: usize,
+    load: bool,
+
+    /// Save: the name typed. Load: the search.
+    name: String,
+    filter: String,
+
+    /// Load: every faction's presets, not only the army's; the one chosen; the one whose delete is armed (a second click deletes).
+    all: bool,
+    chosen: Option<PathBuf>,
+    armed: Option<PathBuf>,
+    found: Vec<(PathBuf, Result<ArmyPreset, String>)>,
 }
 
 /// What a click in the dialog does, applied after the drawing.
@@ -203,6 +227,7 @@ enum Act {
     ArmyExperience(Side, usize, u8),
     OpenAdd(Side, usize),
     OpenExtras(Side, usize),
+    OpenPreset(Side, usize, bool),
 }
 
 /// The dialog and the game's lists it shows (read once per mount, on a worker).
@@ -289,8 +314,10 @@ impl LaunchUi {
 
                 let own = l.units_of_faction.get(&a.faction);
                 let mut foreign = vec![];
+                let mut seen = HashSet::new();
                 for u in a.units.iter().chain(&a.wall_artillery) {
-                    if u.key.is_empty() {
+                    // Each key once (an army of six of a missing unit is one line).
+                    if u.key.is_empty() || !seen.insert(u.key.as_str()) {
                         continue;
                     }
 
@@ -434,6 +461,14 @@ impl LaunchUi {
                 d.extras = Some(Extras { side, army, own_only: true, experience: 0 });
                 d.extras_open = true;
             }
+            Act::OpenPreset(side, army, load) => {
+                let faction = side.armies(c).get(army).map(|a| self.lists.faction_name(&a.faction)).unwrap_or_default();
+                let name = if load { String::new() } else { format!("{faction} {}", presets::today()) };
+                let found = if load { presets::list(&d.presets_dir) } else { vec![] };
+                d.preset =
+                    Some(PresetWindow { side, army, load, name, filter: String::new(), all: false, chosen: None, armed: None, found });
+                d.preset_open = true;
+            }
             Act::OpenAdd(side, army) => {
                 d.adding = Some(Adding { side, army, own_only: true, experience: 0, counts: BTreeMap::new(), filter: String::new() });
                 d.add_open = true;
@@ -480,6 +515,66 @@ fn chips_width(labels: &[&str]) -> f32 {
 /// `gui::end_child` whatever this returns.
 fn begin_column(id: &str, width: f32) -> bool {
     gui::begin_child(id, gui::v2(width, 0.0), gui::CHILD_AUTO_RESIZE_Y, 0)
+}
+
+/// Whether one of the dialog's own windows (Add units, the siege extras, a preset) is open over it.
+fn sub_window_open() -> bool {
+    gui::is_popup_open(ADD_TITLE) || gui::is_popup_open(EXTRAS_TITLE) || gui::is_popup_open(PRESET_TITLE)
+}
+
+/// Puts a preset's army into an army of the configuration (decision 2: any army). The extras the side can't use are left out (assault
+/// equipment is the attackers', wall artillery the defenders'). What was done, or why not.
+fn load_preset(c: &mut LaunchConfig, side: Side, army: usize, preset: &ArmyPreset) -> Result<String, String> {
+    let slot = side.armies_mut(c).get_mut(army).ok_or_else(|| format!("no army {army}"))?;
+    let mut a = preset.army.clone();
+    let mut left = vec![];
+    if side == Side::Defenders && !a.assault_equipment.is_empty() {
+        a.assault_equipment.clear();
+        left.push("its assault equipment (the attackers')");
+    }
+
+    if side == Side::Attackers && !a.wall_artillery.is_empty() {
+        a.wall_artillery.clear();
+        left.push("its wall artillery (the defenders')");
+    }
+
+    *slot = a;
+    let mut msg = format!("{} loaded", preset.name);
+    if !left.is_empty() {
+        msg += &format!(", without {}", left.join(" and "));
+    }
+
+    Ok(msg)
+}
+
+/// Saves an army as a preset (decision 2); `replace`: over a preset of that name. Its file, or why not.
+fn save_preset(dir: &Path, name: &str, army: &Army, replace: bool) -> Result<PathBuf, String> {
+    if name.trim().is_empty() {
+        return Err("a preset needs a name".to_owned());
+    }
+
+    let path = presets::preset_path(dir, name);
+    if !replace && path.exists() {
+        return Err(format!("a preset named {} exists", name.trim()));
+    }
+
+    ArmyPreset::new(name, army.clone()).save(&path)?;
+    Ok(path)
+}
+
+/// A preset's extras, said shortly (none: empty).
+fn extras_summary(a: &Army) -> String {
+    let equipment: u32 = a.assault_equipment.iter().map(|q| q.count).sum();
+    let mut parts = vec![];
+    if equipment > 0 {
+        parts.push(format!("{equipment} assault equipment"));
+    }
+
+    if !a.wall_artillery.is_empty() {
+        parts.push(format!("{} wall artillery", a.wall_artillery.len()));
+    }
+
+    parts.join(", ")
 }
 
 /// A short line of what the configuration launches (the summary under the sides' titles).
@@ -535,6 +630,9 @@ impl TileTool {
             add_open: false,
             extras: None,
             extras_open: false,
+            presets_dir: presets::presets_dir(&e.projects_dir(), e.game().key),
+            preset: None,
+            preset_open: false,
         });
         self.launch.setup.open_next = true;
         self.launch.setup.poll_lists(e, e.scripted_input());
@@ -578,6 +676,78 @@ impl TileTool {
         }
 
         self.launch_in_game(e, dry_run, false, ask)
+    }
+
+    /// Launch in game (Quick, decision 5): the variation's (`variation`, else the tile's) last configuration launched again. Without one,
+    /// or with an error in it now (a mod not loaded, a unit gone), the dialog opens instead, its checks showing why. `dry_run`: everything
+    /// but the game. The message, or why not.
+    pub(crate) fn launch_quick(&mut self, e: &mut Editor, variation: Option<&str>, dry_run: bool, ask: bool) -> Result<String, String> {
+        let (_, _, kept) = self.launch_config(e, variation)?;
+        self.open_launch_dialog(e, variation)?;
+        if !kept {
+            return Ok("this variation has no last launch yet: set the battle up in the dialog".to_owned());
+        }
+
+        self.launch.setup.poll_lists(e, true);
+        let Some(mut d) = self.launch.setup.dialog.take() else { return Err("no tile is open".to_owned()) };
+        self.update_launch_place(e, &mut d);
+        settle_escalation(&mut d);
+        let problem = self.launch.setup.problems(&d, &e.game().launch).into_iter().find(|p| p.error);
+        self.launch.setup.dialog = Some(d);
+        if let Some(p) = problem {
+            return Ok(format!("the last launch can't start now ({}): the dialog is open", p.text));
+        }
+
+        self.launch.setup.open_next = false;
+        self.launch_from_dialog(e, dry_run, ask)
+    }
+
+    /// Whether a launch can start: a tile open, no launch being prepared or running, the dialog not open.
+    pub(crate) fn can_launch(&self, e: &mut Editor) -> bool {
+        document(e).is_some() && self.launch.launched.is_none() && self.launch.job.is_none() && self.launch.setup.dialog.is_none()
+    }
+
+    /// Launch in game (Quick) from the menu or its key (`variation`: a combined project's), the outcome in the status bar.
+    pub(crate) fn quick_launch(&mut self, e: &mut Editor, variation: Option<&str>) {
+        self.launch.variation = variation.map(str::to_owned);
+        match self.launch_quick(e, variation, false, true) {
+            Ok(m) => e.status(&m, false),
+            Err(m) => e.status(&format!("launch failed: {m}"), true),
+        }
+    }
+
+    /// Launch in game (Quick)'s tooltip: what the variation's last launch was, and when. None: it has none. The factions' names once the
+    /// game's lists are read (asked for here; a script waits for them).
+    pub(crate) fn quick_summary(&mut self, e: &mut Editor, variation: Option<&str>) -> Option<String> {
+        let (path, c, kept) = self.launch_config(e, variation).ok()?;
+        if !kept {
+            return None;
+        }
+
+        self.launch.setup.poll_lists(e, e.scripted_input());
+        let lists = &self.launch.setup.lists;
+        let side = |armies: &[Army]| {
+            let mut names: Vec<(String, usize)> = vec![];
+            for a in armies {
+                let n = if lists.factions.is_empty() { a.faction.clone() } else { lists.faction_name(&a.faction) };
+                match names.iter_mut().find(|(x, _)| *x == n) {
+                    Some((_, k)) => *k += 1,
+                    None => names.push((n, 1)),
+                }
+            }
+
+            names.iter().map(|(n, k)| if *k > 1 { format!("{n} x{k}") } else { n.clone() }).collect::<Vec<_>>().join(", ")
+        };
+        let mut parts = vec![c.battle.map_or("No type", BattleType::label).to_owned()];
+        if c.battle == Some(BattleType::Siege)
+            && let Some(x) = c.tile_upgrades.first()
+        {
+            parts.push(format!("escalation {}", x.trim_start_matches("escalation")));
+        }
+
+        parts.push(format!("{} vs {}", side(&c.attackers), side(&c.defenders)));
+        let when = std::fs::metadata(&path).and_then(|m| m.modified()).map(presets::date_of).unwrap_or_default();
+        Some(format!("{}; last launched {when}.", parts.join(", ")))
     }
 
     pub(crate) fn draw_launch_dialog(&mut self, e: &mut Editor) {
@@ -648,9 +818,7 @@ impl TileTool {
         let launch_label = format!("{}  Launch", icons::PLAY);
         let w = gui::button_width("Cancel") + gui::button_width(&launch_label) + gui::item_spacing().x * 2.0;
         gui::same_line_at(gui::window_width() - w - gui::style_frame_padding().x * 2.0);
-        if gui::button("Cancel")
-            || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active() && !gui::is_popup_open(ADD_TITLE)
-        {
+        if gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active() && !sub_window_open() {
             close = true;
         }
 
@@ -665,7 +833,7 @@ impl TileTool {
         }
 
         // The keys 0 to 9 set the selected units' experience (not while typing).
-        if !gui::is_any_item_active() && !gui::is_popup_open(ADD_TITLE) && !d.selected.is_empty() {
+        if !gui::is_any_item_active() && !sub_window_open() && !d.selected.is_empty() {
             for xp in 0..=MAX_EXPERIENCE {
                 if gui::is_key_pressed(gui::KEY_0 + i32::from(xp), false) {
                     acts.push(Act::Experience(d.selected.iter().copied().collect(), xp));
@@ -674,16 +842,13 @@ impl TileTool {
         }
 
         // The Delete key removes the selected units (not while typing).
-        if !gui::is_any_item_active()
-            && !gui::is_popup_open(ADD_TITLE)
-            && gui::is_key_pressed(gui::KEY_DELETE, false)
-            && !d.selected.is_empty()
-        {
+        if !gui::is_any_item_active() && !sub_window_open() && gui::is_key_pressed(gui::KEY_DELETE, false) && !d.selected.is_empty() {
             acts.push(Act::Remove(d.selected.iter().copied().collect()));
         }
 
         self.draw_add_units(&mut d);
         self.draw_extras(&mut d);
+        self.draw_preset(e, &mut d);
         if close || launch {
             gui::close_current_popup();
         }
@@ -1024,6 +1189,15 @@ impl TileTool {
                 gui::end_menu();
             }
 
+            if gui::menu_item(&format!("{}  Save as preset...", icons::SAVE), None, false, true) {
+                acts.push(Act::OpenPreset(side, i, false));
+            }
+
+            if gui::menu_item(&format!("{}  Load preset...", icons::FOLDER_OPEN), None, false, true) {
+                acts.push(Act::OpenPreset(side, i, true));
+            }
+
+            gui::separator();
             if gui::menu_item("Clear", None, false, !a.units.is_empty()) {
                 acts.push(Act::ClearArmy(side, i));
             }
@@ -1473,13 +1647,272 @@ impl TileTool {
     }
 
     /// The `launch_dialog` command: opens, edits, shows, checks, launches or closes the dialog, as its clicks do.
+    /// The Save as preset / Load preset window of an army (mockup 4).
+    fn draw_preset(&mut self, e: &mut Editor, d: &mut LaunchDialog) {
+        if std::mem::take(&mut d.preset_open) {
+            gui::open_popup(PRESET_TITLE);
+        }
+
+        let Some(mut w) = d.preset.take() else { return };
+        let ui = &self.launch.setup;
+        let lists = ui.lists.clone();
+        let Some(army) = w.side.armies(&d.config).get(w.army).cloned() else { return };
+        let faction = lists.faction_name(&army.faction);
+        let title = if w.load {
+            format!("Load army preset into {faction}{PRESET_TITLE}")
+        } else {
+            format!("Save {faction} as a preset{PRESET_TITLE}")
+        };
+        gui::set_next_window_size(if w.load { gui::v2(820.0, 460.0) } else { gui::v2(520.0, 0.0) }, gui::COND_APPEARING);
+        let mut open = true;
+        if !gui::begin_popup_modal(&title, Some(&mut open), gui::WINDOW_NO_SAVED_SETTINGS) {
+            return;
+        }
+
+        let mut close = !open;
+        let escape = gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active();
+        if w.load {
+            close |= self.draw_preset_list(e, d, &mut w, &faction, escape);
+        } else {
+            if gui::is_window_appearing() {
+                gui::set_keyboard_focus_here(0);
+            }
+
+            let r = styled::row("Name", "The preset's name; its file is under the projects folder's armies folder.");
+            gui::set_next_item_width(r.width);
+            let enter = gui::input_text("##launch_preset_name", Some("a name"), &mut w.name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
+            let exists = !w.name.trim().is_empty() && presets::preset_path(&d.presets_dir, &w.name).exists();
+            if exists {
+                gui::text_colored(
+                    theme::warning(),
+                    &format!("{}  A preset of this name exists: saving replaces it.", icons::TRIANGLE_ALERT),
+                );
+            }
+
+            gui::separator();
+            let label = format!("{}  {}", icons::SAVE, if exists { "Replace" } else { "Save" });
+            let bw = gui::button_width("Cancel") + gui::button_width(&label) + gui::item_spacing().x * 2.0;
+            gui::same_line_at(gui::window_width() - bw - gui::style_frame_padding().x * 2.0);
+            if gui::button("Cancel##launch_preset") || escape {
+                close = true;
+            }
+
+            gui::same_line();
+            let named = !w.name.trim().is_empty();
+            let tip = "Saves the army (faction, units, experience, assault equipment, wall artillery), to load into any army later.";
+            if (styled::primary_button(&label, 0.0, named, tip) || enter && named) && !close {
+                match save_preset(&d.presets_dir, &w.name, &army, true) {
+                    Ok(_) => e.status(&format!("army preset {} saved", w.name.trim()), false),
+                    Err(m) => e.status(&format!("army preset: {m}"), true),
+                }
+
+                close = true;
+            }
+        }
+
+        if close {
+            gui::close_current_popup();
+        } else {
+            d.preset = Some(w);
+        }
+
+        gui::end_popup();
+    }
+
+    /// The Load preset list: search, this faction or all, a row each (a mark for keys the loaded packs lack), delete in two clicks.
+    /// Whether the window closes.
+    fn draw_preset_list(&self, e: &mut Editor, d: &mut LaunchDialog, w: &mut PresetWindow, faction: &str, escape: bool) -> bool {
+        let ui = &self.launch.setup;
+        let lists = ui.lists.clone();
+        let army_faction = w.side.armies(&d.config).get(w.army).map(|a| a.faction.clone()).unwrap_or_default();
+        gui::set_next_item_width(260.0);
+        if gui::is_window_appearing() {
+            gui::set_keyboard_focus_here(0);
+        }
+
+        gui::input_text("##launch_preset_filter", Some(&format!("{}  search: name or faction", icons::SEARCH)), &mut w.filter, 128, 0);
+        gui::same_line();
+        let labels = [format!("{faction} only"), "All factions".to_owned()];
+        let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+        if let Some(i) = styled::segmented("launch_preset_all", &refs, Some(usize::from(w.all)), chips_width(&refs)) {
+            w.all = i == 1;
+        }
+
+        let words: Vec<String> = w.filter.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let missing = |a: &Army| -> Vec<String> {
+            if !ui.loaded() {
+                return vec![];
+            }
+
+            let mut m = vec![];
+            if !a.faction.is_empty() && !ui.faction_keys.contains(&a.faction) {
+                m.push(a.faction.clone());
+            }
+
+            for u in a.units.iter().chain(&a.wall_artillery).filter(|u| !u.key.is_empty() && !ui.unit_keys.contains(&u.key)) {
+                if !m.contains(&u.key) {
+                    m.push(u.key.clone());
+                }
+            }
+
+            m
+        };
+        let rows: Vec<usize> = (0..w.found.len())
+            .filter(|&k| match &w.found[k].1 {
+                Ok(p) => {
+                    (w.all || p.army.faction == army_faction)
+                        && matches(&format!("{} {} {}", p.name, lists.faction_name(&p.army.faction), p.army.faction), &words)
+                }
+                Err(_) => w.all,
+            })
+            .collect();
+        let mut load = None;
+        let mut delete = None;
+        let list_h = -(gui::frame_height_with_spacing() + gui::item_spacing().y * 2.0);
+        let flags = gui::TABLE_ROW_BG | gui::TABLE_SCROLL_Y | gui::TABLE_BORDERS_INNER_V;
+        if gui::begin_table("##launch_presets", 6, flags, gui::v2(0.0, list_h)) {
+            gui::table_setup_scroll_freeze(0, 1);
+            gui::table_setup_column("Name", gui::COLUMN_WIDTH_STRETCH, 2.0);
+            gui::table_setup_column("Faction", gui::COLUMN_WIDTH_STRETCH, 1.5);
+            gui::table_setup_column("Units", gui::COLUMN_WIDTH_FIXED, 60.0);
+            gui::table_setup_column("Extras", gui::COLUMN_WIDTH_STRETCH, 1.5);
+            gui::table_setup_column("Saved", gui::COLUMN_WIDTH_FIXED, 90.0);
+            gui::table_setup_column("##delete", gui::COLUMN_WIDTH_FIXED, 60.0);
+            gui::table_headers_row();
+            for &k in &rows {
+                let (path, preset) = &w.found[k];
+                gui::push_id_int(k as i32);
+                gui::table_next_row();
+                gui::table_next_column();
+                gui::align_text_to_frame_padding();
+                match preset {
+                    Ok(p) => {
+                        let gone = missing(&p.army);
+                        let label = if gone.is_empty() { p.name.clone() } else { format!("{}  {}", icons::TRIANGLE_ALERT, p.name) };
+                        let chosen = w.chosen.as_ref() == Some(path);
+                        if gui::selectable(&label, chosen, gui::SELECTABLE_SPAN_ALL_COLUMNS | gui::SELECTABLE_ALLOW_DOUBLE_CLICK) {
+                            w.chosen = Some(path.clone());
+                            if gui::is_mouse_double_clicked(0) {
+                                load = Some(k);
+                            }
+                        }
+
+                        if !gone.is_empty() && gui::is_item_hovered() {
+                            gui::set_tooltip(&format!(
+                                "Not in the loaded packs: {}. Load the mods it was made with, or the checks will show these in red.",
+                                gone.join(", ")
+                            ));
+                        }
+
+                        gui::table_next_column();
+                        gui::text(&lists.faction_name(&p.army.faction));
+                        gui::table_next_column();
+                        gui::text(&p.army.units.len().to_string());
+                        gui::table_next_column();
+                        gui::text_colored(theme::dim(), &extras_summary(&p.army));
+                        gui::table_next_column();
+                        gui::text_colored(theme::dim(), &p.saved);
+                    }
+                    Err(m) => {
+                        let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                        gui::text_colored(theme::error(), &format!("{}  {name}", icons::CIRCLE_X));
+                        if gui::is_item_hovered() {
+                            gui::set_tooltip(&format!("Can't be read: {m}"));
+                        }
+
+                        for _ in 0..4 {
+                            gui::table_next_column();
+                        }
+                    }
+                }
+
+                gui::table_next_column();
+                if w.armed.as_ref() == Some(path) {
+                    gui::push_style_color(gui::COL_BUTTON, theme::error().into());
+                    if gui::small_button("Delete") {
+                        delete = Some(k);
+                    }
+
+                    gui::pop_style_color(1);
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip("Deletes the preset's file.");
+                    }
+                } else if styled::icon_button(icons::TRASH_2, "delete", "Delete this preset (click Delete to confirm).") {
+                    w.armed = Some(path.clone());
+                }
+
+                gui::pop_id();
+            }
+
+            gui::end_table();
+        }
+
+        if rows.is_empty() {
+            gui::text_disabled(if w.found.is_empty() {
+                "No army presets yet: Save as preset... in an army's menu makes one."
+            } else if w.all {
+                "No preset matches the search."
+            } else {
+                "No preset of this faction: try All factions."
+            });
+        }
+
+        if let Some(k) = delete {
+            let path = w.found[k].0.clone();
+            match std::fs::remove_file(&path) {
+                Ok(()) => {
+                    e.status(&format!("army preset {} deleted", path.display()), false);
+                    drop(w.found.remove(k));
+                }
+                Err(m) => e.status(&format!("army preset: {}: {m}", path.display()), true),
+            }
+
+            w.armed = None;
+            w.chosen = None;
+        }
+
+        gui::separator();
+        let label = format!("{}  Load into {faction}", icons::FOLDER_OPEN);
+        let bw = gui::button_width("Cancel") + gui::button_width(&label) + gui::item_spacing().x * 2.0;
+        gui::same_line_at(gui::window_width() - bw - gui::style_frame_padding().x * 2.0);
+        let mut close = gui::button("Cancel##launch_preset") || escape;
+        gui::same_line();
+        let chosen = w.chosen.as_ref().and_then(|c| w.found.iter().position(|(p, x)| p == c && x.is_ok()));
+        if styled::primary_button(&label, 0.0, chosen.is_some(), "Replaces this army with the preset's.") {
+            load = chosen;
+        }
+
+        if let Some(k) = load
+            && let Some((_, Ok(p))) = w.found.get(k)
+        {
+            match load_preset(&mut d.config, w.side, w.army, p) {
+                Ok(m) => e.status(&m, false),
+                Err(m) => e.status(&format!("army preset: {m}"), true),
+            }
+
+            d.selected.clear();
+            close = true;
+        }
+
+        close
+    }
+
     pub(crate) fn launch_dialog_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
         let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or_default();
         let num = |i: usize| arg(i).parse::<usize>().map_err(|_| format!("{}: a number", arg(i)));
+        let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
         if arg(0) == "open" {
-            let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
             self.open_launch_dialog(e, variation.as_deref())?;
             return Ok("Launch in game's dialog is open".to_owned());
+        }
+
+        if arg(0) == "quick" {
+            let dry = a.iter().any(|x| x == "--dry-run");
+            return self.launch_quick(e, variation.as_deref(), dry, false);
+        }
+
+        if arg(0) == "summary" {
+            return Ok(self.quick_summary(e, variation.as_deref()).unwrap_or_else(|| "no last launch".to_owned()));
         }
 
         self.launch.setup.poll_lists(e, true);
@@ -1667,12 +2100,71 @@ impl TileTool {
                     ui.act(&mut d, Act::OpenAdd(side, army));
                     Ok("the Add units window is open".to_owned())
                 }
+                "preset" => {
+                    let rest = |from: usize| a.iter().skip(from).filter(|x| !x.starts_with("--")).cloned().collect::<Vec<_>>().join(" ");
+                    let find = |name: &str| {
+                        presets::list(&d.presets_dir)
+                            .into_iter()
+                            .find(|(p, x)| {
+                                x.as_ref().is_ok_and(|x| x.name.eq_ignore_ascii_case(name.trim()))
+                                    || *p == presets::preset_path(&d.presets_dir, name)
+                            })
+                            .ok_or_else(|| format!("no army preset {name}"))
+                    };
+                    match arg(1) {
+                        "list" => {
+                            let found = presets::list(&d.presets_dir);
+                            if found.is_empty() {
+                                return Ok("no army presets".to_owned());
+                            }
+
+                            Ok(found
+                                .iter()
+                                .map(|(p, x)| match x {
+                                    Ok(x) => format!("{}: {}, {} units, {}", x.name, x.army.faction, x.army.units.len(), x.saved),
+                                    Err(m) => format!("{}: {m}", p.display()),
+                                })
+                                .collect::<Vec<_>>()
+                                .join("\n"))
+                        }
+                        "save" => {
+                            let (side, army) = (Side::parse(arg(2))?, num(3)?);
+                            let army = side.armies(c).get(army).ok_or_else(|| format!("no army {army}"))?;
+                            let path = save_preset(&d.presets_dir, &rest(4), army, a.iter().any(|x| x == "--replace"))?;
+                            Ok(format!("saved {}", path.display()))
+                        }
+                        "load" => {
+                            let (side, army) = (Side::parse(arg(2))?, num(3)?);
+                            let (_, preset) = find(&rest(4))?;
+                            let msg = load_preset(c, side, army, &preset?)?;
+                            d.selected.clear();
+                            Ok(msg)
+                        }
+                        "delete" => {
+                            let (path, _) = find(&rest(2))?;
+                            std::fs::remove_file(&path).map_err(|m| format!("{}: {m}", path.display()))?;
+                            Ok(format!("deleted {}", path.display()))
+                        }
+                        "window" => {
+                            let (side, army) = (Side::parse(arg(3))?, num(4)?);
+                            if side.armies(c).get(army).is_none() {
+                                return Err(format!("no army {army}"));
+                            }
+
+                            ui.act(&mut d, Act::OpenPreset(side, army, arg(2) == "load"));
+                            Ok("the preset window is open".to_owned())
+                        }
+                        x => Err(format!(
+                            "preset {x}: list | save <side> <army> <name> [--replace] | load <side> <army> <name> | delete <name> | window save|load <side> <army>"
+                        )),
+                    }
+                }
                 "reset" => {
                     *c = crate::launch_prompt::launch_preset(e);
                     Ok("the preset".to_owned())
                 }
                 x => Err(format!(
-                    "launch_dialog {x}: open|show|problems|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|equipment|artillery|add_window|extras_window|reset|launch|close"
+                    "launch_dialog {x}: open|quick|summary|show|problems|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|equipment|artillery|add_window|extras_window|preset|reset|launch|close"
                 )),
             }
         })();
