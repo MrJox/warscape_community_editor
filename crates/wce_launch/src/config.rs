@@ -207,6 +207,20 @@ impl LaunchConfig {
         }
     }
 
+    /// Each army led by its faction's general (decision 9; `general_of`: the game's lists, `wce_game_lists::GameLists::general_of`): put
+    /// first, as the gates' armies have it (G0, G9), unless the army has it already.
+    pub fn with_generals(mut self, general_of: impl Fn(&str) -> Option<String>) -> Self {
+        for a in self.defenders.iter_mut().chain(self.attackers.iter_mut()) {
+            if let Some(g) = general_of(&a.faction)
+                && !a.units.iter().any(|u| u.key == g)
+            {
+                a.units.insert(0, Unit::new(&g));
+            }
+        }
+
+        self
+    }
+
     /// The type kept by To mod pack, which both tools share (decision 12): a configuration's own type stays when it is of that map type
     /// (a coastal battle is a `land` map), else it takes the map's.
     pub fn take_map_type(&mut self, map_type: Option<&str>) {
@@ -357,6 +371,18 @@ mod tests {
         c.battle = Some(BattleType::Land);
         assert_eq!(c.refusal(&facts()), None);
         assert_eq!(c.defenders[0].units[0].key, "att_rom_legio_comitatenses");
+    }
+
+    #[test]
+    fn generals_lead_their_armies() {
+        let c = preset().with_generals(|f| (f == "att_fact_saxones").then(|| "att_nor_chieftain_with_gedriht".to_owned()));
+        assert_eq!(
+            c.attackers[0].units.iter().map(|u| u.key.as_str()).collect::<Vec<_>>(),
+            ["att_nor_chieftain_with_gedriht", "att_nor_saxon_spears"]
+        );
+        assert_eq!(c.defenders[0].units.len(), 1, "a faction without a general keeps its army");
+        let again = c.clone().with_generals(|_| Some("att_nor_chieftain_with_gedriht".to_owned()));
+        assert_eq!(again.attackers, c.attackers, "not twice");
     }
 
     #[test]

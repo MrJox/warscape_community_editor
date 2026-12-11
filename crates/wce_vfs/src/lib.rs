@@ -22,6 +22,7 @@ use rpfm_lib::games::supported_games::SupportedGames;
 
 pub use wce_foundation::game::{GameFeatures, GameProfile, LaunchFacts, PackOrder, PackRef, VanillaPacks};
 
+pub mod db;
 pub mod files;
 pub mod generated;
 pub mod mod_pack;

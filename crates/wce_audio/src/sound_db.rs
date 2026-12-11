@@ -4,43 +4,17 @@
 //! and schema, as the terrain crates read theirs. The other sound tables of Attila are key lists or empty.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Cursor;
 
-use rpfm_lib::files::db::DB;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData, Encodeable, EncodeableExtraData};
+use rpfm_lib::files::{Encodeable, EncodeableExtraData};
 use rpfm_lib::schema::Schema;
 use wce_vfs::files::Files;
 
-/// A DB row, by column name.
-pub type Row = HashMap<String, String>;
-
-/// A DB table's rows (every file of `db/<table>/`).
-pub fn table_rows(schema: &Schema, files: &dyn Files, table: &str) -> Vec<Row> {
-    let mut out = vec![];
-    for path in files.list(&format!("db/{table}/"), "") {
-        let Ok(bytes) = files.read(&path) else { continue };
-        out.extend(rows_of(schema, table, &bytes));
-    }
-    out
-}
-
-/// The rows of one table file.
-pub fn rows_of(schema: &Schema, table: &str, bytes: &[u8]) -> Vec<Row> {
-    let Some(db) = decode_table(schema, table, bytes) else { return vec![] };
-    let names: Vec<String> = db.definition().fields_processed().iter().map(|f| f.name().to_owned()).collect();
-    db.data().iter().map(|row| names.iter().cloned().zip(row.iter().map(|c| c.data_to_string().into_owned())).collect()).collect()
-}
+use wce_vfs::db::decode_table;
+pub use wce_vfs::db::{Row, rows_of, table_rows};
 
 /// Where the edit session writes its DB rows: `db/<table>/wce_audio`, one table file per table, loose in the project.
 pub fn edit_table_path(table: &str) -> String {
     format!("db/{table}/wce_audio")
-}
-
-fn decode_table(schema: &Schema, table: &str, bytes: &[u8]) -> Option<DB> {
-    let mut extra = DecodeableExtraData::default();
-    extra.set_schema(Some(schema));
-    extra.set_table_name(Some(table));
-    DB::decode(&mut Cursor::new(bytes), &Some(extra)).ok()
 }
 
 /// A table file holding the row whose `key_column` is `key` with `column` set to `value`: the row copied from the game's

@@ -13,7 +13,11 @@ only) and G3a (gondorianfieldcity crashes as the AI moves, parked). What they se
 not committed: `wce_launch::config` (`LaunchConfig`, its file per variation, the checks), `battle_xml` from a configuration with golden
 XMLs per battle type, `tile_launch_game --config <file> | --quick`, `launch_config path|show|save`; checked by scripted dry runs (a
 siege of `western_city_a/small` alone writes G3x's elements, a coastal configuration is refused alone and writes G8's at its
-placement); in game (P1 in re/battle_xml.md) a full siege configuration played as written. **Next:** phase 2 (shared game lists).
+placement); in game (P1 in re/battle_xml.md) a full siege configuration played as written. Phase 1 committed (`bb56f3dc`). Phase 2 built,
+not committed: `wce_game_lists` (units, factions, cards, generals by `units_custom_battle_permissions.general_unit` without the naval
+ones, assault equipment in the game's order with its wall heights, wall artillery per faction, a tile's `tile_upgrades.xml` groups and
+escalations; gate `game_lists_check`), the table and loc reader moved to `wce_vfs::db`, the item picker and unit cards to `wce_editor`;
+the preset's armies led by their general (decision 9). **Next:** phase 3 (the dialog).
 
 ## Why earlier attempts failed
 
@@ -281,7 +285,7 @@ Tile
 1. **`LaunchConfig`** and its file, `battle_xml` from a config (tests: golden XMLs per battle type); the command-line options.
    Today's launch becomes a config with the preset armies; its automatic siege detection goes (decision 11). *Built (2026-12-11).*
 2. **Shared game lists** (units, factions, cards, equipment keys, wall-artillery units, tile upgrades of a tile set) moved out of the
-   Cinematic tool.
+   Cinematic tool. *Built (2026-12-11).* Siege vehicles have no localised names in Attila: the dialog shows their keys as words.
 3. **The dialog**: battle and weather section, sides and armies, unit picker, live checks.
 4. **Siege extras**: assault equipment and wall artillery (after G5, G6).
 5. **Presets and Quick.**

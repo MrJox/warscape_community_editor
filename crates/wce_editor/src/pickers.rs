@@ -1,5 +1,9 @@
 //! Pickers the tools share: a combo with a filter over a long list (units, factions, slots, files of the packs).
 
+use std::collections::HashMap;
+
+pub use wce_game_lists::Item;
+
 use crate::gui;
 
 /// Whether `item` has every word of `filter` (lower case, space separated) in it, any case.
@@ -70,6 +74,49 @@ pub fn pick_button<S: AsRef<str>>(id: &str, tip: &str, filter: &mut String, curr
 
         gui::end_child();
         gui::end_popup();
+    }
+
+    picked
+}
+
+/// The filters typed into the pickers, by picker id (kept between frames).
+#[derive(Default)]
+pub struct Filters(HashMap<String, String>);
+
+impl Filters {
+    /// The filter of the picker `id`.
+    pub fn get_mut(&mut self, id: &str) -> &mut String {
+        self.0.entry(id.to_owned()).or_default()
+    }
+}
+
+/// A combo of `items` (the game's lists: `wce_game_lists`) showing `shown` while closed; open, a filter on top narrows it (names and
+/// keys). The item picked, if any.
+pub fn item_picker(filters: &mut Filters, id: &str, shown: &str, items: &[Item], width: f32) -> Option<String> {
+    let mut picked = None;
+    gui::set_next_item_width(width);
+    if gui::begin_combo(&format!("##{id}"), shown) {
+        let filter = filters.get_mut(id);
+        if gui::is_window_appearing() {
+            gui::set_keyboard_focus_here(0);
+        }
+
+        gui::set_next_item_width(-1.0);
+        gui::input_text(&format!("##{id}_filter"), Some("type to search"), filter, 128, 0);
+        let words: Vec<String> = filter.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let shown_items: Vec<&Item> = items.iter().filter(|i| matches(&format!("{} {}", i.name, i.key), &words)).collect();
+        if shown_items.is_empty() {
+            gui::text_disabled(if items.is_empty() { "Loading..." } else { "Nothing matches" });
+        }
+
+        gui::clipped(shown_items.len(), |k| {
+            let i = shown_items[k];
+            let label = if i.name == i.key { i.key.clone() } else { format!("{}  ({})", i.name, i.key) };
+            if gui::selectable(&format!("{label}##{k}"), i.key == shown, 0) {
+                picked = Some(i.key.clone());
+            }
+        });
+        gui::end_combo();
     }
 
     picked

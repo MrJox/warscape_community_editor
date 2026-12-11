@@ -26,6 +26,7 @@ pub use wce_vfs::steam_detect;
 pub mod theme;
 pub mod thumbnails;
 pub mod tool;
+pub mod unit_cards;
 pub mod updates;
 pub mod viewport;
 

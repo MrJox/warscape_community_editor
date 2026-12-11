@@ -96,6 +96,7 @@ run audio_encode      ex wce_audio audio_encode_check                   # every 
 run audio_edit        ex wce_audio audio_edit_check "$GAME"             # replace / add / remove / property edits keep the banks consistent
 run audio_music       ex wce_audio audio_music_check "$GAME"            # playlist entries added / removed, segments replaced, item weights
 run audio_recipes     ex wce_audio audio_recipes_check "$GAME"          # music named by its switches, animation sounds (existing / new), culture lines
+run game_lists        ex wce_game_lists game_lists_check "$GAME"       # units and factions named, generals, siege equipment and wall artillery of the in-game gates, a tile's walls
 run video_check       ex wce_video video_check "$GAME"                  # every movie written back byte for byte through rpfm_lib and decoded; an encoded clip read back (docs/plans/cinematic.md)
 run movie_catalog     ex wce_cinematic movie_catalog_check "$GAME"      # every movie with its videos row, sound event versions and subtitles inside its frames
 run battle_export     ex wce_cinematic battle_export_check "$GAME" "$OUT/battle_export"   # a sample historical battle: XML, Lua (ticks, orders, logic), tables and loc read back, a pack

@@ -1,37 +1,23 @@
-//! Choosing game data from lists instead of typing keys: the units (with their names, and which faction fields them), factions,
-//! weather files, VFX, sound and music events, animation slots and battle maps, read from the packs once a mount; and the picker
-//! that shows them (a combo with a filter: typing narrows the list, names first, keys after).
+//! Choosing game data from lists instead of typing keys: the game's shared lists (`wce_game_lists`: units, factions, cards...) and
+//! the Cinematic tool's own (weather files, VFX, sound and music events, animation slots, battle maps and tiles), read from the packs
+//! once a mount; the pickers that show them are `wce_editor::pickers`' (a combo with a filter: typing narrows the list, names first,
+//! keys after), and here the one with a play button for sounds.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::io::Cursor;
+use std::collections::{BTreeMap, BTreeSet};
 
-use rpfm_lib::files::loc::Loc;
-use rpfm_lib::files::{Decodeable, DecodeableExtraData};
-use rpfm_lib::schema::Schema;
 use wce_audio::library::SoundLibrary;
-use wce_audio::sound_db::table_rows;
 use wce_cinematic::scene::AUTO_SLOT;
 use wce_editor::gui;
 use wce_vfs::files::Files;
 
-/// One choice: its key and what the user reads (a name, or the key again).
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Item {
-    pub key: String,
-    pub name: String,
-}
+pub use wce_editor::pickers::{Filters, Item, item_picker as picker};
+pub use wce_editor::unit_cards::Cards;
 
+/// The game's lists the Cinematic tool picks from: the shared ones (`wce_game_lists`: units, factions, cards...), read through, and its
+/// own (weather files, VFX, battle maps and tiles, sound and music events, music moods, matched combat).
 #[derive(Clone, Debug, Default)]
 pub struct GameLists {
-    pub units: Vec<Item>,
-    /// Faction key -> the units (`main_units` keys) it fields (`unit_variants`, by land unit).
-    pub units_of_faction: HashMap<String, BTreeSet<String>>,
-    /// Unit -> its cards by faction (`unit_variants.unit_card`; faction "" the generic one): `ui/units/icons/<card>.png`.
-    pub cards: HashMap<String, Vec<(String, String)>>,
-    /// Unit -> its men at the largest unit size (`main_units.num_men`) and its caste (infantry, cavalry...).
-    pub men: HashMap<String, u32>,
-    pub caste: HashMap<String, String>,
-    pub factions: Vec<Item>,
+    pub game: wce_game_lists::GameLists,
     pub environments: Vec<Item>,
     pub vfx: Vec<Item>,
     pub battle_maps: Vec<Item>,
@@ -44,6 +30,20 @@ pub struct GameLists {
     pub moods: Vec<wce_cinematic::music::Mood>,
     /// The game's matched-combat pairs: men on foot, riders and animals.
     pub matched: Vec<wce_cinematic::matched::MatchedPair>,
+}
+
+impl std::ops::Deref for GameLists {
+    type Target = wce_game_lists::GameLists;
+
+    fn deref(&self) -> &Self::Target {
+        &self.game
+    }
+}
+
+impl std::ops::DerefMut for GameLists {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.game
+    }
 }
 
 /// A unit's animation slots as picker items, grouped (idle, movement, combat, death, morale and gestures, other) and named for
@@ -188,21 +188,6 @@ pub const SLOTS: &[&str] = &[
     "PRAY",
 ];
 
-fn loc_names(files: &dyn Files, file_part: &str, prefix: &str) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    for path in files.list("text/", ".loc").into_iter().filter(|p| p.contains(file_part)) {
-        let Ok(bytes) = files.read(&path) else { continue };
-        let Ok(loc) = Loc::decode(&mut Cursor::new(&bytes), &Some(DecodeableExtraData::default())) else { continue };
-        for row in loc.data().iter() {
-            let (Some(k), Some(v)) = (row.first(), row.get(1)) else { continue };
-            if let Some(key) = k.data_to_string().strip_prefix(prefix) {
-                out.insert(key.to_owned(), v.data_to_string().into_owned());
-            }
-        }
-    }
-    out
-}
-
 fn folder_items(files: &dyn Files, prefix: &str, ext: &str) -> Vec<Item> {
     files.list(prefix, ext).into_iter().map(|p| Item { name: p.clone(), key: p }).collect()
 }
@@ -214,58 +199,7 @@ impl GameLists {
         if let Ok(bytes) = files.read(wce_cinematic::matched::MATCHED_COMBAT_FILE) {
             g.matched = wce_cinematic::matched::parse(&String::from_utf8_lossy(&bytes));
         }
-        let schema = files.game().and_then(wce_foundation::settings::rpfm_schema_path).and_then(|p| Schema::load(&p, None).ok());
-        if let Some(schema) = &schema {
-            let unit_names = loc_names(files, "land_units", "land_units_onscreen_name_");
-            let mains = table_rows(schema, files, "main_units_tables");
-            let land_of: HashMap<String, String> =
-                mains.iter().filter_map(|r| Some((r.get("unit")?.clone(), r.get("land_unit")?.clone()))).collect();
-            for r in &mains {
-                let Some(u) = r.get("unit") else { continue };
-                if let Some(n) = r.get("num_men").and_then(|n| n.parse::<u32>().ok()) {
-                    g.men.insert(u.clone(), n);
-                }
-                if let Some(c) = r.get("caste") {
-                    g.caste.insert(u.clone(), c.clone());
-                }
-            }
-            let mut mains_of_land: HashMap<&str, Vec<&str>> = HashMap::new();
-            for (u, l) in &land_of {
-                mains_of_land.entry(l.as_str()).or_default().push(u.as_str());
-            }
-            let mut units: Vec<Item> = land_of
-                .iter()
-                .map(|(unit, land)| Item { key: unit.clone(), name: unit_names.get(land).cloned().unwrap_or_else(|| unit.clone()) })
-                .collect();
-            units.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then(a.key.cmp(&b.key)));
-            g.units = units;
-            // Who fields what: the custom battles' permissions (faction, main unit), then the variants below.
-            for r in table_rows(schema, files, "units_custom_battle_permissions_tables") {
-                if let (Some(f), Some(u)) = (r.get("faction"), r.get("unit")) {
-                    g.units_of_faction.entry(f.clone()).or_default().insert(u.clone());
-                }
-            }
-            for r in table_rows(schema, files, "unit_variants_tables") {
-                let (Some(land), f) = (r.get("unit"), r.get("faction").cloned().unwrap_or_default()) else { continue };
-                for &u in mains_of_land.get(land.as_str()).into_iter().flatten() {
-                    if !f.is_empty() {
-                        g.units_of_faction.entry(f.clone()).or_default().insert(u.to_owned());
-                    }
-                    if let Some(card) = r.get("unit_card").filter(|c| !c.is_empty() && *c != "placeholder") {
-                        g.cards.entry(u.to_owned()).or_default().push((f.clone(), card.clone()));
-                    }
-                }
-            }
-            let faction_names = loc_names(files, "factions", "factions_screen_name_");
-            let mut factions: Vec<Item> = table_rows(schema, files, "factions_tables")
-                .into_iter()
-                .filter_map(|r| r.get("key").cloned())
-                .map(|k| Item { name: faction_names.get(&k).cloned().unwrap_or_else(|| k.clone()), key: k })
-                .collect();
-            factions.sort_by_key(|a| a.name.to_lowercase());
-            factions.dedup_by(|a, b| a.key == b.key);
-            g.factions = factions;
-        }
+        g.game = wce_game_lists::GameLists::load(files);
         g.environments = folder_items(files, "weather/", ".environment");
         g.vfx = files
             .list("vfx/", ".xml")
@@ -310,63 +244,6 @@ impl GameLists {
         self.music_events = music.into_iter().map(|n| Item { name: n.clone(), key: n }).collect();
         self.moods = wce_cinematic::music::moods(lib);
     }
-
-    pub fn unit_name(&self, key: &str) -> String {
-        self.units.iter().find(|i| i.key == key).map_or_else(|| key.to_owned(), |i| i.name.clone())
-    }
-
-    /// The picture of a unit as `faction` fields it (its generic card, else any).
-    pub fn card(&self, unit: &str, faction: &str) -> Option<String> {
-        let cards = self.cards.get(unit)?;
-        cards
-            .iter()
-            .find(|(f, _)| f == faction)
-            .or_else(|| cards.iter().find(|(f, _)| f.is_empty()))
-            .or_else(|| cards.first())
-            .map(|(_, c)| format!("ui/units/icons/{c}.png"))
-    }
-
-    pub fn faction_name(&self, key: &str) -> String {
-        self.factions.iter().find(|i| i.key == key).map_or_else(|| key.to_owned(), |i| i.name.clone())
-    }
-}
-
-/// The filters typed into the pickers, by picker id (kept between frames).
-#[derive(Default)]
-pub struct Filters(HashMap<String, String>);
-
-/// A combo of `items` showing `shown` while closed; open, a filter on top narrows it (names and keys). The item picked, if any.
-pub fn picker(filters: &mut Filters, id: &str, shown: &str, items: &[Item], width: f32) -> Option<String> {
-    let mut picked = None;
-    gui::set_next_item_width(width);
-    if gui::begin_combo(&format!("##{id}"), shown) {
-        let filter = filters.0.entry(id.to_owned()).or_default();
-        if gui::is_window_appearing() {
-            gui::set_keyboard_focus_here(0);
-        }
-        gui::set_next_item_width(-1.0);
-        gui::input_text(&format!("##{id}_filter"), Some("type to search"), filter, 128, 0);
-        let words: Vec<String> = filter.to_lowercase().split_whitespace().map(str::to_owned).collect();
-        let shown_items: Vec<&Item> = items
-            .iter()
-            .filter(|i| {
-                let hay = format!("{} {}", i.name.to_lowercase(), i.key.to_lowercase());
-                words.iter().all(|w| hay.contains(w.as_str()))
-            })
-            .collect();
-        if shown_items.is_empty() {
-            gui::text_disabled(if items.is_empty() { "Loading..." } else { "Nothing matches" });
-        }
-        gui::clipped(shown_items.len(), |k| {
-            let i = shown_items[k];
-            let label = if i.name == i.key { i.key.clone() } else { format!("{}  ({})", i.name, i.key) };
-            if gui::selectable(&format!("{label}##{k}"), i.key == shown, 0) {
-                picked = Some(i.key.clone());
-            }
-        });
-        gui::end_combo();
-    }
-    picked
 }
 
 /// [`picker`] with a play button on every row (sounds): the row whose button was clicked goes in `play`.
@@ -381,7 +258,7 @@ pub fn picker_audible(
     let mut picked = None;
     gui::set_next_item_width(width);
     if gui::begin_combo(&format!("##{id}"), shown) {
-        let filter = filters.0.entry(id.to_owned()).or_default();
+        let filter = filters.get_mut(id);
         if gui::is_window_appearing() {
             gui::set_keyboard_focus_here(0);
         }
@@ -411,68 +288,4 @@ pub fn picker_audible(
         gui::end_combo();
     }
     picked
-}
-
-/// The game's pictures of units (their cards), read from the packs on a worker as the panels ask for them and kept as images.
-pub struct Cards {
-    files: std::sync::Arc<dyn Files>,
-    asked: std::collections::HashSet<String>,
-    requests: Option<std::sync::mpsc::Sender<String>>,
-    done: Option<std::sync::mpsc::Receiver<(String, Option<(u32, u32, Vec<u8>)>)>>,
-}
-
-impl Cards {
-    pub fn new(files: std::sync::Arc<dyn Files>) -> Self {
-        Self { files, asked: Default::default(), requests: None, done: None }
-    }
-
-    fn key(path: &str) -> String {
-        format!("cinematic/{path}")
-    }
-
-    /// The picture at `path` (`ui/units/icons/...png`) once read; asks for it the first time.
-    pub fn get(&mut self, images: &mut wce_editor::images::ImageTextures, path: &str) -> Option<wce_editor::images::ImageRef> {
-        if let Some(rx) = &self.done {
-            while let Ok((p, img)) = rx.try_recv() {
-                if let Some((w, h, px)) = img {
-                    images.submit(&Self::key(&p), w, h, px);
-                }
-            }
-        }
-        if let Some(r) = images.get(&Self::key(path)) {
-            return Some(r);
-        }
-        if self.asked.insert(path.to_owned()) {
-            if self.requests.is_none() {
-                let (tx, rx) = std::sync::mpsc::channel::<String>();
-                let (dtx, drx) = std::sync::mpsc::channel();
-                let files = self.files.clone();
-                std::thread::spawn(move || {
-                    for p in rx {
-                        let img = files.read(&p).ok().and_then(|b| decode_png(&b));
-                        if dtx.send((p, img)).is_err() {
-                            break;
-                        }
-                    }
-                });
-                self.requests = Some(tx);
-                self.done = Some(drx);
-            }
-            if let Some(tx) = &self.requests {
-                let _ = tx.send(path.to_owned());
-            }
-        }
-        None
-    }
-}
-
-/// An 8-bit RGB or RGBA PNG as RGBA.
-fn decode_png(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let png = wce_formats::png_file::PngFile::parse(bytes).ok()?;
-    let rgba = match (png.bit_depth, png.color_type) {
-        (8, 6) => png.pixels,
-        (8, 2) => png.pixels.chunks_exact(3).flat_map(|c| [c[0], c[1], c[2], 255]).collect(),
-        _ => return None,
-    };
-    Some((png.width, png.height, rgba))
 }

@@ -103,9 +103,17 @@ fn kept_map_type(e: &Editor, id: wce_scene::render_scene::DocumentId) -> Option<
     kept.and_then(|x| crate::pack_export::map_type(&x.map_type))
 }
 
-/// The preset of a variation with no last launch: one unit a side, the settings' keys (Settings > Tile), no type.
+/// The preset of a variation with no last launch: one unit a side (the settings' keys: Settings > Tile) led by its faction's general
+/// (decision 9; from the mounted packs' lists, a tenth of a second), no type.
 fn launch_preset(e: &Editor) -> LaunchConfig {
-    LaunchConfig::preset(&e.tool_settings::<TileSettings>(SETTINGS_ID).launch_army.resolved(&e.game().launch))
+    let preset = LaunchConfig::preset(&e.tool_settings::<TileSettings>(SETTINGS_ID).launch_army.resolved(&e.game().launch));
+    match e.files() {
+        Some(files) => {
+            let lists = wce_game_lists::GameLists::load(files.as_ref());
+            preset.with_generals(|f| lists.general_of(f).map(str::to_owned))
+        }
+        None => preset,
+    }
 }
 
 /// Where a variation's last launch configuration is kept (`<projects>/launch/<game>/<location>/<variation>.toml`; `location` the tile's,
