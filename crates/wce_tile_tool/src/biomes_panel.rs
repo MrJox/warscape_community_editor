@@ -389,6 +389,10 @@ pub(crate) fn range_field<'a>(b: &'a mut Biome, name: &str) -> Option<&'a mut (f
         "tree_scale" => &mut b.tree_scale,
         "undergrowth_scale" => &mut b.undergrowth_scale,
         "rock_scale" => &mut b.rock_scale,
+        "ford_stone_scale" => &mut b.feature_sizes.ford_stones,
+        "rapids_scale" => &mut b.feature_sizes.rapids,
+        "falls_rock_scale" => &mut b.feature_sizes.falls_rocks,
+        "end_rock_scale" => &mut b.feature_sizes.end_rocks,
         _ => return None,
     })
 }
@@ -452,7 +456,7 @@ pub(crate) fn metres_row(id: &str, label: &str, tip: &str, v: &mut f32, u: f32, 
 }
 
 /// A size range (smallest to largest) as a bar with two ends.
-fn size_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32)) -> bool {
+pub(crate) fn size_row(id: &str, label: &str, tip: &str, v: &mut (f32, f32)) -> bool {
     let row = styled::row(label, tip);
     let bar = styled::Bar { domain: (0.3, 2.0), step: 0.05, unit: "x", open_ends: false, fade: false };
     let mut r = Range { lo: Some(v.0), hi: Some(v.1), fade: 0.0 };

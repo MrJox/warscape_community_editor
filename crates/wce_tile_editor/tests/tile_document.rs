@@ -3999,6 +3999,41 @@ fn a_river_lays_the_shore_biome_it_is_given() {
     assert!(d.tile_biomes().iter().any(|b| b.name == "My shore"), "kept: a water uses it");
 }
 
+/// A shore biome's building layers lay their sizes with the non-vanilla features (twdll's building scale), and at the model's size
+/// without (docs/plans/building_scale.md).
+#[test]
+fn a_shores_buildings_take_their_layers_sizes_with_the_non_vanilla_features() {
+    use wce_tile_editor::tile_document::shores::SHORE_BIOME_ATTR;
+    let (_dir, mut d) = open_with_river_links();
+    let y = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let (a, b) = (Float3::new(60.0, y(&d, 60.0, 128.0), 128.0), Float3::new(200.0, y(&d, 200.0, 128.0), 128.0));
+    let r = d.create("SplineRiverInstance", graph, &Create::Line(vec![a, b]), "").unwrap();
+    let mut shore = wce_tile::shores::shore_presets().remove(0);
+    shore.name = "Big stones".to_owned();
+    for l in shore.layers.iter_mut().filter(|l| l.kind == wce_tile::layers::Kind::Building) {
+        if let wce_tile::layers::Place::Grid(g) = &mut l.place {
+            g.size = wce_tile::layers::Size { base: 1.5, spread: 0.5, num: wce_tile::layers::Num::D };
+        }
+    }
+
+    d.adopt_biome(&shore);
+    d.set_attribute(r, SHORE_BIOME_ATTR, "Big stones");
+    d.tile_mut().finish_road_jobs();
+    d.finish_shores();
+    let buildings = |d: &TileDocument| {
+        d.tile().shore_items_in([0.0, 0.0, 256.0, 256.0]).into_iter().filter(|s| s.starts_with("BUILDING_INSTANCE")).collect::<Vec<_>>()
+    };
+    let off = buildings(&d);
+    assert!(!off.is_empty() && off.iter().all(|s| !s.contains("scale")), "at the model's size: {:?}", &off[..off.len().min(3)]);
+
+    d.set_non_vanilla_features(true);
+    d.finish_shores();
+    let on = buildings(&d);
+    assert_eq!(on.len(), off.len(), "the same stones");
+    assert!(on.iter().any(|s| s.contains(", scale ")), "at their sizes: {:?}", &on[..on.len().min(3)]);
+}
+
 /// The lake cliff brush (docs/plans/shore_biomes.md, step 6): a stroke along a side makes it a cliff bank, the lake's cliffs painted
 /// from then on; Ctrl (erase) takes part of it off; one undo entry each.
 #[test]

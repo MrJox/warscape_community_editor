@@ -152,8 +152,9 @@ capability-dependent (`a_buildings_scale_is_for_props`; `a_buildings_scale_works
 the height by y); the radar's houses; the fort buildings' wall anchors (`wce_walls::scene::anchors` takes the scale: the editor's
 shown one, the exports' `own_scale`; joints scale with the axes, ways out and sides stay normalised). Left as they are: the gizmo
 pivot (no scale for any type, by design), building splines (rotation only), road pieces (their own scale). Biome rocks take the
-biome's `rock_scale` (1 by default, so existing biomes regenerate as they were); shore biomes' buildings stay at scale 1 (their
-layers' sizes are spacings for buildings). Open: the
+biome's `rock_scale` (1 by default, so existing biomes regenerate as they were); shore biomes' buildings take their layers' sizes
+and the biome's `FeatureSizes` (fords, rapids, falls, end rocks; 1 by default), cliff bank pieces staying at 1 (2026-12-12,
+docs/tools/tile/shores.md). Open: the
 VFX of columns and collapse keep their effect size (whether the game scales a scaled building's attached VFX is not known).
 
 ## Decisions (user, 2026-12-08)

@@ -83,6 +83,9 @@ struct ShoreWater {
     layers: Vec<wce_tile::layers::Layer>,
     keys: Vec<wce_tile::layers::Keys>,
 
+    /// Its shore biome's sizes of the water's own buildings (fords, rapids, falls, cliff banks): all 1 without the game's building scale.
+    sizes: wce_tile::shores::FeatureSizes,
+
     /// A river's waterfalls (`river_falls.rs`): their pieces, the shore cleared round them.
     falls: Vec<wce_tile::shores::FallsSpot>,
 }
@@ -157,7 +160,17 @@ impl Tile {
             }
 
             let splashes = sc.get(e, SPLASHES_ATTR).as_deref().map(str::trim) != Some("0");
-            out.push(ShoreWater { elem: e, water, settings, seed: seed(e), splashes, layers: vec![], keys: vec![], falls });
+            out.push(ShoreWater {
+                elem: e,
+                water,
+                settings,
+                seed: seed(e),
+                splashes,
+                layers: vec![],
+                keys: vec![],
+                sizes: Default::default(),
+                falls,
+            });
         }
 
         for e in sc.find_all("SIMPLE_MESH_INSTANCE") {
@@ -177,6 +190,7 @@ impl Tile {
                     splashes: false,
                     layers: vec![],
                     keys: vec![],
+                    sizes: Default::default(),
                     falls: vec![],
                 });
             }
@@ -194,6 +208,7 @@ impl Tile {
                 splashes: false,
                 layers: vec![],
                 keys: vec![],
+                sizes: Default::default(),
                 falls: vec![],
             });
         }
@@ -203,6 +218,9 @@ impl Tile {
             let biome = self.shore_biome_of(w.elem);
             w.keys = biome.layers.iter().map(|l| wce_tile::layers::Keys::of_props(&l.keys, &self.biome_sets)).collect();
             w.layers = biome.layers;
+            if self.building_scale {
+                w.sizes = biome.feature_sizes;
+            }
         }
 
         out
@@ -340,6 +358,8 @@ impl Tile {
         let mut shared = 0xcbf2_9ce4_8422_2325u64;
         fnv(&mut shared, &self.biome_roads_hash().to_le_bytes());
         fnv(&mut shared, format!("{:?}", wce_tile::shores::keys()).as_bytes());
+        // The buildings' sizes are written with the game's building scale only.
+        fnv(&mut shared, &[u8::from(self.building_scale)]);
         let buildings = if waters.is_empty() { vec![] } else { self.real_buildings(false) };
         let p = &self.project;
         let (mx, mz, border) = (p.mpp_x(), p.mpp_z(), p.border_m());
@@ -349,7 +369,7 @@ impl Tile {
                 let mut h = shared;
                 fnv(&mut h, &w.seed.to_le_bytes());
                 fnv(&mut h, &[u8::from(w.splashes)]);
-                fnv(&mut h, format!("{:?}{:?}{:?}{:?}{:?}", w.water, w.settings, w.layers, w.keys, w.falls).as_bytes());
+                fnv(&mut h, format!("{:?}{:?}{:?}{:?}{:?}{:?}", w.water, w.settings, w.layers, w.keys, w.sizes, w.falls).as_bytes());
                 let Some([x0, z0, x1, z1]) = wce_tile::layers::Region::bounds(&w.water, SHORE_REACH_M) else { return h };
                 let (x0, z0, x1, z1) = (f64::from(x0), f64::from(z0), f64::from(x1), f64::from(z1));
                 if let Some(hf) = p.height.as_ref() {
@@ -446,6 +466,7 @@ impl Tile {
         let keep_off = self.keep_off_with(false);
         // What they are made of: the tables' (`tables/<game>/shores.toml`).
         let keys = wce_tile::shores::keys().clone();
+        let building_scale = self.building_scale;
         super::jobs::Job::spawn("shores", move || {
             wce_foundation::wce_prof!("tile.shores");
             let height = |x: f32, z: f32| fields.as_ref().map_or(0.0, |f| f.height(f64::from(x) + border, f64::from(z) + border) as f32);
@@ -453,12 +474,13 @@ impl Tile {
             for (w, signature) in &waters {
                 let mut out = vec![];
                 let blocked = |x: f32, z: f32| keep_off.blocked(x, z);
-                let mut shore = wce_tile::shores::place_layers(&w.water, &w.settings, &keys, &w.layers, &w.keys, &height, &blocked, w.seed);
+                let mut shore =
+                    wce_tile::shores::place_layers(&w.water, &w.settings, &keys, &w.sizes, &w.layers, &w.keys, &height, &blocked, w.seed);
                 // Its waterfalls: the shore round them theirs (their curtains, rocks and pools).
                 if !w.falls.is_empty() {
                     shore.clear_round(&w.falls.iter().map(|f| (f.at, f.reach())).collect::<Vec<_>>());
                     for f in &w.falls {
-                        let p = wce_tile::shores::falls_pieces(f, &keys, &height, &blocked, w.seed);
+                        let p = wce_tile::shores::falls_pieces(f, &keys, &w.sizes, &height, &blocked, w.seed);
                         shore.falls.extend(p.falls);
                         shore.rapids.extend(p.rapids);
                         shore.bank_pieces.extend(p.bank_pieces);
@@ -494,8 +516,8 @@ impl Tile {
                 ] {
                     for p in list {
                         let at = Double3::new(f64::from(p.x) * unit, f64::from(p.y) * unit, f64::from(p.z) * unit);
-                        // Shore buildings at scale 1: their layers' sizes are spacings, not sizes, for buildings.
-                        let scale = if kind == "BUILDING_INSTANCE" { 1.0 } else { p.scale };
+                        // A building at its size with the game's building scale (docs/plans/building_scale.md), else at the model's.
+                        let scale = if kind == "BUILDING_INSTANCE" && !building_scale { 1.0 } else { p.scale };
                         let Some(mut text) = item_text(kind, &p.key, at, scale, p.yaw, unit) else { continue };
                         // A lily and a splash float: at the water's height, not on the bed.
                         if kind == "VFXInstance" || keys.lilies.contains(&p.key) {
@@ -604,7 +626,8 @@ impl Tile {
         self.road_bridges.clone()
     }
 
-    /// The shore items within a box (x0, z0, x1, z1, world metres): each one's element type, key and place (a script's look).
+    /// The shore items within a box (x0, z0, x1, z1, world metres): each one's element type, key, place and a building's size when it
+    /// has one (a script's look).
     #[must_use]
     pub fn shore_items_in(&self, b: [f32; 4]) -> Vec<String> {
         let unit = self.unit();
@@ -622,8 +645,13 @@ impl Tile {
                     .find_map(|k| text.split(k).nth(1)?.split('"').next().map(str::to_owned))
                     .unwrap_or_default();
                 let (y, ground) = ((i.position[1] / unit) as f32, self.terrain_height(x, z));
+                // A building's size, when it has one (the game's building scale).
+                let scale = (kind == "BUILDING_INSTANCE")
+                    .then(|| text.split(" scale=\"").nth(1)?.split('"').next().map(|v| format!(", scale {v}")))
+                    .flatten()
+                    .unwrap_or_default();
                 let extra = if std::env::var_os("WCE_SHORE_TEXT").is_some() { format!("\n    {text}") } else { String::new() };
-                Some(format!("{kind} {key} at ({x:.1}, {z:.1}) y {y:.2}, ground {ground:.2}{extra}"))
+                Some(format!("{kind} {key} at ({x:.1}, {z:.1}) y {y:.2}, ground {ground:.2}{scale}{extra}"))
             })
             .collect()
     }
