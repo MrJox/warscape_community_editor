@@ -797,6 +797,10 @@ pub struct Tile {
     /// The sea's coastline as last traced (`coast.rs`), and what it was traced from (the heights' version and the tile's extent).
     pub(crate) coastline_cache: RefCell<Option<(u64, Arc<wce_tile::coast::Coastline>)>>,
 
+    /// `capture_reference_errors` as last found, and the history's and structure's versions it was found for (the Inspector asks every
+    /// frame; the whole tile is looked through).
+    pub(crate) capture_errors_cache: RefCell<Option<((u64, u64), Vec<(usize, String)>)>>,
+
     /// What the shores were last found settled for (`refresh_shores`'s gate): nothing it depends on changed, nothing to look at.
     pub(crate) shore_gate: u64,
     pub(crate) biome_sets: std::sync::Arc<Vec<wce_tile::vegetation_sets::VegetationSet>>,
@@ -1214,6 +1218,7 @@ impl TileDocument {
             biome_areas_seen: biomes::BiomeAreasSeen::default(),
             shore_parts: generated::Parts::new("shores"),
             coastline_cache: RefCell::new(None),
+            capture_errors_cache: RefCell::new(None),
             shore_gate: 0,
             biome_sets: Default::default(),
             history_version: 0,

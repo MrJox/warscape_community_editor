@@ -76,7 +76,9 @@ impl TileDocument {
         // The rows of TEd's Property Editor, in its order.
         ins.section("Properties");
         // A building linking a capture location the export does not write (missing, or not exported: such links have crashed the game).
-        if let Some((_, msg)) = self.tile().capture_reference_errors().into_iter().find(|&(x, _)| x == e) {
+        if self.tile().may_have_capture_reference_error(e)
+            && let Some((_, msg)) = self.tile().capture_reference_errors_cached().into_iter().find(|&(x, _)| x == e)
+        {
             ins.mark_fields(vec![("capture_location".to_owned(), msg)]);
         }
 

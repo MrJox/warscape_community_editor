@@ -787,6 +787,27 @@ impl Tile {
     /// (made with them, written by the exports) count. And the other way: a capture location of a type held through a building (a
     /// tower's, `capture_point_tower_only`; a gate's, `capture_point_gate_only`) that no exported building names: it is written with no
     /// building to hold it.
+    /// `capture_reference_errors` for a view drawn every frame (the Inspector): found again only when the history's or the structure's
+    /// version changed. `history_version` is the one the app gives the document each frame; headless callers use the uncached one.
+    pub fn capture_reference_errors_cached(&self) -> Vec<(usize, String)> {
+        let key = (self.history_version, self.structure_version);
+        if let Some((k, errors)) = self.capture_errors_cache.borrow().as_ref()
+            && *k == key
+        {
+            return errors.clone();
+        }
+
+        let errors = self.capture_reference_errors();
+        *self.capture_errors_cache.borrow_mut() = Some((key, errors.clone()));
+        errors
+    }
+
+    /// Whether `capture_reference_errors` can name `e`: an element naming a capture location, or a capture location itself.
+    pub fn may_have_capture_reference_error(&self, e: usize) -> bool {
+        let sc = self.tscene();
+        sc.type_of(e) == "CaptureLocationInstance" || sc.get(e, "capture_location").is_some_and(|c| !c.trim().is_empty())
+    }
+
     pub fn capture_reference_errors(&self) -> Vec<(usize, String)> {
         let sc = self.tscene();
         let mut exported_names: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
