@@ -19,7 +19,7 @@ are in [formats/](formats/); work in progress and its status is in [plans/](plan
 | Rivers, shores, water | [tools/tile/rivers.md](tools/tile/rivers.md), [tools/tile/shores.md](tools/tile/shores.md), [re/water.md](re/water.md), [re/river_hints.md](re/river_hints.md) | `wce_tile`, `wce_tile_editor` |
 | Walls, siege AI, buildings | [plans/procedural_walls.md](plans/procedural_walls.md), [plans/kit_walls.md](plans/kit_walls.md), [re/siege_ai.md](re/siege_ai.md), [re/buildings.md](re/buildings.md), [re/platforms_and_bridges.md](re/platforms_and_bridges.md) | `wce_walls`, `wce_siege` |
 | Battle maps, Terrain tool, Terry | [tools/terrain.md](tools/terrain.md), [re/battle_maps.md](re/battle_maps.md), [re/terry.md](re/terry.md), [formats/map_files.md](formats/map_files.md), [plans/terrain_editor.md](plans/terrain_editor.md) | `wce_terrain*`, `wce_map_view` |
-| Launch in game | [tools/tile/saving_and_launch.md](tools/tile/saving_and_launch.md), [re/game_command_line.md](re/game_command_line.md), [re/battle_xml.md](re/battle_xml.md), [plans/launch_in_game.md](plans/launch_in_game.md), [plans/launch_in_game_rework.md](plans/launch_in_game_rework.md) | `wce_launch` |
+| Launch in game | [tools/tile/saving_and_launch.md](tools/tile/saving_and_launch.md), [re/game_command_line.md](re/game_command_line.md), [re/battle_xml.md](re/battle_xml.md), [plans/launch_in_game.md](plans/launch_in_game.md), [plans/launch_in_game_rework.md](plans/launch_in_game_rework.md) | `wce_launch`, `wce_game_lists` |
 | Weather, lighting, VFX | [tools/weather.md](tools/weather.md), [tools/vfx.md](tools/vfx.md), [formats/weather_files.md](formats/weather_files.md), [re/environment_to_shader.md](re/environment_to_shader.md), [re/particles.md](re/particles.md), [re/variation_db.md](re/variation_db.md) | `wce_weather*`, `wce_vfx_tool`, `wce_assets` |
 | Units | [tools/unit.md](tools/unit.md), [re/units.md](re/units.md), [plans/units.md](plans/units.md) | `wce_unit_tool` |
 | UI layouts | [tools/ui.md](tools/ui.md), [ui_editor.md](ui_editor.md) | `wce_ui_*` |
@@ -132,8 +132,11 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 - `wce_app` — the `wce` binary: window, D3D11 device, ImGui, tool registry (feature-gated), frame loop, command line; `src/main.rs`,
   `src/tools.rs`
-- `wce_launch` — launch the game on a tile or battle map: battle XML, launch pack, Proton on Linux, process watch; `src/launch.rs`,
-  `src/proton.rs`
+- `wce_launch` — launch the game on a tile or battle map: launch configurations, battle XML, launch pack, Proton on Linux, process
+  watch; `src/config.rs`, `src/launch.rs`, `src/proton.rs`, `tests/golden/` (the battle XML of each type)
+- `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
+  settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are
+  `wce_editor::pickers`, its cards `wce_editor::unit_cards`
 - `wce_ui_cli` — `wce-ui` binary: UI layout command line and MCP server over one Session; `src/main.rs`, `src/tools.rs`, `src/mcp.rs`
 
 ### Dependency notes
@@ -145,6 +148,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_cinematic` (headless) writes its packs with `wce_vfs::mod_pack`, not through `wce_walls`: it builds without the tile crates.
 - `wce_map_view` and `wce_launch` sit between domain and tools (map_view needs `wce_editor`; launch needs `wce_tile_editor`).
 - `wce_render` dev-depends on `wce_terrain_io` and `wce_weather` (examples only).
+- `wce_game_lists` depends on `wce_vfs` (its `db` module reads the tables and loc) and `wce_foundation` only; `wce_editor` depends on it.
 
 ## How the games work (reverse engineering) (`re/`)
 

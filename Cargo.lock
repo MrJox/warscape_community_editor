@@ -1953,6 +1953,7 @@ dependencies = [
  "wce_editor_core",
  "wce_formats",
  "wce_foundation",
+ "wce_game_lists",
  "wce_launch",
  "wce_map_view",
  "wce_render",
@@ -1995,6 +1996,7 @@ dependencies = [
  "wce_editor_core",
  "wce_formats",
  "wce_foundation",
+ "wce_game_lists",
  "wce_imgui",
  "wce_render",
  "wce_scene",
@@ -2032,6 +2034,15 @@ dependencies = [
  "serde",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
+]
+
+[[package]]
+name = "wce_game_lists"
+version = "0.1.6"
+dependencies = [
+ "rpfm_lib",
+ "wce_foundation",
+ "wce_vfs",
 ]
 
 [[package]]
@@ -2238,6 +2249,7 @@ dependencies = [
  "wce_editor_core",
  "wce_formats",
  "wce_foundation",
+ "wce_game_lists",
  "wce_launch",
  "wce_map_view",
  "wce_render",
