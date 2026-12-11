@@ -48,6 +48,7 @@ published into the render scene, plus everything the document answers (index, ch
   `open_with_texture_groups()`, `open_with_river_links()`; test names are sentences, so grep a keyword (`river`, `flip`, `publish`).
 - Gates (examples, need the game / kit): `terrain_check`, `tech_check`, `placement_check`, `context_check`, `siege_check`,
   `check_tiles`; `cargo run --release -p wce_tile_editor --example <name> -- ...`; `scripts/gates.sh` runs the gated ones.
+- `kit_fit_check` (not a gate): every wall of a tile laid as kit walls, how far each strays from its line, its pieces and stretches.
 
 ## Docs
 

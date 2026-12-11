@@ -16,7 +16,13 @@ and *Procedural* no longer turns a wall round (procedural walls saved before hav
 band of a kit wall takes its outer foot on the kit's outer side (+z of the way; it was on the inner side); a stretch's ends are on the
 frame line its procedural pieces are centred on (the building's anchor, `EndJoint::frame`; the kit piece's joint moved out by the
 culture's joint depth), not on the joints (TDD's Gondor straights' end caps are 1.75 inside it, its tower_c's walkway ends 6: the
-stretch bent sideways into the building, gondorianfieldcitymedium). The step-by-step logs and their test runs are in the git history (scratch scripts `~/wce_re/scratch/kitwall/`).
+stretch bent sideways into the building, gondorianfieldcitymedium). The fit no longer makes Vs the line does not have (TDD's Gondor,
+Roman and Eastern cultures turn only by 45 and 90 degrees; gondorianfieldcitymedium's walls 7, 12, 14, 20, 25, 26): the line is
+followed as drawn (no lead along an end's building any more: it jogged back onto the line and the pieces turned to follow the jog); a
+turn the line does not make by half where the piece ends costs (`turn_short`); a choice's lookahead stops where the pieces stop (the
+last end's stretch), and the last piece counts how far its stretch then turns. A piece's body between its joints (`body_off`) is in
+the reported stray only: weighed in the choice it favoured Vs hugging a sagging curve and dropped dragonstone_help's step. Measured
+headless with `wce_tile_editor`'s `kit_fit_check` example (each wall of a tile laid as kit, its stray and pieces). The step-by-step logs and their test runs are in the git history (scratch scripts `~/wce_re/scratch/kitwall/`).
 
 ## Decisions (user, 2026-11-12)
 
