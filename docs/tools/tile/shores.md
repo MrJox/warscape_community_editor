@@ -94,12 +94,13 @@ only when its own inputs change (its line, widths, fords, cliffs, settings and s
 and roads near it, the table). `biomes window [simple | advanced] [preset]`.
 
 Shore buildings (stones, bank rocks, mounds, the coasts' rocks and shingle, and the water's own: ford stones, rapids, a waterfall's
-rocks, cliff banks' and waterfalls' end rocks) take their sizes with the game's *Enable non-vanilla features* setting, as a biome's rocks
-([biomes_and_area_brush.md](biomes_and_area_brush.md)): a building layer's size range (its *Sizes* row), and the advanced view's *River
-features* rows for the water's own (`ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale` on the `<BIOME>`, 1 by
-default and then not written; also `biomes set`). A rapids' or a falls' rock keeps its top where it was; a size moves nothing. Without
-the setting the size rows of building layers and the River features rows are hidden and every shore building is at scale 1. Cliff bank
-pieces always stay at 1 (they are fitted to one another).
+rocks, cliff banks' and waterfalls' end rocks) take their sizes with the game's *Enable non-vanilla features* setting, as a biome's
+rocks ([biomes_and_area_brush.md](biomes_and_area_brush.md)): a building layer's size range (its *Sizes* row; the built-in shores'
+stones 0.8 to 1.3, bank stones 0.8 to 1.4, bank rocks 0.85 to 1.25, mounds 0.8 to 1.3, the coasts' rocks as they were), and the
+advanced view's *River features* rows for the water's own (`ford_stone_scale`, `rapids_scale`, `falls_rock_scale`, `end_rock_scale` on
+the `<BIOME>`, 1 by default and then not written; also `biomes set`). A rapids' or a falls' rock keeps its top where it was; a size
+moves nothing. Without the setting the size rows of building layers and the River features rows are hidden and every shore building is
+at scale 1 (`shores::at_model_size`; the biome keeps its sizes). Cliff bank pieces always stay at 1 (they are fitted to one another).
 
 ## A lake's shore
 
