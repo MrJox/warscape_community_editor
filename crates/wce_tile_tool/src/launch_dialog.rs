@@ -14,7 +14,7 @@ use wce_editor::pickers::{Filters, item_picker, matches, search_combo};
 use wce_editor::unit_cards::Cards;
 use wce_editor::{gui, icons, theme};
 use wce_game_lists::GameLists;
-use wce_launch::config::{Army, BattleType, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, Problem, Unit};
+use wce_launch::config::{Army, BattleType, Equipment, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, Player, Problem, Unit};
 
 use crate::launch_prompt::ConfigSource;
 use crate::settings::{LaunchMap, SETTINGS_ID, TileSettings};
@@ -24,6 +24,7 @@ use crate::tool::{TileTool, document};
 /// The popups' ids (their titles change: `###` keeps the id).
 const TITLE: &str = "###launch_dialog";
 const ADD_TITLE: &str = "###launch_add";
+const EXTRAS_TITLE: &str = "###launch_extras";
 
 /// A unit card in an army, pixels.
 const CARD_W: f32 = 46.0;
@@ -51,6 +52,14 @@ impl Side {
             "attackers" | "attacker" => Ok(Self::Attackers),
             "defenders" | "defender" => Ok(Self::Defenders),
             _ => Err(format!("{s}: attackers or defenders")),
+        }
+    }
+
+    /// The launch configuration's name of this side as the player's.
+    fn player(self) -> Player {
+        match self {
+            Self::Attackers => Player::Attackers,
+            Self::Defenders => Player::Defenders,
         }
     }
 
@@ -91,6 +100,66 @@ struct Adding {
     filter: String,
 }
 
+/// A siege's extras an army has: assault equipment (attackers) or wall artillery (defenders).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExtraKind {
+    Equipment,
+    Artillery,
+}
+
+impl ExtraKind {
+    fn of(side: Side) -> Self {
+        match side {
+            Side::Attackers => Self::Equipment,
+            Side::Defenders => Self::Artillery,
+        }
+    }
+}
+
+/// The siege extras window (mockup 3): the army edited, and for wall artillery the list shown and the experience of the ones added.
+struct Extras {
+    side: Side,
+    army: usize,
+    own_only: bool,
+    experience: u8,
+}
+
+/// Sets how many of an assault equipment the army has (0: none).
+fn set_equipment(a: &mut Army, key: &str, n: u32) {
+    match a.assault_equipment.iter().position(|q| q.key == key) {
+        Some(i) if n == 0 => {
+            a.assault_equipment.remove(i);
+        }
+        Some(i) => a.assault_equipment[i].count = n,
+        None if n > 0 => a.assault_equipment.push(Equipment { key: key.to_owned(), count: n }),
+        None => {}
+    }
+}
+
+/// Sets how many of a wall artillery unit the army has: the last ones removed, new ones added at `experience`.
+fn set_artillery(a: &mut Army, key: &str, n: usize, experience: u8) {
+    let mut have = a.wall_artillery.iter().filter(|u| u.key == key).count();
+    while have > n {
+        if let Some(i) = a.wall_artillery.iter().rposition(|u| u.key == key) {
+            a.wall_artillery.remove(i);
+        }
+
+        have -= 1;
+    }
+
+    a.wall_artillery.extend(std::iter::repeat_n(Unit { key: key.to_owned(), experience: experience.min(MAX_EXPERIENCE) }, n - have));
+}
+
+/// The walls an assault equipment works against.
+fn walls_of(q: &wce_game_lists::Equipment) -> &'static str {
+    match (q.uses_8m_wall, q.uses_15m_wall) {
+        (true, true) => "8 m and 15 m",
+        (true, false) => "8 m",
+        (false, true) => "15 m",
+        (false, false) => "",
+    }
+}
+
 /// The dialog's state while it is open.
 pub(crate) struct LaunchDialog {
     /// Where the variation's last configuration is kept, and the one edited.
@@ -117,6 +186,8 @@ pub(crate) struct LaunchDialog {
     selected: BTreeSet<CardId>,
     adding: Option<Adding>,
     add_open: bool,
+    extras: Option<Extras>,
+    extras_open: bool,
 }
 
 /// What a click in the dialog does, applied after the drawing.
@@ -131,6 +202,7 @@ enum Act {
     Faction(Side, usize, String),
     ArmyExperience(Side, usize, u8),
     OpenAdd(Side, usize),
+    OpenExtras(Side, usize),
 }
 
 /// The dialog and the game's lists it shows (read once per mount, on a worker).
@@ -358,6 +430,10 @@ impl LaunchUi {
                     }
                 }
             }
+            Act::OpenExtras(side, army) => {
+                d.extras = Some(Extras { side, army, own_only: true, experience: 0 });
+                d.extras_open = true;
+            }
             Act::OpenAdd(side, army) => {
                 d.adding = Some(Adding { side, army, own_only: true, experience: 0, counts: BTreeMap::new(), filter: String::new() });
                 d.add_open = true;
@@ -392,6 +468,12 @@ fn settle_escalation(d: &mut LaunchDialog) {
     {
         c.tile_upgrades.push(first.clone());
     }
+}
+
+/// The width of segmented chips whose labels all fit: as many chips as labels, each as wide as the longest.
+fn chips_width(labels: &[&str]) -> f32 {
+    let widest = labels.iter().map(|l| gui::calc_text_width(l)).fold(0.0_f32, f32::max) + gui::style_frame_padding().x * 2.0 + 8.0;
+    widest * labels.len() as f32 + styled::GAP * labels.len().saturating_sub(1) as f32
 }
 
 /// A column of the dialog: a child window `width` wide (0: the rest of the line), as tall as what it holds. End it with
@@ -451,6 +533,8 @@ impl TileTool {
             selected: BTreeSet::new(),
             adding: None,
             add_open: false,
+            extras: None,
+            extras_open: false,
         });
         self.launch.setup.open_next = true;
         self.launch.setup.poll_lists(e, e.scripted_input());
@@ -599,6 +683,7 @@ impl TileTool {
         }
 
         self.draw_add_units(&mut d);
+        self.draw_extras(&mut d);
         if close || launch {
             gui::close_current_popup();
         }
@@ -688,6 +773,12 @@ impl TileTool {
             }
 
             gui::end_combo();
+        }
+
+        let r = styled::row("You play", "The side you command; the AI commands the other.");
+        let refs = ["Defenders", "Attackers"];
+        if let Some(i) = styled::segmented("launch_player", &refs, Some(usize::from(c.player == Player::Attackers)), r.width) {
+            c.player = if i == 1 { Player::Attackers } else { Player::Defenders };
         }
 
         if c.battle == Some(BattleType::Siege) {
@@ -854,9 +945,11 @@ impl TileTool {
 
             gui::push_id(side.label());
             let armies = side.armies(&d.config).clone();
-            gui::separator_text(&format!("{}  ({})", side.label(), side_summary(&armies)));
-            if side == Side::Defenders {
-                gui::text_colored(theme::dim(), "Alliance 0: the player's side.");
+            let player = side.player() == d.config.player;
+            let icon = if player { format!("{}  ", icons::USER) } else { String::new() };
+            gui::separator_text(&format!("{icon}{}  ({})", side.label(), side_summary(&armies)));
+            if player && gui::is_item_hovered() {
+                gui::set_tooltip("Your side.");
             }
 
             for i in 0..armies.len() {
@@ -1065,15 +1158,43 @@ impl TileTool {
             gui::text_colored(theme::dim(), &format!("{} selected", mine.len()));
         }
 
-        // A siege's extras (phase 4 edits them): shown when the army has them.
-        if siege && !a.assault_equipment.is_empty() {
-            let list: Vec<String> = a.assault_equipment.iter().map(|q| format!("{} x{}", lists.equipment_name(&q.key), q.count)).collect();
-            gui::text_colored(theme::dim(), &format!("Assault equipment: {}", list.join(", ")));
-        }
+        // A siege's extras: assault equipment for the attackers, wall artillery for the defenders (also shown elsewhere when the army
+        // has them, so that they can be removed).
+        let kind = ExtraKind::of(side);
+        let here = siege;
+        let (label, tip, list): (&str, &str, Vec<String>) = match kind {
+            ExtraKind::Equipment => (
+                "Equipment",
+                "The assault equipment the army brings: rams, siege towers, ladders.",
+                a.assault_equipment.iter().map(|q| format!("{} x{}", lists.equipment_name(&q.key), q.count)).collect(),
+            ),
+            ExtraKind::Artillery => {
+                let mut counts: Vec<(String, usize)> = vec![];
+                for u in &a.wall_artillery {
+                    match counts.iter_mut().find(|(k, _)| *k == u.key) {
+                        Some((_, n)) => *n += 1,
+                        None => counts.push((u.key.clone(), 1)),
+                    }
+                }
 
-        if siege && !a.wall_artillery.is_empty() {
-            let list: Vec<String> = a.wall_artillery.iter().map(|u| lists.unit_name(&u.key)).collect();
-            gui::text_colored(theme::dim(), &format!("Wall artillery: {}", list.join(", ")));
+                (
+                    "Wall artillery",
+                    "The artillery the army mounts on the walls.",
+                    counts.into_iter().map(|(k, n)| format!("{} x{n}", lists.unit_name(&k))).collect(),
+                )
+            }
+        };
+        if here || !list.is_empty() {
+            styled::row(label, tip);
+            if styled::icon_button(icons::SQUARE_PEN, "extras", &format!("Choose the {}.", label.to_lowercase())) {
+                acts.push(Act::OpenExtras(side, i));
+            }
+
+            gui::same_line();
+            gui::push_text_wrap_pos(0.0);
+            let colour = if here { theme::dim() } else { theme::error() };
+            gui::text_colored(colour, &if list.is_empty() { "None".to_owned() } else { list.join(", ") });
+            gui::pop_text_wrap_pos();
         }
 
         gui::end_child();
@@ -1106,7 +1227,7 @@ impl TileTool {
         let own = lists.units_of_faction.get(&army.faction);
         let labels = [format!("{faction} only"), "All factions".to_owned()];
         let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
-        if let Some(i) = styled::segmented("launch_add_own", &refs, Some(usize::from(!add.own_only)), 320.0) {
+        if let Some(i) = styled::segmented("launch_add_own", &refs, Some(usize::from(!add.own_only)), chips_width(&refs)) {
             add.own_only = i == 0;
         }
 
@@ -1211,6 +1332,146 @@ impl TileTool {
         gui::end_popup();
     }
 
+    /// The siege extras window (mockup 3): assault equipment with counts for an attacking army, wall artillery with counts and the
+    /// experience of the ones added for a defending one. Edits the army as it goes.
+    fn draw_extras(&mut self, d: &mut LaunchDialog) {
+        if std::mem::take(&mut d.extras_open) {
+            gui::open_popup(EXTRAS_TITLE);
+        }
+
+        let Some(mut x) = d.extras.take() else { return };
+        let lists = self.launch.setup.lists.clone();
+        let Some(army) = x.side.armies(&d.config).get(x.army).cloned() else { return };
+        let faction = lists.faction_name(&army.faction);
+        let kind = ExtraKind::of(x.side);
+        let title = match kind {
+            ExtraKind::Equipment => format!("Assault equipment: {faction}{EXTRAS_TITLE}"),
+            ExtraKind::Artillery => format!("Wall artillery: {faction}{EXTRAS_TITLE}"),
+        };
+        gui::set_next_window_size(gui::v2(680.0, 460.0), gui::COND_APPEARING);
+        let mut open = true;
+        if !gui::begin_popup_modal(&title, Some(&mut open), gui::WINDOW_NO_SAVED_SETTINGS) {
+            return;
+        }
+
+        // The rows: key, name, a note (the walls it works against), how many the army has.
+        let rows: Vec<(String, String, String, usize)> = match kind {
+            ExtraKind::Equipment => lists
+                .equipment
+                .iter()
+                .map(|q| {
+                    let n = army.assault_equipment.iter().find(|h| h.key == q.key).map_or(0, |h| h.count as usize);
+                    (q.key.clone(), q.name.clone(), walls_of(q).to_owned(), n)
+                })
+                .collect(),
+            ExtraKind::Artillery => {
+                let labels = [format!("{faction} only"), "All factions".to_owned()];
+                let refs: Vec<&str> = labels.iter().map(String::as_str).collect();
+                if let Some(i) = styled::segmented("launch_extras_own", &refs, Some(usize::from(!x.own_only)), chips_width(&refs)) {
+                    x.own_only = i == 0;
+                }
+
+                let own = lists.wall_artillery_of_faction.get(&army.faction);
+                lists
+                    .wall_artillery
+                    .iter()
+                    .filter(|u| !x.own_only || own.is_some_and(|o| o.contains(&u.key)))
+                    .map(|u| {
+                        let n = army.wall_artillery.iter().filter(|h| h.key == u.key).count();
+                        (u.key.clone(), u.name.clone(), String::new(), n)
+                    })
+                    .collect()
+            }
+        };
+        let footer = gui::frame_height_with_spacing() * if kind == ExtraKind::Artillery { 2.0 } else { 1.0 } + gui::item_spacing().y * 2.0;
+        let mut set: Option<(String, usize)> = None;
+        let flags = gui::TABLE_ROW_BG | gui::TABLE_SCROLL_Y | gui::TABLE_BORDERS_INNER_V;
+        let columns = if kind == ExtraKind::Equipment { 4 } else { 3 };
+        if gui::begin_table("##launch_extras", columns, flags, gui::v2(0.0, -footer)) {
+            gui::table_setup_scroll_freeze(0, 1);
+            gui::table_setup_column("Name", gui::COLUMN_WIDTH_STRETCH, 2.0);
+            gui::table_setup_column("Key", gui::COLUMN_WIDTH_STRETCH, 2.0);
+            if kind == ExtraKind::Equipment {
+                gui::table_setup_column("Walls", gui::COLUMN_WIDTH_STRETCH, 1.0);
+            }
+
+            gui::table_setup_column("Count", gui::COLUMN_WIDTH_FIXED, 110.0);
+            gui::table_headers_row();
+            for (k, (key, name, note, n)) in rows.iter().enumerate() {
+                gui::table_next_row();
+                gui::table_next_column();
+                gui::align_text_to_frame_padding();
+                gui::text(name);
+                gui::table_next_column();
+                gui::text_colored(theme::dim(), key);
+                if kind == ExtraKind::Equipment {
+                    gui::table_next_column();
+                    gui::text_colored(theme::dim(), note);
+                    if gui::is_item_hovered() && !note.is_empty() {
+                        gui::set_tooltip(&format!("Works against {note} walls."));
+                    }
+                }
+
+                gui::table_next_column();
+                gui::push_id_int(k as i32);
+                if styled::icon_button_enabled(icons::MINUS, "less", *n > 0, "One fewer.") {
+                    set = Some((key.clone(), n - 1));
+                }
+
+                gui::same_line();
+                gui::text(&format!("{n:>2}"));
+                gui::same_line();
+                if styled::icon_button(icons::PLUS, "more", "One more.") {
+                    set = Some((key.clone(), n + 1));
+                }
+
+                gui::pop_id();
+            }
+
+            gui::end_table();
+        }
+
+        if rows.is_empty() {
+            gui::text_disabled(if lists.factions.is_empty() {
+                "Reading the game's lists..."
+            } else if kind == ExtraKind::Artillery && x.own_only {
+                "This faction has no wall artillery of its own: try All factions."
+            } else {
+                "The loaded packs have none."
+            });
+        }
+
+        if kind == ExtraKind::Artillery {
+            let r = styled::row("Experience", "The experience of the artillery added.");
+            let xps: Vec<String> = (0..=MAX_EXPERIENCE).map(|v| v.to_string()).collect();
+            let refs: Vec<&str> = xps.iter().map(String::as_str).collect();
+            if let Some(i) = styled::segmented("launch_extras_xp", &refs, Some(usize::from(x.experience)), r.width.min(360.0)) {
+                x.experience = i as u8;
+            }
+        }
+
+        if let Some((key, n)) = set
+            && let Some(a) = x.side.armies_mut(&mut d.config).get_mut(x.army)
+        {
+            match kind {
+                ExtraKind::Equipment => set_equipment(a, &key, u32::try_from(n).unwrap_or(u32::MAX)),
+                ExtraKind::Artillery => set_artillery(a, &key, n, x.experience),
+            }
+        }
+
+        gui::separator();
+        let done = format!("{}  Done", icons::CHECK);
+        gui::same_line_at(gui::window_width() - gui::button_width(&done) - gui::style_frame_padding().x * 2.0);
+        let close = !open || gui::button(&done) || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active();
+        if close {
+            gui::close_current_popup();
+        } else {
+            d.extras = Some(x);
+        }
+
+        gui::end_popup();
+    }
+
     /// The `launch_dialog` command: opens, edits, shows, checks, launches or closes the dialog, as its clicks do.
     pub(crate) fn launch_dialog_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
         let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or_default();
@@ -1292,6 +1553,14 @@ impl TileTool {
                     c.big_armies = arg(1) == "on";
                     Ok(format!("big armies {}: {} units an army", if c.big_armies { "on" } else { "off" }, c.unit_cap()))
                 }
+                "player" => {
+                    c.player = match arg(1) {
+                        "attackers" => Player::Attackers,
+                        "defenders" => Player::Defenders,
+                        _ => return Err("player attackers|defenders".to_owned()),
+                    };
+                    Ok(format!("you play the {}", arg(1)))
+                }
                 "skip_deployment" => {
                     c.skip_deployment = arg(1) == "on";
                     Ok(format!("skip deployment {}", if c.skip_deployment { "on" } else { "off" }))
@@ -1363,6 +1632,32 @@ impl TileTool {
                     ui.act(&mut d, act);
                     Ok(format!("{} units", side.armies(&d.config).get(army).map_or(0, |a| a.units.len())))
                 }
+                "equipment" | "artillery" => {
+                    let side = if arg(0) == "equipment" { Side::Attackers } else { Side::Defenders };
+                    let (army, key, n) = (num(1)?, arg(2), num(3)?);
+                    if key.is_empty() {
+                        return Err(format!("{} <army> <key> <count>{}", arg(0), if arg(0) == "artillery" { " [experience]" } else { "" }));
+                    }
+
+                    let xp = a.get(4).and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
+                    let Some(army) = side.armies_mut(c).get_mut(army) else { return Err(format!("no army {army}")) };
+                    if side == Side::Attackers {
+                        set_equipment(army, key, u32::try_from(n).unwrap_or(u32::MAX));
+                    } else {
+                        set_artillery(army, key, n, xp);
+                    }
+
+                    Ok(format!("{key} x{n}"))
+                }
+                "extras_window" => {
+                    let (side, army) = (Side::parse(arg(1))?, num(2)?);
+                    if side.armies(c).get(army).is_none() {
+                        return Err(format!("no army {army}"));
+                    }
+
+                    ui.act(&mut d, Act::OpenExtras(side, army));
+                    Ok("the siege extras window is open".to_owned())
+                }
                 "add_window" => {
                     let (side, army) = (Side::parse(arg(1))?, num(2)?);
                     if side.armies(c).get(army).is_none() {
@@ -1377,7 +1672,7 @@ impl TileTool {
                     Ok("the preset".to_owned())
                 }
                 x => Err(format!(
-                    "launch_dialog {x}: open|show|problems|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|add_window|reset|launch|close"
+                    "launch_dialog {x}: open|show|problems|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|equipment|artillery|add_window|extras_window|reset|launch|close"
                 )),
             }
         })();
