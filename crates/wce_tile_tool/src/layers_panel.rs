@@ -7,6 +7,7 @@ use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::layers::{Dependency, LayerRow, LayerType};
 
+use crate::styled;
 use crate::tool::TileTool;
 
 const SECTION_TIP: &str = "Terrain made by composition: what you paint goes into the working layer and leaves the base alone, so it can be hidden, faded, reordered or removed. \
@@ -25,19 +26,41 @@ pub struct LayersUi {
     new_for: Vec<String>,
 }
 
-/// A combined project's variations as checkboxes, those of `set` ticked; what was ticked when one changed (all ticked: empty, every
-/// variation).
-fn variation_checks(all: &[String], set: &[String], id: &str) -> Option<Vec<String>> {
+/// A combined project's variations as toggles sized to their names (on one line when `inline`, else one per line), those of `set`
+/// ticked; what was ticked when one changed (all ticked: empty, every variation).
+fn variation_checks(all: &[String], set: &[String], id: &str, inline: bool) -> Option<Vec<String>> {
     let mut out = None;
-    for v in all {
-        let mut on = set.is_empty() || set.contains(v);
-        if gui::checkbox(&format!("{v}##{id}"), &mut on) {
-            let now = all.iter().filter(|x| if *x == v { on } else { set.is_empty() || set.contains(x) }).cloned().collect::<Vec<_>>();
+    for (i, v) in all.iter().enumerate() {
+        if inline && i > 0 {
+            gui::same_line();
+        }
+
+        let on = set.is_empty() || set.contains(v);
+        let width = gui::frame_height() + 10.0 + gui::calc_text_width(v);
+        if styled::toggle_chip(&format!("{id}{i}"), v, on, width, "") {
+            let now = all.iter().filter(|x| if *x == v { !on } else { set.is_empty() || set.contains(x) }).cloned().collect::<Vec<_>>();
             out = Some(if now.len() == all.len() { vec![] } else { now });
         }
     }
 
     out
+}
+
+/// A row's icon that is not a button (the texture rules', the base's): dim, where the rows' eye buttons have theirs, with a tooltip.
+fn row_icon(icon: &str, tip: &str) {
+    gui::set_cursor_pos_x(gui::cursor_pos_x() + gui::style_frame_padding().x);
+    gui::text_disabled(icon);
+    if gui::is_item_hovered() {
+        gui::set_tooltip(tip);
+    }
+}
+
+/// A warning as one short line (the warning colour, its icon), the detail in its tooltip.
+fn warning_line(short: &str, detail: &str) {
+    gui::text_colored(theme::warning(), &format!("{}  {short}", icons::TRIANGLE_ALERT));
+    if gui::is_item_hovered() {
+        gui::set_tooltip(detail);
+    }
 }
 
 impl TileTool {
@@ -93,12 +116,12 @@ impl TileTool {
 
             if gui::begin_popup("new_layer_for") {
                 gui::text_disabled("The new layer's variations:");
-                if let Some(list) = variation_checks(&all, &self.layers.new_for, "new_for") {
+                if let Some(list) = variation_checks(&all, &self.layers.new_for, "new_for", false) {
                     self.layers.new_for = list;
                 }
 
                 let label = if self.layers.new_for.is_empty() { "all".to_owned() } else { self.layers.new_for.join(", ") };
-                if gui::button(&format!("Add the layer of {label}")) {
+                if gui::button(&format!("{}  Add the layer of {label}", icons::PLUS)) {
                     for_some = Some(self.layers.new_for.clone());
                     gui::close_current_popup();
                 }
@@ -147,7 +170,7 @@ impl TileTool {
                 }
 
                 if gui::begin_popup("layer_variations") {
-                    if let Some(list) = variation_checks(&all, &row.variations, "layer_var") {
+                    if let Some(list) = variation_checks(&all, &row.variations, "layer_var", false) {
                         d.set_terrain_layer_variations(kind, row.id, &list);
                     }
 
@@ -184,15 +207,11 @@ impl TileTool {
         if kind == LayerType::Blend {
             gui::push_id("layer_rules");
             let rules = d.texture_rules().map(|r| r.rules.iter().filter(|r| r.enabled).count());
-            gui::small_button(icons::SPARKLES);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Texture rules: textures laid by the terrain, under your layers.");
-            }
-
+            row_icon(icons::SPARKLES, "Texture rules: textures laid by the terrain, under your layers.");
             gui::same_line();
             let label = match rules {
                 Some(n) => format!("Texture rules ({n})"),
-                None => "+ Texture rules".to_owned(),
+                None => format!("{}  Texture rules", icons::PLUS),
             };
             if gui::selectable(&label, self.rules_ui.open, 0) {
                 if rules.is_none() {
@@ -215,45 +234,34 @@ impl TileTool {
         }
 
         gui::push_id("layer_base");
-        gui::small_button(icons::LAYERS);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The base: the tile's own terrain, always at the bottom.");
-        }
-
+        row_icon(icons::LAYERS, "The base: the tile's own terrain, always at the bottom.");
         gui::same_line();
         if gui::selectable("Base", working.is_none(), 0) {
             d.set_working_layer(kind, None);
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("Paint straight into the tile's own terrain, no layer.");
+            gui::set_tooltip("Makes the base the working layer: brushes paint straight into the tile's terrain.");
         }
 
         gui::pop_id();
         match &selected {
             Some(row) if !row.visible => {
-                gui::push_style_color(gui::COL_TEXT, theme::v4(theme::warning()));
-                gui::text_wrapped("The working layer is hidden: what you paint goes into it, but won't show until you show it.");
-                gui::pop_style_color(1);
+                warning_line("The working layer is hidden", "What you paint goes into it, but won't show until you show the layer.")
             }
-
-            Some(row) if !row.in_view => {
-                gui::push_style_color(gui::COL_TEXT, theme::v4(theme::warning()));
-                gui::text_wrapped(
-                    "The working layer is in no variation shown: what you paint goes into it, but won't show until one of its variations is shown.",
-                );
-                gui::pop_style_color(1);
-            }
-
+            Some(row) if !row.in_view => warning_line(
+                "The working layer is in no variation shown",
+                "What you paint goes into it, but won't show until one of its variations is shown.",
+            ),
             _ => {}
         }
     }
 
     /// The working layer's name, opacity and actions.
     fn draw_layer_actions(&mut self, d: &mut TileDocument, kind: LayerType, row: &LayerRow, rows: &[LayerRow]) {
-        gui::label_column();
         self.layers.name.clone_from(&row.name);
-        gui::row("Name");
+        let r = styled::inspector_row("Name", "The working layer's name.");
+        gui::set_next_item_width(r.width);
         if gui::input_text("##layer_name", None, &mut self.layers.name, 64, 0) {
             d.rename_terrain_layer(kind, row.id, &self.layers.name);
         }
@@ -263,38 +271,28 @@ impl TileTool {
         }
 
         let mut opacity = row.opacity;
-        gui::row("Opacity");
+        let r = styled::inspector_row("Opacity", "How much of the layer applies: 0 none, 1 all of it.");
+        gui::set_next_item_width((r.width - gui::frame_height() - gui::item_spacing().x).max(40.0));
         if gui::slider_float("##layer_opacity", &mut opacity, 0.0, 1.0, "%.2f") {
             d.set_terrain_layer_opacity(kind, row.id, opacity);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("How much of the layer applies: 0 none, 1 all of it.");
         }
 
         if gui::is_item_deactivated() {
             d.commit_terrain_layer("Layer opacity", kind);
         }
 
+        gui::same_line();
+        if gui::reset_button("layer_opacity", row.opacity == 1.0, "Back to 1: all of the layer applies.") {
+            d.set_terrain_layer_opacity(kind, row.id, 1.0);
+            d.commit_terrain_layer("Layer opacity", kind);
+        }
+
         // A combined project's variations it belongs to (all ticked: every one).
         let all = d.tile().variations().to_vec();
         if !all.is_empty() {
-            gui::row_tip("Variations", "The variations this layer belongs to (all ticked: every one, and the ones added later).");
-            for (i, v) in all.iter().enumerate() {
-                if i > 0 {
-                    gui::same_line();
-                }
-
-                let mut on = row.variations.is_empty() || row.variations.contains(v);
-                if gui::checkbox(&format!("{v}##working_layer_var"), &mut on) {
-                    let list = all
-                        .iter()
-                        .filter(|x| if *x == v { on } else { row.variations.is_empty() || row.variations.contains(x) })
-                        .cloned()
-                        .collect::<Vec<_>>();
-                    let list = if list.len() == all.len() { vec![] } else { list };
-                    d.set_terrain_layer_variations(kind, row.id, &list);
-                }
+            styled::inspector_row("Variations", "The variations this layer belongs to (all ticked: every one, and the ones added later).");
+            if let Some(list) = variation_checks(&all, &row.variations, "working_layer_var", true) {
+                d.set_terrain_layer_variations(kind, row.id, &list);
             }
         }
 
@@ -308,14 +306,11 @@ impl TileTool {
             _ => 0,
         };
 
-        gui::row_tip("Exports with", EXPORTS_WITH_TIP);
+        let r = styled::inspector_row("Exports with", EXPORTS_WITH_TIP);
+        gui::set_next_item_width(r.width);
         let items = names.iter().map(String::as_str).collect::<Vec<_>>();
         if gui::combo("##layer_depends", &mut chosen, &items) {
             d.set_terrain_layer_dependency(kind, row.id, (chosen > 0).then(|| scene[chosen as usize - 1].0));
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(EXPORTS_WITH_TIP);
         }
 
         let note = match &dependency {
@@ -331,9 +326,9 @@ impl TileTool {
         };
 
         if let Some(note) = note {
-            gui::push_style_color(gui::COL_TEXT, theme::v4(theme::warning()));
-            gui::text_wrapped(&note);
-            gui::pop_style_color(1);
+            gui::push_text_wrap_pos(0.0);
+            gui::text_colored(theme::warning(), &note);
+            gui::pop_text_wrap_pos();
         }
 
         let at = rows.iter().position(|r| r.id == row.id).unwrap_or(0);
@@ -359,12 +354,12 @@ impl TileTool {
 
         gui::end_disabled();
         gui::same_line();
-        if gui::small_button("Merge down") {
+        if styled::icon_button(
+            icons::ARROW_DOWN_TO_LINE,
+            "merge_down",
+            "Merge down: merges the layer into the one below it, or into the base.",
+        ) {
             d.merge_terrain_layer(kind, row.id);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Merges the layer into the one below it, or into the base.");
         }
 
         gui::same_line();

@@ -170,15 +170,17 @@ impl TileTool {
         if gui::is_item_hovered() {
             gui::set_tooltip("The saved selection's name; Enter saves it.");
         }
+
         gui::same_line();
-        if (gui::small_button("Save the selection") || enter) && !self.selection_name.trim().is_empty() {
+        let save = crate::styled::icon_button(
+            icons::SAVE,
+            "saveselection",
+            "Saves the selection under the name on the left, for this session; adding or removing things in the tile makes it out of date.",
+        );
+        if (save || enter) && !self.selection_name.trim().is_empty() {
             let n = self.selection_name.trim().to_owned();
             self.save_selection(e, &n);
             self.selection_name.clear();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Kept for this session; adding or removing things in the tile makes it out of date.");
         }
 
         gui::end_menu();

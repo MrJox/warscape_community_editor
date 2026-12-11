@@ -827,6 +827,23 @@ pub fn table_headers_row() {
     call!(sys::igTableHeadersRow())
 }
 
+/// The header row of a table, as `table_headers_row` draws it, with a tooltip on each header: `(label, tooltip)` per column (an empty
+/// tooltip shows none).
+pub fn table_headers_row_tips(columns: &[(&str, &str)]) {
+    call!(sys::igTableNextRow(sys::ImGuiTableRowFlags_Headers, 0.0));
+    for (i, (label, tip)) in columns.iter().enumerate() {
+        if !table_set_column_index(i as i32) {
+            continue;
+        }
+
+        let label = cs(label);
+        call!(sys::igTableHeader(label.as_ptr()));
+        if !tip.is_empty() && is_item_hovered() {
+            set_tooltip(tip);
+        }
+    }
+}
+
 pub fn table_next_row() {
     call!(sys::igTableNextRow(0, 0.0))
 }

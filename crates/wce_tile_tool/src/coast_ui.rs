@@ -20,7 +20,12 @@ impl TileTool {
         }
 
         gui::separator();
-        if !gui::collapsing_header("Sea coast", 0) {
+        let open = gui::collapsing_header("Sea coast", 0);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("A shore biome laid along this sea tile's coastline");
+        }
+
+        if !open {
             return;
         }
 
@@ -39,17 +44,17 @@ impl TileTool {
         }
 
         let Some(coast) = coast else {
-            gui::text_disabled("off");
+            gui::text_disabled("Off");
             return;
         };
 
         match d.tile().coastline_length() {
             Some(m) => gui::text_disabled(&format!("{m:.0} m of coastline, {} thing(s)", d.tile().coast_item_count())),
-            None => gui::text_disabled("no coastline: no ground at the sea's level"),
+            None => gui::text_disabled("No coastline: no ground at the sea's level"),
         }
 
         // Its biome: the coast presets first, then any other shore biome.
-        let row = styled::row("Biome", "The shore biome laid along the coast (the biomes window shows and edits it)");
+        let row = styled::row("Biome", "The shore biome laid along the coast (the Inspector's Biome part shows and edits it)");
         let mut names = wce_tile::shores::COAST_PRESETS.iter().map(|&n| n.to_owned()).collect::<Vec<_>>();
         for n in d.tile().shore_biome_names() {
             if !names.contains(&n) {
@@ -78,7 +83,7 @@ impl TileTool {
             ("Rocks", "Its rocks and stones", 0),
             ("Decals", "Its beach and rock decals", 1),
             ("Dirt", "Its dirt and mud decals", 2),
-            ("Plants", "Its plants (a marsh's reeds, a beach's stone clumps)", 3),
+            ("Plants", "Its plants: a marsh coast's reeds", 3),
         ] {
             let current = match field {
                 0 => &coast.stones,
@@ -103,11 +108,10 @@ impl TileTool {
             }
         }
 
-        let row = styled::row("Seed", "Another seed lays the same coast differently");
+        styled::row("Seed", "The coast's random seed");
         gui::text(&coast.seed.to_string());
         gui::same_line();
-        let _ = row;
-        if gui::small_button(&format!("{}  New", icons::REFRESH_CW)) {
+        if styled::icon_button(icons::REFRESH_CW, "coast_seed", "Another seed: the same coast laid differently") {
             let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64 % 1_000_000);
             d.set_coast(Some(Coast { seed, ..coast }));
         }

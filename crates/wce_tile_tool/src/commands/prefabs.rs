@@ -24,10 +24,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "prefab_place",
-        "prefab_place <key> [x m z m]",
-        "place a prefab in the working layer, on the ground at x z (default: the view's centre)",
+        "prefab_place <key> [<x m> <z m>]",
+        "place a prefab in the working layer, on the ground at x z (default: the ground under the mouse, else the point the camera looks at)",
         |e, a| {
-            let Some(key) = a.first().cloned() else { return fail("usage: prefab_place <key> [x m z m]") };
+            let Some(key) = a.first().cloned() else { return fail("usage: prefab_place <key> [<x m> <z m>]") };
             let at = (a.len() >= 3).then(|| Some(Float3::new(number(&a[1])?, 0.0, number(&a[2])?))).flatten();
             with_tile(e, |t, e| {
                 let at = at.unwrap_or_else(|| t.placement_point(e));

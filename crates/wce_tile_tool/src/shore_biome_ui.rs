@@ -5,6 +5,7 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, theme};
 use wce_tile::biomes::Biome;
 use wce_tile::layers::{Group, Kind, Layer, Place, Shape, Span, Stand};
+use wce_tile::texture_rules::Range;
 use wce_tile::vegetation_sets::{SetKind, VegetationSet};
 use wce_tile_editor::tile_document::shores::SHORE_BIOME_ATTR;
 
@@ -23,38 +24,51 @@ fn picker_kind(k: Kind) -> &'static str {
     }
 }
 
-/// A span's ends as a row: each end on or off (open) and its value, metres.
+/// A span's ends as a row: a range bar (an end dragged onto the bar's end: none, any value) and, under it, each end's number, metres
+/// (the span keeps the scene's units). Whether an end excludes its value is kept.
 fn span_row(id: &str, label: &str, tip: &str, s: &mut Span, u: f32, lo: f32, hi: f32) -> bool {
     let row = styled::row(label, tip);
-    let mut changed = false;
     gui::push_id(id);
-    let half = (row.width - 2.0 * gui::frame_height() - 3.0 * gui::item_spacing().x) * 0.5;
-    for (end, v, tip) in [("lo", &mut s.lo, "From (off: any)"), ("hi", &mut s.hi, "To (off: any)")] {
-        let mut on = v.is_some();
-        if gui::checkbox(&format!("##{end}on"), &mut on) {
-            *v = on.then_some(0.0);
-            changed = true;
-        }
+    let bar = styled::Bar { domain: (lo, hi), step: 0.05, unit: "m", open_ends: true, fade: false };
+    let shown = Range { lo: s.lo.map(|v| v * u), hi: s.hi.map(|v| v * u), fade: 0.0 };
+    let mut r = shown;
+    let (dragged, _) = styled::range_bar("bar", &mut r, &bar, row.width, true);
+    row.next_line();
+    let typed = crate::texture_rules_panel::range_fields(id, &mut r, &bar, row.width);
+    gui::pop_id();
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(tip);
-        }
-
-        gui::same_line();
-        gui::set_next_item_width(half);
-        gui::begin_disabled(!on);
-        let mut x = v.unwrap_or(0.0);
-        if crate::units::slider_m(&format!("##{end}"), &mut x, u, lo, hi, "%.2f m") {
-            *v = Some(x);
-            changed = true;
-        }
-
-        gui::end_disabled();
-        gui::same_line();
+    // Only an end that changed is written back: the other keeps its value exactly.
+    let mut changed = false;
+    if (dragged || typed) && r.lo != shown.lo {
+        s.lo = r.lo.map(|v| v / u);
+        changed = true;
     }
 
-    gui::new_line();
-    gui::pop_id();
+    if (dragged || typed) && r.hi != shown.hi {
+        s.hi = r.hi.map(|v| v / u);
+        changed = true;
+    }
+
+    changed
+}
+
+/// A layer's sizes as a row: the least and how much more at most, two fields.
+fn size_fields(id: &str, base: &mut f32, spread: &mut f32) -> bool {
+    let row = styled::row("Sizes", "Its size: the least and how much more at most");
+    let field = (row.width - gui::item_spacing().x) * 0.5;
+    gui::set_next_item_width(field);
+    let mut changed = gui::drag_float(&format!("##{id}base"), base, 0.01, 0.01, 1000.0, "least %.2f");
+    if gui::is_item_hovered() {
+        gui::set_tooltip("The least size (times the model's)");
+    }
+
+    gui::same_line();
+    gui::set_next_item_width(field);
+    changed |= gui::drag_float(&format!("##{id}spread"), spread, 0.01, 0.0, 1000.0, "+ %.2f");
+    if gui::is_item_hovered() {
+        gui::set_tooltip("How much more it may be at most");
+    }
+
     changed
 }
 
@@ -74,9 +88,13 @@ impl TileTool {
         let water = self.selected_water(e);
         let current = water.and_then(|w| document(e).map(|d| d.tile().shore_biome_of(w)));
         let same = current.as_ref().is_some_and(|b| b.name == draft.name && same_values(b, draft));
-        gui::begin_disabled(water.is_none() || same);
         let width = gui::content_region_avail().x;
-        if gui::button_sized(&format!("{}  Give the selected water this shore", icons::WAVES), gui::v2(width, 0.0))
+        let tip = if water.is_none() {
+            "Select a river or a lake first"
+        } else {
+            "The selected river or lake takes this shore as shown here (every water of that shore in the tile follows)"
+        };
+        if styled::wide_button(&format!("{}  Give the selected water this shore", icons::WAVES), width, water.is_some() && !same, tip)
             && let (Some(w), Some(d)) = (water, document(e))
         {
             // A built-in shore as it is stays the built-in one (it follows the shores' table); a changed one or a preset is the tile's
@@ -86,15 +104,6 @@ impl TileTool {
             }
 
             d.set_attribute(w, SHORE_BIOME_ATTR, &draft.name);
-        }
-
-        gui::end_disabled();
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(if water.is_none() {
-                "Select a river or a lake first"
-            } else {
-                "The selected river or lake takes this shore as shown here (every water of that shore in the tile follows)"
-            });
         }
 
         match (water, &current) {
@@ -160,7 +169,7 @@ impl TileTool {
                 (icons::COPY, "dup", "Add a copy of the selected layer", n > 0),
                 (icons::TRASH_2, "remove", "Remove the selected layer", n > 0),
                 (icons::ARROW_BIG_UP, "up", "Earlier: it takes a place before the layers after it", at > 0),
-                (icons::ARROW_BIG_DOWN, "down", "Later", at + 1 < n),
+                (icons::ARROW_BIG_DOWN, "down", "Later: it takes a place after the layers before it", at + 1 < n),
             ],
         );
         match clicked {
@@ -268,13 +277,7 @@ impl TileTool {
                     5.0,
                 );
                 changed |= span_row("over", "Over the water", "How high the ground is over the water", &mut gr.over, u, -5.0, 10.0);
-                let row = styled::row("Sizes", "Its size: the least and how much more at most");
-                gui::set_next_item_width(row.width);
-                let mut v = [gr.size.base, gr.size.spread];
-                if gui::drag_float2("##size", &mut v, 0.01, "%.2f") {
-                    (gr.size.base, gr.size.spread) = (v[0].max(0.01), v[1].max(0.0));
-                    changed = true;
-                }
+                changed |= size_fields("size", &mut gr.size.base, &mut gr.size.spread);
 
                 let row = styled::row("Stands", "On the ground (sunk by some metres), or floating on the water");
                 let water = matches!(gr.stand, Stand::Water);
@@ -326,13 +329,7 @@ impl TileTool {
                 );
                 match &mut ed.shape {
                     Shape::Single { size, sink, .. } => {
-                        let row = styled::row("Sizes", "Its size: the least and how much more at most");
-                        gui::set_next_item_width(row.width);
-                        let mut v = [size.base, size.spread];
-                        if gui::drag_float2("##esize", &mut v, 0.01, "%.2f") {
-                            (size.base, size.spread) = (v[0].max(0.01), v[1].max(0.0));
-                            changed = true;
-                        }
+                        changed |= size_fields("esize", &mut size.base, &mut size.spread);
 
                         changed |= metres_row("esink", "Sunk by", "How deep it is sunk into the ground", sink, u, -1.0, 3.0, "%.2f m");
                     }

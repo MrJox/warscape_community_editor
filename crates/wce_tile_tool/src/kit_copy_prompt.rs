@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, theme};
 use wce_tile_editor::tile_document::TileDocument;
 
 use crate::tool::{TILE_TOOL_ID, TileTool};
@@ -119,7 +119,7 @@ impl TileTool {
         gui::text_colored(theme::warning(), "Saving the Assembly Kit's copy replaces the project's.");
         gui::separator();
         let mut done = None;
-        if gui::button("Open the project's") {
+        if gui::button(&format!("{}  Open the project's", icons::FOLDER_OPEN)) {
             self.kit_choice = None;
             done = Some(self.open_tile(e, &p.project.display().to_string(), ""));
         }
@@ -129,7 +129,7 @@ impl TileTool {
         }
 
         gui::same_line();
-        if gui::button("Open the Assembly Kit's") {
+        if gui::button(&format!("{}  Open the Assembly Kit's", icons::FOLDER_OPEN)) {
             self.kit_choice = Some(p.kit.clone());
             done = Some(self.open_tile(e, &p.target, &p.variation));
         }

@@ -239,7 +239,7 @@ pub(crate) fn draw(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
     e.viewport.tool_chips_width = 0.0;
 
     gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - e.viewport.chips_width - 8.0, origin.y + e.viewport.chips_top));
-    gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+    gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
     if gui::begin_pill("##viewchips") {
         draw_snap_chip(e);
         gui::same_line_touching();
@@ -262,7 +262,7 @@ pub(crate) fn draw_mode_strip(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2
     }
 
     gui::set_cursor_screen_pos(gui::v2(origin.x + 8.0, origin.y + TOP));
-    gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+    gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
     if gui::begin_pill("##modestrip") {
         // Whether one of the tool's modes is on is the last frame's (its chips are drawn after these).
         let tool_mode = e.viewport.tool_mode_on;

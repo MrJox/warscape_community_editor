@@ -7,7 +7,7 @@
 //! climate is not stored in the tile (a map's climate map says it), so it is a setting; a wrong guess looks different, not broken.
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, icons};
+use wce_editor::{gui, icons, theme};
 use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::terrain_bake::TerrainView;
 use wce_tile_editor::tile_document::TileDocument;
@@ -18,15 +18,15 @@ use crate::tool::{PAINT_WATER_TIP, TileTool, WATER_VIEW_TIP, document_id, set_se
 
 /// The views of the ground the viewport and the minimap share: the view, its name, what it shows.
 pub(crate) const GROUND_VIEWS: [(TerrainView, &str, &str); 5] = [
-    (TerrainView::Colour, "colour", "The ground's colour: the tile's blend map mixed from the climate's textures, by the game's shaders."),
-    (TerrainView::BlendGroups, "blend groups", "TEd's debug view of the blend map: each texture group in a colour of its own."),
+    (TerrainView::Colour, "Colour", "The ground's colour: the tile's blend map mixed from the climate's textures, by the game's shaders."),
+    (TerrainView::BlendGroups, "Blend groups", "TEd's debug view of the blend map: each texture group in a colour of its own."),
     (
         TerrainView::GroundTypes,
-        "ground types",
+        "Ground types",
         "The ground type map as stored (ground_type_map.png): what the units walk on. The Ground brush shows it while it paints.",
     ),
-    (TerrainView::Protection, "protection", "The protection map (protection_map.dds): where nothing is placed by the map's generation."),
-    (TerrainView::WaterDepth, "water depth", WATER_VIEW_TIP),
+    (TerrainView::Protection, "Protection", "The protection map (protection_map.dds): where nothing is placed by the map's generation."),
+    (TerrainView::WaterDepth, "Water depth", WATER_VIEW_TIP),
 ];
 
 pub(crate) const AUTO_NOGO_TIP: &str = "The no-go areas the export adds by itself (BOB's terrain_outlines.xml): the ground steeper than the units can \
@@ -35,7 +35,7 @@ again once it has not changed for a moment after an edit.";
 
 /// A view's name.
 pub(crate) fn view_name(view: TerrainView) -> &'static str {
-    GROUND_VIEWS.iter().find(|v| v.0 == view).map_or("colour", |v| v.1)
+    GROUND_VIEWS.iter().find(|v| v.0 == view).map_or("Colour", |v| v.1)
 }
 
 /// The views as radio buttons, `current` marked; the one clicked.
@@ -60,14 +60,14 @@ impl TileTool {
         let Some(id) = document_id(e) else { return };
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
         let (look, nogo) = (d.tile().terrain_look().clone(), d.tile().display().show_auto_nogo);
-        let view = if look.blended { view_name(look.view) } else { "plain tiled texture (blend off)" };
+        let view = if look.blended { view_name(look.view) } else { "Plain tiled texture (blend off)" };
         let tip = format!(
-            "Ground: {view}{}\nClick: the blend and the views, the water, the sea, the trees, the grass, the automatic no-go areas",
+            "Ground: {view}{}\nClick: the ground's view, the water, the vegetation, contour lines and the checks",
             if nogo { ", automatic no-go areas" } else { "" },
         );
 
         gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - self.ground_chip_width - 8.0, origin.y + top));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##groundchip") {
             if chip(!look.blended || look.view != TerrainView::Colour || nogo, icons::LAYERS, "groundviews", &tip) {
                 gui::open_popup("groundviews");
@@ -121,7 +121,7 @@ impl TileTool {
         if water_view {
             gui::separator_text("Water depth");
             gui::set_next_item_width(120.0);
-            gui::drag_float("shallow from (m)##water", &mut self.water_shallow_m, 0.05, 0.0, 20.0, "%.2f");
+            gui::drag_float("Shallow from (m)##water", &mut self.water_shallow_m, 0.05, 0.0, 20.0, "%.2f");
             if gui::is_item_hovered() {
                 gui::set_tooltip(
                     "Water shallower than this is left unpainted (the water at a river's banks, which lies under the ground or barely over it).",
@@ -129,7 +129,7 @@ impl TileTool {
             }
 
             gui::set_next_item_width(120.0);
-            gui::drag_float("deep from (m)##water", &mut self.water_deep_m, 0.05, 0.0, 50.0, "%.2f");
+            gui::drag_float("Deep from (m)##water", &mut self.water_deep_m, 0.05, 0.0, 50.0, "%.2f");
             if gui::is_item_hovered() {
                 gui::set_tooltip(
                     "Water at least this deep is painted deep water (units cannot cross it); shallower water is shallow water (units wade).",
@@ -137,16 +137,12 @@ impl TileTool {
             }
 
             self.water_deep_m = self.water_deep_m.max(self.water_shallow_m);
-            if gui::small_button("Paint water ground types") {
+            if crate::styled::wide_button(&format!("{} Paint water ground types", icons::BRUSH), 0.0, true, PAINT_WATER_TIP) {
                 let d = e.docs.find_as_mut::<TileDocument>(id).expect("a tile");
                 self.status = match d.paint_water_ground_types(self.water_shallow_m, self.water_deep_m) {
                     Ok(n) => format!("{n} ground type pixel(s) painted from the water depth"),
                     Err(why) => why,
                 };
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(PAINT_WATER_TIP);
             }
         }
 
@@ -212,12 +208,12 @@ impl TileTool {
 
         if trees && unavailable.is_none() {
             gui::same_line();
-            if gui::small_button("Regenerate##trees") {
+            if crate::styled::icon_button(
+                icons::REFRESH_CW,
+                "regentrees",
+                "Generates the procedural trees again from the tile as it is now (after editing seeds, exclusions...).",
+            ) {
                 d.tile_mut().reload_tree_list();
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Generates the procedural trees again from the tile as it is now (after editing seeds, exclusions...).");
             }
 
             gui::same_line();
@@ -242,12 +238,12 @@ impl TileTool {
         let unavailable = d.tile().grass_unavailable();
         if grass && unavailable.is_none() {
             gui::same_line();
-            if gui::small_button("Regenerate##grass") {
+            if crate::styled::icon_button(
+                icons::REFRESH_CW,
+                "regengrass",
+                "Generates the grass again from the tile as it is now (after editing its seed or the painting).",
+            ) {
                 d.tile_mut().reload_grass();
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Generates the grass again from the tile as it is now (after editing its seed or the painting).");
             }
         }
 
@@ -319,6 +315,10 @@ impl TileTool {
     }
 }
 
+/// A contour label's backing and text over the viewport (the same in every theme: they stand on the ground's picture).
+const CONTOUR_LABEL_BG: u32 = gui::col32(0, 0, 0, 130);
+const CONTOUR_LABEL_TEXT: u32 = gui::col32(255, 238, 180, 255);
+
 /// The major contour lines' heights over the viewport where they are labelled (`Tile::contour_labels`), those within reach of the camera.
 pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
     // Within this many scene units of the camera (2.4 km on a battle tile).
@@ -344,8 +344,8 @@ pub(crate) fn draw_contour_labels(e: &mut Editor, origin: gui::Vec2, size: gui::
         let text = if level.fract().abs() < 1e-6 { format!("{level:.0} m") } else { format!("{level:.1} m") };
         let w = gui::calc_text_size(&text);
         let at = gui::v2(origin.x + x / density - w.x * 0.5, origin.y + y / density - w.y * 0.5);
-        dl.rect_filled(gui::v2(at.x - 3.0, at.y - 1.0), gui::v2(at.x + w.x + 3.0, at.y + w.y + 1.0), gui::col32(0, 0, 0, 130), 3.0);
-        dl.text(at, gui::col32(255, 238, 180, 255), &text);
+        dl.rect_filled(gui::v2(at.x - 3.0, at.y - 1.0), gui::v2(at.x + w.x + 3.0, at.y + w.y + 1.0), CONTOUR_LABEL_BG, 3.0);
+        dl.text(at, CONTOUR_LABEL_TEXT, &text);
     }
 
     dl.pop_clip_rect();

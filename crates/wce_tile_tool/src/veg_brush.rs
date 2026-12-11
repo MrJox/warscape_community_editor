@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashSet};
 
 use wce_editor::editor::Editor;
+use wce_editor::gui;
 use wce_editor_core::inspector::Inspector;
 use wce_foundation::math::{Double3, Float3};
 use wce_render::renderer::SurfaceGrid;
@@ -268,7 +269,11 @@ impl TileTool {
             ins.begin(wce_editor_core::document::Document::id(d), u64::MAX - 13);
         }
 
-        ins.section("Vegetation brush (Ctrl + drag takes trees away)");
+        ins.section("Vegetation brush");
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Drag to plant trees; Ctrl + drag takes them away.");
+        }
+
         // Lengths in the game's metres (the brush keeps the scene's units: `units.rs`).
         let u = self.scene_unit;
         let metres = |ins: &mut dyn Inspector, id: &str, label: &str, v: &mut f32, lo: f32, hi: f32| {
@@ -278,19 +283,19 @@ impl TileTool {
             }
         };
         ins.hint("The brush circle's radius, in metres.");
-        metres(&mut *ins, "veg_radius", "radius (m)", &mut b.radius, 2.0, 200.0);
+        metres(&mut *ins, "veg_radius", "Radius (m)", &mut b.radius, 2.0, 200.0);
         ins.hint("The least distance between two trees, in metres (the tile's trees count too).");
-        metres(&mut *ins, "veg_spacing", "spacing (m)", &mut b.spacing, 1.0, 80.0);
+        metres(&mut *ins, "veg_spacing", "Spacing (m)", &mut b.spacing, 1.0, 80.0);
         ins.hint("The least distance from the other things' footprints (buildings, rocks...), in metres.");
-        metres(&mut *ins, "veg_clearance", "clearance (m)", &mut b.clearance, 0.0, 40.0);
+        metres(&mut *ins, "veg_clearance", "Clearance (m)", &mut b.clearance, 0.0, 40.0);
         ins.hint("How much of the room the spacing leaves is planted: 1 tries as many trees as would fit.");
-        ins.edit_slider("veg_fill", "fill", &mut b.fill, 0.0, 1.0);
-        ins.hint("The smallest scale a tree gets (each is scaled at random between these; a vegetation set's own range wins).");
-        ins.edit_slider("veg_scale_min", "scale from", &mut b.scale_min, 0.1, 3.0);
-        ins.hint("The largest scale a tree gets (each is scaled at random between these; a vegetation set's own range wins).");
-        ins.edit_slider("veg_scale_max", "scale to", &mut b.scale_max, 0.1, 3.0);
+        ins.edit_slider("veg_fill", "Fill", &mut b.fill, 0.0, 1.0);
+        ins.hint("The smallest scale a tree gets: each is scaled at random between these (a vegetation set's own range wins).");
+        ins.edit_slider("veg_scale_min", "Scale from", &mut b.scale_min, 0.1, 3.0);
+        ins.hint("The largest scale a tree gets.");
+        ins.edit_slider("veg_scale_max", "Scale to", &mut b.scale_max, 0.1, 3.0);
         ins.hint("Each tree turned at random; off: all face the same way.");
-        ins.edit_bool("veg_yaw", "random turn", &mut b.random_yaw);
+        ins.edit_bool("veg_yaw", "Random turn", &mut b.random_yaw);
         if b != before {
             self.set_veg_brush(e, b);
         }

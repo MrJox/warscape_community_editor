@@ -294,6 +294,15 @@ fn f6(v: f32) -> String {
     format!("{v:.6}")
 }
 
+/// An `on|off` argument (1 and 0 as well, for older scripts); None for anything else.
+fn on_off(s: &str) -> Option<bool> {
+    match s {
+        "on" | "1" => Some(true),
+        "off" | "0" => Some(false),
+        _ => None,
+    }
+}
+
 fn no_tile() -> CommandResult {
     fail("no tile open")
 }

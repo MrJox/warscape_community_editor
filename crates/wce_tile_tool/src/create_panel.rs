@@ -23,6 +23,7 @@ use wce_tile_editor::tile_document::{BoundaryKind, Create, Draft, turned};
 use wce_tile::vegetation_sets::SetKind;
 
 use crate::settings::{RECENT_KEEP, SETTINGS_ID, TileSettings};
+use crate::styled;
 use crate::tool::{SetInUse, TileTool, document, primary};
 
 /// The categories, in the panel's order.
@@ -138,7 +139,15 @@ const FIXED: [(usize, &str, bool); 22] = [
 const SHAPES: [&str; 3] = ["DEPLOYMENT_ZONE_POLYGON_INSTANCE", "SIEGE_AI_POLYGON_INSTANCE", "CaptureLocationPolygonInstance"];
 
 /// How a drawn Bounding Box becomes the rectangle the game reads (`bounding_rectangle`, docs/re/siege_ai.md).
-const BOUNDING_BOX_NOTE: &str = "The game reads the Bounding Box as a rectangle (any size, turned any way): click its first side's two corners, then a     point at its depth (a 4th click is not needed). With 2 points, or more than 4, it is the box around them. Its area is how many units the node holds.";
+const BOUNDING_BOX_NOTE: &str = "The game reads the Bounding Box as a rectangle (any size, turned any way): click its first side's two corners, then a point at its depth (a 4th click is not needed). With 2 points, or more than 4, it is the box around them. Its area is how many units the node holds.";
+
+/// The Bounding Box's note as one short line, the note in its tooltip.
+fn bounding_box_hint() {
+    gui::text_disabled(&format!("{}  How the Bounding Box is read", icons::INFO));
+    if gui::is_item_hovered() {
+        gui::set_tooltip(BOUNDING_BOX_NOTE);
+    }
+}
 
 /// The roads, drawn like the rivers.
 const ROAD: (usize, &str, bool) = (10, "SEGMENTED_SPLINE_INSTANCE", true);
@@ -625,18 +634,13 @@ impl TileTool {
             return;
         }
 
-        gui::separator();
-        gui::text_disabled("Shapes (they are made only here):");
+        gui::separator_text("Shapes");
+        let full = gui::content_region_avail().x;
         let mut pick = None;
         for (i, it) in items.iter().enumerate() {
-            gui::begin_disabled(it.full.is_some());
-            if gui::button(&format!("{}  {}##shape{i}", icons::PENCIL, it.label)) {
+            let tip = it.full.as_deref().unwrap_or("Draws this shape for it: the shapes are made only here.");
+            if styled::wide_button(&format!("{}  {}##shape{i}", icons::PENCIL, it.label), full, it.full.is_none(), tip) {
                 pick = Some(i);
-            }
-
-            gui::end_disabled();
-            if let Some(why) = it.full.as_deref().filter(|_| gui::is_item_hovered_allow_disabled()) {
-                gui::set_tooltip(why);
             }
         }
 
@@ -646,28 +650,13 @@ impl TileTool {
         if d.tile().tscene().type_of(holder) == "CaptureLocationInstance"
             && let Some(b) = d.capture_boundary(holder)
         {
-            // Buttons sized to their names, the boundary's own shape lit (selectables of no width took the whole line: the others were
-            // past the panel's edge).
-            let now = d.boundary_shape(b).map(|s| s.kind);
-            gui::text_disabled("Boundary preset:");
-            for kind in [BoundaryKind::Circle, BoundaryKind::Semicircle, BoundaryKind::Square] {
-                gui::same_line();
-                let on = now == Some(kind);
-                if on {
-                    gui::push_style_color(gui::COL_BUTTON, gui::style_color(gui::COL_BUTTON_ACTIVE));
-                }
-
-                if gui::small_button(&format!("{}##preset", kind.label())) {
-                    preset = Some((b, kind));
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("Makes the capture location's boundary this preset shape (TEd's).");
-                }
-
-                if on {
-                    gui::pop_style_color(1);
-                }
+            // The boundary's own shape lit.
+            const KINDS: [BoundaryKind; 3] = [BoundaryKind::Circle, BoundaryKind::Semicircle, BoundaryKind::Square];
+            let now = d.boundary_shape(b).map(|s| s.kind).and_then(|k| KINDS.iter().position(|&x| x == k));
+            let r = styled::inspector_row("Boundary preset", "Makes the capture location's boundary one of TEd's preset shapes.");
+            let labels = KINDS.map(BoundaryKind::label);
+            if let Some(k) = styled::segmented("boundary_preset", &labels, now, r.width) {
+                preset = Some((b, KINDS[k]));
             }
         }
 
@@ -676,56 +665,47 @@ impl TileTool {
         let sc = d.tile().tscene();
         if sc.type_of(holder) == "SiegeAIEdgeInstance" && sc.get(holder, "type").is_none_or(|ty| ty == "SAET_STREET") {
             let joins = d.street_nodes(holder);
-            gui::begin_disabled(joins.is_none());
-            fit = gui::button(&format!("{}  Fit the street boundaries to the nodes it joins", icons::SQUARE_DASHED));
-            gui::end_disabled();
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip(match joins {
-                    Some(_) => {
-                        "Its two Street boundaries made again as the generator makes them: along its Street between the two nodes it joins, at the corridor's faces (the no-go regions, buildings, fort pieces, steep ground, sea and the other nodes' Boundaries), each end ticked into the node's Boundary. One undo entry."
-                    }
-                    None => {
-                        "It joins no two nodes: its Street's first and last points must be in two nodes' Bounding Boxes (as the game finds them)."
-                    }
-                });
-            }
+            fit = styled::wide_button(
+                &format!("{}  Fit the street boundaries", icons::SQUARE_DASHED),
+                full,
+                joins.is_some(),
+                match joins {
+                    Some(_) => "Makes its two Street boundaries again along its Street, between the two nodes it joins (one undo entry).",
+                    None => "It joins no two nodes: its Street's first and last points must be in two nodes' Bounding Boxes.",
+                },
+            );
         }
 
         let mut adjust = None;
         if d.tile().tscene().type_of(holder) == "SiegeAINodeInstance" {
-            if gui::button(&format!("{}  Adjust the Boundary to what is around it", icons::SQUARE_DASHED)) {
+            if styled::wide_button(
+                &format!("{}  Adjust the Boundary", icons::SQUARE_DASHED),
+                full,
+                true,
+                "Makes the Boundary again over the free ground around the node, within the range below (one undo entry).",
+            ) {
                 adjust = Some(());
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "The Boundary made again as the generator makes it: the free ground nearest to the node, within the range, out to the no-go regions, buildings, fort pieces, steep ground and sea around it, the other nodes' Boundaries and halfway to the nodes without one; grown onto the buildings' faces, stopping at the no-go regions' and the other Boundaries' edges. One undo entry.",
-                );
             }
 
             // Its range (kept in the Tile settings).
             let mut reach = e.tool_settings::<TileSettings>(SETTINGS_ID).boundary_reach;
-            gui::set_next_item_width(160.0);
-            let format = if reach > 0.0 { "%.1f m" } else { "automatic" };
-            if crate::units::drag_m(
-                "range (m from its centre; 0: automatic)##boundary_reach",
-                &mut reach,
-                self.scene_unit,
-                0.5,
-                0.0,
-                400.0,
-                format,
-            ) {
+            let r = styled::inspector_row(
+                "Range",
+                "How far the adjusted Boundary may reach from the node's centre, at least to its Bounding Box's corners. \
+                 Automatic: 30 m past those corners.",
+            );
+            gui::set_next_item_width((r.width - gui::frame_height() - gui::item_spacing().x).max(40.0));
+            let format = if reach > 0.0 { "%.1f m" } else { "Automatic" };
+            if crate::units::drag_m("##boundary_reach", &mut reach, self.scene_unit, 0.5, 0.0, 400.0, format) {
                 e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.boundary_reach = reach.max(0.0));
             }
 
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "How far the adjusted Boundary may reach from the node's centre (at least to its Bounding Box's corners). Automatic: as the generator, 30 to 60 units for an area node by the room around it, 18 to 32 for an intersection, 24 for an entry.",
-                );
+            gui::same_line();
+            if gui::reset_button("boundary_reach", reach <= 0.0, "Back to automatic.") {
+                e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.boundary_reach = 0.0);
             }
 
-            gui::text_wrapped(BOUNDING_BOX_NOTE);
+            bounding_box_hint();
         }
 
         if let Some(it) = pick.map(|i| &items[i]) {
@@ -766,7 +746,10 @@ impl TileTool {
             SIEGE_BOUNDARY, ai_hint_colour, ai_hint_variant, deployment_colour, deployment_variant, is_siege_boundary, polygon_colour,
         };
 
-        let Some(draft) = &self.draft else { return ([1.0, 0.9, 0.1], false) };
+        let Some(draft) = &self.draft else {
+            let [r, g, b, _] = theme::palette().highlight;
+            return ([r, g, b], false);
+        };
         let kind = draft.kind.as_str();
         let closed = match kind {
             "SIEGE_AI_POLYGON_INSTANCE" => matches!(draft.attrs.get("name").map(String::as_str), Some("Bounding Box" | "Boundary")),
@@ -1424,7 +1407,7 @@ impl TileTool {
             }
 
             if draft.attrs.get("name").is_some_and(|n| n == "Bounding Box") {
-                gui::text_wrapped(BOUNDING_BOX_NOTE);
+                bounding_box_hint();
             }
         }
 
@@ -1433,18 +1416,18 @@ impl TileTool {
             self.keep_draft();
         }
 
-        if gui::button(&format!("{}  Reset to the defaults", icons::UNDO_2))
-            && let Some(dr) = &mut self.draft
+        if styled::wide_button(
+            &format!("{}  Reset to the defaults", icons::UNDO_2),
+            gui::content_region_avail().x,
+            true,
+            "Puts the settings of what you are making back to their defaults, its turn too.",
+        ) && let Some(dr) = &mut self.draft
         {
             let role = dr.attrs.get("name").cloned().filter(|_| !roles.is_empty());
             dr.attrs.clear();
             dr.attrs.extend(role.map(|r| ("name".to_owned(), r)));
             dr.yaw = 0.0;
             self.keep_draft();
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Puts the settings of what you are making back to their defaults, its turn too.");
         }
 
         // Where it goes: the holder's own values, as they are now (changed here as when it is selected).
@@ -1676,7 +1659,8 @@ impl TileTool {
             // On a dark disc: over the pictures' pale skies it did not show.
             let size = gui::calc_text_size(icons::STAR);
             let c = gui::v2(at.x + side - 4.0 - size.x * 0.5, at.y + 4.0 + size.y * 0.5);
-            dl.circle_filled(c, size.x.max(size.y) * 0.5 + 3.0, theme::u32([0.08, 0.08, 0.09, 0.85]));
+            let disc = theme::pill_background();
+            dl.circle_filled(c, size.x.max(size.y) * 0.5 + 3.0, theme::u32([disc[0], disc[1], disc[2], 0.85]));
             dl.text(gui::v2(c.x - size.x * 0.5, c.y - size.y * 0.5), theme::u32(h), icons::STAR);
         }
 
@@ -1864,14 +1848,18 @@ impl TileTool {
 
         let enter = gui::input_text(
             "##createfilter",
-            Some(&format!(
-                "{}  search everything (Enter: the first; Space in the viewport; Ctrl + click / Ctrl + Enter a tree: into a new set)",
-                icons::SEARCH
-            )),
+            Some(&format!("{}  Search…", icons::SEARCH)),
             &mut self.create.filter,
             128,
             gui::INPUT_ENTER_RETURNS_TRUE,
         );
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "Searches every type: Enter places the first found (Space in the viewport opens a quick add).\n\
+                 Ctrl + click or Ctrl + Enter on a tree adds it to a new set.",
+            );
+        }
+
         let entries = self.create_entries(e);
         self.filter_entries(&entries);
 
@@ -1901,36 +1889,47 @@ impl TileTool {
         // The rail's type narrows a search too (it went unused while one was typed: the rail seemed dead).
         let only = self.create.category;
 
-        // The view: a list, or a grid of pictures.
+        // The view (a list, or a grid of pictures) and the thumbnails, on one row of frame-high controls.
         let grid = *self.create.grid.get_or_insert_with(|| e.tool_settings::<TileSettings>(SETTINGS_ID).create_grid);
-        for (on, icon, tip) in [
-            (false, icons::LIST_TREE, "A list"),
-            (true, icons::LAYOUT_GRID, "Pictures: each entry with its thumbnail, made as it comes into view"),
-        ] {
-            if gui::selectable_sized(&format!("{icon}##view{on}"), grid == on, 0, gui::v2(gui::frame_height(), 0.0)) && grid != on {
-                self.create.grid = Some(on);
-                e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.create_grid = on);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
-            }
-
-            gui::same_line();
+        let h = gui::frame_height();
+        let view_w = 2.0 * h + 3.0;
+        if let Some(i) = styled::segmented_tips(
+            "createview",
+            &[icons::LIST_TREE, icons::LAYOUT_GRID],
+            &["A list", "Pictures: each entry with its thumbnail, made as it comes into view"],
+            Some(usize::from(grid)),
+            view_w,
+        ) && (i == 1) != grid
+        {
+            let on = i == 1;
+            self.create.grid = Some(on);
+            e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.create_grid = on);
         }
 
         // Thumbnails of the list (made in the background, kept in the cache folder).
+        gui::same_line();
+        let (row_x, rest) = (gui::cursor_pos_x(), gui::content_region_avail().x);
         if self.thumbs.busy() {
-            gui::text_disabled(&format!("{}  thumbnails: {} of {}", icons::IMAGE, self.thumbs.made, self.thumbs.asked));
+            let cancel = gui::button_width(&format!("{} Cancel", icons::X));
+            gui::align_text_to_frame_padding();
+            gui::text_disabled(&format!("{}  Thumbnails: {} of {}", icons::IMAGE, self.thumbs.made, self.thumbs.asked));
             gui::same_line();
-            if gui::small_button("Cancel##thumbs") {
+            gui::same_line_at(gui::cursor_pos_x().max(row_x + rest - cancel));
+            if styled::wide_button(
+                &format!("{} Cancel##thumbs", icons::X),
+                cancel,
+                true,
+                "Stops making the thumbnails; the ones made are kept.",
+            ) {
                 self.thumbs.cancel();
             }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Stops making the thumbnails; the ones made are kept.");
-            }
-        } else if gui::small_button(&format!("{}  Make thumbnails of the list", icons::IMAGE)) {
+        } else if styled::wide_button(
+            &format!("{}  Make thumbnails##thumbs", icons::IMAGE),
+            rest,
+            true,
+            "Renders a picture of every building, tree, model and prefab the list shows (filter it first: there are thousands), kept in \
+             the cache folder. Hover an entry to see its picture; one hovered without a picture is made then.",
+        ) {
             let rows = self
                 .create
                 .shown
@@ -1942,12 +1941,6 @@ impl TileTool {
             for i in rows {
                 self.thumbnail(e, &entries[i], false);
             }
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Renders a picture of every building, tree, model and prefab the list shows (filter it first: there are thousands), kept in the cache folder. Hover an entry to see its picture; one hovered without a picture is made then.",
-            );
         }
 
         let mut start = first;
@@ -2048,9 +2041,13 @@ impl TileTool {
                 }
 
                 if c == 6 && rows.is_empty() {
-                    gui::text_wrapped(
-                        "No prefabs. TEd keeps them in <Assembly Kit>/raw_data/art/prefabs; new ones are saved in the projects folder's assembly_kit/raw_data/art/prefabs.",
-                    );
+                    gui::text_disabled("No prefabs");
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip(
+                            "TEd keeps prefabs in <Assembly Kit>/raw_data/art/prefabs; new ones are saved in the projects folder's \
+                             assembly_kit/raw_data/art/prefabs.",
+                        );
+                    }
                 }
 
                 let folders = self.create.folders.get(c).cloned().unwrap_or_default();
@@ -2104,7 +2101,7 @@ impl TileTool {
                 && gui::begin_tooltip()
             {
                 gui::text(&entries[i].label);
-                gui::text_disabled("right click: star");
+                gui::text_disabled(if favourites.contains(&entries[i].id()) { "Right click: unstar" } else { "Right click: star" });
                 gui::end_tooltip();
             }
         } else if let Some(i) = hovered {
@@ -2120,19 +2117,13 @@ impl TileTool {
             if self.drawing {
                 gui::text_disabled(&format!("{} points: {}", self.draw_pts.len(), self.finish_hint(e)));
             } else {
-                gui::text_disabled("click the terrain to place; R / Shift+R turn it");
+                gui::text_disabled("Click the terrain to place; R / Shift+R turn it");
             }
 
-            if gui::button("Stop (Esc)") {
+            let tip =
+                if self.drawing { "Stops drawing; points not finished are dropped." } else { "Stops placing; what was placed stays." };
+            if styled::wide_button(&format!("{}  Stop (Esc)", icons::SQUARE), gui::content_region_avail().x, true, tip) {
                 self.stop_making();
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(if self.drawing {
-                    "Stops drawing; points not finished are dropped."
-                } else {
-                    "Stops placing; what was placed stays."
-                });
             }
         }
         gui::end();
@@ -2207,11 +2198,15 @@ impl TileTool {
         let before = self.create.quick_filter.clone();
         let enter = gui::input_text(
             "##quickfilter",
-            Some(&format!("{}  add... (words are and-ed; Up / Down, Enter)", icons::SEARCH)),
+            Some(&format!("{}  Add… (all words must match)", icons::SEARCH)),
             &mut self.create.quick_filter,
             128,
             gui::INPUT_ENTER_RETURNS_TRUE,
         );
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Up / Down choose an entry; Enter starts making it.");
+        }
+
         if self.create.quick_filter != before {
             self.create.quick_row = 0;
         }

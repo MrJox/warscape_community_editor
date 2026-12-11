@@ -13,7 +13,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use rpfm_lib::schema::Schema;
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons};
 use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_foundation::settings::rpfm_schema_path;
 use wce_render::cloth_sim::{ClothSim, FLAG_CLIP_DISTANCE, ship_wind};
@@ -28,6 +28,7 @@ use wce_scene::render_scene::{
 };
 use wce_tile_editor::tile_document::{REF_HUMAN, REF_SHIP, REF_UNIT, TileDocument, item_of};
 
+use crate::styled;
 use crate::tool::selected;
 
 /// The different soldiers of a `ref_unit`: every man of it is one of these, in his pose. Loading and posing each of a unit's men costs far more than
@@ -938,9 +939,11 @@ impl RefUnits {
         self.ship_shown = want;
     }
 
-    /// A list with a filter, for a combo: the item picked.
-    fn combo(label: &str, tip: &str, filter: &mut String, value: &str, items: &[&str]) -> Option<String> {
-        wce_editor::pickers::search_combo(label, tip, filter, value, items)
+    /// A row of a list with a filter (a combo over the value column): the item picked.
+    fn combo(label: &str, id: &str, tip: &str, filter: &mut String, value: &str, items: &[&str]) -> Option<String> {
+        let r = styled::inspector_row(label, tip);
+        gui::set_next_item_width(r.width);
+        wce_editor::pickers::search_combo(&format!("##{id}"), "", filter, value, items)
     }
 
     /// The Inspector's rows of the selected references, below their properties: an edit goes to all of them.
@@ -971,13 +974,15 @@ impl RefUnits {
         let mut factions: Vec<&str> = catalog.colours.keys().map(String::as_str).collect();
         factions.sort_unstable();
         let unit_tip = if ship.is_some() { "The naval unit whose ship it shows." } else { "The game's unit its soldiers are from." };
-        if let Some(unit) = Self::combo("Unit##reference", unit_tip, &mut self.unit_filter, &unit, &units) {
+        if let Some(unit) = Self::combo("Unit", "reference_unit", unit_tip, &mut self.unit_filter, &unit, &units) {
             edits.insert("unit", unit);
             edits.insert("faction", wanted.faction.clone());
         }
 
         let faction_tip = "The faction it belongs to: its colours. Picking one drops the colours set by hand.";
-        if let Some(faction) = Self::combo("Faction##reference", faction_tip, &mut self.faction_filter, &wanted.faction, &factions) {
+        if let Some(faction) =
+            Self::combo("Faction", "reference_faction", faction_tip, &mut self.faction_filter, &wanted.faction, &factions)
+        {
             edits.insert("unit", unit.clone());
             edits.insert("faction", faction);
             edits.insert("colours", String::new());
@@ -985,27 +990,21 @@ impl RefUnits {
 
         let slots = self.models.get(&wanted).map(|m| m[0].slots()).unwrap_or_default();
         let plays_tip = "The animation slot the soldiers play.";
-        if let Some(slot) = Self::combo("Plays##reference", plays_tip, &mut self.slot_filter, &wanted.slot, &slots) {
+        if let Some(slot) = Self::combo("Plays", "reference_slot", plays_tip, &mut self.slot_filter, &wanted.slot, &slots) {
             edits.insert("slot", slot);
         }
 
         let mut seed_box = seed as i32;
-        gui::set_next_item_width(120.0);
-        if gui::input_int("Soldier##reference", &mut seed_box) {
+        let r = styled::inspector_row("Soldier", "Which of the unit's soldiers it shows (their looks and kit differ); any number.");
+        let next_w = gui::button_width(icons::REFRESH_CW);
+        gui::set_next_item_width((r.width - next_w - gui::item_spacing().x).max(40.0));
+        if gui::input_int("##reference_seed", &mut seed_box) {
             edits.insert("seed", seed_box.unsigned_abs().to_string());
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Which of the unit's soldiers it shows (their looks and kit differ); any number.");
-        }
-
         gui::same_line();
-        if gui::small_button("Next##reference") {
+        if styled::icon_button(icons::REFRESH_CW, "reference_next", "Shows the next soldier of the unit.") {
             edits.insert("seed", seed.wrapping_add(1).to_string());
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Shows the next soldier of the unit.");
         }
 
         // The unit's or the faction's colours, or the user's.
@@ -1017,10 +1016,16 @@ impl RefUnits {
             .unwrap_or(white);
         let mut colours = stored.unwrap_or([of_faction[0], of_faction[1], of_faction[2]]);
         let mut changed = false;
+        let mut reset = false;
         for (k, name) in ["Primary", "Secondary", "Uniform"].iter().enumerate() {
-            changed |= gui::color_edit3(&format!("{name}##reference"), &mut colours[k], 0);
-            if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("The {} colour, the faction's until you change it.", name.to_lowercase()));
+            let r = styled::inspector_row(name, &format!("The {} colour, the faction's until you change it.", name.to_lowercase()));
+            // The first row ends with the button back to the faction's colours.
+            let reset_w = if k == 0 { gui::button_width(icons::UNDO_2) + gui::item_spacing().x } else { 0.0 };
+            gui::set_next_item_width((r.width - reset_w).max(40.0));
+            changed |= gui::color_edit3(&format!("##reference_colour{k}"), &mut colours[k], 0);
+            if k == 0 {
+                gui::same_line();
+                reset = gui::reset_button("reference_colours", stored.is_none(), "Back to the faction's own colours.");
             }
         }
 
@@ -1028,17 +1033,12 @@ impl RefUnits {
             edits.insert("colours", format_colours(&colours));
         }
 
-        if stored.is_some() {
-            if gui::small_button("Faction's colours##reference") {
-                edits.insert("colours", String::new());
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Back to the faction's own colours.");
-            }
+        if reset {
+            edits.insert("colours", String::new());
         }
 
         if let Some(model) = self.models.get(&wanted).and_then(|m| m.first()) {
+            styled::inspector_row("Model", "The soldiers' skeleton and scale (and their mount's skeleton).");
             gui::text_disabled(&format!(
                 "{}, scale {:.3}{}",
                 model.man.rig.skeleton.skeleton,
@@ -1052,19 +1052,20 @@ impl RefUnits {
             let size = self.size.unwrap_or(3);
             let men = catalog.land_units.get(&s.unit).map_or(0, |land| men_at_size(land, size));
             let model = self.ships.get(s).map_or_else(|| "loading".to_owned(), |m| format!("{}, {} parts", m.variant, m.parts.len()));
+            styled::inspector_row("Ship", "The ship model shown (its category), its variant and its parts.");
             gui::text_disabled(&format!(
                 "{} ({}), {model}",
                 naval.map_or("", |n| n.ship.as_str()),
                 naval.map_or("", |n| n.category.as_str())
             ));
-            gui::text_disabled(&format!("{men} men of {} aboard (the game's unit size: {})", wanted.unit, size_name(size)));
+            styled::inspector_row("Men", &format!("The men of {} aboard, at the game's unit size: {}.", wanted.unit, size_name(size)));
+            gui::text_disabled(&format!("{men} aboard"));
             let mut rowing = attr("rowing") == "1";
-            if gui::checkbox("Rowing##reference", &mut rowing) {
+            let (_, clicked) =
+                styled::inspector_toggle_row("reference_rowing", "Rowing", &mut rowing, "The oars row; off: they are held still.");
+            gui::new_line();
+            if clicked {
                 edits.insert("rowing", if rowing { "1" } else { "0" }.to_owned());
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The oars row; off: they are held still.");
             }
         }
 
@@ -1075,7 +1076,11 @@ impl RefUnits {
             let men = men_at_size(land, size);
             let ranks = land.rank_depth.clamp(1, men.max(1));
             let (wide, deep) = (men.div_ceil(ranks).saturating_sub(1) as f32 * land.spacing[0], (ranks - 1) as f32 * land.spacing[1]);
-            gui::text_disabled(&format!("{men} men in {ranks} ranks, {wide:.1} x {deep:.1} m (the game's unit size: {})", size_name(size)));
+            let size_tip = format!("At the game's unit size: {}.", size_name(size));
+            styled::inspector_row("Men", &size_tip);
+            gui::text_disabled(&men.to_string());
+            styled::inspector_row("Ranks", &format!("The ranks and the formation's width and depth. {size_tip}"));
+            gui::text_disabled(&format!("{ranks}, {wide:.1} x {deep:.1} m"));
         }
 
         let Some(d) = e.docs.find_as_mut::<TileDocument>(id) else { return };

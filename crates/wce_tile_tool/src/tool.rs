@@ -28,6 +28,7 @@ use wce_tile_editor::tile_document::{
 
 use crate::gesture::{End, Gesture, Grab};
 use crate::settings::{PACKS_SOURCE, RECENT_KEEP, SETTINGS_ID, TileRef, TileSettings, source_of};
+use crate::styled;
 
 /// The polygon types `add_polygon` makes (the `add_polygon` command; the Create panel makes them with `create_with`); the last is not
 /// TEd's: a procedural wall (docs/plans/procedural_walls.md).
@@ -3832,15 +3833,11 @@ impl TileTool {
             } else {
                 gui::text_colored(theme::warning(), &format!("{}  Assembly Kit copy", icons::PACKAGE));
                 gui::same_line();
-                if gui::small_button("Save as project (Ctrl+S)") {
+                let key = wce_editor::shortcuts::label("save").map(|k| format!(" ({k})")).unwrap_or_default();
+                let folder = d.project_folder().map(|f| f.display().to_string()).unwrap_or_default();
+                let label = format!("{}  Save as project", icons::SAVE);
+                if styled::icon_button(&label, "save_project", &format!("Saves it as tile.wce in {folder}{key}.")) {
                     save = true;
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(&format!(
-                        "Saves it as tile.wce in {}",
-                        d.project_folder().map(|f| f.display().to_string()).unwrap_or_default()
-                    ));
                 }
             }
         }
@@ -3853,7 +3850,13 @@ impl TileTool {
         // What the game would show as boxes: not to be missed, unlike the rest of what the tile holds (`draw_tile_info`).
         let fallbacks = e.docs.find_as::<TileDocument>(id).expect("a tile").tile().model_fallbacks().len();
         if fallbacks != 0 {
-            gui::text_colored(theme::warning(), &format!("{fallbacks} building keys have no model (boxes), see the log"));
+            gui::text_colored(
+                theme::warning(),
+                &format!("{}  {fallbacks} building keys have no model (drawn as boxes)", icons::TRIANGLE_ALERT),
+            );
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The log names them.");
+            }
         }
 
         self.draw_entry_section(e, id);
@@ -3876,7 +3879,9 @@ impl TileTool {
         self.draw_debug_section(e, id);
         if !self.status.is_empty() {
             gui::separator();
-            gui::text_wrapped(&self.status);
+            gui::push_text_wrap_pos(0.0);
+            gui::text_disabled(&self.status);
+            gui::pop_text_wrap_pos();
         }
 
         gui::end();
@@ -3885,7 +3890,12 @@ impl TileTool {
     /// Tile links: the entry's link targets and rules, edited (`links_editor`), and a viewport view of the cells they name. They are part
     /// of the database entry, saved to TILES/<tile>.xml (tile_database.bin is compiled from the entries at export).
     fn draw_links_section(&mut self, e: &mut Editor, id: DocumentId) {
-        if !gui::collapsing_header("Tile links", 0) {
+        let open = gui::collapsing_header("Tile links", 0);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The tile database entry's link targets and rules, and the tiles that can follow this one.");
+        }
+
+        if !open {
             return;
         }
 
@@ -3895,20 +3905,22 @@ impl TileTool {
             return;
         }
 
-        let mut show = d.tile().display().show_links;
-        if gui::checkbox("Show on the ground", &mut show) {
-            d.tile_mut().display_mut().show_links = show;
+        let show = d.tile().display().show_links;
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        if styled::toggle_chip(
+            "links_show",
+            "Show on the ground",
+            show,
+            half,
+            "Draws the cells the links name on the ground in the viewport.",
+        ) {
+            d.tile_mut().display_mut().show_links = !show;
             d.tile_mut().display_changed();
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Draws the cells the links name on the ground in the viewport.");
-        }
-
         gui::same_line();
-        gui::checkbox("Follow", &mut self.link_follow);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Picking a link on the map moves the camera to its cell.");
+        if styled::toggle_chip("links_follow", "Follow", self.link_follow, half, "Clicking a link below moves the camera to its cell.") {
+            self.link_follow = !self.link_follow;
         }
 
         // The editor; a click on a link looks at its cell. Then the tiles that can follow.
@@ -3943,16 +3955,21 @@ impl TileTool {
         }
 
         match &p.height {
-            Some(h) => gui::text(&format!(
-                "height map {}x{}, {:.2}..{:.2} m (min {:.3} scale {:.3}){}",
-                h.width(),
-                h.height(),
-                h.min_height(),
-                h.min_height() + h.scale(),
-                p.info.min_height,
-                p.info.scale,
-                if p.info.found { "" } else { "  [no tile database entry: heights stretched over the tile]" },
-            )),
+            Some(h) => {
+                gui::text(&format!(
+                    "height map {}x{}, {:.2}..{:.2} m (min {:.3} scale {:.3}){}",
+                    h.width(),
+                    h.height(),
+                    h.min_height(),
+                    h.min_height() + h.scale(),
+                    p.info.min_height,
+                    p.info.scale,
+                    if p.info.found { "" } else { "  (stretched)" },
+                ));
+                if !p.info.found && gui::is_item_hovered() {
+                    gui::set_tooltip("No tile database entry: the heights are stretched over the tile.");
+                }
+            }
             None => gui::text_disabled("no height_map_0.png"),
         }
 
@@ -3983,28 +4000,27 @@ impl TileTool {
         let c = d.tile().placement_counts();
         gui::text(&format!("{} landscape, {} freeform, {} without a mode", c.landscape, c.freeform, c.other));
         let u = d.tile().unit() as f32;
-        gui::set_next_item_width(90.0);
-        crate::units::drag_m("tolerance (m)", &mut self.checks.off_tol, u, 0.05, 0.002, 100.0, "%.3f");
+        let tol_tip = "How far from the terrain a landscape instance may be before the report lists it.";
+        let r = styled::row("Tolerance", tol_tip);
+        gui::set_next_item_width(r.width);
+        crate::units::drag_m("##off_tol", &mut self.checks.off_tol, u, 0.05, 0.002, 100.0, "%.3f m");
         if gui::is_item_hovered() {
-            gui::set_tooltip("How far from the terrain, in metres, a landscape instance may be before the report lists it.");
+            gui::set_tooltip(tol_tip);
         }
 
-        gui::same_line();
-        if gui::button("Report off-terrain") {
+        let report = format!("{}  Report off-terrain", icons::SEARCH);
+        let tip = "Lists the landscape instances further from the terrain than the tolerance, worst first.";
+        if styled::wide_button(&report, gui::content_region_avail().x, true, tip) {
             self.checks.off_list = d.tile().off_terrain(self.checks.off_tol, None);
             self.checks.off_doc = id;
             self.checks.off_doc_version = Some(d.history().version());
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Lists the landscape instances further from the terrain than the tolerance, worst first.");
         }
 
         let Some(version) = self.checks.off_doc_version.filter(|_| self.checks.off_doc == id) else { return };
         // The report names elements by number: after an edit they may be others (a delete, a paste), or none. Neither the rows nor the
         // buttons act on them then.
         if version != d.history().version() {
-            gui::text_disabled("(the tile changed since: press Report again)");
+            gui::text_disabled("The tile changed since: press Report off-terrain again.");
             return;
         }
 
@@ -4014,25 +4030,25 @@ impl TileTool {
             wce_formats::c_num::printf_g_prec(f64::from(self.checks.off_tol * u), 3),
         ));
         let elems = self.checks.off_list.iter().map(|o| o.elem).collect::<Vec<_>>();
-        gui::begin_disabled(elems.is_empty());
-        let select_them = gui::button("Select them");
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("Selects every instance in the report.");
-        }
-
+        let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+        let select_them = styled::wide_button(
+            &format!("{}  Select them", icons::MOUSE_POINTER_2),
+            half,
+            !elems.is_empty(),
+            "Selects every instance in the report.",
+        );
         gui::same_line();
-        if gui::button("Snap them") {
+        if styled::wide_button(
+            &format!("{}  Snap them", icons::ARROW_DOWN_TO_LINE),
+            half,
+            !elems.is_empty(),
+            "Puts every instance in the report back on the terrain.",
+        ) {
             let n = d.snap_to_terrain(&elems, false);
             self.status = format!("{n} snapped to the terrain");
             self.checks.off_list.clear();
             self.checks.off_doc_version = Some(d.history().version());
         }
-
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip("Puts every instance in the report back on the terrain.");
-        }
-
-        gui::end_disabled();
         let shown = self.checks.off_list.len().min(12);
         let mut pick = None;
         for o in &self.checks.off_list[..shown] {
@@ -4094,9 +4110,10 @@ impl TileTool {
 
         // Without a kit (or projects) the list is the game's packs: a game whose kit has no tiles (Rome 2) has only those.
         if self.browse.roots.is_empty() && e.game().features.kit_tiles {
-            gui::text_disabled(
-                "No assembly kit found (set the game folder or add Assembly Kits in Settings > Game): the game's packs only.",
-            );
+            gui::text_disabled(&format!("{}  No Assembly Kit: the game's packs only", icons::INFO));
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Set the game folder, or add Assembly Kits, in Settings > Game to list the kits' tiles too.");
+            }
         }
 
         // The kits' raw tiles, then the game's packs (exported tiles, decompiled into the workspace when opened).
@@ -4121,7 +4138,7 @@ impl TileTool {
         self.browse.kit = self.browse.kit.min(self.browse.roots.len());
         let packs = self.browse.kit == self.browse.roots.len();
         gui::set_next_item_width(220.0);
-        if gui::begin_combo("kit", &if packs { PACKS_LABEL.to_owned() } else { kit_labels[self.browse.kit].clone() }) {
+        if gui::begin_combo("##kit", &if packs { PACKS_LABEL.to_owned() } else { kit_labels[self.browse.kit].clone() }) {
             for (i, label) in kit_labels.iter().enumerate() {
                 if gui::selectable(label, i == self.browse.kit, 0) {
                     self.browse.kit = i;
@@ -4152,13 +4169,18 @@ impl TileTool {
             gui::set_keyboard_focus_here(0);
         }
 
-        gui::input_text("##tilefilter", Some("filter: set, tile, variation (words are and-ed)"), &mut self.browse.filter, 96, 0);
+        gui::input_text("##tilefilter", Some("Set, tile or variation..."), &mut self.browse.filter, 96, 0);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Filters the tiles by set, tile or variation name; all words must match.");
+        }
         // The rows' source: the kit's index, or the packs' databases (read on first use: the game's packs, a few seconds).
         let source: Arc<Vec<wce_formats::tile_index::TileIndexEntry>> = if packs {
             match self.pack_entries(e) {
                 Ok(rows) => rows,
                 Err(err) => {
-                    gui::text_wrapped(&format!("The game's packs did not load: {err}"));
+                    gui::push_text_wrap_pos(0.0);
+                    gui::text_colored(theme::error(), &format!("{}  The game's packs did not load: {err}", icons::CIRCLE_X));
+                    gui::pop_text_wrap_pos();
                     gui::end();
                     return;
                 }
@@ -4365,6 +4387,7 @@ impl TileTool {
             self.toggle_favourite(e, &src, &key);
         }
 
+        gui::push_text_wrap_pos(0.0);
         match self.browse.rows.iter().map(|&i| &entries[i]).find(|en| en.key == self.browse.selected) {
             Some(sel) => {
                 gui::text(&sel.name);
@@ -4404,10 +4427,15 @@ impl TileTool {
                 }
             }
 
-            None if packs => gui::text_disabled("Select a tile; double-click opens its first variation (decompiled into the workspace)."),
-            None => gui::text_disabled("Select a tile; double-click opens its first variation."),
+            None => {
+                gui::text_disabled("Select a tile; double-click opens its first variation.");
+                if packs && gui::is_item_hovered() {
+                    gui::set_tooltip("A tile from the game's packs is decompiled into the workspace when opened.");
+                }
+            }
         }
 
+        gui::pop_text_wrap_pos();
         gui::end();
         if let Some((xml, variation, key, variation_name)) = open {
             // A pack tile: its folder (`terrain/tiles/<kind>/.../<variation>`) extracted (asked first when a project is there).
@@ -4502,7 +4530,12 @@ impl TileTool {
     /// The tile's database entry: where it is, what the tile is, the ground's texture groups (editable), the variation's height / normal values, the
     /// links.
     fn draw_entry_section(&mut self, e: &mut Editor, id: DocumentId) {
-        if !gui::collapsing_header("Tile database entry", gui::TREE_DEFAULT_OPEN) {
+        let open = gui::collapsing_header("Tile database entry", gui::TREE_DEFAULT_OPEN);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The tile's entry in the tile database: its size, heights, texture groups and variations.");
+        }
+
+        if !open {
             return;
         }
 
@@ -4510,10 +4543,10 @@ impl TileTool {
         let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
         let p = d.project();
         let Some(en) = &p.entry else {
-            gui::text_colored(
-                theme::warning(),
-                "This tile has no database entry (it is not inside an assembly kit's raw_data/terrain/tiles/<kind>).",
-            );
+            gui::text_colored(theme::warning(), &format!("{}  No tile database entry", icons::TRIANGLE_ALERT));
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The tile is not inside an Assembly Kit's tile folders, so it has no entry in the tile database.");
+            }
             return;
         };
 
@@ -4528,30 +4561,28 @@ impl TileTool {
 
         let info = &p.info;
         let footprint = if en.mask().is_empty() { "" } else { ", footprint mask" };
-        gui::text_wrapped(&format!(
-            "{} x {} cells, {} x {} m{footprint}, heights {:.2} to {:.2} m",
+        styled::row("Size", "The tile's size in cells and in the game's metres.");
+        gui::text(&format!(
+            "{} x {} cells, {} x {} m{footprint}",
             en.width(),
             en.height(),
             (f64::from(en.width()) * 128.0 * p.unit_scale) as u32,
             (f64::from(en.height()) * 128.0 * p.unit_scale) as u32,
-            info.min_height,
-            info.min_height + info.scale,
         ));
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The heights are fitted to the terrain's at every save.");
-        }
-
-        gui::text_wrapped(&format!("set {}, {} link target(s), {} link rule(s)", en.tile_set(), en.link_targets().len(), en.links().len()));
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The links are edited in the Tile links section.");
-        }
-
+        styled::row("Heights", "The lowest and highest ground the entry allows; fitted to the terrain at every save.");
+        gui::text(&format!("{:.2} to {:.2} m", info.min_height, info.min_height + info.scale));
+        styled::row("Tile set", "");
+        gui::text(&en.tile_set());
+        styled::row("Links", "Edited in the Tile links section.");
+        gui::text(&format!("{} target(s), {} rule(s)", en.link_targets().len(), en.links().len()));
         if !en.custom_alpha_blend_texture().is_empty() {
-            gui::text_wrapped(&format!("custom alpha blend texture: {}", en.custom_alpha_blend_texture()));
+            styled::row("Alpha blend", "The entry's custom alpha blend texture.");
+            gui::text_wrapped(&en.custom_alpha_blend_texture());
         }
 
         if !en.custom_blend_tile().is_empty() {
-            gui::text_wrapped(&format!("custom blend tile: {}", en.custom_blend_tile()));
+            styled::row("Blend tile", "The entry's custom blend tile.");
+            gui::text_wrapped(&en.custom_blend_tile());
         }
 
         // The ground's four texture groups (the blend map's groups; the paint brush lays their variations), two by two.
@@ -4605,22 +4636,28 @@ impl TileTool {
                 .join(" ")
         };
         let has_common = vars.iter().any(|v| !common_of(v).is_empty());
-        let columns: &[&str] = if has_common {
-            &["Variation", "Min h", "Scale", "Normal", "Overlap", "Density", "Common maps"]
-        } else {
-            &["Variation", "Min h", "Scale", "Normal", "Overlap", "Density"]
-        };
+        // Short headers (the Tile panel is narrow), the full names in their tooltips.
+        let all: &[(&str, &str)] = &[
+            ("Var.", "Variation"),
+            ("Min h", "Min height"),
+            ("Scale", "Scale"),
+            ("Normal", "Normal strength"),
+            ("Overlap", "Overlap border"),
+            ("Density", "Density"),
+            ("Common", "Common maps"),
+        ];
+        let columns = if has_common { all } else { &all[..all.len() - 1] };
         if gui::begin_table(
             "variations",
             columns.len() as i32,
             gui::TABLE_SIZING_STRETCH_PROP | gui::TABLE_ROW_BG | gui::TABLE_BORDERS_INNER_V,
             gui::v2(0.0, 0.0),
         ) {
-            for c in columns {
+            for (c, _) in columns {
                 gui::table_setup_column(c, 0, 0.0);
             }
 
-            gui::table_headers_row();
+            gui::table_headers_row_tips(columns);
             for (i, v) in vars.iter().enumerate() {
                 gui::table_next_row();
                 gui::table_next_column();
@@ -4668,16 +4705,14 @@ impl TileTool {
             gui::push_text_wrap_pos(0.0);
             gui::text_colored(theme::error(), &format!("{}  The terrain can't be compiled: {problem}", icons::TRIANGLE_ALERT));
             gui::pop_text_wrap_pos();
-            if let Some(d) = fits
-                && gui::button(&format!("{}  Set the density to {d}", icons::RULER))
-            {
-                fix_density = true;
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Writes the density the height map was made at into the tile's database entry (the old entry kept as .bak), so stage B builds the terrain at the size the editor shows. Launch in game and the exports stop until this fits.",
-                );
+            if let Some(d) = fits {
+                fix_density = gui::button(&format!("{}  Set the density to {d}", icons::RULER));
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(
+                        "Writes the height map's density into the tile's database entry (the old entry kept as .bak). Launch in game and \
+                         the exports stay blocked until the density fits.",
+                    );
+                }
             }
         }
 
@@ -4725,27 +4760,42 @@ impl TileTool {
             return;
         }
 
+        let help = if d.has_handles(s) {
+            "Click a point to edit it; drag it or its blue handles to bend the line. Alt+click a point removes it; Alt+click near an \
+             edge, or Shift+click, inserts one (Shift+click beyond an end of an open line extends it)."
+        } else {
+            "Click a point to edit it; drag it to move it. Alt+click a point (or Delete) removes it; Alt+click near an edge, or \
+             Shift+click, inserts one."
+        };
         gui::separator_text("Points");
+        if gui::is_item_hovered() {
+            gui::set_tooltip(help);
+        }
+
         let sc = d.tile().tscene();
         let n = sc.polygon_points(s).len();
         if d.is_spline(s) {
             gui::text(&format!("{n} points"));
         } else {
-            gui::text(&format!("{n} points, area {:.1}", sc.polygon_area(s)));
+            // The area in scene units squared (x, z of the points), shown in square metres.
+            let u = d.tile().unit();
+            gui::text(&format!("{n} points, area {:.1} m²", sc.polygon_area(s) * u * u));
         }
 
-        gui::text_wrapped(if d.has_handles(s) {
-            "Click a point to edit it (all points ticked there: every point's); drag it or its blue handles to bend; Alt+click a point \
-             removes it, Alt+click an edge inserts one (shift+click beyond an end: grows)."
-        } else {
-            "Click a point to edit it; drag to move; Alt+click a point (or Delete) removes it, Alt+click near an edge inserts one."
-        });
-
-        if d.is_spline(s) {
-            self.spline_line_actions(d, s);
+        gui::text_disabled("Click a point to edit it.");
+        if gui::is_item_hovered() {
+            gui::set_tooltip(help);
         }
 
-        if d.tile().is_wall(s) {
+        let wall = d.tile().is_wall(s);
+        if d.is_spline(s)
+            && let Some((msg, error)) = self.spline_line_actions(d, s)
+        {
+            self.status = msg.clone();
+            e.status(&msg, error);
+        }
+
+        if wall {
             self.draw_wall_rows(e, id, s);
         }
     }
@@ -4769,32 +4819,30 @@ impl TileTool {
 
         let name = d.tile().tscene().name(s);
         let kind = d.tile().tscene().type_of(s).to_owned();
-        gui::text(&format!("Point {pt} of {} ({kind})", if name.is_empty() { "the line" } else { &name }));
-        gui::same_line();
-        if gui::button("Whole line") {
+        let title = format!("Point {pt} of {} ({kind})", if name.is_empty() { "the line" } else { &name });
+        let back = "Back to the line's own rows (Esc, or a click on the line away from its points, does it too).";
+        if styled::section(&title, &[(icons::X, "whole_line", back, true)]).is_some() {
             self.poly_point = None;
             return true;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Back to the line's own rows (Esc, or a click on the line away from its points, does it too).");
-        }
-
-        gui::separator();
         if let Some(w) = d.tile().polygon_world_points(s).get(pt) {
             let u = d.tile().unit() as f32;
             gui::text(&format!("at x {:.2}  y {:.2}  z {:.2} m", w.x * u, w.y * u, w.z * u));
         }
 
         if d.is_spline(s) {
-            gui::checkbox("all points", &mut self.spline_all);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The values below go to every point of the line (they show this point's); off: this point's alone.");
-            }
+            styled::inspector_toggle_row(
+                "spline_all",
+                "All points",
+                &mut self.spline_all,
+                "The values below go to every point of the line (they show this point's); off: to this point alone.",
+            );
+            gui::text_disabled(if self.spline_all { "Edits go to every point" } else { "Edits go to this point" });
         }
 
         if !self.draw_point_rows(d, s, pt) {
-            gui::text_disabled("This kind of line has nothing of its own per point: drag the point to move it.");
+            gui::text_disabled("Nothing to set per point: drag it to move it.");
         }
 
         true
@@ -4808,12 +4856,15 @@ impl TileTool {
         if d.tile().is_road(s) {
             // A point turned at by 90 degrees or more is a corner whatever its mark.
             let mut sharp = d.tile().tscene().get(p, "sharp").is_some_and(|v| wce_tile::properties::parse_bool(&v));
-            if gui::checkbox("sharp corner (a corner piece instead of a bend)", &mut sharp) {
+            let (_, clicked) = styled::inspector_toggle_row(
+                "road_point_sharp",
+                "Sharp corner",
+                &mut sharp,
+                "A corner piece at this point instead of a bend. A turn of 90 degrees or more is a corner whatever the mark.",
+            );
+            gui::text_disabled(if sharp { "A corner piece" } else { "A bend" });
+            if clicked {
                 d.set_point_attribute(s, pt, "sharp", wce_tile::properties::format_bool(sharp));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The selected point's sharp mark. A turn of 90 degrees or more is a corner whatever the mark.");
             }
 
             self.draw_road_point_width(d, s, pt, p);
@@ -4821,12 +4872,15 @@ impl TileTool {
             true
         } else if d.tile().is_wall(s) {
             let mut sharp = d.tile().tscene().get(p, "sharp").is_some_and(|v| wce_tile::properties::parse_bool(&v));
-            if gui::checkbox("sharp corner (a mitre instead of a curve)", &mut sharp) {
+            let (_, clicked) = styled::inspector_toggle_row(
+                "wall_point_sharp",
+                "Sharp corner",
+                &mut sharp,
+                "The wall turns at this point in a mitre instead of a curve.",
+            );
+            gui::text_disabled(if sharp { "A mitre" } else { "A curve" });
+            if clicked {
                 d.set_point_attribute(s, pt, "sharp", wce_tile::properties::format_bool(sharp));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The selected point's sharp mark: the wall turns there in a mitre instead of a curve.");
             }
 
             true
@@ -4852,8 +4906,12 @@ impl TileTool {
             Some("none") => "none (a gap)".to_owned(),
             Some(o) => o.to_owned(),
         };
-        gui::set_next_item_width(200.0);
-        if gui::begin_combo("fence here##road_point_fence", &preview) {
+        let r = styled::inspector_row(
+            "Fence",
+            "The fence around this point, halfway to its neighbours: a fence piece of the road's type, none for a gap, or the road's. The road's Fences setting still says which sides have them.",
+        );
+        gui::set_next_item_width(r.width);
+        if gui::begin_combo("##road_point_fence", &preview) {
             let mut pick = None;
             if gui::selectable("the road's", own.is_none(), 0) {
                 pick = Some(String::new());
@@ -4875,33 +4933,19 @@ impl TileTool {
             }
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The fence around this point (halfway to its neighbours): a fence piece of the road's type (road_<type>_fence_<name> in roads_proc), none for a gap, or the road's. The road's Fences setting still says which sides have them.",
-            );
-        }
-
         let damage = d.tile().tscene().get(p, "road_fence_damage").and_then(|v| v.trim().parse::<f32>().ok());
+        let road_value = d.tile().tscene().get(road, "road_fence_damage").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
         let mut on = damage.is_some();
-        if gui::checkbox("own fence damage##road_point_damage", &mut on) {
-            let value = if on {
-                let road_value = d.tile().tscene().get(road, "road_fence_damage").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
-                wce_tile::ted_scene::format_number(f64::from(road_value))
-            } else {
-                String::new()
-            };
-            d.set_point_attribute(road, pt, "road_fence_damage", &value);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Off: the road's fence damage. On: the chance each fence around this point is destroyed.");
-        }
-
-        if let Some(saved) = damage {
+        let (r, clicked) = styled::inspector_toggle_row(
+            "road_point_damage",
+            "Fence damage",
+            &mut on,
+            "Off: the road's fence damage. On: this point's, the chance each fence around it is destroyed.",
+        );
+        if let Some(saved) = damage.filter(|_| !clicked) {
             // Dragged as a draft, written once when let go (one undo entry, the road made again once).
             let mut v = self.road_damage_draft.filter(|d| d.0 == road && d.1 == pt).map_or(saved, |d| d.2);
-            gui::same_line();
-            gui::set_next_item_width(140.0);
+            gui::set_next_item_width(r.width);
             if gui::slider_float("##road_point_damage_v", &mut v, 0.0, 1.0, "%.2f") {
                 self.road_damage_draft = Some((road, pt, v));
             }
@@ -4910,6 +4954,13 @@ impl TileTool {
                 self.road_damage_draft = None;
                 d.set_point_attribute(road, pt, "road_fence_damage", &wce_tile::ted_scene::format_number(f64::from(v)));
             }
+        } else {
+            gui::text_disabled(&format!("The road's, {road_value:.2}"));
+        }
+
+        if clicked {
+            let value = if on { wce_tile::ted_scene::format_number(f64::from(road_value)) } else { String::new() };
+            d.set_point_attribute(road, pt, "road_fence_damage", &value);
         }
     }
 
@@ -4919,22 +4970,16 @@ impl TileTool {
         let own = d.tile().tscene().get(p, "road_width").and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| *v > 0.0);
         let road_width = d.tile().tscene().get(road, "road_width").and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(6.0);
         let mut on = own.is_some();
-        if gui::checkbox("own width##road_point_width", &mut on) {
-            let value = if on { wce_tile::ted_scene::format_number(f64::from(road_width)) } else { String::new() };
-            d.set_point_attribute(road, pt, "road_width", &value);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Off: the road's width here. On: the road's width at this point (metres): it narrows or widens to it from its neighbouring points, its ground, pieces and fences with it.",
-            );
-        }
-
-        if let Some(saved) = own {
+        let (r, clicked) = styled::inspector_toggle_row(
+            "road_point_width",
+            "Width",
+            &mut on,
+            "Off: the road's own width. On: this point's width; the road narrows or widens to it.",
+        );
+        if let Some(saved) = own.filter(|_| !clicked) {
             // Dragged as a draft, written once when let go (one undo entry, the road made again once).
             let mut v = self.road_width_draft.filter(|d| d.0 == road && d.1 == pt).map_or(saved, |d| d.2);
-            gui::same_line();
-            gui::set_next_item_width(140.0);
+            gui::set_next_item_width(r.width);
             if gui::slider_float("##road_point_width_v", &mut v, 0.5, 40.0, "%.1f m") {
                 self.road_width_draft = Some((road, pt, v));
             }
@@ -4944,8 +4989,12 @@ impl TileTool {
                 d.set_point_attribute(road, pt, "road_width", &wce_tile::ted_scene::format_number(f64::from(v)));
             }
         } else {
-            gui::same_line();
-            gui::text_disabled(&format!("the road's, {road_width:.1} m"));
+            gui::text_disabled(&format!("The road's, {road_width:.1} m"));
+        }
+
+        if clicked {
+            let value = if on { wce_tile::ted_scene::format_number(f64::from(road_width)) } else { String::new() };
+            d.set_point_attribute(road, pt, "road_width", &value);
         }
     }
 
@@ -4971,39 +5020,40 @@ impl TileTool {
 
         for (text, warning) in self.wall_rows.as_ref().map(|(_, r)| r.as_slice()).unwrap_or_default() {
             if *warning {
-                gui::text_colored(theme::palette().warning, text);
+                gui::push_text_wrap_pos(0.0);
+                gui::text_colored(theme::warning(), &format!("{}  {text}", icons::TRIANGLE_ALERT));
+                gui::pop_text_wrap_pos();
             } else {
                 gui::text(text);
             }
         }
     }
 
-    /// A spline's own actions: *Level the ground* along it, *Flip direction* (a river has its own *Reverse river* in its panel).
-    fn spline_line_actions(&mut self, d: &mut TileDocument, s: usize) {
-        if gui::button("Level the ground") {
-            self.status = d.level_along(s, &self.brush).map_or_else(|why| why, |n| format!("ground levelled along the spline: {n} dabs"));
-            return;
+    /// A spline's own actions: *Level the ground* along it, *Flip direction* (a river has its own *Reverse river* in its panel). The
+    /// message of the one clicked (and whether it is an error), for the status line.
+    fn spline_line_actions(&mut self, d: &mut TileDocument, s: usize) -> Option<(String, bool)> {
+        let river = d.tile().tscene().type_of(s) == "SplineRiverInstance";
+        let avail = gui::content_region_avail().x;
+        let width = if river { avail } else { (avail - gui::item_spacing().x) * 0.5 };
+        if styled::wide_button(&format!("{}  Level the ground", icons::RULER), width, true, crate::actions::LEVEL_ALONG_TIP) {
+            return Some(
+                d.level_along(s, &self.brush)
+                    .map_or_else(|why| (why, true), |n| (format!("ground levelled along the spline: {n} dabs"), false)),
+            );
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(crate::actions::LEVEL_ALONG_TIP);
-        }
-
-        if d.tile().tscene().type_of(s) == "SplineRiverInstance" {
-            return;
+        if river {
+            return None;
         }
 
         gui::same_line();
-        if gui::button("Flip direction") {
-            self.status = d.flip_spline(s).map_or_else(|why| why, |()| "flipped: the spline runs the other way".to_owned());
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Reverses the spline: a road runs the other way. The points keep their places and values in the other order, each \
-                 point's handles swapped; one undo step.",
-            );
-        }
+        let flip = styled::wide_button(
+            &format!("{}  Flip direction", icons::REPEAT),
+            width,
+            true,
+            "Reverses the spline: a road runs the other way. The points keep their places and values in the other order; one undo step.",
+        );
+        flip.then(|| d.flip_spline(s).map_or_else(|why| (why, true), |()| ("flipped: the spline runs the other way".to_owned(), false)))
     }
 
     /// A river point's own shore (its reeds, stones, decals and cliff banks over the river's, from halfway to the point before to
@@ -5014,9 +5064,8 @@ impl TileTool {
         gui::separator_text("Shore at this point");
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "The shore from halfway to the point before to halfway to the one after: as the river (its Shores section), or its own. \
-                 With all points ticked, every point's. The river's shore variation gives points values of their own too; one set here \
-                 is kept by it.",
+                "The shore from halfway to the previous point to halfway to the next: as the river's Shores section, or set here. A value \
+                 set here stays when the river's shore is varied again.",
             );
         }
 
@@ -5029,7 +5078,7 @@ impl TileTool {
             sc.get(s, attr).unwrap_or_else(|| default.to_owned())
         };
         let mut rows: Vec<(&str, &str, Option<&str>, String, Vec<&str>)> = vec![];
-        for (attr, label) in POINT_AMOUNT_ATTRS.into_iter().zip(["reeds", "stones", "shore decals", "bed decals", "rapids"]) {
+        for (attr, label) in POINT_AMOUNT_ATTRS.into_iter().zip(["Reeds", "Stones", "Shore decals", "Bed decals", "Rapids"]) {
             rows.push((attr, label, t.river_point_amount(s, shown, attr), river_amount(attr), amounts.to_vec()));
         }
 
@@ -5040,7 +5089,8 @@ impl TileTool {
             [_] => "right",
             _ => "both",
         };
-        rows.push((CLIFF_ATTR, "cliffs", t.river_point_cliff(s, shown), effective.to_owned(), CLIFF_MARKS.to_vec()));
+        rows.push((CLIFF_ATTR, "Cliffs", t.river_point_cliff(s, shown), effective.to_owned(), CLIFF_MARKS.to_vec()));
+        // A combo, not segmented chips: "as the river" (with the river's value) makes five choices.
         for (attr, label, own, river, values) in rows {
             let mut names = vec![format!("as the river ({river})")];
             names.extend(values.iter().map(|v| (*v).to_owned()));
@@ -5048,19 +5098,21 @@ impl TileTool {
             let before = idx;
             let labels = names.iter().map(String::as_str).collect::<Vec<_>>();
             let shown_label = if random && own.is_some() { format!("{label} (varied)") } else { label.to_owned() };
-            gui::set_next_item_width(gui::content_region_avail().x * 0.55);
-            gui::combo(&format!("{shown_label}##point_shore_{attr}"), &mut idx, &labels);
+            let tip = match attr {
+                CLIFF_ATTR => {
+                    "Rock cliffs along the left or right bank (as the river runs), or both, the ground behind raised to their top. \
+                     Neighbouring points' cliffs on one side join into one."
+                }
+                a if a == wce_tile_editor::tile_document::shores::RAPIDS_ATTR => {
+                    "Rapids here: big rocks out on the water, alone or in clumps, splashing."
+                }
+                _ => "How much of it the shore has here.",
+            };
+            let r = styled::inspector_row(&shown_label, tip);
+            gui::set_next_item_width(r.width);
+            gui::combo(&format!("##point_shore_{attr}"), &mut idx, &labels);
             if gui::is_item_hovered() {
-                gui::set_tooltip(match attr {
-                    CLIFF_ATTR => {
-                        "Rock cliff pieces along a bank (left or right as the river runs, or both), the ground behind raised to \
-                                   their top, nothing else of the shore under them; neighbouring points' cliffs on one side make one."
-                    }
-                    a if a == wce_tile_editor::tile_document::shores::RAPIDS_ATTR => {
-                        "Rapids here: big rocks out on the water, alone or in clumps, splashing (none by a ford)."
-                    }
-                    _ => "How much of it the shore has here (the river's Shores amounts).",
-                });
+                gui::set_tooltip(tip);
             }
 
             if idx != before {
@@ -5076,18 +5128,17 @@ impl TileTool {
         gui::separator_text("Waterfall at this point");
         let current = d.tile().river_point_falls(s, shown) as f32;
         let mut v = self.falls_drag.unwrap_or(current);
-        gui::set_next_item_width(gui::content_region_avail().x * 0.55);
+        let tip = "How far the water falls at this point (0: no waterfall); the river after it runs that much lower. Draws the falling \
+                   water, a rocky lip and a pool at its foot, and turns the river's terrain patch on.";
+        let r = styled::inspector_row("Drop", tip);
+        gui::set_next_item_width(r.width);
         let format = if v > 0.0 { "%.1f m" } else { "none" };
-        if gui::drag_float("drop##river_falls", &mut v, 0.05, 0.0, 60.0, format) {
+        if gui::drag_float("##river_falls", &mut v, 0.05, 0.0, 60.0, format) {
             self.falls_drag = Some(v.max(0.0));
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The water falls this far here (0: no waterfall): it comes to the point at the point's height and leaves it that much lower, \
-                 towards the river's lower end (the points after it lower still). A curtain of falling water across it (several on a wide \
-                 river), a ledge of rocks along its lip, a pool dug under its foot with its splashes. Turns the river's terrain patch on.",
-            );
+            gui::set_tooltip(tip);
         }
 
         if gui::is_item_deactivated_after_edit()
@@ -5117,29 +5168,29 @@ impl TileTool {
 
         let Some(t) = wce_tile::instance_templates::template(&kind) else { return false };
         let river = kind == "SplineRiverInstance";
-        // An Attila battle river's foam, flow and fade are drawn by the editor's river shader (a movie pack, scripts/river_shader.py): on
-        // the rivers the editor made, and on any other once one of them is edited (`set_spline_value` marks it); Rome 2's and the campaign
-        // map's water draws them on its own (user 2026-11-28: they stayed greyed out on a kit river).
+        // An Attila battle river's foam, flow and fade are drawn by the editor's river shader (a movie pack): on the rivers the editor
+        // made, and on any other once one of them is edited (`set_spline_value` marks it); Rome 2's and the campaign map's water draws
+        // them on its own (user 2026-11-28: they stayed greyed out on a kit river).
         let editors = river && !d.tile().river_point_values_drawn();
         let mut any = false;
         for &(attr, _) in t.point_attrs.iter().filter(|(a, _)| !matches!(*a, "position" | "controlIn" | "controlOut")) {
             any = true;
+            let label = point_value_label(attr);
             // A river's value nothing reads, shown greyed out with why (user 2026-11-28: they seemed to do nothing).
             let unused = river
                 && match attr {
                     "terrain_offset" => Some(
-                        "TEd's height of the point over the ground under it when TEd placed it. The game takes the river's height from its \
-                         points (their file has no terrain_offset), so it changes nothing; kept as TEd stores it.",
+                        "TEd's height of the point over the ground when TEd placed it. The game takes a river's height from its points, \
+                         so this changes nothing; it is kept as TEd stores it.",
                     ),
                     _ => None,
                 }
                 .inspect(|why| {
                     let sc = d.tile().tscene();
                     let v = sc.get(points[shown], attr).unwrap_or_default();
-                    gui::begin_disabled(true);
-                    gui::text(&format!("{attr}  {}  (unused here)", v.trim()));
-                    gui::end_disabled();
-                    if gui::is_item_hovered_allow_disabled() {
+                    styled::inspector_row(&label, why);
+                    gui::text_disabled(&format!("{}  (unused)", v.trim()));
+                    if gui::is_item_hovered() {
                         gui::set_tooltip(why);
                     }
                 })
@@ -5153,48 +5204,42 @@ impl TileTool {
                 && attr == "flow_speed"
                 && let Some(flows) = wce_tile::river_files::width_flows(d.tile().tscene(), s)
             {
-                gui::begin_disabled(true);
-                gui::text(&format!("flow_speed  {:.2}  (from the width)", flows.get(shown).copied().unwrap_or_default()));
-                gui::end_disabled();
-                if gui::is_item_hovered_allow_disabled() {
-                    gui::set_tooltip(
-                        "The river's flow follows its widths (its panel's Flow): this point's is the river's flow at its mean width times \
-                         its mean width over this point's. Untick it there to set each point's by hand.",
-                    );
+                let why = "The river's flow follows its widths (its panel's Flow): narrower points flow faster. Untick it there to set \
+                           each point's by hand.";
+                styled::inspector_row(&label, why);
+                gui::text_disabled(&format!("{:.2}  (from the width)", flows.get(shown).copied().unwrap_or_default()));
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(why);
                 }
 
                 continue;
             }
 
+            let how = match attr {
+                "foam_amount" if editors => "Foam on the water, 0 to 1 (TEd's default 0.1 shows almost none), more in the shallows.",
+                "flow_speed" if editors => "How fast the ripples run down the river: 0.5 as the game's own, 0 still, negative upstream.",
+                "alpha_fade" if editors => "The water fades into the bed under it as this goes to 0 (a river's ends).",
+                _ => "",
+            };
+            let tip = if how.is_empty() {
+                "This point's value, as TEd stores it. Drag or Ctrl+click to type.".to_owned()
+            } else {
+                format!(
+                    "{how} Drawn in Attila battles only with the editor's river shader pack; editing it marks the river for that shader."
+                )
+            };
+            let r = styled::inspector_row(&label, &tip);
             let sc = d.tile().tscene();
             let mut v = sc.get(points[shown], attr).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
             let speed = if matches!(attr, "width" | "terrain_offset") { 0.1 } else { 0.01 };
-            let changed = gui::drag_float(attr, &mut v, speed, 0.0, 0.0, "%g");
+            gui::set_next_item_width(r.width);
+            let changed = gui::drag_float(&format!("##{attr}"), &mut v, speed, 0.0, 0.0, "%g");
             if gui::is_item_activated() {
                 self.value_gesture = d.next_gesture();
             }
 
             if gui::is_item_hovered() {
-                let how = match attr {
-                    "foam_amount" if editors => {
-                        "\nFoam on the water (0 to 1; 0.1, TEd's default, shows almost none), more in the shallows."
-                    }
-                    "flow_speed" if editors => {
-                        "\nHow fast the ripples run down the river: 0.5 as the game's own, 0 still, negative upstream."
-                    }
-                    "alpha_fade" if editors => "\nThe water fades into the bed under it as this goes to 0 (a river's ends).",
-                    _ => "",
-                };
-                let shader = if !how.is_empty() && !d.tile().river_point_values_drawn() {
-                    "\nIn an Attila battle, drawn by the editor's river shader (a movie pack in the game's data folder, built by \
-                     scripts/river_shader.sh; in the editor too with the pack in its mod list); without it the game ignores it. Editing it \
-                     marks the river for that shader (wce_river_shader)."
-                } else {
-                    ""
-                };
-                gui::set_tooltip(&format!(
-                    "The point's {attr} attribute, as TEd stores it; with all points ticked, every point's. Drag or Ctrl+click to type.{how}{shader}"
-                ));
+                gui::set_tooltip(&tip);
             }
 
             if changed {
@@ -5207,6 +5252,22 @@ impl TileTool {
         }
 
         any
+    }
+}
+
+/// A spline point value's row label: the known attributes by name, any other its attribute name in sentence case.
+fn point_value_label(attr: &str) -> String {
+    match attr {
+        "foam_amount" => "Foam".to_owned(),
+        "flow_speed" => "Flow speed".to_owned(),
+        "alpha_fade" => "Fade".to_owned(),
+        "width" => "Width".to_owned(),
+        "terrain_offset" => "Terrain offset".to_owned(),
+        _ => {
+            let words = attr.replace('_', " ");
+            let mut c = words.chars();
+            c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+        }
     }
 }
 
@@ -5251,14 +5312,14 @@ fn tile_row(
                 en.variations.len(),
                 en.variations.join(", ")
             )),
-            (false, true) => gui::set_tooltip("Extracted from the game's packs (wce_extracted_tile)"),
+            (false, true) => gui::set_tooltip("Extracted from the game's packs."),
             (false, false) => {}
         }
     }
 
     let double = clicked && gui::is_mouse_double_clicked(0);
     gui::same_line();
-    gui::push_style_color(gui::COL_BUTTON, gui::v4(0.0, 0.0, 0.0, 0.0));
+    gui::push_style_color(gui::COL_BUTTON, theme::v4([0.0; 4]));
     gui::push_style_color(
         gui::COL_TEXT,
         theme::v4(if favourite { theme::palette().highlight } else { theme::mix(theme::dim(), theme::palette_background(), 0.4) }),
@@ -5938,7 +5999,7 @@ impl Tool for TileTool {
             );
         } else {
             settings_window::help(&format!(
-                "Tiles are saved as tile.wce in the projects folder (assembly_kit/, in the kit's layout); {}'s tiles come from its packs (extracted there) and go into mod packs (Tile > Save to mod pack): its kit has no battle tiles.",
+                "Tiles are saved as tile.wce in the projects folder (assembly_kit/, in the kit's layout); {}'s tiles come from its packs (extracted there) and go into mod packs (File > Export > To mod pack...): its kit has no battle tiles.",
                 draft.game_profile().display_name
             ));
         }
@@ -5964,49 +6025,60 @@ impl Tool for TileTool {
         );
 
         gui::separator_text("Launch in game");
+        // Two choices each, as chips side by side over the field (`styled::toggle_button`: each with its own tooltip).
+        let half = || (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
         settings_window::label("Delivery");
-        if gui::radio_button("Launch pack", s.launch.delivery == crate::settings::LaunchDelivery::Pack) {
+        let w = half();
+        let pack = s.launch.delivery == crate::settings::LaunchDelivery::Pack;
+        if styled::toggle_button(
+            "launch_pack",
+            "Launch pack",
+            pack,
+            w,
+            "The tile goes into a mod pack (data\\wce_launch.pack) loaded first, with the mod packs chosen in the editor; removed when \
+             the game exits.",
+        ) {
             s.launch.delivery = crate::settings::LaunchDelivery::Pack;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The tile goes into a mod pack (data\\wce_launch.pack) loaded first, with the mod packs chosen in the editor; removed when the game exits.",
-            );
-        }
-
         gui::same_line();
-        if gui::radio_button("Loose files", s.launch.delivery == crate::settings::LaunchDelivery::Loose) {
+        if styled::toggle_button(
+            "launch_loose",
+            "Loose files",
+            !pack,
+            w,
+            "The tile goes into a working folder as loose files, with only the mod packs it needs.",
+        ) {
             s.launch.delivery = crate::settings::LaunchDelivery::Loose;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The tile goes into a working folder as loose files, with only the mod packs it needs.");
-        }
-
-        settings_window::help("Loose files lose to the game's packs; a tile falls back to the pack.");
+        settings_window::help(
+            "A pack's file wins over a loose one: when a pack has one of the tile's files (or the tile has procedural walls), Loose \
+             files launches with the launch pack instead.",
+        );
         settings_window::label("Map");
-        if gui::radio_button("The tile alone, in the editor's climate", s.launch.map == crate::settings::LaunchMap::Tile) {
+        let w = half();
+        let alone = s.launch.map == crate::settings::LaunchMap::Tile;
+        if styled::toggle_button(
+            "launch_tile_alone",
+            "Tile alone",
+            alone,
+            w,
+            "The tile on its own, in the climate and season the editor draws its ground with. Choose the default climate in the editor \
+             for the game's own look of a tile alone.",
+        ) {
             s.launch.map = crate::settings::LaunchMap::Tile;
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The battle map is the tile on its own, drawn in the climate and season the editor draws its ground with (the game draws a \
-                 tile alone in the default climate: the launch gives that climate's ground textures, grass and trees to it). Choose the \
-                 default climate in the editor for the game's own look of a tile alone.",
-            );
-        }
-
         gui::same_line();
-        if gui::radio_button("The Map context's placement", s.launch.map == crate::settings::LaunchMap::MapContext) {
+        if styled::toggle_button(
+            "launch_map_context",
+            "Map context",
+            !alone,
+            w,
+            "The tile where the Map context places it in its map, with its neighbours, in the map's climate.",
+        ) {
             s.launch.map = crate::settings::LaunchMap::MapContext;
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "The battle map is the tile where the Map context places it in its map, with its neighbours, in the map's climate.",
-            );
         }
 
         settings_window::help(
@@ -6416,7 +6488,7 @@ impl Tool for TileTool {
             return;
         }
 
-        if gui::menu_item("Tile database...", None, false, true) {
+        if gui::menu_item(&format!("{}  Tile database...", icons::LIST_TREE), None, false, true) {
             self.open_tile_database(e);
         }
 
@@ -6426,7 +6498,7 @@ impl Tool for TileTool {
             );
         }
 
-        if gui::menu_item("Resize tile...", None, false, document(e).is_some()) {
+        if gui::menu_item(&format!("{}  Resize tile...", icons::SCALE_3D), None, false, document(e).is_some()) {
             self.open_resize_tile(e);
         }
 
@@ -6436,23 +6508,28 @@ impl Tool for TileTool {
             );
         }
 
-        if gui::menu_item("Import height map...", None, false, document(e).is_some()) {
+        if gui::menu_item(&format!("{}  Import height map...", icons::MOUNTAIN), None, false, document(e).is_some()) {
             self.open_height_import_dialog(e);
         }
 
-        if gui::is_item_hovered() {
+        if gui::is_item_hovered_allow_disabled() {
             gui::set_tooltip(
-                "Replace the open tile's heights with a picture's (or add them): black and white at the heights you give. One undo step.",
+                "Sets the open tile's heights from a picture (PNG or DDS), black to white between the heights you give, or adds them to \
+                 the heights. One undo step.",
             );
         }
 
-        let label = if self.launch.job.is_some() {
-            "Launch in game (preparing)"
-        } else if self.launch.launched.is_some() {
-            "Launch in game (running)"
-        } else {
-            "Launch in game"
-        };
+        let label = &format!(
+            "{}  {}",
+            icons::PLAY,
+            if self.launch.job.is_some() {
+                "Launch in game (preparing)"
+            } else if self.launch.launched.is_some() {
+                "Launch in game (running)"
+            } else {
+                "Launch in game"
+            }
+        );
         // A combined project's: which variation (its own export, its zones).
         let can_launch = document(e).is_some() && self.launch.launched.is_none() && self.launch.job.is_none();
         let launch_vars = document(e).map(|d| d.tile().variations().to_vec()).unwrap_or_default();
@@ -6480,7 +6557,8 @@ impl Tool for TileTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Exports the tile into a launch pack (data\\wce_launch.pack, removed when the game exits) and starts the game straight into a battle on it, with the mod packs chosen in the editor; used_mods.txt is not touched. The map and the armies: Settings > Tile.",
+                "Exports the tile into a launch pack (data\\wce_launch.pack, removed when the game exits), or as loose files, and starts \
+                 the game straight into a battle on it; used_mods.txt is not touched. The delivery, the map and the armies: Settings > Tile.",
             );
         }
 
@@ -6489,7 +6567,7 @@ impl Tool for TileTool {
         gui::separator();
         let combined = document(e).is_some_and(|d| !d.tile().variations().is_empty());
         let several = document(e).is_some_and(|d| d.project().entry.as_ref().is_some_and(|en| en.variations().len() > 1));
-        if gui::begin_menu_enabled("Variations", combined || several) {
+        if gui::begin_menu_enabled(&format!("{}  Variations", icons::LAYERS), combined || several) {
             if gui::menu_item("Combine...", None, false, several && !combined) {
                 self.open_combine(e);
             }
@@ -6545,7 +6623,12 @@ impl Tool for TileTool {
         }
 
         gui::separator();
-        if gui::menu_item("Screenshot", wce_editor::shortcuts::label("tile.screenshot").as_deref(), false, document(e).is_some()) {
+        if gui::menu_item(
+            &format!("{}  Screenshot", icons::CAMERA),
+            wce_editor::shortcuts::label("tile.screenshot").as_deref(),
+            false,
+            document(e).is_some(),
+        ) {
             self.screenshot(e);
         }
 
@@ -6557,13 +6640,14 @@ impl Tool for TileTool {
         }
 
         gui::separator();
-        if gui::menu_item("Generate SiegeAI", None, false, document(e).is_some()) {
+        if gui::menu_item(&format!("{}  Generate Siege AI", icons::CASTLE), None, false, document(e).is_some()) {
             self.generate_siege_ai(e);
         }
 
         if gui::is_item_hovered() {
             gui::set_tooltip(&format!(
-                "The street graph, wall edges, fort perimeter, approach lines and deployment zones, into '{AUTOGEN_LAYER}'; the old layout stops being exported (docs/plans/siege_ai.md)."
+                "Generates the street graph, wall edges, fort perimeter, approach lines and deployment zones into '{AUTOGEN_LAYER}'; the \
+                 old layout stops being exported."
             ));
         }
 
@@ -6605,19 +6689,19 @@ impl Tool for TileTool {
             gui::set_next_item_width(160.0);
             changed |= crate::units::drag_m("vegetation", &mut v.veg_distance, u, 10.0, 40.0, 40000.0, "%.3f");
             if gui::is_item_hovered() {
-                gui::set_tooltip("Tree markers further from the camera than this (metres) are not drawn, with distance culling on.");
+                gui::set_tooltip("Tree markers further from the camera than this are not drawn, with distance culling on.");
             }
 
             gui::set_next_item_width(160.0);
             changed |= crate::units::drag_m("decals", &mut v.decal_distance, u, 10.0, 40.0, 40000.0, "%.3f");
             if gui::is_item_hovered() {
-                gui::set_tooltip("Decal markers further from the camera than this (metres) are not drawn, with distance culling on.");
+                gui::set_tooltip("Decal markers further from the camera than this are not drawn, with distance culling on.");
             }
 
             gui::set_next_item_width(160.0);
             changed |= crate::units::drag_m("others", &mut v.other_distance, u, 10.0, 40.0, 80000.0, "%.3f");
             if gui::is_item_hovered() {
-                gui::set_tooltip("Every other marker further from the camera than this (metres) is not drawn, with distance culling on.");
+                gui::set_tooltip("Every other marker further from the camera than this is not drawn, with distance culling on.");
             }
             if changed {
                 t.display_changed();
@@ -6631,7 +6715,7 @@ impl Tool for TileTool {
         use wce_editor::tool::FileMenu;
         match part {
             FileMenu::Open => {
-                if gui::menu_item("New tile...", None, false, true) {
+                if gui::menu_item(&format!("{}  New tile...", icons::FILE_PLUS), None, false, true) {
                     self.open_new_tile_dialog();
                 }
 
@@ -6639,7 +6723,7 @@ impl Tool for TileTool {
                     gui::set_tooltip("A new battle tile, flat, as a project in the projects folder (as TEd's New Tile, named at once).");
                 }
 
-                if gui::menu_item("Open tile...", None, false, true) {
+                if gui::menu_item(&format!("{}  Open tile...", icons::FOLDER_OPEN), None, false, true) {
                     let filters = [
                         ("Tile database entry, tile.wce or tile.ted".to_owned(), "*.xml tile.wce tile.ted *.ted".to_owned()),
                         ("Tile (tile.wce, tile.ted)".to_owned(), "tile.wce tile.ted *.ted".to_owned()),
@@ -6657,7 +6741,7 @@ impl Tool for TileTool {
                     gui::set_tooltip("Opens a tile from a file: its tile database entry (.xml), a tile.wce or a tile.ted.");
                 }
 
-                if gui::menu_item("Open exported tile...", None, false, true)
+                if gui::menu_item(&format!("{}  Open exported tile...", icons::PACKAGE), None, false, true)
                     && let Some(dir) = wce_editor::steam_detect::pick_folder("Exported tile folder (terrain/tiles/.../<variation>)")
                 {
                     let msg = self
@@ -6673,7 +6757,7 @@ impl Tool for TileTool {
             }
 
             FileMenu::Save => {
-                if gui::menu_item("Save tile as...", None, false, document(e).is_some()) {
+                if gui::menu_item(&format!("{}  Save tile as...", icons::FILE), None, false, document(e).is_some()) {
                     self.open_save_tile_as(e);
                 }
 
@@ -6784,14 +6868,16 @@ impl Tool for TileTool {
         if self.shown_pending.is_some() || self.shown_overlay > 0 {
             let dl = gui::window_draw_list();
             let hi = gui::v2(origin.x + size.x, origin.y + size.y);
-            dl.rect_filled(origin, hi, 0x9918_1614, 0.0);
+            // The window's background over the view, and under the text, so the text reads in any theme.
+            let bg = theme::palette_background();
+            dl.rect_filled(origin, hi, theme::u32([bg[0], bg[1], bg[2], 0.6]), 0.0);
             let text = "Updating the variations shown...";
             let w = gui::calc_text_width(text);
             let at = gui::v2(origin.x + (size.x - w) * 0.5, origin.y + size.y * 0.5 - gui::text_line_height() * 0.5);
             dl.rect_filled(
                 gui::v2(at.x - 14.0, at.y - 9.0),
                 gui::v2(at.x + w + 14.0, at.y + gui::text_line_height() + 9.0),
-                0xE620_1D1A,
+                theme::u32([bg[0], bg[1], bg[2], 0.9]),
                 6.0,
             );
             dl.text(at, wce_editor::theme::u32(wce_editor::theme::text()), text);
@@ -6801,7 +6887,7 @@ impl Tool for TileTool {
         let compass_left = origin.x + size.x * 0.5 - (size.x - 16.0).min(360.0) * 0.5;
         let beside = !e.viewport.show_compass || origin.x + 8.0 + self.chips_width + 8.0 <= compass_left;
         gui::set_cursor_screen_pos(gui::v2(origin.x + 8.0, origin.y + if beside { 6.0 } else { 58.0 }));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##weatherchips") {
             self.weather.draw_chips(e);
         }
@@ -7033,6 +7119,13 @@ impl Tool for TileTool {
         let all = document(e).map(|d| d.tile().variations().to_vec()).unwrap_or_default();
         if !all.is_empty() {
             gui::text_disabled("Variations to export:");
+            if gui::is_item_hovered() {
+                gui::set_tooltip(
+                    "A combined project: For Assembly Kit, As exported tile and To mod pack write each ticked variation in its own folder. \
+                     Launch in game asks which variation to launch.",
+                );
+            }
+
             for v in &all {
                 let mut on = !self.export_skip.contains(v);
                 if gui::checkbox(&format!("{v}##export_variation"), &mut on) {
@@ -7043,9 +7136,7 @@ impl Tool for TileTool {
                 }
 
                 if gui::is_item_hovered() {
-                    gui::set_tooltip(
-                        "A combined project: For Assembly Kit, As exported tile and To mod pack write each ticked variation in its own folder. Launch in game takes the viewed one.",
-                    );
+                    gui::set_tooltip("Ticked: the exports below write this variation.");
                 }
             }
 
@@ -7054,7 +7145,7 @@ impl Tool for TileTool {
 
         // A game without the tiles in its kit (Rome 2) exports into mod packs only.
         if e.game().features.kit_tiles {
-            if gui::menu_item("For Assembly Kit", None, false, has) {
+            if gui::menu_item(&format!("{}  For Assembly Kit", icons::PACKAGE_CHECK), None, false, has) {
                 let msg = self.save_for_kit_ask(e).unwrap_or_else(|m| format!("export for the Assembly Kit failed: {m}"));
                 e.status(&msg, false);
             }
@@ -7066,7 +7157,7 @@ impl Tool for TileTool {
             }
         }
 
-        if gui::menu_item("As exported tile...", None, false, has)
+        if gui::menu_item(&format!("{}  As exported tile...", icons::FOLDER), None, false, has)
             && let Some(out) = e.pick_export_folder(
                 EXPORTED_TILE_KEY,
                 "Folder for the exported tile (its terrain/tiles/... and the tile database go under it)",
@@ -7083,7 +7174,7 @@ impl Tool for TileTool {
             );
         }
 
-        if gui::menu_item("To mod pack...", None, false, has) {
+        if gui::menu_item(&format!("{}  To mod pack...", icons::PACKAGE_PLUS), None, false, has) {
             self.open_pack_dialog(e);
         }
 

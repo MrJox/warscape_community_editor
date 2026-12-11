@@ -4,19 +4,37 @@
 //! kit or the game.
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, theme};
 use wce_foundation::math::Float3;
 use wce_scene::render_scene::DocumentId;
 use wce_scene::render_scene::{Overlay, overlay_colour};
 use wce_tile::measure::{Angle, Lengths, Measure, angle, format_length, measure};
 use wce_tile_editor::tile_document::{ANGLE_FINDER, MEASURE_LINE, Tile, TileDocument};
 
+use crate::styled;
 use crate::tool::{TileTool, document_id, primary};
 
 /// The labels' text and background.
 const LABEL_TEXT: u32 = gui::col32(255, 244, 120, 255);
 const LABEL_FAINT: u32 = gui::col32(230, 230, 230, 255);
 const LABEL_BG: u32 = gui::col32(16, 16, 18, 190);
+
+/// What a value of the Inspector's summaries is (its row's tooltip).
+fn summary_tip(label: &str) -> &'static str {
+    match label {
+        "Along the ground" => "The line's length following the ground between its points.",
+        "Straight (3D)" => "The straight distances between its points, through the air.",
+        "On the map" => "The line's length seen from above.",
+        "Rise, end to end" => "The height of the last point over the first.",
+        "Average grade" => "The rise over the length on the map, in percent and degrees.",
+        "Angle on the map" => "The angle at the corner (point 1) seen from above.",
+        "Angle in space" => "The angle at the corner (point 1) with the arms' rises.",
+        _ => "The arm's length along the ground (and on the map), and its grade from the corner out.",
+    }
+}
+
+/// Where tape measures and angle finders are kept.
+const EDITOR_ONLY_TIP: &str = "Editor only: kept in tile.wce, never written for the Assembly Kit or the game.";
 
 /// A value to one decimal with its sign, without a "-0.0" for what rounds to nothing.
 fn signed1(v: f64) -> String {
@@ -124,17 +142,14 @@ impl TileTool {
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let Some(a) = primary(e).and_then(|s| d.tile().angle_finder(s)) else { return };
         gui::separator_text("Angle finder");
-        for (label, value) in angle_summary(&a) {
-            gui::row(label);
-            gui::text(&value);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(EDITOR_ONLY_TIP);
         }
 
-        gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
-        gui::text_wrapped(
-            "The corner is point 1. On the map: seen from above; in space: with the arms' rises. Arms: along the ground (on the map), grade from \
-             the corner out. Editor only: kept in tile.wce, never written for the Assembly Kit or the game.",
-        );
-        gui::pop_style_color(1);
+        for (label, value) in angle_summary(&a) {
+            styled::inspector_row(label, summary_tip(label));
+            gui::text(&value);
+        }
     }
 
     /// The Inspector below the grid: the selected tape measure's lengths, the whole line's and each stretch's.
@@ -142,10 +157,18 @@ impl TileTool {
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let Some((elem, m)) = primary(e).and_then(|s| Some((s, d.tile().measure_line(s)?))) else { return };
         gui::separator_text("Tape measure");
+        if gui::is_item_hovered() {
+            gui::set_tooltip(EDITOR_ONLY_TIP);
+        }
+
         for (label, value) in summary(&m) {
-            gui::row(label);
+            styled::inspector_row(label, summary_tip(label));
             gui::text(&value);
         }
+
+        let tip = format!("{EDITOR_ONLY_TIP} The ground is sampled every {} m.", wce_tile::measure::GROUND_STEP);
+        styled::inspector_row("Points", &tip);
+        gui::text(&d.tile().tscene().polygon_points(elem).len().to_string());
 
         if m.stretches.len() > 1 {
             gui::spacing();
@@ -168,21 +191,13 @@ impl TileTool {
                     ];
                     for c in cells {
                         gui::table_next_column();
-                        if lit { gui::text_colored([1.0, 0.95, 0.45, 1.0], &c) } else { gui::text(&c) }
+                        if lit { gui::text_colored(theme::palette().highlight, &c) } else { gui::text(&c) }
                     }
                 }
 
                 gui::end_table();
             }
         }
-
-        gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
-        gui::text_wrapped(&format!(
-            "{} point(s). Editor only: kept in tile.wce, never written for the Assembly Kit or the game. The ground is sampled every {} m.",
-            d.tile().tscene().polygon_points(elem).len(),
-            wce_tile::measure::GROUND_STEP
-        ));
-        gui::pop_style_color(1);
     }
 
     /// The labels on the viewport: every tape measure shown has its length along the ground at its last point (the selected one each

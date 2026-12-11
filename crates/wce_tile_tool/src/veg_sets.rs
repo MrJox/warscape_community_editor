@@ -10,6 +10,7 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, theme};
 use wce_tile::vegetation_sets::{SetEntry, SetKind, VegetationSet, scan, sets_root};
 
+use crate::styled;
 use crate::tool::{SetInUse, TileTool, document, selected};
 
 impl TileTool {
@@ -135,7 +136,7 @@ impl TileTool {
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("Saves the selected trees as a set under this name (Enter).");
+            gui::set_tooltip("Saves the selected trees or buildings as a set under this name (Enter).");
         }
 
         gui::same_line();
@@ -211,31 +212,35 @@ impl TileTool {
             gui::set_next_item_width(-1.0);
             let enter = gui::input_text("##setname", Some("its name, to save it"), &mut name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
             let can_save = !name.trim().is_empty() && !set.entries.is_empty();
-            gui::begin_disabled(!can_save);
-            save = gui::small_button(&format!("{}  Save", icons::SAVE)) || (enter && can_save);
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip("Saves the set under its name in the projects' vegetation sets (a name and a tree first).");
-            }
-
-            gui::end_disabled();
 
             // Placing with it already from the first tree; again after Esc.
-            if self.veg_sets.current != Some(SetInUse::New) {
+            let place = self.veg_sets.current != Some(SetInUse::New);
+            let n = if place { 3.0 } else { 2.0 };
+            let spacing = gui::item_spacing().x;
+            let w = (gui::content_region_avail().x - spacing * (n - 1.0)) / n;
+            save = styled::wide_button(
+                &format!("{}  Save", icons::SAVE),
+                w,
+                can_save,
+                "Saves the set under its name in the projects' vegetation sets (a name and a tree or building first).",
+            ) || (enter && can_save);
+            if place {
                 gui::same_line();
-                gui::begin_disabled(set.entries.is_empty());
-                use_it = gui::small_button(&format!("{}  Place / paint", icons::MOUSE_POINTER_2));
-                if gui::is_item_hovered_allow_disabled() {
-                    gui::set_tooltip("Places or paints trees with the set again; Esc stops.");
-                }
-
-                gui::end_disabled();
+                use_it = styled::wide_button(
+                    &format!("{}  Place / paint", icons::MOUSE_POINTER_2),
+                    w,
+                    !set.entries.is_empty(),
+                    "Places or paints with the set again; Esc stops.",
+                );
             }
 
             gui::same_line();
-            drop = gui::small_button(&format!("{}  Discard", icons::X));
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Throws the new set away, unsaved, and stops placing with it.");
-            }
+            drop = styled::wide_button(
+                &format!("{}  Discard", icons::X),
+                w,
+                true,
+                "Throws the new set away, unsaved, and stops placing with it.",
+            );
             self.scratch_name = name;
         }
 
@@ -318,7 +323,7 @@ fn kind_title(kind: SetKind) -> &'static str {
 
 /// A set's box in the Inspector: framed, so that it reads as one thing (not more of the Inspector's sections), with its title and a note.
 fn begin_set_box(id: &str, title: &str, note: &str, kind: SetKind) -> bool {
-    gui::push_style_color(gui::COL_CHILD_BG, gui::v4(1.0, 1.0, 1.0, 0.035));
+    gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::mix(theme::palette_background(), theme::text(), 0.035)));
     let open = gui::begin_child(id, gui::v2(0.0, 0.0), gui::CHILD_BORDERS | gui::CHILD_AUTO_RESIZE_Y, 0);
     gui::pop_style_color(1);
     if open {
@@ -342,7 +347,7 @@ fn set_rows(set: &mut VegetationSet) {
     if !set.entries.is_empty() && gui::begin_table("trees", 4, gui::TABLE_ROW_BG | gui::TABLE_SIZING_FIXED_FIT, gui::v2(0.0, 0.0)) {
         gui::table_setup_column("tree", gui::COLUMN_WIDTH_STRETCH, 0.0);
         gui::table_setup_column("weight", gui::COLUMN_WIDTH_FIXED, 56.0);
-        gui::table_setup_column("own scale", gui::COLUMN_WIDTH_FIXED, 150.0);
+        gui::table_setup_column("own scale", gui::COLUMN_WIDTH_FIXED, 170.0);
         gui::table_setup_column("", gui::COLUMN_WIDTH_FIXED, 0.0);
         gui::table_headers_row();
         for (i, en) in set.entries.iter_mut().enumerate() {
@@ -358,37 +363,33 @@ fn set_rows(set: &mut VegetationSet) {
             }
 
             gui::table_next_column();
-            let mut own = en.scale.is_some();
-            if gui::checkbox("##own", &mut own) {
-                en.scale = own.then_some((0.85, 1.15));
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("A scale range of its own (else the brush's)");
+            let own = en.scale.is_some();
+            if styled::toggle_chip("own", "", own, gui::frame_height(), "A scale range of its own (else the brush's)") {
+                en.scale = (!own).then_some((0.85, 1.15));
             }
 
             gui::same_line();
             if let Some((lo, hi)) = en.scale.as_mut() {
-                let mut v = [*lo, *hi];
-                gui::set_next_item_width(-1.0);
-                if gui::drag_float2("##scale", &mut v, 0.01, "%.2f") {
-                    (*lo, *hi) = (v[0].clamp(0.1, 3.0), v[1].clamp(0.1, 3.0));
+                let field = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
+                gui::set_next_item_width(field);
+                gui::drag_float("##scalelo", lo, 0.01, 0.1, 3.0, "x %.2f");
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("The smallest scale it is placed at (0.1 to 3)");
                 }
 
+                gui::same_line();
+                gui::set_next_item_width(field);
+                gui::drag_float("##scalehi", hi, 0.01, 0.1, 3.0, "to x %.2f");
                 if gui::is_item_hovered() {
-                    gui::set_tooltip("The smallest and largest scale this tree is placed at (0.1 to 3).");
+                    gui::set_tooltip("The largest scale it is placed at (0.1 to 3)");
                 }
             } else {
                 gui::text_disabled("brush's");
             }
 
             gui::table_next_column();
-            if gui::small_button(icons::TRASH_2) {
+            if styled::icon_button(icons::TRASH_2, "remove", &format!("Take {} out of the set", en.key)) {
                 remove = Some(i);
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("Take {} out of the set", en.key));
             }
 
             gui::pop_id();
@@ -401,8 +402,8 @@ fn set_rows(set: &mut VegetationSet) {
         set.entries.remove(i);
     }
 
-    gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
     let what = if set.kind == SetKind::Building { "a building" } else { "a tree" };
-    gui::text_wrapped(&format!("Ctrl + click or Ctrl + Enter on {what} in Create or Space adds it here."));
-    gui::pop_style_color(1);
+    gui::push_text_wrap_pos(0.0);
+    gui::text_disabled(&format!("Ctrl + click or Ctrl + Enter on {what} in Create or Space adds it here."));
+    gui::pop_text_wrap_pos();
 }

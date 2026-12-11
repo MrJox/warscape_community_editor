@@ -102,7 +102,7 @@ Weather gallery), Save layout, Reset layout. **Tile** (the Tile tool's only): Ti
 picture's brightness as the heights, its top edge the tile's north as Gaea and World Machine draw theirs; *Gaea / World Machine height
 map (top = north)*, on by default; off for a tile's own map, whose rows run from the south edge; `import_heights <picture> <black>
 <white> [add] [stored]`), Variations (Combine..., Separate, Tidy, Show), Launch in game (a combined project's: which variation),
-Screenshot, Generate SiegeAI, then its display toggles. **Cinematic** (the Cinematic tool's only): Launch in game. **Help**: the
+Screenshot, Generate Siege AI, then its display toggles. **Cinematic** (the Cinematic tool's only): Launch in game. **Help**: the
 version, Update Manager, Changelog (`changelog.rs`: the repository's `CHANGELOG.md` built in, its versions' sections drawn as headings
 and lists, also from the Update Manager's Changelog button; a start with a version newer than `[updates] changelog_seen` opens it once
 on the sections in between, a first run only records the version). The toolbar's **game list** holds the games, then Mod packs...,

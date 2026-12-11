@@ -3,11 +3,12 @@
 //! are resized on disk and the tile is opened again (`TileDocument::resize_tile`). Not undoable: each map keeps a `.resize.bak`.
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons, theme};
 use wce_scene::render_scene::DocumentId;
 use wce_tile::resize::{Fill, Resize};
 use wce_tile_editor::tile_document::TileDocument;
 
+use crate::styled;
 use crate::tool::{TileTool, document_id};
 
 #[derive(Clone, Debug, Default)]
@@ -68,6 +69,7 @@ impl TileTool {
     }
 
     pub(crate) fn draw_resize_tile(&mut self, e: &mut Editor) {
+        const WIDTH: f32 = 420.0;
         if let Some(ui) = self.resize.as_mut()
             && std::mem::take(&mut ui.opening)
         {
@@ -79,50 +81,42 @@ impl TileTool {
         }
 
         let mut ui = self.resize.take().unwrap_or_default();
-        gui::text(&format!("now {} x {} cells (128 m each)", ui.old.0, ui.old.1));
-        gui::set_next_item_width(160.0);
-        gui::input_int("cells along x", &mut ui.size[0]);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The new size along x, in cells of 128 m (1 to 64).");
-        }
-
-        gui::set_next_item_width(160.0);
-        gui::input_int("cells along z", &mut ui.size[1]);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The new size along z, in cells of 128 m (1 to 64).");
+        gui::dummy(gui::v2(WIDTH, 0.0));
+        gui::text_disabled(&format!("Now {} x {} cells (256 m each).", ui.old.0, ui.old.1));
+        for (i, label, id, axis) in [(0, "Cells along X", "##resize_x", "x"), (1, "Cells along Z", "##resize_z", "z")] {
+            let r = styled::row(label, &format!("The new size along {axis}, in cells of 256 m (1 to 64)."));
+            gui::set_next_item_width(r.width);
+            gui::input_int(id, &mut ui.size[i]);
         }
 
         ui.size = ui.size.map(|v| v.clamp(1, 64));
-        gui::checkbox("centre along x", &mut ui.centre[0]);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Puts the old tile in the middle of the new size along x; off, at the cell given below.");
-        }
-
-        gui::same_line();
-        gui::checkbox("centre along z", &mut ui.centre[1]);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Puts the old tile in the middle of the new size along z; off, at the cell given below.");
-        }
-
-        for (i, label) in [(0, "old tile at x cell"), (1, "old tile at z cell")] {
-            if !ui.centre[i] {
-                gui::set_next_item_width(160.0);
-                gui::input_int(label, &mut ui.offset[i]);
+        for (i, axis) in [(0, "x"), (1, "z")] {
+            let (r, _) = styled::toggle_row(
+                &format!("resize_centre_{axis}"),
+                &format!("Centre along {}", axis.to_uppercase()),
+                &mut ui.centre[i],
+                &format!("Puts the old tile in the middle of the new size along {axis}; off, at the cell given beside."),
+            );
+            if ui.centre[i] {
+                gui::new_line();
+            } else {
+                gui::set_next_item_width(r.width);
+                gui::input_int(&format!("##resize_offset_{axis}"), &mut ui.offset[i]);
                 if gui::is_item_hovered() {
-                    gui::set_tooltip(
-                        "Where the old tile's first cell lands in the new size (negative: the old tile's first cells are cut off).",
-                    );
+                    gui::set_tooltip(&format!(
+                        "The cell along {axis} where the old tile's first cell lands (negative: its first cells are cut off)."
+                    ));
                 }
             }
         }
 
-        gui::checkbox("carry the edges out", &mut ui.extend);
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "What the new area gets: the old edge's heights, paint and ground types carried out (no cliff at the old border); off, as TEd: a new terrain (the base height, the first texture group, no ground type).",
-            );
-        }
-
+        styled::toggle_row(
+            "resize_extend",
+            "Extend edges",
+            &mut ui.extend,
+            "The new area gets the old edge's heights, paint and ground types. Off: flat new terrain, as in TEd.",
+        );
+        gui::new_line();
         let r = ui.resize();
         let shrinks = r.cells.0 < ui.old.0
             || r.cells.1 < ui.old.1
@@ -131,21 +125,19 @@ impl TileTool {
             || r.offset.0 + ui.old.0 as i32 > r.cells.0 as i32
             || r.offset.1 + ui.old.1 as i32 > r.cells.1 as i32;
         if shrinks {
-            gui::text_colored(
-                wce_editor::theme::palette().warning,
-                "Part of the tile's ground is cut off (TEd: \"data loss\"); the things standing there stay, outside the tile.",
-            );
+            gui::text_colored(theme::warning(), "Part of the tile's ground is cut off; the things standing there stay, outside the tile.");
         }
 
-        gui::text_disabled("The tile is saved, resized on disk and opened again: no undo (each map keeps a .resize.bak).");
+        gui::text_colored(theme::warning(), "Saved, resized on disk and opened again: no undo (each map keeps a .resize.bak).");
         if !ui.error.is_empty() {
-            gui::text_colored(wce_editor::theme::palette().error, &ui.error);
+            gui::text_colored(theme::error(), &ui.error);
         }
 
+        gui::separator();
         let mut keep = true;
-        let resize = gui::button("Resize");
+        let resize = gui::button(&format!("{}  Resize", icons::RULER));
         if gui::is_item_hovered() {
-            gui::set_tooltip("Saves the tile, resizes its maps on disk and opens it again. No undo.");
+            gui::set_tooltip("Saves the tile, resizes its maps and opens it again.");
         }
 
         if resize {
@@ -161,7 +153,7 @@ impl TileTool {
         }
 
         gui::same_line();
-        if gui::button("Cancel") {
+        if gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false) {
             keep = false;
         }
 

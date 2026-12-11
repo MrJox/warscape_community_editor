@@ -2,10 +2,11 @@
 //! set, name and variation in the projects folder (`TileDocument::save_tile_as`).
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons, theme};
 use wce_scene::render_scene::DocumentId;
 use wce_tile_editor::tile_document::TileDocument;
 
+use crate::styled;
 use crate::tool::{TileTool, document_id};
 
 /// What the dialog holds: tile set, name, variation, and the last error.
@@ -49,6 +50,7 @@ impl TileTool {
     }
 
     pub(crate) fn draw_save_tile_as(&mut self, e: &mut Editor) {
+        const WIDTH: f32 = 400.0;
         if let Some(ui) = self.save_as.as_mut()
             && std::mem::take(&mut ui.opening)
         {
@@ -60,29 +62,35 @@ impl TileTool {
         }
 
         let mut ui = self.save_as.take().unwrap_or_default();
-        gui::text_wrapped(
-            "The tile as a battle tile of the projects folder: terrain/tiles/battle/<tile set>/<name>/<variation>, with an entry of its own. A tile of that name and size takes it as one more variation (keeping its other properties); one of another size is refused, as TEd does.",
-        );
-        for (label, v, tip) in [
-            ("tile set", &mut ui.set, "The tile set the tile goes into (a folder under terrain/tiles/battle)."),
-            ("name", &mut ui.name, "The tile's name: its folder in the set (lower case, no spaces)."),
-            ("variation", &mut ui.variation, "The variation's name: its folder in the tile's (lower case, no spaces)."),
+        gui::dummy(gui::v2(WIDTH, 0.0));
+        gui::text_disabled("Saves to terrain/tiles/battle/<tile set>/<name>/<variation> in the projects folder.");
+        for (label, id, v, tip) in [
+            ("Tile set", "##save_as_set", &mut ui.set, "The tile set the tile goes into (a folder under terrain/tiles/battle)."),
+            ("Name", "##save_as_name", &mut ui.name, "The tile's name: its folder in the set (lower case, no spaces)."),
+            (
+                "Variation",
+                "##save_as_variation",
+                &mut ui.variation,
+                "The variation's name: its folder in the tile's (lower case, no spaces).",
+            ),
         ] {
-            gui::set_next_item_width(240.0);
-            gui::input_text(label, None, v, 64, 0);
-            if gui::is_item_hovered() {
-                gui::set_tooltip(tip);
-            }
+            let r = styled::row(label, tip);
+            gui::set_next_item_width(r.width);
+            gui::input_text(id, None, v, 64, 0);
         }
 
         if !ui.error.is_empty() {
-            gui::text_colored(wce_editor::theme::palette().error, &ui.error);
+            gui::text_colored(theme::error(), &ui.error);
         }
 
+        gui::separator();
         let mut keep = true;
-        let save = gui::button("Save");
+        let save = gui::button(&format!("{}  Save", icons::SAVE));
         if gui::is_item_hovered() {
-            gui::set_tooltip("Writes the tile there in the projects folder, with its entry.");
+            gui::set_tooltip(
+                "Writes the tile there with its own entry. A tile of that name and size takes it as one more variation; one of another \
+                 size is refused, as in TEd.",
+            );
         }
 
         if save {
@@ -99,7 +107,7 @@ impl TileTool {
         }
 
         gui::same_line();
-        if gui::button("Cancel") {
+        if gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false) {
             keep = false;
         }
 

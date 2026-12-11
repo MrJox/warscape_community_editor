@@ -8,13 +8,13 @@ use wce_tile::changes::Kind;
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::changes::{ChangeItem, ChangesReport, ChangesView, GROUND_COLOUR, GroundChange, MapKind, kind_colour};
 
+use crate::styled;
 use crate::tool::TileTool;
 
 /// The section's tooltip.
-const TIP: &str = "What the tile changed since it was last saved, compared with its saved files (tile.wce and the maps; a kit copy not \
-saved yet: the files it was opened from): elements added, removed, moved to another layer or group, put in another order, or with \
-other values, and the regions of the heights, ground textures and ground types that differ. Marked in the viewport while this is open (posts over the elements, \
-outlines round the regions). Revert puts one back as it was saved; Undo takes that back.";
+const TIP: &str = "What the tile changed since it was last saved: elements added, removed, moved or edited, and the regions of the \
+    heights, ground textures and ground types that differ, marked in the viewport while this is open. Revert puts one back as it was \
+    saved; Undo takes that back.";
 
 /// A long value is cut to this many characters in a tooltip.
 const VALUE_CHARS: usize = 80;
@@ -88,7 +88,7 @@ pub(crate) fn summary_line(r: &ChangesReport) -> String {
     }
 
     if parts.is_empty() {
-        return "nothing differs from the saved tile".to_owned();
+        return "Nothing differs from the saved tile".to_owned();
     }
 
     format!(
@@ -180,11 +180,17 @@ impl TileTool {
         // What only followed the ground goes back with the ground's regions: listed on request.
         let followers = r.items.iter().filter(|i| i.heights_only).count();
         if followers > 0 {
-            gui::checkbox(&format!("Show the {followers} that only followed the ground"), &mut self.changes_followers);
-            if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Elements whose heights alone changed (their own, their points'): they moved up or down with the ground under them. Reverting the ground's region puts the landscape ones back with it.",
-                );
+            let label = format!("Show the {followers} that only followed the ground");
+            let width = gui::frame_height() + 10.0 + gui::calc_text_width(&label);
+            if styled::toggle_chip(
+                "changes_followers",
+                &label,
+                self.changes_followers,
+                width,
+                "Elements whose heights alone changed: they moved up or down with the ground under them. Reverting the ground's \
+                 region puts the landscape ones back with it.",
+            ) {
+                self.changes_followers = !self.changes_followers;
             }
         }
 
@@ -212,7 +218,7 @@ impl TileTool {
                 if gui::is_item_hovered_allow_disabled() {
                     gui::set_tooltip(match &revertible {
                         Ok(()) if current => "Revert: puts it back as it was saved (one undo entry).",
-                        Ok(()) => "Once the list is of the tile as it is now.",
+                        Ok(()) => "Revert: available once the comparison with the latest edits is done.",
                         Err(why) => why,
                     });
                 }

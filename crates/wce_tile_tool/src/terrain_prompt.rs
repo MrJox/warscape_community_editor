@@ -50,13 +50,14 @@ impl TileTool {
     }
 
     pub(crate) fn draw_terrain_prompt(&mut self, e: &mut Editor) {
-        const TITLE: &str = "The terrain can't be compiled";
+        /// Where the texts wrap, pixels from their start.
+        const WRAP: f32 = 540.0;
+        const TITLE: &str = "Terrain can't be compiled";
         if std::mem::take(&mut self.terrain_prompt_open) {
             gui::open_popup(TITLE);
         }
 
-        gui::set_next_window_size(gui::v2(560.0, 0.0), gui::COND_APPEARING);
-        if !gui::begin_popup_modal(TITLE, None, 0) {
+        if !gui::begin_popup_modal(TITLE, None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
             return;
         }
 
@@ -66,10 +67,8 @@ impl TileTool {
             return;
         };
 
-        gui::push_text_wrap_pos(0.0);
-        gui::text_colored(theme::error(), &format!("{}  The tile's terrain can't be compiled (stage B).", icons::TRIANGLE_ALERT));
-        gui::spacing();
-        gui::text(&p.problem);
+        gui::push_text_wrap_pos(gui::cursor_pos_x() + WRAP);
+        gui::text_colored(theme::error(), &format!("{}  {}", icons::TRIANGLE_ALERT, p.problem));
         gui::spacing();
         gui::text_disabled(&format!(
             "Without its terrain the tile would reach the game flat and empty, so the {} stops here.",
@@ -86,13 +85,17 @@ impl TileTool {
 
             if gui::is_item_hovered() {
                 gui::set_tooltip(
-                    "Writes the density the height map was made at into the tile's database entry (the old entry kept as .bak), so stage B builds the terrain at the size the editor shows; then goes on.",
+                    "Writes the density the height map was made at into the tile's entry (the old one kept as .bak), then goes on.",
                 );
             }
 
             gui::same_line();
-            if gui::button(&format!("Set the density to {d} only")) {
+            if gui::button(&format!("{}  Set the density to {d} only", icons::RULER)) {
                 fix = Some(false);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Writes the density into the tile's entry (the old one kept as .bak) and stops there.");
             }
 
             gui::same_line();

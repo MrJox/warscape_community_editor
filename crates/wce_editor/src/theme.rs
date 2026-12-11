@@ -106,6 +106,11 @@ pub fn palette_background() -> [f32; 4] {
     [c.x, c.y, c.z, c.w]
 }
 
+/// The background of the chip pills over the 3D view: dark and translucent in every theme, so the chips read over any scene.
+pub fn pill_background() -> [f32; 4] {
+    [0.08, 0.08, 0.09, 0.78]
+}
+
 pub fn text() -> [f32; 4] {
     let c = crate::gui::style_color(crate::gui::COL_TEXT);
     [c.x, c.y, c.z, c.w]

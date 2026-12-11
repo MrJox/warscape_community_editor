@@ -820,7 +820,7 @@ impl TileTool {
             return;
         };
 
-        gui::text(&format!("{} in a battle", job.tile));
+        gui::text_disabled(&format!("{} in a battle", job.tile));
         let how = if job.loose { "loose files" } else { "the launch pack" };
         gui::text_disabled(&if job.dry_run {
             format!("dry run ({how}): the game is not started")
@@ -867,17 +867,21 @@ impl TileTool {
             }
         };
 
-        gui::progress_bar(fraction, 520.0, &overlay);
+        gui::progress_bar(fraction, crate::open_progress::PROGRESS_WIDTH, &overlay);
         gui::separator();
-        if gui::button("Cancel") {
-            // The work ends on its own in its staging folder; nothing is in the game's folder yet.
+        if gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false) {
+            // The window closes; the worker runs on to its end in the background (and may still copy the launch pack into data\),
+            // but its result is dropped: the game is not started.
             log::info("launch in game: cancelled");
             self.launch.job = None;
             gui::close_current_popup();
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip("Stops the launch; nothing has reached the game's folder yet.");
+            gui::set_tooltip(
+                "Closes this window; work under way finishes in the background and may still copy the launch pack, but the game is \
+                 not started.",
+            );
         }
 
         gui::end_popup();
@@ -900,20 +904,22 @@ impl TileTool {
             return;
         };
 
-        gui::text("These movie-type packs are in the game's data folder:");
+        gui::text_colored(
+            theme::warning(),
+            &format!(
+                "{}  These movie-type packs in data\\ load whatever the mod list says and can shadow the mods' files:",
+                icons::TRIANGLE_ALERT
+            ),
+        );
         for p in &packs {
             gui::text_disabled(&format!("  {p}"));
         }
 
-        gui::text_colored(
-            theme::warning(),
-            "The game loads them whatever the mod list says; a stale one shadows the mods' files and can crash the battle.",
-        );
         gui::text("Move them out of data\\ to test the tile as the mods have it.");
         gui::separator();
         let mut close = false;
         let mut launch = false;
-        if gui::button("Launch anyway") {
+        if gui::button(&format!("{}  Launch anyway", icons::PLAY)) {
             launch = true;
             close = true;
         }
@@ -923,7 +929,7 @@ impl TileTool {
         }
 
         gui::same_line();
-        if gui::button("Cancel") {
+        if gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, false) {
             close = true;
         }
 

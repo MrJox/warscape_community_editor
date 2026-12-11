@@ -79,6 +79,22 @@ impl TileTool {
 
             let mut on = shown.contains(v);
             let last = on && shown.len() == 1;
+            let tip = format!(
+                "Shows what {v} has: a filter of the view, not of the tile. An element several variations have is drawn as the first \
+                 shown has it.{}",
+                if last { "\nThe last one shown: tick another first." } else { "" }
+            );
+            if inline {
+                // A chip sized to its name (the Scene panel's line); the last one shown stays on.
+                let width = gui::frame_height() + 10.0 + gui::calc_text_width(v);
+                if crate::styled::toggle_chip(&format!("shown_variation{i}"), v, on, width, &tip) && !last {
+                    on = !on;
+                    want = Some(all.iter().filter(|x| if *x == v { on } else { shown.contains(x) }).cloned().collect::<Vec<_>>());
+                }
+
+                continue;
+            }
+
             gui::begin_disabled(last);
             if gui::checkbox(&format!("{v}##shown_variation"), &mut on) {
                 want = Some(all.iter().filter(|x| if *x == v { on } else { shown.contains(x) }).cloned().collect::<Vec<_>>());
@@ -86,10 +102,7 @@ impl TileTool {
 
             gui::end_disabled();
             if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip(&format!(
-                    "Show what {v} has. A filter of the view, not of the tile: what belongs to no variation shown is hidden, and an element several have is drawn as the first shown has it.{}",
-                    if last { "\nThe last one shown: tick another first." } else { "" }
-                ));
+                gui::set_tooltip(&tip);
             }
         }
 
@@ -175,11 +188,19 @@ fn draw_tree_header(e: &mut Editor, all: &[String], rows_right: Option<f32>) {
 fn variations_menu(all: &[String], set: &[String], own: bool, targets: &[usize], actions: &mut Vec<RowAction>) {
     for v in all {
         let mut on = set.contains(v);
+        // The last one ticked stays ticked: a row of no variation is not one of the tile's.
+        let last = on && set.len() == 1;
+        gui::begin_disabled(last);
         if gui::checkbox(v, &mut on) {
             let list = all.iter().filter(|x| if *x == v { on } else { set.contains(x) }).cloned().collect::<Vec<_>>();
             if !list.is_empty() {
                 actions.push(RowAction::SetVariations(targets.to_vec(), Some(list)));
             }
+        }
+
+        gui::end_disabled();
+        if last && gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip("The last one ticked: tick another first.");
         }
     }
 
@@ -625,7 +646,8 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
     // ---- the tree, under its header; a combined project's variations shown above it
     let all = e.docs.find_as::<TileDocument>(id).map(|d| d.tile().variations().to_vec()).unwrap_or_default();
     if !all.is_empty() {
-        gui::text_disabled("Show:");
+        gui::align_text_to_frame_padding();
+        gui::text_disabled("Show");
         gui::same_line();
         tool.shown_variation_checkboxes(e, true);
     }
@@ -677,7 +699,7 @@ pub fn draw_layers_panel(tool: &mut TileTool, e: &mut Editor) {
 
     if gui::begin_popup_modal("Delete layers?", None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
         gui::text(&format!("The selection holds {} elements. Delete it?", tool.delete_weight));
-        if gui::button("Delete") {
+        if gui::button(&format!("{}  Delete", icons::TRASH_2)) {
             let sel = selected(e);
             e.docs.find_as_mut::<TileDocument>(id).expect("a tile").remove_items(&sel);
             tool.status = "deleted".to_owned();
@@ -841,7 +863,7 @@ fn draw_type_filter(e: &mut Editor, id: wce_scene::render_scene::DocumentId, lab
     }
 
     gui::same_line();
-    gui::text_disabled("right click: only that one");
+    gui::text_disabled("Right click: only that one");
     gui::separator();
     for (ty, n) in &counts {
         let mut on = !hidden.contains(ty);
@@ -1079,26 +1101,40 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
             // Context menu.
             if gui::begin_popup_context_item("rowmenu") {
                 let sel = &sel_all;
-                if row.layer && gui::menu_item("New layer inside", None, false, true) {
+                if row.layer && gui::menu_item(&format!("{}  New layer inside", icons::PLUS), None, false, true) {
                     actions.push(RowAction::AddLayer(el, row.key.clone()));
                 }
 
-                if !sel.is_empty() && gui::menu_item("Group", wce_editor::shortcuts::label("tile.group").as_deref(), false, true) {
+                if !sel.is_empty()
+                    && gui::menu_item(
+                        &format!("{}  Group", icons::GROUP),
+                        wce_editor::shortcuts::label("tile.group").as_deref(),
+                        false,
+                        true,
+                    )
+                {
                     actions.push(RowAction::Group(sel.clone()));
                 }
 
                 let has_group = sel.iter().any(|&s| matches!(sc.type_of(s), "UserInstanceGroup" | "INSTANCE_GROUP"));
-                if has_group && gui::menu_item("Ungroup", wce_editor::shortcuts::label("tile.ungroup").as_deref(), false, true) {
+                if has_group
+                    && gui::menu_item(
+                        &format!("{}  Ungroup", icons::UNGROUP),
+                        wce_editor::shortcuts::label("tile.ungroup").as_deref(),
+                        false,
+                        true,
+                    )
+                {
                     actions.push(RowAction::Ungroup(sel.clone()));
                 }
 
                 if !sel.is_empty() {
-                    if gui::menu_item("Group into a new layer", None, false, true) {
+                    if gui::menu_item(&format!("{}  Group into a new layer", icons::LAYERS), None, false, true) {
                         actions.push(RowAction::GroupIntoLayer(sel.clone()));
                     }
 
                     if gui::is_item_hovered() {
-                        gui::set_tooltip("Moves the selected items into a new layer, then name it.");
+                        gui::set_tooltip("Moves the selected items into a new layer and starts renaming it.");
                     }
                 }
 
@@ -1213,27 +1249,46 @@ fn draw_tree(tool: &mut TileTool, e: &mut Editor, id: wce_scene::render_scene::D
 
                 gui::separator();
                 if !is_graph {
-                    if gui::menu_item("Rename", wce_editor::shortcuts::label("tile.rename").as_deref(), false, true) {
+                    if gui::menu_item(
+                        &format!("{}  Rename", icons::PENCIL),
+                        wce_editor::shortcuts::label("tile.rename").as_deref(),
+                        false,
+                        true,
+                    ) {
                         actions.push(RowAction::Rename(el));
                     }
 
-                    if row.layer && gui::menu_item("Duplicate", None, false, true) {
+                    if row.layer && gui::menu_item(&format!("{}  Duplicate", icons::COPY), None, false, true) {
                         actions.push(RowAction::DuplicateLayer(el));
                     }
 
-                    if gui::menu_item("Delete", wce_editor::shortcuts::label("tile.delete").as_deref(), false, true) {
+                    if gui::menu_item(
+                        &format!("{}  Delete", icons::TRASH_2),
+                        wce_editor::shortcuts::label("tile.delete").as_deref(),
+                        false,
+                        true,
+                    ) {
                         actions.push(RowAction::Delete);
                     }
                 }
 
                 gui::separator();
                 let targets = if is_sel { sel.clone() } else { vec![el] };
-                if gui::menu_item(if own_vis { "Hide" } else { "Show" }, None, false, true) {
+                let (vis_icon, vis_label) = if own_vis { (icons::EYE_OFF, "Hide") } else { (icons::EYE, "Show") };
+                if gui::menu_item(&format!("{vis_icon}  {vis_label}"), None, false, true) {
                     actions.push(RowAction::SetFlags(targets.clone(), "OIF_VISIBLE", !own_vis));
                 }
 
-                if gui::menu_item(if own_act { "Lock (not selectable)" } else { "Unlock" }, None, false, true) {
+                if gui::menu_item(if own_act { "Lock" } else { "Unlock" }, None, false, true) {
                     actions.push(RowAction::SetFlags(targets, "OIF_ACTIVE", !own_act));
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(if own_act {
+                        "Locks it: it can no longer be selected."
+                    } else {
+                        "Unlocks it: it can be selected again."
+                    });
                 }
 
                 if sc.type_of(el) == "LayerInstance" && gui::begin_menu("Export") {

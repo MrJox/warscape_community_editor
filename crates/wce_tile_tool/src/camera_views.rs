@@ -67,9 +67,6 @@ impl TileTool {
     pub(crate) fn draw_camera_views(&mut self, e: &mut Editor) {
         let Some((_, views)) = self.camera_views(e) else { return };
         gui::separator_text("Saved views");
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The views of this tile you saved; a click goes back to one");
-        }
 
         if views.is_empty() {
             gui::text_disabled("No saved views for this tile.");
@@ -77,17 +74,17 @@ impl TileTool {
 
         let (mut go, mut forget) = (None, None);
         for (i, v) in views.iter().enumerate() {
-            if gui::small_button(&format!("{}##forget{i}", icons::X)) {
+            if crate::styled::icon_button(icons::X, &format!("forget{i}"), "Forgets this view.") {
                 forget = Some(v.name.clone());
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Forgets this view.");
             }
 
             gui::same_line();
             if gui::selectable(&format!("{}##view{i}", v.name), false, 0) {
                 go = Some(v.name.clone());
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Goes back to this view.");
             }
         }
 
@@ -99,12 +96,11 @@ impl TileTool {
         }
 
         gui::same_line();
-        let save = gui::small_button("Save the current view");
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Saves where the camera is under the name on the left; a view of that name is replaced. Kept in the settings, not in the tile.",
-            );
-        }
+        let save = crate::styled::icon_button(
+            icons::SAVE,
+            "saveview",
+            "Saves the current view under the name on the left; a view of that name is replaced. Kept in the settings, not in the tile.",
+        );
 
         if (save || enter) && !self.view_name.trim().is_empty() {
             let name = self.view_name.trim().to_owned();

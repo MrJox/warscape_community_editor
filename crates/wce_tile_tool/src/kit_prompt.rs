@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons};
 
 use crate::tool::TileTool;
 
@@ -57,7 +57,7 @@ impl TileTool {
         for (i, raw) in p.kits.iter().enumerate() {
             // The kit is the folder that holds raw_data.
             let kit = raw.parent().unwrap_or(raw);
-            if gui::button(&format!("{}##kit{i}", kit.display())) {
+            if gui::button(&format!("{}  {}##kit{i}", icons::SAVE, kit.display())) {
                 chosen = Some(raw.clone());
             }
 

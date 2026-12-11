@@ -7,7 +7,7 @@
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::ViewportEvent;
-use wce_editor::{gui, icons};
+use wce_editor::{gui, icons, theme};
 use wce_foundation::math::{Double3, Double3x3, Float3};
 use wce_tile_editor::tile_document::{TileDocument, elem_of, piece_of, tilted, with_root_attr};
 
@@ -144,7 +144,7 @@ impl TileTool {
 
         let (surface, rotation) = self.placement_modes(e);
         gui::set_cursor_screen_pos(gui::v2(origin.x + size.x - self.place_chips_width - 8.0, origin.y + top));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         let mut picked = None;
         if gui::begin_pill("##placechips") {
             let chip = |on: bool, icon: &str, id: &str, tip: &str| -> bool {
@@ -178,7 +178,7 @@ impl TileTool {
                 (RotationMode::Surface, icons::ROTATE_3D, "Follow surface: tilted to the surface under it (the turn of R / Shift+R kept)"),
                 (
                     RotationMode::Slope,
-                    icons::MOUNTAIN,
+                    icons::ANGLE,
                     "Follow slope: upright, pitched to the slope along its length only (a fence on a hillside)",
                 ),
             ];

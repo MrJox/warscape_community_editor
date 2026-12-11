@@ -20,7 +20,7 @@ soon as it starts to break.
 
 Two packs go into the game's data folder:
 
-wce_lit_buildings.pack, a mod pack with the changed logic files. It is ticked in the game list's Mod packs (at the toolbar's left) for you, which is what the editor's preview \
+wce_lit_buildings.pack, a mod pack with the changed logic files. It is ticked in the game list's Mod packs for you, which is what the editor's preview \
 and its launches use. To play with it otherwise, enable it in the game's launcher.
 
 wce_lit_buildings_vfx.pack, a movie pack with one copy of the torch effect for each torch on a piece: torches sharing an effect would share \

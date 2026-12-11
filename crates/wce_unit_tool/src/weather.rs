@@ -221,7 +221,7 @@ impl UnitTool {
         let compass_left = origin.x + size.x * 0.5 - (size.x - 16.0).min(360.0) * 0.5;
         let beside = !e.viewport.show_compass || origin.x + 8.0 + self.weather.width + 8.0 <= compass_left;
         gui::set_cursor_screen_pos(gui::v2(origin.x + 8.0, origin.y + if beside { 6.0 } else { 58.0 }));
-        gui::push_style_color(gui::COL_CHILD_BG, gui::v4(0.08, 0.08, 0.09, 0.78));
+        gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##unitweatherchips") {
             self.weather_chips(e);
         }

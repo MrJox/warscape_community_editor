@@ -13,18 +13,24 @@ use wce_tile_editor::tile_document::checks::{CheckKind, CheckPick};
 use wce_tile_editor::tile_document::river_links::RiverFix;
 use wce_tile_editor::tile_document::{BridgeEdge, TileDocument, item_of};
 
+use crate::styled;
 use crate::tool::{RIVER_SNAP_TIP, SELECT_AND_FRAME_TIP, TileTool};
 
 /// What Check does (its tooltip).
-const CHECK_TIP: &str = "Checks the tile as the export and the game take it, as opening it and every save do: TEd's scene integrity checks, the tile's \
-     links, the rivers against their link targets (and the neighbours' in a map context), the manual trees BOB leaves out, the bridges and \
-     wall walks as the game links them, and the AI hints as Attila's battles read them. The list is kept until the next check: after an \
-     edit it is out of date, not made again.";
+const CHECK_TIP: &str = "Checks the tile as the export and the game take it: TEd's integrity checks, the links, the rivers, the manual \
+     trees, the bridges, the wall walks and the AI hints. Opening and saving the tile check it too; the list stays until the next check.";
 
-/// What the platform edges show (the checkbox's tooltip).
-const EDGES_TIP: &str = "Draws the platform check's edges in the viewport (docs/re/platforms_and_bridges.md): green ground links, cyan \
-     joints, blue ways onto other buildings, red ramp feet the ground does not link to, orange wall walks that do not join. The ground is \
-     the editor's heights.";
+/// What the platform edges show (the toggle's tooltip).
+const EDGES_TIP: &str = "Draws the platform check's edges in the viewport: green ground links, cyan joints, blue ways onto other \
+     buildings, red ramp feet the ground does not link to, orange wall walks that do not join.";
+
+/// The platform edges' colours in the viewport (RGB): ground links, joints (a building's and a wall's), ways onto other buildings,
+/// ramp feet the ground does not link to, wall walks that do not join.
+const EDGE_GROUND: [f32; 3] = [0.2, 1.0, 0.3];
+const EDGE_JOINT: [f32; 3] = [0.2, 0.9, 1.0];
+const EDGE_EXIT: [f32; 3] = [0.3, 0.45, 1.0];
+const EDGE_LOOSE_FOOT: [f32; 3] = [1.0, 0.2, 0.15];
+const EDGE_WALL_GAP: [f32; 3] = [1.0, 0.55, 0.0];
 
 /// The rows shown per kind; the rest are counted.
 const SHOWN_PER_KIND: usize = 200;
@@ -42,50 +48,60 @@ fn icon(kind: CheckKind) -> &'static str {
     }
 }
 
-/// A kind's heading: what its problems mean.
-fn heading(kind: CheckKind, n: usize) -> String {
+/// A kind's heading (its count) and what its problems mean (the heading's tooltip).
+fn heading(kind: CheckKind, n: usize) -> (String, &'static str) {
     match kind {
-        CheckKind::Maps => format!(
-            "{n} map problem(s): the terrain maps' size does not fit the tile's entry. The editor places them by their own size, the \
-                 game by the entry's density, so it builds the terrain another size than the editor shows."
+        CheckKind::Maps => (
+            format!("{n} map problem(s)"),
+            "The terrain maps' size does not fit the tile's entry: the game builds the terrain another size than the editor shows.",
         ),
-        CheckKind::Integrity => format!("{n} scene integrity error(s), TEd's checks (it lists them when it saves):"),
-        CheckKind::Links => {
-            format!("{n} link problem(s): the tile's links (Tile links) as the game would not use them, or as the kit never makes them.")
-        }
-        CheckKind::Rivers => format!(
-            "{n} river problem(s): the rivers must end just past the edge, level with the centre of the cells the tile offers as river \
-                 links, for the neighbours' rivers to meet them."
+        CheckKind::Integrity => (format!("{n} scene integrity error(s)"), "TEd's checks: it lists these when it saves."),
+        CheckKind::Links => (
+            format!("{n} link problem(s)"),
+            "The tile's links (Tile links) as the game would not use them, or as the kit never makes them.",
         ),
-        CheckKind::Trees => format!(
-            "{n} manual tree(s) are outside every vegetation exclusion polygon: the game leaves them out. Put them inside one (or draw \
-                 one around them)."
+        CheckKind::Rivers => (
+            format!("{n} river problem(s)"),
+            "Rivers must end just past the edge, level with the centre of the cells the tile offers as river links, for the \
+             neighbours' rivers to meet them.",
         ),
-        CheckKind::Platforms => format!("{n} platform problem(s): bridges units cannot cross, wall walks that do not join."),
-        CheckKind::AiHints => format!(
-            "{n} AI hint problem(s): hints Attila's battles drop or cannot use (docs/re/battle_ai.md), siege nodes and edges that crash the battle (docs/re/siege_ai.md)."
+        CheckKind::Trees => (
+            format!("{n} manual tree(s) left out"),
+            "Outside every vegetation exclusion polygon, the game leaves them out: put them inside one, or draw one around them.",
+        ),
+        CheckKind::Platforms => (format!("{n} platform problem(s)"), "Bridges units cannot cross, wall walks that do not join."),
+        CheckKind::AiHints => (
+            format!("{n} AI hint problem(s)"),
+            "Hints the game's battles drop or cannot use, and siege nodes and edges that crash the battle.",
         ),
     }
 }
 
-/// A river fix's button and tooltip.
-fn fix_label(f: &RiverFix) -> (&'static str, &'static str) {
+/// A river fix's icon, button and tooltip.
+fn fix_label(f: &RiverFix) -> (&'static str, &'static str, &'static str) {
     match f {
         RiverFix::AddLink { .. } => (
+            icons::PLUS,
             "Add river link",
-            "Adds a river link at this cell: a target and the rule that the tile past the edge is a river's too, as the kit's river tiles have them (Tile links).",
+            "Adds a river link at this cell (Tile links): a target and the rule that the tile past the edge is a river's too.",
         ),
-        RiverFix::DrawFrom { .. } => {
-            ("Draw river from here", "Starts drawing a river from this link: its first point where a river's end goes, snapped to it.")
-        }
-        RiverFix::MatchNeighbour { .. } => {
-            ("Match neighbour", "Moves the river's end along the edge to the neighbour's river, at its water height and width.")
-        }
-        RiverFix::LakeLevel { .. } => {
-            ("Lower to its shore", "Puts the lake's water just under the lowest ground of its outline, so that it stays inside it.")
-        }
+        RiverFix::DrawFrom { .. } => (
+            icons::PENCIL,
+            "Draw river from here",
+            "Starts drawing a river from this link, its first point snapped to where a river's end goes.",
+        ),
+        RiverFix::MatchNeighbour { .. } => (
+            icons::LINK_2,
+            "Match neighbour",
+            "Moves the river's end along the edge to the neighbour's river, at its water height and width.",
+        ),
+        RiverFix::LakeLevel { .. } => (
+            icons::ARROW_BIG_DOWN,
+            "Lower to its shore",
+            "Puts the lake's water just under the lowest ground of its outline, so that it stays inside it.",
+        ),
         RiverFix::CutBed { .. } => {
-            ("Cut its bed", "The river cuts its bed along its line (the Inspector's River bed): the ground over its water goes.")
+            (icons::SCISSORS, "Cut its bed", "Turns on the river's bed (the Inspector's River bed): the ground over its water is cut away.")
         }
     }
 }
@@ -165,9 +181,10 @@ impl TileTool {
 
         if !r.platforms.edges.is_empty() {
             gui::same_line();
-            gui::checkbox("show platform edges##platforms", &mut self.bridge_overlay);
-            if gui::is_item_hovered() {
-                gui::set_tooltip(EDGES_TIP);
+            let label = "Platform edges";
+            let width = gui::frame_height() + 10.0 + gui::calc_text_width(label);
+            if styled::toggle_chip("platforms", label, self.bridge_overlay, width, EDGES_TIP) {
+                self.bridge_overlay = !self.bridge_overlay;
             }
         }
 
@@ -191,7 +208,12 @@ impl TileTool {
                 continue;
             }
 
-            gui::text_wrapped(&heading(kind, n));
+            let (title, tip) = heading(kind, n);
+            gui::text(&title);
+            if gui::is_item_hovered() {
+                gui::set_tooltip(tip);
+            }
+
             for (i, p) in r.of(kind).take(SHOWN_PER_KIND).enumerate() {
                 if gui::selectable(&format!("{}  {}##check{kind:?}{i}", icon(kind), p.message), false, 0) {
                     action = Some(Action::Pick(p.pick.clone()));
@@ -206,9 +228,9 @@ impl TileTool {
                 }
 
                 if let Some(f) = &p.fix {
-                    let (label, tip) = fix_label(f);
+                    let (icon, label, tip) = fix_label(f);
                     gui::same_line();
-                    if gui::small_button(&format!("{label}##checkfix{i}")) {
+                    if gui::small_button(&format!("{icon}  {label}##checkfix{i}")) {
                         action = Some(Action::Fix(f.clone()));
                     }
 
@@ -223,12 +245,9 @@ impl TileTool {
             }
 
             if kind == CheckKind::Rivers {
-                if gui::button("Snap river ends to link targets") {
+                let label = format!("{}  Snap river ends to link targets", icons::MAGNET);
+                if styled::wide_button(&label, gui::content_region_avail().x, true, &RIVER_SNAP_TIP) {
                     action = Some(Action::SnapRivers);
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(&RIVER_SNAP_TIP);
                 }
             }
 
@@ -272,14 +291,14 @@ impl TileTool {
         let Some(r) = d.check_report().filter(|_| self.bridge_overlay) else { return };
         let lift = wce_foundation::math::Float3::new(0.0, 0.08, 0.0);
         for &(a, b, kind) in &r.platforms.edges {
-            let rgba = match kind {
-                BridgeEdge::Ground => overlay_colour(0.2, 1.0, 0.3, 1.0),
-                BridgeEdge::Joint => overlay_colour(0.2, 0.9, 1.0, 1.0),
-                BridgeEdge::Exit => overlay_colour(0.3, 0.45, 1.0, 1.0),
-                BridgeEdge::LooseFoot => overlay_colour(1.0, 0.2, 0.15, 1.0),
-                BridgeEdge::WallJoint => overlay_colour(0.2, 0.9, 1.0, 1.0),
-                BridgeEdge::WallGap => overlay_colour(1.0, 0.55, 0.0, 1.0),
+            let [cr, cg, cb] = match kind {
+                BridgeEdge::Ground => EDGE_GROUND,
+                BridgeEdge::Joint | BridgeEdge::WallJoint => EDGE_JOINT,
+                BridgeEdge::Exit => EDGE_EXIT,
+                BridgeEdge::LooseFoot => EDGE_LOOSE_FOOT,
+                BridgeEdge::WallGap => EDGE_WALL_GAP,
             };
+            let rgba = overlay_colour(cr, cg, cb, 1.0);
 
             // Thick enough to see from afar: three lines side by side.
             for k in [-0.04f32, 0.0, 0.04] {

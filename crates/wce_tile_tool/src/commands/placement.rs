@@ -6,7 +6,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_pick",
         "tile_pick <layer path | #elem | selected> | tile_pick <x m> <z m>",
-        "the eyedropper: an element becomes what is placed or drawn next, with its values (a placed prefab's part: the prefab); a point of          the ground, in a brush mode, the brush's (the texture, the ground type, Flatten's height). Logs what is armed",
+        "the eyedropper: an element becomes what is placed or drawn next, with its values (a placed prefab's part: the prefab); a ground point, in a \
+         brush mode, sets the brush (texture, ground type, Flatten's height); logs what is armed",
         |e, a| {
             let point = (a.len() >= 2).then(|| Some((number(&a[0])?, number(&a[1])?))).flatten();
             let elem = match (point, a.first()) {
@@ -44,10 +45,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // The pass that opening a tile and a save run too: integrity, links, rivers, trees, platforms, AI hints.
     c.add(
         "tile_check",
         "tile_check [n | status]",
-        "run the check pass on the open tile, as opening it, a save and the Problems section's Check do (integrity, links, rivers, trees, platforms, AI hints): each problem logged and listed; with n, test that there are that many; status: the last pass's count and whether it is current, without running it",
+        "run the check pass (the Problems section's Check), each problem logged; n: test that there are that many; status: the last \
+         pass's count and whether it is current, not run",
         |e, a| {
             let Some(id) = crate::tool::document_id(e) else { return no_tile() };
             if a.first().map(String::as_str) == Some("status") {
@@ -68,9 +71,20 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let Some(r) = e.docs.find_as::<TileDocument>(id).and_then(|d| d.check_report()) else { return no_tile() };
                 let mut lines: Vec<String> = r.problems.iter().map(|p| format!("{}: {}", p.kind.label(), p.message)).collect();
                 lines.extend(r.notes.iter().map(|n| format!("note: {n}")));
-                let msg = format!("{} problem(s){}{}", r.problems.len(), if lines.is_empty() { "" } else { "
-" }, lines.join("
-"));
+                let msg = format!(
+                    "{} problem(s){}{}",
+                    r.problems.len(),
+                    if lines.is_empty() {
+                        ""
+                    } else {
+                        "
+"
+                    },
+                    lines.join(
+                        "
+"
+                    )
+                );
                 match a.first().and_then(|v| v.parse::<usize>().ok()) {
                     Some(n) if n != r.problems.len() => fail(msg),
                     _ => ok(msg),
@@ -108,7 +122,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_snap",
         "tile_snap <path | #elem | selected | all> [freeform]",
-        "put landscape instances (with `freeform`: every instance) on the terrain; `all` is every instance of the tile",
+        "drop instances onto the terrain: the landscape ones (freeform: every one) of a layer or element, the selection, or the whole tile (all)",
         |e, a| {
             let sel = selected(e);
             let Some(d) = document(e).filter(|_| !a.is_empty()) else {
@@ -436,7 +450,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             };
 
             let (Some(row), true) = (rest.first(), rest.len() >= 2) else { return fail("usage: tile_edit <element> [piece <n>] <row> <value...>") };
-            let Some(d) = document(e) else { return fail("no tile is open") };
+            let Some(d) = document(e) else { return no_tile() };
             let mut rows = DumpInspector { edit: Some((row.clone(), rest[1..].join(" "))), ..Default::default() };
             let src = wce_scene::render_scene::SourceRef { doc: d.id(), item };
             d.inspect(src, &mut rows);

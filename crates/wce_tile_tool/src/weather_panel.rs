@@ -28,6 +28,7 @@ use wce_tile_editor::tile_document::TileDocument;
 use wce_vfs::normalize;
 
 use crate::settings::{SETTINGS_ID, TileSettings, TileWeather};
+use crate::styled;
 
 /// The game's variation database in the packs (what the Weather tool's picker reads too).
 const PACKS_DB: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
@@ -57,7 +58,7 @@ pub const FILTERS: [(&str, &str, &str); 8] = [
         "snow attrition",
         "snow_attrition",
         "Whether the battle is where the campaign has snow attrition: on picks among the snow weathers (snowfall in any season, dry \
-         winter days), off among the others. (What sets it in the game is not traced; the files say so much.)",
+         winter days), off among the others.",
     ),
 ];
 
@@ -72,6 +73,15 @@ const AUTO_PHASE_S: f64 = 30.0;
 
 /// The filters fixed for a tile: (category, the value it always has).
 const FIXED_FILTERS: [(&str, &str); 1] = [("battle_types", "land")];
+
+/// A filter's value's short name (no key after it), for a segmented choice.
+fn short_value_name<'a>(category: &str, value: &'a str) -> &'a str {
+    match (category, value) {
+        ("snow_attrition", "snow_attrition_on") => "on",
+        ("snow_attrition", "snow_attrition_off") => "off",
+        _ => value,
+    }
+}
 
 /// A filter's value as the panel shows it.
 fn value_name(category: &str, value: &str) -> String {
@@ -94,6 +104,21 @@ fn value_name(category: &str, value: &str) -> String {
         _ => return value.to_owned(),
     };
     format!("{named} ({value})")
+}
+
+/// A label or a heading with its first letter upper case (the filters' and chips' names are lower case for running text).
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |f| f.to_uppercase().chain(c).collect())
+}
+
+/// What "any" of a popup filter gives.
+fn any_tip(category: &str) -> &'static str {
+    match category {
+        "map" => "Any: the files of every campaign.",
+        "snow_attrition" => "Any: the files with snow attrition on and off.",
+        _ => "Any: the files of every value.",
+    }
 }
 
 /// The weather's own chips over the viewport (after the climate and season ones): icon, category, what it is.
@@ -495,17 +520,13 @@ impl WeatherUi {
         // The light: the chosen file, followed live while the Weather tool edits it.
         let live = e.weather_preview_document().and_then(|id| e.docs.find(id)).map(|d| d.modified());
         let lit_by = e.weather_preview().map_or_else(|| "the default light".to_owned(), str::to_owned);
-        gui::text_disabled("lit by");
+        gui::text_disabled("Lit by");
         gui::same_line();
         gui::text(&lit_by);
         if e.weather_preview().is_some() {
             gui::same_line();
-            if gui::small_button(&format!("{}##noweather", icons::X)) {
+            if styled::icon_button(icons::X, "noweather", "Back to the default light.") {
                 self.apply(e, "");
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Back to the default light");
             }
 
             match live {
@@ -524,13 +545,23 @@ impl WeatherUi {
         for (label, category, tip) in FILTERS.into_iter().filter(|f| POPUP_FILTERS.contains(&f.1)) {
             let value = self.choice.query.get(category).cloned().unwrap_or_default();
             let vals = env.category(category).map(|m| m.values().clone()).unwrap_or_default();
-            gui::set_next_item_width(260.0);
-            let set_elsewhere = LOOK_FILTERS.contains(&category) || FIXED_FILTERS.iter().any(|(c, _)| *c == category);
-            gui::begin_disabled(set_elsewhere);
-            let shown = if value.is_empty() { "(any)".to_owned() } else { value_name(category, &value) };
-            let open = gui::begin_combo(label, &shown);
-            if open {
-                if gui::selectable("(any)", value.is_empty(), 0) {
+            let r = styled::row(&capitalised(label), &format!("{tip}\n{}", any_tip(category)));
+            if category == "snow_attrition" {
+                // A few short values: segmented, any first.
+                let names = vals.iter().map(|v| capitalised(short_value_name(category, v))).collect::<Vec<_>>();
+                let options = std::iter::once("Any").chain(names.iter().map(String::as_str)).collect::<Vec<_>>();
+                let current = if value.is_empty() { Some(0) } else { vals.iter().position(|v| *v == value).map(|i| i + 1) };
+                if let Some(k) = styled::segmented(category, &options, current, r.width) {
+                    filter_changed = Some((category, if k == 0 { String::new() } else { vals[k - 1].clone() }));
+                }
+
+                continue;
+            }
+
+            gui::set_next_item_width(r.width);
+            let shown = if value.is_empty() { "Any".to_owned() } else { value_name(category, &value) };
+            if gui::begin_combo(&format!("##{category}"), &shown) {
+                if gui::selectable("Any", value.is_empty(), 0) {
                     filter_changed = Some((category, String::new()));
                 }
 
@@ -541,11 +572,6 @@ impl WeatherUi {
                 }
 
                 gui::end_combo();
-            }
-
-            gui::end_disabled();
-            if gui::is_item_hovered_allow_disabled() {
-                gui::set_tooltip(&format!("{tip}\n(any): the files of every {label}."));
             }
         }
 
@@ -570,10 +596,16 @@ impl WeatherUi {
 
         let variations = files.iter().map(|(_, n)| n).sum::<usize>();
         gui::text_disabled(&format!(
-            "{} files{} ({variations} variations); the game picks a variation at random. Click a file to light the tile with it.",
+            "{} files{} ({variations} variations)",
             files.len(),
             if self.search.trim().is_empty() { "" } else { " found" },
         ));
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "The game picks a variation at random. Click a file: light the tile with it; right click: open it in the Weather tool.",
+            );
+        }
+
         gui::begin_child("envlist", gui::v2(560.0, 260.0), gui::CHILD_BORDERS, 0);
         let chosen = e.weather_preview().map(str::to_owned);
         let mut pick = None;
@@ -593,7 +625,7 @@ impl WeatherUi {
             }
 
             if e.can_open(file) && gui::begin_popup_context_item("##ctx") {
-                if gui::menu_item("Open in its tool", None, false, true) {
+                if gui::menu_item("Open in the Weather tool", None, false, true) {
                     open = Some(file.clone());
                 }
 
@@ -649,7 +681,8 @@ impl WeatherUi {
     fn look_chip(&self, icon: &str, category: &str, current: &str, items: &[(String, String)]) -> Option<String> {
         let name = items.iter().find(|(v, _)| v.eq_ignore_ascii_case(current)).map_or(current, |(_, n)| n.as_str());
         let tip = format!(
-            "{category}: {name}\nThe tile's {category}: the ground's textures, its trees and grass, and the weather files the game picks.\nClick: change it"
+            "{}: {name}\nThe tile's {category}: the ground's textures, its trees and grass, and the weather files the game picks.\nClick: change it.",
+            capitalised(category)
         );
         if chip(false, icon, &format!("button{category}"), &tip) {
             gui::open_popup(&format!("chip{category}"));
@@ -661,7 +694,7 @@ impl WeatherUi {
         }
 
         let mut picked = None;
-        gui::text_disabled(category);
+        gui::text_disabled(&capitalised(category));
         for (value, name) in items {
             let weather = self.env.is_none() || self.value_of(category, value).is_some_and(|v| self.passes(category, &v));
             let label = if weather { name.clone() } else { format!("{name}  (no weather)") };
@@ -717,15 +750,15 @@ impl WeatherUi {
             let value = self.choice.query.get(category).cloned().unwrap_or_default();
             let values = env.category(category).map(|m| m.values().clone()).unwrap_or_default();
             // Icon only (lit while it filters); the value in the tooltip.
-            let tip = format!("{label}: {}", if value.is_empty() { "any" } else { &value });
+            let tip = format!("{}: {}", capitalised(label), if value.is_empty() { "any" } else { &value });
             if chip(!value.is_empty(), icon, &format!("button{category}"), &tip) {
                 gui::open_popup(&format!("chip{category}"));
             }
 
             gui::same_line_touching();
             if begin_chip_popup(&format!("chip{category}")) {
-                gui::text_disabled(label);
-                if gui::selectable("any", value.is_empty(), 0) {
+                gui::text_disabled(&capitalised(label));
+                if gui::selectable("Any", value.is_empty(), 0) {
                     changed = Some((category, String::new()));
                 }
 
@@ -760,8 +793,8 @@ impl WeatherUi {
             value_name(cc, &value)
         };
         let tip = format!(
-            "climate change: {shown}\nThe campaign's climate change phase (cc0 at its start; Attila's darkening world raises it with the turns, \
-             or with the leading player's imperium). Click: pick one, or auto"
+            "Climate change: {shown}\nThe campaign's climate change phase (cc0 at its start; Attila's darkening world raises it with the turns, \
+             or with the leading player's imperium). Click: pick one, or auto."
         );
         if chip(auto || !value.is_empty(), icons::CLOUD_FOG, "buttoncc", &tip) {
             gui::open_popup("chipcc");
@@ -770,8 +803,8 @@ impl WeatherUi {
         gui::same_line_touching();
         let mut cc_auto = None;
         if begin_chip_popup("chipcc") {
-            gui::text_disabled("climate change");
-            if gui::selectable("any", value.is_empty() && !auto, 0) {
+            gui::text_disabled("Climate change");
+            if gui::selectable("Any", value.is_empty() && !auto, 0) {
                 changed = Some((cc, String::new()));
                 cc_auto = Some(false);
             }
@@ -792,7 +825,7 @@ impl WeatherUi {
             }
 
             gui::separator();
-            if gui::selectable(&format!("auto: each phase in turn, {AUTO_PHASE_S:.0} s each"), auto, 0) {
+            if gui::selectable(&format!("Auto: each phase in turn, {AUTO_PHASE_S:.0} s each"), auto, 0) {
                 cc_auto = Some(true);
             }
 
@@ -807,7 +840,7 @@ impl WeatherUi {
 
         let file = e.weather_preview().map(str::to_owned);
         let tip = format!(
-            "Lit by {}\nClick: the files the filters let through (search, campaign, snow attrition); a click lights the tile with one",
+            "Lit by {}\nClick: the files the filters let through (search, campaign, snow attrition); a click lights the tile with one.",
             file.as_deref().unwrap_or("the default light")
         );
         if chip(false, icons::CLOUD_SUN, "weatherfile", &tip) {
@@ -825,7 +858,7 @@ impl WeatherUi {
                 false,
                 icons::PENCIL,
                 "editweather",
-                "Edit it in the Weather tool: the tile follows the edits; Save writes the file into the project, which every tile reads from then on",
+                "Edit it in the Weather tool: the tile follows the edits; Save writes the file into the project, which every tile reads from then on.",
             ) {
                 self.edit(e, &f);
             }

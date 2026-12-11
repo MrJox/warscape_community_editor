@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons};
 use wce_foundation::log;
 use wce_map_view::{MapView, Rings};
 use wce_scene::render_scene::DocumentId;
@@ -21,6 +21,8 @@ use wce_tile_editor::terrain_bake::TerrainLook;
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProvider, cache};
 use wce_vfs::files::Files;
+
+use crate::{styled, units};
 
 pub use wce_map_view::maps::{GAME_FAR_PLANE, GAME_FILES, GAME_MAP, PacksTree, game_map_folder, game_maps, load_map, location_names};
 
@@ -542,7 +544,7 @@ impl ContextUi {
     fn draw_section(&mut self, e: &mut Editor, id: DocumentId) {
         let Some(d) = e.docs.find_as::<TileDocument>(id) else { return };
         let Some(raw) = self.raw_of(d) else {
-            gui::text_disabled("the tile is not in an assembly kit (no neighbours to open)");
+            gui::text_disabled("The tile is not in an Assembly Kit (no neighbours to open)");
             return;
         };
 
@@ -551,20 +553,22 @@ impl ContextUi {
         self.bake_ground = e.game().key != wce_vfs::GameProfile::ROME_2.key;
         self.refresh_maps(&raw, files.as_deref());
         let mut changed = false;
-        if gui::checkbox("show the tiles around it", &mut self.shown) {
+        let full = gui::content_region_avail().x;
+        if styled::toggle_chip(
+            "ctx_shown",
+            "Show the tiles around",
+            self.shown,
+            full,
+            "Shows the tile among its neighbours in the map below.",
+        ) {
+            self.shown = !self.shown;
             if self.shown { changed = true } else { self.clear(e) }
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Shows the tile among its neighbours in the battle map chosen below.");
-        }
-
         let names: Vec<&str> = self.maps.iter().map(String::as_str).collect();
-        let map_picked = gui::combo("map", &mut self.map, &names);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The battle map to read the neighbours from: the game's campaign battle map or one of the kit's.");
-        }
-
+        let r = styled::row("Map", "The battle map to read the neighbours from: the game's campaign battle map or one of the kit's.");
+        gui::set_next_item_width(r.width);
+        let map_picked = gui::combo("##map", &mut self.map, &names);
         if map_picked || (self.shown && self.loaded.is_none() && self.rx.is_none() && !names.is_empty()) {
             self.loaded = None;
             self.start_map(&raw, files.clone());
@@ -578,7 +582,7 @@ impl ContextUi {
                 let p = &map.placements[i];
                 let at = location_names(locations.as_ref(), p.x, p.y);
                 format!(
-                    "cell ({}, {}), {} deg{}",
+                    "Cell ({}, {}), {}°{}",
                     p.x,
                     p.y,
                     match p.rotation {
@@ -591,21 +595,30 @@ impl ContextUi {
                 )
             };
 
-            let preview =
-                if self.choice < self.placements.len() { label(self.placements[self.choice]) } else { "a cell of my choice".to_owned() };
+            const OTHER: &str = "Another cell…";
+            let preview = if self.choice < self.placements.len() { label(self.placements[self.choice]) } else { OTHER.to_owned() };
+            let mut tip = "Where in the map the tile goes: one of its placements there, or another cell.".to_owned();
             if self.placements.is_empty() {
-                gui::text_wrapped(&match &self.placed_variation {
+                let why = match &self.placed_variation {
                     Some(v) => format!(
-                        "{}\\{} is not placed in this map: shown where its variation {v} is (or put it at another cell).",
+                        "{}\\{} is not placed in this map: it is shown where its variation {v} is, or at another cell.",
                         info.location, info.variation
                     ),
                     None => format!("{}\\{} is not placed in this map: put it at a cell.", info.location, info.variation),
-                });
+                };
+                gui::text_disabled("Not placed in this map");
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(&why);
+                }
+
+                tip = format!("{tip}\n{why}");
             }
 
-            if gui::begin_combo("placement", &preview) {
+            let r = styled::row("Placement", &tip);
+            gui::set_next_item_width(r.width);
+            if gui::begin_combo("##placement", &preview) {
                 for k in 0..=self.placements.len() {
-                    let text = if k < self.placements.len() { label(self.placements[k]) } else { "a cell of my choice".to_owned() };
+                    let text = if k < self.placements.len() { label(self.placements[k]) } else { OTHER.to_owned() };
                     if gui::selectable(&format!("{text}##{k}"), k == self.choice, 0) && k != self.choice {
                         self.choice = k;
                         changed = true;
@@ -615,49 +628,38 @@ impl ContextUi {
                 gui::end_combo();
             }
 
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Where in the map the tile goes: one of its placements there, or a cell you enter.");
-            }
-
             if self.choice >= self.placements.len() {
-                changed |= gui::input_int("cell x", &mut self.manual[0]);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("The map column (cell x) the tile is placed at.");
-                }
+                let r = styled::row("Cell", "The map column (x) and row (y) the tile is placed at.");
+                let half = (r.width - gui::item_spacing().x) * 0.5;
+                gui::set_next_item_width(half);
+                changed |= gui::input_int("##cellx", &mut self.manual[0]);
+                gui::same_line();
+                gui::set_next_item_width(half);
+                changed |= gui::input_int("##celly", &mut self.manual[1]);
 
-                changed |= gui::input_int("cell y", &mut self.manual[1]);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("The map row (cell y) the tile is placed at.");
-                }
-
-                changed |= gui::combo("rotation", &mut self.manual[2], &["0", "90", "180", "270"]);
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("The tile's turn in the map, in degrees.");
+                let r = styled::row("Rotation", "The tile's turn in the map.");
+                let current = self.manual[2].clamp(0, 3) as usize;
+                if let Some(k) = styled::segmented("ctx_rotation", &["0°", "90°", "180°", "270°"], Some(current), r.width)
+                    && k != current
+                {
+                    self.manual[2] = k as i32;
+                    changed = true;
                 }
             }
         }
 
         // The rings change the streamer's levels; the rest builds a new one.
-        let mut rings = gui::slider_int("full detail (cells)", &mut self.near, 1, 64);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Cells around the focus whose tiles are drawn with everything on them.");
-        }
-
-        rings |= gui::slider_int("buildings (cells)", &mut self.mid, 1, 128);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Cells around the focus whose tiles show their buildings.");
-        }
-
-        rings |= gui::slider_int("tile ground (cells)", &mut self.ground, 1, 1024);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Cells around the focus whose tiles show their own coarse ground.");
-        }
-
-        rings |= gui::slider_int("LF ground (cells)", &mut self.far, 1, 1024);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Cells around the focus covered by the map's LF ground; at least what the camera sees.");
-        }
-
+        gui::separator_text("Detail rings (cells)");
+        let ring = |label: &str, tip: &str, v: &mut i32, hi: i32| {
+            let r = styled::row(label, tip);
+            gui::set_next_item_width(r.width);
+            gui::slider_int(&format!("##{label}"), v, 1, hi)
+        };
+        let mut rings = ring("Full detail", "Cells around the focus whose tiles are drawn with everything on them.", &mut self.near, 64);
+        rings |= ring("Buildings", "Cells around the focus whose tiles show their buildings.", &mut self.mid, 128);
+        rings |= ring("Tile ground", "Cells around the focus whose tiles show their own coarse ground.", &mut self.ground, 1024);
+        rings |=
+            ring("LF ground", "Cells around the focus covered by the map's LF ground; at least what the camera sees.", &mut self.far, 1024);
         if rings {
             let r = self.rings();
             self.view.set_rings(&r);
@@ -667,31 +669,53 @@ impl ContextUi {
             gui::text_disabled(&format!("LF ground to the camera's view: {} cells", self.view.far_view()));
         }
 
-        // How far the camera sees while the context shows (the far ring follows it); the whole map at most.
+        gui::separator_text("View");
+
+        // How far the camera sees while the context shows (the far ring follows it); the whole map at most. Kept in scene units,
+        // shown in the game's metres.
         let whole =
             self.loaded.as_ref().map_or(GAME_FAR_PLANE * 4.0, |(_, m, _)| (m.width.max(m.height) as f32 * CELL as f32).max(GAME_FAR_PLANE));
-        gui::slider_float("view distance", &mut self.view_distance, GAME_FAR_PLANE, whole, "%.0f");
-        if gui::is_item_hovered() {
-            gui::set_tooltip("How far the camera sees while the context shows; the game's battle camera sees 13 000.");
+        let u = units::unit(e);
+        let r = styled::row("View distance", "How far the camera sees while the context shows.");
+        gui::set_next_item_width((r.width - gui::frame_height() - gui::item_spacing().x).max(40.0));
+        let mut m = self.view_distance * u;
+        if gui::slider_float("##view_distance", &mut m, GAME_FAR_PLANE * u, whole * u, "%.0f m") {
+            self.view_distance = m / u;
         }
 
-        gui::checkbox("overview map", &mut self.minimap);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Shows a small map of the battle map over the viewport, the tile's placement marked.");
+        gui::same_line();
+        if gui::reset_button("view_distance", self.view_distance == GAME_FAR_PLANE, "Back to the game's battle camera's view distance.") {
+            self.view_distance = GAME_FAR_PLANE;
         }
 
         if self.view_distance > GAME_FAR_PLANE * 2.0 {
-            gui::text_disabled("far views draw many chunks: slower frames");
+            gui::text_disabled("Far views draw many chunks: slower frames");
         }
 
-        changed |= gui::checkbox("their trees", &mut self.trees);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Draws the neighbours' trees too.");
+        let full = gui::content_region_avail().x;
+        if styled::toggle_chip(
+            "ctx_minimap",
+            "Overview map",
+            self.minimap,
+            full,
+            "Shows a small map of the battle map over the viewport, the tile's placement marked.",
+        ) {
+            self.minimap = !self.minimap;
         }
 
-        gui::checkbox("follow the camera", &mut self.follow);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The rings stream around the camera; off: they stay around the tile.");
+        if styled::toggle_chip("ctx_trees", "Their trees", self.trees, full, "Draws the neighbours' trees too.") {
+            self.trees = !self.trees;
+            changed = true;
+        }
+
+        if styled::toggle_chip(
+            "ctx_follow",
+            "Follow the camera",
+            self.follow,
+            full,
+            "The rings stream around the camera; off: they stay around the tile.",
+        ) {
+            self.follow = !self.follow;
         }
 
         // The tiles around are drawn in the climates the map gives them; the open tile in the one its panel has.
@@ -703,38 +727,43 @@ impl ContextUi {
         if let (Some(climate), Some(d)) = (map_climate, e.docs.find_as_mut::<TileDocument>(id)) {
             let look = d.tile().terrain_look().clone();
             if look.climate.eq_ignore_ascii_case(&climate) {
-                gui::text_disabled(&format!("the map's climate here: {climate}"));
+                gui::text_disabled(&format!("The map's climate here: {climate}"));
             } else {
-                gui::text_disabled(&format!("the map's climate here: {climate} (the tile: {})", look.climate));
-                gui::same_line();
-                if gui::small_button("use it") {
+                gui::text_disabled(&format!("The map's climate here: {climate} (the tile: {})", look.climate));
+                if styled::wide_button(
+                    &format!("{}  Use the map's climate", icons::CLOUD_SUN),
+                    gui::content_region_avail().x,
+                    true,
+                    "Gives the tile's ground the map's climate at this placement.",
+                ) {
                     d.tile_mut().set_terrain_look(&mut e.scene, TerrainLook { climate, ..look });
                     changed = true;
-                }
-
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("Gives the tile's ground the map's climate at this placement.");
                 }
             }
         }
 
         // The season's snow where the map has it (winter on the campaign map): the ground, buildings, decals and trees of those cells.
-        gui::checkbox("snow where the map says", &mut self.snow_on);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Covers the cells the map's snow map marks for the tile's season with snow.");
-        }
-
+        let (r, _) = styled::toggle_row(
+            "ctx_snow",
+            "Snow",
+            &mut self.snow_on,
+            "Covers the cells the map's snow map marks for the tile's season with snow; the value is how thick it lies.",
+        );
         if self.snow_on {
-            gui::slider_float("snow amount", &mut self.snow_amount, 0.05, 1.0, "%.2f");
+            gui::set_next_item_width(r.width);
+            gui::slider_float("##snow_amount", &mut self.snow_amount, 0.05, 1.0, "%.2f");
             if gui::is_item_hovered() {
                 gui::set_tooltip("How thick the snow lies on those cells.");
             }
+
             let season = e.docs.find_as::<TileDocument>(id).map(|d| d.tile().terrain_look().season.clone()).unwrap_or_default();
             match self.view.snowy_cells(&season) {
-                Some(0) => gui::text_disabled("no snow on the map this season"),
+                Some(0) => gui::text_disabled("No snow on the map this season"),
                 Some(n) => gui::text_disabled(&format!("{n} snowy cells this season")),
                 None => {}
             }
+        } else {
+            gui::text_disabled("Off");
         }
 
         if changed && self.loaded.is_some() {

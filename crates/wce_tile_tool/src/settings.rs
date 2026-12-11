@@ -127,7 +127,7 @@ pub struct TileSettings {
     pub launch: LaunchSettings,
     pub launch_army: LaunchArmy,
 
-    /// The mod pack "Save to mod pack" wrote last, by game key.
+    /// The mod pack Export > To mod pack wrote last, by game key.
     pub mod_packs: BTreeMap<String, String>,
 
     /// Tile > Export > To mod pack's dialog, by the tile's folder (`pack_export.rs`).

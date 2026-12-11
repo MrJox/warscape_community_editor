@@ -12,6 +12,7 @@ use wce_editor::{gui, icons};
 use wce_formats::tile_entry::TileEntry;
 use wce_tile::tile_sets::{TileSetInfo, add, free_colour, read, settings_file};
 
+use crate::styled;
 use crate::tool::TileTool;
 
 /// A tile of the list: where its entry is, its location, whether it is the projects'.
@@ -132,21 +133,32 @@ impl TileTool {
         gui::set_next_window_size(gui::v2(520.0, 560.0), gui::COND_FIRST_USE_EVER);
         let mut open = true;
         if gui::begin("Tile database", Some(&mut open), gui::WINDOW_NO_DOCKING) {
-            if e.game().features.kit_tiles {
-                gui::text_wrapped(
-                    "The battle tile sets of the Assembly Kit and of the projects, with their tiles (a click opens one). A new set goes into the projects' tile database; Save for Assembly Kit takes it into the kit's when a tile there uses it. Tile > Save tile as... puts a tile into a set.",
-                );
+            let (line, tip) = if e.game().features.kit_tiles {
+                (
+                    "The battle tile sets of the Assembly Kit and of the projects; a click opens a tile.".to_owned(),
+                    "A new set goes into the projects' tile database; Save for Assembly Kit takes it into the kit's when a tile there \
+                     uses it. File > Save tile as... puts a tile into a set.",
+                )
             } else {
-                gui::text_wrapped(&format!(
-                    "The battle tile sets of {}'s packs and of the projects, with their tiles (a click opens one; a tile of the packs is extracted into the projects). A new set goes into the projects' tile database. Tile > Save tile as... puts a tile into a set.",
-                    e.game().display_name
-                ));
-            }
-            gui::separator();
-            gui::set_next_item_width(160.0);
-            gui::input_text("##newset", Some("new set's name"), &mut ui.new_name, 64, 0);
+                (
+                    format!("The battle tile sets of {}'s packs and of the projects; a click opens a tile.", e.game().display_name),
+                    "A tile of the packs is extracted into the projects when opened. A new set goes into the projects' tile database; \
+                     File > Save tile as... puts a tile into a set.",
+                )
+            };
+            gui::text_disabled(&line);
             if gui::is_item_hovered() {
-                gui::set_tooltip("The name of a new tile set; one no other set has.");
+                gui::set_tooltip(tip);
+            }
+
+            gui::separator();
+            let r = styled::row("New tile set", "A new tile set in the projects' tile database: a name and a colour no other set has.");
+            let add_label = format!("{}  Add##newset", icons::PLUS);
+            let tail = gui::frame_height() + gui::button_width(&add_label) + gui::item_spacing().x * 2.0;
+            gui::set_next_item_width((r.width - tail).max(60.0));
+            gui::input_text("##newset", Some("name"), &mut ui.new_name, 64, 0);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The new set's name; one no other set has.");
             }
 
             gui::same_line();
@@ -157,12 +169,13 @@ impl TileTool {
 
             if gui::is_item_hovered() {
                 gui::set_tooltip(
-                    "Its colour in the battle maps' pictures (a map paints a cell with a set's colour to ask for a tile of it): one no other set has. Left alone, one is picked.",
+                    "Its colour in the battle maps' pictures, which ask for a tile of a set by its colour; one no other set has. Left \
+                     alone, one is picked.",
                 );
             }
 
             gui::same_line();
-            let add_set = gui::small_button(&format!("{}  New tile set", icons::PLUS));
+            let add_set = gui::button(&add_label);
             if gui::is_item_hovered() {
                 gui::set_tooltip("Adds the set, with that name and colour, to the projects' tile database.");
             }
@@ -198,15 +211,22 @@ impl TileTool {
                 for (s, ours) in &ui.sets {
                     let tiles = ui.tiles.get(&s.name).cloned().unwrap_or_default();
                     let hit = |t: &DbTile| t.location.to_lowercase().contains(&f);
-                    if !f.is_empty() && !s.name.contains(&f) && !tiles.iter().any(hit) {
+                    let set_hit = s.name.to_lowercase().contains(&f);
+                    if !f.is_empty() && !set_hit && !tiles.iter().any(hit) {
                         continue;
                     }
 
                     let col = s.colour.map(|v| (v / 255.0) as f32);
                     gui::color_swatch(&format!("##sw{}", s.name), [col[0], col[1], col[2], 1.0], gui::v2(12.0, 12.0));
                     gui::same_line();
-                    let label = format!("{}  ({} tile(s)){}###set{}", s.name, tiles.len(), if *ours { "  [projects]" } else { "" }, s.name);
-                    if gui::tree_node(&label) {
+                    let mark = if *ours { format!("  {}", icons::FOLDER) } else { String::new() };
+                    let label = format!("{}  ({} tile(s)){mark}###set{}", s.name, tiles.len(), s.name);
+                    let expanded = gui::tree_node(&label);
+                    if *ours && gui::is_item_hovered() {
+                        gui::set_tooltip("In the projects' tile database.");
+                    }
+
+                    if expanded {
                         if !s.link_as_set.is_empty() || !s.linking_tile.is_empty() {
                             gui::text_disabled(&format!(
                                 "links as {}; linking tile {}",
@@ -215,14 +235,14 @@ impl TileTool {
                             ));
                         }
 
-                        for t in tiles.iter().filter(|t| f.is_empty() || s.name.contains(&f) || hit(t)) {
+                        for t in tiles.iter().filter(|t| f.is_empty() || set_hit || hit(t)) {
                             let name = t.location.rsplit(['\\', '/']).next().unwrap_or_default();
                             if gui::selectable(
                                 &format!(
                                     "{name}  {} x {}{}##{}",
                                     t.size.0,
                                     t.size.1,
-                                    if t.ours { "  [projects]" } else { "" },
+                                    if t.ours { format!("  {}", icons::FOLDER) } else { String::new() },
                                     t.entry.display()
                                 ),
                                 false,
@@ -232,10 +252,10 @@ impl TileTool {
                             }
 
                             if gui::is_item_hovered() {
-                                gui::set_tooltip(if t.packs_folder.is_some() {
-                                    "Size in cells. A click extracts the tile into the projects folder and opens it."
-                                } else {
-                                    "Size in cells. A click opens the tile."
+                                gui::set_tooltip(match (t.packs_folder.is_some(), t.ours) {
+                                    (true, _) => "Size in cells. A click extracts the tile into the projects folder and opens it.",
+                                    (false, true) => "Size in cells. In the projects folder; a click opens the tile.",
+                                    (false, false) => "Size in cells. A click opens the tile.",
                                 });
                             }
                         }

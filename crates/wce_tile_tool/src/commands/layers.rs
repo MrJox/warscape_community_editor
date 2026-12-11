@@ -11,9 +11,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         "the eye (OIF_VISIBLE) or the cursor arrow (OIF_ACTIVE, selectable) of a layer or instance",
         |e, a| {
             let sel = selected(e);
-            let Some(d) = document(e).filter(|_| a.len() >= 3) else {
-                return fail("usage: tile_flag <layer path | #elem | selected> visible|active on|off");
-            };
+            let usage = "usage: tile_flag <layer path | #elem | selected> visible|active on|off";
+            let (Some(d), Some(on)) = (document(e).filter(|_| a.len() >= 3), a.get(2).and_then(|v| on_off(v))) else { return fail(usage) };
             let el = element_arg(d, &a[0], primary_of(&sel, d));
             let Some(el) = el.filter(|&el| el < d.tile().tscene().doc().elements().len()) else {
                 return fail(format!("no such layer or element '{}'", a[0]));
@@ -25,7 +24,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             };
 
             let targets = if a[0] == "selected" { sel } else { vec![el] };
-            if d.set_flags(&targets, flag, a[2] == "on") { ok("") } else { ok(format!("already {}", a[2])) }
+            if d.set_flags(&targets, flag, on) { ok("") } else { ok(format!("already {}", a[2])) }
         },
     );
 
@@ -74,11 +73,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("tile_group", "tile_group <new layer name>", "put the selected items into a new layer next to the first one", |e, a| {
-        let sel = selected(e);
-        let Some(d) = document(e).filter(|_| !a.is_empty()) else { return fail("usage: tile_group <new layer name>") };
-        d.group_items(&sel, &a[0]).map_or_else(fail, |_| ok(""))
-    });
+    c.add(
+        "tile_group",
+        "tile_group <new layer name>",
+        "Group into a new layer: the selected items into a new layer next to the first one",
+        |e, a| {
+            let sel = selected(e);
+            let Some(d) = document(e).filter(|_| !a.is_empty()) else { return fail("usage: tile_group <new layer name>") };
+            d.group_items(&sel, &a[0]).map_or_else(fail, |_| ok(""))
+        },
+    );
 
     // ---- a combined project's variations (docs/plans/tile_variations.md): lists are comma or space separated.
     let list =
@@ -107,16 +111,19 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    // Each variation comes from its project, else the kit, else the packs; all are checked before anything is written.
     c.add(
         "tile_combine",
         "tile_combine [--ref <variation>] [--align] <variation> <variation>...",
-        "Tile > Variations > Combine: the open tile's variations named made one combined project in the projects (each from its project, else the kit, else the packs; checked before anything is written; the projects that went in moved to the backup), opened",
+        "Tile > Variations > Combine: make the named variations of the open tile one combined project, opened (the projects that went \
+         in moved to the backup)",
         move |e, a| {
             let align = a.iter().any(|x| x == "--align");
             let a = a.iter().filter(|x| *x != "--align").cloned().collect::<Vec<_>>();
             let at = a.iter().position(|x| x == "--ref");
             let reference = at.and_then(|i| a.get(i + 1)).cloned();
-            let names = a.iter().enumerate().filter(|(i, _)| at.is_none_or(|r| *i != r && *i != r + 1)).map(|(_, x)| x.clone()).collect::<Vec<_>>();
+            let names =
+                a.iter().enumerate().filter(|(i, _)| at.is_none_or(|r| *i != r && *i != r + 1)).map(|(_, x)| x.clone()).collect::<Vec<_>>();
             let names = list(&names);
             with_tile(e, |t, e| t.combine_now(e, &names, reference.as_deref(), align).map_or_else(fail, ok))
         },
@@ -144,7 +151,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_separate",
         "tile_separate [--ask] <variation>",
-        "Tile > Variations > Separate: a variation of the open combined project made a project of its own again, the others left combined (the tile saved first, opened again); --ask: the menu's question instead",
+        "Tile > Variations > Separate: make a variation of the open combined project a project of its own again (the tile saved \
+         first); --ask: the menu's question instead",
         |e, a| {
             let ask = a.iter().any(|x| x == "--ask");
             let a = a.iter().filter(|x| *x != "--ask").cloned().collect::<Vec<_>>();
@@ -176,7 +184,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_variation_tidy",
         "tile_variation_tidy",
-        "Tidy: folders of every or no variation taken away, same ones joined; no variation changes",
+        "Tile > Variations > Tidy: take away folders of every or no variation, join same ones; no variation changes",
         |e, _| {
             let Some(d) = document(e) else { return no_tile() };
             d.tidy_variations().map_or_else(fail, |n| ok(format!("{n} edits")))
@@ -207,13 +215,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_instance_group",
         "tile_instance_group",
-        "group the selection into an instance group in the working layer (Ctrl+G)",
+        "Group: the selection into an instance group in the working layer (default Ctrl+G)",
         |e, _| with_tile(e, |t, e| t.group_selection(e).map_or_else(fail, ok)),
     );
 
-    c.add("tile_ungroup", "tile_ungroup", "take the selected instance groups apart into the working layer (Ctrl+U)", |e, _| {
-        with_tile(e, |t, e| t.ungroup_selection(e).map_or_else(fail, ok))
-    });
+    c.add(
+        "tile_ungroup",
+        "tile_ungroup",
+        "Ungroup: take the selected instance groups apart into the working layer (default Ctrl+U)",
+        |e, _| with_tile(e, |t, e| t.ungroup_selection(e).map_or_else(fail, ok)),
+    );
 
     c.add("tile_delete", "tile_delete <layer path | #elem | selected>", "delete layers / instances (with everything below)", |e, a| {
         let sel = selected(e);
@@ -372,11 +383,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "assert_layer",
-        "assert_layer <layer path> <children n | exists 0|1 | export Type | name N>",
-        "test: facts of a layer (children n | exists 0|1 | export Type | child <index> <name>)",
+        "assert_layer <layer path> <children n | exists 0|1 | export Type | child <index> <name>>",
+        "test: facts of a layer (child: the direct child at an index, from 0, has the name)",
         |e, a| {
             let sel = selected(e);
-            let usage = "usage: assert_layer <layer path> <children n | exists 0|1 | export Type>";
+            let usage = "usage: assert_layer <layer path> <children n | exists 0|1 | export Type | child <index> <name>>";
             let Some(d) = document(e).filter(|_| a.len() >= 2) else { return fail(usage) };
             let el = element_arg(d, &a[0], primary_of(&sel, d));
             if a[1] == "exists" {

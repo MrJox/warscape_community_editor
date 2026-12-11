@@ -13,6 +13,9 @@ use wce_tile_editor::tile_document::TileDocument;
 
 use crate::tool::{Profile, TileTool, document_id};
 
+/// The progress bar's width in the tool's progress windows (opening a tile, To mod pack, Launch in game), pixels.
+pub(crate) const PROGRESS_WIDTH: f32 = 480.0;
+
 /// An open waiting for the window to be on screen.
 type Action = Box<dyn FnOnce(&mut TileTool, &mut Editor) -> String>;
 
@@ -318,7 +321,7 @@ impl TileTool {
                 Stage::Streaming => 1.0,
             };
             let shown = run.fraction + (next - run.fraction).max(0.0) * creep * 0.5;
-            gui::progress_bar(shown, 420.0, &format!("{:.0} s", run.started.elapsed().as_secs_f32()));
+            gui::progress_bar(shown, PROGRESS_WIDTH, &format!("{:.0} s", run.started.elapsed().as_secs_f32()));
         }
 
         gui::end_popup();

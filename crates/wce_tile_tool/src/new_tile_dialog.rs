@@ -2,9 +2,10 @@
 //! projects folder and opened.
 
 use wce_editor::editor::Editor;
-use wce_editor::{gui, theme};
+use wce_editor::{gui, icons, theme};
 use wce_tile::new_tile::{self, NewTile};
 
+use crate::styled;
 use crate::tool::TileTool;
 
 /// What the dialog holds while it is open.
@@ -60,6 +61,7 @@ impl TileTool {
 
     pub(crate) fn draw_new_tile_dialog(&mut self, e: &mut Editor) {
         const TITLE: &str = "New tile";
+        const WIDTH: f32 = 400.0;
         if std::mem::take(&mut self.new_tile_open) {
             gui::open_popup(TITLE);
         }
@@ -74,48 +76,38 @@ impl TileTool {
             return;
         };
 
-        gui::text_wrapped(
-            "A battle tile in the projects folder (tile set assembly_kit, variation battlefield), flat at the terrain height.",
-        );
-        gui::set_next_item_width(320.0);
+        gui::dummy(gui::v2(WIDTH, 0.0));
+        gui::text_disabled("A flat battle tile in the projects folder (tile set assembly_kit, variation battlefield).");
+        let r = styled::row("Name", "The tile's name, also its folder and entry name (lower case). Enter creates the tile.");
+        gui::set_next_item_width(r.width);
         if gui::is_window_appearing() {
             gui::set_keyboard_focus_here(0);
         }
 
-        let mut create = gui::input_text("Name", Some("no spaces"), &mut d.name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The tile's name, also its folder and entry name (lower case). Enter creates the tile.");
-        }
-        let sizes = (new_tile::MIN_CELLS..=new_tile::MAX_CELLS).map(|n| n.to_string()).collect::<Vec<_>>();
-        let sizes = sizes.iter().map(String::as_str).collect::<Vec<_>>();
+        let mut create = gui::input_text("##new_tile_name", Some("no spaces"), &mut d.name, 128, gui::INPUT_ENTER_RETURNS_TRUE);
         let mut size_changed = false;
-        for (axis, label) in [(0, "Size X (cells)"), (1, "Size Y (cells)")] {
-            let mut i = d.cells[axis] - new_tile::MIN_CELLS as i32;
-            gui::set_next_item_width(120.0);
-            if gui::combo(label, &mut i, &sizes) {
-                d.cells[axis] = i + new_tile::MIN_CELLS as i32;
-                size_changed = true;
-            }
-
-            if gui::is_item_hovered() {
-                gui::set_tooltip("The tile's size along this side, in cells of 128 m.");
-            }
+        for (axis, label, id) in [(0, "Cells along X", "##new_tile_x"), (1, "Cells along Z", "##new_tile_z")] {
+            let r = styled::row(label, "The tile's size along this side, in cells of 256 m (1 to 64).");
+            gui::set_next_item_width(r.width);
+            let before = d.cells[axis];
+            gui::input_int(id, &mut d.cells[axis]);
+            d.cells[axis] = d.cells[axis].clamp(new_tile::MIN_CELLS as i32, new_tile::MAX_CELLS as i32);
+            size_changed |= d.cells[axis] != before;
         }
 
-        gui::set_next_item_width(120.0);
-        gui::drag_float("Terrain height", &mut d.height, 0.5, -10_000.0, 10_000.0, "%.2f");
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The height of the flat new terrain, in metres.");
-        }
+        let r = styled::row("Terrain height", "The height of the flat new terrain, in metres.");
+        gui::set_next_item_width(r.width);
+        // The entry's min_height: the game's metres already (the scene's units are half of them), as the editor shows heights.
+        gui::drag_float("##new_tile_height", &mut d.height, 0.5, -10_000.0, 10_000.0, "%.2f m");
         let names = new_tile::DENSITIES.map(|n| n.to_string());
         let names = names.iter().map(String::as_str).collect::<Vec<_>>();
-        gui::set_next_item_width(120.0);
-        if gui::combo("Terrain density", &mut d.density, &names) {
+        let r = styled::row(
+            "Terrain density",
+            "Height map pixels per cell. As in TEd, a tile over 16 cells on a side gets 32 unless one is chosen here.",
+        );
+        gui::set_next_item_width(r.width);
+        if gui::combo("##new_tile_density", &mut d.density, &names) {
             d.density_chosen = true;
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Height map pixels per cell. As in TEd, a tile over 16 cells on a side gets 32 unless one was chosen here.");
         }
 
         // As TEd's: a large tile gets the low density, unless one was chosen.
@@ -134,14 +126,15 @@ impl TileTool {
             size_text(t.blend_map_bytes())
         ));
         if !d.error.is_empty() {
-            gui::text_colored(theme::warning(), &d.error);
+            gui::text_colored(theme::error(), &d.error);
         }
 
         gui::separator();
-        create |= gui::button("Create");
+        create |= gui::button(&format!("{}  Create", icons::FILE_PLUS));
         if gui::is_item_hovered() {
             gui::set_tooltip("Writes the tile and its entry to the projects folder and opens it.");
         }
+
         gui::same_line();
         let cancel = gui::button("Cancel") || gui::is_key_pressed(gui::KEY_ESCAPE, true);
         if create {

@@ -300,9 +300,9 @@ impl TileTool {
             return;
         }
 
-        let row = styled::row(
+        let row = styled::inspector_row(
             "Draw by",
-            "Click its points on the ground, or paint it: a left drag grows the area under the mouse or makes a new one, Ctrl + drag takes away",
+            "Click its points on the ground, or paint it: a left drag grows the area under the mouse or makes a new one, Ctrl + drag takes away.",
         );
         if let Some(i) = styled::segmented("area_draw", &["Click points", "Paint"], Some(usize::from(self.area_brush.paint)), row.width) {
             self.set_area_paint(i == 1);
@@ -322,7 +322,7 @@ impl TileTool {
 
     /// (`u`: the game's metres in a scene unit, `units.rs`.)
     fn area_radius_row(&mut self, u: f32) {
-        let row = styled::row("Radius", "The brush's radius (Ctrl + click to type)");
+        let row = styled::inspector_row("Radius", "The brush's radius (Ctrl + click to type).");
         let mut r = self.area_radius();
         gui::set_next_item_width(row.width);
         if crate::units::slider_m("##area_radius", &mut r, u, 2.0, 200.0, "%.1f m") {

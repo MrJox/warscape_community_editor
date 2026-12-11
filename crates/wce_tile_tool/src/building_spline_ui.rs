@@ -7,6 +7,7 @@ use wce_scene::render_scene::DocumentId;
 use wce_tile::building_spline::{JOINERS, KEYS, keys_text, parse_keys};
 use wce_tile_editor::tile_document::{BUILDING_SPLINE, TileDocument};
 
+use crate::styled;
 use crate::tool::{TileTool, primary, selected};
 
 /// How many matches of a search are listed.
@@ -30,28 +31,20 @@ fn key_list(list: &mut Vec<String>, picked: &[String], search: &mut String, all:
     let mut swap = None;
     for (i, key) in list.iter().enumerate() {
         gui::push_id(&format!("{id}{i}"));
-        if gui::small_button(icons::X) {
+        if styled::icon_button(icons::X, "remove", "Remove it from the list.") {
             remove = Some(i);
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Take it off the list");
-        }
-
         gui::same_line();
-        gui::begin_disabled(i == 0);
-        if gui::small_button(icons::ARROW_BIG_UP) {
+        if styled::icon_button_enabled(icons::ARROW_BIG_UP, "up", i > 0, "Move it up the list.") {
             swap = Some((i - 1, i));
         }
 
-        gui::end_disabled();
         gui::same_line();
-        gui::begin_disabled(i + 1 == list.len());
-        if gui::small_button(icons::ARROW_BIG_DOWN) {
+        if styled::icon_button_enabled(icons::ARROW_BIG_DOWN, "down", i + 1 < list.len(), "Move it down the list.") {
             swap = Some((i, i + 1));
         }
 
-        gui::end_disabled();
         gui::same_line();
         gui::text(key);
         gui::pop_id();
@@ -69,13 +62,10 @@ fn key_list(list: &mut Vec<String>, picked: &[String], search: &mut String, all:
 
     let picked = picked.iter().filter(|k| !list.contains(k)).cloned().collect::<Vec<_>>();
     if !picked.is_empty() {
-        if gui::button(&format!("{} Add the {} selected building(s)##{id}", icons::PLUS, picked.len())) {
+        let label = format!("{} Add the {} selected building(s)##{id}", icons::PLUS, picked.len());
+        if styled::wide_button(&label, gui::content_region_avail().x, true, &format!("Adds: {}", picked.join(", "))) {
             list.extend(picked.iter().cloned());
             changed = true;
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(&picked.join(", "));
         }
     }
 
@@ -151,14 +141,15 @@ impl TileTool {
             "None: the buildings meet with nothing between them. A joiner (a post, a pillar) goes on each joint.",
         );
 
-        gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
-        gui::text_wrapped(&format!(
-            "{laid} building(s) laid, joiners included. Each one goes with its long side along the line, as long as its model (its logic \
-             file's box), the gap between them; a joiner in the middle of each gap. Written as plain buildings in the layer '{}' when the \
-             tile is exported.",
-            wce_tile_editor::tile_document::building_splines::KIT_LAYER
-        ));
-        gui::pop_style_color(1);
+        styled::inspector_row(
+            "Laid",
+            &format!(
+                "Each building lies with its long side along the line, taking its model's length; a joiner goes in the middle of each \
+                 gap. Exported as plain buildings in the layer '{}'.",
+                wce_tile_editor::tile_document::building_splines::KIT_LAYER
+            ),
+        );
+        gui::text(&format!("{laid} building(s), joiners included"));
 
         if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
             if keys_changed {
