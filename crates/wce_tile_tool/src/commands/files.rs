@@ -148,11 +148,13 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "launch_dialog",
         "launch_dialog open [--variation <v>] | show | problems | type land|siege|coastal | map tile|context | escalation <n> | \
-         defences <walls %> <buildings %> [oil] | duration <min> | skip_deployment on|off | big_armies on|off | \
+         defences <walls %> <buildings %> [oil] | duration <min> | skip_deployment on|off | big_armies on|off | player attackers|defenders | \
          weather environment|time|precipitation|season|wind <value>|editor | \
          army add <side> [faction] | army remove|clear <side> <i> | army faction <side> <i> <key> | army experience <side> <i> <n> | \
          unit add <side> <army> <key> [experience] [count] | unit remove|duplicate <side> <army> <i> | \
-         unit experience <side> <army> <i> <n> | add_window <side> <army> | reset | launch [--dry-run] | close",
+         unit experience <side> <army> <i> <n> | add_window <side> <army> | \
+         equipment <attackers army> <key> <count> | artillery <defenders army> <key> <count> [experience] | \
+         extras_window <side> <army> | reset | launch [--dry-run] | close",
         "Tile > Launch in game...'s dialog: open it on the variation's last setup (else the preset), change what its clicks change (side: \
          attackers or defenders; armies and units from 0), list its checks, launch it (kept as the variation's last first) or close it",
         |e, a| with_tile(e, |t, e| t.launch_dialog_command(e, a).map_or_else(fail, ok)),

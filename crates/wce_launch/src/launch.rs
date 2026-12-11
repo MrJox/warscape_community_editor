@@ -17,7 +17,7 @@ use std::process::Child;
 use wce_vfs::{LaunchFacts, Vfs, normalize};
 
 use crate::TileWeather;
-use crate::config::{Army, LaunchConfig};
+use crate::config::{Army, LaunchConfig, Player};
 
 /// The launch pack, in the game's data folder.
 pub const LAUNCH_PACK: &str = "wce_launch.pack";
@@ -222,14 +222,16 @@ pub fn battle_xml(b: &Battle) -> String {
         )
     };
 
-    let army = |id: u32, index: usize, count: usize, army: &Army, attacker: bool, taken: &std::cell::RefCell<Vec<[f64; 2]>>| {
+    let army = |index: usize, count: usize, army: &Army, attacker: bool, taken: &std::cell::RefCell<Vec<[f64; 2]>>| {
         let mut a = format!("\t\t<army>\n\t\t\t<faction>{}</faction>\n", esc(&army.faction));
+        // The deployment zone by role, whichever alliance the player is in: the tile's zone 0 the attacker's, 1 the defender's (G0).
+        let zone_index: u32 = if attacker { 0 } else { 1 };
         if b.facts.alliance_indices {
-            a += &format!("\t\t\t<deployment_area_alliance_index>{}</deployment_area_alliance_index>\n", 1 - id);
+            a += &format!("\t\t\t<deployment_area_alliance_index>{zone_index}</deployment_area_alliance_index>\n");
         }
 
         // The tile's zone of the army's index, when it has one: its polygons as they are, the units in it (where they would stand without).
-        let zone = b.zones.iter().find(|z| z.alliance == 1 - id).filter(|z| z.polygons.iter().any(|(k, _)| *k == "standard additive"));
+        let zone = b.zones.iter().find(|z| z.alliance == zone_index).filter(|z| z.polygons.iter().any(|(k, _)| *k == "standard additive"));
         // Each piece at the zone's free point nearest its slot, a unit's spacing from the alliance's others (the slot itself when the zone
         // has no room left, or the tile no zone).
         let place = |near: [f64; 2]| {
@@ -305,7 +307,7 @@ pub fn battle_xml(b: &Battle) -> String {
         let mut a = format!("\t<alliance id=\"{id}\">\n");
         let taken = std::cell::RefCell::new(vec![]);
         for (i, x) in armies.iter().enumerate() {
-            a += &army(id, i, armies.len(), x, attacker, &taken);
+            a += &army(i, armies.len(), x, attacker, &taken);
         }
 
         a += "\t\t<victory_condition>\n\t\t\t<kill_or_rout_enemy></kill_or_rout_enemy>\n\t\t</victory_condition>\n";
@@ -330,11 +332,19 @@ pub fn battle_xml(b: &Battle) -> String {
     let environment = or(&c.weather.environment, &w.environment);
     let sea_surface = or(&c.weather.sea_surface, &b.sea_surface);
     let mut x = String::from("<?xml version=\"1.0\"?>\n<!-- Warscape Community Editor: Launch in game -->\n<battle>\n");
-    x += &alliance(0, &c.defenders, false);
-    x += &alliance(1, &c.attackers, true);
+    // The player's side is alliance 0 (gate G11: the attackers there too); the defenders own the battlefield and win at the time limit.
+    let defenders = u32::from(c.player == Player::Attackers);
+    if defenders == 0 {
+        x += &alliance(0, &c.defenders, false);
+        x += &alliance(1, &c.attackers, true);
+    } else {
+        x += &alliance(0, &c.attackers, true);
+        x += &alliance(1, &c.defenders, false);
+    }
+
     x += &format!(
         "\t<battle_description>\n\t\t<time_of_day>{}</time_of_day>\n\t\t<season>{}</season>\n\t\t<precipitation_type>{}</precipitation_type>\n\
-         \t\t<type>{}</type>\n\t\t<duration>{}</duration>\n\t\t<timeout_winning_alliance_index>0</timeout_winning_alliance_index>\n",
+         \t\t<type>{}</type>\n\t\t<duration>{}</duration>\n\t\t<timeout_winning_alliance_index>{defenders}</timeout_winning_alliance_index>\n",
         esc(&or(&c.weather.time_of_day, w.time_of_day)),
         esc(&or(&c.weather.season, w.season)),
         esc(&or(&c.weather.precipitation, w.precipitation)),
@@ -342,7 +352,7 @@ pub fn battle_xml(b: &Battle) -> String {
         c.duration
     );
     if b.facts.alliance_indices {
-        x += "\t\t<battlefield_owner_alliance_index>0</battlefield_owner_alliance_index>\n";
+        x += &format!("\t\t<battlefield_owner_alliance_index>{defenders}</battlefield_owner_alliance_index>\n");
     }
 
     let subculture = or(&c.subculture, b.facts.subculture);
@@ -900,6 +910,25 @@ mod tests {
         assert!(!x.contains("sea_surface_name"), "no sea surface given: none written");
         assert!(x.contains("<skip_deployment>"));
         assert!(!xml_of(BattleMap::Tile("t".to_owned()), &attila_config(BattleType::Land), &facts, &[], "").contains("<skip_deployment>"));
+    }
+
+    #[test]
+    fn player_attacking_puts_the_attackers_in_alliance_0() {
+        let facts = wce_vfs::GameProfile::ATTILA.launch;
+        let mut c = attila_config(BattleType::Siege);
+        c.player = crate::config::Player::Attackers;
+        let map = BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 310.0 / 2032.0, y: 324.0 / 1437.0 };
+        let x = xml_of(map, &c, &facts, &[], "");
+        let (first, second) = x.split_once("<alliance id=\"1\">").unwrap();
+        assert!(first.contains("<alliance id=\"0\">") && first.contains(&format!("<faction>{}</faction>", c.attackers[0].faction)));
+        assert!(first.contains("<deployment_area_alliance_index>0</deployment_area_alliance_index>") && first.contains("<deploys_first>"));
+        assert!(first.contains("<capture_settlement>") && !first.contains("<starting_tickets>"));
+        assert!(second.contains(&format!("<faction>{}</faction>", c.defenders[0].faction)));
+        assert!(
+            second.contains("<deployment_area_alliance_index>1</deployment_area_alliance_index>") && second.contains("<starting_tickets>")
+        );
+        assert!(x.contains("<timeout_winning_alliance_index>1</timeout_winning_alliance_index>"));
+        assert!(x.contains("<battlefield_owner_alliance_index>1</battlefield_owner_alliance_index>"));
     }
 
     #[test]

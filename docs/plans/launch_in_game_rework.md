@@ -9,23 +9,24 @@ docs/tools/tile/saving_and_launch.md, "Launch in game".
 ## Status (2026-12-11)
 
 Branch `launch-rework`. Phase 0 done: the gates ran in game (re/battle_xml.md); every one passed but G7 (three alliances: two sides
-only) and G3a (gondorianfieldcity crashes as the AI moves, parked). What they settled: "What the gates settled" below. Phase 1:
-`wce_launch::config` (`LaunchConfig`, its file per variation, the checks), `battle_xml` from a configuration with golden XMLs per
-battle type, `tile_launch_game --config <file> | --quick`, `launch_config path|show|save`; checked by scripted dry runs (a siege of
-`western_city_a/small` alone writes G3x's elements, a coastal configuration is refused alone and writes G8's at its placement); in game
-(P1 in re/battle_xml.md) a full siege configuration played as written. Phase 1 committed (`bb56f3dc`). Phase 2 committed (`d28b312b`):
-`wce_game_lists` (units, factions, cards, generals by `units_custom_battle_permissions.general_unit` without the naval ones, assault
-equipment in the game's order with its wall heights, wall artillery per faction, a tile's `tile_upgrades.xml` groups and escalations;
-gate `game_lists_check`), the table and loc reader moved to `wce_vfs::db`, the item picker and unit cards to `wce_editor`; the preset's
-armies led by their general (decision 9). Phase 3 built, not committed: Tile > Launch in game... opens the dialog
-(`wce_tile_tool/src/launch_dialog.rs`; mockups 1 and 2 without presets and the siege extras' editors), every action also the
-`launch_dialog` command; checked by a scripted run (scratch `p3.txt`: the dialog's shots, the checks, a dry run whose XML has the
-walls, the weather and the four armies as set). Not yet seen with the mouse by the user. Two-column layouts are child windows: a table
-cell offsets `same_line_at`, which the styled rows use. After the user's first look: *Walls* became the escalation level selector
-(decision 13), and the selected cards' experience got a row under their army and the keys 0 to 9 (the right-click menu works too:
-checked with scripted clicks). *Big armies* (decision 14): 40 units an army, 4 factions at most; gate G10 (40 units in game) not run
-yet. **Next:** phase 4 (assault equipment and wall artillery editors), then phase 5 (presets, Quick on F5, the dialog on Ctrl+F5; the
-old one-click entry becomes Quick).
+only) and G3a (gondorianfieldcity crashes as the AI moves, parked); G10 (*Big armies*, 40 units in game) and G11 (the player attacking)
+not run yet. What they settled: "What the gates settled" below. Phase 1 (`bb56f3dc`): `wce_launch::config` (`LaunchConfig`, its file
+per variation, the checks), `battle_xml` from a configuration with golden XMLs per battle type, `tile_launch_game --config <file> |
+--quick`, `launch_config path|show|save`; in game (P1) a full siege configuration played as written. Phase 2 (`d28b312b`):
+`wce_game_lists` (units, factions, cards, generals, assault equipment with its wall heights, wall artillery per faction, a tile's
+escalations; gate `game_lists_check`), the table and loc reader in `wce_vfs::db`, the item picker and unit cards in `wce_editor`. Phase
+3 (`a6602f3e`): Tile > Launch in game... opens the dialog (`wce_tile_tool/src/launch_dialog.rs`), every action also the `launch_dialog`
+command; after the user's first look *Walls* became the escalation level (decision 13), the selected cards' experience got a row under
+their army and the keys 0 to 9, and *Big armies* came in (decision 14). Two-column layouts are child windows: a table cell offsets
+`same_line_at`, which the styled rows use. Phase 4 built, not committed: an attacking army's *Equipment* row and a defending one's
+*Wall artillery* row open their window (mockup 3: counts, the walls each equipment works against, the faction's wall artillery or all,
+the experience of the ones added); commands `launch_dialog equipment|artillery|extras_window`; a scripted dry run wrote 2 rams, 3
+ladders and 2 onagers at experience 4. Also not committed: *You play* (decision 15): the player's side goes into alliance 0, the
+defenders own the battlefield and win at the time limit whichever alliance they are; the player's side header shows the user icon
+instead of a line of text, so both columns start at the same height; command `launch_dialog player attackers|defenders`; a unit test
+and a dry run wrote the attackers in alliance 0 with zone 0. Not done: mockup 3's limit of one per mounting point (how many a tile has
+is not read). **Next:** phase 5 (presets, Quick
+on F5, the dialog on Ctrl+F5; the old one-click entry becomes Quick).
 
 ## Why earlier attempts failed
 
@@ -103,6 +104,9 @@ plausible in the data but unproven. Gate G7 tests it; until it passes, the dialo
     configuration's `tile_upgrades` then holds that one key.
 14. **Big armies** (user, 2026-12-11): armies of up to 40 units, at most 4 factions in the battle; otherwise 20 units an army.
     The editor's checks only: the battle XML writes the units as given (gate G10 checks that the game plays them).
+15. **The player's side** (user, 2026-12-11): *You play* the defenders (the default) or the attackers. The player's side is alliance 0;
+    the deployment zones, `capture_settlement`, `deploys_first` and `starting_tickets` follow the role, the battlefield owner and the
+    timeout winner are the defenders' alliance (gate G11). Rome 2 writes no alliance indices: there the player commands the defenders.
 
 ## Phase 0: the in-game gates (the user runs them; nothing in the dialog depends on a guess)
 
@@ -123,6 +127,7 @@ docs/re/battle_xml.md (what loads, what crashes and where, with the XML that did
 | G8 | Coastal tile at a placement (sea surface known to be needed) | plays | passed (deployment, the sea level right, the AI moves); the minimap showed a neighbouring port's radar (re/battle_xml.md) |
 | G9 | Experience 0..9, a general with and without `<unit_capabilities>` | ranks shown | passed (ranks shown; general abilities not checked) |
 | G10 | *Big armies*: an army of 40 units through the battle XML (no element for the army size is known) | the 40 units play | not run |
+| G11 | *You play* the attackers: the attackers in alliance 0 (zone 0), the defenders in alliance 1 owning the battlefield | the player commands the attackers; the AI defends the walls | not run |
 
 G3 is the gate everything else depends on: a settlement tile without a placement launches only as a custom-map tile (decision 6).
 The earlier crashes came from a settlement tile loaded as a land map. G3 therefore checks the map type: the same tile as a `siege`
@@ -301,7 +306,7 @@ Tile
 2. **Shared game lists** (units, factions, cards, equipment keys, wall-artillery units, tile upgrades of a tile set) moved out of the
    Cinematic tool. *Built (2026-12-11).* Siege vehicles have no localised names in Attila: the dialog shows their keys as words.
 3. **The dialog**: battle and weather section, sides and armies, unit picker, live checks. *Built (2026-12-11).*
-4. **Siege extras**: assault equipment and wall artillery (after G5, G6).
+4. **Siege extras**: assault equipment and wall artillery (after G5, G6). *Built (2026-12-11).*
 5. **Presets and Quick.**
 6. **More sides** (after G7), **coastal** (after G8).
 7. Docs: saving_and_launch.md, the user manual's page.

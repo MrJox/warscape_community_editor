@@ -80,6 +80,15 @@ impl BattleType {
     }
 }
 
+/// The side the player commands: alliance 0 of the battle XML (gates G0 to G9 had the defenders there; G11 the attackers).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Player {
+    #[default]
+    Defenders,
+    Attackers,
+}
+
 /// A unit: its key (`main_units_tables`) and experience (0 to [`MAX_EXPERIENCE`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -172,6 +181,9 @@ pub struct LaunchConfig {
 
     /// Armies of up to [`BIG_UNIT_CAP`] units, at most [`BIG_MAX_FACTIONS`] factions in the battle.
     pub big_armies: bool,
+
+    /// The side the player commands.
+    pub player: Player,
     pub weather: WeatherChoice,
 
     /// Alliance 0, the player's, and alliance 1. Each 1 to [`MAX_ARMIES`] armies.
@@ -190,6 +202,7 @@ impl Default for LaunchConfig {
             duration: 3600,
             skip_deployment: false,
             big_armies: false,
+            player: Player::Defenders,
             weather: WeatherChoice::default(),
             defenders: vec![],
             attackers: vec![],
@@ -301,6 +314,10 @@ impl LaunchConfig {
             }
         }
 
+        if self.player == Player::Attackers && !facts.alliance_indices {
+            p.push(Problem { error: true, text: "in this game the player commands the defenders".to_owned() });
+        }
+
         let factions: std::collections::BTreeSet<&str> =
             self.defenders.iter().chain(&self.attackers).map(|a| a.faction.as_str()).filter(|f| !f.is_empty()).collect();
         if self.big_armies && factions.len() > BIG_MAX_FACTIONS {
@@ -310,7 +327,7 @@ impl LaunchConfig {
             });
         }
 
-        let equipped = self.attackers.iter().any(|a| !a.assault_equipment.is_empty());
+        let equipped = self.player == Player::Defenders && self.attackers.iter().any(|a| !a.assault_equipment.is_empty());
         if equipped && self.skip_deployment {
             p.push(Problem { error: false, text: "without deployment the AI attackers don't use their assault equipment".to_owned() });
         }
