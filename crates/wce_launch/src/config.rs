@@ -1,0 +1,418 @@
+//! A launch's battle setup (docs/plans/launch_in_game_rework.md, "The configuration"): the battle's type, the walls, the defences, the
+//! weather's overrides and both sides' armies, kept per tile variation (`<projects>/launch/<game>/<location>/<variation>.toml`) so that
+//! Launch in game (Quick) launches the last one again. Game-independent: the game's keys are strings, checked against the packs by the
+//! caller. What the battle XML makes of it: [`crate::launch::battle_xml`].
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::LaunchArmy;
+
+/// The file's version (written; a newer one is refused, not misread).
+pub const VERSION: u32 = 1;
+
+/// The most armies a side has (decision 1: two sides, each one to four armies; gate G1).
+pub const MAX_ARMIES: usize = 4;
+
+/// The highest unit experience (gate G9).
+pub const MAX_EXPERIENCE: u8 = 9;
+
+/// The battle's type, always the user's choice (decision 11: never guessed from the tile). Only types whose in-game gate passed are here
+/// (docs/re/battle_xml.md): a settlement without walls has none yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BattleType {
+    /// `land_normal` (gate G0's armies on a land map).
+    Land,
+
+    /// A walled settlement: `settlement_standard`, the attacker to capture it (gates G0, G2, G3x).
+    Siege,
+
+    /// A land battle on a coast tile at its campaign placement, with the sea surface (gate G8): alone the game draws no sea level.
+    Coastal,
+}
+
+impl BattleType {
+    pub const ALL: [Self; 3] = [Self::Land, Self::Siege, Self::Coastal];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Land => "Land battle",
+            Self::Siege => "Settlement siege",
+            Self::Coastal => "Coastal battle",
+        }
+    }
+
+    /// The battle XML's `<type>`.
+    pub fn xml_type(self) -> &'static str {
+        match self {
+            Self::Siege => "settlement_standard",
+            Self::Land | Self::Coastal => "land_normal",
+        }
+    }
+
+    /// The custom battle map's type (`map_info.xml`, To mod pack's): the type both tools share (decision 12).
+    pub fn map_type(self) -> &'static str {
+        match self {
+            Self::Siege => "siege",
+            Self::Land | Self::Coastal => "land",
+        }
+    }
+
+    /// The battle type of a map type kept by To mod pack: `land` is a land battle (a coastal one says so itself), `siege` a siege.
+    pub fn of_map_type(map_type: &str) -> Option<Self> {
+        match map_type {
+            "land" => Some(Self::Land),
+            "siege" => Some(Self::Siege),
+            _ => None,
+        }
+    }
+
+    pub fn settlement(self) -> bool {
+        self == Self::Siege
+    }
+}
+
+/// A unit: its key (`main_units_tables`) and experience (0 to [`MAX_EXPERIENCE`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Unit {
+    pub key: String,
+    pub experience: u8,
+}
+
+impl Unit {
+    pub fn new(key: &str) -> Self {
+        Self { key: key.to_owned(), experience: 0 }
+    }
+}
+
+/// Assault equipment: its key (`battlefield_siege_vehicles_custom_battles`, e.g. `battering_ram_heavy`) and how many.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Equipment {
+    pub key: String,
+    pub count: u32,
+}
+
+/// An army: one faction, its units, and a siege's extras (assault equipment for an attacker, wall artillery for a defender).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Army {
+    pub faction: String,
+    pub units: Vec<Unit>,
+    pub assault_equipment: Vec<Equipment>,
+    pub wall_artillery: Vec<Unit>,
+}
+
+/// A siege's defences: health 0 to 1 (1 intact; gate G5e: below it the walls have holes and the AI attacker ignores its equipment), the
+/// breaches, boiling oil.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Defences {
+    pub wall_health: f32,
+    pub building_health: f32,
+    pub breaches: u32,
+    pub boiling_oil: bool,
+}
+
+impl Default for Defences {
+    fn default() -> Self {
+        Self { wall_health: 1.0, building_health: 1.0, breaches: 0, boiling_oil: false }
+    }
+}
+
+/// The weather's overrides; an empty value is the editor's (the tile's weather and its list's filters, the sea's wind).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherChoice {
+    /// An `.environment` of the packs.
+    pub environment: String,
+
+    /// `day`, `night`.
+    pub time_of_day: String,
+
+    /// `dry`, `rain`, `snow`.
+    pub precipitation: String,
+
+    /// `Spring` .. `Winter`.
+    pub season: String,
+
+    /// A key of `sea_surfaces_tables` (`wind_level_2`).
+    pub sea_surface: String,
+}
+
+/// A launch's battle setup.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LaunchConfig {
+    pub version: u32,
+
+    /// None: not chosen yet; the launch refuses it (decision 11).
+    pub battle: Option<BattleType>,
+
+    /// The walls: the `tile_upgrade` keys written as they are (`level1`, `escalation1`: tile_upgrades.xml groups at a placement, the
+    /// tile's `bmd_data_escalation<n>` alone; gates G4b, G3x). Empty: none chosen; a siege of a tile alone then takes its first escalation.
+    pub tile_upgrades: Vec<String>,
+    pub defences: Defences,
+
+    /// The battle's subculture (the settlement's look); empty: the game's ([`wce_vfs::LaunchFacts`]).
+    pub subculture: String,
+
+    /// Seconds.
+    pub duration: u32,
+    pub skip_deployment: bool,
+    pub weather: WeatherChoice,
+
+    /// Alliance 0, the player's, and alliance 1. Each 1 to [`MAX_ARMIES`] armies.
+    pub defenders: Vec<Army>,
+    pub attackers: Vec<Army>,
+}
+
+impl Default for LaunchConfig {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            battle: None,
+            tile_upgrades: vec![],
+            defences: Defences::default(),
+            subculture: String::new(),
+            duration: 3600,
+            skip_deployment: false,
+            weather: WeatherChoice::default(),
+            defenders: vec![],
+            attackers: vec![],
+        }
+    }
+}
+
+/// A problem a configuration has; an error stops the launch, a warning does not.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub error: bool,
+    pub text: String,
+}
+
+impl LaunchConfig {
+    /// Today's preset: an army of one unit a side (the settings' keys, every one given: [`LaunchArmy::resolved`]), no type chosen.
+    pub fn preset(army: &LaunchArmy) -> Self {
+        let one = |faction: &str, unit: &str| Army { faction: faction.to_owned(), units: vec![Unit::new(unit)], ..Army::default() };
+        Self {
+            tile_upgrades: army.tile_upgrades.split_whitespace().map(str::to_owned).collect(),
+            subculture: army.subculture.clone(),
+            defenders: vec![one(&army.defender_faction, &army.defender_unit)],
+            attackers: vec![one(&army.attacker_faction, &army.attacker_unit)],
+            ..Self::default()
+        }
+    }
+
+    /// The type kept by To mod pack, which both tools share (decision 12): a configuration's own type stays when it is of that map type
+    /// (a coastal battle is a `land` map), else it takes the map's.
+    pub fn take_map_type(&mut self, map_type: Option<&str>) {
+        let kept = map_type.and_then(BattleType::of_map_type);
+        match (self.battle, kept) {
+            (Some(b), Some(k)) if b.map_type() == k.map_type() => {}
+            (_, k) => self.battle = k,
+        }
+    }
+
+    /// What stops a launch or deserves a word: the type, the armies, a siege's extras where they don't belong. Keys are the caller's to
+    /// check against the packs.
+    pub fn problems(&self, facts: &wce_vfs::LaunchFacts) -> Vec<Problem> {
+        let mut p = vec![];
+        let mut error = |text: String| p.push(Problem { error: true, text });
+        if self.version > VERSION {
+            error(format!("a configuration of version {} (this editor reads {VERSION})", self.version));
+        }
+
+        if self.battle.is_none() {
+            error("choose the battle's type".to_owned());
+        }
+
+        let siege = self.battle.is_some_and(BattleType::settlement);
+        for (side, armies) in [("defenders", &self.defenders), ("attackers", &self.attackers)] {
+            if armies.is_empty() || armies.len() > MAX_ARMIES {
+                error(format!("the {side} have {} armies (1 to {MAX_ARMIES})", armies.len()));
+            }
+
+            for (i, a) in armies.iter().enumerate() {
+                let name = if a.faction.is_empty() { format!("the {side}' army {}", i + 1) } else { a.faction.clone() };
+                if a.faction.trim().is_empty() {
+                    error(format!("{name} has no faction"));
+                }
+
+                if a.units.is_empty() {
+                    error(format!("{name} has no units"));
+                }
+
+                if a.units.iter().chain(&a.wall_artillery).any(|u| u.key.trim().is_empty()) {
+                    error(format!("{name} has a unit without a key"));
+                }
+
+                if let Some(u) = a.units.iter().chain(&a.wall_artillery).find(|u| u.experience > MAX_EXPERIENCE) {
+                    error(format!("{name}: {} at experience {} (0 to {MAX_EXPERIENCE})", u.key, u.experience));
+                }
+
+                if !a.assault_equipment.is_empty() && !(siege && side == "attackers") {
+                    error(format!("{name} has assault equipment: only a siege's attackers have it"));
+                }
+
+                if !a.wall_artillery.is_empty() && !(siege && side == "defenders") {
+                    error(format!("{name} has wall artillery: only a siege's defenders have it"));
+                }
+
+                if (!a.assault_equipment.is_empty() || !a.wall_artillery.is_empty()) && !facts.siege_extras {
+                    error(format!("{name}: assault equipment and wall artillery are untested in this game"));
+                }
+
+                if a.assault_equipment.iter().any(|q| q.key.trim().is_empty() || q.count == 0) {
+                    error(format!("{name} has assault equipment without a key or a count"));
+                }
+            }
+        }
+
+        let equipped = self.attackers.iter().any(|a| !a.assault_equipment.is_empty());
+        if equipped && self.skip_deployment {
+            p.push(Problem {
+                error: false,
+                text: "the AI attacker uses its assault equipment only with a deployment phase (gate G5e)".to_owned(),
+            });
+        }
+
+        if equipped && self.defences.wall_health < 1.0 {
+            p.push(Problem {
+                error: false,
+                text: "walls below full health have holes, and the AI attacker then ignores its assault equipment (gate G5e)".to_owned(),
+            });
+        }
+
+        p
+    }
+
+    /// The errors, one line; None: it launches.
+    pub fn refusal(&self, facts: &wce_vfs::LaunchFacts) -> Option<String> {
+        let e: Vec<String> = self.problems(facts).into_iter().filter(|p| p.error).map(|p| p.text).collect();
+        (!e.is_empty()).then(|| e.join("; "))
+    }
+
+    pub fn to_toml(&self) -> Result<String, String> {
+        toml::to_string(self).map_err(|e| e.to_string())
+    }
+
+    pub fn from_toml(text: &str) -> Result<Self, String> {
+        let c: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        if c.version > VERSION {
+            return Err(format!("a launch configuration of version {} (this editor reads {VERSION})", c.version));
+        }
+
+        Ok(c)
+    }
+
+    /// Read from a file; None: there is none.
+    pub fn load(path: &Path) -> Result<Option<Self>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(t) => Self::from_toml(&t).map(Some).map_err(|e| format!("{}: {e}", path.display())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{}: {e}", path.display())),
+        }
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+
+        std::fs::write(path, self.to_toml()?).map_err(|e| format!("{}: {e}", path.display()))
+    }
+}
+
+/// Where a variation's last configuration is kept: `<projects>/launch/<game>/<location>/<variation>.toml`, the location as under
+/// `terrain/tiles/battle/` (decision 7: one per variation).
+pub fn config_path(projects: &Path, game: &str, location: &str, variation: &str) -> PathBuf {
+    let mut p = projects.join("launch").join(game);
+    for part in location.split(['/', '\\']).filter(|s| !s.is_empty()) {
+        p.push(part);
+    }
+
+    p.join(format!("{variation}.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> wce_vfs::LaunchFacts {
+        wce_vfs::GameProfile::ATTILA.launch
+    }
+
+    fn preset() -> LaunchConfig {
+        LaunchConfig::preset(&LaunchArmy::default().resolved(&facts()))
+    }
+
+    #[test]
+    fn the_preset_needs_a_type() {
+        let mut c = preset();
+        assert_eq!(c.refusal(&facts()).as_deref(), Some("choose the battle's type"));
+        c.battle = Some(BattleType::Land);
+        assert_eq!(c.refusal(&facts()), None);
+        assert_eq!(c.defenders[0].units[0].key, "att_rom_legio_comitatenses");
+    }
+
+    #[test]
+    fn map_type_is_shared() {
+        let mut c = preset();
+        c.take_map_type(Some("siege"));
+        assert_eq!(c.battle, Some(BattleType::Siege));
+        c.battle = Some(BattleType::Coastal);
+        c.take_map_type(Some("land"));
+        assert_eq!(c.battle, Some(BattleType::Coastal), "a coastal battle is a land map");
+        c.take_map_type(Some("siege"));
+        assert_eq!(c.battle, Some(BattleType::Siege));
+        c.take_map_type(None);
+        assert_eq!(c.battle, None, "no type kept: none chosen");
+    }
+
+    #[test]
+    fn siege_extras_where_they_belong() {
+        let mut c = preset();
+        c.battle = Some(BattleType::Land);
+        c.attackers[0].assault_equipment.push(Equipment { key: "battering_ram_heavy".to_owned(), count: 1 });
+        c.defenders[0].wall_artillery.push(Unit::new("att_rom_onager_bastion"));
+        let r = c.refusal(&facts()).unwrap();
+        assert!(r.contains("assault equipment: only") && r.contains("wall artillery: only"), "{r}");
+        c.battle = Some(BattleType::Siege);
+        assert_eq!(c.refusal(&facts()), None);
+        c.skip_deployment = true;
+        assert!(c.problems(&facts()).iter().any(|p| !p.error && p.text.contains("deployment phase")));
+        assert!(c.refusal(&wce_vfs::GameProfile::ROME_2.launch).unwrap().contains("untested"));
+    }
+
+    #[test]
+    fn armies_per_side() {
+        let mut c = preset();
+        c.battle = Some(BattleType::Land);
+        c.attackers = vec![c.attackers[0].clone(); 5];
+        assert!(c.refusal(&facts()).unwrap().contains("attackers have 5 armies"));
+        c.attackers.truncate(4);
+        c.defenders.clear();
+        assert!(c.refusal(&facts()).unwrap().contains("defenders have 0 armies"));
+    }
+
+    #[test]
+    fn file_round_trip() {
+        let mut c = preset();
+        c.battle = Some(BattleType::Siege);
+        c.tile_upgrades = vec!["escalation1".to_owned()];
+        c.attackers[0].units[0].experience = 9;
+        c.attackers[0].assault_equipment.push(Equipment { key: "siege_ladder_8m".to_owned(), count: 2 });
+        let dir = tempfile::tempdir().unwrap();
+        let path = config_path(dir.path(), "attila", "settlement_western_cities/western_city_a", "small");
+        assert!(path.ends_with("launch/attila/settlement_western_cities/western_city_a/small.toml"));
+        assert_eq!(LaunchConfig::load(&path).unwrap(), None);
+        c.save(&path).unwrap();
+        assert_eq!(LaunchConfig::load(&path).unwrap(), Some(c.clone()));
+        let newer = c.to_toml().unwrap().replace("version = 1", "version = 2");
+        assert!(LaunchConfig::from_toml(&newer).is_err());
+    }
+}

@@ -8,10 +8,12 @@ docs/tools/tile/saving_and_launch.md, "Launch in game".
 
 ## Status (2026-12-11)
 
-Branch `launch-rework`, not committed. Phase 0: `tile_launch_game --xml <file> [--xml-only]` and `--type` are built; the map type is
-the user's choice, shared with To mod pack (decisions 11, 12). Gates run in game (re/battle_xml.md): G0, G0d, G1, G4b, G5e, G6 and G9
-pass; G7 (three alliances) fails; G3a (gondorianfieldcity) crashes as the AI moves, parked; G3 on `western_city_a/small` loads with
-its gates once an escalation is named (G3x). What they settled: "What the gates settled" below. G2 and G8 pass. **Next:** phase 1, when the user says so.
+Branch `launch-rework`. Phase 0 done: the gates ran in game (re/battle_xml.md); every one passed but G7 (three alliances: two sides
+only) and G3a (gondorianfieldcity crashes as the AI moves, parked). What they settled: "What the gates settled" below. Phase 1 built,
+not committed: `wce_launch::config` (`LaunchConfig`, its file per variation, the checks), `battle_xml` from a configuration with golden
+XMLs per battle type, `tile_launch_game --config <file> | --quick`, `launch_config path|show|save`; checked by scripted dry runs (a
+siege of `western_city_a/small` alone writes G3x's elements, a coastal configuration is refused alone and writes G8's at its
+placement); in game (P1 in re/battle_xml.md) a full siege configuration played as written. **Next:** phase 2 (shared game lists).
 
 ## Why earlier attempts failed
 
@@ -118,7 +120,8 @@ A `LaunchConfig` (`wce_launch`, serde, TOML), game-independent, with the game's 
 ```
 LaunchConfig
   map:        Tile | Context                       (today's LaunchMap)
-  battle:     Land | Settlement { walls: WallLevel } | SettlementUnwalled | Coastal
+  battle:     None (not chosen) | Land | Siege | Coastal      (an unwalled settlement once a gate passes for it)
+  walls:      the tile_upgrade keys, written as they are
   weather:    the environment key (default: the editor's current one), time of day, precipitation, wind
   wall_health, building_health (0..1, default 1: intact; G5e), breaches, boiling oil
   duration, timeout winner, deploys first, skip deployment, unit scale
@@ -140,10 +143,16 @@ LaunchConfig
 
 ### Building the XML
 
-`launch::battle_xml` takes the `LaunchConfig` and a **template per battle type**: the gate's XML that passed, kept in the repo as a
-small text file with its numbers, not a copy of CA's file, and with our values put in. Units are placed in their army's
-deployment zone (`launch::Zone::spot`, as today); several armies of a side share the zone, side by side. Assault equipment stands
-in front of the attacker's units. The elements a game's engine lacks are left out (`LaunchFacts`, as today for Rome 2).
+`launch::battle_xml` takes the `LaunchConfig` and writes each element as the gate that passed has it (re/battle_xml.md). Instead of a
+template file per battle type, the golden XMLs (`crates/wce_launch/tests/golden/`: a land tile alone, a siege alone, a siege at a
+placement with every extra, a coastal placement) pin what each type writes; a change to one is a change to what was tested in game.
+Each army's units stand in rows of eight across the centre line (in the army's deployment zone when the tile has one,
+`launch::Zone::spot`), a side's armies side by side 360 units apart. Assault equipment stands in front of the attackers, one item a
+piece; wall artillery is written at the army's spot (the game mounts it on the walls; G6). The elements a game's engine lacks are left
+out (`LaunchFacts`: Rome 2's alliance indices and tile upgrades; `siege_extras`, Attila's only). The walls: a siege of a tile alone
+writes the configuration's `tile_upgrade`s, else the tile's first escalation (G3x); a siege at a placement needs them chosen (G4b, G2).
+The Terrain tool keeps its fixed setup (decision 8) as a configuration of its own: the preset's armies, deployment skipped, a
+settlement placement a siege.
 
 ### Checks before launch (in the dialog, live)
 
@@ -269,8 +278,8 @@ Tile
 ## Phases
 
 0. **Gates** (above): `--xml` test switch, docs/re/battle_xml.md, the user's launches. Everything below waits on its gate.
-1. **`LaunchConfig`** and its file, the per-battle-type templates, `battle_xml` from a config (tests: golden XMLs per template); the
-   command-line options. Today's launch becomes a config with the preset armies; its automatic siege detection goes (decision 11).
+1. **`LaunchConfig`** and its file, `battle_xml` from a config (tests: golden XMLs per battle type); the command-line options.
+   Today's launch becomes a config with the preset armies; its automatic siege detection goes (decision 11). *Built (2026-12-11).*
 2. **Shared game lists** (units, factions, cards, equipment keys, wall-artillery units, tile upgrades of a tile set) moved out of the
    Cinematic tool.
 3. **The dialog**: battle and weather section, sides and armies, unit picker, live checks.

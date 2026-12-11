@@ -55,10 +55,12 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     // tile alone in the editor's climate, context the Map context's placement.
     c.add(
         "tile_launch_game",
-        "tile_launch_game [--variation <v>] [--map tile|context] [--type land|siege|naval] [--xml <file> [--xml-only]] [--dry-run] [--ignore-movie-packs] [--async]",
+        "tile_launch_game [--variation <v>] [--map tile|context] [--type land|siege|naval] [--config <file> | --quick] [--xml <file> [--xml-only]] [--dry-run] [--ignore-movie-packs] [--async]",
         "Tile > Launch in game: export the open tile with a battle on it and start the game in that battle. --dry-run: no game; --async: \
          as the menu, with the progress window; --map: instead of Settings > Tile's; --type: the map's type, kept for the tile (To mod pack's too; the launch refuses a \
-         tile without one, the editor never chooses it); --xml: the battle XML from a file (UTF-8 or UTF-16) \
+         tile without one, the editor never chooses it); --config: the battle's setup from a file (launch_config save writes one; its type is \
+         kept for the tile), --quick: the variation's last one (Launch in game (Quick)); neither: the last one, else the preset; --xml: \
+         the battle XML from a file (UTF-8 or UTF-16) \
          instead of the generated one, --xml-only: and no tile exported (the in-game gates, docs/plans/launch_in_game_rework.md)",
         |e, a| {
             // A combined project's variation: `--variation <v>` (else the first shown).
@@ -89,10 +91,20 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     None => return fail("--xml <file>"),
                 },
             };
+            let config = match (a.iter().position(|x| x == "--config"), a.iter().any(|x| x == "--quick")) {
+                (Some(_), true) => return fail("--config or --quick, not both"),
+                (Some(i), false) => match a.get(i + 1).filter(|p| !p.starts_with("--")) {
+                    Some(p) => Some(crate::launch_prompt::ConfigSource::File(p.into())),
+                    None => return fail("--config <file>"),
+                },
+                (None, true) => Some(crate::launch_prompt::ConfigSource::Quick),
+                (None, false) => None,
+            };
             with_tile(e, |t, e| {
                 t.launch.variation = variation;
                 t.launch.map = map;
                 t.launch.test_xml = test_xml;
+                t.launch.config = config;
                 // A type given here is the tile's from now on, To mod pack's too.
                 if let Some(ty) = map_type {
                     crate::tool::TileTool::remember_map_type(e, ty);
@@ -103,6 +115,32 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 }
 
                 t.launch_in_game(e, dry, ignore, menu).map_or_else(fail, ok)
+            })
+        },
+    );
+
+    c.add(
+        "launch_config",
+        "launch_config path|show|save <file> [--variation <v>]",
+        "the open tile's launch configuration (docs/plans/launch_in_game_rework.md): the variation's last one, else the preset with the \
+         tile's kept type; path: where the last one is kept; show: it as TOML; save: it into a file (tile_launch_game --config reads it)",
+        |e, a| {
+            let variation = a.iter().position(|x| x == "--variation").and_then(|i| a.get(i + 1)).cloned();
+            let what = a.first().map(String::as_str).unwrap_or_default();
+            with_tile(e, |t, e| {
+                let (path, config, saved) = match t.launch_config(e, variation.as_deref()) {
+                    Ok(x) => x,
+                    Err(why) => return fail(why),
+                };
+                let from = if saved { "the last launch's" } else { "the preset (no launch yet)" };
+                match (what, a.get(1)) {
+                    ("path", _) => ok(format!("{} ({})", path.display(), if saved { "kept" } else { "none yet" })),
+                    ("show", _) => config.to_toml().map_or_else(fail, |x| ok(format!("{from}:\n{x}"))),
+                    ("save", Some(file)) => {
+                        config.save(std::path::Path::new(file)).map_or_else(fail, |()| ok(format!("{from} into {file}")))
+                    }
+                    _ => fail("usage: launch_config path|show|save <file> [--variation <v>]"),
+                }
             })
         },
     );

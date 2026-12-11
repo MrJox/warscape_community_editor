@@ -47,7 +47,7 @@ single `assembly_kit` setting is moved into the list when the file loads.
 
 (the `wce_launch` crate, shared with the Terrain tool; `launch_prompt.rs`; [plans/launch_in_game.md](../../plans/launch_in_game.md),
 the command line in [re/game_command_line.md](../../re/game_command_line.md)): **Tile > Launch in game** (`tile_launch_game [--dry-run]
-[--ignore-movie-packs] [--async] [--variation <v>] [--map tile|context]`) exports the open battle tile, writes a battle XML
+[--ignore-movie-packs] [--async] [--variation <v>] [--map tile|context] [--config <file> | --quick]`) exports the open battle tile, writes a battle XML
 (`script/wce/wce_launch.xml`) and starts the game with `show_frontend_movies false; game_startup_mode battle
 script/wce/wce_launch.xml;`: the game goes straight into a battle on the tile; `used_mods.txt` is not touched. The work runs on a
 thread behind a progress window: the steps (the game's tile data the first time, the compile, the packs the tile needs, the launch's
@@ -62,12 +62,23 @@ key the release's tables lack); the game's packs win over loose files (the relea
 pack that loads with a path the tile ships, a tile with procedural walls (their database rows) or no mounted files make that launch use
 the pack, with the reason in the log: in practice every tile. *Launch pack*: `data\wce_launch.pack` (a mod pack with a marker) named
 first, then every mod pack chosen in the editor. Files the tile uses from the editor's loose folders (an edited weather file) go along
-either way. The battle's type is the map type the user chose for the tile, shared with To mod pack (its dialog's *Type*, `save_to_pack
---type`, `tile_launch_game --type`, kept in `pack_exports`): the editor never chooses it (user 2026-12-11), and a tile without one is
-not launched, nor a `naval` one yet. The battle: a `land` tile alone as the map (its variation folder; `land_normal`, the playable
+either way. **The battle's setup** is a launch configuration (`wce_launch::config::LaunchConfig`, TOML;
+[plans/launch_in_game_rework.md](../../plans/launch_in_game_rework.md)): its type (*Land*, *Siege*, *Coastal*), the walls (`tile_upgrade`
+keys), a siege's defences, weather overrides, and both sides' armies (one to four each: a faction, units with experience, a siege's
+assault equipment and wall artillery). Each variation keeps its last one in `<projects>/launch/<game>/<location>/<variation>.toml`,
+written when a launch passes its checks; a launch takes `--config <file>`, else that last one (`--quick`: it must exist), else the
+preset (one unit a side, the current game's: `[games.<id>.tools.tile] launch_army`, an empty key the game's vanilla one,
+`GameProfile::launch`). `launch_config path|show|save <file>` prints or writes the one the next launch would take. The type is the map
+type the user chose for the tile, shared with To mod pack (its dialog's *Type*, `save_to_pack --type`, `tile_launch_game --type`, kept in
+`pack_exports`; a configuration file's type is kept there too, a *Coastal* battle being a `land` map): the editor never chooses it
+(user 2026-12-11), and a tile without one is not launched, nor a `naval` one yet. The checks (`LaunchConfig::problems`): a type, one to
+four armies a side each with a faction and units, experience 0 to 9, assault equipment only for a siege's attackers and wall artillery
+only for its defenders (Attila only, `LaunchFacts::siege_extras`); a *Coastal* battle only at a placement; a siege at a placement only
+with its walls chosen. The battle: a `land` tile alone as the map (its variation folder; `land_normal`, the playable
 area and deployment scaled from the tile's size; a tile with deployment zones gives each army the zone of its
 `deployment_area_alliance_index`, the defender's inside the walls, the attacker's ring, and puts its unit in it, `launch::Zone`); a
-`siege` tile alone on a custom battle map built as To mod pack builds it (`terrain/battles/wce_launch_siege/`, `settlement_standard`);
+`siege` tile alone on a custom battle map built as To mod pack builds it (`terrain/battles/wce_launch_siege/`, `settlement_standard`,
+the configuration's walls, else the tile's first `bmd_data_escalation<n>`: its gates and towers load only with one, gate G3x);
 or the Map context's placement in the game's campaign map (`tile_map_position` = the placement's centre cell / the map's size, y from
 the top; `settlement_standard` and the *Tile upgrades* for a `siege` tile; the kit's maps are not in the game's packs, so they fall
 back to the tile alone). The tile alone (also when a placement can't be used) is in the editor's climate (`launch_climate.rs`; `tile_launch_game --map tile|context`): the game draws a tile
@@ -75,9 +86,12 @@ alone in the `default` climate (summer), so the launch pack gives `default` the 
 ground with: the tile's texture groups' ground textures (the season's, else summer, else `default`'s) under `default`'s summer names,
 the climate's models of the grass list's keys under `default`'s names (a key it has no model for, `default`'s rock and mud patches,
 leaves the grass list), and the climate's tree list and procedural props as `default`'s; the climate's texture scales and light
-parameters are still `default`'s; the editor's climate `default` is the game's own look of a tile alone; the tile's weather; one unit a
-side, the current game's (`[games.<id>.tools.tile] launch_army`; an empty key is the game's vanilla one, `GameProfile::launch`), and
-the elements its engine lacks left out (Rome 2: the alliances' indices, the tile upgrades). The game's executable, data folder, pack
+parameters are still `default`'s; the editor's climate `default` is the game's own look of a tile alone; the tile's weather (the configuration's overrides
+first); each army's units in rows of eight across the centre, its side's armies side by side (in the army's deployment zone when the
+tile has one), assault equipment in front of the attackers, wall artillery with the defenders (the game mounts it on the walls); a
+deployment phase unless the configuration skips it; the elements its engine lacks left out (Rome 2: the alliances' indices, the tile
+upgrades, a siege's extras). The XML of each type is pinned by `wce_launch`'s golden files (`tests/golden/`, `WCE_BLESS=1` rewrites
+them), the elements of the in-game gates of [re/battle_xml.md](../../re/battle_xml.md). The game's executable, data folder, pack
 format and campaign map are its profile's; a launch being prepared or a launched game keeps its own game when the editor switches to
 another. **Linux** (`wce_launch::proton`): a game folder with the game's executable is the Windows build, started through Proton as
 Steam starts it: the compatibility tool Steam runs the game with (`config/config.vdf`'s `CompatToolMapping`, the game's app id, else

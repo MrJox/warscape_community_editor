@@ -7,6 +7,7 @@ license.workspace = true
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+toml = "1"
 wce_foundation = { path = "../wce_foundation" }
 wce_siege = { path = "../wce_siege" }
 wce_tile = { path = "../wce_tile" }

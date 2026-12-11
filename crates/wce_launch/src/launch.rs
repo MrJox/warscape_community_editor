@@ -16,7 +16,8 @@ use std::process::Child;
 
 use wce_vfs::{LaunchFacts, Vfs, normalize};
 
-use crate::{LaunchArmy, TileWeather};
+use crate::TileWeather;
+use crate::config::{Army, LaunchConfig};
 
 /// The launch pack, in the game's data folder.
 pub const LAUNCH_PACK: &str = "wce_launch.pack";
@@ -34,12 +35,13 @@ pub const CELL_UNITS: f64 = 256.0;
 /// The battle's map.
 #[derive(Clone, Debug, PartialEq)]
 pub enum BattleMap {
-    /// The tile alone: its variation folder (`terrain/tiles/battle/<set>/<tile>/<variation>`).
+    /// The tile alone: its variation folder (`terrain/tiles/battle/<set>/<tile>/<variation>`), or a custom battle map's folder made of it
+    /// (`terrain/battles/<map>/`, a siege: gate G3x).
     Tile(String),
 
     /// A position in a battle map: the map's folder (`terrain/battles/<map>/`) and the tile's centre in fractions of its tile map (y from
     /// the top: the Londinium benchmark's 0.152559, 0.22547 is the centre of its settlement location in main_attila_map, cell 310, 324).
-    Position { map: String, x: f64, y: f64, settlement: bool },
+    Position { map: String, x: f64, y: f64 },
 }
 
 /// The battle's weather, as the battle XML words it.
@@ -113,20 +115,15 @@ pub struct Battle<'a> {
     /// without it the game crashes while loading a coast tile (alone or at a placement on the campaign map; access violation).
     pub sea_surface: String,
 
-    /// The armies, every key given ([`LaunchArmy::resolved`]).
-    pub army: &'a LaunchArmy,
+    /// The battle's setup: its type (chosen: [`LaunchConfig::refusal`] is the caller's), walls, defences, weather overrides and armies.
+    pub config: &'a LaunchConfig,
 
     /// What the game's battle XML has.
     pub facts: &'a LaunchFacts,
 
     /// The tile's deployment zones (a tile alone; at a map position the map's own are the game's): each army's area is the one of its
-    /// `deployment_area_alliance_index`, its unit inside it. None: the whole tile for both, as the benchmarks have it.
+    /// `deployment_area_alliance_index`, its units inside it. None: the whole tile for both, as the benchmarks have it.
     pub zones: &'a [Zone],
-
-    /// A siege map launched alone: a settlement battle (`settlement_standard`) as at a settlement's placement. A tile alone was always
-    /// `land_normal`, and on a walled siege map the AI attacker then planned as for an unwalled town, round the siege AI's entry nodes
-    /// (CA's walled cities have none): a divide by zero at `+502e7e` as the deployment began (user 2026-12-08, gondorianfieldcity).
-    pub siege: bool,
 }
 
 /// A tile's deployment zone in the battle's frame (a tile alone: scene units from the tile's centre, +y its +z; docs/re/game_command_
@@ -149,8 +146,8 @@ impl Zone {
     }
 
     /// The point of the zone (in a standard additive polygon and no standard subtractive one, `margin` from their edges) nearest `near`,
-    /// on a 10 unit grid within `half` of the centre.
-    pub fn spot(&self, near: [f64; 2], half: (f64, f64), margin: f64) -> Option<[f64; 2]> {
+    /// on a 10 unit grid within `half` of the centre, at least `gap` from every point of `taken`.
+    pub fn spot(&self, near: [f64; 2], half: (f64, f64), margin: f64, taken: &[[f64; 2]], gap: f64) -> Option<[f64; 2]> {
         use wce_siege::raster::{dist, inside};
         let of = |t: &'static str| self.polygons.iter().filter(move |(k, p)| *k == t && p.len() >= 3).map(|(_, p)| p);
         let edge_gap = |p: [f64; 2]| {
@@ -172,7 +169,7 @@ impl Zone {
         let (nx, nz) = ((half.0 / 10.0) as i64, (half.1 / 10.0) as i64);
         (-nx..=nx)
             .flat_map(|i| (-nz..=nz).map(move |j| [i as f64 * 10.0, j as f64 * 10.0]))
-            .filter(|&p| ok(p))
+            .filter(|&p| taken.iter().all(|&t| dist(p, t) >= gap) && ok(p))
             .min_by(|a, b| dist(*a, near).total_cmp(&dist(*b, near)))
     }
 }
@@ -182,17 +179,25 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
 }
 
-/// The battle's XML (the benchmarks' format, as `benchmarks/londinium.benchmark` points at; docs/re/game_command_line.md): one unit a side
-/// across the tile's centre, both deployment areas over the tile, no deployment phase, an hour long, no script. The sizes are those of the
-/// tested 8 x 8 tile (2048 units: playable area 1800, deployment 950 from the centre, units 400 from it) scaled to the tile. The elements
-/// a game's engine lacks are left out (Rome 2's: the alliances' indices, the settlement upgrades).
+/// Unit spacing in an army's block (game units), units a row, and the gap between a side's armies.
+const UNIT_GAP: f64 = 40.0;
+const ROW: usize = 8;
+const ARMY_GAP: f64 = 360.0;
+
+/// The battle's XML (the benchmarks' format, as `benchmarks/londinium.benchmark` points at; docs/re/game_command_line.md; each element as
+/// the in-game gates of docs/re/battle_xml.md have it): both sides' armies, each in rows across the tile's centre (in its deployment zone
+/// when the tile has one), the attacker's assault equipment in front of it, the defender's wall artillery (the game mounts it on the walls;
+/// gate G6), a siege's defences and walls, an hour long by default, no script. The sizes are those of the tested 8 x 8 tile (2048 units:
+/// playable area 1800, deployment 950 from the centre, units 400 from it) scaled to the tile. The elements a game's engine lacks are left
+/// out (Rome 2's: the alliances' indices, the settlement upgrades, a siege's extras).
 pub fn battle_xml(b: &Battle) -> String {
-    let s = b.army;
+    let c = b.config;
     let half = (f64::from(b.cells.0.max(1)) * CELL_UNITS / 2.0, f64::from(b.cells.1.max(1)) * CELL_UNITS / 2.0);
     let (dx, dy) = ((half.0 * 0.93).round(), (half.1 * 0.93).round());
     let reach = (half.0.min(half.1) * 0.4).round();
     let playable = (half.0.min(half.1) * 2.0 * 0.88).round();
-    let settlement = b.siege || matches!(b.map, BattleMap::Position { settlement: true, .. });
+    let settlement = c.battle.is_some_and(|t| t.settlement());
+    let extras = settlement && b.facts.siege_extras;
 
     let boundary = |kind: &str| {
         format!(
@@ -203,15 +208,36 @@ pub fn battle_xml(b: &Battle) -> String {
         )
     };
 
-    let alliance = |id: u32, faction: &str, unit: &str, name: &str, y: f64, attacker: bool| {
-        let mut a = format!("\t<alliance id=\"{id}\">\n\t\t<army>\n\t\t\t<faction>{}</faction>\n", esc(faction));
+    let unit_xml = |tag: &str, name: Option<&str>, key: &str, at: [f64; 2], experience: u8| {
+        let open = match name {
+            Some(n) => format!("<{tag} script_name=\"{n}\">"),
+            None => format!("<{tag}>"),
+        };
+        format!(
+            "\t\t\t{open}\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\t\t\t\t<orientation radians=\"0\"/>\n\
+             \t\t\t\t<width metres=\"20\"/>\n\t\t\t\t<unit_experience level=\"{experience}\"/>\n\t\t\t</{tag}>\n",
+            esc(key),
+            at[0],
+            at[1]
+        )
+    };
+
+    let army = |id: u32, index: usize, count: usize, army: &Army, attacker: bool, taken: &std::cell::RefCell<Vec<[f64; 2]>>| {
+        let mut a = format!("\t\t<army>\n\t\t\t<faction>{}</faction>\n", esc(&army.faction));
         if b.facts.alliance_indices {
             a += &format!("\t\t\t<deployment_area_alliance_index>{}</deployment_area_alliance_index>\n", 1 - id);
         }
 
-        // The tile's zone of the army's index, when it has one: its polygons as they are, the unit in it (where it would stand without).
+        // The tile's zone of the army's index, when it has one: its polygons as they are, the units in it (where they would stand without).
         let zone = b.zones.iter().find(|z| z.alliance == 1 - id).filter(|z| z.polygons.iter().any(|(k, _)| *k == "standard additive"));
-        let at = zone.and_then(|z| z.spot([0.0, y], (dx, dy), 25.0)).unwrap_or([0.0, y]);
+        // Each piece at the zone's free point nearest its slot, a unit's spacing from the alliance's others (the slot itself when the zone
+        // has no room left, or the tile no zone).
+        let place = |near: [f64; 2]| {
+            let mut taken = taken.borrow_mut();
+            let at = zone.and_then(|z| z.spot(near, (dx, dy), 25.0, &taken, UNIT_GAP)).unwrap_or(near);
+            taken.push(at);
+            at
+        };
         a += "\t\t\t<deployment_area>\n";
         match zone {
             Some(z) => {
@@ -234,13 +260,54 @@ pub fn battle_xml(b: &Battle) -> String {
         }
 
         a += "\t\t\t</deployment_area>\n";
-        a += &format!(
-            "\t\t\t<unit script_name=\"{name}\">\n\t\t\t\t<unit_type type=\"{}\"/>\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\t\t\t\t<orientation radians=\"0\"/>\n\
-             \t\t\t\t<width metres=\"20\"/>\n\t\t\t\t<unit_experience level=\"0\"/>\n\t\t\t</unit>\n\t\t</army>\n",
-            esc(unit),
-            at[0],
-            at[1]
-        );
+
+        // The army's block: its armies side by side across the centre line, rows going back from the centre.
+        let (y, back) = if attacker { (reach, 1.0) } else { (-reach, -1.0) };
+        let ax = (index as f64 - (count as f64 - 1.0) / 2.0) * ARMY_GAP;
+        let across = |i: usize, n: usize| ax + ((i % ROW) as f64 - (n.min(ROW) as f64 - 1.0) / 2.0) * UNIT_GAP;
+
+        // Assault equipment, one item per piece, in front of the army (gate G5e).
+        let items: Vec<&str> = army.assault_equipment.iter().flat_map(|q| std::iter::repeat_n(q.key.as_str(), q.count as usize)).collect();
+        if extras && attacker && !items.is_empty() {
+            a += "\t\t\t<assault_equipment>\n";
+            for (i, key) in items.iter().enumerate() {
+                let at = place([across(i, items.len()), y - back * (UNIT_GAP * 1.5 + (i / ROW) as f64 * UNIT_GAP)]);
+                a += &format!(
+                    "\t\t\t\t<assault_equipment_item equipment_name=\"{}\">\n\t\t\t\t<position x=\"{:.0}\" y=\"{:.0}\"/>\n\
+                     \t\t\t\t<orientation radians=\"0\"/>\n\t\t\t\t</assault_equipment_item>\n",
+                    esc(key),
+                    at[0],
+                    at[1]
+                );
+            }
+
+            a += "\t\t\t</assault_equipment>\n";
+        }
+
+        let side = if attacker { "a" } else { "d" };
+        for (i, u) in army.units.iter().enumerate() {
+            let at = place([across(i, army.units.len()), y + back * (i / ROW) as f64 * UNIT_GAP]);
+            a += &unit_xml("unit", Some(&format!("wce_{side}{}_{}", index + 1, i + 1)), &u.key, at, u.experience);
+        }
+
+        // Wall artillery: the game mounts each piece on the walls, wherever it is placed (gate G6 placed them all at one point).
+        if extras && !attacker {
+            for u in &army.wall_artillery {
+                let at = zone.and_then(|z| z.spot([ax, y], (dx, dy), 25.0, &[], 0.0)).unwrap_or([ax, y]);
+                a += &unit_xml("building_mountable_artillery", None, &u.key, at, u.experience);
+            }
+        }
+
+        a + "\t\t</army>\n"
+    };
+
+    let alliance = |id: u32, armies: &[Army], attacker: bool| {
+        let mut a = format!("\t<alliance id=\"{id}\">\n");
+        let taken = std::cell::RefCell::new(vec![]);
+        for (i, x) in armies.iter().enumerate() {
+            a += &army(id, i, armies.len(), x, attacker, &taken);
+        }
+
         a += "\t\t<victory_condition>\n\t\t\t<kill_or_rout_enemy></kill_or_rout_enemy>\n\t\t</victory_condition>\n";
         if attacker && settlement {
             a += "\t\t<victory_condition>\n\t\t\t<capture_settlement></capture_settlement>\n\t\t</victory_condition>\n";
@@ -259,49 +326,76 @@ pub fn battle_xml(b: &Battle) -> String {
     };
 
     let w = &b.weather;
+    let or = |mine: &str, given: &str| if mine.trim().is_empty() { given.to_owned() } else { mine.trim().to_owned() };
+    let environment = or(&c.weather.environment, &w.environment);
+    let sea_surface = or(&c.weather.sea_surface, &b.sea_surface);
     let mut x = String::from("<?xml version=\"1.0\"?>\n<!-- Warscape Community Editor: Launch in game -->\n<battle>\n");
-    x += &alliance(0, &s.defender_faction, &s.defender_unit, "wce_defender", -reach, false);
-    x += &alliance(1, &s.attacker_faction, &s.attacker_unit, "wce_attacker", reach, true);
+    x += &alliance(0, &c.defenders, false);
+    x += &alliance(1, &c.attackers, true);
     x += &format!(
         "\t<battle_description>\n\t\t<time_of_day>{}</time_of_day>\n\t\t<season>{}</season>\n\t\t<precipitation_type>{}</precipitation_type>\n\
-         \t\t<type>{}</type>\n\t\t<duration>3600</duration>\n\t\t<timeout_winning_alliance_index>0</timeout_winning_alliance_index>\n",
-        w.time_of_day,
-        w.season,
-        w.precipitation,
-        if settlement { "settlement_standard" } else { "land_normal" }
+         \t\t<type>{}</type>\n\t\t<duration>{}</duration>\n\t\t<timeout_winning_alliance_index>0</timeout_winning_alliance_index>\n",
+        esc(&or(&c.weather.time_of_day, w.time_of_day)),
+        esc(&or(&c.weather.season, w.season)),
+        esc(&or(&c.weather.precipitation, w.precipitation)),
+        c.battle.map_or("land_normal", |t| t.xml_type()),
+        c.duration
     );
     if b.facts.alliance_indices {
         x += "\t\t<battlefield_owner_alliance_index>0</battlefield_owner_alliance_index>\n";
     }
 
-    if !s.subculture.is_empty() {
-        x += &format!("\t\t<subculture>{}</subculture>\n", esc(&s.subculture));
+    let subculture = or(&c.subculture, b.facts.subculture);
+    if !subculture.is_empty() {
+        x += &format!("\t\t<subculture>{}</subculture>\n", esc(&subculture));
     }
 
     x += "\t</battle_description>\n";
-    if !b.sea_surface.is_empty() {
-        x += &format!("\t<sea_surface_name>{}</sea_surface_name>\n", esc(&b.sea_surface));
+
+    // A siege's defences: health 0 to 1 (gate G5e: the benchmark's 0.05 and 0.25 are walls full of holes).
+    if extras {
+        let d = &c.defences;
+        x += &format!(
+            "\t<fortification_wall_damage>{:.2}</fortification_wall_damage>\n\t<fortification_building_damage>{:.2}</fortification_building_damage>\n\
+             \t<fortification_wall_breaches>{}</fortification_wall_breaches>\n",
+            d.wall_health.clamp(0.0, 1.0),
+            d.building_health.clamp(0.0, 1.0),
+            d.breaches
+        );
+        if d.boiling_oil {
+            x += "\t<boiling_oil></boiling_oil>\n";
+        }
     }
 
-    if !w.environment.is_empty() {
+    if !sea_surface.is_empty() {
+        x += &format!("\t<sea_surface_name>{}</sea_surface_name>\n", esc(&sea_surface));
+    }
+
+    if !environment.is_empty() {
         x += &format!(
             "\t<weather>\n\t\t<prevailing_wind x=\"0.00\" y=\"9.00\"/>\n\t\t<environment_key>{}</environment_key>\n\t</weather>\n",
-            esc(&w.environment)
+            esc(&environment)
         );
     }
 
     // No <Climate> nor <Season> element: the game reads neither (no such tag in its battle XML reader; the ground's climate is the map's,
     // the season battle_description's).
-    x += "\t<skip_deployment></skip_deployment>\n\t<battle_map_definition>\n";
+    if c.skip_deployment {
+        x += "\t<skip_deployment></skip_deployment>\n";
+    }
+
+    x += "\t<battle_map_definition>\n";
     match &b.map {
         BattleMap::Tile(folder) => x += &format!("\t\t<name>{}</name>\n", esc(folder)),
-        BattleMap::Position { map, x: px, y: py, .. } => {
+        BattleMap::Position { map, x: px, y: py } => {
             x += &format!("\t\t<name>{}</name>\n\t\t<tile_map_position x=\"{px:.6}\" y=\"{py:.6}\">/</tile_map_position>\n", esc(map));
-            if settlement && b.facts.tile_upgrades {
-                for u in s.tile_upgrades.split_whitespace() {
-                    x += &format!("\t\t<tile_upgrade>{}</tile_upgrade>\n", esc(u));
-                }
-            }
+        }
+    }
+
+    // The walls: a settlement's variation at a placement (gate G4b), the escalation that has its gates and towers (gate G3x).
+    if settlement && b.facts.tile_upgrades {
+        for u in c.tile_upgrades.iter().filter(|u| !u.trim().is_empty()) {
+            x += &format!("\t\t<tile_upgrade>{}</tile_upgrade>\n", esc(u.trim()));
         }
     }
 
@@ -684,6 +778,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::*;
+    use crate::config::{BattleType, Unit};
 
     fn weather() -> BattleWeather {
         let w = TileWeather {
@@ -697,33 +792,37 @@ mod tests {
         BattleWeather::from_tile(&w)
     }
 
-    fn attila_army() -> LaunchArmy {
-        LaunchArmy::default().resolved(&wce_vfs::GameProfile::ATTILA.launch)
+    fn attila_config(battle: BattleType) -> LaunchConfig {
+        let army = crate::LaunchArmy::default().resolved(&wce_vfs::GameProfile::ATTILA.launch);
+        LaunchConfig { battle: Some(battle), ..LaunchConfig::preset(&army) }
+    }
+
+    fn xml_of(map: BattleMap, config: &LaunchConfig, facts: &LaunchFacts, zones: &[Zone], sea: &str) -> String {
+        battle_xml(&Battle { map, cells: (8, 8), weather: weather(), sea_surface: sea.to_owned(), config, facts, zones })
+    }
+
+    /// A unit's position by its script name.
+    fn unit_at(x: &str, name: &str) -> [f64; 2] {
+        let at = x.find(&format!("script_name=\"{name}\"")).expect("the unit");
+        let pos = &x[at..][x[at..].find("<position x=\"").expect("its position") + 13..];
+        let xs = pos.split('"').collect::<Vec<_>>();
+        [xs[0].parse::<f64>().expect("x"), xs[2].parse::<f64>().expect("y")]
+    }
+
+    /// A siege is a settlement battle, the attacker to capture it; a land battle a field battle; the type is the configuration's alone.
+    #[test]
+    fn the_type_is_the_configurations() {
+        let facts = wce_vfs::GameProfile::ATTILA.launch;
+        let map = || BattleMap::Tile("terrain/tiles/battle/assembly_kit/x/medium".to_owned());
+        let siege = xml_of(map(), &attila_config(BattleType::Siege), &facts, &[], "");
+        let field = xml_of(map(), &attila_config(BattleType::Land), &facts, &[], "");
+        assert!(siege.contains("<type>settlement_standard</type>") && siege.contains("<capture_settlement>"), "{siege}");
+        assert!(field.contains("<type>land_normal</type>") && !field.contains("<capture_settlement>"), "{field}");
+        assert!(!field.contains("fortification") && siege.contains("<fortification_wall_damage>1.00</fortification_wall_damage>"));
     }
 
     /// A tile with CA's zones: the defender's a square round the centre, the attacker's the map less a hole round it. Each army takes
-    /// A siege map launched alone is a settlement battle, the attacker to capture it; another tile alone a field battle.
-    #[test]
-    fn a_siege_tile_alone_is_a_settlement_battle() {
-        let s = attila_army();
-        let xml = |siege: bool| {
-            battle_xml(&Battle {
-                map: BattleMap::Tile("terrain/tiles/battle/assembly_kit/x/medium".to_owned()),
-                cells: (8, 8),
-                weather: weather(),
-                sea_surface: String::new(),
-                army: &s,
-                facts: &wce_vfs::GameProfile::ATTILA.launch,
-                zones: &[],
-                siege,
-            })
-        };
-        let (siege, field) = (xml(true), xml(false));
-        assert!(siege.contains("<type>settlement_standard</type>") && siege.contains("<capture_settlement>"), "{siege}");
-        assert!(field.contains("<type>land_normal</type>") && !field.contains("<capture_settlement>"), "{field}");
-    }
-
-    /// the zone of its index as it is, its unit inside it clear of the edges.
+    /// the zone of its index as it is, its units inside it clear of the edges.
     #[test]
     fn a_tile_alone_takes_its_deployment_zones() {
         let square = |h: f64| vec![[-h, -h], [h, -h], [h, h], [-h, h]];
@@ -731,31 +830,39 @@ mod tests {
             Zone { alliance: 1, polygons: vec![("standard additive", square(200.0)), ("guerrilla exclusion additive", square(300.0))] },
             Zone { alliance: 0, polygons: vec![("standard additive", square(1100.0)), ("standard subtractive", square(400.0))] },
         ];
-        let s = attila_army();
+        let mut c = attila_config(BattleType::Land);
+        c.defenders[0].units.push(Unit::new("att_rom_legio_comitatenses"));
         let map = BattleMap::Tile("terrain/tiles/battle/assembly_kit/x/battlefield".to_owned());
-        let x = battle_xml(&Battle {
-            map,
-            cells: (8, 8),
-            weather: weather(),
-            sea_surface: String::new(),
-            army: &s,
-            facts: &wce_vfs::GameProfile::ATTILA.launch,
-            zones: &zones,
-            siege: false,
-        });
+        let x = xml_of(map, &c, &wce_vfs::GameProfile::ATTILA.launch, &zones, "");
         assert!(x.contains("<boundary type='standard subtractive'>\n\t\t\t\t\t<position x='-400' y='-400'/>"));
         assert!(!x.contains("y='952'"), "a whole-tile area was written");
+        for name in ["wce_d1_1", "wce_d1_2"] {
+            let d = unit_at(&x, name);
+            assert!(d[0].abs() <= 175.0 && d[1].abs() <= 175.0, "{name} at {d:?}");
+        }
 
-        let unit = |name: &str| {
-            let at = x.find(&format!("script_name=\"{name}\"")).expect("the unit");
-            let pos = &x[at..][x[at..].find("<position x=\"").expect("its position") + 13..];
-            let xs = pos.split('"').collect::<Vec<_>>();
-            [xs[0].parse::<f64>().expect("x"), xs[2].parse::<f64>().expect("y")]
-        };
-        let d = unit("wce_defender");
-        assert!(d[0].abs() <= 175.0 && d[1].abs() <= 175.0, "the defender at {d:?}");
-        let a = unit("wce_attacker");
+        let a = unit_at(&x, "wce_a1_1");
         assert!(a[0].abs().max(a[1].abs()) >= 425.0, "the attacker at {a:?}");
+    }
+
+    /// Twenty units and two armies in a small zone: each in it, a unit's spacing from the others.
+    #[test]
+    fn units_in_a_zone_do_not_overlap() {
+        let square = |h: f64| vec![[-h, -h], [h, -h], [h, h], [-h, h]];
+        let zones = [Zone { alliance: 1, polygons: vec![("standard additive", square(250.0))] }];
+        let mut c = attila_config(BattleType::Land);
+        c.defenders[0].units = vec![Unit::new("att_rom_legio_comitatenses"); 12];
+        c.defenders.push(crate::config::Army { faction: "att_fact_eastern_roman_empire".to_owned(), ..c.defenders[0].clone() });
+        c.defenders[1].units.truncate(8);
+        let x = xml_of(BattleMap::Tile("t".to_owned()), &c, &wce_vfs::GameProfile::ATTILA.launch, &zones, "");
+        let at: Vec<[f64; 2]> =
+            (1..=12).map(|i| unit_at(&x, &format!("wce_d1_{i}"))).chain((1..=8).map(|i| unit_at(&x, &format!("wce_d2_{i}")))).collect();
+        for (i, a) in at.iter().enumerate() {
+            assert!(a[0].abs() <= 225.0 && a[1].abs() <= 225.0, "unit {i} outside the zone at {a:?}");
+            for b in &at[i + 1..] {
+                assert!(wce_siege::raster::dist(*a, *b) >= UNIT_GAP, "{a:?} and {b:?} overlap");
+            }
+        }
     }
 
     #[test]
@@ -771,18 +878,10 @@ mod tests {
 
     #[test]
     fn tile_battle_as_tested() {
-        let s = attila_army();
         let facts = wce_vfs::GameProfile::ATTILA.launch;
-        let x = battle_xml(&Battle {
-            map: BattleMap::Tile("terrain/tiles/battle/plains/8x8/8x8_aa".to_owned()),
-            cells: (8, 8),
-            weather: weather(),
-            sea_surface: String::new(),
-            army: &s,
-            facts: &facts,
-            zones: &[],
-            siege: false,
-        });
+        let mut c = attila_config(BattleType::Land);
+        c.skip_deployment = true;
+        let x = xml_of(BattleMap::Tile("terrain/tiles/battle/plains/8x8/8x8_aa".to_owned()), &c, &facts, &[], "");
         assert!(x.contains("<name>terrain/tiles/battle/plains/8x8/8x8_aa</name>"));
         assert!(!x.contains("tile_map_position"));
         assert!(x.contains("<type>land_normal</type>"));
@@ -799,55 +898,90 @@ mod tests {
         );
         assert_eq!(x.matches("<alliance id=").count(), 2);
         assert!(!x.contains("sea_surface_name"), "no sea surface given: none written");
+        assert!(x.contains("<skip_deployment>"));
+        assert!(!xml_of(BattleMap::Tile("t".to_owned()), &attila_config(BattleType::Land), &facts, &[], "").contains("<skip_deployment>"));
     }
 
     #[test]
     fn rome2_battle_has_its_keys_and_not_attilas_elements() {
         let game = &wce_vfs::GameProfile::ROME_2;
-        let s = LaunchArmy { tile_upgrades: "level1".to_owned(), ..LaunchArmy::default() }.resolved(&game.launch);
-        let map = BattleMap::Position { map: format!("{}/", game.campaign_battle_map), x: 0.5, y: 0.5, settlement: true };
-        let x = battle_xml(&Battle {
-            map,
-            cells: (8, 8),
-            weather: weather(),
-            sea_surface: String::new(),
-            army: &s,
-            facts: &game.launch,
-            zones: &[],
-            siege: false,
-        });
+        let army = crate::LaunchArmy { tile_upgrades: "level1".to_owned(), ..crate::LaunchArmy::default() }.resolved(&game.launch);
+        let c = LaunchConfig { battle: Some(BattleType::Siege), ..LaunchConfig::preset(&army) };
+        let map = BattleMap::Position { map: format!("{}/", game.campaign_battle_map), x: 0.5, y: 0.5 };
+        let x = xml_of(map, &c, &game.launch, &[], "");
         assert!(x.contains("<faction>rom_rome</faction>") && x.contains("<unit_type type=\"Rom_Hastati\"/>"));
         assert!(x.contains("<faction>rom_suebi</faction>") && x.contains("<unit_type type=\"Ger_Spear_Levy\"/>"));
         assert!(x.contains("<subculture>sc_rom_roman</subculture>") && x.contains("<name>terrain/battles/main_rome_map/</name>"));
         assert!(
             !x.contains("deployment_area_alliance_index") && !x.contains("battlefield_owner_alliance_index") && !x.contains("tile_upgrade")
         );
+        assert!(!x.contains("fortification"), "untested in Rome 2");
+    }
+
+    /// The golden XMLs of each battle type (tests/golden/): the gates' elements (docs/re/battle_xml.md) as the editor writes them. A change
+    /// to one is a change to what was tested in game. `WCE_BLESS=1` rewrites them.
+    #[test]
+    fn golden_xmls() {
+        use crate::config::Equipment;
+        let facts = wce_vfs::GameProfile::ATTILA.launch;
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden");
+        let londinium = || BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 310.0 / 2032.0, y: 324.0 / 1437.0 };
+
+        // A land battle on a tile alone (gate G0d's elements), two armies a side (G1), experience (G9).
+        let mut land = attila_config(BattleType::Land);
+        land.defenders[0].units.extend([Unit { key: "att_rom_legio_comitatenses".to_owned(), experience: 9 }]);
+        land.attackers.push(crate::config::Army {
+            faction: "att_fact_franci".to_owned(),
+            units: vec![Unit::new("att_ger_frankish_warband"); 10],
+            ..Default::default()
+        });
+
+        // A siege of a settlement tile alone, as its custom battle map, at its first escalation (G3x).
+        let mut alone = attila_config(BattleType::Siege);
+        alone.tile_upgrades = vec!["escalation1".to_owned()];
+
+        // A siege at a placement with every extra: equipment (G5e), wall artillery (G6), the walls (G4b), intact defences, boiling oil.
+        let mut siege = attila_config(BattleType::Siege);
+        siege.tile_upgrades = vec!["level1".to_owned(), "escalation3".to_owned()];
+        siege.defences.boiling_oil = true;
+        siege.attackers[0].assault_equipment = vec![
+            Equipment { key: "battering_ram_heavy".to_owned(), count: 1 },
+            Equipment { key: "siege_tower_8m_medium".to_owned(), count: 1 },
+            Equipment { key: "siege_ladder_8m".to_owned(), count: 2 },
+        ];
+        siege.defenders[0].wall_artillery = vec![Unit::new("att_rom_onager_bastion"); 2];
+
+        // A coastal battle at a coast tile's placement, with the sea surface (G8).
+        let coastal = attila_config(BattleType::Coastal);
+        let coast = BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 0.300689, y: 0.049408 };
+
+        let cases = [
+            ("land_tile_alone.xml", xml_of(BattleMap::Tile("terrain/tiles/battle/plains/8x8/8x8_aa".to_owned()), &land, &facts, &[], "")),
+            ("siege_tile_alone.xml", xml_of(BattleMap::Tile("terrain/battles/wce_launch_siege/".to_owned()), &alone, &facts, &[], "")),
+            ("siege_placement.xml", xml_of(londinium(), &siege, &facts, &[], "")),
+            ("coastal_placement.xml", xml_of(coast, &coastal, &facts, &[], "wind_level_0")),
+        ];
+        let bless = std::env::var_os("WCE_BLESS").is_some();
+        for (name, x) in cases {
+            let path = dir.join(name);
+            if bless {
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(&path, &x).unwrap();
+                continue;
+            }
+
+            let want = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e} (WCE_BLESS=1 writes it)", path.display()));
+            assert_eq!(x, want.replace("\r\n", "\n"), "{name} changed");
+        }
     }
 
     #[test]
     fn settlement_position() {
-        let s = LaunchArmy { tile_upgrades: "level1 escalation3".to_owned(), ..attila_army() };
-        let map = BattleMap::Position {
-            map: "terrain/battles/main_attila_map/".to_owned(),
-            x: 310.0 / 2032.0,
-            y: 324.0 / 1437.0,
-            settlement: true,
-        };
-        let x = battle_xml(&Battle {
-            map,
-            cells: (8, 8),
-            weather: weather(),
-            sea_surface: "wind_level_2".to_owned(),
-            army: &s,
-            facts: &wce_vfs::GameProfile::ATTILA.launch,
-            zones: &[],
-            siege: false,
-        });
-        assert!(x.contains(
-            "</battle_description>
-	<sea_surface_name>wind_level_2</sea_surface_name>
-	<weather>"
-        ));
+        let mut c = attila_config(BattleType::Siege);
+        c.tile_upgrades = vec!["level1".to_owned(), "escalation3".to_owned()];
+        let map = BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 310.0 / 2032.0, y: 324.0 / 1437.0 };
+        let x = xml_of(map, &c, &wce_vfs::GameProfile::ATTILA.launch, &[], "wind_level_2");
+        assert!(x.contains("</fortification_wall_breaches>\n\t<sea_surface_name>wind_level_2</sea_surface_name>\n\t<weather>"));
         assert!(x.contains("<tile_map_position x=\"0.152559\" y=\"0.225470\">/</tile_map_position>"));
         assert!(x.contains("<type>settlement_standard</type>") && x.contains("<capture_settlement>"));
         assert!(x.contains("<tile_upgrade>level1</tile_upgrade>\n\t\t<tile_upgrade>escalation3</tile_upgrade>"));

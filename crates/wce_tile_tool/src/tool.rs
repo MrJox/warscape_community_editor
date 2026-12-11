@@ -1045,6 +1045,9 @@ pub(crate) struct Launch {
     /// The next launch's battle XML from a file instead of the generated one (`tile_launch_game --xml`; the in-game gates of
     /// docs/plans/launch_in_game_rework.md).
     pub(crate) test_xml: Option<crate::launch_prompt::TestXml>,
+
+    /// The next launch's configuration (`tile_launch_game --config` / `--quick`); None: the variation's last one, else the preset.
+    pub(crate) config: Option<crate::launch_prompt::ConfigSource>,
 }
 
 /// The Scene panel's tree: its rows, what is open, the filter, the renaming and the scroll.
