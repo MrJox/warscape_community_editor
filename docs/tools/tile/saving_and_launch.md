@@ -46,8 +46,14 @@ single `assembly_kit` setting is moved into the list when the file loads.
 ## Launch in game
 
 (the `wce_launch` crate, shared with the Terrain tool; `launch_prompt.rs`; [plans/launch_in_game.md](../../plans/launch_in_game.md),
-the command line in [re/game_command_line.md](../../re/game_command_line.md)): **Tile > Launch in game** (`tile_launch_game [--dry-run]
-[--ignore-movie-packs] [--async] [--variation <v>] [--map tile|context] [--config <file> | --quick]`) exports the open battle tile, writes a battle XML
+the command line in [re/game_command_line.md](../../re/game_command_line.md)): **Tile > Launch in game (Quick)** (F5, `launch_dialog
+quick
+[--dry-run]`; a combined project's: a submenu of its variations, F5 the one launched last) launches the variation's last configuration
+again; with none, or with an error in it now (a mod not loaded, a unit gone), it opens Launch in game... instead, its checks showing
+why; its tooltip says what that configuration is and when it was launched (`launch_dialog summary`). The launch (`tile_launch_game
+[--dry-run]
+[--ignore-movie-packs] [--async] [--variation <v>] [--map tile|context] [--config <file> | --quick]`) exports the open battle tile,
+writes a battle XML
 (`script/wce/wce_launch.xml`) and starts the game with `show_frontend_movies false; game_startup_mode battle
 script/wce/wce_launch.xml;`: the game goes straight into a battle on the tile; `used_mods.txt` is not touched. The work runs on a
 thread behind a progress window: the steps (the game's tile data the first time, the compile, the packs the tile needs, the launch's
@@ -63,33 +69,42 @@ pack that loads with a path the tile ships, a tile with procedural walls (their 
 the pack, with the reason in the log: in practice every tile. *Launch pack*: `data\wce_launch.pack` (a mod pack with a marker) named
 first, then every mod pack chosen in the editor. Files the tile uses from the editor's loose folders (an edited weather file) go along
 either way. **The battle's setup** is a launch configuration (`wce_launch::config::LaunchConfig`, TOML;
-[plans/launch_in_game_rework.md](../../plans/launch_in_game_rework.md)): its type (*Land*, *Siege*, *Coastal*), the walls (`tile_upgrade`
+[plans/launch_in_game_rework.md](../../plans/launch_in_game_rework.md)): its type (*Land*, *Siege*, *Coastal*), the walls
+(`tile_upgrade`
 keys), a siege's defences, weather overrides, and both sides' armies (one to four each: a faction, units with experience, a siege's
 assault equipment and wall artillery). Each variation keeps its last one in `<projects>/launch/<game>/<location>/<variation>.toml`,
 written when a launch passes its checks; a launch takes `--config <file>`, else that last one (`--quick`: it must exist), else the
 preset (one unit a side, the current game's: `[games.<id>.tools.tile] launch_army`, an empty key the game's vanilla one,
 `GameProfile::launch`). `launch_config path|show|save <file>` prints or writes the one the next launch would take. The type is the map
-type the user chose for the tile, shared with To mod pack (its dialog's *Type*, `save_to_pack --type`, `tile_launch_game --type`, kept in
+type the user chose for the tile, shared with To mod pack (its dialog's *Type*, `save_to_pack --type`, `tile_launch_game --type`, kept
+in
 `pack_exports`; a configuration file's type is kept there too, a *Coastal* battle being a `land` map): the editor never chooses it
 (user 2026-12-11), and a tile without one is not launched, nor a `naval` one yet. The checks (`LaunchConfig::problems`): a type, one to
 four armies a side each with a faction and units, experience 0 to 9, assault equipment only for a siege's attackers and wall artillery
 only for its defenders (Attila only, `LaunchFacts::siege_extras`); a *Coastal* battle only at a placement; a siege at a placement only
-with its walls chosen. **Tile > Launch in game...** (`launch_dialog.rs`) edits the variation's configuration before launching: *Map*
+with its walls chosen. **Tile > Launch in game...** (Ctrl+F5, `launch_dialog.rs`) edits the variation's configuration before launching:
+*Map*
 (the tile alone or the Map context's placement, kept in the settings), *Type* (*Choose...* until chosen), *You play* (the defenders or
 the attackers; the side's header shows the user icon), a siege's *Escalation* (the
 level loaded: one of the tile's escalation layers, its layers and the packs' `bmd_data_escalation<n>`, the first by default; the walls
 are the variation's own, so no `tile_upgrades.xml` group is offered) and *Defences*, *Duration*, *Skip deployment*, and the weather's
 overrides (*Editor's* or a value: the environment file, time of day, precipitation, season, wind as its sea surface); both sides'
 armies as unit cards (a faction picker, the count against 20, or 40 with *Big armies* (at most 4 factions then), the `...` menu:
-experience for all, clear, remove; a card's click selects, Ctrl several; the selected cards' experience from the row under their army
+experience for all, *Save as preset...*, *Load preset...*, clear, remove; a card's click selects, Ctrl several; the selected cards'
+experience from the row under their army
 or the keys 0 to 9; Delete removes; right-click: experience, duplicate, remove; a red frame for a key the packs lack; `+` opens *Add
 units*: the faction's units or all, counts and experience); in a siege, an attacking army's *Equipment* row and a defending one's *Wall
 artillery* row open their window (the custom battles' assault equipment with the walls each works against, or the wall artillery, the
 faction's or all, with the experience of the ones added; counts change the army at once). The checks show live under the armies, red
 errors disabling *Launch*: the configuration's own, the map's, and the keys against the packs' lists (`wce_game_lists`; a unit the
 faction does not field, or wall artillery not in its list, is a warning). *Launch* keeps the configuration as the variation's last one
-and launches it. The `launch_dialog` command does each of its actions (`open`, `type`, `escalation`, `army`, `unit`, `equipment`,
-`artillery`, `weather`, `problems`, `launch [--dry-run]`, ...). The battle: a `land` tile alone as
+and launches it. **Army presets** (`wce_launch::presets`): one army a file, `<projects>/armies/<game>/<name>.toml` (its name, the day
+saved, the army), saved from an army's menu (the name suggested from the faction and the date; a name taken asks to replace it) and
+loaded into any army of either side (*Load preset...*: search, the army's faction or all, units, extras, the date, delete in two
+clicks; a mark and a tooltip for keys the loaded packs lack); loaded into the other side, the extras that side can't use are left out.
+The `launch_dialog` command does each of its actions (`open`, `type`, `escalation`, `army`, `unit`, `equipment`,
+`artillery`, `weather`, `preset list|save|load|delete|window`, `problems`, `quick`, `launch [--dry-run]`, ...). The battle: a `land`
+tile alone as
 the map (its variation folder; `land_normal`, the playable
 area and deployment scaled from the tile's size; a tile with deployment zones gives each army the zone of its
 `deployment_area_alliance_index`, the defender's inside the walls, the attacker's ring, and puts its unit in it, `launch::Zone`); a
@@ -97,12 +112,14 @@ area and deployment scaled from the tile's size; a tile with deployment zones gi
 the configuration's walls, else the tile's first `bmd_data_escalation<n>`: its gates and towers load only with one, gate G3x);
 or the Map context's placement in the game's campaign map (`tile_map_position` = the placement's centre cell / the map's size, y from
 the top; `settlement_standard` and the *Tile upgrades* for a `siege` tile; the kit's maps are not in the game's packs, so they fall
-back to the tile alone). The tile alone (also when a placement can't be used) is in the editor's climate (`launch_climate.rs`; `tile_launch_game --map tile|context`): the game draws a tile
+back to the tile alone). The tile alone (also when a placement can't be used) is in the editor's climate (`launch_climate.rs`;
+`tile_launch_game --map tile|context`): the game draws a tile
 alone in the `default` climate (summer), so the launch pack gives `default` the look of the climate and season the editor draws the
 ground with: the tile's texture groups' ground textures (the season's, else summer, else `default`'s) under `default`'s summer names,
 the climate's models of the grass list's keys under `default`'s names (a key it has no model for, `default`'s rock and mud patches,
 leaves the grass list), and the climate's tree list and procedural props as `default`'s; the climate's texture scales and light
-parameters are still `default`'s; the editor's climate `default` is the game's own look of a tile alone; the tile's weather (the configuration's overrides
+parameters are still `default`'s; the editor's climate `default` is the game's own look of a tile alone; the tile's weather (the
+configuration's overrides
 first); each army's units in rows of eight across the centre, its side's armies side by side (in the army's deployment zone when the
 tile has one), assault equipment in front of the attackers, wall artillery with the defenders (the game mounts it on the walls); a
 the player's side in alliance 0, the defenders owning the battlefield; a deployment phase unless the configuration skips it; the

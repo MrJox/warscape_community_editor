@@ -132,8 +132,9 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 - `wce_app` — the `wce` binary: window, D3D11 device, ImGui, tool registry (feature-gated), frame loop, command line; `src/main.rs`,
   `src/tools.rs`
-- `wce_launch` — launch the game on a tile or battle map: launch configurations, battle XML, launch pack, Proton on Linux, process
-  watch; `src/config.rs`, `src/launch.rs`, `src/proton.rs`, `tests/golden/` (the battle XML of each type)
+- `wce_launch` — launch the game on a tile or battle map: launch configurations, army presets, battle XML, launch pack, Proton on
+  Linux, process watch; `src/config.rs`, `src/presets.rs`, `src/launch.rs`, `src/proton.rs`, `tests/golden/` (the battle XML of each
+  type)
 - `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
   settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are
   `wce_editor::pickers`, its cards `wce_editor::unit_cards`

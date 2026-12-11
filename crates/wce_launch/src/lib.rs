@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod config;
 pub mod launch;
+pub mod presets;
 pub mod proton;
 
 /// Launch in game's two armies of one unit each, a game's (vanilla keys: a mod's units may need packs that are not enabled). An empty key

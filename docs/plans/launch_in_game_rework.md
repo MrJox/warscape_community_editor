@@ -6,7 +6,7 @@ assault equipment, wall artillery), with army presets saved to files. **Launch i
 configuration used for that map. What the launch does today: [launch_in_game.md](launch_in_game.md) and
 docs/tools/tile/saving_and_launch.md, "Launch in game".
 
-## Status (2026-12-11)
+## Status (2026-12-12)
 
 Branch `launch-rework`. Phase 0 done: the gates ran in game (re/battle_xml.md); every one passed but G7 (three alliances: two sides
 only) and G3a (gondorianfieldcity crashes as the AI moves, parked); G10 (*Big armies*, 40 units in game) and G11 (the player attacking)
@@ -18,15 +18,17 @@ escalations; gate `game_lists_check`), the table and loc reader in `wce_vfs::db`
 3 (`a6602f3e`): Tile > Launch in game... opens the dialog (`wce_tile_tool/src/launch_dialog.rs`), every action also the `launch_dialog`
 command; after the user's first look *Walls* became the escalation level (decision 13), the selected cards' experience got a row under
 their army and the keys 0 to 9, and *Big armies* came in (decision 14). Two-column layouts are child windows: a table cell offsets
-`same_line_at`, which the styled rows use. Phase 4 built, not committed: an attacking army's *Equipment* row and a defending one's
-*Wall artillery* row open their window (mockup 3: counts, the walls each equipment works against, the faction's wall artillery or all,
-the experience of the ones added); commands `launch_dialog equipment|artillery|extras_window`; a scripted dry run wrote 2 rams, 3
-ladders and 2 onagers at experience 4. Also not committed: *You play* (decision 15): the player's side goes into alliance 0, the
-defenders own the battlefield and win at the time limit whichever alliance they are; the player's side header shows the user icon
-instead of a line of text, so both columns start at the same height; command `launch_dialog player attackers|defenders`; a unit test
-and a dry run wrote the attackers in alliance 0 with zone 0. Not done: mockup 3's limit of one per mounting point (how many a tile has
-is not read). **Next:** phase 5 (presets, Quick
-on F5, the dialog on Ctrl+F5; the old one-click entry becomes Quick).
+`same_line_at`, which the styled rows use. Phase 4 and *You play* (`f3c084f6`): the siege extras windows (mockup 3) and the player's
+side (decision 15). Phase 5 built, not committed: army presets (`wce_launch::presets`, the army menu's *Save as preset...* / *Load
+preset...*, mockup 4; `launch_dialog preset list|save|load|delete|window`); Tile > Launch in game (Quick) on F5 replaces the old
+one-click entry (the variation's last configuration; none, or an error in it now: the dialog opens with it shown; its tooltip the
+summary and the date), Launch in game... on Ctrl+F5 (shortcuts `tile.launch_quick`, `tile.launch_dialog`); `launch_dialog quick
+[--dry-run]|summary`. Scripted runs: presets saved, replaced, listed, loaded and deleted, both windows drawn, Quick's dry run launched
+the kept siege, and a kept setup with an unknown faction opened the dialog with the error. Differences from the design: a preset
+records no mods (the lists don't say which pack a key comes from); the Load window marks the keys the loaded packs lack instead; the
+preset commands are `launch_dialog preset ...` (they act on the open dialog), not `army_preset`; dates are UTC. Not done: mockup 3's
+limit of one per mounting point (how many a tile has is not read). **Next:** phase 6 has little left: G7 failed (two sides only), and
+*Coastal* is offered already (G8 passed); then phase 7 (the user manual's page).
 
 ## Why earlier attempts failed
 
@@ -158,8 +160,8 @@ LaunchConfig
 - **Where it is kept:** the last configuration of each variation is in `<projects>/launch/<game>/<location>/<variation>.toml`, a
   combined project's variations each with their own (decision 7). It is not inside `tile.wce`: it is the user's test setup, not
   tile data.
-- **Army presets:** `<projects>/armies/<game>/<name>.toml`, one `Army` each, plus a name and the mods it needs (keys the vanilla
-  tables lack).
+- **Army presets:** `<projects>/armies/<game>/<name>.toml`, one `Army` each, plus its name and the day it was saved. (Planned: the
+  mods it needs; the game lists don't say which pack a key comes from, so the Load window marks the keys the loaded packs lack.)
 - **Defaults:** with no saved configuration, *Type* and *Walls* are unset and must be chosen (decision 11). The weather is the
   editor's, and each side gets one army with its faction's general (decision 9) and today's preset unit. A new army also starts
   with its faction's general. Which unit is a faction's general, read from the game's data, is looked up in phase 2.
@@ -194,7 +196,8 @@ settlement placement a siege.
   missing), it opens the dialog with them shown.
 - The Terrain tool's launch keeps its fixed setup (decision 8). The Cinematic tool's launch keeps the scene's battle.
 - Commands: `tile_launch_game [--config <file>] [--quick] [--xml <file>]` plus today's flags; `launch_config show|save <file>`;
-  `army_preset list|save <name> <side> <army>|load <name> <side> <army>`.
+  `launch_dialog preset list|save <side> <army> <name> [--replace]|load <side> <army> <name>|delete <name>|window save|load <side>
+  <army>`, `launch_dialog quick [--dry-run]|summary`.
 
 ### Reused
 
@@ -307,7 +310,7 @@ Tile
    Cinematic tool. *Built (2026-12-11).* Siege vehicles have no localised names in Attila: the dialog shows their keys as words.
 3. **The dialog**: battle and weather section, sides and armies, unit picker, live checks. *Built (2026-12-11).*
 4. **Siege extras**: assault equipment and wall artillery (after G5, G6). *Built (2026-12-11).*
-5. **Presets and Quick.**
+5. **Presets and Quick.** *Built (2026-12-12).*
 6. **More sides** (after G7), **coastal** (after G8).
 7. Docs: saving_and_launch.md, the user manual's page.
 
