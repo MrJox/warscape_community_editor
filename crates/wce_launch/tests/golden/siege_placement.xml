@@ -1,0 +1,139 @@
+<?xml version="1.0"?>
+<!-- Warscape Community Editor: Launch in game -->
+<battle>
+	<alliance id="0">
+		<army>
+			<faction>att_fact_western_roman_empire</faction>
+			<deployment_area_alliance_index>1</deployment_area_alliance_index>
+			<deployment_area>
+				<boundary type='standard additive'>
+					<position x='-952' y='-952'/>
+					<position x='-952' y='952'/>
+					<position x='952' y='952'/>
+					<position x='952' y='-952'/>
+					<orientation radians="0.00"/>
+				</boundary>
+				<boundary type='guerrilla exclusion additive'>
+					<position x='-952' y='-952'/>
+					<position x='-952' y='952'/>
+					<position x='952' y='952'/>
+					<position x='952' y='-952'/>
+					<orientation radians="0.00"/>
+				</boundary>
+			</deployment_area>
+			<unit script_name="wce_d1_1">
+				<unit_type type="att_rom_legio_comitatenses"/>
+				<position x="0" y="-410"/>
+				<orientation radians="0"/>
+				<width metres="20"/>
+				<unit_experience level="0"/>
+			</unit>
+			<building_mountable_artillery>
+				<unit_type type="att_rom_onager_bastion"/>
+				<position x="0" y="-410"/>
+				<orientation radians="0"/>
+				<width metres="20"/>
+				<unit_experience level="0"/>
+			</building_mountable_artillery>
+			<building_mountable_artillery>
+				<unit_type type="att_rom_onager_bastion"/>
+				<position x="0" y="-410"/>
+				<orientation radians="0"/>
+				<width metres="20"/>
+				<unit_experience level="0"/>
+			</building_mountable_artillery>
+		</army>
+		<victory_condition>
+			<kill_or_rout_enemy></kill_or_rout_enemy>
+		</victory_condition>
+		<starting_tickets>100</starting_tickets>
+		<rout_position x="0.00" y="0.00"/>
+	</alliance>
+	<alliance id="1">
+		<army>
+			<faction>att_fact_saxones</faction>
+			<deployment_area_alliance_index>0</deployment_area_alliance_index>
+			<deployment_area>
+				<boundary type='standard additive'>
+					<position x='-952' y='-952'/>
+					<position x='-952' y='952'/>
+					<position x='952' y='952'/>
+					<position x='952' y='-952'/>
+					<orientation radians="0.00"/>
+				</boundary>
+				<boundary type='guerrilla exclusion additive'>
+					<position x='-952' y='-952'/>
+					<position x='-952' y='952'/>
+					<position x='952' y='952'/>
+					<position x='952' y='-952'/>
+					<orientation radians="0.00"/>
+				</boundary>
+				<boundary type='guerrilla exclusion subtractive'>
+					<position x='-952' y='-952'/>
+					<position x='-952' y='952'/>
+					<position x='952' y='952'/>
+					<position x='952' y='-952'/>
+					<orientation radians="0.00"/>
+				</boundary>
+			</deployment_area>
+			<assault_equipment>
+				<assault_equipment_item equipment_name="battering_ram_heavy">
+				<position x="-60" y="350"/>
+				<orientation radians="0"/>
+				</assault_equipment_item>
+				<assault_equipment_item equipment_name="siege_tower_8m_medium">
+				<position x="-20" y="350"/>
+				<orientation radians="0"/>
+				</assault_equipment_item>
+				<assault_equipment_item equipment_name="siege_ladder_8m">
+				<position x="20" y="350"/>
+				<orientation radians="0"/>
+				</assault_equipment_item>
+				<assault_equipment_item equipment_name="siege_ladder_8m">
+				<position x="60" y="350"/>
+				<orientation radians="0"/>
+				</assault_equipment_item>
+			</assault_equipment>
+			<unit script_name="wce_a1_1">
+				<unit_type type="att_nor_saxon_spears"/>
+				<position x="0" y="410"/>
+				<orientation radians="0"/>
+				<width metres="20"/>
+				<unit_experience level="0"/>
+			</unit>
+		</army>
+		<victory_condition>
+			<kill_or_rout_enemy></kill_or_rout_enemy>
+		</victory_condition>
+		<victory_condition>
+			<capture_settlement></capture_settlement>
+		</victory_condition>
+		<rout_position x="0.00" y="0.00"/>
+		<deploys_first></deploys_first>
+	</alliance>
+	<battle_description>
+		<time_of_day>day</time_of_day>
+		<season>Autumn</season>
+		<precipitation_type>dry</precipitation_type>
+		<type>settlement_standard</type>
+		<duration>3600</duration>
+		<timeout_winning_alliance_index>0</timeout_winning_alliance_index>
+		<battlefield_owner_alliance_index>0</battlefield_owner_alliance_index>
+		<subculture>att_sub_cult_roman_west</subculture>
+	</battle_description>
+	<fortification_wall_damage>1.00</fortification_wall_damage>
+	<fortification_building_damage>1.00</fortification_building_damage>
+	<fortification_wall_breaches>0</fortification_wall_breaches>
+	<boiling_oil></boiling_oil>
+	<weather>
+		<prevailing_wind x="0.00" y="9.00"/>
+		<environment_key>weather/rome_atlantic/au/land/day/dry/demo_morning.environment</environment_key>
+	</weather>
+	<battle_map_definition>
+		<name>terrain/battles/main_attila_map/</name>
+		<tile_map_position x="0.152559" y="0.225470">/</tile_map_position>
+		<tile_upgrade>level1</tile_upgrade>
+		<tile_upgrade>escalation3</tile_upgrade>
+	</battle_map_definition>
+	<playable_area dimension="1802"></playable_area>
+</battle>

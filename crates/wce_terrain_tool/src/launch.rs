@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use wce_editor::editor::Editor;
 use wce_launch::LaunchArmy;
+use wce_launch::config::{BattleType, LaunchConfig};
 use wce_launch::launch::{self, Battle, BattleMap, BattleWeather, Delivery, LAUNCH_PACK, Running};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::terry::EntityKind;
@@ -63,6 +64,13 @@ pub fn spot(e: &Editor, doc: DocumentId, id: Option<u64>) -> Result<Spot, String
 pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String {
     let profile = e.game();
     let army = LaunchArmy::default().resolved(&profile.launch);
+    // The Terrain tool's fixed setup (docs/plans/launch_in_game_rework.md, decision 8): the preset's armies straight into battle, a
+    // settlement placement as a siege.
+    let config = LaunchConfig {
+        battle: Some(if s.kind.starts_with("settlement") { BattleType::Siege } else { BattleType::Land }),
+        skip_deployment: true,
+        ..LaunchConfig::preset(&army)
+    };
     let sea_surface = e.renderer().and_then(|r| {
         let wind = r.settings.sea_state.clone();
         r.sea_surface_of(&wind)
@@ -74,15 +82,13 @@ pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String
             map: format!("terrain/battles/{map}/"),
             x: s.cell.0 / f64::from(w.max(1)),
             y: s.cell.1 / f64::from(h.max(1)),
-            settlement: s.kind.starts_with("settlement"),
         },
         cells: s.cells,
         weather,
         sea_surface: sea_surface.unwrap_or_default(),
-        army: &army,
+        config: &config,
         facts: &profile.launch,
         zones: &[],
-        siege: false,
     })
 }
 

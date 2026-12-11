@@ -107,6 +107,10 @@ pub struct LaunchFacts {
 
     /// `tile_upgrade` (tile_upgrades.xml keys) in the map definition of a settlement battle.
     pub tile_upgrades: bool,
+
+    /// A siege's extras: the walls' and buildings' health, assault equipment and wall artillery (docs/re/battle_xml.md: gates G5e and G6,
+    /// Attila's only; another game's are untested and left out).
+    pub siege_extras: bool,
 }
 
 /// What the Terrain tool needs to know of a game's battle maps (docs/plans/terrain_editor.md, docs/re/terry.md): the versions of the
@@ -223,6 +227,7 @@ impl GameProfile {
             subculture: "att_sub_cult_roman_west",
             alliance_indices: true,
             tile_upgrades: true,
+            siege_extras: true,
         },
         graphics: &crate::graphics::ATTILA,
         map: MapFacts {
@@ -319,6 +324,7 @@ impl GameProfile {
             subculture: "sc_rom_roman",
             alliance_indices: false,
             tile_upgrades: false,
+            siege_extras: false,
         },
         graphics: &crate::graphics::ROME_2,
         map: MapFacts {
@@ -366,6 +372,7 @@ impl GameProfile {
             subculture: "vik_sub_cult_english",
             alliance_indices: true,
             tile_upgrades: true,
+            siege_extras: false,
         },
         graphics: &crate::graphics::THRONES_OF_BRITANNIA,
         map: MapFacts {

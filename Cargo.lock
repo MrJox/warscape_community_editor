@@ -2052,6 +2052,7 @@ version = "0.1.6"
 dependencies = [
  "serde",
  "tempfile",
+ "toml 1.2.3+spec-1.1.0",
  "wce_foundation",
  "wce_siege",
  "wce_tile",
