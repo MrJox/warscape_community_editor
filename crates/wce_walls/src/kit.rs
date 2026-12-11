@@ -1116,7 +1116,8 @@ pub struct LayOptions {
 pub struct KitLayout {
     pub placed: Vec<Placed>,
 
-    /// The most a joint strayed from the line, and the line's length the pieces did not reach at a free end (scene units).
+    /// The most a joint or a piece between its joints (`body_off`) strayed from the line, and the line's length the pieces did not reach
+    /// at a free end (scene units).
     pub stray: f64,
     pub short_by: f64,
 
@@ -1222,6 +1223,43 @@ fn place(w: &Way, p: [f64; 2], heading: f64, walk: f64) -> (Placed, [f64; 2], f6
     (Placed { key: w.key.clone(), role: w.role, origin, yaw, joints: [p, out], levels: [0.0; 2] }, out, wrap(yaw + angle_of(w.exit.out)))
 }
 
+/// How far a piece laid from joint `p` going `heading` to joint `q` leaving going `h` strays from the line between them, the most: its body
+/// as a cubic from joint to joint along their ways (handles a third of the way in), at a quarter, a half and three quarters, each looked
+/// for on the line past `at` as [`fit`] looks for its end. A joint can land on the line while the piece between swings off it (a 45-degree
+/// turn piece on a straight line). Only reported (`KitLayout::stray`): weighed in the choice it favoured the pieces that hug a curve with
+/// 45-degree turns (Vs) and dropped steps (dragonstone_help's walls; measured 2026-12-10).
+fn body_off(line: &Line, (p, heading): ([f64; 2], f64), (q, h): ([f64; 2], f64), at: f64, span: f64) -> f64 {
+    let d = (q[0] - p[0]).hypot(q[1] - p[1]) / 3.0;
+    let a = [p[0] + heading.cos() * d, p[1] + heading.sin() * d];
+    let b = [q[0] - h.cos() * d, q[1] - h.sin() * d];
+    [0.25, 0.5, 0.75]
+        .iter()
+        .map(|&t: &f64| {
+            let u = 1.0 - t;
+            let (c0, c1, c2, c3) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            let pt = [c0 * p[0] + c1 * a[0] + c2 * b[0] + c3 * q[0], c0 * p[1] + c1 * a[1] + c2 * b[1] + c3 * q[1]];
+            line.nearest_in(pt, at - span, at + span * FOLLOW_REACH).1
+        })
+        .fold(0.0, f64::max)
+}
+
+/// What a turn the line does not make costs (scene units of straying a radian): a piece turning more than twice what the line turns from
+/// the wall's heading by where the piece ends (or the other way) makes a V the line does not have, however near the line its joints stay
+/// (gondorianfieldcitymedium's wall 20: a 45 degrees turn down a curve that sags 2 m, 2026-12-10).
+const TURN_SHORT_WEIGHT: f64 = 60.0;
+
+/// The cost of a piece turning from `heading` to `h` (ending at `q`) where the line turns less than half as much that way: by how much less.
+fn turn_short(line: &Line, (heading, h): (f64, f64), q: [f64; 2], at: f64, span: f64) -> f64 {
+    let turn = wrap(h - heading);
+    if turn.abs() < 1e-3 {
+        return 0.0;
+    }
+
+    let (_, _, way) = line.nearest_in(q, at - span, at + span * FOLLOW_REACH);
+    let needed = wrap(way - heading) * turn.signum();
+    (turn.abs() * 0.5 - needed).max(0.0) * TURN_SHORT_WEIGHT
+}
+
 /// How many pieces a choice is judged with (its own and the best after it), what each piece costs and what its length is worth (scene
 /// units of straying): of two choices that follow the line as well, the fewer, longer pieces.
 const AHEAD: usize = 3;
@@ -1274,22 +1312,27 @@ impl Over<'_> {
 }
 
 /// The cost of laying `w` at a joint (the wall's level there: `level`), with the best `depth - 1` ways after it that join it (each later
-/// one counting less): how well it follows the line and, over a ground, how near its level is to it. `None` when it goes back or leads
-/// nowhere.
+/// one counting less): how well it follows the line (its end, and a turn the line does not make: `turn_short`), over a ground how near
+/// its level is to it, and for the last piece before a stretch (past `stop`, to `to`) how far the stretch turns. `None` when it goes back
+/// or leads nowhere.
 fn ahead(
     line: &Line,
     ways: &[&Way],
     over: Option<&Over>,
     w: &Way,
     (p, heading, level): ([f64; 2], f64, f64),
-    at: f64,
+    (at, stop, to): (f64, f64, Option<[f64; 2]>),
     depth: usize,
 ) -> Option<f64> {
     let (_, q, h) = place(w, p, heading, 0.0);
     let (e, at1) = fit(line, q, h, at, f64::from(w.span))?;
+    let e = e + turn_short(line, (heading, h), q, at, f64::from(w.span));
     let next_level = level + f64::from(w.exit.at[1] - w.entry.at[1]);
     let e = e + PIECE_COST - LENGTH_WORTH * f64::from(w.span) + over.map_or(0.0, |o| o.off(p, q, [level, next_level]) * LEVEL_WEIGHT);
-    if depth <= 1 || at1 >= line.length() - 1e-6 {
+    // Past `stop` no piece is laid (the line's end, or the procedural stretch that meets an attached end `to`): nothing after it counts,
+    // but how far the stretch from it turns to go there.
+    let e = e + to.filter(|_| at1 >= stop).map_or(0.0, |t| wrap((t[1] - q[1]).atan2(t[0] - q[0]) - h).abs() * HEADING_WEIGHT);
+    if depth <= 1 || at1 >= stop {
         return Some(e);
     }
 
@@ -1297,7 +1340,7 @@ fn ahead(
     let next = ways
         .iter()
         .filter(|w2| meets(&w.exit_edges, &w2.entry_edges))
-        .filter_map(|&w2| ahead(line, ways, over, w2, (q, h, next_level), at1, depth - 1))
+        .filter_map(|&w2| ahead(line, ways, over, w2, (q, h, next_level), (at1, stop, to), depth - 1))
         .fold(f64::MAX, f64::min);
     (next < f64::MAX).then_some(e + next * 0.7)
 }
@@ -1342,8 +1385,7 @@ const STRETCH_MAX: f64 = 1.5;
 /// with the same corners, as the game links platforms): a piece follows another only where its entry joins the other's exit (TDD's
 /// gondor curves only after a curve or the curved joiner, its barbarian `600m` curves only after each other).
 ///
-/// An attached end (phase 3) leaves or meets its building's joint along the building's way (the line's end made straight along it for a
-/// straight's length). A first end is met by the pieces when the building's walk is the culture's (within [`WALK_SLACK`]; the wall at the
+/// An attached end (phase 3) leaves or meets its building's joint along the building's way. A first end is met by the pieces when the building's walk is the culture's (within [`WALK_SLACK`]; the wall at the
 /// building's walk) and a piece joins its joint, else by a procedural stretch a straight long. A last end is met by the pieces when up to
 /// [`FINISH_PIECES`] of them land on its joint exactly, joining it, at its walk, else by a procedural stretch from the last piece. With
 /// only its last end attached, a wall is laid from that end, so that the pieces meet it.
@@ -1374,18 +1416,6 @@ pub fn lay_on(line: &[[f64; 2]], cat: &Catalogue, options: LayOptions, ground: O
     }
 
     lay_from(line, cat, &options, false, ground)
-}
-
-/// The line with its first `lead` made straight from `at` along `out` (the rest from where it is past `lead` along).
-fn lead_in(pts: &[[f64; 2]], at: [f64; 2], out: [f64; 2], lead: f64) -> Vec<[f64; 2]> {
-    let line = Line::new(pts);
-    let mut v = vec![at, [at[0] + out[0] * lead, at[1] + out[1] * lead]];
-    v.extend(pts.iter().zip(&line.s).filter(|(_, s)| **s > lead * 1.5).map(|(p, _)| *p));
-    if v.len() == 2 {
-        v.push(pts[pts.len() - 1]);
-    }
-
-    v
 }
 
 /// Whether a joint with these edges can be followed by one with those: they join, or either is not known.
@@ -1477,19 +1507,14 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
         [p[0] + o[0] * across, p[1] + o[1] * across]
     };
 
-    // The line's attached ends made straight along their buildings' ways.
-    let mut pts = line.to_vec();
-    let lead = straight.min(Line::new(&pts).length() * 0.3);
-    if let Some(j) = &options.ends[0] {
-        pts = lead_in(&pts, j.at, j.out, lead);
-    }
+    // Whether the pieces can meet an attached last end (its walk the culture's, a piece joining its joint), else a procedural stretch does.
+    let last_met = |j: &EndJoint| ((j.walk - j.level) - walk).abs() <= WALK_SLACK && laid.iter().any(|w| meets(&w.exit_edges, &j.edges));
 
-    if let Some(j) = &options.ends[1] {
-        let back = pts.iter().rev().copied().collect::<Vec<_>>();
-        pts = lead_in(&back, j.at, j.out, lead).into_iter().rev().collect();
-    }
-
-    let line = Line::new(&pts);
+    // The line as drawn: the pieces leave an attached end along its building's way (the first is laid on its joint) and follow the line
+    // from there. Made straight along the building's way for a lead (as it was), the line jogged back to where it was drawn and the pieces
+    // followed the jog with a turn (gondorianfieldcitymedium's wall 20: its bastion 7.5 degrees off a curve that sags 2 m made a 45-degree
+    // V, 2026-12-10).
+    let line = Line::new(line);
     let way_of = |a: f64| [a.cos(), a.sin()];
     let mut level = options.level;
     let mut p = line.pts[0];
@@ -1553,6 +1578,10 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
     let goal = options.ends[1].as_ref().map(|j| (j, (-j.out[1]).atan2(-j.out[0])));
     let can_meet = goal.is_some_and(|(j, _)| (j.walk - walk_at).abs() <= JOINT_HEIGHT);
     let mut met = false;
+    // Where the pieces stop, as the loop's breaks below (a stretch takes the rest to an attached last end), and the end a stretch meets
+    // when the pieces can't: a choice's lookahead goes no further, and the last piece counts how far its stretch turns.
+    let stop = line.length() - straight * if goal.is_some() { STRETCH_MAX } else { 0.5 };
+    let stretch_to = goal.filter(|(j, _)| !last_met(j)).map(|(j, _)| j.frame);
     let mut history: Vec<([f64; 2], f64, f64, Vec<JointEdge>)> = vec![];
 
     // Per piece laid, its entry's edges (what the first end's cap joins).
@@ -1594,7 +1623,9 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
         let best = choices
             .iter()
             .filter(|w| meets(&edges, &w.entry_edges))
-            .filter_map(|&w| ahead(&line, &choices, over.as_ref(), w, (p, heading, walk_at - walk), at, AHEAD).map(|c| (w, c)))
+            .filter_map(|&w| {
+                ahead(&line, &choices, over.as_ref(), w, (p, heading, walk_at - walk), (at, stop, stretch_to), AHEAD).map(|c| (w, c))
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let Some((mut w, _)) = best else {
             out.notes.push(format!("{}: no piece goes on from the joint at ({:.1}, {:.1})", cat.base, p[0], p[1]));
@@ -1630,10 +1661,11 @@ fn lay_from(line: &[[f64; 2]], cat: &Catalogue, options: &LayOptions, right: boo
         placed.levels = [before - walk, walk_at - walk];
         out.placed.push(placed);
         entries.push(w.entry_edges.clone());
+        let body = body_off(&line, (p, heading), (q, h), at, f64::from(w.span));
         (p, heading) = (q, h);
         edges.clone_from(&w.exit_edges);
         let (s, d, _) = line.nearest_in(p, at - f64::from(w.span), at + f64::from(w.span) * FOLLOW_REACH);
-        out.stray = out.stray.max(d);
+        out.stray = out.stray.max(d).max(body);
         at = s.max(at);
     }
 
