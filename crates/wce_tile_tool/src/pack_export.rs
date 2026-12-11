@@ -69,7 +69,8 @@ pub struct PackExport {
     /// The map's folder name (`terrain/battles/<key>/`); a combined project's other variations get `<key>_<variation>`.
     pub key: String,
 
-    /// `map_info.xml`'s type ([`MAP_TYPES`]).
+    /// `map_info.xml`'s type ([`MAP_TYPES`]); empty until the user chooses it (never chosen for them: a settlement exported or
+    /// launched as `land` crashed the game's AI). Launch in game uses the same value.
     pub map_type: String,
 
     /// The map's name in the custom battle list; empty: the key.
@@ -79,10 +80,13 @@ pub struct PackExport {
     pub walls_15m: BTreeSet<String>,
 }
 
-/// `map_info.xml`'s type of a kept value (another: `land`).
-pub fn map_type(t: &str) -> &'static str {
-    MAP_TYPES.iter().map(|(k, _)| *k).find(|k| k.eq_ignore_ascii_case(t.trim())).unwrap_or("land")
+/// `map_info.xml`'s type of a kept value; `None`: not chosen (empty) or not one of [`MAP_TYPES`].
+pub fn map_type(t: &str) -> Option<&'static str> {
+    MAP_TYPES.iter().map(|(k, _)| *k).find(|k| k.eq_ignore_ascii_case(t.trim()))
 }
+
+/// Why a tile can't be exported as a map or launched: its type was never chosen.
+pub const TYPE_NOT_CHOSEN: &str = "the map's type is not chosen: choose land, siege or naval in File > Export > To mod pack, or with tile_launch_game --type / save_to_pack --type (the editor never chooses it)";
 
 /// `s` as a part of a key: letters, digits and `_`.
 pub fn key_part(s: &str) -> String {
@@ -113,10 +117,15 @@ pub struct MapRow {
 
 /// The maps of an export's variation folders: the first takes the key and the name, the others `<key>_<variation>` and
 /// `<name> (<variation>)`.
-pub fn map_rows(export: &PackExport, folders: &[String]) -> Vec<MapRow> {
+///
+/// # Errors
+///
+/// The map's type was not chosen ([`TYPE_NOT_CHOSEN`]).
+pub fn map_rows(export: &PackExport, folders: &[String]) -> Result<Vec<MapRow>, String> {
+    let map_type = map_type(&export.map_type).ok_or(TYPE_NOT_CHOSEN)?;
     let key = export.key.trim();
     let name = if export.name.trim().is_empty() { key } else { export.name.trim() };
-    folders
+    Ok(folders
         .iter()
         .enumerate()
         .map(|(i, folder)| {
@@ -126,11 +135,10 @@ pub fn map_rows(export: &PackExport, folders: &[String]) -> Vec<MapRow> {
             } else {
                 (format!("{key}_{}", key_part(variation)), format!("{name} ({variation})"))
             };
-            let map_type = map_type(&export.map_type);
             let walls_15m = map_type == "siege" && export.walls_15m.contains(variation);
             MapRow { key, map_type, folder: folder.clone(), name, walls_15m }
         })
-        .collect()
+        .collect())
 }
 
 fn esc(s: &str) -> String {
@@ -271,7 +279,7 @@ impl PackJob {
         let mut note = String::new();
         if let Some(inputs) = &map_inputs {
             step("Writing the custom battle map".to_owned(), folders.len(), folders.len() + 1);
-            let rows = map_rows(&export, &folders);
+            let rows = map_rows(&export, &folders)?;
             write_maps(&game.profile, &pack, &rows, inputs, &gone)?;
             let maps = rows.iter().map(|r| format!("{} ({})", r.key, r.map_type)).collect::<Vec<_>>();
             note = format!("; custom battle map {}", maps.join(", "));
@@ -387,7 +395,7 @@ impl TileTool {
 
     /// The open tile's To mod pack values: those kept for it, else the game's last pack, a key and name from the tile's name (its
     /// location's last folder), `land`, the map by the tile maps.
-    fn pack_export_values(e: &mut Editor) -> Option<(String, PackExport, Option<PackExport>)> {
+    pub(crate) fn pack_export_values(e: &mut Editor) -> Option<(String, PackExport, Option<PackExport>)> {
         let doc = document(e)?;
         let key = doc.source_key();
         let location = doc.project().info.location.replace('\\', "/");
@@ -397,7 +405,7 @@ impl TileTool {
             pack: Self::default_mod_pack(e).display().to_string(),
             map: None,
             key: format!("wce_{}", key_part(&name.to_lowercase())),
-            map_type: "land".to_owned(),
+            map_type: String::new(),
             name,
             walls_15m: BTreeSet::new(),
         });
@@ -520,9 +528,9 @@ impl TileTool {
             let r = styled::row("Type", "The kind of battle the map is for.");
             gui::set_next_item_width(r.width);
             let shown = map_type(&d.values.map_type);
-            if gui::begin_combo("##pack_export_type", shown) {
+            if gui::begin_combo("##pack_export_type", shown.unwrap_or("Choose...")) {
                 for (t, what) in MAP_TYPES {
-                    if gui::selectable(&format!("{t}##pack_export_type"), shown == t, 0) {
+                    if gui::selectable(&format!("{t}##pack_export_type"), shown == Some(t), 0) {
                         d.values.map_type = t.to_owned();
                     }
 
@@ -534,13 +542,16 @@ impl TileTool {
                 gui::end_combo();
             }
 
-            if shown == "naval" {
+            if shown.is_none() {
+                r.next_line();
+                gui::text_colored(theme::warning(), "Choose the type: a settlement is siege. Launch in game uses it too.");
+            } else if shown == Some("naval") {
                 r.next_line();
                 gui::text_colored(theme::warning(), &format!("{}  Naval maps are untested.", icons::TRIANGLE_ALERT));
             }
 
             // A siege map's walls: 15 m or not, per variation.
-            if shown == "siege" {
+            if shown == Some("siege") {
                 let one = d.map_variations.len() == 1;
                 let r = styled::row(
                     "15 m walls",
@@ -596,6 +607,8 @@ impl TileTool {
             (false, "Give the mod pack first.")
         } else if bad_key {
             (false, "Give the map a key that is free and has letters, digits and _ only.")
+        } else if map && map_type(&d.values.map_type).is_none() {
+            (false, "Choose the map's type first.")
         } else if undecided {
             (false, "Waiting for the scan of the packs' tile maps.")
         } else if map {
@@ -772,23 +785,25 @@ mod tests {
         let folders = ["terrain/tiles/battle/_ak/fort/minor".to_owned(), "terrain/tiles/battle/_ak/fort/major".to_owned()];
         let mut siege = export("wce_fort", "Fort", "siege");
         siege.walls_15m.insert("major".into());
-        let rows = map_rows(&siege, &folders);
+        let rows = map_rows(&siege, &folders).unwrap();
         assert_eq!((rows[0].walls_15m, rows[1].walls_15m), (false, true));
         assert!(map_info_xml(&rows[0]).contains("<has_15m_walls>0</has_15m_walls>"));
         assert!(map_info_xml(&rows[1]).contains("<has_15m_walls>1</has_15m_walls>"));
         let land = PackExport { map_type: "land".into(), ..siege };
-        assert!(map_rows(&land, &folders).iter().all(|r| !r.walls_15m), "a land map never has them");
+        assert!(map_rows(&land, &folders).unwrap().iter().all(|r| !r.walls_15m), "a land map never has them");
     }
 
     #[test]
     fn maps_per_variation() {
         let folders = ["terrain/tiles/battle/_ak/hill/aa".to_owned(), "terrain/tiles/battle/_ak/hill/b-2".to_owned()];
-        let rows = map_rows(&export("wce_hill", "Hill", "siege"), &folders);
+        let rows = map_rows(&export("wce_hill", "Hill", "siege"), &folders).unwrap();
         assert_eq!(rows.len(), 2);
         assert_eq!((rows[0].key.as_str(), rows[0].name.as_str(), rows[0].map_type), ("wce_hill", "Hill", "siege"));
         assert_eq!((rows[1].key.as_str(), rows[1].name.as_str()), ("wce_hill_b_2", "Hill (b-2)"));
-        assert_eq!(map_rows(&export("k", "", "classic"), &folders[..1])[0].name, "k");
-        assert_eq!(map_rows(&export("k", "", "classic"), &folders[..1])[0].map_type, "land");
+        assert_eq!(map_rows(&export("k", "", "land"), &folders[..1]).unwrap()[0].name, "k");
+        // No type, or one the game does not know: never one chosen for the user.
+        assert!(map_rows(&export("k", "", ""), &folders[..1]).is_err());
+        assert!(map_rows(&export("k", "", "classic"), &folders[..1]).is_err());
     }
 
     #[test]

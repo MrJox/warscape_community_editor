@@ -19,7 +19,7 @@ are in [formats/](formats/); work in progress and its status is in [plans/](plan
 | Rivers, shores, water | [tools/tile/rivers.md](tools/tile/rivers.md), [tools/tile/shores.md](tools/tile/shores.md), [re/water.md](re/water.md), [re/river_hints.md](re/river_hints.md) | `wce_tile`, `wce_tile_editor` |
 | Walls, siege AI, buildings | [plans/procedural_walls.md](plans/procedural_walls.md), [plans/kit_walls.md](plans/kit_walls.md), [re/siege_ai.md](re/siege_ai.md), [re/buildings.md](re/buildings.md), [re/platforms_and_bridges.md](re/platforms_and_bridges.md) | `wce_walls`, `wce_siege` |
 | Battle maps, Terrain tool, Terry | [tools/terrain.md](tools/terrain.md), [re/battle_maps.md](re/battle_maps.md), [re/terry.md](re/terry.md), [formats/map_files.md](formats/map_files.md), [plans/terrain_editor.md](plans/terrain_editor.md) | `wce_terrain*`, `wce_map_view` |
-| Launch in game | [tools/tile/saving_and_launch.md](tools/tile/saving_and_launch.md), [re/game_command_line.md](re/game_command_line.md), [plans/launch_in_game.md](plans/launch_in_game.md) | `wce_launch` |
+| Launch in game | [tools/tile/saving_and_launch.md](tools/tile/saving_and_launch.md), [re/game_command_line.md](re/game_command_line.md), [re/battle_xml.md](re/battle_xml.md), [plans/launch_in_game.md](plans/launch_in_game.md), [plans/launch_in_game_rework.md](plans/launch_in_game_rework.md) | `wce_launch` |
 | Weather, lighting, VFX | [tools/weather.md](tools/weather.md), [tools/vfx.md](tools/vfx.md), [formats/weather_files.md](formats/weather_files.md), [re/environment_to_shader.md](re/environment_to_shader.md), [re/particles.md](re/particles.md), [re/variation_db.md](re/variation_db.md) | `wce_weather*`, `wce_vfx_tool`, `wce_assets` |
 | Units | [tools/unit.md](tools/unit.md), [re/units.md](re/units.md), [plans/units.md](plans/units.md) | `wce_unit_tool` |
 | UI layouts | [tools/ui.md](tools/ui.md), [ui_editor.md](ui_editor.md) | `wce_ui_*` |
@@ -156,6 +156,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [cloth.md](re/cloth.md) (44 KB): Ship sails and ropes: cloth and rope simulation
 - [environment_to_shader.md](re/environment_to_shader.md) (6 KB): Environment XML → shader constants
 - [game_command_line.md](re/game_command_line.md) (12 KB): The game's command line (Attila, 2026-10-27)
+- [battle_xml.md](re/battle_xml.md) (3 KB): Battle XML in game: the launch gates (vanilla siege, one change at a time)
 - [graphics_options.md](re/graphics_options.md) (29 KB): The games' graphics options and presets
 - [particles.md](re/particles.md) (26 KB): VFX particles (precipitation and effects)
 - [platforms_and_bridges.md](re/platforms_and_bridges.md) (24 KB): Building platforms and bridges in the game
@@ -215,6 +216,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [ground_coverage.md](plans/ground_coverage.md) (5 KB): Experimental: automatic ground coverage (shelved)
 - [kit_walls.md](plans/kit_walls.md) (11 KB): Tile editor: walls of kit pieces
 - [launch_in_game.md](plans/launch_in_game.md) (6 KB): Launch in game (one click)
+- [launch_in_game_rework.md](plans/launch_in_game_rework.md) (19 KB): Launch in game rework: battle setup dialog, armies, presets, Quick
 - [lf_region_png.md](plans/lf_region_png.md) (4 KB): Exact land LF region PNG interchange
 - [map_context_todo.md](plans/map_context_todo.md) (3 KB): Map context: to do
 - [msaa.md](plans/msaa.md) (6 KB): MSAA (gfx_aa 2..4)

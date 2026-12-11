@@ -55,8 +55,42 @@ enum Msg {
     Done(Result<Prepared, String>),
 }
 
+/// A battle XML given by hand (`tile_launch_game --xml <file> [--xml-only]`): the in-game gates of
+/// docs/plans/launch_in_game_rework.md, where a known XML is changed one thing at a time.
+pub(crate) struct TestXml {
+    /// The file, read when the launch starts.
+    pub(crate) path: PathBuf,
+
+    /// Only the XML goes into the launch pack: no tile is exported (the battle's map comes from the game or a chosen mod pack).
+    pub(crate) only: bool,
+}
+
+/// Reads a test XML: UTF-8, or UTF-16 with its byte order mark (the game's benchmark files are either).
+fn read_test_xml(path: &Path) -> Result<String, String> {
+    let bytes = std::fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    let wide = |le: bool| {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| if le { u16::from_le_bytes([c[0], c[1]]) } else { u16::from_be_bytes([c[0], c[1]]) })
+            .collect();
+        String::from_utf16(&units).map_err(|err| format!("{}: {err}", path.display()))
+    };
+    match bytes.get(..2) {
+        Some([0xFF, 0xFE]) => wide(true),
+        Some([0xFE, 0xFF]) => wide(false),
+        _ => {
+            let text = String::from_utf8(bytes).map_err(|err| format!("{}: not UTF-8 or UTF-16 ({err})", path.display()))?;
+            Ok(text.strip_prefix('\u{feff}').map(str::to_owned).unwrap_or(text))
+        }
+    }
+}
+
 /// Everything the work needs, taken on the main thread.
 struct Plan {
+    /// The battle XML given by hand (`TestXml`), and whether the tile is exported at all.
+    test_xml: Option<String>,
+    export: bool,
+
     inputs: ExportInputs,
     staging: PathBuf,
     cells: (u32, u32),
@@ -113,27 +147,33 @@ struct Prepared {
 /// The work: the game's data, the export, the packs the tile needs, the launch's files; all in the staging folder (nothing in the game's
 /// folder).
 fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
-    if plan.inputs.game.is_none() {
+    if plan.export && plan.inputs.game.is_none() {
         progress(Msg::Step(GAME));
         wce_foundation::wce_prof!("launch.game_data");
         let _a = activity::start("Reading the packs' tile databases, buildings and models, and the kit's vegetation parameters");
         progress(Msg::Game(plan.inputs.game()?));
     }
 
-    progress(Msg::Step(COMPILE));
-    let walls = plan.inputs.has_walls();
-    let (exported, _) = plan.inputs.run(&plan.staging)?;
-    let exported = exported.into_iter().next().ok_or("nothing was exported")?;
-    let folder = wce_tile_io::attila::workflow::tile_folder(&exported.dir)
-        .ok_or_else(|| format!("{} is not under terrain/tiles/", exported.dir.display()))?;
-    let mut files = match &exported.pack {
-        Some(p) => wce_vfs::mod_pack::read_pack_files(p, plan.game.key)?,
-        None => wce_walls::export::exported_pack_files(&plan.staging, &folder)?,
+    let mut notes = vec![];
+    let (mut files, folder, walls) = if plan.export {
+        progress(Msg::Step(COMPILE));
+        let walls = plan.inputs.has_walls();
+        let (exported, _) = plan.inputs.run(&plan.staging)?;
+        let exported = exported.into_iter().next().ok_or("nothing was exported")?;
+        let folder = wce_tile_io::attila::workflow::tile_folder(&exported.dir)
+            .ok_or_else(|| format!("{} is not under terrain/tiles/", exported.dir.display()))?;
+        let files = match &exported.pack {
+            Some(p) => wce_vfs::mod_pack::read_pack_files(p, plan.game.key)?,
+            None => wce_walls::export::exported_pack_files(&plan.staging, &folder)?,
+        };
+        (files, folder, walls)
+    } else {
+        notes.push("the test XML alone: no tile exported".to_owned());
+        (vec![], String::new(), false)
     };
 
     // The tile alone in the editor's climate: the launch's files give the default climate its look.
-    let mut notes = vec![];
-    if let (Some(c), None, Some(vfs)) = (&plan.climate, &plan.position, plan.vfs.as_ref()) {
+    if let (true, Some(c), None, Some(vfs)) = (plan.export, &plan.climate, &plan.position, plan.vfs.as_ref()) {
         let _a = activity::start(format!("The {} climate's ground, grass and trees as the default climate's", c.climate));
         let did = c.apply(&mut files, vfs, &folder)?;
         log::info(format!("launch in game: {did}"));
@@ -157,22 +197,33 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
         map = BattleMap::Tile(format!("{}/", crate::pack_export::map_folder(LAUNCH_MAP)));
     }
 
-    let xml = launch::battle_xml(&Battle {
-        map,
-        cells: plan.cells,
-        weather: plan.weather.clone(),
-        sea_surface: plan.sea_surface.clone(),
-        army: &plan.army,
-        facts: &plan.game.launch,
-        zones: &plan.zones,
-        siege: plan.siege,
-    });
+    let xml = match plan.test_xml.take() {
+        Some(x) => {
+            notes.push("the battle XML given by hand (--xml)".to_owned());
+            x
+        }
+        None => launch::battle_xml(&Battle {
+            map,
+            cells: plan.cells,
+            weather: plan.weather.clone(),
+            sea_surface: plan.sea_surface.clone(),
+            army: &plan.army,
+            facts: &plan.game.launch,
+            zones: &plan.zones,
+            siege: plan.siege,
+        }),
+    };
     files.push((launch::BATTLE_XML.to_owned(), xml.as_bytes().to_vec()));
 
     // Loose files, with the mod packs their assets need; the pack when loose files would lose to one of them.
     let mut loose = plan.settings.delivery == LaunchDelivery::Loose;
     let mut mods = plan.mods.clone();
     let mut overlay = vec![];
+    if loose && !plan.export {
+        notes.push("the test XML alone: the launch pack".to_owned());
+        loose = false;
+    }
+
     if loose && walls {
         notes.push("the tile's procedural walls carry database rows, which only a pack gives the game: the launch pack".to_owned());
         loose = false;
@@ -372,6 +423,8 @@ impl TileTool {
     /// No tile or game folder, a campaign tile, the game already running or Steam not running, stray movie-type packs (unless
     /// `ignore_movie_packs`), a launch pack the editor did not write, a cancelled launch still finishing, or the work or the start fails.
     pub fn launch_in_game(&mut self, e: &mut Editor, dry_run: bool, ignore_movie_packs: bool, ask: bool) -> Result<String, String> {
+        // This launch's alone, whatever happens below (a refused launch leaves nothing for the next one).
+        let test = self.launch.test_xml.take();
         if self.launch.job.is_some() {
             return Err("a launch is being prepared".to_owned());
         }
@@ -450,6 +503,27 @@ impl TileTool {
             }
         }
 
+        // The map's type, chosen by the user (To mod pack, or tile_launch_game --type): never guessed. A battle XML given by hand
+        // says its own.
+        let map_type = {
+            let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
+            let kept = e.tool_settings::<TileSettings>(SETTINGS_ID).pack_exports.get(&d.source_key()).cloned();
+            kept.and_then(|x| crate::pack_export::map_type(&x.map_type))
+        };
+        if test.is_none() {
+            match map_type {
+                None => return Err(crate::pack_export::TYPE_NOT_CHOSEN.to_owned()),
+                Some("naval") => return Err("a naval map is not launched yet (untested; docs/plans/launch_in_game_rework.md)".to_owned()),
+                Some(_) => {}
+            }
+        }
+
+        // A battle XML given by hand: read before anything is written or cleared.
+        let (test_xml, export) = match test {
+            Some(t) => (Some(read_test_xml(&t.path)?), !t.only),
+            None => (None, true),
+        };
+
         // A folder of its own. The other launches' folders go when no game can be reading them (a real launch: the game is not running).
         let root = e.build_dir().join(STAGING);
         clear_staging(&root, dry_run);
@@ -518,12 +592,8 @@ impl TileTool {
         };
         let viewed = variation.map(|v| vec![v]);
         let loose = settings.delivery == LaunchDelivery::Loose;
-        // A siege map: its To mod pack type, else a settlement tile set's (as at a map placement).
-        let siege = {
-            let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
-            let kept = tile_settings.pack_exports.get(&d.source_key()).map(|x| crate::pack_export::map_type(&x.map_type));
-            kept == Some("siege") || location.split('/').nth(3).is_some_and(|set| set.starts_with("settlement"))
-        };
+        // A siege map: the type the user chose for the tile (To mod pack's and this launch's; checked above).
+        let siege = map_type == Some("siege");
         let siege_map = if siege && position.is_none() {
             let kept = {
                 let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
@@ -534,7 +604,10 @@ impl TileTool {
         } else {
             None
         };
+        let siege_map = siege_map.filter(|_| export);
         let plan = Plan {
+            test_xml,
+            export,
             // A combined project: the variation launched.
             inputs: self.export_inputs(e, viewed.as_deref())?,
             staging: staging.clone(),
@@ -556,7 +629,13 @@ impl TileTool {
 
         activity::clear();
         let now = Instant::now();
-        let first = if plan.inputs.game.is_none() { GAME } else { COMPILE };
+        let first = if !export {
+            WRITE
+        } else if plan.inputs.game.is_none() {
+            GAME
+        } else {
+            COMPILE
+        };
         let mut job = LaunchJob {
             rx: channel().1,
             game: profile,

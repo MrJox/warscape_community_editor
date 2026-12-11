@@ -58,8 +58,10 @@ the tile names they place; any variation of the tile counts) gets a custom battl
 - the tile's entry file as XML in `terrain/tiles/battle/_ak_bf_tile_database/tiles/` and no `tile_database.bin` (the pack's earlier one
   is taken out: the database changes of tiles exported with it are lost in that pack);
 - per exported variation `terrain/battles/<key>/` (a combined project's others `<key>_<variation>`): `map_info.xml` (the name, the type
-  `land`, `siege` or `naval`, 4 a side; `has_15m_walls` 1 for a siege map whose variation the dialog ticks *15 m walls*, kept per tile,
-`save_to_pack --15m-walls <variation,...|all>`; else 0, as `large_settlement` always) and the built files of `wce_terrain_io::attila::custom_map` (64 x 64 cells, the variation at
+  `land`, `siege` or `naval`, which the user chooses: none by default, and no map is exported until one is (user 2026-12-11: a
+  settlement exported as `land` crashed the game's AI); kept per tile and shared with Launch in game (`pack_exports`' `map_type`;
+  `save_to_pack --type`, `tile_launch_game --type`); 4 a side; `has_15m_walls` 1 for a siege map whose variation the dialog ticks
+  *15 m walls*, kept per tile, `save_to_pack --15m-walls <variation,...|all>`; else 0, as `large_settlement` always) and the built files of `wce_terrain_io::attila::custom_map` (64 x 64 cells, the variation at
   `32 - size / 2` as the game's preview places a tile, the other cells empty; flat LF at 436, 0 m; the sea LF at 436 when the tile has a sea,
   `Tile::has_sea`, else 0; `locations.blm` without battle locations, its masks), written by the Terrain tool's build code
   (`attila::build::{tile_map_files, battle_lf_files, sea_lf_file, locations_files}`); the folder is replaced whole;
