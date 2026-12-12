@@ -65,7 +65,16 @@ differ the range is re-projected onto the current camera (`shadow_depth_range`: 
 Verified with a fixed-step zoom (400, 250, 120, 50, 25 m, one step a frame) on farm_western/1x1/aa against a cold start at 25 m: after
 the stop the wall shadows differed before the fix and match after it; on the first frame at 25 m pixels off by over 24 went from 5935 to
 529 (thin edges: the widened range's texel sizes). twdll: `twdll.tweakers.EnableShadowSplitFix` hooks fn 0x11794320 the same way with
-a six-frame camera history (the game's readback latency is not traced); built, not yet tried in the game.
+a six-frame camera history (the game's readback latency is not traced); the user confirmed the flicker gone in the game.
+Shadows vanishing at some camera angles (looking up at a gate from the ground; the user's report, also without the fix): the depth
+analysis measured only a thin frame at the screen's edges (docs/re/renderer.md, the depth analysis). The editor now counts every pixel
+(verified by a tilt sweep at nordic_city_a's gate: the straight cutoff at the last cascade is gone). For the game, a twdll hook
+binding a blank texture failed in game (the engine queues its draws); the fix is a Movie pack with the analysis shader's mask
+removed (one immediate), verified in the editor and confirmed by the user in the game (2026-12-12); the pack is built outside the
+repo (no shader binaries here). Exposed by the true ranges (narrow looking down at trees): the shadow casters' LOD was raised by
+the cascade's index (an editor rule), so trees under the camera, all in the last cascade, cast with their last, camera-facing LOD
+(shadows turning with the camera or gone; the user's report on middle_men_port_a); casters now take the distance LOD only (about
+1 - 2 ms more at the views measured). Next: commit (WCE only; twdll stays at the flicker fix).
 
 ## Smaller items
 

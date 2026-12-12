@@ -219,8 +219,7 @@ impl Renderer {
             frustum: Frustum::from_view_projection(&abs),
             eye: cam.eye,
             shadow: true,
-            // The view's own levels of detail: coarser casters than the surfaces they are compared with shade them.
-            coarser: 0,
+            // The view's own levels of detail (coarser casters than the surfaces they are compared with shade them).
             lod_scale: self.settings.lod_scale,
             min_radius: texel * self.settings.shadow_min_texels,
             quality: self.lod_quality(),

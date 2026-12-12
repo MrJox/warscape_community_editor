@@ -1005,8 +1005,10 @@ impl Renderer {
                     eye: cam.eye,
                     shadow: true,
 
-                    // Farther cascades need less detail; a caster smaller than a couple of shadow texels leaves no shadow.
-                    coarser: c as i32,
+                    // The levels of detail by the distance from the camera, as the surfaces they shade (a level coarser by the cascade's
+                    // index put the trees under a camera looking down, all in the last cascade with a narrow depth range, at their last,
+                    // camera-facing level: their shadows turned with the camera or went). A caster smaller than a couple of shadow
+                    // texels leaves no shadow.
                     lod_scale: self.settings.lod_scale,
                     min_radius: texel_c[c] * self.settings.shadow_min_texels,
                     quality: self.lod_quality(),

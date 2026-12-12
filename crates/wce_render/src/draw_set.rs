@@ -142,9 +142,6 @@ pub struct View {
     /// Multiplies the LOD distances (below 1: coarser sooner).
     pub lod_scale: f32,
 
-    /// Added to the LOD index (shadow maps need less detail).
-    pub coarser: i32,
-
     /// LOD items with radius / distance below this are skipped (too small to see).
     pub min_ratio: f32,
 
@@ -310,7 +307,6 @@ impl Default for View {
             eye: Float3::default(),
             shadow: false,
             lod_scale: 1.0,
-            coarser: 0,
             min_ratio: 0.0,
             min_radius: 0.0,
             max_distance: 0.0,
@@ -802,8 +798,6 @@ impl DrawSet {
             while lod < last && (off.contains(&lod) || d > v.quality.distance(lod, &me.lod_distance)) {
                 lod += 1;
             }
-
-            lod = (lod as i32 + v.coarser).min(last as i32) as usize;
         }
 
         // Bit 63 files the pair under `near`.
