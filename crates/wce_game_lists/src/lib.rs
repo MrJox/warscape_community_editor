@@ -45,6 +45,10 @@ pub struct GameLists {
 
     /// The naval units (`main_units.is_naval`: ships, not land battles' units).
     pub naval: HashSet<String>,
+
+    /// The pack each unit's `main_units_tables` row is read from (the highest priority one when several have it); none: the files
+    /// don't say.
+    pub pack_of: HashMap<String, String>,
     pub factions: Vec<Item>,
 
     /// Faction -> its custom battle generals (`units_custom_battle_permissions.general_unit`), in the table's order.
@@ -84,7 +88,23 @@ impl GameLists {
         let mut texts = loc_texts(files, &[UNIT_NAMES, FACTION_NAMES]);
         let unit_names = texts.remove(UNIT_NAMES).unwrap_or_default();
         let faction_names = texts.remove(FACTION_NAMES).unwrap_or_default();
-        let mains = table_rows(schema, files, "main_units_tables");
+        let mut mains = vec![];
+        let mut ranked: HashMap<String, (usize, String)> = HashMap::new();
+        for path in files.list("db/main_units_tables/", "") {
+            let Ok(bytes) = files.read(&path) else { continue };
+            let rows = wce_vfs::db::rows_of(schema, "main_units_tables", &bytes);
+            if let Some((rank, pack)) = files.source(&path) {
+                for u in rows.iter().filter_map(|r| r.get("unit")) {
+                    if ranked.get(u).is_none_or(|(r, _)| rank < *r) {
+                        ranked.insert(u.clone(), (rank, pack.clone()));
+                    }
+                }
+            }
+
+            mains.extend(rows);
+        }
+
+        g.pack_of = ranked.into_iter().map(|(u, (_, p))| (u, p)).collect();
         let land_of: HashMap<String, String> =
             mains.iter().filter_map(|r| Some((r.get("unit")?.clone(), r.get("land_unit")?.clone()))).collect();
         for r in &mains {

@@ -14,7 +14,7 @@ use wce_editor::pickers::{Filters, item_picker, matches, search_combo};
 use wce_editor::unit_cards::Cards;
 use wce_editor::{gui, icons, theme};
 use wce_game_lists::GameLists;
-use wce_launch::config::{Army, BattleType, Equipment, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, Player, Problem, Unit};
+use wce_launch::config::{Army, BattleType, Equipment, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, MapType, Player, Problem, Ships, Unit};
 use wce_launch::presets::{self, ArmyPreset};
 
 use crate::launch_prompt::ConfigSource;
@@ -100,6 +100,9 @@ struct Adding {
     experience: u8,
     counts: BTreeMap<String, u32>,
     filter: String,
+
+    /// Replace unit...: the cards whose unit a row's click replaces (their experience kept); empty: adding.
+    replace: Vec<CardId>,
 }
 
 /// A siege's extras an army has: assault equipment (attackers) or wall artillery (defenders).
@@ -172,6 +175,13 @@ pub(crate) struct LaunchDialog {
     variation: Option<String>,
     variations: Vec<String>,
 
+    /// The tile's bastions (one wall artillery piece each): in its exported layers, and in each escalation layer; the battle's count.
+    bastion_counts: (usize, BTreeMap<String, usize>),
+    bastions: usize,
+
+    /// The tile's map type (To mod pack's, shared: decision 12), the battle types offered being its own (decision 16); None: not chosen.
+    map_type: Option<MapType>,
+
     /// The tile alone or at the Map context's placement; whether a placement is there (none: alone).
     pub(crate) map: LaunchMap,
     placed: bool,
@@ -186,6 +196,8 @@ pub(crate) struct LaunchDialog {
     winds: Vec<(String, String)>,
 
     selected: BTreeSet<CardId>,
+    /// The card a Shift-click selects from (the last one clicked).
+    anchor: Option<CardId>,
     adding: Option<Adding>,
     add_open: bool,
     extras: Option<Extras>,
@@ -214,9 +226,18 @@ struct PresetWindow {
     found: Vec<(PathBuf, Result<ArmyPreset, String>)>,
 }
 
+/// How a card's click selects.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    One,
+    Toggle,
+    Range,
+}
+
 /// What a click in the dialog does, applied after the drawing.
 enum Act {
-    Select(CardId, bool),
+    /// A card's click: alone, Ctrl (toggle), Shift (the range from the last clicked, in its army).
+    Select(CardId, Pick),
     Experience(Vec<CardId>, u8),
     Duplicate(Vec<CardId>),
     Remove(Vec<CardId>),
@@ -226,6 +247,7 @@ enum Act {
     Faction(Side, usize, String),
     ArmyExperience(Side, usize, u8),
     OpenAdd(Side, usize),
+    OpenReplace(Vec<CardId>),
     OpenExtras(Side, usize),
     OpenPreset(Side, usize, bool),
 }
@@ -288,17 +310,28 @@ impl LaunchUi {
         let mut p = d.config.problems(facts);
         let mut push = |error: bool, text: String| p.push(Problem { error, text });
         match d.config.battle {
-            Some(BattleType::Coastal) if !d.placed => {
+            Some(t) if t.needs_placement() && !d.placed => {
                 push(
                     true,
-                    "a coastal battle needs the Map context placement: place the tile in a campaign map in the Map context".to_owned(),
+                    format!(
+                        "a {} needs the Map context placement: place the tile in a campaign map in the Map context",
+                        t.label().to_lowercase()
+                    ),
                 );
             }
-            Some(BattleType::Siege) if d.placed && d.config.tile_upgrades.is_empty() => {
-                push(true, "a siege at the Map context placement needs an escalation level, and this tile has none".to_owned());
+            Some(t) if t.settlement() && d.placed && d.config.tile_upgrades.is_empty() => {
+                push(true, "a settlement battle at the Map context placement needs an escalation level, and this tile has none".to_owned());
             }
             _ => {}
         }
+
+        // Wall artillery: one piece a bastion (user, 2026-12-12).
+        let mounted: usize = d.config.defenders.iter().map(|a| a.wall_artillery.len()).sum();
+        if d.config.battle.is_some_and(BattleType::walled) && mounted > d.bastions {
+            push(true, format!("{mounted} wall artillery pieces: the walls have {} bastions, one piece each", d.bastions));
+        }
+
+        let ships = d.config.battle.map_or(Ships::None, BattleType::ships);
 
         if !self.loaded() {
             return p;
@@ -323,8 +356,10 @@ impl LaunchUi {
 
                     if !self.unit_keys.contains(&u.key) {
                         push(true, format!("{name}: no unit {} in the loaded packs", u.key));
-                    } else if l.naval.contains(&u.key) {
-                        push(false, format!("{name}: {} is a ship's unit", l.unit_name(&u.key)));
+                    } else if ships == Ships::None && l.naval.contains(&u.key) && a.units.contains(u) {
+                        push(true, format!("{name}: {} is a ship, and this battle takes land units", l.unit_name(&u.key)));
+                    } else if ships == Ships::Only && !l.naval.contains(&u.key) && a.units.contains(u) {
+                        push(true, format!("{name}: {} is not a ship, and this battle takes ships only", l.unit_name(&u.key)));
                     } else if own.is_some_and(|o| !o.contains(&u.key)) && !foreign.contains(&u.key) && a.units.contains(u) {
                         foreign.push(u.key.clone());
                     }
@@ -363,7 +398,9 @@ impl LaunchUi {
     /// A new army for `side`: the faction of its last army (none: no faction), led by the faction's general (decision 9).
     fn new_army(&self, c: &LaunchConfig, side: Side, faction: Option<&str>) -> Army {
         let faction = faction.map_or_else(|| side.armies(c).last().map(|a| a.faction.clone()).unwrap_or_default(), str::to_owned);
-        let units = self.lists.general_of(&faction).map(|g| vec![Unit::new(g)]).unwrap_or_default();
+        // The faction's general is a land unit: a battle of ships only starts without one.
+        let ships_only = c.battle.is_some_and(|b| b.ships() == Ships::Only);
+        let units = self.lists.general_of(&faction).filter(|_| !ships_only).map(|g| vec![Unit::new(g)]).unwrap_or_default();
         Army { faction, units, ..Army::default() }
     }
 
@@ -371,14 +408,24 @@ impl LaunchUi {
     fn act(&mut self, d: &mut LaunchDialog, act: Act) {
         let c = &mut d.config;
         match act {
-            Act::Select(id, add) => {
-                if !add {
+            Act::Select(id, pick) => match (pick, d.anchor) {
+                (Pick::Range, Some((s, a, from))) if (s, a) == (id.0, id.1) => {
+                    let (lo, hi) = if from <= id.2 { (from, id.2) } else { (id.2, from) };
+                    d.selected.extend((lo..=hi).map(|u| (s, a, u)));
+                }
+                (Pick::Toggle | Pick::Range, _) => {
+                    if !d.selected.remove(&id) {
+                        d.selected.insert(id);
+                    }
+
+                    d.anchor = Some(id);
+                }
+                (Pick::One, _) => {
                     d.selected.clear();
                     d.selected.insert(id);
-                } else if !d.selected.remove(&id) {
-                    d.selected.insert(id);
+                    d.anchor = Some(id);
                 }
-            }
+            },
             Act::Experience(ids, xp) => {
                 for (s, a, u) in ids {
                     if let Some(unit) = s.armies_mut(c).get_mut(a).and_then(|a| a.units.get_mut(u)) {
@@ -428,6 +475,11 @@ impl LaunchUi {
                     d.selected.clear();
                 }
             }
+            Act::Faction(side, i, faction) if c.battle.is_some_and(|b| b.ships() == Ships::Only) => {
+                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                    a.faction = faction;
+                }
+            }
             Act::Faction(side, i, faction) => {
                 let (old, new) = (
                     side.armies(c).get(i).and_then(|a| self.lists.general_of(&a.faction)).map(str::to_owned),
@@ -470,11 +522,75 @@ impl LaunchUi {
                 d.preset_open = true;
             }
             Act::OpenAdd(side, army) => {
-                d.adding = Some(Adding { side, army, own_only: true, experience: 0, counts: BTreeMap::new(), filter: String::new() });
+                d.adding = Some(Adding {
+                    side,
+                    army,
+                    own_only: true,
+                    experience: 0,
+                    counts: BTreeMap::new(),
+                    filter: String::new(),
+                    replace: vec![],
+                });
+                d.add_open = true;
+            }
+            Act::OpenReplace(ids) => {
+                let Some(&(side, army, _)) = ids.first() else { return };
+                d.adding = Some(Adding {
+                    side,
+                    army,
+                    own_only: true,
+                    experience: 0,
+                    counts: BTreeMap::new(),
+                    filter: String::new(),
+                    replace: ids,
+                });
                 d.add_open = true;
             }
         }
     }
+}
+
+/// The tile's bastions, where wall artillery is mounted (one piece each: user, 2026-12-12): the building pieces whose key has `bastion` in
+/// the layers a launch exports, those of an escalation layer by its key (`escalation<n>`). *Don't Export* layers are left out.
+fn bastions(d: &wce_tile_editor::tile_document::TileDocument) -> (usize, BTreeMap<String, usize>) {
+    fn walk(sc: &wce_tile::ted_scene::TedScene, el: usize, esc: Option<&str>, out: &mut (usize, BTreeMap<String, usize>)) {
+        if !sc.in_variation(el) && !sc.is_layer(el) {
+            return;
+        }
+
+        let mut esc = esc.map(str::to_owned);
+        if sc.type_of(el) == "LayerInstance"
+            && let Some(t) = sc.get(el, "export_type")
+        {
+            let t = t.trim_start_matches("LayerExportType_");
+            if t == "Off" {
+                return;
+            }
+
+            if let Some(n) = t.strip_prefix("Escalation").and_then(|n| n.parse::<u32>().ok()) {
+                esc = Some(format!("escalation{n}"));
+            }
+        }
+
+        if sc.type_of(el) == "BUILDING_INSTANCE" && sc.get(el, "key").is_some_and(|k| k.to_lowercase().contains("bastion")) {
+            match &esc {
+                Some(k) => *out.1.entry(k.clone()).or_default() += 1,
+                None => out.0 += 1,
+            }
+        }
+
+        for c in sc.children(el) {
+            walk(sc, c, esc.as_deref(), out);
+        }
+    }
+
+    let sc = d.tile().tscene();
+    let mut out = (0, BTreeMap::new());
+    if let Some(root) = sc.scene_graph() {
+        walk(sc, root, None, &mut out);
+    }
+
+    out
 }
 
 /// The tile's escalations: its layers exported as `Escalation<n>` (TEd's layer export types).
@@ -492,7 +608,7 @@ fn layer_escalations(d: &wce_tile_editor::tile_document::TileDocument) -> Vec<St
 /// group), one of them, the first when none is chosen (gate G3x: without one the walls stand without gates or towers).
 fn settle_escalation(d: &mut LaunchDialog) {
     let c = &mut d.config;
-    if c.battle != Some(BattleType::Siege) {
+    if !c.battle.is_some_and(BattleType::settlement) {
         return;
     }
 
@@ -595,6 +711,7 @@ impl TileTool {
         let info = d.project().info.clone();
         let variations = d.tile().variations().to_vec();
         let variation = variation.filter(|v| variations.iter().any(|x| x == v)).map(str::to_owned);
+        let bastion_counts = bastions(d);
         let mut escalations = layer_escalations(d);
         let location = info.location.replace('\\', "/").to_lowercase();
         if let Some(files) = e.files() {
@@ -614,8 +731,15 @@ impl TileTool {
             })
             .unwrap_or_default();
         let map = e.tool_settings::<TileSettings>(SETTINGS_ID).launch.map;
+        let map_type = config.battle.map(BattleType::map_type).or_else(|| {
+            let id = crate::tool::document_id(e)?;
+            crate::launch_prompt::kept_map_type(e, id).and_then(MapType::of_key)
+        });
         self.launch.setup.dialog = Some(LaunchDialog {
             path,
+            bastion_counts,
+            bastions: 0,
+            map_type,
             config,
             variation,
             variations,
@@ -626,6 +750,7 @@ impl TileTool {
             editor_environment,
             winds,
             selected: BTreeSet::new(),
+            anchor: None,
             adding: None,
             add_open: false,
             extras: None,
@@ -646,6 +771,8 @@ impl TileTool {
         let location = info.location.replace('\\', "/").to_lowercase();
         let (position, _) = self.launch_position(e.game(), &location, (info.cells_x, info.cells_y), d.map);
         d.placed = position.is_some();
+        let (base, by_escalation) = &d.bastion_counts;
+        d.bastions = base + d.config.tile_upgrades.iter().filter_map(|k| by_escalation.get(k)).sum::<usize>();
     }
 
     /// Launch: the configuration kept as the variation's last one, its type as the tile's (decision 12), then Launch in game with it.
@@ -657,7 +784,7 @@ impl TileTool {
 
         let d = self.launch.setup.dialog.as_ref().ok_or("the Launch in game dialog is not open")?;
         if let Some(t) = d.config.battle {
-            Self::remember_map_type(e, t.map_type());
+            Self::remember_map_type(e, t.map_type().key());
         }
 
         let problems = self.launch.setup.problems(d, &e.game().launch);
@@ -739,7 +866,7 @@ impl TileTool {
             names.iter().map(|(n, k)| if *k > 1 { format!("{n} x{k}") } else { n.clone() }).collect::<Vec<_>>().join(", ")
         };
         let mut parts = vec![c.battle.map_or("No type", BattleType::label).to_owned()];
-        if c.battle == Some(BattleType::Siege)
+        if c.battle.is_some_and(BattleType::settlement)
             && let Some(x) = c.tile_upgrades.first()
         {
             parts.push(format!("escalation {}", x.trim_start_matches("escalation")));
@@ -919,26 +1046,54 @@ impl TileTool {
             d.map = if i == 1 { LaunchMap::MapContext } else { LaunchMap::Tile };
         }
 
-        // The type: always the user's (decision 11).
-        let r = styled::row("Type", "The kind of battle. Export to mod pack uses it too.");
+        // The map type and the battle type: always the user's (decision 11), the second among the first's (decision 16).
+        let r = styled::row("Map type", "The tile's custom battle map type. Export to mod pack uses it too.");
+        let labels: Vec<&str> = MapType::ALL.iter().map(|m| m.label()).collect();
+        let at = d.map_type.and_then(|m| MapType::ALL.iter().position(|x| *x == m));
+        if let Some(i) = styled::segmented("launch_map_type", &labels, at, r.width) {
+            d.map_type = Some(MapType::ALL[i]);
+            if c.battle.is_some_and(|b| b.map_type() != MapType::ALL[i]) {
+                c.battle = None;
+            }
+        }
+
+        let r = styled::row("Battle type", "The kind of battle fought on that map.");
         gui::set_next_item_width(r.width);
-        if gui::begin_combo("##launch_type", c.battle.map_or("Choose...", BattleType::label)) {
-            for t in BattleType::ALL {
+        let shown = match (c.battle, d.map_type) {
+            (Some(b), _) => b.label(),
+            (None, Some(_)) => "Choose...",
+            (None, None) => "Choose the map type first",
+        };
+        gui::begin_disabled(d.map_type.is_none());
+        if gui::begin_combo("##launch_type", shown) {
+            for t in d.map_type.into_iter().flat_map(MapType::battle_types) {
                 if gui::selectable(t.label(), c.battle == Some(t), 0) {
                     c.battle = Some(t);
                 }
 
                 if gui::is_item_hovered() {
-                    gui::set_tooltip(match t {
-                        BattleType::Land => "A field battle.",
-                        BattleType::Siege => "The attackers assault the settlement's walls.",
-                        BattleType::Coastal => "A field battle on the coast, with the sea. Fought at the tile's Map context placement.",
-                    });
+                    let units = match t.ships() {
+                        Ships::None => "Land units.",
+                        Ships::Only => "Ships only.",
+                        Ships::Both => "Ships and land units.",
+                    };
+                    let mut tip = units.to_owned();
+                    if t.walled() {
+                        tip += " Walls: assault equipment and wall artillery.";
+                    }
+
+                    if t.needs_placement() {
+                        tip += " Fought at the tile's Map context placement, where the sea has its level.";
+                    }
+
+                    gui::set_tooltip(&tip);
                 }
             }
 
             gui::end_combo();
         }
+
+        gui::end_disabled();
 
         let r = styled::row("You play", "The side you command; the AI commands the other.");
         let refs = ["Defenders", "Attackers"];
@@ -946,7 +1101,7 @@ impl TileTool {
             c.player = if i == 1 { Player::Attackers } else { Player::Defenders };
         }
 
-        if c.battle == Some(BattleType::Siege) {
+        if d.config.battle.is_some_and(BattleType::settlement) {
             Self::draw_walls(d);
         }
 
@@ -998,6 +1153,10 @@ impl TileTool {
             if let Some(i) = styled::segmented("launch_escalation", &refs, at, r.width) {
                 c.tile_upgrades = vec![d.escalations[i].clone()];
             }
+        }
+
+        if !c.battle.is_some_and(BattleType::walled) {
+            return;
         }
 
         let r = styled::row("Defences", "Health of the walls and the buildings (100 %: intact), boiling oil on the gates.");
@@ -1137,7 +1296,7 @@ impl TileTool {
     /// An army: its faction, count and menu, its units as cards, then [+].
     fn draw_army(&mut self, e: &mut Editor, d: &LaunchDialog, side: Side, i: usize, acts: &mut Vec<Act>) {
         let Some(a) = side.armies(&d.config).get(i) else { return };
-        let siege = d.config.battle == Some(BattleType::Siege);
+        let siege = d.config.battle.is_some_and(BattleType::walled);
         let ui = &mut self.launch.setup;
         let lists = ui.lists.clone();
         let loaded = ui.loaded();
@@ -1225,7 +1384,14 @@ impl TileTool {
             let hovered = gui::is_item_hovered();
             if clicked {
                 let io = gui::io();
-                acts.push(Act::Select(id, io.KeyCtrl || io.KeyShift));
+                let pick = if io.KeyShift {
+                    Pick::Range
+                } else if io.KeyCtrl {
+                    Pick::Toggle
+                } else {
+                    Pick::One
+                };
+                acts.push(Act::Select(id, pick));
             }
 
             let known = !loaded || ui.unit_keys.contains(&unit.key);
@@ -1233,8 +1399,9 @@ impl TileTool {
                 let caste = lists.caste.get(&unit.key).cloned().unwrap_or_default();
                 let men = lists.men.get(&unit.key).map(|m| format!(", {m} men")).unwrap_or_default();
                 let missing = if known { "" } else { "\nNot in the loaded packs." };
+                let pack = lists.pack_of.get(&unit.key).map(|p| format!("\nFrom {p}")).unwrap_or_default();
                 gui::set_tooltip(&format!(
-                    "{}\n{}\n{caste}{men}, experience {}{missing}\nClick: select (Ctrl: several); Delete: remove; right-click: more.",
+                    "{}\n{}\n{caste}{men}, experience {}{pack}{missing}\nClick: select (Ctrl: several, Shift: a range); Delete: remove; right-click: more.",
                     lists.unit_name(&unit.key),
                     unit.key,
                     unit.experience
@@ -1251,6 +1418,11 @@ impl TileTool {
                     }
 
                     gui::end_menu();
+                }
+
+                let n = targets.len();
+                if gui::menu_item(&format!("{}  Replace unit{}...", icons::REPEAT, if n > 1 { "s" } else { "" }), None, false, true) {
+                    acts.push(Act::OpenReplace(targets.clone()));
                 }
 
                 if gui::menu_item(&format!("{}  Duplicate", icons::COPY), None, false, true) {
@@ -1385,9 +1557,16 @@ impl TileTool {
         let lists = ui.lists.clone();
         let Some(army) = add.side.armies(&d.config).get(add.army).cloned() else { return };
         let faction = lists.faction_name(&army.faction);
+        let replacing = !add.replace.is_empty();
+        let title = if replacing {
+            let n = add.replace.len();
+            format!("Replace {n} unit{} of {faction}{ADD_TITLE}", if n == 1 { "" } else { "s" })
+        } else {
+            format!("Add units to {faction}{ADD_TITLE}")
+        };
         gui::set_next_window_size(gui::v2(820.0, 560.0), gui::COND_APPEARING);
         let mut open = true;
-        if !gui::begin_popup_modal(&format!("Add units to {faction}{ADD_TITLE}"), Some(&mut open), gui::WINDOW_NO_SAVED_SETTINGS) {
+        if !gui::begin_popup_modal(&title, Some(&mut open), gui::WINDOW_NO_SAVED_SETTINGS) {
             return;
         }
 
@@ -1406,21 +1585,30 @@ impl TileTool {
         }
 
         let words: Vec<String> = add.filter.to_lowercase().split_whitespace().map(str::to_owned).collect();
+        let ships = d.config.battle.map_or(Ships::None, BattleType::ships);
         let rows: Vec<&wce_game_lists::Item> = lists
             .units
             .iter()
-            .filter(|u| !lists.naval.contains(&u.key))
+            // Ships or land units, as the battle takes them (decision 17).
+            .filter(|u| match ships {
+                Ships::None => !lists.naval.contains(&u.key),
+                Ships::Only => lists.naval.contains(&u.key),
+                Ships::Both => true,
+            })
             .filter(|u| !add.own_only || own.is_some_and(|o| o.contains(&u.key)))
             .filter(|u| matches(&format!("{} {}", u.name, u.key), &words))
             .collect();
-        let list_h = -(gui::frame_height_with_spacing() * 2.0 + gui::item_spacing().y * 2.0);
+        let footer_rows = if replacing { 1.0 } else { 2.0 };
+        let list_h = -(gui::frame_height_with_spacing() * footer_rows + gui::item_spacing().y * 2.0);
         let flags = gui::TABLE_ROW_BG | gui::TABLE_SCROLL_Y | gui::TABLE_BORDERS_INNER_V;
-        if gui::begin_table("##launch_add_units", 4, flags, gui::v2(0.0, list_h)) {
+        let mut picked: Option<String> = None;
+        if gui::begin_table("##launch_add_units", 5, flags, gui::v2(0.0, list_h)) {
             gui::table_setup_scroll_freeze(0, 1);
             gui::table_setup_column("Unit", gui::COLUMN_WIDTH_STRETCH, 2.0);
             gui::table_setup_column("Key", gui::COLUMN_WIDTH_STRETCH, 2.0);
             gui::table_setup_column("Class", gui::COLUMN_WIDTH_STRETCH, 1.0);
-            gui::table_setup_column("Count", gui::COLUMN_WIDTH_FIXED, 110.0);
+            gui::table_setup_column("Pack", gui::COLUMN_WIDTH_STRETCH, 1.5);
+            gui::table_setup_column(if replacing { "##use" } else { "Count" }, gui::COLUMN_WIDTH_FIXED, 110.0);
             gui::table_headers_row();
             gui::clipped(rows.len(), |k| {
                 let u = rows[k];
@@ -1433,7 +1621,23 @@ impl TileTool {
                 gui::table_next_column();
                 gui::text_colored(theme::dim(), lists.caste.get(&u.key).map_or("", String::as_str));
                 gui::table_next_column();
+                gui::text_colored(theme::dim(), lists.pack_of.get(&u.key).map_or("", String::as_str));
+                gui::table_next_column();
                 gui::push_id_int(k as i32);
+                if replacing {
+                    if styled::wide_button(
+                        &format!("{}  Use", icons::REPEAT),
+                        0.0,
+                        true,
+                        "Replaces the units with this one (their experience kept).",
+                    ) {
+                        picked = Some(u.key.clone());
+                    }
+
+                    gui::pop_id();
+                    return;
+                }
+
                 let n = add.counts.get(&u.key).copied().unwrap_or(0);
                 if styled::icon_button_enabled(icons::MINUS, "less", n > 0, "One fewer.") {
                     if n <= 1 {
@@ -1461,6 +1665,32 @@ impl TileTool {
             gui::text_disabled("None of this faction's units matches: try All factions.");
         }
 
+        let mut close = !open;
+        if replacing {
+            gui::separator();
+            let w = gui::button_width("Cancel");
+            gui::same_line_at(gui::window_width() - w - gui::style_frame_padding().x * 2.0);
+            close |= gui::button("Cancel##launch_add") || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active();
+            if let Some(key) = picked {
+                for &(s, a, u) in &add.replace {
+                    if let Some(unit) = s.armies_mut(&mut d.config).get_mut(a).and_then(|a| a.units.get_mut(u)) {
+                        unit.key = key.clone();
+                    }
+                }
+
+                close = true;
+            }
+
+            if close {
+                gui::close_current_popup();
+            } else {
+                d.adding = Some(add);
+            }
+
+            gui::end_popup();
+            return;
+        }
+
         let r = styled::row("Experience", "The experience of the units added.");
         let xps: Vec<String> = (0..=MAX_EXPERIENCE).map(|x| x.to_string()).collect();
         let refs: Vec<&str> = xps.iter().map(String::as_str).collect();
@@ -1476,7 +1706,6 @@ impl TileTool {
             &format!("Army: {} + {adding} = {total} / {}", army.units.len(), d.config.unit_cap()),
         );
         gui::separator();
-        let mut close = !open;
         let label = format!("{}  Add {adding} unit{}", icons::PLUS, if adding == 1 { "" } else { "s" });
         let w = gui::button_width("Cancel") + gui::button_width(&label) + gui::item_spacing().x * 2.0;
         gui::same_line_at(gui::window_width() - w - gui::style_frame_padding().x * 2.0);
@@ -1557,8 +1786,12 @@ impl TileTool {
                     .collect()
             }
         };
-        let footer = gui::frame_height_with_spacing() * if kind == ExtraKind::Artillery { 2.0 } else { 1.0 } + gui::item_spacing().y * 2.0;
+        let footer = gui::frame_height_with_spacing() * if kind == ExtraKind::Artillery { 2.0 } else { 1.0 }
+            + if kind == ExtraKind::Artillery { gui::text_line_height_with_spacing() } else { 0.0 }
+            + gui::item_spacing().y * 2.0;
         let mut set: Option<(String, usize)> = None;
+        // Wall artillery: one piece a bastion, the defenders' armies together (user, 2026-12-12).
+        let mounted: usize = d.config.defenders.iter().map(|a| a.wall_artillery.len()).sum();
         let flags = gui::TABLE_ROW_BG | gui::TABLE_SCROLL_Y | gui::TABLE_BORDERS_INNER_V;
         let columns = if kind == ExtraKind::Equipment { 4 } else { 3 };
         if gui::begin_table("##launch_extras", columns, flags, gui::v2(0.0, -footer)) {
@@ -1595,7 +1828,9 @@ impl TileTool {
                 gui::same_line();
                 gui::text(&format!("{n:>2}"));
                 gui::same_line();
-                if styled::icon_button(icons::PLUS, "more", "One more.") {
+                let room = kind == ExtraKind::Equipment || mounted < d.bastions;
+                let tip = if room { "One more." } else { "Every bastion has a piece: one each." };
+                if styled::icon_button_enabled(icons::PLUS, "more", room, tip) {
                     set = Some((key.clone(), n + 1));
                 }
 
@@ -1622,6 +1857,15 @@ impl TileTool {
             if let Some(i) = styled::segmented("launch_extras_xp", &refs, Some(usize::from(x.experience)), r.width.min(360.0)) {
                 x.experience = i as u8;
             }
+
+            let over = mounted > d.bastions;
+            gui::text_colored(
+                if over { theme::error() } else { theme::dim() },
+                &format!("On the walls: {mounted} / {} bastions", d.bastions),
+            );
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Each bastion of the walls the battle loads (its escalation's included) mounts one piece.");
+            }
         }
 
         if let Some((key, n)) = set
@@ -1646,7 +1890,6 @@ impl TileTool {
         gui::end_popup();
     }
 
-    /// The `launch_dialog` command: opens, edits, shows, checks, launches or closes the dialog, as its clicks do.
     /// The Save as preset / Load preset window of an army (mockup 4).
     fn draw_preset(&mut self, e: &mut Editor, d: &mut LaunchDialog) {
         if std::mem::take(&mut d.preset_open) {
@@ -1897,6 +2140,7 @@ impl TileTool {
         close
     }
 
+    /// The `launch_dialog` command: opens, edits, shows, checks, launches or closes the dialog, as its clicks do.
     pub(crate) fn launch_dialog_command(&mut self, e: &mut Editor, a: &[String]) -> Result<String, String> {
         let arg = |i: usize| a.get(i).map(String::as_str).unwrap_or_default();
         let num = |i: usize| arg(i).parse::<usize>().map_err(|_| format!("{}: a number", arg(i)));
@@ -1943,14 +2187,28 @@ impl TileTool {
                             .join("\n")
                     })
                 }
+                "map_type" => {
+                    let m = MapType::of_key(arg(1)).ok_or_else(|| format!("map_type {}: land, siege or naval", arg(1)))?;
+                    d.map_type = Some(m);
+                    if c.battle.is_some_and(|b| b.map_type() != m) {
+                        c.battle = None;
+                    }
+
+                    Ok(format!("map type {}", m.key()))
+                }
                 "type" => {
-                    c.battle = Some(match arg(1) {
-                        "land" => BattleType::Land,
-                        "siege" => BattleType::Siege,
-                        "coastal" => BattleType::Coastal,
-                        t => return Err(format!("type {t}: land, siege or coastal")),
-                    });
-                    Ok(format!("type {}", arg(1)))
+                    let types = || {
+                        let m = d.map_type.map_or_else(|| BattleType::ALL.to_vec(), |m| m.battle_types().collect());
+                        m.iter().map(|t| t.xml_type()).collect::<Vec<_>>().join(", ")
+                    };
+                    let t = BattleType::of_xml_type(arg(1)).ok_or_else(|| format!("type {}: {}", arg(1), types()))?;
+                    if d.map_type.is_some_and(|m| m != t.map_type()) {
+                        return Err(format!("type {}: a {} map takes {}", arg(1), d.map_type.map_or("", MapType::key), types()));
+                    }
+
+                    d.map_type = Some(t.map_type());
+                    c.battle = Some(t);
+                    Ok(format!("type {} ({} map)", t.xml_type(), t.map_type().key()))
                 }
                 "map" => {
                     d.map = match arg(1) {
@@ -2057,10 +2315,29 @@ impl TileTool {
 
                             return Ok(format!("{} units", units + n));
                         }
+                        "replace" => {
+                            let (i, key) = (num(4)?, arg(5));
+                            let unit = side.armies_mut(c).get_mut(army).and_then(|a| a.units.get_mut(i)).ok_or(format!("no unit {i}"))?;
+                            if key.is_empty() {
+                                return Err("unit replace <side> <army> <i> <key>".to_owned());
+                            }
+
+                            unit.key = key.to_owned();
+                            return Ok(format!("unit {i}: {key}"));
+                        }
+                        "select" => {
+                            let pick = match arg(5) {
+                                "toggle" => Pick::Toggle,
+                                "range" => Pick::Range,
+                                _ => Pick::One,
+                            };
+                            ui.act(&mut d, Act::Select((side, army, num(4)?), pick));
+                            return Ok(format!("{} selected", d.selected.len()));
+                        }
                         "remove" => Act::Remove(vec![(side, army, num(4)?)]),
                         "duplicate" => Act::Duplicate(vec![(side, army, num(4)?)]),
                         "experience" => Act::Experience(vec![(side, army, num(4)?)], num(5)? as u8),
-                        x => return Err(format!("unit {x}: add, remove, duplicate or experience")),
+                        x => return Err(format!("unit {x}: add, replace, select, remove, duplicate or experience")),
                     };
                     ui.act(&mut d, act);
                     Ok(format!("{} units", side.armies(&d.config).get(army).map_or(0, |a| a.units.len())))
@@ -2090,6 +2367,17 @@ impl TileTool {
 
                     ui.act(&mut d, Act::OpenExtras(side, army));
                     Ok("the siege extras window is open".to_owned())
+                }
+                "replace_window" => {
+                    let side = Side::parse(arg(1))?;
+                    let army = num(2)?;
+                    let ids: Vec<CardId> = a[3..].iter().filter_map(|x| x.parse().ok()).map(|u| (side, army, u)).collect();
+                    if ids.is_empty() || ids.iter().any(|&(s, a, u)| s.armies(c).get(a).is_none_or(|a| u >= a.units.len())) {
+                        return Err("replace_window <side> <army> <unit>...".to_owned());
+                    }
+
+                    ui.act(&mut d, Act::OpenReplace(ids));
+                    Ok("the Replace units window is open".to_owned())
                 }
                 "add_window" => {
                     let (side, army) = (Side::parse(arg(1))?, num(2)?);
@@ -2164,7 +2452,7 @@ impl TileTool {
                     Ok("the preset".to_owned())
                 }
                 x => Err(format!(
-                    "launch_dialog {x}: open|quick|summary|show|problems|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|equipment|artillery|add_window|extras_window|preset|reset|launch|close"
+                    "launch_dialog {x}: open|quick|summary|show|problems|map_type|type|map|escalation|defences|duration|skip_deployment|big_armies|weather|army|unit|equipment|artillery|add_window|replace_window|extras_window|preset|reset|launch|close"
                 )),
             }
         })();

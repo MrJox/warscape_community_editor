@@ -37,6 +37,20 @@ culture, `att_rom_onager_bastion`...), per faction in `mountable_artillery_units
 groups `level1` (a settlement's `minor` variation to `small`) and `level2` (to `medium`), plus culture and custom battle groups; no
 `escalation*` group (the benchmark's `escalation3` names none).
 
+## The battle types (code, game files; 2026-12-12)
+
+`<battle_description><type>` (`empire.retail.dll`, the strings beside `land_normal`): `land_normal`, `land_ambush`, `land_bridge`,
+`fort_sally`, `fort_relief`, `settlement_standard`, `settlement_sally`, `settlement_relief`, `settlement_unfortified`, `town_normal`,
+`naval_blockade`, `naval_breakout`, `port_assault`, `battle_arena`, `coastal_battle`; `naval_normal` sits elsewhere, with `ambush`,
+`bridge`, `fort_standard`. The vanilla scripted battles use `land_normal`, `settlement_standard` and `naval_normal` (Cartagena,
+`script/ca_cartagena/ca_battle.xml`, at a campaign placement with `tile_upgrade` `level2_att_cult_roman` and `sea_surface_name`).
+Cartagena's ships are ordinary `<unit>`s with ship unit keys (`att_shp_*`), `<width metres>` 8.64 to 15, a general as a ship with
+`<general>`. The strings include `mp_ready_error_no_land_defender_for_coastal_battle`: a coastal battle wants a land defender.
+
+The custom battle categories (`battles_tables` type, `battle_types_onscreen_<type>` in the loc) are another list: `classic`, `siege`,
+`naval`, `ambush`, `coastal_battle`, `river_crossing_battle`, `unfortified_settlement`, `unfortified_port`, `naval_siege`,
+`land_bridge`, `capture_point`, `limes`, `historic`, `campaign_battle`, `Tutorial`.
+
 ## Results
 
 | Gate | File | Mods chosen | Result |

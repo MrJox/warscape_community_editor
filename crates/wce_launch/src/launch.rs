@@ -197,7 +197,7 @@ pub fn battle_xml(b: &Battle) -> String {
     let reach = (half.0.min(half.1) * 0.4).round();
     let playable = (half.0.min(half.1) * 2.0 * 0.88).round();
     let settlement = c.battle.is_some_and(|t| t.settlement());
-    let extras = settlement && b.facts.siege_extras;
+    let extras = c.battle.is_some_and(|t| t.walled()) && b.facts.siege_extras;
 
     let boundary = |kind: &str| {
         format!(
@@ -824,8 +824,8 @@ mod tests {
     fn the_type_is_the_configurations() {
         let facts = wce_vfs::GameProfile::ATTILA.launch;
         let map = || BattleMap::Tile("terrain/tiles/battle/assembly_kit/x/medium".to_owned());
-        let siege = xml_of(map(), &attila_config(BattleType::Siege), &facts, &[], "");
-        let field = xml_of(map(), &attila_config(BattleType::Land), &facts, &[], "");
+        let siege = xml_of(map(), &attila_config(BattleType::SettlementStandard), &facts, &[], "");
+        let field = xml_of(map(), &attila_config(BattleType::LandNormal), &facts, &[], "");
         assert!(siege.contains("<type>settlement_standard</type>") && siege.contains("<capture_settlement>"), "{siege}");
         assert!(field.contains("<type>land_normal</type>") && !field.contains("<capture_settlement>"), "{field}");
         assert!(!field.contains("fortification") && siege.contains("<fortification_wall_damage>1.00</fortification_wall_damage>"));
@@ -840,7 +840,7 @@ mod tests {
             Zone { alliance: 1, polygons: vec![("standard additive", square(200.0)), ("guerrilla exclusion additive", square(300.0))] },
             Zone { alliance: 0, polygons: vec![("standard additive", square(1100.0)), ("standard subtractive", square(400.0))] },
         ];
-        let mut c = attila_config(BattleType::Land);
+        let mut c = attila_config(BattleType::LandNormal);
         c.defenders[0].units.push(Unit::new("att_rom_legio_comitatenses"));
         let map = BattleMap::Tile("terrain/tiles/battle/assembly_kit/x/battlefield".to_owned());
         let x = xml_of(map, &c, &wce_vfs::GameProfile::ATTILA.launch, &zones, "");
@@ -860,7 +860,7 @@ mod tests {
     fn units_in_a_zone_do_not_overlap() {
         let square = |h: f64| vec![[-h, -h], [h, -h], [h, h], [-h, h]];
         let zones = [Zone { alliance: 1, polygons: vec![("standard additive", square(250.0))] }];
-        let mut c = attila_config(BattleType::Land);
+        let mut c = attila_config(BattleType::LandNormal);
         c.defenders[0].units = vec![Unit::new("att_rom_legio_comitatenses"); 12];
         c.defenders.push(crate::config::Army { faction: "att_fact_eastern_roman_empire".to_owned(), ..c.defenders[0].clone() });
         c.defenders[1].units.truncate(8);
@@ -889,7 +889,7 @@ mod tests {
     #[test]
     fn tile_battle_as_tested() {
         let facts = wce_vfs::GameProfile::ATTILA.launch;
-        let mut c = attila_config(BattleType::Land);
+        let mut c = attila_config(BattleType::LandNormal);
         c.skip_deployment = true;
         let x = xml_of(BattleMap::Tile("terrain/tiles/battle/plains/8x8/8x8_aa".to_owned()), &c, &facts, &[], "");
         assert!(x.contains("<name>terrain/tiles/battle/plains/8x8/8x8_aa</name>"));
@@ -909,13 +909,31 @@ mod tests {
         assert_eq!(x.matches("<alliance id=").count(), 2);
         assert!(!x.contains("sea_surface_name"), "no sea surface given: none written");
         assert!(x.contains("<skip_deployment>"));
-        assert!(!xml_of(BattleMap::Tile("t".to_owned()), &attila_config(BattleType::Land), &facts, &[], "").contains("<skip_deployment>"));
+        assert!(
+            !xml_of(BattleMap::Tile("t".to_owned()), &attila_config(BattleType::LandNormal), &facts, &[], "").contains("<skip_deployment>")
+        );
+    }
+
+    #[test]
+    fn every_type_writes_its_own() {
+        let facts = wce_vfs::GameProfile::ATTILA.launch;
+        let map = || BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 0.5, y: 0.5 };
+        for t in BattleType::ALL {
+            let mut c = attila_config(t);
+            c.tile_upgrades = vec!["escalation1".to_owned()];
+            c.attackers[0].assault_equipment = vec![crate::config::Equipment { key: "battering_ram_heavy".to_owned(), count: 1 }];
+            let x = xml_of(map(), &c, &facts, &[], "");
+            assert!(x.contains(&format!("<type>{}</type>", t.xml_type())), "{t:?}");
+            assert_eq!(x.contains("<capture_settlement>"), t.settlement(), "{t:?}");
+            assert_eq!(x.contains("<tile_upgrade>escalation1"), t.settlement(), "{t:?}");
+            assert_eq!(x.contains("battering_ram_heavy"), t.walled(), "{t:?}");
+        }
     }
 
     #[test]
     fn player_attacking_puts_the_attackers_in_alliance_0() {
         let facts = wce_vfs::GameProfile::ATTILA.launch;
-        let mut c = attila_config(BattleType::Siege);
+        let mut c = attila_config(BattleType::SettlementStandard);
         c.player = crate::config::Player::Attackers;
         let map = BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 310.0 / 2032.0, y: 324.0 / 1437.0 };
         let x = xml_of(map, &c, &facts, &[], "");
@@ -935,7 +953,7 @@ mod tests {
     fn rome2_battle_has_its_keys_and_not_attilas_elements() {
         let game = &wce_vfs::GameProfile::ROME_2;
         let army = crate::LaunchArmy { tile_upgrades: "level1".to_owned(), ..crate::LaunchArmy::default() }.resolved(&game.launch);
-        let c = LaunchConfig { battle: Some(BattleType::Siege), ..LaunchConfig::preset(&army) };
+        let c = LaunchConfig { battle: Some(BattleType::SettlementStandard), ..LaunchConfig::preset(&army) };
         let map = BattleMap::Position { map: format!("{}/", game.campaign_battle_map), x: 0.5, y: 0.5 };
         let x = xml_of(map, &c, &game.launch, &[], "");
         assert!(x.contains("<faction>rom_rome</faction>") && x.contains("<unit_type type=\"Rom_Hastati\"/>"));
@@ -957,7 +975,7 @@ mod tests {
         let londinium = || BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 310.0 / 2032.0, y: 324.0 / 1437.0 };
 
         // A land battle on a tile alone (gate G0d's elements), two armies a side (G1), experience (G9).
-        let mut land = attila_config(BattleType::Land);
+        let mut land = attila_config(BattleType::LandNormal);
         land.defenders[0].units.extend([Unit { key: "att_rom_legio_comitatenses".to_owned(), experience: 9 }]);
         land.attackers.push(crate::config::Army {
             faction: "att_fact_franci".to_owned(),
@@ -966,11 +984,11 @@ mod tests {
         });
 
         // A siege of a settlement tile alone, as its custom battle map, at its first escalation (G3x).
-        let mut alone = attila_config(BattleType::Siege);
+        let mut alone = attila_config(BattleType::SettlementStandard);
         alone.tile_upgrades = vec!["escalation1".to_owned()];
 
         // A siege at a placement with every extra: equipment (G5e), wall artillery (G6), the walls (G4b), intact defences, boiling oil.
-        let mut siege = attila_config(BattleType::Siege);
+        let mut siege = attila_config(BattleType::SettlementStandard);
         siege.tile_upgrades = vec!["level1".to_owned(), "escalation3".to_owned()];
         siege.defences.boiling_oil = true;
         siege.attackers[0].assault_equipment = vec![
@@ -980,8 +998,8 @@ mod tests {
         ];
         siege.defenders[0].wall_artillery = vec![Unit::new("att_rom_onager_bastion"); 2];
 
-        // A coastal battle at a coast tile's placement, with the sea surface (G8).
-        let coastal = attila_config(BattleType::Coastal);
+        // A land battle at a coast tile's placement, with the sea surface (G8; the old *Coastal* type, not `coastal_battle`).
+        let coastal = attila_config(BattleType::LandNormal);
         let coast = BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 0.300689, y: 0.049408 };
 
         let cases = [
@@ -1006,7 +1024,7 @@ mod tests {
 
     #[test]
     fn settlement_position() {
-        let mut c = attila_config(BattleType::Siege);
+        let mut c = attila_config(BattleType::SettlementStandard);
         c.tile_upgrades = vec!["level1".to_owned(), "escalation3".to_owned()];
         let map = BattleMap::Position { map: "terrain/battles/main_attila_map/".to_owned(), x: 310.0 / 2032.0, y: 324.0 / 1437.0 };
         let x = xml_of(map, &c, &wce_vfs::GameProfile::ATTILA.launch, &[], "wind_level_2");

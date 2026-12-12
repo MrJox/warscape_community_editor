@@ -30,6 +30,13 @@ pub trait Files: Send + Sync {
     fn mount_id(&self) -> u64 {
         0
     }
+
+    /// The pack (or loose folder) a file is read from and its rank, 0 the highest priority; None: these files don't say (an extracted
+    /// copy) or none has it.
+    fn source(&self, path: &str) -> Option<(usize, String)> {
+        let _ = path;
+        None
+    }
 }
 
 impl Files for Vfs {
@@ -55,6 +62,11 @@ impl Files for Vfs {
 
     fn mount_id(&self) -> u64 {
         self.mount_id
+    }
+
+    fn source(&self, path: &str) -> Option<(usize, String)> {
+        let i = self.owner(path)?;
+        Some((i, self.packs().get(i)?.name.clone()))
     }
 }
 

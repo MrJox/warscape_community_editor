@@ -24,59 +24,185 @@ pub const UNIT_CAP: usize = 20;
 pub const BIG_UNIT_CAP: usize = 40;
 pub const BIG_MAX_FACTIONS: usize = 4;
 
-/// The battle's type, always the user's choice (decision 11: never guessed from the tile). Only types whose in-game gate passed are here
-/// (docs/re/battle_xml.md): a settlement without walls has none yet.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// A custom battle map's type (`map_info.xml`; To mod pack's *Type*, kept for the tile and shared with the launch: decision 12).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum BattleType {
-    /// `land_normal` (gate G0's armies on a land map).
+pub enum MapType {
     Land,
-
-    /// A walled settlement: `settlement_standard`, the attacker to capture it (gates G0, G2, G3x).
     Siege,
-
-    /// A land battle on a coast tile at its campaign placement, with the sea surface (gate G8): alone the game draws no sea level.
-    Coastal,
+    Naval,
 }
 
-impl BattleType {
-    pub const ALL: [Self; 3] = [Self::Land, Self::Siege, Self::Coastal];
+impl MapType {
+    pub const ALL: [Self; 3] = [Self::Land, Self::Siege, Self::Naval];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Land => "Land battle",
-            Self::Siege => "Settlement siege",
-            Self::Coastal => "Coastal battle",
+            Self::Land => "Land",
+            Self::Siege => "Siege",
+            Self::Naval => "Naval",
+        }
+    }
+
+    /// `map_info.xml`'s `type`.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Land => "land",
+            Self::Siege => "siege",
+            Self::Naval => "naval",
+        }
+    }
+
+    pub fn of_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|m| m.key() == key)
+    }
+
+    /// The battle types fought on a map of this type (decision 16).
+    pub fn battle_types(self) -> impl Iterator<Item = BattleType> {
+        BattleType::ALL.into_iter().filter(move |t| t.map_type() == self)
+    }
+}
+
+/// Which units an army of a battle type takes (decision 17): ships, land units, or both (a hybrid battle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ships {
+    None,
+    Only,
+    Both,
+}
+
+/// The battle's type: the battle XML's `<type>`, every one the engine knows (`empire.retail.dll`'s list beside `land_normal`, and
+/// `naval_normal`), always the user's choice (decision 11: never guessed from the tile). Only `land_normal` and `settlement_standard` have
+/// passed an in-game gate; the user chose to offer them all (decision 16). Older configurations' `land`, `siege` and `coastal` (a land
+/// battle at a coast's placement) read as `land_normal`, `settlement_standard` and `land_normal`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BattleType {
+    #[serde(alias = "land", alias = "coastal")]
+    LandNormal,
+    LandAmbush,
+    LandBridge,
+    FortSally,
+    FortRelief,
+    BattleArena,
+    CoastalBattle,
+    #[serde(alias = "siege")]
+    SettlementStandard,
+    SettlementSally,
+    SettlementRelief,
+    SettlementUnfortified,
+    TownNormal,
+    PortAssault,
+    NavalNormal,
+    NavalBlockade,
+    NavalBreakout,
+}
+
+impl BattleType {
+    pub const ALL: [Self; 16] = [
+        Self::LandNormal,
+        Self::LandAmbush,
+        Self::LandBridge,
+        Self::FortSally,
+        Self::FortRelief,
+        Self::BattleArena,
+        Self::CoastalBattle,
+        Self::SettlementStandard,
+        Self::SettlementSally,
+        Self::SettlementRelief,
+        Self::SettlementUnfortified,
+        Self::TownNormal,
+        Self::PortAssault,
+        Self::NavalNormal,
+        Self::NavalBlockade,
+        Self::NavalBreakout,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::LandNormal => "Land battle",
+            Self::LandAmbush => "Ambush",
+            Self::LandBridge => "Bridge battle",
+            Self::FortSally => "Fort sally",
+            Self::FortRelief => "Fort relief",
+            Self::BattleArena => "Battle arena",
+            Self::CoastalBattle => "Coastal battle",
+            Self::SettlementStandard => "Settlement siege",
+            Self::SettlementSally => "Settlement sally",
+            Self::SettlementRelief => "Settlement relief",
+            Self::SettlementUnfortified => "Unfortified settlement",
+            Self::TownNormal => "Town battle",
+            Self::PortAssault => "Port assault",
+            Self::NavalNormal => "Naval battle",
+            Self::NavalBlockade => "Naval blockade",
+            Self::NavalBreakout => "Naval breakout",
         }
     }
 
     /// The battle XML's `<type>`.
     pub fn xml_type(self) -> &'static str {
         match self {
-            Self::Siege => "settlement_standard",
-            Self::Land | Self::Coastal => "land_normal",
+            Self::LandNormal => "land_normal",
+            Self::LandAmbush => "land_ambush",
+            Self::LandBridge => "land_bridge",
+            Self::FortSally => "fort_sally",
+            Self::FortRelief => "fort_relief",
+            Self::BattleArena => "battle_arena",
+            Self::CoastalBattle => "coastal_battle",
+            Self::SettlementStandard => "settlement_standard",
+            Self::SettlementSally => "settlement_sally",
+            Self::SettlementRelief => "settlement_relief",
+            Self::SettlementUnfortified => "settlement_unfortified",
+            Self::TownNormal => "town_normal",
+            Self::PortAssault => "port_assault",
+            Self::NavalNormal => "naval_normal",
+            Self::NavalBlockade => "naval_blockade",
+            Self::NavalBreakout => "naval_breakout",
         }
     }
 
-    /// The custom battle map's type (`map_info.xml`, To mod pack's): the type both tools share (decision 12).
-    pub fn map_type(self) -> &'static str {
+    pub fn of_xml_type(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.xml_type() == key)
+    }
+
+    /// The map type it is fought on (decision 16): the settlement types on a `siege` map, the naval ones on a `naval` map, the rest on a
+    /// `land` map (a coastal battle too: a land map on a coast, gate G8).
+    pub fn map_type(self) -> MapType {
         match self {
-            Self::Siege => "siege",
-            Self::Land | Self::Coastal => "land",
+            Self::SettlementStandard
+            | Self::SettlementSally
+            | Self::SettlementRelief
+            | Self::SettlementUnfortified
+            | Self::TownNormal
+            | Self::PortAssault => MapType::Siege,
+            Self::NavalNormal | Self::NavalBlockade | Self::NavalBreakout => MapType::Naval,
+            _ => MapType::Land,
         }
     }
 
-    /// The battle type of a map type kept by To mod pack: `land` is a land battle (a coastal one says so itself), `siege` a siege.
-    pub fn of_map_type(map_type: &str) -> Option<Self> {
-        match map_type {
-            "land" => Some(Self::Land),
-            "siege" => Some(Self::Siege),
-            _ => None,
-        }
-    }
-
+    /// A settlement battle: the attackers to capture it, the tile's escalation loaded (gate G3x).
     pub fn settlement(self) -> bool {
-        self == Self::Siege
+        self.map_type() == MapType::Siege
+    }
+
+    /// A battle at walls: assault equipment for the attackers, wall artillery for the defenders (gates G5e, G6).
+    pub fn walled(self) -> bool {
+        matches!(self, Self::SettlementStandard | Self::SettlementSally | Self::SettlementRelief)
+    }
+
+    /// The units its armies take (decision 17, user 2026-12-12): the naval types ships only, the coastal battle and the port assault
+    /// both, the rest land units only.
+    pub fn ships(self) -> Ships {
+        match self {
+            Self::NavalNormal | Self::NavalBlockade | Self::NavalBreakout => Ships::Only,
+            Self::CoastalBattle | Self::PortAssault => Ships::Both,
+            _ => Ships::None,
+        }
+    }
+
+    /// It needs the sea: fought at the tile's campaign placement, where the sea surface has its level (gate G8: a tile alone has none).
+    pub fn needs_placement(self) -> bool {
+        self == Self::CoastalBattle
     }
 }
 
@@ -244,13 +370,12 @@ impl LaunchConfig {
         self
     }
 
-    /// The type kept by To mod pack, which both tools share (decision 12): a configuration's own type stays when it is of that map type
-    /// (a coastal battle is a `land` map), else it takes the map's.
+    /// The map type kept by To mod pack, which both tools share (decision 12): a configuration's own type stays when it is fought on
+    /// that map type; another, or any when the tile has none, is unset, to be chosen again (decision 11: never guessed).
     pub fn take_map_type(&mut self, map_type: Option<&str>) {
-        let kept = map_type.and_then(BattleType::of_map_type);
-        match (self.battle, kept) {
-            (Some(b), Some(k)) if b.map_type() == k.map_type() => {}
-            (_, k) => self.battle = k,
+        let kept = map_type.and_then(MapType::of_key);
+        if self.battle.is_some_and(|b| Some(b.map_type()) != kept) {
+            self.battle = None;
         }
     }
 
@@ -267,7 +392,7 @@ impl LaunchConfig {
             error("choose the battle's type".to_owned());
         }
 
-        let siege = self.battle.is_some_and(BattleType::settlement);
+        let siege = self.battle.is_some_and(BattleType::walled);
         for (side, armies) in [("defenders", &self.defenders), ("attackers", &self.attackers)] {
             if armies.is_empty() || armies.len() > MAX_ARMIES {
                 error(format!("the {side} have {} armies (1 to {MAX_ARMIES})", armies.len()));
@@ -297,11 +422,11 @@ impl LaunchConfig {
                 }
 
                 if !a.assault_equipment.is_empty() && !(siege && side == "attackers") {
-                    error(format!("{name} has assault equipment: only a siege's attackers have it"));
+                    error(format!("{name} has assault equipment: only the attackers of a battle at walls have it"));
                 }
 
                 if !a.wall_artillery.is_empty() && !(siege && side == "defenders") {
-                    error(format!("{name} has wall artillery: only a siege's defenders have it"));
+                    error(format!("{name} has wall artillery: only the defenders of a battle at walls have it"));
                 }
 
                 if (!a.assault_equipment.is_empty() || !a.wall_artillery.is_empty()) && !facts.siege_extras {
@@ -408,7 +533,7 @@ mod tests {
     fn the_preset_needs_a_type() {
         let mut c = preset();
         assert_eq!(c.refusal(&facts()).as_deref(), Some("choose the battle's type"));
-        c.battle = Some(BattleType::Land);
+        c.battle = Some(BattleType::LandNormal);
         assert_eq!(c.refusal(&facts()), None);
         assert_eq!(c.defenders[0].units[0].key, "att_rom_legio_comitatenses");
     }
@@ -428,7 +553,7 @@ mod tests {
     #[test]
     fn big_armies_take_40_units_and_4_factions() {
         let mut c = preset();
-        c.battle = Some(BattleType::Land);
+        c.battle = Some(BattleType::LandNormal);
         c.attackers[0].units = vec![Unit::new("att_nor_saxon_spears"); 25];
         assert!(c.refusal(&facts()).unwrap().contains("25 units: an army takes 20"));
         c.big_armies = true;
@@ -445,26 +570,43 @@ mod tests {
     #[test]
     fn map_type_is_shared() {
         let mut c = preset();
-        c.take_map_type(Some("siege"));
-        assert_eq!(c.battle, Some(BattleType::Siege));
-        c.battle = Some(BattleType::Coastal);
+        c.battle = Some(BattleType::CoastalBattle);
         c.take_map_type(Some("land"));
-        assert_eq!(c.battle, Some(BattleType::Coastal), "a coastal battle is a land map");
+        assert_eq!(c.battle, Some(BattleType::CoastalBattle), "a coastal battle is fought on a land map");
         c.take_map_type(Some("siege"));
-        assert_eq!(c.battle, Some(BattleType::Siege));
+        assert_eq!(c.battle, None, "another map type: chosen again");
+        c.battle = Some(BattleType::PortAssault);
+        c.take_map_type(Some("siege"));
+        assert_eq!(c.battle, Some(BattleType::PortAssault));
         c.take_map_type(None);
         assert_eq!(c.battle, None, "no type kept: none chosen");
     }
 
     #[test]
+    fn older_types_read_as_their_xml_types() {
+        let read = |t: &str| LaunchConfig::from_toml(&format!("battle = \"{t}\"")).unwrap().battle;
+        assert_eq!(read("land"), Some(BattleType::LandNormal));
+        assert_eq!(read("coastal"), Some(BattleType::LandNormal), "it wrote land_normal");
+        assert_eq!(read("siege"), Some(BattleType::SettlementStandard));
+        assert_eq!(read("port_assault"), Some(BattleType::PortAssault));
+        for t in BattleType::ALL {
+            assert_eq!(BattleType::of_xml_type(t.xml_type()), Some(t));
+            assert_eq!(read(t.xml_type()), Some(t), "written as its XML type");
+        }
+
+        let siege: Vec<BattleType> = MapType::Siege.battle_types().collect();
+        assert!(siege.contains(&BattleType::PortAssault) && !siege.contains(&BattleType::NavalNormal));
+    }
+
+    #[test]
     fn siege_extras_where_they_belong() {
         let mut c = preset();
-        c.battle = Some(BattleType::Land);
+        c.battle = Some(BattleType::LandNormal);
         c.attackers[0].assault_equipment.push(Equipment { key: "battering_ram_heavy".to_owned(), count: 1 });
         c.defenders[0].wall_artillery.push(Unit::new("att_rom_onager_bastion"));
         let r = c.refusal(&facts()).unwrap();
         assert!(r.contains("assault equipment: only") && r.contains("wall artillery: only"), "{r}");
-        c.battle = Some(BattleType::Siege);
+        c.battle = Some(BattleType::SettlementStandard);
         assert_eq!(c.refusal(&facts()), None);
         c.skip_deployment = true;
         assert!(c.problems(&facts()).iter().any(|p| !p.error && p.text.contains("without deployment")));
@@ -474,7 +616,7 @@ mod tests {
     #[test]
     fn armies_per_side() {
         let mut c = preset();
-        c.battle = Some(BattleType::Land);
+        c.battle = Some(BattleType::LandNormal);
         c.attackers = vec![c.attackers[0].clone(); 5];
         assert!(c.refusal(&facts()).unwrap().contains("attackers have 5 armies"));
         c.attackers.truncate(4);
@@ -485,7 +627,7 @@ mod tests {
     #[test]
     fn file_round_trip() {
         let mut c = preset();
-        c.battle = Some(BattleType::Siege);
+        c.battle = Some(BattleType::SettlementStandard);
         c.tile_upgrades = vec!["escalation1".to_owned()];
         c.attackers[0].units[0].experience = 9;
         c.attackers[0].assault_equipment.push(Equipment { key: "siege_ladder_8m".to_owned(), count: 2 });
