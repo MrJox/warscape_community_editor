@@ -679,12 +679,15 @@ impl Renderer {
     }
 
     /// The game's Depth Buffer Analysis (RenderDoc, capture T1, events 8901 - 8935): `ps30_downsize_store_data` takes the scene's depth
-    /// (`gbuffer_channel_4_sampler`) and material bits (`gbuffer_channel_3_sampler`: a pixel whose alpha has bit 2 is left out, as the far
-    /// plane and what lies past `g_shadow_far_extent_hard_limit`) to the min and max view depth of each 256 x 256 texel's pixels.
-    /// The game's "material bits" are not the G-buffer's: its slot holds what the terrain left bound there, `commontextures/no_texture.dds`
-    /// (captures F and T1, resources 15043 / 9464 by their SHA-1, the snow normals' slot when there is no snow), so its alpha leaves
-    /// out a fixed pattern of pixels (capture F: the game's analysis 6.76 .. 64.92 where its depth reaches 76; the editor with the
-    /// G-buffer's bits 7.2 .. 76). The same texture here, at the screen's uv as the game's
+    /// (`gbuffer_channel_4_sampler`) and material bits (`gbuffer_channel_3_sampler`: a pixel whose alpha x 255 has the value 2 set is left
+    /// out, as the far plane and what lies past `g_shadow_far_extent_hard_limit`) to the min and max view depth of each 256 x 256 texel's
+    /// pixels. The game never sets that texture, so the engine binds its default, `commontextures/no_texture.dds` (captures F and T1,
+    /// resources 15043 / 9464 by their SHA-1). That 64 x 64 texture's alpha clears the bit only on its outer ring of texels (but for
+    /// (0, 1), (63, 1), (0, 62), (63, 62)), so the game measures the range in a thin frame at the screen's edges (capture F: 6.76 .. 64.92
+    /// where its depth reaches 76): looking up at a gate from the ground, the top edge is sky, the others the ground a few metres ahead
+    /// and the walls beside the camera, and the gate lies past the last cascade, unshadowed. Not the game's (the fix): the slot holds a
+    /// texture of alpha 0 here, every pixel counts; the same as the game with `shadow_depth_analysis_fix.pack` (docs/re/renderer.md, the
+    /// depth analysis). At the screen's uv as the game's
     /// (`g_num_samples_per_pixel` the screen over 256), then `ps30_downsize_data` takes 4 x 4 of them, down to one; the camera's
     /// `g_viewport_dimensions` and `g_render_target_dimensions` the target's. The one texel is read back two frames later.
     pub(crate) fn analyse_depth(&mut self) {
@@ -722,8 +725,7 @@ impl Renderer {
         }
 
         let (sw, sh) = (self.gbuffer.w as f32, self.gbuffer.h as f32);
-        let bits = self.textures.get(DEPTH_ANALYSIS_BITS, false).and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
-        let (bits, depth) = (bits.or_else(|| self.res.black_srv.clone()), self.gbuffer.depth_srv());
+        let (bits, depth) = (self.res.black_srv.clone(), self.gbuffer.depth_srv());
         let mut input = None;
         for (k, t) in self.depth_range.chain.clone().iter().enumerate() {
             let n = t.w as f32;
