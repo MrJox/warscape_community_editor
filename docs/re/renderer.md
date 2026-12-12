@@ -794,8 +794,18 @@ The resolve (`ps30_terrain_to_gbuffer_ss`) blends from the tiles' ground to a ma
   37.8, 79.8 are the rows x 1.05.
 - The depth analysis (`shadow_map_depth_buffer_analysis`): `ps30_downsize_store_data` to 256² R32G32, then `ps30_downsize_data` to one
   texel, read two frames later (the editor runs it with and without MSAA). Its `gbuffer_channel_3_sampler` holds
-  `commontextures/no_texture.dds` (the snow normals' slot left bound) through a top-mip-only sampler (`States::s_clamp_point_top`),
-  whose alpha bit 2 leaves only a few edge columns (capture F).
+  `commontextures/no_texture.dds` through a top-mip-only sampler (`States::s_clamp_point_top`): nothing sets the G-buffer block's
+  `gbuffer_channel_3_texture` (Shaders registry +0xe40 + 0x50; only channel 4 is set, fn 0x118d2b60 at +0x78 / +0x118), so the
+  parameter falls back to the engine's default texture (fn 0x118f9fe0, 0x1178c440). The shader leaves a pixel out when
+  `uint(alpha x 255 + 0.5) & 2`; no_texture's alpha (220, 236, 237, 242, 255) clears that only on its 64 x 64 outer ring, but for
+  texels (0, 1), (63, 1), (0, 62), (63, 62), so only a thin frame at the screen's edges is measured (capture F). Looking up at a gate
+  from close to the ground, the top edge is sky (left out by depth 1), the others the ground a few metres ahead and the walls beside
+  the camera: the range ends short of the gate, which falls past the last cascade and loses its shadows (the user's in-game report,
+  reproduced in the editor at nordic_city_a's gate). The editor departs from the game here: the slot holds a texture of alpha 0 and
+  every pixel counts. For the game, `shadow_depth_analysis_fix.pack` (a Movie pack: shader overrides load only from those) carries
+  `ps30_downsize_store_data` with that one instruction's mask 2 made 0 (`and r5.x, r5.x, l(0)`, DXBC checksum recomputed): the
+  editor with no_texture and that shader matches the editor with alpha 0 (50 frames, no pixel off by over 24). The engine queues its
+  draws, so binding another texture through D3D11 from a hook of the draw (fn 0x1173ee70) does not reach it (tried in twdll).
 - Alpha-tested materials cast through `rigidcommon`'s `ps30_shadow_alpha_test`.
 - The terrain in the cascades is coarser than in the main view (capture F, `events.csv`): 0.36, 0.36, 0.38, 0.55 M triangles a
   cascade against 1.62 M in the depth pass, its patches plain k x k grids (6, 24, 96, 384 indices) where the main view's have
