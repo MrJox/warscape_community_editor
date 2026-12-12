@@ -151,7 +151,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
          map_type land|siege|naval | type <battle XML type, e.g. land_normal, settlement_standard, naval_normal> | map tile|context | escalation <n> | \
          defences <walls %> <buildings %> [oil] | duration <min> | skip_deployment on|off | big_armies on|off | player attackers|defenders | \
          weather environment|time|precipitation|season|wind <value>|editor | \
-         army add <side> [faction] | army remove|clear <side> <i> | army faction <side> <i> <key> | army experience <side> <i> <n> | \
+         side add [faction] | side remove <side> (side3 to side8: the non-vanilla features) | army add <side> [faction] | army remove|clear <side> <i> | army faction <side> <i> <key> | army experience <side> <i> <n> | \
          unit add <side> <army> <key> [experience] [count] | unit remove|duplicate <side> <army> <i> | \
          unit experience <side> <army> <i> <n> | unit replace <side> <army> <i> <key> | \
          unit select <side> <army> <i> [toggle|range] | add_window <side> <army> | replace_window <side> <army> <i>... | \

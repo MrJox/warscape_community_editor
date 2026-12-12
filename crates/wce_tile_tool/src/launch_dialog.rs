@@ -14,7 +14,9 @@ use wce_editor::pickers::{Filters, item_picker, matches, search_combo};
 use wce_editor::unit_cards::Cards;
 use wce_editor::{gui, icons, theme};
 use wce_game_lists::GameLists;
-use wce_launch::config::{Army, BattleType, Equipment, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, MapType, Player, Problem, Ships, Unit};
+use wce_launch::config::{
+    Army, BattleType, Equipment, LaunchConfig, MAX_ARMIES, MAX_EXPERIENCE, MAX_SIDES, MapType, OtherSide, Player, Problem, Ships, Unit,
+};
 use wce_launch::presets::{self, ArmyPreset};
 
 use crate::launch_prompt::ConfigSource;
@@ -39,51 +41,70 @@ const TIMES: [(&str, &str); 2] = [("day", "Day"), ("night", "Night")];
 const PRECIPITATIONS: [(&str, &str); 3] = [("dry", "Dry"), ("rain", "Rain"), ("snow", "Snow")];
 const SEASONS: [(&str, &str); 4] = [("Spring", "Spring"), ("Summer", "Summer"), ("Autumn", "Autumn"), ("Winter", "Winter")];
 
-/// A side of the battle: the attackers or the defenders (*You play* says which is the player's, alliance 0).
+/// A side of the battle: the attackers or the defenders (*You play* says which is the player's, alliance 0), or a further side (the
+/// non-vanilla features: [`LaunchConfig::others`]' index, alliance 2 and on).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) enum Side {
     Attackers,
     Defenders,
+    Other(usize),
 }
 
 impl Side {
-    const BOTH: [Self; 2] = [Self::Attackers, Self::Defenders];
+    /// Every side of the configuration: the attackers, the defenders, then the further ones.
+    fn all(c: &LaunchConfig) -> Vec<Self> {
+        [Self::Attackers, Self::Defenders].into_iter().chain((0..c.others.len()).map(Self::Other)).collect()
+    }
 
     fn parse(s: &str) -> Result<Self, String> {
         match s {
             "attackers" | "attacker" => Ok(Self::Attackers),
             "defenders" | "defender" => Ok(Self::Defenders),
-            _ => Err(format!("{s}: attackers or defenders")),
+            _ => s
+                .strip_prefix("side")
+                .and_then(|n| n.parse::<usize>().ok())
+                .filter(|n| (3..=MAX_SIDES).contains(n))
+                .map(|n| Self::Other(n - 3))
+                .ok_or_else(|| format!("{s}: attackers, defenders or side3 to side{MAX_SIDES}")),
         }
     }
 
-    /// The launch configuration's name of this side as the player's.
-    fn player(self) -> Player {
+    /// The launch configuration's name of this side as the player's; None: a further side, never the player's.
+    fn player(self) -> Option<Player> {
         match self {
-            Self::Attackers => Player::Attackers,
-            Self::Defenders => Player::Defenders,
+            Self::Attackers => Some(Player::Attackers),
+            Self::Defenders => Some(Player::Defenders),
+            Self::Other(_) => None,
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Attackers => "Attackers",
-            Self::Defenders => "Defenders",
+            Self::Attackers => "Attackers".to_owned(),
+            Self::Defenders => "Defenders".to_owned(),
+            Self::Other(i) => format!("Side {}", i + 3),
         }
     }
 
-    fn armies(self, c: &LaunchConfig) -> &Vec<Army> {
+    fn armies(self, c: &LaunchConfig) -> &[Army] {
         match self {
             Self::Attackers => &c.attackers,
             Self::Defenders => &c.defenders,
+            Self::Other(i) => c.others.get(i).map_or(&[], |o| &o.armies),
         }
     }
 
-    fn armies_mut(self, c: &mut LaunchConfig) -> &mut Vec<Army> {
+    /// None: a further side that is gone.
+    fn armies_mut(self, c: &mut LaunchConfig) -> Option<&mut Vec<Army>> {
         match self {
-            Self::Attackers => &mut c.attackers,
-            Self::Defenders => &mut c.defenders,
+            Self::Attackers => Some(&mut c.attackers),
+            Self::Defenders => Some(&mut c.defenders),
+            Self::Other(i) => c.others.get_mut(i).map(|o| &mut o.armies),
         }
+    }
+
+    fn army_mut(self, c: &mut LaunchConfig, i: usize) -> Option<&mut Army> {
+        self.armies_mut(c)?.get_mut(i)
     }
 }
 
@@ -113,10 +134,12 @@ enum ExtraKind {
 }
 
 impl ExtraKind {
-    fn of(side: Side) -> Self {
+    /// None: a further side, which has no siege extras.
+    fn of(side: Side) -> Option<Self> {
         match side {
-            Side::Attackers => Self::Equipment,
-            Side::Defenders => Self::Artillery,
+            Side::Attackers => Some(Self::Equipment),
+            Side::Defenders => Some(Self::Artillery),
+            Side::Other(_) => None,
         }
     }
 }
@@ -178,6 +201,9 @@ pub(crate) struct LaunchDialog {
     /// The tile's bastions (one wall artillery piece each): in its exported layers, and in each escalation layer; the battle's count.
     bastion_counts: (usize, BTreeMap<String, usize>),
     bastions: usize,
+
+    /// The `alliance_id`s of the tile's deployment zones (the variation's): a further side needs its own (user, 2026-12-12).
+    zones: Vec<u32>,
 
     /// The tile's map type (To mod pack's, shared: decision 12), the battle types offered being its own (decision 16); None: not chosen.
     map_type: Option<MapType>,
@@ -250,6 +276,8 @@ enum Act {
     OpenReplace(Vec<CardId>),
     OpenExtras(Side, usize),
     OpenPreset(Side, usize, bool),
+    AddSide,
+    RemoveSide(usize),
 }
 
 /// The dialog and the game's lists it shows (read once per mount, on a worker).
@@ -306,8 +334,9 @@ impl LaunchUi {
 
     /// The configuration's problems: its own ([`LaunchConfig::problems`]), the map's (a coast needs its placement, a siege there its
     /// walls) and the keys against the packs' lists.
-    fn problems(&self, d: &LaunchDialog, facts: &wce_vfs::LaunchFacts) -> Vec<Problem> {
+    fn problems(&self, d: &LaunchDialog, facts: &wce_vfs::LaunchFacts, non_vanilla: bool) -> Vec<Problem> {
         let mut p = d.config.problems(facts);
+        p.extend(d.config.sides_problems(non_vanilla, facts.alliance_indices, (!d.placed).then_some(&d.zones[..])));
         let mut push = |error: bool, text: String| p.push(Problem { error, text });
         match d.config.battle {
             Some(t) if t.needs_placement() && !d.placed => {
@@ -338,9 +367,9 @@ impl LaunchUi {
         }
 
         let l = &self.lists;
-        for side in Side::BOTH {
+        for side in Side::all(&d.config) {
             for a in side.armies(&d.config) {
-                let name = if a.faction.is_empty() { side.label().to_owned() } else { l.faction_name(&a.faction) };
+                let name = if a.faction.is_empty() { side.label() } else { l.faction_name(&a.faction) };
                 if !a.faction.is_empty() && !self.faction_keys.contains(&a.faction) {
                     push(true, format!("{name}: no faction {} in the loaded packs", a.faction));
                 }
@@ -428,14 +457,14 @@ impl LaunchUi {
             },
             Act::Experience(ids, xp) => {
                 for (s, a, u) in ids {
-                    if let Some(unit) = s.armies_mut(c).get_mut(a).and_then(|a| a.units.get_mut(u)) {
+                    if let Some(unit) = s.army_mut(c, a).and_then(|a| a.units.get_mut(u)) {
                         unit.experience = xp.min(MAX_EXPERIENCE);
                     }
                 }
             }
             Act::Duplicate(ids) => {
                 for (s, a, u) in ids.into_iter().rev() {
-                    if let Some(army) = s.armies_mut(c).get_mut(a)
+                    if let Some(army) = s.army_mut(c, a)
                         && let Some(unit) = army.units.get(u).cloned()
                     {
                         army.units.insert(u + 1, unit);
@@ -446,7 +475,7 @@ impl LaunchUi {
             }
             Act::Remove(ids) => {
                 for (s, a, u) in ids.into_iter().rev() {
-                    if let Some(army) = s.armies_mut(c).get_mut(a)
+                    if let Some(army) = s.army_mut(c, a)
                         && u < army.units.len()
                     {
                         army.units.remove(u);
@@ -458,17 +487,19 @@ impl LaunchUi {
             Act::AddArmy(side) => {
                 if side.armies(c).len() < MAX_ARMIES {
                     let army = self.new_army(c, side, None);
-                    side.armies_mut(c).push(army);
+                    if let Some(v) = side.armies_mut(c) {
+                        v.push(army);
+                    }
                 }
             }
             Act::RemoveArmy(side, i) => {
-                if i < side.armies(c).len() {
-                    side.armies_mut(c).remove(i);
+                if let Some(v) = side.armies_mut(c).filter(|v| i < v.len()) {
+                    v.remove(i);
                     d.selected.clear();
                 }
             }
             Act::ClearArmy(side, i) => {
-                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                if let Some(a) = side.army_mut(c, i) {
                     a.units.clear();
                     a.assault_equipment.clear();
                     a.wall_artillery.clear();
@@ -476,7 +507,7 @@ impl LaunchUi {
                 }
             }
             Act::Faction(side, i, faction) if c.battle.is_some_and(|b| b.ships() == Ships::Only) => {
-                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                if let Some(a) = side.army_mut(c, i) {
                     a.faction = faction;
                 }
             }
@@ -485,7 +516,7 @@ impl LaunchUi {
                     side.armies(c).get(i).and_then(|a| self.lists.general_of(&a.faction)).map(str::to_owned),
                     self.lists.general_of(&faction).map(str::to_owned),
                 );
-                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                if let Some(a) = side.army_mut(c, i) {
                     // The old faction's general, where the army has it, becomes the new one's (decision 9).
                     match (old, new) {
                         (Some(o), Some(n)) if o != n => {
@@ -503,10 +534,23 @@ impl LaunchUi {
                 }
             }
             Act::ArmyExperience(side, i, xp) => {
-                if let Some(a) = side.armies_mut(c).get_mut(i) {
+                if let Some(a) = side.army_mut(c, i) {
                     for u in &mut a.units {
                         u.experience = xp.min(MAX_EXPERIENCE);
                     }
+                }
+            }
+            Act::AddSide => {
+                if 2 + c.others.len() < MAX_SIDES {
+                    let army = self.new_army(c, Side::Other(c.others.len()), None);
+                    c.others.push(OtherSide { armies: vec![army] });
+                }
+            }
+            Act::RemoveSide(i) => {
+                if i < c.others.len() {
+                    c.others.remove(i);
+                    d.selected.clear();
+                    d.anchor = None;
                 }
             }
             Act::OpenExtras(side, army) => {
@@ -641,15 +685,15 @@ fn sub_window_open() -> bool {
 /// Puts a preset's army into an army of the configuration (decision 2: any army). The extras the side can't use are left out (assault
 /// equipment is the attackers', wall artillery the defenders'). What was done, or why not.
 fn load_preset(c: &mut LaunchConfig, side: Side, army: usize, preset: &ArmyPreset) -> Result<String, String> {
-    let slot = side.armies_mut(c).get_mut(army).ok_or_else(|| format!("no army {army}"))?;
+    let slot = side.army_mut(c, army).ok_or_else(|| format!("no army {army}"))?;
     let mut a = preset.army.clone();
     let mut left = vec![];
-    if side == Side::Defenders && !a.assault_equipment.is_empty() {
+    if side != Side::Attackers && !a.assault_equipment.is_empty() {
         a.assault_equipment.clear();
         left.push("its assault equipment (the attackers')");
     }
 
-    if side == Side::Attackers && !a.wall_artillery.is_empty() {
+    if side != Side::Defenders && !a.wall_artillery.is_empty() {
         a.wall_artillery.clear();
         left.push("its wall artillery (the defenders')");
     }
@@ -712,6 +756,9 @@ impl TileTool {
         let variations = d.tile().variations().to_vec();
         let variation = variation.filter(|v| variations.iter().any(|x| x == v)).map(str::to_owned);
         let bastion_counts = bastions(d);
+        let zones = crate::launch_prompt::tile_zones(d, variation.as_deref(), (info.cells_x, info.cells_y))
+            .map(|z| crate::launch_prompt::zone_alliances(&z))
+            .unwrap_or_default();
         let mut escalations = layer_escalations(d);
         let location = info.location.replace('\\', "/").to_lowercase();
         if let Some(files) = e.files() {
@@ -739,6 +786,7 @@ impl TileTool {
             path,
             bastion_counts,
             bastions: 0,
+            zones,
             map_type,
             config,
             variation,
@@ -787,7 +835,7 @@ impl TileTool {
             Self::remember_map_type(e, t.map_type().key());
         }
 
-        let problems = self.launch.setup.problems(d, &e.game().launch);
+        let problems = self.launch.setup.problems(d, &e.game().launch, e.settings().non_vanilla_features());
         if let Some(p) = problems.iter().find(|p| p.error) {
             return Err(p.text.clone());
         }
@@ -819,7 +867,7 @@ impl TileTool {
         let Some(mut d) = self.launch.setup.dialog.take() else { return Err("no tile is open".to_owned()) };
         self.update_launch_place(e, &mut d);
         settle_escalation(&mut d);
-        let problem = self.launch.setup.problems(&d, &e.game().launch).into_iter().find(|p| p.error);
+        let problem = self.launch.setup.problems(&d, &e.game().launch, e.settings().non_vanilla_features()).into_iter().find(|p| p.error);
         self.launch.setup.dialog = Some(d);
         if let Some(p) = problem {
             return Ok(format!("the last launch can't start now ({}): the dialog is open", p.text));
@@ -872,7 +920,8 @@ impl TileTool {
             parts.push(format!("escalation {}", x.trim_start_matches("escalation")));
         }
 
-        parts.push(format!("{} vs {}", side(&c.attackers), side(&c.defenders)));
+        let sides: Vec<String> = Side::all(&c).into_iter().map(|s| side(s.armies(&c))).collect();
+        parts.push(sides.join(" vs "));
         let when = std::fs::metadata(&path).and_then(|m| m.modified()).map(presets::date_of).unwrap_or_default();
         Some(format!("{}; last launched {when}.", parts.join(", ")))
     }
@@ -903,7 +952,7 @@ impl TileTool {
         let mut reset = false;
         let mut acts = vec![];
         let footer = gui::frame_height_with_spacing() * 2.0 + gui::item_spacing().y * 2.0;
-        let problems = self.launch.setup.problems(&d, &e.game().launch);
+        let problems = self.launch.setup.problems(&d, &e.game().launch, e.settings().non_vanilla_features());
         let problems_h = problems.len().min(4) as f32 * gui::text_line_height_with_spacing();
         if gui::begin_child("##launch_body", gui::v2(0.0, -(footer + problems_h)), 0, 0) {
             self.draw_battle_and_weather(&mut d);
@@ -1253,23 +1302,25 @@ impl TileTool {
         }
     }
 
-    /// Both sides, side by side: their armies as cards.
+    /// The sides, two to a row: the attackers and the defenders, then the further ones (the non-vanilla features, gate G7b); their
+    /// armies as cards.
     fn draw_sides(&mut self, e: &mut Editor, d: &mut LaunchDialog, acts: &mut Vec<Act>) {
         let half = (gui::content_region_avail().x - gui::item_spacing().x) * 0.5;
-        for side in Side::BOTH {
-            if side == Side::Defenders {
+        for (n, side) in Side::all(&d.config).into_iter().enumerate() {
+            let left = n % 2 == 0;
+            if !left {
                 gui::same_line();
             }
 
-            let open = begin_column(&format!("##launch_{}", side.label()), if side == Side::Attackers { half } else { 0.0 });
+            let open = begin_column(&format!("##launch_{}", side.label()), if left { half } else { 0.0 });
             if !open {
                 gui::end_child();
                 continue;
             }
 
-            gui::push_id(side.label());
-            let armies = side.armies(&d.config).clone();
-            let player = side.player() == d.config.player;
+            gui::push_id(&side.label());
+            let armies = side.armies(&d.config).to_vec();
+            let player = side.player() == Some(d.config.player);
             let icon = if player { format!("{}  ", icons::USER) } else { String::new() };
             gui::separator_text(&format!("{icon}{}  ({})", side.label(), side_summary(&armies)));
             if player && gui::is_item_hovered() {
@@ -1288,8 +1339,31 @@ impl TileTool {
                 acts.push(Act::AddArmy(side));
             }
 
+            if let Side::Other(i) = side
+                && styled::wide_button(&format!("{}  Remove side", icons::TRASH_2), 0.0, true, "Removes this side and its armies.")
+            {
+                acts.push(Act::RemoveSide(i));
+            }
+
             gui::pop_id();
             gui::end_child();
+        }
+
+        // More sides (the non-vanilla features): each fights every other, in the tile's deployment zone of its alliance.
+        if e.settings().non_vanilla_features() {
+            let sides = 2 + d.config.others.len();
+            let room = sides < MAX_SIDES;
+            let tip = if room {
+                format!(
+                    "Another side, fighting every other. It deploys in the tile's deployment zone with alliance_id {sides} (the tile alone \
+                     only). The game colours it as the attackers."
+                )
+            } else {
+                format!("A battle has at most {MAX_SIDES} sides.")
+            };
+            if styled::wide_button(&format!("{}  Add side", icons::PLUS), 0.0, room, &tip) {
+                acts.push(Act::AddSide);
+            }
         }
     }
 
@@ -1506,7 +1580,10 @@ impl TileTool {
 
         // A siege's extras: assault equipment for the attackers, wall artillery for the defenders (also shown elsewhere when the army
         // has them, so that they can be removed).
-        let kind = ExtraKind::of(side);
+        let Some(kind) = ExtraKind::of(side) else {
+            gui::end_child();
+            return;
+        };
         let here = siege;
         let (label, tip, list): (&str, &str, Vec<String>) = match kind {
             ExtraKind::Equipment => (
@@ -1673,7 +1750,7 @@ impl TileTool {
             close |= gui::button("Cancel##launch_add") || gui::is_key_pressed(gui::KEY_ESCAPE, false) && !gui::is_any_item_active();
             if let Some(key) = picked {
                 for &(s, a, u) in &add.replace {
-                    if let Some(unit) = s.armies_mut(&mut d.config).get_mut(a).and_then(|a| a.units.get_mut(u)) {
+                    if let Some(unit) = s.army_mut(&mut d.config, a).and_then(|a| a.units.get_mut(u)) {
                         unit.key = key.clone();
                     }
                 }
@@ -1715,7 +1792,7 @@ impl TileTool {
 
         gui::same_line();
         if styled::primary_button(&label, 0.0, adding > 0, "Adds the units at the end of the army.") {
-            if let Some(a) = add.side.armies_mut(&mut d.config).get_mut(add.army) {
+            if let Some(a) = add.side.army_mut(&mut d.config, add.army) {
                 for (key, n) in &add.counts {
                     for _ in 0..*n {
                         a.units.push(Unit { key: key.clone(), experience: add.experience });
@@ -1746,7 +1823,7 @@ impl TileTool {
         let lists = self.launch.setup.lists.clone();
         let Some(army) = x.side.armies(&d.config).get(x.army).cloned() else { return };
         let faction = lists.faction_name(&army.faction);
-        let kind = ExtraKind::of(x.side);
+        let Some(kind) = ExtraKind::of(x.side) else { return };
         let title = match kind {
             ExtraKind::Equipment => format!("Assault equipment: {faction}{EXTRAS_TITLE}"),
             ExtraKind::Artillery => format!("Wall artillery: {faction}{EXTRAS_TITLE}"),
@@ -1869,7 +1946,7 @@ impl TileTool {
         }
 
         if let Some((key, n)) = set
-            && let Some(a) = x.side.armies_mut(&mut d.config).get_mut(x.army)
+            && let Some(a) = x.side.army_mut(&mut d.config, x.army)
         {
             match kind {
                 ExtraKind::Equipment => set_equipment(a, &key, u32::try_from(n).unwrap_or(u32::MAX)),
@@ -2177,7 +2254,7 @@ impl TileTool {
             match arg(0) {
                 "show" => c.to_toml(),
                 "problems" => {
-                    let p = ui.problems(&d, &e.game().launch);
+                    let p = ui.problems(&d, &e.game().launch, e.settings().non_vanilla_features());
                     Ok(if p.is_empty() {
                         "no problems".to_owned()
                     } else {
@@ -2276,16 +2353,39 @@ impl TileTool {
 
                     Ok(format!("weather {} {}", arg(1), arg(2)))
                 }
+                "side" => {
+                    match arg(1) {
+                        "add" => {
+                            if 2 + c.others.len() >= MAX_SIDES {
+                                return Err(format!("a battle has at most {MAX_SIDES} sides"));
+                            }
+
+                            let army = ui.new_army(c, Side::Other(c.others.len()), a.get(2).map(String::as_str));
+                            c.others.push(OtherSide { armies: vec![army] });
+                        }
+                        "remove" => {
+                            let Ok(Side::Other(i)) = Side::parse(arg(2)) else { return Err("side remove side3..".to_owned()) };
+                            if i >= d.config.others.len() {
+                                return Err(format!("no {}", arg(2)));
+                            }
+
+                            ui.act(&mut d, Act::RemoveSide(i));
+                        }
+                        x => return Err(format!("side {x}: add [faction] or remove <side3..>")),
+                    }
+
+                    Ok(format!("{} sides", 2 + d.config.others.len()))
+                }
                 "army" => {
                     let side = Side::parse(arg(2))?;
                     let act = match arg(1) {
                         "add" => {
                             if side.armies(c).len() >= MAX_ARMIES {
-                                return Err(format!("the {} have {MAX_ARMIES} armies already", arg(2)));
+                                return Err(format!("{} has {MAX_ARMIES} armies already", side.label()));
                             }
 
                             let army = ui.new_army(c, side, a.get(3).map(String::as_str));
-                            side.armies_mut(c).push(army);
+                            side.armies_mut(c).ok_or_else(|| format!("no {}", arg(2)))?.push(army);
                             return Ok(format!("{} armies", side.armies(c).len()));
                         }
                         "remove" => Act::RemoveArmy(side, num(3)?),
@@ -2309,7 +2409,7 @@ impl TileTool {
                                 return Err("unit add <side> <army> <key> [experience] [count]".to_owned());
                             }
 
-                            if let Some(a) = side.armies_mut(c).get_mut(army) {
+                            if let Some(a) = side.army_mut(c, army) {
                                 a.units.extend(std::iter::repeat_n(Unit { key: key.to_owned(), experience: xp }, n));
                             }
 
@@ -2317,7 +2417,7 @@ impl TileTool {
                         }
                         "replace" => {
                             let (i, key) = (num(4)?, arg(5));
-                            let unit = side.armies_mut(c).get_mut(army).and_then(|a| a.units.get_mut(i)).ok_or(format!("no unit {i}"))?;
+                            let unit = side.army_mut(c, army).and_then(|a| a.units.get_mut(i)).ok_or(format!("no unit {i}"))?;
                             if key.is_empty() {
                                 return Err("unit replace <side> <army> <i> <key>".to_owned());
                             }
@@ -2350,7 +2450,7 @@ impl TileTool {
                     }
 
                     let xp = a.get(4).and_then(|v| v.parse::<u8>().ok()).unwrap_or(0);
-                    let Some(army) = side.armies_mut(c).get_mut(army) else { return Err(format!("no army {army}")) };
+                    let Some(army) = side.army_mut(c, army) else { return Err(format!("no army {army}")) };
                     if side == Side::Attackers {
                         set_equipment(army, key, u32::try_from(n).unwrap_or(u32::MAX));
                     } else {

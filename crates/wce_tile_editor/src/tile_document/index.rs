@@ -116,12 +116,17 @@ const DEPLOYMENT_TYPES: [&str; 4] =
     ["DZPT_ADDITIVE", "DZPT_SUBSTRACTIVE", "DZPT_GUERRILLA_EXCLUSION_ADDITIVE", "DZPT_GUERRILLA_EXCLUSION_SUBTRACTIVE"];
 
 /// The deployment polygons' colours, as the minimap's (`minimap_panel::draw_zones`): per alliance (the defender's, 1, blue; the attacker's,
-/// 0, red; any other yellow), per type (standard additive, standard subtractive darker, guerrilla exclusion additive paler, guerrilla
-/// exclusion subtractive paler and darker).
-const DEPLOYMENT_COLOURS: [[[f32; 3]; 4]; 3] = [
+/// 0, red; Launch in game's further sides 2 to 7 yellow, green, purple, cyan, orange, pink; any other as 7's), per type (standard
+/// additive, standard subtractive darker, guerrilla exclusion additive paler, guerrilla exclusion subtractive paler and darker).
+const DEPLOYMENT_COLOURS: [[[f32; 3]; 4]; 8] = [
     [[0.27, 0.43, 1.0], [0.15, 0.25, 0.6], [0.6, 0.68, 1.0], [0.34, 0.4, 0.62]],
     [[1.0, 0.27, 0.24], [0.6, 0.15, 0.13], [1.0, 0.62, 0.55], [0.62, 0.38, 0.34]],
     [[0.94, 0.78, 0.16], [0.56, 0.46, 0.09], [0.97, 0.9, 0.55], [0.6, 0.55, 0.32]],
+    [[0.3, 0.85, 0.35], [0.18, 0.51, 0.21], [0.72, 0.94, 0.74], [0.45, 0.58, 0.46]],
+    [[0.7, 0.4, 1.0], [0.42, 0.24, 0.6], [0.88, 0.76, 1.0], [0.55, 0.47, 0.62]],
+    [[0.2, 0.85, 0.9], [0.12, 0.51, 0.54], [0.68, 0.94, 0.96], [0.42, 0.58, 0.6]],
+    [[1.0, 0.55, 0.15], [0.6, 0.33, 0.09], [1.0, 0.82, 0.66], [0.62, 0.51, 0.41]],
+    [[1.0, 0.45, 0.75], [0.6, 0.27, 0.45], [1.0, 0.78, 0.9], [0.62, 0.48, 0.56]],
 ];
 
 /// A deployment polygon's look: its zone's `alliance_id` (none: 0's) and its `deployment_polygon_type` (unknown: additive).
@@ -129,7 +134,7 @@ pub fn deployment_variant(alliance: &str, polygon_type: &str) -> usize {
     let a = match alliance.trim() {
         "1" => 0,
         "0" | "" => 1,
-        _ => 2,
+        other => other.parse::<usize>().map_or(2, |k| k.clamp(2, DEPLOYMENT_COLOURS.len() - 1)),
     };
 
     a * DEPLOYMENT_TYPES.len() + DEPLOYMENT_TYPES.iter().position(|t| *t == polygon_type).unwrap_or(0)

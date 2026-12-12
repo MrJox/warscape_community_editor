@@ -15,6 +15,10 @@ pub const VERSION: u32 = 1;
 /// The most armies a side has (decision 1: two sides, each one to four armies; gate G1).
 pub const MAX_ARMIES: usize = 4;
 
+/// The most sides a battle has: the defenders, the attackers and up to six more ([`LaunchConfig::others`]; user, 2026-12-12: gate G7b
+/// played four, each in a deployment zone of its own).
+pub const MAX_SIDES: usize = 8;
+
 /// The highest unit experience (gate G9).
 pub const MAX_EXPERIENCE: u8 = 9;
 
@@ -247,6 +251,14 @@ pub struct Army {
     pub wall_artillery: Vec<Unit>,
 }
 
+/// A side beyond the defenders and the attackers (the game's non-vanilla features, gate G7b): alliance 2 and on, its armies deployed in
+/// the tile's zone of that `alliance_id`, a plain side (no siege extras, no settlement to capture), fighting every other.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OtherSide {
+    pub armies: Vec<Army>,
+}
+
 /// A siege's defences: health 0 to 1 (1 intact; gate G5e: below it the walls have holes and the AI attacker ignores its equipment), the
 /// breaches, boiling oil.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -315,6 +327,10 @@ pub struct LaunchConfig {
     /// Alliance 0, the player's, and alliance 1. Each 1 to [`MAX_ARMIES`] armies.
     pub defenders: Vec<Army>,
     pub attackers: Vec<Army>,
+
+    /// More sides, alliances 2 to [`MAX_SIDES`] - 1 in order (the non-vanilla features only; each needs its zone: [`Self::sides_problems`]).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub others: Vec<OtherSide>,
 }
 
 impl Default for LaunchConfig {
@@ -332,6 +348,7 @@ impl Default for LaunchConfig {
             weather: WeatherChoice::default(),
             defenders: vec![],
             attackers: vec![],
+            others: vec![],
         }
     }
 }
@@ -393,13 +410,21 @@ impl LaunchConfig {
         }
 
         let siege = self.battle.is_some_and(BattleType::walled);
-        for (side, armies) in [("defenders", &self.defenders), ("attackers", &self.attackers)] {
+        if 2 + self.others.len() > MAX_SIDES {
+            error(format!("{} sides: a battle has at most {MAX_SIDES}", 2 + self.others.len()));
+        }
+
+        let others: Vec<String> = (0..self.others.len()).map(|i| format!("side {}", i + 3)).collect();
+        let sides = [("the defenders", &self.defenders), ("the attackers", &self.attackers)]
+            .into_iter()
+            .chain(others.iter().map(String::as_str).zip(self.others.iter().map(|o| &o.armies)));
+        for (side, armies) in sides {
             if armies.is_empty() || armies.len() > MAX_ARMIES {
-                error(format!("the {side} have {} armies (1 to {MAX_ARMIES})", armies.len()));
+                error(format!("{side}: {} armies (1 to {MAX_ARMIES})", armies.len()));
             }
 
             for (i, a) in armies.iter().enumerate() {
-                let name = if a.faction.is_empty() { format!("the {side}' army {}", i + 1) } else { a.faction.clone() };
+                let name = if a.faction.is_empty() { format!("{side}, army {}", i + 1) } else { a.faction.clone() };
                 if a.faction.trim().is_empty() {
                     error(format!("{name} has no faction"));
                 }
@@ -421,11 +446,11 @@ impl LaunchConfig {
                     error(format!("{name}: {} at experience {} (0 to {MAX_EXPERIENCE})", u.key, u.experience));
                 }
 
-                if !a.assault_equipment.is_empty() && !(siege && side == "attackers") {
+                if !a.assault_equipment.is_empty() && !(siege && side == "the attackers") {
                     error(format!("{name} has assault equipment: only the attackers of a battle at walls have it"));
                 }
 
-                if !a.wall_artillery.is_empty() && !(siege && side == "defenders") {
+                if !a.wall_artillery.is_empty() && !(siege && side == "the defenders") {
                     error(format!("{name} has wall artillery: only the defenders of a battle at walls have it"));
                 }
 
@@ -443,8 +468,7 @@ impl LaunchConfig {
             p.push(Problem { error: true, text: "in this game the player commands the defenders".to_owned() });
         }
 
-        let factions: std::collections::BTreeSet<&str> =
-            self.defenders.iter().chain(&self.attackers).map(|a| a.faction.as_str()).filter(|f| !f.is_empty()).collect();
+        let factions: std::collections::BTreeSet<&str> = self.armies().map(|a| a.faction.as_str()).filter(|f| !f.is_empty()).collect();
         if self.big_armies && factions.len() > BIG_MAX_FACTIONS {
             p.push(Problem {
                 error: true,
@@ -462,6 +486,46 @@ impl LaunchConfig {
         }
 
         p
+    }
+
+    /// Every army of every side.
+    pub fn armies(&self) -> impl Iterator<Item = &Army> {
+        self.defenders.iter().chain(&self.attackers).chain(self.others.iter().flat_map(|o| &o.armies))
+    }
+
+    /// The sides beyond two ([`Self::others`]): only with the game's non-vanilla features on (`non_vanilla`), in a game whose battle XML
+    /// has alliance indices, on the tile alone (`zones`: the `alliance_id`s of the tile's deployment zones; None: at a placement, whose
+    /// campaign map has zones for two sides), each with a zone of its own (user, 2026-12-12).
+    pub fn sides_problems(&self, non_vanilla: bool, alliance_indices: bool, zones: Option<&[u32]>) -> Vec<Problem> {
+        let n = self.others.len();
+        let error = |text: String| vec![Problem { error: true, text }];
+        if n == 0 {
+            return vec![];
+        }
+
+        if !non_vanilla {
+            return error(format!(
+                "{} sides: more than two need Settings > Enable non-vanilla features (the game colours the extra sides as the attackers)",
+                n + 2
+            ));
+        }
+
+        if !alliance_indices {
+            return error("this game's battle XML has no alliance indices: two sides only".to_owned());
+        }
+
+        let Some(zones) = zones else {
+            return error(format!("{} sides need the tile alone: the campaign map has deployment zones for two sides", n + 2));
+        };
+
+        (0..n)
+            .map(|i| i as u32 + 2)
+            .filter(|k| !zones.contains(k))
+            .map(|k| Problem {
+                error: true,
+                text: format!("side {} has no deployment zone: the tile needs a deployment zone group with alliance_id {k}", k + 1),
+            })
+            .collect()
     }
 
     /// The units an army takes: [`BIG_UNIT_CAP`] with big armies, else [`UNIT_CAP`].
@@ -618,10 +682,38 @@ mod tests {
         let mut c = preset();
         c.battle = Some(BattleType::LandNormal);
         c.attackers = vec![c.attackers[0].clone(); 5];
-        assert!(c.refusal(&facts()).unwrap().contains("attackers have 5 armies"));
+        assert!(c.refusal(&facts()).unwrap().contains("the attackers: 5 armies"));
         c.attackers.truncate(4);
         c.defenders.clear();
-        assert!(c.refusal(&facts()).unwrap().contains("defenders have 0 armies"));
+        assert!(c.refusal(&facts()).unwrap().contains("the defenders: 0 armies"));
+    }
+
+    #[test]
+    fn more_sides_need_the_setting_and_their_zones() {
+        let mut c = preset();
+        c.battle = Some(BattleType::LandNormal);
+        assert!(c.sides_problems(false, true, None).is_empty(), "two sides: nothing to check");
+        c.others = vec![OtherSide { armies: vec![c.attackers[0].clone()] }; 2];
+        assert_eq!(c.refusal(&facts()), None, "the configuration itself is fine");
+        let text = |p: Vec<Problem>| p.into_iter().map(|p| p.text).collect::<Vec<_>>().join("; ");
+        assert!(text(c.sides_problems(false, true, Some(&[0, 1, 2, 3]))).contains("non-vanilla"));
+        assert!(text(c.sides_problems(true, false, Some(&[0, 1, 2, 3]))).contains("two sides only"));
+        assert!(text(c.sides_problems(true, true, None)).contains("the tile alone"));
+        assert!(c.sides_problems(true, true, Some(&[0, 1, 2, 3])).is_empty());
+        let missing = text(c.sides_problems(true, true, Some(&[0, 1, 2])));
+        assert!(missing.contains("side 4") && missing.contains("alliance_id 3") && !missing.contains("side 3"), "{missing}");
+        c.others[1].armies.clear();
+        assert!(c.refusal(&facts()).unwrap().contains("side 4: 0 armies"));
+        c.others = vec![OtherSide { armies: vec![c.attackers[0].clone()] }; 7];
+        assert!(c.refusal(&facts()).unwrap().contains("9 sides"));
+    }
+
+    #[test]
+    fn extra_sides_round_trip_and_stay_out_of_two_sided_files() {
+        let mut c = preset();
+        assert!(!c.to_toml().unwrap().contains("others"));
+        c.others = vec![OtherSide { armies: vec![c.attackers[0].clone()] }];
+        assert_eq!(LaunchConfig::from_toml(&c.to_toml().unwrap()).unwrap(), c);
     }
 
     #[test]

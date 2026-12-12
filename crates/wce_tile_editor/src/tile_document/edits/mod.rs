@@ -1725,6 +1725,9 @@ impl Tile {
             ("wall_base", Kind::Enum(_), Some(files)) => Prop { kind: Kind::Enum(wce_walls::profile::available_bases(files)), ..*prop },
             ("wall_base", Kind::Enum(_), None) => Prop { kind: Kind::Enum(wce_walls::profile::choices()), ..*prop },
             ("road_bridge", Kind::Enum(_), _) => Prop { kind: Kind::Enum(wce_walls::bridge::choices()), ..*prop },
+            // A deployment zone's side: the defenders' and the attackers', and with the non-vanilla features the further sides' of Launch
+            // in game (alliances 2 to 7; gate G7b).
+            ("alliance_id", Kind::Int(lo, _), _) if self.building_scale => Prop { kind: Kind::Int(lo, 7), ..*prop },
             ("road_type", Kind::Enum(_), _) => Prop { kind: Kind::Enum(self.road_types()), ..*prop },
             ("road_fence_type", Kind::Enum(_), _) => Prop { kind: Kind::Enum(self.road_fence_types(None)), ..*prop },
             ("road_fence_joiners", Kind::Enum(_), _) => Prop { kind: Kind::Enum(self.road_fence_joiner_choices()), ..*prop },
