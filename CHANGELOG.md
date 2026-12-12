@@ -2,12 +2,41 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
-## [Unreleased]
+## [0.1.7] - 2026-12-12
 
 ### Added
 
-- **Export sounds**: the Audio tool saves a sound, all of a container's or event's sounds, or every sound of a bank as Ogg Vorbis
-  or WAV files that any player opens (Attila, Rome 2 and Thrones of Britannia).
+- **Battle setup**: Tile > Launch in game... picks the battle type, armies, experience, siege equipment, weather and your side.
+- **Quick launch**: F5 plays the last battle setup again; Ctrl+F5 opens the setup.
+- **Army presets**: save an army and load it into any battle setup.
+- **Non-vanilla features**: a Settings > Game option for mods with twdll: resized buildings and rocks.
+- **Ship flags**: ships fly their cloth flags, as in the game.
+- **Export sounds**: the Audio tool saves sounds, containers, events or whole banks as Ogg Vorbis or WAV.
+- **Cinematic depth of field**: keyed on the camera, with its own lane.
+- **Opening tile**: a progress window while a tile loads.
+
+### Changed
+
+- **New look**: the Tile, Prefab and Weather tools match the rest of the editor's style.
+- **Siege AI**: Generate SiegeAI lays out better nodes around gates, ladders, stairs and capture points.
+- **Capture points**: pick capture types and a building's capture point from lists in the Inspector.
+- **Map type**: To mod pack and Launch in game no longer guess the map type; you choose it.
+- **Faster walls**: walls preview while you drag their points.
+- **Faster editing**: placing trees, buildings and props is much quicker on big tiles.
+- **Kit walls**: follow slopes more closely, with steps where the ground needs them.
+
+### Fixed
+
+- **Shadows**: fixed near shadows lost while zooming, tree shadows turning with the camera, and shadows vanishing when looking up.
+- **Wall corners**: fixed small gaps where wall pieces meet.
+- **Kit walls**: fixed stretches facing backwards, missing earth banks behind them and notches at attached ends.
+- **Tree brush**: fixed planting nothing near water planes and other flat models.
+- **Scene panel**: fixed "New layer inside" renaming the parent layer.
+- **Large polygons**: fixed the editor slowing down while one is selected.
+- **Siege AI checks**: now warn about nodes and edges that would crash the battle.
+- **Models**: fixed some models failing to load.
+- **Cinematic camera**: fixed flicker at cuts.
+- **Rome 2**: fixed tiles reporting a missing shader.
 
 ## [0.1.6] - 2026-12-06
 
