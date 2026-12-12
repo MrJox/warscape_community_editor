@@ -19,17 +19,25 @@ escalations; gate `game_lists_check`), the table and loc reader in `wce_vfs::db`
 command; after the user's first look *Walls* became the escalation level (decision 13), the selected cards' experience got a row under
 their army and the keys 0 to 9, and *Big armies* came in (decision 14). Two-column layouts are child windows: a table cell offsets
 `same_line_at`, which the styled rows use. Phase 4 and *You play* (`f3c084f6`): the siege extras windows (mockup 3) and the player's
-side (decision 15). Phase 5 built, not committed: army presets (`wce_launch::presets`, the army menu's *Save as preset...* / *Load
-preset...*, mockup 4; `launch_dialog preset list|save|load|delete|window`); Tile > Launch in game (Quick) on F5 replaces the old
-one-click entry (the variation's last configuration; none, or an error in it now: the dialog opens with it shown; its tooltip the
-summary and the date), Launch in game... on Ctrl+F5 (shortcuts `tile.launch_quick`, `tile.launch_dialog`); `launch_dialog quick
-[--dry-run]|summary`. Scripted runs: presets saved, replaced, listed, loaded and deleted, both windows drawn, Quick's dry run launched
-the kept siege, and a kept setup with an unknown faction opened the dialog with the error. Differences from the design: a preset
-records no mods (the lists don't say which pack a key comes from); the Load window marks the keys the loaded packs lack instead; the
-preset commands are `launch_dialog preset ...` (they act on the open dialog), not `army_preset`; dates are UTC. Not done: mockup 3's
-limit of one per mounting point (how many a tile has is not read). **Next:** phase 6 has little left: G7 failed (two sides only), and
-*Coastal* is offered already (G8 passed); then phase 7 (the user manual's page).
-
+side (decision 15). Phase 5 (`a55723fd`): army presets (`wce_launch::presets`, the army menu's *Save as preset...* / *Load preset...*,
+mockup 4; `launch_dialog preset list|save|load|delete|window`); Tile > Launch in game (Quick) on F5 replaces the old one-click entry
+(the variation's last configuration; none, or an error in it now: the dialog opens with it shown; its tooltip the summary and the
+date), Launch in game... on Ctrl+F5 (shortcuts `tile.launch_quick`, `tile.launch_dialog`); `launch_dialog quick [--dry-run]|summary`.
+Scripted runs: presets saved, replaced, listed, loaded and deleted, both windows drawn, Quick's dry run launched the kept siege, and a
+kept setup with an unknown faction opened the dialog with the error. Differences from the design: a preset records no mods (the lists
+don't say which pack a key comes from); the Load window marks the keys the loaded packs lack instead; the preset commands are
+`launch_dialog preset ...` (they act on the open dialog), not `army_preset`; dates are UTC. Built after it, not committed: mockup 1's
+card items that were missing, Shift-click selecting a range in an army and *Replace unit...* (right-click: the Add units list, a row's
+*Use* replacing the selected units, their experience kept; `launch_dialog unit replace|select`, `replace_window`), checked by a
+scripted mouse click. Then: the battle types reworked (decisions 16 to 18): *Map type* and *Battle type*, every engine type offered,
+ships by battle type (the Add units list and the checks), naval tiles alone on a `naval` custom map (`wce_launch_naval`), wall
+artillery limited to the bastions of the walls loaded, the pack of each unit in its tooltip and in Add units (`Files::source`,
+`GameLists::pack_of`); the old *Coastal* was `land_normal`, so the old types read back as they wrote. Scripted runs: the naval battle's
+checks refused the land units and Add units listed the faction's ships with their pack, 9 onagers against western_city_a/small's 7
+bastions were refused, a `settlement_sally` dry run wrote its type. G13 (are the bastions the mounting points) passed: the user had
+seen it in game; G12 (each type no gate covered) skipped (user, 2026-12-12). **Next:** phase 6 has little left: G7 failed (two sides
+only), and *Coastal* is offered already (G8 passed). Phase 7's user manual page waits for the tool's documentation (user, 2026-12-12).
+The user's gates G10 and G11 in game.
 ## Why earlier attempts failed
 
 - **Sieges** (2026-12-08, [launch_in_game.md](launch_in_game.md) Status): a settlement tile launched on its own crashed as the AI
@@ -109,6 +117,17 @@ plausible in the data but unproven. Gate G7 tests it; until it passes, the dialo
 15. **The player's side** (user, 2026-12-11): *You play* the defenders (the default) or the attackers. The player's side is alliance 0;
     the deployment zones, `capture_settlement`, `deploys_first` and `starting_tickets` follow the role, the battlefield owner and the
     timeout winner are the defenders' alliance (gate G11). Rome 2 writes no alliance indices: there the player commands the defenders.
+16. **Map type and battle type** (user, 2026-12-12): two selectors, the tile's map type (`land`, `siege`, `naval`, shared with To
+    mod pack) and the battle type, the battle XML's `<type>`, listing the map type's own. Every type the engine has is offered, none
+    marked, though only `land_normal` and `settlement_standard` passed a gate. Which map type each is
+    fought on is the editor's reading of the names (inferred, not tested): `land` the land, fort, arena and `coastal_battle` types,
+    `siege` the settlement types, `town_normal` and `port_assault`, `naval` the naval ones. The old *Coastal* was `land_normal` at a
+    coast's placement, not the engine's `coastal_battle`; the old types read as `land_normal`, `settlement_standard`, `land_normal`.
+17. **Ships** (user, 2026-12-12): the naval types take ships only; `coastal_battle` and `port_assault` are hybrid, ships and land
+    units on either side; the rest land units only. Ships are ordinary `<unit>`s with ship unit keys (vanilla Cartagena,
+    `naval_normal`). A mismatch is an error.
+18. **Wall artillery a bastion** (user, 2026-12-12): at most one piece for each bastion of the walls loaded (the `*bastion*` building
+    pieces of the exported layers, the chosen escalation's included), the defenders' armies together.
 
 ## Phase 0: the in-game gates (the user runs them; nothing in the dialog depends on a guess)
 
@@ -130,6 +149,8 @@ docs/re/battle_xml.md (what loads, what crashes and where, with the XML that did
 | G9 | Experience 0..9, a general with and without `<unit_capabilities>` | ranks shown | passed (ranks shown; general abilities not checked) |
 | G10 | *Big armies*: an army of 40 units through the battle XML (no element for the army size is known) | the 40 units play | not run |
 | G11 | *You play* the attackers: the attackers in alliance 0 (zone 0), the defenders in alliance 1 owning the battlefield | the player commands the attackers; the AI defends the walls | not run |
+| G12 | The battle types no gate covered (decision 16), one launch each on a fitting tile: `land_ambush`, `land_bridge`, `fort_sally`, `fort_relief`, `battle_arena`, `coastal_battle` (ships attacking a land army at a coast's placement), `settlement_sally`, `settlement_relief`, `settlement_unfortified`, `town_normal`, `port_assault` (ships and land units), `naval_normal`, `naval_blockade`, `naval_breakout` (ships only; a sea tile alone on `wce_launch_naval`) | each loads and plays as its name says | skipped (user, 2026-12-12) |
+| G13 | Wall artillery on every bastion of `western_city_a/small` (7 at escalation 1): are the bastions the mounting points? | 7 pieces mounted, one a bastion | passed (seen in game by the user before; 2026-12-12) |
 
 G3 is the gate everything else depends on: a settlement tile without a placement launches only as a custom-map tile (decision 6).
 The earlier crashes came from a settlement tile loaded as a land map. G3 therefore checks the map type: the same tile as a `siege`

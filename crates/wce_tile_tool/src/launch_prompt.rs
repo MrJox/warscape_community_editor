@@ -19,15 +19,20 @@ use wce_vfs::{GameProfile, Vfs};
 use crate::launch::{self, Battle, BattleMap, BattleWeather, Delivery, LAUNCH_PACK, Running};
 use crate::settings::{LaunchDelivery, LaunchMap, LaunchSettings, SETTINGS_ID, TileSettings};
 use crate::tool::{ExportInputs, TileTool, document_id};
-use wce_launch::config::{BattleType, LaunchConfig};
+use wce_launch::config::{BattleType, LaunchConfig, MapType};
 
 /// The staging folder under the project's build folder (`Editor::build_dir`): a subfolder per launch (`d…` for a dry run) with the exported tile, the loose files the
 /// game reads (`game/`) or the launch pack, and a copy of the battle's XML. A launch's folder is removed when its game exits; the others
 /// only when no game runs (a running game reads its loose files there).
 const STAGING: &str = "launch";
 
-/// The key (folder name) of the custom battle map a siege map is launched on (`Plan::siege_map`).
-const LAUNCH_MAP: &str = "wce_launch_siege";
+/// The key (folder name) of the custom battle map a siege or naval map is launched on alone (`Plan::custom_map`).
+fn launch_map(map_type: MapType) -> &'static str {
+    match map_type {
+        MapType::Naval => "wce_launch_naval",
+        _ => "wce_launch_siege",
+    }
+}
 
 /// The working directory of the loose files, in a launch's folder.
 const LOOSE: &str = "game";
@@ -97,7 +102,7 @@ fn read_test_xml(path: &Path) -> Result<String, String> {
 }
 
 /// The open tile's map type as kept by To mod pack and the launches (`land`, `siege`, `naval`); None: not chosen.
-fn kept_map_type(e: &Editor, id: wce_scene::render_scene::DocumentId) -> Option<&'static str> {
+pub(crate) fn kept_map_type(e: &Editor, id: wce_scene::render_scene::DocumentId) -> Option<&'static str> {
     let d = e.docs.find_as::<TileDocument>(id)?;
     let kept = e.tool_settings::<TileSettings>(SETTINGS_ID).pack_exports.get(&d.source_key()).cloned();
     kept.and_then(|x| crate::pack_export::map_type(&x.map_type))
@@ -164,11 +169,11 @@ struct Plan {
     /// The tile's deployment zones in the battle's frame (a tile alone).
     zones: Vec<launch::Zone>,
 
-    /// A siege map launched alone: what its custom battle map is built from, the variations with 15 m walls and its name. The battle is
-    /// fought on that map (`terrain/battles/<LAUNCH_MAP>/`, its `map_info.xml` of type `siege`) instead of on the tile: a settlement map
-    /// does not play as one without that type (user 2026-12-08; the tile alone made a fort battle and the AI attacker's deployment
-    /// divided by zero).
-    siege_map: Option<(crate::pack_export::MapInputs, std::collections::BTreeSet<String>, String)>,
+    /// A siege or naval map launched alone: its type, what its custom battle map is built from, the variations with 15 m walls and its
+    /// name. The battle is fought on that map (`terrain/battles/<launch_map>/`, its `map_info.xml` of that type) instead of on the tile:
+    /// a settlement map does not play as one without that type (user 2026-12-08; the tile alone made a fort battle and the AI attacker's
+    /// deployment divided by zero).
+    custom_map: Option<(MapType, crate::pack_export::MapInputs, std::collections::BTreeSet<String>, String)>,
 
     /// The editor's mounted files (the release, its mod packs, its loose folders), and its mod packs that are in `data\`.
     vfs: Option<Arc<Vfs>>,
@@ -229,11 +234,11 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
     }
 
     let mut map = plan.position.take().unwrap_or_else(|| BattleMap::Tile(folder.clone()));
-    if let Some((inputs, walls_15m, name)) = plan.siege_map.take() {
+    if let Some((map_type, inputs, walls_15m, name)) = plan.custom_map.take() {
         let variation = folder.trim_end_matches('/').rsplit('/').next().unwrap_or_default().to_owned();
         let row = crate::pack_export::MapRow {
-            key: LAUNCH_MAP.to_owned(),
-            map_type: "siege",
+            key: launch_map(map_type).to_owned(),
+            map_type: map_type.key(),
             folder: folder.clone(),
             name,
             walls_15m: walls_15m.contains(&variation),
@@ -241,15 +246,17 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
         // The map's folder, without the tile's XML entry (`map_files`' first file): the launch ships the tile's database itself.
         let built = crate::pack_export::map_files(std::slice::from_ref(&row), &inputs)?;
         files.extend(built.into_iter().skip(1));
-        notes.push(format!("the siege map {} (map_info.xml type siege)", crate::pack_export::map_folder(LAUNCH_MAP)));
+        let folder_of_map = crate::pack_export::map_folder(launch_map(map_type));
+        notes.push(format!("the {} map {folder_of_map} (map_info.xml type {})", map_type.key(), map_type.key()));
         // Its gates and towers are buildings of an escalation, loaded only when the battle names one (gate G3x): the first, unless chosen.
-        if !plan.config.tile_upgrades.iter().any(|u| u.starts_with("escalation"))
+        if map_type == MapType::Siege
+            && !plan.config.tile_upgrades.iter().any(|u| u.starts_with("escalation"))
             && let Some(first) = first_escalation(&files, &folder)
         {
             notes.push(format!("the walls: {first}, the tile's first escalation (its gates and towers)"));
             plan.config.tile_upgrades.push(first);
         }
-        map = BattleMap::Tile(format!("{}/", crate::pack_export::map_folder(LAUNCH_MAP)));
+        map = BattleMap::Tile(format!("{folder_of_map}/"));
     }
 
     let xml = match plan.test_xml.take() {
@@ -581,7 +588,7 @@ impl TileTool {
             Some(ConfigSource::File(p)) => {
                 let c = LaunchConfig::load(&p)?.ok_or_else(|| format!("{}: no such file", p.display()))?;
                 if let Some(t) = c.battle {
-                    crate::tool::TileTool::remember_map_type(e, t.map_type());
+                    crate::tool::TileTool::remember_map_type(e, t.map_type().key());
                 }
 
                 c
@@ -595,10 +602,6 @@ impl TileTool {
         // The map's type, chosen by the user (To mod pack, a configuration file, or tile_launch_game --type): never guessed. A battle XML
         // given by hand says its own.
         let map_type = kept_map_type(e, id);
-        if test.is_none() && map_type == Some("naval") {
-            return Err("a naval map is not launched yet (untested; docs/plans/launch_in_game_rework.md)".to_owned());
-        }
-
         config.take_map_type(map_type);
         if test.is_none() {
             if config.battle.is_none() {
@@ -632,12 +635,12 @@ impl TileTool {
         let (position, note) = self.launch_position(profile, &location, (info.cells_x, info.cells_y), settings.map);
         if test.is_none() {
             // What a type needs of the map (gates G8, G2): a coast's sea level only at a placement; a siege there, its walls chosen.
-            if config.battle == Some(BattleType::Coastal) && position.is_none() {
-                return Err(format!("a coastal battle is fought at the tile's placement{note}"));
+            if let Some(t) = config.battle.filter(|t| t.needs_placement() && position.is_none()) {
+                return Err(format!("a {} is fought at the tile's placement{note}", t.label().to_lowercase()));
             }
 
-            if config.battle == Some(BattleType::Siege) && position.is_some() && config.tile_upgrades.is_empty() {
-                return Err("a siege at a placement needs its escalation level chosen (the tile's escalation layer)".to_owned());
+            if config.battle.is_some_and(BattleType::settlement) && position.is_some() && config.tile_upgrades.is_empty() {
+                return Err("a settlement battle at a placement needs its escalation level chosen (the tile's escalation layer)".to_owned());
             }
 
             // The last configuration of the variation, for Quick (decision 7).
@@ -699,18 +702,22 @@ impl TileTool {
         let viewed = variation.map(|v| vec![v]);
         let loose = settings.delivery == LaunchDelivery::Loose;
         // A siege map: the type the user chose for the tile (To mod pack's and this launch's; checked above).
-        let siege = config.battle == Some(BattleType::Siege) || (test.is_some() && map_type == Some("siege"));
-        let siege_map = if siege && position.is_none() {
+        let custom = match config.battle {
+            Some(b) if test.is_none() => Some(b.map_type()),
+            _ => map_type.and_then(MapType::of_key),
+        }
+        .filter(|m| *m != MapType::Land);
+        let custom_map = if let Some(custom) = custom.filter(|_| position.is_none()) {
             let kept = {
                 let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
                 tile_settings.pack_exports.get(&d.source_key()).cloned().unwrap_or_default()
             };
             let name = if kept.name.trim().is_empty() { info.variation.clone() } else { kept.name.trim().to_owned() };
-            Some((self.map_inputs(e)?, kept.walls_15m.clone(), name))
+            Some((custom, self.map_inputs(e)?, kept.walls_15m.clone(), name))
         } else {
             None
         };
-        let siege_map = siege_map.filter(|_| export);
+        let custom_map = custom_map.filter(|_| export);
         let plan = Plan {
             test_xml,
             export,
@@ -726,7 +733,7 @@ impl TileTool {
             position,
             climate: alone_climate,
             zones,
-            siege_map,
+            custom_map,
             vfs: e.vfs().cloned(),
             mods,
             copy_to: (!dry_run).then(|| data.join(LAUNCH_PACK)),

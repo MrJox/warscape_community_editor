@@ -67,7 +67,7 @@ pub fn battle_xml(e: &mut Editor, map: &str, w: u32, h: u32, s: &Spot) -> String
     // The Terrain tool's fixed setup (docs/plans/launch_in_game_rework.md, decision 8): the preset's armies straight into battle, a
     // settlement placement as a siege.
     let config = LaunchConfig {
-        battle: Some(if s.kind.starts_with("settlement") { BattleType::Siege } else { BattleType::Land }),
+        battle: Some(if s.kind.starts_with("settlement") { BattleType::SettlementStandard } else { BattleType::LandNormal }),
         skip_deployment: true,
         ..LaunchConfig::preset(&army)
     };
