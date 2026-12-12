@@ -174,6 +174,14 @@ impl Zone {
     }
 }
 
+/// What an alliance is in the battle: the attackers, the defenders, or a further side (its alliance index, its zone's `alliance_id`).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    Attackers,
+    Defenders,
+    Other(u32),
+}
+
 /// Text for an XML attribute or element.
 fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&apos;")
@@ -222,10 +230,16 @@ pub fn battle_xml(b: &Battle) -> String {
         )
     };
 
-    let army = |index: usize, count: usize, army: &Army, attacker: bool, taken: &std::cell::RefCell<Vec<[f64; 2]>>| {
+    let army = |index: usize, count: usize, army: &Army, role: Role, taken: &std::cell::RefCell<Vec<[f64; 2]>>| {
+        let attacker = role == Role::Attackers;
         let mut a = format!("\t\t<army>\n\t\t\t<faction>{}</faction>\n", esc(&army.faction));
-        // The deployment zone by role, whichever alliance the player is in: the tile's zone 0 the attacker's, 1 the defender's (G0).
-        let zone_index: u32 = if attacker { 0 } else { 1 };
+        // The deployment zone by role, whichever alliance the player is in: the tile's zone 0 the attacker's, 1 the defender's (G0); a
+        // further side's, its alliance's (G7b).
+        let zone_index: u32 = match role {
+            Role::Attackers => 0,
+            Role::Defenders => 1,
+            Role::Other(k) => k,
+        };
         if b.facts.alliance_indices {
             a += &format!("\t\t\t<deployment_area_alliance_index>{zone_index}</deployment_area_alliance_index>\n");
         }
@@ -263,8 +277,13 @@ pub fn battle_xml(b: &Battle) -> String {
 
         a += "\t\t\t</deployment_area>\n";
 
-        // The army's block: its armies side by side across the centre line, rows going back from the centre.
-        let (y, back) = if attacker { (reach, 1.0) } else { (-reach, -1.0) };
+        // The army's block: its armies side by side across the centre line, rows going back from the centre (a further side's at the
+        // centre, moved into its zone).
+        let (y, back) = match role {
+            Role::Attackers => (reach, 1.0),
+            Role::Defenders => (-reach, -1.0),
+            Role::Other(_) => (0.0, 1.0),
+        };
         let ax = (index as f64 - (count as f64 - 1.0) / 2.0) * ARMY_GAP;
         let across = |i: usize, n: usize| ax + ((i % ROW) as f64 - (n.min(ROW) as f64 - 1.0) / 2.0) * UNIT_GAP;
 
@@ -286,14 +305,18 @@ pub fn battle_xml(b: &Battle) -> String {
             a += "\t\t\t</assault_equipment>\n";
         }
 
-        let side = if attacker { "a" } else { "d" };
+        let side = match role {
+            Role::Attackers => "a".to_owned(),
+            Role::Defenders => "d".to_owned(),
+            Role::Other(k) => format!("s{}_", k + 1),
+        };
         for (i, u) in army.units.iter().enumerate() {
             let at = place([across(i, army.units.len()), y + back * (i / ROW) as f64 * UNIT_GAP]);
             a += &unit_xml("unit", Some(&format!("wce_{side}{}_{}", index + 1, i + 1)), &u.key, at, u.experience);
         }
 
         // Wall artillery: the game mounts each piece on the walls, wherever it is placed (gate G6 placed them all at one point).
-        if extras && !attacker {
+        if extras && role == Role::Defenders {
             for u in &army.wall_artillery {
                 let at = zone.and_then(|z| z.spot([ax, y], (dx, dy), 25.0, &[], 0.0)).unwrap_or([ax, y]);
                 a += &unit_xml("building_mountable_artillery", None, &u.key, at, u.experience);
@@ -303,11 +326,12 @@ pub fn battle_xml(b: &Battle) -> String {
         a + "\t\t</army>\n"
     };
 
-    let alliance = |id: u32, armies: &[Army], attacker: bool| {
+    let alliance = |id: u32, armies: &[Army], role: Role| {
+        let attacker = role == Role::Attackers;
         let mut a = format!("\t<alliance id=\"{id}\">\n");
         let taken = std::cell::RefCell::new(vec![]);
         for (i, x) in armies.iter().enumerate() {
-            a += &army(i, armies.len(), x, attacker, &taken);
+            a += &army(i, armies.len(), x, role, &taken);
         }
 
         a += "\t\t<victory_condition>\n\t\t\t<kill_or_rout_enemy></kill_or_rout_enemy>\n\t\t</victory_condition>\n";
@@ -315,7 +339,7 @@ pub fn battle_xml(b: &Battle) -> String {
             a += "\t\t<victory_condition>\n\t\t\t<capture_settlement></capture_settlement>\n\t\t</victory_condition>\n";
         }
 
-        if !attacker {
+        if role == Role::Defenders {
             a += "\t\t<starting_tickets>100</starting_tickets>\n";
         }
 
@@ -335,11 +359,17 @@ pub fn battle_xml(b: &Battle) -> String {
     // The player's side is alliance 0 (gate G11: the attackers there too); the defenders own the battlefield and win at the time limit.
     let defenders = u32::from(c.player == Player::Attackers);
     if defenders == 0 {
-        x += &alliance(0, &c.defenders, false);
-        x += &alliance(1, &c.attackers, true);
+        x += &alliance(0, &c.defenders, Role::Defenders);
+        x += &alliance(1, &c.attackers, Role::Attackers);
     } else {
-        x += &alliance(0, &c.attackers, true);
-        x += &alliance(1, &c.defenders, false);
+        x += &alliance(0, &c.attackers, Role::Attackers);
+        x += &alliance(1, &c.defenders, Role::Defenders);
+    }
+
+    // Further sides (the non-vanilla features): alliance 2 and on, each in its own zone, plain (gate G7b).
+    for (i, o) in c.others.iter().enumerate() {
+        let k = i as u32 + 2;
+        x += &alliance(k, &o.armies, Role::Other(k));
     }
 
     x += &format!(
@@ -853,6 +883,30 @@ mod tests {
 
         let a = unit_at(&x, "wce_a1_1");
         assert!(a[0].abs().max(a[1].abs()) >= 425.0, "the attacker at {a:?}");
+    }
+
+    /// A third side (gate G7b): alliance 2, its zone index 2, the tile's zone of that `alliance_id`, its units in it; a plain side.
+    #[test]
+    fn a_further_side_takes_its_own_zone() {
+        let corner = |x: f64, y: f64| vec![[x, y], [x + 140.0, y], [x + 140.0, y + 140.0], [x, y + 140.0]];
+        let zones = [
+            Zone { alliance: 0, polygons: vec![("standard additive", corner(75.0, 75.0))] },
+            Zone { alliance: 1, polygons: vec![("standard additive", corner(-215.0, -215.0))] },
+            Zone { alliance: 2, polygons: vec![("standard additive", corner(-215.0, 75.0))] },
+        ];
+        let mut c = attila_config(BattleType::LandNormal);
+        c.others = vec![crate::config::OtherSide { armies: vec![c.attackers[0].clone()] }];
+        c.others[0].armies[0].faction = "att_fact_franci".to_owned();
+        let x = xml_of(BattleMap::Tile("t".to_owned()), &c, &wce_vfs::GameProfile::ATTILA.launch, &zones, "");
+        let (_, third) = x.split_once("<alliance id=\"2\">").unwrap();
+        let third = &third[..third.find("</alliance>").unwrap()];
+        assert!(third.contains("<faction>att_fact_franci</faction>"));
+        assert!(third.contains("<deployment_area_alliance_index>2</deployment_area_alliance_index>"));
+        assert!(third.contains("<position x='-215' y='75'/>"), "its zone: {third}");
+        assert!(!third.contains("starting_tickets") && !third.contains("deploys_first") && !third.contains("capture_settlement"));
+        let u = unit_at(&x, "wce_s3_1_1");
+        assert!((-215.0..=-75.0).contains(&u[0]) && (75.0..=215.0).contains(&u[1]), "the third side's unit at {u:?}");
+        assert_eq!(x.matches("<alliance id=").count(), 3);
     }
 
     /// Twenty units and two armies in a small zone: each in it, a unit's spacing from the others.

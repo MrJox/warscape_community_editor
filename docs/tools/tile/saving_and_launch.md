@@ -83,37 +83,40 @@ battle type of another map type is unset; a tile without one is not launched. Co
 four armies a side each with a faction and units, experience 0 to 9, assault equipment only for the attackers of a battle at walls
 (`settlement_standard`, `_sally`, `_relief`) and wall artillery only for its defenders (Attila only, `LaunchFacts::siege_extras`); a
 `coastal_battle` only at a placement; a settlement battle at a placement only with its walls chosen. **Tile > Launch in game...**
-(Ctrl+F5, `launch_dialog.rs`) edits the variation's configuration before launching:
-*Map*
-(the tile alone or the Map context's placement, kept in the settings), *Map type* (*Land*, *Siege*, *Naval*) and *Battle type* (the map
-type's battle types; *Choose...* until chosen; its tooltip says which units it takes), *You play* (the defenders or
-the attackers; the side's header shows the user icon), a settlement battle's *Escalation* (the
-level loaded: one of the tile's escalation layers, its layers and the packs' `bmd_data_escalation<n>`, the first by default; the walls
-are the variation's own, so no `tile_upgrades.xml` group is offered) and, at walls, *Defences*, *Duration*, *Skip deployment*, and the
-weather's
-overrides (*Editor's* or a value: the environment file, time of day, precipitation, season, wind as its sea surface); both sides'
-armies as unit cards (a faction picker, the count against 20, or 40 with *Big armies* (at most 4 factions then), the `...` menu:
-experience for all, *Save as preset...*, *Load preset...*, clear, remove; a card's click selects, Ctrl several, Shift a range; the
-selected cards' experience from the row under their army or the keys 0 to 9; Delete removes; right-click: experience, *Replace unit...*
-(the Add units list, a click replacing the units, their experience kept), duplicate, remove; a red frame for a key the packs lack; `+`
-opens *Add units*: the faction's units or all, counts and experience); the units the battle type takes (naval battles ships only,
-`coastal_battle` and `port_assault` both, the rest land units; a ship in a land battle or a land unit in a naval one is an error; the
-unit tooltip and *Add units* name the pack a unit's row comes from; a new army in a battle of ships has no general, the faction's being
-a land unit); at walls, an attacking army's *Equipment* row and a defending
-one's *Wall artillery* row open their window (the custom battles' assault equipment with the walls each works against, or the wall
-artillery, the faction's or all, with the experience of the ones added, one piece a bastion: the `*bastion*` building pieces of the
-layers exported, the escalation chosen's included, counted for the defenders' armies together; counts change the army at once). The
-checks show live under the
-armies, red errors disabling *Launch*: the configuration's own, the map's, and the keys against the packs' lists (`wce_game_lists`; a
-unit the faction does not field, or wall artillery not in its list, is a warning). *Launch* keeps the configuration as the variation's
-last one and launches it. **Army presets** (`wce_launch::presets`): one army a file, `<projects>/armies/<game>/<name>.toml` (its name,
-the day saved, the army), saved from an army's menu (the name suggested from the faction and the date; a name taken asks to replace it)
-and loaded into any army of either side (*Load preset...*: search, the army's faction or all, units, extras, the date, delete in two
-clicks; a mark and a tooltip for keys the loaded packs lack); loaded into the other side, the extras that side can't use are left out.
-The `launch_dialog` command does each of its actions (`open`, `type`, `escalation`, `army`, `unit`, `equipment`, `artillery`,
-`weather`, `preset list|save|load|delete|window`, `problems`, `quick`, `launch [--dry-run]`, ...). The battle: a `land` tile alone as
-the map (its variation folder; `land_normal`, the playable
-area and deployment scaled from the tile's size; a tile with deployment zones gives each army the zone of its
+(Ctrl+F5, `launch_dialog.rs`) edits the variation's configuration before launching: *Map* (the tile alone or the Map context's
+placement, kept in the settings), *Map type* (*Land*, *Siege*, *Naval*) and *Battle type* (the map type's battle types; *Choose...*
+until chosen; its tooltip says which units it takes), *You play* (the defenders or the attackers; the side's header shows the user
+icon), a settlement battle's *Escalation* (the level loaded: one of the tile's escalation layers, its layers and the packs'
+`bmd_data_escalation<n>`, the first by default; the walls are the variation's own, so no `tile_upgrades.xml` group is offered) and, at
+walls, *Defences*, *Duration*, *Skip deployment*, and the weather's overrides (*Editor's* or a value: the environment file, time of
+day, precipitation, season, wind as its sea surface); both sides' armies as unit cards (a faction picker, the count against 20, or 40
+with *Big armies* (at most 4 factions then), the `...` menu: experience for all, *Save as preset...*, *Load preset...*, clear, remove;
+a card's click selects, Ctrl several, Shift a range; the selected cards' experience from the row under their army or the keys 0 to 9;
+Delete removes; right-click: experience, *Replace unit...* (the Add units list, a click replacing the units, their experience kept),
+duplicate, remove; a red frame for a key the packs lack; `+` opens *Add units*: the faction's units or all, counts and experience); the
+units the battle type takes (naval battles ships only, `coastal_battle` and `port_assault` both, the rest land units; a ship in a land
+battle or a land unit in a naval one is an error; the unit tooltip and *Add units* name the pack a unit's row comes from; a new army in
+a battle of ships has no general, the faction's being a land unit); at walls, an attacking army's *Equipment* row and a defending one's
+*Wall artillery* row open their window (the custom battles' assault equipment with the walls each works against, or the wall artillery,
+the faction's or all, with the experience of the ones added, one piece a bastion: the `*bastion*` building pieces of the layers
+exported, the escalation chosen's included, counted for the defenders' armies together; counts change the army at once). **More sides**
+(the game's *Enable non-vanilla features*, user 2026-12-12; gate G7b): *Add side* under the sides adds side 3 and on, up to 8 sides
+(`LaunchConfig::others`, alliance 2 and on), two sides to a row under the attackers and the defenders, each with *Remove side*; a
+further side is plain (no siege extras, no settlement to capture, never the player's) and fights every other; the game colours it as
+the attackers. Its armies deploy in the tile's deployment zone group of the same `alliance_id` (side 3 alliance 2, side 4 alliance
+3...); errors: the setting off, a placement (the campaign map has zones for two sides), a game without alliance indices (Rome 2), a
+side whose zone the tile lacks (`LaunchConfig::sides_problems`). With the setting on, the Inspector takes a zone group's `alliance_id`
+from 0 to 7, and the viewport and the minimap draw alliances 2 to 7 yellow, green, purple, cyan, orange and pink. The checks show live
+under the armies, red errors disabling *Launch*: the configuration's own, the map's, and the keys against the packs' lists
+(`wce_game_lists`; a unit the faction does not field, or wall artillery not in its list, is a warning). *Launch* keeps the
+configuration as the variation's last one and launches it. **Army presets** (`wce_launch::presets`): one army a file,
+`<projects>/armies/<game>/<name>.toml` (its name, the day saved, the army), saved from an army's menu (the name suggested from the
+faction and the date; a name taken asks to replace it) and loaded into any army of either side (*Load preset...*: search, the army's
+faction or all, units, extras, the date, delete in two clicks; a mark and a tooltip for keys the loaded packs lack); loaded into the
+other side, the extras that side can't use are left out. The `launch_dialog` command does each of its actions (`open`, `type`,
+`escalation`, `army`, `unit`, `equipment`, `artillery`, `weather`, `side add|remove`, `preset list|save|load|delete|window`,
+`problems`, `quick`, `launch [--dry-run]`, ...). The battle: a `land` tile alone as the map (its variation folder; `land_normal`, the
+playable area and deployment scaled from the tile's size; a tile with deployment zones gives each army the zone of its
 `deployment_area_alliance_index`, the defender's inside the walls, the attacker's ring, and puts its unit in it, `launch::Zone`); a
 `siege` or `naval` tile alone on a custom battle map of that type built as To mod pack builds it (`terrain/battles/wce_launch_siege/`
 or `wce_launch_naval/`, the battle type;

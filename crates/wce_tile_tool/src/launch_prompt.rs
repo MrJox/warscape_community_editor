@@ -101,6 +101,42 @@ fn read_test_xml(path: &Path) -> Result<String, String> {
     }
 }
 
+/// The tile's deployment zones in the battle's frame (from the tile's centre: docs/re/game_command_line.md, "The battle's frame"); a
+/// combined project's, its variation's (`variation`).
+///
+/// # Errors
+///
+/// The variation can't be shown alone.
+pub(crate) fn tile_zones(d: &mut TileDocument, variation: Option<&str>, cells: (u32, u32)) -> Result<Vec<launch::Zone>, String> {
+    let centre = (f64::from(cells.0) * launch::CELL_UNITS / 2.0, f64::from(cells.1) * launch::CELL_UNITS / 2.0);
+    let all = match variation {
+        Some(v) => d.with_variation_alone(v, |t| t.deployment_zones())?,
+        None => d.tile().deployment_zones(),
+    };
+    Ok(all
+        .into_iter()
+        .filter_map(|(alliance, z)| {
+            Some(launch::Zone {
+                alliance: alliance.parse().ok()?,
+                polygons: z
+                    .polygons
+                    .into_iter()
+                    .map(|(k, p)| (launch::Zone::boundary_type(k), p.into_iter().map(|q| [q[0] - centre.0, q[1] - centre.1]).collect()))
+                    .collect(),
+            })
+        })
+        .collect())
+}
+
+/// The `alliance_id`s whose zone a launch deploys in (one with a standard additive polygon, as the battle XML takes it).
+pub(crate) fn zone_alliances(zones: &[launch::Zone]) -> Vec<u32> {
+    let mut ids: Vec<u32> =
+        zones.iter().filter(|z| z.polygons.iter().any(|(k, p)| *k == "standard additive" && p.len() >= 3)).map(|z| z.alliance).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 /// The open tile's map type as kept by To mod pack and the launches (`land`, `siege`, `naval`); None: not chosen.
 pub(crate) fn kept_map_type(e: &Editor, id: wce_scene::render_scene::DocumentId) -> Option<&'static str> {
     let d = e.docs.find_as::<TileDocument>(id)?;
@@ -605,7 +641,13 @@ impl TileTool {
         config.take_map_type(map_type);
         if test.is_none() {
             if config.battle.is_none() {
-                return Err(crate::pack_export::TYPE_NOT_CHOSEN.to_owned());
+                return Err(match map_type {
+                    None => crate::pack_export::TYPE_NOT_CHOSEN.to_owned(),
+                    Some(m) => format!(
+                        "the battle type is not chosen for this {m} map: choose it in Tile > Launch in game... (or tile_launch_game --config \
+                         <file>; the editor never chooses it)"
+                    ),
+                });
             }
 
             if let Some(why) = config.refusal(&profile.launch) {
@@ -633,7 +675,39 @@ impl TileTool {
         }
 
         let (position, note) = self.launch_position(profile, &location, (info.cells_x, info.cells_y), settings.map);
+
+        // A combined project's variation launched: the one chosen, else the first shown.
+        let variation = {
+            let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
+            let all = d.tile().variations().to_vec();
+            self.launch
+                .variation
+                .clone()
+                .filter(|v| all.contains(v))
+                .or_else(|| d.tile().viewed_variation().map(str::to_owned))
+                .filter(|_| !all.is_empty())
+        };
+
+        // The tile's deployment zones (a tile alone; at a map position the map has its own).
+        let zones = if position.is_some() {
+            vec![]
+        } else {
+            let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?;
+            tile_zones(d, variation.as_deref(), (info.cells_x, info.cells_y))?
+        };
+
         if test.is_none() {
+            // More than two sides: the non-vanilla features, the tile alone, a zone each (user, 2026-12-12).
+            let ids = zone_alliances(&zones);
+            let sides = config.sides_problems(
+                e.settings().non_vanilla_features(),
+                profile.launch.alliance_indices,
+                position.is_none().then_some(&ids[..]),
+            );
+            if let Some(p) = sides.first() {
+                return Err(p.text.clone());
+            }
+
             // What a type needs of the map (gates G8, G2): a coast's sea level only at a placement; a siege there, its walls chosen.
             if let Some(t) = config.battle.filter(|t| t.needs_placement() && position.is_none()) {
                 return Err(format!("a {} is fought at the tile's placement{note}", t.label().to_lowercase()));
@@ -661,44 +735,6 @@ impl TileTool {
         let mods: Vec<String> = e.selected_mod_packs().into_iter().filter(|m| data.join(m).is_file()).collect();
         let before = STEPS.map(|(k, _)| settings.step_seconds.get(k).copied());
 
-        // A combined project's variation launched: the one chosen, else the first shown.
-        let variation = {
-            let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
-            let all = d.tile().variations().to_vec();
-            self.launch
-                .variation
-                .clone()
-                .filter(|v| all.contains(v))
-                .or_else(|| d.tile().viewed_variation().map(str::to_owned))
-                .filter(|_| !all.is_empty())
-        };
-
-        // The tile's deployment zones, from its centre (a tile alone; at a map position the map has its own); a combined project's, its
-        // variation's.
-        let zones = if position.is_some() {
-            vec![]
-        } else {
-            let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?;
-            let centre = (f64::from(info.cells_x) * launch::CELL_UNITS / 2.0, f64::from(info.cells_y) * launch::CELL_UNITS / 2.0);
-            let all = match &variation {
-                Some(v) => d.with_variation_alone(v, |t| t.deployment_zones())?,
-                None => d.tile().deployment_zones(),
-            };
-            all.into_iter()
-                .filter_map(|(alliance, z)| {
-                    Some(launch::Zone {
-                        alliance: alliance.parse().ok()?,
-                        polygons: z
-                            .polygons
-                            .into_iter()
-                            .map(|(k, p)| {
-                                (launch::Zone::boundary_type(k), p.into_iter().map(|q| [q[0] - centre.0, q[1] - centre.1]).collect())
-                            })
-                            .collect(),
-                    })
-                })
-                .collect()
-        };
         let viewed = variation.map(|v| vec![v]);
         let loose = settings.delivery == LaunchDelivery::Loose;
         // A siege map: the type the user chose for the tile (To mod pack's and this launch's; checked above).

@@ -35,9 +35,12 @@ artillery limited to the bastions of the walls loaded, the pack of each unit in 
 `GameLists::pack_of`); the old *Coastal* was `land_normal`, so the old types read back as they wrote. Scripted runs: the naval battle's
 checks refused the land units and Add units listed the faction's ships with their pack, 9 onagers against western_city_a/small's 7
 bastions were refused, a `settlement_sally` dry run wrote its type. G13 (are the bastions the mounting points) passed: the user had
-seen it in game; G12 (each type no gate covered) skipped (user, 2026-12-12). **Next:** phase 6 has little left: G7 failed (two sides
-only), and *Coastal* is offered already (G8 passed). Phase 7's user manual page waits for the tool's documentation (user, 2026-12-12).
-The user's gates G10 and G11 in game.
+seen it in game; G12 (each type no gate covered) skipped (user, 2026-12-12). **Next:** phase 6: G7 failed only on its third army's
+missing zone; G7b played four alliances on a land tile alone, each with a zone of its own (user, 2026-12-12), so more than two sides
+are offered with the non-vanilla features where the tile has a zone per alliance (decision 19; scripted: the errors, a
+four-side dry run). *Coastal* is offered already (G8 passed). Phase 7's user manual
+page waits for the tool's documentation (user, 2026-12-12). The user's gates G10 and G11 in game.
+
 ## Why earlier attempts failed
 
 - **Sieges** (2026-12-08, [launch_in_game.md](launch_in_game.md) Status): a settlement tile launched on its own crashed as the AI
@@ -80,7 +83,8 @@ From `script/benchmarks/siegeoflondinium/siegeoflondinium.xml` (data.pack) and t
 
 **More than two sides:** the setup keeps a list of alliances of any length, but each alliance names only one opposing alliance, and
 the multiplayer lobby UI is fixed at two (`CHECKED_ARRAY<MPBattleSetupAlliance *, 2>`). Three or more alliances are therefore
-plausible in the data but unproven. Gate G7 tests it; until it passes, the dialog offers two sides (user, 2026-12-11).
+plausible in the data. Gate G7 failed with a third army on another's zone; G7b, four alliances each in a zone of its own, works
+(user, 2026-12-12). More sides are offered with the non-vanilla features (decision 19).
 
 ## Decisions (user, 2026-12-11)
 
@@ -128,6 +132,11 @@ plausible in the data but unproven. Gate G7 tests it; until it passes, the dialo
     `naval_normal`). A mismatch is an error.
 18. **Wall artillery a bastion** (user, 2026-12-12): at most one piece for each bastion of the walls loaded (the `*bastion*` building
     pieces of the exported layers, the chosen escalation's included), the defenders' armies together.
+19. **More sides** (user, 2026-12-12): G7b played four alliances on a land tile alone, each in a zone of its own; G7 had failed on a
+    missing zone. The game colours the extra sides as the attackers but they fight each other, so more sides are behind the game's
+    *Enable non-vanilla features*: up to 8, the further ones plain sides in the tile's zone of their `alliance_id` (2 and on), refused
+    without the setting, at a placement, in a game without alliance indices, or without the zone. The Inspector takes `alliance_id`
+    0 to 7 with the setting on.
 
 ## Phase 0: the in-game gates (the user runs them; nothing in the dialog depends on a guess)
 
@@ -145,6 +154,7 @@ docs/re/battle_xml.md (what loads, what crashes and where, with the XML that did
 | G5 | Assault equipment: rams, towers, ladders, by key and by count | the attacker has them | passed with intact walls and deployment (G5e); ignored at G0's 5 % wall health |
 | G6 | Wall artillery on the defender | mounted on the walls | passed |
 | G7 | Three alliances (each opposing the next) and four; then 4 armies a side | loads; who fights whom | failed: three alliances load, the player loses at once |
+| G7b | Four alliances on a land tile alone, each with its own deployment zone (re/battle_xml.md; control G7c, two alliances): was G7's failure a missing zone? | each alliance deploys in its corner; who fights whom | passed (user, 2026-12-12): four alliances work with a zone each; G7's failure was the missing zone |
 | G8 | Coastal tile at a placement (sea surface known to be needed) | plays | passed (deployment, the sea level right, the AI moves); the minimap showed a neighbouring port's radar (re/battle_xml.md) |
 | G9 | Experience 0..9, a general with and without `<unit_capabilities>` | ranks shown | passed (ranks shown; general abilities not checked) |
 | G10 | *Big armies*: an army of 40 units through the battle XML (no element for the army size is known) | the 40 units play | not run |
@@ -337,7 +347,8 @@ Tile
 
 ### What the gates settled (2026-12-11, re/battle_xml.md)
 
-- Two sides, each up to four armies of any factions (G1, G7); a third alliance is refused.
+- Two sides, each up to four armies of any factions (G1); with the non-vanilla features up to eight, each further one in the tile's
+  zone of its alliance (G7b, decision 19).
 - Deployment on or off both work (G0, G0d); the AI attacker uses assault equipment only with deployment and intact walls (G5e), so
   *Skip deployment* with assault equipment shows a warning.
 - Walls: the `tile_upgrade` keys choose the settlement's variation (G4b); the list in *Walls* is the battle `tile_upgrades.xml`

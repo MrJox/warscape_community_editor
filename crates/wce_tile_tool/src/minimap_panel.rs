@@ -53,10 +53,7 @@ const CONTOUR_MAJOR: u32 = col32(255, 238, 180, 220);
 const CONTOUR_MINOR: u32 = col32(255, 238, 180, 110);
 const NOGO_FILL: u32 = col32(255, 64, 38, 70);
 const NOGO_LINE: u32 = col32(255, 64, 38, 230);
-/// The deployment zones: the defender's (alliance 1), the attacker's, any other alliance's (r, g, b); a subtractive zone's fill.
-const ZONE_DEFENDER: (u8, u8, u8) = (70, 110, 255);
-const ZONE_ATTACKER: (u8, u8, u8) = (255, 70, 60);
-const ZONE_OTHER: (u8, u8, u8) = (240, 200, 40);
+/// A subtractive deployment zone's fill (the zones' colours are the viewport's: `draw_zones`).
 const ZONE_SUBTRACTIVE_FILL: u32 = col32(0, 0, 0, 70);
 /// The siege AI's layout.
 const SIEGE_NOGO_FILL: u32 = col32(244, 120, 120, 90);
@@ -1160,14 +1157,12 @@ fn screen_pts(f: &Frame, unit: f64, pts: &[P]) -> Vec<Vec2> {
     pts.iter().map(|p| f.screen(p[0] / unit, p[1] / unit)).collect()
 }
 
-/// Every deployment zone group: the defender's (alliance 1) blue, the attacker's red, any other alliance's yellow.
+/// Every deployment zone group in its alliance's colour, the viewport's (`deployment_colour`): the defender's (alliance 1) blue, the
+/// attacker's red, Launch in game's further sides' their own.
 fn draw_zones(dl: &gui::DrawList, f: &Frame, s: &MinimapSiege) {
+    use wce_tile_editor::tile_document::{deployment_colour, deployment_variant};
     for (alliance, zone) in &s.zones {
-        let (r, g, b) = match alliance.as_str() {
-            "1" => ZONE_DEFENDER,
-            "0" | "" => ZONE_ATTACKER,
-            _ => ZONE_OTHER,
-        };
+        let [r, g, b] = deployment_colour(deployment_variant(alliance, "DZPT_ADDITIVE")).map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8);
 
         for (kind, p) in &zone.polygons {
             let pts = screen_pts(f, s.unit, p);
