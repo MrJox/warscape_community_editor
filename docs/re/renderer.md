@@ -367,6 +367,13 @@ EnvMapGen is still unknown. Needs a GPU capture of the EnvMapGen pass.
   every frame, not snapped to texels: edges crawl). A shader patch can't fix either (matrices and splits come from the CPU), only widen
   the cascade blend / end fade. In the game: the `warp_shadows` / `split_d0..3` tweakables (if a release build can set them), or a DLL
   patch of the split setup (fn 0x11784c00).
+  The editor departs from the game for the stale range (`passes::shadow_depth_range`): readbacks keep being taken after the camera
+  stops until one measured at the current camera is in, and a range measured with another camera is re-projected onto the current
+  one. The game's `SHADOW_MAP_VIEW::update_shadow_near_far_distances` (fn 0x11794320) takes the analysis's min / max (analysis view
+  +0x16c / +0x170, the max times `shadow_split_enlargement_safe_zone`) into the shadow view's +0xc3c / +0xc40 when they are 0 or the
+  camera moved, the static splits when +0xc39 is set; the camera's frustum snapshot (camera vfunc 0xe8, 0x194 bytes) holds the eye at
+  +0x60 and the right, up and forward rays at +0x144, +0x150, +0x15c (a point at NDC x, y and depth d, fn 0x116a6d40: eye + (forward
+  + right x + up y) d / |forward|). twdll's `EnableShadowSplitFix` uses these.
 - SSAO jitter texture: generator not found; the pattern is removed by the blur, so the HBAO sample content stays. Leads (2026-10-18):
   the SSAO view (vtable 0x11c9d758, resources fn 0x11766de0) makes it at view +0x7c, 256 x 256, flags 0xa0 (0x20 = CPU-written, as
   against 0x84 for render targets), the first supported of two formats (fn 0x11759bb0), no initial data; its draw (fn 0x11729660) binds

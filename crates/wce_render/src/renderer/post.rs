@@ -114,6 +114,14 @@ pub(crate) struct DepthRange {
     /// one only when the camera moved or turned enough (`SHADOW_MAP_VIEW_CAMERA_TRACKER::update`).
     pub applied: Option<(f32, f32)>,
     pub tracked: Option<(wce_foundation::math::Float3, wce_foundation::math::Float3)>,
+
+    /// The camera (and aspect) each staging copy's depth was measured with, the one the last read range was measured with (`measured`)
+    /// and the one the applied range was (`applied_cam`); `current` is this frame's, set by the shadow pass before the analysis runs.
+    /// Not the game's: the low frame rate fix (`passes::shadow_depth_range`).
+    pub cams: [Option<(Camera, f32)>; READBACK_RING],
+    pub measured: Option<(Camera, f32)>,
+    pub applied_cam: Option<(Camera, f32)>,
+    pub current: Option<(Camera, f32)>,
 }
 
 impl DepthRange {
@@ -141,6 +149,10 @@ impl Default for DepthRange {
             far: 781.0,
             applied: None,
             tracked: None,
+            cams: [None; READBACK_RING],
+            measured: None,
+            applied_cam: None,
+            current: None,
         }
     }
 }
@@ -740,11 +752,13 @@ impl Renderer {
         let (copy, read) = self.depth_range.slots(self.settings.deterministic);
         if let (Some(staging), Some(src)) = (&self.depth_range.chain_staging[copy], &last) {
             self.ctx.copy_resource(staging, src);
+            self.depth_range.cams[copy] = self.depth_range.current;
         }
         // On a cut (Renderer::cut_view) the copy just made is read, waiting: the others hold the last view's range.
         let (read, wait) = if self.cut { (Some(copy), true) } else { (read, self.settings.deterministic) };
 
-        let Some(src) = read.and_then(|r| self.depth_range.chain_staging[r].clone()) else { return };
+        let Some(read) = read else { return };
+        let Some(src) = self.depth_range.chain_staging[read].clone() else { return };
         let Some([lo, hi]) = map_read(&self.ctx, &src, 0, wait).and_then(|ms| ms.read::<[f32; 2]>()) else {
             return;
         };
@@ -754,6 +768,7 @@ impl Renderer {
         if self.depth_range.valid {
             self.depth_range.min = lo / u;
             self.depth_range.max = hi / u;
+            self.depth_range.measured = self.depth_range.cams[read];
         }
     }
 

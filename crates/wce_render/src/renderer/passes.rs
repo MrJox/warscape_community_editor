@@ -25,6 +25,28 @@ const SHADOW_ROWS_CAMPAIGN: [[f32; 4]; 4] =
 /// The atlas quadrants of the four cascades.
 pub(crate) const SHADOW_BOUNDS: [[f32; 4]; 4] = [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]];
 
+/// Not the game's (the low frame rate fix): a depth range measured with another camera, as view depths of `now`. What was visible then
+/// lies inside that camera's frustum between the range's ends; the depths along `now`'s view of that slice's eight corners bound it
+/// (a depth is linear in the point). Exact for a zoom (the camera moved along its view); turning widens it, down to the near plane.
+/// Geometry that only came into view since is not known; the next readback has it. Scene units.
+pub(crate) fn shadow_depth_range(then: &Camera, aspect: f32, min: f32, max: f32, now: &Camera, near: f32) -> (f32, f32) {
+    let f0 = normalize(then.target - then.eye);
+    let r0 = normalize(cross(then.up, f0));
+    let u0 = cross(f0, r0);
+    let f1 = normalize(now.target - now.eye);
+    let offset = then.eye - now.eye;
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for d in [min, max] {
+        let (hx, hy) = then.half_extents(d, aspect);
+        for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let z = dot(offset + f0 * d + r0 * (sx * hx) + u0 * (sy * hy), f1);
+            (lo, hi) = (lo.min(z), hi.max(z));
+        }
+    }
+
+    (lo.max(near), hi.max(near))
+}
+
 /// A cascade's viewport: its atlas rectangle (`shadow_bounds`) in texels.
 pub(crate) fn shadow_viewport(b: [f32; 4], size: u32) -> D3D11_VIEWPORT {
     let s = size as f32;
@@ -780,12 +802,24 @@ impl Renderer {
         // the battle's the same) or turned past `shadow_split_min_cosine_angle_delta` (0.999998), and on the first frame; a still camera
         // keeps the splits it had (`SHADOW_MAP_VIEW::update_shadow_near_far_distances`).
         let forward = normalize(cam.target - cam.eye);
-        let moved = self.depth_range.tracked.is_none_or(|(eye, dir)| length(cam.eye - eye) * u > 0.01 || dot(forward, dir) < 0.999_998);
-        if moved && self.depth_range.valid {
+        let differs = |eye: Float3, dir: Float3| length(cam.eye - eye) * u > 0.01 || dot(forward, dir) < 0.999_998;
+        let moved = self.depth_range.tracked.is_none_or(|(eye, dir)| differs(eye, dir));
+        // Not the game's (the low frame rate fix): the range read back was measured frames ago with the camera of then. The game takes
+        // one only while the camera moves, so the range it keeps once the camera stops is one measured before the stop: after a quick
+        // zoom at a low frame rate the cascades stayed scaled to a view far from the current one (the shadows near the camera lost or
+        // coarse) until the camera moved again. The readbacks keep being taken until one measured at the current camera is in.
+        let stale = self.depth_range.applied_cam.is_some_and(|(c, _)| differs(c.eye, normalize(c.target - c.eye)));
+        if (moved || stale) && self.depth_range.valid {
             self.depth_range.applied = Some((self.depth_range.min, self.depth_range.max));
+            self.depth_range.applied_cam = self.depth_range.measured;
             self.depth_range.tracked = Some((cam.eye, forward));
         }
+        self.depth_range.current = Some((*cam, aspect));
         if let Some((min, max)) = self.depth_range.applied {
+            let (min, max) = match self.depth_range.applied_cam {
+                Some((c, a)) if differs(c.eye, normalize(c.target - c.eye)) => shadow_depth_range(&c, a, min, max, cam, cam.znear),
+                _ => (min, max),
+            };
             let (lo, hi) = (min * u, (max * u).min(far_q) * 1.05);
             if lo < hi {
                 start = lo;
@@ -1200,3 +1234,25 @@ impl Renderer {
 static SHADOW_SETUP: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
 static SHADOW_RIGID: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
 static SHADOW_TREES: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn depth_range_follows_the_camera() {
+        let then = Camera::default();
+        let f = normalize(then.target - then.eye);
+        // Zoomed in by 20 along the view: the same geometry 20 nearer, the near end clamped to the near plane.
+        let now = Camera { eye: then.eye + f * 20.0, target: then.target + f * 20.0, ..then };
+        let (lo, hi) = shadow_depth_range(&then, 16.0 / 9.0, 30.0, 200.0, &now, 1.0);
+        assert!((lo - 10.0).abs() < 1e-3 && (hi - 180.0).abs() < 1e-3, "{lo} {hi}");
+        let (lo, _) = shadow_depth_range(&then, 16.0 / 9.0, 15.0, 200.0, &now, 1.0);
+        assert_eq!(lo, 1.0);
+
+        // Turned: the bound widens and still holds the measured slice.
+        let now = Camera { target: then.eye + normalize(f + Float3::new(0.2, 0.0, 0.0)) * 50.0, ..then };
+        let (lo, hi) = shadow_depth_range(&then, 16.0 / 9.0, 30.0, 200.0, &now, 1.0);
+        assert!(lo < 30.0 && hi >= 199.0, "{lo} {hi}");
+    }
+}
