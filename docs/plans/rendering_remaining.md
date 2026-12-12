@@ -58,6 +58,15 @@ instability"). 1ecaf5e and 8d8bee2 fixed related flicker only; there is no stabl
 (scripted zoom at a forced low frame rate, before / after): 1. start the first cascade at the near plane, keep the measured max; 2. pad
 the range by the camera's movement since the measurement; 3. an optional stable-shadows mode (sphere fit snapped to texels).
 
+Status (2026-12-12, branch `fix/shadow-low-fps`; twdll branch `shadow-split-fix` from `tdd-runtime`): the stale-range part is done in
+both, the per-frame fit (no texel snapping) is not. Editor: each readback carries the camera it was measured with; after the camera
+stops, readbacks keep being taken until one from the current camera is in (the game keeps one measured before the stop); while they
+differ the range is re-projected onto the current camera (`shadow_depth_range`: the measured frustum slice's corners, exact for a zoom).
+Verified with a fixed-step zoom (400, 250, 120, 50, 25 m, one step a frame) on farm_western/1x1/aa against a cold start at 25 m: after
+the stop the wall shadows differed before the fix and match after it; on the first frame at 25 m pixels off by over 24 went from 5935 to
+529 (thin edges: the widened range's texel sizes). twdll: `twdll.tweakers.EnableShadowSplitFix` hooks fn 0x11794320 the same way with
+a six-frame camera history (the game's readback latency is not traced); built, not yet tried in the game.
+
 ## Smaller items
 
 - `s_fire_map` of the plain rigid G-buffer shaders: rigidstandard samples it when `cb1[1].y == 1` (a weather type: wet streaks scrolled

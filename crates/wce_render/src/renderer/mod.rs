@@ -1885,6 +1885,7 @@ impl Renderer {
             // The last frame's depth range belongs to the other view; the cascades take the quality row's until this frame's is read.
             self.depth_range.valid = false;
             (self.depth_range.applied, self.depth_range.tracked) = (None, None);
+            (self.depth_range.measured, self.depth_range.applied_cam) = (None, None);
         }
 
         self.grass.season.clone_from(&scene.vegetation_season);
