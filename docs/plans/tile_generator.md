@@ -1,8 +1,10 @@
 # Tile generator: alternative battle tiles with features (plan, 2026-12-13)
 
-**Status (2026-12-13).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Design
-and plan only; nothing built. Next step: Phase 0 (spikes). Harness: to be set in Phase 1 (a scratch copy of `attila_steppes_plains`'
-4x4 and 8x8 entries in the projects, `tile_gen` script runs with fixed seeds, shots).
+**Status (2026-12-13).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Phase 0:
+(a), (b) and (d) done from the data, (c) partly (the engine's side read; the test tile and battle remain, with the user); findings in
+"Phase 0 findings". Next step: the units of the relief ranges (open question), then Phase 1. Scratch: `~/wce_re/scratch/tilegen`
+(extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`). Harness: to be set in Phase 1 (a scratch
+copy of `attila_steppes_plains`' 4x4 and 8x8 entries in the projects, `tile_gen` script runs with fixed seeds, shots).
 
 ## Goal
 
@@ -76,13 +78,14 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
   distance to the area's edge) as weights on its chance, sharing `texture_rules`' condition code. Gives "trees thin out up a steep
   side", "rocks only on slopes", and is what the cliff biome's scattered layers need.
 - **P3. A cliff biome.** Laid where the ground is steep inside its area (or along a patch's steep sides): the steep runs traced into
-  lines along the contour; cliff pieces chained along them facing downhill, sunk and tilted to the ground, sized by **building scale**
-  to the drop they cover (P3 needs the pieces' footprints and heights: Phase 0); rock piles at the foot, embedded rocks scattered on
-  the face, sparse cliff trees on the top and ledges (P2's conditions), texture rules for rock on the face. The piece chaining is the
-  rivers' cliff banks' (`river_cliffs`: overlap, ends falling to the ground, the ground behind following the pieces' tops), lifted from
-  a bank line to any line. Assets from `cliffs.toml` (sets: vik, vanilla, vanilla mud), the first set the game's files have; Rome 2 and
-  Thrones lists later. Without *Enable non-vanilla features* the pieces stand at scale 1 and the drop they cover is cut to their
-  height.
+  lines along the contour; the ground first shaped into the step (the pieces have no collision: the slope is what stops units, Phase 0
+  findings (a)), then pieces laid as Thrones lays them: along the line on their local x, faces (local -z) downhill, 15 to 17 u apart
+  (overlapping), turned a little and tilted 10 to 17 degrees at random, the heights mixed (`med` and `large` along a face by the drop,
+  `bottom` and `base` for low steps, a pillar now and then), building scale only to fit a face between the pieces' heights; rock piles
+  at the foot, embedded rocks on the face and the top, sparse cliff trees on the top and ledges (P2's conditions), texture rules for
+  rock on the face. The ground behind follows the pieces' tops as the rivers' cliff banks' does (`river_cliffs`). Assets from
+  `cliffs.toml` (sets: vik, vanilla, vanilla mud), the first set the game's files have; Rome 2 and Thrones lists later. Without
+  *Enable non-vanilla features* the pieces stand at scale 1.
 - **P4. Road variety by seed.** Routing exists. Needed: the road's settings drawn within ranges (type `dirt` / `dirt_track`, width,
   fences and their chance, damage, sharp corners), its simplified points jittered sideways within a limit (rejected where the grade
   would pass the road's maximum), and the route's grade weight from the profile so roads snake round hills rather than over them. A
@@ -149,6 +152,72 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
   -> detail (texture rules preset, scattered rocks and undergrowth biomes) -> checks (caps, reachability; reroll the stage at fault) ->
   range (`min_height` / `scale` fitted to the heights).
 
+## Phase 0 findings (2026-12-13)
+
+Units: model and building-list numbers are the game's units; the editor shows half of them as metres (a battle tile's scene is TEd's
+frame, docs/tools/tile/view_ground_and_minimap.md). Below, "u" is the game's unit.
+
+**(a) Cliff pieces.** Bounds of LOD 0 with the mesh pivot added (rpfm_lib's decoded vertices are stored about the pivot,
+docs/formats/tile_ted.md; `rmv_dump --profile` gives the shape across z), heights from the origin:
+
+| Pieces | Long (x) | Height (y) | Deep (z) | Notes |
+|---|---|---|---|---|
+| `attila_cliff_01..03`, `_mud_01..03` | 34-36 | 12.3 (-4 .. 8.3) | 13-15 | `_inner` / `_outer`: corner pieces, deeper (16-21) |
+| `vik_cliff_base_01/02` | 52-55 | 16 (-7 .. 9) | 26-29 | low step; 3 meshes each |
+| `vik_cliff_bottom_01` | 53 | 23 (-8 .. 15) | 26 | |
+| `vik_cliff_med_01/02`, `_med_curve_01/02` | 44-50 | 30-31 (-8 .. 22) | 20-25 | |
+| `vik_cliff_large_01/02`, `_large_curve_01/02` | 45-52 | 37-45 (-11 .. 34) | 25-29 | `large_01/02`: the mesh lies wholly at z 6 .. 33 |
+| `vik_cliff_large_pillar_01/02`, `vik_cliffs_med_pillar_01/02` | 25-35 | 31-43 | 20-29 | free-standing stacks |
+| `vik_cliff_rock_pile_01/02`, `vik_cliffs_rock_pile_small_01/02` | 8-20 | 3-7 (mostly under 0) | 6-10 | foot debris |
+| `vik_embedded_rocks_01..11` | 2-7 | 1-4 (mostly under 0) | 2-10 | sunk rocks; walkable platforms in their logic |
+| `attila_rock_01..07`, `_med_01..07`, `_small_01..07` | 9-16, 4-8, 2-4 | 5-12, 2-6, 1-3 | | vanilla boulders |
+
+- **The face is on local -z**, the flat top running back to +z (`vik_cliff_large_01`: the face from z 8 to 22, the top at y 33 from z
+  22 to 33; `vik_cliff_med_01`: the face from z -6 to 6, the top at y 21 from z 6 to 12), as the rivers' `attila_cliff_*` (their face
+  on -z). The origin is at or in front of the face's foot, so a piece stands on the low ground with its top level with the high ground.
+- **No collision and no platforms** in the cliff pieces' logic files (`tech_dump`: level 0 empty); the embedded rocks have walkable
+  platforms. So a cliff blocks nothing by itself: the ground under it has to make the step (over 30 degrees is the game's no-go), as
+  the rivers' cliff banks do. The cliff stage shapes the ground first and dresses it with pieces.
+- **How CA lays them** (Thrones of Britannia: 22 tiles, 6,500 pieces; TDD places only bases and rock piles, in `middle_men_city_*`):
+  chained along their local x (a neighbour's direction against x: |cos| 0.75 median), **15 to 17 u apart** though 45 to 50 u long
+  (each overlapping the next by about two thirds), **tilted 10 to 17 degrees** (median; up to 140, upside down, now and then: their
+  faces read as different rocks), **scale always 1** (Thrones has no building scale). Rock piles and embedded rocks lie round them on
+  both sides (the foot and the top). Pillars stand apart. So the chaining is not the rivers' (end to end at 11.5 m over 18 m pieces):
+  close, overlapping, turned and tilted at random, the heights mixed (med and large along one face, bottoms at its foot).
+- The vik cliff trees (`vik_cliff_oak_a/b`, `vik_cliff_maple_a`, `vik_cliff_rowan_a/b`) are trees, for the top and the ledges.
+
+**(b) The vanilla land tiles** (kit entries; `scale` in u):
+
+- Sizes: most land sets have 1x1, 2x2, 4x4 and 8x8 entries (forest, farm and plains families also 2x1, 2x3, 3x1); each has 1 to 5
+  variations. `plains` has entries with no variations. The mountain sets are big custom tiles (10x10 to 40x18), not targets.
+- Relief now: the plains sets about -5 .. 5 u; `terrain_rugged_hills*` and `*_forest_rugged` only 17 to 28 u (flatter than their
+  name); the rolling sets 16 to 81 u; `attila_steppes_rolling_valley` -69 .. 74; `gaul_*` up to 143. So "rolling" already has hills;
+  the plains and rugged sets are what stand out flat.
+- Texture groups: plains / forest / rolling: grass, mud, rock, forest (in some order); farm and `town_greek_plains`: grass, mud, agri,
+  forest (no rock); steppes: grass, forest, mud, sand; desert and med variants swap in sand. A generated variation keeps its entry's
+  four groups (they are the entry's, not the variation's), so cliffs on a farm tile have no rock texture unless P9's group frees a
+  slot.
+
+**(c) Grass and fields** (from the packs and the game's code):
+
+- `agri` has textures in every climate but **summer only** (`<v>_su_*` in `default`, `rome_continental`, `rome_med`,
+  `rome_atlantic`, ...; TDD's weather pack), while `grass` has `su`, `au` and `wi` in the main climates. The game's texture
+  table keeps, per group, climate, season and variation, whether the file exists and a fallback (`TERRAIN_TEXTURES::add_texture_group`,
+  0x03468fd0 in the Linux build: `m_exists[v]`, `m_fallback[v]`), so a missing season falls back, as vanilla `agri` does in winter.
+- `agri` is **not in any climate's texture list** (the packs' `tile_database.bin` nor the kit's `_settings.xml`), so it has no scale or
+  light values of its own; which the game uses for it is not settled (the editor leaves its scale at the material's default). The test
+  tile settles it, by comparing a farm tile in the editor and in game.
+- Light values are **per variation** (`lerp_smoothness0..3`, `lerp_reflectivity0..3`), so a mixed group keeps grass's for its grass
+  variations and agri's for its field ones; only the scale (`blend_pixel_scale`, grass 9) is shared.
+- A `TEXTURE_GROUP` named `climate` takes the climate's `texture_set` (grass in most, `mordor_gravel` in TDD's Atlantic).
+- Left for the test (with the user): one tile with the mixed group, in the editor and in a custom battle, summer and winter.
+
+**(d) Building scale** (docs/plans/building_scale.md): twdll's scale covers drawing, collision, paths, platforms and the camera; LOD,
+impostors and shadows were not traced. The cliff pieces have no collision or platforms, so for them a scale is a matter of looks
+(their textures stretch with them: about 1.5x at most before the rock reads too coarse, to check by eye in Phase 4) and of their
+shadows and LODs (to check in the game then). Thrones' cliffs need none: its faces are built of mixed heights, which the generator
+does too; scale is for fitting a face to a drop between the pieces' heights.
+
 ## Phases
 
 Each phase ends with its tests (determinism: the same seed gives the same tile.wce and layers, byte for byte; a stage's reroll leaves
@@ -174,6 +243,8 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 
 ## Open questions
 
+- The units of the relief ranges (10-30, 25-60, 50-100): the game's (the entry's `scale`, what Phase 0b quotes) or the editor's metres
+  (half). Vanilla rolling tiles already reach 81 u.
 - The forest cap and the window rule's numbers: starting values above, tuned in Phase 6's review.
 - Regional looks: which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b lists
   them).
