@@ -32,9 +32,12 @@ files, so new stages and biomes plug in later without changing the ones there ar
   writes N variations per set comes once the results look right.
 - **Relief per family**, drawn per variation from ranges in the profile: plains 10-30 m, rolling 25-60 m, rugged / hills 50-100 m;
   forest sets follow their landform word (`light_forest_rolling` is rolling).
-- **Playability: hard caps and checks.** Per profile: forest at most ~25 % of the battlefield, cliffs and other impassable ground at
-  most ~8 %, an open core kept clear, every edge reachable from every other over passable ground. A tile that fails rerolls the stage
-  at fault (a few times), then is reported.
+- **Playability: hard caps and checks.** Per profile, the **unwalkable share** (cliffs, ground over 30 degrees, deep water) runs from
+  **10 % on plains to 30 % on mountains** (user, 2026-12-13; the families between take values between, set in their profiles: rolling
+  about 15 %, rugged about 20 %); forest (walkable) has a cap of its own per profile (about 25 % to start). No open core: a battle is
+  cut from the map around its place, not on a tile's middle, so the spread is held by a window rule instead (no 200 m square more than
+  half unwalkable, a profile value) with every land edge reachable from every other over walkable ground. A tile that fails rerolls
+  the stage at fault (a few times), then is reported.
 - **Output is ordinary elements, rerollable per stage.** Height patches, biome areas, cliff areas, road splines and rivers in a
   `Generated` scene layer, each tagged with its stage; terrain layers owned by the stage; the seed and profile recorded. Hand edits
   stay possible; rerolling one stage (the forests alone) leaves the others.
@@ -90,8 +93,8 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
   the profile. Crossings keep today's rule: a road over the river is its own ford or bridge, a river with no road gets a ford.
 - **P6. The generator framework** (below).
 - **P7. A playability check.** A passability raster of the tile (slope over 30 degrees, the game's automatic no-go,
-  docs/re/battle_ai.md; water deeper than wading; cliff pieces' and buildings' footprints), then: forest and impassable shares, the
-  open core, and every land edge reachable from every other (a flood fill). A `CheckKind` in the Problems panel for any tile, and the
+  docs/re/battle_ai.md; water deeper than wading; cliff pieces' and buildings' footprints), then: forest and unwalkable shares, the
+  window rule, and every land edge reachable from every other (a flood fill). A `CheckKind` in the Problems panel for any tile, and the
   generator's acceptance test.
 - **P8. Save as a new variation of an entry.** Today a save writes the entry next to the tile (its own variation's range), and *Save
   tile as...* makes a new entry. Needed: *Save as variation of...* an existing entry (the vanilla one copied into the projects by the
@@ -132,7 +135,7 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
   stages made) and their own seed, they return a `Plan` (elements to make, terrain layer contents, claims). Each stage's seed is
   `hash(tile seed, stage name)`, so rerolling one stage gives it a new seed and leaves the others'. Stages are registered by name; the
   profile lists them, so a new kind of feature is a new stage and a line in the profiles.
-- **Claims**: a coarse raster (2 m) of what each place is for (water, road corridor, cliff, forest, open core, edge band). A stage asks
+- **Claims**: a coarse raster (2 m) of what each place is for (water, road corridor, cliff, forest, edge band). A stage asks
   for places and marks what it took; the caps are measured on it; the playability check reads it with the heights.
 - **Editor side** (`tile_document/tile_gen.rs`): applies a plan as elements in the `Generated` scene layer, each with `wce_gen_stage`,
   and terrain layers owned `tile_gen#<stage>`; one undo entry per generate or reroll. The record (seed, profile, per-stage seeds and
@@ -140,7 +143,7 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
   after it that read its output (a reroll of the patches remakes the cliffs and forests on them; a reroll of the forests touches
   nothing else); hand-edited elements of a rerolled stage are lost, and the dialog says so.
 - **Stage order (land tiles):** relief (fbm, domain warped, amplitude from the family's range, edge fade 64 m) -> features (height
-  patches: hills, plateaus, ridges, escarpments, placed off the edge band and the open core) -> water (river sets) -> roads (road sets)
+  patches: hills, plateaus, ridges, escarpments, placed off the edge band) -> water (river sets) -> roads (road sets)
   -> cliffs (cliff biome areas on the patches' steep sides and on natural steep ground) -> forests (most on hills: the area is the
   patch's base outline, so the wood starts at the hill's foot, its edge band there; a few free woods by `forest_areas`; within the cap)
   -> detail (texture rules preset, scattered rocks and undergrowth biomes) -> checks (caps, reachability; reroll the stage at fault) ->
@@ -171,7 +174,6 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 
 ## Open questions
 
-- The caps' numbers per family, and whether the open core stays (a battle is cut from the map around its place, not on a tile's
-  middle, so a rule over any window, "no 200 m square more than half impassable", may fit better): to settle with the user.
+- The forest cap and the window rule's numbers: starting values above, tuned in Phase 6's review.
 - Regional looks: which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b lists
   them).
