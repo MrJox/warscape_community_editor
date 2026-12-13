@@ -1,9 +1,10 @@
 # Tile generator: alternative battle tiles with features (plan, 2026-12-13)
 
 **Status (2026-12-13).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Phase 0:
-(a), (b) and (d) done from the data, (c) partly (the engine's side read; the test tile and battle remain, with the user); findings in
-"Phase 0 findings". Next step: the units of the relief ranges (open question), then Phase 1. Scratch: `~/wce_re/scratch/tilegen`
-(extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`). Harness: to be set in Phase 1 (a scratch
+(a), (b) and (d) done from the data; (c): the test pack and tile made and seen in the editor, the battle left to the user (below,
+"(c)"); findings in "Phase 0 findings". Next step: the user's test battle, then Phase 1. Scratch: `~/wce_re/scratch/tilegen`
+(extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
+scripts, `paint_blend.py`, `build_pack_files.py`). Harness: to be set in Phase 1 (a scratch
 copy of `attila_steppes_plains`' 4x4 and 8x8 entries in the projects, `tile_gen` script runs with fixed seeds, shots).
 
 ## Goal
@@ -32,8 +33,10 @@ files, so new stages and biomes plug in later without changing the ones there ar
   middle 128 m. River and road tile sets come later.
 - **Editor first, batch later.** A *Generate tile* dialog and a `tile_gen` script command on the open tile; a headless batch that
   writes N variations per set comes once the results look right.
-- **Relief per family**, drawn per variation from ranges in the profile: plains 10-30 m, rolling 25-60 m, rugged / hills 50-100 m;
-  forest sets follow their landform word (`light_forest_rolling` is rolling).
+- **Relief per family**, drawn per variation from ranges in the profile, **in the game's units** (the entry's `scale`; the editor
+  shows half as metres): plains 10-30, rolling 25-60, rugged / hills 50-100, a little under TDD's `middle_men_port_a` (8x8, a range of
+  134 from -20), the height the user had in mind (2026-12-13); forest sets follow their landform word (`light_forest_rolling` is
+  rolling).
 - **Playability: hard caps and checks.** Per profile, the **unwalkable share** (cliffs, ground over 30 degrees, deep water) runs from
   **10 % on plains to 30 % on mountains** (user, 2026-12-13; the families between take values between, set in their profiles: rolling
   about 15 %, rugged about 20 %); forest (walkable) has a cap of its own per profile (about 25 % to start). No open core: a battle is
@@ -122,7 +125,8 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
     be 1 too, but an unknown name gives 1 with an assert in the game's code (harmless in the retail build, to check). Painting the
     ground type map explicitly avoids depending on it.
   - **Elsewhere**: the radar, the minimap and the editor's terrain material read groups by name and need the new group's textures
-    (the editor's climate reading already takes a mod's groups, `climate_db`). Campaign tiles are not concerned.
+    (the editor's climate reading already takes a mod's groups, `climate_db`); the climates' grass lists are per group and variation
+    and need the new group's rows (Phase 0 (c)). Campaign tiles are not concerned.
   - Phase 0 checks it with one hand-made test tile before the generator depends on it; the fields themselves (patches of `agri` with
     hedges or fences, from the farm tile sets) would be a stage of their own.
 
@@ -210,7 +214,18 @@ docs/formats/tile_ted.md; `rmv_dump --profile` gives the shape across z), height
 - Light values are **per variation** (`lerp_smoothness0..3`, `lerp_reflectivity0..3`), so a mixed group keeps grass's for its grass
   variations and agri's for its field ones; only the scale (`blend_pixel_scale`, grass 9) is shared.
 - A `TEXTURE_GROUP` named `climate` takes the climate's `texture_set` (grass in most, `mordor_gravel` in TDD's Atlantic).
-- Left for the test (with the user): one tile with the mixed group, in the editor and in a custom battle, summer and winter.
+- **The test** (2026-12-13): a pack `data/!wce_grass_agri_test.pack` (the database in effect, TDD's `tdd_pack0_patch`, with a
+  `grass_agri` entry copied from `grass` in every climate that has grass, by `tdb_add_group`: re-encoded byte for byte without the
+  change; and `terrain/textures/battle/<climate>/grass_agri/` in the 9 climates: v0 grass 0, v1 grass 1, v2 agri 1 (rows with
+  sprouts), v3 agri 0 (bare rows), agri's summer files for every season grass has there; 145 files, 200 MB) and a project tile
+  `assembly_kit/grass_agri_test` (4x4; groups grass_agri, mud, forest, rock; a field ringed grass 0 -> grass 1 -> v2 -> v3, a v2 field
+  straight on grass 0, a v3 field straight on grass 0, a grass 1 meadow, a mud track, forest and rock patches). In the editor
+  (ROME_Continental, summer; the pack's files as a loose folder): every group draws; the clean and the skipped edges look alike, the v3
+  on grass 0 edge shows a faint dark band; the database's `default` climate lists no `grass` either (its scale comes from elsewhere,
+  likely `RENDER_PARAMS` `blend_pixel_scale` 9, as Rome 2's; grass's is 9 too). Found: **the 3D grass is listed per group and
+  variation** (`grass grass_agri/0: no model, not drawn`), so the new group has no grass blades until the climates' grass lists get
+  entries for it (copied from grass's for v0, v1 and agri's for v2, v3). Left (the user): the pack ticked among the editor's mod packs,
+  the tile launched (Tile > Launch in game) in summer and in winter, and a farm tile launched beside it for `agri`'s look.
 
 **(d) Building scale** (docs/plans/building_scale.md): twdll's scale covers drawing, collision, paths, platforms and the camera; LOD,
 impostors and shadows were not traced. The cliff pieces have no collision or platforms, so for them a scale is a matter of looks
@@ -243,8 +258,6 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 
 ## Open questions
 
-- The units of the relief ranges (10-30, 25-60, 50-100): the game's (the entry's `scale`, what Phase 0b quotes) or the editor's metres
-  (half). Vanilla rolling tiles already reach 81 u.
 - The forest cap and the window rule's numbers: starting values above, tuned in Phase 6's review.
 - Regional looks: which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b lists
   them).
