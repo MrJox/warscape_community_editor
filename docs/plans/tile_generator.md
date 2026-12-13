@@ -15,8 +15,10 @@ files, so new stages and biomes plug in later without changing the ones there ar
 
 ## Decisions (with the user, 2026-12-13)
 
-- **Output: new variations of the vanilla entries** (`ad`, `ae`, ... beside `aa .. ac`), each with its own `min_height` / `scale`. The
-  game draws one of an entry's variations at random; replacing the plain ones later means removing their rows in a mod.
+- **Output: new variations of the vanilla entries** (`ad`, `ae`, ... beside `aa .. ac`), each with its own `min_height` / `scale`, in
+  the projects. The generator's job ends there: the tiles are material a map can use later (the Terrain tool, when a map's tiles are
+  laid again). Getting them into the campaign's battle map (its tile map, built offline, which fixes every placement's variation) is
+  out of scope here (user, 2026-12-13).
 - **Cliff assets: a table with a fallback.** The piece lists live in `tables/<game>/cliffs.toml` (with `cliffs_<anything>.toml` over
   it, as `shores.toml`). The vik set is used when the packs provide it (TDD: `vik_cliff_*`, `vik_cliffs_*`, `vik_embedded_rocks_01..11`
   and the cliff trees `vik_cliff_oak_a/b`, `vik_cliff_maple_a`, `vik_cliff_rowan_a/b`, in `tdd_pack1_main` / `tdd_pack2_battles`; not
@@ -24,7 +26,8 @@ files, so new stages and biomes plug in later without changing the ones there ar
   generated with vik pieces ships only with TDD, and says so.
 - **First target: land tiles of 4x4 to 8x8 cells** (512 to 1024 m) of the plains, rolling and forest sets. A land edge fades to 0 m
   over its outer 64 m to meet the neighbours (docs/re/battle_maps.md, "final_heights"), so a 1x1 (128 m) tile has no room for relief:
-  1x1 to 2x2 tiles get light detail only. River and road tile sets come later.
+  **1x1 tiles are left out**; **2x2** (256 m) tiles get variations with small features (a low hill, a copse, a rock outcrop) in their
+  middle 128 m. River and road tile sets come later.
 - **Editor first, batch later.** A *Generate tile* dialog and a `tile_gen` script command on the open tile; a headless batch that
   writes N variations per set comes once the results look right.
 - **Relief per family**, drawn per variation from ranges in the profile: plains 10-30 m, rolling 25-60 m, rugged / hills 50-100 m;
@@ -54,7 +57,6 @@ files, so new stages and biomes plug in later without changing the ones there ar
 | Height patches | terrain layers (height, blend, ground type), owned layers per generator (`owner`), under/over the user's | `wce_tile::terrain_layers` |
 | Texture by terrain | texture rules: height, slope, hollows / ridges, water, roads, water flow | `wce_tile::texture_rules` |
 | Variations | combined projects; per-variation terrain patches; export per variation | `wce_tile::variations` |
-| Battle tile map | BOB's tile-map fill (exact on `main_attila_map`), `TileMap::write` | `wce_tile::battle_map::{fill, tile_map}` |
 
 ## What is missing (prerequisites)
 
@@ -95,12 +97,28 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
   tile as...* makes a new entry. Needed: *Save as variation of...* an existing entry (the vanilla one copied into the projects by the
   sources' order): a new `VARIATION` row (`ad`, the next free name, the entry's other values copied), its folder, its range fitted to
   the heights. The vanilla variations are never written.
-- **P9. Shipping (last).** Variations are drawn when the battle map's tile map is built (BOB's fill, `build_tile_map`, its random
-  generator), not by the game: `main_attila_map`'s `tile_map.tiles` / `.index` in `terrain.pack` hold the variation of every placement.
-  So a new variation reaches campaign battles only with the tile map built again (`battle_map::fill`, `TileMap::write`) and shipped in
-  the mod with `tile_database.bin` and the tiles. A new variation changes every later draw of the fill, so all the map's random tiles
-  change, not just this set's. To check in Phase 0: that a mod pack's `tile_map.tiles` and `tile_database.bin` are read over
-  `terrain.pack`'s.
+- **P9. A mixed grass and fields texture group (optional, the user's idea).** A tile has exactly four texture groups (its entry's
+  `TEXTURE_GROUP` red, green, blue, alpha), each of four variations: `blend_map.tif`'s 16 weights (docs/re/terrain.md, "blend_map.tif
+  has 16 weights"). Grass, fields, rock, mud and forest are five, one too many. A new group (say `grass_agri`) of variations 0, 1
+  two grass textures and 2, 3 two of agri's frees a slot: grass and fields in one tile, with rock, mud and forest. What it touches:
+  - **Textures**: a group is a folder per climate, `terrain/textures/battle/<climate>/<group>/<v>_<su|au|wi>_<diffuse|normal>.dds`;
+    a climate without the group falls back to `default`, which is summer only, so the new group needs a folder in every climate with
+    its seasons, else winter battles show summer grass. Made at export from the game's own grass and agri files (copied under the new
+    names into the mod pack; never committed).
+  - **The database**: the group's scale and light values go in the mod's `tile_database.bin` `<CLIMATES>` (as TDD's `mordor_gravel`).
+    Scale and smoothness / reflectivity are per group, so the grass and the fields share them (agri's and grass's scales differ: to
+    check how much that shows).
+  - **Blending**: BOB reduces the four variations of a group to one weight and an index (`(1 w1 + 2 w2 + 3 w3) / (w0 + ... + w3) / 3`),
+    and the shader blends the **two neighbouring** variations of that index. So within a group only neighbours mix cleanly: grass 1
+    against fields 2 is a clean edge; grass 0 against fields 3 shows variations 1 and 2 along it. Field edges must be painted between
+    neighbouring variations (the generator and the texture rules keep to that; the brush does not know it).
+  - **Ground type**: by the group's name (`ground_type_from_texture_group`): grass and agri are both 1 (grass), so a mixed one should
+    be 1 too, but an unknown name gives 1 with an assert in the game's code (harmless in the retail build, to check). Painting the
+    ground type map explicitly avoids depending on it.
+  - **Elsewhere**: the radar, the minimap and the editor's terrain material read groups by name and need the new group's textures
+    (the editor's climate reading already takes a mod's groups, `climate_db`). Campaign tiles are not concerned.
+  - Phase 0 checks it with one hand-made test tile before the generator depends on it; the fields themselves (patches of `agri` with
+    hedges or fences, from the farm tile sets) would be a stage of their own.
 
 ## The generator framework (P6)
 
@@ -135,9 +153,9 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 
 0. **Spikes.** (a) The vik and vanilla cliff pieces: footprint, height, pivot, which side is the face (from their rigid models); how
    they chain (TDD's tiles that use them, as the rivers' cliffs followed the kit's settlements). (b) The vanilla 4x4 / 8x8 plains and
-   rolling tiles: their entries, variations, sizes, trees and textures, the look the profiles start from. (c) Whether a mod pack's
-   `tile_database.bin` and `main_attila_map/tile_map.*` win over `terrain.pack`'s (one test battle, with the user). (d) Building scale
-   limits for rocks (how large before they look wrong, collision and no-go).
+   rolling tiles: their entries, variations, sizes, trees and textures, the look the profiles start from. (c) The mixed grass and
+   fields group (P9): one test tile with it, seen in the editor and in a custom battle in summer and winter (with the user). (d)
+   Building scale limits for rocks (how large before they look wrong, collision and no-go).
 1. **Framework and relief.** `tile_gen` core, profile loading, claims, the relief stage, the record, the editor's apply and reroll, the
    `tile_gen <seed> [profile] [reroll <stage>]` command. `river_tile_gen` moves onto the shared noise without changing its output.
 2. **Height patches** (P1), by hand and as the features stage.
@@ -149,11 +167,11 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 7. **Roads on road sets** (P4).
 8. **Rivers on river sets** (P5): `river`, `river_shallow`, `river_crossing`, `river_ford`; `river_tile_gen` becomes a profile.
 9. **Batch**: headless, N variations per set from a list of seeds into the projects, with a contact sheet of shots for review.
-10. **Shipping** (P9): the tile map rebuilt and packed with the tiles and `tile_database.bin`; checked in game.
+10. **Fields** (if P9 holds): the mixed group, and a fields stage.
 
 ## Open questions
 
-- Should 1x1 and 2x2 tiles get variations at all (light detail: a copse, a rock), or be left to the vanilla ones?
-- The open core's size and the caps' numbers per family: start from the values above, tune in Phase 6's review.
+- The caps' numbers per family, and whether the open core stays (a battle is cut from the map around its place, not on a tile's
+  middle, so a rule over any window, "no 200 m square more than half impassable", may fit better): to settle with the user.
 - Regional looks: which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b lists
   them).
