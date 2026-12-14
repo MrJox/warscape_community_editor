@@ -1001,7 +1001,12 @@ impl Renderer {
             // (`draw_terrain_shadow`), its cull thrown away.
             let cascade_views: Vec<DrawView> = (0..count)
                 .map(|c| DrawView {
-                    frustum: Frustum::from_view_projection(&light_vp[c]),
+                    // Attila's casters past the light box's sunward face still cast, their depth clamped (`States::rs_shadow`).
+                    frustum: if rome2 {
+                        Frustum::from_view_projection(&light_vp[c])
+                    } else {
+                        Frustum::from_view_projection(&light_vp[c]).without_near()
+                    },
                     eye: cam.eye,
                     shadow: true,
 

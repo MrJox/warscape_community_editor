@@ -215,12 +215,19 @@ impl States {
         // depth clip on (the engine's state objects hold D3D11 enums). Every shadow rasterizer (class vtable 0x11c8bb30) gets its bias when
         // it is created (fns 0x11767500 -> 0x11784690 -> 0x117846d0): DepthBias = g_new_depth_bias (2500), SlopeScaledDepthBias =
         // g_new_slope_scale_depth_bias (1.8), no clamp; the presets some shaders write first (terrain's 1000 / -2) are overwritten.
+        //
+        // A fix of the game's (2026-12-13; tested here first, to be ported to the game): Attila's cascades clamp depth instead of
+        // clipping it. A cascade's light box starts only `shadow_fit::DEPTH_OFFSET` (150) sunward of its slice, so a taller caster (a
+        // mountain over a valley: middle_men_city_hornburg) was clipped out of the near cascades and its shadow cut off in a straight
+        // line where they end.
+        // Clamped, a caster past the box's sunward face is drawn at depth 0 and still shades the slice; the box's depth range, and so
+        // the game's bias in metres, are unchanged. The cascades' culls leave out the same face (`Frustum::without_near`).
         let rd = D3D11_RASTERIZER_DESC {
             FillMode: D3D11_FILL_SOLID,
             CullMode: D3D11_CULL_NONE,
             DepthBias: 2500,
             SlopeScaledDepthBias: 1.8,
-            DepthClipEnable: true.into(),
+            DepthClipEnable: false.into(),
             ..Default::default()
         };
 
@@ -228,7 +235,8 @@ impl States {
 
         // The terrain's shadow technique (shadow_30_new) keeps the base description's cull (fn 0x116e4af0: CULL_BACK; terrain +0x9720).
         st.rs_shadow_terrain = dev.create_rasterizer_state(&D3D11_RASTERIZER_DESC { CullMode: D3D11_CULL_BACK, ..rd }).ok();
-        let r2 = D3D11_RASTERIZER_DESC { DepthBias: 1, SlopeScaledDepthBias: 2.0, ..rd };
+        // Rome 2's keep the depth clip (its fit is another: `shadow_fit::fit_rome2`).
+        let r2 = D3D11_RASTERIZER_DESC { DepthBias: 1, SlopeScaledDepthBias: 2.0, DepthClipEnable: true.into(), ..rd };
         st.rs_shadow_rome2 = dev.create_rasterizer_state(&r2).ok();
         st.rs_shadow_rome2_front = dev.create_rasterizer_state(&D3D11_RASTERIZER_DESC { CullMode: D3D11_CULL_FRONT, ..r2 }).ok();
         st.rs_shadow_baked = dev
