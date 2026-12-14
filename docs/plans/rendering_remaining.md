@@ -75,6 +75,13 @@ repo (no shader binaries here). Exposed by the true ranges (narrow looking down 
 the cascade's index (an editor rule), so trees under the camera, all in the last cascade, cast with their last, camera-facing LOD
 (shadows turning with the camera or gone; the user's report on middle_men_port_a); casters now take the distance LOD only (about
 1 - 2 ms more at the views measured). Next: commit (WCE only; twdll stays at the flicker fix).
+Terrain shadows cut off in a straight line (2026-12-13, branch `fix/terrain-shadow-clip`; the user's report on
+middle_men_city_hornburg/small, camera 949.7 243.3 332.4 looking at 771 16.2 730.5): a mountain more than the 150 m pull-back
+sunward of the near slices was clipped out of their cascades. Confirmed by a test build with a 1500 m pull-back (the cut gone). Fixed
+by clamping the cascades' depth instead of clipping it (docs/re/renderer.md, "Shadow casting"): a fix to port to the game. Same camera
+after: the cut is gone, the image matches the 1500 m test. Cost at three views on that map: shadow-map triangles +6, +25 and +5 %
+(terrain patches), instances the same, frame times within the runs' noise. Ported to the game as twdll
+`EnableShadowDepthClamp` (branch `shadow-depth-clamp`); the user confirmed it in the game on dwarrowdelf_moria (2026-12-14).
 
 ## Smaller items
 

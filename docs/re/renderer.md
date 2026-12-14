@@ -337,6 +337,18 @@ EnvMapGen is still unknown. Needs a GPU capture of the EnvMapGen pass.
 - Light depth range (fn 0x117329a0): the fitted extent plus a pull-back tweakable, `g_battle_terrain_on_shadow_cam_depth_offset_battle`
   5000 m with battle terrain on, `shadow_cam_depth_offset_battle` 150 m without, `shadow_cam_depth_offset_campaign` 14 m on the
   campaign map. Corrected 2026-10-31 (below, "Shadow cascades: units and pull-back"): the coast dump's boxes fit 150, not 5000.
+- **Fix: the cascades clamp depth instead of clipping it** (2026-12-13; tested in the editor first, to be ported to the game). With
+  depth clip on and 150 m of pull-back, a caster more than 150 m sunward of a slice (a mountain over a valley:
+  middle_men_city_hornburg) is clipped out of that cascade, and its shadow ends in a straight line where the next cascade begins.
+  Attila's shadow rasterizers (`rs_shadow`, `rs_shadow_terrain`) have depth clip off, so such a caster is drawn at depth 0, and the
+  cascades' culls (models and terrain patches) leave out the sunward plane (`Frustum::without_near`). The boxes' depth, and so the
+  bias in metres, are the game's. Rome 2's cascades, the units' and the grass's casters keep the clip.
+  The game port (twdll `twdll.tweakers.EnableShadowDepthClamp`, branch `shadow-depth-clamp` from `tdd-runtime`, API 12): every shadow
+  rasterizer's description (base fn 0x116e4af0) holds a D3D11_RASTERIZER_DESC at +0x08, DepthClipEnable at +0x20 (1); when one is
+  created (fn 0x11767500 -> 0x11784690), fn 0x117846d0 writes its bias (+0x14, +0x1c) and the device state is made from it. The hook
+  clears +0x20 after that call. Confirmed by the user in the game (2026-12-14, the Moria Assembly Kit map dwarrowdelf_moria): the
+  straight cut is gone with the hook alone, so the rasterizers are created after the loader runs and the game's cascade caster cull
+  keeps those casters (no second patch needed).
 
 ## Remaining engine items, status (2026-10-08)
 - Lighting cross-fade: linear (b - a) * t + a on every field (fn 0x175f4e0). Colour conversion: pow 2.2 (verified).

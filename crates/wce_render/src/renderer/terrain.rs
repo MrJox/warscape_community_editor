@@ -900,6 +900,12 @@ impl Frustum {
         }))
     }
 
+    /// The volume without its near plane (`draw_set::Frustum::without_near`).
+    pub(crate) fn without_near(mut self) -> Self {
+        self.0[4] = [0.0, 0.0, 0.0, 1.0];
+        self
+    }
+
     /// Whether an axis-aligned box is at least partly inside (each plane against the box's corner farthest along its normal).
     #[inline]
     pub(crate) fn contains(&self, bmin: [f32; 3], bmax: [f32; 3]) -> bool {
@@ -3126,7 +3132,7 @@ impl Renderer {
             // The frame's records of the entities (`terrain_surface_entities`); one not in the list is left out.
             let recs: Vec<Vec<u32>> =
                 groups.iter().map(|(_, g)| g.iter().filter_map(|e| self.terrain.rec_of.get(&e.id).copied()).collect()).collect();
-            let params = self.plan_params(cull, 0.0, material_only);
+            let params = self.plan_params(cull, 0.0, material_only, TerrainView::Surface);
             let shifts: Vec<[f32; 2]> = draws.iter().map(|d| d.shift).collect();
             let cpu = {
                 let _batching =
@@ -3164,7 +3170,7 @@ impl Renderer {
                 Some(at) => self.terrain.prepared.swap_remove(at),
                 None => {
                     let shifts = self.lf_shifts();
-                    let params = self.plan_params(cull, texel, false);
+                    let params = self.plan_params(cull, texel, false, view);
                     let _batching = wce_foundation::profile::Scope::new(
                         BATCH_SLOT.get_or_init(|| wce_foundation::profile::slot("terrain.patches.batch")),
                     );
@@ -3196,7 +3202,9 @@ impl Renderer {
 
         let jobs: Vec<(PlanKey, TerrainView, PlanParams)> = views
             .iter()
-            .map(|(view, cull, texel)| (self.plan_key(cull, *texel, view.tag(), false), *view, self.plan_params(cull, *texel, false)))
+            .map(|(view, cull, texel)| {
+                (self.plan_key(cull, *texel, view.tag(), false), *view, self.plan_params(cull, *texel, false, *view))
+            })
             .filter(|(key, _, _)| !self.terrain.prepared.iter().any(|p| p.key == *key))
             .collect();
         if jobs.is_empty() {
@@ -3276,9 +3284,13 @@ impl Renderer {
         true
     }
 
-    fn plan_params(&self, cull: &Float4x4, texel: f32, material_only: bool) -> PlanParams {
+    /// `view`: Attila's shadow cascades keep the patches past the light box's sunward face (`Frustum::without_near`): they cast with
+    /// their depth clamped (`States::rs_shadow_terrain`).
+    fn plan_params(&self, cull: &Float4x4, texel: f32, material_only: bool, view: TerrainView) -> PlanParams {
+        let frustum = Frustum::new(cull);
+        let open = view == TerrainView::Shadow && self.game != super::game::RenderGame::Rome2;
         PlanParams {
-            frustum: Frustum::new(cull),
+            frustum: if open { frustum.without_near() } else { frustum },
             eye: self.terrain.lod_eye,
             px_ratio: self.camera.px_ratio,
             shadow_texel: texel,

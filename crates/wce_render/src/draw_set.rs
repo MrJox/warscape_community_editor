@@ -59,6 +59,13 @@ impl Frustum {
         f
     }
 
+    /// The volume without its near plane (open towards the eye): a shadow cascade's culling, whose casters past the light box's sunward
+    /// face are drawn with their depth clamped (`States::rs_shadow`).
+    pub fn without_near(mut self) -> Self {
+        self.p[4] = Plane { n: [0.0; 3], d: 1.0 };
+        self
+    }
+
     /// If a sphere is completely outside.
     pub fn outside(&self, c: &[f32], r: f32) -> bool {
         self.p.iter().any(|pl| pl.n[0] * c[0] + pl.n[1] * c[1] + pl.n[2] * c[2] + pl.d < -r)
