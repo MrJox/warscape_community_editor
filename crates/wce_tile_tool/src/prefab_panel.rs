@@ -444,7 +444,7 @@ impl TileTool {
         };
 
         let files = e.files();
-        let models_in = |folder: &str| files.as_ref().map_or_else(Vec::new, |f| f.list(folder, ".rigid_model_v2"));
+        let models_in = |folder: &str| files.as_ref().map_or_else(Vec::new, |f| wce_walls::building::piece_models(f.as_ref(), folder));
         let models = files.is_some().then_some(&models_in as wce_tile::export_as_prop::ModelsIn);
         let (path, report) = lib.save_for_kit(key, &prefabs::prefab_root(&kit), models)?;
         for line in report.polyfilled.iter().chain(&report.dropped) {

@@ -138,7 +138,8 @@ pub fn pieces_at(files: &[String], level: i64) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The `.rigid_model_v2` files under a folder of the game's files (`rigidmodels/buildings/<key>/`).
+/// The `.rigid_model_v2` files under a folder of the game's files (`rigidmodels/buildings/<key>/`), less those of pieces the folder's logic
+/// file does not name (`building_pieces::unnamed_piece`).
 pub type ModelsIn<'a> = &'a dyn Fn(&str) -> Vec<String>;
 
 /// `text` (a tile's scene, the editor's or TEd's) with its marked buildings as models; as it is without any. Without the game's files

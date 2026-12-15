@@ -1,5 +1,18 @@
 //! The files of a building's folder (docs/re/buildings.md): which pieces stand, at which level, and which files are something else.
 
+use std::collections::BTreeSet;
+
+/// Whether a file of a building's folder belongs to a piece its logic file does not name (`named`, the pieces it names in lower case, as
+/// `wce_walls::building::named_pieces` reads them; None: every piece
+/// stands). The game builds a building's pieces from its logic file, so it never draws such a file (ASSUMPTION, inferred from the files:
+/// docs/re/buildings.md). The Dawnless Days ships some beside their buildings: `hd_deepingwall_centre_def`'s `piece02` is the rubble of its
+/// broken wall, and drawing it put the rubble before the standing wall; others are second copies of named pieces.
+/// Takes a file name or a path.
+pub fn unnamed_piece(path: &str, named: Option<&BTreeSet<String>>) -> bool {
+    let file = &path[path.rfind('/').map_or(0, |s| s + 1)..];
+    named.is_some_and(|n| piece_tag(file).is_some_and(|t| !n.contains(&t.to_lowercase())))
+}
+
 /// The number NN of "destructNN" in a piece file name ("..._piece01_destruct02.rigid_model_v2" is 2); 0 for a file without one.
 pub fn destruct_number(file: &str) -> u32 {
     let Some(at) = file.find("destruct") else { return 0 };

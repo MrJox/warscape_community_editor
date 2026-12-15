@@ -1,8 +1,12 @@
 //! A building's folder, `rigidmodels/buildings/<key>/`: its piece models, collapses, effects metadata, logic file and zone file
 //! (docs/re/buildings.md, "The files of a building folder").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Cursor;
 
+use rpfm_lib::files::Decodeable;
+use rpfm_lib::files::cs2_parsed::Cs2Parsed;
+use wce_tile::building_pieces::unnamed_piece;
 use wce_vfs::Vfs;
 
 /// The files of a building folder by file name.
@@ -62,6 +66,10 @@ impl BuildingFiles {
         for c in copies {
             out.remove(&c);
         }
+
+        // Nor are the files of a piece the logic file does not name (`hd_deepingwall_centre_def`'s piece02, its broken wall's rubble).
+        let named = out.get(&format!("{key}_tech.cs2.parsed")).and_then(|b| named_pieces(b));
+        out.retain(|name, _| !unnamed_piece(name, named.as_ref()));
 
         Ok(Self { key: key.to_owned(), files: out })
     }
@@ -139,6 +147,30 @@ impl BuildingFiles {
 /// The folder of a building in the packs.
 pub fn folder(key: &str) -> String {
     format!("rigidmodels/buildings/{key}/")
+}
+
+/// The pieces a building's logic file (`<key>_tech.cs2.parsed`) names, lower case (`piece01`); None when it does not decode or names
+/// none (every piece file of the folder then stands, as without a logic file). See `wce_tile::building_pieces::unnamed_piece`.
+pub fn named_pieces(logic: &[u8]) -> Option<BTreeSet<String>> {
+    let parsed = Cs2Parsed::decode(&mut Cursor::new(logic), &None).ok()?;
+    let named = parsed.pieces().iter().map(|p| p.name().to_lowercase()).collect::<BTreeSet<_>>();
+    (!named.is_empty()).then_some(named)
+}
+
+/// The `.rigid_model_v2` files of a building folder (`rigidmodels/buildings/<key>/`) less those of pieces its logic file does not name.
+pub fn piece_models(files: &dyn wce_vfs::files::Files, folder: &str) -> Vec<String> {
+    let named = folder_named_pieces(folder, |l| files.read(l).ok());
+    let mut out = files.list(folder, ".rigid_model_v2");
+    out.retain(|p| !unnamed_piece(p, named.as_ref()));
+    out
+}
+
+/// The pieces the logic file of a building folder (`rigidmodels/buildings/<key>/`) names (`named_pieces`), read through `read`; None
+/// without a logic file.
+pub fn folder_named_pieces(folder: &str, read: impl FnOnce(&str) -> Option<Vec<u8>>) -> Option<BTreeSet<String>> {
+    let folder = folder.trim_end_matches('/');
+    let key = &folder[folder.rfind('/').map_or(0, |s| s + 1)..];
+    named_pieces(&read(&format!("{folder}/{key}_tech.cs2.parsed"))?)
 }
 
 /// If a file of a building folder is a collapse (from one destruction level to the next).

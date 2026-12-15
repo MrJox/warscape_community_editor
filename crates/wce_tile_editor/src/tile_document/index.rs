@@ -9,10 +9,13 @@ use wce_foundation::math::{Double3, Double3x3, Float3, Float4x4};
 use wce_foundation::{log, wce_prof};
 use wce_scene::render_scene::overlay_colour;
 use wce_tile::building_db::BuildingDb;
-pub(crate) use wce_tile::building_pieces::{copied_piece, destruct_number, piece_copy, piece_tag, plain_piece, static_piece, working_anim};
+pub(crate) use wce_tile::building_pieces::{
+    copied_piece, destruct_number, piece_copy, piece_tag, plain_piece, static_piece, unnamed_piece, working_anim,
+};
 use wce_tile::sight::Seen;
 use wce_tile::ted_scene::{TedScene, parse_vec3};
 use wce_tile::world_transform::{WorldTransform, euler_matrix, world_transform};
+pub(crate) use wce_walls::building::folder_named_pieces;
 
 use super::{
     BuildingModel, INSTANCE_BIT, Index, LAYER_BIT, Markers, POLYGON_BIT, PieceProps, PieceState, PieceStatus, Placement, Tile,
@@ -1609,6 +1612,8 @@ impl Tile {
         let mut levels = BTreeMap::<String, u32>::new();
         let mut piece_levels = BTreeMap::<String, u32>::new();
         let mut anims = BTreeMap::<String, Vec<String>>::new();
+        // Per folder, the pieces its logic file names: a piece file it does not name is never the building's.
+        let mut named = BTreeMap::<String, Option<BTreeSet<String>>>::new();
         if let Some(files) = self.files.as_ref().filter(|_| !fresh.is_empty()) {
             let prefix = "rigidmodels/buildings/";
             for p in files.list(prefix, ".rigid_model_v2") {
@@ -1620,6 +1625,11 @@ impl Tile {
 
                 let file = &p[slash + 1..];
                 if piece_copy(&p, |q| files.exists(q)) {
+                    continue;
+                }
+
+                let named = named.entry(folder.to_owned()).or_insert_with(|| folder_named_pieces(&p[..slash], |l| files.read(l).ok()));
+                if unnamed_piece(&p, named.as_ref()) {
                     continue;
                 }
 
@@ -2021,5 +2031,17 @@ mod tests {
         let listed = [f("piece01_destruct01")];
         assert!(super::piece_copy(&f("piece01_destruct01_0"), |q| listed.iter().any(|x| x == q)));
         assert!(!super::piece_copy(&f("piece01_destruct02_0"), |q| listed.iter().any(|x| x == q)), "without the original it is drawn");
+    }
+
+    #[test]
+    fn pieces_the_logic_file_does_not_name_are_not_drawn() {
+        let f = |s: &str| format!("rigidmodels/buildings/hd_deepingwall_centre_def/hd_deepingwall_centre_def_{s}.rigid_model_v2");
+        let named = ["piece01".to_owned()].into_iter().collect::<std::collections::BTreeSet<_>>();
+        assert!(!super::unnamed_piece(&f("piece01_destruct01"), Some(&named)));
+        assert!(!super::unnamed_piece(&f("piece01_destruct02"), Some(&named)));
+        assert!(super::unnamed_piece(&f("piece02_destruct01"), Some(&named)), "the rubble the logic file never names");
+        assert!(super::unnamed_piece(&f("piece02_destruct02"), Some(&named)));
+        assert!(!super::unnamed_piece(&f("piece02_destruct01"), None), "without a logic file every piece stands");
+        assert!(!super::unnamed_piece("rigidmodels/buildings/k/k_tech.cs2.parsed", Some(&named)), "not a piece file");
     }
 }

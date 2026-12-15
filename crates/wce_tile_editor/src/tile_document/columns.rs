@@ -48,7 +48,7 @@ use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_foundation::{log, wce_prof};
 use wce_scene::render_scene::{EntityId, LayerId, MeshInstance, Payload, RenderScene, VfxEmitter};
 
-use super::index::{copied_piece, destruct_number, piece_copy, static_piece};
+use super::index::{copied_piece, destruct_number, folder_named_pieces, piece_copy, static_piece, unnamed_piece};
 use super::view::{piece_local, piece_model};
 use super::{Tile, item_of};
 
@@ -332,7 +332,9 @@ impl Tile {
 
         let found = self.files.as_deref().and_then(|files| {
             let prefix = format!("rigidmodels/buildings/{key}/");
-            let paths = files.list(&prefix, ".rigid_model_v2");
+            let named = folder_named_pieces(&prefix, |l| files.read(l).ok());
+            let mut paths = files.list(&prefix, ".rigid_model_v2");
+            paths.retain(|p| !unnamed_piece(p, named.as_ref()));
             let mut pieces = vec![];
             for p in &paths {
                 let file = &p[p.rfind('/').map_or(0, |s| s + 1)..];
@@ -580,7 +582,7 @@ impl Tile {
             for (world, file, elem, stage) in effect_pieces {
                 if let Some(mesh) = (stage > 0).then(|| self.piece_triangles(&file)).flatten() {
                     for effect in super::fire::stage_effects(stage) {
-                        let vfx = VfxEmitter { effect: (*effect).to_owned(), scale: 1.0 / unit, mesh: Some(mesh.clone()) };
+                        let vfx = VfxEmitter { effect: (*effect).to_owned(), scale: 1.0 / unit, mesh: Some(mesh.clone()), started: false };
                         let id = scene.add(layer, world, Payload::VfxEmitter(vfx), self.source(item_of(elem)));
                         if let Some(en) = scene.find_mut(id) {
                             en.locked = true;
@@ -593,7 +595,7 @@ impl Tile {
                 let Some(effects) = self.piece_effects(&file) else { continue };
                 for fx in effects.iter().filter(|fx| shown_effect(fx, stage == 1)) {
                     let at = world * translation(Float3::new(fx.position[0], fx.position[1], fx.position[2])) * quat_matrix(fx.rotation);
-                    let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale / unit, mesh: None };
+                    let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale / unit, mesh: None, started: false };
                     let id = scene.add(layer, at, Payload::VfxEmitter(vfx), self.source(item_of(elem)));
                     if let Some(en) = scene.find_mut(id) {
                         en.locked = true;

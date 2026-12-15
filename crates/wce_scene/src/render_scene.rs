@@ -892,6 +892,11 @@ pub struct VfxEmitter {
     /// The triangles (three points, metres, in the entity's frame) its emitters that emit from a mesh (`AllowEmitFromMesh`) spawn on: a
     /// building's `VOLUMETRIC_EFFECT` (the particle system's mesh emission).
     pub mesh: Option<EmitMesh>,
+
+    /// Started by an event rather than placed (a building's collapse or the bursts of its new level): its emitters end at their
+    /// `LifeTime` even where the effect says `InfiniteLife`, as the effects other effects start do (wce_render's particles,
+    /// docs/re/buildings.md "Collapses between levels").
+    pub started: bool,
 }
 
 /// Triangles an effect emits from: per triangle its three points (x y z each).

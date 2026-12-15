@@ -297,7 +297,7 @@ fn write_payload(w: &mut W, p: &Payload) -> bool {
             w.f32(*phase);
         }
 
-        Payload::VfxEmitter(VfxEmitter { effect, scale, mesh }) => {
+        Payload::VfxEmitter(VfxEmitter { effect, scale, mesh, .. }) => {
             w.u8(4);
             w.str(effect);
             w.f32(*scale);
@@ -536,7 +536,7 @@ fn read_payload(r: &mut R) -> Result<Payload, String> {
         4 => {
             let (effect, scale) = (r.str()?, r.f32()?);
             let mesh = if r.bool()? { Some(Arc::new(r.f32s()?.as_chunks::<9>().0.to_vec())) } else { None };
-            Payload::VfxEmitter(VfxEmitter { effect, scale, mesh })
+            Payload::VfxEmitter(VfxEmitter { effect, scale, mesh, started: false })
         }
 
         5 => {
@@ -732,7 +732,12 @@ mod tests {
                 ),
                 (
                     Float4x4::IDENTITY,
-                    Payload::VfxEmitter(VfxEmitter { effect: "fire".to_owned(), scale: 1.5, mesh: Some(Arc::new(vec![[1.0; 9]])) }),
+                    Payload::VfxEmitter(VfxEmitter {
+                        effect: "fire".to_owned(),
+                        scale: 1.5,
+                        mesh: Some(Arc::new(vec![[1.0; 9]])),
+                        started: false,
+                    }),
                 ),
                 (Float4x4::IDENTITY, Payload::Decal(Decal { model: "d".to_owned(), tiled: true, opacity: 0.7, parallax: 0.1 })),
             ],

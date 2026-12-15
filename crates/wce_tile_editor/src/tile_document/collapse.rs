@@ -33,6 +33,10 @@ use super::view::piece_local;
 use super::{PieceStatus, Tile, item_of};
 
 /// How long an effect of a collapse stays after it started (seconds): the dust's particles live up to 8 s after their short emitters.
+/// The entry's end time plays no part: the engine starts an entry once its start time has passed and never reads its end again (fn
+/// 0x104b2a80: the end only makes an entry with start and end 0 start at once). Its emitters are finite (`VfxEmitter::started`), and
+/// removing the entity lets its particles live out their lives; an emitter longer than this is cut (ASSUMPTION: when the engine removes
+/// an untracked effect was not traced). The Dawnless Days' Deeping Wall has entries ending at 100000 s, which stayed for good.
 const EFFECT_LINGER_S: f32 = 15.0;
 
 /// A volumetric effect's group: one instance of the effect per this much of its volume's surface (m^2), at most `GROUP_MAX`.
@@ -538,15 +542,14 @@ impl Tile {
             ((area / GROUP_AREA_M2).round() as usize).clamp(1, GROUP_MAX)
         });
 
-        let linger = EFFECT_LINGER_S + (fx.end - fx.start).max(0.0);
         for _ in 0..count {
-            let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale / self.unit() as f32, mesh: mesh.clone() };
+            let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale / self.unit() as f32, mesh: mesh.clone(), started: true };
             let id = scene.add(layer, at, Payload::VfxEmitter(vfx), self.source(item_of(elem)));
             if let Some(en) = scene.find_mut(id) {
                 en.locked = true;
             }
 
-            self.collapses.effects.push((id, now + std::time::Duration::from_secs_f32(linger)));
+            self.collapses.effects.push((id, now + std::time::Duration::from_secs_f32(EFFECT_LINGER_S)));
         }
     }
 
@@ -587,6 +590,12 @@ impl Tile {
                 if step.start.is_none() {
                     if !step.loaded && now.duration_since(step.made).as_secs_f32() < LOAD_WAIT_S {
                         return true;
+                    }
+
+                    // Fragments still not loaded: the level changes at once, with its effects, as one without a collapse does. Playing
+                    // the animation anyway hid the standing piece with nothing drawn in its place until the step ended.
+                    if !step.loaded && step.anim.take().is_some() {
+                        log::warn(format!("collapse of element {}: its fragments did not load in {LOAD_WAIT_S} s, not animated", c.elem));
                     }
 
                     self.start_step(scene, layer, c.elem, world, step, now);

@@ -10,7 +10,7 @@ use wce_scene::render_scene::{Decal, EntityId, MeshInstance, Overlay, Payload, R
 use wce_tile::ted_scene::TedScene;
 use wce_tile::world_transform::{WorldTransform, world_transform};
 
-use super::index::{matrix_of, piece_copy, static_piece, vegetation_model};
+use super::index::{folder_named_pieces, matrix_of, piece_copy, static_piece, unnamed_piece, vegetation_model};
 use super::{TERRAIN, Tile, scene_key};
 
 /// The preview's entities and what they were made from.
@@ -264,7 +264,7 @@ impl Tile {
                 "VFXInstance" => get("vfx")
                     .map(|effect| {
                         let scale = get("scale").and_then(|v| v.trim().parse::<f64>().ok()).unwrap_or(1.0) / unit;
-                        Payload::VfxEmitter(VfxEmitter { effect, scale: scale as f32, mesh: None })
+                        Payload::VfxEmitter(VfxEmitter { effect, scale: scale as f32, mesh: None, started: false })
                     })
                     .into_iter()
                     .collect(),
@@ -308,7 +308,10 @@ impl Tile {
         }
 
         let Some(files) = self.files.as_deref() else { return vec![] };
-        let all = files.list(&format!("rigidmodels/buildings/{}/", key.to_lowercase()), ".rigid_model_v2");
+        let folder = format!("rigidmodels/buildings/{}/", key.to_lowercase());
+        let named = folder_named_pieces(&folder, |l| files.read(l).ok());
+        let all = files.list(&folder, ".rigid_model_v2");
+        let all = all.iter().filter(|p| !unnamed_piece(p, named.as_ref())).collect::<Vec<_>>();
         let levels = all.iter().map(|p| wce_walls::pieces::level_of(p)).max().unwrap_or(1).max(1);
         all.iter()
             .filter(|p| {

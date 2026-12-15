@@ -721,7 +721,7 @@ impl Preview {
                 let lift = ground.map_or(0.0, |h| h(v.position[0], v.position[2]));
                 let world = translation(Float3::new(v.position[0] / units, (v.position[1] + lift) / units, v.position[2] / units))
                     * rotation_y(v.rotation_y);
-                let payload = Payload::VfxEmitter(VfxEmitter { effect: v.vfx.clone(), scale: v.scale / units, mesh: None });
+                let payload = Payload::VfxEmitter(VfxEmitter { effect: v.vfx.clone(), scale: v.scale / units, mesh: None, started: false });
                 let id = e.scene.add(layer, world, payload, SourceRef { doc, item: 2 });
                 self.vfx.push((k, id));
             }

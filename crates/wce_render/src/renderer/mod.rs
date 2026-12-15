@@ -2340,6 +2340,7 @@ impl Renderer {
                             world,
                             scale: v.scale * units,
                             mesh: v.mesh.clone(),
+                            started: v.started,
                         })
                     }
 

@@ -371,7 +371,7 @@ impl VfxTool {
                 e.scene.remove(p.entity);
             }
 
-            let payload = Payload::VfxEmitter(VfxEmitter { effect: effect.clone(), scale: 1.0 / units(e), mesh: None });
+            let payload = Payload::VfxEmitter(VfxEmitter { effect: effect.clone(), scale: 1.0 / units(e), mesh: None, started: false });
             let id = e.scene.add(layer, world, payload, SourceRef { doc, item: u64::MAX });
             if let Some(en) = e.scene.find_mut(id) {
                 en.locked = true;

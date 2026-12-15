@@ -37,6 +37,15 @@ check it.
   names only the originals. A file whose name less a trailing `_<digits>`
   after `destructNN` is in its folder is skipped (`wce_tile::building_pieces::copied_piece`). The procedural walls drop them from their bases too
   (`wce_walls::building::numbered_copy_of`): warped and shipped beside their originals, the game drew every Gondor wall piece twice.
+- Never drawn either: the files of a **piece the logic file does not name** (`wce_tile::building_pieces::unnamed_piece`; a folder without
+  a logic file, or whose logic file names none, draws all its pieces). ASSUMPTION: the game builds a building's pieces from its logic
+  file. Inferred from the files, not traced in the exe: 784 of vanilla Attila's 853 building folders with a logic file name exactly the
+  pieces they have files for; the one other, `eastern_hagia`, has unnamed pieces 02 - 07 that are 1.56 m placeholders at level 1 and
+  scorch decals at level 2. The Dawnless Days has 14 such folders, and their unnamed pieces are either copies of named ones
+  (`argonath_isildur`'s piece03 / 04 have the bounds of piece02 / 01, `bunting_attached_8m`'s piece01 those of piece05) or leftovers:
+  `hd_deepingwall_centre_def`'s piece02 at level 1 has the bounds of piece01's broken level 2 (the rubble before the wall), which
+  the editor drew before the standing Deeping Wall (Helm's Deep, `middle_men_city_hornburg`). The procedural walls drop the unnamed pieces from their bases too
+  (`wce_walls::building::BuildingFiles::read_files`).
 - **ASSUMPTION**: the first frame is what a standing siege engine shows. For the ram it is exactly the bind pose (its inverse binds
   are the inverses of frame 0). Check: a deployed ram or tower in game, wheels in place.
 
@@ -238,7 +247,9 @@ instant. From level L to L + 1 the collapse is `..._destruct{L+1}_anim` (`.rigid
 - The animation runs at its frame rate to its end time (that wall: 20 fps, 10 s; its battlements' pieces 9.9 and 5 s). The editor
   interpolates between frames (translations linearly, rotations nlerp) and draws each bone's blocks as an entity (the model cache's
   `<file>#bone=K`). A step starts once its fragments' models are loaded (the tool queues them), and the standing piece hides the frame
-  after the fragments first draw, so there is no frame without either.
+  after the fragments first draw, so there is no frame without either. The fragments' models come from one decode of the collapse's
+  mesh, split by bone (the model cache's `bone_split`: the Deeping Wall's 619 bones each decoding its 5.5 MB mesh took longer than the
+  wait). A step whose fragments are not loaded within 3 s changes level at once, with its effects, as one without a collapse.
 - Skipped levels chain (0 -> 2: `destruct01_anim`, then `destruct02_anim`). A level without a collapse (most houses; the siege engines'
   weighted collapses, not drawn) changes at once, with its bursts.
 - The collapse's `.meta`: a `VOLUMETRIC_EFFECT` of dust (`destruction_vfx_area_dust_light` from intact, `_heavy` from damaged) at about
@@ -249,7 +260,18 @@ instant. From level L to L + 1 the collapse is `..._destruct{L+1}_anim` (`.rigid
 
 The editor plays, per step: the collapse's effects at their times, the new level's bursts at the step's start, and the `fire_transition`
 effects of both when the building burns. Each effect entity is removed 15 s after it started (its particles live up to 8 s after its
-short emitters).
+short emitters), whatever the entry's end time, and its emitters end at their `LifeTime` even where the effect says `InfiniteLife`
+(`VfxEmitter::started`; a removed entity's particles live out their lives).
+
+**An entry's end time is not a stop time** (fn 0x104b2a80, the walker of a piece's `.meta` entries): an entry starts once the
+clock passes its start (+0xc), and the end (+0x10) is read only to start an entry whose start and end are both 0 at once. An entry
+whose string flag is not `"true"` is started through its template (vtable +0xc) with no handle kept, so nothing on this path stops it.
+**ASSUMPTION**: such an effect ends as the effects other effects start do (their emitters stop at their `LifeTime`; RenderDoc,
+docs/re/particles.md), and an emitter longer than the 15 s is cut there; not traced. The Dawnless Days' Deeping Wall
+(`hd_deepingwall_centre_def_piece01_destruct01_anim.meta`) shows why it matters: 14 `EFFECT` entries, three ending at 100000 s
+(`impact_vfx_fire_explosion_huge` and `destruction_vfx_medium_stone_explosion` reference infinite fire loops), plus smoke loops and
+campaign storm clouds and dust. Kept for 15 s + (end - start) with infinite emitters, they burned for good and far denser than in game,
+where they end; one, `library_vfx_campaign_dest_area`, is in no pack.
 
 ### What the engine was found to do (empire.retail.dll)
 
