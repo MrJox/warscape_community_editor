@@ -780,7 +780,7 @@ impl PropModels {
             }
 
             (world.m[0][3], world.m[1][3], world.m[2][3]) = (fx_x as f32, (w[1] / tf.unit) as f32, fx_z as f32);
-            let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale * k, mesh: None };
+            let vfx = VfxEmitter { effect: fx.effect.clone(), scale: fx.scale * k, mesh: None, started: false };
             let dist = (w[0] - tx).hypot(w[2] - tz);
             if dist < near {
                 near = dist;

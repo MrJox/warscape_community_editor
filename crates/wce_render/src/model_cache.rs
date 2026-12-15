@@ -10,9 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, RwLock};
 
 use rayon::prelude::*;
-use rpfm_lib::files::rigidmodel::RigidModel;
 use rpfm_lib::files::rigidmodel::materials::{MaterialType, TextureType};
 use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
+use rpfm_lib::files::rigidmodel::{MeshBlock, RigidModel};
 use wce_d3d11::*;
 use wce_foundation::jobs::{Handle, JobPool, io_pool};
 use wce_foundation::log::{self, LogLevel};
@@ -675,6 +675,25 @@ struct ModelInner {
     /// The caches using these models (`ModelCache::new` and every `sharing`); the queued loads are cancelled with the last one. The loads
     /// themselves hold the `Arc` too, so its count does not tell.
     owners: AtomicUsize,
+
+    /// The last collapse meshes split by bone (`bone_split`), oldest first.
+    bone_splits: Mutex<std::collections::VecDeque<(String, BoneSplitCell)>>,
+}
+
+/// A collapse mesh split by bone, made by the first load that asks (the others wait for it).
+type BoneSplitCell = Arc<OnceLock<Result<Arc<BoneSplit>, String>>>;
+
+/// How many split collapse meshes are kept: a collapse's bones load together, and the next step's meanwhile.
+const BONE_SPLITS_KEPT: usize = 4;
+
+/// A building collapse's mesh split by bone, decoded once for all its bones' models (`<file>#bone=K`): The Dawnless Days' Deeping Wall
+/// has 619 bones in a 5.5 MB mesh, and decoding the whole file for each bone took far longer than the collapse waits for its fragments.
+struct BoneSplit {
+    /// The model with no blocks.
+    empty: RigidModel,
+
+    /// Per bone (the material's `i_matrix_index`), per LOD, its blocks.
+    blocks: HashMap<i32, Vec<Vec<MeshBlock>>>,
 }
 
 // SAFETY: the texture cache only holds free-threaded GPU objects behind locks.
@@ -999,6 +1018,45 @@ fn model_top(model: &RigidModel) -> Option<ModelTop> {
 }
 
 impl ModelInner {
+    /// A collapse mesh split by bone, decoded once: the last `BONE_SPLITS_KEPT` are kept, and loads of the same file wait for one decode.
+    fn bone_split(&self, file: &str) -> Result<Arc<BoneSplit>, String> {
+        let cell = {
+            let mut kept = self.bone_splits.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some((_, c)) = kept.iter().find(|(f, _)| f == file) {
+                c.clone()
+            } else {
+                let c = BoneSplitCell::default();
+                kept.push_back((file.to_owned(), c.clone()));
+                if kept.len() > BONE_SPLITS_KEPT {
+                    kept.pop_front();
+                }
+                c
+            }
+        };
+
+        cell.get_or_init(|| {
+            let bytes = {
+                wce_prof!("model.read");
+                (self.read)(file)?
+            };
+            let mut empty = {
+                wce_prof!("model.parse");
+                wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
+            };
+            let lods = empty.lods().len();
+            let mut blocks = HashMap::<i32, Vec<Vec<MeshBlock>>>::new();
+            for (l, lod) in empty.lods_mut().iter_mut().enumerate() {
+                for block in std::mem::take(lod.mesh_blocks_mut()) {
+                    let per = blocks.entry(*block.material().i_matrix_index()).or_insert_with(|| vec![vec![]; lods]);
+                    per[l].push(block);
+                }
+            }
+
+            Ok(Arc::new(BoneSplit { empty, blocks }))
+        })
+        .clone()
+    }
+
     /// Builds a model on any thread; `None` when it has no drawable standard meshes at LOD 0.
     fn build(&self, path: &str) -> Result<Option<GpuModel>, String> {
         wce_prof!("model.build");
@@ -1027,23 +1085,29 @@ impl ModelInner {
             None => (path, None),
         };
 
-        let bytes = {
-            wce_prof!("model.read");
-            (self.read)(file)?
-        };
-
-        let mut model = {
+        // One bone's blocks are drawn as stored, in the bone's frame (its collapse's mesh decoded once for all its bones).
+        let mut model = if let Some(bone) = bone {
+            let split = self.bone_split(file)?;
+            let mut model = split.empty.clone();
+            if let Some(per) = split.blocks.get(&bone) {
+                for (lod, blocks) in model.lods_mut().iter_mut().zip(per) {
+                    lod.mesh_blocks_mut().extend(blocks.iter().cloned());
+                }
+            }
+            model
+        } else {
+            let bytes = {
+                wce_prof!("model.read");
+                (self.read)(file)?
+            };
             wce_prof!("model.parse");
             wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
         };
 
-        // A mesh that only exists as an animation (anim_pose.rs) is drawn in its first frame; one bone's blocks are drawn as stored, in the
-        // bone's frame.
-        if let Some(bone) = bone {
-            for lod in model.lods_mut() {
-                lod.mesh_blocks_mut().retain(|b| *b.material().i_matrix_index() == bone);
-            }
-        } else if let Some(stem) = path.strip_suffix(".rigid_model_v2").filter(|s| s.ends_with("_anim") && !skinned) {
+        // A mesh that only exists as an animation (anim_pose.rs) is drawn in its first frame.
+        if bone.is_none()
+            && let Some(stem) = path.strip_suffix(".rigid_model_v2").filter(|s| s.ends_with("_anim") && !skinned)
+        {
             pose_first_frame(&mut model, stem, &self.read);
         }
 
@@ -1488,6 +1552,7 @@ impl ModelCache {
                 revision: AtomicU64::new(1),
                 errors: Mutex::new(vec![]),
                 owners: AtomicUsize::new(1),
+                bone_splits: Mutex::new(std::collections::VecDeque::new()),
             }),
             terrain: BTreeMap::new(),
             terrain_by_source: HashMap::new(),

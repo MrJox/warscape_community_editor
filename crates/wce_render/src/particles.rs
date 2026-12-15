@@ -258,6 +258,20 @@ pub struct WorldEffect {
 
     /// The triangles (effect frame, metres) its mesh emitters spawn on (render_scene::VfxEmitter::mesh).
     pub mesh: Option<EmitMesh>,
+
+    /// Started by an event (render_scene::VfxEmitter::started): its emitters end at their LifeTime, as a child's do.
+    pub started: bool,
+}
+
+/// What a started effect's definition is cached under, beside the placed one of the same name (its emitters are finite). No effect
+/// name has a `*`.
+const STARTED_PREFIX: &str = "*started*";
+
+impl WorldEffect {
+    /// The name its definition is cached under (`world_names`): a started effect's is its own, its emitters being finite.
+    fn cache_name(&self) -> std::borrow::Cow<'_, str> {
+        if self.started { format!("{STARTED_PREFIX}{}", self.effect).into() } else { self.effect.as_str().into() }
+    }
 }
 
 /// One emitter of a placed effect: an emitter instance after the weather's.
@@ -1145,7 +1159,8 @@ impl ParticleSystem {
                 let name = self.world_effects[i].name.clone();
                 let mut effect = load_effect_with(&*self.reader, &name, &mut self.world_libs);
                 // As in `load_world_effects`: a started effect's emitters end at their LifeTime.
-                if self.child_names.contains(&name) {
+                let started = self.world_names.iter().any(|(k, &v)| v == i && k.starts_with(STARTED_PREFIX));
+                if started || self.child_names.contains(&name) {
                     for em in &mut effect.emitters {
                         em.infinite_life = false;
                     }
@@ -1180,7 +1195,7 @@ impl ParticleSystem {
     fn load_world_effects(&mut self, effects: &[WorldEffect]) {
         // Definitions no placed effect uses any more are unloaded (a map context's tiles, taken off): every frame's work and the
         // constants rows scale with the loaded ones. The instances, lights and debris of the kept ones follow their new indices.
-        let used = effects.iter().map(|fx| fx.effect.as_str()).collect::<std::collections::BTreeSet<_>>();
+        let used = effects.iter().map(WorldEffect::cache_name).collect::<std::collections::BTreeSet<_>>();
         let mut loaded_new = false;
         if self.world_names.keys().any(|name| !used.contains(name.as_str())) {
             let mut remap = vec![usize::MAX; self.world_effects.len()];
@@ -1229,11 +1244,14 @@ impl ParticleSystem {
         }
 
         for fx in effects {
-            if !self.world_names.contains_key(&fx.effect) {
+            let cached = fx.cache_name();
+            if !self.world_names.contains_key(cached.as_ref()) {
                 let mut effect = load_effect_with(&*self.reader, &fx.effect, &mut self.world_libs);
                 // A started effect's emitters end at their LifeTime (RenderDoc, camp_attila: the cloud children's emitters stopped
-                // after 1.5 - 2 s, their particles thinning, their instances still there 33 s on).
-                if self.child_names.contains(&fx.effect) {
+                // after 1.5 - 2 s, their particles thinning, their instances still there 33 s on). So do a building's collapse effects
+                // (`started`). ASSUMPTION: the engine starts a `.meta` entry untracked (fn 0x104b2a80) and it ends as a child does; seen
+                // to end in game, not traced.
+                if fx.started || self.child_names.contains(&fx.effect) {
                     for em in &mut effect.emitters {
                         em.infinite_life = false;
                     }
@@ -1243,7 +1261,7 @@ impl ParticleSystem {
                     self.error(format!("{}: {note}", fx.effect));
                 }
 
-                self.world_names.insert(fx.effect.clone(), self.world_effects.len());
+                self.world_names.insert(cached.into_owned(), self.world_effects.len());
                 self.world_effects.push(effect);
                 loaded_new = true;
             }
@@ -1279,7 +1297,7 @@ impl ParticleSystem {
         let clock = self.clock;
         let mut world = Vec::new();
         for fx in effects {
-            let e = self.world_names[&fx.effect];
+            let e = self.world_names[fx.cache_name().as_ref()];
             let (rot, quat) = rotation_of(&fx.world);
             let origin = Float3::new(fx.world.m[0][3], fx.world.m[1][3], fx.world.m[2][3]);
             for (k, em) in self.world_effects[e].emitters.iter().enumerate() {
@@ -1350,7 +1368,7 @@ impl ParticleSystem {
         // The effects' lights (their rigid point light models, read once).
         let old_lights = std::mem::take(&mut self.world_lights).into_iter().map(|l| ((l.key, l.light), l)).collect::<BTreeMap<_, _>>();
         for fx in effects {
-            let e = self.world_names[&fx.effect];
+            let e = self.world_names[fx.cache_name().as_ref()];
             let (rot, _) = rotation_of(&fx.world);
             let origin = Float3::new(fx.world.m[0][3], fx.world.m[1][3], fx.world.m[2][3]);
             for (k, light) in self.world_effects[e].lights.iter().enumerate() {
@@ -1386,7 +1404,7 @@ impl ParticleSystem {
         // The effects' debris emitters (their rigids carry on while the effect stays).
         let mut old_rigids = std::mem::take(&mut self.world_rigids).into_iter().map(|r| ((r.key, r.rigid), r)).collect::<BTreeMap<_, _>>();
         for fx in effects {
-            let e = self.world_names[&fx.effect];
+            let e = self.world_names[fx.cache_name().as_ref()];
             let (rot, _) = rotation_of(&fx.world);
             let origin = Float3::new(fx.world.m[0][3], fx.world.m[1][3], fx.world.m[2][3]);
             for (k, rigid) in self.world_effects[e].rigids.iter().enumerate() {
@@ -1592,7 +1610,7 @@ impl ParticleSystem {
         // The children whose emitters and particles have ended (their emitters' latest StartTime + LifeTime + bias, plus the longest
         // particle life and bias).
         let ended = |fx: &WorldEffect, born: f32| {
-            let Some(&e) = self.world_names.get(&fx.effect) else { return false };
+            let Some(&e) = self.world_names.get(fx.cache_name().as_ref()) else { return false };
             let life = self.world_effects[e]
                 .emitters
                 .iter()
@@ -1623,7 +1641,7 @@ impl ParticleSystem {
                 (world.m[0][3], world.m[1][3], world.m[2][3]) = (at.x, at.y, at.z);
                 self.child_names.insert(effect.clone());
                 let key = (1 << 63) | self.child_seq;
-                self.children.push((WorldEffect { key, effect, world, scale: 1.0, mesh: None }, clock));
+                self.children.push((WorldEffect { key, effect, world, scale: 1.0, mesh: None, started: false }, clock));
             }
 
             self.apply_world_effects();

@@ -327,7 +327,7 @@ impl TileDocument {
         // The roads' pieces and bridges as they are now, not as a job left them.
         self.tile_mut().finish_road_jobs();
         let files = self.tile().files.as_deref();
-        let models_in = |folder: &str| files.map_or_else(Vec::new, |f| f.list(folder, ".rigid_model_v2"));
+        let models_in = |folder: &str| files.map_or_else(Vec::new, |f| wce_walls::building::piece_models(f, folder));
         let (text, report) = wce_tile::export_as_prop::apply(
             self.tile().tscene().save(),
             files.is_some().then_some(&models_in as wce_tile::export_as_prop::ModelsIn),
