@@ -2,6 +2,7 @@
 
 mod commands;
 mod document;
+mod files_panel;
 pub mod settings;
 mod tool;
 
