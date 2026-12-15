@@ -31,6 +31,10 @@ Games: the converter has the layout logic of every version etwng reads (Empire t
 `UI` in the tool switcher (Ctrl+6 in the default build, where Weather, VFX, Prefab, Tile and Terrain come first; Ctrl+4 in a release
 build). The tool has no 3D viewport. Panels:
 
+* **UI Files**: the files of the packs the tool opens (layouts, `.cml`, `.fc` under `ui/`), all of them or one folder (the combo), filtered by
+  the words of the search box. A double-click opens one, in place of the open layout (asking first when it has unsaved changes). The open
+  layout is highlighted and scrolled into view; `(project)` marks a layout saved in the project (that copy opens), `(mod)` one a mod pack
+  wins; the tooltip lists the packs that have it.
 * **UI Canvas**: the layout drawn from its default states: pictures from the game's packs (mod packs over vanilla; a picture that is not found is a
   magenta outline), text with the editor's font. Click selects the topmost component under the cursor, drag moves, the eight handles resize, the
   wheel zooms, middle mouse or Space+drag pans, arrows nudge (Shift: 10), Delete deletes, Ctrl+D duplicates. Outlines / Pictures / Text toggles.

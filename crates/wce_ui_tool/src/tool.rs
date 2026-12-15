@@ -27,6 +27,7 @@ use wce_ui_model::skins::{self, Skin};
 use wce_ui_model::{Entry, EntryKind, UiModel};
 
 use crate::document::{Source, UiDocument, index_of, item_of};
+use crate::files_panel::FilesPanel;
 
 #[derive(Clone, Copy, Debug)]
 struct View {
@@ -116,6 +117,7 @@ pub struct UiTool {
     rel_list: Option<(String, Vec<Relation>)>,
     rel_models: HashMap<String, Option<Rc<UiModel>>>,
     rel_layers: Option<(String, Rc<Layers>)>,
+    files: FilesPanel,
 }
 
 /// Reference layers: drawn behind the layout (parents) and over it (children).
@@ -628,6 +630,20 @@ Only the preview: the file is not changed.");
     }
 
     /// The panel that lists related layouts and lets each be switched off.
+    /// The UI Files panel; a double-click opens the file in this tool (replacing the open layout, asking first when it has changes).
+    fn files_panel(&mut self, e: &mut Editor) {
+        let open_doc = active_doc(e).and_then(|id| ui_doc_ref(e, id)).map(|d| d.source.vfs_path.clone());
+        let mut files = std::mem::take(&mut self.files);
+        let picked = files.draw(e, open_doc.as_deref().filter(|p| !p.is_empty()));
+        self.files = files;
+        if let Some(p) = picked {
+            match e.open_path_from(self, &p, true, true) {
+                Ok(msg) => e.status(&msg, false),
+                Err(msg) => e.status(&msg, true),
+            }
+        }
+    }
+
     fn related_panel(&mut self, e: &mut Editor) {
         gui::set_next_window_size(v2(420.0, 260.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Related", None, 0) {
@@ -2392,8 +2408,10 @@ impl Tool for UiTool {
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.28);
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.30);
         gui::dock_builder_dock_window("UI Canvas", center);
-        gui::dock_builder_dock_window("Assets", left);
-        gui::dock_builder_dock_window("UI Layers", left);
+        let (left_bottom, left_top) = gui::dock_builder_split(left, gui::DIR_DOWN, 0.55);
+        gui::dock_builder_dock_window("Assets", left_top);
+        gui::dock_builder_dock_window("UI Files", left_top);
+        gui::dock_builder_dock_window("UI Layers", left_bottom);
         gui::dock_builder_dock_window("UI Fields", right);
         gui::dock_builder_dock_window("UI Related", right);
         gui::dock_builder_dock_window("Inspector", right);
@@ -2405,6 +2423,7 @@ impl Tool for UiTool {
     fn draw_panels(&mut self, e: &mut Editor) {
         e.input_origin = Some(v2(0.0, 0.0));
         self.watch_tick(e);
+        self.files_panel(e);
         self.canvas(e);
         self.xml_pane(e);
         self.layers_panel(e);
