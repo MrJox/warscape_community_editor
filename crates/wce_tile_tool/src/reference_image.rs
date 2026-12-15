@@ -12,8 +12,8 @@
 use std::path::{Path, PathBuf};
 
 use wce_editor::editor::Editor;
+use wce_editor::file_dialogs;
 use wce_editor::images::read_png_rgba8;
-use wce_editor::steam_detect::file_dialog;
 use wce_editor::{gui, icons};
 use wce_editor_core::document::Document;
 use wce_formats::png_file::PngFile;
@@ -246,7 +246,12 @@ impl ReferenceUi {
         let mut pick = None;
         if styled::icon_button(icons::FOLDER_OPEN, "tileref_load", "Choose a PNG file to show.") {
             let start = Path::new(&self.s.path).parent().map(Path::to_path_buf).unwrap_or_default();
-            pick = file_dialog(false, &start, &[("PNG".to_owned(), "*.png".to_owned())]);
+            file_dialogs::ask_file("tile.reference_image", false, &start, &[("PNG".to_owned(), "*.png".to_owned())]);
+        }
+
+        // The PNG chosen (the dialog answers in a later frame).
+        if let Some(p) = file_dialogs::answer("tile.reference_image") {
+            pick = Some(p);
         }
 
         if enter && !self.s.path.trim().is_empty() {

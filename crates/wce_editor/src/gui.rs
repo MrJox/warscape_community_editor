@@ -871,6 +871,11 @@ pub fn window_draw_list() -> DrawList {
     DrawList(call!(sys::igGetWindowDrawList()))
 }
 
+/// The main viewport's foreground list: drawn over every window and popup.
+pub fn foreground_draw_list() -> DrawList {
+    DrawList(call!(sys::igGetForegroundDrawList_ViewportPtr(std::ptr::null_mut())))
+}
+
 impl DrawList {
     /// The stroke is centred on the outline (the markers' radii are their stroke's middle); Dear ImGui strokes closed shapes inside.
     pub fn ellipse(&self, c: Vec2, radius: Vec2, col: u32, segments: i32, thickness: f32) {

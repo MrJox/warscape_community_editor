@@ -18,6 +18,7 @@ use wce_editor::editor::Editor;
 use wce_editor::gui;
 use wce_vfs::files::Files;
 
+use crate::tool::CinematicTool;
 use crate::viewer::MovieViewer;
 
 /// What a worker made: the pack it wrote, or why it could not.
@@ -195,18 +196,21 @@ impl MovieTools {
             ("Movie from PNG sequence...", false, false),
         ] {
             if gui::menu_item(label, None, false, files.is_some() && !self.busy() && (!video || ffmpeg)) {
-                let source = if video {
+                let Some(files) = files.clone() else { continue };
+                let library = library.clone();
+                // The source, then the pack, each when its dialog answers; then the import.
+                let then = move |e: &mut Editor, source: PathBuf| {
+                    let filters = [("Mod pack".to_owned(), "*.pack".to_owned())];
+                    e.pick_export_file("cinematic_import_pack", "wce_movie.pack", &filters, move |e, path| {
+                        e.with_tool::<CinematicTool, _>(|t, e| t.movie_tools.import(e, files, library, source, event, path));
+                    });
+                };
+                if video {
                     let filters =
                         [("Videos".to_owned(), "*.mp4 *.mov *.mkv *.avi *.webm".to_owned()), ("All files".to_owned(), "*.*".to_owned())];
-                    wce_vfs::steam_detect::file_dialog(false, Path::new(""), &filters)
+                    e.file_dialog(false, Path::new(""), &filters, then);
                 } else {
-                    wce_vfs::steam_detect::pick_folder_at("A folder of PNG pictures", Path::new(""))
-                };
-                let filters = [("Mod pack".to_owned(), "*.pack".to_owned())];
-                if let (Some(source), Some(files)) = (source, files.clone())
-                    && let Some(path) = e.pick_export_file("cinematic_import_pack", "wce_movie.pack", &filters)
-                {
-                    self.import(e, files, library.clone(), source, event, path);
+                    e.pick_folder("A folder of PNG pictures", Path::new(""), then);
                 }
             }
             if gui::is_item_hovered() {

@@ -7,11 +7,14 @@
 use std::path::{Path, PathBuf};
 
 use wce_editor::editor::Editor;
+use wce_editor::file_dialogs::{answer, ask_file};
 use wce_editor::images::read_png_rgba8;
-use wce_editor::steam_detect::file_dialog;
 use wce_editor::{gui, icons, styled, theme};
 
 const KEY: &str = "weather_reference";
+
+/// The key of Load…'s file dialog (`wce_editor::file_dialogs::ask_file`).
+const DLG_LOAD: &str = "weather_reference.load";
 
 /// How the screenshot is shown.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -194,7 +197,12 @@ impl Reference {
         let mut pick_file = None;
         if styled::wide_button(&load, load_w, true, "Picks the screenshot.") {
             let start = Path::new(&self.path).parent().map(Path::to_path_buf).unwrap_or_default();
-            pick_file = file_dialog(false, &start, &[("PNG".to_owned(), "*.png".to_owned())]);
+            ask_file(DLG_LOAD, false, &start, &[("PNG".to_owned(), "*.png".to_owned())]);
+        }
+
+        // The dialog answers in a later frame (`wce_editor::file_dialogs`).
+        if let Some(p) = answer(DLG_LOAD) {
+            pick_file = Some(p);
         }
 
         if enter && !self.path.trim().is_empty() {

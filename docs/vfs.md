@@ -12,7 +12,7 @@ rpfm_lib, lazily (a pack's file data stays on disk until a file is read). There 
 | `Files` | `wce_vfs::files` | what the tools read through, from any thread: `read`, `exists`, `list`, `game`, `mount_id` (another mount has another id, for caches of what was found). `Vfs` implements it; `FolderFiles` reads an extracted copy of the packs (tools and comparisons). |
 | generated files | `wce_vfs::generated` | files made in memory and read before the packs and folders by every `Files` here (the procedural walls' preview pieces), process-wide. |
 | `mod_pack` | `wce_vfs::mod_pack` | writing files into a mod pack of a game (`write_file`, `write_files`, `write_new`). |
-| `steam_detect` | `wce_vfs::steam_detect` | first-run helpers: the game found through Steam's libraries; the file and folder dialogs (zenity or kdialog on Linux, PowerShell on Windows). |
+| `steam_detect` | `wce_vfs::steam_detect` | first-run helpers: the game found through Steam's libraries; where a file dialog starts (`dialog_start`; the dialogs are `wce_editor::file_dialogs`). |
 
 ## What the editor mounts
 

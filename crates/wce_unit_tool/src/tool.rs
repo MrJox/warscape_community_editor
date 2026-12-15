@@ -2468,15 +2468,17 @@ impl Tool for UnitTool {
             let files = project_files(&e.loose_dir());
             if files.is_empty() {
                 e.status("the project has no definitions or DB rows of the Unit tool to export", true);
-            } else if let Some(path) = e.pick_export_file(
-                "unit_pack",
-                "wce_units.pack",
-                &[("Mod pack".to_owned(), "*.pack".to_owned()), ("All files".to_owned(), "*.*".to_owned())],
-            ) {
-                match export_pack(e, &path) {
-                    Ok(n) => e.status(&format!("wrote {n} files into {}", path.display()), false),
-                    Err(error) => e.status(&error, true),
-                }
+            } else {
+                // The dialog answers in a later frame (`wce_editor::file_dialogs`).
+                e.pick_export_file(
+                    "unit_pack",
+                    "wce_units.pack",
+                    &[("Mod pack".to_owned(), "*.pack".to_owned()), ("All files".to_owned(), "*.*".to_owned())],
+                    |e, path| match export_pack(e, &path) {
+                        Ok(n) => e.status(&format!("wrote {n} files into {}", path.display()), false),
+                        Err(error) => e.status(&error, true),
+                    },
+                );
             }
         }
 

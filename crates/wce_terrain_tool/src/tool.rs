@@ -2214,11 +2214,13 @@ impl TerrainTool {
 
     /// File > Export > Built files: asks for the folder, then starts the export.
     fn export_asked(&mut self, e: &mut Editor) {
-        let Some(out) = e.pick_export_folder(EXPORT_KEY, "Folder for the map's built files (loose, and a mod pack)") else { return };
-        match self.start_export(e, out) {
-            Ok(m) => e.status(&m, false),
-            Err(err) => e.status(&err, true),
-        }
+        // The picker answers in a later frame (`wce_editor::file_dialogs`).
+        e.pick_export_folder(EXPORT_KEY, "Folder for the map's built files (loose, and a mod pack)", |e, out| {
+            e.with_tool::<TerrainTool, _>(|t, e| match t.start_export(e, out) {
+                Ok(m) => e.status(&m, false),
+                Err(err) => e.status(&err, true),
+            });
+        });
     }
 
     fn draw_export(&mut self, e: &mut Editor) {

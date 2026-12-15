@@ -73,7 +73,7 @@ pub struct CinematicTool {
     movie_job: Option<MovieJob>,
     speeds_loading: Option<Receiver<wce_cinematic::eval::SpeedTable>>,
     logic: LogicUi,
-    movie_tools: MovieTools,
+    pub(crate) movie_tools: MovieTools,
     scene_audio: SceneAudio,
     lists_loading: Option<Receiver<crate::pickers::GameLists>>,
     /// The sound events are in the lists.
@@ -560,7 +560,7 @@ impl CinematicTool {
         }
     }
 
-    /// File > Export > Render video's window; Render starts the job on the file picked.
+    /// File > Export > Render video's window; Render starts the job on the file picked (`render_video`).
     fn video_window(&mut self, e: &mut Editor) {
         if self.video.options.is_none() {
             return;
@@ -569,7 +569,12 @@ impl CinematicTool {
             self.video.options = None;
             return;
         };
-        let Some((path, o)) = self.video.window(e, &p) else { return };
+        self.video.window(e, &p);
+    }
+
+    /// Render video's file picked: the job starts on it with the window's choices.
+    pub(crate) fn render_video(&mut self, e: &mut Editor, path: std::path::PathBuf, o: crate::video_export::Options) {
+        let Some(p) = scene_doc(e).map(|d| d.project().clone()) else { return };
         let out = o.out().clone();
         let mut q = p;
         if let Some(c) = q.clip_mut(o.clip) {
@@ -879,11 +884,17 @@ impl CinematicTool {
         let busy = self.movie_tools.busy();
         gui::begin_disabled(busy);
         let filters = [("Mod pack".to_owned(), "*.pack".to_owned())];
+        // The open movie's (the dialogs take no input behind them) when the dialog answers.
         if gui::button("Subtitles pack...")
             && let Some(files) = self.files.clone()
-            && let Some(path) = e.pick_export_file("cinematic_subtitles_pack", &format!("{}_subtitles.pack", v.entry.name), &filters)
         {
-            self.movie_tools.export_subtitles(e, v, files, path);
+            e.pick_export_file("cinematic_subtitles_pack", &format!("{}_subtitles.pack", v.entry.name), &filters, move |e, path| {
+                e.with_tool::<CinematicTool, _>(|t, e| {
+                    if let Some(v) = t.viewer.as_ref() {
+                        t.movie_tools.export_subtitles(e, v, files, path);
+                    }
+                });
+            });
         }
         if gui::is_item_hovered() {
             gui::set_tooltip("These subtitles (the language shown) as a mod pack: subtitle_timings rows and the loc");
@@ -892,12 +903,18 @@ impl CinematicTool {
         if gui::button("Replace sound...")
             && let Some(files) = self.files.clone()
         {
+            // The sound file, then the pack, each when its dialog answers.
             let sound_filters = [("Sound files".to_owned(), "*.wav *.ogg".to_owned()), ("All files".to_owned(), "*.*".to_owned())];
-            if let Some(sound) = wce_vfs::steam_detect::file_dialog(false, std::path::Path::new(""), &sound_filters)
-                && let Some(path) = e.pick_export_file("cinematic_sound_pack", &format!("{}_sound.pack", v.entry.name), &filters)
-            {
-                self.movie_tools.replace_sound(e, v, files, self.library.clone(), sound, path);
-            }
+            let (pack, library) = (format!("{}_sound.pack", v.entry.name), self.library.clone());
+            e.file_dialog(false, std::path::Path::new(""), &sound_filters, move |e, sound| {
+                e.pick_export_file("cinematic_sound_pack", &pack, &filters, move |e, path| {
+                    e.with_tool::<CinematicTool, _>(|t, e| {
+                        if let Some(v) = t.viewer.as_ref() {
+                            t.movie_tools.replace_sound(e, v, files, library, sound, path);
+                        }
+                    });
+                });
+            });
         }
         if gui::is_item_hovered() {
             gui::set_tooltip("Every version of Play_Movie_ plays a sound file of yours, as a mod pack");
@@ -1215,9 +1232,9 @@ impl Tool for CinematicTool {
         }
         if gui::menu_item("Open scene file...", None, false, true) {
             let filters = [("Cinematic scene".to_owned(), "project.json".to_owned())];
-            if let Some(path) = wce_editor::steam_detect::file_dialog(false, &Self::scenes_dir(e).join("project.json"), &filters) {
-                self.pending.push(Pending::SceneOpen(path.display().to_string()));
-            }
+            e.file_dialog(false, &Self::scenes_dir(e).join("project.json"), &filters, |e, path| {
+                e.with_tool::<CinematicTool, _>(|t, _| t.pending.push(Pending::SceneOpen(path.display().to_string())));
+            });
         }
         if gui::is_item_hovered() {
             gui::set_tooltip("A scene's project.json anywhere (one of the repository's samples, a scene someone sent)");
@@ -1320,12 +1337,12 @@ impl Tool for CinematicTool {
         if gui::menu_item("Historical battle pack...", None, false, has) {
             let key = scene_doc(e).map(|d| sanitize_key(&d.project().battle.key)).unwrap_or_default();
             let filters = [("Mod pack".to_owned(), "*.pack".to_owned())];
-            if let Some(path) = e.pick_export_file("cinematic_battle_pack", &format!("{key}.pack"), &filters) {
-                match self.export_battle(e, &path) {
+            e.pick_export_file("cinematic_battle_pack", &format!("{key}.pack"), &filters, |e, path| {
+                e.with_tool::<CinematicTool, _>(|t, e| match t.export_battle(e, &path) {
                     Ok(msg) => e.status(&msg, false),
                     Err(err) => e.status(&format!("Cinematic: {err}"), true),
-                }
-            }
+                });
+            });
         }
         if gui::is_item_hovered() {
             gui::set_tooltip("The battle XML, Lua, menu rows, subtitles and loc as one mod pack");

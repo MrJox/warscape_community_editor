@@ -549,10 +549,16 @@ impl AudioTool {
         }
     }
 
-    /// Asks for a sound file and encodes it on a worker.
+    /// Asks for a sound file and encodes it on a worker (`import_from` once the dialog answers).
     fn import(&mut self, e: &mut Editor, target: ImportTarget) {
         let filters = [("Sound files".to_owned(), "*.wav *.ogg *.wem".to_owned()), ("All files".to_owned(), "*.*".to_owned())];
-        let Some(path) = wce_vfs::steam_detect::file_dialog(false, std::path::Path::new(""), &filters) else { return };
+        e.file_dialog(false, Path::new(""), &filters, move |e, path| {
+            e.with_tool::<AudioTool, _>(|t, e| t.import_from(e, path, target));
+        });
+    }
+
+    /// Encodes the sound file `path` on a worker, for `target`.
+    fn import_from(&mut self, e: &mut Editor, path: PathBuf, target: ImportTarget) {
         let quality = self.quality.unwrap_or(DEFAULT_QUALITY);
         let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let (tx, rx) = channel();
@@ -666,10 +672,13 @@ impl AudioTool {
                 Some(p) if p.is_dir() => p.join(format!("{}.{ext}", file_name(&sounds[0].0))),
                 Some(p) => p,
                 None => {
+                    // Exported again with the file once the dialog answers.
                     let filters = [(format.label().to_owned(), format!("*.{ext}"))];
                     let initial = format!("{}.{ext}", file_name(&sounds[0].0));
-                    let Some(p) = wce_vfs::steam_detect::file_dialog(true, Path::new(&initial), &filters) else { return };
-                    p
+                    e.file_dialog(true, Path::new(&initial), &filters, move |e, p| {
+                        e.with_tool::<AudioTool, _>(|t, e| t.export(e, source, format, Some(p)));
+                    });
+                    return;
                 }
             };
             (path.clone(), vec![path])
@@ -677,9 +686,12 @@ impl AudioTool {
             let dir = match to {
                 Some(p) => p,
                 None => {
+                    // Exported again into the folder once the picker answers.
                     let title = format!("Export {} sounds of {what} ({})", sounds.len(), format.label());
-                    let Some(p) = wce_vfs::steam_detect::pick_folder(&title) else { return };
-                    p
+                    e.pick_folder(&title, Path::new(""), move |e, p| {
+                        e.with_tool::<AudioTool, _>(|t, e| t.export(e, source, format, Some(p)));
+                    });
+                    return;
                 }
             };
             let mut taken = HashSet::new();

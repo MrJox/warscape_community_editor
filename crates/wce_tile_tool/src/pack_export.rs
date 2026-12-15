@@ -27,7 +27,7 @@ use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use rpfm_lib::schema::Schema;
 use serde::{Deserialize, Serialize};
 use wce_editor::editor::Editor;
-use wce_editor::steam_detect::file_dialog;
+use wce_editor::file_dialogs;
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
 use wce_foundation::{activity, log};
@@ -460,9 +460,12 @@ impl TileTool {
         }
 
         gui::same_line();
-        if gui::button(&browse_label)
-            && let Some(p) = file_dialog(true, Path::new(&d.values.pack), &[("Mod pack".to_owned(), "*.pack".to_owned())])
-        {
+        if gui::button(&browse_label) {
+            file_dialogs::ask_file("pack_export.pack", true, Path::new(&d.values.pack), &[("Mod pack".to_owned(), "*.pack".to_owned())]);
+        }
+
+        // The pack chosen (the dialog answers in a later frame).
+        if let Some(p) = file_dialogs::answer("pack_export.pack") {
             d.values.pack = p.display().to_string();
         }
 

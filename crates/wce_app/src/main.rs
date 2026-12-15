@@ -350,10 +350,27 @@ fn handle_event(
     platform: &mut Sdl3Platform,
     state: &mut WindowEvents,
 ) -> bool {
-    platform.process_event(imgui, e, !editor.scripted_input());
+    // SAFETY: reading the event's type, valid for every event.
+    let ty = unsafe { SDL_EventType(e.r#type) };
+
+    // While a file dialog is open (wce_editor::file_dialogs) the editor takes no input: presses, motion, wheel and typing are dropped.
+    // Releases pass, so that a key or button held when the dialog opened is not left down.
+    let blocked = editor.file_dialog_open()
+        && [
+            SDL_EVENT_MOUSE_MOTION,
+            SDL_EVENT_MOUSE_WHEEL,
+            SDL_EVENT_MOUSE_BUTTON_DOWN,
+            SDL_EVENT_KEY_DOWN,
+            SDL_EVENT_TEXT_INPUT,
+            SDL_EVENT_TEXT_EDITING,
+        ]
+        .contains(&ty);
+    if !blocked {
+        platform.process_event(imgui, e, !editor.scripted_input());
+    }
+
     // SAFETY: the event type selects the union member read.
     unsafe {
-        let ty = SDL_EventType(e.r#type);
         if ty == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED {
             if e.window.data1 > 0 && e.window.data2 > 0 {
                 state.resize = Some((e.window.data1 as u32, e.window.data2 as u32));

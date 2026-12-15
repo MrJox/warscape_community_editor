@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 
 use wce_editor::editor::Editor;
-use wce_editor::steam_detect::file_dialog;
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
 use wce_foundation::log;
@@ -138,19 +137,24 @@ impl TileTool {
         self.write_share(e, &share, key, out)
     }
 
-    /// Writes a share into `out` or a zip the user picks (`name`.zip to start with), and says what it left out.
+    /// Writes a share into `out`, and says what it left out. Without `out`, the user picks a zip (`name`.zip to start with): the dialog
+    /// answers in a later frame, which writes it then and says how it went (the status bar, or the share's error dialog); the message now
+    /// is empty.
     fn write_share(&mut self, e: &mut Editor, share: &Share, name: &str, out: Option<&Path>) -> Result<String, String> {
         let m = &share.manifest;
-        let out = match out {
-            Some(out) => out.to_path_buf(),
-            None => {
-                let start = dirs_start(e).join(format!("{name}.zip"));
-                let filter = format!("Shared {}", m.kind.noun());
-                let Some(out) = file_dialog(true, &start, &[(filter, "*.zip".to_owned())]) else {
-                    return Ok("share cancelled".to_owned());
-                };
-                out
-            }
+        let Some(out) = out.map(Path::to_path_buf) else {
+            let start = dirs_start(e).join(format!("{name}.zip"));
+            let kind = m.kind;
+            let filters = [(format!("Shared {}", kind.noun()), "*.zip".to_owned())];
+            let (share, name) = (share.clone(), name.to_owned());
+            e.file_dialog(true, &start, &filters, move |e, out| {
+                with_share_tool(e, kind, |t, e| match t.write_share(e, &share, &name, Some(&out)) {
+                    Ok(msg) => e.status(&msg, false),
+                    Err(why) => t.share_failed(e, titles(kind).0, &why),
+                });
+            });
+            // Nothing to say yet: the card over the window says what the editor waits for, and a cancel leaves no stale prompt behind.
+            return Ok(String::new());
         };
 
         let out = if out.extension().is_none() { out.with_extension("zip") } else { out };
@@ -185,17 +189,22 @@ impl TileTool {
         Ok(msg)
     }
 
-    /// Asks for a shared zip of this kind and imports it: the Tile tool's tile, the Prefab tool's prefab (`prefab_tool.rs` checks its stage
-    /// and opens what came in).
-    pub(crate) fn pick_shared(&mut self, e: &mut Editor, kind: ShareKind) -> Option<PathBuf> {
+    /// Asks for a shared zip of this kind; `done` imports it in a later frame: the Tile tool's tile, the Prefab tool's prefab
+    /// (`prefab_tool.rs` checks its stage and opens what came in).
+    pub(crate) fn pick_shared(e: &mut Editor, kind: ShareKind, done: impl FnOnce(&mut Editor, PathBuf) + 'static) {
         let filters = [(format!("Shared {}", kind.noun()), "*.zip".to_owned()), ("All files".to_owned(), "*.*".to_owned())];
-        file_dialog(false, &dirs_start(e), &filters)
+        let start = dirs_start(e);
+        e.file_dialog(false, &start, &filters, done);
     }
 
-    /// Asks for a shared project and imports it.
-    pub(crate) fn import_shared(&mut self, e: &mut Editor) -> Result<String, String> {
-        let Some(zip) = self.pick_shared(e, ShareKind::Tile) else { return Ok("import cancelled".to_owned()) };
-        self.import_shared_from(e, &zip, false)
+    /// Asks for a shared project and imports it when the dialog answers (the status bar, or the import's error dialog, says how it went).
+    pub(crate) fn import_shared(e: &mut Editor) {
+        Self::pick_shared(e, ShareKind::Tile, |e, zip| {
+            e.with_tool::<TileTool, _>(|t, e| match t.import_shared_from(e, &zip, false) {
+                Ok(msg) => e.status(&msg, false),
+                Err(why) => t.share_failed(e, "Import shared project", &why),
+            });
+        });
     }
 
     /// What importing a shared zip would do (`share::plan_import`, the assets checked against the game's files); one of another kind than
@@ -315,10 +324,7 @@ impl TileTool {
         }
 
         if gui::menu_item("Import shared project...", None, false, true) {
-            match self.import_shared(e) {
-                Ok(msg) => e.status(&msg, false),
-                Err(why) => self.share_failed(e, "Import shared project", &why),
-            }
+            Self::import_shared(e);
         }
 
         if gui::is_item_hovered_allow_disabled() {
@@ -500,4 +506,12 @@ impl share::AssetFiles for GameFiles {
 /// Where the share dialogs start: the projects folder.
 fn dirs_start(e: &mut Editor) -> PathBuf {
     e.projects_dir()
+}
+
+/// The Tile tool whose prompts a share of `kind` shows in: the Tile tool's own, or the Prefab tool's.
+fn with_share_tool<R>(e: &mut Editor, kind: ShareKind, f: impl FnOnce(&mut TileTool, &mut Editor) -> R) -> Option<R> {
+    match kind {
+        ShareKind::Tile => e.with_tool::<TileTool, _>(f),
+        ShareKind::Prefab => e.with_tool::<crate::prefab_tool::PrefabTool, _>(|p, e| f(&mut p.tile, e)),
+    }
 }

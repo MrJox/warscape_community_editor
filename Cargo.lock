@@ -1991,6 +1991,7 @@ dependencies = [
  "dear-imgui-rs",
  "dear-imgui-sys",
  "dear-imguizmo-sys",
+ "sdl3-sys",
  "serde",
  "wce_d3d11",
  "wce_editor_core",
