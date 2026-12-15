@@ -97,8 +97,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 - `wce_editor_core` — editor shell without UI/GPU: undo stacks, documents and scene layers, selection, command registry, camera
   controllers; `src/command_registry.rs`, `src/document.rs`, `src/selection.rs`
-- `wce_editor` — editor shell UI: dockspace, menus, toolbar, Tool trait, viewport + gizmos, shared panels, theme/gui/icons helpers;
-  `src/editor.rs`, `src/tool.rs`, `src/gui.rs`, `src/theme.rs`, `src/icons.rs`
+- `wce_editor` — editor shell UI: dockspace, menus, toolbar, Tool trait, viewport + gizmos, shared panels, theme/gui/icons helpers, the
+  file dialogs; `src/editor.rs`, `src/tool.rs`, `src/gui.rs`, `src/theme.rs`, `src/icons.rs`, `src/file_dialogs.rs`
 
 ### Headless layers of other tools
 

@@ -88,7 +88,7 @@ cmake -S . -B build -G Ninja
 cargo build --release -p wce_app --no-default-features --features release
 ```
 
-The editor is `target/release/wce` (`wce.exe` on Windows). On Linux, file dialogs need zenity or kdialog.
+The editor is `target/release/wce` (`wce.exe` on Windows). On Linux, file dialogs need the XDG Desktop Portal (most desktops have it) or zenity.
 
 Contributors: how the editor works is in [docs/editor.md](docs/editor.md), the roadmap in [PLAN.md](PLAN.md), the checks in
 [docs/baseline.md](docs/baseline.md), and the project's rules in [AGENTS.md](AGENTS.md).

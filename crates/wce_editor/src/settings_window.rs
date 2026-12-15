@@ -7,7 +7,7 @@ use wce_foundation::log;
 use wce_foundation::settings::{Settings, env_value};
 
 use crate::editor::Editor;
-use crate::steam_detect::{detect_game_folder, pick_folder};
+use crate::steam_detect::detect_game_folder;
 use crate::{gui, icons, theme};
 
 /// A page of the window.
@@ -77,9 +77,13 @@ pub fn folder_field(label_text: &str, value: &mut Option<PathBuf>, hint: &str) -
     gui::set_next_item_width(-gui::frame_height_with_spacing() * 2.0 - 70.0);
     let mut changed = gui::input_text(&format!("##{label_text}"), Some(hint), &mut text, 1024, 0);
     gui::same_line();
-    if gui::button(&format!("{}  Browse##{label_text}", icons::FOLDER_OPEN))
-        && let Some(p) = pick_folder(label_text)
-    {
+    // The picker answers in a later frame (`file_dialogs`): the field takes the folder then.
+    let key = format!("folder_field.{label_text}");
+    if gui::button(&format!("{}  Browse##{label_text}", icons::FOLDER_OPEN)) {
+        crate::file_dialogs::ask_folder(&key, label_text, value.as_deref().unwrap_or(Path::new("")));
+    }
+
+    if let Some(p) = crate::file_dialogs::answer(&key) {
         text = p.display().to_string();
         changed = true;
     }
@@ -141,9 +145,12 @@ pub fn folder_list(id: &str, folders: &mut Vec<PathBuf>) -> bool {
     }
 
     gui::set_cursor_pos_x(LABEL_WIDTH);
-    if gui::button(&format!("{}  Add folder...", icons::FOLDER_PLUS))
-        && let Some(p) = pick_folder("Add a folder")
-    {
+    let key = format!("folder_list.{id}");
+    if gui::button(&format!("{}  Add folder...", icons::FOLDER_PLUS)) {
+        crate::file_dialogs::ask_folder(&key, "Add a folder", Path::new(""));
+    }
+
+    if let Some(p) = crate::file_dialogs::answer(&key) {
         folders.push(p);
         changed = true;
     }

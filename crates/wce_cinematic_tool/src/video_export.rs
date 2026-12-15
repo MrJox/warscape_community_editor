@@ -17,9 +17,13 @@ use wce_updater::Progress;
 
 use crate::export::Output;
 use crate::file_export::{Codec, Format, Quality, Vp8Into};
+use crate::tool::CinematicTool;
 
 /// The tool's settings table (`[tools.cinematic]`).
 pub const SETTINGS: &str = "cinematic";
+
+/// The key of the ffmpeg Pick button's dialog (`file_dialogs::ask_file`).
+const FFMPEG_PICK: &str = "cinematic.ffmpeg_pick";
 
 /// The Cinematic tool's settings.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -215,9 +219,11 @@ impl Ffmpeg {
             let filters =
                 if cfg!(windows) { [("ffmpeg".to_owned(), "ffmpeg.exe".to_owned())] } else { [("ffmpeg".to_owned(), "ffmpeg".to_owned())] };
             let start = found.as_ref().map(|f| f.0.clone()).unwrap_or_default();
-            if let Some(p) = wce_vfs::steam_detect::file_dialog(false, &start, &filters) {
-                self.set(e, Some(p));
-            }
+            wce_editor::file_dialogs::ask_file(FFMPEG_PICK, false, &start, &filters);
+        }
+        // The picker answers in a later frame.
+        if let Some(p) = wce_editor::file_dialogs::answer(FFMPEG_PICK) {
+            self.set(e, Some(p));
         }
         if gui::is_item_hovered() {
             gui::set_tooltip("Use an ffmpeg you already have (any recent build with libx264 or libx265)");
@@ -257,8 +263,9 @@ impl VideoExport {
         self.ffmpeg.refresh(e);
     }
 
-    /// The window; the file picked and the choices when Export is pressed (the choices kept for the next time).
-    pub fn window(&mut self, e: &mut Editor, p: &Project) -> Option<(PathBuf, Options)> {
+    /// The window; Export asks for the file and, when the dialog answers, renders with the choices (`CinematicTool::render_video`; the
+    /// choices kept for the next time).
+    pub fn window(&mut self, e: &mut Editor, p: &Project) -> Option<()> {
         let o = self.options.as_mut()?;
         gui::set_next_window_size(v2(460.0, 0.0), gui::COND_APPEARING);
         let mut open = true;
@@ -532,7 +539,9 @@ impl VideoExport {
             (Format::CaVp8, Vp8Into::Files) => "Game movie",
         };
         let filters = [(kind.to_owned(), format!("*.{}", out.extension()))];
-        let path = e.pick_export_file(&format!("cinematic_video_{}", out.extension()), &default, &filters)?;
-        Some((path, o))
+        e.pick_export_file(&format!("cinematic_video_{}", out.extension()), &default, &filters, move |e, path| {
+            e.with_tool::<CinematicTool, _>(|t, e| t.render_video(e, path, o));
+        });
+        Some(())
     }
 }

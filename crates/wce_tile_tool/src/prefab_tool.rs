@@ -465,10 +465,14 @@ impl PrefabTool {
         self.tile.share_prefab(e, &key, out)
     }
 
-    /// Asks for a shared prefab and imports it.
-    fn import_shared(&mut self, e: &mut Editor) -> Result<String, String> {
-        let Some(zip) = self.tile.pick_shared(e, ShareKind::Prefab) else { return Ok("import cancelled".to_owned()) };
-        self.import_shared_from(e, &zip, false)
+    /// Asks for a shared prefab and imports it when the dialog answers (the status bar, or the import's error dialog, says how it went).
+    fn import_shared(e: &mut Editor) {
+        TileTool::pick_shared(e, ShareKind::Prefab, |e, zip| {
+            e.with_tool::<PrefabTool, _>(|p, e| match p.import_shared_from(e, &zip, false) {
+                Ok(msg) => e.status(&msg, false),
+                Err(why) => p.tile.share_failed(e, "Import shared prefab", &why),
+            });
+        });
     }
 
     /// Imports a shared prefab into the projects' prefabs and opens it on the stage (after the prompt, when it replaces files or uses what
@@ -520,10 +524,7 @@ impl PrefabTool {
         }
 
         if gui::menu_item("Import shared prefab...", None, false, true) {
-            match self.import_shared(e) {
-                Ok(msg) => e.status(&msg, false),
-                Err(why) => self.tile.share_failed(e, "Import shared prefab", &why),
-            }
+            Self::import_shared(e);
         }
 
         if gui::is_item_hovered_allow_disabled() {

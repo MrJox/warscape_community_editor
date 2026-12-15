@@ -116,17 +116,17 @@ impl TerrainTool {
         if (export || import)
             && let Some(region) = selected
         {
+            // The dialog answers in a later frame (`wce_editor::file_dialogs`); a cancel does nothing.
             let filters = [("16-bit grayscale PNG".into(), "*.png".into())];
-            let path = wce_editor::steam_detect::file_dialog(export, &self.lf_region.path, &filters);
-            match self.transfer_lf_region(e, region, path.as_deref(), import) {
-                Ok(message) => {
-                    if let Some(path) = &path {
-                        self.lf_region.remember_success(path);
+            e.file_dialog(export, &self.lf_region.path, &filters, move |e, path| {
+                e.with_tool::<TerrainTool, _>(|t, e| match t.transfer_lf_region(e, region, Some(&path), import) {
+                    Ok(message) => {
+                        t.lf_region.remember_success(&path);
+                        e.status(&message, false);
                     }
-                    e.status(&message, false);
-                }
-                Err(error) => e.status(&error, true),
-            }
+                    Err(error) => e.status(&error, true),
+                });
+            });
         }
     }
 }

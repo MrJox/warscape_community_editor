@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use wce_editor::editor::Editor;
-use wce_editor::steam_detect::file_dialog;
+use wce_editor::file_dialogs;
 use wce_editor::{gui, icons, theme};
 use wce_tile_editor::tile_document::TileDocument;
 
@@ -67,9 +67,11 @@ impl TileTool {
 
         if browse {
             let filters = [("Picture (PNG, DDS)".to_owned(), "*.png *.dds".to_owned()), ("All files".to_owned(), "*.*".to_owned())];
-            if let Some(p) = file_dialog(false, Path::new(&d.path), &filters) {
-                d.path = p.display().to_string();
-            }
+            file_dialogs::ask_file("height_import.picture", false, Path::new(&d.path), &filters);
+        }
+
+        if let Some(p) = file_dialogs::answer("height_import.picture") {
+            d.path = p.display().to_string();
         }
 
         // In the game's metres (the dialog keeps the scene's units: `units.rs`).

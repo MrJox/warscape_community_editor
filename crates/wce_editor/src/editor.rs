@@ -28,7 +28,7 @@ use wce_vfs::{Config, GameProfile, Vfs, normalize};
 
 use crate::panels::PanelState as PanelData;
 use crate::perf::PerfStats;
-use crate::steam_detect::{detect_game_folder, file_dialog, pick_folder};
+use crate::steam_detect::detect_game_folder;
 use crate::tool::{FileMenu, Tool};
 use crate::viewport::{GizmoMode, Viewport};
 use crate::{gui, icons};
@@ -174,6 +174,9 @@ pub struct Editor {
     /// The open the replace prompt runs after Save or Discard.
     prompt_open: Option<PendingOpen>,
 
+    /// The file dialog open now and what waits for its answer (`file_dialogs`).
+    pub(crate) file_dialog: Option<crate::file_dialogs::Pending>,
+
     /// A script's answer for the next replace (`open <path> save|discard`), taken by `clear_to_replace`.
     pub(crate) replace_answer: Option<Answer>,
 
@@ -317,6 +320,7 @@ impl Editor {
             prompt_error: String::new(),
             prompt_game: None,
             prompt_open: None,
+            file_dialog: None,
             replace_answer: None,
             replace_granted: None,
             opened_paths: HashMap::new(),
@@ -1187,23 +1191,35 @@ impl Editor {
         }
     }
 
-    /// Asks for the folder of the File > Export entry `key`, starting at its last one, and remembers the answer.
-    pub fn pick_export_folder(&mut self, key: &str, title: &str) -> Option<PathBuf> {
+    /// Asks for the folder of the File > Export entry `key`, starting at its last one, and remembers the answer; `done` runs with it in a
+    /// later frame (`file_dialogs`).
+    pub fn pick_export_folder(&mut self, key: &str, title: &str, done: impl FnOnce(&mut Editor, PathBuf) + 'static) {
         let start = self.export_dir(key);
-        let dir = crate::steam_detect::pick_folder_at(title, &start)?;
-        self.set_export_dir(key, &dir);
-        Some(dir)
+        let key = key.to_owned();
+        self.pick_folder(title, &start, move |e, dir| {
+            e.set_export_dir(&key, &dir);
+            done(e, dir);
+        });
     }
 
-    /// Asks for the file of the File > Export entry `key` (a pack, an XML), starting in its last folder, and remembers its folder.
-    pub fn pick_export_file(&mut self, key: &str, name: &str, filters: &[(String, String)]) -> Option<PathBuf> {
+    /// Asks for the file of the File > Export entry `key` (a pack, an XML), starting in its last folder, and remembers its folder; `done`
+    /// runs with it in a later frame (`file_dialogs`).
+    pub fn pick_export_file(
+        &mut self,
+        key: &str,
+        name: &str,
+        filters: &[(String, String)],
+        done: impl FnOnce(&mut Editor, PathBuf) + 'static,
+    ) {
         let start = self.export_dir(key).join(name);
-        let path = file_dialog(true, &start, filters)?;
-        if let Some(dir) = path.parent() {
-            self.set_export_dir(key, dir);
-        }
+        let key = key.to_owned();
+        self.file_dialog(true, &start, filters, move |e, path| {
+            if let Some(dir) = path.parent() {
+                e.set_export_dir(&key, dir);
+            }
 
-        Some(path)
+            done(e, path);
+        });
     }
 
     /// A file of the loose folders was written or deleted (a save, a revert): the mounted files index it again, and the weather preview
@@ -2096,6 +2112,10 @@ impl Editor {
             self.request_quit(1);
         }
 
+        // A file dialog's answer runs what waited for it; while one is open, the card over the window (drawn over everything else).
+        self.poll_file_dialog();
+        self.draw_file_dialog_overlay();
+
         self.follow_saves();
         if !self.first_run {
             self.check_autosaves();
@@ -2578,13 +2598,12 @@ impl Editor {
         let (can_save, modified, has_doc) =
             self.docs.active().map_or((false, false, false), |d| (d.can_save(), d.modified() || d.save_wanted(), true));
         if gui::begin_menu("File") {
-            if gui::menu_item(&format!("{}  Open file...", icons::FOLDER_OPEN), None, false, true)
-                && let Some(p) = file_dialog(false, &self.tool_folder(self.active_tool_id()), &self.open_filters())
-            {
-                match self.open_path(&p.display().to_string(), false, true) {
-                    Ok(msg) => self.status(&msg, false),
-                    Err(msg) => self.status(&format!("open failed: {msg}"), false),
-                }
+            if gui::menu_item(&format!("{}  Open file...", icons::FOLDER_OPEN), None, false, true) {
+                let (start, filters) = (self.tool_folder(self.active_tool_id()), self.open_filters());
+                self.file_dialog(false, &start, &filters, |e, p| match e.open_path(&p.display().to_string(), false, true) {
+                    Ok(msg) => e.status(&msg, false),
+                    Err(msg) => e.status(&format!("open failed: {msg}"), false),
+                });
             }
 
             self.with_tool_at(self.active_tool, |t, e| t.file_menu(e, FileMenu::Open));
@@ -2597,15 +2616,16 @@ impl Editor {
             let blocked = self.docs.active().and_then(|d| d.save_as_blocked());
             if gui::menu_item(&format!("{}  Save as...", icons::FILE), None, false, can_save && blocked.is_none()) {
                 let start = self.save_as_start(active);
-                let path = if self.docs.find(active).is_some_and(|d| d.save_destination().is_some()) {
-                    crate::steam_detect::pick_folder_at("Save map copy", &start)
-                } else {
-                    file_dialog(true, &start, &[("All files".to_owned(), "*.*".to_owned())])
-                };
-                if let Some(p) = path {
-                    let result = self.docs.save_to(active, &wce_editor_core::document::SaveTarget { path: p });
+                // The document the dialog was asked for, even if another is active when it answers.
+                let save = move |e: &mut Editor, p: PathBuf| {
+                    let result = e.docs.save_to(active, &wce_editor_core::document::SaveTarget { path: p });
                     let msg = result.unwrap_or_else(|e| e);
-                    self.status(&msg, false);
+                    e.status(&msg, false);
+                };
+                if self.docs.find(active).is_some_and(|d| d.save_destination().is_some()) {
+                    self.pick_folder("Save map copy", &start, save);
+                } else {
+                    self.file_dialog(true, &start, &[("All files".to_owned(), "*.*".to_owned())], save);
                 }
             }
 
@@ -2903,10 +2923,9 @@ impl Editor {
         gui::set_next_item_width(470.0);
         gui::input_text("Game folder", None, &mut self.first_run_game, 1024, 0);
         gui::same_line();
-        if gui::button("Browse##Game folder")
-            && let Some(p) = pick_folder(&format!("{} folder", game.display_name))
-        {
-            self.first_run_game = p.display().to_string();
+        if gui::button("Browse##Game folder") {
+            let start = PathBuf::from(&self.first_run_game);
+            self.pick_folder(&format!("{} folder", game.display_name), &start, |e, p| e.first_run_game = p.display().to_string());
         }
 
         if gui::button("Detect")

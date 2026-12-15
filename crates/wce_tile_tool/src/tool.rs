@@ -6,7 +6,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::steam_detect::file_dialog;
 use wce_editor::tool::{Tool, ViewportEvent, ViewportEventKind};
 use wce_editor::{gui, icons, settings_window, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
@@ -6782,24 +6781,29 @@ impl Tool for TileTool {
                         ("Tile (tile.wce, tile.ted)".to_owned(), "tile.wce tile.ted *.ted".to_owned()),
                         ("All files".to_owned(), "*.*".to_owned()),
                     ];
-                    if let Some(p) = file_dialog(false, Path::new(""), &filters) {
-                        let msg = self.open_later(e, &crate::open_progress::title_of(&p), move |t, e| {
-                            t.open_tile(e, &p.display().to_string(), "").unwrap_or_else(|m| format!("open failed: {m}"))
+                    e.file_dialog(false, Path::new(""), &filters, |e, p| {
+                        e.with_tool::<TileTool, _>(|t, e| {
+                            let msg = t.open_later(e, &crate::open_progress::title_of(&p), move |t, e| {
+                                t.open_tile(e, &p.display().to_string(), "").unwrap_or_else(|m| format!("open failed: {m}"))
+                            });
+                            e.status(&msg, false);
                         });
-                        e.status(&msg, false);
-                    }
+                    });
                 }
 
                 if gui::is_item_hovered() {
                     gui::set_tooltip("Opens a tile from a file: its tile database entry (.xml), a tile.wce or a tile.ted.");
                 }
 
-                if gui::menu_item(&format!("{}  Open exported tile...", icons::PACKAGE), None, false, true)
-                    && let Some(dir) = wce_editor::steam_detect::pick_folder("Exported tile folder (terrain/tiles/.../<variation>)")
-                {
-                    let msg = self
-                        .open_later(e, &crate::open_progress::title_of(&dir), move |t, e| t.extract_or_ask(e, &dir.display().to_string()));
-                    e.status(&msg, false);
+                if gui::menu_item(&format!("{}  Open exported tile...", icons::PACKAGE), None, false, true) {
+                    e.pick_folder("Exported tile folder (terrain/tiles/.../<variation>)", Path::new(""), |e, dir| {
+                        e.with_tool::<TileTool, _>(|t, e| {
+                            let msg = t.open_later(e, &crate::open_progress::title_of(&dir), move |t, e| {
+                                t.extract_or_ask(e, &dir.display().to_string())
+                            });
+                            e.status(&msg, false);
+                        });
+                    });
                 }
 
                 if gui::is_item_hovered() {
@@ -7210,15 +7214,16 @@ impl Tool for TileTool {
             }
         }
 
-        if gui::menu_item(&format!("{}  As exported tile...", icons::FOLDER), None, false, has)
-            && let Some(out) = e.pick_export_folder(
-                EXPORTED_TILE_KEY,
-                "Folder for the exported tile (its terrain/tiles/... and the tile database go under it)",
-            )
-            && !self.terrain_blocked(e, crate::terrain_prompt::Then::Exported(out.clone()))
-        {
-            let msg = self.save_exported(e, &out, None).unwrap_or_else(|m| format!("export failed: {m}"));
-            e.status(&msg, false);
+        if gui::menu_item(&format!("{}  As exported tile...", icons::FOLDER), None, false, has) {
+            let title = "Folder for the exported tile (its terrain/tiles/... and the tile database go under it)";
+            e.pick_export_folder(EXPORTED_TILE_KEY, title, |e, out| {
+                e.with_tool::<TileTool, _>(|t, e| {
+                    if !t.terrain_blocked(e, crate::terrain_prompt::Then::Exported(out.clone())) {
+                        let msg = t.save_exported(e, &out, None).unwrap_or_else(|m| format!("export failed: {m}"));
+                        e.status(&msg, false);
+                    }
+                });
+            });
         }
 
         if gui::is_item_hovered_allow_disabled() {

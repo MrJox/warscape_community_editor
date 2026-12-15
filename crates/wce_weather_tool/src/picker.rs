@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationQuery};
 use rpfm_lib::files::{Decodeable, Encodeable};
 use wce_editor::editor::Editor;
-use wce_editor::steam_detect::file_dialog;
+use wce_editor::file_dialogs::{answer, ask_file};
 use wce_editor::{gui, icons, styled, theme};
 use wce_vfs::{Vfs, normalize};
 use wce_weather::variation_rules::GameFacts;
@@ -120,6 +120,12 @@ struct Source {
 pub const AUTOSAVE_KIND: &str = "weather_database";
 const AUTOSAVE_FILE: &str = "warscape_asset_variation_db.xml";
 
+/// The keys of the picker's file dialogs (`wce_editor::file_dialogs::ask_file`).
+const DLG_OPEN: &str = "weather_picker.open";
+const DLG_SAVE_AS: &str = "weather_picker.save_as";
+const DLG_CONVERT_FROM: &str = "weather_picker.convert_from";
+const DLG_CONVERT_TO: &str = "weather_picker.convert_to";
+
 #[derive(Default)]
 pub struct WeatherPicker {
     /// The "Weather picker" window is shown.
@@ -138,6 +144,9 @@ pub struct WeatherPicker {
     save_anyway: bool,
     edit: VariationEditState,
     script: String,
+
+    /// Convert's source, picked: its destination's dialog is open (`DLG_CONVERT_TO`).
+    convert_from: Option<PathBuf>,
 
     /// The database's paths in the packs that Save wrote into the project since the last `take_changed`.
     changed: Vec<String>,
@@ -508,6 +517,30 @@ impl WeatherPicker {
     }
 
     /// Source, Open, Save, Save As, Convert, Undo / Redo / Revert; true when the window must stop drawing this frame (a new database was loaded).
+    /// The file bar's dialogs answer in a later frame (`wce_editor::file_dialogs`): what they asked for runs then. Convert asks for its
+    /// destination once its source is picked.
+    fn take_dialog_answers(&mut self) {
+        if let Some(path) = answer(DLG_OPEN) {
+            self.load_file(&path);
+        }
+
+        if let Some(path) = answer(DLG_SAVE_AS) {
+            self.save_as(&path);
+        }
+
+        if let Some(from) = answer(DLG_CONVERT_FROM) {
+            let filters = if is_xml(&from).unwrap_or(false) { db_filters() } else { db_filters().into_iter().rev().collect() };
+            ask_file(DLG_CONVERT_TO, true, &other_format(&from), &filters);
+            self.convert_from = Some(from);
+        }
+
+        if let Some(to) = answer(DLG_CONVERT_TO)
+            && let Some(from) = self.convert_from.take()
+        {
+            self.convert(&from, &to);
+        }
+    }
+
     fn draw_file_bar(&mut self, e: &mut Editor, loose_dir: &Path) -> bool {
         let source_tip = "The database in each pack; the game uses the .bin of the pack that wins";
         let reload = format!("{}  Reload", icons::REFRESH_CW);
@@ -548,11 +581,8 @@ impl WeatherPicker {
         }
 
         gui::same_line();
-        if gui::button(&open)
-            && let Some(path) = file_dialog(false, &loose_dir.join(VDB_BIN), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())])
-        {
-            self.load_file(&path);
-            return true;
+        if gui::button(&open) {
+            ask_file(DLG_OPEN, false, &loose_dir.join(VDB_BIN), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())]);
         }
 
         if gui::is_item_hovered() {
@@ -573,10 +603,8 @@ impl WeatherPicker {
         }
 
         gui::same_line();
-        if gui::button(&format!("{}  Save As...", icons::FILE))
-            && let Some(path) = file_dialog(true, &loose_dir.join(VDB_BIN), &db_filters())
-        {
-            self.save_as(&path);
+        if gui::button(&format!("{}  Save As...", icons::FILE)) {
+            ask_file(DLG_SAVE_AS, true, &loose_dir.join(VDB_BIN), &db_filters());
         }
 
         if gui::is_item_hovered() {
@@ -584,15 +612,8 @@ impl WeatherPicker {
         }
 
         gui::same_line();
-        if gui::button(&format!("{}  Convert...", icons::CHEVRONS_RIGHT_LEFT))
-            && let Some(from) = file_dialog(false, &loose_dir.join(VDB_XML), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())])
-            && let Some(to) = file_dialog(
-                true,
-                &other_format(&from),
-                &if is_xml(&from).unwrap_or(false) { db_filters() } else { db_filters().into_iter().rev().collect() },
-            )
-        {
-            self.convert(&from, &to);
+        if gui::button(&format!("{}  Convert...", icons::CHEVRONS_RIGHT_LEFT)) {
+            ask_file(DLG_CONVERT_FROM, false, &loose_dir.join(VDB_XML), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())]);
         }
 
         if gui::is_item_hovered() {
@@ -692,6 +713,7 @@ impl WeatherPicker {
             self.load(e);
         }
 
+        self.take_dialog_answers();
         if self.db.is_none() {
             gui::text_colored(theme::error(), &format!("Cannot read the variation database: {}", self.error));
             if gui::button(&format!("{}  Retry", icons::REFRESH_CW)) {
@@ -699,11 +721,8 @@ impl WeatherPicker {
             }
 
             gui::same_line();
-            if gui::button(&format!("{}  Open...", icons::FOLDER_OPEN))
-                && let Some(path) =
-                    file_dialog(false, &loose_dir.join(VDB_BIN), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())])
-            {
-                self.load_file(&path);
+            if gui::button(&format!("{}  Open...", icons::FOLDER_OPEN)) {
+                ask_file(DLG_OPEN, false, &loose_dir.join(VDB_BIN), &[("Weather database".to_owned(), "*.bin *.xml".to_owned())]);
             }
 
             gui::end();

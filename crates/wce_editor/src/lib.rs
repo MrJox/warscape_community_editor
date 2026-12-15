@@ -9,6 +9,7 @@ pub mod chips;
 pub mod commands;
 pub mod coords;
 pub mod editor;
+pub mod file_dialogs;
 pub mod fixes;
 pub mod gizmo_reach;
 pub mod gui;

@@ -220,6 +220,19 @@ it without saving) and **Discard**; **Later** keeps them for **File > Recover au
 `autosave_status`, `autosave_found`, `autosave_restore <n> [copy]`, `autosave_discard <n>`, and for tests `autosave_abandon` (leave the
 copies as a crash would).
 
+## File dialogs
+
+Open, save and folder dialogs are the platform's own, through SDL (`wce_editor::file_dialogs`, `SDL_ShowFileDialogWithProperties`):
+the Common Item Dialog on Windows, the XDG Desktop Portal on Linux (zenity when there is no portal), the native panel on macOS. They
+are asynchronous: `Editor::file_dialog`, `pick_folder`, `pick_export_file` and `pick_export_folder` return at once, and the callback
+they take runs with the chosen path at the start of a later frame (`poll_file_dialog`); nothing runs on cancel, and an SDL error goes
+to the log and the status bar. A widget drawn without the `Editor` (the settings' folder fields) uses `file_dialogs::ask_file` /
+`ask_folder` with a key and takes the path with `answer(key)`. One dialog is open at a time. While it is, the editor keeps drawing
+but takes no input (`wce_app` drops presses, motion, wheel and typing; releases pass so nothing stays held), and a card over the
+window, on the foreground draw list so it does not close a popup the dialog was asked from, says what it waits for. Filters are
+written as `*.png *.dds` or whole names (`tile.wce`); SDL takes extensions only, so each becomes its extension (`png;dds`, `wce`), and
+`*.*` any file. Script commands take paths and never open a dialog.
+
 ## Layouts
 
 ImGui runs with docking and no ini file. Each tool has its own layout file `<config folder>/layouts/<tool id>.ini` (see the folders

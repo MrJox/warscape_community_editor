@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use wce_editor::editor::Editor;
-use wce_editor::steam_detect::file_dialog;
+use wce_editor::file_dialogs;
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::inspector::Inspector;
 use wce_scene::render_scene::SourceRef;
@@ -23,6 +23,9 @@ pub(crate) const LEVEL_ALONG_TIP: &str = "TEd's Spline Road: levels the ground u
      follow it. One undo step.";
 
 /// What each paint mode does (its tooltip): TEd's Blend Map operations as traced in docs/re/terrain.md.
+/// The image brush's Load... dialog (`file_dialogs::answer`).
+const IMAGE_BRUSH_DIALOG: &str = "tile.image_brush";
+
 const PAINT_MODE_TIPS: [&str; 5] = [
     "Normal: the texture group's variation gains the brush's weight of what the other textures hold.",
     "Auto-Flange (TEd's): paints the texture group with a graded rim of its four variations. Each pixel builds up a weight while you paint \
@@ -517,9 +520,12 @@ impl TileTool {
         if load_image {
             let filters = [("Grey image (PNG, DDS)".to_owned(), "*.png *.dds".to_owned()), ("All files".to_owned(), "*.*".to_owned())];
             let start = if image.path.is_empty() { self.ted_brushes_folder(e) } else { Path::new(&image.path).to_path_buf() };
-            if let Some(p) = file_dialog(false, &start, &filters) {
-                image.path = p.display().to_string();
-            }
+            file_dialogs::ask_file(IMAGE_BRUSH_DIALOG, false, &start, &filters);
+        }
+
+        // The picture chosen (the dialog answers in a later frame).
+        if let Some(p) = file_dialogs::answer(IMAGE_BRUSH_DIALOG) {
+            image.path = p.display().to_string();
         }
 
         if image != image_before
