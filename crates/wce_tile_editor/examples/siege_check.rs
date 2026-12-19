@@ -240,6 +240,18 @@ fn main() -> Result<(), String> {
                 println!("  document: exports {} (generated {})", back.summary(), made.summary());
             }
 
+            // The zones the tile had that overlap the generated ones are out of the export; ones overlapping only each other stay (the
+            // check pass reports them).
+            let overlaps: Vec<String> = check(&back).problems.into_iter().filter(|p| p.starts_with("battlefield zones")).collect();
+            if !overlaps.is_empty() {
+                println!(
+                    "  document: {} pair(s) of its {} exported zones overlap, e.g. {}",
+                    overlaps.len(),
+                    back.wall_zones.len(),
+                    overlaps[0]
+                );
+            }
+
             let text = String::from_utf8_lossy(&doc.tile().tscene().save()).into_owned();
             if wce_tile::ted_scene::TedScene::parse(text.into_bytes()).is_err() {
                 round_trip_bad += 1;

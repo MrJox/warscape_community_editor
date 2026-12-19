@@ -147,6 +147,42 @@ pub fn siege_graph_problems(items: &[SiegeItem]) -> Vec<Problem> {
         .collect()
 }
 
+/// A battlefield zone (`ZONE_POLYGON_INSTANCE`, a template in `zones.xml`) as the export writes it.
+#[derive(Clone, Debug)]
+pub struct BattlefieldZone {
+    pub elem: Option<usize>,
+    pub name: String,
+    /// On the ground (x, z), scene units.
+    pub points: Vec<P>,
+}
+
+/// The battlefield zones sharing ground, a problem per pair (on the later one). The game files a building under one zone only, the
+/// last made: when a gate opens or closes it rebuilds the building's positions and tells that zone alone, the others keep pointers to
+/// the freed ones and the battle crashes when units are ordered onto them, minutes in (docs/re/siege_ai.md).
+pub fn zone_overlap_problems(zones: &[BattlefieldZone]) -> Vec<Problem> {
+    let at = |z: &BattlefieldZone| z.points.first().map_or(String::new(), |p| format!(" at ({:.0}, {:.0})", p[0], p[1]));
+    let mut out = vec![];
+    for (j, b) in zones.iter().enumerate() {
+        for a in &zones[..j] {
+            if wce_siege::raster::polygons_overlap(&a.points, &b.points) {
+                out.push(Problem {
+                    elem: b.elem,
+                    text: format!(
+                        "battlefield zone \"{}\"{} overlaps zone \"{}\"{}: a building in both can crash the battle after a gate opens \
+                         or closes (keep zones apart, or take one out of the export)",
+                        b.name,
+                        at(b),
+                        a.name,
+                        at(a)
+                    ),
+                });
+            }
+        }
+    }
+
+    out
+}
+
 /// The points the game gets: a closed hint repeats its first point at the end (the compile's).
 fn effective(h: &Hint) -> Vec<P> {
     let mut p = h.points.clone();
@@ -345,6 +381,14 @@ impl TileDocument {
             .collect();
         r.problems.extend(siege_graph_problems(&items));
 
+        let zones: Vec<BattlefieldZone> = sc
+            .find_all("ZONE_POLYGON_INSTANCE")
+            .into_iter()
+            .filter(|&e| exported(sc, e))
+            .map(|e| BattlefieldZone { elem: Some(e), name: sc.name(e), points: world_points(sc, e) })
+            .collect();
+        r.problems.extend(zone_overlap_problems(&zones));
+
         // A siege map (one with a siege AI graph) holds a major capture location: what the attacker takes to win.
         let major = sc
             .find_all("CaptureLocationInstance")
@@ -475,5 +519,15 @@ mod tests {
         let off = hint("AIH_RIVER_EDGE", &[[-50.0, 1.0], [-10.0, 1.0]]);
         assert_eq!(check(std::slice::from_ref(&off), &[], TILE, false).problems.len(), 1);
         assert!(check(&[off], &[], None, false).problems.is_empty());
+    }
+
+    #[test]
+    fn overlapping_battlefield_zones_are_problems() {
+        let zone = |elem, lo: f64| BattlefieldZone { elem: Some(elem), name: format!("z{elem}"), points: square(lo, lo + 10.0) };
+        let p = zone_overlap_problems(&[zone(0, 0.0), zone(1, 5.0), zone(2, 10.0), zone(3, 30.0)]);
+        // 0-1 and 1-2 overlap; 0-2 only touch at a corner.
+        assert_eq!(p.len(), 2, "{p:?}");
+        assert_eq!((p[0].elem, p[1].elem), (Some(1), Some(2)));
+        assert!(p[0].text.contains("\"z0\"") && p[0].text.contains("crash"));
     }
 }

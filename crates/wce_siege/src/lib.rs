@@ -253,7 +253,7 @@ impl Layout {
             format!("; {} deployment lines, {} beaches", self.deployment_lines.len(), self.beaches.len())
         };
         format!(
-            "{} areas, {} intersections, {} entries; {} streets, {} area connections, {} wall edges, {} palisade edges; {} separators; {} approach lines{port}; {} warning(s)",
+            "{} areas, {} intersections, {} entries; {} streets, {} area connections, {} wall edges, {} palisade edges; {} separators; {} wall zones; {} approach lines{port}; {} warning(s)",
             count(NodeKind::Area),
             count(NodeKind::Intersection),
             count(NodeKind::Entry),
@@ -262,6 +262,7 @@ impl Layout {
             edges(EdgeKind::Wall),
             edges(EdgeKind::Palisade),
             self.separators.len(),
+            self.wall_zones.len(),
             self.approaches.len(),
             self.warnings.len(),
         )

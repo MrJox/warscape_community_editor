@@ -95,6 +95,24 @@ No ids: an edge's nodes come from geometry. Every vanilla instance has `add_boun
 - **Units on the walls need battlefield zones** (2026-11-03): without them units could not be put on the walls. CA's settlements have
   `EFP_LOW_WALL` `ZONE_POLYGON_INSTANCE`s in 70 of 71 tiles, TDD's along its gatehouses.
 
+## Overlapping battlefield zones (Rome 2, 2026-12-15 / 19)
+
+A project's barbarian_city_d/medium crashed Rome 2 (build 2026-04-02) 3 to 10 minutes into a siege: an access violation calling a null
+vtable slot while building the move-order preview over a zone under the cursor. Its zones.xml had 18 zones with 29 overlapping pairs
+(the generator's wall strips overlapped where runs met, and a ring zone round the town overlapped them); CA's tile has 5, none
+overlapping.
+
+- **Proven (from the dump and the DLL):** each zone object holds a list of pointers into the position vectors of the buildings it
+  covers (`FUN_102ed4e0`), rebuilt only by `FUN_102ef5c0` (from the constructor and `FUN_1030b080`). A building piece's state change
+  (`FUN_105f2f90`: `_gate_open`, `_gate_closed`, `boiling_oil`) frees and rebuilds the building's positions and refreshes one zone only,
+  the one in the piece's back-pointer (+0x140), which `FUN_102ef190` writes for each zone containing the building, the last one winning.
+  In the dump, entries 112 to 974 of the zone's 975 pointed into freed dlmalloc chunks.
+- **Inferred:** a building in two zones leaves the other one with dangling pointers after a gate opens or closes; the next hover or order
+  over it crashes. Not confirmed in game (the dump's battle frame could not be matched to the tile's). Two other paths also free or
+  rebuild the positions without a refresh (`FUN_105d3f90`, and `FUN_105d6250` for buildings reaching past the playable area).
+- **Rule kept by the editor:** no two exported zones overlap (Generate SiegeAI, the check pass:
+  [plans/siege_ai.md](../plans/siege_ai.md)).
+
 ## Open
 
 The hint types the game keeps and drops, the approach positions and the AI's debug tweaks: [battle_ai.md](battle_ai.md).

@@ -44,7 +44,9 @@ not checked for a tile without a database entry), a type the game does not know 
 `AIH_FORT_APPROACH` or `AIH_DEFAULT_DEPLOYMENT_LINE` whose midpoint is in none of the tile's deployment zones (additive and not
 subtractive; no army deploys from it; not checked on a tile without zones), a siege graph without an `AIH_FORT_PERIMETER` or a first
 perimeter of fewer than 4 points (no fort: the siege plays as a field battle), a second perimeter (only the first counts), and a siege
-map (one with a siege AI graph) without an exported major capture location (`CLT_MAJOR`). The
+map (one with a siege AI graph) without an exported major capture location (`CLT_MAJOR`), and each pair of exported battlefield zones
+(`ZONE_POLYGON_INSTANCE`) that share ground (a building in both can crash the battle after a gate opens or closes:
+[re/siege_ai.md](../../re/siege_ai.md), "Overlapping battlefield zones"; zones that only touch are fine). The
 hints with no effect in Attila (dropped on load, or never read) are one note, counted by type: CA's tiles have many. The exported hints
 only; those an export adds (rivers', roads') are made to the rules. On Attila's kit (the `check_tiles` example, 2026-11-27): of the
 vanilla tiles only the Olbia prologue's approach lines, two of the Nile's deployment lines and one two-point ambush forest).
