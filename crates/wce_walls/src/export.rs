@@ -570,6 +570,14 @@ pub fn exported_pack_files(out: &Path, folder: &str) -> Result<Vec<(String, Vec<
         files.push((format!("terrain/tiles/{kind}/tile_database.bin"), b));
     }
 
+    // Rome 2's database: the tile's set file (and the settings) in `_tile_database/`, as `save_exported` writes them.
+    let xml = out.join("terrain/tiles").join(kind).join("_tile_database");
+    if xml.is_dir() {
+        for (rel, bytes) in files_below(&xml)? {
+            files.push((format!("terrain/tiles/{kind}/_tile_database/{rel}"), bytes));
+        }
+    }
+
     Ok(files)
 }
 

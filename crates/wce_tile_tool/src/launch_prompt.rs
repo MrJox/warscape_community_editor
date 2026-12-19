@@ -128,6 +128,21 @@ pub(crate) fn tile_zones(d: &mut TileDocument, variation: Option<&str>, cells: (
         .collect())
 }
 
+/// Zones in the tile's frame turned by `yaw` (degrees, `RenderScene::world_yaw`) into a map position's north-aligned battle frame, as
+/// `BattleFrame::local` turns a scene point (x the scene's x, y its z).
+pub(crate) fn turned_zones(mut zones: Vec<launch::Zone>, yaw: f32) -> Vec<launch::Zone> {
+    if yaw.abs() < 1e-3 {
+        return zones;
+    }
+
+    let (s, c) = f64::from(yaw).to_radians().sin_cos();
+    for p in zones.iter_mut().flat_map(|z| z.polygons.iter_mut()).flat_map(|(_, pts)| pts.iter_mut()) {
+        *p = [c * p[0] - s * p[1], s * p[0] + c * p[1]];
+    }
+
+    zones
+}
+
 /// The `alliance_id`s whose zone a launch deploys in (one with a standard additive polygon, as the battle XML takes it).
 pub(crate) fn zone_alliances(zones: &[launch::Zone]) -> Vec<u32> {
     let mut ids: Vec<u32> =
@@ -688,12 +703,19 @@ impl TileTool {
                 .filter(|_| !all.is_empty())
         };
 
-        // The tile's deployment zones (a tile alone; at a map position the map has its own).
-        let zones = if position.is_some() {
+        // The tile's deployment zones: a tile alone's; at a map position only where the battle XML has no alliance indices (Rome 2: the
+        // game then deploys each army in the XML's own area, not the map's zones, and its defenders stood outside the walls), turned into
+        // the position's north-aligned frame as the editor's battle frame is (`BattleFrame::local`).
+        let zones = if position.is_some() && profile.launch.alliance_indices {
             vec![]
         } else {
+            let yaw = if position.is_some() { e.scene.world_yaw } else { 0.0 };
+            if position.is_some() {
+                log::info(format!("launch: the tile's deployment zones, turned {yaw:.1} degrees into the placement's frame"));
+            }
+
             let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?;
-            tile_zones(d, variation.as_deref(), (info.cells_x, info.cells_y))?
+            turned_zones(tile_zones(d, variation.as_deref(), (info.cells_x, info.cells_y))?, yaw)
         };
 
         if test.is_none() {
@@ -713,7 +735,12 @@ impl TileTool {
                 return Err(format!("a {} is fought at the tile's placement{note}", t.label().to_lowercase()));
             }
 
-            if config.battle.is_some_and(BattleType::settlement) && position.is_some() && config.tile_upgrades.is_empty() {
+            // Only where the battle XML takes a `tile_upgrade` (Rome 2's has none: its settlement tiles hold their walls).
+            if config.battle.is_some_and(BattleType::settlement)
+                && position.is_some()
+                && profile.launch.tile_upgrades
+                && config.tile_upgrades.is_empty()
+            {
                 return Err("a settlement battle at a placement needs its escalation level chosen (the tile's escalation layer)".to_owned());
             }
 
@@ -744,6 +771,16 @@ impl TileTool {
         }
         .filter(|m| *m != MapType::Land);
         let custom_map = if let Some(custom) = custom.filter(|_| position.is_none()) {
+            // No custom battle map without kit tiles (Rome 2 reads its custom maps only from the user's `maps\` folder on disk, not from
+            // packs): such a tile is launched at its placement.
+            if !profile.features.kit_tiles {
+                return Err(format!(
+                    "{} takes no custom battle map for a {} tile: launch it at its placement (Settings > Tile, The Map context's placement)",
+                    profile.display_name,
+                    custom.key()
+                ));
+            }
+
             let kept = {
                 let d = e.docs.find_as::<TileDocument>(id).ok_or("no tile is open")?;
                 tile_settings.pack_exports.get(&d.source_key()).cloned().unwrap_or_default()
