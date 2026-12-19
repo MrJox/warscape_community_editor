@@ -1,10 +1,14 @@
 //! The Inspector of an .environment / .lighting file: its settings grouped by what they do (sun, ambient light, sky, fog, exposure, ...)
 //! instead of by the XML element they sit in, each with a tooltip. The sections list every setting the game reads, not only the ones the file
 //! holds: a setting the file lacks shows the value the viewport assumes (dim) and is written into the file when it is edited. Attributes of
-//! these elements that no section lists follow under "Other attributes"; cloud sprites, scene nodes and the like stay in the Properties tree.
+//! these elements that no section lists follow under "Other attributes". Each cloud layer lists its cloud shapes (`CLOUD`) and their sprites
+//! (`CLOUD_ELEMENT`); a missing element can be added; an edited row has a revert button and the Changes section lists every edit; the
+//! elements the game ignores are listed apart. A filter row narrows the rows to those whose name has its text.
+
+use std::collections::HashMap;
 
 use wce_editor_core::document::Document;
-use wce_editor_core::inspector::Inspector;
+use wce_editor_core::inspector::{Inspector, SketchSquare, SketchTone};
 use wce_formats::env_value::{EnvValue, NumStyle, ValueKind, format_value, parse_value};
 use wce_formats::xml_doc::{decode_entities, encode_entities};
 use wce_foundation::log;
@@ -37,6 +41,9 @@ pub enum Kind {
 
     /// The name of a weather definition: a combo box of the definitions when the caller gives them, else text.
     Definition,
+
+    /// A whole number picked from a list: the value is the index of its entry.
+    Choice(&'static [&'static str]),
 
     /// Three numbers in three attributes named `<attr><suffix>`: one row of three boxes.
     Trio([&'static str; 3]),
@@ -417,54 +424,17 @@ pub static SECTIONS: &[Section] = &[
         ],
     },
     Section {
-        title: "Precipitation node",
+        title: "Weather node",
         each_element: false,
-        fields: &[
-            f("WEATHER_SCENE_NODE", "Enabled", "Enabled", Kind::Bool, "Whether the weather node is active."),
-            f("WEATHER_SCENE_NODE", "weather_type", "weather_type", Kind::Text, "The kind of weather the node is (WT_...)."),
-            f(
-                "WEATHER_SCENE_NODE",
-                "precipitation_land_height",
-                "precipitation_land_height",
-                Kind::Number,
-                "Height above the land where precipitation starts.",
-            ),
-            f(
-                "WEATHER_SCENE_NODE",
-                "precipitation_sea_height",
-                "precipitation_sea_height",
-                Kind::Number,
-                "Height above the sea where precipitation starts.",
-            ),
-            f(
-                "WEATHER_SCENE_NODE",
-                "lightning_strike_interval",
-                "lightning_strike_interval",
-                Kind::Number,
-                "Time between lightning strikes; 0 is none.",
-            ),
-            f(
-                "WEATHER_SCENE_NODE",
-                "lightning_sheet_interval",
-                "lightning_sheet_interval",
-                Kind::Number,
-                "Time between sheet lightning flashes in the clouds; 0 is none.",
-            ),
-            f(
-                "WEATHER_SCENE_NODE",
-                "lightning_light_scale",
-                "lightning_light_scale",
-                Kind::Number,
-                "How much light a lightning flash adds to the scene.",
-            ),
-            f(
-                "WEATHER_SCENE_NODE",
-                "lightning_exposure_scale",
-                "lightning_exposure_scale",
-                Kind::Number,
-                "How much a lightning flash raises the exposure.",
-            ),
-        ],
+        fields: &[f(
+            "WEATHER_SCENE_NODE",
+            "Enabled",
+            "Enabled",
+            Kind::Bool,
+            "The battle's weather and sky object (WEATHER_SCENE_NODE): it holds the sky dome (sky, sun, clouds) and runs the wind \
+                 gusts, the weather's shader values and the rain and snow effects of the definition the Weather section picks. This is \
+                 the only setting of it the game reads; every game file has it on. What turning it off does in the game is not known.",
+        )],
     },
     Section {
         title: "Cloud layer",
@@ -545,12 +515,170 @@ pub static SECTIONS: &[Section] = &[
 ];
 
 /// Attributes the battle game does not read (so editing them changes nothing there), with why.
-const IGNORED: [(&str, &str, &str); 4] = [
+const IGNORED: [(&str, &str, &str); 11] = [
     ("HDR", "low_tones_bias", "Not read by the battle game: it reads low_tones_bias_red, _green and _blue (Exposure and tone mapping)."),
     ("HDR", "high_tones_bias", "Not read by the battle game: it reads high_tones_bias_red, _green and _blue (Exposure and tone mapping)."),
     ("HDR", "high_pass_threshold", "Not read by the battle game's HDR settings."),
     ("LIGHTING", "sun_direction", "Older form of the sun direction: the sun's azimuth and elevation (Sun) are what the viewport reads."),
+    (
+        "WEATHER_SCENE_NODE",
+        "weather_type",
+        "Ignored by the game: the weather node has no such property (it reads Enabled only). The kind of weather is the type of the \
+         definition named in Wind and snow.",
+    ),
+    ("WEATHER_SCENE_NODE", "precipitation_land_height", NODE_IGNORES),
+    ("WEATHER_SCENE_NODE", "precipitation_sea_height", NODE_IGNORES),
+    ("WEATHER_SCENE_NODE", "lightning_strike_interval", NODE_IGNORES),
+    ("WEATHER_SCENE_NODE", "lightning_sheet_interval", NODE_IGNORES),
+    ("WEATHER_SCENE_NODE", "lightning_light_scale", NODE_IGNORES),
+    ("WEATHER_SCENE_NODE", "lightning_exposure_scale", NODE_IGNORES),
 ];
+
+const NODE_IGNORES: &str = "Ignored by the game: the weather node has no such property (it reads Enabled only). The storms' lightning \
+                            comes from their precipitation effects.";
+
+/// Elements the game has no class for (or, for a definition group, does not read from an environment file), with why: listed apart.
+const IGNORED_ELEMENTS: [(&str, &str); 4] = [
+    (
+        "WEATHER_DEFINITION_REF",
+        "An older way to name a weather definition: the game ignores it. The definition it uses is WEATHER's definition_name (Wind and \
+         snow); a file without WEATHER gets none.",
+    ),
+    (
+        "WEATHER_DEFINITION_GROUP",
+        "The file's own weather definitions, in an older layout: the game ignores them and reads weather_definitions.xml only (the \
+         Weather definitions panel).",
+    ),
+    ("WEATHER_DEFINITION", "A definition of the file's own group (above): ignored by the game."),
+    ("WEATHER_PARTICLE_DEFINITION", "Precipitation settings of the older definition layout: ignored by the game."),
+];
+
+/// Where a missing element of a section is added (`""`: under the file's root), and the name the game's files give it.
+const PLACES: [(&str, &str, &str); 9] = [
+    ("LIGHTING", "", "Lighting"),
+    ("FOG", "", "Fog"),
+    ("HDR", "", "HDR"),
+    ("POST_PROCESSING", "", "Post Processing"),
+    ("DEPTH_OF_FIELD", "", "Depth Of Field"),
+    ("WEATHER", "", "Weather"),
+    ("SKYGEN", "SKY_DOME", "Sky Gen"),
+    ("SUN_MESH", "SKY_DOME", "Sun"),
+    ("WEATHER_SCENE_NODE", "SCENE_NODE_LIST", "Weather Node"),
+];
+
+/// A sprite's texture and tile as the sprite table's combo boxes offer them: 0 is either, at random per cloud.
+const RANDOM_TEXTURE: &[&str] = &["any", "1", "2"];
+const RANDOM_TILE: &[&str] = &["any", "1", "2"];
+
+/// The game draws a sprite at most this big (`wce_scene::clouds`).
+const MAX_SPRITE_SCALE: f32 = 4.0;
+
+/// A cloud shape's settings (`CLOUD`; the game picks a shape for each cloud it spawns, `wce_scene::clouds`), columns of the shape table.
+const CLOUD_FIELDS: [Field; 2] = [
+    f(
+        "CLOUD",
+        "this_cloud_only",
+        "Only",
+        Kind::Bool,
+        "Only this shape (this_cloud_only): every cloud of the layer takes this shape (the first shape with it on) and the other shapes \
+         are never used.",
+    ),
+    f(
+        "CLOUD",
+        "probability",
+        "Weight",
+        Kind::Number,
+        "How often the layer's clouds take this shape (probability), relative to the other shapes' weights. A shape with no sprite on is \
+         never taken.",
+    ),
+];
+
+/// A sprite's settings (`CLOUD_ELEMENT`): one textured quad of the cloud, a column each of the sprite table.
+const SPRITE_FIELDS: [Field; 8] = [
+    f("CLOUD_ELEMENT", "enabled", "On", Kind::Bool, "On (enabled): the sprite is drawn."),
+    f(
+        "CLOUD_ELEMENT",
+        "scale",
+        "Size",
+        Kind::Number,
+        "The sprite's size (scale), in cells of the layer's grid (grid_size cells span the sky); the game draws it at most 4.",
+    ),
+    f("CLOUD_ELEMENT", "offset_x", "x", Kind::Number, "Where the sprite sits from the cloud's centre across the sky (offset_x), in cells."),
+    f("CLOUD_ELEMENT", "offset_y", "y", Kind::Number, "How high the sprite sits above the cloud's centre (offset_y), in cells."),
+    f(
+        "CLOUD_ELEMENT",
+        "offset_z",
+        "z",
+        Kind::Number,
+        "Where the sprite sits from the cloud's centre across the sky, at right angles to x (offset_z), in cells.",
+    ),
+    f(
+        "CLOUD_ELEMENT",
+        "texture_index",
+        "Texture",
+        Kind::Choice(RANDOM_TEXTURE),
+        "Which of the cloud set's two textures the sprite takes (texture_index: near_set1 / near_set2 for the near layer, far1 / far2 \
+         for the far one); any: either, at random per cloud.",
+    ),
+    f(
+        "CLOUD_ELEMENT",
+        "texture_row",
+        "Row",
+        Kind::Choice(RANDOM_TILE),
+        "The row of the near layer's 2 x 2 texture tile the sprite shows (texture_row); any: either, at random per cloud. The far layer's \
+         textures are one tile, so it ignores this.",
+    ),
+    f(
+        "CLOUD_ELEMENT",
+        "texture_column",
+        "Column",
+        Kind::Choice(RANDOM_TILE),
+        "The column of the near layer's 2 x 2 texture tile the sprite shows (texture_column); any: either, at random per cloud. The far \
+         layer's textures are one tile, so it ignores this.",
+    ),
+];
+
+/// A new cloud shape (`{n}`: its number), then its first sprite, as the game's files write them.
+const NEW_CLOUD: &str = "<CLOUD name='Cloud {n}' this_cloud_only='false' probability='1' />";
+const NEW_SPRITE: &str = "<CLOUD_ELEMENT name='Cloud Element {n}' enabled='true' scale='1' offset_x='0' offset_y='0' offset_z='0' \
+                          texture_index='0' texture_row='0' texture_column='0' />";
+
+/// The Lucide glyphs of the editor's icon font this file's buttons show (`wce_editor::icons`, which this crate does not depend on).
+mod glyph {
+    pub const UNDO_2: &str = "\u{e2a1}";
+    pub const COPY: &str = "\u{e09e}";
+    pub const TRASH_2: &str = "\u{e18e}";
+    pub const PLUS: &str = "\u{e13d}";
+}
+
+/// What the Weather tool's Inspector keeps from one frame to the next.
+#[derive(Debug, Default)]
+pub struct InspectState {
+    /// Shows only the rows whose label or attribute has this text (any case), and whole sections whose title has it.
+    pub filter: String,
+
+    /// The cloud shape each cloud layer shows, by the layer's element.
+    pub cloud_shape: HashMap<usize, usize>,
+
+    /// The sprite under the mouse (its element) on the last frame, in the sketch or the sprite table: marked in both.
+    pub sprite_hover: Option<usize>,
+}
+
+/// A structural edit asked for while drawing, made after the rows (it renumbers the elements).
+enum Deferred {
+    /// `raw` as the last child of `parent`, one undo entry `label`.
+    Add {
+        parent: usize,
+        raw: String,
+        label: String,
+    },
+
+    /// A new cloud shape with one sprite under the cloud layer `plane`.
+    AddCloud {
+        plane: usize,
+    },
+    Op(Op, usize),
+}
 
 /// Elements whose attributes no section lists are shown under "Other attributes" when they are one of these.
 const SECTION_ELEMENTS: [&str; 10] = [
@@ -654,7 +782,7 @@ fn default_of(p: &EnvironmentParams, f: &Field, component: usize) -> EnvValue {
             Kind::ColourA => EnvValue { kind: ValueKind::Argb, f: vec![1.0; 4], ..Default::default() },
             Kind::Pair => EnvValue { kind: ValueKind::Variance, f: vec![0.0; 2], ..Default::default() },
             Kind::Text | Kind::Definition => EnvValue { kind: ValueKind::String, ..Default::default() },
-            Kind::Number | Kind::Int | Kind::Trio(_) => num(0.0),
+            Kind::Number | Kind::Int | Kind::Trio(_) | Kind::Choice(_) => num(0.0),
         },
     }
 }
@@ -663,7 +791,7 @@ fn default_of(p: &EnvironmentParams, f: &Field, component: usize) -> EnvValue {
 fn fits(kind: Kind, v: &EnvValue) -> bool {
     match kind {
         Kind::Bool => v.kind == ValueKind::Bool,
-        Kind::Number | Kind::Int | Kind::Trio(_) => matches!(v.kind, ValueKind::Int | ValueKind::Float),
+        Kind::Number | Kind::Int | Kind::Trio(_) | Kind::Choice(_) => matches!(v.kind, ValueKind::Int | ValueKind::Float),
         Kind::Colour => v.kind == ValueKind::Rgb,
         Kind::ColourA => v.kind == ValueKind::Argb,
         Kind::Pair => v.kind == ValueKind::Variance,
@@ -682,6 +810,51 @@ struct RowContext<'a> {
 
     /// The weather definitions a `Kind::Definition` row offers (empty: it is edited as text).
     definitions: &'a [String],
+
+    /// The filter, lower case (empty: every row), and whether the section being drawn matched it by its title (every row of it).
+    needle: String,
+    title_match: bool,
+
+    /// The structural edit a button asked for.
+    deferred: Option<Deferred>,
+}
+
+impl RowContext<'_> {
+    /// True when a text has the filter's.
+    fn has(&self, text: &str) -> bool {
+        text.to_ascii_lowercase().contains(&self.needle)
+    }
+
+    /// True when a field's row is drawn: no filter, the section's title matched, or its label or attributes have the filter's text.
+    fn shows(&self, f: &Field) -> bool {
+        self.needle.is_empty() || self.title_match || self.has(f.label) || field_attrs(f).iter().any(|a| self.has(a))
+    }
+
+    /// True when rows that are not settings (notes, plots, buttons) are drawn: no filter, or the section matched by its title.
+    fn shows_all(&self) -> bool {
+        self.needle.is_empty() || self.title_match
+    }
+}
+
+/// A row's gesture key from its field id (FNV-1a): the same row keeps it while the filter or the folds change what is drawn before it.
+fn gesture_key(field: &str) -> u64 {
+    field.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3)) | 1
+}
+
+/// True when a cloud layer's shapes and sprites are drawn: no filter, the section matched by its title, or one of their rows matches.
+fn cloud_rows_shown(ctx: &RowContext) -> bool {
+    ctx.shows_all()
+        || ctx.has("cloud shapes")
+        || ctx.has("sprites")
+        || CLOUD_FIELDS.iter().chain(&SPRITE_FIELDS).any(|f| ctx.has(f.label) || field_attrs(f).iter().any(|a| ctx.has(a)))
+}
+
+/// The attributes a field edits: one, or a trio's three.
+fn field_attrs(f: &Field) -> Vec<String> {
+    match f.kind {
+        Kind::Trio(suffixes) => suffixes.iter().map(|s| format!("{}{s}", f.attr)).collect(),
+        _ => vec![f.attr.to_owned()],
+    }
 }
 
 /// The float widgets show a number the way the file writes it, not rounded to 3 decimals.
@@ -711,8 +884,47 @@ impl XmlFileDocument {
         }
     }
 
-    /// One row of a section for the element `elem`.
+    /// One row of a section for the element `elem`, with a revert button while the file's value is edited.
     fn environment_row(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, elem: usize, f: &Field, field: &str, gesture: u64) {
+        ins.reserve_row_buttons(1);
+        self.edit_row(ins, ctx, elem, f, field, gesture);
+        self.revert_button(ins, elem, f, field);
+    }
+
+    /// A row's revert button, drawn while one of its attributes differs from the file as opened or last saved (or since the last structural
+    /// edit, which rebuilds the file's text). An attribute the edit added has nothing to go back to.
+    fn revert_button(&mut self, ins: &mut dyn Inspector, elem: usize, f: &Field, field: &str) {
+        self.revert_attrs(ins, elem, &field_attrs(f), f.label, field);
+    }
+
+    /// `revert_button` of a row of the attributes `names` of `elem`.
+    fn revert_attrs(&mut self, ins: &mut dyn Inspector, elem: usize, names: &[String], label: &str, field: &str) {
+        let xml = self.xml();
+        let attrs = names
+            .iter()
+            .filter_map(|name| xml.find_attr(elem, name))
+            .filter(|&a| xml.attr_modified(elem, a) && !xml.elements()[elem].attrs[a].appended)
+            .collect::<Vec<_>>();
+        if attrs.is_empty() {
+            return;
+        }
+
+        let was = attrs.iter().map(|&a| text(&decode_entities(xml.original_raw(elem, a)))).collect::<Vec<_>>().join(", ");
+        let tip = format!("Back to the value the file had when opened or last saved: {was}");
+        if ins.row_buttons(&[(&format!("{field}.revert"), glyph::UNDO_2, &tip, true)], "") == Some(0) {
+            for &a in &attrs {
+                let raw = self.xml().original_raw(elem, a).to_vec();
+                self.set_attr(elem, a, raw, 0);
+            }
+
+            if attrs.len() > 1 {
+                self.join_last(attrs.len(), &format!("Revert {label}"));
+            }
+        }
+    }
+
+    /// The editing widget of a row.
+    fn edit_row(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, elem: usize, f: &Field, field: &str, gesture: u64) {
         let (defaults, definitions) = (ctx.defaults, ctx.definitions);
         let hint = |present: bool, elem_name: &str| {
             if present {
@@ -812,6 +1024,24 @@ impl XmlFileDocument {
 
             Kind::Text => ins.edit_string(field, f.label, &mut v.s),
             Kind::Definition => self.edit_definition(ins, field, f.label, &mut v.s, definitions),
+            Kind::Choice(items) => {
+                // A value that is no entry's (hand-written) is offered last as it is, until another is picked.
+                let x = v.f.first().copied().unwrap_or(0.0);
+                let mut choices = items.iter().map(|&c| c.to_owned()).collect::<Vec<_>>();
+                let mut i = if x >= 0.0 && x == x.round() && (x as usize) < items.len() {
+                    x as i32
+                } else {
+                    choices.push(format!("{}  (other)", format_value(&v)));
+                    choices.len() as i32 - 1
+                };
+
+                let changed = ins.edit_choice(field, f.label, &mut i, &choices) && (i as usize) < items.len();
+                if changed {
+                    v = number(i as f32, true, style);
+                }
+
+                changed
+            }
         };
 
         if changed {
@@ -897,7 +1127,7 @@ impl XmlFileDocument {
                 let names: Vec<(String, usize)> = match f.kind {
                     Kind::Trio(suffixes) => suffixes.iter().enumerate().map(|(i, x)| (format!("{}{x}", f.attr), i)).collect(),
                     Kind::Number | Kind::Int | Kind::Colour | Kind::ColourA | Kind::Pair => vec![(f.attr.to_owned(), 0)],
-                    Kind::Bool | Kind::Text | Kind::Definition => continue,
+                    Kind::Bool | Kind::Text | Kind::Definition | Kind::Choice(_) => continue,
                 };
 
                 for (name, component) in names {
@@ -925,40 +1155,53 @@ impl XmlFileDocument {
 
     /// The Inspector of an environment or lighting file: every section, then the attributes no section lists.
     pub fn inspect_environment(&mut self, ins: &mut dyn Inspector) {
-        self.inspect_environment_with(ins, &[], &mut |_, _| {});
+        self.inspect_environment_with(ins, &[], &mut InspectState::default(), &mut |_, _| {});
     }
 
-    /// `inspect_environment`, with the weather definitions `definition_name` offers (empty: it is edited as text) and `extra` called at
-    /// the end of each section (its title) for rows of the caller's (the Weather tool's sky strips under Sky).
+    /// `inspect_environment`, with the weather definitions `definition_name` offers (empty: it is edited as text), what the caller keeps
+    /// between frames (the filter, the cloud shape each layer shows) and `extra` called at the end of each section (its title) for rows of
+    /// the caller's (the Weather tool's sky strips under Sky).
     pub fn inspect_environment_with(
         &mut self,
         ins: &mut dyn Inspector,
         definitions: &[String],
+        state: &mut InspectState,
         extra: &mut dyn FnMut(&str, &mut dyn Inspector),
     ) {
         let id = self.id();
         ins.begin(id, 0);
+        ins.hint("Shows only the settings whose name has this text (any case), and whole sections whose title has it.");
+        let mut filter = state.filter.clone();
+        if ins.edit_string("filter", "Filter settings", &mut filter) {
+            state.filter = filter;
+        }
+
         let defaults = EnvironmentParams::default();
-        let ctx = RowContext { defaults: &defaults, definitions };
+        let needle = state.filter.trim().to_ascii_lowercase();
+        let mut ctx = RowContext { defaults: &defaults, definitions, needle, title_match: false, deferred: None };
         let gesture_base = (u64::from(id) << 40) ^ 0x1d;
-        let mut n = 0u64;
         for s in SECTIONS {
             let element = s.fields[0].elem;
             let elems = self.elements_named(element);
+            let clouds = element == "CLOUD_PLANE_MESH";
+            ctx.title_match = !ctx.needle.is_empty() && ctx.has(s.title);
+            let shown = ctx.shows_all() || s.fields.iter().any(|f| ctx.shows(f)) || (clouds && cloud_rows_shown(&ctx));
+            if !shown {
+                continue;
+            }
+
             if elems.is_empty() {
                 if ins.open_section(s.title) {
-                    ins.text("missing", &format!("no <{element}>"), "this file has none");
+                    self.missing_row(ins, &mut ctx, element);
                 }
 
                 continue;
             }
 
-            for (k, &e) in elems.iter().enumerate().take(if s.each_element { usize::MAX } else { 1 }) {
+            for &e in elems.iter().take(if s.each_element { usize::MAX } else { 1 }) {
                 let name = self.xml().get(e, "name").filter(|_| s.each_element);
-                // A folded section skips its rows (their numbering, which keys the gestures, goes on as if drawn).
                 let title = name.map_or_else(|| s.title.to_owned(), |name| format!("{} '{name}'", s.title));
                 if !ins.open_section(&format!("{title}##{e}")) {
-                    n += s.fields.len() as u64;
                     continue;
                 }
 
@@ -974,29 +1217,466 @@ impl XmlFileDocument {
                         continue;
                     };
 
-                    n += 1;
-                    let field = format!("{}#{target}.{}", fld.elem, fld.attr);
-                    self.environment_row(ins, &ctx, target, fld, &field, gesture_base ^ (n << 20) ^ ((k as u64) << 8));
-                    if ins.gesture_ended() {
-                        self.history_mut().break_merge();
+                    if ctx.shows(fld) {
+                        self.row(ins, &ctx, target, fld, gesture_base);
                     }
                 }
 
                 for elem in missing {
-                    ins.text("missing", &format!("no <{elem}>"), "this file has none");
+                    self.missing_row(ins, &mut ctx, elem);
                 }
 
-                if s.title == "Fog" {
+                if s.title == "Fog" && ctx.shows_all() {
                     self.fog_curve(ins);
                 }
 
-                if !s.each_element {
+                if clouds {
+                    self.cloud_shapes(ins, &mut ctx, e, state, gesture_base);
+                }
+
+                if !s.each_element && ctx.shows_all() {
                     extra(s.title, ins);
                 }
             }
         }
 
-        self.inspect_other_attributes(ins, &mut n, gesture_base);
+        ctx.title_match = !ctx.needle.is_empty() && ctx.has("Other attributes");
+        self.inspect_other_attributes(ins, &ctx, gesture_base);
+        self.ignored_elements(ins, &mut ctx);
+        self.changes(ins, &mut ctx);
+        if let Some(d) = ctx.deferred.take() {
+            self.apply_deferred(d, state);
+        }
+    }
+
+    /// One row of a field, its gesture keyed by its element and attribute (the same row while the filter or the folds change).
+    fn row(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, target: usize, f: &Field, gesture_base: u64) {
+        let field = format!("{}#{target}.{}", f.elem, f.attr);
+        self.environment_row(ins, ctx, target, f, &field, gesture_base ^ gesture_key(&field));
+        if ins.gesture_ended() {
+            self.history_mut().break_merge();
+        }
+    }
+
+    /// The row of an element the file lacks, with a button that adds it (empty, under the element the game's files put it in) when the file
+    /// has that place.
+    fn missing_row(&self, ins: &mut dyn Inspector, ctx: &mut RowContext, elem: &str) {
+        ins.text("missing", &format!("no <{elem}>"), "this file has none");
+        let Some(&(_, parent, name)) = PLACES.iter().find(|p| p.0 == elem) else { return };
+        let parent = if parent.is_empty() { self.xml().roots().first().copied() } else { self.elements_named(parent).first().copied() };
+
+        let Some(parent) = parent else { return };
+        let tip = format!(
+            "Adds <{elem} name='{name}' /> to the file. Its settings then show at the values the viewport assumes, and editing one writes \
+             it into the element."
+        );
+        if ins.row_buttons(&[(&format!("add.{elem}"), glyph::PLUS, &tip, true)], "") == Some(0) {
+            ctx.deferred = Some(Deferred::Add { parent, raw: format!("<{elem} name='{name}' />"), label: format!("Add <{elem}>") });
+        }
+    }
+
+    /// A cloud layer's cloud shapes: a table of them (each one's chance of being taken, its weight and switch, buttons), then the picked
+    /// one's (`state`) sprites as a top-down sketch and a table (a sprite a row), each with buttons to add, copy and delete.
+    fn cloud_shapes(&mut self, ins: &mut dyn Inspector, ctx: &mut RowContext, plane: usize, state: &mut InspectState, gesture_base: u64) {
+        if !cloud_rows_shown(ctx) {
+            return;
+        }
+
+        let shapes = self.children_named(plane, "CLOUD");
+        ins.section("Cloud shapes");
+        let add = (format!("CLOUD_PLANE_MESH#{plane}.add_shape"), "Add a cloud shape with one sprite (after the others).");
+        ins.hint(
+            "The shapes the layer's clouds take: for every cloud it spawns, the game takes the first shape with Only on, else one picked by \
+             the weights of the shapes with a sprite on. Click a shape to edit its sprites below.",
+        );
+        ins.reserve_row_buttons(1);
+        let count = match shapes.len() {
+            0 => "none: the layer draws no clouds".to_owned(),
+            1 => "1 shape".to_owned(),
+            n => format!("{n} shapes"),
+        };
+        ins.text(&format!("CLOUD_PLANE_MESH#{plane}.shapes"), "Shapes", &count);
+        if ins.row_buttons(&[(&add.0, glyph::PLUS, add.1, true)], "") == Some(0) {
+            ctx.deferred = Some(Deferred::AddCloud { plane });
+        }
+
+        if shapes.is_empty() {
+            return;
+        }
+
+        let k = state.cloud_shape.get(&plane).copied().unwrap_or(0).min(shapes.len() - 1);
+        let chances = self.shape_chances(&shapes);
+        let columns = [
+            ("Shape", "The shape's name. Click one to edit its sprites below.", 2.0),
+            ("Sprites", "How many sprites the shape has, and how many of them are on.", 0.0),
+            ("Weight", CLOUD_FIELDS[1].tip, 1.0),
+            ("Only", CLOUD_FIELDS[0].tip, 0.0),
+            ("Chance", "How many of the layer's clouds take this shape (wce_scene::clouds, as the game picks).", 1.0),
+            ("", "", 0.0),
+        ];
+        if ins.begin_table(&format!("CLOUD_PLANE_MESH#{plane}.shape_table"), &columns) {
+            for (i, &c) in shapes.iter().enumerate() {
+                ins.table_row();
+                ins.table_cell();
+                let name = self.xml().get(c, "name").unwrap_or_default();
+                ins.hint("Click to edit this shape's sprites below.");
+                if ins.selectable(&format!("CLOUD#{c}.select"), &name, i == k) {
+                    state.cloud_shape.insert(plane, i);
+                }
+
+                ins.table_cell();
+                let sprites = self.children_named(c, "CLOUD_ELEMENT");
+                let on = sprites.iter().filter(|&&e| self.flag(e, "enabled")).count();
+                ins.hint(&format!("{} sprites, {on} of them on.", sprites.len()));
+                let shown = if on == sprites.len() { on.to_string() } else { format!("{on} of {}", sprites.len()) };
+                ins.text(&format!("CLOUD#{c}.sprites"), "Sprites", &shown);
+                self.cell(ins, ctx, c, &CLOUD_FIELDS[1], gesture_base);
+                self.cell(ins, ctx, c, &CLOUD_FIELDS[0], gesture_base);
+                ins.table_cell();
+                let (chance, why) = &chances[i];
+                ins.hint(why);
+                ins.text(&format!("CLOUD#{c}.chance"), "Chance", chance);
+                ins.table_cell();
+                let attrs = ["name", "this_cloud_only", "probability"].map(str::to_owned);
+                self.revert_attrs(ins, c, &attrs, "the cloud shape", &format!("CLOUD#{c}"));
+                let buttons = [
+                    (&*format!("CLOUD#{c}.copy"), glyph::COPY, "Copy this shape and its sprites (the copy follows it).", true),
+                    (&*format!("CLOUD#{c}.delete"), glyph::TRASH_2, "Delete this shape and its sprites.", true),
+                ];
+                match ins.row_buttons(&buttons, "") {
+                    Some(0) => {
+                        ctx.deferred = Some(Deferred::Op(Op::Duplicate, c));
+                        state.cloud_shape.insert(plane, i + 1);
+                    }
+                    Some(1) => {
+                        ctx.deferred = Some(Deferred::Op(Op::Remove, c));
+                        state.cloud_shape.insert(plane, if i < k { k - 1 } else { k });
+                    }
+                    _ => {}
+                }
+            }
+
+            ins.end_table();
+        }
+
+        self.sprites(ins, ctx, plane, shapes[k], state, gesture_base);
+    }
+
+    /// A cloud shape's sprites: their count with a button to add one, a top-down sketch, a table of them (a row each, with revert, copy
+    /// and delete buttons), and a note on any sprite the game draws smaller than set.
+    fn sprites(
+        &mut self,
+        ins: &mut dyn Inspector,
+        ctx: &mut RowContext,
+        plane: usize,
+        shape: usize,
+        state: &mut InspectState,
+        gesture_base: u64,
+    ) {
+        let xml = self.xml();
+        let name = xml.get(shape, "name").unwrap_or_default();
+        // The far layer's textures are one tile: it ignores the row and column (`wce_scene::clouds`).
+        let far = xml.get(plane, "name").unwrap_or_default().to_ascii_lowercase().contains("far");
+        let sprites = self.children_named(shape, "CLOUD_ELEMENT");
+        ins.section(&format!("Sprites of '{name}'"));
+        ins.hint("The sprites of the shape: textured quads placed and sized in cells of the layer's grid.");
+        ins.reserve_row_buttons(1);
+        let on = sprites.iter().filter(|&&e| self.flag(e, "enabled")).count();
+        let count =
+            if sprites.is_empty() { "none: the game never takes this shape".to_owned() } else { format!("{}, {on} on", sprites.len()) };
+        ins.text(&format!("CLOUD#{shape}.sprite_count"), "Sprites", &count);
+        let tip = "Add a sprite to the shape (after the others).";
+        if ins.row_buttons(&[(&format!("CLOUD#{shape}.add_sprite"), glyph::PLUS, tip, true)], "") == Some(0) {
+            let raw = NEW_SPRITE.replace("{n}", &(sprites.len() + 1).to_string());
+            ctx.deferred = Some(Deferred::Add { parent: shape, raw, label: "Add a cloud sprite".to_owned() });
+        }
+
+        if sprites.is_empty() {
+            return;
+        }
+
+        // The sprite under the mouse on the last frame, in the sketch or the table, is marked in both.
+        let hover = state.sprite_hover.and_then(|e| sprites.iter().position(|&s| s == e));
+        let mut hovered = None;
+        let squares = sprites.iter().enumerate().map(|(n, &s)| self.sprite_square(s, n)).collect::<Vec<_>>();
+        ins.hint(
+            "The shape from above: a square per sprite at its x and z, as big as the game draws it (size, at most 4), in cells of the \
+             layer's grid (a line every cell). Fill: texture 1, texture 2, or grey for either; an outline only: off; a warning outline: \
+             drawn smaller than set. Each cloud is turned by up to the layer's cloud_rotation, so north is not fixed.",
+        );
+        if let Some(i) = ins.sketch(&format!("CLOUD#{shape}.sketch"), "Layout", &squares, hover) {
+            hovered = Some(sprites[i]);
+        }
+
+        let fields = SPRITE_FIELDS.iter().filter(|f| !far || !matches!(f.attr, "texture_row" | "texture_column")).collect::<Vec<_>>();
+        let mut columns = vec![("#", "The sprite's number (its name in the tooltip); the sketch writes it in its square.", 0.0)];
+        for f in &fields {
+            // The switch as wide as its box; a combo box shows "any", 1 or 2 (narrower than a number).
+            let weight = match f.kind {
+                Kind::Bool => 0.0,
+                Kind::Choice(_) => 0.7,
+                _ => 1.0,
+            };
+            columns.push((f.label, f.tip, weight));
+        }
+
+        columns.push(("", "", 0.0));
+        if ins.begin_table(&format!("CLOUD#{shape}.sprite_table"), &columns) {
+            for (n, &s) in sprites.iter().enumerate() {
+                if ins.table_row() {
+                    hovered = Some(s);
+                }
+
+                if hover == Some(n) {
+                    ins.highlight_row();
+                }
+
+                ins.table_cell();
+                ins.hint(&format!("'{}'", self.xml().get(s, "name").unwrap_or_default()));
+                ins.text(&format!("CLOUD_ELEMENT#{s}.sprite"), "Sprite", &(n + 1).to_string());
+                for f in &fields {
+                    self.cell(ins, ctx, s, f, gesture_base);
+                }
+
+                ins.table_cell();
+                let attrs = SPRITE_FIELDS.iter().map(|f| f.attr.to_owned()).chain(["name".to_owned()]).collect::<Vec<_>>();
+                self.revert_attrs(ins, s, &attrs, &format!("sprite {}", n + 1), &format!("CLOUD_ELEMENT#{s}"));
+                let buttons = [
+                    (&*format!("CLOUD_ELEMENT#{s}.copy"), glyph::COPY, "Copy this sprite (the copy follows it).", true),
+                    (&*format!("CLOUD_ELEMENT#{s}.delete"), glyph::TRASH_2, "Delete this sprite.", true),
+                ];
+                match ins.row_buttons(&buttons, "") {
+                    Some(0) => ctx.deferred = Some(Deferred::Op(Op::Duplicate, s)),
+                    Some(1) => ctx.deferred = Some(Deferred::Op(Op::Remove, s)),
+                    _ => {}
+                }
+            }
+
+            ins.end_table();
+        }
+
+        state.sprite_hover = hovered;
+        for (n, &s) in sprites.iter().enumerate() {
+            let size = self.number_attr(s, "scale");
+            if size > MAX_SPRITE_SCALE {
+                ins.warning_note(&format!("Sprite {}: size {size} is drawn at {MAX_SPRITE_SCALE}, the game's limit.", n + 1));
+            }
+        }
+
+        if far {
+            ins.hint("");
+            ins.text(
+                &format!("CLOUD#{shape}.far_note"),
+                "Tile",
+                "the far layer's textures are one tile: its sprites' texture_row and texture_column are not used",
+            );
+        }
+    }
+
+    /// One cell of a table row: the field's widget without its revert button (the row has one for all its cells).
+    fn cell(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, target: usize, f: &Field, gesture_base: u64) {
+        ins.table_cell();
+        let field = format!("{}#{target}.{}", f.elem, f.attr);
+        self.edit_row(ins, ctx, target, f, &field, gesture_base ^ gesture_key(&field));
+        if ins.gesture_ended() {
+            self.history_mut().break_merge();
+        }
+    }
+
+    /// A sprite as the sketch draws it: at (x, z), as big as the game draws it.
+    fn sprite_square(&self, s: usize, n: usize) -> SketchSquare {
+        let scale = self.number_attr(s, "scale");
+        let (x, y, z) = (self.number_attr(s, "offset_x"), self.number_attr(s, "offset_y"), self.number_attr(s, "offset_z"));
+        let texture = self.number_attr(s, "texture_index");
+        let on = self.flag(s, "enabled");
+        let tone = match texture {
+            _ if !on => SketchTone::Off,
+            1.0 => SketchTone::Accent,
+            2.0 => SketchTone::Text,
+            _ => SketchTone::Dim,
+        };
+        let texture = match texture {
+            t if t == 1.0 || t == 2.0 => format!("texture {t}"),
+            _ => "either texture".to_owned(),
+        };
+        let drawn = if scale > MAX_SPRITE_SCALE { format!(" (drawn at {MAX_SPRITE_SCALE})") } else { String::new() };
+        let name = self.xml().get(s, "name").unwrap_or_default();
+        SketchSquare {
+            centre: [x, z],
+            side: scale.clamp(0.0, MAX_SPRITE_SCALE),
+            tone,
+            warn: scale > MAX_SPRITE_SCALE,
+            label: (n + 1).to_string(),
+            tip: format!(
+                "Sprite {} '{name}'{}\nsize {scale}{drawn}\nx {x}, y {y} (up), z {z}\n{texture}",
+                n + 1,
+                if on { "" } else { ", off" }
+            ),
+        }
+    }
+
+    /// Each shape's chance of being taken for a cloud, and why, as the game picks (`wce_scene::clouds`, fn 0x1905f60): the first shape
+    /// with this_cloud_only on is taken for every cloud; else a shape with a sprite on is taken by its probability over the sum of
+    /// theirs.
+    fn shape_chances(&self, shapes: &[usize]) -> Vec<(String, String)> {
+        let usable =
+            shapes.iter().map(|&c| self.children_named(c, "CLOUD_ELEMENT").iter().any(|&e| self.flag(e, "enabled"))).collect::<Vec<_>>();
+        if let Some(only) = shapes.iter().position(|&c| self.flag(c, "this_cloud_only")) {
+            let name = self.xml().get(shapes[only], "name").unwrap_or_default();
+            return (0..shapes.len())
+                .map(|i| match i {
+                    _ if i != only => ("never".to_owned(), format!("'{name}' has Only on: the game takes it for every cloud.")),
+                    _ if usable[i] => ("always".to_owned(), "Only is on: the game takes this shape for every cloud.".to_owned()),
+                    _ => {
+                        ("always, empty".to_owned(), "Only is on, but no sprite of the shape is on: the layer draws no clouds.".to_owned())
+                    }
+                })
+                .collect();
+        }
+
+        let weights = shapes.iter().map(|&c| self.number_attr(c, "probability")).collect::<Vec<_>>();
+        let total: f32 = weights.iter().zip(&usable).filter(|(_, u)| **u).map(|(w, _)| *w).sum();
+        weights
+            .iter()
+            .zip(&usable)
+            .map(|(&w, &u)| match () {
+                _ if !u => ("never".to_owned(), "No sprite of the shape is on: the game never takes it.".to_owned()),
+                _ if w <= 0.0 || total <= 0.0 => ("never".to_owned(), "Its weight is 0: the game never takes it.".to_owned()),
+                _ => {
+                    let p = w / total * 100.0;
+                    let shown = if p < 1.0 { format!("{p:.1} %") } else { format!("{p:.0} %") };
+                    (
+                        shown,
+                        format!(
+                            "Its weight ({w}) over the sum of the weights of the shapes with a sprite on ({total}): the share of the \
+                             layer's clouds that take it."
+                        ),
+                    )
+                }
+            })
+            .collect()
+    }
+
+    /// A number attribute of an element (true: 1), 0 when it is missing or not a number.
+    fn number_attr(&self, elem: usize, attr: &str) -> f32 {
+        match self.attr_value(elem, attr) {
+            Some((_, v)) if v.kind == ValueKind::Bool => f32::from(u8::from(v.b)),
+            Some((_, v)) if matches!(v.kind, ValueKind::Int | ValueKind::Float) => v.f.first().copied().unwrap_or(0.0),
+            _ => 0.0,
+        }
+    }
+
+    /// A switch attribute of an element: true, or a number other than 0.
+    fn flag(&self, elem: usize, attr: &str) -> bool {
+        self.number_attr(elem, attr) != 0.0
+    }
+
+    /// The elements of the file the game ignores, counted, each with why.
+    fn ignored_elements(&self, ins: &mut dyn Inspector, ctx: &mut RowContext) {
+        let found = IGNORED_ELEMENTS
+            .iter()
+            .map(|&(name, why)| (name, why, self.elements_named(name).len()))
+            .filter(|&(_, _, n)| n > 0)
+            .collect::<Vec<_>>();
+        ctx.title_match = !ctx.needle.is_empty() && ctx.has("Ignored by the game");
+        if found.is_empty() || !(ctx.shows_all() || found.iter().any(|(name, _, _)| ctx.has(name))) {
+            return;
+        }
+
+        if !ins.open_section("Ignored by the game") {
+            return;
+        }
+
+        for (name, why, n) in found {
+            ins.hint(why);
+            ins.text(&format!("ignored.{name}"), &format!("<{name}>"), &format!("{n} in this file"));
+        }
+    }
+
+    /// Every attribute edited since the file was opened or saved (or since the last structural edit), with its value then and now and a
+    /// revert button.
+    fn changes(&mut self, ins: &mut dyn Inspector, ctx: &mut RowContext) {
+        if !self.xml().modified() {
+            return;
+        }
+
+        let xml = self.xml();
+        let rows = xml
+            .elements()
+            .iter()
+            .enumerate()
+            .flat_map(|(e, el)| el.attrs.iter().enumerate().map(move |(a, at)| (e, a, at)))
+            .filter(|&(e, a, _)| xml.attr_modified(e, a))
+            .map(|(e, a, at)| {
+                let path = format!("{} @{}", xml.path_of(e), at.name);
+                let was = if at.appended { "(added)".to_owned() } else { text(&decode_entities(xml.original_raw(e, a))) };
+                (e, a, at.appended, path, at.name.clone(), was, text(&decode_entities(xml.attr_raw(e, a))))
+            })
+            .collect::<Vec<_>>();
+        ctx.title_match = !ctx.needle.is_empty() && ctx.has("Changes");
+        if !(ctx.shows_all() || rows.iter().any(|r| ctx.has(&r.3))) || !ins.open_section("Changes") {
+            return;
+        }
+
+        let structural = xml.structural_edits();
+        if structural > 0 {
+            ins.hint(
+                "Elements or attributes added, removed or moved rebuild the file's text: the edits listed are those since the last one, \
+                 and reverting goes back to the file as it was then (File > Revert goes back to the saved file).",
+            );
+            ins.text("changes.structural", "Structural edits", &structural.to_string());
+        }
+
+        if rows.is_empty() {
+            ins.text("changes.none", "Attribute edits", "none since the last structural edit");
+        }
+
+        for (e, a, appended, path, name, was, now) in rows {
+            if !(ctx.shows_all() || ctx.has(&path)) {
+                continue;
+            }
+
+            // The attribute's name as the label (a path does not fit the label column), its element after the values.
+            let elem = self.xml().elements()[e].name.clone();
+            ins.hint(&format!("{path}\n\nThe file had: {was}\nNow: {now}"));
+            ins.reserve_row_buttons(1);
+            ins.text(&format!("change.{e}.{a}"), &name, &format!("{was}  ->  {now}   ({elem})"));
+            if !appended
+                && ins.row_buttons(&[(&format!("change.{e}.{a}.revert"), glyph::UNDO_2, "Back to the file's value.", true)], "") == Some(0)
+            {
+                let raw = self.xml().original_raw(e, a).to_vec();
+                self.set_attr(e, a, raw, 0);
+            }
+        }
+    }
+
+    /// Makes the structural edit a button asked for.
+    fn apply_deferred(&mut self, d: Deferred, state: &mut InspectState) {
+        let result = match d {
+            Deferred::Add { parent, raw, label } => self.add_child_text(parent, raw.as_bytes(), &label).map(|_| ()),
+            Deferred::Op(op, elem) => self.structural(op, elem, 0, "", "").map(|_| ()),
+            Deferred::AddCloud { plane } => {
+                let names = self.children_named(plane, "CLOUD").iter().filter_map(|&c| self.xml().get(c, "name")).collect::<Vec<_>>();
+                let n = (1..).find(|n| !names.contains(&format!("Cloud {n}"))).unwrap_or(1);
+                let count = self.children_named(plane, "CLOUD").len();
+                self.add_child_text(plane, NEW_CLOUD.replace("{n}", &n.to_string()).as_bytes(), "Add a cloud shape")
+                    .and_then(|shape| self.add_child_text(shape, NEW_SPRITE.replace("{n}", "1").as_bytes(), "Add a cloud sprite"))
+                    .map(|_| {
+                        self.join_last(2, "Add a cloud shape");
+                        state.cloud_shape.insert(plane, count);
+                    })
+            }
+        };
+
+        if let Err(err) = result {
+            log::warn(format!("weather Inspector: {err}"));
+        }
+    }
+
+    /// The children of an element of a name, in file order.
+    fn children_named(&self, elem: usize, name: &str) -> Vec<usize> {
+        let els = self.xml().elements();
+        els.get(elem).map_or_else(Vec::new, |el| el.children.iter().copied().filter(|&c| els[c].name == name).collect())
     }
 
     /// The Fog section's curve: the fog's opacity over flat ground by the distance from the point below a battle camera 25 m up, as the game's
@@ -1027,7 +1707,7 @@ impl XmlFileDocument {
     }
 
     /// The attributes of the section elements that no section lists, edited as they are written.
-    fn inspect_other_attributes(&mut self, ins: &mut dyn Inspector, n: &mut u64, gesture_base: u64) {
+    fn inspect_other_attributes(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, gesture_base: u64) {
         let listed = |elem: &str, attr: &str| {
             attr == "name"
                 || SECTIONS.iter().flat_map(|s| s.fields).any(|f| {
@@ -1046,7 +1726,7 @@ impl XmlFileDocument {
             }
 
             for attr in &el.attrs {
-                if !listed(&el.name, &attr.name) {
+                if !listed(&el.name, &attr.name) && (ctx.shows_all() || ctx.has(&format!("{}.{}", el.name, attr.name))) {
                     rows.push((e, el.name.clone(), attr.name.clone()));
                 }
             }
@@ -1062,15 +1742,15 @@ impl XmlFileDocument {
 
         for (e, elem, attr) in rows {
             let Some((_, mut v)) = self.attr_value(e, &attr) else { continue };
-            *n += 1;
-            let gesture = gesture_base ^ (*n << 20);
             let field = format!("other.{elem}#{e}.{attr}");
+            let gesture = gesture_base ^ gesture_key(&field);
             let label = format!("{elem}.{attr}");
             let note = IGNORED
                 .iter()
                 .find(|(el, at, _)| *el == elem && *at == attr)
                 .map_or("Not one of the settings the game reads for an effect.", |i| i.2);
             ins.hint(note);
+            ins.reserve_row_buttons(1);
             let was_int = v.kind == ValueKind::Int;
             let changed = match v.kind {
                 ValueKind::Bool => ins.edit_bool(&field, &label, &mut v.b),
@@ -1096,6 +1776,8 @@ impl XmlFileDocument {
             if changed && let Some(at) = self.xml().find_attr(e, &attr) {
                 self.write_value(e, &attr, Some(at), &v, gesture);
             }
+
+            self.revert_attrs(ins, e, std::slice::from_ref(&attr), &label, &field);
 
             if ins.gesture_ended() {
                 self.history_mut().break_merge();

@@ -723,6 +723,12 @@ pub fn begin_combo(label: &str, preview: &str) -> bool {
     call!(sys::igBeginCombo(l.as_ptr(), p.as_ptr(), 0))
 }
 
+/// `begin_combo` without the arrow button (a narrow cell shows the value instead).
+pub fn begin_combo_no_arrow(label: &str, preview: &str) -> bool {
+    let (l, p) = (cs(label), cs(preview));
+    call!(sys::igBeginCombo(l.as_ptr(), p.as_ptr(), sys::ImGuiComboFlags_NoArrowButton))
+}
+
 pub fn end_combo() {
     call!(sys::igEndCombo())
 }
@@ -854,6 +860,21 @@ pub fn table_next_column() -> bool {
 
 pub fn table_set_column_index(column: i32) -> bool {
     call!(sys::igTableSetColumnIndex(column))
+}
+
+/// The current row's index in the table (the header row counts).
+pub fn table_row_index() -> i32 {
+    call!(sys::igTableGetRowIndex())
+}
+
+/// The row the mouse was over on the last frame (as `table_row_index` counts), or -1.
+pub fn table_hovered_row() -> i32 {
+    call!(sys::igTableGetHoveredRow())
+}
+
+/// The current row's background colour (over the alternating one).
+pub fn table_row_bg(col: u32) {
+    call!(sys::igTableSetBgColor(sys::ImGuiTableBgTarget_RowBg1, col, -1))
 }
 
 // ---- drawing

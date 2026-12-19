@@ -1,27 +1,55 @@
 # Weather tool (`wce_weather_tool`)
 
-Opens `.environment`, `.lighting` and `.xml` (`vfx/` files are the [VFX tool](vfx.md)'s and are refused here; the game's
-`weather/weather_definitions.xml` shows the Weather definitions panel instead) from the packs or from disk (File > Open file, `--open`, `--open-disk`, double-click in Files). Each file is an `XmlFileDocument` around the
+Opens `.environment` and `.lighting` files from the packs or from disk (File > Open file, `--open`, `--open-disk`, double-click in
+Files). It takes the `.xml` files under `weather/` (`Tool::opens_under`) only to show the Weather definitions panel for the game's
+`weather/weather_definitions.xml`; any other `.xml` is refused (`vfx/` files are the [VFX tool](vfx.md)'s). Each file is an `XmlFileDocument` around the
 lossless `XmlDoc`: attribute edits are `XmlAttrCommand`s (merge per drag gesture), structural edits (duplicate, delete, move, add child
 or attribute, remove attribute) are snapshot commands. Save writes a file of the packs as a loose file into the project's loose folder
 (`<projects>/loose/<its path in the packs>`, `Editor::loose_path`; the game's `data` folder is never touched; see [Saving and
 exporting](../editor.md#saving-and-exporting)), re-reads it as the new baseline and clears the history, so the saved bytes differ from
 the pack file in the edited spans only.
 
-The **Inspector** of an `.environment` / `.lighting` file groups its settings by effect (Sun, Ambient light, Sky, Fog, Exposure and
-tone mapping, Colour grading, Depth of field, Water, Wind and snow, Precipitation node, one Cloud layer per plane, then Other
-attributes), each with a tooltip (`wce_weather::environment_sections`, `Tool::inspect` of the weather tool; the Properties tab keeps
-the raw XML tree for everything else). A setting the file lacks shows dim at the value the viewport assumes
-(`EnvironmentParams::default`) and is added to its element (`Op::AddAttr`) when edited; a number the file writes as an integer stays
-one while it is whole. Attributes of these elements that no section lists, like the single `low_tones_bias` the battle game ignores,
-are under Other attributes. A missing element (a `.lighting` has no `SKYGEN`) is not added.
+The **Inspector** of an `.environment` / `.lighting` file is where the file is edited (the tool has no raw XML tree: the Properties
+panel was retired, docs/plans/weather_properties_panel.md). It groups the settings by effect (Sun, Ambient light, Sky, Fog, Exposure
+and tone mapping, Colour grading, Depth of field, Water, Wind and snow, Weather node, one Cloud layer per plane, then Other
+attributes, Ignored by the game and Changes), each with a tooltip (`wce_weather::environment_sections`, `Tool::inspect` of the weather
+tool, its state in `InspectState`):
+
+- **Filter settings** (the first row): only the rows whose label or attribute has the text (any case), and every row of a section whose
+  title has it; sections with nothing to show are left out.
+- A setting the file lacks shows dim at the value the viewport assumes (`EnvironmentParams::default`) and is added to its element
+  (`Op::AddAttr`) when edited; a number the file writes as an integer stays one while it is whole.
+- An edited row has a **revert** button (`Inspector::reserve_row_buttons` keeps its room, so the widget does not move): back to the
+  file's value when opened or saved, or since the last structural edit, which rebuilds the text; a trio's three attributes as one entry.
+- A missing element (`no <WEATHER>`) has an **add** button that adds it empty, with the name the game's files give it, where they put
+  it (`PLACES`: the root for the scene's blocks, `SKY_DOME` for the sky's, `SCENE_NODE_LIST` for the weather node); without that
+  parent (a `.lighting` has no `SKY_DOME`) there is no button.
+- Each **Cloud layer** ends with its **cloud shapes** (`CLOUD`) as a table, a row each: the name (click it to pick the shape), its
+  sprites (how many are on), Weight (`probability`), Only (`this_cloud_only`), its **chance** of being taken for a cloud, worked out as
+  the game picks (`wce_scene::clouds`: the first shape with Only on for every cloud, else by weight among the shapes with a sprite on;
+  *never* says why), and revert, copy and delete buttons; a button adds a shape with one sprite. Under it the picked shape's **sprites**
+  (`CLOUD_ELEMENT`): a top-down **sketch** (a square per sprite at its x and z, as big as the game draws it, filled by its texture,
+  outlined when off, a warning outline when its size is over the game's 4) and a table, a row each: On, Size, x, y, z, Texture, Row and
+  Column (*any*: either, at random; the far layer has no Row and Column, it ignores them), and revert, copy and delete buttons. The
+  sprite under the mouse is marked in both. A sprite drawn smaller than set gets a note under the table. The tables are
+  `Inspector::begin_table` (a test's Inspector gets each cell as a row), the sketch `Inspector::sketch`.
+- Attributes of the section elements that no section lists are under Other attributes, with why when the game ignores them (the single
+  `low_tones_bias`; the weather node's `weather_type`, `lightning_*`, `precipitation_*_height`, which the engine has no property for:
+  docs/re/particles.md, "Elements the engine has no class for").
+- **Ignored by the game** counts the old elements the engine skips (`WEATHER_DEFINITION_REF`, an embedded `WEATHER_DEFINITION_GROUP`
+  and its definitions, `WEATHER_PARTICLE_DEFINITION`), each with why.
+- **Changes** lists every edited attribute (its path, the file's value and the new one) with a revert button, and the number of
+  structural edits.
+
+Structural edits are deferred to the end of the frame (they renumber the elements); `xml_op` makes any structural edit from a script,
+`weather_inspector_filter [text]` sets the filter.
 
 | Old weather_editor feature (`docs/plans/weather_current_state.md`) | Where it is now |
 |---|---|
 | Files browser with filter and categories | **Files** panel (and the shared Assets panel, filtered to the tool's types; hidden by default, View > Assets) |
-| Properties tree with typed editors, search, per-attribute revert, add / remove | **Properties** panel (tree) and the shared **Inspector** (typed editors for bool, int, float, colour, variance, euler, string) |
-| Structural edits with snapshot undo | context menu in Properties; `xml_op`; Ctrl+Z / Ctrl+Y, History panel |
-| Changes tab | **Changes** tab of Properties (every modified attribute of the file, revert) |
+| Properties tree with typed editors, search, per-attribute revert, add / remove | the **Inspector**: filter, typed rows, revert per row, add a missing element, cloud shapes and sprites (the tree itself is gone) |
+| Structural edits with snapshot undo | the Inspector's add / copy / delete buttons; `xml_op`; Ctrl+Z / Ctrl+Y, History panel |
+| Changes tab | **Changes** section of the Inspector (every modified attribute of the file, revert) |
 | Live preview on the sample map, orbit camera, battle lens | shared viewport; the tool's environment document lights `RenderScene::environment` every frame (while the tool has another kind of file open, the last environment it had, as saved; a default dry environment when none) |
 | View modes (HDR, albedo, normal, depth, ...) | **Weather scene** bar and `view <n>` |
 | Sample map seed and count, re-roll | **Weather scene** bar, `sample`, `reroll` |

@@ -109,8 +109,8 @@ on the sections in between, a first run only records the version). The toolbar's
 Remount packs and the game's fixes (each opens its window; ticked when installed). Gone: the Prefab menu (File's Save, Revert and Close
 document do it), the Weather tool's Settings (Settings > Game, *Graphics*), Selection (View) and Weather menus (the Weather scene
 panel's *Weather effects* section), the UI menu (Edit, File), File > Open from the game packs (View > Assets), View > Frame rate cap
-(Settings > General), Tile > Tile browser and Tile > Migrate old extracted projects (the `migrate_extracted` command). The Weather
-tool's Properties panel and the UI tool's toolbar have the same *Revert to saved*.
+(Settings > General), Tile > Tile browser and Tile > Migrate old extracted projects (the `migrate_extracted` command), the Weather
+tool's Properties panel (its Inspector edits everything). The UI tool's toolbar has the same *Revert to saved*.
 
 **Prefabs panel** (the Prefab tool's library, `prefab_tool.rs`): by folder as the Create panel lists it, a search, and as the Create
 panel a **list or a grid of pictures** (`TileSettings::prefab_grid`, `prefab_tool_grid on|off`): each prefab's thumbnail (the Create

@@ -1,4 +1,4 @@
-//! The tool: documents, lighting the scene, the sample map, the Files / Properties / Weather scene panels and the menus.
+//! The tool: documents, lighting the scene, the sample map, the Files / Weather scene / Weather definitions panels and the menus.
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -8,18 +8,16 @@ use wce_editor::tool::Tool;
 use wce_editor::{gui, icons, styled, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
-use wce_editor_core::selection::Selection;
 use wce_formats::c_num::printf_g_prec;
-use wce_formats::env_value::{ValueKind, format_value, parse_value};
-use wce_formats::xml_doc::{XmlDoc, decode_entities, encode_entities};
+use wce_formats::xml_doc::XmlDoc;
 use wce_foundation::log;
 use wce_foundation::math::Float3;
 use wce_render::renderer::View;
 use wce_scene::environment::{EnvironmentParams, read_environment};
-use wce_scene::render_scene::{DocumentId, SourceRef};
+use wce_scene::render_scene::DocumentId;
 use wce_vfs::normalize;
 use wce_weather::sample_map_document::SampleMapDocument;
-use wce_weather::xml_file_document::{Op, Source, XmlFileDocument};
+use wce_weather::xml_file_document::{Source, XmlFileDocument};
 
 use crate::picker::WeatherPicker;
 
@@ -57,31 +55,8 @@ pub fn view_of(n: i32) -> View {
 
 const MOD: [f32; 4] = [0.55, 0.85, 1.0, 1.0];
 
-fn text(bytes: &[u8]) -> String {
-    String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn element_label(doc: &XmlDoc, e: usize) -> String {
-    let mut label = doc.elements()[e].name.clone();
-    if let Some(n) = doc.get(e, "name").or_else(|| doc.get(e, "inst_name")) {
-        label += &format!("  '{n}'");
-    }
-
-    label
-}
-
 fn contains_ci(hay: &str, needle: &str) -> bool {
     needle.is_empty() || hay.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
-}
-
-/// A structural edit asked for by a context menu, applied after the tree is drawn (it changes the element indices).
-#[derive(Clone, Debug)]
-pub(crate) struct Pending {
-    op: Op,
-    elem: usize,
-    attr: usize,
-    name: String,
-    value: String,
 }
 
 pub struct WeatherTool {
@@ -94,7 +69,7 @@ pub struct WeatherTool {
     pub(crate) env_doc: DocumentId,
 
     /// The environment that lit the scene last (its path, its parameters as the packs or the project have it): it goes on lighting the scene
-    /// while the tool's document is another kind of file (an .xml opened from disk).
+    /// while the tool's document is not an environment.
     last_env: Option<(String, EnvironmentParams)>,
 
     /// The game's preferences.script.txt.
@@ -110,13 +85,8 @@ pub struct WeatherTool {
     listing: Vec<String>,
     pub(crate) listing_dirty: bool,
 
-    // Properties tree.
-    attr_filter: String,
-    new_name: String,
-    new_value: String,
-    gesture: u64,
-    select_after: Option<usize>,
-    pending: Option<Pending>,
+    /// The Inspector's filter and the cloud shape each cloud layer shows.
+    pub(crate) inspect_state: wce_weather::environment_sections::InspectState,
 
     // Sample map.
     pub(crate) scene_seed: i32,
@@ -161,12 +131,7 @@ impl Default for WeatherTool {
             filter: String::new(),
             listing: vec![],
             listing_dirty: true,
-            attr_filter: String::new(),
-            new_name: String::new(),
-            new_value: String::new(),
-            gesture: 1,
-            select_after: None,
-            pending: None,
+            inspect_state: Default::default(),
             scene_seed: 1,
             scene_count: 16,
             picker: WeatherPicker::default(),
@@ -530,381 +495,12 @@ impl WeatherTool {
 
         gui::end();
     }
-
-    // ---- properties tree (the legacy editor's central view)
-
-    fn draw_properties(&mut self, e: &mut Editor) {
-        if !gui::begin("Properties", None, 0) {
-            gui::end();
-            return;
-        }
-
-        let id = e.docs.of_tool(WEATHER_TOOL_ID).unwrap_or(0);
-        if find_xml(e, id).is_some() {
-            self.draw_document(e, id);
-        } else {
-            gui::text_colored(theme::dim(), "Open a file from the Files list, or File > Open file.");
-        }
-
-        gui::end();
-    }
-
-    fn draw_document(&mut self, e: &mut Editor, id: DocumentId) {
-        let (mut save, mut revert) = (false, false);
-        {
-            let Some(d) = e.docs.find_as_mut::<XmlFileDocument>(id) else { return };
-            let src = d.source().clone();
-            gui::text_colored(theme::dim(), &if src.vfs_path.is_empty() { src.disk.display().to_string() } else { src.vfs_path.clone() });
-            gui::same_line();
-            gui::text_colored(theme::dim(), &format!("  [{}]", src.label));
-            let save_label = format!("{}  Save", icons::SAVE);
-            let save_tip = format!("Saves the file to {}.", d.default_save_path().display());
-            if styled::wide_button(&save_label, gui::button_width(&save_label), true, &save_tip) {
-                save = true;
-            }
-
-            gui::same_line();
-            let revert_label = format!("{}  Revert", icons::UNDO_2);
-            if styled::wide_button(
-                &revert_label,
-                gui::button_width(&revert_label),
-                d.modified(),
-                "File > Revert > To saved: the file as it was when opened or last saved (not undoable).",
-            ) {
-                revert = true;
-            }
-
-            gui::same_line();
-            gui::set_next_item_width(-1.0);
-            gui::input_text("##af", Some(&format!("{}  Filter attributes…", icons::SEARCH)), &mut self.attr_filter, 128, 0);
-            if gui::is_item_hovered() {
-                gui::set_tooltip("Shows only the attributes whose names contain this.");
-            }
-        }
-
-        if gui::begin_tab_bar("views") {
-            if gui::begin_tab_item("Properties", 0) {
-                gui::begin_child("tree", gui::v2(0.0, 0.0), 0, 0);
-                if let Some(d) = e.docs.find_as_mut::<XmlFileDocument>(id) {
-                    for r in d.xml().roots().to_vec() {
-                        self.draw_element(&mut e.selection, d, r);
-                    }
-                }
-
-                gui::end_child();
-                self.apply_pending(e, id);
-                gui::end_tab_item();
-            }
-
-            if gui::begin_tab_item("Changes", 0) {
-                if let Some(d) = e.docs.find_as_mut::<XmlFileDocument>(id) {
-                    draw_changes(d);
-                }
-
-                gui::end_tab_item();
-            }
-
-            gui::end_tab_bar();
-        }
-
-        if save {
-            let _ = CommandRegistry::run(e, "save");
-        }
-
-        if revert {
-            e.revert_active();
-        }
-    }
-
-    fn draw_element(&mut self, sel: &mut Selection, d: &mut XmlFileDocument, e: usize) {
-        let el = d.xml().elements()[e].clone();
-        let doc = d.id();
-        gui::push_id_int(e as i32);
-        let any_mod = (0..el.attrs.len()).any(|a| d.xml().attr_modified(e, a));
-        if any_mod {
-            gui::push_style_color(gui::COL_TEXT, theme::v4(theme::modified()));
-        }
-
-        let mut flags = if el.parent.is_none() { gui::TREE_DEFAULT_OPEN } else { 0 };
-        let me = SourceRef { doc, item: e as u64 };
-        if sel.contains(me) {
-            flags |= gui::TREE_SELECTED;
-        }
-
-        let open = gui::tree_node_ex_id("##el", flags, &element_label(d.xml(), e));
-        if any_mod {
-            gui::pop_style_color(1);
-        }
-
-        // The Inspector shows it too.
-        if gui::is_item_clicked() && !gui::is_item_toggled_open() {
-            sel.set(me);
-        }
-
-        if self.select_after == Some(e) {
-            gui::set_scroll_here_y(0.5);
-            self.select_after = None;
-        }
-
-        if gui::begin_popup_context_item("elctx") {
-            let pending =
-                |op, name: &str, value: &str| Some(Pending { op, elem: e, attr: 0, name: name.to_owned(), value: value.to_owned() });
-            gui::text_disabled(&el.name);
-            gui::separator();
-            if gui::menu_item("Duplicate", None, false, true) {
-                self.pending = pending(Op::Duplicate, "", "");
-            }
-
-            if gui::menu_item("Delete", None, false, true) {
-                self.pending = pending(Op::Remove, "", "");
-            }
-
-            if gui::menu_item("Move up", None, false, true) {
-                self.pending = pending(Op::MoveUp, "", "");
-            }
-
-            if gui::menu_item("Move down", None, false, true) {
-                self.pending = pending(Op::MoveDown, "", "");
-            }
-
-            if gui::begin_menu("Add child element") {
-                gui::set_next_item_width(220.0);
-                let go = gui::input_text("##cn", Some("element name, Enter to add"), &mut self.new_name, 96, gui::INPUT_ENTER_RETURNS_TRUE);
-                if go && !self.new_name.is_empty() {
-                    self.pending = pending(Op::AddChild, &self.new_name, "");
-                    self.new_name.clear();
-                    gui::close_current_popup();
-                }
-
-                gui::end_menu();
-            }
-
-            if gui::begin_menu("Add attribute") {
-                gui::set_next_item_width(220.0);
-                gui::input_text("##an", Some("attribute name"), &mut self.new_name, 96, 0);
-                gui::set_next_item_width(220.0);
-                let go = gui::input_text("##av", Some("value, Enter to add"), &mut self.new_value, 256, gui::INPUT_ENTER_RETURNS_TRUE);
-                if go && !self.new_name.is_empty() {
-                    self.pending = pending(Op::AddAttr, &self.new_name, &self.new_value);
-                    self.new_name.clear();
-                    self.new_value.clear();
-                    gui::close_current_popup();
-                }
-
-                gui::end_menu();
-            }
-
-            if gui::begin_menu("Rename (name attribute)") {
-                if gui::is_window_appearing() {
-                    self.new_value = d.xml().get(e, "name").unwrap_or_default();
-                }
-
-                gui::set_next_item_width(220.0);
-                if gui::input_text("##rn", None, &mut self.new_value, 256, gui::INPUT_ENTER_RETURNS_TRUE) {
-                    match d.xml().find_attr(e, "name") {
-                        Some(k) => {
-                            let quote = d.xml().elements()[e].attrs[k].quote;
-                            d.set_attr(e, k, encode_entities(self.new_value.as_bytes(), quote), 0);
-                        }
-
-                        None => self.pending = pending(Op::AddAttr, "name", &self.new_value),
-                    }
-
-                    gui::close_current_popup();
-                }
-
-                gui::end_menu();
-            }
-
-            gui::end_popup();
-        }
-
-        if open {
-            let filter = self.attr_filter.clone();
-            let shown = |name: &str| name != "name" && contains_ci(name, &filter);
-            let has_attrs = el.attrs.iter().any(|a| shown(&a.name));
-            if has_attrs && gui::begin_table("attrs", 2, gui::TABLE_SIZING_STRETCH_PROP | gui::TABLE_ROW_BG, gui::v2(0.0, 0.0)) {
-                gui::table_setup_column("name", gui::COLUMN_WIDTH_FIXED, 280.0);
-                gui::table_setup_column("value", gui::COLUMN_WIDTH_STRETCH, 0.0);
-                for (a, attr) in el.attrs.iter().enumerate() {
-                    if shown(&attr.name) {
-                        self.draw_attribute(d, e, a);
-                    }
-                }
-
-                gui::end_table();
-            }
-
-            // A structural edit of a sibling may have changed the indices: draw the children the element has now.
-            let children = d.xml().elements().get(e).map(|el| el.children.clone()).unwrap_or_default();
-            for c in children {
-                self.draw_element(sel, d, c);
-            }
-
-            gui::tree_pop();
-        }
-
-        gui::pop_id();
-    }
-
-    fn draw_attribute(&mut self, d: &mut XmlFileDocument, e: usize, a: usize) {
-        let xml = d.xml();
-        let at = xml.elements()[e].attrs[a].clone();
-        let mut v = parse_value(&text(&decode_entities(xml.attr_raw(e, a))));
-        let modified = xml.attr_modified(e, a);
-        let original = xml.original_raw(e, a).to_vec();
-
-        gui::table_next_row();
-        gui::table_next_column();
-        if modified {
-            gui::push_style_color(gui::COL_TEXT, theme::v4(theme::modified()));
-        }
-
-        gui::align_text_to_frame_padding();
-        gui::text(&at.name);
-        if modified {
-            gui::pop_style_color(1);
-            if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("original: {}", text(&original)));
-            }
-        }
-
-        gui::table_next_column();
-        gui::push_id_int(a as i32);
-        gui::set_next_item_width(-f32::MIN_POSITIVE);
-        let changed = match v.kind {
-            ValueKind::Bool => gui::checkbox("##v", &mut v.b),
-            ValueKind::Int => gui::drag_i64("##v", &mut v.i, 0.2),
-            ValueKind::Float => {
-                let speed = (v.f[0].abs() * 0.005).max(0.001);
-                gui::drag_float("##v", &mut v.f[0], speed, 0.0, 0.0, "%.6g")
-            }
-
-            ValueKind::Rgb => edit_array::<3>(&mut v.f, |f| gui::color_edit3("##v", f, gui::COLOR_FLOAT | gui::COLOR_HDR)),
-
-            // "argb(...)" lists r, g, b, a (verified against the game's fog colour).
-            ValueKind::Argb => {
-                edit_array::<4>(&mut v.f, |f| gui::color_edit4("##v", f, gui::COLOR_FLOAT | gui::COLOR_HDR | gui::COLOR_ALPHA_BAR))
-            }
-            ValueKind::Variance => edit_array::<2>(&mut v.f, |f| gui::drag_float2("##v", f, 0.01, "%.6g")),
-            ValueKind::Euler => edit_array::<3>(&mut v.f, |f| gui::drag_float3("##v", f, 0.01, "%.6g")),
-            ValueKind::String => {
-                let mut buf = v.s.clone();
-                let entered = gui::input_text("##v", None, &mut buf, 512, gui::INPUT_ENTER_RETURNS_TRUE);
-                if entered {
-                    v.s = buf;
-                }
-
-                entered
-            }
-        };
-
-        // A drag or a typing run is one undo entry.
-        if gui::is_item_activated() {
-            self.gesture += 1;
-        }
-
-        if changed {
-            let gesture = if v.kind == ValueKind::String { 0 } else { self.gesture };
-            d.set_attr(e, a, encode_entities(format_value(&v).as_bytes(), at.quote), gesture);
-        }
-
-        if gui::is_item_deactivated() {
-            d.history_mut().break_merge();
-        }
-
-        if gui::begin_popup_context_item("ctx") {
-            if gui::menu_item("Revert to original", None, false, modified) {
-                d.set_attr(e, a, original, 0);
-            }
-
-            if gui::menu_item("Remove attribute", None, false, true) {
-                self.pending = Some(Pending { op: Op::RemoveAttr, elem: e, attr: a, name: String::new(), value: String::new() });
-            }
-
-            gui::end_popup();
-        }
-
-        gui::pop_id();
-    }
-
-    fn apply_pending(&mut self, e: &mut Editor, id: DocumentId) {
-        let Some(p) = self.pending.take() else { return };
-        let Some(d) = e.docs.find_as_mut::<XmlFileDocument>(id) else { return };
-        match d.structural(p.op, p.elem, p.attr, &p.name, &p.value) {
-            Err(err) => e.status(&format!("Edit failed: {err}"), true),
-            Ok(sel) => {
-                self.select_after = sel;
-
-                // Element indices changed.
-                e.selection.remove_document(id);
-                if let Some(s) = sel {
-                    e.selection.set(SourceRef { doc: id, item: s as u64 });
-                }
-            }
-        }
-    }
 }
 
 /// A row of the Weather effects section: a label (its tooltip) and a value shown as text.
 fn info_row(label: &str, tip: &str, value: &str) {
     styled::row(label, tip);
     gui::text(value);
-}
-
-/// Edits the first N components of a value through a fixed-size widget.
-fn edit_array<const N: usize>(f: &mut [f32], edit: impl FnOnce(&mut [f32; N]) -> bool) -> bool {
-    let mut a = [0.0f32; N];
-    for (d, s) in a.iter_mut().zip(f.iter()) {
-        *d = *s;
-    }
-
-    let changed = edit(&mut a);
-    for (d, s) in f.iter_mut().zip(a.iter()) {
-        *d = *s;
-    }
-
-    changed
-}
-
-fn draw_changes(d: &XmlFileDocument) {
-    let xml = d.xml();
-    if !xml.modified() {
-        gui::text_colored(theme::dim(), "No changes.");
-        return;
-    }
-
-    if xml.structural_edits() > 0 {
-        gui::text_colored(
-            theme::modified(),
-            &format!("{} structural edit(s): the changes below are since the last one.", xml.structural_edits()),
-        );
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Elements or attributes added, removed or moved.");
-        }
-    }
-
-    if gui::begin_table("chg", 3, gui::TABLE_ROW_BG | gui::TABLE_RESIZABLE | gui::TABLE_SCROLL_Y, gui::v2(0.0, 0.0)) {
-        gui::table_setup_column("attribute", 0, 0.0);
-        gui::table_setup_column("original", 0, 0.0);
-        gui::table_setup_column("new", 0, 0.0);
-        gui::table_headers_row();
-        for (e, el) in xml.elements().iter().enumerate() {
-            for (a, attr) in el.attrs.iter().enumerate() {
-                if xml.attr_modified(e, a) {
-                    gui::table_next_row();
-                    gui::table_next_column();
-                    gui::text(&format!("{} @{}", xml.path_of(e), attr.name));
-                    gui::table_next_column();
-                    gui::text(&text(xml.original_raw(e, a)));
-                    gui::table_next_column();
-                    gui::text(&text(xml.attr_raw(e, a)));
-                }
-            }
-        }
-
-        gui::end_table();
-    }
 }
 
 impl Tool for WeatherTool {
@@ -924,8 +520,13 @@ impl Tool for WeatherTool {
         wce_editor::icons::CLOUD_SUN
     }
 
+    /// `.xml` only for `weather/weather_definitions.xml`, which shows its panel (`open`).
     fn opens(&self) -> Vec<String> {
         vec![".environment".to_owned(), ".lighting".to_owned(), ".xml".to_owned()]
+    }
+
+    fn opens_under(&self) -> Vec<String> {
+        vec!["weather/".to_owned()]
     }
 
     fn default_layout(&self, dockspace: gui::ImGuiID) {
@@ -934,7 +535,6 @@ impl Tool for WeatherTool {
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
         gui::dock_builder_dock_window("Viewport", center);
         gui::dock_builder_dock_window("Files", left);
-        gui::dock_builder_dock_window("Properties", right);
         gui::dock_builder_dock_window("Inspector", right);
         gui::dock_builder_dock_window("Weather scene", bottom);
         gui::dock_builder_dock_window(crate::definitions_panel::WINDOW, bottom);
@@ -1002,7 +602,7 @@ impl Tool for WeatherTool {
         self.definitions.ensure_loaded(e);
         let definitions = self.definitions.names();
         let Some(d) = active_xml(e).filter(|d| d.is_environment()) else { return false };
-        d.inspect_environment_with(ins, &definitions, &mut |section, ins| {
+        d.inspect_environment_with(ins, &definitions, &mut self.inspect_state, &mut |section, ins| {
             if section == "Sky" && !strips.is_empty() {
                 ins.hint(
                     "The game's sky with this file, looking up towards the sun and away from it; each strip's exposure settles on what \
@@ -1124,7 +724,6 @@ impl Tool for WeatherTool {
 
     fn draw_panels(&mut self, e: &mut Editor) {
         self.draw_files(e);
-        self.draw_properties(e);
         self.draw_scene_bar(e);
         self.definitions.draw(e);
         let listing = self.listing.clone();
@@ -1189,6 +788,14 @@ impl Tool for WeatherTool {
         if from_packs && normalize(path) == wce_weather::definitions::PATH {
             self.definitions.show();
             return Err(format!("it is edited in the {} panel (now shown)", crate::definitions_panel::WINDOW));
+        }
+
+        // Every other weather file is an .environment or a .lighting: an .xml has no Inspector here.
+        if path.to_ascii_lowercase().ends_with(".xml") {
+            return Err(format!(
+                "the Weather tool opens .environment and .lighting files; the game's weather definitions are in the {} panel",
+                crate::definitions_panel::WINDOW
+            ));
         }
 
         let (source, bytes) = if from_packs {

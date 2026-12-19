@@ -1,7 +1,7 @@
 //! The shared panels (inspector, assets, the log with its command line, history) and the Dear ImGui implementation of the inspector framework.
 
 use wce_editor_core::command_registry::CommandRegistry;
-use wce_editor_core::inspector::{InspectTarget, Inspector};
+use wce_editor_core::inspector::{InspectTarget, Inspector, SketchSquare, SketchTone};
 use wce_foundation::log::{self, LogLevel};
 
 use crate::editor::Editor;
@@ -32,6 +32,14 @@ pub struct ImGuiInspector {
     next_dim: bool,
     next_format: Option<String>,
     row_hint: String,
+
+    /// `Inspector::reserve_row_buttons` for the next row, and for the row being drawn.
+    next_reserve: usize,
+    row_reserve: usize,
+
+    /// Inside `Inspector::begin_table`: widgets go in cells without their labels; `cell_fresh` until the cell has an item.
+    in_table: bool,
+    cell_fresh: bool,
 
     /// The toolbar's coordinate system (`Inspector::local_coordinates`).
     local: bool,
@@ -86,7 +94,14 @@ impl ImGuiInspector {
     /// A label: in the warning colour with the note as its tooltip when its field is marked.
     fn draw_label(&mut self, field: &str, label: &str, disabled: bool) {
         self.row_hint = std::mem::take(&mut self.next_hint);
+        self.row_reserve = std::mem::take(&mut self.next_reserve);
         let dim = std::mem::take(&mut self.next_dim);
+        if self.in_table {
+            // A cell: no label (the column's header names it).
+            self.cell_fresh = false;
+            return;
+        }
+
         match self.mark(field) {
             Some(note) => {
                 gui::text_colored(crate::theme::warning(), &format!("{} {label}", crate::icons::TRIANGLE_ALERT));
@@ -108,7 +123,9 @@ impl ImGuiInspector {
 
     /// The float format of this row: the one `format_next` asked for, else `default`.
     fn take_format(&mut self, default: &str) -> String {
-        self.next_format.take().unwrap_or_else(|| default.to_owned())
+        let format = self.next_format.take().unwrap_or_else(|| default.to_owned());
+        // A table's cell is narrow: 3 digits (typing or Ctrl+click shows the whole number).
+        if self.in_table { "%.3g".to_owned() } else { format }
     }
 
     /// The row's hint, when the last item is hovered.
@@ -118,11 +135,20 @@ impl ImGuiInspector {
         }
     }
 
+    /// After a label: the value column (nothing in a table's cell).
+    fn value_column(&self) {
+        if !self.in_table {
+            gui::same_line_at(label_column());
+        }
+    }
+
     fn label(&mut self, field: &str, label: &str, full_width: bool) {
         self.draw_label(field, label, false);
-        gui::same_line_at(label_column());
+        self.value_column();
         if full_width {
-            gui::set_next_item_width(-1.0);
+            // Room for the row's buttons (`Inspector::reserve_row_buttons`): an icon button is about a frame high and as wide.
+            let buttons = self.row_reserve as f32 * (gui::frame_height() + gui::item_spacing().x);
+            gui::set_next_item_width(-1.0 - buttons);
         }
     }
 
@@ -159,6 +185,10 @@ impl Inspector for ImGuiInspector {
 
     fn dim_next(&mut self) {
         self.next_dim = true;
+    }
+
+    fn reserve_row_buttons(&mut self, n: usize) {
+        self.next_reserve = n;
     }
 
     fn format_next(&mut self, format: &str) {
@@ -213,7 +243,11 @@ impl Inspector for ImGuiInspector {
     fn row_buttons(&mut self, buttons: &[(&str, &str, &str, bool)], note: &str) -> Option<usize> {
         let mut clicked = None;
         for (i, &(field, icon, tip, enabled)) in buttons.iter().enumerate() {
-            gui::same_line();
+            // The first item of a table's cell starts the cell.
+            if !std::mem::take(&mut self.cell_fresh) {
+                gui::same_line();
+            }
+
             gui::begin_disabled(!enabled);
             if gui::button(&format!("{icon}{}", self.id(field))) && enabled {
                 clicked = Some(i);
@@ -225,10 +259,157 @@ impl Inspector for ImGuiInspector {
             }
         }
 
-        gui::same_line();
-        gui::align_text_to_frame_padding();
-        gui::text_disabled(note);
+        if !(self.in_table && note.is_empty()) {
+            gui::same_line();
+            gui::align_text_to_frame_padding();
+            gui::text_disabled(note);
+        }
+
         clicked
+    }
+
+    fn begin_table(&mut self, field: &str, columns: &[(&str, &str, f32)]) -> bool {
+        let flags = gui::TABLE_SIZING_STRETCH_PROP | gui::TABLE_ROW_BG | gui::TABLE_BORDERS_INNER_V;
+        if !gui::begin_table(&self.id(field), columns.len().max(1) as i32, flags, gui::v2(0.0, 0.0)) {
+            return false;
+        }
+
+        for &(header, _, weight) in columns {
+            if weight > 0.0 {
+                gui::table_setup_column(header, gui::COLUMN_WIDTH_STRETCH, weight);
+            } else {
+                gui::table_setup_column(header, gui::COLUMN_WIDTH_FIXED, 0.0);
+            }
+        }
+
+        gui::table_headers_row_tips(&columns.iter().map(|&(h, tip, _)| (h, tip)).collect::<Vec<_>>());
+        // Narrow cells: less padding beside the values (popped by `end_table`).
+        let padding = gui::style_frame_padding();
+        gui::push_style_var_v(gui::VAR_FRAME_PADDING, gui::v2(padding.x.min(3.0), padding.y));
+        self.in_table = true;
+        true
+    }
+
+    fn table_row(&mut self) -> bool {
+        gui::table_next_row();
+        let hovered = gui::table_hovered_row();
+        hovered >= 0 && hovered == gui::table_row_index()
+    }
+
+    fn table_cell(&mut self) {
+        gui::table_next_column();
+        self.cell_fresh = true;
+    }
+
+    fn highlight_row(&mut self) {
+        let mut c = crate::theme::palette().highlight;
+        c[3] = 0.16;
+        gui::table_row_bg(crate::theme::u32(c));
+    }
+
+    fn end_table(&mut self) {
+        gui::pop_style_var(1);
+        gui::end_table();
+        self.in_table = false;
+        self.cell_fresh = false;
+    }
+
+    fn selectable(&mut self, field: &str, label: &str, selected: bool) -> bool {
+        let hint = std::mem::take(&mut self.next_hint);
+        self.cell_fresh = false;
+        let clicked = gui::selectable(&format!("{label}{}", self.id(field)), selected, 0);
+        if !hint.is_empty() && gui::is_item_hovered() {
+            gui::set_tooltip(&hint);
+        }
+
+        clicked
+    }
+
+    fn sketch(&mut self, field: &str, label: &str, squares: &[SketchSquare], highlight: Option<usize>) -> Option<usize> {
+        self.draw_label(field, label, true);
+        // The view: every square and the origin, half a unit around them, at least 2 units across.
+        let (mut lo, mut hi) = ([-1.0f32, -1.0], [1.0f32, 1.0]);
+        for q in squares {
+            for k in 0..2 {
+                lo[k] = lo[k].min(q.centre[k] - q.side * 0.5);
+                hi[k] = hi[k].max(q.centre[k] + q.side * 0.5);
+            }
+        }
+
+        let span = [hi[0] - lo[0] + 1.0, hi[1] - lo[1] + 1.0];
+        let w = gui::content_region_avail().x.max(80.0);
+        let h = (w * span[1] / span[0]).clamp(90.0, 180.0);
+        let scale = (w / span[0]).min(h / span[1]);
+        let (min, size) = (gui::cursor_screen_pos(), gui::v2(w, h));
+        let max = gui::v2(min.x + w, min.y + h);
+        let mid = [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5];
+        let to_px = |x: f32, y: f32| gui::v2(min.x + w * 0.5 + (x - mid[0]) * scale, min.y + h * 0.5 - (y - mid[1]) * scale);
+
+        gui::invisible_button(&self.id(field), size, gui::BUTTON_LEFT);
+        let hovered_canvas = gui::is_item_hovered();
+        let mouse = gui::mouse_pos();
+        let dl = gui::window_draw_list();
+        dl.rect_filled(min, max, gui::col32(18, 18, 20, 255), 2.0);
+        dl.push_clip_rect(min, max);
+
+        // A grid line every unit, the axes through the origin stronger.
+        let (grid, axis) = (gui::col32(255, 255, 255, 14), gui::col32(255, 255, 255, 40));
+        let (half_w, half_h) = (w * 0.5 / scale, h * 0.5 / scale);
+        for i in (mid[0] - half_w).floor() as i32..=(mid[0] + half_w).ceil() as i32 {
+            let p = to_px(i as f32, 0.0);
+            dl.line(gui::v2(p.x, min.y), gui::v2(p.x, max.y), if i == 0 { axis } else { grid }, 1.0);
+        }
+
+        for i in (mid[1] - half_h).floor() as i32..=(mid[1] + half_h).ceil() as i32 {
+            let p = to_px(0.0, i as f32);
+            dl.line(gui::v2(min.x, p.y), gui::v2(max.x, p.y), if i == 0 { axis } else { grid }, 1.0);
+        }
+
+        let accent = {
+            let c = gui::style_color(gui::COL_CHECK_MARK);
+            [c.x, c.y, c.z, c.w]
+        };
+        let with_alpha = |mut c: [f32; 4], a: f32| {
+            c[3] = a;
+            crate::theme::u32(c)
+        };
+        let mut under = None;
+        for (i, q) in squares.iter().enumerate() {
+            let a = to_px(q.centre[0] - q.side * 0.5, q.centre[1] + q.side * 0.5);
+            let b = to_px(q.centre[0] + q.side * 0.5, q.centre[1] - q.side * 0.5);
+            let base = match q.tone {
+                SketchTone::Accent => accent,
+                SketchTone::Text => crate::theme::text(),
+                SketchTone::Dim | SketchTone::Off => crate::theme::dim(),
+            };
+            if q.tone != SketchTone::Off {
+                dl.rect_filled(a, b, with_alpha(base, 0.35), 0.0);
+            }
+
+            let (outline, thick) = if highlight == Some(i) {
+                (crate::theme::u32(crate::theme::palette().highlight), 2.0)
+            } else if q.warn {
+                (crate::theme::u32(crate::theme::warning()), 2.0)
+            } else {
+                (with_alpha(base, 0.9), 1.0)
+            };
+            dl.rect(a, b, outline, 0.0, thick);
+            let t = gui::calc_text_size(&q.label);
+            let c = to_px(q.centre[0], q.centre[1]);
+            dl.text(gui::v2(c.x - t.x * 0.5, c.y - t.y * 0.5), crate::theme::u32(crate::theme::text()), &q.label);
+            if hovered_canvas && mouse.x >= a.x && mouse.x <= b.x && mouse.y >= a.y && mouse.y <= b.y {
+                under = Some(i);
+            }
+        }
+
+        dl.pop_clip_rect();
+        match under.and_then(|i| squares.get(i)) {
+            Some(q) if !q.tip.is_empty() => gui::set_tooltip(&q.tip),
+            None => self.show_hint(),
+            _ => {}
+        }
+
+        under
     }
 
     fn section(&mut self, title: &str) {
@@ -241,7 +422,7 @@ impl Inspector for ImGuiInspector {
 
     fn text(&mut self, field: &str, label: &str, value: &str) {
         self.draw_label(field, label, true);
-        gui::same_line_at(label_column());
+        self.value_column();
         gui::text(value);
         self.show_hint();
     }
@@ -565,7 +746,8 @@ impl Inspector for ImGuiInspector {
         self.label(field, label, true);
         let mut changed = false;
         let shown = usize::try_from(*index).ok().and_then(|i| choices.get(i)).map_or("", String::as_str);
-        if gui::begin_combo(&self.id(field), shown) {
+        let open = if self.in_table { gui::begin_combo_no_arrow(&self.id(field), shown) } else { gui::begin_combo(&self.id(field), shown) };
+        if open {
             for (i, c) in choices.iter().enumerate() {
                 if gui::selectable(c, i as i32 == *index, 0) {
                     *index = i as i32;
