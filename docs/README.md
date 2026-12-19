@@ -251,6 +251,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [vfx_tool.md](plans/vfx_tool.md) (4 KB): The VFX tool
 - [weather.md](plans/weather.md) (3 KB): Weather tool: plan
 - [weather_current_state.md](plans/weather_current_state.md) (2 KB): Weather and particle engine: what is still approximate
+- [weather_definitions_panel.md](plans/weather_definitions_panel.md) (4 KB): Weather definitions panel: plan
+- [weather_properties_panel.md](plans/weather_properties_panel.md) (4 KB): Weather tool: retiring the Properties panel
 - [workflow_review.md](plans/workflow_review.md) (9 KB): Workflow review: TEd's workflows in wce (started 2026-10-26)
 
 ## Investigations (`investigations/`)

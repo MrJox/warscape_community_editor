@@ -4,7 +4,9 @@
 
 ## Status (2026-12-19)
 
-Branch `grass-compute-cull` (the user's current branch; not committed: the user reviews first). Steps 1 to 6 done. Checked: the
+Branch `weather-definitions-panel` (committed 4b441a94; the RE follow-up of the same day, docs/re/particles.md "Who reads a
+definition" and "Elements the engine has no class for", is not committed yet). Next work: docs/plans/weather_properties_panel.md.
+Steps 1 to 6 done. Checked: the
 `wce_weather` tests (new `definitions` unit tests, the `definition_name` combo test); a scripted run with scratch settings and projects
 (edits, undo, `none` refused, add, duplicate, delete, rename of `rain heavy`: 21 files written, each differing from the copy that wins
 in the mounts by the name only; the untouched file and the file after undoing every edit byte-identical to `data.pack`'s); a shot of the

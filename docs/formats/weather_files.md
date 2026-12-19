@@ -17,9 +17,10 @@ Value syntax: plain floats and bools, `rgb(r,g,b)`, `argb(a,r,g,b)`, `variance(a
 
 One `WEATHER_DEFINITION_GROUP` of `WEATHER_DEFINITION` rows (name, `type`, `severity`, `vfx1` / `vfx2` precipitation, wind gusts,
 vegetation wind); Attila 25, Rome II 13. The engine loads this path only: a mod's copy replaces it. An environment's
-`WEATHER@definition_name` (and `WEATHER_DEFINITION_REF@definition_name`) names an entry here, case as written. The type enum and the
-value ranges: docs/re/particles.md, "Weather definition type and ranges". Old .environment files carry `WEATHER_DEFINITION` and
-`WEATHER_PARTICLE_DEFINITION` elements of their own (an older layout).
+`WEATHER@definition_name` names an entry here, case as written. The type enum and the value ranges: docs/re/particles.md, "Weather
+definition type and ranges"; who reads them: "Who reads a definition". Old .environment files carry `WEATHER_DEFINITION_REF`,
+`WEATHER_DEFINITION_GROUP` / `WEATHER_DEFINITION` and `WEATHER_PARTICLE_DEFINITION` elements of their own (an older layout) that the
+game ignores (same doc, "Elements the engine has no class for").
 
 ## Campaign and porthole lighting (`.lighting`)
 
