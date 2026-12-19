@@ -14,7 +14,8 @@ pub const ELEMENT: &str = "WEATHER_DEFINITION";
 /// The definition the game falls back to when an environment names none: never renamed or deleted.
 pub const NONE: &str = "none";
 
-/// The elements of an environment or lighting file that name a definition, in `definition_name`.
+/// The elements of an environment or lighting file that name a definition, in `definition_name`. The engine reads only `WEATHER`'s;
+/// `WEATHER_DEFINITION_REF` is an older element it has no class for (docs/re/particles.md), renamed too so the files stay consistent.
 const REFERRING: [&str; 2] = ["WEATHER", "WEATHER_DEFINITION_REF"];
 
 /// How a column is edited.
@@ -72,15 +73,19 @@ pub const COLUMNS: [Column; 14] = [
         ColumnKind::Type,
         0.0,
         "What the shaders are told about the weather (g_weather_type). Rain makes buildings, terrain and trees wet, with rain \
-         streaks; none, snow and dust draw the same in every shader. The falling rain, snow or dust itself is vfx1 / vfx2.",
+         streaks; none, snow and dust draw the same in every shader. The engine also reads it, with the severity, as the battle's \
+         weather condition (light or heavy rain, light or heavy snow, calm or windy; dust counts as none). The falling rain, snow \
+         or dust itself is vfx1 / vfx2.",
     ),
     col(
         "severity",
         "Severity",
         ColumnKind::Int { lo: 0, hi: 2 },
         0.0,
-        "0 to 2 (the engine's range). The game's files give 0 to light weather, 1 to heavy and 2 to storms. What reads it in the \
-         engine is not known.",
+        "0 to 2 (the engine's range). The game's files give 0 to light weather, 1 to heavy and 2 to storms. The engine combines it \
+         with the type into a weather condition: with rain or snow, 2 is the heavy kind and 0 or 1 the light one; with none or dust, \
+         anything above 0 counts as windy. It is also handed to the battle's sound when a battle starts. Nothing draws differently \
+         by it.",
     ),
     col(
         "vfx1",
@@ -257,7 +262,8 @@ pub fn named(xml: &XmlDoc) -> Vec<String> {
     out
 }
 
-/// True when the file defines `name` itself (the old layout of some .environment files: its own `WEATHER_DEFINITION_GROUP`).
+/// True when the file defines `name` itself (the old layout of some .environment files: its own `WEATHER_DEFINITION_GROUP`, which the
+/// game ignores).
 pub fn defines_itself(xml: &XmlDoc, name: &str) -> bool {
     find(xml, name).is_some()
 }

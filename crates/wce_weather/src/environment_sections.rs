@@ -836,8 +836,8 @@ impl XmlFileDocument {
         } else if (i as usize) >= definitions.len() && !value.is_empty() {
             let note = if crate::definitions::defines_itself(self.xml(), value) {
                 format!(
-                    "'{value}' is not in weather_definitions.xml: this file defines it itself, in an old layout (whether the game reads \
-                     that is not known)."
+                    "'{value}' is not in weather_definitions.xml: this file defines it itself, in an old layout the game ignores (it \
+                     reads definitions from weather_definitions.xml only)."
                 )
             } else if let Some(other) = definitions.iter().find(|d| d.eq_ignore_ascii_case(value)) {
                 format!(

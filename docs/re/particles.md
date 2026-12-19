@@ -169,13 +169,47 @@ Traced in the DLL and checked against all three dumps (`wce_render` `wind.rs`):
   (`rigidstandard`, `rigidambientmap*`, `rigidwith*`, `rigidtileddirtmap*`, their `fire` variants), `rigidterrain` and the tree shaders
   (`*_v3`). Every one only tests `g_weather_type == 1`: rain scrolls a streak texture over the surface and makes it wetter. Snow (2) and
   dust (3) draw as none (0) in every shader; the snow on the ground is `g_snow_mask` and the precipitation is the definition's VFX.
-  Other engine readers of the type were not traced. No shipped definition uses `WT_DUST` (the desert ones are `WT_NONE` with dust VFX).
+  No shipped definition uses `WT_DUST` (the desert ones are `WT_NONE` with dust VFX).
 - The property list (fn 0x1738a60) gives the editor ranges: `severity` int 0 to 2; `wind_size_min`, `wind_size_max` 0 to 2;
   `wind_gust_size_variation`, `wind_gust_duration_variation`, `wind_gust_probability`, `wind_vegetation_multiplier` 0 to 1;
-  `wind_gust_duration`, `wind_gust_interval`, `wind_gust_curve` no range. What reads `severity` was not traced.
-- Old .environment files (22 in the kit, `weather/lt_rome/`) carry their own `WEATHER_DEFINITION_GROUP` of seven definitions in the
-  old layout (`Dry breezy` ... `Snow stormy`, the older gust names above); some of them name those in `WEATHER@definition_name`.
-  Whether the engine reads a file's own definitions is not known.
+  `wind_gust_duration`, `wind_gust_interval`, `wind_gust_curve` no range.
+
+## Who reads a definition (2026-12-19)
+
+- The current definition: fn 0x173bff0 on the environment's WEATHER block (+0x2178) returns `group.definitions[index]` (fn 0x162d6b0,
+  array at group +0x2c), where the index is the WEATHER block's "Definition" choice (block +0x4c, made in its constructor fn 0x1703f80
+  from the group's names; fn 0x173c010). How `definition_name` text becomes that index, and so whether case matters, was not traced.
+- Callers of fn 0x173bff0: the gusts (fn 0x18dfd30) and wind_VS (fn 0x1923990), the shader constants (fn 0x18ee0c0, `g_weather_type`),
+  the VFX (fn 0x18f8b10), and three small virtuals of the battle scene (vtable slots +0x19c, +0x1a0, +0x1c8 of the table at rva
+  0x1cd0100):
+  - +0x19c (fn 0x18f8af0) returns `type`; +0x1a0 (fn 0x18f8ad0) returns `severity`.
+  - +0x1c8 (fn 0x18f47e0) returns a weather condition: `WT_RAIN` 3, or 4 when severity > 1; `WT_SNOW` 5, or 6 when severity > 1;
+    anything else (none, dust, -1) 0 when severity is 0, else 1. So severity 1 and 0 are the same for rain and snow here, and dust is
+    none. 2 is never returned.
+- Their callers (virtual calls found by the slot displacement, so some may be other classes with a slot at the same offset):
+  fn 0xc59a0 copies type, severity and the condition, with many other battle values, into an indexed table of engine values (ids 0x21,
+  0x4e, 0x22; the table's readers were not followed); fn 0x1efc10, which also posts sound-system events (32-bit hashes) at battle
+  start, stores severity (its object +0x3d8; use not followed); fn 0x15db94d passes the condition to fn 0x16165e0 (not followed).
+  The shaders read the type only (rain or not, above). No reader of severity changes what is drawn.
+
+## Elements the engine has no class for (2026-12-19)
+
+The scene loader builds objects by element name; these names are not in Attila's, Rome II's or Thrones' `empire.retail.dll` at all (as
+text or UTF-16), so the game skips them and their attributes:
+- `WEATHER_DEFINITION_REF` (27 files: `weather/frontend/` and some `lt_rome/`). None of them has a `WEATHER` element, so in the game they
+  get no definition from the file.
+- `WEATHER_PARTICLE_DEFINITION` (6 files) and the older definition attributes (`wind_gust_rampup`, `wind_gust_max`, `wind_gust_prob`,
+  `wind_gust_falloff_div`, `wind_gust_size_variety`, `wind_gust_time_variety`, `wind_particle_multiplier`, the `particle_*` ones).
+- `WEATHER_SCENE_NODE@weather_type`, `lightning_strike_interval`, `lightning_sheet_interval`, `lightning_light_scale`,
+  `lightning_exposure_scale`, `precipitation_land_height`, `precipitation_sea_height`: the node's property list (rva 0x1da74dc) is
+  `dummy_property` and `Enabled` only. (The `weather_type` string in the DLL belongs to the battle setup's properties, with `climate`,
+  `season`, `time_of_day`.)
+
+`WEATHER_DEFINITION_GROUP` is a class, but the engine builds exactly one: a member of the battle's weather object (its constructor
+fn 0x17042e0, called only from fn 0x16ef0e0), which loads `Weather\weather_definitions.xml` itself (fn 0x1760b70). The name is not
+registered with the scene loader (only `WEATHER_DEFINITION` is, fn 0x16c3790), so the group that 22 old .environment files carry
+(`weather/lt_rome/`, seven definitions `Dry breezy` ... `Snow stormy` in the old attribute names) is ignored. Those files have no
+`WEATHER` element; their `WEATHER_DEFINITION_REF` names the capitalised definitions.
 
 ## Non-custom ambient cube
 
