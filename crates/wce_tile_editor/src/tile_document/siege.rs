@@ -972,6 +972,10 @@ impl Tile {
             l.separators.push(world_points(e));
         }
 
+        for e in sc.find_all("ZONE_POLYGON_INSTANCE").into_iter().filter(|&e| exported(sc, e)) {
+            l.wall_zones.push(world_points(e));
+        }
+
         for (alliance, d) in self.deployment_zones() {
             if alliance == "1" {
                 l.defender = d;
@@ -1266,6 +1270,19 @@ impl TileDocument {
         wce_foundation::log::info(format!(
             "Generate SiegeAI: {variation}'s layout in a layer of {variation} alone; the layouts in layers other variations have too stay"
         ));
+        let sc = self.tile().tscene();
+        let overlapping = sc
+            .find_all("ZONE_POLYGON_INSTANCE")
+            .into_iter()
+            .filter(|&e| exported(sc, e) && layout.wall_zones.iter().any(|g| wce_siege::raster::polygons_overlap(&world_points(sc, e), g)))
+            .count();
+        if overlapping > 0 {
+            wce_foundation::log::warn(format!(
+                "Generate SiegeAI: {overlapping} battlefield zone(s) overlap {variation}'s generated ones; left where they are in a \
+                 combined project (take them out of {variation}'s export by hand: overlapping zones can crash the battle)"
+            ));
+        }
+
         let layer = self.write_layout_only(root, layout)?;
         wce_tile::variations::edit::set_variations(self.tscene_mut(), layer, Some(&[variation.to_owned()]))?;
         Ok(layer)
@@ -1278,7 +1295,32 @@ impl TileDocument {
         }
 
         self.retire_old_layout(root)?;
+        self.retire_overlapping_zones(root, &layout.wall_zones)?;
         self.write_layout_only(root, layout)
+    }
+
+    /// The exported battlefield zones (`ZONE_POLYGON_INSTANCE`) sharing ground with the generated ones go out of the export, into
+    /// [`OLD_LAYER`]: two zones over a building crash the battle (`ai_hint_checks::zone_overlap_problems`).
+    fn retire_overlapping_zones(&mut self, root: usize, generated: &[Vec<P>]) -> Result<(), String> {
+        let sc = self.tile().tscene();
+        let to_move: Vec<usize> = sc
+            .find_all("ZONE_POLYGON_INSTANCE")
+            .into_iter()
+            .filter(|&e| sc.is_descendant(e, root) && exported(sc, e))
+            .filter(|&e| {
+                let pts = world_points(sc, e);
+                generated.iter().any(|g| wce_siege::raster::polygons_overlap(&pts, g))
+            })
+            .collect();
+        if to_move.is_empty() {
+            return Ok(());
+        }
+
+        wce_foundation::log::info(format!(
+            "Generate SiegeAI: {} battlefield zone(s) overlapping the generated ones moved to \"{OLD_LAYER}\" (not exported)",
+            to_move.len()
+        ));
+        self.move_to_old_layer(root, to_move)
     }
 
     /// The layout's layer written under the root, as it is (what was there before is the caller's).
@@ -1493,6 +1535,11 @@ impl TileDocument {
             return Ok(());
         }
 
+        self.move_to_old_layer(root, to_move)
+    }
+
+    /// Elements moved into [`OLD_LAYER`] (made, not exported, when there is none), where they are in the world kept.
+    fn move_to_old_layer(&mut self, root: usize, to_move: Vec<usize>) -> Result<(), String> {
         let old = match top_layer(self.tile().tscene(), OLD_LAYER) {
             Some(l) => l,
             None => {

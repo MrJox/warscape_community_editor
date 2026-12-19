@@ -597,6 +597,83 @@ pub fn area2(poly: &[P]) -> f64 {
         .sum()
 }
 
+/// Whether two outlines (closed) share ground: a side of one crosses a side of the other, a point of one is inside the other, or the
+/// area centroid of one (when inside it) is inside the other (the same outline twice). Outlines only touching do not.
+pub fn polygons_overlap(a: &[P], b: &[P]) -> bool {
+    if a.len() < 3 || b.len() < 3 {
+        return false;
+    }
+
+    let (lo_a, hi_a) = extent(a);
+    let (lo_b, hi_b) = extent(b);
+    if lo_a[0] >= hi_b[0] || lo_b[0] >= hi_a[0] || lo_a[1] >= hi_b[1] || lo_b[1] >= hi_a[1] {
+        return false;
+    }
+
+    let cross = |o: P, p: P, q: P| (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+    for i in 0..a.len() {
+        let (p, q) = (a[i], a[(i + 1) % a.len()]);
+        for j in 0..b.len() {
+            let (r, s) = (b[j], b[(j + 1) % b.len()]);
+            let (d1, d2, d3, d4) = (cross(r, s, p), cross(r, s, q), cross(p, q, r), cross(p, q, s));
+            if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+                return true;
+            }
+        }
+    }
+
+    let strictly_inside = |p: P, poly: &[P]| inside(p, poly) && seg_dist_ring(p, poly) > 1e-6;
+    if a.iter().any(|&p| strictly_inside(p, b)) || b.iter().any(|&p| strictly_inside(p, a)) {
+        return true;
+    }
+
+    [(a, b), (b, a)].into_iter().any(|(x, y)| centroid(x).is_some_and(|c| strictly_inside(c, x) && strictly_inside(c, y)))
+}
+
+/// The bounding box of points.
+fn extent(pts: &[P]) -> (P, P) {
+    pts.iter().fold(([f64::MAX; 2], [f64::MIN; 2]), |(lo, hi), p| ([lo[0].min(p[0]), lo[1].min(p[1])], [hi[0].max(p[0]), hi[1].max(p[1])]))
+}
+
+/// The area centroid of an outline; none for one without area.
+fn centroid(poly: &[P]) -> Option<P> {
+    let a2 = area2(poly);
+    if a2.abs() < 1e-9 {
+        return None;
+    }
+
+    let (mut cx, mut cz) = (0.0, 0.0);
+    for i in 0..poly.len() {
+        let (p, q) = (poly[i], poly[(i + 1) % poly.len()]);
+        let c = p[0] * q[1] - q[0] * p[1];
+        cx += (p[0] + q[0]) * c;
+        cz += (p[1] + q[1]) * c;
+    }
+
+    Some([cx / (3.0 * a2), cz / (3.0 * a2)])
+}
+
+/// An outline (closed) cut to the side of the line through `at` that `normal` points to, `gap` back from it (Sutherland-Hodgman, one
+/// side). Empty when nothing of it is on that side.
+pub fn clip_half_plane(poly: &[P], at: P, normal: P, gap: f64) -> Vec<P> {
+    let side = |p: P| (p[0] - at[0]) * normal[0] + (p[1] - at[1]) * normal[1] - gap;
+    let mut out = vec![];
+    for i in 0..poly.len() {
+        let (a, b) = (poly[i], poly[(i + 1) % poly.len()]);
+        let (da, db) = (side(a), side(b));
+        if da >= 0.0 {
+            out.push(a);
+        }
+
+        if (da >= 0.0) != (db >= 0.0) {
+            let t = da / (da - db);
+            out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+    }
+
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -651,5 +728,22 @@ mod tests {
         let c = clean(&line, false);
         assert!(crate::check::bad_ring(&c, false).is_none(), "{c:?}");
         assert_eq!((c[0], c[c.len() - 1]), ([0.0, 0.0], [20.0, -5.0]));
+    }
+
+    /// Outlines overlap when they share ground: crossing sides, one inside the other, the same one twice; not when they only touch.
+    #[test]
+    fn polygons_overlap_only_when_sharing_ground() {
+        let sq = |x: f64, z: f64, s: f64| vec![[x, z], [x + s, z], [x + s, z + s], [x, z + s]];
+        assert!(polygons_overlap(&sq(0.0, 0.0, 10.0), &sq(5.0, 5.0, 10.0)));
+        assert!(polygons_overlap(&sq(0.0, 0.0, 10.0), &sq(2.0, 2.0, 2.0)));
+        assert!(polygons_overlap(&sq(0.0, 0.0, 10.0), &sq(0.0, 0.0, 10.0)));
+        assert!(!polygons_overlap(&sq(0.0, 0.0, 10.0), &sq(10.0, 0.0, 10.0)));
+        assert!(!polygons_overlap(&sq(0.0, 0.0, 10.0), &sq(20.0, 0.0, 10.0)));
+        // A cross: no point of either inside the other.
+        let (a, b) = (vec![[0.0, 4.0], [10.0, 4.0], [10.0, 6.0], [0.0, 6.0]], vec![[4.0, 0.0], [6.0, 0.0], [6.0, 10.0], [4.0, 10.0]]);
+        assert!(polygons_overlap(&a, &b));
+
+        let half = clip_half_plane(&sq(0.0, 0.0, 10.0), [5.0, 0.0], [1.0, 0.0], 1.0);
+        assert!((area2(&half).abs() / 2.0 - 40.0).abs() < 1e-9, "{half:?}");
     }
 }

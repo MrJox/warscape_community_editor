@@ -33,6 +33,12 @@ in [editor_todo.md](editor_todo.md).
 - **The walls get battlefield zones** (user, 2026-11-03: units could not be put on the walls; CA's zones: docs/re/siege_ai.md,
   "In game"): a strip 15 su either side of every wall run's walkway, cut at sharp corners and every 250 su, into the layer `Wall_Zones`
   (TEd's zone defaults).
+- **No two battlefield zones overlap** (user, 2026-12-19, after barbarian_city_d crashed Rome 2 minutes into a siege:
+  docs/re/siege_ai.md, "Overlapping battlefield zones"). The wall zones are cut apart where they overlap: at a joint of two runs (ends
+  within 5 su) along the bisector of their directions, else along the perpendicular bisector of their closest points, each 0.5 su
+  back from the cut; a zone under 100 su² after the cut, or still overlapping, goes (a warning). The tile's exported zones that overlap
+  the generated ones move into `(OLD) SiegeAI Layout` (Off); in a combined project's variation they stay and a warning says so. The check
+  pass reports every overlapping pair of exported zones (AI hints), and `wce_siege::check` the layout's.
 - **Inner gates are ways through.** A gate with the settlement on both sides (a citadel's, a second circle's) gets its passage opened,
   so a street runs through it. Map authors should still prefer an open passage to an inner gate: the game's AI handles inner gates
   badly.

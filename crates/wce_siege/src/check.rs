@@ -239,6 +239,15 @@ pub fn check(l: &Layout) -> Report {
         }
     }
 
+    // Battlefield zones sharing ground: a building in two is refreshed in one only when a gate opens or closes, the battle crashes later.
+    for (j, b) in l.wall_zones.iter().enumerate() {
+        for (i, a) in l.wall_zones[..j].iter().enumerate() {
+            if crate::raster::polygons_overlap(a, b) {
+                r.problems.push(format!("battlefield zones {i} and {j} overlap (a building in both can crash the battle)"));
+            }
+        }
+    }
+
     let mut joined = vec![];
     for (e, edge) in l.edges.iter().enumerate() {
         if edge.line.len() < 2 {

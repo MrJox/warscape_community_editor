@@ -1099,13 +1099,18 @@ fn wall_edges(input: &Input, ground: &Ground, town: &Settlement, out: &mut Layou
 
     out.separators =
         separators(&out.perimeter, &out.edges.iter().filter(|e| e.kind == EdgeKind::Wall).map(|e| e.line.clone()).collect::<Vec<_>>());
-    out.wall_zones = out
+    let runs: Vec<(Vec<P>, Vec<P>)> = out
         .edges
         .iter()
         .filter(|e| e.kind == EdgeKind::Wall)
         .flat_map(|e| zone_runs(&e.line, 250.0, 60.0))
-        .filter_map(|l| strip(&l, WALL_ZONE_HALF, 10.0))
+        .filter_map(|l| strip(&l, WALL_ZONE_HALF, 10.0).map(|z| (l, z)))
         .collect();
+    let (zones, dropped) = disjoint_zones(runs);
+    out.wall_zones = zones;
+    if dropped > 0 {
+        out.warnings.push(format!("{dropped} wall zone(s) left out: they could not be kept apart from the next ones"));
+    }
 
     // The ring closed: walls, separators and no-go regions keep the outside from the town (as in CA's tiles but one).
     let wall_lines: Vec<&Vec<P>> = out.edges.iter().filter(|e| e.kind == EdgeKind::Wall).map(|e| &e.line).collect();
@@ -1501,6 +1506,109 @@ fn strip(line: &[P], half: f64, step: f64) -> Option<Vec<P>> {
     let mut out = side(1.0).collect::<Vec<_>>();
     out.extend(side(-1.0).collect::<Vec<_>>().into_iter().rev());
     Some(out)
+}
+
+/// Wall run ends closer than this (units) are one joint: the zones on either side are split at the bisector there.
+const ZONE_JOINT: f64 = 5.0;
+
+/// How far each zone keeps back from the line two zones are split at (units), so they do not even touch.
+const ZONE_GAP: f64 = 0.5;
+
+/// The smallest wall zone kept after the split (square units).
+const MIN_ZONE_AREA: f64 = 100.0;
+
+/// The wall runs' zones (each run's line and its strip) made disjoint: no two may share ground, the game keeps a building in one zone
+/// only (the last made) and a gate opening or closing leaves the others' positions freed, which crashes the battle (docs/re/siege_ai.md).
+/// Two overlapping strips are cut apart: at a joint (their runs' ends within `ZONE_JOINT`) along the bisector of the runs' directions,
+/// else along the perpendicular bisector of the runs' closest points; a zone too small after the cut, or still overlapping, goes (the
+/// smaller of the two). Returns the zones and how many went.
+fn disjoint_zones(runs: Vec<(Vec<P>, Vec<P>)>) -> (Vec<Vec<P>>, usize) {
+    use crate::raster::{clean, clip_half_plane, polygons_overlap};
+    let mut zones: Vec<Option<(Vec<P>, Vec<P>)>> = runs.into_iter().map(|(l, z)| Some((l, clean(&z, true)))).collect();
+    let mut dropped = 0;
+    let size = |z: &[P]| area2(z).abs() / 2.0;
+    for i in 0..zones.len() {
+        for j in i + 1..zones.len() {
+            let (Some((la, za)), Some((lb, zb))) = (&zones[i], &zones[j]) else { continue };
+            if !polygons_overlap(za, zb) {
+                continue;
+            }
+
+            let cut = split_line(la, lb).map(|(at, n)| {
+                let a = clean(&clip_half_plane(za, at, n, ZONE_GAP), true);
+                let b = clean(&clip_half_plane(zb, at, [-n[0], -n[1]], ZONE_GAP), true);
+                (a, b)
+            });
+            match cut {
+                Some((a, b)) if size(&a) >= MIN_ZONE_AREA && size(&b) >= MIN_ZONE_AREA && !polygons_overlap(&a, &b) => {
+                    zones[i].as_mut().expect("zone i").1 = a;
+                    zones[j].as_mut().expect("zone j").1 = b;
+                }
+                _ => {
+                    let smaller = if size(za) < size(zb) { i } else { j };
+                    zones[smaller] = None;
+                    dropped += 1;
+                }
+            }
+        }
+    }
+
+    (zones.into_iter().flatten().map(|(_, z)| z).collect(), dropped)
+}
+
+/// The line two wall runs' zones are split at: a point on it and its normal towards `a`'s side. None where the runs cross or run
+/// along each other.
+fn split_line(a: &[P], b: &[P]) -> Option<(P, P)> {
+    let unit = |v: P| {
+        let l = v[0].hypot(v[1]);
+        (l > 1e-9).then(|| [v[0] / l, v[1] / l])
+    };
+
+    // A joint: the run's end and the direction from it into the run.
+    let ends = |l: &[P]| {
+        let n = l.len();
+        [(l[0], [l[1][0] - l[0][0], l[1][1] - l[0][1]]), (l[n - 1], [l[n - 2][0] - l[n - 1][0], l[n - 2][1] - l[n - 1][1]])]
+    };
+    let joint = ends(a)
+        .into_iter()
+        .flat_map(|ea| ends(b).into_iter().map(move |eb| (ea, eb)))
+        .filter(|(ea, eb)| dist(ea.0, eb.0) <= ZONE_JOINT)
+        .min_by(|x, y| dist(x.0.0, x.1.0).total_cmp(&dist(y.0.0, y.1.0)));
+    if let Some(((pa, da), (pb, db))) = joint {
+        let (da, db) = (unit(da)?, unit(db)?);
+        let at = [(pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0];
+        return Some((at, unit([da[0] - db[0], da[1] - db[1]])?));
+    }
+
+    // Apart: the perpendicular bisector of the closest points.
+    let (pa, pb) = a
+        .windows(2)
+        .flat_map(|s| b.windows(2).map(move |t| closest_points(s[0], s[1], t[0], t[1])))
+        .min_by(|x, y| dist(x.0, x.1).total_cmp(&dist(y.0, y.1)))?;
+    let n = unit([pa[0] - pb[0], pa[1] - pb[1]])?;
+    Some(([(pa[0] + pb[0]) / 2.0, (pa[1] + pb[1]) / 2.0], n))
+}
+
+/// The closest points of segments `p`-`q` and `r`-`s` (the same point twice where they cross).
+fn closest_points(p: P, q: P, r: P, s: P) -> (P, P) {
+    let cross = |o: P, a: P, b: P| (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+    let (d1, d2, d3, d4) = (cross(r, s, p), cross(r, s, q), cross(p, q, r), cross(p, q, s));
+    if d1 * d2 < 0.0 && d3 * d4 < 0.0 {
+        let t = d1 / (d1 - d2);
+        let x = [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        return (x, x);
+    }
+
+    let foot = |x: P, a: P, b: P| {
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let l2 = dx * dx + dz * dz;
+        let t = if l2 > 0.0 { (((x[0] - a[0]) * dx + (x[1] - a[1]) * dz) / l2).clamp(0.0, 1.0) } else { 0.0 };
+        [a[0] + dx * t, a[1] + dz * t]
+    };
+    [(p, foot(p, r, s)), (q, foot(q, r, s)), (foot(r, p, q), r), (foot(s, p, q), s)]
+        .into_iter()
+        .min_by(|x, y| dist(x.0, x.1).total_cmp(&dist(y.0, y.1)))
+        .expect("four candidates")
 }
 
 /// The cells inside an odd number of the outlines: outlines holding others as holes.
@@ -3334,6 +3442,12 @@ mod tests {
         for w in wall.windows(2).filter(|w| dist(w[0], w[1]) > 1.0) {
             let mid = [(w[0][0] + w[1][0]) / 2.0, (w[0][1] + w[1][1]) / 2.0];
             assert!(l.wall_zones.iter().any(|z| inside(mid, z)), "the walkway at {mid:?} in no zone");
+        }
+        // No two share ground (a building in two zones crashes the battle).
+        for (j, b) in l.wall_zones.iter().enumerate() {
+            for a in &l.wall_zones[..j] {
+                assert!(!crate::raster::polygons_overlap(a, b), "zones overlap: {a:?} {b:?}");
+            }
         }
         assert!(l.approaches.len() >= MIN_APPROACHES);
     }
