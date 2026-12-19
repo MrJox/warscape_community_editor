@@ -29,6 +29,13 @@ struct Script {
     set_float: Vec<(&'static str, f32)>,
     set_trio: Vec<(&'static str, [f32; 3])>,
     toggle: Vec<&'static str>,
+
+    /// (field suffix, index) the next pass reports as picked in a combo box.
+    pick: Vec<(&'static str, i32)>,
+
+    /// The combo boxes asked for: field, choices, the index shown.
+    choices: Vec<(String, Vec<String>, i32)>,
+    notes: Vec<String>,
     pending_hint: String,
     pending_dim: bool,
     ended: bool,
@@ -134,9 +141,21 @@ impl Inspector for Script {
         false
     }
 
-    fn edit_choice(&mut self, field: &str, _: &str, _: &mut i32, _: &[String]) -> bool {
+    fn edit_choice(&mut self, field: &str, _: &str, index: &mut i32, choices: &[String]) -> bool {
         self.row(field);
-        false
+        self.choices.push((field.to_owned(), choices.to_vec(), *index));
+        match self.pick.iter().find(|(s, _)| field.ends_with(s)) {
+            Some((_, i)) => {
+                *index = *i;
+                true
+            }
+
+            None => false,
+        }
+    }
+
+    fn warning_note(&mut self, text: &str) {
+        self.notes.push(text.to_owned());
     }
 
     fn gesture_ended(&mut self) -> bool {
@@ -336,4 +355,33 @@ fn a_mix_writes_the_numbers_of_the_blend() {
     assert_eq!(got.terrain_relative_height_fog, pa.terrain_relative_height_fog);
     assert_eq!(got.use_dof, pa.use_dof);
     assert!(saved(&m).contains("fog_distance_strength='3.8'"), "{}", saved(&m));
+}
+
+/// `definition_name` is a combo box of the definitions given; a name that is none of them is kept, offered last, with why; picking one
+/// changes only that attribute's text. Without definitions it is text.
+#[test]
+fn definition_name_is_a_combo_of_the_definitions() {
+    let text = "<SCENE name='Scene'>
+  <WEATHER name='Weather' wind_dir_random='true' definition_name='Rain heavy' />
+</SCENE>
+";
+    let mut d = XmlFileDocument::new(Source::default(), text.as_bytes().to_vec(), PathBuf::new()).expect("parses");
+    let definitions = ["none".to_owned(), "rain heavy".to_owned()];
+
+    let mut s = Script::default();
+    d.inspect_environment_with(&mut s, &definitions, &mut |_, _| {});
+    let (_, choices, index) = s.choices.iter().find(|(f, _, _)| f.ends_with("definition_name")).expect("a combo box");
+    assert_eq!(choices, &["none", "rain heavy", "Rain heavy  (not defined)"]);
+    assert_eq!(*index, 2);
+    assert!(s.notes.iter().any(|n| n.contains("differs only in case")), "{:?}", s.notes);
+    assert!(!d.modified(), "showing it edits nothing");
+
+    let mut s = Script { pick: vec![("definition_name", 1)], ..Script::default() };
+    d.inspect_environment_with(&mut s, &definitions, &mut |_, _| {});
+    assert_eq!(saved(&d), text.replace("'Rain heavy'", "'rain heavy'"));
+
+    let mut s = Script::default();
+    d.inspect_environment(&mut s);
+    assert!(s.choices.iter().all(|(f, _, _)| !f.ends_with("definition_name")), "no definitions: text");
+    assert!(s.rows.iter().any(|f| f.ends_with("definition_name")));
 }

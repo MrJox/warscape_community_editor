@@ -29,11 +29,11 @@ struct Category {
     ext: &'static str,
 }
 
-// VFX files are the VFX tool's (docs/plans/vfx_tool.md).
-const CATEGORIES: [Category; 3] = [
+// VFX files are the VFX tool's (docs/plans/vfx_tool.md); weather_definitions.xml, the only one the game reads, is the Weather definitions
+// panel's (docs/plans/weather_definitions_panel.md).
+const CATEGORIES: [Category; 2] = [
     Category { label: "Battle environments", prefix: "", ext: ".environment" },
     Category { label: "Lighting (campaign, porthole)", prefix: "", ext: ".lighting" },
-    Category { label: "Weather definitions", prefix: "weather/", ext: ".xml" },
 ];
 
 const VIEWS: [(View, &str); 11] = [
@@ -94,7 +94,7 @@ pub struct WeatherTool {
     pub(crate) env_doc: DocumentId,
 
     /// The environment that lit the scene last (its path, its parameters as the packs or the project have it): it goes on lighting the scene
-    /// while the tool's document is another kind of file (`weather_definitions.xml`).
+    /// while the tool's document is another kind of file (an .xml opened from disk).
     last_env: Option<(String, EnvironmentParams)>,
 
     /// The game's preferences.script.txt.
@@ -139,6 +139,9 @@ pub struct WeatherTool {
     /// The reference screenshot and its colour comparison (reference.rs).
     pub(crate) reference: crate::reference::Reference,
 
+    /// The Weather definitions panel: weather_definitions.xml as a table (definitions_panel.rs).
+    pub(crate) definitions: crate::definitions_panel::DefinitionsPanel,
+
     /// A file to open once the panels are drawn (the mix just saved).
     open_after: Option<String>,
 }
@@ -172,6 +175,7 @@ impl Default for WeatherTool {
             gallery: crate::gallery::Gallery::default(),
             sky: crate::sky_strip::SkyStrips::default(),
             reference: crate::reference::Reference::default(),
+            definitions: crate::definitions_panel::DefinitionsPanel::default(),
             open_after: None,
         }
     }
@@ -933,6 +937,7 @@ impl Tool for WeatherTool {
         gui::dock_builder_dock_window("Properties", right);
         gui::dock_builder_dock_window("Inspector", right);
         gui::dock_builder_dock_window("Weather scene", bottom);
+        gui::dock_builder_dock_window(crate::definitions_panel::WINDOW, bottom);
         gui::dock_builder_dock_window("Assets", bottom);
         gui::dock_builder_dock_window("Log", bottom);
         gui::dock_builder_dock_window("History", bottom);
@@ -993,8 +998,11 @@ impl Tool for WeatherTool {
             gui::set_tooltip("A dim name is not in the file yet: editing it adds it.");
         }
         let strips = crate::sky_strip::SkyStrips::images(e);
+        // definition_name offers the definitions as the panel has them (its unsaved edits too).
+        self.definitions.ensure_loaded(e);
+        let definitions = self.definitions.names();
         let Some(d) = active_xml(e).filter(|d| d.is_environment()) else { return false };
-        d.inspect_environment_with(ins, &mut |section, ins| {
+        d.inspect_environment_with(ins, &definitions, &mut |section, ins| {
             if section == "Sky" && !strips.is_empty() {
                 ins.hint(
                     "The game's sky with this file, looking up towards the sun and away from it; each strip's exposure settles on what \
@@ -1111,12 +1119,14 @@ impl Tool for WeatherTool {
         self.gallery.update(e);
         let shown = self.last_params.clone();
         self.sky.update(e, self.env_doc != 0, &shown);
+        self.definitions.update(e);
     }
 
     fn draw_panels(&mut self, e: &mut Editor) {
         self.draw_files(e);
         self.draw_properties(e);
         self.draw_scene_bar(e);
+        self.definitions.draw(e);
         let listing = self.listing.clone();
         if let Some(path) = self.gallery.draw(e, &listing) {
             self.open_after = Some(path);
@@ -1160,11 +1170,25 @@ impl Tool for WeatherTool {
         if gui::is_item_hovered() {
             gui::set_tooltip("Thumbnails of the files the Files panel lists, each drawn on this scene; click one to open it.");
         }
+
+        gui::menu_item_toggle(crate::definitions_panel::WINDOW, &mut self.definitions.open);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "weather_definitions.xml as a table: the wind, the precipitation effects and the weather type environments name in \
+                 definition_name.",
+            );
+        }
     }
 
     fn open(&mut self, e: &mut Editor, path: &str, from_packs: bool) -> Result<Box<dyn Document>, String> {
         if is_vfx_path(path) {
             return Err("VFX files open in the VFX tool".to_owned());
+        }
+
+        // The game's only definitions file is the panel's, not a document.
+        if from_packs && normalize(path) == wce_weather::definitions::PATH {
+            self.definitions.show();
+            return Err(format!("it is edited in the {} panel (now shown)", crate::definitions_panel::WINDOW));
         }
 
         let (source, bytes) = if from_packs {
@@ -1197,18 +1221,28 @@ impl Tool for WeatherTool {
             return Ok(None);
         }
 
+        // The panel's copies, and those of the file when it was a document.
+        if meta.kind == crate::definitions_panel::AUTOSAVE_KIND {
+            self.definitions.restore(e, &file)?;
+            return Ok(None);
+        }
+
         let bytes = std::fs::read(&file).map_err(|err| format!("{}: {err}", file.display()))?;
         let mut doc = self.open(e, &meta.open, meta.from_packs)?;
         doc.as_any_mut().downcast_mut::<XmlFileDocument>().ok_or("not a weather file")?.restore_from(bytes)?;
         Ok(Some(doc))
     }
 
-    fn autosave_work(&self, e: &Editor) -> Option<(wce_editor_core::autosave::AutosaveMeta, bool)> {
-        self.picker.autosave_work(&e.loose_dir())
+    fn autosave_work(&self, e: &Editor) -> Vec<(wce_editor_core::autosave::AutosaveMeta, bool)> {
+        self.picker.autosave_work(&e.loose_dir()).into_iter().chain(self.definitions.autosave_work()).collect()
     }
 
-    fn write_autosave_work(&mut self, dir: &std::path::Path) -> Result<(), String> {
-        self.picker.write_autosave(dir)
+    fn write_autosave_work(&mut self, kind: &str, dir: &std::path::Path) -> Result<(), String> {
+        if kind == crate::definitions_panel::AUTOSAVE_KIND { self.definitions.write_autosave(dir) } else { self.picker.write_autosave(dir) }
+    }
+
+    fn unsaved_work(&self) -> Vec<String> {
+        self.definitions.unsaved_work()
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

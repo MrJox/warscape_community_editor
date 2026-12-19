@@ -1,7 +1,7 @@
 # Weather tool (`wce_weather_tool`)
 
-Opens `.environment`, `.lighting` and `.xml` (weather definitions; `vfx/` files are the [VFX tool](vfx.md)'s and are refused here) from
-the packs or from disk (File > Open file, `--open`, `--open-disk`, double-click in Files). Each file is an `XmlFileDocument` around the
+Opens `.environment`, `.lighting` and `.xml` (`vfx/` files are the [VFX tool](vfx.md)'s and are refused here; the game's
+`weather/weather_definitions.xml` shows the Weather definitions panel instead) from the packs or from disk (File > Open file, `--open`, `--open-disk`, double-click in Files). Each file is an `XmlFileDocument` around the
 lossless `XmlDoc`: attribute edits are `XmlAttrCommand`s (merge per drag gesture), structural edits (duplicate, delete, move, add child
 or attribute, remove attribute) are snapshot commands. Save writes a file of the packs as a loose file into the project's loose folder
 (`<projects>/loose/<its path in the packs>`, `Editor::loose_path`; the game's `data` folder is never touched; see [Saving and
@@ -22,12 +22,34 @@ are under Other attributes. A missing element (a `.lighting` has no `SKYGEN`) is
 | Properties tree with typed editors, search, per-attribute revert, add / remove | **Properties** panel (tree) and the shared **Inspector** (typed editors for bool, int, float, colour, variance, euler, string) |
 | Structural edits with snapshot undo | context menu in Properties; `xml_op`; Ctrl+Z / Ctrl+Y, History panel |
 | Changes tab | **Changes** tab of Properties (every modified attribute of the file, revert) |
-| Live preview on the sample map, orbit camera, battle lens | shared viewport; the tool's environment document lights `RenderScene::environment` every frame (while the tool has `weather_definitions.xml` open instead, the last environment it had, as saved; a default dry environment when none) |
+| Live preview on the sample map, orbit camera, battle lens | shared viewport; the tool's environment document lights `RenderScene::environment` every frame (while the tool has another kind of file open, the last environment it had, as saved; a default dry environment when none) |
 | View modes (HDR, albedo, normal, depth, ...) | **Weather scene** bar and `view <n>` |
 | Sample map seed and count, re-roll | **Weather scene** bar, `sample`, `reroll` |
 | Graphics options (gamma, brightness, SSAO, DOF, shadows, vignette, flare) | Settings > Game, *Graphics* (the game's `preferences.script.txt`, or the editor's own copy) |
 | Weather selection database: Pick and Edit tabs (flag bits, categories and values with the game's locked unless Expert, clone a map / climate, coverage grid, conditions grid, problems for the game, undo), Open / Save / Save As / Convert `.xml` and `.bin` (docs/re/variation_db.md). A game without the database (`GameFeatures::variation_db`; Rome 2 picks by the weather folders) has the item disabled, with why | **View > Weather picker** (`WeatherPicker`, `VariationEditor`), `picker`, `pick k=v`, `vdb-script` |
+| Weather definitions file (`weather/weather_definitions.xml`) as a tree | **View > Weather definitions** panel (below) |
 | CLI `--open`, `--open-disk`, `--cam`, `--frames`, `--shot`, `--capture`, `--view`, `--pick`, `--picker`, `--vdb-script`, `--no-flare` | same flags of `wce.exe`; the weather ones are commands of the tool (`--name args` runs the command `name`) |
+
+**Weather definitions** (`definitions_panel.rs`, View > Weather definitions; docs/plans/weather_definitions_panel.md): the game's only
+definitions file (the engine loads `weather/weather_definitions.xml` and no other; [re/particles.md](../re/particles.md), "Weather
+definition type and ranges") as a table, a row per `WEATHER_DEFINITION` and a column per attribute the engine reads
+(`wce_weather::definitions::COLUMNS`), each header with a tooltip: what it does, its range in the engine, its default. The panel holds the
+file itself, the project's copy when there is one else the packs', so the tool's document stays the environment being edited: it has its
+own Save (into the project), Undo, Redo and Reload. Its unsaved edits play live in the precipitation (`Editor::set_particle_override`),
+the quit prompt lists them (`Tool::unsaved_work`) and autosave copies them (`Tool::autosave_work` returns every piece of a tool's work;
+the panel's kind is `weather_definitions`, as the file's copies were when it was a document). Type is a combo of the engine's
+`WT_NONE`, `WT_RAIN`, `WT_SNOW`, `WT_DUST`; VFX 1 and 2 are searchable combos of the `vfx/` effects (red: in no pack); numbers drag
+within the engine's range, a missing attribute dim at the engine's default and added when edited. Add, Duplicate, Move up / down and
+Delete are undoable. **Rename** (double-click the name, or right-click) opens a dialog that first looks for every `.environment` and
+`.lighting` naming the definition (`WEATHER@definition_name`, `WEATHER_DEFINITION_REF@definition_name`, exact; on a thread; a file open
+in a document is judged by its unsaved text). With none it is an undoable edit; with some, confirming saves the definitions file and
+writes each file into the project with only those attribute values changed (one refresh of the mounted files,
+`Editor::loose_changed_all`), or edits it in its document when it is open (unsaved). Not undoable: renaming back reverses it.
+**Delete** warns with the files that use the definition. `none`, which the game takes when an environment names none, can be neither
+renamed nor deleted. The Inspector's `definition_name` (Wind and snow) is a combo of the panel's definitions; a name that is not one
+stays, offered last, with why (undefined, another case, or defined by the file itself in the old layout of `weather/lt_rome/`).
+Commands: `weather_definitions [show|hide]`, `weather_definitions_set|unset|add|duplicate|delete|rename|users|save|undo|redo|write`,
+`assert_weather_definition`.
 
 **Visual editing** (`visual.rs`, an `.environment` / `.lighting` file open): the **sun** is a disc in the sky of the viewport where the
 game draws it; dragging it puts the sun under the cursor, and **Ctrl+L** held over the viewport turns it with the mouse's motion
