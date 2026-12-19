@@ -348,7 +348,8 @@ impl LaunchUi {
                     ),
                 );
             }
-            Some(t) if t.settlement() && d.placed && d.config.tile_upgrades.is_empty() => {
+            // Only where the battle XML takes a `tile_upgrade` (not Rome 2's).
+            Some(t) if t.settlement() && d.placed && facts.tile_upgrades && d.config.tile_upgrades.is_empty() => {
                 push(true, "a settlement battle at the Map context placement needs an escalation level, and this tile has none".to_owned());
             }
             _ => {}
