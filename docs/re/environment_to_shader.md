@@ -40,6 +40,21 @@ Rebuilt from the DLL (docs/re/renderer.md, "Clouds"; `wce_scene` `clouds.rs`); t
 `sun_scale`, `sun_flare`, `sun_texture` (`sundisk1.dds`). `sun_occlusion` is read from the sun node (not decoded); the editor
 uses occlusion queries (docs/re/renderer.md, "Lens flare and vignette").
 
+## Sun texture (Attila, 2026-12-20)
+
+The engine never reads the file `sun_texture` names. It loads two sun textures once, `RigidModels/Skybox/sundisk1.dds` and
+`RigidModels/Skybox/moondisk1.dds` (fn 0x19106e0, sky object +0x6ec and +0x6f0). For a weather it builds `RigidModels/Skybox/` plus
+`sun_texture` (fn 0x19245b0, from the sun node's +0xcc), normalises it (fn 0x1025f0: lower case, `/` to `\`) and compares it with the
+two textures' names (fn 0x18f64c0: each texture's vtable +0x18, which forwards to its resource's; fn 0xde0d0, the same length and the
+same bytes); the match is stored at +0xa8, none gives null. Not traced: the name the resource returns (taken to be its full path with
+`.dds`) and what the sun draws with a null texture.
+
+In the game's files: 375 `sundisk1.dds`, 85 `moondisk1.dds`, and 27 `sundisk1` with no extension (the 24 `weather/lt_rome/` files and
+3 `weather/video_tutorials/`; none is in the weather selection database), which match neither. The editor resolves it the same way
+(`wce_scene::environment::attila_sun_texture`): no match, no disc (an ASSUMPTION in `pass_sun`), and the Inspector's `sun_texture`
+row warns. Rome II's DLL has `sundisk1.dds` and `moondisk1.dds` but no full `RigidModels/Skybox/sundisk1.dds` string: its lookup is
+not traced, so for Rome II the editor still reads the named file.
+
 ## LIGHTING → `lighting_VS_PS` (192 B, nearly every lit shader)
 
 | CB variable | From | Status |

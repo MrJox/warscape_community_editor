@@ -13,7 +13,7 @@ use wce_formats::env_value::{EnvValue, NumStyle, ValueKind, format_value, parse_
 use wce_formats::xml_doc::{decode_entities, encode_entities};
 use wce_foundation::log;
 use wce_foundation::math::Float3;
-use wce_scene::environment::EnvironmentParams;
+use wce_scene::environment::{EnvironmentParams, SUN_TEXTURES, attila_sun_texture};
 
 use crate::xml_file_document::{Op, XmlFileDocument, edit_array};
 
@@ -662,6 +662,9 @@ pub struct InspectState {
 
     /// The sprite under the mouse (its element) on the last frame, in the sketch or the sprite table: marked in both.
     pub sprite_hover: Option<usize>,
+
+    /// `sun_texture` is checked as Attila's engine finds it (`attila_sun_texture`): a warning when it finds none.
+    pub attila_sun: bool,
 }
 
 /// A structural edit asked for while drawing, made after the rows (it renumbers the elements).
@@ -817,6 +820,9 @@ struct RowContext<'a> {
 
     /// The structural edit a button asked for.
     deferred: Option<Deferred>,
+
+    /// `InspectState::attila_sun`.
+    attila_sun: bool,
 }
 
 impl RowContext<'_> {
@@ -1178,7 +1184,8 @@ impl XmlFileDocument {
 
         let defaults = EnvironmentParams::default();
         let needle = state.filter.trim().to_ascii_lowercase();
-        let mut ctx = RowContext { defaults: &defaults, definitions, needle, title_match: false, deferred: None };
+        let mut ctx =
+            RowContext { defaults: &defaults, definitions, needle, title_match: false, deferred: None, attila_sun: state.attila_sun };
         let gesture_base = (u64::from(id) << 40) ^ 0x1d;
         for s in SECTIONS {
             let element = s.fields[0].elem;
@@ -1255,6 +1262,19 @@ impl XmlFileDocument {
         self.environment_row(ins, ctx, target, f, &field, gesture_base ^ gesture_key(&field));
         if ins.gesture_ended() {
             self.history_mut().break_merge();
+        }
+
+        if ctx.attila_sun
+            && (f.elem, f.attr) == ("SUN_MESH", "sun_texture")
+            && let Some(name) = self.xml().get(target, "sun_texture")
+            && attila_sun_texture(&name).is_none()
+        {
+            let have = SUN_TEXTURES.map(|t| t.rsplit('/').next().unwrap_or(t)).join(" and ");
+            ins.warning_note(&format!(
+                "The game has no sun texture '{name}': it has only {have} and takes one only when the name is exactly it, so this sun \
+                 gets no texture (the viewport draws no disc){}.",
+                if SUN_TEXTURES.iter().any(|t| t.ends_with(&format!("/{}.dds", name.to_ascii_lowercase()))) { "; add .dds" } else { "" }
+            ));
         }
     }
 

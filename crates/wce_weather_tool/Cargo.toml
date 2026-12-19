@@ -1,6 +1,6 @@
 [package]
 name = "wce_weather_tool"
-description = "The Weather / Lighting tool: weather files as documents, the live preview on the sample map with cross-fades, the weather picker and the variation database editor."
+description = "The Weather / Lighting tool: weather files as documents, the live preview on the sample map with cross-fades, the Weather files panel (search, battle conditions, thumbnails) and the variation database editor."
 version.workspace = true
 edition.workspace = true
 license.workspace = true

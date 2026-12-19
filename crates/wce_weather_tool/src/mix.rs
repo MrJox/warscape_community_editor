@@ -201,7 +201,7 @@ impl Mix {
             save_w,
             !self.other.is_empty(),
             "Writes the mix as a new file: the nearer of the two (its switches, texts and cloud layers) with every number mixed. \
-             For battles to use it, give it an entry in the Weather picker (View > Weather picker).",
+             For battles to use it, give it an entry in the weather database (View > Weather database).",
         );
 
         if !save {

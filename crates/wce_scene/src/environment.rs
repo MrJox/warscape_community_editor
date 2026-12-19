@@ -280,6 +280,18 @@ impl<'a> Reader<'a> {
 }
 
 /// Reads the environment parameters of a .environment / .lighting document.
+/// The sun textures Attila's engine has: it loads these two at start-up (fn 0x19106e0) and never the file a `sun_texture` names.
+pub const SUN_TEXTURES: [&str; 2] = ["rigidmodels/skybox/sundisk1.dds", "rigidmodels/skybox/moondisk1.dds"];
+
+/// The sun texture Attila's engine finds for a `sun_texture` (docs/re/environment_to_shader.md, "Sun texture"): `RigidModels/Skybox/`
+/// and the name, in lower case with `\` for `/` (fn 0x19245b0, fn 0x1025f0), matched byte for byte against [`SUN_TEXTURES`] (fn 0x18f64c0,
+/// fn 0xde0d0). `None`: the sun has no texture (`sundisk1` with no extension, any other file).
+pub fn attila_sun_texture(sun_texture: &str) -> Option<&'static str> {
+    let normal = |p: &str| p.chars().map(|c| if c == '/' { '\\' } else { c.to_ascii_lowercase() }).collect::<String>();
+    let path = normal(&format!("RigidModels/Skybox/{sun_texture}"));
+    SUN_TEXTURES.into_iter().find(|t| normal(t) == path)
+}
+
 pub fn read_environment(doc: &XmlDoc) -> EnvironmentParams {
     let mut e = EnvironmentParams::default();
     let lighting = Reader::new(doc, "LIGHTING");
@@ -750,4 +762,18 @@ pub fn build_scurve(e: &EnvironmentParams) -> [u16; 256 * 4] {
     }
 
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The game's files' three names: the two with `.dds` find their texture (any case), `sundisk1` (27 old files) none.
+    #[test]
+    fn the_sun_texture_as_attila_finds_it() {
+        assert_eq!(attila_sun_texture("sundisk1.dds"), Some(SUN_TEXTURES[0]));
+        assert_eq!(attila_sun_texture("MoonDisk1.DDS"), Some(SUN_TEXTURES[1]));
+        assert_eq!(attila_sun_texture("sundisk1"), None);
+        assert_eq!(attila_sun_texture("my_sun.dds"), None);
+    }
 }

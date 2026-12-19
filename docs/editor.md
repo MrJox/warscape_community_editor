@@ -97,8 +97,8 @@ tool's by its project.json; else by the path `Editor::open_path` opened it from,
 packs; disabled for a document opened from no file, as the Audio tool's edits); Export; the Tile tool's Share / Import shared project,
 the Prefab tool's Share / Import shared prefab; Close document, Close all; Settings...; Quit. **Edit**: Undo, Redo, Select none, the
 tool's (`Tool::edit_menu`: the Tile tool's selection menu, the UI tool's layout edits). **View**: the panels (Commands among them),
-Focus selection, Grid, Compass, Coordinates, Fog, Gizmo size, the tool's (`Tool::view_menu`: the Weather tool's Weather picker and
-Weather gallery), Save layout, Reset layout. **Tile** (the Tile tool's only): Tile database..., Resize tile..., Import height map... (a
+Focus selection, Grid, Compass, Coordinates, Fog, Gizmo size, the tool's (`Tool::view_menu`: the Weather tool's Weather database and
+Weather definitions), Save layout, Reset layout. **Tile** (the Tile tool's only): Tile database..., Resize tile..., Import height map... (a
 picture's brightness as the heights, its top edge the tile's north as Gaea and World Machine draw theirs; *Gaea / World Machine height
 map (top = north)*, on by default; off for a tile's own map, whose rows run from the south edge; `import_heights <picture> <black>
 <white> [add] [stored]`), Variations (Combine..., Separate, Tidy, Show), Launch in game (a combined project's: which variation),
@@ -208,7 +208,7 @@ while a gesture, a mouse button, a prompt or a write is under way. What a copy h
 | UI layout | the layout as Save writes it | the layout opened again, the copy over it as one undoable edit |
 | Tile | its folder in the kit's layout (`raw_data/terrain/tiles/...`) with its entry and `_settings.xml`, as a Save into another folder writes it | opened from the copy; its first Save writes every file into the tile's own folder (or the project a kit tile's first save makes), so a file that did not change gets a `.bak` too |
 | Battle map | the files its edits made again, and `refs.txt` naming the others (a map's LF is large, most files are not edited) | the copy made whole (`MapDocument::complete_autosave`) and read on a worker as the map; its first Save writes every file into the map's projects folder |
-| Weather database | `warscape_asset_variation_db.xml` (`Tool::autosave_work`: not a document) | the picker's working copy, edited |
+| Weather database | `warscape_asset_variation_db.xml` (`Tool::autosave_work`: not a document) | the Weather database window's working copy, edited |
 
 A prefab stage is not autosaved. A document saved, or closed with Discard, loses its copies at once; a clean quit deletes the session's
 folder (`Editor::finish_autosave`, from the app's main loop: a lost graphics device keeps them). Each editor process has its own
@@ -413,7 +413,7 @@ more when the selection's entities were looked up item by item).
   settings.
 - `scripts/weather_check.sh` (render, `weather_tool_check` in `gates.sh`): `scripts/weather_smoke.txt` twice in throw-away folders:
   open, attribute edit with undo and redo, structural edits, save (exactly one line differs from the pack file, both runs save the same
-  bytes), another environment in the open one's place (the replace prompt: cancel, discard), view modes, the weather picker, a database
+  bytes), another environment in the open one's place (the replace prompt: cancel, discard), view modes, the battle conditions, a database
   edit saved as XML and FASTBIN (they convert into each other byte for byte), an offscreen capture.
 - `scripts/tile_check.sh` (render, `tile_tool_check` in `gates.sh`): `scripts/tile_smoke.txt` twice (select / move / rotate / duplicate
   / delete / polygons / layers / brush, each with undo and redo, then a save; the saved files and the capture must be identical between

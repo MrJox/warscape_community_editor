@@ -9,7 +9,7 @@ use std::f32::consts::PI;
 
 use wce_foundation::math::{Float3, Float4x4, perspective_lh, translation};
 use wce_scene::clouds::cloud_texture;
-use wce_scene::environment::{EnvironmentParams, colour_to_linear};
+use wce_scene::environment::{EnvironmentParams, attila_sun_texture, colour_to_linear};
 
 use super::targets::GBuffer;
 use super::*;
@@ -442,13 +442,22 @@ impl Renderer {
             return;
         };
 
-        let tex = format!("rigidmodels/skybox/{}", env.sun_texture);
-        if tex != self.sun.texture_path {
-            self.sun.texture_path = tex.clone();
+        // Attila's engine has two sun textures and takes one only when the name matches it exactly (`attila_sun_texture`): a name that
+        // matches neither (the 27 old files' `sundisk1`) gives the sun no texture. ASSUMPTION: then no disc is drawn (what the game draws is
+        // not traced). Rome 2's lookup is not traced: the file the name gives is read.
+        let tex = match self.game {
+            game::RenderGame::Attila => attila_sun_texture(&env.sun_texture).map(str::to_owned),
+            game::RenderGame::Rome2 => Some(format!("rigidmodels/skybox/{}", env.sun_texture)),
+        };
+        let key = tex.clone().unwrap_or_else(|| format!("(none) {}", env.sun_texture));
+        if key != self.sun.texture_path {
+            self.sun.texture_path = key;
             self.sun.srv = None;
-            match self.files.read(&tex).and_then(|bytes| load_dds(&self.dev, &bytes, true).map_err(|error| error.to_string())) {
-                Ok(texture) => self.sun.srv = texture.srv,
-                Err(error) => self.error(format!("sun texture: {error}")),
+            if let Some(tex) = tex {
+                match self.files.read(&tex).and_then(|bytes| load_dds(&self.dev, &bytes, true).map_err(|error| error.to_string())) {
+                    Ok(texture) => self.sun.srv = texture.srv,
+                    Err(error) => self.error(format!("sun texture: {error}")),
+                }
             }
         }
 
