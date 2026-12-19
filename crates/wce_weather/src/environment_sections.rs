@@ -35,6 +35,9 @@ pub enum Kind {
 
     Text,
 
+    /// The name of a weather definition: a combo box of the definitions when the caller gives them, else text.
+    Definition,
+
     /// Three numbers in three attributes named `<attr><suffix>`: one row of three boxes.
     Trio([&'static str; 3]),
 }
@@ -386,8 +389,9 @@ pub static SECTIONS: &[Section] = &[
                 "WEATHER",
                 "definition_name",
                 "definition_name",
-                Kind::Text,
-                "The wind and precipitation definition of weather_definitions.xml this environment uses.",
+                Kind::Definition,
+                "The wind and precipitation definition of weather_definitions.xml this environment uses (the Weather definitions panel \
+                 edits them).",
             ),
             f(
                 "WEATHER",
@@ -649,7 +653,7 @@ fn default_of(p: &EnvironmentParams, f: &Field, component: usize) -> EnvValue {
             Kind::Colour => rgb(Float3::new(1.0, 1.0, 1.0)),
             Kind::ColourA => EnvValue { kind: ValueKind::Argb, f: vec![1.0; 4], ..Default::default() },
             Kind::Pair => EnvValue { kind: ValueKind::Variance, f: vec![0.0; 2], ..Default::default() },
-            Kind::Text => EnvValue { kind: ValueKind::String, ..Default::default() },
+            Kind::Text | Kind::Definition => EnvValue { kind: ValueKind::String, ..Default::default() },
             Kind::Number | Kind::Int | Kind::Trio(_) => num(0.0),
         },
     }
@@ -663,12 +667,21 @@ fn fits(kind: Kind, v: &EnvValue) -> bool {
         Kind::Colour => v.kind == ValueKind::Rgb,
         Kind::ColourA => v.kind == ValueKind::Argb,
         Kind::Pair => v.kind == ValueKind::Variance,
-        Kind::Text => true,
+        Kind::Text | Kind::Definition => true,
     }
 }
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// What every row of the sections reads besides the file.
+struct RowContext<'a> {
+    /// The values the viewport assumes for a setting the file lacks.
+    defaults: &'a EnvironmentParams,
+
+    /// The weather definitions a `Kind::Definition` row offers (empty: it is edited as text).
+    definitions: &'a [String],
 }
 
 /// The float widgets show a number the way the file writes it, not rounded to 3 decimals.
@@ -699,15 +712,8 @@ impl XmlFileDocument {
     }
 
     /// One row of a section for the element `elem`.
-    fn environment_row(
-        &mut self,
-        ins: &mut dyn Inspector,
-        defaults: &EnvironmentParams,
-        elem: usize,
-        f: &Field,
-        field: &str,
-        gesture: u64,
-    ) {
+    fn environment_row(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, elem: usize, f: &Field, field: &str, gesture: u64) {
+        let (defaults, definitions) = (ctx.defaults, ctx.definitions);
         let hint = |present: bool, elem_name: &str| {
             if present {
                 f.tip.to_owned()
@@ -763,13 +769,18 @@ impl XmlFileDocument {
         let present = found.is_some();
         let at = found.as_ref().map(|(a, _)| *a);
         let mut v = match found {
-            Some((_, x)) if f.kind != Kind::Text && fits(f.kind, &x) => x,
+            Some((_, x)) if !matches!(f.kind, Kind::Text | Kind::Definition) && fits(f.kind, &x) => x,
             Some((_, x)) => EnvValue { kind: ValueKind::String, s: x.s, ..Default::default() },
             None => default_of(defaults, f, 0),
         };
 
-        // A value of another kind than the setting's (hand-written text where a number belongs) is edited as text.
-        let kind = if v.kind == ValueKind::String { Kind::Text } else { f.kind };
+        // A value of another kind than the setting's (hand-written text where a number belongs) is edited as text; so is a definition
+        // name when no definitions are known.
+        let kind = match f.kind {
+            Kind::Definition if !definitions.is_empty() => Kind::Definition,
+            _ if v.kind == ValueKind::String => Kind::Text,
+            k => k,
+        };
         if !present {
             ins.dim_next();
         }
@@ -800,11 +811,47 @@ impl XmlFileDocument {
             }
 
             Kind::Text => ins.edit_string(field, f.label, &mut v.s),
+            Kind::Definition => self.edit_definition(ins, field, f.label, &mut v.s, definitions),
         };
 
         if changed {
             self.write_value(elem, f.attr, at, &v, gesture);
         }
+    }
+
+    /// `definition_name` as a combo box of the definitions. A name that is not one of them (undefined, another case, an old file's own
+    /// definition) stays as it is, offered last and explained, until another is picked.
+    fn edit_definition(&self, ins: &mut dyn Inspector, field: &str, label: &str, value: &mut String, definitions: &[String]) -> bool {
+        let mut choices = definitions.to_vec();
+        let mut index = definitions.iter().position(|d| d == value);
+        if index.is_none() {
+            choices.push(if value.is_empty() { "(not set)".to_owned() } else { format!("{value}  (not defined)") });
+            index = Some(choices.len() - 1);
+        }
+
+        let mut i = index.map_or(0, |i| i as i32);
+        let changed = ins.edit_choice(field, label, &mut i, &choices) && (i as usize) < definitions.len();
+        if changed {
+            definitions[i as usize].clone_into(value);
+        } else if (i as usize) >= definitions.len() && !value.is_empty() {
+            let note = if crate::definitions::defines_itself(self.xml(), value) {
+                format!(
+                    "'{value}' is not in weather_definitions.xml: this file defines it itself, in an old layout (whether the game reads \
+                     that is not known)."
+                )
+            } else if let Some(other) = definitions.iter().find(|d| d.eq_ignore_ascii_case(value)) {
+                format!(
+                    "'{value}' is not in weather_definitions.xml; '{other}' differs only in case (whether the game ignores case here is \
+                     not known)."
+                )
+            } else {
+                format!("'{value}' is not in weather_definitions.xml.")
+            };
+
+            ins.warning_note(&note);
+        }
+
+        changed
     }
 
     /// Sets a setting of the sections from outside the Inspector (the viewport's sun handle, its focus pick): `edit` changes the value the
@@ -850,7 +897,7 @@ impl XmlFileDocument {
                 let names: Vec<(String, usize)> = match f.kind {
                     Kind::Trio(suffixes) => suffixes.iter().enumerate().map(|(i, x)| (format!("{}{x}", f.attr), i)).collect(),
                     Kind::Number | Kind::Int | Kind::Colour | Kind::ColourA | Kind::Pair => vec![(f.attr.to_owned(), 0)],
-                    Kind::Bool | Kind::Text => continue,
+                    Kind::Bool | Kind::Text | Kind::Definition => continue,
                 };
 
                 for (name, component) in names {
@@ -878,15 +925,21 @@ impl XmlFileDocument {
 
     /// The Inspector of an environment or lighting file: every section, then the attributes no section lists.
     pub fn inspect_environment(&mut self, ins: &mut dyn Inspector) {
-        self.inspect_environment_with(ins, &mut |_, _| {});
+        self.inspect_environment_with(ins, &[], &mut |_, _| {});
     }
 
-    /// `inspect_environment`, with `extra` called at the end of each section (its title) for rows of the caller's (the Weather tool's
-    /// sky strips under Sky).
-    pub fn inspect_environment_with(&mut self, ins: &mut dyn Inspector, extra: &mut dyn FnMut(&str, &mut dyn Inspector)) {
+    /// `inspect_environment`, with the weather definitions `definition_name` offers (empty: it is edited as text) and `extra` called at
+    /// the end of each section (its title) for rows of the caller's (the Weather tool's sky strips under Sky).
+    pub fn inspect_environment_with(
+        &mut self,
+        ins: &mut dyn Inspector,
+        definitions: &[String],
+        extra: &mut dyn FnMut(&str, &mut dyn Inspector),
+    ) {
         let id = self.id();
         ins.begin(id, 0);
         let defaults = EnvironmentParams::default();
+        let ctx = RowContext { defaults: &defaults, definitions };
         let gesture_base = (u64::from(id) << 40) ^ 0x1d;
         let mut n = 0u64;
         for s in SECTIONS {
@@ -923,7 +976,7 @@ impl XmlFileDocument {
 
                     n += 1;
                     let field = format!("{}#{target}.{}", fld.elem, fld.attr);
-                    self.environment_row(ins, &defaults, target, fld, &field, gesture_base ^ (n << 20) ^ ((k as u64) << 8));
+                    self.environment_row(ins, &ctx, target, fld, &field, gesture_base ^ (n << 20) ^ ((k as u64) << 8));
                     if ins.gesture_ended() {
                         self.history_mut().break_merge();
                     }

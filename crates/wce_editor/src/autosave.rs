@@ -24,8 +24,8 @@ pub struct Autosaver {
     /// Per document: the stamp and key of its last copy (`Document::autosave_stamp`, `AutosaveMeta::key`).
     copied: HashMap<DocumentId, (u64, String)>,
 
-    /// Per tool: the key of its work's copy (`Tool::autosave_work`).
-    work: HashMap<String, String>,
+    /// Per tool and piece of its work (`AutosaveMeta::kind`): the key of its copy (`Tool::autosave_work`).
+    work: HashMap<(String, String), String>,
 
     /// The last copy failed and said so: the next failure is not said again until one works.
     failing: bool,
@@ -161,21 +161,28 @@ impl Editor {
         }
 
         for i in 0..self.tool_count() {
-            let r = self.with_tool_at(i, |t, e| {
-                let (meta, changed) = t.autosave_work(e)?;
-                let meta = AutosaveMeta { tool: t.id().to_owned(), ..meta };
-                Some((meta.key(), changed.then(|| session.write(&meta, keep, |dir| t.write_autosave_work(dir)).map(|_| meta.title))))
+            let pieces = self.with_tool_at(i, |t, e| {
+                let work = t.autosave_work(e);
+                work.into_iter()
+                    .map(|(meta, changed)| {
+                        let meta = AutosaveMeta { tool: t.id().to_owned(), ..meta };
+                        let done = changed.then(|| session.write(&meta, keep, |dir| t.write_autosave_work(&meta.kind, dir)));
+                        (meta.kind.clone(), meta.key(), done)
+                    })
+                    .collect::<Vec<_>>()
             });
-            let Some(Some((key, done))) = r else { continue };
-            match done {
-                Some(Ok(_)) => written += 1,
-                Some(Err(e)) => failed.push(e),
-                None => {}
-            }
 
             let tool = self.tool_ids()[i].clone();
-            if let Some(old) = self.autosaver.work.insert(tool, key.clone()).filter(|k| *k != key) {
-                session.remove(&old);
+            for (kind, key, done) in pieces.unwrap_or_default() {
+                match done {
+                    Some(Ok(_)) => written += 1,
+                    Some(Err(e)) => failed.push(e),
+                    None => {}
+                }
+
+                if let Some(old) = self.autosaver.work.insert((tool.clone(), kind), key.clone()).filter(|k| *k != key) {
+                    session.remove(&old);
+                }
             }
         }
 
@@ -208,18 +215,18 @@ impl Editor {
 
         let ids = self.tool_ids();
         let mut done = vec![];
-        for (tool, key) in &self.autosaver.work {
+        for ((tool, kind), key) in &self.autosaver.work {
             let i = ids.iter().position(|t| t == tool);
-            let saved = i.and_then(|i| self.tool_ref(i)).is_none_or(|t| t.autosave_work(self).is_none());
+            let saved = i.and_then(|i| self.tool_ref(i)).is_none_or(|t| t.autosave_work(self).iter().all(|(m, _)| m.kind != *kind));
             if saved {
-                done.push((tool.clone(), key.clone()));
+                done.push(((tool.clone(), kind.clone()), key.clone()));
             }
         }
 
         let session = self.autosaver.session.as_ref().expect("checked above");
-        for (tool, key) in done {
+        for (piece, key) in done {
             session.remove(&key);
-            self.autosaver.work.remove(&tool);
+            self.autosaver.work.remove(&piece);
         }
     }
 

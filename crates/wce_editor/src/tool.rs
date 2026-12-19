@@ -400,20 +400,21 @@ pub trait Tool: Any {
         Err(format!("{} does not take autosave copies back", self.title()))
     }
 
-    /// Unsaved work the tool holds outside its documents that autosave copies too (the weather database): what it is, and whether it
-    /// changed since its last copy; `None` while there is nothing unsaved.
-    fn autosave_work(&self, editor: &Editor) -> Option<(wce_editor_core::autosave::AutosaveMeta, bool)> {
+    /// Unsaved work the tool holds outside its documents that autosave copies too (the weather database, the weather definitions): what
+    /// each piece is and whether it changed since its last copy, one entry per piece (`AutosaveMeta::kind` tells them apart); empty while
+    /// nothing is unsaved.
+    fn autosave_work(&self, editor: &Editor) -> Vec<(wce_editor_core::autosave::AutosaveMeta, bool)> {
         let _ = editor;
-        None
+        vec![]
     }
 
-    /// Writes the copy of `autosave_work` into `dir` (an empty folder), and takes it as copied.
+    /// Writes the copy of the `autosave_work` piece of `kind` into `dir` (an empty folder), and takes it as copied.
     ///
     /// # Errors
     ///
     /// Why it could not be written.
-    fn write_autosave_work(&mut self, dir: &std::path::Path) -> Result<(), String> {
-        let _ = dir;
+    fn write_autosave_work(&mut self, kind: &str, dir: &std::path::Path) -> Result<(), String> {
+        let _ = (kind, dir);
         Err(format!("{} has nothing to autosave", self.title()))
     }
 

@@ -1225,16 +1225,25 @@ impl Editor {
     /// A file of the loose folders was written or deleted (a save, a revert): the mounted files index it again, and the weather preview
     /// reads it again when it is that file.
     pub fn loose_changed(&mut self, path: &str) {
-        let path = normalize(path);
-        if path.is_empty() {
+        self.loose_changed_all(&[path.to_owned()]);
+    }
+
+    /// `loose_changed` for many files at once (a rename that rewrote every file naming a weather definition): the mounted files are copied
+    /// once for all of them, not once each.
+    pub fn loose_changed_all(&mut self, paths: &[String]) {
+        let paths = paths.iter().map(|p| normalize(p)).filter(|p| !p.is_empty()).collect::<Vec<_>>();
+        if paths.is_empty() {
             return;
         }
 
         if let Some(vfs) = self.vfs.as_mut() {
-            Arc::make_mut(vfs).refresh_loose(&path);
+            let vfs = Arc::make_mut(vfs);
+            for path in &paths {
+                vfs.refresh_loose(path);
+            }
         }
 
-        if self.weather_preview.as_ref().is_some_and(|w| w.path == path) {
+        if let Some(path) = self.weather_preview.as_ref().map(|w| w.path.clone()).filter(|p| paths.contains(p)) {
             self.weather_preview = None;
             if let Err(err) = self.set_weather_preview(Some(&path)) {
                 log::warn(format!("weather preview: {err}"));

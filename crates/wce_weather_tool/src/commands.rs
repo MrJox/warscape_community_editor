@@ -568,4 +568,176 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
             if e.loose_copy(rel).is_some() { ok("") } else { fail("no such file") }
         },
     );
+
+    register_definitions(c);
+}
+
+/// Runs `f` on the Weather definitions panel, its file read; a name argument resolved to its definition by `with_definition`.
+fn with_definitions(
+    e: &mut Editor,
+    f: impl FnOnce(&mut crate::definitions_panel::DefinitionsPanel, &mut Editor) -> CommandResult,
+) -> CommandResult {
+    with_weather(e, |t, e| {
+        if !t.definitions.ensure_loaded(e) {
+            return fail(format!("cannot read {}", wce_weather::definitions::PATH));
+        }
+
+        f(&mut t.definitions, e)
+    })
+}
+
+/// `with_definitions` for the definition named `name`.
+fn with_definition(
+    e: &mut Editor,
+    name: &str,
+    f: impl FnOnce(&mut crate::definitions_panel::DefinitionsPanel, &mut Editor, usize) -> CommandResult,
+) -> CommandResult {
+    with_definitions(e, |p, e| match p.find(name) {
+        Some(elem) => f(p, e, elem),
+        None => fail(format!("no definition '{name}'")),
+    })
+}
+
+fn message(r: Result<String, String>) -> CommandResult {
+    r.map_or_else(fail, ok)
+}
+
+/// The Weather definitions panel's commands (definitions_panel.rs). Names with spaces go in double quotes.
+fn register_definitions(c: &mut CommandRegistry<Editor>) {
+    c.add("weather_definitions", "weather_definitions [show|hide]", "show (default) or hide the Weather definitions panel", |e, a| {
+        let show = a.first().is_none_or(|s| s != "hide");
+        with_definitions(e, |p, _| {
+            if show {
+                p.show();
+            } else {
+                p.open = false;
+            }
+
+            ok("")
+        })
+    });
+
+    c.add(
+        "weather_definitions_set",
+        "weather_definitions_set <name> <attribute> <value>",
+        "set an attribute of a weather definition as typed (added when missing; one undo step)",
+        |e, a| {
+            let [name, attr, value] = a else { return fail("usage: weather_definitions_set <name> <attribute> <value>") };
+            if attr == "name" {
+                return fail("names change with weather_definitions_rename");
+            }
+
+            with_definition(e, name, |p, _, elem| p.set(elem, attr, value, 0).map_or_else(fail, |()| ok("")))
+        },
+    );
+
+    c.add(
+        "weather_definitions_unset",
+        "weather_definitions_unset <name> <attribute>",
+        "take an attribute of a weather definition away (an effect set to none)",
+        |e, a| {
+            let [name, attr] = a else { return fail("usage: weather_definitions_unset <name> <attribute>") };
+            with_definition(e, name, |p, _, elem| p.remove_attr(elem, attr).map_or_else(fail, |()| ok("")))
+        },
+    );
+
+    c.add("weather_definitions_add", "weather_definitions_add", "add a definition (no wind, no effect); prints its name", |e, _| {
+        with_definitions(e, |p, _| {
+            let elem = match p.add() {
+                Ok(elem) => elem,
+                Err(err) => return fail(err),
+            };
+
+            ok(p.names().into_iter().find(|n| p.find(n) == Some(elem)).unwrap_or_default())
+        })
+    });
+
+    c.add(
+        "weather_definitions_duplicate",
+        "weather_definitions_duplicate <name>",
+        "a copy of a definition after it, named '<name> copy'; prints its name",
+        |e, a| {
+            let Some(name) = a.first() else { return fail("usage: weather_definitions_duplicate <name>") };
+            with_definition(e, name, |p, _, elem| match p.duplicate(elem) {
+                Ok(copy) => ok(p.names().into_iter().find(|n| p.find(n) == Some(copy)).unwrap_or_default()),
+                Err(err) => fail(err),
+            })
+        },
+    );
+
+    c.add(
+        "weather_definitions_delete",
+        "weather_definitions_delete <name>",
+        "delete a definition (undoable until saved; 'none' is refused); prints how many files name it",
+        |e, a| {
+            let Some(name) = a.first().cloned() else { return fail("usage: weather_definitions_delete <name>") };
+            with_definition(e, &name, |p, e, elem| {
+                let users = crate::definitions_panel::users_now(e, &name).files.len();
+                p.delete(elem).map_or_else(fail, |m| ok(format!("{m} {users} file(s) name it.")))
+            })
+        },
+    );
+
+    c.add(
+        "weather_definitions_rename",
+        "weather_definitions_rename <old> <new>",
+        "rename a definition as the dialog does: with files naming it, the file is saved and they are written into the project",
+        |e, a| {
+            let [old, new] = a else { return fail("usage: weather_definitions_rename <old> <new>") };
+            with_definition(e, old, |p, e, elem| {
+                let users = crate::definitions_panel::users_now(e, old);
+                message(p.rename(e, elem, old, new, &users))
+            })
+        },
+    );
+
+    c.add(
+        "weather_definitions_users",
+        "weather_definitions_users <name>",
+        "the environment and lighting files that name a definition: their count, then the files",
+        |e, a| {
+            let Some(name) = a.first() else { return fail("usage: weather_definitions_users <name>") };
+            let users = crate::definitions_panel::users_now(e, name);
+            ok(format!("{} {}", users.files.len(), users.files.join(" ")))
+        },
+    );
+
+    c.add("weather_definitions_save", "weather_definitions_save", "save the weather definitions into the project", |e, _| {
+        with_definitions(e, |p, e| message(p.save(e)))
+    });
+
+    c.add("weather_definitions_undo", "weather_definitions_undo", "undo the panel's last edit", |e, _| {
+        with_definitions(e, |p, _| if p.undo() { ok("") } else { fail("nothing to undo") })
+    });
+
+    c.add("weather_definitions_redo", "weather_definitions_redo", "redo the panel's last undone edit", |e, _| {
+        with_definitions(e, |p, _| if p.redo() { ok("") } else { fail("nothing to redo") })
+    });
+
+    c.add(
+        "weather_definitions_write",
+        "weather_definitions_write <file>",
+        "test: write the weather definitions as the panel has them (unsaved edits too) to a file",
+        |e, a| {
+            let Some(path) = a.first().cloned() else { return fail("usage: weather_definitions_write <file>") };
+            with_definitions(e, |p, _| match p.bytes().map(|b| std::fs::write(&path, b)) {
+                Some(Ok(())) => ok(""),
+                _ => fail(format!("cannot write {path}")),
+            })
+        },
+    );
+
+    c.add(
+        "assert_weather_definition",
+        "assert_weather_definition <name> <attribute> <value>",
+        "test: a definition's attribute has this value (- for missing)",
+        |e, a| {
+            let [name, attr, want] = a else { return fail("usage: assert_weather_definition <name> <attribute> <value>") };
+            with_definition(e, name, |p, _, elem| {
+                let bytes = p.bytes().unwrap_or_default();
+                let have = XmlDoc::parse(bytes).ok().and_then(|x| x.get(elem, attr)).unwrap_or_else(|| "-".to_owned());
+                if have == *want { ok("") } else { fail(format!("{attr} is {have}")) }
+            })
+        },
+    );
 }

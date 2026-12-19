@@ -15,8 +15,11 @@ Value syntax: plain floats and bools, `rgb(r,g,b)`, `argb(a,r,g,b)`, `variance(a
 
 ## Weather definitions (`weather/weather_definitions.xml`)
 
-`WEATHER_DEFINITION` (wind gusts, vegetation wind, `vfx1` / `vfx2` precipitation), `WEATHER_PARTICLE_DEFINITION`,
-`WEATHER_DEFINITION_REF` / `_GROUP`. An environment's `WEATHER@definition_name` names an entry here.
+One `WEATHER_DEFINITION_GROUP` of `WEATHER_DEFINITION` rows (name, `type`, `severity`, `vfx1` / `vfx2` precipitation, wind gusts,
+vegetation wind); Attila 25, Rome II 13. The engine loads this path only: a mod's copy replaces it. An environment's
+`WEATHER@definition_name` (and `WEATHER_DEFINITION_REF@definition_name`) names an entry here, case as written. The type enum and the
+value ranges: docs/re/particles.md, "Weather definition type and ranges". Old .environment files carry `WEATHER_DEFINITION` and
+`WEATHER_PARTICLE_DEFINITION` elements of their own (an older layout).
 
 ## Campaign and porthole lighting (`.lighting`)
 

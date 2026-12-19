@@ -81,7 +81,7 @@ pub struct Effect {
 pub struct WeatherDefinition {
     pub name: String,
 
-    /// +0x1c: WT_NONE 0, WT_RAIN 1, WT_SNOW 2 (-> weather_shared.g_weather_type).
+    /// +0x1c: WT_NONE 0, WT_RAIN 1, WT_SNOW 2, WT_DUST 3 (-> weather_shared.g_weather_type).
     pub kind: String,
     pub vfx1: String,
     pub vfx2: String,
@@ -131,11 +131,13 @@ impl Default for WeatherDefinition {
 }
 
 impl WeatherDefinition {
+    /// The engine's `WEATHER_TYPE_NEW` value of `type`, which also takes the display names (docs/re/particles.md). An unknown text is -1
+    /// in the engine; 0 here, which every shader draws the same (they only test for rain).
     pub fn type_index(&self) -> i32 {
         match self.kind.as_str() {
-            "WT_RAIN" => 1,
-            "WT_SNOW" => 2,
-            "WT_DUST" => 3,
+            "WT_RAIN" | "Rain" => 1,
+            "WT_SNOW" | "Snow" => 2,
+            "WT_DUST" | "Dust" => 3,
             _ => 0,
         }
     }

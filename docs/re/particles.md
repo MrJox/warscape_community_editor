@@ -156,6 +156,27 @@ Traced in the DLL and checked against all three dumps (`wce_render` `wind.rs`):
   angle += (2 rand - 1) * dt * 5 (var +0x2a776a8), mod 2 pi; vector = (cos, 0, sin) * approx_sqrt(|v|^2), where
   approx_sqrt halves the float bits around 1.0 (gives 5.954 for 5.624 and 7.416 for 7.393, as in the dumps).
 
+## Weather definition type and ranges (2026-12-19)
+
+- One file: the engine names `Weather\weather_definitions.xml` and no other weather XML (Attila, Rome II and Thrones'
+  `empire.retail.dll`); a mod's copy replaces the game's. No definition name is in the DLL; no DB table names one.
+- `type` is the enum `WEATHER_TYPE_NEW` (parser fn 0x16c6940, tables 0x1da5dd0 / 0x1da5dbc): `WT_NONE` 0, `WT_RAIN` 1, `WT_SNOW` 2,
+  `WT_DUST` 3, or the display names `None`, `Rain`, `Snow`, `Dust`; anything else gives -1. The seven `WT_DRY_BREEZE`, `WT_DRY_GUSTY`,
+  `WT_DRY_FOGGY`, `WT_WET_GUSTY`, `WT_WET_STORMY`, `WT_SNOW_GUSTY`, `WT_SNOW_STORMY` (display `Dry breezy` ... `Snow stormy`) are the
+  older enum `WEATHER_TYPE` (fn 0x16c68e0), the type of `WEATHER_SCENE_NODE@weather_type` in .environment files. Same two enums in
+  Rome II and Thrones.
+- `g_weather_type` (weather_shared) is declared by 1228 of Attila's 5443 compiled shaders and read by 1002: the building families
+  (`rigidstandard`, `rigidambientmap*`, `rigidwith*`, `rigidtileddirtmap*`, their `fire` variants), `rigidterrain` and the tree shaders
+  (`*_v3`). Every one only tests `g_weather_type == 1`: rain scrolls a streak texture over the surface and makes it wetter. Snow (2) and
+  dust (3) draw as none (0) in every shader; the snow on the ground is `g_snow_mask` and the precipitation is the definition's VFX.
+  Other engine readers of the type were not traced. No shipped definition uses `WT_DUST` (the desert ones are `WT_NONE` with dust VFX).
+- The property list (fn 0x1738a60) gives the editor ranges: `severity` int 0 to 2; `wind_size_min`, `wind_size_max` 0 to 2;
+  `wind_gust_size_variation`, `wind_gust_duration_variation`, `wind_gust_probability`, `wind_vegetation_multiplier` 0 to 1;
+  `wind_gust_duration`, `wind_gust_interval`, `wind_gust_curve` no range. What reads `severity` was not traced.
+- Old .environment files (22 in the kit, `weather/lt_rome/`) carry their own `WEATHER_DEFINITION_GROUP` of seven definitions in the
+  old layout (`Dry breezy` ... `Snow stormy`, the older gust names above); some of them name those in `WEATHER@definition_name`.
+  Whether the engine reads a file's own definitions is not known.
+
 ## Non-custom ambient cube
 
 Dry dump values appear only in cbuffer copies (no stored source object), so they are built per frame. Solved since: docs/re/renderer.md,
