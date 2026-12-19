@@ -608,3 +608,21 @@ fn what_the_game_ignores_is_marked() {
     let row = s.rows.iter().position(|r| r == "ignored.WEATHER_DEFINITION_REF").expect("the reference listed");
     assert!(s.hints[row].contains("ignores"));
 }
+
+/// A sun_texture Attila's engine finds no texture for (`sundisk1`, as 27 of the game's files write it) gets a warning saying to add
+/// `.dds`; `sundisk1.dds` none.
+#[test]
+fn a_sun_texture_the_game_cannot_find_is_marked() {
+    let note = |texture: &str| {
+        let file =
+            format!("<SCENE name='Scene'>\n  <LIGHTING name='Lighting'/>\n  <SUN_MESH name='Sun' sun_texture='{texture}'/>\n</SCENE>\n");
+        let mut d = XmlFileDocument::new(Source::default(), file.into_bytes(), PathBuf::new()).expect("parses");
+        let mut state = InspectState { attila_sun: true, ..Default::default() };
+        let mut s = Script::default();
+        pass(&mut d, &mut state, &mut s);
+        s.notes.into_iter().find(|n| n.contains("sun texture"))
+    };
+
+    assert!(note("sundisk1").is_some_and(|n| n.ends_with("; add .dds.")), "{:?}", note("sundisk1"));
+    assert_eq!(note("sundisk1.dds"), None);
+}

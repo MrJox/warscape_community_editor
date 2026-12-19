@@ -2,7 +2,7 @@
 
 Which `.environment` file a battle uses is data, in `warscape_asset_variation_db/warscape_asset_variation_db.bin`
 (TDD overrides it in `tdd_pack6_weather`). Implemented in rpfm_lib (`files::asset_variation_db::AssetVariationDb`), shown in the
-Weather tool's View > Weather picker (`wce_weather_tool::picker`, `variation_editor`), checked by the `wce_weather` example `variation_check`.
+Weather tool's View > Weather database and its Weather files panel's battle conditions (`wce_weather_tool::picker`, `variation_editor`), checked by the `wce_weather` example `variation_check`.
 
 ## File format (FASTBIN0, little endian)
 `"FASTBIN0"`, u16 version 1, u32 meta count; per meta: u16 serialise 1, str name, u32 value count, str values;

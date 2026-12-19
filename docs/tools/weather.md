@@ -9,6 +9,15 @@ or attribute, remove attribute) are snapshot commands. Save writes a file of the
 exporting](../editor.md#saving-and-exporting)), re-reads it as the new baseline and clears the history, so the saved bytes differ from
 the pack file in the edited spans only.
 
+The **Weather files** panel (`Tool::draw_files`; window id `Files`, so saved layouts keep it) is where a weather is chosen and opened:
+the kind of file (battle environments or lightings), a search, then for battle environments in a game with the weather selection
+database a **Battle conditions** switch: on, the database's categories (map, season, precipitation, ...) as combo boxes and the list
+narrowed to the files the game picks for them, each as likely (`WeatherPicker::draw_conditions`; a warning when nothing matches or the
+game falls back to `default_map`; a candidate in no pack is listed in red). The list shows paths (mod files in blue, the packs in the
+tooltip) or **thumbnails** (the List / Thumbnails switch, a size slider, *From this camera*); one click opens a file. A foldable *When
+the game picks the open file* at the bottom gives the conditions of each variation that names it (`WeatherPicker::draw_picked_when`).
+The database itself is edited in **View > Weather database** (docs/re/variation_db.md); Rome 2 has no database, so no conditions.
+
 The **Inspector** of an `.environment` / `.lighting` file is where the file is edited (the tool has no raw XML tree: the Properties
 panel was retired, docs/plans/weather_properties_panel.md). It groups the settings by effect (Sun, Ambient light, Sky, Fog, Exposure
 and tone mapping, Colour grading, Depth of field, Water, Wind and snow, Weather node, one Cloud layer per plane, then Other
@@ -46,7 +55,7 @@ Structural edits are deferred to the end of the frame (they renumber the element
 
 | Old weather_editor feature (`docs/plans/weather_current_state.md`) | Where it is now |
 |---|---|
-| Files browser with filter and categories | **Files** panel (and the shared Assets panel, filtered to the tool's types; hidden by default, View > Assets) |
+| Files browser with filter and categories; the picker's Pick tab; the gallery | the **Weather files** panel (below; and the shared Assets panel, filtered to the tool's types; hidden by default, View > Assets) |
 | Properties tree with typed editors, search, per-attribute revert, add / remove | the **Inspector**: filter, typed rows, revert per row, add a missing element, cloud shapes and sprites (the tree itself is gone) |
 | Structural edits with snapshot undo | the Inspector's add / copy / delete buttons; `xml_op`; Ctrl+Z / Ctrl+Y, History panel |
 | Changes tab | **Changes** section of the Inspector (every modified attribute of the file, revert) |
@@ -54,7 +63,7 @@ Structural edits are deferred to the end of the frame (they renumber the element
 | View modes (HDR, albedo, normal, depth, ...) | **Weather scene** bar and `view <n>` |
 | Sample map seed and count, re-roll | **Weather scene** bar, `sample`, `reroll` |
 | Graphics options (gamma, brightness, SSAO, DOF, shadows, vignette, flare) | Settings > Game, *Graphics* (the game's `preferences.script.txt`, or the editor's own copy) |
-| Weather selection database: Pick and Edit tabs (flag bits, categories and values with the game's locked unless Expert, clone a map / climate, coverage grid, conditions grid, problems for the game, undo), Open / Save / Save As / Convert `.xml` and `.bin` (docs/re/variation_db.md). A game without the database (`GameFeatures::variation_db`; Rome 2 picks by the weather folders) has the item disabled, with why | **View > Weather picker** (`WeatherPicker`, `VariationEditor`), `picker`, `pick k=v`, `vdb-script` |
+| Weather selection database: editing it (flag bits, categories and values with the game's locked unless Expert, clone a map / climate, coverage grid, conditions grid, problems for the game, undo), Open / Save / Save As / Convert `.xml` and `.bin` (docs/re/variation_db.md). A game without the database (`GameFeatures::variation_db`; Rome 2 picks by the weather folders) has the item disabled, with why | **View > Weather database** (`WeatherPicker::draw`, `VariationEditor`), `picker edit`, `vdb-script`; picking: the Weather files panel's battle conditions, `picker pick`, `pick k=v` |
 | Weather definitions file (`weather/weather_definitions.xml`) as a tree | **View > Weather definitions** panel (below) |
 | CLI `--open`, `--open-disk`, `--cam`, `--frames`, `--shot`, `--capture`, `--view`, `--pick`, `--picker`, `--vdb-script`, `--no-flare` | same flags of `wce.exe`; the weather ones are commands of the tool (`--name args` runs the command `name`) |
 
@@ -110,9 +119,9 @@ section with two **sky strips**, the game's sky looking up towards the sun and a
 `Inspector::images`, `inspect_environment_with`; `weather_sky_png`): each by a preview renderer of its own, drawn again once the light
 has been still for 0.3 s (not during a drag: each drawing makes the preview's cubes again) and shown from its target without a copy
 back. The Inspector's sections fold (`Inspector::open_section`, open by default). The histogram's copy of the frame comes back without
-waiting for the GPU (`image_io::Readback`). The **Weather gallery** (View > Weather gallery or the Files panel's *Gallery*,
-`weather_gallery on|off|refresh [filter]`, `gallery.rs`) draws the listed .environment files (60 at most) on the scene from the camera
-of when it opened, one per frame; a click opens one. A **reference screenshot** (`reference.rs`, `weather_reference <png>
+waiting for the GPU (`image_io::Readback`). The Weather files panel's **thumbnails** (`weather_gallery
+on|off|refresh [filter]`, `gallery.rs`) draw the listed .environment files (60 at most) on the scene from the camera of when they were
+first shown, one per frame. A **reference screenshot** (`reference.rs`, `weather_reference <png>
 [over|corner|off] [opacity]`): a PNG fitted to the viewport keeping its proportions, over it at an opacity or in its corner; *Compare a
 spot* (`weather_reference_compare x y`) gives the screenshot's colour and the render's at a click, and how they differ in brightness
 and warmth (a guide: the files' colours are lit and tone-mapped, so a picked colour is not written into the file; the two must be

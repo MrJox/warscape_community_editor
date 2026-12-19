@@ -230,14 +230,14 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "weather_gallery",
         "weather_gallery on|off|refresh [filter words]",
-        "the Weather gallery: open or close it (with the Files panel's filter set to the words), or draw it again from the camera",
+        "the Weather files panel's thumbnails (on) or list (off), its search set to the words; refresh: thumbnails again from the camera",
         |e, a| {
             let Some(what) = a.first().cloned() else { return fail("usage: weather_gallery on|off|refresh [filter words]") };
             let words = a[1..].join(" ");
             with_weather(e, |t, e| {
                 match what.as_str() {
-                    "on" => t.gallery.open = true,
-                    "off" => t.gallery.open = false,
+                    "on" => t.grid = true,
+                    "off" => t.grid = false,
                     "refresh" => t.gallery.refresh(e),
                     _ => return fail("usage: weather_gallery on|off|refresh [filter words]"),
                 }
@@ -372,7 +372,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("pick", "pick <category>=<value>", "set a weather picker condition and open the picker (repeatable)", |e, a| {
+    c.add("pick", "pick <category>=<value>", "set a battle condition of the Weather files panel and turn them on (repeatable)", |e, a| {
         let Some((category, value)) = a.first().and_then(|x| x.split_once('=')) else { return fail("usage: pick <category>=<value>") };
         if !e.game().features.variation_db {
             return fail(crate::picker::no_database(e.game()));
@@ -380,25 +380,31 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
 
         with_weather(e, |t, _| {
             t.picker.set_pick(category, value);
-            t.picker.open = true;
+            t.show_conditions();
             ok("")
         })
     });
 
-    c.add("picker", "picker pick|edit", "open the weather picker on the Pick (any other argument) or Edit tab", |e, a| {
-        if !e.game().features.variation_db {
-            return fail(crate::picker::no_database(e.game()));
-        }
-
-        with_weather(e, |t, _| {
-            t.picker.open = true;
-            if a.first().is_some_and(|x| x == "edit") {
-                t.picker.show_edit_tab();
+    c.add(
+        "picker",
+        "picker pick|edit",
+        "pick: the Weather files panel's battle conditions on; edit: the Weather database window",
+        |e, a| {
+            if !e.game().features.variation_db {
+                return fail(crate::picker::no_database(e.game()));
             }
 
-            ok("")
-        })
-    });
+            with_weather(e, |t, _| {
+                if a.first().is_some_and(|x| x == "edit") {
+                    t.picker.open = true;
+                } else {
+                    t.show_conditions();
+                }
+
+                ok("")
+            })
+        },
+    );
 
     c.add(
         "vdb-script",
@@ -430,7 +436,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "assert_candidates",
         "assert_candidates <n> [file]",
-        "test: the picker finds n environment files for its conditions, optionally including <file>",
+        "test: the battle conditions pick n environment files, optionally including <file>",
         |e, a| {
             let Some(n) = a.first() else { return fail("usage: assert_candidates <n> [file]") };
             with_weather(e, |t, e| {

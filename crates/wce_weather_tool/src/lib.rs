@@ -1,6 +1,6 @@
 //! The Weather / Lighting tool: battle .environment and campaign .lighting as documents, weather_definitions.xml in its own panel (vfx
 //! files are the VFX tool's), a live preview of the active environment (cross-fadable with a second one) on the sample map, the weather selection database
-//! picker and editor. Port of the weather_editor application onto the shared shell; everything it did is a command here too
+//! (the Weather files panel's battle conditions, the Weather database window). Port of the weather_editor application onto the shared shell; everything it did is a command here too
 //! (docs/tools/weather.md).
 
 pub mod commands;

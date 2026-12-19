@@ -1,4 +1,4 @@
-//! The tool: documents, lighting the scene, the sample map, the Files / Weather scene / Weather definitions panels and the menus.
+//! The tool: documents, lighting the scene, the sample map, the Weather files / Weather scene / Weather definitions panels and the menus.
 
 use std::any::Any;
 use std::path::PathBuf;
@@ -55,6 +55,10 @@ pub fn view_of(n: i32) -> View {
 
 const MOD: [f32; 4] = [0.55, 0.85, 1.0, 1.0];
 
+/// The Weather files panel: its id stays "Files" (the window's name before the gallery and the picker's conditions joined it), so saved
+/// layouts keep it where they had it.
+const FILES_WINDOW: &str = "Weather files###Files";
+
 fn contains_ci(hay: &str, needle: &str) -> bool {
     needle.is_empty() || hay.to_ascii_lowercase().contains(&needle.to_ascii_lowercase())
 }
@@ -79,11 +83,16 @@ pub struct WeatherTool {
     /// What the viewport rendered last frame (menus read it).
     pub(crate) last_params: EnvironmentParams,
 
-    // File browser.
+    // The Weather files panel: the kind of file, the search, the listing; the battle conditions narrowing it, the thumbnails' width, the
+    // section on when the game picks the open file unfolded.
     category: usize,
     pub(crate) filter: String,
     listing: Vec<String>,
     pub(crate) listing_dirty: bool,
+    pub(crate) conditions: bool,
+    pub(crate) grid: bool,
+    thumb_width: f32,
+    picked_when_open: bool,
 
     /// The Inspector's filter and the cloud shape each cloud layer shows.
     pub(crate) inspect_state: wce_weather::environment_sections::InspectState,
@@ -100,7 +109,7 @@ pub struct WeatherTool {
     /// The Mix section: the open file cross-faded with another, saved as a new file (mix.rs).
     pub(crate) mix: crate::mix::Mix,
 
-    /// The Weather gallery window (gallery.rs).
+    /// The Weather files panel's thumbnails (gallery.rs).
     pub(crate) gallery: crate::gallery::Gallery,
 
     /// The Inspector's sky strips (sky_strip.rs).
@@ -131,6 +140,10 @@ impl Default for WeatherTool {
             filter: String::new(),
             listing: vec![],
             listing_dirty: true,
+            conditions: false,
+            grid: false,
+            thumb_width: crate::gallery::THUMB.0,
+            picked_when_open: false,
             inspect_state: Default::default(),
             scene_seed: 1,
             scene_count: 16,
@@ -171,6 +184,16 @@ impl WeatherTool {
 
     pub fn picker(&mut self) -> &mut WeatherPicker {
         &mut self.picker
+    }
+
+    /// The Weather files panel on battle environments, narrowed by the battle conditions.
+    pub(crate) fn show_conditions(&mut self) {
+        if CATEGORIES[self.category].ext != ".environment" {
+            self.category = 0;
+            self.listing_dirty = true;
+        }
+
+        self.conditions = true;
     }
 
     /// The sample map is the stand-in scene of this tool: made when nothing else brings a ground (an open tile does), hidden and shown again
@@ -214,8 +237,12 @@ impl WeatherTool {
 
     // ---- panels
 
+    /// The Weather files panel: the files of a kind (battle environments or lightings) narrowed by a search and, for battle environments
+    /// in a game with the weather database, by the battle conditions (the files the game picks for them); as a list or thumbnails; a
+    /// click opens one. Under them, when the game picks the open file.
     fn draw_files(&mut self, e: &mut Editor) {
-        if !gui::begin("Files", None, 0) {
+        if !gui::begin(FILES_WINDOW, None, 0) {
+            self.gallery.open = false;
             gui::end();
             return;
         }
@@ -247,57 +274,167 @@ impl WeatherTool {
             gui::set_tooltip("Lists only the files whose path contains this.");
         }
 
+        // The battle conditions: only battle environments, only a game with the database (Rome 2 picks by the weather folders).
+        let environments = CATEGORIES[self.category].ext == ".environment";
+        let database = e.game().features.variation_db;
+        let mut candidates = None;
+        if environments && database {
+            let tip = "Lists only the files the game picks for a battle in these conditions (the weather selection database; \
+                       View > Weather database edits it).";
+            let label = if self.conditions { "Battle conditions: the files the game picks" } else { "Battle conditions: off" };
+            if styled::toggle_button("wf_conditions", label, self.conditions, gui::content_region_avail().x, tip) {
+                self.conditions = !self.conditions;
+            }
+
+            if self.conditions {
+                let loose = e.loose_dir();
+                candidates = self.picker.draw_conditions(e, &loose);
+            }
+        } else if environments {
+            gui::text_disabled("Battle conditions: none in this game");
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&crate::picker::no_database(e.game()));
+            }
+        }
+
         if self.listing_dirty {
             let c = &CATEGORIES[self.category];
             self.listing = vfs.list(c.prefix, c.ext).into_iter().filter(|p| contains_ci(p, &self.filter)).map(str::to_owned).collect();
             self.listing_dirty = false;
         }
 
+        // What the list shows: the listing, or the game's candidates (each as likely) that the search keeps.
+        let chosen = candidates.as_ref().map(|r| {
+            r.candidates
+                .iter()
+                .map(|c| (normalize(&c.filename), self.picker.allowed_text(c)))
+                .filter(|(p, _)| contains_ci(p, &self.filter))
+                .collect::<Vec<_>>()
+        });
+        let shown = match &chosen {
+            Some(c) => c.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
+            None => self.listing.clone(),
+        };
+
+        // The count, then the view: a list or thumbnails (battle environments only).
         gui::align_text_to_frame_padding();
-        gui::text_colored(theme::dim(), &format!("{} files", self.listing.len()));
-        let gallery = format!("{}  Gallery", icons::LAYOUT_GRID);
-        let w = gui::button_width(&gallery);
-        gui::same_line();
-        gui::set_cursor_pos_x(gui::cursor_pos_x() + (gui::content_region_avail().x - w).max(0.0));
-        if styled::wide_button(
-            &gallery,
-            w,
-            true,
-            "Thumbnails of the listed .environment files, each drawn on this scene from the camera: click one to open it.",
-        ) {
-            self.gallery.open = true;
+        match (&candidates, &chosen) {
+            (Some(r), _) if r.candidates.is_empty() => gui::text_colored(theme::error(), "no file for these conditions"),
+            (Some(r), Some(c)) => {
+                let n = r.candidates.len();
+                let of = if c.len() < n { format!(" ({} shown)", c.len()) } else { String::new() };
+                gui::text_colored(theme::dim(), &format!("{n} picked, each 1 in {n}{of}"));
+                if gui::is_item_hovered() {
+                    gui::set_tooltip("The game picks one of these files at random, each as likely.");
+                }
+            }
+            _ => gui::text_colored(theme::dim(), &format!("{} files", shown.len())),
         }
 
-        gui::begin_child("list", gui::v2(0.0, 0.0), 0, 0);
+        if environments {
+            let w = gui::frame_height() * 3.2;
+            gui::same_line();
+            gui::set_cursor_pos_x(gui::cursor_pos_x() + (gui::content_region_avail().x - w).max(0.0));
+            let tips = ["List: the files' paths.", "Thumbnails: each file drawn on this scene from the camera."];
+            let views = [icons::LIST_TREE, icons::LAYOUT_GRID];
+            if let Some(i) = styled::segmented_tips("wf_view", &views, &tips, Some(usize::from(self.grid)), w) {
+                self.grid = i == 1;
+            }
+        }
+
+        // The thumbnails are drawn (one a frame) while they are shown.
+        self.gallery.open = environments && self.grid;
+
+        if self.gallery.open {
+            let refresh = format!("{}  From this camera", icons::REFRESH_CW);
+            let tip = "Draws the thumbnails again from where the viewport's camera is now.";
+            if styled::wide_button(&refresh, gui::button_width(&refresh), true, tip) {
+                self.gallery.refresh(e);
+            }
+
+            gui::same_line();
+            gui::set_next_item_width(-1.0);
+            gui::slider_float("##thumb", &mut self.thumb_width, 96.0, crate::gallery::THUMB.0 * 1.5, "size %.0f");
+            if shown.iter().filter(|f| f.ends_with(".environment")).count() > crate::gallery::MAX {
+                gui::text_disabled(&format!("The first {}: narrow them with the search.", crate::gallery::MAX));
+            }
+        }
+
+        // The list (or thumbnails) fills the panel above the section on the open file.
+        let footer = match (environments && database, self.picked_when_open) {
+            (false, _) => 0.0,
+            (true, false) => gui::frame_height_with_spacing(),
+            (true, true) => (gui::content_region_avail().y * 0.4).max(160.0),
+        };
+        let active = find_xml(e, self.env_doc).map(|x| x.source().vfs_path.clone()).unwrap_or_default();
         let mut open = None;
-        let listing = &self.listing;
-        gui::clipped(listing.len(), |i| {
-            let p = &listing[i];
-            let is_mod = vfs.owner(p).is_some_and(|o| vfs.packs()[o].is_mod);
-            if is_mod {
-                gui::push_style_color(gui::COL_TEXT, gui::v4(MOD[0], MOD[1], MOD[2], MOD[3]));
-            }
+        gui::begin_child("list", gui::v2(0.0, -footer), 0, 0);
+        if self.gallery.open {
+            open = self.gallery.draw_grid(e, &shown, self.thumb_width);
+        } else {
+            gui::clipped(shown.len(), |i| {
+                let p = &shown[i];
+                let owner = vfs.owner(p);
+                let is_mod = owner.is_some_and(|o| vfs.packs()[o].is_mod);
+                if owner.is_none() {
+                    gui::text_colored(theme::error(), p);
+                    if gui::is_item_hovered() {
+                        gui::set_tooltip("In no pack: the game cannot load it.");
+                    }
 
-            if gui::selectable(p, false, gui::SELECTABLE_ALLOW_DOUBLE_CLICK) && gui::is_mouse_double_clicked(0) {
-                open = Some(p.clone());
-            }
+                    return;
+                }
 
-            if is_mod {
-                gui::pop_style_color(1);
-            }
+                if is_mod {
+                    gui::push_style_color(gui::COL_TEXT, gui::v4(MOD[0], MOD[1], MOD[2], MOD[3]));
+                }
 
-            if gui::is_item_hovered() {
-                let tip = vfs
-                    .owners(p)
-                    .iter()
-                    .enumerate()
-                    .map(|(k, &o)| format!("{}{}", vfs.packs()[o].name, if k == 0 { "  (wins)" } else { "" }))
-                    .collect::<Vec<_>>();
-                gui::set_tooltip(&tip.join("\n"));
-            }
-        });
+                if gui::selectable(p, *p == active, 0) {
+                    open = Some(p.clone());
+                }
+
+                if is_mod {
+                    gui::pop_style_color(1);
+                }
+
+                if gui::is_item_hovered() {
+                    let mut tip = vfs
+                        .owners(p)
+                        .iter()
+                        .enumerate()
+                        .map(|(k, &o)| format!("{}{}", vfs.packs()[o].name, if k == 0 { "  (wins)" } else { "" }))
+                        .collect::<Vec<_>>();
+                    if let Some((_, allowed)) = chosen.as_ref().and_then(|c| c.get(i)) {
+                        tip.insert(0, format!("Its variation allows {allowed}.\n"));
+                    }
+
+                    tip.push("\nClick: open it".to_owned());
+                    gui::set_tooltip(&tip.join("\n"));
+                }
+            });
+        }
 
         gui::end_child();
+        if environments && database {
+            gui::set_next_item_open(self.picked_when_open, gui::COND_ALWAYS);
+            self.picked_when_open = gui::collapsing_header("When the game picks the open file", 0);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The battle conditions of each variation of the weather database that names the open file.");
+            }
+
+            if self.picked_when_open {
+                gui::begin_child("picked_when", gui::v2(0.0, 0.0), 0, 0);
+                let loose = e.loose_dir();
+                if self.picker.ensure_loaded(e, &loose) {
+                    self.picker.draw_picked_when(&active);
+                } else {
+                    gui::text_disabled("The weather database is not loaded.");
+                }
+
+                gui::end_child();
+            }
+        }
+
         gui::end();
         if let Some(p) = open {
             match e.open_path_from(self, &p, true, true) {
@@ -534,7 +671,7 @@ impl Tool for WeatherTool {
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.34);
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
         gui::dock_builder_dock_window("Viewport", center);
-        gui::dock_builder_dock_window("Files", left);
+        gui::dock_builder_dock_window(FILES_WINDOW, left);
         gui::dock_builder_dock_window("Inspector", right);
         gui::dock_builder_dock_window("Weather scene", bottom);
         gui::dock_builder_dock_window(crate::definitions_panel::WINDOW, bottom);
@@ -601,6 +738,8 @@ impl Tool for WeatherTool {
         // definition_name offers the definitions as the panel has them (its unsaved edits too).
         self.definitions.ensure_loaded(e);
         let definitions = self.definitions.names();
+        // The sun texture is checked as Attila's engine finds it (not Rome 2's: its lookup is not traced).
+        self.inspect_state.attila_sun = e.renderer().is_some_and(|r| r.render_game() == wce_render::renderer::game::RenderGame::Attila);
         let Some(d) = active_xml(e).filter(|d| d.is_environment()) else { return false };
         d.inspect_environment_with(ins, &definitions, &mut self.inspect_state, &mut |section, ins| {
             if section == "Sky" && !strips.is_empty() {
@@ -726,27 +865,15 @@ impl Tool for WeatherTool {
         self.draw_files(e);
         self.draw_scene_bar(e);
         self.definitions.draw(e);
-        let listing = self.listing.clone();
-        if let Some(path) = self.gallery.draw(e, &listing) {
-            self.open_after = Some(path);
-        }
-
         if let Some(path) = self.open_after.take()
             && let Err(msg) = e.open_path_from(self, &path, true, true)
         {
             e.status(&msg, true);
         }
-        let env = find_xml(e, self.env_doc).map(|x| x.source().vfs_path.clone()).unwrap_or_default();
         let loose = e.loose_dir();
-        let picked = self.picker.draw(e, &loose, &env);
+        self.picker.draw(e, &loose);
         for path in self.picker.take_changed() {
             e.loose_changed(&path);
-        }
-
-        if let Some(path) = picked
-            && let Err(msg) = e.open_path_from(self, &path, true, true)
-        {
-            e.status(&msg, true);
         }
     }
 
@@ -754,20 +881,18 @@ impl Tool for WeatherTool {
         gui::separator();
         let game = e.game();
         if game.features.variation_db {
-            gui::menu_item_toggle("Weather picker", &mut self.picker.open);
+            gui::menu_item_toggle(crate::picker::WINDOW, &mut self.picker.open);
             if gui::is_item_hovered() {
-                gui::set_tooltip("Which environment file the game chooses for a battle (the weather selection database), and editing it.");
+                gui::set_tooltip(
+                    "The weather selection database (which environment file the game chooses for a battle) as an editor; the Weather \
+                     files panel's Battle conditions show what it picks.",
+                );
             }
         } else {
-            gui::menu_item("Weather picker", None, false, false);
+            gui::menu_item(crate::picker::WINDOW, None, false, false);
             if gui::is_item_hovered_allow_disabled() {
                 gui::set_tooltip(&crate::picker::no_database(game));
             }
-        }
-
-        gui::menu_item_toggle("Weather gallery", &mut self.gallery.open);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Thumbnails of the files the Files panel lists, each drawn on this scene; click one to open it.");
         }
 
         gui::menu_item_toggle(crate::definitions_panel::WINDOW, &mut self.definitions.open);

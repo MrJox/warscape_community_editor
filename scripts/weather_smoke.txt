@@ -1,4 +1,4 @@
-# Weather tool on the shared shell: environment documents, edits and undo, structural edits, save, one file at a time, the weather picker.
+# Weather tool on the shared shell: environment documents, edits and undo, structural edits, save, one file at a time, the battle conditions and the weather database.
 # Run by scripts/weather_check.sh (the expected values are filled in there; the projects folder is a throw-away one, $WCE_PROJECTS).
 tool weather
 frames 3
@@ -87,7 +87,7 @@ frames 2
 view 0
 frames 2
 
-# the weather selection database: the picker finds files, an edit is saved as XML and FASTBIN
+# the weather selection database: the battle conditions find files, an edit is saved as XML and FASTBIN
 picker pick
 pick map=default_map
 pick climate=ROME_Med
