@@ -519,6 +519,19 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "weather_inspector_filter",
+        "weather_inspector_filter [text]",
+        "the Inspector's Filter settings row: only the settings whose name has the text (none: every setting)",
+        |e, a| {
+            let text = a.join(" ");
+            with_weather(e, |t, _| {
+                t.inspect_state.filter = text;
+                ok("")
+            })
+        },
+    );
+
     c.add("revert_xml", "revert_xml", "undo every edit of the active weather file (also structural ones)", |e, _| {
         let Some(d) = active_xml(e) else { return fail("no weather file") };
         d.revert_all();

@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use wce_editor_core::document::Document;
 use wce_editor_core::inspector::{InspectTarget, Inspector};
+use wce_weather::environment_sections::InspectState;
 use wce_weather::xml_file_document::{Source, XmlFileDocument};
 
 const FILE: &str = "<SCENE name='Scene'>\n\
@@ -25,6 +26,9 @@ struct Script {
     hints: Vec<String>,
     dims: Vec<String>,
 
+    /// The read-only rows asked for: field, value.
+    texts: Vec<(String, String)>,
+
     /// (field suffix, value) the next pass reports as edited.
     set_float: Vec<(&'static str, f32)>,
     set_trio: Vec<(&'static str, [f32; 3])>,
@@ -36,6 +40,10 @@ struct Script {
     /// The combo boxes asked for: field, choices, the index shown.
     choices: Vec<(String, Vec<String>, i32)>,
     notes: Vec<String>,
+
+    /// Buttons (field suffixes) the next pass reports as clicked, and every button asked for (field, enabled).
+    press: Vec<&'static str>,
+    buttons: Vec<(String, bool)>,
     pending_hint: String,
     pending_dim: bool,
     ended: bool,
@@ -73,8 +81,9 @@ impl Inspector for Script {
         self.sections.push(title.to_owned());
     }
 
-    fn text(&mut self, field: &str, _: &str, _: &str) {
+    fn text(&mut self, field: &str, _: &str, value: &str) {
         self.row(field);
+        self.texts.push((field.to_owned(), value.to_owned()));
     }
 
     fn edit_float(&mut self, field: &str, _: &str, v: &mut f32, _: f32, _: f32, _: f32) -> bool {
@@ -152,6 +161,11 @@ impl Inspector for Script {
 
             None => false,
         }
+    }
+
+    fn button(&mut self, field: &str, _: &str, enabled: bool) -> bool {
+        self.buttons.push((field.to_owned(), enabled));
+        enabled && self.press.iter().any(|p| field.ends_with(p))
     }
 
     fn warning_note(&mut self, text: &str) {
@@ -369,7 +383,7 @@ fn definition_name_is_a_combo_of_the_definitions() {
     let definitions = ["none".to_owned(), "rain heavy".to_owned()];
 
     let mut s = Script::default();
-    d.inspect_environment_with(&mut s, &definitions, &mut |_, _| {});
+    d.inspect_environment_with(&mut s, &definitions, &mut InspectState::default(), &mut |_, _| {});
     let (_, choices, index) = s.choices.iter().find(|(f, _, _)| f.ends_with("definition_name")).expect("a combo box");
     assert_eq!(choices, &["none", "rain heavy", "Rain heavy  (not defined)"]);
     assert_eq!(*index, 2);
@@ -377,11 +391,220 @@ fn definition_name_is_a_combo_of_the_definitions() {
     assert!(!d.modified(), "showing it edits nothing");
 
     let mut s = Script { pick: vec![("definition_name", 1)], ..Script::default() };
-    d.inspect_environment_with(&mut s, &definitions, &mut |_, _| {});
+    d.inspect_environment_with(&mut s, &definitions, &mut InspectState::default(), &mut |_, _| {});
     assert_eq!(saved(&d), text.replace("'Rain heavy'", "'rain heavy'"));
 
     let mut s = Script::default();
     d.inspect_environment(&mut s);
     assert!(s.choices.iter().all(|(f, _, _)| !f.ends_with("definition_name")), "no definitions: text");
     assert!(s.rows.iter().any(|f| f.ends_with("definition_name")));
+}
+
+/// A weather node with a cloud layer of two shapes (one sprite, two sprites), the node's old attributes and an old definition reference.
+const CLOUDS: &str = "<SCENE name='Scene'>\n\
+  <SCENE_NODE_LIST name='Nodes'>\n\
+    <WEATHER_SCENE_NODE name='Weather Node' Enabled='true' weather_type='WT_DRY_BREEZE' lightning_strike_interval='0'>\n\
+      <SKY_DOME name='Sky Dome'>\n\
+        <CLOUD_PLANE_MESH name='Near Cloud Plane' grid_size='8' cloud_density='0.5'>\n\
+          <CLOUD name='Cloud 1' this_cloud_only='false' probability='0.5' >\n\
+            <CLOUD_ELEMENT name='Cloud Element 1' enabled='true' scale='2' offset_x='0' offset_y='0' offset_z='0' texture_index='2' texture_row='0' texture_column='0' />\n\
+          </CLOUD>\n\
+          <CLOUD name='Cloud 2' this_cloud_only='false' probability='1' >\n\
+            <CLOUD_ELEMENT name='Cloud Element 1' enabled='true' scale='1' offset_x='1' offset_y='0' offset_z='0' texture_index='0' texture_row='1' texture_column='2' />\n\
+            <CLOUD_ELEMENT name='Cloud Element 2' enabled='false' scale='1' offset_x='0' offset_y='0' offset_z='0' texture_index='0' texture_row='0' texture_column='0' />\n\
+          </CLOUD>\n\
+        </CLOUD_PLANE_MESH>\n\
+      </SKY_DOME>\n\
+    </WEATHER_SCENE_NODE>\n\
+  </SCENE_NODE_LIST>\n\
+  <WEATHER_DEFINITION_REF name='Weather' definition_name='Dry breezy' />\n\
+</SCENE>\n";
+
+fn cloud_document() -> XmlFileDocument {
+    XmlFileDocument::new(Source::default(), CLOUDS.as_bytes().to_vec(), PathBuf::new()).expect("parses")
+}
+
+/// One pass of the Weather tool's Inspector (its state kept by the caller).
+fn pass(d: &mut XmlFileDocument, state: &mut InspectState, s: &mut Script) {
+    d.inspect_environment_with(s, &[], state, &mut |_, _| {});
+}
+
+/// The field of the first button asked for that starts and ends so (its element index is the file's).
+fn button(s: &Script, start: &str, end: &str) -> &'static str {
+    let f = s.buttons.iter().find(|(f, _)| f.starts_with(start) && f.ends_with(end)).map(|(f, _)| f.clone()).expect("a button");
+    Box::leak(f.into_boxed_str())
+}
+
+/// The filter keeps the rows whose name has its text (any case), and every row of a section whose title has it.
+#[test]
+fn the_filter_narrows_the_rows() {
+    let mut d = document();
+    let mut state = InspectState { filter: "Fog_Height".to_owned(), ..Default::default() };
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    let settings = s.rows.iter().filter(|r| *r != "filter").collect::<Vec<_>>();
+    assert!(!settings.is_empty());
+    assert!(settings.iter().all(|r| r.contains("fog_height")), "{settings:?}");
+    assert_eq!(s.sections, ["Fog"]);
+
+    state.filter = "depth of".to_owned();
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    for attr in ["use_DOF", "DOF_focus", "DOF_blur_size"] {
+        assert!(s.rows.iter().any(|r| r.ends_with(attr)), "{attr} in {:?}", s.rows);
+    }
+
+    assert!(!s.rows.iter().any(|r| r.contains("fog_")));
+    assert!(!d.modified());
+}
+
+/// An edited row gets a revert button that puts the file's value back; the Changes section lists the edit meanwhile.
+#[test]
+fn an_edited_row_reverts_and_changes_list_it() {
+    let mut d = document();
+    let mut state = InspectState::default();
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    assert!(!s.buttons.iter().any(|(f, _)| f.ends_with(".revert")), "no revert button before an edit");
+    assert!(!s.sections.iter().any(|t| t == "Changes"));
+
+    let mut s = Script { set_float: vec![("fog_distance_strength", 5.0)], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert!(saved(&d).contains("fog_distance_strength='5'"));
+
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    assert!(s.buttons.iter().any(|(f, _)| f.ends_with("fog_distance_strength.revert")));
+    assert!(s.sections.iter().any(|t| t == "Changes"));
+    assert!(s.rows.iter().any(|r| r.starts_with("change.")));
+
+    let mut s = Script { press: vec!["fog_distance_strength.revert"], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert_eq!(saved(&d), FILE);
+
+    // A trio reverts its three attributes as one undo entry.
+    let mut s = Script { set_trio: vec![("brightness", [2.0, 3.0, 4.0])], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert_ne!(saved(&d), FILE);
+    let mut s = Script { press: vec!["brightness.revert"], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert_eq!(saved(&d), FILE);
+    assert!(d.history_mut().undo());
+    assert!(saved(&d).contains("brightness_r='2'") && saved(&d).contains("brightness_b='4'"), "one entry: {}", saved(&d));
+}
+
+/// A section's missing element is added by its button, empty, where the game's files have it; one without that place has no button.
+#[test]
+fn a_missing_element_is_added() {
+    let mut d = document();
+    let mut s = Script { press: vec!["add.WEATHER"], ..Default::default() };
+    d.inspect_environment(&mut s);
+    assert!(saved(&d).contains("<WEATHER name='Weather' />"), "{}", saved(&d));
+
+    let mut s = Script::default();
+    d.inspect_environment(&mut s);
+    assert!(s.rows.iter().any(|r| r.starts_with("WEATHER#") && r.ends_with(".wind_dir_random")));
+    assert!(s.dims.iter().any(|r| r.ends_with(".wind_dir_random")), "shown at the default until edited");
+    assert!(!s.buttons.iter().any(|(f, _)| f == "add.SKYGEN"), "no SKY_DOME to put it in");
+
+    assert!(d.history_mut().undo());
+    assert_eq!(saved(&d), FILE);
+}
+
+/// A cloud layer lists its shapes in a combo box; the picked one's settings and sprites are edited, copied, added and deleted.
+#[test]
+fn cloud_shapes_and_sprites() {
+    let mut d = cloud_document();
+    let mut state = InspectState::default();
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    let selects = s.buttons.iter().filter(|(f, _)| f.ends_with(".select")).map(|(f, _)| f.clone()).collect::<Vec<_>>();
+    assert_eq!(selects.len(), 2, "a row per shape");
+    let chances = |s: &Script| s.texts.iter().filter(|(f, _)| f.ends_with(".chance")).map(|(_, v)| v.clone()).collect::<Vec<_>>();
+    assert_eq!(chances(&s), ["33 %", "67 %"], "weights 0.5 and 1");
+    let texture = s.choices.iter().find(|(f, _, _)| f.ends_with(".texture_index")).expect("a texture combo");
+    assert_eq!(texture.2, 2, "texture_index='2' is the second texture");
+    assert_eq!(s.rows.iter().filter(|r| r.ends_with(".sprite")).count(), 1, "the first shape's sprite");
+    assert!(s.rows.iter().any(|r| r.ends_with(".offset_z")), "the offset a column each");
+    assert!(!d.modified());
+
+    // The second shape: its two sprites.
+    let second: &'static str = Box::leak(selects[1].clone().into_boxed_str());
+    let mut s = Script { press: vec![second], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    assert_eq!(s.rows.iter().filter(|r| r.ends_with(".sprite")).count(), 2);
+    assert_eq!(s.texts.iter().find(|(f, _)| f.ends_with(".sprite_count")).map(|(_, v)| v.as_str()), Some("2, 1 on"));
+
+    // A tile picked in a combo writes its index; only that attribute changes (the other sprite's column is already 0).
+    let mut s = Script { pick: vec![("texture_column", 0)], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    let edited = CLOUDS.replace("texture_row='1' texture_column='2'", "texture_row='1' texture_column='0'");
+    assert_eq!(saved(&d), edited);
+
+    // The edited sprite's row has a revert button.
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    assert!(s.buttons.iter().any(|(f, _)| f.starts_with("CLOUD_ELEMENT#") && f.ends_with(".revert")));
+
+    // Copy a sprite: three in the shape, then undone.
+    let copy = button(&s, "CLOUD_ELEMENT#", ".copy");
+    let mut s = Script { press: vec![copy], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert_eq!(saved(&d).matches("<CLOUD_ELEMENT").count(), 4);
+    assert!(d.history_mut().undo());
+    assert_eq!(saved(&d), edited);
+
+    // Add a shape: a third, with one sprite, picked; one undo entry.
+    let mut s = Script { press: vec![".add_shape"], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert!(saved(&d).contains("<CLOUD name='Cloud 3'"), "{}", saved(&d));
+    assert_eq!(saved(&d).matches("<CLOUD_ELEMENT").count(), 4);
+    assert_eq!(state.cloud_shape.values().next(), Some(&2));
+    assert!(d.history_mut().undo());
+    assert_eq!(saved(&d), edited);
+    let mut s = Script { press: vec![".add_shape"], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+
+    // Delete the third shape: back to the two.
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    let third = s.buttons.iter().filter(|(f, _)| f.starts_with("CLOUD#") && f.ends_with(".delete")).nth(2).expect("a third").0.clone();
+    let mut s = Script { press: vec![Box::leak(third.into_boxed_str())], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    assert_eq!(saved(&d).matches("<CLOUD ").count(), 2);
+
+    // A shape with Only on is taken for every cloud: the first one with it.
+    let mut s = Script { toggle: vec!["this_cloud_only"], ..Default::default() };
+    pass(&mut d, &mut state, &mut s);
+    let mut s = Script::default();
+    pass(&mut d, &mut state, &mut s);
+    assert_eq!(chances(&s), ["always", "never"]);
+
+    // "Cloud shapes" (and any of their columns) shows the shapes and the picked one's sprites, nothing else of the layer.
+    for filter in ["Cloud Shapes", "texture_row"] {
+        state.filter = filter.to_owned();
+        let mut s = Script::default();
+        pass(&mut d, &mut state, &mut s);
+        assert!(s.rows.iter().any(|r| r.ends_with(".probability")), "{filter}");
+        assert!(s.rows.iter().any(|r| r.ends_with(".texture_row")), "{filter}");
+        assert!(!s.rows.iter().any(|r| r.ends_with(".cloud_density")), "{filter}");
+    }
+}
+
+/// What the game ignores: the weather node's old attributes under Other attributes, saying so; the old elements listed apart.
+#[test]
+fn what_the_game_ignores_is_marked() {
+    let mut d = cloud_document();
+    let mut s = Script::default();
+    d.inspect_environment(&mut s);
+    for attr in ["weather_type", "lightning_strike_interval"] {
+        let row = s.rows.iter().position(|r| r.starts_with("other.WEATHER_SCENE_NODE") && r.ends_with(attr)).expect("an other row");
+        assert!(s.hints[row].starts_with("Ignored by the game"), "{attr}: {}", s.hints[row]);
+    }
+
+    assert!(s.sections.iter().any(|t| t == "Ignored by the game"));
+    let row = s.rows.iter().position(|r| r == "ignored.WEATHER_DEFINITION_REF").expect("the reference listed");
+    assert!(s.hints[row].contains("ignores"));
 }

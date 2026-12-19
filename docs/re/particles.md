@@ -163,8 +163,9 @@ Traced in the DLL and checked against all three dumps (`wce_render` `wind.rs`):
 - `type` is the enum `WEATHER_TYPE_NEW` (parser fn 0x16c6940, tables 0x1da5dd0 / 0x1da5dbc): `WT_NONE` 0, `WT_RAIN` 1, `WT_SNOW` 2,
   `WT_DUST` 3, or the display names `None`, `Rain`, `Snow`, `Dust`; anything else gives -1. The seven `WT_DRY_BREEZE`, `WT_DRY_GUSTY`,
   `WT_DRY_FOGGY`, `WT_WET_GUSTY`, `WT_WET_STORMY`, `WT_SNOW_GUSTY`, `WT_SNOW_STORMY` (display `Dry breezy` ... `Snow stormy`) are the
-  older enum `WEATHER_TYPE` (fn 0x16c68e0), the type of `WEATHER_SCENE_NODE@weather_type` in .environment files. Same two enums in
-  Rome II and Thrones.
+  older enum `WEATHER_TYPE` (fn 0x16c68e0). The DLL's `weather_type` string sits with the battle setup's properties (climate, season,
+  time_of_day), not in `WEATHER_SCENE_NODE`'s property list, so the node's `weather_type` attribute in .environment files is not read
+  (see "Elements the engine has no class for"). Same two enums in Rome II and Thrones.
 - `g_weather_type` (weather_shared) is declared by 1228 of Attila's 5443 compiled shaders and read by 1002: the building families
   (`rigidstandard`, `rigidambientmap*`, `rigidwith*`, `rigidtileddirtmap*`, their `fire` variants), `rigidterrain` and the tree shaders
   (`*_v3`). Every one only tests `g_weather_type == 1`: rain scrolls a streak texture over the surface and makes it wetter. Snow (2) and
@@ -204,6 +205,13 @@ text or UTF-16), so the game skips them and their attributes:
   `lightning_exposure_scale`, `precipitation_land_height`, `precipitation_sea_height`: the node's property list (rva 0x1da74dc) is
   `dummy_property` and `Enabled` only. (The `weather_type` string in the DLL belongs to the battle setup's properties, with `climate`,
   `season`, `time_of_day`.)
+
+What `WEATHER_SCENE_NODE` is: the battle's weather and sky object (class-name getter fn 0x18f47b0, vtable rva 0x1cd0100, whose
+entries return the type, severity and condition above). It owns the `SKY_DOME` (sky, sun, clouds); the wind gusts (fn 0x18dfd30,
+state from node +0x7a0), the weather shader constants (fn 0x18ee0c0) and the precipitation effects (fn 0x18f8b10) are its methods,
+driven by the definition the `WEATHER` block chooses. Its own data from the file is only `Enabled` (bool at node +0x14; the
+in-engine editor binds it in fn 0x18f61a0); all 487 game files set it `true`. Not traced: what `Enabled='false'` changes. No method
+of the node's vtable tests +0x14 directly; the test, if any, is in a caller.
 
 `WEATHER_DEFINITION_GROUP` is a class, but the engine builds exactly one: a member of the battle's weather object (its constructor
 fn 0x17042e0, called only from fn 0x16ef0e0), which loads `Weather\weather_definitions.xml` itself (fn 0x1760b70). The name is not

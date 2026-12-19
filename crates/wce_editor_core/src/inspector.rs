@@ -26,6 +26,31 @@ pub struct InspectTarget {
     pub item: u64,
 }
 
+/// A square of [`Inspector::sketch`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SketchSquare {
+    pub centre: [f32; 2],
+    pub side: f32,
+    pub tone: SketchTone,
+
+    /// Drawn with a warning outline (the game changes it).
+    pub warn: bool,
+
+    /// Written in it, and its tooltip.
+    pub label: String,
+    pub tip: String,
+}
+
+/// How a [`SketchSquare`] is filled: the theme's accent, its text colour, its dim colour, or only an outline (off).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SketchTone {
+    #[default]
+    Accent,
+    Text,
+    Dim,
+    Off,
+}
+
 pub trait Inspector {
     fn target(&self) -> InspectTarget;
     fn set_target(&mut self, target: InspectTarget);
@@ -78,6 +103,12 @@ pub trait Inspector {
 
     /// The next row's label is drawn dim: the value shown is a default the file does not hold (yet).
     fn dim_next(&mut self) {}
+
+    /// The next row's widget leaves room after it for `n` of [`Self::row_buttons`]' icon buttons, so that buttons drawn only some of the
+    /// time (a revert button while the value is edited) do not move or squeeze it.
+    fn reserve_row_buttons(&mut self, n: usize) {
+        let _ = n;
+    }
 
     /// The printf format of the next float row (`%.6g`: as the file writes it); the default is three decimals.
     fn format_next(&mut self, format: &str) {
@@ -202,6 +233,43 @@ pub trait Inspector {
     /// Nothing by default.
     fn gradient(&mut self, field: &str, label: &str, stops: &[(f32, [f32; 4])]) {
         let _ = (field, label, stops);
+    }
+
+    /// A table, full width: each column is (header, its tooltip, its width weight; 0: as wide as its contents). Until [`Self::end_table`],
+    /// [`Self::table_row`] starts a row and [`Self::table_cell`] the next cell, which holds one widget (or `row_buttons`) drawn without
+    /// its label (the label still names it, and the hint is its tooltip). False when it is not drawn (call no table method then). By
+    /// default it is not a table: every cell is a row of its own (true).
+    fn begin_table(&mut self, field: &str, columns: &[(&str, &str, f32)]) -> bool {
+        let _ = (field, columns);
+        true
+    }
+
+    /// Starts a row of the table; true when the mouse was over it (on the last frame). False by default.
+    fn table_row(&mut self) -> bool {
+        false
+    }
+
+    /// The next cell of the row.
+    fn table_cell(&mut self) {}
+
+    /// Marks the current row (its background).
+    fn highlight_row(&mut self) {}
+
+    fn end_table(&mut self) {}
+
+    /// A text that can be clicked to pick it, shown picked when `selected` (a list's entry, a table's first cell). True when clicked. By
+    /// default a button.
+    fn selectable(&mut self, field: &str, label: &str, selected: bool) -> bool {
+        let _ = selected;
+        self.button(field, label, true)
+    }
+
+    /// A top-down sketch under a label, full width: squares on a plane, x to the right and y up, each with its centre and side in the
+    /// sketch's units (a grid line every unit; the view fits them). `highlight` is drawn marked. Returns the square under the mouse.
+    /// Read only. Nothing by default.
+    fn sketch(&mut self, field: &str, label: &str, squares: &[SketchSquare], highlight: Option<usize>) -> Option<usize> {
+        let _ = (field, label, squares, highlight);
+        None
     }
     fn gesture_ended(&mut self) -> bool;
 
