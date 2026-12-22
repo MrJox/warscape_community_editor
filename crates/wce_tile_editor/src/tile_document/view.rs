@@ -231,15 +231,21 @@ impl Tile {
         self.material_base.clone()
     }
 
-    /// The map context's LF map under the tile (its ground is drawn on it as the game does, relative to the median LF under it), or none.
-    pub fn set_context_lf(&mut self, scene: &mut RenderScene, lf: Option<Arc<LfMap>>) {
+    /// The map context's LF map under the tile (its ground is drawn on it as the game does, relative to the median LF under it, and its
+    /// objects with `lift_objects`), or none.
+    pub fn set_context_lf(&mut self, scene: &mut RenderScene, lf: Option<Arc<LfMap>>, lift_objects: bool) {
         if self.context_lf.as_ref().map(|l| l.id) == lf.as_ref().map(|l| l.id) {
             return;
         }
 
+        let lifts = lift_objects || self.context_lifts;
         self.context_lf = lf;
+        self.context_lifts = lift_objects;
         if self.scene_key == scene_key(scene) && self.terrain_entity != 0 {
             self.update_terrain(scene, false);
+            if lifts {
+                self.publish_items(scene, self.layer, true);
+            }
         }
     }
 
@@ -992,6 +998,12 @@ impl Tile {
         }
 
         for mut wt in new_water {
+            if wt.river && self.context_lifts {
+                for v in &mut wt.verts {
+                    v.y += self.context_lift(v.x, v.z);
+                }
+            }
+
             self.water_version += 1;
             wt.version = self.water_version;
             let e = scene.add(layer, Float4x4::IDENTITY, Payload::Water(wt), self.source(TERRAIN));
@@ -1429,7 +1441,7 @@ impl Tile {
         // A point light (point_light).
         if self.tscene().type_of(elem) == "POINT_LIGHT_INSTANCE" {
             let light = self.point_light(elem);
-            let e = scene.add(layer, self.world_matrix(elem), Payload::PointLight(light), self.source(item_of(elem)));
+            let e = scene.add(layer, self.shown_matrix(elem), Payload::PointLight(light), self.source(item_of(elem)));
             self.first_entity[elem] = e;
             self.entity_count[elem] = 1;
             if !self.selectable(elem)
@@ -1442,7 +1454,7 @@ impl Tile {
         // A placed effect (autoplay="false" ones wait for a script: not drawn; out of the look's season: not drawn; BOB writes the seasons as a
         // mask into the markers, +0x60). The scale is in metres as BOB writes it (tile scale / unit).
         if let Some(vfx) = self.vfx_emitter(elem) {
-            let e = scene.add(layer, self.world_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
+            let e = scene.add(layer, self.shown_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
             self.first_entity[elem] = e;
             self.entity_count[elem] = 1;
             if !self.selectable(elem)
@@ -1892,7 +1904,7 @@ impl Tile {
                     self.entity_count[elem] = 0;
                 }
                 (false, Some(vfx)) if self.shown(elem) => {
-                    let e = scene.add(self.layer, self.world_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
+                    let e = scene.add(self.layer, self.shown_matrix(elem), Payload::VfxEmitter(vfx), self.source(item_of(elem)));
                     self.first_entity[elem] = e;
                     self.entity_count[elem] = 1;
                     if !self.selectable(elem)
@@ -2040,7 +2052,7 @@ impl Tile {
 
             let p = self.piece_props_or_building(elem, k);
             let id = first + k as EntityId;
-            scene.update_world(id, self.world_matrix(elem) * self.composite_local(elem, k) * piece_local(&p));
+            scene.update_world(id, self.shown_matrix(elem) * self.composite_local(elem, k) * piece_local(&p));
             let Some(base) = self.model_of(elem).and_then(|m| m.pieces.get(k)).cloned() else { continue };
             let levels = self.model_of(elem).map_or(1, |m| m.levels);
             let level = if p.destruction_level < 0 { self.saved_destruction_level(elem, levels) } else { p.destruction_level };

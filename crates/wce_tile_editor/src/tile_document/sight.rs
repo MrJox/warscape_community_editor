@@ -463,15 +463,19 @@ impl Tile {
                 hi = Float3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z));
             }
 
+            // Read against the tile's own ground: not as lifted onto a map context's LF.
+            let lift = self.context_lift(en.world.m[0][3], en.world.m[2][3]);
             let radius = ((hi.x - lo.x) + (hi.z - lo.z)) * 0.25 * CROWN_WIDTH;
-            out.push([(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5, radius, lo.y + CROWN_FOOT_M / self.unit() as f32, hi.y]);
+            let foot = lo.y - lift + CROWN_FOOT_M / self.unit() as f32;
+            out.push([(lo.x + hi.x) * 0.5, (lo.z + hi.z) * 0.5, radius, foot, hi.y - lift]);
         }
 
         out
     }
 
     /// The building pieces drawn (the buildings', the procedural walls' previews) with their tops, which the sight
-    /// lines stop at (the paths of the tops not known yet are asked for at the next [`Tile::poll_tops`]).
+    /// lines stop at (the paths of the tops not known yet are asked for at the next [`Tile::poll_tops`]). Where the tile has them, not
+    /// lifted onto a map context's LF: the ground they are read against is the tile's.
     fn building_solids(&mut self, scene: &RenderScene) -> Vec<Solid> {
         let mut out = vec![];
         let mut pieces = vec![];
@@ -481,19 +485,25 @@ impl Tile {
             }
 
             for k in 0..u32::from(self.entity_count[e]) {
-                pieces.push(self.first_entity[e] + k);
+                pieces.push((e, self.first_entity[e] + k, true));
             }
         }
 
-        for ids in self.wall_preview.entities_by_wall().values() {
-            pieces.extend(ids);
+        for (&e, ids) in self.wall_preview.entities_by_wall() {
+            pieces.extend(ids.iter().map(|&id| (e, id, false)));
         }
 
-        for id in pieces {
+        for (e, id, placed) in pieces {
             let Some(en) = scene.find(id).filter(|en| scene.drawable(en)) else { continue };
             let Payload::MeshInstance(mi) = &en.payload else { continue };
             match self.tops.get(&mi.model) {
-                Some(Some(top)) => out.push(Solid { top: top.clone(), world: en.world }),
+                Some(Some(top)) => {
+                    // A building's pieces are lifted by the LF at its origin, a wall's each at its own.
+                    let mut world = en.world;
+                    let at = if placed { self.world_matrix(e) } else { world };
+                    world.m[1][3] -= self.context_lift(at.m[0][3], at.m[2][3]);
+                    out.push(Solid { top: top.clone(), world });
+                }
                 Some(None) => {}
                 None => {
                     self.tops_wanted.insert(mi.model.clone());

@@ -303,7 +303,7 @@ impl Tile {
                         let ids = self.show_item(scene, item, &tilt, source);
                         if fresh && placed {
                             let [x, y, z] = item.position.map(|v| (v / self.unit()) as f32);
-                            let foot = Float3::new(x, y, z);
+                            let foot = Float3::new(x, y + self.context_lift(x, z), z);
                             if stood.contains(&item.place()) {
                                 // Another size of one still growing (the brush goes over its edge): it goes on.
                                 self.pop_in.go_on(scene, ids.clone(), foot, item.is_plant());

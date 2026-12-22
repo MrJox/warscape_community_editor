@@ -225,6 +225,10 @@ pub struct MapFacts {
     /// the earlier on a tie (Attila's `SCENE_ENVIRONMENT::accumulate`).
     pub campaign_weather_fold: bool,
 
+    /// The campaign battle map's LF is hilly under a tile (Three Kingdoms), so a map context draws the open tile's objects on it, as its
+    /// ground; else they keep the tile's own heights (Attila's and Rome 2's are flat under a battle's tile, docs/re/battle_maps.md).
+    pub context_lifts_objects: bool,
+
     /// The climate a tile is shown in until another is chosen: of the names in the game's tile databases.
     pub tile_climate: &'static str,
 }
@@ -311,6 +315,7 @@ impl GameProfile {
             campaign_sea_pass: true,
             campaign_camera_coupled: false,
             campaign_weather_fold: false,
+            context_lifts_objects: false,
             tile_climate: "ROME_Continental",
         },
     };
@@ -421,6 +426,7 @@ impl GameProfile {
             campaign_sea_pass: false,
             campaign_camera_coupled: true,
             campaign_weather_fold: false,
+            context_lifts_objects: false,
             tile_climate: "ROME_Continental",
         },
     };
@@ -482,6 +488,7 @@ impl GameProfile {
             campaign_sea_pass: true,
             campaign_camera_coupled: false,
             campaign_weather_fold: true,
+            context_lifts_objects: false,
             tile_climate: "ROME_Continental",
         },
     };
@@ -567,6 +574,7 @@ impl GameProfile {
             campaign_sea_pass: true,
             campaign_camera_coupled: false,
             campaign_weather_fold: false,
+            context_lifts_objects: true,
             tile_climate: "temperate",
         },
     };

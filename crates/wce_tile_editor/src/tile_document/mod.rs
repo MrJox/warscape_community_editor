@@ -1010,6 +1010,9 @@ pub struct Tile {
 
     /// The map context's LF map: the terrain is drawn on it.
     pub(crate) context_lf: Option<Arc<LfMap>>,
+
+    /// The tile's objects are drawn on [`Tile::context_lf`] too (`MapFacts::context_lifts_objects`).
+    pub(crate) context_lifts: bool,
 }
 
 pub(crate) fn scene_key(scene: &RenderScene) -> usize {
@@ -1358,6 +1361,7 @@ impl TileDocument {
             material_clip_id: 0,
             clip_alpha: None,
             context_lf: None,
+            context_lifts: false,
             prefab_cache: HashMap::new(),
             scale_drag: None,
             building_scale: false,

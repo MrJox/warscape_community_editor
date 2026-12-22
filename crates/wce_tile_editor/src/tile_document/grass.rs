@@ -390,10 +390,15 @@ impl Tile {
                 }
             }
 
+            let lf = self.lifting_lf();
             let instances = kept
                 .par_iter()
                 .map(|&(x, z, sx, sz, h, yaw)| {
-                    let w = translation(Float3::new(x, h / unit, z)) * tilt(sx / unit, sz / unit) * rotation_y(-yaw) * scaling(1.0 / unit);
+                    let lift = lf.map_or(0.0, |lf| lf.height_at(x, z));
+                    let w = translation(Float3::new(x, h / unit + lift, z))
+                        * tilt(sx / unit, sz / unit)
+                        * rotation_y(-yaw)
+                        * scaling(1.0 / unit);
                     let r = |i: usize| [w.m[i][0], w.m[i][1], w.m[i][2], w.m[i][3]];
                     let (a, b, c) = (r(0), r(1), r(2));
                     [a[0], a[1], a[2], a[3], b[0], b[1], b[2], b[3], c[0], c[1], c[2], c[3]]

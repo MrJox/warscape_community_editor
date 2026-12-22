@@ -932,14 +932,14 @@ impl Tile {
         let mut o = Overlay { depth_test: !s.xray, pickable: false, ..Default::default() };
         let collision_bits = TechKind::Collision.bit() | TechKind::Gates.bit();
         for item in placed.model.building.iter().filter(|i| s.on(i.kind)) {
-            self.emit_item(&mut o, &placed.world, item, s.fill);
+            self.emit_item(&mut o, &self.lifted_with(e, placed.world), item, s.fill);
         }
 
         let force = self.piece_props.iter().any(|(&(el, _), p)| el == e && p.show_collision);
         for &(w, i, want) in &placed.pieces {
             let piece = &placed.model.pieces[i];
             let Some(level) = pick(&piece.levels, want) else { continue };
-            let frame = w * piece.local;
+            let frame = self.lifted_with(e, w * piece.local);
             for item in level.items.iter().filter(|i| s.on(i.kind) || (force && collision_bits & i.kind.bit() != 0)) {
                 self.emit_item(&mut o, &frame, item, s.fill);
             }
@@ -948,10 +948,11 @@ impl Tile {
         if s.on(TechKind::Emitters) {
             let meta_plays = self.meta_effects_play();
             for (w, file) in &placed.files {
+                let w = self.lifted_with(e, *w);
                 let (metas, emitters) = (self.tech_meta(file), self.logic_emitters(file));
                 let metas = metas.iter().flat_map(|m| m.iter()).map(|fx| (fx, meta_plays && shown_effect(fx, false)));
                 for (fx, playing) in metas.chain(emitters.iter().flat_map(|e| e.iter()).map(|fx| (fx, true))) {
-                    let at = *w * translation(Float3::new(fx.position[0], fx.position[1], fx.position[2])) * quat_matrix(fx.rotation);
+                    let at = w * translation(Float3::new(fx.position[0], fx.position[1], fx.position[2])) * quat_matrix(fx.rotation);
                     let rgb = if playing { [0.4, 1.0, 0.5] } else { [0.75, 0.65, 0.25] };
                     let shape = match fx.volume {
                         Some(v) => Shape::BoxAt(at, Float3::new(v[0] * 0.5, v[1] * 0.5, v[2] * 0.5)),
@@ -981,6 +982,7 @@ impl Tile {
         }
 
         let world = pts.iter().map(|&q| frame.transform_point(q)).collect::<Vec<_>>();
+        let ground = |x: f32, z: f32| self.terrain_height(x, z) + self.context_lift(x, z) + FOOT_LIFT;
         let n = if *closed { world.len() } else { world.len() - 1 };
         let mut draped = vec![];
         for i in 0..n {
@@ -989,12 +991,12 @@ impl Tile {
             for k in 0..steps {
                 let t = k as f32 / steps as f32;
                 let (x, z) = (a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t);
-                draped.push(Float3::new(x, self.terrain_height(x, z) + FOOT_LIFT, z));
+                draped.push(Float3::new(x, ground(x, z), z));
             }
         }
 
         if !*closed && let Some(&last) = world.last() {
-            draped.push(Float3::new(last.x, self.terrain_height(last.x, last.z) + FOOT_LIFT, last.z));
+            draped.push(Float3::new(last.x, ground(last.x, last.z), last.z));
         }
 
         emit(o, &Float4x4::IDENTITY, &Item { kind: item.kind, rgb: item.rgb, shape: Shape::Lines { pts: draped, closed: *closed } }, fill);
@@ -1014,6 +1016,7 @@ impl Tile {
         for (world, key) in pieces {
             let Some(model) = self.tech_model(&key) else { continue };
             any = true;
+            let world = self.on_context_lf(world);
             for item in model.building.iter().filter(|i| s.on(i.kind)) {
                 self.emit_item(&mut o, &world, item, s.fill);
             }
@@ -1594,17 +1597,19 @@ impl Tile {
         }
 
         let red = overlay_colour(1.0, 0.1, 0.1, 1.0);
+        let centre = |f: &Foot| self.lifted_with(f.elem, Float4x4::IDENTITY).transform_point(f.centre);
         for &i in &hit {
+            let up = self.lifted_with(feet[i].elem, Float4x4::IDENTITY);
             for ring in &feet[i].rings {
-                o.polygon_outline(ring, true, red);
+                o.polygon_outline(&ring.iter().map(|&p| up.transform_point(p)).collect::<Vec<_>>(), true, red);
             }
 
-            let c = feet[i].centre;
+            let c = centre(&feet[i]);
             o.line(c, Float3::new(c.x, c.y + 12.0, c.z), red);
         }
 
         for &(i, j) in &pairs {
-            o.line(feet[i].centre, feet[j].centre, overlay_colour(1.0, 0.45, 0.1, 1.0));
+            o.line(centre(&feet[i]), centre(&feet[j]), overlay_colour(1.0, 0.45, 0.1, 1.0));
         }
 
         pairs.len()

@@ -159,9 +159,9 @@ impl Tile {
         self.grass.job.is_some()
     }
 
-    /// The matrix an instance's model is drawn with: [`Tile::world_matrix`], tilted to the terrain for a tree.
+    /// The matrix an instance's model is drawn with: [`Tile::shown_matrix`], tilted to the terrain for a tree.
     pub fn drawn_matrix(&self, elem: usize) -> Float4x4 {
-        let w = self.world_matrix(elem);
+        let w = self.shown_matrix(elem);
         if self.tscene().type_of(elem) == "ProjectedDecalInstance" {
             return self.refit_decal(w);
         }
@@ -184,7 +184,7 @@ impl Tile {
 
         let u = self.unit();
         let rows: [[f64; 4]; 3] = std::array::from_fn(|r| std::array::from_fn(|c| f64::from(w.m[r][c])));
-        let ground = |x: f64, z: f64| self.project.height_at(x, z) / u;
+        let ground = |x: f64, z: f64| self.project.height_at(x, z) / u + f64::from(self.context_lift(x as f32, z as f32));
         let step = self.project.mpp_x().min(self.project.mpp_z());
         let margins = [wce_tile::decal_refit::LOWER_MARGIN / u, wce_tile::decal_refit::UPPER_MARGIN / u];
         let Some(fit) = wce_tile::decal_refit::refit(rows, &ground, step, margins) else { return w };
@@ -200,7 +200,7 @@ impl Tile {
 
     /// A placed tree's piece without the tilt, as its instance's POSITION5..7 ([`untilted_rows`]).
     pub(crate) fn untilted_piece_rows(&self, elem: usize, piece: usize) -> [[f32; 4]; 3] {
-        let w = self.world_matrix(elem);
+        let w = self.shown_matrix(elem);
         untilted_rows(&self.piece_props.get(&(elem, piece)).map_or(w, |p| w * super::view::piece_local(p)))
     }
 
@@ -775,13 +775,14 @@ impl Tile {
             })
             .collect::<Vec<_>>();
         // Their matrices on the pool too; the entities in order.
+        let lf = self.lifting_lf();
         let placed = trees
             .par_iter()
             .enumerate()
             .zip(ground)
             .filter_map(|((k, t), g)| {
                 let (z, y, tilted) = g?;
-                let at = translation(Float3::new(t.x, y, z));
+                let at = translation(Float3::new(t.x, y + lf.map_or(0.0, |lf| lf.height_at(t.x, z)), z));
                 let turn = rotation_y(-t.yaw) * scaling(t.scale / unit);
                 let seed = ((k as u32).wrapping_mul(2_654_435_761) >> 8) as f32 / 16_777_216.0;
                 Some((k, at * tilted * turn, seed, untilted_rows(&(at * turn))))

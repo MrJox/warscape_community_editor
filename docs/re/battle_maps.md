@@ -211,6 +211,10 @@ Read in Attila's Linux build; the areas of the shipped maps of Attila and Throne
   over its 8 x 8 cells, and the game's 256 x 256 LF window there is the campaign LF, whole-texel aligned, 0.07 m apart), but for its
   edges and corners, which pulled the mean 0.2 m up: the ground lay under the tile's objects (the grass pebbles floated) wherever it
   was flat.
+  Three Kingdoms' campaign battle map is hilly under its tiles (`3k_main_map`: 115 m of relief in the median 8 x 8 cells of land), so
+  the open tile's objects are drawn as the game stands them (`Tile::context_lift`, `MapFacts::context_lifts_objects`): instances, list
+  trees, grass, rivers, walls and road pieces by the LF at their origin, decals fitted to the ground as drawn. The scene keeps its
+  positions, and the gizmo stands at them.
 - **Placements as world matrices**: a terrain entity may be turned about y (the renderer's patch rows take the rotation; the LF is looked up
   by world position, so it stays right), its blend box is the material's rectangle turned with it, and the rotation index the blend shader
   takes (`T2.x`, its `icb` table) turns the maps back: no resampling per placement or rotation (the first version resampled every
@@ -443,8 +447,7 @@ one: docs/plans/radar.md.
   same samples, stretched over the full 16 bits (all 0 on a flat map). The real range stands in the `.compressed_map`'s header, as
   fractions of 1 (`3k_main_map`: 0 to 0.4098): a sample stands for `lowest + (highest - lowest) * sample / 65535`, which the database's
   height range turns into metres. `lf_sea_height_map` has the two files alike. `wce_tile::battle_map::built_lf_heights` reads the heights
-  with the range. Their scale is not right on any map of the game yet: the map views take Attila's `lf_height` of 3000, this game's tile
-  database (`_tile_database/_settings.bin`) has 4000.
+  with the range.
 - `tile_list.bin` is a `FASTBIN0` form of version 11's tile list (`wce_tile::battle_map::tile_list`, the module's notes): the names
   first, then the file's own climates (a placement's climate byte numbers them), an extra u32 before the battle size, 21-byte
   placements. All 160 lists of the packs (these, 14 of vistas and 8 of campaigns) fit the layout to their last byte.
@@ -452,3 +455,6 @@ one: docs/plans/radar.md.
   Nanman ports' too; the Nanman city a's is at 0x80, the city c's at 0x40. In the game a custom siege on such a map (han_a
   small_walled) has its sun and sky turned by 90 degrees against the map (one captured frame): not the placement's rotation, so it is
   the battle's (open).
+- LF scale: 3K's battle maps use their battle database's `lf_height` 4000 and `vertical_offset` 20 (`_tile_database/_settings.bin`; in
+  a RenderDoc capture the game's `g_height_map_lf_scale` and `g_height_map_vertical_offset` too), not Attila's 3000: `maps::load_map`
+  reads them. han_a small_walled's flat LF (344 of 65535) is at +1.0 m.

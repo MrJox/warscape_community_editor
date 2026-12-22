@@ -1170,7 +1170,8 @@ impl Tile {
                 if !item.meshes.is_empty() {
                     let [x, y, z] = item.position;
                     let wt = wce_tile::world_transform::WorldTransform { position: Double3::new(x, y, z), rotation: Double3x3::default() };
-                    let world = super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit)));
+                    let world =
+                        self.on_context_lf(super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit))));
                     for (id, model) in kept.iter().zip(&item.meshes) {
                         generated.entry(item.road).or_default().push((*id, world, model.clone()));
                     }
@@ -1185,7 +1186,7 @@ impl Tile {
             let [x, y, z] = item.position;
             if !item.meshes.is_empty() {
                 let wt = wce_tile::world_transform::WorldTransform { position: Double3::new(x, y, z), rotation: Double3x3::default() };
-                let world = super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit)));
+                let world = self.on_context_lf(super::index::matrix_of(&wt, unit, Some(Double3::new(1.0 / unit, 1.0 / unit, 1.0 / unit))));
                 for model in &item.meshes {
                     let mi = wce_scene::render_scene::MeshInstance { model: model.clone(), lod: true, ..Default::default() };
                     let id = scene.add(self.layer, world, wce_scene::render_scene::Payload::MeshInstance(mi), source);
@@ -1201,6 +1202,7 @@ impl Tile {
                 world.m[0][3] += (x / unit) as f32;
                 world.m[1][3] += (y / unit) as f32;
                 world.m[2][3] += (z / unit) as f32;
+                world = self.on_context_lf(world);
                 // A road's decal refitted to the ground as the game does (its tall box: the ground and what is low on it).
                 if matches!(payload, wce_scene::render_scene::Payload::Decal(_)) {
                     world = self.refit_decal(world);

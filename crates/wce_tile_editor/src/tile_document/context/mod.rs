@@ -14,8 +14,9 @@
 //! Heights (ASSUMPTION, see the module docs of `context` in wce_tile for the game's formula): the game puts every tile on the map's LF
 //! (`LF * 3000 - 20 + the tile's height`). The open tile's ground is drawn on it too, relative to the median LF under it (its objects and
 //! picking keep its own heights: off by the LF's variation under it, which the report gives; the game lifts each of them by the LF at its own
-//! x, z); the neighbours' objects are lifted as the game lifts them, each by its kind and position type (`map_object`, wce_tile's
-//! `MapObject::lift`, Linux `BATTLE_MAP_DEFINITION::adjust_object_heights`): with what the editor reads, all by the LF at their position.
+//! x, z, and so are Three Kingdoms' objects drawn: `MapFacts::context_lifts_objects`); the neighbours' objects are lifted as the game lifts
+//! them, each by its kind and position type (`map_object`, wce_tile's `MapObject::lift`, Linux
+//! `BATTLE_MAP_DEFINITION::adjust_object_heights`): with what the editor reads, all by the LF at their position.
 
 pub mod cache;
 pub mod custom_mesh;
@@ -98,6 +99,9 @@ pub struct ContextRequest {
     /// `spot` with the map's axes (x along the columns, z up the rows), nothing left out and the heights measured from the sea.
     pub cells: (i32, i32),
     pub unit: f64,
+
+    /// The open tile's objects are drawn on the LF too (`MapFacts::context_lifts_objects`).
+    pub lifts_objects: bool,
 
     /// The rings around the focus, in cells: everything, the mid level, the tiles' ground, the LF ground.
     pub near: i32,
@@ -793,6 +797,7 @@ pub struct Frame {
     /// The median and range of the LF under the open tile (metres).
     pub lf_level: f64,
     pub lf_range: f64,
+    lifts_objects: bool,
     pub lf: Option<Arc<LfMap>>,
 
     /// The sea tiles' LF (`PlacedMap::sea_lf`): none, the sea tiles on a flat -20 m.
@@ -905,6 +910,7 @@ impl Frame {
             from_map,
             lf_level,
             lf_range,
+            lifts_objects: rq.lifts_objects,
             lf,
             sea_lf,
             lf_edit,
@@ -965,6 +971,7 @@ impl Frame {
             from_map: self.from_map,
             lf_level: self.lf_level,
             lf_range: self.lf_range,
+            lifts_objects: self.lifts_objects,
             lf: self.lf.clone(),
             sea_lf: self.sea_lf.clone(),
             lf_edit: self.lf_edit.clone(),
@@ -2300,7 +2307,7 @@ impl Frame {
             "LF under the tile {:.1} m median, {:.1} m range{}",
             self.lf_level,
             self.lf_range,
-            if self.lf_range > 2.0 {
+            if self.lf_range > 2.0 && !self.lifts_objects {
                 format!(": its objects may be off the ground by up to {:.1} m", self.lf_range * 0.5 / self.unit)
             } else {
                 String::new()

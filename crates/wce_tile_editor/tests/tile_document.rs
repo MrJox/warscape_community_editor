@@ -794,6 +794,40 @@ fn a_preview_turns_without_being_made_again_and_as_the_item_will_be() {
     same(&by_slope, &shown(&scene));
 }
 
+#[test]
+fn a_map_context_lifts_what_is_drawn_not_the_items_positions() {
+    use wce_scene::render_scene::{LfMap, LfSamples, Payload, RenderScene};
+
+    let (_dir, mut d) = open_with_house();
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.publish(&mut scene, layer);
+    let original = text(&d);
+    let drawn = |s: &RenderScene| {
+        let models = s.entities().iter().filter(|e| matches!(e.payload, Payload::MeshInstance(_)));
+        models.map(|e| e.world).collect::<Vec<_>>()
+    };
+    let before = drawn(&scene);
+    assert_eq!(before.len(), 2, "the house's pieces");
+
+    // Rising along x from 0 to 100 over 1000 units.
+    let values = LfSamples::new(vec![0, u16::MAX, 0, u16::MAX]);
+    let lf = std::sync::Arc::new(LfMap { step: 1000.0, nx: 2, nz: 2, values, scale: 100.0, id: 1, ..Default::default() });
+    d.tile_mut().set_context_lf(&mut scene, Some(lf.clone()), true);
+    let lifted = drawn(&scene);
+    assert_eq!(lifted.len(), before.len());
+    for (a, b) in before.iter().zip(&lifted) {
+        let (up, lift) = (b.m[1][3] - a.m[1][3], lf.height_at(a.m[0][3], a.m[2][3]));
+        assert!(lift > 0.0 && (up - lift).abs() < 1e-3, "lifted by {up}, the LF there is {lift}");
+    }
+    assert_eq!(text(&d), original);
+
+    d.tile_mut().set_context_lf(&mut scene, None, false);
+    assert_eq!(drawn(&scene), before, "without the context where they were");
+    d.tile_mut().set_context_lf(&mut scene, Some(lf), false);
+    assert_eq!(drawn(&scene), before, "a game whose objects are not lifted");
+}
+
 /// What a scene shows of the items: (item, kind, its matrix's bits), sorted.
 fn items_shown(scene: &wce_scene::render_scene::RenderScene) -> Vec<(u64, String, Vec<u32>)> {
     let mut out = scene

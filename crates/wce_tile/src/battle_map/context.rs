@@ -20,7 +20,8 @@ use super::tile_map::TileMap;
 /// Map units (and editor units) per cell.
 pub const CELL: f64 = 128.0;
 
-/// RENDER_PARAMS of the battle tile database (`lf_height`, `vertical_offset`).
+/// RENDER_PARAMS of the battle tile database (`lf_height`, `vertical_offset`): Attila's; Three Kingdoms' (4000, 20) are read from its
+/// settings (`wce_map_view::maps::load_map`).
 pub const LF_HEIGHT: f64 = 3000.0;
 pub const VERTICAL_OFFSET: f64 = 20.0;
 

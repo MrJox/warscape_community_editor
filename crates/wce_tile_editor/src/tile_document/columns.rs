@@ -605,7 +605,12 @@ impl Tile {
             let Some((sig, columns, pieces)) = show else { continue };
             let mut ids = vec![];
             let mut effect_pieces = pieces;
+            for (world, ..) in &mut effect_pieces {
+                *world = self.lifted_with(elem, *world);
+            }
+
             for (world, key, level) in columns {
+                let world = self.lifted_with(elem, world);
                 let Some(model) = self.column_model(&key) else { continue };
                 for (base, levels) in &model.pieces {
                     let file = piece_model(base, level, *levels);

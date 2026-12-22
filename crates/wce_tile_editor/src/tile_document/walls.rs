@@ -1002,6 +1002,7 @@ impl Tile {
             .models
             .into_iter()
             .map(|(world, model, lod)| {
+                let world = self.on_context_lf(world);
                 let id = scene.add(
                     self.layer,
                     world,
@@ -1061,7 +1062,7 @@ impl Tile {
             for model in paths {
                 ids.push(scene.add(
                     self.layer,
-                    world,
+                    self.on_context_lf(world),
                     Payload::MeshInstance(MeshInstance { model: model.clone(), lod: !draft, ..Default::default() }),
                     source,
                 ));
@@ -1086,7 +1087,7 @@ impl Tile {
                 let model = format!("{}{name}", folder(key));
                 ids.push(scene.add(
                     self.layer,
-                    world,
+                    self.on_context_lf(world),
                     Payload::MeshInstance(MeshInstance { model: model.clone(), lod: true, ..Default::default() }),
                     source,
                 ));
@@ -1095,7 +1096,7 @@ impl Tile {
         }
 
         // At its destruction level (collapse.rs): the models drawn are the entities', one for one.
-        let generated = ids.iter().zip(&models).map(|(&id, (world, model, _))| (id, *world, model.clone())).collect();
+        let generated = ids.iter().zip(&models).map(|(&id, (world, model, _))| (id, self.on_context_lf(*world), model.clone())).collect();
         self.show_generated(scene, elem, generated);
         self.wall_preview.entities.insert(elem, ids);
         self.wall_preview.shown_as.insert(elem, signature);

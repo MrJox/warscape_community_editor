@@ -281,6 +281,7 @@ impl Ground {
                     spot,
                     cells: (0, 0),
                     unit: UNIT,
+                    lifts_objects: false,
                     near: rings.near,
                     mid: rings.mid,
                     ground: rings.ground,

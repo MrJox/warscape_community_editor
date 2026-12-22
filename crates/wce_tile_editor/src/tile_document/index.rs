@@ -8,7 +8,7 @@ use wce_formats::c_num::strtod_prefix;
 use wce_formats::tile_climate::ClimateList;
 use wce_foundation::math::{Double3, Double3x3, Float3, Float4x4};
 use wce_foundation::{log, wce_prof};
-use wce_scene::render_scene::overlay_colour;
+use wce_scene::render_scene::{LfMap, overlay_colour};
 use wce_tile::building_db::BuildingDb;
 pub(crate) use wce_tile::building_pieces::{
     copied_piece, destruct_number, piece_copy, piece_tag, plain_piece, static_piece, unnamed_piece, working_anim,
@@ -716,6 +716,39 @@ impl Tile {
             self.unit(),
             Some(model(Double3::new(f64::from(s[0]), f64::from(s[1]), f64::from(s[2])))),
         )
+    }
+
+    /// The LF under a point (`x`, `z` as drawn) relative to its median under the tile: what a map context lifts the tile's ground by, and
+    /// with `MapFacts::context_lifts_objects` its objects, as the game stands them on the LF plus the tile's heights. 0 without a context.
+    pub(crate) fn context_lift(&self, x: f32, z: f32) -> f32 {
+        self.lifting_lf().map_or(0.0, |lf| lf.height_at(x, z))
+    }
+
+    /// The LF [`Tile::context_lift`] reads (a worker takes it: the tile is not shared between threads).
+    pub(crate) fn lifting_lf(&self) -> Option<&LfMap> {
+        self.context_lf.as_deref().filter(|_| self.context_lifts)
+    }
+
+    /// A drawn matrix lifted by [`Tile::context_lift`] at its origin.
+    pub(crate) fn on_context_lf(&self, mut m: Float4x4) -> Float4x4 {
+        m.m[1][3] += self.context_lift(m.m[0][3], m.m[2][3]);
+        m
+    }
+
+    /// The matrix of something of `elem`'s where it is drawn: lifted as its element is, by [`Tile::context_lift`] at the element's origin.
+    pub(crate) fn lifted_with(&self, elem: usize, mut m: Float4x4) -> Float4x4 {
+        if self.lifting_lf().is_some() {
+            let w = self.world_matrix(elem);
+            m.m[1][3] += self.context_lift(w.m[0][3], w.m[2][3]);
+        }
+
+        m
+    }
+
+    /// [`Tile::world_matrix`] where the element is drawn: on the map context's LF. The scene keeps its positions, and what is worked out
+    /// from them (the checks, the walls' joints, the sight views) reads those.
+    pub(crate) fn shown_matrix(&self, elem: usize) -> Float4x4 {
+        self.on_context_lf(self.world_matrix(elem))
     }
 
     /// The model a VEGETATION_INSTANCE is drawn with: its key's, converted for the shown list's climate (the instance's own model when the
