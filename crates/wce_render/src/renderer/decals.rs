@@ -393,7 +393,7 @@ impl Renderer {
 
         // Decals smaller than a few pixels on screen are skipped (ASSUMPTION: the game's own decal distance was not traced; a map context
         // around a city has some 180,000 of them).
-        let (eye, min_ratio) = (self.camera.eye, DECAL_MIN_PIXELS * self.camera.px_ratio);
+        let (eye, distance, min_ratio) = (self.camera.eye, self.camera.distance, DECAL_MIN_PIXELS * self.camera.px_ratio);
         let mut all = vec![];
         let mut runs: Vec<(u32, u32)> = vec![];
         for item in &self.decals.items {
@@ -403,7 +403,7 @@ impl Renderer {
 
             let (dx, dy, dz) = (item.sphere[0] - eye.x, item.sphere[1] - eye.y, item.sphere[2] - eye.z);
             let r = item.sphere[3] / min_ratio;
-            if dx * dx + dy * dy + dz * dz > r * r {
+            if distance.map_or(dx * dx + dy * dy + dz * dz, |d| d * d) > r * r {
                 continue;
             }
 

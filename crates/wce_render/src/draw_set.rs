@@ -9,6 +9,7 @@ use std::sync::Arc;
 use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4, dot, length};
 use wce_foundation::wce_prof;
+use wce_scene::camera::Camera;
 use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, EntityId, FactionColours};
 
 use crate::model_cache::{GpuMesh, GpuModel, MeshKind, RigidInstance};
@@ -106,6 +107,9 @@ struct ModelEntry {
     /// Batch ids.
     lod_batch: Vec<u32>,
 
+    /// The last LOD before a tree's billboard, the coarsest an orthographic view takes: seen straight down a billboard is a line.
+    last_solid: usize,
+
     /// The engine's model type (`GpuModel::material`) for the quality options' LOD switching.
     material: u16,
 
@@ -142,6 +146,10 @@ fn colour_bits(c: &FactionColours) -> ([u32; 12], bool) {
 pub struct View {
     pub frustum: Frustum,
     pub eye: Float3,
+
+    /// The one distance LODs and [`Self::min_ratio`] go by in an orthographic view ([`ortho_distance`]), which takes no billboards;
+    /// `None`: each item's from the eye.
+    pub distance: Option<f32>,
 
     /// Only items that cast shadows.
     pub shadow: bool,
@@ -306,12 +314,21 @@ impl LodQuality {
     }
 }
 
+/// The distance everything in an orthographic view is taken to be at when what is too small to draw is skipped and levels of detail are
+/// picked (`None`: a perspective projection): where the game's battle camera shows as much ground. How large a thing is on the screen
+/// depends there on the view's height alone, not on how far the eye is from it.
+pub fn ortho_distance(proj: &Float4x4) -> Option<f32> {
+    // The last row of an orthographic projection is (0, 0, 0, 1), of a perspective one (0, 0, 1, 0).
+    (proj.m[3][3] > 0.5).then(|| 1.0 / (proj.m[1][1] * (Camera::default().fov_y * 0.5).tan()))
+}
+
 impl Default for View {
     /// As the C++ default: LOD distances unscaled.
     fn default() -> Self {
         Self {
             frustum: Frustum::default(),
             eye: Float3::default(),
+            distance: None,
             shadow: false,
             lod_scale: 1.0,
             min_ratio: 0.0,
@@ -478,6 +495,7 @@ impl DrawSet {
             lod_distance: vec![],
             lod_first: vec![],
             lod_batch: vec![],
+            last_solid: m.lods.iter().take_while(|l| l.meshes.iter().all(|g| g.kind != MeshKind::TreeBillboard)).count(),
             material: m.material,
             campaign_vegetation: None,
         };
@@ -788,7 +806,7 @@ impl DrawSet {
             lod = l;
         } else if f & LOD != 0 {
             let (dx, dy, dz) = (s[0] - v.eye.x, s[1] - v.eye.y, s[2] - v.eye.z);
-            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let dist = v.distance.unwrap_or_else(|| (dx * dx + dy * dy + dz * dz).sqrt());
             if s[3] < dist * v.min_ratio || s[3] < v.min_radius {
                 return;
             }
@@ -798,7 +816,7 @@ impl DrawSet {
             let inv_scale = 1.0 / v.lod_scale.max(1e-3);
             let item_scale = if me.radius > 0.0 { s[3] / me.radius } else { 1.0 };
             let d = dist * inv_scale / item_scale.max(1e-3);
-            let last = me.lod_distance.len() - 1;
+            let last = if v.distance.is_some() { me.last_solid } else { me.lod_distance.len() - 1 };
 
             // A LOD the quality options switched off is passed over (its distance 0, not enabled: the engine's selection).
             let off = v.quality.off(me.material, last + 1);
@@ -1035,5 +1053,65 @@ mod tests {
         let remap = set.compact();
         assert_eq!(remap, [u32::MAX, 0, 1]);
         assert_eq!((set.items(), set.dead(), set.entity(0), set.entity(1)), (2, 0, 4, 3));
+    }
+
+    /// A model of radius 1 (LODs to 100, 200 and any distance, the last of `last`'s kind) at `x`, seen from the origin: the LOD each item
+    /// is drawn at (`None`: skipped).
+    fn lods_drawn(view: &View, last: MeshKind, at: &[f32]) -> Vec<Option<usize>> {
+        let half = 1.0 / 3.0f32.sqrt();
+        let lod = |distance, kind| crate::model_cache::GpuLod { meshes: vec![GpuMesh { kind, ..Default::default() }], distance };
+        let model = Arc::new(GpuModel {
+            meshes: vec![GpuMesh::default()],
+            distance: 100.0,
+            lods: vec![lod(200.0, MeshKind::Standard), lod(400.0, last)],
+            bmin: Float3::new(-half, -half, -half),
+            bmax: Float3::new(half, half, half),
+            ..Default::default()
+        });
+        let mut set = DrawSet::default();
+        for &x in at {
+            let mut w = Float4x4::IDENTITY;
+            w.m[0][3] = x;
+            set.add(&model, &w, None, true, true, 1);
+        }
+
+        let mut vis = Visible::default();
+        set.cull(view, &mut vis);
+        let mut lods = vec![None; at.len()];
+        for (&item, &b) in vis.order.iter().zip(&vis.batch_of) {
+            lods[item as usize] = Some(set.batch[b as usize].lod);
+        }
+        lods
+    }
+
+    #[test]
+    fn an_orthographic_view_has_one_distance_for_every_item() {
+        let drawn = |view: View| lods_drawn(&view, MeshKind::Standard, &[0.0, 150.0, 3000.0]);
+        let by_eye = View { min_ratio: 0.01, ..Default::default() };
+        assert_eq!(drawn(by_eye), [Some(0), None, None]);
+        assert_eq!(drawn(View { min_ratio: 0.001, ..by_eye }), [Some(0), Some(1), None]);
+
+        // A radius of 1 at distance 50 is over the 0.01, at 150 under it, wherever the item is.
+        assert_eq!(drawn(View { distance: Some(50.0), ..by_eye }), [Some(0); 3]);
+        assert_eq!(drawn(View { distance: Some(150.0), ..by_eye }), [None; 3]);
+        assert_eq!(drawn(View { distance: Some(150.0), min_ratio: 0.001, ..by_eye }), [Some(1); 3]);
+    }
+
+    #[test]
+    fn an_orthographic_view_takes_no_billboards() {
+        let view = View { distance: Some(3000.0), ..Default::default() };
+        assert_eq!(lods_drawn(&View { distance: None, ..view }, MeshKind::TreeBillboard, &[3000.0]), [Some(2)]);
+        assert_eq!(lods_drawn(&view, MeshKind::TreeBillboard, &[0.0, 3000.0]), [Some(1); 2]);
+        assert_eq!(lods_drawn(&view, MeshKind::Standard, &[0.0, 3000.0]), [Some(2); 2]);
+    }
+
+    #[test]
+    fn an_orthographic_view_is_at_the_distance_of_the_perspective_view_of_the_same_ground() {
+        let lens = Camera::default();
+        assert_eq!(ortho_distance(&lens.projection(1.5)), None);
+        for height in [5.0, 400.0, 20000.0] {
+            let d = ortho_distance(&Camera { ortho_height: Some(height), ..lens }.projection(1.5)).unwrap();
+            assert!((lens.half_extents(d, 1.5).1 * 2.0 / height - 1.0).abs() < 1e-5, "{height}: {d}");
+        }
     }
 }

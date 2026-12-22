@@ -47,6 +47,9 @@ it by default (`wce_render::gpu_adapter`: the high performance adapter unless `W
 * LODs: the model cache loads every LOD of an RMV2 (the files always have them: 1 to 5, switch distances 100 to 1000 m) and the draw set picks one per instance. Only entities with
   `MeshInstance::lod` / `Terrain::lod` use LODs and the size culling (the weather sample map keeps LOD 0 so that its pixels stay what they were). Shadow casters use coarser LODs in the
   farther cascades and skip casters smaller than `shadow_min_texels` shadow texels.
+* An orthographic view (Top-down, the Cinematic tool's Layout) has one distance for the size culling and the LODs of its buildings,
+  props and trees (not of soldiers, grass or a campaign map's vegetation): the one at which the battle camera shows as much ground
+  (`draw_set::ortho_distance`). Its trees stop before their billboard.
 * Terrain: patches of 64 x 64 cells (full resolution: 1280 x 1280 vertices for Osgiliath, the old tool downsampled it to 427 x 427), each with up to five index buffers on one vertex buffer
   (stride 1, 2, 4, 8, 16), skirts that close the cracks between patches of different detail, frustum culled per patch. A new height payload rebuilds only the patches whose heights (plus the margin
   the normals read) changed; terrain has its own draw set, so a brush stroke does not touch the 36 000 building items.

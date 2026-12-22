@@ -842,8 +842,12 @@ pub(crate) struct CameraState {
     pub view_proj: Float4x4,
     pub eye: Float3,
 
-    /// The angular size of one pixel (tangent).
+    /// The angular size of one pixel (tangent); an orthographic view's as from [`Self::distance`].
     pub px_ratio: f32,
+
+    /// An orthographic view's one distance for size culling and the models' detail (`draw_set::ortho_distance`); `None`: everything has
+    /// its own.
+    pub distance: Option<f32>,
 
     /// Game units per scene unit (`RenderScene::game_units`). Culling, LODs and the overlay work in scene units; what the game's shaders
     /// see (the camera constants, instance matrices, terrain, decals, lights, particles) is scaled by this ([`game_view`] and the others).
@@ -911,6 +915,7 @@ impl Default for CameraState {
             view_proj: Float4x4::IDENTITY,
             eye: Float3::default(),
             px_ratio: 0.001,
+            distance: None,
             units: 1.0,
             terrain_units: 1.0,
             z_stretch: 1.0,
@@ -1687,7 +1692,8 @@ impl Renderer {
         let o = self.camera.origin;
         self.camera.view_proj = *proj * *view_m * translation(-o);
         self.camera.eye = eye;
-        self.camera.px_ratio = 1.0 / (0.5 * h as f32 * proj.m[1][1]);
+        self.camera.distance = crate::draw_set::ortho_distance(proj);
+        self.camera.px_ratio = 1.0 / (0.5 * h as f32 * proj.m[1][1]) / self.camera.distance.unwrap_or(1.0);
         let s = self.camera.units;
         let (view_m, proj, eye) = (&game_view(view_m, s), &game_proj(proj, s), (eye - o) * s);
         let vp = *proj * *view_m;

@@ -940,6 +940,7 @@ impl Renderer {
         let view = DrawView {
             frustum: Frustum::from_view_projection(&vp_m),
             eye: self.camera.eye,
+            distance: self.camera.distance,
             lod_scale: self.settings.lod_scale,
             quality: self.lod_quality(),
             ..Default::default()
@@ -1160,6 +1161,7 @@ impl Renderer {
         let view = DrawView {
             frustum: Frustum::from_view_projection(&vp_m),
             eye: self.camera.eye,
+            distance: self.camera.distance,
             lod_scale: self.settings.lod_scale,
             quality: self.lod_quality(),
             ..Default::default()
@@ -1422,6 +1424,7 @@ impl Renderer {
         let view = DrawView {
             frustum: Frustum::from_view_projection(&vp_m),
             eye: params.camera.eye,
+            distance: crate::draw_set::ortho_distance(&params.camera.projection(1.0)),
             lod_scale: self.settings.lod_scale,
             min_ratio: if top || params.camera.is_ortho() {
                 0.0

@@ -185,7 +185,7 @@ pub fn gpu_texture_slot(name: &str) -> Option<usize> {
 }
 
 /// A mesh on the GPU.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct GpuMesh {
     pub vb: Option<ID3D11Buffer>,
     pub ib: Option<ID3D11Buffer>,
