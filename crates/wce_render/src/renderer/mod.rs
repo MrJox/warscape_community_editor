@@ -1437,6 +1437,33 @@ impl Renderer {
     /// out), or `g0` / `g1` / `g2`, the G-buffer's first three channels without MSAA. Width, height, the bytes a texel and the texels
     /// row by row.
     pub fn read_target(&self, which: &str) -> Option<(u32, u32, u32, Vec<u8>)> {
+        let (w, h) = (self.gbuffer.w, self.gbuffer.h);
+        let (bytes, texels) = self.read_texels(which, [0, 0, w, h])?;
+        Some((w, h, bytes, texels))
+    }
+
+    /// [`Self::read_target`]'s targets at one pixel of the viewport's image (`image`: its size; the targets are smaller at a render scale
+    /// under 1), for setting a frame's values beside a game capture's. `None` outside the image or before the first frame.
+    pub fn read_pixel(&self, (x, y): (u32, u32), image: (u32, u32)) -> Option<String> {
+        if x >= image.0 || y >= image.1 {
+            return None;
+        }
+
+        let scaled = |v: u32, from: u32, to: u32| (u64::from(v) * u64::from(to) / u64::from(from)) as u32;
+        let at = [scaled(x, image.0, self.gbuffer.w), scaled(y, image.1, self.gbuffer.h), 1, 1];
+        let value = |which: &str| Some(format!("{which} {}", texel_text(which, &self.read_texels(which, at)?.1)));
+        let mut out = vec![value("hdr")?];
+        if self.gbuffer.ms.is_some() {
+            out.push("zw, g0, g1 and g2 are there without MSAA only (gfx aa 0)".to_owned());
+        } else {
+            out.extend(["zw", "g0", "g1", "g2"].into_iter().filter_map(value));
+        }
+
+        Some(out.join(", "))
+    }
+
+    /// The texels of a rectangle (x, y, width, height) of one of [`Self::read_target`]'s targets: the bytes a texel, the texels row by row.
+    fn read_texels(&self, which: &str, [x, y, w, h]: [u32; 4]) -> Option<(u32, Vec<u8>)> {
         let (src, format, bytes) = match which {
             "hdr" => (self.gbuffer.hdr.tex.clone()?, DXGI_FORMAT_R16G16B16A16_FLOAT, 8u32),
             "zw" if self.gbuffer.ms.is_none() => (self.gbuffer.channels[3].tex.clone()?, DXGI_FORMAT_R32_FLOAT, 4),
@@ -1447,7 +1474,6 @@ impl Renderer {
             }
             _ => return None,
         };
-        let (w, h) = (self.gbuffer.w, self.gbuffer.h);
         let sd = D3D11_TEXTURE2D_DESC {
             Width: w,
             Height: h,
@@ -1461,14 +1487,15 @@ impl Renderer {
             MiscFlags: 0,
         };
         let staging = self.dev.create_texture_2d(&sd, None).ok()?;
-        self.ctx.copy_resource(&staging, &src);
+        let rect = D3D11_BOX { left: x, top: y, front: 0, right: x + w, bottom: y + h, back: 1 };
+        self.ctx.copy_subresource_region(&staging, 0, [0; 3], &src, 0, Some(&rect));
         let ms = map_read(&self.ctx, &staging, 0, true)?;
         let row = w as usize * bytes as usize;
         let mut out = Vec::with_capacity(row * h as usize);
         for y in 0..h as usize {
             out.extend_from_slice(ms.row(y, row)?);
         }
-        Some((w, h, bytes, out))
+        Some((bytes, out))
     }
 
     pub fn engine_ambient_faces(&self) -> String {
@@ -2438,6 +2465,17 @@ impl Renderer {
     }
 }
 
+/// A texel of one of [`Renderer::read_target`]'s targets as numbers: the floats exactly (most depths' z / w is within 1e-3 of 1),
+/// the 8-bit channels over 255.
+fn texel_text(which: &str, texel: &[u8]) -> String {
+    let values: Vec<String> = match which {
+        "hdr" => texel.as_chunks::<2>().0.iter().map(|b| crate::model_cache::half_to_float(u16::from_le_bytes(*b)).to_string()).collect(),
+        "zw" => texel.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b).to_string()).collect(),
+        _ => texel.iter().map(|b| format!("{:.4}", f32::from(*b) / 255.0)).collect(),
+    };
+    values.join(" ")
+}
+
 /// Maps a staging texture's subresource for reading; `None` when it isn't ready (with `wait` false) or fails.
 pub(crate) fn map_read<'a>(ctx: &'a ID3D11DeviceContext, tex: &ID3D11Texture2D, sub: u32, wait: bool) -> Option<Mapped<'a>> {
     ctx.map(tex, sub, D3D11_MAP_READ, if wait { 0 } else { D3D11_MAP_FLAG_DO_NOT_WAIT as u32 }).ok()
@@ -2457,5 +2495,23 @@ impl<A, B> IntoIterIf for (Option<A>, Option<B>) {
 impl<A, B, C> IntoIterIf for (Option<A>, Option<B>, Option<C>) {
     fn into_iter_if(self, condition: bool) -> Self {
         if condition { self } else { (None, None, None) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pixels_depth_and_light_are_written_exactly() {
+        // The depths of 2900 and 3000 units with near 1 and far 13000: both 0.9997 to four decimals.
+        let (a, b) = (0.999_732_1f32, 0.999_743_6f32);
+        assert_ne!(texel_text("zw", &a.to_le_bytes()), texel_text("zw", &b.to_le_bytes()));
+        assert_eq!(texel_text("zw", &a.to_le_bytes()).parse::<f32>().unwrap(), a);
+
+        // Half floats 1, 0.5, the least one above 0 and 0.
+        let hdr: Vec<u8> = [0x3C00u16, 0x3800, 0x0001, 0].iter().flat_map(|h| h.to_le_bytes()).collect();
+        assert_eq!(texel_text("hdr", &hdr), format!("1 0.5 {} 0", 2f32.powi(-24)));
+        assert_eq!(texel_text("g1", &[0, 51, 255, 128]), "0.0000 0.2000 1.0000 0.5020");
     }
 }
