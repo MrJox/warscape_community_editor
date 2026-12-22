@@ -88,6 +88,7 @@ run format_check      ex wce_formats format_check "$CACHE"
 run variation_check   ex wce_weather variation_check
 run rmv2_check        ex wce_formats rmv2_check "$CACHE"
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
+run vfx_files         ex wce_vfx_tool vfx_files_check   # every effect saved back byte for byte, every curve text read, moved, added to
 run unit_formats      ex wce_assets unit_formats_check "$GAME"
 run audio_formats     ex wce_audio_format audio_formats_check "$GAME"   # every bank, WEM and event_data.dat written back byte for byte (docs/plans/audio.md)
 run audio_decode      ex wce_audio audio_decode_check "$GAME"           # every WEM and bank media decoded to its frame count

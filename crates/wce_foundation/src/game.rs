@@ -414,7 +414,7 @@ impl GameProfile {
         // `variation_db`: the packs have `warscape_asset_variation_db/`, version 3 of the format, which is not read yet.
         features: GameFeatures { kit_tiles: false, civilians: false, escalation: false, lite_buildings: false, variation_db: false },
         // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
-        unsupported_tools: &["unit", "weather", "vfx", "terrain", "audio", "tile", "prefab", "cinematic"],
+        unsupported_tools: &["unit", "weather", "terrain", "audio", "tile", "prefab", "cinematic"],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
         // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
         launch: LaunchFacts {

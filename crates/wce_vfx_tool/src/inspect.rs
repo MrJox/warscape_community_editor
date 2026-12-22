@@ -8,7 +8,7 @@ use wce_editor_core::inspector::Inspector;
 use wce_formats::xml_doc::{decode_entities, encode_entities};
 use wce_weather::xml_file_document::XmlFileDocument;
 
-use crate::curves::{Curves, format_number};
+use crate::curves::{Curve, Curves, INTERPOLATIONS, format_number};
 use crate::model::{Prop, PropTag, pick};
 use crate::props::{GROUPS, group, hint, label};
 use crate::tool::{Part, PendingText, VfxTool, document_mut};
@@ -321,11 +321,19 @@ impl VfxTool {
             ins.hint(&format!("{tip}\n\nCurve {name}: x is the emitter's (or particle's) life from 0 to 1."));
             let title = if k == 0 { format!("{}: {}", label(&p.name), label(name)) } else { label(name) };
             if ins.edit_curve(&format!("{field}.curve.{name}"), &title, &mut pts, lo, hi, colour) {
+                if pts.len() != c.keys.len() {
+                    self.shown_key = None;
+                }
+
                 c.set_points(&pts);
                 edited = true;
             }
 
             ended |= ins.gesture_ended();
+            if self.interpolation_rows(ins, c, p.elem, &format!("{field}.curve.{name}")) {
+                edited = true;
+                ended = true;
+            }
         }
 
         if edited {
@@ -338,6 +346,62 @@ impl VfxTool {
                 wce_foundation::log::warn(format!("vfx: {m}"));
             }
         }
+    }
+
+    /// The interpolations of a curve's keys (Three Kingdoms): a row that chooses one of its keys, then how the curve arrives at it and
+    /// leaves it. True when one was changed.
+    fn interpolation_rows(&mut self, ins: &mut dyn Inspector, c: &mut Curve, elem: usize, field: &str) -> bool {
+        let keys = c.sorted_keys();
+        if keys.len() < 2 || keys.iter().any(|k| k.interpolations().is_none()) {
+            return false;
+        }
+
+        let title = |word: &str| INTERPOLATIONS.iter().find(|(w, _)| *w == word).map_or(word, |(_, title)| *title).to_owned();
+        let ends = keys.iter().filter_map(|k| k.interpolations()).map(|(a, b)| [a.to_owned(), b.to_owned()]).collect::<Vec<_>>();
+        let straight = ends.iter().flatten().all(|w| w == "linear");
+        let mut choices = vec![if straight { "straight".to_owned() } else { "shaped by its keys".to_owned() }];
+        choices.extend(
+            keys.iter()
+                .zip(&ends)
+                .enumerate()
+                .map(|(i, (k, [a, b]))| format!("key {}, t {}: {}, {}", i + 1, format_number(k.t), title(a), title(b))),
+        );
+
+        let shown = self.shown_key.take_if(|(e, name, k)| *e == elem && name == c.name() && *k < ends.len()).map(|(_, _, k)| k);
+        let mut choice = shown.map_or(0, |k| k as i32 + 1);
+        ins.hint(
+            "How the curve runs between its keys: choose a key to set how the curve arrives at it and how it leaves it. The curve above is \
+             drawn straight from key to key whatever they say (how the game shapes the others is not decoded).",
+        );
+        ins.edit_choice(&format!("{field}.key"), "Interpolation", &mut choice, &choices);
+        let Some(key) = usize::try_from(choice - 1).ok().filter(|&k| k < ends.len()) else { return false };
+        self.shown_key = Some((elem, c.name().to_owned(), key));
+
+        let mut changed = false;
+        for (side, label, hint) in [
+            (0, "  arrives", "The curve between the key before and this one."),
+            (1, "  leaves", "The curve between this key and the next."),
+        ] {
+            // A word the game doesn't know is shown as it is.
+            let word = &ends[key][side];
+            let mut words = INTERPOLATIONS.map(|(w, _)| w).to_vec();
+            if !words.contains(&word.as_str()) {
+                words.push(word);
+            }
+
+            let mut i = words.iter().position(|w| w == word).map_or(-1, |i| i as i32);
+            ins.hint(hint);
+            let titles = words.iter().map(|w| title(w)).collect::<Vec<_>>();
+            if ins.edit_choice(&format!("{field}.key.{side}"), label, &mut i, &titles)
+                && let Some(new) = usize::try_from(i).ok().and_then(|i| words.get(i))
+                && *new != word.as_str()
+            {
+                c.set_interpolation(key, side, new);
+                changed = true;
+            }
+        }
+
+        changed
     }
 
     /// An element's attributes (the `<vfx>` root, render params, a reference) as typed rows, but `skip`.
