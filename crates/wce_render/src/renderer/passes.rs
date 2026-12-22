@@ -1008,6 +1008,7 @@ impl Renderer {
                         Frustum::from_view_projection(&light_vp[c]).without_near()
                     },
                     eye: cam.eye,
+                    distance: crate::draw_set::ortho_distance(&cam.projection(1.0)),
                     shadow: true,
 
                     // The levels of detail by the distance from the camera, as the surfaces they shade (a level coarser by the cascade's

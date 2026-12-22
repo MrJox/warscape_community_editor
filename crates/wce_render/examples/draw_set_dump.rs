@@ -150,6 +150,7 @@ fn main() {
         let view = View {
             frustum: Frustum::from_view_projection(&vp),
             eye,
+            distance: None,
             shadow: v == 2,
             lod_scale: if v == 3 { 0.5 } else { 1.0 },
             min_ratio: if v == 4 { 0.01 } else { 0.0 },

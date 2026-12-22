@@ -273,6 +273,7 @@ impl Renderer {
         DrawView {
             frustum: Frustum::from_view_projection(&self.camera.view_proj),
             eye: self.camera.eye,
+            distance: self.camera.distance,
             min_ratio: self.settings.min_pixels * self.camera.px_ratio,
             lod_scale: self.settings.lod_scale * lod_scale_factor,
             quality: self.lod_quality(),

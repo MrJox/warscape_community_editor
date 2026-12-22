@@ -3293,6 +3293,7 @@ impl Renderer {
             frustum: if open { frustum.without_near() } else { frustum },
             eye: self.terrain.lod_eye,
             px_ratio: self.camera.px_ratio,
+            distance: self.camera.distance,
             shadow_texel: texel,
             units: self.camera.units,
             origin_y: self.camera.origin.y,
@@ -3681,13 +3682,14 @@ pub(crate) struct TerrainRec {
     no_shadow: bool,
 }
 
-/// What a plan is made with (`plan_cpu`): the view, the LOD eye and the pixel's angle, the cascade's texel (0: the main view), the camera's
-/// units and render origin's height, material only.
+/// What a plan is made with (`plan_cpu`): the view, the LOD eye, the pixel's angle and an orthographic view's distance, the
+/// cascade's texel (0: the main view), the camera's units and render origin's height, material only.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlanParams {
     frustum: Frustum,
     eye: Float3,
     px_ratio: f32,
+    distance: Option<f32>,
     shadow_texel: f32,
     units: f32,
     origin_y: f32,
@@ -3718,7 +3720,7 @@ struct CpuBatch {
 /// batch for each patch at a stride with its placements' instance rows. Reads only its arguments: the views' plans are made on threads
 /// (`Renderer::terrain_view_jobs`).
 fn plan_cpu(recs: &[TerrainRec], precs: &[PlacedPatch], groups: &[Vec<u32>], shifts: &[[f32; 2]], p: &PlanParams) -> CpuPlan {
-    let PlanParams { frustum, eye, px_ratio, shadow_texel, units, origin_y, material_only } = *p;
+    let PlanParams { frustum, eye, px_ratio, distance, shadow_texel, units, origin_y, material_only } = *p;
     let mut out = CpuPlan::default();
     let mut at: IdMap<(usize, u32), u32> = IdMap::default();
     let mut items: Vec<(u32, [f32; 12])> = vec![];
@@ -3758,8 +3760,9 @@ fn plan_cpu(recs: &[TerrainRec], precs: &[PlacedPatch], groups: &[Vec<u32>], shi
                     let dist = (dx * dx + dy * dy + dz * dz).sqrt();
                     let d = dist / (LOD_STEPS * t.step);
                     // The main view's: no coarser than moves the ground by STRIDE_ERROR_PX on the screen (a coarse grid fills the little
-                    // hollows, and a marsh's ponds went under the ground).
-                    let tol = STRIDE_ERROR_PX * dist * px_ratio;
+                    // hollows, and a marsh's ponds went under the ground). An orthographic view's strides go by the eye's distance as well
+                    // (`d`): with one stride for the whole view the seams between a map context's tiles open.
+                    let tol = STRIDE_ERROR_PX * distance.unwrap_or(dist) * px_ratio;
                     // A shadow cascade's stride goes by its texel alone (`PlanParams::shadow_texel`): the longest whose cells are at most two
                     // texels (finer cells cast nothing more). By distance too, one tile's placements split into more batches: more draws
                     // than the triangles saved, the frame CPU-bound.
