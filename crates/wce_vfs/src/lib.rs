@@ -21,6 +21,7 @@ use rpfm_lib::files::pack::Pack as RpfmPack;
 use rpfm_lib::games::supported_games::SupportedGames;
 
 pub use wce_foundation::game::{GameFeatures, GameProfile, LaunchFacts, PackOrder, PackRef, VanillaPacks};
+pub use wce_foundation::mod_packs::{ModPack, ModSource};
 
 pub mod db;
 pub mod files;
@@ -61,8 +62,11 @@ pub struct Config {
     /// If the enabled mods are mounted.
     pub use_mods: bool,
 
-    /// The mods to mount, by file name in the data folder (first wins). `None`: the launcher's list if `use_mods`.
+    /// The mods to mount, by file name (first wins; found in [`GameProfile::mod_sources`]). `None`: the launcher's list if `use_mods`.
     pub mod_packs: Option<Vec<String>>,
+
+    /// The language of the game's texts, as in `local_<language>.pack`. `None`: the one the game shows ([`GameProfile::text_language`]).
+    pub language: Option<String>,
 
     /// Loose folders mounted above every pack, highest priority first.
     pub overlay_folders: Vec<PathBuf>,
@@ -71,7 +75,7 @@ pub struct Config {
 impl Config {
     /// The packs of a game in its folder, with its enabled mods and no overlay folders.
     pub fn new(game_dir: impl Into<PathBuf>, profile: GameProfile) -> Self {
-        Self { game_dir: game_dir.into(), profile, use_mods: true, mod_packs: None, overlay_folders: vec![] }
+        Self { game_dir: game_dir.into(), profile, use_mods: true, mod_packs: None, language: None, overlay_folders: vec![] }
     }
 }
 
@@ -162,10 +166,13 @@ impl Vfs {
             vfs.add(Pack { name, path: folder.clone(), is_mod: false, loose: true }, Source::Folder, paths, vec![]);
         }
 
-        let order = match &config.mod_packs {
-            Some(mods) => config.profile.pack_order_with(&config.game_dir, mods),
-            None => config.profile.pack_order(&config.game_dir, config.use_mods),
+        let mods = match &config.mod_packs {
+            Some(mods) => mods.clone(),
+            None if config.use_mods => config.profile.launcher_mods(&config.game_dir),
+            None => vec![],
         };
+        let language = config.language.clone().unwrap_or_else(|| config.profile.text_language(&config.game_dir));
+        let order = config.profile.pack_order_in(&config.game_dir, &mods, &language);
         vfs.missing_mods = order.missing_mods;
         for pack_ref in order.packs {
             let pack = RpfmPack::read_and_merge(std::slice::from_ref(&pack_ref.path), game, true, false, false)
@@ -255,7 +262,7 @@ impl Vfs {
         &self.packs
     }
 
-    /// Enabled mods that are not in the data folder.
+    /// Enabled mods that are in none of the folders with mod packs.
     pub fn missing_mods(&self) -> &[String] {
         &self.missing_mods
     }

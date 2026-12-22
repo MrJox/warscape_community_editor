@@ -24,7 +24,7 @@ use wce_render::renderer::Renderer;
 use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_scene::render_scene::{DocumentId, EnvironmentSlot, RenderScene};
-use wce_vfs::{Config, GameProfile, Vfs, normalize};
+use wce_vfs::{Config, GameProfile, ModPack, ModSource, Vfs, normalize};
 
 use crate::panels::PanelState as PanelData;
 use crate::perf::PerfStats;
@@ -201,11 +201,14 @@ pub struct Editor {
     pub(crate) test_keys: Vec<(i32, i32)>,
     first_run_game: String,
     first_run_message: String,
-    mod_checks: Vec<(bool, String)>,
+    mod_checks: Vec<(bool, ModPack)>,
 
-    /// The check list's name filter, and the chosen packs it left out because they are no longer in the data folder.
+    /// The packs' order of priority (the saved choice, or the launcher's list), the first wins; packs ticked since come after them.
+    mod_order: Vec<String>,
+
+    /// The check list's name filter, and what it says of packs it left out because they are found nowhere.
     mod_filter: String,
-    mod_removed: Vec<String>,
+    mod_note: String,
 
     /// The game that was mounted before a switch to one that is not set up: the first-run dialog offers to go back to it.
     game_before: Option<&'static GameProfile>,
@@ -335,7 +338,8 @@ impl Editor {
             first_run_message: String::new(),
             mod_checks: vec![],
             mod_filter: String::new(),
-            mod_removed: vec![],
+            mod_order: vec![],
+            mod_note: String::new(),
             fixes: Default::default(),
             game_before: None,
             mod_checks_for: String::new(),
@@ -879,7 +883,7 @@ impl Editor {
         cfg
     }
 
-    /// The mod packs the user chose (the current game's `mod_packs` in the settings: file names in the data folder).
+    /// The mod packs the user chose (the current game's `mod_packs` in the settings: file names, the first wins).
     pub fn selected_mod_packs(&self) -> Vec<String> {
         self.settings.mod_packs()
     }
@@ -895,16 +899,16 @@ impl Editor {
         self.remount_vfs()
     }
 
-    /// The mod packs found in the game's data folder.
-    pub fn available_mod_packs(&self) -> Vec<String> {
+    /// The chosen mod packs that are on disk, in their order: what a launch gives the game.
+    pub fn found_mod_packs(&self) -> Vec<ModPack> {
         let Some(dir) = self.settings.game_dir() else { return vec![] };
-        self.game().available_mod_packs(&dir)
+        self.game().find_mods(&dir, &self.selected_mod_packs()).0
     }
 
     /// The check list of mod packs (first run and the toolbar's game list > Mod packs...).
     fn mod_pack_checks(&mut self, game: &str) {
         let (profile, chosen) = (self.game(), self.selected_mod_packs());
-        self.mod_pack_checks_at(game, profile, &chosen, gui::cursor_pos_x());
+        self.mod_pack_checks_at(game, profile, &chosen, gui::cursor_pos_x(), 560.0);
     }
 
     /// Builds the check list again from the settings the next time it is drawn.
@@ -918,64 +922,102 @@ impl Editor {
         (self.mod_checks_for == format!("{}|{game}", profile.key)).then(|| self.checked_mod_packs())
     }
 
-    /// The check list at a cursor x: the packs of `profile`'s data folder in the game folder `game`, `chosen` ticked (the Settings window
-    /// passes the game it shows, which needn't be the current one).
-    pub(crate) fn mod_pack_checks_at(&mut self, game: &str, profile: &GameProfile, chosen: &[String], x: f32) {
+    /// The check list at a cursor x, `width` wide: the mod packs of `profile` for the game folder `game`, `chosen` ticked (the Settings
+    /// window passes the game it shows, which needn't be the current one).
+    pub(crate) fn mod_pack_checks_at(&mut self, game: &str, profile: &GameProfile, chosen: &[String], x: f32, width: f32) {
         // The list is that game's: another game's choice is not carried over (it would be saved as this one's).
         let key = format!("{}|{game}", profile.key);
+        let dir = Path::new(game);
         if self.mod_checks_for != key {
             self.mod_checks_for = key;
             self.mod_filter.clear();
-            self.mod_removed.clear();
-            let mut names = profile.available_mod_packs(Path::new(game));
+            self.mod_checks = profile.available_mod_packs(dir).into_iter().map(|p| (false, p)).collect();
 
-            // A chosen pack that is no longer in the data folder leaves the list (and the settings, when they are saved); with no data
-            // folder there (a wrong game folder) the choice is kept as it is.
-            let data_found = Path::new(game).join(profile.data_dir).is_dir();
-            for c in chosen {
-                if !names.iter().any(|n| n.eq_ignore_ascii_case(c)) {
-                    if data_found {
-                        self.mod_removed.push(c.clone());
-                    } else {
-                        names.push(c.clone());
-                    }
+            // A chosen pack that is no longer on disk leaves the list (and the settings, when they are saved); with no data folder there (a
+            // wrong game folder) the choice is kept as it is.
+            let data = dir.join(profile.data_dir);
+            let mut missing = self.tick_mods(profile, dir, chosen);
+            if !data.is_dir() {
+                for name in std::mem::take(&mut missing) {
+                    self.mod_checks.push((true, ModPack::new(&name, ModSource::Data(data.clone()))));
                 }
             }
 
-            self.mod_checks = names.into_iter().map(|n| (chosen.iter().any(|c| c.eq_ignore_ascii_case(&n)), n)).collect();
+            self.mod_note = if missing.is_empty() { String::new() } else { format!("No longer found, removed: {}", missing.join(", ")) };
         }
 
         gui::set_cursor_pos_x(x);
-        if !self.mod_removed.is_empty() {
-            gui::push_text_wrap_pos(x + 560.0);
-            gui::text_disabled(&format!("No longer in the data folder, removed: {}", self.mod_removed.join(", ")));
+        if !self.mod_note.is_empty() {
+            gui::push_text_wrap_pos(x + width);
+            gui::text_disabled(&self.mod_note);
             gui::pop_text_wrap_pos();
             gui::set_cursor_pos_x(x);
         }
 
         if self.mod_checks.is_empty() {
-            gui::text_disabled("No mod packs found in the game's data folder.");
+            gui::text_disabled("No mod packs found in the game's data folder or the Steam Workshop's.");
             return;
         }
 
-        gui::set_next_item_width(560.0);
+        let launchers = format!("{}  Use the launcher's list", icons::PACKAGE_CHECK);
+        gui::set_next_item_width(width - gui::button_width(&launchers) - gui::item_spacing().x);
         gui::input_text("##modfilter", Some("Search packs"), &mut self.mod_filter, 256, 0);
+        gui::same_line();
+        if gui::button(&launchers) {
+            let listed = profile.launcher_mods(dir);
+            self.mod_note = if listed.is_empty() {
+                format!("The launcher's list names no mod ({}).", dir.join(profile.used_mods_file).display())
+            } else {
+                let missing = self.tick_mods(profile, dir, &listed);
+                if missing.is_empty() { String::new() } else { format!("On the launcher's list, but not found: {}", missing.join(", ")) }
+            };
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Ticks the mods enabled in the game's launcher, in its order, and no others.");
+        }
+
         let filter = self.mod_filter.to_lowercase();
         let ticked = self.mod_checks.iter().filter(|(on, _)| *on).count();
         gui::set_cursor_pos_x(x);
-        if gui::begin_child("##modlist", gui::v2(560.0, 180.0), 1, 0) {
-            for (on, name) in self.mod_checks.iter_mut().filter(|(_, n)| filter.is_empty() || n.to_lowercase().contains(&filter)) {
-                gui::checkbox(name, on);
+        if gui::begin_child("##modlist", gui::v2(width, 180.0), 1, 0) {
+            for (on, pack) in self.mod_checks.iter_mut().filter(|(_, p)| filter.is_empty() || p.name.to_lowercase().contains(&filter)) {
+                gui::checkbox(&pack.name, on);
+                let source = match &pack.source {
+                    ModSource::Data(_) if pack.always_loaded => "the game loads it, ticked or not".to_owned(),
+                    ModSource::Data(_) => continue,
+                    ModSource::Workshop(item, _) => format!("Workshop {item}"),
+                    ModSource::Folder(dir) => dir.display().to_string(),
+                };
+                gui::same_line();
+                gui::text_disabled(&source);
             }
         }
 
         gui::end_child();
         gui::set_cursor_pos_x(x);
-        gui::text_disabled(&format!("{ticked} of {} ticked", self.mod_checks.len()));
+        let workshop = self.mod_checks.iter().filter(|(_, p)| matches!(p.source, ModSource::Workshop(..))).count();
+        let found = self.mod_checks.len();
+        let from = if workshop > 0 { format!("; {workshop} of the {found} are from the Workshop") } else { String::new() };
+        gui::text_disabled(&format!("{ticked} of {found} ticked{from}"));
+    }
+
+    /// Ticks the packs `names` in the check list and no others, puts them first in their order (the first wins) and returns those found
+    /// nowhere.
+    fn tick_mods(&mut self, profile: &GameProfile, game: &Path, names: &[String]) -> Vec<String> {
+        // Looked up again: one may be a pack the list leaves out (another language's).
+        let (found, missing) = profile.find_mods(game, names);
+        self.mod_order = names.to_vec();
+        let mut rest = std::mem::take(&mut self.mod_checks).into_iter().map(|(_, p)| p).collect::<Vec<_>>();
+        rest.retain(|p| !found.iter().any(|f| f.name.eq_ignore_ascii_case(&p.name)));
+        rest.sort_by_key(|p| p.name.to_ascii_lowercase());
+        self.mod_checks = found.into_iter().map(|p| (true, p)).chain(rest.into_iter().map(|p| (false, p))).collect();
+        missing
     }
 
     fn checked_mod_packs(&self) -> Vec<String> {
-        self.mod_checks.iter().filter(|(on, _)| *on).map(|(_, n)| n.clone()).collect()
+        let ticked = self.mod_checks.iter().filter(|(on, _)| *on).map(|(_, p)| p.name.clone()).collect();
+        in_mod_order(&self.mod_order, ticked)
     }
 
     fn draw_mods_popup(&mut self) {
@@ -987,7 +1029,7 @@ impl Editor {
 
         if gui::begin_popup_modal("Mod packs", None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
             gui::text_wrapped(
-                "The editor reads the game's own (release) packs and, on top of them, only the mod packs ticked here. Your own loose skin folder is always read before all of them.",
+                "The editor reads the game's own (release) packs and, on top of them, only the mod packs ticked here, from the game's data folder and the Steam Workshop. Your own loose skin folder is always read before all of them.",
             );
             let game = self.settings.game_dir().map(|d| d.display().to_string()).unwrap_or_default();
             self.mod_pack_checks(&game);
@@ -3052,6 +3094,19 @@ impl Editor {
     }
 }
 
+/// The ticked mod packs (by name) in their order of priority: those of `order` in that order, then the others; all by name when `order`
+/// itself is by name, as a choice made in the list alone is (mods are named, `!...`, for that order).
+fn in_mod_order(order: &[String], mut ticked: Vec<String>) -> Vec<String> {
+    let place = |name: &String| order.iter().position(|o| o.eq_ignore_ascii_case(name)).unwrap_or(order.len());
+    ticked.sort_by_key(|name| name.to_ascii_lowercase());
+    let kept = ticked.iter().map(place).filter(|p| *p < order.len()).collect::<Vec<_>>();
+    if !kept.is_sorted() {
+        ticked.sort_by_key(place);
+    }
+
+    ticked
+}
+
 /// `text` as it fits in `width` pixels of the current font: whole, else its longest start that fits with "..." after it (nothing when not
 /// even that does).
 fn fit_text(text: &str, width: f32) -> String {
@@ -3069,4 +3124,32 @@ fn fit_text(text: &str, width: f32) -> String {
     }
 
     if lo == 0 { String::new() } else { format!("{}...", &text[..ends[lo - 1]]) }
+}
+
+#[cfg(test)]
+mod mod_order_tests {
+    use super::in_mod_order;
+
+    fn names(v: &[&str]) -> Vec<String> {
+        v.iter().map(|n| (*n).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_choice_by_name_stays_by_name() {
+        assert_eq!(in_mod_order(&[], names(&["b.pack", "!a.pack"])), names(&["!a.pack", "b.pack"]));
+        assert_eq!(
+            in_mod_order(&names(&["a.pack", "C.pack"]), names(&["C.pack", "a.pack", "b.pack"])),
+            names(&["a.pack", "b.pack", "C.pack"])
+        );
+    }
+
+    #[test]
+    fn the_launchers_order_is_kept_and_new_packs_come_after() {
+        let order = names(&["z.pack", "m.pack", "c.pack"]);
+        assert_eq!(
+            in_mod_order(&order, names(&["a.pack", "c.pack", "m.pack", "z.pack"])),
+            names(&["z.pack", "m.pack", "c.pack", "a.pack"])
+        );
+        assert_eq!(in_mod_order(&order, names(&["c.pack", "z.pack"])), names(&["z.pack", "c.pack"]));
+    }
 }

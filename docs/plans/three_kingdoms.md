@@ -19,7 +19,8 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 
 | Area | On Three Kingdoms |
 |---|---|
-| Packs, loose folders, preferences | read |
+| Packs, loose folders, preferences | read; the texts in the game's language |
+| Mods | the data folder's and the Steam Workshop's, as for every game ([vfs.md](../vfs.md), "Where the mods are") |
 | Drawing (models, terrain, sky, light) | not yet |
 | Unit tool | hidden |
 | Terrain and Prefab tools | hidden |
@@ -32,8 +33,9 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 
 ## What differs from Attila
 
-- Packs: PFH5; the manifest lists them all but the other languages'. The game's files name others with both separators in a row
-  (`RigidModels\buildings\/3k_...`; the paths of the packs never do): `wce_vfs::normalize` makes a run of them one `/`.
+- Packs: PFH5; the manifest leaves out the 12 other languages' (`local_*.pack`, all of them installed). The game's files name others
+  with both separators in a row (`RigidModels\buildings\/3k_...`; the paths of the packs never do): `wce_vfs::normalize` makes a run of
+  them one `/`.
 - Assembly Kit: BOB and TWeak (Terry), no TEd, and no sources of the battle tiles: tiles come from the packs and go into mod packs, as
   Rome 2's.
 - Battle maps: `tile_map.index` version 11 (three layers of cells), `tile_list.bin` (FASTBIN0), `battle_locations_map.bin` in place of

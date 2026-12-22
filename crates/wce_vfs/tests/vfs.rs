@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use wce_vfs::{Config, GameProfile, Vfs, normalize};
+use wce_vfs::{Config, GameProfile, ModPack, ModSource, Vfs, normalize};
 
 /// A game folder with the given files under it, each with some content.
 fn game_folder(files: &[(&str, &str)]) -> tempfile::TempDir {
@@ -103,7 +103,118 @@ fn patch_packs_come_before_the_release_packs() {
     let order = GameProfile::ROME_2.pack_order_with(game.path(), &["my_mod.pack".to_owned()]);
     let names = order.packs.iter().map(|pack| pack.name.as_str()).collect::<Vec<_>>();
     assert_eq!(names, ["my_mod.pack", "data_rome2.pack", "tiles_rome2.pack", "data.pack", "tiles.pack"]);
-    assert_eq!(GameProfile::ROME_2.available_mod_packs(game.path()), ["my_mod.pack"]);
+    assert_eq!(GameProfile::ROME_2.data_mod_packs(game.path()), ["my_mod.pack"]);
+}
+
+/// The file names of mod packs.
+fn names(packs: &[ModPack]) -> Vec<&str> {
+    packs.iter().map(|p| p.name.as_str()).collect()
+}
+
+#[test]
+fn mods_are_found_in_the_workshop_and_the_launchers_folders() {
+    // Every game's, by its app id; the other game's items are not its mods.
+    for profile in GameProfile::ALL {
+        let item = |id: u32| format!("steamapps/workshop/content/{}/{id}", profile.steam_app_id);
+        let (one, two, both) = (format!("{}/one.pack", item(111)), format!("{}/Two.pack", item(9)), format!("{}/both.pack", item(9)));
+        let library = game_folder(&[
+            ("steamapps/common/Game/data/manifest.txt", ""),
+            ("steamapps/common/Game/data/both.pack", "data"),
+            ("steamapps/common/Game/data/mine.pack", ""),
+            ("steamapps/common/Game/tools/out/tool.pack", ""),
+            ("steamapps/workshop/content/1/5/other_game.pack", ""),
+            (one.as_str(), ""),
+            (two.as_str(), ""),
+            (both.as_str(), "workshop"),
+        ]);
+        let game = library.path().join("steamapps/common/Game");
+        let workshop = |id: u64| ModSource::Workshop(id, library.path().join(item(id as u32)));
+        let available = profile.available_mod_packs(&game);
+        assert_eq!(names(&available), ["both.pack", "mine.pack", "one.pack", "Two.pack"]);
+        assert_eq!(profile.data_mod_packs(&game), ["both.pack", "mine.pack"]);
+        assert_eq!(available[0].source, ModSource::Data(game.join("data")), "the data folder's pack wins");
+        assert_eq!((available[2].source.dir(), &available[3].source), (workshop(111).dir(), &workshop(9)));
+
+        // The launcher's list: its folders (absolute or below the game's, with or without a slash at the end) once each, its order.
+        let used = format!(
+            "add_working_directory \"{}\";\r\nadd_working_directory \"tools/out/\";\r\nadd_working_directory \"{}/\";\r\n\
+             add_working_directory \"nowhere\";\r\nmod \"Two.pack\";\r\nmod \"tool.pack\";\r\nmod \"gone.pack\";\r\nmod \"both.pack\";\r\n",
+            library.path().join(item(9)).display().to_string().replace('\\', "/"),
+            library.path().join(item(9)).display()
+        );
+        fs::write(game.join(profile.used_mods_file), used).unwrap();
+        let sources = profile.mod_sources(&game);
+        assert_eq!(sources, [ModSource::Data(game.join("data")), workshop(9), ModSource::Folder(game.join("tools/out/")), workshop(111)]);
+        assert_eq!(profile.launcher_mods(&game), ["Two.pack", "tool.pack", "gone.pack", "both.pack"]);
+
+        let order = profile.pack_order(&game, true);
+        assert_eq!(order.packs.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Two.pack", "tool.pack", "both.pack"]);
+        assert_eq!(order.missing_mods, ["gone.pack"]);
+        assert_eq!(fs::read(&order.packs[2].path).unwrap(), b"data");
+    }
+}
+
+#[test]
+fn the_games_own_packs_are_no_mods_whatever_the_manifest_says() {
+    let kinds =
+        [("boot", 0), ("local_fr", 1), ("patch", 2), ("mod", 3), ("movie", 4)].map(|(n, k)| (format!("data/{n}.pack"), pack_header(k)));
+    let mut files = kinds.iter().map(|(p, h)| (p.as_str(), h.as_str())).collect::<Vec<_>>();
+    files.push(("data/manifest.txt", "data.pack\t1\r\n"));
+    let game = game_folder(&files);
+    for profile in GameProfile::ALL {
+        assert_eq!(profile.data_mod_packs(game.path()), ["mod.pack", "movie.pack"], "{}", profile.key);
+        assert_eq!(profile.available_mod_packs(game.path()).iter().map(|p| p.always_loaded).collect::<Vec<_>>(), [false, true]);
+    }
+
+    // Nor is a Workshop pack of such a pack's name: the game takes the one in its data folder.
+    let library = game_folder(&[
+        ("steamapps/common/Game/data/local_fr.pack", pack_header(1).as_str()),
+        ("steamapps/workshop/content/779340/5/local_fr.pack", pack_header(3).as_str()),
+    ]);
+    assert_eq!(GameProfile::THREE_KINGDOMS.available_mod_packs(&library.path().join("steamapps/common/Game")), []);
+
+    // Chosen by name, such a pack is still read.
+    let chosen = GameProfile::THREE_KINGDOMS.pack_order_with(game.path(), &["local_fr.pack".to_owned()]);
+    assert_eq!(chosen.packs.iter().map(|p| (p.name.as_str(), p.is_mod)).collect::<Vec<_>>(), [("local_fr.pack", true)]);
+}
+
+#[test]
+fn the_chosen_languages_pack_comes_before_the_english_one() {
+    let release = pack_header(1);
+    let game = game_folder(&[
+        ("data/manifest.txt", "data.pack\t1\r\nlocal_en.pack\t2\r\nmaps.pack\t3\r\n"),
+        ("data/data.pack", &release),
+        ("data/local_en.pack", &release),
+        ("data/local_fr.pack", &release),
+        ("data/maps.pack", &release),
+    ]);
+    let order = |language: &str| {
+        let order = GameProfile::THREE_KINGDOMS.pack_order_in(game.path(), &[], language);
+        order.packs.into_iter().map(|p| p.name).collect::<Vec<_>>()
+    };
+    assert_eq!(order("fr"), ["data.pack", "local_fr.pack", "local_en.pack", "maps.pack"]);
+    assert_eq!(order("en"), ["data.pack", "local_en.pack", "maps.pack"]);
+    assert_eq!(order("pl"), order("en"), "a language that is not installed");
+
+    // A manifest that lists the language keeps its order.
+    fs::write(game.path().join("data/manifest.txt"), "local_en.pack\t2\r\ndata.pack\t1\r\nlocal_fr.pack\t3\r\n").unwrap();
+    assert_eq!(order("fr"), ["local_en.pack", "data.pack", "local_fr.pack"]);
+}
+
+#[test]
+fn a_workshop_pack_is_not_written() {
+    use wce_vfs::mod_pack;
+    let library = game_folder(&[("steamapps/workshop/content/779340/77/theirs.pack", "as downloaded")]);
+    let pack = library.path().join("steamapps/workshop/content/779340/77/theirs.pack");
+    let files = [("script/a.lua".to_owned(), b"--".to_vec())];
+    for profile in GameProfile::ALL {
+        let into = mod_pack::write_files(profile, &pack, &[], &files).unwrap_err();
+        assert!(into.contains("Workshop item 77") && into.contains("copy it to the data folder first"), "{into}");
+        assert!(mod_pack::write_new(profile, &pack, &files).is_err());
+        assert!(mod_pack::write_pack(&pack, profile.key, files.to_vec(), vec![]).is_err());
+    }
+
+    assert_eq!(fs::read(&pack).unwrap(), b"as downloaded");
 }
 
 #[test]

@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::mod_packs::read_lines;
+
 /// The facts about a game the editor needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameProfile {
@@ -28,7 +30,8 @@ pub struct GameProfile {
     /// what Launch in game starts (with the folder as its working directory; docs/re/game_command_line.md).
     pub exe: &'static str,
 
-    /// File of the launcher listing the enabled mods, under the game's folder: `mod "<name>.pack";` lines, first listed wins.
+    /// File of the launcher listing the enabled mods, under the game's folder: `mod "<name>.pack";` lines, first listed wins, after
+    /// an `add_working_directory "<folder>";` line for each mod outside the data folder (a Workshop item's folder).
     pub used_mods_file: &'static str,
 
     /// Which packs are the game's own.
@@ -63,7 +66,8 @@ pub struct GameProfile {
 /// How the game's own packs are found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VanillaPacks {
-    /// The packs of a manifest under the data folder (`<pack>\t<...>` lines), after DLC packs it doesn't list.
+    /// The packs of a manifest under the data folder (`<pack>\t<...>` lines), after DLC packs it doesn't list. The pack of the player's
+    /// language goes before the English one when the manifest doesn't list it (Three Kingdoms' lists English only).
     Manifest { file: &'static str, extra: &'static [&'static str] },
 
     /// A fixed list (the game's manifest is wrong).
@@ -485,6 +489,25 @@ impl GameProfile {
         (!has_exe).then(|| format!("{} is not {}'s folder (no {})", dir.display(), self.display_name, self.exe))
     }
 
+    /// The player's preferences of the game. On Linux the game runs under Proton: its `%APPDATA%` is in the prefix of the game's app (the
+    /// default Steam library), unless `$APPDATA` points elsewhere.
+    pub fn preferences_file(&self) -> Option<PathBuf> {
+        let appdata = std::env::var("APPDATA").ok();
+        let roaming = if cfg!(windows) {
+            PathBuf::from(appdata?)
+        } else {
+            match appdata {
+                Some(appdata) => PathBuf::from(appdata),
+                None => PathBuf::from(std::env::var("HOME").ok()?).join(format!(
+                    ".local/share/Steam/steamapps/compatdata/{}/pfx/drive_c/users/steamuser/AppData/Roaming",
+                    self.steam_app_id
+                )),
+            }
+        };
+
+        Some(roaming.join("The Creative Assembly").join(self.appdata_folder).join("scripts").join("preferences.script.txt"))
+    }
+
     /// The game of `$WCE_GAME_KEY` (a key, like `rome_2`), else Attila: the examples and gates use it to choose the game.
     pub fn from_env() -> &'static GameProfile {
         std::env::var("WCE_GAME_KEY").ok().and_then(|key| Self::by_key(key.trim())).unwrap_or(&Self::ATTILA)
@@ -498,11 +521,7 @@ impl GameProfile {
     /// * `game_dir` - Folder of the game.
     /// * `use_mods` - If the enabled mods are included.
     pub fn pack_order(&self, game_dir: &Path, use_mods: bool) -> PackOrder {
-        let mods: Vec<String> = if use_mods {
-            read_lines(&game_dir.join(self.used_mods_file)).iter().filter_map(|l| used_mod(l).map(str::to_owned)).collect()
-        } else {
-            vec![]
-        };
+        let mods = if use_mods { self.launcher_mods(game_dir) } else { vec![] };
         self.pack_order_with(game_dir, &mods)
     }
 
@@ -511,56 +530,50 @@ impl GameProfile {
         self.pack_order_with(game_dir, &[]).packs.into_iter().map(|p| p.name).collect()
     }
 
-    /// The `.pack` files of the data folder that are not part of the release: the mods one can choose from, by file name.
-    pub fn available_mod_packs(&self, game_dir: &Path) -> Vec<String> {
-        let release = self.release_pack_names(game_dir);
-        let mut v: Vec<String> = std::fs::read_dir(game_dir.join(self.data_dir))
-            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-            .unwrap_or_default();
-        v.retain(|n| n.to_ascii_lowercase().ends_with(".pack") && !release.iter().any(|r| r.eq_ignore_ascii_case(n)));
-        v.sort_by_key(|n| n.to_ascii_lowercase());
-        v
-    }
-
-    /// Like `pack_order`, with the mods named by the caller (first listed wins) instead of the launcher's list. The vanilla packs follow
+    /// Like `pack_order`, with the mods named by the caller (first listed wins; each is taken from the first of [`Self::mod_sources`] that
+    /// has it) instead of the launcher's list. The vanilla packs follow
     /// the mods: the patch packs first (their header says so: they replace files of the release), then the rest; each group in the
     /// order of the manifest (after the DLC packs it doesn't list) or of the profile's list. Repeated packs (ignoring case) keep their
     /// first place.
     ///
     /// The engine's exact order between mods and between vanilla packs of one kind is not verified.
     pub fn pack_order_with(&self, game_dir: &Path, mods: &[String]) -> PackOrder {
-        let data = game_dir.join(self.data_dir);
-        let mut order = PackOrder::default();
-        let add = |name: &str, is_mod: bool, order: &mut PackOrder| {
-            let path = data.join(name);
-            if !path.exists() {
-                if is_mod {
-                    order.missing_mods.push(name.to_owned());
-                }
-                return;
-            }
+        self.pack_order_in(game_dir, mods, &self.text_language(game_dir))
+    }
 
-            if !order.packs.iter().any(|pack| pack.name.eq_ignore_ascii_case(name)) {
-                order.packs.push(PackRef { name: name.to_owned(), path, is_mod });
+    /// [`Self::pack_order_with`] in a given text language (see [`Self::text_language`]).
+    pub fn pack_order_in(&self, game_dir: &Path, mods: &[String], language: &str) -> PackOrder {
+        let data = game_dir.join(self.data_dir);
+        let (mods, missing_mods) = self.find_mods(game_dir, mods);
+        let packs = mods.into_iter().map(|m| PackRef { name: m.name, path: m.path, is_mod: true }).collect();
+        let mut order = PackOrder { packs, missing_mods };
+        let add = |name: &str, order: &mut PackOrder| {
+            let path = data.join(name);
+            if path.exists() && !order.packs.iter().any(|pack| pack.name.eq_ignore_ascii_case(name)) {
+                order.packs.push(PackRef { name: name.to_owned(), path, is_mod: false });
             }
         };
-
-        for name in mods {
-            add(name, true, &mut order);
-        }
 
         let mods_end = order.packs.len();
         match &self.vanilla {
             VanillaPacks::Manifest { file, extra } => {
                 for name in *extra {
-                    add(name, false, &mut order);
+                    add(name, &mut order);
                 }
 
-                for line in read_lines(&data.join(file)) {
-                    let name = line.split('\t').next().unwrap_or_default();
-                    if name.len() > 5 && name.to_ascii_lowercase().ends_with(".pack") && !name.contains('/') {
-                        add(name, false, &mut order);
+                let lines = read_lines(&data.join(file));
+                let listed = lines
+                    .iter()
+                    .map(|line| line.split('\t').next().unwrap_or_default())
+                    .filter(|name| name.len() > 5 && name.to_ascii_lowercase().ends_with(".pack") && !name.contains('/'))
+                    .collect::<Vec<_>>();
+                let own = format!("local_{language}.pack");
+                for name in &listed {
+                    if name.eq_ignore_ascii_case("local_en.pack") && !listed.iter().any(|n| n.eq_ignore_ascii_case(&own)) {
+                        add(&own, &mut order);
                     }
+
+                    add(name, &mut order);
                 }
             }
 
@@ -571,7 +584,7 @@ impl GameProfile {
                 let mut names = names.to_vec();
                 names.sort_by_key(|n| n.to_ascii_lowercase());
                 for name in names {
-                    add(name, false, &mut order);
+                    add(name, &mut order);
                 }
             }
         }
@@ -583,28 +596,10 @@ impl GameProfile {
 }
 
 /// The type of a pack from its header (the low bits of the u32 after the `PFHx` magic), if the file starts like a pack.
-fn pack_type(path: &Path) -> Option<u32> {
+pub fn pack_type(path: &Path) -> Option<u32> {
     use std::io::Read;
 
     let mut header = [0u8; 8];
     std::fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
     header.starts_with(b"PFH").then(|| u32::from_le_bytes([header[4], header[5], header[6], header[7]]) & 0xF)
-}
-
-/// Lines of a text file, or none if it can't be read.
-fn read_lines(path: &Path) -> Vec<String> {
-    std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).lines().map(|line| line.to_owned()).collect()).unwrap_or_default()
-}
-
-/// The pack of a `mod "<name>";` line of the launcher, if the line is one.
-fn used_mod(line: &str) -> Option<&str> {
-    let rest = line.trim_start().strip_prefix("mod")?;
-    let rest = rest.trim_start();
-    if rest.len() == line.trim_start().len() - 3 {
-        return None;
-    }
-
-    let rest = rest.strip_prefix('"')?;
-    let (name, rest) = rest.split_once('"')?;
-    (!name.is_empty() && rest.trim_start().starts_with(';')).then_some(name)
 }
