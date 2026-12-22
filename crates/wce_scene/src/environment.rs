@@ -5,7 +5,6 @@
 
 use std::collections::BTreeMap;
 use std::f32::consts::PI;
-use std::path::PathBuf;
 
 use wce_formats::c_num::strtod;
 use wce_formats::env_value::{EnvValue, ValueKind, parse_value};
@@ -586,23 +585,6 @@ impl GraphicsOptions {
     }
 }
 
-/// The game's preferences file. On Linux the game runs under Proton: its `%APPDATA%` is in the prefix of the game's app (the default
-/// Steam library), unless `$APPDATA` points elsewhere.
-fn preferences_path(game: &GameProfile) -> Option<PathBuf> {
-    let appdata = std::env::var("APPDATA").ok();
-    let roaming = if cfg!(windows) {
-        PathBuf::from(appdata?)
-    } else {
-        match appdata {
-            Some(appdata) => PathBuf::from(appdata),
-            None => PathBuf::from(std::env::var("HOME").ok()?)
-                .join(format!(".local/share/Steam/steamapps/compatdata/{}/pfx/drive_c/users/steamuser/AppData/Roaming", game.steam_app_id)),
-        }
-    };
-
-    Some(roaming.join("The Creative Assembly").join(game.appdata_folder).join("scripts").join("preferences.script.txt"))
-}
-
 /// Reads the graphics options from a preferences text (`key value;` lines).
 pub fn parse_graphics_options(text: &str) -> GraphicsOptions {
     GraphicsOptions::from_values(wce_foundation::graphics::parse_preferences(text))
@@ -610,7 +592,7 @@ pub fn parse_graphics_options(text: &str) -> GraphicsOptions {
 
 /// The `gfx_*` values of the player's preferences file in a game; none when it can't be read.
 pub fn read_game_graphics_values(game: &GameProfile) -> BTreeMap<String, String> {
-    preferences_path(game)
+    game.preferences_file()
         .and_then(|path| std::fs::read(path).ok())
         .map(|bytes| wce_foundation::graphics::parse_preferences(&String::from_utf8_lossy(&bytes)))
         .unwrap_or_default()
@@ -629,11 +611,6 @@ pub fn graphics_options(game: &GameProfile, settings: &wce_foundation::settings:
     }
 
     GraphicsOptions::from_values(values)
-}
-
-/// Where the game's preferences file is (for the Settings window).
-pub fn preferences_file(game: &GameProfile) -> Option<PathBuf> {
-    preferences_path(game)
 }
 
 /// The output gamma and brightness of the graphics options in a game.

@@ -24,7 +24,7 @@ fn main() {
     let vfs = Vfs::mount(&Config::new(game_dir, GameProfile::from_env().clone())).unwrap();
     println!("mounted {} packs, {} files in {:.1} s", vfs.packs().len(), vfs.files().len(), started.elapsed().as_secs_f32());
     for mod_name in vfs.missing_mods() {
-        println!("  MISSING mod {mod_name} (in used_mods.txt, not in data/)");
+        println!("  MISSING mod {mod_name} (in used_mods.txt, in none of the folders with mods)");
     }
 
     for pack in vfs.packs() {

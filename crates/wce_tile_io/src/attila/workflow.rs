@@ -53,7 +53,7 @@ impl Game {
     pub fn load(profile: &GameProfile, dir: &Path) -> Result<Self, String> {
         let mut config = Config::new(dir, profile.clone());
         config.use_mods = false;
-        config.mod_packs = Some(profile.available_mod_packs(dir));
+        config.mod_packs = Some(profile.data_mod_packs(dir));
         let files = Arc::new(Vfs::mount(&config).map_err(|e| e.to_string())?);
         Self::from_vfs(files, &[dir.join("assembly_kit").join("raw_data")])
     }

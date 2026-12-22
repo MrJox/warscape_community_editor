@@ -22,6 +22,10 @@ instance is refused ("Another instance of %s is running").
 | `import_all_mods`, `exclude_pack_file <pack>`, `set_pack_file_precedence <a> <b>`, `load_pack_files <true\|false>`, `show_paths`, `audit_vfs` | the VFS's pack list and search paths | no |
 | `quit` | quits | no |
 
+**A mod outside `data\`** (Three Kingdoms' `used_mods.txt` as its launcher writes it): one `add_working_directory
+"<library>/steamapps/workshop/content/<app id>/<item>";` per Workshop mod, with forward slashes, all before the `mod "<file name>";`
+lines. Launch in game writes the same for the chosen mods found outside the data folder. Not tried with `game_startup_mode battle` yet.
+
 Tweaks are set the same way (`<name> <value>;`): `show_frontend_movies false;` was accepted (the battle started; movies are not
 played in battle mode anyway), `gfx_fullscreen` (an "environment variable" kept in `scripts/preferences.script.txt` as
 `gfx_fullscreen false;`, bool words), `win_on_quit_battle`. The launches did not rewrite `preferences.script.txt`.
@@ -40,7 +44,8 @@ played in battle mode anyway), `gfx_fullscreen` (an "environment variable" kept 
    Loose files serve only paths no pack has.
 5. **`mod` with an absolute path** (a pack outside `data\`, listed first): the game stopped at start-up on a breakpoint exception
    (`0x80000003`, `Empire.Retail.dll+0x1637eac`, the engine's fatal-error stop; the crash report's stack is all "unknown"). Mod packs
-   must be in `data\`, named by file name.
+   must be named by file name, in `data\` or in a folder given with `add_working_directory` (the launcher's way for a Workshop mod,
+   above).
 
 6. **A single tile as the map**, delivered as designed (`data\wce_launch.pack` holding `script/wce/wce_launch.xml`, `mod
    "wce_launch.pack";` listed first, TDD after): `<battle_map_definition><name>terrain/tiles/battle/plains/8x8/8x8_aa</name>` (a

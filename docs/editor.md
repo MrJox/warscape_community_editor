@@ -349,8 +349,12 @@ Commands `shortcut <id> [key 1 | -] [key 2 | -]`, test `assert_shortcut_clashes 
 When the game folder is not set or does not exist the editor starts without the game and shows the first-run dialog: it picks the game,
 fills in the Steam library's folder of it (registry `SteamPath` + `libraryfolders.vdf`), lets you browse, and **Save and continue**
 (command `setup`) writes the settings, mounts and starts the active tool; **Quit** leaves the editor. Its mod pack list (also the
-toolbar's game list > Mod packs... and the Settings window's Game page) has a search field, and drops the chosen packs that are no
-longer in the game's data folder (named above the list; saving the settings removes them).
+toolbar's game list > Mod packs... and the Settings window's Game page) has a search field and drops the chosen packs that are no
+longer found (named above the list; saving the settings removes them). It lists the packs of the data folder and the Steam Workshop's
+([vfs.md](vfs.md), "Where the mods are"; a Workshop pack with its item's number), the chosen ones first in their order: the first wins
+where two have the same file. Packs ticked later come after them, or, while the choice is in name order, at their name's place. A
+movie-type pack in the data folder says that the game loads it, ticked or not; the editor reads it only when ticked. **Use the
+launcher's list** ticks the mods enabled in the game's launcher (`used_mods.txt`), in its order, and no others.
 
 **Enable non-vanilla features** (Settings > Game, under the mod packs; `non_vanilla_features` of the game's table, off by default)
 turns on, for that game, the features the game does not support by itself and the selected mod packs must bring (twdll's hooks).

@@ -10,6 +10,22 @@ use rpfm_lib::games::supported_games::SupportedGames;
 
 use crate::GameProfile;
 
+/// Refuses to write into a Steam Workshop folder: Steam puts its own copy back over it. Every writer here asks this itself; a long export
+/// asks before it starts.
+///
+/// # Errors
+///
+/// The path is in a Steam Workshop folder.
+pub fn refuse_workshop(pack_path: &Path) -> Result<(), String> {
+    match wce_foundation::mod_packs::workshop_item(pack_path) {
+        Some(item) => Err(format!(
+            "{} belongs to the Steam Workshop item {item}, which Steam overwrites: copy it to the data folder first",
+            pack_path.display()
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Puts a file into a mod pack of `game`, creating the pack if it does not exist.
 ///
 /// # Errors
@@ -36,7 +52,7 @@ pub fn files_in(game: &GameProfile, pack_path: &Path) -> Result<Vec<String>, Str
 ///
 /// # Errors
 ///
-/// rpfm doesn't know the game, or the pack can't be read or written.
+/// rpfm doesn't know the game, the pack is in a Steam Workshop folder, or it can't be read or written.
 pub fn write_files(game: &GameProfile, pack_path: &Path, replace: &[&str], files: &[(String, Vec<u8>)]) -> Result<(), String> {
     write_files_removing(game, pack_path, replace, &|_| false, files)
 }
@@ -53,6 +69,7 @@ pub fn write_files_removing(
     remove: &dyn Fn(&str) -> bool,
     files: &[(String, Vec<u8>)],
 ) -> Result<(), String> {
+    refuse_workshop(pack_path)?;
     let games = SupportedGames::default();
     let info = games.game(game.key).ok_or_else(|| format!("rpfm does not know {}", game.key))?;
     let mut pack = if pack_path.exists() {
@@ -100,6 +117,7 @@ pub fn write_new(game: &GameProfile, pack_path: &Path, files: &[(String, Vec<u8>
 ///
 /// rpfm doesn't know the game, or the pack can't be written.
 pub fn write_new_of_type(game: &GameProfile, pack_path: &Path, files: &[(String, Vec<u8>)], kind: PFHFileType) -> Result<(), String> {
+    refuse_workshop(pack_path)?;
     let games = SupportedGames::default();
     let info = games.game(game.key).ok_or_else(|| format!("rpfm does not know {}", game.key))?;
     let name = pack_path.file_name().and_then(|n| n.to_str()).unwrap_or("mod.pack");
@@ -137,6 +155,7 @@ pub fn write_pack_as(
     tables: Vec<(String, DB)>,
     table_file: &str,
 ) -> Result<(), String> {
+    refuse_workshop(path)?;
     let games = SupportedGames::default();
     let info = games.game(game).ok_or_else(|| format!("rpfm knows no {game}"))?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("no pack name")?;

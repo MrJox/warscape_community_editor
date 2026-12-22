@@ -27,9 +27,9 @@ Branch `siege-ai-refactor`, not committed. A siege map (gondorianfieldcity) cras
 ## Status (2026-11-22)
 
 - **Command line settled** (six launches): `game_startup_mode battle <xml>;` starts the battle with no menu; `mod "<pack>";` loads mod
-  packs (by file name, from `data\` only: an absolute path stops the game); a mod pack's file wins over a working directory's
-  (`add_working_directory` serves only paths no pack has); a single tile is a battle map on its own; the first two crashes were a stray
-  movie-type pack in `data\`.
+  packs (by file name, from `data\`: an absolute path stops the game; one from the Steam Workshop is named with its folder, as Three
+  Kingdoms' launcher does, not launched yet); a mod pack's file wins over a working directory's (`add_working_directory` serves only
+  paths no pack has); a single tile is a battle map on its own; the first two crashes were a stray movie-type pack in `data\`.
 - **Built:** the `wce_launch` crate (`launch.rs`, `proton.rs`; shared with the Terrain tool), the Tile tool's `launch_prompt.rs` and
   `launch_climate.rs`; the menu item, `tile_launch_game [--variation <v>] [--map tile|context] [--dry-run] [--ignore-movie-packs]
   [--async]`, the settings, the checks, the cleanup, the work on a thread with a progress window and its breakdown, the launch pack
