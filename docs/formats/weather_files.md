@@ -68,6 +68,27 @@ UTF-16 LE with BOM, CRLF (one shipped file has an odd byte count and is carried 
 `vfx_references` to library effects (e.g. `library_vfx_weather_snow`). Weather VFX: `att_bel_weather_*`, `weather_vfx_*`,
 `campaign_clouds_*`, `campaign_mountain_cloud`. The VFX tool (`wce_vfx_tool`, docs/plans/vfx_tool.md) edits these files.
 
+The curves of a property are its text: `<curve>|<curve>...`, a curve `<name>,<colour>;<key>;<key>...` in any order of the keys, a
+key `t,value`.
+
+**Three Kingdoms** (665 files): the same elements, one emitter list, chain list, stack list and reference list a file, other properties.
+What the text of its curves (7,606 texts, 24,708 curves, 39,962 keys) says more:
+
+- A key is `t,value` (7,096 keys), `t,value,in,out` (17,112) or `t,value,in,out,x,y,x,y` (15,754). `in` is how the curve arrives at the
+  key, `out` how it leaves it: the first key's `in` and the last one's `out` are nearly always `linear` (in 5,797 and 5,751 of 5,837
+  curves). The four numbers are the tangents at both sides, `-0.05,0.0,0.05,0.0` in all but a few. The game's reader
+  (`Three_Kingdoms.exe`, the curve reader its effect files go through) gives a key without them `linear`, `linear` and those same
+  tangents.
+- The interpolations are a table in the executable, 14 words: `linear`, `step`, `step_next`, `exp1` (base 1.41), `exp3` (base 3),
+  `log1`, `log3`, `sine` (fade in), `sine_recip` (fade out), `s`, `s_inv`, `bezier_q`, `bezier_c`, `spline`. How each runs is not
+  decoded.
+- After the last curve comes `:` and a list of the axes, in every text: `:x,1;0,1|y,0;2,3|z,0;4,5` is each axis' name and a flag, then
+  its curves by their place in the text (`x_min` 0, `x_max` 1). With flag 0 the two curves are the same in 9,247 of 9,265 pairs, with 1
+  they differ in 2,606 of 3,088; whether the game then reads one of them only is not known. One file has `x,0;0.75`.
+- 4,272 curves have their keys out of t order.
+- `<vfx>` has `spawn_on_terrain` and `ref_spawn_speed` too; a reference has `rot_x`, `rot_y`, `rot_z`, and `start_time_min` and
+  `start_time_max` in place of `start_time`; `render_params` has `receive_fog`, `enable_trail_mode` and `enable_simple_lighting`.
+
 ## Shaders (`data.pack/fxc/*.fxc`)
 
 5,443 files (DX11 and GLSL). Each is a CA header followed by a standard DXBC blob with an RDEF chunk.

@@ -142,31 +142,39 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         "VFX: set the keys of one curve of an emitter's ranged property (base quality), as the curve editor would",
         |e, a| {
             let [em, prop, curve, keys] = a else { return fail("usage: vfx_curve <emitter> <property> <curve> <t,v;t,v...>") };
-            let pts = keys
-                .split(';')
-                .filter_map(|k| k.split_once(','))
-                .filter_map(|(t, v)| Some((t.trim().parse::<f32>().ok()?, v.trim().parse::<f32>().ok()?)))
-                .collect::<Vec<_>>();
-            with_vfx(e, |t, e| {
-                t.refresh_index(e);
-                let Some(p) = t.ix.emitter(em).and_then(|x| crate::model::pick(&x.props, prop, 0)).map(|p| p.elem) else {
-                    return fail(format!("no property {prop} in emitter {em}"));
-                };
+            let points = match crate::curves::parse_points(keys) {
+                Ok(points) => points,
+                Err(m) => return fail(m),
+            };
+            edit_curve(e, em, prop, curve, |_, _, c| {
+                c.set_points(&points);
+                Ok(())
+            })
+        },
+    );
 
-                let Some(d) = crate::tool::document_mut(e) else { return fail("no effect open") };
-                let raw = d.xml().inner_text(p).map_err(|e| e.to_string());
-                let text = match raw {
-                    Ok(raw) => String::from_utf8_lossy(&wce_formats::xml_doc::decode_entities(&raw)).into_owned(),
-                    Err(m) => return fail(m),
-                };
-                let mut curves = crate::curves::Curves::parse(&text);
-                let Some(c) = curves.find_mut(curve) else { return fail(format!("{prop} has no curve {curve}")) };
-                c.set_points(&pts);
-                let out = wce_formats::xml_doc::encode_entities(curves.write().as_bytes(), b'"');
-                match d.set_inner_text(p, &out, &format!("Edit the curves of {prop}")) {
-                    Ok(()) => ok(""),
-                    Err(m) => fail(m),
+    c.add(
+        "vfx_interpolation",
+        "vfx_interpolation <emitter> <property> <curve> <key> <arrives> <leaves>",
+        "VFX: how a curve arrives at and leaves one of its keys (1 the first in time; Three Kingdoms: linear, step, log3, sine...)",
+        |e, a| {
+            let [em, prop, curve, key, arrives, leaves] = a else {
+                return fail("usage: vfx_interpolation <emitter> <property> <curve> <key> <arrives> <leaves>");
+            };
+            if let Some(word) = [arrives, leaves].into_iter().find(|w| !crate::curves::INTERPOLATIONS.iter().any(|(k, _)| k == w)) {
+                return fail(format!("no interpolation '{word}'"));
+            }
+
+            edit_curve(e, em, prop, curve, |t, elem, c| {
+                let k = key.parse::<usize>().ok().and_then(|k| k.checked_sub(1)).ok_or("the key is a number from 1")?;
+                if c.sorted_keys().get(k).and_then(|k| k.interpolations()).is_none() {
+                    return Err(format!("the curve has no key {key} with interpolations"));
                 }
+
+                c.set_interpolation(k, 0, arrives);
+                c.set_interpolation(k, 1, leaves);
+                t.shown_key = Some((elem, curve.clone(), k));
+                Ok(())
             })
         },
     );
@@ -369,6 +377,40 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
             ok(out)
         })
     });
+}
+
+/// Edits one curve of an emitter's property (base quality; `edit` gets the property's element too) and writes the property's text.
+fn edit_curve(
+    e: &mut Editor,
+    em: &str,
+    prop: &str,
+    curve: &str,
+    edit: impl FnOnce(&mut crate::VfxTool, usize, &mut crate::curves::Curve) -> Result<(), String>,
+) -> CommandResult {
+    with_vfx(e, |t, e| {
+        t.refresh_index(e);
+        let Some(p) = t.ix.emitter(em).and_then(|x| crate::model::pick(&x.props, prop, 0)).map(|p| p.elem) else {
+            return fail(format!("no property {prop} in emitter {em}"));
+        };
+
+        let Some(d) = crate::tool::document_mut(e) else { return fail("no effect open") };
+        let raw = d.xml().inner_text(p).map_err(|e| e.to_string());
+        let text = match raw {
+            Ok(raw) => String::from_utf8_lossy(&wce_formats::xml_doc::decode_entities(&raw)).into_owned(),
+            Err(m) => return fail(m),
+        };
+        let mut curves = crate::curves::Curves::parse(&text);
+        let Some(c) = curves.find_mut(curve) else { return fail(format!("{prop} has no curve {curve}")) };
+        if let Err(m) = edit(t, p, c) {
+            return fail(m);
+        }
+
+        let out = wce_formats::xml_doc::encode_entities(curves.write().as_bytes(), b'"');
+        match d.set_inner_text(p, &out, &format!("Edit the curves of {prop}")) {
+            Ok(()) => ok(""),
+            Err(m) => fail(m),
+        }
+    })
 }
 
 /// Duplicates or deletes the emitter, reference or behaviour chain called `name`.
