@@ -12,7 +12,7 @@ use wce_foundation::math::{Float3, cross, length, normalize, translation};
 use wce_foundation::profile;
 use wce_render::renderer::Renderer;
 use wce_scene::camera::Camera;
-use wce_scene::render_scene::{DocumentId, SourceRef};
+use wce_scene::render_scene::{DocumentId, Payload, SourceRef};
 
 use crate::editor::{Answer, Editor, PromptKind};
 use crate::gui;
@@ -51,6 +51,45 @@ fn atoi(s: &str) -> i32 {
 fn atof(s: &str) -> f64 {
     let s = s.trim_start();
     (1..=s.len()).rev().filter(|&n| s.is_char_boundary(n)).find_map(|n| s[..n].parse::<f64>().ok()).unwrap_or(0.0)
+}
+
+/// A pixel of the viewport's image along a side of `n`: a whole number, or a percentage of the side (`50%`).
+fn pixel(s: &str, n: u32) -> Option<i32> {
+    match s.strip_suffix('%') {
+        Some(p) => parse_float(p).filter(|p| p.is_finite()).map(|p| (p / 100.0 * n as f32) as i32),
+        None => s.parse().ok(),
+    }
+}
+
+/// The view of `cam_top`: the point it looks down on (scene x, z), its height in scene units and its heading in radians.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct TopView {
+    x: f32,
+    z: f32,
+    height: f32,
+    heading: f32,
+}
+
+impl TopView {
+    /// `[centre] x z height [heading | north]`; `north`: the map's north in the scene (x, z), up in the view when asked for.
+    fn parse(a: &[String], battle_centre: [f32; 2], north: [f32; 2]) -> Option<Self> {
+        let from_centre = a.first().is_some_and(|w| w == "centre");
+        let a = &a[usize::from(from_centre)..];
+        let (v, heading) = match a {
+            [v @ .., last] if v.len() == 3 => (v, if last == "north" { north[0].atan2(north[1]) } else { parse_float(last)?.to_radians() }),
+            v => (v, 0.0),
+        };
+        let [x, z, height] = v else { return None };
+        let (x, z, height) = (parse_float(x)?, parse_float(z)?, parse_float(height)?);
+        if ![x, z, height, heading].iter().all(|v| v.is_finite()) || height <= 0.0 {
+            return None;
+        }
+
+        // From the centre along the view's own axes (right and up): with `north`, the map's east and north.
+        let (s, c) = heading.sin_cos();
+        let (x, z) = if from_centre { (battle_centre[0] + x * c + z * s, battle_centre[1] - x * s + z * c) } else { (x, z) };
+        Some(Self { x, z, height: height.clamp(5.0, 20000.0), heading })
+    }
 }
 
 /// A document is named by its id, "active" (the active tool's), its kind (the first one: tile, environment, ...) or part of its title.
@@ -816,15 +855,24 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "cam_look",
-        "cam_look <x> <y> <z> | cam_look eye_x eye_y eye_z target_x target_y target_z",
-        "orbit camera: move its target (metres), keeping its angles and distance; or from an eye to a target",
+        "cam_look <x> <y> <z> | cam_look eye_x eye_y eye_z target_x target_y target_z [fov_y]",
+        "orbit camera: move its target (metres), keeping its angles and distance; or from an eye to a target, with a vertical field of view \
+         (radians, 0.05 to 3), which stays until another is given or a map sets its own",
         |e, a| {
             let v: Vec<f32> = a.iter().filter_map(|x| parse_float(x)).collect();
-            if v.len() != a.len() || !(v.len() == 3 || v.len() == 6) {
-                return fail("usage: cam_look x y z | cam_look eye_x eye_y eye_z target_x target_y target_z");
+            if v.len() != a.len() || !(v.len() == 3 || v.len() == 6 || v.len() == 7) {
+                return fail("usage: cam_look x y z | cam_look eye_x eye_y eye_z target_x target_y target_z [fov_y]");
+            }
+
+            if v.get(6).is_some_and(|fov_y| !(0.05..=3.0).contains(fov_y)) {
+                return fail("the field of view is in radians, 0.05 to 3");
             }
 
             e.viewport.set_mode(CameraMode::Orbit);
+            if let Some(&fov_y) = v.get(6) {
+                e.viewport.controller().lens_mut().fov_y = fov_y;
+            }
+
             if v.len() == 3 {
                 let cam = e.viewport.camera();
                 let d = Float3::new(v[0], v[1], v[2]) - cam.target;
@@ -845,9 +893,10 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         |e, _| {
             let c = e.viewport.camera();
             let mut s = format!(
-                "camera eye {:.2} {:.2} {:.2} target {:.2} {:.2} {:.2}",
+                "camera eye {:.2} {:.2} {:.2} target {:.2} {:.2} {:.2} ",
                 c.eye.x, c.eye.y, c.eye.z, c.target.x, c.target.y, c.target.z
             );
+            s += &c.ortho_height.map_or_else(|| format!("fov_y {}", c.fov_y), |h| format!("height {h}"));
             if let Some((first, w)) = first_selected_transform(e) {
                 s += &format!("; item {} at {:.3} {:.3} {:.3}", first.item, w.m[0][3], w.m[1][3], w.m[2][3]);
             }
@@ -857,6 +906,30 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
             }
 
             ok(s)
+        },
+    );
+
+    c.add(
+        "cam_top",
+        "cam_top [centre] <x> <z> <height> [heading degrees | north]",
+        "top-down camera (orthographic) over a point of the scene, or with `centre` over the battle's centre moved right by x and up by z in \
+         the view; the view is <height> scene units high (5 to 20000), +z up unless turned clockwise by a heading, or with the map's north up",
+        |e, a| {
+            let Some(top) = TopView::parse(a, e.scene.battle_centre, e.viewport.north) else {
+                return fail("usage: cam_top [centre] <x> <z> <height> [heading degrees | north]");
+            };
+
+            e.viewport.set_mode(CameraMode::TopDown);
+            let cam = e.viewport.camera();
+            let target = Float3::new(top.x, cam.target.y, top.z);
+            e.viewport.controller().set_camera(&Camera {
+                eye: target + Float3::new(0.0, 100.0, 0.0),
+                target,
+                up: Float3::new(top.heading.sin(), 0.0, top.heading.cos()),
+                ortho_height: Some(top.height),
+                ..cam
+            });
+            ok(format!("top-down over {:.1} {:.1}, {} units high, heading {:.1} degrees", top.x, top.z, top.height, top.heading.to_degrees()))
         },
     );
 
@@ -1140,12 +1213,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
             Some(_) if a.len() == 2 => {
                 let (w, h) = (e.viewport.width(), e.viewport.height());
-                let px = |v: &str, n: u32| match v.strip_suffix('%') {
-                    Some(p) => p.parse::<f32>().ok().map(|p| (p / 100.0 * n as f32) as i32),
-                    None => v.parse::<i32>().ok(),
-                };
-
-                let (Some(x), Some(y)) = (px(&a[0], w), px(&a[1], h)) else { return fail("usage: where [x y | on | off]") };
+                let (Some(x), Some(y)) = (pixel(&a[0], w), pixel(&a[1], h)) else { return fail("usage: where [x y | on | off]") };
                 e.viewport.cursor_ground = e.viewport.ground_under(&e.scene, x, y);
             }
 
@@ -1224,6 +1292,40 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         if viewport::capture(e, w as u32, h as u32, frames as u32, start, std::path::Path::new(&a[1])) { ok("") } else { fail("capture failed") }
     });
 
+    c.add(
+        "ground_pieces",
+        "ground_pieces <x> <z>",
+        "log the terrain entities over a point of the scene (scene units): the ground each gives there, as its own height by its vertical \
+         scale, its offset and the LF map's height; its grid, step and rim, and whether it is drawn",
+        |e, a| {
+            let (Some(x), Some(z)) = (a.first().and_then(|v| parse_float(v)), a.get(1).and_then(|v| parse_float(v))) else {
+                return fail("usage: ground_pieces <x> <z>");
+            };
+            let lines: Vec<String> = e
+                .scene
+                .entities()
+                .iter()
+                .filter_map(|ent| {
+                    let Payload::Terrain(t) = &ent.payload else { return None };
+                    let ground = t.ground_at(&ent.world, x, z)?;
+                    let (scale, offset) = (ent.world.m[1][1], ent.world.m[1][3]);
+                    let lf = t.lf.as_ref().map_or(0.0, |l| l.height_at(x, z));
+                    let own = if scale == 0.0 { 0.0 } else { (ground - lf - offset) / scale };
+                    Some(format!(
+                        "entity {}: ground {ground:.3} = {own:.3} * {scale} + {offset:.3} + LF {lf:.3}; {} x {}, step {}, rim {}, {}",
+                        ent.id,
+                        t.nx,
+                        t.nz,
+                        t.step,
+                        t.rim,
+                        if e.scene.drawable(ent) { "drawn" } else { "hidden" }
+                    ))
+                })
+                .collect();
+            ok(if lines.is_empty() { "none".to_owned() } else { lines.join("\n") })
+        },
+    );
+
     c.add("pick_pixel", "pick_pixel x y", "log the entity under a viewport pixel (of the last frame)", |e, a| {
         if a.len() < 2 {
             return fail("usage: pick_pixel x y");
@@ -1234,6 +1336,56 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
             .find(id)
             .map_or_else(|| "nothing".to_owned(), |ent| format!("entity {id} doc {} item {}", ent.source.doc, ent.source.item)))
     });
+
+    c.add(
+        "ground_dump",
+        "ground_dump <file> <step px>",
+        "write the drawn ground under a grid of the viewport's pixels in the game's coordinates, as `where` gives them (x z height a line; \
+         the open tile and the map context), to check it against heights read in the game",
+        |e, a| {
+            let (Some(path), Some(step)) = (a.first(), a.get(1).and_then(|v| v.parse::<usize>().ok()).filter(|&s| s > 0)) else {
+                return fail("usage: ground_dump <file> <step px>");
+            };
+            let units = e.scene.game_units;
+            let (w, h) = (e.viewport.width() as i32, e.viewport.height() as i32);
+            let mut out = match &e.viewport.battle_frame {
+                Some(f) => format!("# scene origin {} {} {}, yaw {}, game units {units}\n", f.origin.x, f.origin.y, f.origin.z, f.yaw),
+                None => format!("# scene origin 0 0 0, yaw 0, game units {units}\n"),
+            };
+            let Editor { viewport, scene, .. } = e;
+            let mut n = 0;
+            for y in (0..h).skip(step / 2).step_by(step) {
+                for x in (0..w).skip(step / 2).step_by(step) {
+                    if let Some(p) = viewport.ground_under(scene, x, y) {
+                        let g = viewport.battle_frame.as_ref().map_or(p, |f| f.local(p)) * units;
+                        out += &format!("{:.2} {:.2} {:.3}\n", g.x, g.z, g.y);
+                        n += 1;
+                    }
+                }
+            }
+
+            match std::fs::write(path, out) {
+                Ok(()) => ok(format!("{n} ground points written to {path}")),
+                Err(err) => fail(format!("{path}: {err}")),
+            }
+        },
+    );
+
+    c.add(
+        "read_pixel",
+        "read_pixel <x> <y>",
+        "log the last frame's targets (those of `hdr_dump`) at a pixel of the viewport image (or 50%)",
+        |e, a| {
+            let image = (e.viewport.width(), e.viewport.height());
+            let (Some(x), Some(y)) = (a.first().and_then(|v| pixel(v, image.0)), a.get(1).and_then(|v| pixel(v, image.1))) else {
+                return fail("usage: read_pixel <x> <y>");
+            };
+
+            let Some(r) = e.renderer() else { return fail("no renderer") };
+            let at = u32::try_from(x).ok().zip(u32::try_from(y).ok());
+            at.and_then(|at| r.read_pixel(at, image)).map_or_else(|| fail("outside the view, or no frame drawn yet"), ok)
+        },
+    );
 
     c.add("click", "click x y [ctrl]", "select what is under a viewport pixel, as a click would", |e, a| {
         if a.len() < 2 {
@@ -1799,4 +1951,44 @@ fn mouse(e: &mut Editor, a: &[String]) -> CommandResult {
     }
 
     fail("usage: mouse move x y | click x y [button] | drag x0 y0 x1 y1 [steps] [button] | down x y [button] | up [button] | wheel n | off")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn top(line: &str) -> Option<TopView> {
+        let words: Vec<String> = line.split_whitespace().map(str::to_owned).collect();
+        // The battle's centre at (100, 200), the map's north towards the scene's +x.
+        TopView::parse(&words, [100.0, 200.0], [1.0, 0.0])
+    }
+
+    #[test]
+    fn a_top_view_is_over_the_point_or_moved_from_the_battles_centre() {
+        let view = |x, z, height, heading: f32| Some(TopView { x, z, height, heading: heading.to_radians() });
+        assert_eq!(top("10 20 500"), view(10.0, 20.0, 500.0, 0.0));
+        assert_eq!(top("10 20 500 45"), view(10.0, 20.0, 500.0, 45.0));
+        assert_eq!(top("centre 10 20 500"), view(110.0, 220.0, 500.0, 0.0));
+
+        // 10 to the map's east (the scene's -z) and 20 to its north (+x).
+        let v = top("centre 10 20 500 north").unwrap();
+        assert!((v.x - 120.0).abs() < 1e-3 && (v.z - 190.0).abs() < 1e-3, "{v:?}");
+        assert!((v.heading.to_degrees() - 90.0).abs() < 1e-3);
+
+        // The height the camera takes.
+        assert_eq!((top("0 0 2").unwrap().height, top("0 0 50000").unwrap().height), (5.0, 20000.0));
+    }
+
+    #[test]
+    fn a_top_view_refuses_what_it_would_not_use() {
+        for line in ["", "10 20", "10 20 0", "10 20 -5", "10 20 nan", "inf 20 500", "10 20 500 45 north", "10 20 500 x", "centre 500"] {
+            assert_eq!(top(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_pixel_is_a_whole_number_or_a_percentage() {
+        assert_eq!((pixel("10", 1000), pixel("50%", 1000), pixel("-5", 1000)), (Some(10), Some(500), Some(-5)));
+        assert_eq!((pixel("abc", 1000), pixel("1.5", 1000), pixel("", 1000), pixel("nan%", 1000)), (None, None, None, None));
+    }
 }
