@@ -11,6 +11,13 @@
 //! - per placement, 19 bytes: u32 name index, i16 x, i16 y, u16 flags (rotation 0x10 .. 0x80, 4 flipped, 0x700 layers, 0x800), u8 climate,
 //!   f32 x 2 the low-frequency height range under it.
 //!
+//! Three Kingdoms' `tile_list.bin` (its small battle maps, `terrain/battles/settlement_*` and others, its vistas and campaigns; read
+//! from the files, not traced in the exe): `FASTBIN0`, u16 version (1), u16 (1), u32 name count and the names (u16 length + bytes;
+//! `<tile>\<variation>\`, the default tiles `default\8x8\`), u32 climate count and the climates' names; then version 11's fields from
+//! the low-frequency position on (an extra u32, 0, before the battle size), the placement count after `is_campaign`, and per placement
+//! 21 bytes: u16 (1), u16 name index, two bytes (0), u8 climate (in the file's own list: 0 - 3 where it has four), i16 x, i16 y, u16
+//! flags, f32 x 2. All 160 lists of the packs fit to their last byte. Read only ([`TileList::write`] writes version 11).
+//!
 //! Rome 2's versions 7 to 9 (its loader, empire.retail.dll fn 0x115b9940): the same up to the names (before version 8 the strings are
 //! UTF-16: u16 characters, then the characters); then per placement 14 bytes (u32
 //! name index, i16 x, i16 y, u16 flags, two bytes, u8 climate, a byte; the three unknown bytes kept in [`TileListPlacement::old`]); then
@@ -50,7 +57,18 @@ pub struct TileList {
 
     /// Rome 2's version 9: the bytes after the rectangles, verbatim.
     pub tail: Vec<u8>,
+
+    /// Three Kingdoms' `tile_list.bin`: the climates its placements number (empty: the database's numbering).
+    pub climates: Vec<String>,
+
+    /// Three Kingdoms' `tile_list.bin`: its placements' y counts from the map's south edge (the game's z grows with it), where the
+    /// LF's rows and the editor's map cells count from the north (`historical_battle_xiapi`: its river tiles lie on the LF's river bed
+    /// with the rows turned, not as read).
+    pub rows_from_south: bool,
 }
+
+/// Three Kingdoms' `tile_list.bin` starts so.
+const FASTBIN: &[u8] = b"FASTBIN0";
 
 struct Reader<'a> {
     b: &'a [u8],
@@ -103,6 +121,10 @@ impl TileList {
     ///
     /// Fails on a truncated file.
     pub fn parse(b: &[u8]) -> Result<Self, String> {
+        if b.starts_with(FASTBIN) {
+            return Self::parse_fastbin(b);
+        }
+
         let mut r = Reader { b, p: 0 };
         let mut t = Self { version: r.u32()?, ..Default::default() };
         let count = r.u32()? as usize;
@@ -137,6 +159,47 @@ impl TileList {
             }
 
             t.tail = b[r.p..].to_vec();
+        }
+
+        Ok(t)
+    }
+
+    /// Three Kingdoms' `tile_list.bin` (the module's notes), as version 11.
+    fn parse_fastbin(b: &[u8]) -> Result<Self, String> {
+        let mut r = Reader { b, p: FASTBIN.len() };
+        let (version, _) = (r.u16()?, r.u16()?);
+        if version != 1 {
+            return Err(format!("tile_list: FASTBIN0 version {version} (1 is read)"));
+        }
+
+        let mut t = Self { version: 11, rows_from_south: true, ..Default::default() };
+        for _ in 0..r.u32()? {
+            t.names.push(r.string()?);
+        }
+
+        for _ in 0..r.u32()? {
+            t.climates.push(r.string()?);
+        }
+
+        t.lf_position = [r.f32()?, r.f32()?];
+        t.lf_scale = [r.f32()?, r.f32()?];
+        t.unknown = [r.f32()?, r.f32()?];
+        r.u32()?;
+        t.battle_size = [r.u32()?, r.u32()?];
+        t.battle_centre = [r.u32()?, r.u32()?];
+        t.origin_offset = [r.f32()?, r.f32()?];
+        t.bounds = [r.u32()? as i32, r.u32()? as i32, r.u32()? as i32, r.u32()? as i32];
+        t.is_campaign = r.u8()? != 0;
+        for _ in 0..r.u32()? {
+            r.u16()?;
+            let name = usize::from(r.u16()?);
+            let (a, b, climate) = (r.u8()?, r.u8()?, r.u8()?);
+            let (x, y, flags) = (r.u16()? as i16, r.u16()? as i16, r.u16()?);
+            t.placements.push(TileListPlacement { name, x, y, flags, climate, lf: [r.f32()?, r.f32()?], old: [a, b, 0] });
+        }
+
+        if r.p != b.len() {
+            return Err(format!("tile_list: {} bytes left", b.len() - r.p));
         }
 
         Ok(t)
@@ -233,7 +296,67 @@ mod tests {
             placements: vec![TileListPlacement { name: 0, x: 30, y: 30, flags: 0xb710, climate: 2, lf: [0.0; 2], old: [1, 2, 3] }],
             rects: vec![[-8, -8, 72, 72]],
             tail: if version == 9 { vec![9, 9, 9] } else { vec![] },
+            climates: vec![],
+            rows_from_south: false,
         }
+    }
+
+    /// A Three Kingdoms `tile_list.bin` as the module's notes lay it out: two names, one climate, two placements.
+    fn fastbin() -> Vec<u8> {
+        let mut o = b"FASTBIN0".to_vec();
+        let s = |o: &mut Vec<u8>, v: &str| {
+            o.extend((v.len() as u16).to_le_bytes());
+            o.extend(v.bytes());
+        };
+        o.extend([1, 0, 1, 0]);
+        o.extend(2u32.to_le_bytes());
+        s(&mut o, r"terrain\tiles\battle\default\8x8\");
+        s(&mut o, r"terrain\tiles\battle\settlement_cities\city_a\small\");
+        o.extend(1u32.to_le_bytes());
+        s(&mut o, "subtropical");
+        for v in [0.5f32, 0.5, 1.0, 1.0, 500.0, 1.333] {
+            o.extend(v.to_le_bytes());
+        }
+        o.extend(0u32.to_le_bytes());
+        for v in [64u32, 64, 32, 32] {
+            o.extend(v.to_le_bytes());
+        }
+        o.extend([0.0f32.to_le_bytes(), 0.0f32.to_le_bytes()].concat());
+        for v in [-8i32, -8, 64, 64] {
+            o.extend(v.to_le_bytes());
+        }
+        o.push(0);
+        o.extend(2u32.to_le_bytes());
+        for (name, x, y) in [(0u16, 0i16, 8i16), (1, 28, 28)] {
+            o.extend(1u16.to_le_bytes());
+            o.extend(name.to_le_bytes());
+            o.extend([0, 0, u8::from(name == 1)]);
+            o.extend(x.to_le_bytes());
+            o.extend(y.to_le_bytes());
+            o.extend(0x710u16.to_le_bytes());
+            o.extend([0.005f32.to_le_bytes(), 0.005f32.to_le_bytes()].concat());
+        }
+        o
+    }
+
+    #[test]
+    fn three_kingdoms_fastbin_lists_read() {
+        let t = TileList::parse(&fastbin()).unwrap();
+        assert_eq!(t.version, 11);
+        assert_eq!(t.climates, ["subtropical"]);
+        assert!(t.rows_from_south, "3K counts its rows from the south");
+        assert_eq!(t.names.len(), 2);
+        assert_eq!((t.battle_size, t.battle_centre, t.bounds), ([64, 64], [32, 32], [-8, -8, 64, 64]));
+        let p = &t.placements[1];
+        assert_eq!((p.name, p.x, p.y, p.flags, p.climate), (1, 28, 28, 0x710, 1));
+        assert_eq!(t.placements[0].y, 8);
+
+        let whole = fastbin();
+        for n in 8..whole.len() {
+            assert!(TileList::parse(&whole[..n]).is_err(), "cut at {n}");
+        }
+
+        assert!(TileList::parse(&[&whole[..], &[0]].concat()).is_err(), "a byte more");
     }
 
     #[test]

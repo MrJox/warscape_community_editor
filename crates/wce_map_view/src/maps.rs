@@ -165,15 +165,19 @@ pub fn game_campaign_maps(files: &dyn Files) -> Vec<String> {
     v
 }
 
-/// The battle maps in the packs (base game and mods): the folders of `terrain/battles` with a `tile_map.tiles` (`lists`: or a
-/// `terrain.tile_list`, a game without kit maps: Rome 2's 104), as the list names them (`game_dir`, the game's own campaign, first as
-/// `GAME_MAP`).
+/// The battle maps in the packs (base game and mods): the folders of `terrain/battles` with a `tile_map.tiles` or a `tile_list.bin`
+/// (Three Kingdoms' small maps) (`lists`: or a `terrain.tile_list`, a game without kit maps: Rome 2's 104), as the list names them
+/// (`game_dir`, the game's own campaign, first as `GAME_MAP`).
 pub fn game_maps(files: &dyn Files, game_dir: &str, lists: bool) -> Vec<String> {
     let mut folders: Vec<String> = files
         .list("terrain/battles/", "/tile_map.tiles")
         .into_iter()
         .filter_map(|p| p.strip_suffix("/tile_map.tiles").map(str::to_owned))
         .collect();
+    // Three Kingdoms' small battle maps: settlements, resources, historical battles.
+    folders.extend(
+        files.list("terrain/battles/", "/tile_list.bin").into_iter().filter_map(|p| p.strip_suffix("/tile_list.bin").map(str::to_owned)),
+    );
     if lists {
         folders.extend(
             files
@@ -214,7 +218,8 @@ pub fn load_map(
         let map = match (read("tile_map.index"), read("tile_map.tiles")) {
             (Ok(index), Ok(tiles)) => load_game_map(name, db, &index, &tiles, lf.as_deref())?,
             _ => {
-                let list = wce_tile::battle_map::tile_list::TileList::parse(&read("terrain.tile_list")?)?;
+                let list = read("terrain.tile_list").or_else(|e| read("tile_list.bin").map_err(|_| e))?;
+                let list = wce_tile::battle_map::tile_list::TileList::parse(&list)?;
                 PlacedMap::from_tile_list(name, &list, db, lf.as_deref().and_then(wce_tile::battle_map::l16_dds_heights))
             }
         };

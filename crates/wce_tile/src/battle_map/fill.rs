@@ -942,7 +942,9 @@ impl<'a> TileMapFill<'a> {
             width: self.w,
             height: self.h,
             layers: [self.layers[0].iter().map(cell).collect(), self.layers[1].iter().map(cell).collect()],
+            extra_layers: vec![],
             names: self.placed.iter().map(|&(t, v)| self.db.tile_location_of(t, v)).collect(),
+            climates: vec![],
             chunks: vec![],
         }
     }
