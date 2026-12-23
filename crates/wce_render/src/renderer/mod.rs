@@ -48,12 +48,14 @@ mod post_3k;
 mod probe_3k;
 mod reflection;
 mod river_3k;
+mod sh_3k;
 mod shadow_3k;
 mod shadow_baked;
 mod shadow_fit;
 mod shared;
 mod shroud;
 mod sky;
+mod sky_3k;
 mod states;
 mod targets;
 mod terrain;
@@ -588,6 +590,9 @@ pub(crate) fn viewport(x: f32, y: f32, w: f32, h: f32) -> D3D11_VIEWPORT {
 
 /// How far the game's battle camera sees (scene units).
 const GAME_VIEW_DISTANCE: f32 = 13_000.0;
+
+/// How high over the ground Three Kingdoms' battle camera goes (game metres; `battle_cameras`' `max_height_*`, 90 in every row).
+const TK_CAMERA_MAX_HEIGHT: f32 = 90.0;
 
 /// A campaign map's far plane (its world's units; RenderDoc, camp_attila 2026-11-16).
 const CAMPAIGN_FAR: f32 = 500.0;
@@ -1147,8 +1152,8 @@ pub struct Renderer {
 
     /// Three Kingdoms' `tint_colours` as last set (a tree's material tint; white for every other mesh, which its rigid shaders share).
     pub(crate) tk_tint_bound: [f32; 12],
-    /// Three Kingdoms' sky: the environment prefab last resolved and its panorama (`sky_prefab::panorama`).
-    pub(crate) tk_sky: Option<(String, Option<String>)>,
+    /// Three Kingdoms' sky: the environment prefab last resolved, its model and material (`sky_3k.rs`).
+    pub(crate) tk_sky: Option<sky_3k::TkSky>,
 
     /// A campaign map's shroud plane's resources.
     pub(crate) shroud: shroud::ShroudGpu,
@@ -1192,6 +1197,8 @@ pub struct Renderer {
     tk_cloud_shadow: Option<String>,
     /// Three Kingdoms' environment probe (probe_3k.rs).
     tk_probe: probe_3k::TkProbe,
+    /// Three Kingdoms' world spherical harmonics (sh_3k.rs).
+    tk_sh: sh_3k::TkWorldSh,
     tk_shadow: shadow_3k::TkShadowMask,
 
     /// When the caches last gave back what nothing draws (`release_unused`).
@@ -1421,6 +1428,7 @@ impl Renderer {
             tk_fog_amount: 1.0,
             tk_cloud_shadow: None,
             tk_probe: Default::default(),
+            tk_sh: Default::default(),
             tk_shadow: Default::default(),
         })
     }
@@ -2141,7 +2149,16 @@ impl Renderer {
         // A view past the game's far plane (the map context's far views) thins it by as much: as the game has it, a view from high up was
         // all white. (Slowing the distance term instead left it white: 1 - exp(-d) still reaches its top well inside such a view.)
         // Not on a campaign map: its far plane is the game's.
-        let far = if scene.campaign { 1.0 } else { (GAME_VIEW_DISTANCE / view_params.camera.zfar).min(1.0) };
+        let mut far = if scene.campaign { 1.0 } else { (GAME_VIEW_DISTANCE / view_params.camera.zfar).min(1.0) };
+        // Three Kingdoms' fog is thicker: a view from higher than the game's camera goes thins it by as much as it is higher, so that it
+        // shows what the game's highest one shows. A view the game can have keeps its fog.
+        if self.tk_fog.is_some() && !scene.campaign {
+            let (eye, target) = (view_params.camera.eye, view_params.camera.target);
+            // Beside the tile the ground the view looks at counts: a step over the edge must not change the fog.
+            let ground = [eye, target].iter().find_map(|p| sky::terrain_under(scene, p.x, p.z)).unwrap_or(scene.sea_level);
+            let height = (eye.y - ground) * self.camera.units;
+            far = far.min(TK_CAMERA_MAX_HEIGHT / height.max(TK_CAMERA_MAX_HEIGHT));
+        }
         if !self.settings.game_view && (self.settings.fog_amount < 1.0 || far < 1.0) {
             let k = self.settings.fog_amount.clamp(0.0, 1.0) * far;
             self.cbs.set_f("fog_VS_PS", "g_fog_distance_scale", &[env.fog_distance_scale * k]);
@@ -2158,8 +2175,12 @@ impl Renderer {
             self.cbs.set_i("lighting_VS_PS", "g_apply_environment_specular", 1);
         }
 
-        // Fog off: the fog pass is skipped, and the shaders that fog themselves (the rivers) get none either.
+        // Fog off: the fog pass is skipped, and the shaders that fog themselves (the rivers, Three Kingdoms' sky) get none either.
         if !self.settings.fog {
+            if let Some(fog) = &self.tk_fog {
+                set_fog_3k_amount(fog, 0.0, &mut self.cbs);
+                self.tk_fog_amount = 0.0;
+            }
             self.cbs.set_f("fog_VS_PS", "g_fog_distance_start", &[1.0e9]);
             self.cbs.set_f("fog_VS_PS", "g_fog_distance_strength", &[0.0]);
             self.cbs.set_f("fog_VS_PS", "g_fog_height_strength", &[0.0]);
@@ -2309,8 +2330,8 @@ impl Renderer {
             self.ctx.clear_render_target_view(rtv, [0.0; 4]);
         }
 
-        // Three Kingdoms' environments draw their prefab's sky panorama (`pass_tk_sky`), Attila's the sky dome.
-        if !self.pass_tk_sky(&env, &view_m, &proj) {
+        // Three Kingdoms' environments draw their prefab's sky model (`sky_3k.rs`), Attila's the sky dome.
+        if !self.pass_tk_sky(&env, main_vp) {
             self.pass_sky_forward();
         }
         self.pass_sun(&env, &view_m, &proj);
@@ -2356,6 +2377,8 @@ impl Renderer {
             self.pass_particles(scene, cam.eye, o, view_m, time_s, (width, height));
             // Three Kingdoms' environment probe: the scene into a cube, a face a frame (the next frames' light reads it).
             self.bake_tk_probe_face(scene, &env, time_s);
+            // Its world spherical harmonics once the probe is whole: a 5 x 5 grid of small cubes, one a frame.
+            self.bake_tk_sh_cell(scene, &env, time_s);
         }
 
         self.ctx.set_viewports(&[main_vp]);

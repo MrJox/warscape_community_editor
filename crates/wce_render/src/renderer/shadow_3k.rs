@@ -32,9 +32,69 @@ pub(crate) struct TkShadowMask {
     /// The shadow atlas as a one-slice Texture2DArray, for the atlas texture it was made from.
     atlas: Option<ID3D11ShaderResourceView>,
     atlas_of: Option<ID3D11Texture2D>,
+
+    /// The atlas copied into every slice of an array (`tk_shadow_slices`).
+    slices: Option<(ID3D11Texture2D, ID3D11ShaderResourceView)>,
 }
 
+/// The slices `tk_shadow_slices` gives: the most cascades the editor draws.
+const SLICES: u32 = 4;
+
 impl Renderer {
+    /// The cascades for shaders that sample them (`gather4_c`: the mask pass, the sea): the atlas as an array of one slice, which every
+    /// cascade's index clamps to. None before the mask pass ran, whose constants the reads need, and without shadows.
+    pub(crate) fn tk_shadow_atlas(&self) -> Option<ID3D11ShaderResourceView> {
+        self.tk_shadow.atlas.clone().filter(|_| self.sun_shadows_on())
+    }
+
+    /// The cascades for shaders that read them by `ld` at slice = cascade (the battle fog's in-scattering). The game's are slices of
+    /// an array, each matrix to its whole square; the editor's are parts of one atlas, which a one-slice view serves only where the
+    /// reads clamp the slice (`tk_shadow_atlas`): an `ld` past it reads 0, all shadow. Here every slice holds the whole atlas, so
+    /// slice i at cascade i's coordinates is cascade i. Copied at every call (the battle fog's, once a frame). None before the mask pass
+    /// ran, whose constants the reads need, and without shadows.
+    pub(crate) fn tk_shadow_slices(&mut self) -> Option<ID3D11ShaderResourceView> {
+        if !self.sun_shadows_on() {
+            return None;
+        }
+
+        let atlas = self.tk_shadow.atlas_of.clone()?;
+        let ad = atlas.desc();
+        let fits = self.tk_shadow.slices.as_ref().is_some_and(|(t, _)| {
+            let d = t.desc();
+            d.Width == ad.Width && d.Height == ad.Height && d.Format == ad.Format
+        });
+        if !fits {
+            let desc = D3D11_TEXTURE2D_DESC {
+                Width: ad.Width,
+                Height: ad.Height,
+                MipLevels: 1,
+                ArraySize: SLICES,
+                Format: ad.Format,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let mut sd = D3D11_SHADER_RESOURCE_VIEW_DESC {
+                Format: DXGI_FORMAT_R32_FLOAT,
+                ViewDimension: D3D11_SRV_DIMENSION_TEXTURE2DARRAY,
+                ..Default::default()
+            };
+            sd.Anonymous.Texture2DArray.MipLevels = 1;
+            sd.Anonymous.Texture2DArray.ArraySize = SLICES;
+            let tex = self.dev.create_texture_2d(&desc, None).ok()?;
+            let srv = self.dev.create_shader_resource_view(&tex, Some(&sd)).ok()?;
+            self.tk_shadow.slices = Some((tex, srv));
+        }
+
+        let (tex, srv) = self.tk_shadow.slices.clone()?;
+        for i in 0..SLICES.min(self.shadow_map.count as u32) {
+            self.ctx.copy_subresource_region(&tex, i, [0; 3], &atlas, 0, None);
+        }
+        Some(srv)
+    }
+
     /// Writes the shadow mask for the view now set (its camera constants and depth) and gives it; None (no shadows: the caller binds
     /// white) without its shader or with shadows off.
     pub(crate) fn tk_shadow_mask(&mut self) -> Option<ID3D11ShaderResourceView> {
@@ -82,7 +142,7 @@ impl Renderer {
         self.ctx.set_render_targets(&[], None);
         self.upload();
         self.bind(&cs);
-        let atlas = self.tk_shadow.atlas.clone();
+        let atlas = self.tk_shadow_atlas();
         bind_srv(&self.ctx, &cs, "t_dynamic_shadows", atlas.as_ref());
         bind_srv(&self.ctx, &cs, "t_static_shadows", atlas.as_ref());
         bind_srv(&self.ctx, &cs, "gbuffer_channel_4_texture", self.gbuffer.depth_srv().as_ref());

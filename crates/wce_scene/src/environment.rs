@@ -154,6 +154,8 @@ pub struct ThreeKingdomsPost {
     pub render_skydome: bool,
     /// `lighting@sky_colour_scale`: the sky's light, in the sun's units.
     pub sky_light_scale: f32,
+    /// `sun_mesh@sun_brightness_factor`: the visible sun disc's light, as a share of the sun's.
+    pub sun_brightness: f32,
     /// `lighting@ambient_fudge_factor` (`lighting_VS_PS.g_ambient_fudge_factor`).
     pub ambient_fudge_factor: f32,
     /// The `fog` component (3K's battle fog, `battlefog.hlsl`; `None` when the file has none or it is disabled).
@@ -228,6 +230,7 @@ impl Default for ThreeKingdomsPost {
             prefab: String::new(),
             render_skydome: false,
             sky_light_scale: 0.0,
+            sun_brightness: 1.0,
             ambient_fudge_factor: 1.0,
             fog: None,
             cloud_shadow_texture: "commontextures/cloud_shadow.dds".to_owned(),
@@ -703,6 +706,7 @@ fn read_environment_3k(doc: &XmlDoc, scope: std::ops::Range<usize>) -> Environme
     bloom.f("bloom_strength", &mut tk.bloom_strength);
 
     let sun = Reader::within(doc, &scope, "sun_mesh");
+    sun.f("sun_brightness_factor", &mut tk.sun_brightness);
     sun.f("sun_scale", &mut e.sun_scale);
     sun.f("sun_flare", &mut e.sun_flare);
     sun.s("sun_texture", &mut e.sun_texture);

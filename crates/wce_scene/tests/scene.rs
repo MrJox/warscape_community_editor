@@ -77,6 +77,7 @@ const ENVIRONMENT_3K: &str = r"<environment_file serialise_version='12' environm
 		<volume_fog_colour r='0.4' g='0.5' b='0.6' a='1.0'/>
 	</legacy_fog>
 	<weather serialise_version='5' wind_dir_degrees='262.5' definition_name='dry gusty'/>
+	<sun_mesh serialise_version='2' sun_texture='moondisk1.dds' sun_scale='0.2' sun_flare='0.5' sun_brightness_factor='0.001'/>
 </environment_file>";
 
 #[test]
@@ -90,6 +91,7 @@ fn three_kingdoms_environment_reading() {
     assert_eq!((e.wind_dir_degrees, e.weather_definition.as_str()), (262.5, "dry gusty"));
     let tk = e.three_kingdoms.expect("a Three Kingdoms file");
     assert_eq!((tk.lut.as_str(), tk.lut_2.as_str(), tk.prefab.as_str()), ("blue1", "blue2", r"prefabs\3k_sky_test.bmd"));
+    assert_eq!((e.sun_texture.as_str(), e.sun_scale, tk.sun_brightness), ("moondisk1.dds", 0.2, 0.001));
     assert_eq!((tk.brightness, tk.burn), (1.3, 0.05));
     assert_eq!((tk.auto_exposure, tk.target_exposure, tk.max_relative_correction, tk.sensitivity), (true, -3.5, 0.15, 0.4));
     assert_eq!((tk.adaptation_speed_up, tk.adaptation_speed_down), (0.1, 0.2));
@@ -104,6 +106,7 @@ fn a_three_kingdoms_environment_without_a_look_up_table_has_the_releases_default
     let e = read_environment(&XmlDoc::parse(b"<environment_file><tone_mapping brightness='1.0'/></environment_file>".to_vec()).unwrap());
     let tk = e.three_kingdoms.expect("a Three Kingdoms file");
     assert_eq!((tk.lut.as_str(), tk.lut_2.as_str(), tk.fog, tk.auto_exposure), ("default", "default", None, false));
+    assert_eq!(tk.sun_brightness, 1.0);
 }
 
 #[test]

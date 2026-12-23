@@ -88,6 +88,18 @@ fn focal_points() -> [[f32; 4]; FOCAL_RING + 1] {
     })
 }
 
+/// The file of an environment's colour table: `lut/<name>.dds`, or `lut/<name>_rec.dds` for the 12 names that have no other (`over1` to
+/// `over5` among them). ASSUMPTION: the game asks its variation database for the name (`battle_lut_textures`), which gives a
+/// table of its own for the romance mode and the `_rec` one for the records mode; the database is not read here.
+fn lut_file(name: &str, exists: impl Fn(&str) -> bool) -> Option<String> {
+    if name.is_empty() {
+        return None;
+    }
+
+    let (plain, records) = (format!("lut/{name}.dds"), format!("lut/{name}_rec.dds"));
+    Some(if !exists(&plain) && exists(&records) { records } else { plain })
+}
+
 impl Renderer {
     /// The game's own default environment (`weather/default.environment`), for a scene whose environment is not Three Kingdoms'; with
     /// Three Kingdoms' default settings and its sun's scale where the file cannot be read.
@@ -128,10 +140,10 @@ impl Renderer {
 
         // 3. hdr_to_screen: the tone map and the grading. ASSUMPTION (not traced): the first table is lut_texture_file at weight 1, the
         // second lut_texture_file_2 at 0, the third none; the secondary set (stencil bit 128) is never used.
-        let lut = |name: &str| if name.is_empty() { None } else { Some(format!("lut/{name}.dds")) };
+        let mut lut = |name: &str| lut_file(name, |p| self.files.exists(p)).and_then(|p| self.sky_texture(&p, false));
         // A table that is not there (a mod's file) must not cost the picture: the game's neutral one.
-        let lut_1 = lut(&tk.lut).and_then(|p| self.sky_texture(&p, false)).or_else(|| self.sky_texture("lut/default.dds", false));
-        let lut_2 = lut(&tk.lut_2).and_then(|p| self.sky_texture(&p, false)).or_else(|| lut_1.clone());
+        let lut_1 = lut(&tk.lut).or_else(|| lut("default"));
+        let lut_2 = lut(&tk.lut_2).or_else(|| lut_1.clone());
         self.cbs.set_f("hdr_to_screen_PS", "lut_weights", &[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]);
         self.cbs.set_f("hdr_to_screen_PS", "overscan", &[1.0]);
         self.cbs.set_f("hdr_to_screen_PS", "require_distortion_composition", &[0.0]);

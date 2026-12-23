@@ -168,6 +168,14 @@ pub(crate) struct CloudGpu {
     pub count: u32,
 }
 
+/// The height of the terrain at (x, z) (scene units), `None` beside it.
+pub(crate) fn terrain_under(scene: &wce_scene::render_scene::RenderScene, x: f32, z: f32) -> Option<f32> {
+    scene.entities().iter().filter(|e| scene.drawable(e)).find_map(|e| match &e.payload {
+        wce_scene::render_scene::Payload::Terrain(t) => t.ground_at(&e.world, x, z),
+        _ => None,
+    })
+}
+
 /// The cloud planes of the environment, simulated and drawn as sprites.
 #[derive(Default)]
 pub(crate) struct CloudLayer {
@@ -175,6 +183,11 @@ pub(crate) struct CloudLayer {
 
     /// The simulation step of this frame (0 while the environment cube renders).
     pub dt: f32,
+}
+
+/// The height of the terrain at (x, z), of the sea where there is none (scene units).
+pub(crate) fn ground_under(scene: &wce_scene::render_scene::RenderScene, x: f32, z: f32) -> f32 {
+    terrain_under(scene, x, z).unwrap_or(scene.sea_level)
 }
 
 impl Renderer {
@@ -242,15 +255,7 @@ impl Renderer {
         let ground = match self.env.ground {
             Some((k, g)) if k == key => g,
             _ => {
-                let g = scene
-                    .entities()
-                    .iter()
-                    .filter(|e| scene.drawable(e))
-                    .find_map(|e| match &e.payload {
-                        wce_scene::render_scene::Payload::Terrain(t) => t.ground_at(&e.world, cx, cz),
-                        _ => None,
-                    })
-                    .unwrap_or(scene.sea_level);
+                let g = ground_under(scene, cx, cz);
                 self.env.ground = Some((key, g));
                 g
             }
@@ -489,6 +494,10 @@ impl Renderer {
         self.cbs.set_m("sun_VS", "g_world_view", wv.data());
         self.cbs.set_m("sun_VS", "g_projection", proj.data());
         self.cbs.set_f("sun_VS", "g_sun_scale", &[env.sun_scale]);
+        if let Some(tk) = &env.three_kingdoms {
+            self.cbs.set_f("sun_VS", "g_sun_brightness_factor", &[tk.sun_brightness]);
+        }
+
         self.upload();
         let el = [
             element(c"POSITION", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, false),
@@ -650,7 +659,7 @@ impl Renderer {
 
     /// The environment as Three Kingdoms' lit shaders read it (the light, the sea, the rivers): sets the constants that say so (the caller
     /// uploads them) and gives `t_environment_array`. The probe of the scene (probe_3k.rs) alone at weight 1, as in the game's battle; no
-    /// environment (count 0) until it is drawn. No spherical harmonics yet (the game has them on): the ambient cube lights instead.
+    /// environment (count 0) until it is drawn. The harmonics (sh_3k.rs) once they are made; [`Self::bind_tk_sh`] binds them.
     pub(crate) fn set_environment_3k(&mut self) -> Option<ID3D11ShaderResourceView> {
         let probe = self.tk_probe.array();
         self.cbs.set_f("environment_PS", "g_environment_count", &[if probe.is_some() { 1.0 } else { 0.0 }]);
@@ -658,8 +667,7 @@ impl Renderer {
         weights[0] = 1.0;
         self.cbs.set_f("environment_PS", "g_environment_weights", &weights);
         self.cbs.set_f("environment_PS", "g_environment_indices", &[0.0; 29]);
-        self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics", 0);
-        self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics_array", 0);
+        self.set_tk_sh_constants();
         // At a count of 0 the slot still wants a cube array: the environment cube's, else the sky cube's.
         let cube = if self.env.valid { &self.env.cube } else { &self.sky.cube };
         probe.or_else(|| cube.array_srv.clone())
@@ -839,79 +847,3 @@ impl Renderer {
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
     }
 }
-
-/// WCE's own stand-in for 3K's `rigid_skydome_01` `ps_skybox`: the environment prefab's panorama on the sky box, by the view direction
-/// as the dome's UVs lay it (`skyboxes/skydome_base.rigid_model_v2`: u = 0.5 + azimuth / 2 pi, v = 1 - |elevation| / (pi / 2), the
-/// lower half the upper's mirror), times a scale. Not the game's shader: no clouds, fog gradient or sky cube blend yet.
-const TK_SKY_HLSL: &str = r#"
-cbuffer wce_tk_sky : register(b0) { float4 view0; float4 view1; float4 view2; float4 proj0; float4 proj1; float4 proj2; float4 proj3; float4 params; };
-struct VsOut { float4 pos : SV_Position; float3 dir : TEXCOORD0; };
-VsOut vs_main(float3 p : POSITION) {
-    VsOut o;
-    float3 v = float3(dot(view0.xyz, p), dot(view1.xyz, p), dot(view2.xyz, p));
-    float4 c = float4(dot(proj0, float4(v, 1)), dot(proj1, float4(v, 1)), dot(proj2, float4(v, 1)), dot(proj3, float4(v, 1)));
-    o.pos = c.xyww;
-    o.dir = p;
-    return o;
-}
-Texture2D panorama : register(t0);
-SamplerState wrap : register(s0);
-static const float PI = 3.14159265;
-float4 ps_main(VsOut i) : SV_Target {
-    float3 d = normalize(i.dir);
-    float u = 0.5 + atan2(d.z, d.x) / (2 * PI);
-    float v = 1 - abs(asin(clamp(d.y, -1, 1))) / (PI / 2);
-    return float4(panorama.SampleLevel(wrap, float2(u, v), 0).rgb * params.x, 1);
-}
-"#;
-
-impl Renderer {
-    /// Three Kingdoms' sky: an environment with a prefab and no sky dome (its release files) gets the prefab's panorama
-    /// (`TK_SKY_HLSL`). False when this is not such an environment or something is missing (the dome pass draws then).
-    pub(crate) fn pass_tk_sky(&mut self, env: &EnvironmentParams, view_m: &Float4x4, proj: &Float4x4) -> bool {
-        let Some(tk) = env.three_kingdoms.as_ref().filter(|tk| !tk.render_skydome && !tk.prefab.is_empty()) else { return false };
-        if self.tk_sky.as_ref().map(|(p, _)| p) != Some(&tk.prefab) {
-            let files = self.files.clone();
-            let read = move |p: &str| files.read(p).ok();
-            let texture = crate::sky_prefab::panorama(&read, &tk.prefab);
-            if texture.is_none() {
-                self.error(format!("sky {}: no panorama found", tk.prefab));
-            }
-            self.tk_sky = Some((tk.prefab.clone(), texture));
-        }
-        let Some(path) = self.tk_sky.as_ref().and_then(|(_, t)| t.clone()) else { return false };
-        let Some(srv) = self.sky_texture(&path, true) else { return false };
-        let vs = self.own_shader("wce_tk_sky_vs", TK_SKY_HLSL, "vs_main", "vs_5_0");
-        let ps = self.own_shader("wce_tk_sky_ps", TK_SKY_HLSL, "ps_main", "ps_5_0");
-        let (Some(vs), Some(ps)) = (vs, ps) else { return false };
-        let Some(layout) = self.layout(&vs, "pos3", &sky_layout()) else { return false };
-        let row = |m: &Float4x4, r: usize| [m.m[r][0], m.m[r][1], m.m[r][2], m.m[r][3]];
-        for (name, r) in [("view0", 0), ("view1", 1), ("view2", 2)] {
-            let mut v = row(view_m, r);
-            v[3] = 0.0;
-            self.cbs.set_f("wce_tk_sky", name, &v);
-        }
-        for (name, r) in [("proj0", 0), ("proj1", 1), ("proj2", 2), ("proj3", 3)] {
-            self.cbs.set_f("wce_tk_sky", name, &row(proj, r));
-        }
-        self.cbs.set_f("wce_tk_sky", "params", &[TK_SKY_SCALE, 0.0, 0.0, 0.0]);
-        self.upload();
-        self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], self.gbuffer.scene_dsv().as_ref());
-        self.ctx.set_depth_stencil_state(self.states.ds_sky.as_ref(), 0);
-        self.ctx.set_rasterizer_state(self.states.rs_none.as_ref());
-        self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
-        self.ctx.set_input_layout(Some(&layout));
-        self.ctx.set_vertex_buffers(0, std::slice::from_ref(&self.res.cube_vb), &[12], &[0]);
-        self.ctx.set_index_buffer(self.res.cube_ib.as_ref(), DXGI_FORMAT_R16_UINT, 0);
-        self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        self.bind(&vs);
-        self.bind(&ps);
-        bind_srv(&self.ctx, &ps, "panorama", Some(&srv));
-        bind_sampler(&self.ctx, &ps, "wrap", self.states.s_wrap_linear.as_ref());
-        self.ctx.draw_indexed(36, 0, 0);
-        true
-    }
-}
-
-/// The panorama's scale into the HDR scene (`pass_tk_sky`; ASSUMPTION, fitted by eye to the game's capture's sky).
-const TK_SKY_SCALE: f32 = 1.0;

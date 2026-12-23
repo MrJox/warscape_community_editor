@@ -56,6 +56,13 @@ const CAMPAIGN_SWELL_SURFACE: &str = "wind_level_4_swell";
 const CAMPAIGN_DETAIL_NORMAL: &str = "sea/campaign_water_detail_normal.dds";
 const BATTLE_DETAIL_NORMAL: &str = "sea/water_detail_normal.dds";
 
+/// A database table's bytes: the file named after it, or `data__`, as Three Kingdoms' packs name every table's.
+fn read_table(files: &dyn Files, table: &str) -> Result<Vec<u8>, String> {
+    let named = format!("db/{table}_tables/{table}");
+    let path = if files.exists(&named) { named } else { format!("db/{table}_tables/data__") };
+    files.read(&path).map_err(|e| format!("{path}: {e}"))
+}
+
 /// The sea's pixel shader at a gfx_water_quality level (`sm_4_0`; Rome 2's `sm_3_0`).
 fn ocean_ps(quality: i32, rome2: bool) -> String {
     format!("dx11_sm_{}_0_ocean.hlsl_ps_ps30_main_{}_water_quality", if rome2 { 3 } else { 4 }, super::water::water_level(quality))
@@ -444,7 +451,7 @@ impl Renderer {
     /// The battle winds a sea can be drawn with (`wind_levels_tables`, in its order; empty without the table).
     pub fn sea_states(&mut self) -> Vec<String> {
         if self.water.ocean.winds.is_none() {
-            let winds = self.files.read("db/wind_levels_tables/wind_levels").ok().and_then(|b| parse_wind_levels(&b)).unwrap_or_default();
+            let winds = read_table(&*self.files, "wind_levels").ok().and_then(|b| parse_wind_levels(&b)).unwrap_or_default();
             self.water.ocean.winds = Some(winds.into_iter().map(|w| w.key).collect());
         }
 
@@ -453,7 +460,7 @@ impl Renderer {
 
     /// The sea surface (a key of `sea_surfaces_tables`, e.g. `wind_level_2`) a battle wind uses; `None` without the table or the row.
     pub fn sea_surface_of(&self, wind: &str) -> Option<String> {
-        let winds = self.files.read("db/wind_levels_tables/wind_levels").ok().and_then(|b| parse_wind_levels(&b))?;
+        let winds = read_table(&*self.files, "wind_levels").ok().and_then(|b| parse_wind_levels(&b))?;
         winds.into_iter().find(|w| w.key == wind).map(|w| w.sea_surface).filter(|s| !s.is_empty())
     }
 
@@ -474,9 +481,9 @@ impl Renderer {
         let files = self.files.clone();
         let read = |path: &str| files.read(path).map_err(|e| format!("{path}: {e}"));
         let load = || -> Result<(SeaRow, SeaSurface, SeaSurface), String> {
-            let winds = parse_wind_levels(&read("db/wind_levels_tables/wind_levels")?).ok_or("wind_levels_tables: not read")?;
+            let winds = parse_wind_levels(&read_table(&*files, "wind_levels")?).ok_or("wind_levels_tables: not read")?;
             let wind = winds.iter().find(|w| w.key == wind).ok_or_else(|| format!("no wind level '{wind}'"))?;
-            let rows = parse_sea_surfaces(&read("db/sea_surfaces_tables/sea_surfaces")?).ok_or("sea_surfaces_tables: not read")?;
+            let rows = parse_sea_surfaces(&read_table(&*files, "sea_surfaces")?).ok_or("sea_surfaces_tables: not read")?;
             let row =
                 rows.into_iter().find(|r| r.key == wind.sea_surface).ok_or_else(|| format!("no sea surface '{}'", wind.sea_surface))?;
             let (sea, swell) = if campaign {
@@ -1157,6 +1164,7 @@ impl Renderer {
         let env_cube = self.env_srv();
         bind_srv(ctx, &ps, "s_environment", env_cube.as_ref());
         bind_srv(ctx, &ps, "t_environment_array", environment.as_ref());
+        self.bind_tk_sh(&ps);
         bind_srv(ctx, &ps, "refraction_texture_sampler", self.water.refr.srv.as_ref());
         // The naval effects' foam (`pass_sea_overlay`), else nothing (alpha 0: the sea's own foam).
         let overlay = self.particles.sea_overlay().cloned().or_else(|| o.clear.clone());
@@ -1174,6 +1182,12 @@ impl Renderer {
         bind_srv(ctx, &ps, "sea_bed_info_texture_sampler", o.sea_bed.as_ref());
         bind_srv(ctx, &ps, "g_tShadowBuffer_SM50", self.shadow_map.srv.as_ref());
         bind_sampler(ctx, &ps, "sShadowBuffer_SM50", self.states.s_shadow_cmp.as_ref());
+        // Three Kingdoms' sea is the variant with shadows (`three_kingdoms_shader_names`): with the slot empty it is all shade near by.
+        let cascades = self.tk_shadow_atlas();
+        for name in ["t_dynamic_shadows", "t_static_shadows"] {
+            bind_srv(ctx, &ps, name, cascades.as_ref());
+        }
+
         self.bind_baked_shadow(&ps);
         if let Some((c, _, _)) = &campaign {
             let colour = srv(self.textures.get(&c.colour, false)).or_else(|| self.res.white_srv.clone());

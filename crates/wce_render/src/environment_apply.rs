@@ -195,6 +195,9 @@ pub fn apply_environment(e: &EnvironmentParams, cbs: &mut ConstantBuffers) {
             cbs.set_f("fog_legacy", "g_legacy_fog_clear_distance", &[e.fog_clear_distance]);
             cbs.set_f("fog_legacy", "g_legacy_force_fog", &[f32::MAX, f32::MAX]);
             cbs.set_f("fog_legacy", "g_legacy_fog_lerp", &[1.0]);
+        } else {
+            // The sky reads the densities whether there is a fog or not.
+            set_fog_3k_amount(&ThreeKingdomsFog::default(), 1.0, cbs);
         }
     }
 }
