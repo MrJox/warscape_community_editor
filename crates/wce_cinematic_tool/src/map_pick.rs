@@ -49,12 +49,9 @@ impl MapPicker {
             && let Some(files) = files.cloned()
         {
             let (tx, rx) = channel();
-            let path = format!("terrain/battles/{}/lf_height_map.dds", map.trim_matches('/'));
+            let folder = format!("terrain/battles/{}", map.trim_matches('/'));
             std::thread::spawn(move || {
-                let img = files
-                    .read(&path)
-                    .ok()
-                    .and_then(|b| wce_tile::battle_map::l16_dds_heights(&b))
+                let img = wce_tile::battle_map::built_lf_heights("lf_height_map", |n| files.read(&format!("{folder}/{n}")).ok())
                     .filter(|lf| lf.w > 1 && lf.h > 1)
                     .map(|lf| wce_map_view::maps::minimap_pixels(&lf, SIDE));
                 let _ = tx.send(img);
