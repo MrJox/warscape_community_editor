@@ -41,5 +41,6 @@ slots `%S__Editable%d`, with the message "Definition %S has %u variants in slot 
 
 ## In the Unit tool
 
-The slot name field lists the names the game uses (most used first) and says when a name is one the engine looks up; Problems warns of a
-name that is nearly one of the soldiers' (`weapon_01`, `weapon_5`, `Shield`, `shield 1`).
+The slot name field lists the names the game uses (most used first) and says when a name is one the engine looks up; Problems warns of
+a name that is nearly one of the soldiers' (`weapon_01`, `weapon_5`, `Shield`, `shield 1`). Neither on Three Kingdoms, whose engine was
+not looked into.
