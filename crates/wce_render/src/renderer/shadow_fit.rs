@@ -44,8 +44,9 @@ fn row(a: Float3, w: f32) -> [f32; 4] {
 
 /// `corners`: the slice's eight corners (world); `light`: the direction the light travels; `view`: the camera's view direction; `side`:
 /// its side vector; `near`: the slice's near distance; `pull_back`: how far the light camera stands behind the slice ([`DEPTH_OFFSET`],
-/// [`DEPTH_OFFSET_CAMPAIGN`]).
-pub(crate) fn fit(corners: &[Float3; 8], light: Float3, view: Float3, side: Float3, near: f32, pull_back: f32) -> LightFit {
+/// [`DEPTH_OFFSET_CAMPAIGN`]); `warped`: false for the plain box. The warp suits a perspective view's slices (dense texels near the eye) and
+/// lets their corners pass the map's edge; an orthographic view's box then loses a corner, which comes out shadowed.
+pub(crate) fn fit(corners: &[Float3; 8], light: Float3, view: Float3, side: Float3, near: f32, pull_back: f32, warped: bool) -> LightFit {
     let [ax, ay, az] = light_basis(light, view, side);
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     for p in corners {
@@ -62,7 +63,7 @@ pub(crate) fn fit(corners: &[Float3; 8], light: Float3, view: Float3, side: Floa
     let eye = ax * cx + ay * cy + az * (lo[2] - pull_back);
 
     // Not warped: the box's ortho projection (x, y centred, depth from the pulled-back eye).
-    let warp = dot(light, view).abs() < 0.999;
+    let warp = warped && dot(light, view).abs() < 0.999;
     if !warp {
         let mut m = Float4x4::IDENTITY;
         m.m[0] = row(ax * (2.0 / w), -dot(ax, eye) * (2.0 / w));
@@ -202,7 +203,7 @@ mod tests {
         let view = normalize(Float3::new(0.3, -0.35, 0.89));
         let eye = Float3::new(100.0, 80.0, -50.0);
         let side = normalize(cross(Float3::new(0.0, 1.0, 0.0), view));
-        let fit = fit(&slice(eye, view, 10.0, 130.0), light, view, side, 10.0, DEPTH_OFFSET);
+        let fit = fit(&slice(eye, view, 10.0, 130.0), light, view, side, 10.0, DEPTH_OFFSET, true);
         let m = fit.view_proj.m;
         let r3 = Float3::new(m[3][0], m[3][1], m[3][2]);
         assert!((length(r3) - 1.0).abs() < 1e-4);
@@ -221,7 +222,7 @@ mod tests {
         let view = normalize(Float3::new(0.0, -0.4, 1.0));
         let side = normalize(cross(Float3::new(0.0, 1.0, 0.0), view));
         let corners = slice(Float3::new(0.0, 50.0, 0.0), view, 5.0, 200.0);
-        let fit = fit(&corners, light, view, side, 5.0, DEPTH_OFFSET);
+        let fit = fit(&corners, light, view, side, 5.0, DEPTH_OFFSET, true);
 
         // x reaches 1 / cos(theta) at the widest corner, theta from the x row's 1 / sin(theta) scale.
         let sx = length(Float3::new(fit.view_proj.m[0][0], fit.view_proj.m[0][1], fit.view_proj.m[0][2]));
@@ -242,11 +243,30 @@ mod tests {
         let view = light;
         let side = Float3::new(1.0, 0.0, 0.0);
         let corners = slice(Float3::new(0.0, 500.0, 0.0), Float3::new(0.0, -1.0, 0.0001), 10.0, 100.0);
-        let fit = fit(&corners, light, view, side, 10.0, DEPTH_OFFSET);
+        let fit = fit(&corners, light, view, side, 10.0, DEPTH_OFFSET, true);
         assert_eq!(fit.view_proj.m[3], [0.0, 0.0, 0.0, 1.0]);
         for p in corners {
             let [x, y, z, _] = clip(&fit.view_proj, p);
             assert!(x.abs() <= 1.0001 && y.abs() <= 1.0001 && (0.0..=1.0001).contains(&z));
+        }
+    }
+
+    /// A top-down view's slice (a box) with a low sun, unwarped: every corner inside the map.
+    #[test]
+    fn an_unwarped_box_holds_its_corners() {
+        let light = normalize(Float3::new(0.5, -0.6, 0.62));
+        let view = Float3::new(0.0, -1.0, 0.0);
+        let side = Float3::new(1.0, 0.0, 0.0);
+        let corners: [Float3; 8] = std::array::from_fn(|k| {
+            let x = if k & 1 != 0 { 896.0 } else { -896.0 };
+            let z = if k & 2 != 0 { 896.0 } else { -896.0 };
+            Float3::new(x, if k & 4 != 0 { -400.0 } else { 90.0 }, z)
+        });
+        let fit = fit(&corners, light, view, side, 10.0, DEPTH_OFFSET, false);
+        assert_eq!(fit.view_proj.m[3], [0.0, 0.0, 0.0, 1.0]);
+        for p in corners {
+            let [x, y, z, _] = clip(&fit.view_proj, p);
+            assert!(x.abs() <= 1.0001 && y.abs() <= 1.0001 && (0.0..=1.0001).contains(&z), "{x} {y} {z}");
         }
     }
 }

@@ -1006,7 +1006,8 @@ impl Renderer {
 
             // Fitted in game units (the pull-back and the warp's near distance are the game's numbers), then taking scene units.
             let pull_back = if scene.campaign { shadow_fit::DEPTH_OFFSET_CAMPAIGN } else { shadow_fit::DEPTH_OFFSET };
-            let mut fit = shadow_fit::fit(&pts.map(|p| p * u), light_dir, view_dir, side, slice_near[c] * u, pull_back);
+            let warped = !(self.game == super::game::RenderGame::ThreeKingdoms && cam.is_ortho());
+            let mut fit = shadow_fit::fit(&pts.map(|p| p * u), light_dir, view_dir, side, slice_near[c] * u, pull_back, warped);
             for r in &mut fit.view_proj.m {
                 for v in r.iter_mut().take(3) {
                     *v *= u;
