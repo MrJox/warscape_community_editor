@@ -361,6 +361,12 @@ impl Tile {
             Some("the tile is not under an Assembly Kit's raw_data")
         } else if vegetation::seeds(self.tscene()).is_none() {
             Some("tile.ted has no <Vegetation> seeds")
+        } else if self.project.blend.is_none()
+            && crate::tk_ground::is_three_kingdoms(&self.project.dir)
+            && !self.project.dir.join("blend_map.tif").is_file()
+        {
+            // Decompiled from its binary: its ground is Three Kingdoms' own blend maps, which the generator does not read.
+            Some("the tile has no blend_map.tif")
         } else {
             None
         }

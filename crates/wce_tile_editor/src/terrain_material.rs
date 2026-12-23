@@ -144,6 +144,30 @@ pub fn patch_blend_maps(m: &mut TerrainMaterial, blend: &BlendField, (x0, y0, x1
             ip[at..at + 4].copy_from_slice(&i);
         }
     }
+
+    // A 3K tile's own blend maps for its terrain pass: texture t is the field's `three_kingdoms_slot` (as `tk_ground::material`
+    // reads them in), blend0 r g b a the first four, blend1 the others.
+    if let Some(g) = m.three_kingdoms.as_mut() {
+        let g = Arc::make_mut(g);
+        if g.blend0.w == w && g.blend0.h == blend.height() && g.blend1.w == w && g.blend1.h == blend.height() {
+            let (Some(b0), Some(b1)) = (g.blend0.rgba.as_mut(), g.blend1.rgba.as_mut()) else { return };
+            let (b0, b1) = (Arc::make_mut(b0), Arc::make_mut(b1));
+            for y in y0..y1.min(blend.height()) {
+                for x in x0..x1.min(w) {
+                    let px = blend.pixel(x, y);
+                    let at = (y as usize * w as usize + x as usize) * 4;
+                    for t in 0..8 {
+                        let v = (px[wce_tile::blend_field::three_kingdoms_slot(t)] / 257) as u8;
+                        if t < 4 {
+                            b0[at + t] = v;
+                        } else {
+                            b1[at + t - 4] = v;
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// A material with another climate's (or season's) textures: its maps kept, its slots filled again for `look` (the groups are the

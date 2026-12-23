@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::three_kingdoms_tile_database::ThreeKingdomsTileDatabase;
-use wce_scene::render_scene::{TerrainImage, TerrainMaterial};
+use wce_scene::render_scene::{TerrainImage, TerrainMaterial, TkArray};
 use wce_tile::blend_field::{reduce_pixel, three_kingdoms_slot};
 use wce_vfs::files::Files;
 
@@ -23,6 +23,10 @@ use crate::terrain_material::MaterialRequest;
 struct Database {
     /// The variations' eight textures by their folder (`terrain\tiles\battle\<set>\<tile>\<variation>`, lower case, `\`).
     textures: HashMap<String, [String; 8]>,
+
+    /// The climates' texture records' floats by climate and texture (lower case): repeat at 2 and 3 (near, far; `grass0` 12 and 12,
+    /// `rock0` 80 and 300), see [`BattleArray`].
+    records: HashMap<(String, String), [f32; 7]>,
 }
 
 /// The database of a kind, read once for a mount of the game's files.
@@ -39,6 +43,12 @@ fn database(files: &dyn Files, kind: &str) -> Result<Arc<Database>, String> {
     let mut out = Database::default();
     for v in db.tiles.values().flat_map(|t| &t.variations) {
         out.textures.insert(key(&v.location), v.textures.clone());
+    }
+
+    for c in &db.settings.climates {
+        for t in &c.textures {
+            out.records.entry((c.name.to_lowercase(), t.name.to_lowercase())).or_insert(t.values);
+        }
     }
 
     let out = Arc::new(out);
@@ -155,7 +165,12 @@ pub fn material(rq: &MaterialRequest, files: &dyn Files) -> Result<(TerrainMater
 
     let (location, kind) = location_of(&rq.folder).ok_or("the tile's folder is not under terrain/tiles/<kind>")?;
     let db = database(files, &kind)?;
-    let textures = db.textures.get(&location).ok_or_else(|| format!("{location}: not in the packs' 3K {kind} tile database"))?;
+    let mut textures = db.textures.get(&location).ok_or_else(|| format!("{location}: not in the packs' 3K {kind} tile database"))?.clone();
+    // The first four as the tile's entry has them now, where they can be changed.
+    let entry = [&rq.groups.red, &rq.groups.green, &rq.groups.blue, &rq.groups.alpha];
+    for (name, now) in textures.iter_mut().zip(entry).filter(|(_, now)| !now.is_empty()) {
+        name.clone_from(now);
+    }
 
     let mut m = TerrainMaterial {
         id: rq.id,
@@ -201,7 +216,7 @@ pub fn material(rq: &MaterialRequest, files: &dyn Files) -> Result<(TerrainMater
         }
     }
 
-    // Attila's default repeat for every texture: its shaders have one a group, 3K's own blend pass one a texture (not drawn yet).
+    // What a renderer without 3K's blend pass draws: every texture at the repeat of Attila's default.
     for g in 0..4 {
         m.pixel_scale[g] = 40.1;
         m.outfield_scale[g] = 40.1;
@@ -211,6 +226,22 @@ pub fn material(rq: &MaterialRequest, files: &dyn Files) -> Result<(TerrainMater
     if m.diffuse.iter().all(String::is_empty) {
         return Err(format!("none of the tile's eight textures was found ({})", textures.join(" ")));
     }
+
+    // Its own blend pass's inputs: the blend maps and its slices / rows of the battle's arrays (one set for every 3K tile opened).
+    let (slices, params, array) = battle_slots(files, &kind, &rq.look, &textures, &db);
+    let image = |b: &wce_formats::dds_decode::Rgba8Image| TerrainImage { w: b.w, h: b.h, rgba: Some(Arc::new(b.px.clone())) };
+    let file = |n: &str| std::fs::read(rq.folder.join("decompiled_terrain").join(n)).ok().map(Arc::new);
+    m.three_kingdoms = Some(Arc::new(wce_scene::render_scene::TkGround {
+        blend0: image(&b0),
+        blend1: image(&b1),
+        slices,
+        params,
+        normal_dds: file("normal.dds"),
+        overlay_dds: file("overlay_color.dds"),
+        detail_colour: detail(files, &kind, &rq.look, "colour"),
+        detail_normal: detail(files, &kind, &rq.look, "normal_roughness_occlusion_map"),
+        array,
+    }));
 
     let report = format!(
         "3K ground ({} {}): {} of 8 textures{}, {} x {} blend maps",
@@ -224,9 +255,110 @@ pub fn material(rq: &MaterialRequest, files: &dyn Files) -> Result<(TerrainMater
     Ok((m, report))
 }
 
+/// A climate's mid-distance detail map (`terrain/textures/<kind>/<prefix>_medium_detail_<suffix>.dds`; the cold one has the temperate one's:
+/// the game's database, as [`prefixes`]), else the temperate one's, else the default one's; empty if none is found.
+fn detail(files: &dyn Files, kind: &str, look: &TerrainLook, suffix: &str) -> String {
+    let climate = prefixes(&look.climate).iter().filter(|p| **p != "cld");
+    climate
+        .chain(&["tem", "default"])
+        .map(|p| format!("terrain/textures/{kind}/{p}_medium_detail_{suffix}.dds"))
+        .find(|p| files.exists(p))
+        .unwrap_or_default()
+}
+
+/// The metres a 3K ground texture repeats over when the climate records do not say (the records' usual 12).
+const REPEAT_M: f64 = 12.0;
+
+/// What 3K's battle terrain blend pass reads for the placed tiles (`ps40_blend8_battle`, as a RenderDoc capture of a battle
+/// has it): the texture arrays' slices (a base colour and a normal / roughness / occlusion file each, one slice per distinct pair) and
+/// `g_blend_pixel_scale_array`'s rows (a climate texture record's floats 2, 3 and 6: near repeat, far repeat, mid-distance strength;
+/// a RenderDoc capture: grass0 (16, 12, 0.9), rock0 (80, 300, 0.5)) with, at the same index, `g_near_and_mid_distance_params`'
+/// (the record's floats 0, 1, 4 and 5: the capture's cold grass0 (0.35, 0.35, 0, 0.5), city1 (0.2, 0.2, 0, 0.2), every one of the city
+/// tile's eight as the records say). The game's arrays are per battle in an order of its own; the tiles' instance data index them, so
+/// any order draws the same.
+#[derive(Debug, Default)]
+struct BattleArray {
+    slices: Vec<(String, String)>,
+    /// Per row: `g_blend_pixel_scale_array`'s four floats, then `g_near_and_mid_distance_params`' four.
+    params: Vec<[f32; 8]>,
+    slice_of: HashMap<(String, String), u32>,
+    param_of: HashMap<[u32; 8], u32>,
+}
+
+impl BattleArray {
+    /// A tile's eight slices and blend parameter rows (its TEXCOORD0/1 and TEXCOORD5/6), adding what is new. An empty name, or one whose
+    /// files are not found, takes slice and row 0 (the game's unused slots are 0).
+    fn add(&mut self, files: &dyn Files, kind: &str, look: &TerrainLook, names: &[String; 8], db: &Database) -> ([u32; 8], [u32; 8]) {
+        let climate = look.climate.to_lowercase();
+        let (mut slices, mut params) = ([0u32; 8], [0u32; 8]);
+        for (k, name) in names.iter().enumerate() {
+            if name.is_empty() {
+                continue;
+            }
+
+            let (colour, normal) =
+                (texture(files, kind, look, name, "base_colour"), texture(files, kind, look, name, "normal_roughness_occlusion_map"));
+            if colour.is_empty() {
+                continue;
+            }
+
+            let n = self.slices.len() as u32;
+            slices[k] = *self.slice_of.entry((colour.clone(), normal.clone())).or_insert_with(|| {
+                self.slices.push((colour, normal));
+                n
+            });
+
+            let lower = name.to_lowercase();
+            let v = db
+                .records
+                .get(&(climate.clone(), lower.clone()))
+                .or_else(|| db.records.get(&("temperate".to_owned(), lower)))
+                .copied()
+                .unwrap_or([0.0, 0.0, REPEAT_M as f32, REPEAT_M as f32, 0.0, 0.0, 1.0]);
+            let row = [v[2], v[3], v[6], 0.0, v[0], v[1], v[4], v[5]];
+            let n = self.params.len() as u32;
+            params[k] = *self.param_of.entry(row.map(f32::to_bits)).or_insert_with(|| {
+                self.params.push(row);
+                n
+            });
+        }
+
+        (slices, params)
+    }
+}
+
+/// The battle's arrays every 3K tile opened adds to, per kind, and their latest snapshot, made again when they grow and for another mount
+/// of the game's files (the textures of a slice can be a mod's now).
+fn battle_slots(
+    files: &dyn Files,
+    kind: &str,
+    look: &TerrainLook,
+    names: &[String; 8],
+    db: &Database,
+) -> ([u32; 8], [u32; 8], Arc<TkArray>) {
+    #[derive(Default)]
+    struct Shared {
+        mount: u64,
+        array: BattleArray,
+        snapshot: Arc<TkArray>,
+    }
+    static ARRAYS: Mutex<BTreeMap<String, Shared>> = Mutex::new(BTreeMap::new());
+    let mut all = ARRAYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let s = all.entry(kind.to_owned()).or_default();
+    let (slices, params) = s.array.add(files, kind, look, names, db);
+    let mount = files.mount_id();
+    if s.snapshot.slices.len() != s.array.slices.len() || s.snapshot.params.len() != s.array.params.len() || s.mount != mount {
+        s.mount = mount;
+        let id = crate::tile_document::next_id(&crate::tile_document::ARRAY_IDS);
+        s.snapshot = Arc::new(TkArray { slices: s.array.slices.clone(), params: s.array.params.clone(), id });
+    }
+
+    (slices, params, s.snapshot.clone())
+}
+
 #[cfg(test)]
 mod tests {
-    use wce_formats::three_kingdoms_tile_database::{ClimateRecord, SETTINGS_FILE, Settings};
+    use wce_formats::three_kingdoms_tile_database::{ClimateRecord, SETTINGS_FILE, Settings, TextureRecord};
 
     use super::*;
 
@@ -266,6 +398,10 @@ mod tests {
         TerrainLook { climate: climate.to_owned(), season: "su".to_owned(), ..Default::default() }
     }
 
+    fn named(names: [&str; 2]) -> [String; 8] {
+        std::array::from_fn(|k| names.get(k).copied().unwrap_or_default().to_owned())
+    }
+
     #[test]
     fn a_nanman_tiles_textures_are_found() {
         let files = Packs::with_textures(&[
@@ -273,6 +409,8 @@ mod tests {
             "nanman_grass_01_base_colour",
             "tem_grass0_base_colour",
             "tem_rock0_base_colour",
+            "nanman_medium_detail_colour",
+            "tem_medium_detail_colour",
         ]);
         let of = |climate: &str, name: &str| {
             let path = texture(&files, "battle", &look(climate), name, "base_colour");
@@ -283,6 +421,26 @@ mod tests {
         assert_eq!(of("nanman", "rock0"), "tem_rock0", "none of its own");
         assert_eq!(of("temperate", "grass0"), "tem_grass0");
         assert_eq!(of("temperate", "large_rock_01"), "nanman_large_rock01", "no other climate has one");
+        assert_eq!(detail(&files, "battle", &look("nanman"), "colour"), "terrain/textures/battle/nanman_medium_detail_colour.dds");
+        assert_eq!(detail(&files, "battle", &look("cold"), "colour"), "terrain/textures/battle/tem_medium_detail_colour.dds");
+    }
+
+    #[test]
+    fn a_climates_own_records_are_used() {
+        let files = Packs::with_textures(&["tem_rock0_base_colour"]);
+        let record = |repeat: f32| [0.2, 1.0, repeat, 300.0, 0.0, 0.0, 0.5];
+        let db = Database {
+            records: HashMap::from([
+                (("temperate".to_owned(), "rock0".to_owned()), record(80.0)),
+                (("arid_fertile".to_owned(), "rock0".to_owned()), record(60.0)),
+            ]),
+            ..Default::default()
+        };
+        let mut array = BattleArray::default();
+        array.add(&files, "battle", &look("arid_fertile"), &named(["rock0", ""]), &db);
+        assert_eq!(array.params[0][0], 60.0);
+        array.add(&files, "battle", &look("cold"), &named(["rock0", ""]), &db);
+        assert_eq!(array.params[1][0], 80.0, "a climate without records has the temperate one's");
     }
 
     #[test]
@@ -292,12 +450,31 @@ mod tests {
         let mut files = Packs { mount: 7, files: BTreeMap::new() };
         assert!(database(&files, kind).is_err(), "another game's packs");
         let folder = ThreeKingdomsTileDatabase::folder(kind);
-        let climate = ClimateRecord { version: 7, name: "temperate".to_owned(), colour: [0.0; 3], textures: vec![], tail: [0.0; 2] };
+        let texture = TextureRecord { version: 9, name: "grass0".to_owned(), values: [0.35, 0.35, 12.0, 12.0, 0.0, 0.2, 0.9] };
+        let climate = ClimateRecord { version: 7, name: "temperate".to_owned(), colour: [0.0; 3], textures: vec![texture], tail: [0.0; 2] };
         let settings = Settings { version: 1, params: vec![0; 60], climates: vec![climate], tile_sets: vec![], campaign_layout: false };
         files.files.insert(format!("{folder}{SETTINGS_FILE}"), settings.write());
-        assert!(database(&files, kind).is_ok());
+        assert!(database(&files, kind).is_ok_and(|db| db.records.len() == 1));
         files.mount = 8;
         files.files.clear();
         assert!(database(&files, kind).is_err(), "another mount's is not the one read before");
+    }
+
+    #[test]
+    fn the_arrays_of_two_kinds_have_different_ids() {
+        let mut files = Packs::with_textures(&[]);
+        for path in ["test_battle/gen_grass0", "test_campaign/gen_rock0", "test_battle/gen_rock0"] {
+            files.files.insert(format!("terrain/textures/{path}_base_colour.dds"), vec![]);
+        }
+        let db = Database::default();
+        let ground = |files: &Packs, kind: &str, name: &str| battle_slots(files, kind, &look(""), &named([name, ""]), &db).2;
+        let (battle, campaign) = (ground(&files, "test_battle", "grass0"), ground(&files, "test_campaign", "rock0"));
+        assert_eq!((battle.slices.len(), campaign.slices.len()), (1, 1));
+        assert_ne!(battle.id, campaign.id);
+        // The same tile again: the same snapshot, until the packs are mounted anew.
+        assert_eq!(ground(&files, "test_battle", "grass0").id, battle.id);
+        assert!(ground(&files, "test_battle", "rock0").id > campaign.id);
+        files.mount = 2;
+        assert!(ground(&files, "test_battle", "rock0").id > campaign.id + 1);
     }
 }

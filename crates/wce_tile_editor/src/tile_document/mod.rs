@@ -1019,11 +1019,13 @@ pub(crate) fn scene_key(scene: &RenderScene) -> usize {
     scene.uid()
 }
 
-/// Ids of ground skins, materials and normal maps. The renderer keeps GPU copies by these ids, so they must differ between tiles: a counter per
-/// tile would give every tile's first material the id 1, and the second tile opened would draw with the first one's maps and textures.
+/// Ids of ground skins, materials, normal maps and Three Kingdoms' texture arrays. The renderer keeps GPU copies by these ids, so they
+/// must differ between tiles: a counter per tile would give every tile's first material the id 1, and the second tile opened would draw
+/// with the first one's maps and textures.
 pub(crate) static SKIN_IDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static MATERIAL_IDS: AtomicU64 = AtomicU64::new(0);
 pub(crate) static NORMAL_IDS: AtomicU64 = AtomicU64::new(0);
+pub(crate) static ARRAY_IDS: AtomicU64 = AtomicU64::new(0);
 
 pub(crate) fn next_id(counter: &AtomicU64) -> u64 {
     counter.fetch_add(1, Ordering::Relaxed) + 1

@@ -134,12 +134,9 @@ pub fn transform_matrix(t: &BmdNode) -> Matrix {
     out
 }
 
-/// The rigid model a `.wsmodel` names (`<geometry>`; its `<materials>` override the model's, not read yet), lower case.
+/// The rigid model a `.wsmodel` names (`<geometry>`), lower case. Its `<materials>` are for the drawing (`wce_render`'s model cache).
 pub fn wsmodel_geometry(bytes: &[u8]) -> Option<String> {
-    let text = String::from_utf8_lossy(bytes);
-    let start = text.find("<geometry>")? + "<geometry>".len();
-    let end = start + text[start..].find("</geometry>")?;
-    Some(text[start..end].trim().replace('\\', "/").to_lowercase())
+    Some(crate::wsmodel::WsModel::parse(bytes.to_vec()).ok()?.geometry)
 }
 
 /// The tree of a version 35 BMD; `None` for another version or an unreadable file.
