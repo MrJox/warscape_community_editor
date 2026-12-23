@@ -258,7 +258,7 @@ impl ChmfFile {
 }
 
 /// Packs values of `bits` bits from the low bit of each byte, as the encoder does.
-fn pack(values: impl Iterator<Item = u32>, bits: u32, out: &mut Vec<u8>) {
+pub(crate) fn pack(values: impl Iterator<Item = u32>, bits: u32, out: &mut Vec<u8>) {
     let (mut acc, mut n) = (0u64, 0u32);
     for v in values {
         acc |= u64::from(v) << n;

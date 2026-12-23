@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use wce_formats::anim::Animation;
 use wce_formats::cas2::Cas2File;
 use wce_formats::chmf::{ChmfFile, ChmfRegion, decode_block, encode_region};
+use wce_formats::compressed_map::CompressedMap;
 use wce_formats::dds_decode::{dds_decode_mip, dds_info};
 use wce_formats::image_containers::{DdsFile, TgaFile, TiffFile};
 use wce_formats::markers::{KeyPart, MarkerGroup, MarkersFile, record_from_fields};
@@ -914,5 +915,56 @@ fn animation_frame_counts_are_bounded_by_the_data() {
     for b in [v5, v4] {
         let frames = Animation::decode(&b, 1_000_000).map_or(0, |a| a.frames.len());
         assert!(frames <= b.len(), "{} bytes gave {frames} frames", b.len());
+    }
+}
+
+/// A map of 6 x 4 pixels in tiles of 4 x 4: a palette tile and a delta tile.
+fn compressed_map() -> CompressedMap {
+    let pixels: Vec<u16> = (0..24).map(|i| if i % 6 < 4 { [7, 900][i % 2] } else { 100 + (i / 6 * 2 + i % 2) as u16 }).collect();
+    CompressedMap::from_pixels(6, 4, (4, 4), [0.0; 6], &pixels)
+}
+
+fn check_compressed_map(b: &[u8]) {
+    if let Ok(m) = CompressedMap::parse(b) {
+        assert_eq!(m.write(), b);
+        if let Ok(pixels) = m.pixels() {
+            assert_eq!(pixels.len(), m.width as usize * m.height as usize);
+        }
+    }
+}
+
+#[test]
+fn compressed_maps_survive_truncation_hostile_fields_and_mutation() {
+    let m = compressed_map();
+    assert!(m.tiles[0][0] < 128 && (128..143).contains(&m.tiles[1][0]), "a palette and a delta tile");
+    assert_eq!(CompressedMap::parse(&m.write()).unwrap().pixels().unwrap().len(), 24);
+    torture(&m.write(), 81, 3000, check_compressed_map);
+}
+
+#[test]
+fn compressed_map_hostile_fields_are_errors() {
+    // The width, the height, the tile's width and height; two tiles in the file.
+    let b = compressed_map().write();
+    for (at, v) in [(10, 0), (10, 0x4_0000), (14, 0x4_0000), (18, 0), (18, 0x8000_0000), (22, 0), (22, u32::MAX)] {
+        assert!(CompressedMap::parse(&with_u32(&b, at, v)).is_err(), "{v} at {at}");
+    }
+
+    // A small file for more pixels than any map has (536 MB of them).
+    let (width, height) = (32_767, 8_200);
+    let tiles = vec![vec![0, 0, 0]; height as usize];
+    let huge = CompressedMap { version: 3, width, height, tile_width: width, tile_height: 1, header: [0.0; 6], tiles };
+    assert!(CompressedMap::parse(&huge.write()).is_err());
+
+    // Modes 144 to 255 are none; a tile shorter than its values.
+    for mode in 144..=255 {
+        let mut m = compressed_map();
+        m.tiles[1][0] = mode;
+        assert!(m.pixels().is_err(), "mode {mode}");
+    }
+
+    for tile in 0..2 {
+        let mut m = compressed_map();
+        m.tiles[tile].pop();
+        assert!(m.pixels().is_err(), "tile {tile} a byte short");
     }
 }

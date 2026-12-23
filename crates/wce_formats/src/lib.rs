@@ -7,6 +7,7 @@ pub(crate) mod bytes;
 pub mod c_num;
 pub mod cas2;
 pub mod chmf;
+pub mod compressed_map;
 pub mod dds_decode;
 pub mod env_value;
 pub mod image_containers;
