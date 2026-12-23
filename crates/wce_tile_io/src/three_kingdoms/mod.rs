@@ -3,6 +3,7 @@
 pub mod dxt5;
 pub mod mesh_file;
 pub mod nogo;
+pub mod river;
 pub mod terrain;
 
 pub use wce_formats::three_kingdoms_tile_database as tile_database;

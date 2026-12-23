@@ -10,6 +10,7 @@ use std::path::Path;
 
 use wce_formats::dds_decode::{dds_decode_mip, dds_info};
 use wce_formats::image_containers::{TiffEntry, TiffFile};
+use wce_tile_io::three_kingdoms::river::{RiverPoint, RiverSpline, battle_river_files, hf_water_map};
 use wce_tile_io::three_kingdoms::terrain::{
     Field, blend_textures, ground_type_value, ground_types_dds, kit_heights, normal_texture, terrain_files,
 };
@@ -44,6 +45,75 @@ fn ground_types_db() -> std::collections::HashMap<String, u8> {
 fn attr<'a>(text: &'a str, name: &str) -> Option<&'a str> {
     let at = text.find(&format!(" {name}=\""))? + name.len() + 3;
     text[at..].split('"').next()
+}
+
+fn v3(text: &str, sep: char) -> [f64; 3] {
+    let v: Vec<f64> = text.split(sep).map(|t| t.trim().parse().unwrap_or(0.0)).collect();
+    [v[0], v[1], v[2]]
+}
+
+/// The rivers of a Terry project's layers (every `ECLayerFile` entity's `<stem>.<id>.layer`, recursively, in order).
+fn rivers(terry: &Path) -> Vec<RiverSpline> {
+    let dir = terry.parent().unwrap();
+    let stem = terry.file_stem().unwrap().to_string_lossy().into_owned();
+    let mut layers: Vec<std::path::PathBuf> = vec![];
+    fn visit(text: &str, dir: &Path, stem: &str, layers: &mut Vec<std::path::PathBuf>) {
+        for chunk in text.split("<entity ").skip(1) {
+            let head = chunk.split("</entity>").next().unwrap_or(chunk);
+            if !head.contains("<ECLayerFile") {
+                continue;
+            }
+            let padded = format!(" {chunk}");
+            let Some(id) = attr(&padded, "id") else { continue };
+            let path = dir.join(format!("{stem}.{id}.layer"));
+            if path.is_file() && !layers.contains(&path) {
+                layers.push(path.clone());
+                visit(&std::fs::read_to_string(&path).unwrap(), dir, stem, layers);
+            }
+        }
+    }
+    visit(&std::fs::read_to_string(terry).unwrap(), dir, &stem, &mut layers);
+    let mut out = vec![];
+    for layer in layers {
+        let text = std::fs::read_to_string(layer).unwrap();
+        for chunk in text.split("<entity ").skip(1) {
+            let Some(at) = chunk.find("<ECRiverSpline") else { continue };
+            let body = &chunk[at..chunk[at..].find("</ECRiverSpline>").map_or(chunk.len(), |e| at + e)];
+            let transform = chunk.find("<ECTransform").map(|t| &chunk[t..]).unwrap_or("");
+            let points = body
+                .split("<point ")
+                .skip(1)
+                .map(|p| {
+                    let p = format!(" {p}");
+                    RiverPoint {
+                        position: v3(attr(&p, "position").unwrap(), ','),
+                        tangent_in: v3(attr(&p, "tangent_in").unwrap(), ','),
+                        tangent_out: v3(attr(&p, "tangent_out").unwrap(), ','),
+                        width: attr(&p, "width").unwrap_or("1").parse().unwrap(),
+                    }
+                })
+                .collect();
+            out.push(RiverSpline {
+                position: v3(attr(transform, "position").unwrap_or("0 0 0"), ' '),
+                yaw_degrees: v3(attr(transform, "rotation").unwrap_or("0 0 0"), ' ')[1],
+                reverse: attr(body, "reverse_direction") == Some("true"),
+                material: attr(body, "material").unwrap_or("").to_owned(),
+                points,
+            });
+        }
+    }
+    out
+}
+
+/// The river files and the water map of a project's splines (`tile`: its text from the tile's entity on; its size in cells and in samples).
+fn river_files(project: &Path, terry: &Path, tile: &str, cells: (usize, usize), (w, h): (usize, usize)) -> Vec<(String, Vec<u8>)> {
+    let folder = format!("terrain/tiles/battle/_assembly_kit/{}", project.file_name().unwrap().to_string_lossy());
+    let mut made = battle_river_files(&rivers(terry), cells, attr(tile, "river_material").unwrap_or(""), &folder);
+    let mesh = &made.iter().find(|(n, _)| n == "river_mesh.wsmodel.rigid_model_v2").unwrap().1;
+    if let Some(water) = hf_water_map(mesh, w, h) {
+        made.push(("hf_water_map.compressed_map".into(), water));
+    }
+    made
 }
 
 /// One strip of a TIFF packed with LZW: codes of 9 to 12 bits from the top bit down, 256 starts again, 257 ends.
@@ -176,6 +246,7 @@ fn main() {
 
         let t0 = std::time::Instant::now();
         let mut made = terrain_files(&field, infield);
+        made.extend(river_files(&project, terry, tile, (size[0], size[1]), (w, h)));
         // the no-go outlines, spliced into BOB's own bmd_nogo_data (its other lists are empty)
         if let Ok(bob_nogo) = std::fs::read(project.join("bob_run1/tile/bmd_nogo_data.bin")) {
             let cell = size[0] as f32 * 256.0 / (w - 1) as f32;
