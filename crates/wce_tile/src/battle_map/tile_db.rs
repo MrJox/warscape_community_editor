@@ -219,9 +219,9 @@ impl TileDatabase {
         }
 
         // In the folders' order: the first of a name or location is the one kept (`fix_up` sorts the tiles after).
-        let (mut names, mut locations) = (std::collections::HashSet::new(), std::collections::HashSet::new());
+        let mut names = std::collections::HashSet::new();
         let mut files = vec![];
-        for f in folders {
+        for (layer, f) in folders.iter().enumerate() {
             let mut own = std::fs::read_dir(f.join("TILES"))
                 .map(|d| d.filter_map(Result::ok).map(|e| e.path()).collect::<Vec<_>>())
                 .unwrap_or_default();
@@ -229,11 +229,13 @@ impl TileDatabase {
             own.sort();
             files.extend(
                 own.into_iter()
-                    .filter(|p| names.insert(p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default())),
+                    .filter(|p| names.insert(p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default()))
+                    .map(|p| (layer, p)),
             );
         }
 
-        for path in files {
+        let mut tiles = vec![];
+        for (layer, path) in files {
             let Ok(bytes) = std::fs::read(&path) else { continue };
             let t = root(&bytes);
             if t.name != "TILE" {
@@ -278,7 +280,25 @@ impl TileDatabase {
                 id: 0,
             };
 
-            if locations.insert(tile.location.to_ascii_lowercase()) {
+            tiles.push((layer, tile));
+        }
+
+        // Three Kingdoms gives each tile a folder of its own (`...\generic_sea\1x1\`): as a location and its variation, the tiles of a set
+        // share the location. So a location that a folder of the database has more than once names its tiles with their first variation.
+        // Any other names one tile, whatever its variations.
+        let location = |t: &Tile| t.location.to_ascii_lowercase();
+        let first = |t: &Tile| t.variations.first().map_or(String::new(), |v| v.location.to_ascii_lowercase());
+        let mut firsts = std::collections::HashMap::<_, std::collections::HashSet<_>>::new();
+        for (layer, t) in &tiles {
+            firsts.entry((*layer, location(t))).or_default().insert(first(t));
+        }
+
+        let shared: std::collections::HashSet<String> = firsts.into_iter().filter(|(_, v)| v.len() > 1).map(|((_, l), _)| l).collect();
+        let mut kept = std::collections::HashSet::new();
+        for (_, tile) in tiles {
+            let at = location(&tile);
+            let variation = if shared.contains(&at) { first(&tile) } else { String::new() };
+            if kept.insert((at, variation)) {
                 db.tiles.push(tile);
             }
         }
@@ -415,5 +435,32 @@ mod tests {
             |name: &str| db.tiles.iter().find(|t| t.location.ends_with(name)).and_then(|t| t.set).map(|s| db.sets[s].name.as_str());
         assert_eq!(set_of("only_mod"), Some("mod_set"), "a mod's set is known, so its tiles match");
         assert_eq!(set_of("shared"), Some("kit_set"), "the first layer's tile wins");
+    }
+
+    #[test]
+    fn tiles_that_share_a_location_are_told_by_their_first_variation() {
+        let dir = std::env::temp_dir().join(format!("wce_tile_db_shared_{}", std::process::id()));
+        let write = |folder: &str, name: &str, location: &str, variation: &str, width: u32| {
+            std::fs::create_dir_all(dir.join(folder).join("TILES")).unwrap();
+            std::fs::write(dir.join(folder).join("_settings.xml"), "<SETTINGS/>").unwrap();
+            let variations = format!("<VARIATIONS><VARIATION location='{variation}'/></VARIATIONS>");
+            let xml = format!("<TILE location='{location}' tile_set='' width='{width}' height='1'>{variations}</TILE>");
+            std::fs::write(dir.join(folder).join("TILES").join(format!("{name}.xml")), xml).unwrap();
+        };
+
+        // Three Kingdoms: a set's tiles share its folder, one of them a project's.
+        write("kit", "sea_1", "sea", "1x1", 1);
+        write("kit", "sea_8", "sea", "8x8", 8);
+        write("project", "my_sea", "sea", "8x8", 7);
+        // A location of one tile: the project's over the kit's, whatever its file and its first variation are called.
+        write("kit", "farm", "farm", "old", 2);
+        write("project", "my_farm", "farm", "new", 3);
+        let (project, kit) = (dir.join("project"), dir.join("kit"));
+        let db = TileDatabase::load_layered(&[project.as_path(), kit.as_path()]).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let widths = |location: &str| db.tiles.iter().filter(|t| t.location == location).map(|t| t.width).collect::<Vec<_>>();
+        assert_eq!(widths("sea"), [7, 1]);
+        assert_eq!(widths("farm"), [3]);
     }
 }

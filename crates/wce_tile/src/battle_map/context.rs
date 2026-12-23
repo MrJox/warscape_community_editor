@@ -317,6 +317,10 @@ type SplitName = (String, String, Option<(i32, i32)>, bool);
 #[derive(Default)]
 struct Sizes {
     by_location: std::collections::HashMap<String, (i32, i32)>,
+
+    /// By `<location>\<variation location>`: Three Kingdoms' campaign tiles of a set share the set's folder as their location and
+    /// differ by their variation, sizes too (`mountains_cold` + `large_triangle`, 44 x 43).
+    by_variation: std::collections::HashMap<String, (i32, i32)>,
     variations: std::collections::HashMap<String, Vec<String>>,
     names: std::collections::HashMap<String, SplitName>,
 }
@@ -325,6 +329,11 @@ impl Sizes {
     fn new(db: &TileDatabase) -> Self {
         Self {
             by_location: db.tiles.iter().map(|t| (norm(&t.location), (t.width, t.height))).collect(),
+            by_variation: db
+                .tiles
+                .iter()
+                .flat_map(|t| t.variations.iter().map(move |v| (norm(&format!(r"{}\{}", t.location, v.location)), (t.width, t.height))))
+                .collect(),
             variations: db
                 .tiles
                 .iter()
@@ -352,12 +361,17 @@ impl PlacedMap {
         variation: Option<u8>,
     ) -> MapPlacement {
         if !sizes.names.contains_key(name) {
+            // 3K's names end in a separator (`...\8x8_a\forest0\`): split at the last one before it. A name that is a tile's location
+            // is that tile (no variation).
+            let trimmed = name.trim_end_matches(['\\', '/']);
             let ((location, first), any) = match sizes.variations.get(&norm(name)) {
-                Some(v) => ((name.replace('/', "\\"), v[0].clone()), true),
-                None => (split_name(name), false),
+                Some(v) => ((trimmed.replace('/', "\\"), v[0].clone()), true),
+                None if sizes.by_location.contains_key(&norm(name)) => ((trimmed.replace('/', "\\"), String::new()), false),
+                None => (split_name(trimmed), false),
             };
 
-            let size = sizes.by_location.get(&norm(&location)).copied();
+            let size =
+                sizes.by_variation.get(&norm(&format!(r"{location}\{first}"))).or_else(|| sizes.by_location.get(&norm(&location))).copied();
             sizes.names.insert(name.to_owned(), (location, first, size, any));
         }
 
@@ -407,11 +421,26 @@ impl PlacedMap {
             ..Default::default()
         };
         let mut sizes = Sizes::new(db);
+        // Three Kingdoms' lists number the climates in their own list: to the database's by name.
+        let climate_ids: Vec<u8> =
+            list.climates.iter().map(|c| m.climates.iter().position(|d| d.eq_ignore_ascii_case(c)).map_or(u8::MAX, |k| k as u8)).collect();
         for p in list.placements.iter().filter(|p| p.flags & 0x700 != Self::GEOMETRY_ONLY) {
             let n = list.names.get(p.name).map_or("", String::as_str);
             // Before version 11 (Rome 2) the byte is the variation; the climate is not known.
-            let (climate, variation) = if list.version < 11 { (u8::MAX, Some(p.climate)) } else { (p.climate, None) };
-            let pl = m.placement(&mut sizes, n, (i32::from(p.x), i32::from(p.y)), p.flags, p.flags & 4 != 0, climate, variation);
+            let (climate, variation) = if list.version < 11 {
+                (u8::MAX, Some(p.climate))
+            } else if climate_ids.is_empty() {
+                (p.climate, None)
+            } else {
+                (climate_ids.get(usize::from(p.climate)).copied().unwrap_or(u8::MAX), None)
+            };
+            let mut pl = m.placement(&mut sizes, n, (i32::from(p.x), i32::from(p.y)), p.flags, p.flags & 4 != 0, climate, variation);
+            if list.rows_from_south {
+                // The map's rows from the north, as its LF's: the cells the placement covers turned over (the rotation stays: the game
+                // turns a tile clockwise on its north-up map, as `MapPlacement::to_map` does).
+                let r = pl.rect();
+                pl.y = m.height as i32 - r[3];
+            }
             m.placements.push(pl);
         }
 
@@ -419,16 +448,25 @@ impl PlacedMap {
     }
 
     /// From a saved tile map (the campaign's `tile_map.tiles`): the origin cells of both layers, not the geometry-only ones
-    /// ([`Self::GEOMETRY_ONLY`]).
+    /// ([`Self::GEOMETRY_ONLY`]) nor a version 11 map's third layer (a 3K campaign map's sea tiles under its coasts).
     pub fn from_tile_map(name: &str, map: &TileMap, db: &TileDatabase, lf: Option<LfField>) -> Self {
         let mut m =
             Self { name: name.to_owned(), width: map.width, height: map.height, lf, climates: climate_names(db), ..Default::default() };
         let mut sizes = Sizes::new(db);
+        // Version 11 numbers the climates in the map's own list: to the database's by name.
+        let climate_ids: Vec<u8> =
+            map.climates.iter().map(|c| m.climates.iter().position(|d| d.eq_ignore_ascii_case(c)).map_or(u8::MAX, |k| k as u8)).collect();
         for layer in &map.layers {
             for c in layer.iter().filter(|c| c.index > 0 && c.flags & 0x700 != Self::GEOMETRY_ONLY) {
                 let n = map.names.get(c.index as usize - 1).map_or("", String::as_str);
-                let (climate, variation) = if map.version < 8 { (u8::MAX, Some(c.climate)) } else { (c.climate, None) };
-                let pl = m.placement(
+                let (climate, variation) = if map.version < 8 {
+                    (u8::MAX, Some(c.climate))
+                } else if climate_ids.is_empty() {
+                    (c.climate, None)
+                } else {
+                    (climate_ids.get(usize::from(c.climate)).copied().unwrap_or(u8::MAX), None)
+                };
+                let mut pl = m.placement(
                     &mut sizes,
                     n,
                     (i32::from(c.origin[0]), i32::from(c.origin[1])),
@@ -437,6 +475,14 @@ impl PlacedMap {
                     climate,
                     variation,
                 );
+                // Version 11 (Three Kingdoms) counts the origin's row from the map's south edge, the LF image's bottom; Attila's version 9
+                // from its top, as the LF (`tile_map_rows_check`: 3K's sea tiles lie on the sea's LF at 42.7 % of origins as read and
+                // 99.3 % with the rows turned, its river tiles on the river bed at 7.9 % and 95.7 %; Attila's sea at 93.4 % as read).
+                if map.version == 11 {
+                    let r = pl.rect();
+                    pl.y = map.height as i32 - pl.y - (r[3] - r[1]);
+                }
+
                 m.placements.push(pl);
             }
         }
@@ -692,5 +738,81 @@ mod tests {
         assert_eq!(MapObject::Prop { clamp_to_surface: false }.lift(true), Lift::Lf);
         assert_eq!(MapObject::PointLight { lf_relative: false }.lift(false), Lift::Terrain);
         assert_eq!(MapObject::PointLight { lf_relative: true }.lift(true), Lift::Lf);
+    }
+
+    /// Two tiles of one location, told apart by their variations, and one without variations.
+    fn three_kingdoms_tiles() -> TileDatabase {
+        use super::super::tile_db::{Climate, Tile, Variation};
+        let colour = [0.0; 3];
+        let tile = |location: &str, variation: Option<&str>, width, height| Tile {
+            location: location.to_owned(),
+            set: None,
+            width,
+            height,
+            colour,
+            mask: vec![],
+            random_rotatable: false,
+            encampable: false,
+            variations: variation.map(|v| Variation { location: v.to_owned(), colour, barbarian: false }).into_iter().collect(),
+            links: vec![],
+            link_targets: vec![],
+            id: 0,
+        };
+        TileDatabase {
+            climates: ["cold", "tropical"].map(|name| Climate { name: name.to_owned(), colour }).to_vec(),
+            tiles: vec![
+                tile(r"battle\set", Some("3x2"), 3, 2),
+                tile(r"battle\set", Some("5x5"), 5, 5),
+                tile(r"battle\sea\8x8", None, 8, 8),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn three_kingdoms_maps_count_their_rows_from_the_south_and_have_their_own_climates() {
+        use super::super::tile_list::{TileList, TileListPlacement};
+        use super::super::tile_map::TileMapCell;
+        let db = three_kingdoms_tiles();
+        let names = [r"battle\set\3x2\", r"battle\sea\8x8\"].map(str::to_owned).to_vec();
+        let climates = ["tropical", "cold"].map(str::to_owned).to_vec();
+        // The first tile in row 1, as it is and turned by 90 degrees, and the second in row 2.
+        let placed = [(0, [0, 1], 0x710), (0, [4, 1], 0x720), (1, [0, 2], 0x710)];
+        let list = |rows_from_south| TileList {
+            version: 11,
+            battle_size: [8, 10],
+            names: names.clone(),
+            climates: climates.clone(),
+            placements: placed.map(|(name, [x, y], flags)| TileListPlacement { name, x, y, flags, ..Default::default() }).to_vec(),
+            rows_from_south,
+            ..Default::default()
+        };
+        let cells = placed.map(|(name, at, flags)| TileMapCell {
+            index: name as i32 + 1,
+            origin: at.map(|v| v as u16),
+            flags,
+            ..Default::default()
+        });
+        let map = TileMap {
+            version: 11,
+            width: 8,
+            height: 10,
+            layers: [cells.to_vec(), vec![]],
+            extra_layers: vec![vec![cells[2]]],
+            names: names.clone(),
+            climates: climates.clone(),
+            ..Default::default()
+        };
+
+        for m in [PlacedMap::from_tile_list("t", &list(true), &db, None), PlacedMap::from_tile_map("t", &map, &db, None)] {
+            // Their northernmost rows: 10 rows less the row and what the tile covers (2, turned 3, and 8).
+            assert_eq!(m.placements.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(), [(0, 7), (4, 6), (0, 0)]);
+            let tiles: Vec<_> = m.placements.iter().map(|p| (p.location.as_str(), p.variation.as_str(), p.w, p.h)).collect();
+            assert_eq!(tiles, [(r"battle\set", "3x2", 3, 2), (r"battle\set", "3x2", 3, 2), (r"battle\sea\8x8", "", 8, 8)]);
+            assert!(m.placements.iter().all(|p| m.climate_of(p) == Some("tropical")), "by its name, not by its number");
+        }
+
+        let m = PlacedMap::from_tile_list("t", &list(false), &db, None);
+        assert_eq!(m.placements.iter().map(|p| p.y).collect::<Vec<_>>(), [1, 1, 2]);
     }
 }

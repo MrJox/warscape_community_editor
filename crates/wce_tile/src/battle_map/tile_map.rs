@@ -12,6 +12,11 @@
 //! 128 + 16 cells a side, 64 apart); a cell is 16 bytes: i32 index, u16 flags, u16 x 2 the origin cell (as version 9), i16 (-1 mostly;
 //! not known), u8 climate, u8 flipped, u16 0. No low-frequency height range: read as 0. terrain.pack's (version 9) was built from other
 //! sources than the kit's: BOB's fill of the kit map (exact in `battle_map_check`) differs from it.
+//!
+//! Three Kingdoms' (`3k_main_map`, version 11): three layers of 20-byte cells, the names (each `<tile location>\[<variation>\]`, a
+//! separator at the end), then the climates the cells' climate byte numbers (u32 count, u16 length + bytes: `tropical`, `subtropical`,
+//! `temperate`, `cold`, `arid`, `arid_fertile`). The second layer is empty; the third too in the battle map, while the campaign map of the
+//! same name has sea tiles there (17,814 `generic_sea`, flags 0x700, under its coasts and cliffs), which `PlacedMap` does not place.
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct TileMapCell {
@@ -32,7 +37,13 @@ pub struct TileMap {
     pub width: u32,
     pub height: u32,
     pub layers: [Vec<TileMapCell>; 2],
+
+    /// Version 11 (Three Kingdoms): the third layer, as read.
+    pub extra_layers: Vec<Vec<TileMapCell>>,
     pub names: Vec<String>,
+
+    /// Version 11: the climates the cells' climate byte numbers (the map's own list, not the database's order).
+    pub climates: Vec<String>,
 
     /// Versions 6 and 7: `tile_map.index` after its first 12 bytes (the chunk count and rectangles), verbatim.
     pub chunks: Vec<u8>,
@@ -54,24 +65,25 @@ fn u32_at(b: &[u8], p: usize) -> u32 {
 impl TileMap {
     /// # Errors
     ///
-    /// Fails on a version before 6 or a truncated file.
+    /// Fails on another version than 6 to 9 and 11, or a truncated file.
     pub fn parse(index: &[u8], tiles: &[u8]) -> Result<Self, String> {
         if index.len() < 12 {
             return Err("tile_map.index: truncated".to_owned());
         }
 
         let (version, width, height) = (u32_at(index, 0), u32_at(index, 4), u32_at(index, 8));
-        if version < 6 {
-            return Err(format!("tile_map.index: version {version} (only 6 and later read)"));
+        let new = version == 11;
+        if !new && !(6..=9).contains(&version) {
+            return Err(format!("tile_map.index: version {version} (6 to 9 and 11 are read)"));
         }
 
-        // Versions 6 and 7: 16-byte cells.
+        // Versions 6 and 7: 16-byte cells. Version 11 (Three Kingdoms): three layers.
         let size = if version < 8 { OLD_CELL } else { CELL };
         let n = width as usize * height as usize;
-        let mut p = 2 * n * size;
-        if tiles.len() < p + 4 {
-            return Err("tile_map.tiles: truncated".to_owned());
-        }
+        let count_of_layers = if new { 3 } else { 2 };
+        // The names' count follows the cells.
+        let cells = n.checked_mul(count_of_layers * size).filter(|p| tiles.len().checked_sub(4).is_some_and(|end| *p <= end));
+        let mut p = cells.ok_or("tile_map.tiles: truncated")?;
 
         let cell = |o: usize| {
             let (index, flags, origin) = (u32_at(tiles, o) as i32, u16_at(tiles, o + 4), [u16_at(tiles, o + 6), u16_at(tiles, o + 8)]);
@@ -98,27 +110,38 @@ impl TileMap {
             }
         };
 
-        let layers = [(0..n).map(|i| cell(i * size)).collect(), (0..n).map(|i| cell((n + i) * size)).collect()];
-        let count = u32_at(tiles, p) as usize;
-        p += 4;
-        let mut names = Vec::with_capacity(count);
-        for _ in 0..count {
-            let len = usize::from(u16_at(tiles, p));
-            let s = tiles.get(p + 2..p + 2 + len).ok_or("tile_map.tiles: truncated name")?;
-            names.push(s.iter().map(|&c| char::from(c)).collect());
-            p += 2 + len;
+        let layer = |k: usize| (0..n).map(|i| cell((k * n + i) * size)).collect::<Vec<_>>();
+        let layers = [layer(0), layer(1)];
+        let extra_layers = (2..count_of_layers).map(layer).collect();
+        let strings = |p: &mut usize| -> Result<Vec<String>, String> {
+            let count = tiles.get(*p..*p + 4).map(|b| u32_at(b, 0)).ok_or("tile_map.tiles: truncated names")? as usize;
+            *p += 4;
+            let mut out = Vec::with_capacity(count.min(1 << 16));
+            for _ in 0..count {
+                let len = tiles.get(*p..*p + 2).map(|b| usize::from(u16_at(b, 0))).ok_or("tile_map.tiles: truncated name")?;
+                let s = tiles.get(*p + 2..*p + 2 + len).ok_or("tile_map.tiles: truncated name")?;
+                out.push(s.iter().map(|&c| char::from(c)).collect());
+                *p += 2 + len;
+            }
+            Ok(out)
+        };
+        let names = strings(&mut p)?;
+        let climates = if new { strings(&mut p)? } else { vec![] };
+        if new && p != tiles.len() {
+            return Err(format!("tile_map.tiles: {} bytes left", tiles.len() - p));
         }
 
         let chunks = if version < 8 { index[12..].to_vec() } else { vec![] };
-        Ok(Self { version, width, height, layers, names, chunks })
+        Ok(Self { version, width, height, layers, extra_layers, names, climates, chunks })
     }
 
     /// The two files: (`tile_map.index`, `tile_map.tiles`): versions 6 and 7 as read (their chunk table and cells' unknown bytes kept),
-    /// any other as version 9.
+    /// 11 as read (its third layer and climates), any other as version 9.
     pub fn write(&self) -> (Vec<u8>, Vec<u8>) {
         let old = matches!(self.version, 6 | 7);
+        let new = self.version == 11;
         let mut index = vec![];
-        for v in [if old { self.version } else { 9 }, self.width, self.height] {
+        for v in [if old || new { self.version } else { 9 }, self.width, self.height] {
             index.extend(v.to_le_bytes());
         }
 
@@ -127,7 +150,8 @@ impl TileMap {
         }
 
         let mut o = Vec::with_capacity(2 * self.layers[0].len() * if old { OLD_CELL } else { CELL });
-        for c in self.layers.iter().flatten() {
+        let extra = if new { &self.extra_layers[..] } else { &[] };
+        for c in self.layers.iter().chain(extra).flatten() {
             o.extend(c.index.to_le_bytes());
             o.extend(c.flags.to_le_bytes());
             o.extend(c.origin[0].to_le_bytes());
@@ -141,10 +165,19 @@ impl TileMap {
             }
         }
 
-        o.extend((self.names.len() as u32).to_le_bytes());
-        for n in &self.names {
-            o.extend((n.len() as u16).to_le_bytes());
-            o.extend(n.bytes());
+        let strings = |o: &mut Vec<u8>, list: &[String]| {
+            o.extend((list.len() as u32).to_le_bytes());
+            for n in list {
+                // Version 11: a byte a character, as `parse` reads them, when every character fits one.
+                let latin = new.then(|| n.chars().map(|c| u8::try_from(u32::from(c)).ok()).collect::<Option<Vec<u8>>>()).flatten();
+                let bytes = latin.as_deref().unwrap_or(n.as_bytes());
+                o.extend((bytes.len() as u16).to_le_bytes());
+                o.extend_from_slice(bytes);
+            }
+        };
+        strings(&mut o, &self.names);
+        if new {
+            strings(&mut o, &self.climates);
         }
 
         (index, o)
@@ -257,8 +290,99 @@ impl TileMap {
             width: self.width,
             height: self.height,
             layers: [layer, self.layers[1].clone()],
+            extra_layers: self.extra_layers.clone(),
             names: list.names.clone(),
+            climates: self.climates.clone(),
             chunks: self.chunks.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod v11_tests {
+    use super::*;
+
+    /// A version 11 map of 2 x 1 cells (its index and tiles) that places one tile of this name (its bytes).
+    fn map_of(name: &[u8]) -> (Vec<u8>, Vec<u8>) {
+        let (w, h) = (2u32, 1u32);
+        let mut index = vec![];
+        for v in [11u32, w, h] {
+            index.extend(v.to_le_bytes());
+        }
+
+        let mut tiles = vec![];
+        let cell = |tiles: &mut Vec<u8>, index: i32, flags: u16, climate: u8| {
+            tiles.extend(index.to_le_bytes());
+            tiles.extend(flags.to_le_bytes());
+            tiles.extend([0u8, 0, 0, 0, climate, 0]);
+            tiles.extend(1.0f32.to_le_bytes());
+            tiles.extend(2.0f32.to_le_bytes());
+        };
+        cell(&mut tiles, 1, 0x0710, 2);
+        cell(&mut tiles, -1, 0x0710, 2);
+        for _ in 0..4 {
+            cell(&mut tiles, 0, 0x10, 0);
+        }
+
+        for list in [&[name][..], &[&b"tropical"[..], b"subtropical", b"temperate"][..]] {
+            tiles.extend((list.len() as u32).to_le_bytes());
+            for s in list {
+                tiles.extend((s.len() as u16).to_le_bytes());
+                tiles.extend_from_slice(s);
+            }
+        }
+
+        (index, tiles)
+    }
+
+    /// Three Kingdoms' version 11: three layers, the names (a separator at the end), the climates; read and written byte for byte.
+    #[test]
+    fn version_11_reads_three_layers_and_climates_and_round_trips() {
+        const NAME: &str = r"terrain\tiles\battle\sea\8x8_a\";
+        let (index, tiles) = map_of(NAME.as_bytes());
+        let m = TileMap::parse(&index, &tiles).expect("parses");
+        assert_eq!(m.extra_layers.len(), 1);
+        assert_eq!(m.names, vec![NAME.to_owned()]);
+        assert_eq!(m.climates, vec!["tropical", "subtropical", "temperate"]);
+        assert_eq!(m.layers[0][0].index, 1);
+        assert_eq!(m.layers[0][0].climate, 2);
+        assert_eq!(m.write(), (index, tiles));
+    }
+
+    /// A name with a byte over 0x7F (a mod's folder): one byte read, one byte written, its length too. A name no such bytes hold is
+    /// written in UTF-8, and so are the older versions' names, as before.
+    #[test]
+    fn a_latin_1_name_round_trips() {
+        let (index, tiles) = map_of(b"terrain\\tiles\\battle\\for\xEAt\\8x8_a\\");
+        let mut m = TileMap::parse(&index, &tiles).expect("parses");
+        assert_eq!(m.write(), (index, tiles));
+
+        let ends = |m: &TileMap, name: &str| {
+            m.write().1.windows(2 + name.len()).any(|w| w[..2] == (name.len() as u16).to_le_bytes() && w[2..] == *name.as_bytes())
+        };
+        m.names = vec!["\u{68EE}".to_owned()];
+        assert!(ends(&m, "\u{68EE}"));
+        m.names = vec!["for\u{EA}t".to_owned()];
+        m.version = 9;
+        assert!(ends(&m, "for\u{EA}t"));
+    }
+
+    /// A map cut anywhere, with bytes after its end or of a size its tiles do not back is an error, and so is a version not seen.
+    #[test]
+    fn a_map_that_does_not_fit_is_an_error() {
+        let (index, mut tiles) = map_of(b"terrain\\tiles\\battle\\sea\\8x8_a\\");
+        for version in [5u8, 10, 12] {
+            assert!(TileMap::parse(&[&[version], &index[1..]].concat(), &tiles).is_err(), "version {version}");
+        }
+
+        for n in 0..tiles.len() {
+            assert!(TileMap::parse(&index, &tiles[..n]).is_err(), "cut at {n}");
+        }
+
+        assert!(TileMap::parse(&index, &tiles).is_ok());
+        tiles.push(0);
+        assert!(TileMap::parse(&index, &tiles).is_err(), "a byte more");
+        let index: Vec<u8> = [11u32, u32::MAX, u32::MAX].into_iter().flat_map(u32::to_le_bytes).collect();
+        assert!(TileMap::parse(&index, &tiles).is_err());
     }
 }
