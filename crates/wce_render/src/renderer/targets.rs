@@ -341,6 +341,9 @@ pub(crate) struct ShadowMap {
     pub dsv: Option<ID3D11DepthStencilView>,
     pub srv: Option<ID3D11ShaderResourceView>,
 
+    /// The texture (Three Kingdoms' shadow mask reads it as an array: shadow_3k.rs).
+    pub tex: Option<ID3D11Texture2D>,
+
     /// Its side: Attila's by its level (`attila_cascades`; 2048 at ultra, its dump), Rome 2's twice its level's tile (`rome2_cascades`).
     pub size: u32,
 
@@ -379,6 +382,7 @@ impl ShadowMap {
         Self {
             dsv: dev.create_depth_stencil_view(&tex, Some(&dd)).ok(),
             srv: dev.create_shader_resource_view(&tex, Some(&sd)).ok(),
+            tex: Some(tex),
             size,
             count: 4,
             bounds: super::passes::SHADOW_BOUNDS,

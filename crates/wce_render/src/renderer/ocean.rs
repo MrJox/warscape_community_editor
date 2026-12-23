@@ -1103,6 +1103,8 @@ impl Renderer {
             sea_shift = corner - self.camera.origin;
         }
 
+        // Three Kingdoms' sea reads the environment as a cube array.
+        let environment = if ps.textures.contains_key("t_environment_array") { self.set_environment_3k() } else { None };
         self.upload();
 
         let rtvs = if rome2 {
@@ -1154,11 +1156,7 @@ impl Renderer {
         bind_srv(ctx, &ps, "gbuffer_channel_4_sampler", depth.as_ref());
         let env_cube = self.env_srv();
         bind_srv(ctx, &ps, "s_environment", env_cube.as_ref());
-        // Three Kingdoms' sea reads the environment as a cube array (`t_environment_array`).
-        if ps.textures.contains_key("t_environment_array") {
-            bind_srv(ctx, &ps, "t_environment_array", self.env_array_srv().as_ref());
-        }
-
+        bind_srv(ctx, &ps, "t_environment_array", environment.as_ref());
         bind_srv(ctx, &ps, "refraction_texture_sampler", self.water.refr.srv.as_ref());
         // The naval effects' foam (`pass_sea_overlay`), else nothing (alpha 0: the sea's own foam).
         let overlay = self.particles.sea_overlay().cloned().or_else(|| o.clear.clone());

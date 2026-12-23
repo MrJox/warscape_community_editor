@@ -151,6 +151,17 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         g.check(!a.rgba.is_empty() && a.rgba == b.rgba, "two renderers give the same pixels for the same fixed-step frames");
         g.check(r1.draw_count() == scene.entities().len(), "every mesh and terrain entity has a draw");
 
+        // The houses' shadows: some of the picture is much darker than with the shadows off, and not all of it.
+        r2.settings.shadows = false;
+        render_frames(&mut r2, &scene, &cam, &mut t2, 4);
+        let light = |p: &[u8]| p[..3].iter().map(|&c| i32::from(c)).sum::<i32>();
+        let unshadowed = read(&gpu, &t2);
+        let pixels = a.rgba.chunks_exact(4).zip(unshadowed.rgba.chunks_exact(4));
+        let shadowed = pixels.filter(|(with, without)| light(with) * 5 < light(without) * 4).count();
+        let share = shadowed as f32 / (W * H) as f32;
+        println!("in shadow: {:.1}% of the picture", share * 100.0);
+        g.check((0.005..0.5).contains(&share), "the houses cast shadows");
+
         // Picking: sky misses, ground hits the terrain entity, house centres hit their house.
         let terrain_id = scene.entities().iter().rev().find(|e| matches!(e.payload, Payload::Terrain(_))).map_or(0, |e| e.id);
         let vp = ViewParams { camera: cam, time_s: 0.0 };

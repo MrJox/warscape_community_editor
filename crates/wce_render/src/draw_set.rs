@@ -496,6 +496,13 @@ pub struct DrawSet {
     /// The culled instances of a batch in an order of their own (where they stand), not the items' (fixed-step renders: a streamed map's
     /// chunks reach the scene in another order every run, and the trees' instances were drawn in it: movies differed between runs).
     pub stable: bool,
+
+    /// The tree billboards' burn (POSITION7.x) is 0 (Three Kingdoms), not what a list tree's branches and leaves have there.
+    pub unburnt_billboards: bool,
+
+    /// Every instance is drawn solid (Three Kingdoms: its blended shader knows no opacity but the texture's, and its tiles have none for
+    /// an object).
+    pub never_faded: bool,
 }
 
 /// Whether instance parameters (POSITION4..7) fade the instance: POSITION4.w is round(opacity * 1000) plus a fraction, as the engine
@@ -682,7 +689,15 @@ impl DrawSet {
     ) -> u32 {
         // A rope reads its POSITION4.w as its burn (`MODEL_ROPES_SUFFIX`), not as an opacity: never faded.
         let ropes = model.meshes.iter().all(|m| m.kind == MeshKind::Rope);
-        let mi = self.model_index(model, burning, !ropes && params.is_some_and(faded), colours);
+        let fades = !ropes && params.is_some_and(faded);
+        // The G-buffer's alpha test reads the opacity too.
+        let solid = params.filter(|_| fades && self.never_faded).map(|p| {
+            let mut p = *p;
+            p[3] = DEFAULT_INSTANCE_PARAMS[3];
+            p
+        });
+        let params = solid.as_ref().or(params);
+        let mi = self.model_index(model, burning, fades && solid.is_none(), colours);
         let me = &self.models[mi as usize];
         let c = world.transform_point(me.centre);
         let sphere = [c.x, c.y, c.z, me.radius * max_scale2(world).sqrt()];
@@ -1075,11 +1090,16 @@ impl DrawSet {
             }
 
             // A tree billboard (rigidtreebillboard vs30_main) reads POSITION5 as (position, 1 - dissolve) and POSITION6 as (facing x, tint
-            // seed, facing z, size): from the world matrix (its z axis faces, its y axis is the size) and the seed of POSITION4.
+            // seed, facing z, size): from the world matrix (its z axis faces, its y axis is the size) and the seed of POSITION4. Its
+            // burn is POSITION7.x, where a list tree has the last of its untilted rows: Three Kingdoms' pixel shader takes the burn map
+            // (unbound: discarded) wherever that beats the dissolve noise.
             if mesh.kind == crate::model_cache::MeshKind::TreeBillboard {
                 let size = (world[0][1] * world[0][1] + world[1][1] * world[1][1] + world[2][1] * world[2][1]).sqrt();
                 p5 = [world[0][3], world[1][3], world[2][3], 1.0];
                 p6 = [world[0][2], params[0], world[2][2], size];
+                if self.unburnt_billboards {
+                    p7 = [0.0; 4];
+                }
             }
 
             // A campaign tree clump (rigidcampaignvegetation vs30_main) reads one float4 (x, y, z, angle), its layout POSITION4's place:
@@ -1217,6 +1237,18 @@ mod tests {
         // Both kept items had parameters: packed again in order.
         assert_eq!(set.params.len(), 32);
         assert_eq!((set.params[set.params_index[0] as usize * 16], set.params[set.params_index[1] as usize * 16]), (1.0, 3.0));
+    }
+
+    #[test]
+    fn a_game_without_opacity_draws_every_object_solid() {
+        let model = Arc::new(GpuModel { meshes: vec![GpuMesh::default()], ..Default::default() });
+        let mut half = DEFAULT_INSTANCE_PARAMS;
+        (half[3], half[8]) = (500.0, 0.25);
+        for never_faded in [false, true] {
+            let mut set = DrawSet { never_faded, ..Default::default() };
+            set.add(&model, &Float4x4::IDENTITY, Some(&half), true, false, 1);
+            assert_eq!((set.batch_faded(0), set.params[3], set.params[8]), (!never_faded, if never_faded { 1000.0 } else { 500.0 }, 0.25));
+        }
     }
 
     #[test]

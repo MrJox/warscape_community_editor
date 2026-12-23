@@ -26,6 +26,10 @@ const SHADOW_ROWS: [[f32; 4]; 4] =
 const SHADOW_ROWS_CAMPAIGN: [[f32; 4]; 4] =
     [[10.0, 30.0, 30.0, 30.0], [5.0, 15.0, 35.0, 35.0], [5.0, 10.0, 20.0, 40.0], [5.0, 10.0, 20.0, 40.0]];
 
+/// The scene's depth as a colour ([`Renderer::fill_depth_channel`]).
+const DEPTH_CHANNEL_PS: &str =
+    "Texture2D<float> t_depth : register(t0); float4 main(float4 pos : SV_Position) : SV_Target0 { return t_depth.Load(int3(pos.xy, 0)); }";
+
 /// The atlas quadrants of the four cascades.
 pub(crate) const SHADOW_BOUNDS: [[f32; 4]; 4] = [[0.0, 0.0, 0.5, 0.5], [0.5, 0.0, 1.0, 0.5], [0.0, 0.5, 0.5, 1.0], [0.5, 0.5, 1.0, 1.0]];
 
@@ -243,11 +247,16 @@ impl Renderer {
                 self.ctx.set_input_layout(Some(pass_layout));
 
                 // The game draws the trees' branches and leaves two-sided (RenderDoc captures of Rome: CULL_NONE); a rope's strip, turned to
-                // the camera, faces it either way round.
-                let two_sided = matches!(
-                    GBUFFER_PASSES[pass].0,
-                    MeshKind::TreeBranch | MeshKind::TreeLeaf | MeshKind::Rope | MeshKind::CampaignVegetation
-                );
+                // the camera, faces it either way round. Three Kingdoms' leaves are two-sided in the mesh (each card twice, its normals
+                // opposite): its tree draws cull the back faces (a RenderDoc capture: CULL_BACK, all 28), or the far copy's normal,
+                // facing away, wins half the pixels and the crown is lit from behind (black).
+                let tk_tree = self.game == super::game::RenderGame::ThreeKingdoms
+                    && matches!(GBUFFER_PASSES[pass].0, MeshKind::TreeBranch | MeshKind::TreeLeaf);
+                let two_sided = !tk_tree
+                    && matches!(
+                        GBUFFER_PASSES[pass].0,
+                        MeshKind::TreeBranch | MeshKind::TreeLeaf | MeshKind::Rope | MeshKind::CampaignVegetation
+                    );
                 self.ctx.set_rasterizer_state(if two_sided { self.states.rs_none.as_ref() } else { self.states.rs_back.as_ref() });
 
                 // Buildings and props take projected decals, as the ground does: with decals drawn, the game's G-buffer writes 0x81 for
@@ -383,6 +392,7 @@ impl Renderer {
             }
         }
 
+        self.tk_tint_white();
         self.draw_lists.terrain_draws = terrain_draws;
         self.draw_lists.draws = draws;
         self.draw_lists.vis_terrain = vis_terrain;
@@ -397,6 +407,16 @@ impl Renderer {
             self.unlit_bound = m.unlit;
             self.cbs.set_f("rigid_config_PS", "g_unlit", &[if m.unlit { 1.0 } else { 0.0 }]);
             self.upload();
+        }
+
+        // Three Kingdoms' rigid and tree shaders share `tint_colours`: a tree's tint (bind_tk_tree), white for the others.
+        if self.game == super::game::RenderGame::ThreeKingdoms {
+            let tint = if m.kind.is_tree() { m.tint } else { [1.0; 12] };
+            if tint != self.tk_tint_bound {
+                self.tk_tint_bound = tint;
+                self.cbs.set_f("tint_colours", "g_tint_colours", &tint);
+                self.upload();
+            }
         }
 
         if m.dirt || matches!(m.kind, MeshKind::TiledDirtmap | MeshKind::Dirtmap) {
@@ -426,6 +446,10 @@ impl Renderer {
             let srv = |t: usize| m.tex[t].read().ok().and_then(|tex| tex.srv.clone());
             bind_srv(&self.ctx, ps, "s_diffuse_map_tree", seasonal.clone().or_else(|| srv(crate::model_cache::TEX_DIFFUSE)).as_ref());
             bind_srv(&self.ctx, ps, "s_combined_normal_and_displacement", srv(crate::model_cache::TEX_NORMAL).as_ref());
+        }
+
+        if m.kind.is_tree() && self.game == super::game::RenderGame::ThreeKingdoms {
+            self.bind_tk_tree(ps, m, seasonal.clone());
         }
 
         for (t, slot) in slots.iter().enumerate().take(TEX_SLOTS) {
@@ -505,6 +529,7 @@ impl Renderer {
             self.draw_stats.triangles += triangles;
         }
 
+        self.tk_tint_white();
         self.draw_lists.terrain_draws = terrain_draws;
         self.draw_lists.draws = draws;
         self.draw_lists.vis_terrain = vis_terrain;
@@ -514,14 +539,17 @@ impl Renderer {
     }
 
     pub(crate) fn pass_directional_light(&mut self) {
-        self.directional_light(DIR_LIGHT_PS, 1);
+        // Three Kingdoms' shadow mask (shadow_3k.rs), written before the light's targets are set.
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let tk_shadow = if tk { self.tk_shadow_mask() } else { None };
+        self.directional_light(DIR_LIGHT_PS, 1, tk_shadow.as_ref());
         if self.skin_drawn() {
-            self.directional_light(DIR_LIGHT_SKIN_PS, SKIN_STENCIL);
+            self.directional_light(DIR_LIGHT_SKIN_PS, SKIN_STENCIL, tk_shadow.as_ref());
         }
     }
 
     /// The sun over one lighting model's pixels.
-    fn directional_light(&mut self, shader: &str, stencil: u32) {
+    fn directional_light(&mut self, shader: &str, stencil: u32, tk_shadow: Option<&ID3D11ShaderResourceView>) {
         let Some(ps) = self.scene_shader(shader) else { return };
         self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], self.gbuffer.scene_dsv_read_depth().as_ref());
         self.ctx.set_depth_stencil_state(self.states.ds_light.as_ref(), stencil);
@@ -571,23 +599,26 @@ impl Renderer {
         }
 
         // Three Kingdoms' directional light (docs/re/three_kingdoms_renderer.md, "Lighting") reads a screen-space shadow mask
-        // (`t_shadow`), its own SSAO, the cloud shadow and the fog of war as textures, and environment probes. Not ported yet: lit
-        // everywhere, no occlusion, no fog of war (white), no probes (the ambient cube lights the ambient). The cloud shadow is the
-        // environment's texture (its constants: environment_apply), white without one.
+        // (`t_shadow`, shadow_3k.rs; white without it), its own SSAO, the cloud shadow and the fog of war as textures, and environment
+        // probes. Not drawn yet: no occlusion, no fog of war (white), no spherical harmonics (on in the game; the ambient cube
+        // lights here). The cloud shadow is the environment's texture (its constants: environment_apply), white without one.
         if self.game == super::game::RenderGame::ThreeKingdoms {
             let white = self.res.white_srv.clone();
-            for name in ["t_shadow", "t_ssao", "t_fog_of_war_mask"] {
+            for name in ["t_ssao", "t_fog_of_war_mask"] {
                 bind_srv(&self.ctx, &ps, name, white.as_ref());
             }
+            bind_srv(&self.ctx, &ps, "t_shadow", tk_shadow.or(white.as_ref()));
             // The texture scrolls (time x speed along the wind) and tiles: it needs a wrapping sampler, where the clamping default
             // read one edge texel everywhere.
             let clouds = self.tk_cloud_shadow.clone().and_then(|p| self.sky_texture(&p, false));
             bind_srv(&self.ctx, &ps, "t_cloud_shadow", clouds.as_ref().or(white.as_ref()));
             bind_sampler(&self.ctx, &ps, "s_cloud_shadow", self.states.s_wrap_linear.as_ref());
 
-            self.cbs.set_i("environment_PS", "g_environment_count", 0);
-            self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics", 0);
-            self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics_array", 0);
+            // The environment probe (probe_3k.rs): the light adds its specular itself (g_apply_environment_specular is
+            // unused in 3K's shader), at the mip of the pixel's roughness (8 x (1 - (1 - (1 - r)^2)^1.8)).
+            let environment = self.set_environment_3k();
+            bind_srv(&self.ctx, &ps, "t_environment_array", environment.as_ref());
+            bind_sampler(&self.ctx, &ps, "s_environment_array", self.states.s_clamp_linear.as_ref());
             self.cbs.set_f("lighting_VS_PS", "g_time_of_day_unary", &[0.5]);
             self.cbs.set_f("shared_fog_of_war_PS", "g_fog_of_war_blend", &[0.0, 0.0]);
         }
@@ -606,7 +637,9 @@ impl Renderer {
     /// constant (`ground_colour_srv`); every pixel passes the stencil test (the game's geometry has low bits 1, the sky 0, whose specular
     /// colour is 0 anyway).
     pub(crate) fn pass_environment_specular(&mut self) {
-        if self.env.active || self.game == super::game::RenderGame::Rome2 || self.reflections_off() {
+        // Three Kingdoms has no such pass: its directional light adds the environment probe's specular (directional_light).
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        if self.env.active || self.game == super::game::RenderGame::Rome2 || tk || self.reflections_off() {
             return;
         }
 
@@ -755,6 +788,28 @@ impl Renderer {
         let ready = self.post.oit.ready() && [OIT_LEAF_PS, OIT_GRASS_PS, OIT_RESOLVE_PS].iter().all(|n| self.shader(n).is_some());
         let (lo, hi) = (OIT_RANGE.0 / self.camera.units, OIT_RANGE.1 / self.camera.units);
         ready.then_some((lo * lo, hi * hi))
+    }
+
+    /// Three Kingdoms: the depth-stencil's depth into WCE's z / w channel, once the models, the terrain and the grass are drawn, and again
+    /// with the waters. The game reads its depth from the depth-stencil: its models leave this channel as it was, and its leaves write
+    /// their motion there (`SV_Target3`; 0 / 0 without the last frame's matrices, a black spot in the water over them). The passes after
+    /// this read the channel, as in the other games.
+    pub(crate) fn fill_depth_channel(&mut self) {
+        if self.game != super::game::RenderGame::ThreeKingdoms {
+            return;
+        }
+
+        let Some(ps) = self.own_shader("wce_tk_depth_channel", DEPTH_CHANNEL_PS, "main", "ps_5_0") else { return };
+        self.ctx.set_render_targets(std::slice::from_ref(&self.gbuffer.channels[3].rtv), None);
+        self.ctx.set_depth_stencil_state(self.states.ds_off.as_ref(), 0);
+        self.ctx.set_rasterizer_state(self.states.rs_none.as_ref());
+        self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
+        self.bind(&ps);
+        bind_srv(&self.ctx, &ps, "t_depth", self.gbuffer.depth.depth_srv.as_ref());
+        self.upload();
+        self.fullscreen(&ps);
+        null_ps_srvs(&self.ctx, 1);
+        self.ctx.set_render_targets(&[], None);
     }
 
     /// With MSAA, after the G-buffer's last writer (the decals): the game's `ps_resolve_Nx` (resolve_depth_buffer.hlsl, the farthest
@@ -1235,6 +1290,10 @@ impl Renderer {
                         let srv = r.vegetation_diffuse(m);
                         bind_srv(&r.ctx, tps, "s_diffuse_map", srv.as_ref());
                         bind_srv(&r.ctx, tps, "s_diffuse_map_tree", srv.as_ref());
+                        if r.game == super::game::RenderGame::ThreeKingdoms {
+                            r.bind_tk_tree(tps, m, srv);
+                        }
+
                         true
                     });
 
@@ -1243,6 +1302,7 @@ impl Renderer {
                 }
             }
 
+            self.tk_tint_white();
             self.draw_lists.terrain_draws = terrain_draws;
             self.draw_lists.draws = draws;
             self.draw_lists.vis_terrain = vis_terrain;
@@ -1331,12 +1391,11 @@ impl Renderer {
 impl Renderer {
     /// Three Kingdoms' battle fog, as the game draws it (a RenderDoc capture): `battlefog ps40_main_extinction`
     /// multiplies the light buffer (Zero / SrcColor), then `ps40_main_inscattering` adds the fog's light (One / One), over the
-    /// geometry. Both read the scene depth (`gbuffer_channel_4_texture`: the depth-stencil itself, as the game binds it; 3K's models
-    /// leave WCE's z / w channel at the far plane) and the `fog` / `fog_legacy` constants (`apply_environment`). The noise textures
+    /// geometry. Both read the scene depth and the `fog` / `fog_legacy` constants (`apply_environment`). The noise textures
     /// are not bound (ASSUMPTION: read as 0; the game's `t_volume_noise` / `t_2d_noise` are not traced). The shadowed in-scattering
     /// variant is the game's; this one has no shadows (the fog's light is not shadowed).
     fn pass_fog_3k(&mut self) {
-        if !self.settings.fog || self.tk_fog.is_none() || self.gbuffer.ms.is_some() {
+        if !self.settings.fog || self.tk_fog.is_none() {
             return;
         }
 
@@ -1347,15 +1406,13 @@ impl Renderer {
             return;
         };
 
-        let depth = self.gbuffer.depth.depth_srv.clone();
-        let dsv = self.gbuffer.depth.dsv_read_depth.clone();
         for (ps, blend) in [(&ext, self.states.bs_multiply.clone()), (&ins, self.states.bs_add_one.clone())] {
             self.ctx.set_render_targets(&[], None);
             self.bind(ps);
-            bind_srv(&self.ctx, ps, "gbuffer_channel_4_texture", depth.as_ref());
+            bind_srv(&self.ctx, ps, "gbuffer_channel_4_texture", self.gbuffer.depth_srv().as_ref());
             ps_samplers(&self.ctx, ps, &self.states.s_wrap_linear);
             // Over geometry only (stencil 1): the sky keeps the sky.
-            self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], dsv.as_ref());
+            self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], self.gbuffer.scene_dsv_read_depth().as_ref());
             self.ctx.set_depth_stencil_state(self.states.ds_geometry.as_ref(), 1);
             self.ctx.set_blend_state(blend.as_ref());
             self.upload();

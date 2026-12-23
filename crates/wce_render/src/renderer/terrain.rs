@@ -731,6 +731,27 @@ struct CampaignSnowGpu {
 
 pub(crate) use wce_foundation::id_hash::{IdMap, IdSet};
 
+/// The terrain pass's targets, of the view's size.
+#[derive(Default)]
+pub(crate) struct TerrainTargets {
+    viewz: Target,
+    acc: [Target; 3],
+    sea_zw: Target,
+    size: (u32, u32),
+}
+
+impl TerrainGpuState {
+    /// Takes `other` for the pass's targets and gives its own (Three Kingdoms' probe draws its faces in a size of its own: with one set the
+    /// pass would make them anew for every face, and again for the view after it).
+    pub(crate) fn swap_targets(&mut self, other: &mut TerrainTargets) {
+        std::mem::swap(&mut self.viewz, &mut other.viewz);
+        std::mem::swap(&mut self.acc, &mut other.acc);
+        std::mem::swap(&mut self.sea_zw, &mut other.sea_zw);
+        std::mem::swap(&mut self.rt_w, &mut other.size.0);
+        std::mem::swap(&mut self.rt_h, &mut other.size.1);
+    }
+}
+
 /// The terrain pass's state.
 #[derive(Default)]
 pub(crate) struct TerrainGpuState {
@@ -3135,11 +3156,21 @@ impl Renderer {
     pub(crate) fn draw_terrain_shadow(&mut self, scene: &RenderScene, view_proj: &Float4x4, relative: &Float4x4, texel: f32) -> u64 {
         // Rome 2's shadow vertex shader is its surface one (the LF window through lf_block_cb, two inputs it never reads).
         let rome2 = self.game == super::game::RenderGame::Rome2;
-        let (Some(vs), Some(ps)) =
+        // Three Kingdoms': `vs41_shadow_new` (geom_new's inputs), and for `ps30_shadow`, which it has not, the 3K surface's clip z / w.
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let shaders = if tk {
+            (self.shader(super::terrain_3k::SHADOW_VS), self.own_shader("wce_tk_terrain_zw", super::terrain_3k::ZW_PS, "main", "ps_5_0"))
+        } else {
             (self.shader(if rome2 { super::terrain_rome2::R2_SHADOW_VS } else { SHADOW_NEW_VS }), self.shader(SHADOW_TERRAIN_PS))
-        else {
+        };
+        let (Some(vs), Some(ps)) = shaders else {
             return 0;
         };
+
+        if tk {
+            self.cbs.set_f("ps_height_map_cb", "g_lf_height_range", &[0.0, 1.0]);
+            self.cbs.set_f("vs_height_map_cb", "g_lf_terrain_z_scale_factor", &[1.0]);
+        }
 
         let count = self.terrain_list(scene);
         let il = if rome2 {
