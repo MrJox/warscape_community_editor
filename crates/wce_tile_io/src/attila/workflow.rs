@@ -3,7 +3,7 @@
 //! the editor opens like a kit tile; a project is compiled (stages A, B and C) into an exported tile folder, with the tile database in
 //! effect plus the project's entry. docs/formats/tile_workflow.md.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
@@ -21,6 +21,7 @@ use super::game_data::GameData;
 use super::stage_b::StageB;
 use super::stage_c::StageC;
 use super::{TedProject, TileBinary};
+use crate::three_kingdoms::tile_database::ThreeKingdomsTileDatabase;
 use crate::{TileFiles, TileFormat};
 
 /// A game and what the round trip reads from it: the mounted packs (tile databases, buildings, models) and the Assembly Kit, if the game
@@ -171,16 +172,19 @@ impl Game {
     }
 
     /// The tile database settings of a kind (`battle`, `campaign`) in the kit's format (`_settings.xml` of `_tile_database`): the kit's
-    /// file, else (Rome 2) the packs' database written so.
+    /// file, else (Rome 2; Three Kingdoms, whose kit has its tiles but not this file) the packs' database written so.
     ///
     /// # Errors
     ///
     /// Neither has it.
     pub fn kit_settings(&self, kind: &str) -> Result<Vec<u8>, String> {
-        if self.has_kit() {
-            let rel = format!("terrain/tiles/{kind}/_tile_database/_settings.xml");
-            let path = wce_tile::sources::first_file(&self.kits, &rel).ok_or_else(|| format!("no kit has {rel}"))?;
+        let rel = format!("terrain/tiles/{kind}/_tile_database/_settings.xml");
+        if let Some(path) = wce_tile::sources::first_file(&self.kits, &rel) {
             return std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()));
+        }
+
+        if self.has_kit() && !self.data.tk_databases.contains_key(kind) {
+            return Err(format!("no kit has {rel}"));
         }
 
         let db = self.data.database(kind).ok_or_else(|| format!("the game has no {kind} tile database"))?;
@@ -551,31 +555,46 @@ pub fn save_exported_with(
             let mut db = merge_entries(base, &String::from_utf8_lossy(&settings), &[&entry])?;
             // A decompiled project's entry has the height range of its height map (and its density); while the terrain is as decompiled
             // (but maybe its rivers), the row keeps the database's.
-            if super::stage_b::ground_unchanged(&raw) {
+            // Three Kingdoms: a tile's record is not its heights' range (all 789 battle tiles have 0 and 150); that is in the header of
+            // its `hf_height_map.compressed_map`.
+            if super::stage_b::ground_unchanged(&raw) || game.data.tk_databases.contains_key(&kind) {
                 keep_height_range(&mut db, base, &folder);
             }
 
             drop_common_maps(&mut db, &folder, &own_maps);
 
-            let written = match game.data.xml_databases.get(&kind) {
-                // Rome 2: the tile's set file (and the settings, for a new texture group).
-                Some(xml) => {
-                    let (location, _) = super::decompile::split_location(&folder);
-                    let tile = db
-                        .tiles()
-                        .iter()
-                        .find(|t| t.location().eq_ignore_ascii_case(&location))
-                        .ok_or("the merged database lacks the tile")?;
-                    xml.with_tile(tile)?
-                        .into_iter()
-                        .map(|(name, bytes)| (format!("{}{name}", crate::rome2::tile_database::Rome2TileDatabase::folder(&kind)), bytes))
-                        .collect()
-                }
+            let (location, variation) = super::decompile::split_location(&folder);
+            let written = if let Some(tk) = game.data.tk_databases.get(&kind) {
+                // Three Kingdoms: the tile's own file of the database folder.
+                let (_, i) = super::decompile::find_tile_variation(std::slice::from_ref(&db), &location, &variation)
+                    .ok_or("the merged database lacks the tile")?;
+                let (name, bytes) = tk.with_tile(&folder, &db.tiles()[i])?;
+                vec![(
+                    format!("{}{}{name}", ThreeKingdomsTileDatabase::folder(&kind), crate::three_kingdoms::tile_database::TILES_FOLDER),
+                    bytes,
+                )]
+            } else {
+                match game.data.xml_databases.get(&kind) {
+                    // Rome 2: the tile's set file (and the settings, for a new texture group).
+                    Some(xml) => {
+                        let tile = db
+                            .tiles()
+                            .iter()
+                            .find(|t| t.location().eq_ignore_ascii_case(&location))
+                            .ok_or("the merged database lacks the tile")?;
+                        xml.with_tile(tile)?
+                            .into_iter()
+                            .map(|(name, bytes)| {
+                                (format!("{}{name}", crate::rome2::tile_database::Rome2TileDatabase::folder(&kind)), bytes)
+                            })
+                            .collect()
+                    }
 
-                None => {
-                    let mut bytes = vec![];
-                    db.encode(&mut bytes, &None).map_err(|e| e.to_string())?;
-                    vec![(format!("terrain/tiles/{kind}/tile_database.bin"), bytes)]
+                    None => {
+                        let mut bytes = vec![];
+                        db.encode(&mut bytes, &None).map_err(|e| e.to_string())?;
+                        vec![(format!("terrain/tiles/{kind}/tile_database.bin"), bytes)]
+                    }
                 }
             };
 
@@ -729,8 +748,13 @@ pub fn neighbour_root(game: &Game, root: &Path) -> Result<PathBuf, String> {
 
         let tiles = dir.join("TILES");
         std::fs::create_dir_all(&tiles).map_err(|e| format!("{}: {e}", tiles.display()))?;
+        // A file a tile (`decompile::row_file_name`).
+        let mut shared: BTreeMap<String, usize> = BTreeMap::new();
+        for t in db.tiles() {
+            *shared.entry(t.location().to_lowercase()).or_default() += 1;
+        }
         for (i, t) in db.tiles().iter().enumerate() {
-            let path = tiles.join(super::decompile::entry_file_name(t.location()));
+            let path = tiles.join(super::decompile::row_file_name(t.location(), t, shared[&t.location().to_lowercase()] > 1));
             wce_foundation::files::write_replacing(&path, super::decompile::entry_xml(db, i))
                 .map_err(|e| format!("{}: {e}", path.display()))?;
         }
@@ -903,7 +927,8 @@ pub fn exported_pack_files(
 fn keep_height_range(db: &mut TileDatabase, base: &TileDatabase, folder: &str) {
     let Some((location, variation)) = folder.rsplit_once('/') else { return };
     let location = location.replace('/', "\\").to_lowercase();
-    let find = |d: &TileDatabase| d.tiles().iter().position(|t| t.location().to_lowercase() == location);
+    // the row with the variation (Three Kingdoms has a row per variation at one location)
+    let find = |d: &TileDatabase| super::decompile::find_tile_variation(std::slice::from_ref(d), &location, variation).map(|(_, i)| i);
     let (Some(a), Some(b)) = (find(base), find(db)) else { return };
     let Some(old) = base.tiles()[a].variations().iter().find(|v| v.location().eq_ignore_ascii_case(variation)).cloned() else { return };
     if let Some(v) = db.tiles_mut()[b].variations_mut().iter_mut().find(|v| v.location().eq_ignore_ascii_case(variation)) {

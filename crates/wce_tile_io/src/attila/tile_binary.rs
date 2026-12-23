@@ -27,6 +27,7 @@ use rpfm_lib::files::{Decodeable, Encodeable};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use wce_formats::chmf::{ChmfFile, ChmfRegion, encode_region};
+use wce_formats::compressed_map::CompressedMap;
 use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::image_containers::DdsFile;
 use wce_formats::markers::{self, KeyPart, MarkerGroup, MarkersFile, record_from_fields};
@@ -46,6 +47,8 @@ pub const ID: &str = "attila.tile_binary";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Part {
     Chmf(MapKind),
+    /// Three Kingdoms' heights and water (`hf_height_map.compressed_map`, `hf_water_map.compressed_map`).
+    CompressedMap(MapKind),
     Markers,
     BuildingList,
     Esf,
@@ -66,6 +69,8 @@ fn classify(name: &str, head: &[u8]) -> Option<Part> {
     Some(match () {
         _ if head.starts_with(b"CHMF") && lower == "hf_height_map.data" => Part::Chmf(MapKind::Height),
         _ if head.starts_with(b"CHMF") && lower == "hf_water_map.data" => Part::Chmf(MapKind::Water),
+        _ if fastbin && lower == "hf_height_map.compressed_map" => Part::CompressedMap(MapKind::Height),
+        _ if fastbin && lower == "hf_water_map.compressed_map" => Part::CompressedMap(MapKind::Water),
         _ if lower.ends_with(".markers") => Part::Markers,
         _ if head.starts_with(&[0xCA, 0xAB, 0, 0]) && (lower.starts_with("building_list") || lower == "far_building_list") => {
             Part::BuildingList
@@ -190,6 +195,59 @@ fn read_chmf(name: &str, kind: MapKind, b: &[u8], tile: &mut Tile) -> std::resul
     }
 
     Ok(())
+}
+
+/// The document of a `.compressed_map` (docs/formats/compressed_map.md): its sizes and header, and as a CHMF's, `min` and `max` (the
+/// header's second and fifth floats: a sample is min + v / 65535 (max - min) metres, checked against the terrain mesh) and `spacing`
+/// (1 m: 1025 samples on an 8 x 8 tile of 128 m cells). The samples are map 0 of the kind; they are written back compressed again,
+/// which gives the game's bytes (compressed_map_check).
+fn read_compressed_map(name: &str, kind: MapKind, b: &[u8], tile: &mut Tile) -> std::result::Result<(), String> {
+    let m = CompressedMap::parse(b).map_err(|e| e.0)?;
+    let samples = m.pixels().map_err(|e| e.0)?;
+    let mut root = Node::new("COMPRESSED_MAP");
+    root.set("version", Value::Int(i64::from(m.version)));
+    root.set("width", Value::Int(i64::from(m.width)));
+    root.set("height", Value::Int(i64::from(m.height)));
+    root.set("tile_width", Value::Int(i64::from(m.tile_width)));
+    root.set("tile_height", Value::Int(i64::from(m.tile_height)));
+    root.set("header", Value::Floats(m.header.iter().map(|&v| f64::from(v)).collect()));
+    root.set("min", Value::Float(f64::from(m.header[1])));
+    root.set("max", Value::Float(f64::from(m.header[4])));
+    root.set("spacing", Value::Int(1));
+    tile.maps.push(TileMap {
+        kind,
+        index: 0,
+        raster: Raster { width: m.width, height: m.height, channels: 1, samples: Samples::U16(samples) },
+    });
+    tile.documents.push(Document { name: name.to_owned(), root });
+    Ok(())
+}
+
+fn write_compressed_map(doc: &Document, tile: &Tile) -> std::result::Result<Vec<u8>, String> {
+    let kind = if doc.name.eq_ignore_ascii_case("hf_water_map.compressed_map") { MapKind::Water } else { MapKind::Height };
+    let m = tile.map(kind, 0).ok_or_else(|| format!("{}: no {kind:?} map", doc.name))?;
+    let Samples::U16(px) = &m.raster.samples else { return Err(format!("{}: not 16-bit samples", doc.name)) };
+    let int = |k: &str| {
+        let v = doc.root.get(k).and_then(Value::as_int).and_then(|v| u16::try_from(v).ok()).filter(|&v| v > 0);
+        v.ok_or_else(|| format!("{}: no {k}", doc.name))
+    };
+    let mut header = [0f32; 6];
+    if let Some(Value::Floats(h)) = doc.root.get("header") {
+        for (o, v) in header.iter_mut().zip(h) {
+            *o = *v as f32;
+        }
+    }
+
+    // edited heights: the range the header holds is what the samples mean
+    if let (Some(lo), Some(hi)) = (doc.root.get("min").and_then(Value::as_f64), doc.root.get("max").and_then(Value::as_f64)) {
+        header[1] = lo as f32;
+        header[4] = hi as f32;
+    }
+
+    let tile = (int("tile_width")?.into(), int("tile_height")?.into());
+    let mut out = CompressedMap::from_pixels(m.raster.width, m.raster.height, tile, header, px);
+    out.version = int("version")?;
+    Ok(out.write())
 }
 
 fn write_chmf(doc: &Document, tile: &Tile, own: bool) -> std::result::Result<(Vec<u8>, PartWritten), String> {
@@ -959,6 +1017,7 @@ impl TileFormat for TileBinary {
             let (n_docs, n_maps) = (tile.documents.len(), tile.maps.len());
             let read = match part {
                 Part::Chmf(kind) => read_chmf(path, kind, &bytes, &mut tile),
+                Part::CompressedMap(kind) => read_compressed_map(path, kind, &bytes, &mut tile),
                 Part::Markers => read_markers(path, &bytes, &mut tile),
                 Part::BuildingList => read_building_list(path, &bytes, &mut tile),
                 Part::Esf => read_serde::<ESF>(path, "ESF", &bytes, &mut tile),
@@ -1006,6 +1065,7 @@ impl TileFormat for TileBinary {
             let head = if lower.ends_with(".xml") || lower.ends_with(".outlines") { "#xml" } else { doc.root.class.as_str() };
             let r = match head {
                 "CHMF" => write_chmf(doc, tile, own),
+                "COMPRESSED_MAP" => enc(write_compressed_map(doc, tile)),
                 "BATTLEFIELD_BUILDING_LIST" => enc(write_building_list(doc)),
                 "TREE_LIST" | "GRASS_LIST" => enc(write_old_list(doc)),
                 "TREE_LIST_BIN" | "GRASS_LIST_BIN" => enc(write_fastbin_list(doc)),

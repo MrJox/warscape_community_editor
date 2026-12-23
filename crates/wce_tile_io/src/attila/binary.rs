@@ -26,10 +26,12 @@ pub enum Codec {
     CivilianDeployment,
     CivilianShelter,
 
-    /// BATTLE_MAP_DEFINITION binaries (`*_procedural_bmd_data.bin`, `bmd_data_escalation<n>.bin`).
+    /// BATTLE_MAP_DEFINITION binaries (`*_procedural_bmd_data.bin`, `bmd_data_escalation<n>.bin`, FASTBIN prefabs `*.bmd`).
     Bmd,
     TileDatabase,
     Chmf,
+    /// Three Kingdoms' tiled 16-bit rasters (`hf_height_map.compressed_map`, ...).
+    CompressedMap,
     Markers,
     Dds,
     RigidModel,
@@ -53,6 +55,8 @@ pub fn codec_of(name: &str, head: &[u8]) -> Codec {
         Codec::Esf
     } else if head.starts_with(b"CHMF") {
         Codec::Chmf
+    } else if fastbin && lower.ends_with(".compressed_map") {
+        Codec::CompressedMap
     } else if head.starts_with(b"RMV2") {
         Codec::RigidModel
     } else if head.starts_with(b"DDS ") {
@@ -69,7 +73,9 @@ pub fn codec_of(name: &str, head: &[u8]) -> Codec {
         Codec::CivilianShelter
     } else if fastbin && lower.ends_with("tile_database.bin") {
         Codec::TileDatabase
-    } else if fastbin && lower.ends_with(".bin") && (lower.contains("_bmd_data") || lower.contains("bmd_data_escalation")) {
+    } else if fastbin
+        && ((lower.ends_with(".bin") && (lower.contains("_bmd_data") || lower.contains("bmd_data_escalation"))) || lower.ends_with(".bmd"))
+    {
         Codec::Bmd
     } else if (lower.ends_with(".xml") || lower.ends_with(".outlines"))
         && head.iter().find(|b| !b.is_ascii_whitespace() && **b != 0xEF && **b != 0xBB && **b != 0xBF) == Some(&b'<')
@@ -115,6 +121,7 @@ pub fn round_trip(codec: Codec, bytes: &[u8]) -> Result<Vec<u8>, String> {
 
             Ok(f.write())
         }
+        Codec::CompressedMap => wce_formats::compressed_map::CompressedMap::parse(bytes).map(|m| m.write()).map_err(|e| e.0),
         Codec::Markers => MarkersFile::parse(bytes).map(|f| f.write()).map_err(|e| e.0),
         Codec::Dds => DdsFile::parse(bytes).map(|f| f.write()).map_err(|e| e.0),
         Codec::Xml => XmlDoc::parse(bytes.to_vec()).map(|d| d.save()).map_err(|e| e.to_string()),

@@ -163,6 +163,21 @@ fn main() -> Result<(), String> {
             continue;
         }
 
+        // Three Kingdoms: the tile's own file of the database folder, against the packs'.
+        if let Some(tk) = game.data.tk_databases.get(kind) {
+            let want = folder.replace('/', "\\").to_lowercase();
+            let (file, record) = tk
+                .tiles
+                .iter()
+                .find(|(_, t)| t.variations.iter().any(|v| v.location.trim_end_matches('\\').to_lowercase() == want))
+                .ok_or("the tile is in no tile file")?;
+            let dir = wce_tile_io::three_kingdoms::tile_database::ThreeKingdomsTileDatabase::folder(kind);
+            let saved = std::fs::read(out.join(&dir).join(wce_tile_io::three_kingdoms::tile_database::TILES_FOLDER).join(file))
+                .map_err(|e| format!("{file}: {e}"))?;
+            println!("  tile file {file}: {}", if saved == record.write() { "the same" } else { "differs" });
+            continue;
+        }
+
         let saved = std::fs::read(out.join("terrain/tiles").join(kind).join("tile_database.bin")).map_err(|e| e.to_string())?;
         let saved = read_database(&saved)?;
         let base = game.data.database(kind).ok_or("no database")?;

@@ -10,6 +10,7 @@ use wce_tile_model::{Document, Node, Sym, Tile, Value};
 use super::decompile::{LevelsOf, ThresholdsOf};
 use super::schema::TedSchema;
 use crate::conventions::BuildingListLayout;
+use crate::three_kingdoms::carried_objects;
 
 /// The version to write a file in, by its name.
 pub type VersionOf<'a> = &'a (dyn Fn(&str) -> Option<i64> + Sync);
@@ -2044,6 +2045,11 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
     docs.extend(ai_hint_markers(&placed, extent_z, ctx));
     docs.extend(separator_markers(&placed, extent_z, ctx));
     docs.extend(siege_markers(&placed, extent_z, ctx));
+    // A decompiled Three Kingdoms tile: its objects are its carried BMD 35 files, not Attila's building lists and markers.
+    if carried_objects::carries(raw) {
+        docs.clear();
+    }
+
     // A decompiled project (it carries BOB's files) without a carried definition.xml comes from a binary that had none (campaign tiles).
     let decompiled =
         raw.files.iter().any(|f| f.path.starts_with(super::stage_b::CARRIED_DIR) || f.path.starts_with(super::stage_c::CARRIED_DIR));
@@ -2103,6 +2109,17 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
         }
         Some(Err(e)) => notes.notes.push(format!("stage B not compiled ({e})")),
         None => {}
+    }
+
+    if carried_objects::carries(raw) {
+        let (mut carried, edited) = carried_objects::files(raw)?;
+        if edited {
+            notes.notes.push("Three Kingdoms objects: exported as decompiled, edits of the scene are NOT in the export".to_owned());
+        }
+
+        // one that stage B made (the no-go outlines, with new heights) stands
+        carried.retain(|(name, _)| !files.iter().any(|(made, _)| made.eq_ignore_ascii_case(name)));
+        files.extend(carried);
     }
 
     // BOB's Vegetation processor makes nothing for a campaign tile: a decompiled one's carried files go back as they are. So do a battle

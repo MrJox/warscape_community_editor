@@ -11,10 +11,12 @@ use rpfm_lib::files::tile_database::TileDatabase;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use rpfm_lib::schema::Schema;
 use wce_foundation::game::GameProfile;
+use wce_vfs::files::Files;
 use wce_vfs::{Config, Vfs};
 
 use crate::conventions::TileConventions;
 use crate::rome2::tile_database::{Rome2TileDatabase, SETTINGS_FILE};
+use crate::three_kingdoms::tile_database::{SETTINGS_FILE as TK_SETTINGS_FILE, ThreeKingdomsTileDatabase};
 
 use super::decompile::{Context, destruction_levels};
 
@@ -31,6 +33,9 @@ pub struct GameData {
     /// The databases of a game that has them as XML in the packs (Rome 2), with their files, by kind: a saved tile goes into its set's
     /// file.
     pub xml_databases: BTreeMap<String, Rome2TileDatabase>,
+
+    /// Three Kingdoms' databases (binary, in the kit's layout) by kind, as read: a saved tile writes its own file back.
+    pub tk_databases: BTreeMap<String, ThreeKingdomsTileDatabase>,
 
     /// The game's conventions (what its files mean at a version).
     pub conventions: TileConventions,
@@ -217,10 +222,20 @@ impl GameData {
 
         let mut dbs: Vec<(bool, String, TileDatabase)> = vec![];
         let mut xml_databases = BTreeMap::new();
+        let mut tk_databases = BTreeMap::new();
         wce_foundation::wce_prof!("game_data.tile_databases");
         for kind in ["battle", "campaign"] {
             let bin = format!("terrain/tiles/{kind}/tile_database.bin");
-            if vfs.owner(&bin).is_some() {
+            // Three Kingdoms: the database in the kit's layout, binary; its `tile_database.bin` is a Warhammer leftover.
+            if vfs.owner(&format!("{}{TK_SETTINGS_FILE}", ThreeKingdomsTileDatabase::folder(kind))).is_some() {
+                match ThreeKingdomsTileDatabase::from_files(&|p| Files::read(vfs, p), &|d, e| Files::list(vfs, d, e), kind) {
+                    Ok(db) => {
+                        dbs.push((false, kind.to_owned(), db.database.clone()));
+                        tk_databases.insert(kind.to_owned(), db);
+                    }
+                    Err(e) => warnings.push(e),
+                }
+            } else if vfs.owner(&bin).is_some() {
                 for &pack in vfs.owners(&bin) {
                     let Ok(bytes) = vfs.read_from(pack, &bin) else { continue };
                     match TileDatabase::decode(&mut Cursor::new(&bytes), &None) {
@@ -257,6 +272,7 @@ impl GameData {
             kinds: dbs.iter().map(|(_, k, _)| k.clone()).collect(),
             databases: dbs.into_iter().map(|(_, _, d)| d).collect(),
             xml_databases,
+            tk_databases,
             conventions: TileConventions::of(vfs.profile()),
             levels: Box::new(move |k| levels.get(&k.to_lowercase()).copied()),
             categories: Box::new(move |k| categories.get(&k.to_lowercase()).cloned()),

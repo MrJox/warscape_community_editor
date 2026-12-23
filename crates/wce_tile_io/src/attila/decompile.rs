@@ -9,9 +9,11 @@ use std::io::Cursor;
 use rpfm_lib::files::Decodeable;
 use rpfm_lib::files::cs2_parsed::Cs2Parsed;
 use rpfm_lib::files::tile_database::TileDatabase;
-use wce_tile_model::{Entry, MapKind, Node, OpaqueFile, Raster, Samples, Sym, Tile, TileMap, Value};
+use wce_tile::vegetation::list_xz_to_metres;
+use wce_tile_model::{Document, Entry, MapKind, Node, OpaqueFile, Raster, Samples, Sym, Tile, TileMap, Value};
 
 use crate::TileFormat;
+use crate::three_kingdoms::carried_objects;
 
 use super::building_list::BattlefieldBuilding;
 use super::compile::{MarkerKey, marker_insertion_order};
@@ -78,6 +80,15 @@ pub fn entry_file_name(location: &str) -> String {
     format!("{}.xml", parts.get(3..).map(|p| p.join("_")).unwrap_or_default())
 }
 
+/// The entry's file name of a row at `location`: by the location, and with the row's first variation when it is `shared` by several rows
+/// (Three Kingdoms has a row a size: `valleys_grass_infield_small` 1x2 ... 4x3), so that each has an entry of its own.
+pub fn row_file_name(location: &str, row: &rpfm_lib::files::tile_database::tile::Tile, shared: bool) -> String {
+    match row.variations().first().filter(|_| shared) {
+        Some(v) => entry_file_name(&format!(r"{location}\{}", v.location())),
+        None => entry_file_name(location),
+    }
+}
+
 /// The tile of a location in the databases, as (database, index): the first database that has it (list a mod's database before the
 /// game's).
 pub fn find_tile(databases: &[TileDatabase], location: &str) -> Option<(usize, usize)> {
@@ -85,6 +96,24 @@ pub fn find_tile(databases: &[TileDatabase], location: &str) -> Option<(usize, u
         .iter()
         .enumerate()
         .find_map(|(d, db)| db.tiles().iter().position(|t| t.location().eq_ignore_ascii_case(location)).map(|i| (d, i)))
+}
+
+/// The tile of a location that has a variation, as [`find_tile`] (Three Kingdoms' tiles of one folder are rows of their own, one
+/// variation each); else the location's first.
+pub fn find_tile_variation(databases: &[TileDatabase], location: &str, variation: &str) -> Option<(usize, usize)> {
+    databases
+        .iter()
+        .enumerate()
+        .find_map(|(d, db)| {
+            db.tiles()
+                .iter()
+                .position(|t| {
+                    t.location().eq_ignore_ascii_case(location)
+                        && t.variations().iter().any(|v| v.location().eq_ignore_ascii_case(variation))
+                })
+                .map(|i| (d, i))
+        })
+        .or_else(|| find_tile(databases, location))
 }
 
 /// An entry number, as its `%.6f` text reads back.
@@ -211,10 +240,22 @@ pub fn entry_xml(db: &TileDatabase, index: usize) -> Vec<u8> {
     crate::xml::write(&entry_node(db, index), &ted_project::entry_style(), &super::schema::EntrySchema)
 }
 
+/// The heights' document: the CHMF's, else (Three Kingdoms) the `.compressed_map`'s, which has the CHMF's `min`, `max` and `spacing`.
+fn height_document(binary: &Tile) -> Option<&Document> {
+    binary.document("hf_height_map.data").or_else(|| binary.document("hf_height_map.compressed_map"))
+}
+
 /// The TEd height map from the binary's heights: the samples of the CHMF's first region inside a border ring of `border` pixels filled from
-/// the edge. Returns the raster and the entry's min / scale that make its raw values the samples.
-fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut Losses) -> Option<(Raster, f32, f32)> {
-    let doc = binary.document("hf_height_map.data")?;
+/// the edge. Returns the raster and the entry's min / scale that make its raw values the samples. `z_from_far_edge`: how the tile's mesh
+/// lies over them.
+fn height_map(
+    binary: &Tile,
+    cells: (u32, u32),
+    border_cells: u32,
+    z_from_far_edge: bool,
+    losses: &mut Losses,
+) -> Option<(Raster, f32, f32)> {
+    let doc = height_document(binary)?;
     let m = binary.map(MapKind::Height, 0)?;
     let Samples::U16(src) = &m.raster.samples else { return None };
     let (w, h) = (m.raster.width, m.raster.height);
@@ -227,7 +268,7 @@ fn height_map(binary: &Tile, cells: (u32, u32), border_cells: u32, losses: &mut 
     // has its mesh's 10 502 triangles), so where the height map is not the mesh's ground it is the mesh's heights: a height map missing
     // blocks, or one whose samples under the mesh are off it by more than `MESH_DISAGREES` on average and left at 0 under it in more than
     // `UNSET_UNDER_MESH` of them (that tile's: its blocks there all there but 0, 2 630 of 423 936 samples set, the mesh a 28 m mountain).
-    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max)).and_then(|(samples, lo, hi, gap)| {
+    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max), z_from_far_edge).and_then(|(samples, lo, hi, gap)| {
         match missing {
             Some(n) => losses.note(format!(
                 "height map: {n} blocks missing from hf_height_map.data: the heights from mesh.rigid_model_v2, which the game draws"
@@ -293,14 +334,16 @@ struct MeshGap {
     unset: f64,
 }
 
-/// A height map's samples with the tile's mesh where it covers them (`terrain_heights::mesh_heights`, its rows from the far edge), in a range
-/// that holds both; the samples, min and max, and how far the height map is off the mesh where the mesh covers it. None without a mesh.
+/// A height map's samples with the tile's mesh where it covers them (`terrain_heights::mesh_heights`, its z from the far edge when
+/// `flip`), in a range that holds both; the samples, min and max, and how far the height map is off the mesh where the mesh covers it. None
+/// without a mesh.
 fn mesh_filled(
     binary: &Tile,
     src: &[u16],
     (w, h): (u32, u32),
     spacing: f64,
     (min, max): (f32, f32),
+    flip: bool,
 ) -> Option<(Vec<u16>, f32, f32, MeshGap)> {
     let file = binary.files.iter().find(|f| f.path.eq_ignore_ascii_case("mesh.rigid_model_v2"))?;
     let bytes = file.data.bytes().ok()?;
@@ -312,7 +355,7 @@ fn mesh_filled(
         model.lods().first()?.mesh_blocks().first()?.mesh().vertices().iter().map(|v| f64::from(v.position().x)).fold(0.0, f64::max);
     let grid = f64::from(w.saturating_sub(1).max(1)) * spacing;
     let spacing = if (reach / grid - 0.5).abs() < 0.05 { spacing / 2.0 } else { spacing };
-    let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, true)?;
+    let mesh = super::terrain_heights::mesh_heights(&model, w, h, spacing, flip)?;
     let metres = |s: u16| min + (max - min) * f32::from(s) / 65535.0;
     // A sample no triangle covers keeps the height map's, but one of a missing block (read as 0, the map's minimum) is none of the
     // tile's ground: the game draws only the mesh, and the plain ground at the LF shows there. Its height over the LF, 0 m (RenderDoc,
@@ -1009,10 +1052,11 @@ pub fn tree_key(model: &str) -> String {
 pub use wce_tile::vegetation::static_cover::on_generator_grid;
 
 /// The static trees of a FASTBIN tree list document as TEd's VEGETATION_INSTANCEs (the list's frame: x, z metres with z from the far
-/// edge, y in scene units; scale as the list's), and how many generated objects were left out: those on the generator's grid at
-/// `density` (BOB makes them from the seeds; an outfield_tents list's yurts, a climate's generated trees).
+/// edge, Three Kingdoms' the scene's own; y in scene units; scale as the list's), and how many generated objects were left out: those
+/// on the generator's grid at `density` (BOB makes them from the seeds; an outfield_tents list's yurts, a climate's generated trees).
 fn tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
     let mut out = ListTrees::default();
+    let to_m = list_xz_to_metres(doc.get("three_kingdoms").and_then(Value::as_bool).unwrap_or(false), fr.xz);
     for t in doc.children.iter().filter(|c| c.class == "type") {
         let key = tree_key(t.get("key").and_then(Value::as_str).unwrap_or_default());
         let (pos, scale) = (
@@ -1021,6 +1065,7 @@ fn tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
         );
         let flags = t.get("flags").and_then(Value::as_ints).unwrap_or_default();
         for (i, p) in pos.as_chunks::<3>().0.iter().enumerate() {
+            let p = [p[0] * to_m, p[1], p[2] * to_m];
             if on_generator_grid(p[0], p[2], density) {
                 out.generated.push((p[0], p[2]));
                 continue;
@@ -1041,8 +1086,8 @@ fn tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
     out
 }
 
-/// A tree list's static trees as TEd instances and where they stand, and where its generated objects stand (list metres: x, z from the far
-/// edge).
+/// A tree list's static trees as TEd instances and where they stand, and where its generated objects stand (metres: x, z from the far
+/// edge, or from the near one as the list has it: [`Frame`]).
 #[derive(Default)]
 struct ListTrees {
     nodes: Vec<Node>,
@@ -1086,19 +1131,20 @@ fn old_tree_nodes(doc: &Node, fr: Frame, density: u32) -> ListTrees {
 // ---- logic: polygons, deployment, AI hints, the siege graph
 
 /// Where a tile's binaries put things in TEd's scene: x times the tile database's unit (`xz`: 2 for a battle tile, 0.2 for a campaign one,
-/// as BOB divides them; `wce_tile::tile_project::height_unit`), z the same from the far edge (`z`: the extent), a prop's y times
+/// as BOB divides them; `wce_tile::tile_project::height_unit`), z the same from the far edge (`far`: the extent; none where the game's
+/// binaries count it from the near one, `TileConventions::z_from_far_edge`), a prop's y times
 /// `prop_y` (2 in a battle tile; 1 in a campaign one: BOB keeps a campaign prop's y and y scale, `swamp_01/4x3/aa`'s water plane at TEd's
 /// y -4.90 is at -4.9 in its `prop_marker.markers`, its x 59.85 at 299.2).
 #[derive(Clone, Copy, Debug)]
 struct Frame {
-    z: f64,
+    far: Option<f64>,
     xz: f64,
     prop_y: f64,
 }
 
 impl Frame {
-    fn new(extent_z: f64, unit: f64) -> Self {
-        Self { z: extent_z, xz: unit, prop_y: if unit < 1.0 { 1.0 } else { unit } }
+    fn new(extent_z: f64, unit: f64, z_from_far_edge: bool) -> Self {
+        Self { far: z_from_far_edge.then_some(extent_z), xz: unit, prop_y: if unit < 1.0 { 1.0 } else { unit } }
     }
 
     fn x(self, x: f64) -> f64 {
@@ -1106,11 +1152,11 @@ impl Frame {
     }
 
     fn z(self, z: f64) -> f64 {
-        self.xz * (self.z - z)
+        self.xz * self.far.map_or(z, |far| far - z)
     }
 }
 
-/// The binaries' 2D points (x, z from the far edge, metres) in the scene ([`Frame`]).
+/// The binaries' 2D points (x, z, metres; z from the edge [`Frame`] says) in the scene.
 fn scene_xz(points: &[(f64, f64)], fr: Frame) -> Vec<(f64, f64)> {
     points.iter().map(|&(x, z)| (fr.x(x), fr.z(z))).collect()
 }
@@ -1822,7 +1868,7 @@ fn fallback_database(databases: &[TileDatabase], binary: &Tile, location: &str, 
         .flat_map(|d| d.tiles().iter())
         .find(|t| !t.variations().is_empty())
         .ok_or("no tile database to make an entry from")?;
-    let doc = binary.document("hf_height_map.data").ok_or("no tile database has the tile, and no hf_height_map.data to size it")?;
+    let doc = height_document(binary).ok_or("no tile database has the tile, and no height map to size it")?;
     let m = binary.map(MapKind::Height, 0).ok_or("no heights to size the tile")?;
     let spacing = doc.root.get("spacing").and_then(Value::as_f64).unwrap_or(1.0);
     let cells = |samples: u32| ((f64::from(samples - 1) * spacing / 128.0).round() as u32).max(1);
@@ -1985,7 +2031,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
     };
 
-    let (d, index) = find_tile(databases, &location).ok_or_else(|| format!("no tile database has {location}"))?;
+    let (d, index) = find_tile_variation(databases, &location, &variation).ok_or_else(|| format!("no tile database has {location}"))?;
     let row = &databases[d].tiles()[index];
     let mut out = Tile { source_format: None, variation: Some(variation.clone()), ..Default::default() };
     let mut entry = entry_node(&databases[d], index);
@@ -1995,7 +2041,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     }
 
     let border_cells = vi.map_or(1.0, |v| *row.variations()[v].overlap_border_size()) as u32;
-    if let Some((raster, min, range)) = height_map(binary, (*row.width(), *row.height()), border_cells, &mut losses) {
+    if let Some((raster, min, range)) =
+        height_map(binary, (*row.width(), *row.height()), border_cells, ctx.conventions.z_from_far_edge, &mut losses)
+    {
         // The height map's samples per subtile (the binary's; some shipped tiles are coarser than their entry says).
         let ppc = raster.width / (*row.width() + 2 * border_cells).max(1);
         out.maps.push(TileMap { kind: MapKind::Height, index: 0, raster });
@@ -2061,7 +2109,8 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
 
     // The scene.
     let extent = (f64::from(*row.width()) * 128.0, f64::from(*row.height()) * 128.0);
-    let fr = Frame::new(extent.1, wce_tile::tile_project::height_unit(std::path::Path::new(&format!("/{folder}"))));
+    let unit = wce_tile::tile_project::height_unit(std::path::Path::new(&format!("/{folder}")));
+    let fr = Frame::new(extent.1, unit, ctx.conventions.z_from_far_edge);
     let mut p = project(extent);
     losses.note("tile.ted: the camera, the vegetation seeds and the layers' names and structure are not in the binary (made up)");
     let mut bl = BuildingLosses::default();
@@ -2357,7 +2406,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         let cover = wce_tile::vegetation::static_cover::static_cover(&trees.statics, &generated, extent);
         let mut l = layer("Decompiled vegetation", "LayerExportType_Normal");
         for outline in &cover {
-            // The list's z runs from the far edge; the scene's half metres.
+            // From the list's metres to the scene's half metres, z as `Frame` has it.
             let pts = outline.iter().map(|&(x, z)| (fr.x(x), fr.z(z))).collect::<Vec<_>>();
             l.wrapped_mut("children").push(polygon("VegetationExclusionPolygonInstance", "Static trees", &pts, true, vec![], (0.0, 0.0)));
         }
@@ -2386,7 +2435,8 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
 
     losses.note("buildings: surface_mode (landscape / freeform) is not in the binary: freeform, at the binary's heights");
     out.scene = Some(p);
-    out.entry = Some(Entry { file_name: entry_file_name(&location), root: entry });
+    let shared = databases[d].tiles().iter().filter(|t| t.location().eq_ignore_ascii_case(&location)).count() > 1;
+    out.entry = Some(Entry { file_name: row_file_name(&location, row, shared), root: entry });
 
     // Stage B's files (BOB's terrain: textures, meshes, heights, outlines, the water surface) carried in `decompiled_terrain/` with the
     // fingerprints of what they come from: a decompiled project only approximates BOB's inputs (the heights from the CHMF, the blend map
@@ -2396,7 +2446,6 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         let (files, _) = super::TileBinary.write(binary).map_err(|e| e.to_string())?;
         // The rivers the meshes hold, as splines to edit (the fingerprints include them: the meshes are written back while unchanged).
         if let Some(mesh) = files.folder.get("mesh.rigid_model_v2").and_then(|b| b.bytes().ok()) {
-            let unit = wce_tile::tile_project::height_unit(std::path::Path::new(&format!("/{folder}")));
             let (rivers, splines) = river_nodes(&mesh, extent.1, unit);
             if !rivers.is_empty() {
                 let mut l = layer("Decompiled rivers", "LayerExportType_Normal");
@@ -2459,6 +2508,20 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
     }
 
+    // Three Kingdoms' object files (BMD 35), carried.
+    if binary.document("bmd_data.bin").is_some_and(|d| d.root.child("tree").is_some()) {
+        let docs = binary.documents.iter().filter(|d| carried_objects::is_object_file(&d.name)).cloned().collect();
+        let one = Tile { documents: docs, source_format: binary.source_format, source: binary.source.clone(), ..Default::default() };
+        let (mut files, _) = super::TileBinary.write(&one).map_err(|e| e.to_string())?;
+        for f in binary.files.iter().filter(|f| carried_objects::is_object_file(&f.path)) {
+            files.folder.insert(f.path.clone(), f.data.clone());
+        }
+
+        if carried_objects::carry(&mut out, files.folder.iter()) {
+            losses.note("objects (Three Kingdoms): the BMD files carried along");
+        }
+    }
+
     // The carried files in the order the project reader gives them (by path).
     out.files.sort_by(|a, b| a.path.cmp(&b.path));
     Ok((out, losses))
@@ -2467,6 +2530,51 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_three_kingdoms_counts_z_from_the_near_edge() {
+        let at = |game| {
+            let fr = Frame::new(1024.0, 2.0, crate::conventions::TileConventions::of(game).z_from_far_edge);
+            (fr.x(10.0), fr.z(10.0))
+        };
+        use wce_foundation::game::GameProfile;
+        assert_eq!(
+            [&GameProfile::ATTILA, &GameProfile::ROME_2, &GameProfile::THREE_KINGDOMS].map(at),
+            [(20.0, 2028.0), (20.0, 2028.0), (20.0, 20.0)]
+        );
+    }
+
+    #[test]
+    fn a_three_kingdoms_tree_list_is_in_scene_units() {
+        // A static tree of settlement_city_han_b/small, a tile of 1024 m (2048 units), its z the scene's.
+        let list = |three_kingdoms: bool| {
+            let mut root = Node::new("TREE_LIST_BIN");
+            if three_kingdoms {
+                root.set("three_kingdoms", Value::Bool(true));
+            }
+            let mut t = Node::new("type");
+            t.set("key", Value::Str("BattleTerrain/vegetation/trees/maple/maple_n.rigid_model_v2".into()));
+            t.set("position", Value::Floats(vec![607.02, 0.82, 765.59]));
+            t.set("scale", Value::Floats(vec![0.7]));
+            t.set("flags", Value::Ints(vec![0]));
+            root.children.push(t);
+            tree_nodes(&root, Frame::new(1024.0, 2.0, !three_kingdoms), 128)
+        };
+        let at = |trees: &ListTrees| match trees.nodes[0].get("position") {
+            Some(Value::Vec3(p)) => p.map(f64::from),
+            other => panic!("no position: {other:?}"),
+        };
+
+        let tk = list(true);
+        let p = at(&tk);
+        assert!((p[0] - 607.02).abs() < 0.01 && (p[2] - 765.59).abs() < 0.01, "{p:?}");
+        assert!((tk.statics[0].0 - 303.51).abs() < 0.01, "the statics are in metres");
+
+        // Attila's lists are metres, twice that in TEd, and z runs from the far edge.
+        let p = at(&list(false));
+        assert!((p[0] - 1214.04).abs() < 0.01 && (p[2] - 2.0 * (1024.0 - 765.59)).abs() < 0.01, "{p:?}");
+        assert_eq!(list_xz_to_metres(true, 0.2), 1.0, "a campaign tile's list is left as it was");
+    }
 
     #[test]
     fn generated_objects_sit_on_the_grid() {
@@ -2521,14 +2629,14 @@ mod tests {
         let a: f64 = 0.4;
         let (c, sn) = (a.cos(), a.sin());
         let m = [c, 0.0, sn, 0.0, 0.0, 1.0, 0.0, 0.0, -sn, 0.0, c, 0.0, 10.0, 0.5, 30.0, 1.0];
-        let n = prop_node(&prop(m, true), "k", Frame::new(100.0, 2.0), true);
+        let n = prop_node(&prop(m, true), "k", Frame::new(100.0, 2.0, true), true);
         assert_eq!(n.get("position").and_then(Value::as_vec3), Some([20.0, 1.0, 140.0]));
         let o = n.get("orientation").and_then(Value::as_vec3).unwrap();
         assert!((o[0] - r32(a)).abs() < 1e-6 && o[1].abs() < 1e-6 && o[2].abs() < 1e-6, "{o:?}");
 
         // A simple mesh of the same turn has its z row negated (f = F).
         let mm = [c, 0.0, sn, 0.0, 0.0, 1.0, 0.0, 0.0, sn, 0.0, -c, 0.0, 10.0, 0.5, 30.0, 1.0];
-        let n = prop_node(&prop(mm, false), "k", Frame::new(100.0, 2.0), true);
+        let n = prop_node(&prop(mm, false), "k", Frame::new(100.0, 2.0, true), true);
         let o = n.get("orientation").and_then(Value::as_vec3).unwrap();
         assert!((o[0] - r32(a)).abs() < 1e-6 && o[1].abs() < 1e-6 && o[2].abs() < 1e-6, "{o:?}");
         assert_eq!(n.get("scale").and_then(Value::as_vec3), Some([2.0, 2.0, 2.0]));
@@ -2623,7 +2731,7 @@ mod tests {
         list.children.push(l);
         let caps = xml_captures(&list);
         assert_eq!(caps.len(), 1);
-        let n = capture_node(&caps[0], "capture_point_1", Frame::new(1024.0, 2.0));
+        let n = capture_node(&caps[0], "capture_point_1", Frame::new(1024.0, 2.0, true));
         // The instance at the circle's centre, the flag at the list's position.
         let p = n.get("position").and_then(Value::as_vec3).unwrap();
         let f = n.get("flag_position").and_then(Value::as_vec3).unwrap();

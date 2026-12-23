@@ -94,7 +94,7 @@ impl PacksTree {
         let sources = kits.iter().fold(packs, |h, k| {
             k.to_string_lossy().to_lowercase().bytes().fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3))
         });
-        Self { vfs, kits, root: cache.join(format!("{key}_{sources:016x}_8")), built: std::sync::OnceLock::new() }
+        Self { vfs, kits, root: cache.join(format!("{key}_{sources:016x}_9")), built: std::sync::OnceLock::new() }
     }
 
     fn get(&self) -> Result<&(Arc<wce_tile_io::attila::workflow::Game>, PathBuf), String> {

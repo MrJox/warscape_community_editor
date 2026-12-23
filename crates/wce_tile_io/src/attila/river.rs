@@ -719,7 +719,7 @@ pub fn read_river_block(b: &[u8]) -> Option<RiverMesh> {
 /// count, vertex bytes, index bytes, the first block's offset, the distance.
 fn mesh_blocks(b: &[u8]) -> Option<Vec<(usize, u32, usize)>> {
     let u32_at = |a: usize| b.get(a..a + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-    if b.get(..4) != Some(b"RMV2") || u32_at(8)? == 0 {
+    if b.get(..4) != Some(b"RMV2") || u32_at(4)? != 6 || u32_at(8)? == 0 {
         return None;
     }
 
@@ -1070,5 +1070,10 @@ mod tests {
         let block = river_block(&river).expect("triangles");
         assert_eq!([u(&with, 0x8c), u(&with, 0x90), u(&with, 0x94)], [2, 32 + block.vertex_bytes, 8 + block.index_bytes]);
         assert_eq!(with_river_block(&with, &RiverMesh::default()).expect("a mesh"), mesh);
+
+        // a later version's river is not such a block (Three Kingdoms' version 8)
+        let mut later = mesh.clone();
+        later[4] = 8;
+        assert!(with_river_block(&later, &river).is_none());
     }
 }

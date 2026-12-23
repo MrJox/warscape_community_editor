@@ -23,7 +23,7 @@ use crate::ground_type_field::GroundTypeField;
 use crate::height_field::HeightField;
 use crate::project_files::{TED_FILE, WCE_FILE, mark_wce_text, to_ted, to_wce};
 use crate::terrain_layers::{Blend, Ground, Height, Stack, TerrainLayers};
-use crate::tile_project::TileProject;
+use crate::tile_project::{TileProject, copy_tree};
 
 /// Where a variation that goes into a combination comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -469,20 +469,6 @@ pub(crate) fn move_path(from: &Path, to: &Path) -> Result<(), String> {
 
     copy_tree(from, to)?;
     if from.is_dir() { std::fs::remove_dir_all(from) } else { std::fs::remove_file(from) }.map_err(|e| format!("{}: {e}", from.display()))
-}
-
-fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
-    if from.is_file() {
-        std::fs::copy(from, to).map_err(|e| format!("{}: {e}", from.display()))?;
-        return Ok(());
-    }
-
-    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
-    for f in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten() {
-        copy_tree(&f.path(), &to.join(f.file_name()))?;
-    }
-
-    Ok(())
 }
 
 /// Combines variations of the tile of `entry` into one project in the projects (`projects_raw`, `<projects>/assembly_kit/raw_data`):

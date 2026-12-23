@@ -30,7 +30,7 @@ f32 shadow_camera_depth, u8 enable_sea_water_plane, u8 is_subterranean, [9+: fog
 
 Every tile has one variation: its own folder. In rpfm's form (what the decompiler and the editor read) it is a variation named by the
 folder's last part (`8x8_a`) of a tile at its parent folder (`terrain\tiles\battle\desert_dunes_infield`), as Attila's are; the tiles of
-one parent stay separate rows.
+one parent stay separate rows (`decompile::find_tile_variation` picks the row with the variation).
 
 ## `_settings.bin`
 

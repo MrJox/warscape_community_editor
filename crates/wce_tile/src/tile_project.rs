@@ -1345,13 +1345,32 @@ impl TileProject {
 
     /// Copies the tile's files that the save does not write (blend map, ground types, the other height maps, ...) into `out_dir`: every
     /// file of the folder but the tile itself, its height map (the save writes it) and the backups, replacing what is there. Returns how many.
+    /// A Three Kingdoms tile's carried folders (`decompiled_*`: its ground, objects and rivers are only there) go with it, in place of
+    /// those of the tile that was there. Nothing to do when `out_dir` is the tile's own folder by another path.
     ///
     /// # Errors
     ///
     /// A file can't be copied.
     fn copy_other_files(&self, out_dir: &Path) -> Result<usize> {
-        let Ok(read) = std::fs::read_dir(&self.dir) else { return Ok(0) };
         let mut n = 0;
+        if std::fs::canonicalize(out_dir).is_ok_and(|out| std::fs::canonicalize(&self.dir).is_ok_and(|own| own == out)) {
+            return Ok(n);
+        }
+
+        let terrain = self.dir.join("decompiled_terrain");
+        let three_kingdoms = ["blend0.dds", "hf_height_map.compressed_map"].iter().any(|n| terrain.join(n).is_file())
+            || self.dir.join("decompiled_objects").is_dir();
+        if three_kingdoms {
+            for dir in carried_folders(out_dir) {
+                std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+            }
+
+            for dir in carried_folders(&self.dir) {
+                n += copy_tree(&dir, &out_dir.join(dir.file_name().unwrap_or_default()))?;
+            }
+        }
+
+        let Ok(read) = std::fs::read_dir(&self.dir) else { return Ok(n) };
         for entry in read.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
             let skip = name == TED_FILE
@@ -1833,6 +1852,32 @@ impl FinalHeights {
     }
 }
 
+/// The folders a decompiled tile carries its exported tile's files in.
+fn carried_folders(dir: &Path) -> Vec<PathBuf> {
+    let carried = |e: &std::fs::DirEntry| e.path().is_dir() && e.file_name().to_string_lossy().starts_with("decompiled_");
+    std::fs::read_dir(dir).into_iter().flatten().flatten().filter(carried).map(|e| e.path()).collect()
+}
+
+/// Copies a file, or a folder with what is in it; how many files.
+///
+/// # Errors
+///
+/// A folder can't be read or made, or a file not copied.
+pub(crate) fn copy_tree(from: &Path, to: &Path) -> Result<usize> {
+    if from.is_file() {
+        std::fs::copy(from, to).map_err(|e| format!("{}: {e}", from.display()))?;
+        return Ok(1);
+    }
+
+    std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+    let mut n = 0;
+    for f in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten() {
+        n += copy_tree(&f.path(), &to.join(f.file_name()))?;
+    }
+
+    Ok(n)
+}
+
 #[cfg(test)]
 mod tests {
     use super::fit_baked_heights;
@@ -1900,6 +1945,36 @@ mod tests {
         let png = wce_formats::png_file::PngFile::parse(&std::fs::read(other.join("height_map_0.png")).unwrap()).unwrap();
         let field = crate::height_field::HeightField::from_png(&png, 10.0, 50.0).unwrap();
         assert!((field.metres(40, 40) - 30.0).abs() < 1e-3 && (field.metres(0, 0) - 10.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_save_elsewhere_takes_a_three_kingdoms_tiles_carried_folders_along() {
+        let tmp = tempfile::tempdir().unwrap();
+        let raw = tmp.path().join("assembly_kit/raw_data");
+        let (mut p, dir, _) = edited_tile(&raw, 30.0);
+        let other = raw.join("terrain/tiles/battle/elsewhere");
+        let put = |file: std::path::PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        // over another decompiled tile
+        put(other.join("decompiled_terrain/blend0.dds"), "theirs");
+        put(other.join("decompiled_objects/bmd_data.bin"), "theirs");
+        put(dir.join("decompiled_terrain/index.dds"), "ours");
+
+        // another game's tile: as before, nothing of the folders
+        p.save(&other, false, false).unwrap();
+        assert_eq!(std::fs::read(other.join("decompiled_terrain/blend0.dds")).unwrap(), b"theirs");
+        assert!(!other.join("decompiled_terrain/index.dds").exists());
+
+        put(dir.join("decompiled_terrain/blend0.dds"), "ours");
+        p.save(&other, false, false).unwrap();
+        assert_eq!(std::fs::read(other.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours");
+        assert!(other.join("decompiled_terrain/index.dds").is_file());
+        assert!(!other.join("decompiled_objects").exists(), "the other tile's objects are gone");
+
+        p.save(&dir.join("..").join(dir.file_name().unwrap()), false, false).unwrap();
+        assert_eq!(std::fs::read(dir.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours", "its own folder by another path");
     }
 
     #[test]

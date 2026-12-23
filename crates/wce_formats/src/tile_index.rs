@@ -354,9 +354,19 @@ impl TileIndex {
         // The variation is the last folder (or the last two when a variation location has a slash), else the path is the tile folder itself.
         let (mut loc, mut var) = (g, String::new());
         for up in 0..3 {
-            if let Some(entry) = self.find_location(&loc) {
-                let variation = if up == 0 { None } else { entry.variations.iter().position(|v| normalize_location(v) == var) };
-                return Resolved { entry: Some(entry), variation };
+            if let Some(&first) = self.by_key.get(&loc) {
+                if up == 0 {
+                    return Resolved { entry: Some(&self.entries[first]), variation: None };
+                }
+
+                // The entry of the location that has the variation: Three Kingdoms' database has a row a size under one location
+                // (`valleys_grass_infield_small`'s 1x2_a, 2x3_a, ...), each with its own variations, written as their own entries.
+                let same = self.entries[first..].iter().take_while(|e| e.key == loc);
+                let found = same.clone().find_map(|e| e.variations.iter().position(|v| normalize_location(v) == var).map(|v| (e, v)));
+                return match found {
+                    Some((entry, v)) => Resolved { entry: Some(entry), variation: Some(v) },
+                    None => Resolved { entry: Some(&self.entries[first]), variation: None },
+                };
             }
 
             let Some(slash) = loc.rfind('/') else { break };

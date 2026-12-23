@@ -63,14 +63,23 @@ impl Group {
 /// The group of a stage-B file, by name.
 pub fn group_of(name: &str) -> Option<Group> {
     Some(match name.to_lowercase().as_str() {
-        "blend.dds" | "index.dds" | "ground_types.dds" => Group::Textures,
+        // Three Kingdoms' ([`three_kingdoms_files`]): `blend0` / `blend1` (the weights of the texture set's eight textures) and
+        // `overlay_color`; the compressed heights, the shadow and river meshes; the compressed water.
+        "blend.dds" | "index.dds" | "ground_types.dds" | "blend0.dds" | "blend1.dds" | "overlay_color.dds" => Group::Textures,
         "normal.dds"
         | "tile.agf"
         | "mesh.rigid_model_v2"
         | "outfield_mesh.rigid_model_v2"
         | "hf_height_map.data"
-        | "terrain_outlines.xml" => Group::Terrain,
-        "hf_water_map.data" => Group::Water,
+        | "terrain_outlines.xml"
+        | "hf_height_map.compressed_map"
+        | "hf_height_map_mesh_delta.compressed_map"
+        | "shadow_mesh.rigid_model_v2"
+        | "river_mesh.wsmodel"
+        | "river_mesh.wsmodel.rigid_model_v2"
+        | "outfield_river_mesh.wsmodel"
+        | "outfield_river_mesh.wsmodel.rigid_model_v2" => Group::Terrain,
+        "hf_water_map.data" | "hf_water_map.compressed_map" => Group::Water,
         _ => return None,
     })
 }
@@ -159,6 +168,11 @@ pub fn stage_b_files(raw: &Tile, ctx: &StageB, river: super::river::RiverFormat)
     let has = |g: Group| carried.iter().any(|(n, _)| group_of(n) == Some(g));
     // An unchanged group the binary had no file of stays without one.
     let keep = |g: Group| stored.get(g.name()).is_some_and(|v| current.get(g.name()) == Some(v));
+    // a decompiled Three Kingdoms tile carries its compressed heights
+    if carried.iter().any(|(n, _)| n.eq_ignore_ascii_case("hf_height_map.compressed_map")) {
+        return three_kingdoms_files(&carried, &keep);
+    }
+
     let ground_kept = stored.get(GROUND).is_some_and(|v| current.get(GROUND) == Some(v));
     let respliced = !keep(Group::Terrain) && ground_kept && MESHES.iter().all(|m| carried.iter().any(|(n, _)| n == m));
     let mut notes = CompileNotes::default();
@@ -214,6 +228,24 @@ pub fn stage_b_files(raw: &Tile, ctx: &StageB, river: super::river::RiverFormat)
 
         Err(e) => Err(e),
     }
+}
+
+/// Stage B's files of a Three Kingdoms project: the decompiled tile's. The edits, which are not in
+/// the export, are noted.
+fn three_kingdoms_files(carried: &[(&str, &wce_tile_model::Blob)], keep: &dyn Fn(Group) -> bool) -> Result<(Files, CompileNotes), String> {
+    let mut out: Files = vec![];
+    for (name, blob) in carried.iter().filter(|(n, _)| group_of(n).is_some()) {
+        out.push(((*name).to_owned(), blob.bytes().map_err(|e| format!("{CARRIED_DIR}/{name}: {e}"))?.to_vec()));
+    }
+
+    let mut notes = CompileNotes::default();
+    for (group, what) in [(Group::Terrain, "heights"), (Group::Water, "rivers and the water"), (Group::Textures, "ground types")] {
+        if !keep(group) {
+            notes.notes.push(format!("Three Kingdoms: the {what} exported as decompiled, edits of them are NOT in the export"));
+        }
+    }
+
+    Ok((out, notes))
 }
 
 /// Stage B's files made from the project, in the order BOB's processor declares them, with notes on what BOB itself would not finish.

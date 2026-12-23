@@ -559,6 +559,9 @@ pub fn to_ted(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
 pub const COMPILE_ATTRS: [&str; 3] =
     [crate::river_files::RIVER_HEIGHT_ATTR, crate::river_files::RIVER_SHADER_ATTR, crate::vegetation::STABLE_ATTR];
 
+/// The project folder a decompiled Three Kingdoms tile's object files are carried in.
+pub const TK_OBJECTS_DIR: &str = "decompiled_objects";
+
 /// [`to_ted`] for the editor's own compile (an export, a launch), not for TEd: the attributes of [`COMPILE_ATTRS`] stay, and so does a
 /// building's `scale` with `building_scale` (the game's non-vanilla features: the building lists carry it, the game applies it with
 /// twdll's building scale hook, docs/plans/building_scale.md); without, it goes as for TEd.
