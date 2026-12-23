@@ -78,6 +78,9 @@ pub struct TileConventions {
     /// The river block of the terrain meshes.
     pub river: RiverFormat,
 
+    /// The way a tile's terrain files are made (`stage_b::stage_b_files`).
+    pub bob: Bob,
+
     /// Whether the binaries' positions count z from the tile's far edge, against the rows of its height map. Three Kingdoms' do not: all
     /// its files of a tile share one frame (docs/formats/three_kingdoms_tiles.md, "Frames").
     pub z_from_far_edge: bool,
@@ -106,6 +109,7 @@ impl TileConventions {
         not_shipped: &[],
         building_list_versions: (12, 12),
         river: RiverFormat::Attila,
+        bob: Bob::Attila,
         z_from_far_edge: true,
     };
 
@@ -125,11 +129,12 @@ impl TileConventions {
         not_shipped: &["tile.agf"],
         building_list_versions: (10, 12),
         river: RiverFormat::Rome2,
+        bob: Bob::Attila,
         z_from_far_edge: true,
     };
 
-    /// Three Kingdoms': its frame; its tiles have none of the files the others are about.
-    pub const THREE_KINGDOMS: Self = Self { z_from_far_edge: false, ..Self::ATTILA };
+    /// Three Kingdoms': its frame and its terrain; its tiles have none of the files the others are about.
+    pub const THREE_KINGDOMS: Self = Self { bob: Bob::ThreeKingdoms, z_from_far_edge: false, ..Self::ATTILA };
 
     /// A game's conventions (Attila's for a game without its own).
     pub fn of(game: &GameProfile) -> Self {

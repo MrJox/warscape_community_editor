@@ -218,7 +218,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [portrait_settings.md](formats/portrait_settings.md) (3 KB): Campaign portraits: pictures, masks, `portrait_settings.bin`
 - [rome2_tiles.md](formats/rome2_tiles.md) (14 KB): Rome 2's tiles
 - [sound_data.md](formats/sound_data.md) (4 KB): The game's other sound data
-- [three_kingdoms_terrain.md](formats/three_kingdoms_terrain.md) (4 KB): Three Kingdoms' terrain mesh and height map
+- [three_kingdoms_terrain.md](formats/three_kingdoms_terrain.md) (5 KB): Three Kingdoms' terrain mesh and height map
 - [three_kingdoms_tile_database.md](formats/three_kingdoms_tile_database.md) (3 KB): Three Kingdoms' tile database
 - [three_kingdoms_tiles.md](formats/three_kingdoms_tiles.md) (1 KB): Three Kingdoms' battle tiles
 - [tile_binary.md](formats/tile_binary.md) (15 KB): Exported (binary) tiles

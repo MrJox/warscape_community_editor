@@ -5,9 +5,10 @@
 
 use std::path::Path;
 
-use wce_tile_model::Tile;
+use wce_tile_model::{MapKind, Tile};
 
 use super::compile::CompileNotes;
+use crate::conventions::{Bob, TileConventions};
 
 /// What stage B needs besides the project: the `raw_data` folders its kit-layout inputs come from, the first that has one winning (the
 /// projects', then the Assembly Kits' in the settings' order: the tile database's `_settings.xml` and entries, the linking tiles' final
@@ -156,21 +157,24 @@ pub fn ground_unchanged(raw: &Tile) -> bool {
 /// [`CARRIED_DIR`]) and whose inputs are unchanged ([`fingerprints`]) is the carried files; the others are made ([`made_files`]). A
 /// group that can't be made is noted, the rest kept. When only the rivers changed the terrain's (`ground` holds), its carried files are
 /// kept with the meshes' river block made again from the project's rivers in the game's `river` format: the game's own meshes stay (the
-/// port's are not Rome 2's, docs/formats/rome2_tiles.md).
+/// port's are not Rome 2's, docs/formats/rome2_tiles.md). Three Kingdoms' files are never made anew ([`three_kingdoms_files`]).
 ///
 /// # Errors
 ///
 /// Nothing is carried and nothing can be made (the reason of [`made_files`]).
-pub fn stage_b_files(raw: &Tile, ctx: &StageB, river: super::river::RiverFormat) -> Result<(Files, CompileNotes), String> {
+pub fn stage_b_files(raw: &Tile, ctx: &StageB, conventions: &TileConventions) -> Result<(Files, CompileNotes), String> {
+    let river = conventions.river;
     let (carried, stored) = super::carry::carried(raw, CARRIED_DIR);
     // Only a decompiled project stores fingerprints; without them nothing is kept and the project's aren't needed (they hash every map).
     let current = if stored.is_empty() { Default::default() } else { fingerprints(raw) };
     let has = |g: Group| carried.iter().any(|(n, _)| group_of(n) == Some(g));
     // An unchanged group the binary had no file of stays without one.
     let keep = |g: Group| stored.get(g.name()).is_some_and(|v| current.get(g.name()) == Some(v));
-    // a decompiled Three Kingdoms tile carries its compressed heights
-    if carried.iter().any(|(n, _)| n.eq_ignore_ascii_case("hf_height_map.compressed_map")) {
-        return three_kingdoms_files(&carried, &keep);
+    if conventions.bob == Bob::ThreeKingdoms {
+        if stored.is_empty() {
+            return Err("a Three Kingdoms tile's terrain is made from an exported tile's only".into());
+        }
+        return three_kingdoms_files(raw, &carried, &keep);
     }
 
     let ground_kept = stored.get(GROUND).is_some_and(|v| current.get(GROUND) == Some(v));
@@ -230,21 +234,168 @@ pub fn stage_b_files(raw: &Tile, ctx: &StageB, river: super::river::RiverFormat)
     }
 }
 
-/// Stage B's files of a Three Kingdoms project: the decompiled tile's. The edits, which are not in
-/// the export, are noted.
-fn three_kingdoms_files(carried: &[(&str, &wce_tile_model::Blob)], keep: &dyn Fn(Group) -> bool) -> Result<(Files, CompileNotes), String> {
+/// Stage B's files of a Three Kingdoms project: the decompiled tile's, but for its heights' where they changed
+/// ([`three_kingdoms_terrain`]). The edits that are not in the export are noted.
+fn three_kingdoms_files(
+    raw: &Tile,
+    carried: &[(&str, &wce_tile_model::Blob)],
+    keep: &dyn Fn(Group) -> bool,
+) -> Result<(Files, CompileNotes), String> {
     let mut out: Files = vec![];
     for (name, blob) in carried.iter().filter(|(n, _)| group_of(n).is_some()) {
         out.push(((*name).to_owned(), blob.bytes().map_err(|e| format!("{CARRIED_DIR}/{name}: {e}"))?.to_vec()));
     }
 
     let mut notes = CompileNotes::default();
-    for (group, what) in [(Group::Terrain, "heights"), (Group::Water, "rivers and the water"), (Group::Textures, "ground types")] {
+    if !keep(Group::Terrain) {
+        match three_kingdoms_terrain(raw, carried) {
+            Ok((made, more)) => {
+                // none for heights as they were (a building moved)
+                if !made.is_empty() {
+                    out.retain(|(name, _)| !made.iter().any(|(m, _)| m.eq_ignore_ascii_case(name)));
+                    out.extend(made);
+                    notes.notes.push(
+                        "Three Kingdoms: the terrain meshes, the height map, normal.dds and the no-go outlines made again where the \
+                         heights changed, the mesh delta 0 there; the rest as decompiled"
+                            .to_owned(),
+                    );
+                }
+                notes.notes.extend(more.notes);
+            }
+
+            Err(e) => notes
+                .notes
+                .push(format!("Three Kingdoms: the terrain exported as decompiled, edits of the heights are NOT in the export ({e})")),
+        }
+    }
+
+    for (group, what) in [(Group::Water, "rivers and the water"), (Group::Textures, "ground types")] {
         if !keep(group) {
             notes.notes.push(format!("Three Kingdoms: the {what} exported as decompiled, edits of them are NOT in the export"));
         }
     }
 
+    Ok((out, notes))
+}
+
+/// Three Kingdoms' terrain made from a changed project: the meshes the tile has, its height map file, `normal.dds` and the no-go
+/// outlines, each as carried but for what the changed heights reach (`three_kingdoms::terrain_edit`); the other terrain files
+/// stay as carried (noted by the caller). The project's height map is the decompile's: the tile's samples inside a border subtile.
+/// Heights changed where the tile's mask leaves the ground out are noted: the game has nothing there.
+///
+/// # Errors
+///
+/// The project has no 16-bit height map of a tile's size, no carried height map of its size, or a mask of another size.
+pub fn three_kingdoms_terrain(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) -> Result<(Files, CompileNotes), String> {
+    let n = super::bob_tile::HeightNumbers::of(raw);
+    let hm = raw.map(MapKind::Height, 0).ok_or("the project has no height map")?;
+    let wce_tile_model::Samples::U16(hs) = &hm.raster.samples else { return Err("the height map is not 16 bit".into()) };
+    let (w, h, t) = (hm.raster.width as usize, hm.raster.height as usize, n.tri_density.max(1));
+    if !w.is_multiple_of(t) || !h.is_multiple_of(t) || w < 3 * t || h < 3 * t {
+        return Err(format!("a height map of {w} x {h} is not a tile of {t} samples per subtile with a border subtile"));
+    }
+
+    // the tile's samples, metres (row r at z = r, as the compressed map's)
+    let (fw, fh) = ((w / t - 2) * t + 1, (h / t - 2) * t + 1);
+    let metres: Vec<f32> = (0..fh)
+        .flat_map(|y| (0..fw).map(move |x| (x, y)))
+        .map(|(x, y)| f32::from(hs[(y + t) * w + x + t]) / 65535.0 * n.scale + n.min_height)
+        .collect();
+    use crate::three_kingdoms::{mesh_file, nogo, terrain as tk, terrain_edit as edit};
+    let of_name =
+        |name: &str| carried.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).and_then(|(_, b)| b.bytes().ok()).map(|b| b.to_vec());
+    let old = edit::HeightMap::of(of_name)?;
+    if old.size != (fw, fh) {
+        return Err(format!("the heights are {fw} x {fh}, the tile's {} {} x {}", old.name, old.size.0, old.size.1));
+    }
+
+    // The terrain group changes with the buildings too (Attila stamps them into its heights; 3K does not): with the heights as carried
+    // (to 1 mm, or a step of the project's range, which grows with a high edit), nothing is made and the carried files stand.
+    let carried_m = old.metres();
+    let same = edit::SAME.max(n.scale / 65535.0);
+    let changed = |i: usize| (carried_m[i] - metres[i]).abs() >= same;
+    let mut notes = CompileNotes::default();
+    if !(0..metres.len()).any(changed) {
+        return Ok((vec![], notes));
+    }
+
+    let (cells, mask) = (((fw - 1) / t, (fh - 1) / t), super::bob_tile::entry_mask(raw));
+    if !mask.is_empty() && mask.len() != cells.0 * cells.1 {
+        return Err(format!("the entry's mask has {} cells, the tile {} x {}", mask.len(), cells.0, cells.1));
+    }
+
+    let mut field = tk::Field { heights: &[], w: fw, h: fh, density: t, cells, mask: &mask, normal_strength: n.normal_strength };
+    let ground = field.ground();
+    let moved: Vec<f32> = (0..metres.len()).map(|i| if changed(i) && ground[i] { metres[i] - carried_m[i] } else { 0.0 }).collect();
+    if (0..metres.len()).any(|i| changed(i) && !ground[i]) {
+        notes.notes.push(
+            "Three Kingdoms: heights were changed outside the tile's mask, where the game has no ground of it: they are NOT in the export"
+                .to_owned(),
+        );
+        if moved.iter().all(|&m| m == 0.0) {
+            return Ok((vec![], notes));
+        }
+    }
+    let metres: Vec<f32> = carried_m.iter().zip(&moved).map(|(c, m)| c + m).collect();
+    field.heights = &metres;
+
+    let mut out: Files = vec![];
+    let mut infield = None;
+    for (name, mode) in [("outfield_mesh.rigid_model_v2", tk::Mode::Outfield), ("mesh.rigid_model_v2", tk::Mode::Mesh)] {
+        let Some(bytes) = of_name(name) else { continue };
+        let old = mesh_file::read(&bytes).map_err(|e| format!("{name}: {e}"))?;
+        if let Some(new) = edit::mesh(&old, &field, &moved, mode).map_err(|e| format!("{name}: {e}"))? {
+            out.push((name.to_owned(), new.write()));
+            infield = (mode == tk::Mode::Mesh).then_some((old, new));
+        }
+    }
+
+    // the outfield's mountains have no mesh.rigid_model_v2
+    let heights = edit::heights(&field, &moved, &carried_m, infield.as_ref().map(|(old, new)| (old, new)));
+    let (px, range) = edit::samples_of(&old.px, old.range, &carried_m, &heights);
+    out.push((old.name.to_owned(), old.with(&px, range)));
+
+    // hf_height_map_mesh_delta (signed metres, mostly 0: relief over flattened ground, the river paddies' +-0.5 m): kept where the heights
+    // stand, 0 where they changed (what it is made from is not known; docs/formats/three_kingdoms_terrain.md).
+    if let Some(bytes) = of_name("hf_height_map_mesh_delta.compressed_map")
+        && let Ok(delta) = wce_formats::compressed_map::CompressedMap::parse(&bytes)
+        && let Ok(dpx) = delta.pixels()
+        && (delta.width as usize, delta.height as usize) == (fw, fh)
+    {
+        let (dlo, dhi) = (delta.header[1], delta.header[4]);
+        let zero = ((-dlo / (dhi - dlo).max(1e-6)) * 65535.0).round().clamp(0.0, 65535.0) as u16;
+        let new: Vec<u16> = dpx.iter().enumerate().map(|(i, &v)| if heights[i] == carried_m[i] { v } else { zero }).collect();
+        if new != dpx {
+            let map = edit::with_pixels(&delta, &dpx, &new, (dlo, dhi));
+            out.push(("hf_height_map_mesh_delta.compressed_map".to_owned(), map.write()));
+        }
+    }
+
+    // normal.dds: BOB's rule over the whole height map; the game's own blocks where the edit does not reach
+    let texture = |tile: &[f32]| {
+        let mut whole: Vec<f32> = hs.iter().map(|&v| f32::from(v) / 65535.0 * n.scale + n.min_height).collect();
+        for (y, row) in tile.chunks_exact(fw).enumerate() {
+            whole[(y + t) * w + t..][..fw].copy_from_slice(row);
+        }
+        tk::normal_texture(&tk::kit_heights(&whole, w, h), w, h, n.normal_strength)
+    };
+    let (before, after) = rayon::join(|| texture(&carried_m), || texture(&metres));
+    let normal = edit::blocks(of_name("normal.dds").as_deref().unwrap_or_default(), &before, after);
+    out.push(("normal.dds".to_owned(), normal));
+
+    // bmd_nogo_data.bin: the carried one (the objects' carry) with the no-go outlines the edit changes, as BOB makes them
+    let (objects, _) = super::carry::carried(raw, crate::three_kingdoms::carried_objects::CARRIED_DIR);
+    if let Some((_, blob)) = objects.iter().find(|(name, _)| name.eq_ignore_ascii_case("bmd_nogo_data.bin"))
+        && let Ok(bytes) = blob.bytes()
+    {
+        let cell = ((fw - 1) / t * 256) as f32 / (fw - 1) as f32;
+        let theirs = nogo::terrain_outlines(&bytes).map_err(|e| format!("bmd_nogo_data.bin: {e}"))?;
+        let outlines = nogo::edited(&theirs, [&carried_m, &metres], &ground, (fw, fh), cell);
+        if outlines != theirs {
+            let bmd = nogo::with_terrain_outlines(&bytes, &outlines).map_err(|e| format!("bmd_nogo_data.bin: {e}"))?;
+            out.push(("bmd_nogo_data.bin".to_owned(), bmd));
+        }
+    }
     Ok((out, notes))
 }
 
@@ -377,4 +528,85 @@ impl PackIndex {
 pub fn pack_models(data: &Path) -> impl Fn(&str) -> Option<Vec<u8>> + Send + Sync + use<> {
     let index = PackIndex::new(data);
     move |key: &str| index.read(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wce_tile_model::{Blob, OpaqueFile, Raster, RiverSplines, Samples, TileMap};
+
+    /// A one-subtile project (128 samples a subtile, a border subtile round it) whose height map holds `inner` (129 x 129, the
+    /// project's rows) at the border.
+    fn project(inner: &[u16]) -> Tile {
+        let (t, n, w) = (128, 129, 384);
+        let mut hs = vec![0u16; w * w];
+        for y in 0..w {
+            for x in 0..w {
+                let (sx, sy) = ((x as i64 - t).clamp(0, n - 1) as usize, (y as i64 - t).clamp(0, n - 1) as usize);
+                hs[y * w + x] = inner[sy * n as usize + sx];
+            }
+        }
+        let raster = Raster { width: w as u32, height: w as u32, channels: 1, samples: Samples::U16(hs) };
+        Tile { maps: vec![TileMap { kind: MapKind::Height, index: 0, raster }], ..Default::default() }
+    }
+
+    #[test]
+    fn a_three_kingdoms_projects_heights_are_the_compressed_maps_row_by_row() {
+        // a map that is not the same either way up: its rows rise from 0 at row 0 (z = 0) to the top at row 128
+        let n = 129usize;
+        let carried: Vec<u16> = (0..n * n).map(|i| ((i / n) * 500 + (i % n)) as u16).collect();
+        let mut map =
+            wce_formats::compressed_map::CompressedMap::from_pixels(n as u32, n as u32, (16, 16), [0.0, 0.0, 0.0, 0.0, 1.0, 0.0], &carried);
+        map.version = 2;
+        let blob = Blob::Bytes(map.write().into());
+        let files = [("hf_height_map.compressed_map", &blob)];
+
+        // Unchanged: nothing made, the carried files stand.
+        assert!(three_kingdoms_terrain(&project(&carried), &files).expect("terrain").0.is_empty());
+
+        // Rows 16 to 47 raised to the top: made anew, the map in the version it had, raised at the same rows.
+        let mut raised = carried.clone();
+        raised[16 * n..48 * n].fill(65535);
+        let (made, _) = three_kingdoms_terrain(&project(&raised), &files).expect("terrain");
+        let heights = &made.iter().find(|(name, _)| name == "hf_height_map.compressed_map").expect("heights").1;
+        let map = wce_formats::compressed_map::CompressedMap::parse(heights).expect("parses");
+        assert_eq!(map.version, 2);
+        let (lo, hi) = (map.header[1], map.header[4]);
+        let metres = |v: u16| lo + f32::from(v) / 65535.0 * (hi - lo);
+        let px = map.pixels().expect("pixels");
+        let off = |r: usize| metres(px[r * n + 64]) - f32::from(carried[r * n + 64]) / 65535.0;
+        assert!(off(32) > 0.7 && off(96).abs() < 0.01, "{} {}", off(32), off(96));
+    }
+
+    #[test]
+    fn a_three_kingdoms_river_edit_leaves_the_carried_files_and_is_said() {
+        let n = 129usize;
+        let map = wce_formats::compressed_map::CompressedMap::from_pixels(
+            n as u32,
+            n as u32,
+            (16, 16),
+            [0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+            &vec![0; n * n],
+        );
+        let mut tile = project(&vec![0; n * n]);
+        let prints = super::super::carry::text(&fingerprints(&tile)).into_bytes();
+        let mesh = crate::three_kingdoms::terrain::empty_model();
+        let files = [("hf_height_map.compressed_map", map.write()), (MESHES[0], mesh.clone()), (MESHES[1], mesh)];
+        for (name, bytes) in files.iter().cloned().chain([(super::super::carry::FINGERPRINTS, prints)]) {
+            tile.files.push(OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data: Blob::Bytes(bytes.into()) });
+        }
+
+        let made = |tile: &Tile| {
+            let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+            stage_b_files(tile, &ctx, &TileConventions::THREE_KINGDOMS).expect("stage B")
+        };
+        let same = |out: &Files| files.iter().all(|(name, bytes)| out.iter().any(|(n, b)| n == name && b == bytes));
+        let (out, notes) = made(&tile);
+        assert!(same(&out) && notes.notes.is_empty(), "{:?}", notes.notes);
+
+        tile.rivers.push(RiverSplines { index: Some(0), root: wce_tile_model::Node::new("river") });
+        let (out, notes) = made(&tile);
+        assert!(same(&out), "no mesh gets another game's river");
+        assert!(notes.notes.iter().any(|n| n.contains("rivers") && n.contains("NOT in the export")), "{:?}", notes.notes);
+    }
 }

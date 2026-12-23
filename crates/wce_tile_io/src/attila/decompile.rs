@@ -13,6 +13,7 @@ use wce_tile::vegetation::list_xz_to_metres;
 use wce_tile_model::{Document, Entry, MapKind, Node, OpaqueFile, Raster, Samples, Sym, Tile, TileMap, Value};
 
 use crate::TileFormat;
+use crate::conventions::Bob;
 use crate::three_kingdoms::carried_objects;
 
 use super::building_list::BattlefieldBuilding;
@@ -246,19 +247,28 @@ fn height_document(binary: &Tile) -> Option<&Document> {
 }
 
 /// The TEd height map from the binary's heights: the samples of the CHMF's first region inside a border ring of `border` pixels filled from
-/// the edge. Returns the raster and the entry's min / scale that make its raw values the samples. `z_from_far_edge`: how the tile's mesh
+/// the edge. Returns the raster and the entry's min / scale that make its raw values the samples. The conventions say how the tile's mesh
 /// lies over them.
 fn height_map(
     binary: &Tile,
     cells: (u32, u32),
     border_cells: u32,
-    z_from_far_edge: bool,
+    conventions: &crate::conventions::TileConventions,
     losses: &mut Losses,
 ) -> Option<(Raster, f32, f32)> {
     let doc = height_document(binary)?;
     let m = binary.map(MapKind::Height, 0)?;
     let Samples::U16(src) = &m.raster.samples else { return None };
-    let (w, h) = (m.raster.width, m.raster.height);
+    let size = (m.raster.width, m.raster.height);
+    // Three Kingdoms': without the samples that fill up the last blocks of the region
+    let own = if conventions.bob == Bob::ThreeKingdoms {
+        let of_map = |k: &str| doc.root.get(k).and_then(Value::as_int).and_then(|v| u32::try_from(v).ok());
+        let of_map = (of_map("width")?, of_map("height")?);
+        crate::three_kingdoms::terrain_edit::cropped(src, size, of_map).map(|px| (of_map, px))
+    } else {
+        None
+    };
+    let ((w, h), src) = own.as_ref().map_or((size, src), |(size, px)| (*size, px));
     let mut min = doc.root.get("min").and_then(Value::as_f64).unwrap_or(0.0) as f32;
     // The samples run from min to max: the variation's scale is the difference.
     let mut max = doc.root.get("max").and_then(Value::as_f64).unwrap_or(1.0) as f32;
@@ -268,7 +278,7 @@ fn height_map(
     // has its mesh's 10 502 triangles), so where the height map is not the mesh's ground it is the mesh's heights: a height map missing
     // blocks, or one whose samples under the mesh are off it by more than `MESH_DISAGREES` on average and left at 0 under it in more than
     // `UNSET_UNDER_MESH` of them (that tile's: its blocks there all there but 0, 2 630 of 423 936 samples set, the mesh a 28 m mountain).
-    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max), z_from_far_edge).and_then(|(samples, lo, hi, gap)| {
+    let filled = mesh_filled(binary, src, (w, h), spacing, (min, max), conventions.z_from_far_edge).and_then(|(samples, lo, hi, gap)| {
         match missing {
             Some(n) => losses.note(format!(
                 "height map: {n} blocks missing from hf_height_map.data: the heights from mesh.rigid_model_v2, which the game draws"
@@ -2041,9 +2051,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     }
 
     let border_cells = vi.map_or(1.0, |v| *row.variations()[v].overlap_border_size()) as u32;
-    if let Some((raster, min, range)) =
-        height_map(binary, (*row.width(), *row.height()), border_cells, ctx.conventions.z_from_far_edge, &mut losses)
-    {
+    if let Some((raster, min, range)) = height_map(binary, (*row.width(), *row.height()), border_cells, &ctx.conventions, &mut losses) {
         // The height map's samples per subtile (the binary's; some shipped tiles are coarser than their entry says).
         let ppc = raster.width / (*row.width() + 2 * border_cells).max(1);
         out.maps.push(TileMap { kind: MapKind::Height, index: 0, raster });

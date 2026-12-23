@@ -6,5 +6,6 @@ pub mod mesh_file;
 pub mod nogo;
 pub mod river;
 pub mod terrain;
+pub mod terrain_edit;
 
 pub use wce_formats::three_kingdoms_tile_database as tile_database;

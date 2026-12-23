@@ -24,10 +24,28 @@ written again byte for byte):
 
 ### Making it from heights
 
-`wce_tile_io::three_kingdoms::terrain` makes the meshes and the height map of a tile whose heights changed as BOB does, byte for byte
-on a parity corpus of 8 battle-tile projects compiled by BOB (`tk_battle_terrain_parity`): the grid with the merger's flags, the
-skirts, BOB's triangle merger, the vertices numbered by their first use, the skirts' triangles last, and `hf_height_map` the mesh
-rasterised back. A tile whose heights did not change keeps the game's files.
+`wce_tile_io::three_kingdoms::terrain` makes a tile's meshes and height map from its heights as BOB does, byte for byte on a parity
+corpus of 8 battle-tile projects compiled by BOB (`tk_battle_terrain_parity`): the grid with the merger's flags, the skirts, BOB's
+triangle merger, the vertices numbered by their first use, the skirts' triangles last, and `hf_height_map` the mesh rasterised back.
+
+### An edit of the heights
+
+The game's own meshes can't be made again that way. Their height maps are the merged meshes read back, and no angle of the merger gives
+the same triangles: `settlement_city_han_a/small_walled` keeps a vertex at every sample of large flat areas (240 442 triangles; 14 684
+come out at BOB's 20 degrees), while `valleys_grass_infield_small/4x3_m_a` comes out finer than it is. BOB can lock samples with a
+protection map, which no file of the tile holds. So an edit changes the tile's files only where it reaches
+(`three_kingdoms::terrain_edit`); a tile whose heights did not change keeps the game's files:
+
+- **The meshes**: the triangles without a changed sample stay. The hole the others leave is filled with every sample in it, joined by
+  Delaunay's triangles, and merged as above, the vertices the mesh had kept. The ground beside the edit may move by 5 cm in the
+  triangles the edit reaches. The skirts' vertices move with the ground.
+- **`hf_height_map`**: moved by the difference of the mesh before and after; every other sample keeps its value while the range holds.
+- **`normal.dds`**: made from the heights before and after; the blocks that differ replace the file's.
+- **The no-go outlines** of `bmd_nogo_data.bin`: made from the heights before and after. An outline the edit makes is added, one it
+  takes away or changes goes or is replaced. The file need not have all that the heights give (small_walled has none round its palace's
+  plateau): what it leaves out stays out.
+
+`tk_height_edit_check` puts a hill on each of the 635 tiles with a compressed map.
 
 The textures (`normal.dds`, `blend0.dds`, `blend1.dds`) are not BOB's to the byte: they are compressed by the codec of Attila's BOB
 (`attila::ati_dxt`), and Three Kingdoms' BOB has a later build of it, which comes to another result on a few blocks.
@@ -54,5 +72,4 @@ the 136 of them with a compressed map, 232 meshes (`tk_masked_mesh_check`):
 - `hf_height_map_mesh_delta.compressed_map` is signed metres (the header's range, `river_rice_paddies/straight_aa` -1.08 .. +0.49 m)
   and mostly 0: the city tile has 111 samples off 0 of 1 050 625; the paddy tiles ~6 500, a blob of relief (+-0.5 m) over the paddies'
   flat ground (the height map flat at -1.91 m there), beside the river. Some tiles have none (`desert_dunes_infield/8x8_a`). What BOB
-  makes it from is not known. WCE keeps it where the saved heights equal the carried ones (to 1 mm) and writes 0 where they changed;
-  unchanged, the file is not written again.
+  makes it from is not known. WCE keeps it where the heights stand and writes 0 where they changed.

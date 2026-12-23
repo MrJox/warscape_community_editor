@@ -16,8 +16,8 @@ use wce_tile_io::attila::workflow::{Game, open_exported, read_database, save_exp
 use wce_tile_io::{TileFiles, TileFormat};
 use wce_tile_model::{MapKind, Node, Samples, Value};
 
-/// Moves the first VEGETATION_INSTANCE 10 scene units in x and raises a 20 x 20 patch of height_map_0 by 1000 steps, then writes the
-/// project back.
+/// Moves the first VEGETATION_INSTANCE 10 scene units in x and raises a 20 x 20 patch at the centre of height_map_0 by 1000 steps, then
+/// writes the project back.
 fn edit(dir: &std::path::Path) -> Result<(), String> {
     fn first_tree(n: &mut Node) -> Option<&mut Node> {
         if n.class == "VEGETATION_INSTANCE" {
@@ -38,10 +38,17 @@ fn edit(dir: &std::path::Path) -> Result<(), String> {
     if let Some(m) = p.maps.iter_mut().find(|m| m.kind == MapKind::Height)
         && let Samples::U16(h) = &mut m.raster.samples
     {
-        let w = m.raster.width as usize;
-        for y in 40..60 {
-            for x in 40..60 {
-                h[y * w + x] = h[y * w + x].saturating_add(1000);
+        // at the map's centre (a 3K tile's border subtile, 128 samples, is not exported)
+        let (w, hh) = (m.raster.width as usize, m.raster.height as usize);
+        // WCE_WORKFLOW_AT: another place, "<x> <row>" in the height map's pixels
+        let at = std::env::var("WCE_WORKFLOW_AT").unwrap_or_default();
+        let at: Vec<usize> = at.split_whitespace().filter_map(|v| v.parse().ok()).collect();
+        let (cx, cy) = if let [x, y] = at[..] { (x.clamp(10, w - 10), y.clamp(10, hh - 10)) } else { (w / 2, hh / 2) };
+        // WCE_WORKFLOW_RAISE: the steps (1000 by default; a cliff, 30000, makes new no-go outlines)
+        let raise: u16 = std::env::var("WCE_WORKFLOW_RAISE").ok().and_then(|v| v.parse().ok()).unwrap_or(1000);
+        for y in cy - 10..cy + 10 {
+            for x in cx - 10..cx + 10 {
+                h[y * w + x] = h[y * w + x].saturating_add(raise);
             }
         }
     }
