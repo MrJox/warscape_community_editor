@@ -21,7 +21,7 @@ fn main() {
     }
 
     let game = game.expect("--game <folder>");
-    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::ATTILA)).expect("mount");
+    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::from_env().clone())).expect("mount");
     let mut total = 0usize;
     let mut unknown: BTreeMap<String, usize> = BTreeMap::new();
     let mut odd: BTreeMap<String, BTreeMap<String, usize>> = BTreeMap::new();
@@ -84,7 +84,7 @@ fn main() {
                         && !x.value.is_empty()
                 }) {
                     let mut m2 = m.clone();
-                    let value = if matches!(pr.control, Control::Check) { pr.value.clone() } else { pr.value.clone() };
+                    let value = pr.value.clone();
                     if m2.edit_prop(&p, pr.idx, PropEdit::Value(value)).is_err() || m2.dom != m.dom {
                         bad_edit += 1;
                         if list {

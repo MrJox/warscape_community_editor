@@ -21,7 +21,7 @@ fn main() {
     }
 
     let game = game.expect("--game <folder>");
-    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::ATTILA)).expect("mount");
+    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::from_env().clone())).expect("mount");
     let (mut dock_checked, mut dock_grew, mut dock_wrong) = (0, 0, 0);
     let (mut comps, mut docked, mut off, mut pics, mut dpics, mut poff, mut moved_undocked, mut off_big) = (0, 0, 0, 0, 0, 0, 0, 0);
     for path in vfs.files().keys() {

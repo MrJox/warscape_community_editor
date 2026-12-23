@@ -24,7 +24,8 @@ Round trip: an untouched file converts to XML and back to the same bytes. Gate: 
 --game <game folder>` checks the tree printing the same text, the entries, and the edit operations on every layout.
 
 Games: the converter has the layout logic of every version etwng reads (Empire to Three Kingdoms, 025 and up), but only Attila's versions
-(and the `.cml` 002) could be checked here. Other games' files go through the same code; a version that fails reports its offset.
+(and the `.cml` 002) and Three Kingdoms' ([ui_three_kingdoms.md](formats/ui_three_kingdoms.md)) could be checked here. Other games' files
+go through the same code; a version that fails reports its offset.
 
 ## The tool
 
