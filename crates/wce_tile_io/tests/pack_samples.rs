@@ -51,6 +51,12 @@ fn pack_samples_round_trip() {
     };
     let game_dbs = databases(&mut read("tiles.pack"));
     for (pack_name, dirs) in by_pack {
+        // The mods' packs (TDD's, the kit map) are samples only where they are installed; the game's own are always there.
+        if !pack_name.starts_with("tiles") && !game.join("data").join(pack_name).is_file() {
+            eprintln!("{pack_name}: not in the game's data folder: its samples skipped");
+            continue;
+        }
+
         let mut pack = read(pack_name);
         let mut dbs = if pack_name.starts_with("tiles") { vec![] } else { databases(&mut pack) };
         dbs.extend(game_dbs.iter().cloned());

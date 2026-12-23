@@ -1290,7 +1290,7 @@ dependencies = [
 [[package]]
 name = "rpfm_lib"
 version = "5.3.4"
-source = "git+https://github.com/Frodo45127/rpfm.git?branch=develop#7f1da054b17e7c8545679aa84fd9c2d5f36ce0ab"
+source = "git+https://github.com/Frodo45127/rpfm.git?branch=develop#2051eb2007d2be3f639ed440e4f7754d675c70a3"
 dependencies = [
  "base64 0.22.1",
  "bitflags",
