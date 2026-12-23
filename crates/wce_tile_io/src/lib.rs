@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use thiserror::Error;
+pub use wce_formats::bmd3k;
 use wce_formats::tile_index::TileIndex;
 use wce_tile_model::{Blob, Tile};
 

@@ -172,7 +172,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 - [audio.md](re/audio.md) (6 KB): Sound in the game: the files and what mods can change (Attila, Rome 2; 2026-11-19 / 20)
 - [battle_ai.md](re/battle_ai.md) (18 KB): Battle AI and the map (ATTILA)
-- [battle_maps.md](re/battle_maps.md) (44 KB): Battle maps
+- [battle_maps.md](re/battle_maps.md) (48 KB): Battle maps
 - [bob.md](re/bob.md) (7 KB): BOB headless: Phase 0 spike results
 - [bob_assets.md](re/bob_assets.md) (16 KB): BOB on models, buildings, clips and textures: what it does to a CS2
 - [buildings.md](re/buildings.md) (47 KB): Buildings: pieces, animations, attachments and effects
