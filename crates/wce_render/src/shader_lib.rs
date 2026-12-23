@@ -43,6 +43,10 @@ pub struct GameShader {
     pub textures: BTreeMap<String, u32>,
     pub samplers: BTreeMap<String, u32>,
     pub uavs: BTreeMap<String, u32>,
+
+    /// The variables of its `shader_params` (Three Kingdoms' material shaders: each has a layout of its own, [`ConstantBuffers::declare`]
+    /// keeps the first).
+    pub params: BTreeMap<String, Var>,
 }
 
 /// D3D11_SHVER_GET_TYPE.
@@ -279,7 +283,11 @@ impl ShaderLibrary {
                     vars.insert(c_name(vd.Name), Var { offset: vd.StartOffset, size: vd.Size });
                 }
 
-                cbs.declare(&cb_name(c_name(bd.Name)), bd.Size, &vars);
+                let buffer = cb_name(c_name(bd.Name));
+                cbs.declare(&buffer, bd.Size, &vars);
+                if buffer == "shader_params" {
+                    s.params = vars;
+                }
             }
         }
 

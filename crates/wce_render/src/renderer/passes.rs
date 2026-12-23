@@ -195,9 +195,14 @@ impl Renderer {
             alpha.or(Some(opaque).filter(|&k| shaders[k].is_some()))
         };
 
+        // Three Kingdoms' meshes whose material has a shader of its own leave the table for `draw_own_materials`.
+        let own_materials = self.material_shaders();
+
         // A burning batch takes its material's fire shader (the plain one when the material has none).
         let pass_of = |m: &GpuMesh, burning: bool| {
-            if m.kind == MeshKind::TerrainBlend && blend_in_terrain {
+            if (m.kind == MeshKind::TerrainBlend && blend_in_terrain)
+                || m.own.as_ref().is_some_and(|own| own_materials[own.shader].is_some())
+            {
                 return None;
             }
 
@@ -356,6 +361,14 @@ impl Renderer {
                     self.draw_stats.camera_instances += instances;
                 }
             }
+        }
+
+        let (instances, triangles) =
+            self.draw_own_materials(&own_materials, [&terrain_draws, &draws], [&vis_terrain, &vis], firsts, &layout);
+        self.draw_stats.triangles += triangles;
+        if !self.env.active {
+            self.draw_stats.camera_triangles += triangles;
+            self.draw_stats.camera_instances += instances;
         }
 
         if !self.env.active {

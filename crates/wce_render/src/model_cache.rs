@@ -25,6 +25,7 @@ use wce_scene::render_scene::{
 };
 
 use crate::renderer::game::RenderGame;
+use crate::renderer::xml_material::{MATERIAL_SHADERS, MeshMaterial, material_shader};
 use crate::texture::{Texture, load_dds, load_dds_tail, make_rgba_texture, make_solid_texture, plan_dds_stream};
 
 /// The bytes of an in-pack file, from any thread.
@@ -224,6 +225,10 @@ pub struct GpuMesh {
     pub offset: Float3,
     pub has_offset: bool,
     pub tex: [SharedTexture; TEX_SLOTS],
+
+    /// The material of the shader its `.xml.material` names, for a Three Kingdoms mesh the G-buffer pass draws with it
+    /// (`renderer::xml_material`); the other passes, and a renderer whose shader doesn't load, draw it by `kind` and `tex`.
+    pub own: Option<Arc<MeshMaterial>>,
 
     /// The VFS path the diffuse texture was loaded from (empty for none): the grass pass derives the seasonal variants from it.
     pub diffuse_path: String,
@@ -430,6 +435,7 @@ pub struct TextureCache {
     white: SharedTexture,
     black: SharedTexture,
     flat_normal: SharedTexture,
+    rough: SharedTexture,
 }
 
 impl TextureCache {
@@ -471,6 +477,7 @@ impl TextureCache {
 
             // DXT5nm style: x in .a, y in .g, both 0.5 is a normal pointing straight up (z is rebuilt).
             flat_normal: solid(0x7FFF_7F7F),
+            rough: solid(0xFF00_FF00),
         }
     }
 
@@ -669,6 +676,11 @@ impl TextureCache {
         self.flat_normal.clone()
     }
 
+    /// A Three Kingdoms surface map of a rough surface without metal: metalness, roughness, none, occlusion.
+    pub fn rough(&self) -> SharedTexture {
+        self.rough.clone()
+    }
+
     /// What a fallback texture is, in words.
     fn solid_name(&self, t: &SharedTexture) -> &'static str {
         if Arc::ptr_eq(t, &self.white) {
@@ -748,6 +760,10 @@ struct ModelInner {
 
     /// The last collapse meshes split by bone (`bone_split`), oldest first.
     bone_splits: Mutex<std::collections::VecDeque<(String, BoneSplitCell)>>,
+
+    /// The defaults of `renderer::xml_material::MATERIAL_SHADERS` (`shader_defaults`), and the other material shaders logged.
+    shader_defaults: [OnceLock<Option<XmlMaterial>>; MATERIAL_SHADERS.len()],
+    shaders_logged: Mutex<HashSet<String>>,
 }
 
 /// A collapse mesh split by bone, made by the first load that asks (the others wait for it).
@@ -897,6 +913,9 @@ fn tree_tint(material: &rpfm_lib::files::rigidmodel::materials::Material) -> [f3
 
     tint
 }
+
+/// The materials of a `.wsmodel`: (part, LOD, material), with their shader's defaults where it is drawn (`renderer::xml_material`).
+type XmlMaterials = Vec<(usize, usize, XmlMaterial)>;
 
 /// A material texture; one that isn't where the material says is looked for under the same name next to the model (the `default` grass
 /// models name the rome_atlantic folder's textures, which are only in their own folder).
@@ -1075,12 +1094,18 @@ fn mesh_state(name: &str) -> Option<u32> {
 }
 
 /// Leaves a model the meshes of its intact state, the lowest: 120 models of Three Kingdoms (118 props) hold the destroyed state's beside
-/// them.
-fn keep_intact_state(model: &mut RigidModel) {
+/// them. The materials, which name their meshes by number, follow.
+fn keep_intact_state(model: &mut RigidModel, materials: &mut XmlMaterials) {
     let state = |b: &MeshBlock| mesh_state(b.material().name());
     let Some(intact) = model.lods().iter().flat_map(|l| l.mesh_blocks()).filter_map(state).min() else { return };
-    for lod in model.lods_mut() {
-        lod.mesh_blocks_mut().retain(|b| state(b).is_none_or(|s| s == intact));
+    for (l, lod) in model.lods_mut().iter_mut().enumerate() {
+        let out = |b: &MeshBlock| state(b).is_some_and(|s| s != intact);
+        let left_out: Vec<usize> = lod.mesh_blocks().iter().enumerate().filter(|(_, b)| out(b)).map(|(i, _)| i).collect();
+        lod.mesh_blocks_mut().retain(|b| !out(b));
+        materials.retain(|(part, of, _)| *of != l || !left_out.contains(part));
+        for (part, ..) in materials.iter_mut().filter(|(_, of, _)| *of == l) {
+            *part -= left_out.iter().filter(|gone| **gone < *part).count();
+        }
     }
 }
 
@@ -1122,9 +1147,9 @@ fn model_top(model: &RigidModel) -> Option<ModelTop> {
 }
 
 impl ModelInner {
-    /// Reads a rigid model. A `.wsmodel` (Three Kingdoms) gives the rigid model its `<geometry>` names, with its `<materials>` over the
-    /// model's own (`wsmodel_materials`), and that model's path.
-    fn read_model(&self, file: &str) -> Result<(Option<String>, RigidModel), String> {
+    /// Reads a rigid model. A `.wsmodel` (Three Kingdoms) gives the rigid model its `<geometry>` names, with the textures of its
+    /// `<materials>` over the model's own, that model's path, and the materials.
+    fn read_model(&self, file: &str) -> Result<(Option<String>, RigidModel, XmlMaterials), String> {
         let read = |path: &str| {
             wce_prof!("model.read");
             self.read_file(path)
@@ -1143,31 +1168,72 @@ impl ModelInner {
             wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
         };
 
-        for (part, lod, textures) in &wsmodel_materials(&materials, self.read.as_ref()) {
+        let mut materials = wsmodel_materials(&materials, self.read.as_ref());
+        for (part, lod, material) in &mut materials {
             let block = model.lods_mut().get_mut(*lod).and_then(|l| l.mesh_blocks_mut().get_mut(*part));
             if let Some(block) = block {
-                for (kind, path) in textures {
-                    put_texture(block.material_mut().textures_mut(), *kind, path);
+                for (kind, path) in material_type_textures(material) {
+                    put_texture(block.material_mut().textures_mut(), kind, &path);
                 }
+            }
+
+            if let Some(defaults) = self.shader_defaults(&material.shader) {
+                *material = std::mem::take(material).or_defaults(defaults);
             }
         }
 
         if self.game == RenderGame::ThreeKingdoms {
-            keep_intact_state(&mut model);
+            keep_intact_state(&mut model, &mut materials);
         }
 
-        Ok((geometry, model))
+        Ok((geometry, model, materials))
     }
 
-    /// The materials of a Three Kingdoms building piece placed by its rigid model: of the `.wsmodel` beside it, as the game takes them
-    /// (`3k_global_prop_crane_01`'s own textures name files that are not in the packs). Most of the game's have one (1,298 of 1,693);
-    /// the others keep the rigid model's own.
+    /// The defaults of a material shader that is drawn (`shaders/<name>.xml`), read once; `None` for the others, and for one whose file
+    /// can't be read: its models are drawn as their rigid models' materials.
+    fn shader_defaults(&self, shader: &str) -> Option<&XmlMaterial> {
+        let row = material_shader(shader).filter(|_| self.game == RenderGame::ThreeKingdoms)?;
+        self.shader_defaults[row]
+            .get_or_init(|| {
+                let file = format!("shaders/{shader}.xml");
+                (self.read)(&file)
+                    .and_then(XmlMaterial::parse_graph)
+                    .inspect_err(|error| log::warn(format!("{file}: {error}; its models are drawn without their shader")))
+                    .ok()
+            })
+            .as_ref()
+    }
+
+    /// A mesh's material for its own shader, when that shader is drawn: the shader counts then, not the rigid model's material type (the
+    /// small rocks' is TerrainBlend, which Three Kingdoms has no shader for). A shader that isn't drawn is logged (once) for a mesh this
+    /// leaves without its colour. A group of materials (`.xml.matgroup`) names none itself, and its mesh keeps the rigid model's textures.
+    fn own_material(&self, mesh: &GpuMesh, material: &XmlMaterial, model: &str) -> Option<Arc<MeshMaterial>> {
+        if !matches!(mesh.kind, MeshKind::Standard | MeshKind::TerrainBlend) {
+            return None;
+        }
+
+        if self.shader_defaults(&material.shader).is_some() {
+            return MeshMaterial::load(material, model, &self.textures);
+        }
+
+        let colour = material_type_textures(material).iter().any(|(kind, _)| *kind == TextureType::BaseColor);
+        if !colour && !material.shader.is_empty() && lock(&self.shaders_logged).insert(material.shader.clone()) {
+            log::warn(format!("shaders/{}.xml.shader is not drawn: {model} (and others with it) have no colour", material.shader));
+        }
+
+        None
+    }
+
+    /// The materials of a Three Kingdoms building piece or prop placed by its rigid model: of the `.wsmodel` beside it, as the game takes
+    /// them (`3k_global_prop_crane_01`'s own textures name files that are not in the packs). Most of the game's buildings have one (1,298
+    /// of 1,693); the others keep the rigid model's own, and so does one whose `.wsmodel` is for another rigid model (the campaign's trees
+    /// in their seasons), whose parts they count.
     fn materials_beside(&self, file: &str) -> Vec<WsMaterial> {
-        let stem = file.strip_suffix(".rigid_model_v2").filter(|_| file.starts_with("rigidmodels/buildings/"));
+        let stem = file.strip_suffix(".rigid_model_v2").filter(|_| file.starts_with("rigidmodels/"));
         let Some(stem) = stem.filter(|_| self.game == RenderGame::ThreeKingdoms) else { return vec![] };
         let beside = format!("{stem}.wsmodel");
         let Ok(bytes) = (self.read)(&beside) else { return vec![] };
-        WsModel::parse(bytes).map(|ws| ws.materials).unwrap_or_else(|error| {
+        WsModel::parse(bytes).map(|ws| if ws.geometry == file { ws.materials } else { vec![] }).unwrap_or_else(|error| {
             log::warn(format!("{beside}: {error}; the model's own materials are used"));
             vec![]
         })
@@ -1190,7 +1256,7 @@ impl ModelInner {
         };
 
         cell.get_or_init(|| {
-            let (geometry, mut empty) = self.read_model(file)?;
+            let (geometry, mut empty, _) = self.read_model(file)?;
             let lods = empty.lods().len();
             let mut blocks = HashMap::<i32, Vec<Vec<MeshBlock>>>::new();
             for (l, lod) in empty.lods_mut().iter_mut().enumerate() {
@@ -1233,8 +1299,9 @@ impl ModelInner {
             None => (path, None),
         };
 
-        // One bone's blocks are drawn as stored, in the bone's frame (its collapse's mesh decoded once for all its bones).
-        let (geometry_path, mut model) = if let Some(bone) = bone {
+        // One bone's blocks are drawn as stored, in the bone's frame (its collapse's mesh decoded once for all its bones), by their rigid
+        // model's materials.
+        let (geometry_path, mut model, materials) = if let Some(bone) = bone {
             let split = self.bone_split(file)?;
             let mut model = split.empty.clone();
             if let Some(per) = split.blocks.get(&bone) {
@@ -1242,7 +1309,7 @@ impl ModelInner {
                     lod.mesh_blocks_mut().extend(blocks.iter().cloned());
                 }
             }
-            (split.geometry.clone(), model)
+            (split.geometry.clone(), model, vec![])
         } else {
             self.read_model(file)?
         };
@@ -1322,7 +1389,21 @@ impl ModelInner {
         }
 
         for (l, lod) in model.lods().iter().enumerate() {
-            let mut meshes = lod.mesh_blocks().iter().filter_map(make_mesh).collect::<Vec<_>>();
+            let with_own = |part: usize, mut mesh: GpuMesh| {
+                let material = materials.iter().find(|(p, of, _)| (*p, *of) == (part, l));
+                mesh.own = material.and_then(|(.., material)| self.own_material(&mesh, material, asked));
+                if mesh.own.is_some() {
+                    mesh.kind = MeshKind::Standard;
+                }
+
+                mesh
+            };
+            let mut meshes = lod
+                .mesh_blocks()
+                .iter()
+                .enumerate()
+                .filter_map(|(part, block)| make_mesh(block).map(|mesh| with_own(part, mesh)))
+                .collect::<Vec<_>>();
             palette_bases(&mut meshes);
             if meshes.is_empty() {
                 // A model of decals only (its boxes give the bounds).
@@ -1536,6 +1617,7 @@ impl ModelInner {
             tint: tree_tint(material),
             offset: pivot,
             has_offset: pivot != Float3::default(),
+            own: None,
             tex: [
                 material_texture(textures, path, material, TextureType::Diffuse, true, textures.white()),
                 material_texture(textures, path, material, TextureType::Specular, true, textures.black()),
@@ -1632,6 +1714,7 @@ impl ModelInner {
             tint: [1.0; 12],
             offset: pivot,
             has_offset: pivot != Float3::default(),
+            own: None,
             tex: [
                 material_texture(textures, path, material, TextureType::Diffuse, true, textures.white()),
                 textures.black(),
@@ -1736,6 +1819,8 @@ impl ModelCache {
                 replaced: Mutex::new(HashMap::new()),
                 replacements: AtomicU64::new(0),
                 owners: AtomicUsize::new(1),
+                shader_defaults: Default::default(),
+                shaders_logged: Mutex::new(HashSet::new()),
                 bone_splits: Mutex::new(std::collections::VecDeque::new()),
             }),
             terrain: BTreeMap::new(),
@@ -2269,34 +2354,24 @@ fn put_texture(textures: &mut Vec<rpfm_lib::files::rigidmodel::materials::Textur
     textures.push(t);
 }
 
-/// The textures a `.wsmodel`'s materials give the meshes: (part, LOD, the textures its slots name), as the model's texture types
-/// (`s_xml_base_colour` the base colour, `s_xml_normal`, `s_xml_mask`, `s_xml_surface_map` the material map); its other slots (noise,
-/// dither, shroud, roughness mask) and its shader and params are not used. A material that can't be read leaves the model's own.
-fn wsmodel_materials(
-    materials: &[WsMaterial],
-    read: &(dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync),
-) -> Vec<(usize, usize, Vec<(TextureType, String)>)> {
-    let mut out = vec![];
-    for m in materials {
-        let Some(material) = read(&m.path).ok().and_then(|bytes| XmlMaterial::parse(bytes).ok()) else { continue };
-        let mut textures = vec![];
-        for (slot, source) in material.textures {
-            let kind = match slot.as_str() {
-                "s_xml_base_colour" | "s_xml_diffuse" => TextureType::BaseColor,
-                "s_xml_normal" => TextureType::Normal,
-                "s_xml_mask" => TextureType::Mask,
-                "s_xml_surface_map" => TextureType::MaterialMap,
-                _ => continue,
-            };
-            textures.push((kind, source));
-        }
+/// The materials a `.wsmodel` gives the meshes. One that can't be read leaves the model's own.
+fn wsmodel_materials(materials: &[WsMaterial], read: &(dyn Fn(&str) -> Result<Vec<u8>, String> + Send + Sync)) -> XmlMaterials {
+    let parsed = |m: &WsMaterial| read(&m.path).ok().and_then(|bytes| XmlMaterial::parse(bytes).ok());
+    materials.iter().filter_map(|m| Some((m.part, m.lod, parsed(m)?))).collect()
+}
 
-        if !textures.is_empty() {
-            out.push((m.part, m.lod, textures));
-        }
-    }
-
-    out
+/// The textures of a material that its rigid model's material type draws, as the model's texture types: `s_xml_base_colour` (or
+/// `s_xml_diffuse`) the base colour, `s_xml_normal`, `s_xml_mask`, `s_xml_surface_map` the material map. The other slots (noise, dither,
+/// shroud, roughness mask) and the parameters are only used by a material's own shader (`renderer::xml_material`).
+fn material_type_textures(material: &XmlMaterial) -> Vec<(TextureType, String)> {
+    let kind = |slot: &str| match slot {
+        "s_xml_base_colour" | "s_xml_diffuse" => Some(TextureType::BaseColor),
+        "s_xml_normal" => Some(TextureType::Normal),
+        "s_xml_mask" => Some(TextureType::Mask),
+        "s_xml_surface_map" => Some(TextureType::MaterialMap),
+        _ => None,
+    };
+    material.textures.iter().filter_map(|(slot, path)| Some((kind(slot)?, path.clone()))).collect()
 }
 
 /// The size of a skinned vertex on the GPU. Three Kingdoms' weighted vertex shaders read RMV2 8's layout, a colour after Attila's
@@ -2458,6 +2533,7 @@ fn build_patch(
         tint: [1.0; 12],
         offset: Float3::new(x0, miny, z0),
         has_offset: x0 != 0.0 || miny != 0.0 || z0 != 0.0,
+        own: None,
         tex: [
             diffuse,
             tex.black(),
@@ -2555,6 +2631,7 @@ mod tests {
             if p == "rigidmodels/campaign/m.xml.material" { Ok(material.as_bytes().to_vec()) } else { Err(format!("{p}: none")) }
         };
         let out = super::wsmodel_materials(&materials, &read);
+        let out: Vec<_> = out.iter().map(|(part, lod, m)| (*part, *lod, super::material_type_textures(m))).collect();
         assert_eq!(
             out,
             vec![(
@@ -2599,7 +2676,7 @@ mod tests {
         let left = |lods: Vec<Lod>| {
             let mut model = RigidModel::default();
             model.set_lods(lods);
-            super::keep_intact_state(&mut model);
+            super::keep_intact_state(&mut model, &mut vec![]);
             model.lods().iter().map(|l| l.mesh_blocks().iter().map(|b| b.material().name().clone()).collect::<Vec<_>>()).collect::<Vec<_>>()
         };
         assert_eq!(
@@ -2608,6 +2685,15 @@ mod tests {
         );
         // A piece of a building in its destroyed state has a file of its own.
         assert_eq!(left(vec![lod(&["piece01_destruct02_lod01", "destruct"])]), [["piece01_destruct02_lod01", "destruct"]]);
+
+        // The materials name the meshes by number.
+        let mut model = RigidModel::default();
+        model.set_lods(vec![lod(&["a_destruct02", "a_destruct01", "b_destruct02", "rope"]), lod(&["a_destruct01", "rope"])]);
+        let at = |part, lod, shader: &str| (part, lod, super::XmlMaterial { shader: shader.to_owned(), ..Default::default() });
+        let mut materials = vec![at(0, 0, "a2"), at(1, 0, "a1"), at(2, 0, "b2"), at(3, 0, "rope"), at(1, 1, "rope")];
+        super::keep_intact_state(&mut model, &mut materials);
+        let materials: Vec<_> = materials.iter().map(|(part, lod, m)| (*part, *lod, m.shader.as_str())).collect();
+        assert_eq!(materials, [(0, 0, "a1"), (1, 0, "rope"), (1, 1, "rope")]);
     }
 
     #[test]

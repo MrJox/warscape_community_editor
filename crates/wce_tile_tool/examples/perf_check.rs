@@ -103,6 +103,7 @@ fn mesh() -> GpuMesh {
         tint: [1.0; 12],
         offset: Float3::default(),
         has_offset: false,
+        own: None,
         tex: std::array::from_fn(|_| tex.clone()),
         diffuse_path: String::new(),
         normal_path: String::new(),

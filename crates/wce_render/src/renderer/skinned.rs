@@ -1246,6 +1246,7 @@ mod tests {
             tint: [0.0; 12],
             offset,
             has_offset: false,
+            own: None,
             tex,
             diffuse_path: String::new(),
             normal_path: String::new(),
