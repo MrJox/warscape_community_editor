@@ -10,6 +10,7 @@ pub mod attila;
 pub mod conventions;
 pub mod rome2;
 pub mod serde_node;
+pub mod three_kingdoms;
 pub mod xml;
 
 use std::collections::BTreeMap;

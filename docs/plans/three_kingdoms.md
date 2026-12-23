@@ -37,7 +37,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 - Assembly Kit: BOB and TWeak (Terry), no TEd, and no sources of the battle tiles: tiles come from the packs and go into mod packs, as
   Rome 2's.
 - Battle maps: `tile_map.index` version 11 (three layers of cells), `tile_list.bin` (FASTBIN0), `battle_locations_map.bin` in place of
-  `locations.blm`.
+  `locations.blm`, the tile database in binary files ([three_kingdoms_tile_database.md](../formats/three_kingdoms_tile_database.md)).
 - Formats rpfm's `develop` does not read yet: BMD versions 29 to 35 and this game's layout of version 27, FXC containers version 5, the
   asset variation database version 3, the tiles' terrain and river meshes, grass lists version 2 and tree lists version 3, XML element
   text. The tile, drawing, terrain and weather areas wait for them.
