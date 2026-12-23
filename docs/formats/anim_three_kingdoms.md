@@ -14,3 +14,9 @@ skinned units (their RMV2 8 layout and the weighted shaders' per-instance record
   calls them. Not read yet: a table's entry that names another table (`Type` `Table`, 64 of 430), a slot's `EquipmentDisplay` (the
   weapons its clips show, a bit each) and its `Ignore` (set on 8 slots, three of them with clips and not disabled; what it does isn't
   known), and the tables' `UnMountTableName`, `SlotTemplateName`, `IsSimpleFlight` and `IsNewCavalryTech`.
+- **Weapon bones** are named `weapon_1` .. `weapon_6` (no `bn_` prefix), and so are the slots of the soldiers' weapons and shields. The
+  Unit tool offers these six as attach points, and its Problems report any other `weapon_*` point. A slot can hang from any other bone
+  too (19 slots of `stump_men` and `stump_mount` do): the skeleton isn't looked up yet, so Problems says nothing of those (Attila's points
+  are looked for in the model above the slot). Attila's notes on slot names
+  (`shield`, `weapon_1` to `weapon_4`, the ships' `_dm<state>`) are not shown on 3K: what its engine looks up by name isn't known.
+- The Unit tool opens 3K with `3k_main_unit_metal_sabre_infantry` of `3k_main_faction_cao_cao`.

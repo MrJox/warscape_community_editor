@@ -21,7 +21,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 |---|---|
 | Packs, loose folders, preferences | read |
 | Drawing (models, terrain, sky, light) | not yet |
-| Unit tool | hidden |
+| Unit tool | hidden until units can be drawn; reads the animations ([anim_three_kingdoms.md](../formats/anim_three_kingdoms.md)) |
 | Terrain and Prefab tools | hidden |
 | VFX tool | hidden |
 | Tile tool | hidden |
