@@ -5,6 +5,7 @@ pub mod dxt5;
 pub mod mesh_file;
 pub mod nogo;
 pub mod objects;
+pub mod prefabs;
 pub mod river;
 pub mod terrain;
 pub mod terrain_edit;

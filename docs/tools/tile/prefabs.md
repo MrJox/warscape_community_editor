@@ -19,6 +19,10 @@ inside kept without contents); a `.wce` takes the place of the kit's `.xml` of t
 for Assembly Kit* (`prefab_save_kit <key>`) writes TEd's `.xml` into the kit's `art/prefabs`, the prefabs in it baked. A group only
 named after a prefab is a plain group (it becomes a reference when its contents are the prefab's, below).
 
+Three Kingdoms' prefabs come from the packs (`prefabs/<key>.bmd`, `three_kingdoms::prefabs`): converted into the cache as
+`three_kingdoms/<key>` (the default variant, the prefabs they place inlined), again when the mounted packs' prefabs change. Their edits
+are not written back into the packs' form yet.
+
 ## Copies into references
 
 (`wce_tile::prefab_refs`): an instance group named after a prefab (its key, case aside) whose contents are exactly that prefab's (every
