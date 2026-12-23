@@ -3223,6 +3223,25 @@ fn a_new_decal_starts_at_its_own_size() {
 }
 
 #[test]
+fn a_new_model_has_its_own_size_and_name() {
+    let (_dir, mut d) = open();
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    let at = Create::Point(Float3::new(10.0, 0.0, 10.0));
+    let mut made = |key: &str| {
+        let e = d.create("SIMPLE_MESH_INSTANCE", layer, &at, key).unwrap();
+        let sc = d.tile().tscene();
+        (sc.name(e).to_owned(), sc.get(e, "scale").unwrap())
+    };
+    let own = |name: &str| (name.to_owned(), "vector(1,1,1)".to_owned());
+    assert_eq!(made("rigidmodels/props/cityprops/3k_cityprop_anvil.rigid_model_v2"), own("3k_cityprop_anvil"));
+    assert_eq!(made(r"RigidModels\Props\2h_halberd_basic.wsmodel"), own("2h_halberd_basic"));
+
+    // The kit's usual water plane.
+    let water = ("water_plane".to_owned(), "vector(0.07,0.07,0.07)".to_owned());
+    assert_eq!(made(r"RigidModels\Buildings\water_plane\water_plane.rigid_model_v2"), water);
+}
+
+#[test]
 fn a_road_leaves_the_tile_by_the_middle_of_the_edge_its_link_says() {
     let (dir, _) = open();
     let mut p = TileProject::open(dir.path()).unwrap();
