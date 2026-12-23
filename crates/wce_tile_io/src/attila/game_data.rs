@@ -291,6 +291,8 @@ impl GameData {
             building_thresholds: Some(&*self.thresholds),
             conventions: self.conventions,
             tree_list,
+            read: None,
+            variant: None,
         }
     }
 

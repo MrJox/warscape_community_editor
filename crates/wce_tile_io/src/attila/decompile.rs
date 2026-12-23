@@ -12,7 +12,11 @@ use rpfm_lib::files::tile_database::TileDatabase;
 use wce_tile::vegetation::list_xz_to_metres;
 use wce_tile_model::{Document, Entry, MapKind, Node, OpaqueFile, Raster, Samples, Sym, Tile, TileMap, Value};
 
+/// The variant a Three Kingdoms settlement is decompiled in when none is given.
+pub use wce_formats::bmd3k::DEFAULT_VARIANT as TK_DEFAULT_VARIANT;
+
 use crate::TileFormat;
+use crate::bmd3k::{shows as tk_shows, tag_table as tk_tag_table};
 use crate::conventions::Bob;
 use crate::three_kingdoms::carried_objects;
 
@@ -26,6 +30,9 @@ pub type LevelsOf<'a> = &'a (dyn Fn(&str) -> Option<u32> + Sync);
 
 /// A building key's `battlefield_buildings` `destruct_thresholds`: the starting damage of each level between the first and the last.
 pub type ThresholdsOf<'a> = &'a (dyn Fn(&str) -> Option<Vec<f32>> + Sync);
+
+/// Reads a file of the game's packs (`prefabs/x.bmd`).
+pub type FileReader<'a> = &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync);
 
 /// A building key's `battlefield_buildings` category.
 pub type CategoryOf<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
@@ -49,6 +56,13 @@ pub struct Context<'a> {
 
     /// The game's conventions: what its files mean at a version.
     pub conventions: crate::conventions::TileConventions,
+
+    /// The game's files, for what a tile references (Three Kingdoms: the prefabs its BMD instances); none: not read.
+    pub read: Option<FileReader<'a>>,
+
+    /// The variant Three Kingdoms' tagged objects are decompiled in (tag values: `building_level_3`, `wi` ...); none:
+    /// [`TK_DEFAULT_VARIANT`].
+    pub variant: Option<&'a [String]>,
 
     /// The tree list whose trees become the "Decompiled vegetation" layer (default `outfield_tents.tree_list.bin`, then
     /// `default.tree_list.bin`; see docs/formats/tile_decompile.md).
@@ -527,6 +541,309 @@ fn instance(class: &str, name: &str, position: [f64; 3], euler: [f64; 3], own: V
     n
 }
 
+/// A building or prop of a Three Kingdoms BMD: its key, its transform in the tile's BMD frame, and (props) whether it is a decal.
+struct TkObject {
+    /// Where it is in the tile's own BMD (`wce_bmd_ref`, three_kingdoms::objects): `B<n>` the n-th BUILDING, `P<l>:<i>` prop i of
+    /// PROP_LIST l (depth first, before the variant's filter), `I` inside an inlined prefab.
+    reference: String,
+    building: bool,
+    key: String,
+    matrix: crate::bmd3k::Matrix,
+    decal: bool,
+    /// A tree of an inlined prefab's vegetation (`prefabs/<name>.bmd.0.veg`): `key` is [`tree_key`]'s, `matrix` scales by the tree's scale.
+    tree: bool,
+}
+
+/// The buildings and props of a BMD tree under `base` that show in `variant` ([`tk_shows`]), the prefab instances' own
+/// (`prefabs/<key>.bmd`, read through `read`) inlined with their instance's transform (nested up to 8 deep). Returns how many prefab
+/// instances could not be inlined.
+fn tk_objects(
+    tree: &rpfm_lib::files::bmd::table::BmdNode,
+    base: &crate::bmd3k::Matrix,
+    depth: usize,
+    instance: Option<usize>,
+    read: Option<FileReader<'_>>,
+    variant: &[String],
+    template: &mut Option<rpfm_lib::files::bmd::table::BmdNode>,
+    out: &mut Vec<TkObject>,
+) -> usize {
+    use crate::bmd3k::{bmd_tree, mul, transform_matrix};
+    let table = tk_tag_table(tree);
+    // an inlined prefab's object: `I<k>:<n>`, k its top-level instance in the tile's BMD, n its number among all the objects
+    let reference = |own: String, n: usize| match instance {
+        None => own,
+        Some(k) => format!("I{k}:{n}"),
+    };
+    let mut found = vec![];
+    tree.descendants("BUILDING", &mut found);
+    for (n, bn) in found.into_iter().enumerate().filter(|(_, n)| tk_shows(n, &table, variant)) {
+        let (Some(key), Some(t)) = (bn.attribute("building_key").and_then(|v| v.as_str()), bn.child("transform")) else { continue };
+        if template.is_none() {
+            *template = Some(bn.clone());
+        }
+
+        out.push(TkObject {
+            reference: reference(format!("B{n}"), out.len()),
+            building: true,
+            key: key.to_owned(),
+            matrix: mul(base, &transform_matrix(t)),
+            decal: false,
+            tree: false,
+        });
+    }
+
+    let mut lists = vec![];
+    tree.descendants("PROP_LIST", &mut lists);
+    for (l, list) in lists.into_iter().enumerate() {
+        let keys: Vec<String> = list
+            .child("KEYS")
+            .map(|k| k.children().iter().map(|c| c.text().as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()).collect())
+            .unwrap_or_default();
+        for (i, prop) in list.child("PROPS").map(|p| p.children().as_slice()).unwrap_or_default().iter().enumerate() {
+            if !tk_shows(prop, &table, variant) {
+                continue;
+            }
+
+            let index = prop.attribute("key_index").and_then(|v| v.as_u64()).unwrap_or(u64::MAX) as usize;
+            let (Some(key), Some(t)) = (keys.get(index), prop.child("transform")) else { continue };
+            let decal = matches!(prop.attribute("decal"), Some(rpfm_lib::files::bmd::table::BmdValue::Bool(true)));
+            out.push(TkObject {
+                reference: reference(format!("P{l}:{i}"), out.len()),
+                building: false,
+                key: key.clone(),
+                matrix: mul(base, &transform_matrix(t)),
+                decal,
+                tree: false,
+            });
+        }
+    }
+
+    let mut missed = 0;
+    let mut instances = vec![];
+    tree.descendants("PREFAB_INSTANCE", &mut instances);
+    for (k, p) in instances.into_iter().enumerate().filter(|(_, p)| tk_shows(p, &table, variant)) {
+        let (Some(key), Some(t)) = (p.attribute("key").and_then(|v| v.as_str()), p.child("transform")) else { continue };
+        let key = key.replace('\\', "/").to_lowercase();
+        let file = if key.ends_with(".bmd") { key } else { format!("prefabs/{key}.bmd") };
+        match read.filter(|_| depth < 8).and_then(|r| r(&file)).and_then(|b| bmd_tree(&b)) {
+            Some(inner) => {
+                let at = mul(base, &transform_matrix(t));
+                missed += tk_objects(&inner, &at, depth + 1, instance.or(Some(k)), read, variant, template, out);
+                if let Some(veg) = read.and_then(|r| r(&format!("{file}.0.veg"))) {
+                    tk_prefab_trees(&veg, &at, instance.or(Some(k)), out);
+                }
+            }
+            None => missed += 1,
+        }
+    }
+
+    missed
+}
+
+/// The trees of a prefab's vegetation file (`prefabs/<name>.bmd.0.veg`, a FASTBIN tree list in the prefab's own frame, as its buildings'
+/// transforms: han_a's `gen_streets_tree01` holds nothing else, `wa_villa_s_06`'s ginkgo stands by its planter) placed by the prefab
+/// instance's matrix `at`, unturned (the game turns a list's trees by a random yaw, `tree_nodes` leaves them unturned too).
+fn tk_prefab_trees(veg: &[u8], at: &crate::bmd3k::Matrix, instance: Option<usize>, out: &mut Vec<TkObject>) {
+    use rpfm_lib::files::Decodeable;
+    use rpfm_lib::files::fastbin_lists::TreeListFile;
+    let Ok(file) = TreeListFile::decode(&mut std::io::Cursor::new(veg), &None) else { return };
+    for t in file.tree_list().tree_list() {
+        let key = tree_key(t.key());
+        for (i, v) in t.value().iter().enumerate() {
+            let sc = *v.scale();
+            let mut local = crate::bmd3k::IDENTITY;
+            for (c, row) in local.iter_mut().take(3).enumerate() {
+                row[c] = sc;
+            }
+            local[0][3] = *v.x();
+            local[1][3] = *v.y();
+            local[2][3] = *v.z();
+            out.push(TkObject {
+                reference: format!("V{}:{}:{i}", instance.unwrap_or_default(), out.len()),
+                building: false,
+                key: key.clone(),
+                matrix: crate::bmd3k::mul(at, &local),
+                decal: false,
+                tree: true,
+            });
+        }
+    }
+}
+
+/// A 3K object as TEd's instance: a building with default building settings, a prop as a mesh or a projected decal, a prefab's tree as a
+/// vegetation instance on the terrain.
+fn tk_instance(o: &TkObject, pos: [f64; 3], euler: [f64; 3], scale: [f64; 3]) -> Node {
+    let mut n = tk_instance_node(o, pos, euler, scale);
+    n.set(crate::three_kingdoms::objects::REF_ATTR, s(&o.reference));
+    n
+}
+
+fn tk_instance_node(o: &TkObject, pos: [f64; 3], euler: [f64; 3], scale: [f64; 3]) -> Node {
+    if o.tree {
+        let own = vec![("key", s(&o.key)), ("scale", Value::Float(r32(scale[0]))), ("surface_mode", s("MSM_LANDSCAPE"))];
+        return instance("VEGETATION_INSTANCE", "tree", pos, [0.0; 3], own);
+    }
+
+    if o.building {
+        let mut own = vec![
+            ("opacity", Value::Float(1.0)),
+            ("building_tech_level", s("TL_TECH_LEVEL1")),
+            ("bounds_colour", Value::Colour([1.0, 0.0, 0.0, 1.0])),
+            ("indestructible", b(false)),
+            ("glow_amount", Value::Float(1.0)),
+            ("key", s(&o.key)),
+            ("dirt_level", Value::Float(1.0)),
+            ("destruction_level", i(0)),
+            ("toggleable", b(false)),
+            ("burn", b(false)),
+            ("burn_amount", Value::Float(1.0)),
+        ];
+        // 3K scales buildings (59 % of 1 792 in the extracted tiles are not 1: crates at 2.4); TEd's buildings have none, the editor's
+        // own project keeps it (dropped only for TEd)
+        if scale.iter().any(|s| (s - 1.0).abs() > 1e-4) {
+            own.push(("scale", Value::Vec3(scale.map(r32))));
+        }
+
+        instance("BUILDING_INSTANCE", &o.key, pos, euler, own)
+    } else {
+        let scale = Value::Vec3(scale.map(r32));
+        if o.decal {
+            instance("ProjectedDecalInstance", "Projected Decal", pos, euler, vec![("scale", scale), ("key", s(&o.key))])
+        } else {
+            instance("SIMPLE_MESH_INSTANCE", "Object", pos, euler, vec![("scale", scale), ("key", s(&o.key))])
+        }
+    }
+}
+
+/// A Three Kingdoms prefab (`prefabs/<key>.bmd`, BMD 35) as TEd's prefab group (`UserInstanceGroup` named `key`, the Prefab tool's
+/// form, docs/formats/three_kingdoms_tiles.md): its buildings and props in `variant` (none: [`TK_DEFAULT_VARIANT`]), the prefabs it
+/// places inlined through `read`, in its own frame. Returns the group and how many prefab instances in it could not be inlined.
+///
+/// # Errors
+///
+/// The bytes are not a BMD 35.
+pub fn three_kingdoms_prefab_group(
+    bytes: &[u8],
+    key: &str,
+    read: Option<FileReader<'_>>,
+    variant: Option<&[String]>,
+) -> Result<(Node, usize), String> {
+    let tree = crate::bmd3k::bmd_tree(bytes).ok_or_else(|| format!("{key}: not a version 35 BMD"))?;
+    let variant: Vec<String> = match variant {
+        Some(v) => v.to_vec(),
+        None => TK_DEFAULT_VARIANT.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let mut objects = vec![];
+    let mut template = None;
+    let missed = tk_objects(&tree, &crate::bmd3k::IDENTITY, 0, None, read, &variant, &mut template, &mut objects);
+    let mut g = node(
+        "UserInstanceGroup",
+        vec![
+            ("flags", flags(&["OIF_VISIBLE"])),
+            ("position", Value::Vec3([0.0; 3])),
+            ("name", s(key)),
+            ("orientation", Value::Euler([0.0; 3])),
+        ],
+    );
+    // Not the trees of the prefabs it places (`tk_prefab_trees`): only their own files hold them.
+    for o in objects.iter().filter(|o| !o.tree) {
+        let (pos, euler, scale) = crate::three_kingdoms::objects::Frame::PREFAB.place(&o.matrix);
+        g.wrapped_mut("children").push(tk_instance_node(o, pos, euler, scale));
+    }
+
+    Ok((g, missed))
+}
+
+/// The layer, and the first building met (the tile's or a prefab's: the template of a building the compile adds).
+type TkLayer = (Node, Option<rpfm_lib::files::bmd::table::BmdNode>);
+
+/// The buildings and props of a Three Kingdoms tile's `bmd_data.bin` (version 35, read as a tree by rpfm_lib) as
+/// a layer of TEd instances, none when the tile has no such BMD; its prefab instances inlined when the context can read the game's
+/// files. A 3K position (x, y, z) is (x / 2, y, z / 2) metres of the height map (`bmd3k_frame_check`: 11 725 objects of 85 tiles, the
+/// ground under them 0.88 m off at the median, the other frames 4 m or more), and so it is in the scene: 3K's z is not turned round as
+/// Attila's lists' is ([`Frame`]). ASSUMPTION: a prefab's BMD is in the same units as the tile's (its objects are composed with the
+/// instance's transform before the conversion).
+fn three_kingdoms_objects(binary: &Tile, fr: Frame, ctx: &Context, losses: &mut Losses) -> Result<Option<TkLayer>, String> {
+    let read = ctx.read;
+    let variant: Vec<String> = match ctx.variant {
+        Some(v) => v.to_vec(),
+        None => TK_DEFAULT_VARIANT.iter().map(|s| (*s).to_owned()).collect(),
+    };
+    let Some(doc) = binary.document("bmd_data.bin").filter(|d| d.root.child("tree").is_some()) else { return Ok(None) };
+    let one = Tile { documents: vec![doc.clone()], source_format: Some(super::tile_binary::ID), ..Default::default() };
+    let (files, _) = super::TileBinary.write(&one).map_err(|e| e.to_string())?;
+    let bytes = files.folder.get("bmd_data.bin").map(|b| b.bytes()).transpose().map_err(|e| e.to_string())?.unwrap_or_default();
+    let Some(tree) = crate::bmd3k::bmd_tree(&bytes) else {
+        losses.note("bmd_data.bin: the version 35 tree did not read back: no objects");
+        return Ok(None);
+    };
+
+    let mut objects = vec![];
+    let mut template = None;
+    let missed = tk_objects(&tree, &crate::bmd3k::IDENTITY, 0, None, read, &variant, &mut template, &mut objects);
+
+    let frame = crate::three_kingdoms::objects::Frame::new(fr.xz);
+    let mut l = layer("Decompiled objects", "LayerExportType_Normal");
+    let (mut buildings, mut props) = (0, 0);
+    // A prefab's trees are not in this layer: it is exported, and its vegetation instances would go into the tile's tree list besides the
+    // prefab's own file (the districts layer, not exported, shows them).
+    let prefab_trees = objects.iter().filter(|o| o.tree).count();
+    for o in objects.iter().filter(|o| !o.tree) {
+        let (pos, euler, scale) = frame.place(&o.matrix);
+        if o.building {
+            buildings += 1;
+        } else {
+            props += 1;
+        }
+
+        l.wrapped_mut("children").push(tk_instance(o, pos, euler, scale));
+    }
+
+    let missed = if missed > 0 {
+        format!("; {missed} prefab instances not inlined (no game files, or their BMD did not read)")
+    } else {
+        String::new()
+    };
+    losses.note(format!(
+        "bmd_data.bin (Three Kingdoms): {buildings} buildings and {props} props decompiled (prefab instances inlined; the variant {}) with default building settings{missed}; {prefab_trees} trees of its prefabs not shown",
+        variant.join(", ")
+    ));
+
+    // A settlement's districts (`bmd_data.settlement_district_*.bin`: its houses, by region and district) in a layer that is not
+    // exported (TEd's export leaves it out); each object tied to its district file's node (`DISTRICT_REF_ATTR`): moved and removed objects
+    // are written back into that file by the compile (`three_kingdoms::objects::write_scene`).
+    let mut districts = layer("Settlement districts", "LayerExportType_Off");
+    let (mut files_read, mut shown) = (0, 0);
+    for d in binary.documents.iter().filter(|d| d.name.starts_with("bmd_data.settlement_district") && d.root.child("tree").is_some()) {
+        let one = Tile { documents: vec![d.clone()], source_format: Some(super::tile_binary::ID), ..Default::default() };
+        let Ok((written, _)) = super::TileBinary.write(&one) else { continue };
+        let Some(bytes) = written.folder.get(&d.name).and_then(|b| b.bytes().ok().map(|b| b.to_vec())) else { continue };
+        let Some(tree) = crate::bmd3k::bmd_tree(&bytes) else { continue };
+        let mut found = vec![];
+        let mut none = None;
+        tk_objects(&tree, &crate::bmd3k::IDENTITY, 0, None, read, &variant, &mut none, &mut found);
+        files_read += 1;
+        for o in &found {
+            let (pos, euler, scale) = frame.place(&o.matrix);
+            let mut n = tk_instance_node(o, pos, euler, scale);
+            // A prefab's tree is shown only: its prefab's file holds it (no district node to write it back to).
+            if !o.tree {
+                n.set(wce_tile::project_files::DISTRICT_REF_ATTR, s(&format!("{}#{}", d.name, o.reference)));
+            }
+            districts.wrapped_mut("children").push(n);
+            shown += 1;
+        }
+    }
+
+    if files_read > 0 {
+        losses.note(format!("Three Kingdoms settlement districts: {shown} objects of {files_read} district BMDs shown (moved and removed ones are written back into their files)"));
+
+        l.wrapped_mut("children").push(districts);
+    }
+
+    Ok(Some((l, template)))
+}
+
 /// A TEd layer.
 fn layer(name: &str, export_type: &str) -> Node {
     node(
@@ -762,7 +1079,7 @@ fn marker_rotation(a: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
 /// The euler angles of a rotation given by its rows.
 /// Of the two angle sets, the one with the smaller pitch and roll: TEd's own (a turn about y past 90 degrees is (a, 0, 0), not
 /// (pi - a, pi, pi), whose float sines are not 0); a pitch or roll within 1e-9 of 0 is 0.
-fn rows_euler(r: [[f64; 3]; 3]) -> [f64; 3] {
+pub(crate) fn rows_euler(r: [[f64; 3]; 3]) -> [f64; 3] {
     use std::f64::consts::PI;
     // a from atan2, not asin: near a turn of 90 degrees the asin of an f32 element loses most of its digits; gimbal lock by cos a, not
     // by sin a = 1 (an f32 row of a scaled matrix can give exactly 1 at 90.009 degrees).
@@ -2043,6 +2360,8 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
 
     let (d, index) = find_tile_variation(databases, &location, &variation).ok_or_else(|| format!("no tile database has {location}"))?;
     let row = &databases[d].tiles()[index];
+    // Three Kingdoms' objects are a tile's BMD of version 35, typed as a tree.
+    let three_kingdoms = binary.document("bmd_data.bin").is_some_and(|d| d.root.child("tree").is_some());
     let mut out = Tile { source_format: None, variation: Some(variation.clone()), ..Default::default() };
     let mut entry = entry_node(&databases[d], index);
     let vi = row.variations().iter().position(|v| v.location().eq_ignore_ascii_case(&variation));
@@ -2112,6 +2431,8 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
                     .note(format!("ground type map: {painted} pixels painted where ground_types.dds is not the strongest texture group's"));
             }
         }
+        // Its own two are carried with the terrain's files, and painted there.
+        None if three_kingdoms => {}
         None => losses.note("blend map: no blend.dds / index.dds of the same size"),
     }
 
@@ -2169,6 +2490,13 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
 
         graph(&mut p).wrapped_mut("children").push(l);
+    }
+
+    // Three Kingdoms: the objects are in bmd_data.bin's version 35 tree (no building list, no markers).
+    let mut tk_template = None;
+    if let Some((l, template)) = three_kingdoms_objects(binary, fr, ctx, &mut losses)? {
+        graph(&mut p).wrapped_mut("children").push(l);
+        tk_template = template;
     }
 
     let (zones, wrong) = lite_zones(&lite_of);
@@ -2394,8 +2722,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         let read = |d: &Node| if d.class == "TREE_LIST" { old_tree_nodes(d, fr, density) } else { tree_nodes(d, fr, density) };
         let trees = doc.map(|d| read(&d.root)).unwrap_or_default();
         if let Some(doc) = doc.filter(|_| !trees.nodes.is_empty() || !trees.generated.is_empty()) {
+            let again = if three_kingdoms { "" } else { " (the generation seeds are not in the binary: generated again)" };
             losses.note(format!(
-                "vegetation: {} static trees of {} as explicit instances; its {} generated objects left out (the generation seeds are not in the binary: generated again)",
+                "vegetation: {} static trees of {} as explicit instances; its {} generated objects left out{again}",
                 trees.nodes.len(),
                 doc.name,
                 trees.generated.len()
@@ -2411,7 +2740,9 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
             })
             .flat_map(|d| read(&d.root).generated)
             .collect::<Vec<_>>();
-        let cover = wce_tile::vegetation::static_cover::static_cover(&trees.statics, &generated, extent);
+        // Nothing is generated for a Three Kingdoms tile, so nothing has to be kept from its trees.
+        let statics = if three_kingdoms { &[][..] } else { &trees.statics };
+        let cover = wce_tile::vegetation::static_cover::static_cover(statics, &generated, extent);
         let mut l = layer("Decompiled vegetation", "LayerExportType_Normal");
         for outline in &cover {
             // From the list's metres to the scene's half metres, z as `Frame` has it.
@@ -2503,6 +2834,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
         }
 
         match Fingerprints::of(&out) {
+            _ if three_kingdoms => losses.note("vegetation: the tree and grass lists carried along, written back as they are"),
             Ok(f) => {
                 out.files.push(OpaqueFile {
                     path: format!("{CARRIED_DIR}/{FINGERPRINTS}"),
@@ -2517,7 +2849,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     }
 
     // Three Kingdoms' object files (BMD 35), carried.
-    if binary.document("bmd_data.bin").is_some_and(|d| d.root.child("tree").is_some()) {
+    if three_kingdoms {
         let docs = binary.documents.iter().filter(|d| carried_objects::is_object_file(&d.name)).cloned().collect();
         let one = Tile { documents: docs, source_format: binary.source_format, source: binary.source.clone(), ..Default::default() };
         let (mut files, _) = super::TileBinary.write(&one).map_err(|e| e.to_string())?;
@@ -2527,6 +2859,7 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
 
         if carried_objects::carry(&mut out, files.folder.iter()) {
             losses.note("objects (Three Kingdoms): the BMD files carried along");
+            crate::three_kingdoms::objects::carry(&mut out, tk_template.as_ref(), ctx.variant.unwrap_or_default());
         }
     }
 

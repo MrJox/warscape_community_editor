@@ -553,14 +553,32 @@ pub fn to_ted(wce: Vec<u8>) -> Result<(Vec<u8>, TedReport), String> {
     to_ted_keeping(wce, &[], false)
 }
 
+/// A Three Kingdoms object's node in its tile's `bmd_data.bin` (`wce_tile_io::three_kingdoms::objects`): the compile writes a moved
+/// object's transform there.
+pub const BMD_REF_ATTR: &str = "wce_bmd_ref";
+
 /// The `wce_` attributes the editor's own compile reads, which [`to_ted_for_compile`] keeps: a river of the editor's
 /// (`river_files::SHADER_RIVER_ATTRS`) carries its foam in its vertices for the editor's river shader (`wce_tile_io::attila::river`);
 /// stable vegetation is generated so (`vegetation::STABLE_ATTR`).
-pub const COMPILE_ATTRS: [&str; 3] =
-    [crate::river_files::RIVER_HEIGHT_ATTR, crate::river_files::RIVER_SHADER_ATTR, crate::vegetation::STABLE_ATTR];
+/// a 3K object its BMD node ([`BMD_REF_ATTR`]).
+pub const COMPILE_ATTRS: [&str; 5] =
+    [crate::river_files::SHADER_RIVER_ATTRS[0], crate::river_files::SHADER_RIVER_ATTRS[1], BMD_REF_ATTR, DISTRICT_REF_ATTR, crate::vegetation::STABLE_ATTR];
 
-/// The project folder a decompiled Three Kingdoms tile's object files are carried in.
+/// A Three Kingdoms settlement district's object: `<district file>#<reference>` (the reference as [`BMD_REF_ATTR`]'s, of that file).
+pub const DISTRICT_REF_ATTR: &str = "wce_district_ref";
+
+/// The project folder a decompiled Three Kingdoms tile's object files are carried in, and the file there with the variant its settlement
+/// was extracted in (its tag values, one a line).
 pub const TK_OBJECTS_DIR: &str = "decompiled_objects";
+pub const TK_VARIANT_FILE: &str = "variant.txt";
+
+/// The variant a decompiled project was extracted in ([`TK_VARIANT_FILE`]), none when it has no record: the composite buildings show the
+/// pieces of its building level.
+pub fn three_kingdoms_variant(dir: &std::path::Path) -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(dir.join(TK_OBJECTS_DIR).join(TK_VARIANT_FILE)).ok()?;
+    let v: Vec<String> = text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect();
+    (!v.is_empty()).then_some(v)
+}
 
 /// [`to_ted`] for the editor's own compile (an export, a launch), not for TEd: the attributes of [`COMPILE_ATTRS`] stay, and so does a
 /// building's `scale` with `building_scale` (the game's non-vanilla features: the building lists carry it, the game applies it with

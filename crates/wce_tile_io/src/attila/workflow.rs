@@ -222,8 +222,28 @@ fn kind_of(folder: &str) -> String {
 ///
 /// The files don't read as an exported tile, the decompile fails or a file can't be written.
 pub fn open_exported(game: &Game, files: &TileFiles, folder: &str, workspace: &Path) -> Result<(PathBuf, Losses), String> {
+    open_exported_variant(game, files, folder, workspace, None)
+}
+
+/// [`open_exported`] with Three Kingdoms' objects in `variant` (tag values; none: `decompile::TK_DEFAULT_VARIANT`).
+///
+/// # Errors
+///
+/// As [`open_exported`].
+pub fn open_exported_variant(
+    game: &Game,
+    files: &TileFiles,
+    folder: &str,
+    workspace: &Path,
+    variant: Option<&[String]>,
+) -> Result<(PathBuf, Losses), String> {
     let (binary, _) = TileBinary.read(files).map_err(|e| e.to_string())?;
-    let (project, losses) = decompile(&binary, folder, &game.data.context(None))?;
+    // The game's files, for what the tile references (Three Kingdoms' prefab instances).
+    let read = |p: &str| game.files.read(p).ok();
+    let mut ctx = game.data.context(None);
+    ctx.read = Some(&read);
+    ctx.variant = variant;
+    let (project, losses) = decompile(&binary, folder, &ctx)?;
     let (written, _) = TedProject.write(&project).map_err(|e| e.to_string())?;
     let raw = workspace.join("raw_data");
     let dir = raw.join(folder);

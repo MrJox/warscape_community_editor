@@ -2045,11 +2045,6 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
     docs.extend(ai_hint_markers(&placed, extent_z, ctx));
     docs.extend(separator_markers(&placed, extent_z, ctx));
     docs.extend(siege_markers(&placed, extent_z, ctx));
-    // A decompiled Three Kingdoms tile: its objects are its carried BMD 35 files, not Attila's building lists and markers.
-    if carried_objects::carries(raw) {
-        docs.clear();
-    }
-
     // A decompiled project (it carries BOB's files) without a carried definition.xml comes from a binary that had none (campaign tiles).
     let decompiled =
         raw.files.iter().any(|f| f.path.starts_with(super::stage_b::CARRIED_DIR) || f.path.starts_with(super::stage_c::CARRIED_DIR));
@@ -2071,6 +2066,13 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
     for (bin, twin) in escalation_bmds(&placed, extent_z, ctx, &mut notes)? {
         docs.push(bin);
         xml.push((twin, bmd_xml_style()));
+    }
+
+    // A decompiled Three Kingdoms tile: its objects are its carried BMD 35 files, not Attila's building lists, markers, outlines and zones.
+    let three_kingdoms = carried_objects::carries(raw);
+    if three_kingdoms {
+        docs.clear();
+        xml.retain(|(d, _)| d.name == "definition.xml");
     }
 
     let mut out = Tile { source_format: Some(super::tile_binary::ID), variation: raw.variation.clone(), ..Default::default() };
@@ -2095,7 +2097,7 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
     };
 
     let stage_c = || {
-        ctx.stage_c.as_ref().filter(|_| !campaign).map(|c| {
+        ctx.stage_c.as_ref().filter(|_| !campaign && !three_kingdoms).map(|c| {
             wce_foundation::wce_prof!("export.compile.stage_c");
             super::stage_c::stage_c_files(raw, c)
         })
@@ -2111,10 +2113,10 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
         None => {}
     }
 
-    if carried_objects::carries(raw) {
+    if three_kingdoms {
         let (mut carried, edited) = carried_objects::files(raw)?;
         if edited {
-            notes.notes.push("Three Kingdoms objects: exported as decompiled, edits of the scene are NOT in the export".to_owned());
+            notes.notes.extend(crate::three_kingdoms::objects::write_scene(raw, &mut carried)?);
         }
 
         // one that stage B made (the no-go outlines, with new heights) stands
@@ -2123,14 +2125,15 @@ pub fn compile(raw: &Tile, ctx: &CompileContext) -> Result<(Tile, CompileNotes),
     }
 
     // BOB's Vegetation processor makes nothing for a campaign tile: a decompiled one's carried files go back as they are. So do a battle
-    // tile's when the game has no vegetation parameters (Rome 2's kit has none): noted when the project changed since.
-    if ctx.stage_c.is_some() && campaign {
+    // tile's when the game has no vegetation parameters (Rome 2's kit has none): noted when the project changed since. Nothing is generated
+    // for a Three Kingdoms tile (`write_scene` notes its edited trees).
+    if three_kingdoms || ctx.stage_c.is_some() && campaign {
         files.extend(super::stage_c::carried_files(raw)?);
     }
 
     // Without parameters the generated trees can't be made again: a changed project's static trees go into the carried older lists
     // (Rome 2's), the rest as it was.
-    if ctx.stage_c.is_none() && !campaign {
+    if ctx.stage_c.is_none() && !campaign && !three_kingdoms {
         let carried = super::stage_c::carried_files(raw)?;
         if !carried.is_empty() && !super::stage_c::unchanged(raw) {
             let any = |_: &str| true;

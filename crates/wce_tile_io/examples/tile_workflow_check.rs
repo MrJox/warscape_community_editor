@@ -12,7 +12,7 @@
 use std::path::PathBuf;
 
 use wce_tile_io::attila::TedProject;
-use wce_tile_io::attila::workflow::{Game, open_exported, read_database, save_exported};
+use wce_tile_io::attila::workflow::{Game, open_exported_variant, read_database, save_exported};
 use wce_tile_io::{TileFiles, TileFormat};
 use wce_tile_model::{MapKind, Node, Samples, Value};
 
@@ -55,6 +55,72 @@ fn edit(dir: &std::path::Path) -> Result<(), String> {
 
     let (written, _) = TedProject.write(&p).map_err(|e| e.to_string())?;
     written.write_to(dir, None).map_err(|e| e.to_string())
+}
+
+/// Three Kingdoms: an edit of the first object there is of its kind, as the editor would save it. `what`: `move`, `copy` or `delete` a
+/// building of the tile's own BMD, `district` moves one of a settlement district, `prefab` an inlined prefab of several objects, `part` one
+/// of its objects, `prefab_delete` removes it. Returns the object's key and reference.
+fn edit_object(dir: &std::path::Path, what: &str) -> Result<String, String> {
+    fn reference(n: &Node) -> Option<&str> {
+        use wce_tile::project_files::{BMD_REF_ATTR, DISTRICT_REF_ATTR};
+        n.get(BMD_REF_ATTR).or(n.get(DISTRICT_REF_ATTR)).and_then(Value::as_str)
+    }
+
+    /// The first node `is` holds for: its parent and its place there.
+    fn find<'a>(n: &'a mut Node, is: &dyn Fn(&Node) -> bool) -> Option<(&'a mut Node, usize)> {
+        match n.children.iter().position(is) {
+            Some(k) => Some((n, k)),
+            None => n.children.iter_mut().find_map(|c| find(c, is)),
+        }
+    }
+
+    fn each(n: &Node, f: &mut dyn FnMut(&Node)) {
+        f(n);
+        n.children.iter().for_each(|c| each(c, f));
+    }
+
+    /// The prefab instance of an inlined object's reference, `I<k>`.
+    fn instance(r: &str) -> &str {
+        r.split(':').next().unwrap_or_default()
+    }
+
+    fn shift(n: &mut Node, by: f64) {
+        if let Some(Value::Vec3([x, y, z])) = n.get("position").cloned() {
+            n.set("position", Value::Vec3([x + by, y, z]));
+        }
+    }
+
+    let files = TileFiles::from_kit_dir(dir).map_err(|e| e.to_string())?;
+    let (mut p, _) = TedProject.read(&files).map_err(|e| e.to_string())?;
+    let scene = p.scene.as_mut().ok_or("no scene")?;
+    let mut inlined = vec![];
+    each(scene, &mut |n| inlined.extend(reference(n).filter(|r| r.starts_with('I')).map(|r| instance(r).to_owned())));
+    let several = inlined.iter().find(|k| inlined.iter().filter(|o| o == k).count() > 1).cloned();
+    let wanted = |r: &str| match what {
+        "district" => r.contains("#B"),
+        "prefab" | "part" | "prefab_delete" => several.as_deref() == Some(instance(r)),
+        _ => r.starts_with('B'),
+    };
+    let (parent, k) = find(scene, &|n| reference(n).is_some_and(wanted)).ok_or("no such object")?;
+    let objects = &mut parent.children;
+    let own = reference(&objects[k]).unwrap_or_default().to_owned();
+    let said = format!("{:?} {own}", objects[k].get("key"));
+    match what {
+        "delete" => drop(objects.remove(k)),
+        "copy" => {
+            let mut copy = objects[k].clone();
+            shift(&mut copy, 20.0);
+            objects.push(copy);
+        }
+        "prefab" => objects.iter_mut().filter(|o| reference(o).is_some_and(wanted)).for_each(|o| shift(o, 10.0)),
+        "prefab_delete" => objects.retain(|o| !reference(o).is_some_and(wanted)),
+        "move" | "district" | "part" => shift(&mut objects[k], 10.0),
+        _ => return Err(format!("no edit \"{what}\"")),
+    }
+
+    let (written, _) = TedProject.write(&p).map_err(|e| e.to_string())?;
+    written.write_to(dir, None).map_err(|e| e.to_string())?;
+    Ok(said)
 }
 
 /// A river edit as the editor would save it: every point of the first river file moved 5 m along x.
@@ -102,11 +168,18 @@ fn main() -> Result<(), String> {
     let scratch = PathBuf::from(&args[1]);
     for folder in &args[2..] {
         let files = game.exported_from_packs(folder)?;
-        let (project, losses) = open_exported(&game, &files, folder, &scratch.join("workspace"))?;
+        // `WCE_TK_VARIANT`: Three Kingdoms' variant, tag values separated by spaces (the decompile's default otherwise).
+        let variant: Option<Vec<String>> = std::env::var("WCE_TK_VARIANT").ok().map(|v| v.split_whitespace().map(str::to_owned).collect());
+        let (project, losses) = open_exported_variant(&game, &files, folder, &scratch.join("workspace"), variant.as_deref())?;
         println!("{folder}: opened as {} ({} notes)", project.display(), losses.notes.len());
         // WCE_WORKFLOW_EDIT=1: an edit as the editor would save it: the first tree moved 5 m and a patch of the height map raised.
         if std::env::var_os("WCE_WORKFLOW_EDIT").is_some() {
             edit(&project)?;
+        }
+
+        // WCE_WORKFLOW_OBJECT=<edit> (Three Kingdoms): an object edited (`edit_object`).
+        if let Ok(what) = std::env::var("WCE_WORKFLOW_OBJECT") {
+            println!("  {what}: {}", edit_object(&project, &what)?);
         }
 
         // WCE_WORKFLOW_RIVER=1: the first river moved 5 m along x; the meshes are compared but for their river block.

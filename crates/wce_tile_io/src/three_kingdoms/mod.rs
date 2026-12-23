@@ -4,6 +4,7 @@ pub mod carried_objects;
 pub mod dxt5;
 pub mod mesh_file;
 pub mod nogo;
+pub mod objects;
 pub mod river;
 pub mod terrain;
 pub mod terrain_edit;
