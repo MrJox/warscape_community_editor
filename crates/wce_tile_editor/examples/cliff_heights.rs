@@ -8,8 +8,8 @@
 use std::path::PathBuf;
 
 use wce_formats::cas2::Cas2File;
-use wce_tile::battle_map::load_game_map;
 use wce_tile::battle_map::tile_db::TileDatabase;
+use wce_tile::battle_map::{built_lf_heights, load_game_map};
 use wce_tile_editor::tile_document::context::custom_mesh::from_cs2;
 
 fn stats(v: &mut [f64]) -> String {
@@ -38,7 +38,7 @@ fn main() {
         &db,
         &r("tile_map.index").expect("index"),
         &r("tile_map.tiles").expect("tiles"),
-        r("lf_height_map.dds").as_deref(),
+        built_lf_heights("lf_height_map", r),
     )
     .expect("map");
     println!(
