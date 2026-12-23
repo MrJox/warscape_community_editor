@@ -6,12 +6,18 @@
 //! character -> glyph (0xFFFF none), `glyph count` metrics (i8 top, i8 advance, u8 width, u8 height), `u32` offsets of each glyph's pixels,
 //! the pixels (8 bit alpha, `width * height` per glyph, rows top to bottom), and the kerning table (u16 count, u16 first character,
 //! `count * count` i8: the pen advance after the first character when the second follows).
+//!
+//! Three Kingdoms' fonts have a byte more per glyph (i8 rows down from the glyph cell's top, i8 pen to the bitmap's left edge, u8 width, u8
+//! height, u8 advance), the cell's height in the u16 the older games skip, and u8 pair advances that count for spaces too; a few zero bytes
+//! may follow the table. Nothing in the header tells them apart ([`glyph_record_size`]). docs/formats/ui_three_kingdoms.md.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Metric {
     /// Rows from the bitmap's top edge down to the line's baseline (a glyph is drawn `top` above it); -128: no bitmap.
-    pub top: i8,
-    pub advance: i8,
+    pub top: i16,
+    /// From the pen to the bitmap's left edge (0 in the older games).
+    pub left: i8,
+    pub advance: i16,
     pub width: u8,
     pub height: u8,
 }
@@ -32,7 +38,9 @@ pub struct Cuf {
     pixels: Vec<u8>,
     kerning_count: usize,
     kerning_first: usize,
-    kerning: Vec<i8>,
+    kerning: Vec<i16>,
+    /// Every glyph steps by its own advance outside the kerning table, and the table counts for spaces (Three Kingdoms).
+    own_advances: bool,
 }
 
 /// A glyph placed on a line: top left corner of its bitmap, relative to the text origin.
@@ -72,6 +80,22 @@ impl Reader<'_> {
     }
 }
 
+/// The header, up to the character table.
+const HEADER: usize = 32;
+
+/// Bytes of a glyph's metrics: 4, or 5 in Three Kingdoms. Known by where the kerning table then starts: with 4 the table fills the rest of
+/// the file (all 36 of Attila's fonts), with 5 its first character is a space (1,424 of Three Kingdoms' 1,425; the other is an old one).
+fn glyph_record_size(d: &[u8], count: usize, pixel_bytes: usize) -> usize {
+    let table = |record: usize| {
+        let at = HEADER + 0x20000 + (record + 4) * count + pixel_bytes;
+        let b = d.get(at..at + 4)?;
+        let n = u16::from_le_bytes([b[0], b[1]]) as usize;
+        Some((u16::from_le_bytes([b[2], b[3]]), d.len() - at - 4, n * n))
+    };
+    let four = table(4).is_some_and(|(_, left, size)| left >= size && left - size < 256);
+    if !four && table(5).is_some_and(|(first, ..)| first == 32) { 5 } else { 4 }
+}
+
 impl Cuf {
     /// # Errors
     ///
@@ -82,7 +106,7 @@ impl Cuf {
             return Err("not a CUF font".into());
         }
 
-        r.u16()?;
+        let cell_height = r.i16()?;
         let font_height = r.i16()?;
         let line_spacing = r.i16()?;
         r.i16()?;
@@ -96,19 +120,45 @@ impl Cuf {
         let count = r.u16()? as usize;
         let pixel_bytes = r.u32()? as usize;
         let index: Vec<u16> = r.take(0x20000)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
-        let metrics: Vec<Metric> = r
-            .take(4 * count)?
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|c| Metric { top: c[0] as i8, advance: c[1] as i8, width: c[2], height: c[3] })
-            .collect();
+        let own_advances = glyph_record_size(data, count, pixel_bytes) == 5;
+        let metrics: Vec<Metric> = if own_advances {
+            // The game centres the glyph cell on the line; `top` counts up from the line's bottom edge, as the older games' does.
+            let line = font_height.max(line_spacing);
+            let cell_top = line.saturating_sub(cell_height) / 2;
+            r.take(5 * count)?
+                .as_chunks::<5>()
+                .0
+                .iter()
+                .map(|c| Metric {
+                    top: line.saturating_sub(cell_top).saturating_sub(i16::from(c[0] as i8)),
+                    left: c[1] as i8,
+                    advance: i16::from(c[4]),
+                    width: c[2],
+                    height: c[3],
+                })
+                .collect()
+        } else {
+            r.take(4 * count)?
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| Metric { top: i16::from(c[0] as i8), left: 0, advance: i16::from(c[1] as i8), width: c[2], height: c[3] })
+                .collect()
+        };
         let first_pixel: Vec<u32> =
             r.take(4 * count)?.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
         let pixels = r.take(pixel_bytes)?.to_vec();
-        let kerning_count = r.u16()? as usize;
+        let mut kerning_count = r.u16()? as usize;
         let kerning_first = r.u16()? as usize;
-        let kerning: Vec<i8> = r.take(kerning_count * kerning_count)?.iter().map(|b| *b as i8).collect();
+        let kerning: Vec<i16> = if !own_advances {
+            r.take(kerning_count * kerning_count)?.iter().map(|b| i16::from(*b as i8)).collect()
+        } else if let Ok(pairs) = r.take(kerning_count * kerning_count) {
+            pairs.iter().map(|b| i16::from(*b)).collect()
+        } else {
+            // Arial Unicode's table names 65,505 characters and holds another shape: the glyphs' own advances.
+            kerning_count = 0;
+            vec![]
+        };
         Ok(Self {
             font_height,
             line_spacing,
@@ -125,7 +175,13 @@ impl Cuf {
             kerning_count,
             kerning_first,
             kerning,
+            own_advances,
         })
+    }
+
+    /// False for a font without bitmaps (Three Kingdoms' developer and CJK faces hold metrics only).
+    pub fn has_bitmaps(&self) -> bool {
+        (0..self.metrics.len()).any(|g| !self.bitmap(g).is_empty())
     }
 
     pub fn glyph_count(&self) -> usize {
@@ -166,10 +222,14 @@ impl Cuf {
     }
 
     /// How far the pen moves after `c` when `next` follows (the game's rules: kerning table inside its range, else the glyph's advance for a
-    /// space and `width + 1` for any other glyph; a tab goes to the next multiple of 64).
+    /// space and `width + 1` for any other glyph; a tab goes to the next multiple of 64; Three Kingdoms: the table, else the advance).
     fn advance(&self, c: char, next: char, pen: i32) -> i32 {
         match c {
             '\t' => ((pen + 64) & !63) - pen,
+            c if self.own_advances && c >= ' ' => {
+                let own = || self.glyph_of(c).map_or(0, |g| i32::from(self.metrics[g].advance));
+                self.kerned(c, next).unwrap_or_else(own)
+            }
             ' ' | '\u{a0}' => self.glyph_of(c).map(|g| i32::from(self.metrics[g].advance)).unwrap_or(i32::from(self.space_width)),
             c if (c as u32) < 32 => 0,
             c => {
@@ -227,7 +287,7 @@ impl Cuf {
             if let Some(g) = self.glyph_of(*c) {
                 let m = self.metrics[g];
                 if m.top != -128 && m.width > 0 && m.height > 0 {
-                    out.push(Placed { x: x + pen, y: line_top + self.line_height() - i32::from(m.top), glyph: g });
+                    out.push(Placed { x: x + pen + i32::from(m.left), y: line_top + self.line_height() - i32::from(m.top), glyph: g });
                 }
             }
 
@@ -351,13 +411,64 @@ mod tests {
             bounding_width: 4,
             bounding_height: 4,
             index: idx,
-            metrics: vec![Metric { top: 2, advance: 4, width: 3, height: 2 }, Metric { top: -128, advance: 3, width: 0, height: 0 }],
+            metrics: vec![
+                Metric { top: 2, left: 0, advance: 4, width: 3, height: 2 },
+                Metric { top: -128, left: 0, advance: 3, width: 0, height: 0 },
+            ],
             first_pixel: vec![0, 0],
             pixels: vec![255; 6],
             kerning_count: 0,
             kerning_first: 0,
             kerning: vec![],
+            own_advances: false,
         }
+    }
+
+    /// A font file with 'A' (2 x 2) and a space: `records` holds their metrics, `tail` follows the kerning table (34 characters from the
+    /// space; 'A' then a space steps by 5).
+    fn file(records: &[u8], tail: usize) -> Vec<u8> {
+        let mut b = b"CUF0".to_vec();
+        for p in [20u16, 17, 13, 13, 3, 10, 2, 4, 0, 20, 17, 2] {
+            b.extend(p.to_le_bytes());
+        }
+
+        b.extend(4u32.to_le_bytes());
+        for c in 0..65536u32 {
+            let glyph: u16 = match c {
+                65 => 0,
+                32 => 1,
+                _ => 0xffff,
+            };
+            b.extend(glyph.to_le_bytes());
+        }
+
+        b.extend(records);
+        b.extend([0u32, 4].map(u32::to_le_bytes).as_flattened());
+        b.extend([10u8, 20, 30, 40]);
+        b.extend([34u16, 32].map(u16::to_le_bytes).as_flattened());
+        let mut pairs = vec![0u8; 34 * 34];
+        pairs[33 * 34] = 5;
+        b.extend(pairs);
+        b.extend(vec![0; tail]);
+        b
+    }
+
+    #[test]
+    fn reads_both_glyph_records() {
+        let old = Cuf::parse(&file(&[9, 0, 2, 2, 0x80, 4, 0, 0], 2)).unwrap();
+        assert!(!old.own_advances && old.has_bitmaps());
+        assert_eq!(old.metric(0), Metric { top: 9, left: 0, advance: 0, width: 2, height: 2 });
+        assert_eq!(old.line_width("A "), 5 + 4);
+
+        // Three Kingdoms: 3 rows down in a cell of 20 centred on a line of 17, a column left of the pen, advance 3.
+        let new = Cuf::parse(&file(&[3, 0xff, 2, 2, 3, 0, 0, 0, 0, 4], 26)).unwrap();
+        assert!(new.own_advances);
+        assert_eq!(new.metric(0).advance, 3);
+        assert_eq!(new.line_width("A"), 3);
+        assert_eq!(new.line_width("A "), 5 + 4);
+        let mut v = vec![];
+        new.place_line("A", 10, 100, &mut v);
+        assert_eq!((v[0].x, v[0].y), (9, 100 - 1 + 3));
     }
 
     #[test]

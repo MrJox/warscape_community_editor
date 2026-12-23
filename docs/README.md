@@ -204,6 +204,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [tile_ted.md](formats/tile_ted.md) (36 KB): tile.ted (scene graph of a tile)
 - [tile_wce.md](formats/tile_wce.md) (7 KB): tile.wce and terrain_layers.wcl (the editor's tile project)
 - [tile_workflow.md](formats/tile_workflow.md) (5 KB): Opening and saving exported tiles in the editor
+- [ui_three_kingdoms.md](formats/ui_three_kingdoms.md) (3 KB): Three Kingdoms' UI layouts
 - [weather_files.md](formats/weather_files.md) (6 KB): Weather, lighting, VFX and shader files
 - [wem.md](formats/wem.md) (5 KB): Wwise sound files (`.wem`)
 - [wwise_bank.md](formats/wwise_bank.md) (6 KB): Wwise sound banks (`.bnk`)

@@ -25,7 +25,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 | Terrain and Prefab tools | hidden |
 | VFX tool | hidden |
 | Tile tool | hidden |
-| UI tool | shown, as the editor needs one tool: opens one of the game's seven binary layouts (versions 129, 130, 133), not yet its 611 `.twui.xml` |
+| UI tool | opens, draws and edits the 7 binary layouts ([ui_three_kingdoms.md](../formats/ui_three_kingdoms.md)), not yet the 611 `.twui.xml` |
 | Weather tool | hidden |
 | Audio tool | hidden |
 | Cinematic tool | hidden |

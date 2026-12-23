@@ -1,6 +1,10 @@
 //! The round-trip gate: every `Version0xx` file under the given folders must convert to XML and back to the same bytes.
 //!
-//!   cargo run --release -p wce_ui_format --example ui_roundtrip -- <folder> [<folder> ...] [--xml-out <dir>]
+//!   cargo run --release -p wce_ui_format --example ui_roundtrip -- [<folder> ...] [--game <folder>] [--xml-out <dir>] [--fail-out <dir>]
+//!
+//! `--fail-out` writes the bytes of each failing file there (its path flattened), for a hex dump.
+//!
+//! `--game` mounts the packs of the game `$WCE_GAME_KEY` names (Attila by default).
 //!
 //! Prints the totals per version and every failure with its reason. Exit code 1 if any file failed.
 
@@ -23,10 +27,13 @@ fn main() {
     let mut roots = Vec::new();
     let mut xml_out: Option<PathBuf> = None;
     let mut game: Option<String> = None;
+    let mut fail_out: Option<PathBuf> = None;
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
         if a == "--game" {
             game = args.next();
+        } else if a == "--fail-out" {
+            fail_out = args.next().map(PathBuf::from);
         } else if a == "--xml-out" {
             xml_out = args.next().map(PathBuf::from);
         } else {
@@ -41,7 +48,7 @@ fn main() {
     // --game <folder>: every UI-looking file of the mounted packs, as the editor would see them.
     let mut pack_files: Vec<(String, Vec<u8>)> = Vec::new();
     if let Some(game) = game {
-        let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::ATTILA)).expect("mount");
+        let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::from_env().clone())).expect("mount");
         for path in vfs.files().keys() {
             let name = path.rsplit('/').next().unwrap_or(path);
             let ui_like = path.starts_with("ui/")
@@ -50,10 +57,8 @@ fn main() {
                     || name.ends_with(".cml")
                     || name.ends_with(".fc")
                     || name.ends_with(".twui.images"));
-            if ui_like {
-                if let Ok(d) = vfs.read(path) {
-                    pack_files.push((path.clone(), d));
-                }
+            if ui_like && let Ok(d) = vfs.read(path) {
+                pack_files.push((path.clone(), d));
             }
         }
     }
@@ -98,6 +103,12 @@ fn main() {
     }
     for (f, why) in &failures {
         println!("FAIL {}: {}", f.display(), why);
+        if let Some(dir) = &fail_out
+            && let Some((_, data)) = corpus.iter().find(|(p, _)| Path::new(p) == f.as_path())
+        {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::fs::write(dir.join(f.display().to_string().replace(['/', '\\', ':', ' '], "_")), data);
+        }
     }
     let ok: usize = per_version.values().map(|v| v.1).sum();
     println!("total {}/{} identical", ok, seen);

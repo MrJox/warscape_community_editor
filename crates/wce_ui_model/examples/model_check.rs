@@ -15,7 +15,7 @@ fn main() {
         }
     }
     let game = game.expect("--game <folder>");
-    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::ATTILA)).expect("mount");
+    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::from_env().clone())).expect("mount");
     let mut n = 0;
     let mut fails = 0;
     let mut entries_total = 0;

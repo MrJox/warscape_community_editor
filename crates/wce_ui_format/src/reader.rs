@@ -12,6 +12,8 @@ pub struct Reader<'a> {
     ver: u32,
     out: String,
     depth: usize,
+    /// Each line ends with the offset after what it shows.
+    trace: bool,
 }
 
 pub struct Converted {
@@ -45,12 +47,23 @@ fn hex_bytes(b: &[u8], sep: &str) -> String {
 }
 
 pub fn convert(data: &[u8]) -> R<Converted> {
-    let mut r = Reader { d: data, ofs: 0, ver: 0, out: String::with_capacity(data.len() * 8), depth: 0 };
+    let mut r = Reader::new(data, false);
     r.autodetect()?;
     Ok(Converted { xml: r.out, version: r.ver })
 }
 
+/// The XML with the offset after each line, as far as the file could be read, and why no further.
+pub fn trace(data: &[u8]) -> (String, R<()>) {
+    let mut r = Reader::new(data, true);
+    let read = r.autodetect();
+    (r.out, read)
+}
+
 impl<'a> Reader<'a> {
+    fn new(d: &'a [u8], trace: bool) -> Self {
+        Reader { d, ofs: 0, ver: 0, out: String::with_capacity(d.len() * 8), depth: 0, trace }
+    }
+
     // ---- output ----
 
     fn out(&mut self, s: &str) {
@@ -58,6 +71,13 @@ impl<'a> Reader<'a> {
             self.out.push_str("  ");
         }
         self.out.push_str(s);
+        if self.trace {
+            let n = self.out.trim_end_matches('\n').len();
+            self.out.truncate(n);
+            self.out.push_str(&format!("<!-- @{} -->\n", self.ofs));
+            return;
+        }
+
         if !s.ends_with('\n') {
             self.out.push('\n');
         }
@@ -394,9 +414,15 @@ impl<'a> Reader<'a> {
                 s.c_unicode(Some("text label?"))?;
                 if v >= 116 {
                     s.c_unicode(Some("localization id"))?;
-                    s.c_bool_false(Some("state stuff 1?"))?;
-                    s.c_bool_false(Some("state stuff 2?"))?;
-                    if v == 121 || v == 122 || v >= 129 {
+                    if v >= 133 {
+                        // One string where older versions have two zero flags: empty in most states (its two length bytes read as
+                        // the flags), a style name in some (3K: `UI_GBL_TMP_Square_Medium_Button_Locked`, `UI_GBL_POPUP_Generic`).
+                        s.c_s(Some("v133 state style?"))?;
+                    } else {
+                        s.c_bool_false(Some("state stuff 1?"))?;
+                        s.c_bool_false(Some("state stuff 2?"))?;
+                    }
+                    if v == 121 || v == 122 || (129..133).contains(&v) {
                         s.c_s(None)?;
                     }
                 } else {
@@ -428,6 +454,10 @@ impl<'a> Reader<'a> {
                 } else {
                     s.c_ix(Some("x ?"))?;
                     s.c_ix(Some("y ?"))?;
+                }
+                if v >= 130 {
+                    s.c_bool(Some("v130 state flag 1?"))?;
+                    s.c_bool(Some("v130 state flag 2?"))?;
                 }
                 s.c_i(None)?;
                 let nbool = if v >= 90 {
@@ -461,15 +491,22 @@ impl<'a> Reader<'a> {
                     s.c_s(Some("event text"))?;
                 }
                 s.c_image_uses()?;
-                s.c_i(None)?;
-                s.c_i(None)?;
-                if v < 74 {
-                    s.c_transitions()?;
-                } else {
+                if v >= 133 {
+                    // Version 133 has no two ints before the mouse states (3K's content pop-ups: a state with one mouse state, type 0,
+                    // its id, 200, 64, no data), then the material.
                     s.c_mouse_states()?;
-                }
-                if v >= 124 {
                     s.c_material()?;
+                } else {
+                    s.c_i(None)?;
+                    s.c_i(None)?;
+                    if v < 74 {
+                        s.c_transitions()?;
+                    } else {
+                        s.c_mouse_states()?;
+                    }
+                    if v >= 124 {
+                        s.c_material()?;
+                    }
                 }
                 Ok(())
             })
@@ -598,6 +635,9 @@ impl<'a> Reader<'a> {
                     }
                     if v >= 125 {
                         s.c_bool(None)?;
+                    }
+                    if v >= 130 {
+                        s.c_bool(Some("image use flag (v130+)?"))?;
                     }
                 } else {
                     if v >= 51 {
@@ -870,6 +910,9 @@ impl<'a> Reader<'a> {
                 s.c_flt(None)?;
                 s.c_flt(None)?;
             }
+            if v >= 133 {
+                s.c_bool(Some("v133 uientry flag?"))?;
+            }
             Ok(())
         })
     }
@@ -992,6 +1035,9 @@ impl<'a> Reader<'a> {
                         if v >= 129 {
                             s.c_data(2, Some("v129 additional data?"), true)?;
                         }
+                        if v >= 133 {
+                            s.c_i(Some("v133 list int?"))?;
+                        }
                     }
                     Ok(())
                 }
@@ -1047,7 +1093,9 @@ impl<'a> Reader<'a> {
                     s.tag("state", &[], |s| {
                         s.c_s(Some("name"))?;
                         s.c_uuid(None)?;
-                        s.c_uuid(None)
+                        // The name and one uuid (3K's version 129 and 133 layouts: `faction_content_pop_up`'s twelve states, the
+                        // content pop-ups'; a second uuid read the next state's name).
+                        Ok(())
                     })
                 })?;
             }
@@ -1089,6 +1137,9 @@ impl<'a> Reader<'a> {
             s.c_unicode(Some("tooltip text?"))?;
             if v >= 128 {
                 s.c_bool(None)?;
+            }
+            if v >= 133 {
+                s.c_bool(Some("v133 subtemplate flag?"))?;
             }
             // The original has no count for these states; it guesses from the next bytes.
             loop {
@@ -1266,17 +1317,28 @@ impl<'a> Reader<'a> {
             s.c_array("images", |s| {
                 s.tag("image", &[], |s| {
                     s.c_s(None)?;
-                    s.c_data(19, None, true)?;
+                    // Zero in Attila (version 119, still checked there); Three Kingdoms (129) keeps a flag, four float margins and two more
+                    // bytes here.
+                    let zero = s.ver < 129;
+                    s.c_data(19, (!zero).then_some("flag, margins"), zero)?;
                     s.c_i(None)?;
-                    s.c_data(6, None, true)?;
+                    s.c_data(6, None, zero)?;
                     let x = s.get_u2()?;
                     s.out(&format!("<i2>{}</i2><!-- x -->", x));
                     let y = s.get_u2()?;
                     s.out(&format!("<i2>{}</i2><!-- y -->", y));
                     s.c_u2(None)?;
                     s.out(&format!("<!-- {}*{} datapoints -->", x, y));
-                    for _ in 0..(x as u32 * y as u32) {
-                        s.c_bgra(None)?;
+                    if s.ver >= 129 {
+                        // Three Kingdoms' go up to atlases of whole panels: a row of BGRA bytes at a time, a tenth of the text of an
+                        // element per channel (which took more memory than a PC has).
+                        for _ in 0..y {
+                            s.c_data(x as usize * 4, None, false)?;
+                        }
+                    } else {
+                        for _ in 0..(x as u32 * y as u32) {
+                            s.c_bgra(None)?;
+                        }
                     }
                     Ok(())
                 })
@@ -1696,7 +1758,7 @@ mod tests {
         let v = b.v;
         b.s("source").s("dest");
         if v >= 129 {
-            b.uuid().u(1).s("name").uuid().uuid();
+            b.uuid().u(1).s("name").uuid();
         }
         b.s("x");
         if v >= 119 {
