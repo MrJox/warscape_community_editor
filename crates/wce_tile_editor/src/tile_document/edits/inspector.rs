@@ -722,6 +722,10 @@ impl TileDocument {
     /// Whether the Inspector shows a property of an element, and edits it (the rules that need its building's category or polygon's shape).
     pub(super) fn prop_access(&self, e: usize, prop: &Prop) -> Access {
         let t = self.tile();
+        if !t.lays_pieces() && (prop.attr.starts_with("road_bridge") || prop.attr.starts_with("road_fence")) {
+            return Access::Hidden;
+        }
+
         let doc = t.tscene().doc();
         let key = doc.get(e, "key").unwrap_or_default();
         let category = if t.tscene().type_of(e) == "BUILDING_INSTANCE" { t.building_category(&key) } else { None };

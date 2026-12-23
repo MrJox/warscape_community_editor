@@ -1393,6 +1393,34 @@ pub fn document_id(e: &Editor) -> Option<DocumentId> {
     e.docs.of_tool(owner).filter(|&id| e.docs.find_as::<TileDocument>(id).is_some())
 }
 
+/// Whether tiles can be made new for the game: another tile, size or variation, the generator's (`GameFeatures::new_tiles`).
+///
+/// # Errors
+///
+/// They can't; the text says why.
+pub(crate) fn can_make_tiles(e: &Editor) -> Result<(), String> {
+    let game = e.game();
+    if game.features.new_tiles {
+        return Ok(());
+    }
+
+    Err(format!("Not for {} yet: only a tile extracted from the game can be exported.", game.display_name))
+}
+
+/// Whether Launch in game can start the game's battles (`GameFeatures::launch`).
+///
+/// # Errors
+///
+/// It can't; the text says why.
+pub(crate) fn can_start_battles(e: &Editor) -> Result<(), String> {
+    let game = e.game();
+    if game.features.launch {
+        return Ok(());
+    }
+
+    Err(format!("Not for {} yet: save the tile to a mod pack and start the battle in the game.", game.display_name))
+}
+
 /// How far the camera stands from a prefab on its stage when it opens (world units).
 const STAGE_ORBIT_M: f32 = 70.0;
 
@@ -4928,7 +4956,10 @@ impl TileTool {
             }
 
             self.draw_road_point_width(d, s, pt, p);
-            self.draw_road_point_fence(d, s, pt, p);
+            if d.tile().lays_pieces() {
+                self.draw_road_point_fence(d, s, pt, p);
+            }
+
             true
         } else if d.tile().is_wall(s) {
             let mut sharp = d.tile().tscene().get(p, "sharp").is_some_and(|v| wce_tile::properties::parse_bool(&v));
@@ -5221,7 +5252,7 @@ impl TileTool {
     fn spline_value_rows(&mut self, d: &mut TileDocument, s: usize, shown: usize, targets: &[usize]) -> bool {
         let points = d.tile().tscene().polygon_points(s);
         let kind = d.tile().tscene().type_of(s).to_owned();
-        if kind == "SplineRiverInstance" {
+        if kind == "SplineRiverInstance" && d.tile().lays_pieces() {
             self.river_point_shore_rows(d, s, shown, targets);
             self.river_point_falls_row(d, s, shown, targets);
         }
@@ -6612,39 +6643,42 @@ impl Tool for TileTool {
             );
         }
 
-        if gui::menu_item(&format!("{}  Resize tile...", icons::SCALE_3D), None, false, document(e).is_some()) {
+        let no_new_tiles = can_make_tiles(e).err();
+        let new_tile = no_new_tiles.is_none() && document(e).is_some();
+        if gui::menu_item(&format!("{}  Resize tile...", icons::SCALE_3D), None, false, new_tile) {
             self.open_resize_tile(e);
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(no_new_tiles.as_deref().unwrap_or(
                 "TEd's Resize Tile: a new size in cells, the old tile centred in it (or at a cell you give), the new area flat or carried out from the edges. Saved and opened again; no undo.",
-            );
+            ));
         }
 
-        if gui::menu_item(&format!("{}  Generate tile...", icons::SPARKLES), None, false, document(e).is_some()) {
+        if gui::menu_item(&format!("{}  Generate tile...", icons::SPARKLES), None, false, new_tile) {
             self.open_generate(e);
         }
 
         if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
+            gui::set_tooltip(no_new_tiles.as_deref().unwrap_or(
                 "A new look for the open tile by a seed (its ground, cliffs, woods and textures, from a profile), with its main settings, \
                  and Save as variation. Shown in the Inspector.",
-            );
+            ));
         }
 
-        if gui::menu_item(&format!("{}  Generate variations...", icons::LAYERS), None, false, !self.batch_running()) {
+        let batch = no_new_tiles.is_none() && !self.batch_running();
+        if gui::menu_item(&format!("{}  Generate variations...", icons::LAYERS), None, false, batch) {
             self.open_batch(e);
         }
 
         if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
+            gui::set_tooltip(no_new_tiles.as_deref().unwrap_or(
                 "New variations of every tile of chosen tile sets, each by a random seed with its tile set's profile, saved as the \
                  tiles' next variations, with a review sheet per tile in the projects' tile_gen_review folder.",
-            );
+            ));
         }
 
-        if gui::menu_item(&format!("{}  Save as variation", icons::SAVE), None, false, document(e).is_some())
+        if gui::menu_item(&format!("{}  Save as variation", icons::SAVE), None, false, new_tile)
             && let Some(id) = document_id(e)
         {
             match self.save_as_variation(e, id) {
@@ -6654,10 +6688,10 @@ impl Tool for TileTool {
         }
 
         if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
+            gui::set_tooltip(no_new_tiles.as_deref().unwrap_or(
                 "Saves the open tile as a new variation of its tile (the next free name: aa, ab, ...) in the projects folder; the editor \
                  goes on with the new one.",
-            );
+            ));
         }
 
         if gui::menu_item(&format!("{}  Import height map...", icons::MOUNTAIN), None, false, document(e).is_some()) {
@@ -6673,6 +6707,7 @@ impl Tool for TileTool {
 
         // Launch in game... (the battle setup dialog) and Launch in game (Quick) (the variation's last setup again; decisions 5, 10).
         let can_launch = self.can_launch(e);
+        let no_launch = can_start_battles(e).err();
         let dialog_key = wce_editor::shortcuts::label("tile.launch_dialog");
         if gui::menu_item(&format!("{}  Launch in game...", icons::SWORDS), dialog_key.as_deref(), false, can_launch)
             && let Err(m) = self.open_launch_dialog(e, None)
@@ -6680,7 +6715,9 @@ impl Tool for TileTool {
             e.status(&format!("launch failed: {m}"), true);
         }
 
-        if gui::is_item_hovered() {
+        if let Some(why) = no_launch.as_ref().filter(|_| gui::is_item_hovered_allow_disabled()) {
+            gui::set_tooltip(why);
+        } else if gui::is_item_hovered() {
             gui::set_tooltip(
                 "Sets up the battle first: the type, the walls, the weather and both sides' armies, kept per variation for the next launch.",
             );
@@ -6706,7 +6743,9 @@ impl Tool for TileTool {
                 self.quick_launch(e, None);
             }
 
-            if gui::is_item_hovered() {
+            if let Some(why) = no_launch.as_ref().filter(|_| gui::is_item_hovered_allow_disabled()) {
+                gui::set_tooltip(why);
+            } else if gui::is_item_hovered() {
                 let tip = self.quick_summary(e, None).map_or_else(|| NO_LAST.to_owned(), |s| format!("Launches the last setup again: {s}"));
                 gui::set_tooltip(&tip);
             }
@@ -6880,12 +6919,17 @@ impl Tool for TileTool {
         use wce_editor::tool::FileMenu;
         match part {
             FileMenu::Open => {
-                if gui::menu_item(&format!("{}  New tile...", icons::FILE_PLUS), None, false, true) {
+                let no_new_tiles = can_make_tiles(e).err();
+                if gui::menu_item(&format!("{}  New tile...", icons::FILE_PLUS), None, false, no_new_tiles.is_none()) {
                     self.open_new_tile_dialog();
                 }
 
-                if gui::is_item_hovered() {
-                    gui::set_tooltip("A new battle tile, flat, as a project in the projects folder (as TEd's New Tile, named at once).");
+                if gui::is_item_hovered_allow_disabled() {
+                    gui::set_tooltip(
+                        no_new_tiles
+                            .as_deref()
+                            .unwrap_or("A new battle tile, flat, as a project in the projects folder (as TEd's New Tile, named at once)."),
+                    );
                 }
 
                 if gui::menu_item(&format!("{}  Open tile...", icons::FOLDER_OPEN), None, false, true) {
@@ -6927,14 +6971,16 @@ impl Tool for TileTool {
             }
 
             FileMenu::Save => {
-                if gui::menu_item(&format!("{}  Save tile as...", icons::FILE), None, false, document(e).is_some()) {
+                let no_new_tiles = can_make_tiles(e).err();
+                let new_tile = no_new_tiles.is_none() && document(e).is_some();
+                if gui::menu_item(&format!("{}  Save tile as...", icons::FILE), None, false, new_tile) {
                     self.open_save_tile_as(e);
                 }
 
-                if gui::is_item_hovered() {
-                    gui::set_tooltip(
+                if gui::is_item_hovered_allow_disabled() {
+                    gui::set_tooltip(no_new_tiles.as_deref().unwrap_or(
                         "TEd's Save Tile As: the tile as another battle tile (tile set, name, variation) in the projects folder, with its own database entry; the document goes on as it.",
-                    );
+                    ));
                 }
             }
 
@@ -7594,8 +7640,11 @@ impl TileTool {
             doc.set_pack_categories(categories);
         }
 
+        doc.set_blend_encoder(wce_tile_io::three_kingdoms::dxt5::dds_dxt5_edited);
         doc.set_projects_root(Some(projects));
         doc.set_colour_kit(self.battle_database_roots(e));
+        let look = TerrainLook { climate: e.game().map.tile_climate.to_owned(), ..Default::default() };
+        doc.tile_mut().set_terrain_look(&mut e.scene, look);
 
         let settings = e.tool_settings::<TileSettings>(SETTINGS_ID);
         doc.tile_mut().display_mut().show_sea = settings.show_sea;

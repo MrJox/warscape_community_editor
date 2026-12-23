@@ -890,6 +890,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             return with_tile(e, |t, _| ok(t.ref_units.summary()));
         }
 
+        if !crate::ref_units::has_units(e) {
+            return fail(crate::ref_units::no_units(e));
+        }
+
         let kind = match a.first().map(String::as_str) {
             Some("human") => wce_tile_editor::tile_document::REF_HUMAN,
             Some("unit") => wce_tile_editor::tile_document::REF_UNIT,

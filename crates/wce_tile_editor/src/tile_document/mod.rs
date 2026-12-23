@@ -407,6 +407,10 @@ impl Default for TileDisplay {
     }
 }
 
+/// Writes edited pixels (B G R A, all of them) into a DXT5 DDS: its bytes, the pixels, their width and height. Returns its new bytes, none
+/// when no pixel changed (`wce_tile_io::three_kingdoms::dxt5::dds_dxt5_edited`).
+pub type BlendEncoder = fn(&[u8], &[u8], usize, usize) -> Option<Vec<u8>>;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BuildingModel {
     /// Paths of the rigid models (intact state of every piece).
@@ -778,6 +782,9 @@ pub struct Tile {
     /// The signature of the roads when last looked at: a line that moved since waits.
     pub(crate) roads_seen: u64,
 
+    /// The signature of the roads that could not be made when last tried.
+    pub(crate) roads_failed: Option<u64>,
+
     /// The texture rules' layer being made off the editor's thread, the signature of what it is made from when last looked at (a change
     /// since waits), and the heights' hash by their version (`texture_rules.rs`).
     pub(crate) texture_rules_job: Option<texture_rules::TextureRulesJob>,
@@ -916,6 +923,12 @@ pub struct Tile {
 
     /// The buildings' categories in the game's packs, for what the kits lack (`TileDocument::set_pack_categories`).
     pub(crate) pack_categories: Option<Arc<HashMap<String, String>>>,
+
+    /// How a Three Kingdoms tile's painted blend maps are written (`TileDocument::set_blend_encoder`).
+    pub(crate) blend_encoder: Option<BlendEncoder>,
+
+    /// Those blend maps' files as the tile was opened with them, by name, from their first save on (`Tile::painted_blend_maps`).
+    pub(crate) opened_blend_maps: BTreeMap<&'static str, Vec<u8>>,
 
     /// The raw_data folders whose tables count after the tile's own kit's: the projects' kit layout, then the Assembly Kits
     /// (`TileDocument::set_building_tables`).
@@ -1236,6 +1249,7 @@ impl TileDocument {
             drag_open: false,
             river_hint_cache: std::cell::RefCell::new(None),
             roads_seen: 0,
+            roads_failed: None,
             texture_rules_job: None,
             texture_rules_basis: None,
             texture_rules_seen: 0,
@@ -1298,6 +1312,8 @@ impl TileDocument {
             terrain_note: String::new(),
             climates: OnceCell::new(),
             pack_categories: None,
+            blend_encoder: None,
+            opened_blend_maps: BTreeMap::new(),
             building_db: OnceCell::new(),
             building_tables: vec![],
             tile_sets: OnceCell::new(),

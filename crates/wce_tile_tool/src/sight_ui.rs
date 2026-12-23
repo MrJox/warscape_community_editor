@@ -133,7 +133,7 @@ impl TileTool {
              Picking one sets the eye to a man on foot or a rider.",
         );
         if self.sight_units.catalog.is_none() {
-            gui::text_disabled("Reading the unit tables...");
+            gui::text_disabled(crate::ref_units::no_units(e));
         } else {
             let mut items = vec![NO_UNIT.to_owned()];
             items.extend(self.sight_units.units.iter().cloned());

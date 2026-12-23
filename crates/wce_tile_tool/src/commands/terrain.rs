@@ -613,6 +613,10 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
             const USAGE: &str = "usage: tile_gen <seed> [profile] | tile_gen reroll <stage> | tile_gen seed <seed> | tile_gen set <stage> \
                                  <key> <value|seed> | tile_gen relief <units|seed> | tile_gen wait | tile_gen remove | tile_gen profiles \
                                  | tile_gen batch <count> <tile set>... | tile_gen batch cancel | tile_gen reject <tile> <variation>...";
+            if let Err(why) = crate::tool::can_make_tiles(e) {
+                return fail(why);
+            }
+
             match (a.first().map(String::as_str), a.get(1).map(String::as_str)) {
                 (Some("batch"), Some("cancel")) => {
                     return with_tile(e, |t, _| if t.cancel_batch() { ok("stopping after the step under way") } else { fail("no batch runs") });

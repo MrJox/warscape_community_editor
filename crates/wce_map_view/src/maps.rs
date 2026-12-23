@@ -91,6 +91,7 @@ impl PacksTree {
         // `_7`: the mesh's overlapping triangles give the lowest, its long ones included (Rauros' west strip and the stair south of it).
         // `_8`: the long ones left out again, the highest where they overlap, the uncovered samples filled from their neighbours (Thrones'
         // Snowdonia sank to its fans).
+        // `_9`: Three Kingdoms' databases with their `vertical_offset`, an entry file for every tile.
         let sources = kits.iter().fold(packs, |h, k| {
             k.to_string_lossy().to_lowercase().bytes().fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01B3))
         });

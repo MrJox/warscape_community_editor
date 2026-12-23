@@ -540,8 +540,9 @@ impl TileTool {
     ///
     /// # Errors
     ///
-    /// No tile or game folder, a campaign tile, the game already running or Steam not running, stray movie-type packs (unless
-    /// `ignore_movie_packs`), a launch pack the editor did not write, a cancelled launch still finishing, or the work or the start fails.
+    /// A game whose battles the editor can't start yet, no tile or game folder, a campaign tile, the game already running or Steam not
+    /// running, stray movie-type packs (unless `ignore_movie_packs`), a launch pack the editor did not write, a cancelled launch still
+    /// finishing, or the work or the start fails.
     pub fn launch_in_game(&mut self, e: &mut Editor, dry_run: bool, ignore_movie_packs: bool, ask: bool) -> Result<String, String> {
         // This launch's alone, whatever happens below (a refused launch leaves nothing for the next one).
         let test = self.launch.test_xml.take();
@@ -553,6 +554,7 @@ impl TileTool {
             return Err("the cancelled launch is still finishing its work: try again in a moment".to_owned());
         }
 
+        crate::tool::can_start_battles(e)?;
         let profile = e.game();
         let game_dir = e.settings_ref().game_dir().ok_or("no game folder (setup <game folder>)")?;
         let data = game_dir.join(profile.data_dir);

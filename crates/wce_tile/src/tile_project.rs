@@ -11,7 +11,7 @@ use wce_formats::tile_entry::TileEntry;
 use wce_formats::tile_index::TileIndex;
 use wce_foundation::wce_prof;
 
-use crate::blend_field::BlendField;
+use crate::blend_field::{BlendField, three_kingdoms_slot};
 use crate::ground_type_field::GroundTypeField;
 use crate::height_field::HeightField;
 use crate::project_files::{TED_FILE, TedReport, WCE_FILE, mark_wce_text, strip_prefab_contents_with};
@@ -973,8 +973,11 @@ impl TileProject {
             wrote |= !part.is_empty();
             msg += &part;
         }
+        // A 3K tile's ground is its two DDS (`three_kingdoms_blend_maps`, written by the editor's save): no blend_map.tif, which stage B
+        // would take for Attila's blend.dds.
         if let Some(blend) = &self.blend
             && !combined
+            && !self.three_kingdoms_ground()
             && (self.blend_dirty || elsewhere)
         {
             let target = out_dir.join("blend_map.tif");
@@ -1090,7 +1093,8 @@ impl TileProject {
         ground_file_name(&self.dir)
     }
 
-    /// The ground type map, read from the variation folder the first time.
+    /// The ground type map, read from the variation folder the first time. A Three Kingdoms tile comes without one: an empty one of its
+    /// blend maps' size.
     ///
     /// # Errors
     ///
@@ -1109,15 +1113,44 @@ impl TileProject {
         if self.ground.is_none() {
             let name = self.ground_file_name();
             let path = self.dir.join(&name);
-            if !path.exists() {
+            let field = if path.exists() {
+                GroundTypeField::read(&path)?
+            } else if self.three_kingdoms_ground() {
+                let (w, h) = self.load_blend().map(|b| (b.width(), b.height()))?;
+                crate::variations::materialize::blank_ground(w, h)?
+            } else {
                 return Err("no ground_type_map.png".to_owned());
-            }
-
-            self.ground = Some(GroundTypeField::read(&path)?);
+            };
+            self.ground = Some(field);
             self.ground_file = name;
         }
 
         Ok(self.ground.as_mut().expect("read above"))
+    }
+
+    /// Whether the tile's ground is Three Kingdoms' (`decompiled_terrain/blend0.dds`, `blend1.dds` with more than four textures; no
+    /// blend_map.tif).
+    pub fn three_kingdoms_ground(&self) -> bool {
+        !self.dir.join("blend_map.tif").exists() && self.dir.join("decompiled_terrain").join("blend0.dds").is_file()
+    }
+
+    /// A 3K tile's two blend maps from its field as it is now, B G R A bytes (texture t from its `three_kingdoms_slot`; blend0's r g b a
+    /// the first four, blend1's the others): what its `blend0.dds` / `blend1.dds` hold. None without a field.
+    pub fn three_kingdoms_blend_maps(&self) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
+        let blend = self.blend.as_ref()?;
+        let (w, h) = (blend.width(), blend.height());
+        let (mut b0, mut b1) = (vec![0u8; (w * h * 4) as usize], vec![0u8; (w * h * 4) as usize]);
+        for y in 0..h {
+            for x in 0..w {
+                let px = blend.pixel(x, y);
+                let v = |t: usize| (px[three_kingdoms_slot(t)] / 257) as u8;
+                let at = ((y * w + x) * 4) as usize;
+                b0[at..at + 4].copy_from_slice(&[v(2), v(1), v(0), v(3)]);
+                b1[at..at + 4].copy_from_slice(&[v(6), v(5), v(4), v(7)]);
+            }
+        }
+
+        Some((w, h, b0, b1))
     }
 
     /// The blend map, read from the variation folder the first time.
@@ -1132,6 +1165,15 @@ impl TileProject {
             let (w, h) = stack.size();
             let mut field = crate::variations::materialize::blank_blend(w, h)?;
             stack.apply_all(&mut field);
+            self.blend = Some(field);
+        }
+
+        // A decompiled Three Kingdoms tile: its ground is `decompiled_terrain/blend0.dds` + `blend1.dds` (the weights of its eight
+        // textures), no blend_map.tif. The brush's field from them: each texture in its `three_kingdoms_slot`.
+        if self.blend.is_none()
+            && !self.dir.join("blend_map.tif").exists()
+            && let Some(field) = three_kingdoms_blend(&self.dir)?
+        {
             self.blend = Some(field);
         }
 
@@ -1850,6 +1892,44 @@ impl FinalHeights {
         let bottom = v(i0, j0 + 1) * (1.0 - tx) + v(i0 + 1, j0 + 1) * tx;
         top * (1.0 - tz) + bottom * tz
     }
+}
+
+/// A decompiled Three Kingdoms tile's ground as a blend field (see [`TileProject::load_blend`]), or `None` when the folder has no
+/// `decompiled_terrain/blend0.dds`. Without a `blend1.dds` (a tile of four textures) the other four weigh nothing.
+///
+/// # Errors
+///
+/// The files do not decode, or their sizes differ.
+pub fn three_kingdoms_blend(dir: &Path) -> Result<Option<BlendField>> {
+    let carried = dir.join("decompiled_terrain");
+    let (p0, p1) = (carried.join("blend0.dds"), carried.join("blend1.dds"));
+    if !p0.is_file() {
+        return Ok(None);
+    }
+
+    let read = |p: &Path| -> Result<wce_formats::dds_decode::Rgba8Image> {
+        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
+        wce_formats::dds_decode::dds_decode_mip(&bytes, 0).map_err(|e| format!("{}: {e}", p.display()))
+    };
+    let b0 = read(&p0)?;
+    let n = (b0.w * b0.h) as usize;
+    let b1 = if p1.is_file() { read(&p1)? } else { wce_formats::dds_decode::Rgba8Image { w: b0.w, h: b0.h, px: vec![0; n * 4] } };
+    if (b0.w, b0.h) != (b1.w, b1.h) {
+        return Err(format!("blend0 is {} x {}, blend1 {} x {}", b0.w, b0.h, b1.w, b1.h));
+    }
+
+    let mut bytes = wce_formats::image_containers::TiffFile::ted_header(b0.w, b0.h);
+    for i in 0..n {
+        let mut w = [0u16; 16];
+        for t in 0..8 {
+            let v = if t < 4 { b0.px[i * 4 + t] } else { b1.px[i * 4 + t - 4] };
+            w[three_kingdoms_slot(t)] = u16::from(v) * 257;
+        }
+        bytes.extend(w.iter().flat_map(|s| s.to_le_bytes()));
+    }
+
+    let tif = wce_formats::image_containers::TiffFile::parse(&bytes).map_err(|e| format!("a 3K blend field: {e}"))?;
+    BlendField::from_tiff(tif).map(Some)
 }
 
 /// The folders a decompiled tile carries its exported tile's files in.

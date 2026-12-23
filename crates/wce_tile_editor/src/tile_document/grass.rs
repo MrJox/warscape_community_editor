@@ -23,6 +23,7 @@ use wce_scene::render_scene::{EntityId, Grass, LayerId, Payload, RenderScene};
 use wce_tile::vegetation::{
     self,
     grass::{GrassParams, generate_grass},
+    list_xz_to_metres,
 };
 
 use super::vegetation::tilt;
@@ -105,13 +106,18 @@ impl Tile {
             };
         };
         match GrassListFile::decode(&mut Cursor::new(bytes), &None) {
-            Ok(f) => Some(
-                f.grass_list()
-                    .grass_list()
-                    .iter()
-                    .map(|v| (v.key().replace('\\', "/").to_lowercase(), v.value().iter().map(|i| (*i.x(), *i.z())).collect()))
-                    .collect(),
-            ),
+            Ok(f) => {
+                // Version 2 is Three Kingdoms': its z is the scene's, Attila's runs from the far edge (as `add_grass` takes them).
+                let tk = *f.grass_list().serialise_version() == 2;
+                let to_m = list_xz_to_metres(tk, self.unit()) as f32;
+                let extent = self.project.extent_z() as f32;
+                let at = |x: f32, z: f32| (x * to_m, if tk { extent - z * to_m } else { z * to_m });
+                let list = f.grass_list().grass_list().iter();
+                Some(
+                    list.map(|v| (v.key().replace('\\', "/").to_lowercase(), v.value().iter().map(|i| at(*i.x(), *i.z())).collect()))
+                        .collect(),
+                )
+            }
             Err(error) => {
                 log::warn(format!("{file}: {error}"));
                 Some(vec![])
@@ -218,6 +224,12 @@ impl Tile {
     /// model. No real climate has `rock/*`, `mud/*` or `sand/*` models (only `default` has), so BOB's patches on rock and mud are not drawn.
     fn grass_model(&self, key: &str) -> Option<String> {
         let files = self.files.as_deref()?;
+        // Three Kingdoms' lists key a model by its path (`terrain/vegetation/battle/grass/tem_grass0_9.rigid_model_v2`).
+        let own = key.replace('\\', "/").to_lowercase();
+        if own.ends_with(".rigid_model_v2") {
+            return files.exists(&own).then_some(own);
+        }
+
         let climate = self.climates().find(&self.look.climate).map_or_else(|| "default".to_owned(), |c| c.name.to_lowercase());
         let path = format!("terrain/vegetation/battle/grass/{climate}/{key}.rigid_model_v2");
         files.exists(&path).then_some(path)

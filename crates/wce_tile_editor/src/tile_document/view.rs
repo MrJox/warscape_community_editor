@@ -528,14 +528,15 @@ impl Tile {
                 return None;
             };
 
-            if let Err(why) = self.project.load_blend() {
+            // Three Kingdoms: blend0 / blend1 and the variation's eight textures, no blend_map.tif (crate::tk_ground).
+            let three_kingdoms = crate::tk_ground::is_three_kingdoms(&self.project.dir);
+            if !three_kingdoms && let Err(why) = self.project.load_blend() {
                 self.terrain_note = format!("plain tiled texture: {why}");
                 return None;
             }
 
             let p = &self.project;
             let h = p.height.as_ref().expect("a height map");
-            let blend = p.blend.as_ref().expect("read above");
             let (x0, z0, x1, z1) = self.blend_area();
             self.material_id = next_id(&MATERIAL_IDS);
             let rq = MaterialRequest {
@@ -551,7 +552,18 @@ impl Tile {
                 id: self.material_id,
             };
 
-            let built = build_terrain_material(&rq, blend, self.climates(), files.as_ref());
+            let built = match p.blend.as_ref() {
+                // read from the files: what is painted and not saved goes over them
+                painted if three_kingdoms => crate::tk_ground::material(&rq, files.as_ref()).map(|(mut m, report)| {
+                    if let Some(b) = painted {
+                        patch_blend_maps(&mut m, b, (0, 0, b.width(), b.height()));
+                    }
+
+                    (m, report)
+                }),
+                Some(blend) => build_terrain_material(&rq, blend, self.climates(), files.as_ref()),
+                None => Err("no blend map".to_owned()),
+            };
             if let Some(b) = self.project.blend.as_mut() {
                 b.take_changed();
             }
@@ -698,6 +710,12 @@ impl Tile {
     /// (docs/re/water.md), so in an Attila battle tile they are kept as TEd stores them and change nothing.
     pub fn river_point_values_drawn(&self) -> bool {
         self.is_rome2() || wce_tile::tile_project::is_campaign_tile(&self.project.dir)
+    }
+
+    /// Whether the editor knows the pieces of the tile's game for what it lays by itself (`GameFeatures::piece_tables`): shores, lakes, a
+    /// road's bridges and fences.
+    pub fn lays_pieces(&self) -> bool {
+        self.files.as_ref().and_then(|f| f.game()).is_none_or(|g| g.features.piece_tables)
     }
 
     /// Whether the tile's game is Rome 2.
@@ -1639,6 +1657,13 @@ impl Tile {
         }
     }
 
+    /// Whether a type's markers are hidden: the type is or, in a Three Kingdoms tile, the polygons are and it is one of theirs (a
+    /// decompiled tile's vegetation exclusions have a marker each at their origin).
+    pub(super) fn markers_hidden(&self, type_name: &str) -> bool {
+        self.display.hidden_types.contains(type_name)
+            || (!self.display.show_polygons && is_polygon_type(type_name) && crate::tk_ground::is_three_kingdoms(&self.project.dir))
+    }
+
     fn rebuild_batch(&mut self, scene: &mut RenderScene, type_: usize) {
         wce_prof!("tile.rebuild_batch");
         if type_ >= self.batch_entity.len() || self.batch_entity[type_] == 0 {
@@ -1650,7 +1675,7 @@ impl Tile {
         let mut o = Overlay { pickable: false, own_buffer: true, ..Default::default() };
         let name = &self.idx.type_names[type_];
         let st = self.idx.style[type_];
-        if !self.display.hidden_types.contains(name) {
+        if !self.markers_hidden(name) {
             let lim = self.lod_distance(name);
             let lim2 = lim * lim;
             let eye = self.lod_eye;
@@ -2286,6 +2311,13 @@ impl Tile {
 
         self.follow_lod_eye(scene);
 
+        // The polygon types' markers (`markers_hidden`).
+        if self.polygons_toggled && crate::tk_ground::is_three_kingdoms(&self.project.dir) {
+            for (dirty, name) in self.dirty_type.iter_mut().zip(&self.idx.type_names) {
+                *dirty |= u8::from(is_polygon_type(name));
+            }
+        }
+
         for t in 0..self.dirty_type.len() {
             if self.dirty_type[t] != 0 {
                 self.rebuild_batch(scene, t);
@@ -2755,6 +2787,11 @@ impl Tile {
     pub fn models(&self) -> &BTreeMap<String, super::BuildingModel> {
         &self.models
     }
+}
+
+/// Whether a type is one of the polygons' (`TileDisplay::show_polygons`).
+fn is_polygon_type(name: &str) -> bool {
+    name.contains("POLYGON") || name.contains("Polygon") || name.contains("Zone") || name == "AISeparatorInstance"
 }
 
 #[cfg(test)]

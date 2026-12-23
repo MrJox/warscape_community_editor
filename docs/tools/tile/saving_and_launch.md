@@ -19,7 +19,8 @@ folder and its entry copied, `tile.wce` written) and the document goes on from t
 project. A project's entry lists every variation, but a variation is in the project only once it was saved: one that is not opens from
 the kit's copy (an extracted tile's is extracted from the packs, the entry keeping the other variations' numbers), and its first save
 brings it in, leaving the project's entry as it is (a save changes only its own variation's `min_height` / `scale` in the entry file).
-Save writes only what changed (the edited spans, the kit-exact PNG encoder for the height map, the river files of rivers that changed);
+Save writes only what changed (the edited spans, the kit-exact PNG encoder for the height map, the river files of rivers that changed; of
+a Three Kingdoms tile's painted ground, `blend0.dds` and `blend1.dds`, the blocks painted: DXT5 loses a little each time it is made);
 `save_to <folder>` writes the tile elsewhere. **File > Export > For Assembly Kit** (`save_for_kit [raw_data]`) writes a tile TEd reads
 into the kit that has the tile's kind: `tile.ted` (`project_files::to_ted`: the polyfills of the editor's features, then what TEd lacks
 dropped, all in the log), every river file, the height map, the other files and the entry; files with other bytes keep a `.bak`,

@@ -431,7 +431,8 @@ impl Tile {
                     max_side: number(e, "road_max_side", 30.0).clamp(1.0, 80.0),
                     channel: (number(e, "road_group", 0.0) as usize).min(3) * 4 + (number(e, "road_variation", 0.0) as usize).min(3),
                     ground,
-                    bridges: doc.get(e, "road_bridges").is_none_or(|v| v != "false"),
+                    // Without the game's pieces for a bridge the road fords.
+                    bridges: self.lays_pieces() && doc.get(e, "road_bridges").is_none_or(|v| v != "false"),
                     clearance: number(e, "road_bridge_clearance", 2.0).max(0.0),
                     feather: number(e, "road_feather", 2.0).max(0.0),
                     seed: number(e, "road_seed", 1.0) as u32,
@@ -575,7 +576,11 @@ impl Tile {
 
         self.roads_seen = all;
         if let Err(why) = self.start_road_terrain(&roads, all) {
-            wce_foundation::log::warn(format!("roads: {why}"));
+            // Said once for the roads as they are, not at every look.
+            if self.roads_failed.replace(all) != Some(all) {
+                wce_foundation::log::warn(format!("roads: {why}"));
+            }
+
             return;
         }
 

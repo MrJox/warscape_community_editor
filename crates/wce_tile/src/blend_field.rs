@@ -560,6 +560,11 @@ pub fn paint_pixel(p: &[u16; 16], channel: usize, a: f64) -> [u16; 16] {
     out
 }
 
+/// The weight of a pixel's 16 that holds texture `t` of a Three Kingdoms tile's eight: group t / 2, variation t % 2.
+pub const fn three_kingdoms_slot(t: usize) -> usize {
+    t / 2 * 4 + t % 2
+}
+
 /// BOB's reduction of a pixel's 16 weights (docs/re/terrain.md): per group, the blend weight (the sum of its four) and the index (the
 /// weighted mean variation / 3), as bytes.
 pub fn reduce_pixel(p: &[u16]) -> ([u8; 4], [u8; 4]) {

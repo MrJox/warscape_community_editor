@@ -67,6 +67,11 @@ impl TileDocument {
         tile.building_db = std::cell::OnceCell::new();
     }
 
+    /// The compressor of a Three Kingdoms tile's painted blend maps; without one such a tile's painting is not saved, which the save says.
+    pub fn set_blend_encoder(&mut self, encoder: super::BlendEncoder) {
+        self.tile_mut().blend_encoder = Some(encoder);
+    }
+
     /// The buildings' categories in the game's packs (`wce_tile_io::attila::game_data::building_categories_in_packs`): the last source
     /// of the table, after the kits.
     pub fn set_pack_categories(&mut self, categories: std::sync::Arc<std::collections::HashMap<String, String>>) {

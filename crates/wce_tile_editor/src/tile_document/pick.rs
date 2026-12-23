@@ -233,7 +233,7 @@ impl Tile {
                 building = Some(t as u16);
             }
 
-            if visible_only && self.display.hidden_types.contains(name) {
+            if visible_only && self.markers_hidden(name) {
                 hidden[t] = true;
             }
 

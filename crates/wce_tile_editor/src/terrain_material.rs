@@ -62,7 +62,7 @@ fn q8(v: f64) -> u8 {
     (v * 255.0 + 0.5).clamp(0.0, 255.0) as u8
 }
 
-fn flat_normal() -> TerrainImage {
+pub(crate) fn flat_normal() -> TerrainImage {
     TerrainImage { w: 1, h: 1, rgba: Some(Arc::new(vec![255, 127, 0, 127])) }
 }
 

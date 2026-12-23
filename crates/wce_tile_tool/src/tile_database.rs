@@ -13,7 +13,7 @@ use wce_formats::tile_entry::TileEntry;
 use wce_tile::tile_sets::{TileSetInfo, add, free_colour, read, settings_file};
 
 use crate::styled;
-use crate::tool::TileTool;
+use crate::tool::{TileTool, can_make_tiles};
 
 /// A tile of the list: where its entry is, its location, whether it is the projects'.
 #[derive(Clone, Debug)]
@@ -92,6 +92,7 @@ impl TileTool {
 
     /// Adds a tile set to the projects' `_settings.xml` (copied from the kit's first when the projects have none).
     pub(crate) fn new_tile_set(&mut self, e: &mut Editor, name: &str, colour: Option<[u8; 3]>) -> Result<String, String> {
+        can_make_tiles(e)?;
         let name = wce_tile::new_tile::check_name(name)?;
         let projects = Self::workspace_dir(e).join("raw_data");
         let ours = settings_file(&projects);
@@ -133,6 +134,7 @@ impl TileTool {
         gui::set_next_window_size(gui::v2(520.0, 560.0), gui::COND_FIRST_USE_EVER);
         let mut open = true;
         if gui::begin("Tile database", Some(&mut open), gui::WINDOW_NO_DOCKING) {
+            let no_new_tiles = can_make_tiles(e).err();
             let (line, tip) = if e.game().features.kit_tiles {
                 (
                     "The battle tile sets of the Assembly Kit and of the projects; a click opens a tile.".to_owned(),
@@ -141,9 +143,13 @@ impl TileTool {
                 )
             } else {
                 (
-                    format!("The battle tile sets of {}'s packs and of the projects; a click opens a tile.", e.game().display_name),
-                    "A tile of the packs is extracted into the projects when opened. A new set goes into the projects' tile database; \
-                     File > Save tile as... puts a tile into a set.",
+                    format!("The battle tile sets in the packs of {} and in the projects; a click opens a tile.", e.game().display_name),
+                    if no_new_tiles.is_some() {
+                        "A tile of the packs is extracted into the projects when opened."
+                    } else {
+                        "A tile of the packs is extracted into the projects when opened. A new set goes into the projects' tile database; \
+                         File > Save tile as... puts a tile into a set."
+                    },
                 )
             };
             gui::text_disabled(&line);
@@ -152,7 +158,9 @@ impl TileTool {
             }
 
             gui::separator();
-            let r = styled::row("New tile set", "A new tile set in the projects' tile database: a name and a colour no other set has.");
+            let new_set = "A new tile set in the projects' tile database: a name and a colour no other set has.";
+            let r = styled::row("New tile set", no_new_tiles.as_deref().unwrap_or(new_set));
+            gui::begin_disabled(no_new_tiles.is_some());
             let add_label = format!("{}  Add##newset", icons::PLUS);
             let tail = gui::frame_height() + gui::button_width(&add_label) + gui::item_spacing().x * 2.0;
             gui::set_next_item_width((r.width - tail).max(60.0));
@@ -180,6 +188,7 @@ impl TileTool {
                 gui::set_tooltip("Adds the set, with that name and colour, to the projects' tile database.");
             }
 
+            gui::end_disabled();
             if add_set {
                 let name = ui.new_name.clone();
                 let colour = ui.new_colour.map(|c| c.map(|v| (v * 255.0).round() as u8));

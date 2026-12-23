@@ -184,6 +184,84 @@ fn paint_after_an_undo_back_to_the_saved_depth_is_saved() {
     assert_ne!(file(), b1, "the second stroke is saved too");
 }
 
+/// `open`'s tile as a decompiled Three Kingdoms one: its ground two 8 x 8 DXT5 maps, all the first texture.
+fn open_with_three_kingdoms_ground() -> (tempfile::TempDir, TileDocument) {
+    let (dir, _) = open();
+    // both of a block's colours `colour` (R5 G6 B5), its alpha 0
+    let dds = |colour: u16| {
+        let mut f = vec![0u8; 128];
+        let numbers = [(0, u32::from_le_bytes(*b"DDS ")), (12, 8), (16, 8), (28, 1), (80, 4), (84, u32::from_le_bytes(*b"DXT5"))];
+        for (at, v) in numbers {
+            f[at..at + 4].copy_from_slice(&u32::to_le_bytes(v));
+        }
+
+        for _ in 0..4 {
+            f.extend([0; 8]);
+            f.extend(colour.to_le_bytes().repeat(2));
+            f.extend([0; 4]);
+        }
+
+        f
+    };
+    let carried = dir.path().join("decompiled_terrain");
+    std::fs::create_dir(&carried).unwrap();
+    std::fs::write(carried.join("blend0.dds"), dds(0xf800)).unwrap();
+    std::fs::write(carried.join("blend1.dds"), dds(0)).unwrap();
+    let doc = checked(TileProject::open(dir.path()).unwrap(), None);
+    (dir, doc)
+}
+
+#[test]
+fn a_painted_three_kingdoms_ground_is_saved_into_the_map_it_changed_or_the_save_says_no() {
+    use wce_editor_core::document::SaveTarget;
+    let (dir, mut d) = open_with_three_kingdoms_ground();
+    let map = |n: usize| std::fs::read(dir.path().join(format!("decompiled_terrain/blend{n}.dds"))).unwrap();
+    let before = [map(0), map(1)];
+    let here = SaveTarget { path: std::path::PathBuf::new() };
+    // channel 5 is texture 6, the second map's green
+    d.paint_whole_tile(BrushKind::Paint(5), &BrushSettings { opacity: 1.0, ..BrushSettings::default() }).unwrap();
+
+    let e = Document::save(&mut d, &here).unwrap_err();
+    assert!(e.contains("no DXT5 compressor"), "{e}");
+    assert_eq!([map(0), map(1)], before);
+    assert!(d.modified(), "still to be saved");
+
+    // one that finds nothing changed where the map is all zero (the first here, painted over)
+    d.set_blend_encoder(|file, bgra, w, h| {
+        assert_eq!((file.len(), bgra.len()), (128 + 64, w * h * 4));
+        bgra.contains(&255).then(|| bgra.to_vec())
+    });
+    Document::save(&mut d, &here).unwrap();
+    let said = &d.tile().last_message;
+    assert!(said.contains("blend1.dds saved") && !said.contains("blend0.dds"), "{said}");
+    assert_eq!(map(0), before[0]);
+    assert_eq!(map(1), [0, 255, 0, 0].repeat(64));
+    assert!(!dir.path().join("blend_map.tif").exists());
+
+    // undone: compared with the file it was opened with, not with the painted one, and that file again
+    d.history_mut().undo();
+    d.set_blend_encoder(|file, _, _, _| {
+        assert_eq!(file.len(), 128 + 64);
+        None
+    });
+    Document::save(&mut d, &here).unwrap();
+    assert_eq!([map(0), map(1)], before);
+}
+
+#[test]
+fn a_road_is_made_in_a_three_kingdoms_tile_which_has_no_ground_type_map() {
+    let (dir, mut d) = open_with_three_kingdoms_ground();
+    let line = [10.0, 30.0, 50.0].map(|x| Float3::new(x, 0.0, 30.0));
+    let road = d.add_polygon(None, wce_tile::new_instances::ROAD_SPLINE, "", &line).unwrap();
+    d.tile_mut().finish_road_jobs();
+    let p = d.project();
+    let ground = p.ground.as_ref().unwrap();
+    assert_eq!((ground.width(), ground.height()), (8, 8), "the blend maps' size");
+    let layers = p.layers.as_ref().unwrap();
+    assert!(layers.height.as_ref().unwrap().layers.iter().any(|l| l.owner.starts_with("road:")), "the road {road} is graded");
+    assert!(!dir.path().join("ground_type_map.png").exists(), "none is written before a save");
+}
+
 /// An inspector that records the rows and applies one scripted edit.
 #[derive(Default)]
 struct Rows {
@@ -4297,6 +4375,60 @@ fn a_drawn_river_has_reeds_and_stones_along_its_shore() {
     d.set_attribute(r, "wce_shores", "0");
     d.finish_shores();
     assert_eq!(d.tile().shore_counts(), (0, 0), "off");
+}
+
+/// The files of a game whose pieces for what the editor lays by itself are not known (`GameFeatures::piece_tables`).
+struct NoPieces;
+
+impl wce_vfs::files::Files for NoPieces {
+    fn read(&self, _: &str) -> Result<Vec<u8>, String> {
+        Err("no such file".to_owned())
+    }
+
+    fn exists(&self, _: &str) -> bool {
+        false
+    }
+
+    fn list(&self, _: &str, _: &str) -> Vec<String> {
+        vec![]
+    }
+
+    fn game(&self) -> Option<&wce_foundation::game::GameProfile> {
+        Some(&wce_foundation::game::GameProfile::THREE_KINGDOMS)
+    }
+}
+
+/// A river drawn in such a game has no shore, also where its attribute says so (a tile of another game's), and its export adds nothing of
+/// another game's; a lake can't be made.
+#[test]
+fn no_pieces_of_another_game_are_laid_in_one_whose_own_are_not_known() {
+    let with_river = |files: Option<std::sync::Arc<dyn wce_vfs::files::Files>>| {
+        let (dir, _) = open();
+        let mut d = checked(TileProject::open(dir.path()).unwrap(), files);
+        let graph = d.tile().tscene().scene_graph().unwrap();
+        let line = [(20.0, 60.0), (100.0, 60.0)].map(|(x, z)| Float3::new(x, d.tile().terrain_height(x, z), z));
+        let river = d.create("SplineRiverInstance", graph, &Create::Line(line.to_vec()), "").unwrap();
+        d.tile_mut().finish_road_jobs();
+        d.finish_shores();
+        (dir, d, river)
+    };
+    let (_dir, d, _) = with_river(None);
+    assert_ne!(d.tile().shore_counts(), (0, 0), "a game whose pieces are known");
+
+    let (_dir, mut d, river) = with_river(Some(std::sync::Arc::new(NoPieces)));
+    assert_eq!(d.tile().tscene().get(river, "wce_shores").as_deref(), Some("0"));
+    d.set_attribute(river, "wce_shores", "1");
+    d.finish_shores();
+    assert_eq!(d.tile().shore_counts(), (0, 0));
+
+    let exported = wce_tile::ted_scene::TedScene::parse_any(d.text_for_export(false).unwrap()).unwrap();
+    for kind in ["BUILDING_INSTANCE", "VEGETATION_INSTANCE", "ProjectedDecalInstance", "SIMPLE_MESH_INSTANCE", "VFXInstance"] {
+        assert_eq!(exported.find_all(kind).len(), d.tile().tscene().find_all(kind).len(), "{kind}");
+    }
+
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let outline = [(20.0, 20.0), (60.0, 20.0), (60.0, 50.0)].map(|(x, z)| Float3::new(x, 0.0, z));
+    assert!(d.create_lake(graph, &outline, None).is_err());
 }
 
 /// Each water's shore is made from its own inputs (docs/plans/shore_biomes.md, step 4): a river drawn elsewhere, and an edit of it,

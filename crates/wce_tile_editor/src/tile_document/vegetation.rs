@@ -33,7 +33,7 @@ use wce_scene::render_scene::{EntityId, LayerId, MeshInstance, Payload, RenderSc
 use wce_foundation::math::Double3;
 use wce_tile::ted_scene::TedScene;
 use wce_tile::tile_project::TileProject;
-use wce_tile::vegetation::{self, GeneratedTrees, GenerationParams};
+use wce_tile::vegetation::{self, GeneratedTrees, GenerationParams, list_xz_to_metres};
 use wce_tile::world_transform::world_transform;
 
 use super::{TERRAIN, Tile, TileDocument};
@@ -301,7 +301,7 @@ impl Tile {
                 .map_err(|error| format!("{name}{OLD_TREE_LIST_EXTENSION}: {error}"))
         } else {
             TreeListFile::decode(&mut Cursor::new(bytes), &None)
-                .map(|file| list_trees(&file))
+                .map(|file| list_trees(&file, self.unit(), self.project.extent_z()))
                 .map_err(|error| format!("{name}{TREE_LIST_EXTENSION}: {error}"))
         };
 
@@ -862,7 +862,7 @@ pub fn convert_whole_tile_exclusion(project: &mut TileProject) -> Result<Option<
         let name = entry.file_name().to_string_lossy().to_lowercase();
         let Ok(bytes) = std::fs::read(entry.path()) else { continue };
         let trees = if name.ends_with(TREE_LIST_EXTENSION) {
-            TreeListFile::decode(&mut Cursor::new(bytes), &None).map(|f| list_trees(&f)).ok()
+            TreeListFile::decode(&mut Cursor::new(bytes), &None).map(|f| list_trees(&f, unit, ez)).ok()
         } else if name.ends_with(OLD_TREE_LIST_EXTENSION) {
             OldList::parse(OldListKind::Tree, &bytes).map(|l| old_list_trees(&l)).ok()
         } else {
@@ -960,9 +960,12 @@ pub(crate) fn tilt(dx: f32, dz: f32) -> Float4x4 {
     t
 }
 
-/// The trees of a decoded list with the game's yaws.
-fn list_trees(file: &TreeListFile) -> Vec<ListTree> {
+/// The trees of a decoded list with the game's yaws, in metres (`unit` scene units each), z from the far edge of a tile `extent_z` metres
+/// long as Attila's lists have it (Three Kingdoms' z is the scene's).
+fn list_trees(file: &TreeListFile, unit: f64, extent_z: f64) -> Vec<ListTree> {
     let mut trees = Vec::new();
+    let tk = *file.tree_list().three_kingdoms();
+    let (to_m, extent) = (list_xz_to_metres(tk, unit) as f32, extent_z as f32);
     for vector in file.tree_list().tree_list() {
         let model = vector.key().replace('\\', "/").to_lowercase();
         let mut rand = SEED;
@@ -970,9 +973,9 @@ fn list_trees(file: &TreeListFile) -> Vec<ListTree> {
             rand = rand.wrapping_mul(0x343fd).wrapping_add(0x269ec3);
             trees.push(ListTree {
                 model: model.clone(),
-                x: *item.x(),
+                x: *item.x() * to_m,
                 y: *item.y(),
-                z: *item.z(),
+                z: if tk { extent - *item.z() * to_m } else { *item.z() * to_m },
                 scale: *item.scale(),
                 freeform: *item.flags() != 0,
                 yaw: (rand >> 16) as f32 * YAW_STEP,

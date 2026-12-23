@@ -1,7 +1,7 @@
 # Three Kingdoms support
 
 **Status** (2026-12-31): development builds list the game; its packs, loose folders and preferences are read. The tools that don't read
-its files yet are hidden, and the others (UI, Audio, VFX) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
+its files yet are hidden, and the others (Tile, UI, Audio, VFX) are `Unfinished` (`GameProfile::THREE_KINGDOMS`, `tools`), so releases and
 nightlies don't offer the game until one is `Finished` (docs/editor.md). The table below has the state of each. Next: a pull request per
 area.
 
@@ -26,7 +26,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 | Unit tool | hidden until units can be drawn; reads the animations ([anim_three_kingdoms.md](../formats/anim_three_kingdoms.md)) |
 | Terrain and Prefab tools | hidden |
 | VFX tool | all 665 effects open, are edited (curves with their interpolations) and saved; the particles are not drawn, the handles and tooltips know Attila's names |
-| Tile tool | hidden |
+| Tile tool | Opens existing battle tiles from the packs. Edits and exports heights, ground paint, rivers, buildings, props, decals and the tile entry. New tiles, variations, the generator, launching and automatic placement are unavailable. Edits to trees, prefabs, gameplay objects and campaign rivers are omitted. |
 | UI tool | opens, draws and edits the 611 `.twui.xml` layouts ([twui_xml.md](../formats/twui_xml.md)) and the 7 binary ones ([ui_three_kingdoms.md](../formats/ui_three_kingdoms.md)); not yet for `.twui.xml`: the export of one layout, UI XML and UI Fields |
 | Weather tool | hidden |
 | Audio tool | shown: all 86 banks (version 129) and the music read and edited, in the game's language or another it has; every sound played and exported; what uses an event. Not yet: animation sounds, voice actors, new events in `event_data.dat` (the game does not play them) |

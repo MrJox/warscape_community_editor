@@ -163,8 +163,9 @@ impl TileTool {
     ///
     /// # Errors
     ///
-    /// The values are out of the dialog's limits, the tile exists, or it can't be written or opened.
+    /// The game takes no new tiles yet, the values are out of the dialog's limits, the tile exists, or it can't be written or opened.
     pub fn create_tile(&mut self, e: &mut Editor, t: &NewTile) -> Result<String, String> {
+        crate::tool::can_make_tiles(e)?;
         let projects = Self::workspace_dir(e).join("raw_data");
         let kits = self.battle_database_roots(e);
         let dir = new_tile::create(t, &projects, &kits)?;
