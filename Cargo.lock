@@ -2024,6 +2024,7 @@ dependencies = [
  "memchr",
  "rayon",
  "rpfm_lib",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
