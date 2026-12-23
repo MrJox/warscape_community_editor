@@ -64,6 +64,7 @@ mod terrain_custom;
 mod terrain_rome2;
 mod tile_params;
 mod water;
+pub mod xml_material;
 
 pub(crate) use draws::SceneDraws;
 pub(crate) use post::{DepthRange, ToneMap};
@@ -1148,6 +1149,9 @@ pub struct Renderer {
 
     /// The scene's climate, lower case (`rome_med`).
     pub(crate) climate: String,
+
+    /// Three Kingdoms' textures that its materials name by a key (`xml_material`).
+    pub(crate) asset_textures: xml_material::AssetTextures,
     pub(crate) draw_lists: SceneDraws,
     pub(crate) skinned: skinned::SkinnedDraws,
     pub(crate) ropes: ropes::RopeDraws,
@@ -1417,6 +1421,7 @@ impl Renderer {
             baked: shadow_baked::BakedShadow::default(),
             dof: dof::DofTargets::default(),
             climate: String::new(),
+            asset_textures: Default::default(),
             draw_lists: SceneDraws::default(),
             skinned: skinned::SkinnedDraws::default(),
             ropes: ropes::RopeDraws::default(),
