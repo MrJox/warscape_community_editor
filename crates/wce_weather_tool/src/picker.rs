@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationQuery};
+use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationFlags, VariationQuery};
 use rpfm_lib::files::{Decodeable, Encodeable};
 use wce_editor::editor::Editor;
 use wce_editor::file_dialogs::{answer, ask_file};
@@ -40,7 +40,7 @@ const UNDO_STEPS: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub filename: String,
-    pub flags: u32,
+    pub flags: VariationFlags,
     pub allowed_values: u32,
 }
 

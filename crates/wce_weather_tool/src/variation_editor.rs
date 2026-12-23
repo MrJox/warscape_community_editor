@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use rpfm_lib::files::asset_variation_db::{AssetVariationDb, Variation, VariationQuery};
+use rpfm_lib::files::asset_variation_db::{AssetVariationDb, Variation, VariationFlags, VariationQuery};
 use wce_editor::{gui, icons, styled, theme};
 use wce_vfs::{Vfs, normalize};
 use wce_weather::variation_rules::{self, DEFAULT_MAP, GameFacts, Role, Severity};
@@ -80,7 +80,7 @@ impl VariationEditState {
 }
 
 /// A variation of a file with these flags.
-pub fn variation(filename: &str, flags: u32) -> Variation {
+pub fn variation(filename: &str, flags: VariationFlags) -> Variation {
     let mut v = Variation::default();
     v.set_filename(filename.to_owned());
     v.set_flags(flags);
@@ -88,7 +88,7 @@ pub fn variation(filename: &str, flags: u32) -> Variation {
 }
 
 /// "any" or "category: a, b; category: c" for the categories a variation restricts.
-fn summary(db: &AssetVariationDb, flags: u32) -> String {
+fn summary(db: &AssetVariationDb, flags: VariationFlags) -> String {
     let mut s = String::new();
     for (cat, allowed) in db.allowed_values(flags) {
         if db.category(cat).is_some_and(|m| allowed.len() == m.values().len()) {
