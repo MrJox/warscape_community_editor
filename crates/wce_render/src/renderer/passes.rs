@@ -515,6 +515,7 @@ impl Renderer {
                     let (env, sky) = (r.env_srv(), r.sky_srv());
                     bind_srv(&r.ctx, &ps, "s_environment", env.as_ref());
                     bind_srv(&r.ctx, &ps, "s_sky", sky.as_ref());
+                    r.bind_tk_sh(&ps);
                     r.upload();
                     ps_samplers(&r.ctx, &ps, &r.states.s_wrap_aniso);
                     bind_sampler(&r.ctx, &ps, "s_environment", r.states.s_wrap_linear.as_ref());
@@ -599,9 +600,9 @@ impl Renderer {
         }
 
         // Three Kingdoms' directional light (docs/re/three_kingdoms_renderer.md, "Lighting") reads a screen-space shadow mask
-        // (`t_shadow`, shadow_3k.rs; white without it), its own SSAO, the cloud shadow and the fog of war as textures, and environment
-        // probes. Not drawn yet: no occlusion, no fog of war (white), no spherical harmonics (on in the game; the ambient cube
-        // lights here). The cloud shadow is the environment's texture (its constants: environment_apply), white without one.
+        // (`t_shadow`, shadow_3k.rs; white without it), its own SSAO, the cloud shadow and the fog of war as textures, environment
+        // probes, and spherical harmonics for the ambient light. Not drawn yet: no occlusion, no fog of war (white).
+        // The cloud shadow is the environment's texture (its constants: environment_apply), white without one.
         if self.game == super::game::RenderGame::ThreeKingdoms {
             let white = self.res.white_srv.clone();
             for name in ["t_ssao", "t_fog_of_war_mask"] {
@@ -619,6 +620,7 @@ impl Renderer {
             let environment = self.set_environment_3k();
             bind_srv(&self.ctx, &ps, "t_environment_array", environment.as_ref());
             bind_sampler(&self.ctx, &ps, "s_environment_array", self.states.s_clamp_linear.as_ref());
+            self.bind_tk_sh(&ps);
             self.cbs.set_f("lighting_VS_PS", "g_time_of_day_unary", &[0.5]);
             self.cbs.set_f("shared_fog_of_war_PS", "g_fog_of_war_blend", &[0.0, 0.0]);
         }
@@ -1388,28 +1390,49 @@ impl Renderer {
     }
 }
 
+/// The noise textures 3K's fog and sky read (`t_volume_noise`: 128^3 R8; `t_2d_noise`: 512^2 BC1): the game binds these files' bytes
+/// exactly (a RenderDoc capture).
+const TK_VOLUME_NOISE: &str = "commontextures/noise3d.dds";
+const TK_2D_NOISE: &str = "commontextures/noise_perlin_octave.dds";
+
 impl Renderer {
-    /// Three Kingdoms' battle fog, as the game draws it (a RenderDoc capture): `battlefog ps40_main_extinction`
-    /// multiplies the light buffer (Zero / SrcColor), then `ps40_main_inscattering` adds the fog's light (One / One), over the
-    /// geometry. Both read the scene depth and the `fog` / `fog_legacy` constants (`apply_environment`). The noise textures
-    /// are not bound (ASSUMPTION: read as 0; the game's `t_volume_noise` / `t_2d_noise` are not traced). The shadowed in-scattering
-    /// variant is the game's; this one has no shadows (the fog's light is not shadowed).
+    /// The fog's and the sky's noise textures (None while loading).
+    pub(crate) fn tk_fog_noise(&self) -> (Option<ID3D11ShaderResourceView>, Option<ID3D11ShaderResourceView>) {
+        let srv = |p: &str| self.textures.get(p, false).and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
+        (srv(TK_VOLUME_NOISE), srv(TK_2D_NOISE))
+    }
+
+    /// Three Kingdoms' battle fog, as the game draws it (a RenderDoc capture): `battlefog ps40_main_extinction_lq` multiplies the
+    /// light buffer (Zero / SrcColor), then `ps40_main_inscattering` (the `enable_shadows` one while there are cascades) adds the fog's
+    /// light (One / One), over the geometry. Both read the scene depth and the `fog` / `fog_legacy` constants (`apply_environment`). The
+    /// in-scattering scales its density by the 3D noise's mean along the ray (`tk_fog_noise`): without it the fog near by has no light. It
+    /// reads the cascades by `ld` (`t_dynamic_shadows`: `tk_shadow_slices`).
     fn pass_fog_3k(&mut self) {
         if !self.settings.fog || self.tk_fog.is_none() {
             return;
         }
 
-        let (Some(ext), Some(ins)) = (
-            self.shader("dx11_battlefog.hlsl_sm_5_0__ps_ps40_main_extinction"),
-            self.shader("dx11_battlefog.hlsl_sm_5_0__ps_ps40_main_inscattering"),
-        ) else {
-            return;
+        // The cascades (`shadowmap_PS`, as the mask pass sets it; no static shadows).
+        let cascades = self.tk_shadow_slices();
+        let inscattering = if cascades.is_some() {
+            "dx11_battlefog.hlsl_enable_shadows_sm_5_0__ps_ps40_main_inscattering"
+        } else {
+            "dx11_battlefog.hlsl_sm_5_0__ps_ps40_main_inscattering"
         };
+        let ext = self.shader("dx11_battlefog.hlsl_sm_5_0__ps_ps40_main_extinction_lq");
+        let (Some(ext), Some(ins)) = (ext, self.shader(inscattering)) else { return };
 
+        let (volume, flat) = self.tk_fog_noise();
         for (ps, blend) in [(&ext, self.states.bs_multiply.clone()), (&ins, self.states.bs_add_one.clone())] {
             self.ctx.set_render_targets(&[], None);
             self.bind(ps);
             bind_srv(&self.ctx, ps, "gbuffer_channel_4_texture", self.gbuffer.depth_srv().as_ref());
+            bind_srv(&self.ctx, ps, "t_volume_noise", volume.as_ref());
+            bind_srv(&self.ctx, ps, "t_2d_noise", flat.as_ref());
+            bind_srv(&self.ctx, ps, "t_dynamic_shadows", cascades.as_ref());
+            bind_srv(&self.ctx, ps, "t_static_shadows", cascades.as_ref());
+            // The in-scattering's ambient light (the directional light has set its constants).
+            self.bind_tk_sh(ps);
             ps_samplers(&self.ctx, ps, &self.states.s_wrap_linear);
             // Over geometry only (stencil 1): the sky keeps the sky.
             self.ctx.set_render_targets(&[self.gbuffer.scene_hdr_rtv()], self.gbuffer.scene_dsv_read_depth().as_ref());
@@ -1420,7 +1443,7 @@ impl Renderer {
         }
 
         self.ctx.set_blend_state(self.states.bs_opaque.as_ref());
-        null_ps_srvs(&self.ctx, 8);
+        null_ps_srvs(&self.ctx, 16);
     }
 }
 
