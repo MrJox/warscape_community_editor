@@ -5,7 +5,8 @@ Read and written by `wce_audio_format::bank` (chunks) and `wce_audio_format::hir
 (134, all version 112) and Rome 2 (159: 117 v112, 42 v88) is written back byte for byte, and every v112 object of every kind parses
 and writes back byte for byte. Checked 2026-12-06: Thrones of Britannia's 36 banks (version 126), every object of every kind typed
 and written back byte for byte. Layouts learnt from pywarscape-sound's models (MIT) and wwiser's parser (bnnm/wwiser, version
-branches read for 112 and 125/126), checked against the corpus; the code is new. `hirc::Layout` names the two layouts.
+branches read for 112 and 125/126), checked against the corpus; the code is new. `hirc::Layout` names the layouts.
+Three Kingdoms' version 129: [wwise_bank_three_kingdoms.md](wwise_bank_three_kingdoms.md).
 
 ## Where banks are
 

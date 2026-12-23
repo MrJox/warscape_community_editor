@@ -27,7 +27,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 | Tile tool | hidden |
 | UI tool | opens, draws and edits the 7 binary layouts ([ui_three_kingdoms.md](../formats/ui_three_kingdoms.md)), not yet the 611 `.twui.xml` |
 | Weather tool | hidden |
-| Audio tool | hidden |
+| Audio tool | hidden; the sound banks and `event_data.dat` are read and written ([wwise_bank_three_kingdoms.md](../formats/wwise_bank_three_kingdoms.md)) |
 | Cinematic tool | hidden |
 
 ## What differs from Attila

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use wce_audio_format::amb::Ambience;
-use wce_audio_format::bank::{Bank, kind_name};
+use wce_audio_format::bank::{Bank, kind_name_in};
 use wce_audio_format::event_data::EventData;
 use wce_audio_format::triggers::Triggers;
 use wce_audio_format::wem::Wem;
@@ -68,6 +68,7 @@ fn main() {
             match Bank::read(&bytes) {
                 Ok(bank) if bank.write() == bytes => {
                     let version = bank.header().map_or(0, |h| h.version);
+                    let layout = hirc::Layout::of(version);
                     *versions.entry(version).or_insert(0usize) += 1;
                     for o in bank.objects() {
                         *kinds.entry(o.kind).or_default() += 1;
@@ -84,7 +85,7 @@ fn main() {
                             {
                                 typed_failed.push(format!(
                                     "{pack}: {path}: {} {}: its tree is not rebuilt as it was",
-                                    kind_name(o.kind),
+                                    kind_name_in(layout, o.kind),
                                     o.id
                                 ));
                             }
@@ -98,11 +99,15 @@ fn main() {
                                 Ok(object) if object.write() == o.body => tally.0 += 1,
                                 Ok(_) => {
                                     tally.1 += 1;
-                                    typed_failed.push(format!("{pack}: {path}: {} {}: written bytes differ", kind_name(o.kind), o.id));
+                                    typed_failed.push(format!(
+                                        "{pack}: {path}: {} {}: written bytes differ",
+                                        kind_name_in(layout, o.kind),
+                                        o.id
+                                    ));
                                 }
                                 Err(e) => {
                                     tally.1 += 1;
-                                    typed_failed.push(format!("{pack}: {path}: {} {}: {e}", kind_name(o.kind), o.id));
+                                    typed_failed.push(format!("{pack}: {path}: {} {}: {e}", kind_name_in(layout, o.kind), o.id));
                                 }
                             }
                         }
@@ -195,9 +200,11 @@ fn main() {
 
     println!("bank versions: {versions:?}");
     println!("chunks: {chunk_tags:?}");
+    // The kinds by the game's numbering (Three Kingdoms' differ from Attila's after 15): the banks' commonest version.
+    let main_version = versions.iter().max_by_key(|(_, n)| **n).map_or(0, |(v, _)| *v);
     for (kind, n) in &kinds {
         let typed = typed.get(kind).map_or("raw".to_owned(), |(ok, failed)| format!("typed: {ok} ok, {failed} failed"));
-        println!("  HIRC {kind:>2} {:<28} {n:>7}  {typed}", kind_name(*kind));
+        println!("  HIRC {kind:>2} {:<28} {n:>7}  {typed}", kind_name_in(hirc::Layout::of(main_version), *kind));
     }
     for f in typed_failed.iter().take(20) {
         println!("  {f}");
