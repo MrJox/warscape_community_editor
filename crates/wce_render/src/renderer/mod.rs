@@ -428,6 +428,35 @@ impl Renderer {
 }
 pub(crate) const READBACK_RING: usize = 4;
 
+/// The view's corners in the frame of `vp` (the shaders' frame, game units), `g_frustum_points`: the near plane's bottom left, bottom
+/// right, top right and top left, then the far plane's.
+fn frustum_points(vp: &Float4x4) -> [f32; 32] {
+    let inv = inverse(vp);
+    let mut out = [0.0; 32];
+    for (i, z) in [0.0f32, 1.0].into_iter().enumerate() {
+        for (j, (x, y)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].into_iter().enumerate() {
+            let p = inv.transform_point(Float3::new(x, y, z));
+            out[(i * 4 + j) * 4..][..3].copy_from_slice(&[p.x, p.y, p.z]);
+        }
+    }
+
+    out
+}
+
+/// Three Kingdoms' orthographic view (`vp`: the shaders' view-projection). Its terrain shaders have a branch for one: `ps_depth` then
+/// writes the world's y instead of the distance along the pixel's ray, and `ps40_blend8_battle` takes the pixel's x and z from the
+/// frustum's points 0, 1 and 3 (their disassembly).
+fn set_tk_orthographic(cbs: &mut ConstantBuffers, vp: &Float4x4) {
+    // The last row of an orthographic projection is (0, 0, 0, 1).
+    let ortho = vp.m[3][..3].iter().all(|v| *v == 0.0);
+    if ortho {
+        cbs.set_f("camera_VS_PS", "g_frustum_points", &frustum_points(vp));
+    }
+
+    // After the points: the flag is the last one's w.
+    cbs.set_f("camera_VS_PS", "g_orthographic", &[if ortho { 1.0 } else { 0.0 }]);
+}
+
 /// Compiles a helper shader.
 pub(crate) fn compile(source: &str, name: &str, entry: &str, target: &str) -> Result<Vec<u8>, RenderError> {
     wce_d3d11::safe::compile(source, name, entry, target).map_err(|message| RenderError(format!("{name} shader: {message}")))
@@ -1827,6 +1856,10 @@ impl Renderer {
         cbs.set_m("camera_VS_PS", "inv_view", inverse(view_m).data());
         cbs.set_m("camera_VS_PS", "inv_projection", inverse(proj).data());
         cbs.set_m("camera_VS_PS", "inv_view_projection", inverse(&vp).data());
+        if self.game == game::RenderGame::ThreeKingdoms {
+            set_tk_orthographic(cbs, &vp);
+        }
+
         cbs.set_f("camera_VS_PS", "time_in_sec", &[time_s]);
         cbs.set_f("camera_VS_PS", "g_inverse_focal_length", &[1.0 / proj.m[0][0], 1.0 / proj.m[1][1]]);
         // The game's (RenderDoc, the campaign's capture A: (1, 500, 1 / 499, 1 / 499) and 1.4): near and far in game units from the
@@ -1910,6 +1943,9 @@ impl Renderer {
         cbs.set_m("camera_VS_PS", "view_projection", vp.data());
         cbs.set_m("camera_VS_PS", "inv_view", inverse(&view).data());
         cbs.set_m("camera_VS_PS", "inv_view_projection", inverse(&vp).data());
+        if self.game == game::RenderGame::ThreeKingdoms {
+            set_tk_orthographic(cbs, &vp);
+        }
 
         // The cascades read world positions in the same frame.
         let mut splits = self.camera.shadow_splits;
@@ -2682,6 +2718,8 @@ impl<A, B, C> IntoIterIf for (Option<A>, Option<B>, Option<C>) {
 
 #[cfg(test)]
 mod tests {
+    use wce_foundation::math::{Float3, look_at_lh, ortho_lh};
+
     use super::*;
 
     #[test]
@@ -2695,5 +2733,18 @@ mod tests {
         let hdr: Vec<u8> = [0x3C00u16, 0x3800, 0x0001, 0].iter().flat_map(|h| h.to_le_bytes()).collect();
         assert_eq!(texel_text("hdr", &hdr), format!("1 0.5 {} 0", 2f32.powi(-24)));
         assert_eq!(texel_text("g1", &[0, 51, 255, 128]), "0.0000 0.2000 1.0000 0.5020");
+    }
+
+    /// A top-down orthographic view (+z up): the corners 3K's blend reads (0, 1, 3) span the view's ground, x right, z up.
+    #[test]
+    fn frustum_points_of_a_top_down_view() {
+        let view = look_at_lh(Float3::new(10.0, 100.0, 20.0), Float3::new(10.0, 0.0, 20.0), Float3::new(0.0, 0.0, 1.0));
+        let p = frustum_points(&(ortho_lh(200.0, 100.0, 1.0, 1000.0) * view));
+        let at = |i: usize| [p[i * 4], p[i * 4 + 1], p[i * 4 + 2]];
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
+        assert!(near(at(0), [-90.0, 99.0, -30.0]), "{:?}", at(0));
+        assert!(near(at(1), [110.0, 99.0, -30.0]), "{:?}", at(1));
+        assert!(near(at(3), [-90.0, 99.0, 70.0]), "{:?}", at(3));
+        assert!(near(at(4), [-90.0, -900.0, -30.0]), "{:?}", at(4));
     }
 }
