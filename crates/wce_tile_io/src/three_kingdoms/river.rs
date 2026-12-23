@@ -10,7 +10,10 @@
 //!
 //! Gate: `tk_battle_terrain_parity` (the corpus's river tiles).
 
-use crate::attila::river::f16;
+use crate::attila::river::{DEFAULT_FOAM, RiverRow, RiverSegment, f16};
+
+/// Bytes a vertex of a river model.
+const VERTEX: usize = 48;
 
 /// A point of a river spline, in the river entity's frame.
 #[derive(Clone, Debug, PartialEq)]
@@ -110,33 +113,38 @@ impl Spline {
         self.total += length;
     }
 
-    /// The segment and local u of a spline parameter (BOB's linear search).
-    fn locate(&self, t: f32) -> (usize, f32) {
+    /// The two searches in BOB round the length fractions differently. Keep each operation in its original order.
+    fn interval(&self, t: f32, fraction: impl Fn(f32) -> f32) -> (usize, f32) {
+        if self.total == 0.0 {
+            return (0, 0.0);
+        }
+
         let mut acc = 0f32;
-        let mut i = self.segments.len() - 1;
+        let mut i = 0;
         for (k, &l) in self.lengths.iter().enumerate() {
+            // Two rows can share a centre and differ in width. Their interval has no length, even at an end.
+            // The sum can fall just short of 1, so keep the last nonempty interval as the fallback.
+            if l == 0.0 {
+                continue;
+            }
+
+            i = k;
             let ok = acc <= t;
-            acc += 1.0 / self.total * l;
+            acc += fraction(l);
             if ok && t <= acc {
-                i = k;
                 break;
             }
         }
         (i, (self.total * t - self.starts[i]) / self.lengths[i])
     }
 
+    fn locate(&self, t: f32) -> (usize, f32) {
+        self.interval(t, |l| 1.0 / self.total * l)
+    }
+
     fn at(&self, t: f32) -> [f32; 3] {
-        let mut acc = 0f32;
-        let mut i = self.segments.len() - 1;
-        for (k, &l) in self.lengths.iter().enumerate() {
-            let ok = acc <= t;
-            acc += l / self.total;
-            if ok && t <= acc {
-                i = k;
-                break;
-            }
-        }
-        eval(&self.segments[i], (self.total * t - self.starts[i]) / self.lengths[i])
+        let (i, u) = self.interval(t, |l| l / self.total);
+        eval(&self.segments[i], u)
     }
 
     /// `optimise_spline(density 20, tolerance 0.02)` with the extras k / 8 and BOB's in-place unique.
@@ -370,10 +378,13 @@ pub fn build_raw(river: &RiverSpline, bounds: (f32, f32, f32, f32)) -> RawMesh {
             (nx, ny, nz) = (ax * r, ay * r, az * r);
         }
         let [mut tx, mut ty, mut tz] = tan[v];
-        let rt = 1.0 / (ty * ty + tx * tx + tz * tz).sqrt();
-        ty *= rt;
-        tz *= rt;
-        tx *= rt;
+        let length = (ty * ty + tx * tx + tz * tz).sqrt();
+        if length > 0.0 {
+            let rt = 1.0 / length;
+            ty *= rt;
+            tz *= rt;
+            tx *= rt;
+        }
         o[16..20].copy_from_slice(&[encode_normal(nz), encode_normal(ny), encode_normal(nx), 0xff]);
         o[20..24].copy_from_slice(&[encode_unit(tz), encode_unit(ty), encode_unit(tx), 0xff]);
         let (bx, by, bz) = (ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx);
@@ -442,9 +453,9 @@ pub fn to_part(mesh: &RawMesh, unit_scale: f32, shared: Option<([f32; 3], [f32; 
         let t = f32::from(b) * (1.0 / 255.0);
         encode_unit(t + t - 1.0)
     };
-    let mut vertices = vec![0u8; order.len() * 48];
+    let mut vertices = vec![0u8; order.len() * VERTEX];
     for (v, &src) in order.iter().enumerate() {
-        let o = &mut vertices[v * 48..v * 48 + 48];
+        let o = &mut vertices[v * VERTEX..][..VERTEX];
         let r = &mesh.vertices[src * 32..src * 32 + 32];
         for k in 0..3 {
             let p = if k == 1 || unit_scale == 1.0 { pos[v][k] } else { pos[v][k] / unit_scale };
@@ -497,7 +508,7 @@ pub fn model_bytes(parts: &[RiverPart]) -> Vec<u8> {
         s[..2].copy_from_slice(&68u16.to_le_bytes());
         put(s, 4, *size as u32);
         put(s, 8, vertex_offset as u32);
-        put(s, 0xC, (p.vertices.len() / 48) as u32);
+        put(s, 0xC, (p.vertices.len() / VERTEX) as u32);
         put(s, 0x10, index_offset as u32);
         put(s, 0x14, p.indices.len() as u32);
         let b = [p.bounds.0[0], p.bounds.0[1], p.bounds.0[2], p.bounds.1[0], p.bounds.1[1], p.bounds.1[2]];
@@ -551,6 +562,19 @@ pub fn wsmodel_xml(geometry: &str, materials: &[String]) -> String {
     s + "</model>"
 }
 
+/// The materials of a `.wsmodel` ([`wsmodel_xml`]) by part; a part can be without one (`""`).
+pub fn wsmodel_materials(xml: &str) -> Vec<String> {
+    let material = |m: &str| {
+        let (attributes, rest) = m.split_once('>').unwrap_or((m, ""));
+        let name = if attributes.ends_with('/') { "" } else { rest.split('<').next().unwrap_or_default() };
+        name.trim().to_owned()
+    };
+    xml.split("<material ").skip(1).map(material).collect()
+}
+
+/// The material a tile's rivers have in the kit's projects (`river_material`).
+pub const DEFAULT_MATERIAL: &str = "materials/campaign_water_plane_default.xml.material";
+
 /// A battle tile's river files (`river_mesh.wsmodel(.rigid_model_v2)` and the same as `outfield_river_mesh`): every river a part,
 /// sharing the union of their bounds; world uv over the tile (`cells` · 256). `geometry_dir` is the tile's folder in the packs.
 pub fn battle_river_files(
@@ -584,34 +608,71 @@ pub fn battle_river_files(
     out
 }
 
+/// A river (a part) of a river model as the file holds it.
+struct ModelPart<'a> {
+    vertices: &'a [u8],
+    /// Bytes a vertex: [`VERTEX`], 32 in an older model.
+    stride: usize,
+    indices: Vec<u32>,
+    pivot: [f32; 3],
+}
+
+impl ModelPart<'_> {
+    /// A vertex' position in the files' frame.
+    fn position(&self, vertex: &[u8]) -> [f32; 3] {
+        std::array::from_fn(|k| f32_at(vertex, k * 4).unwrap_or(0.0) + self.pivot[k])
+    }
+}
+
+fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+    b.get(at..)?.first_chunk().map(|b| u32::from_le_bytes(*b))
+}
+
+fn f32_at(b: &[u8], at: usize) -> Option<f32> {
+    u32_at(b, at).map(f32::from_bits)
+}
+
+/// The parts of a river model ([`model_bytes`]): none for a tile without a river, `None` when the file is no such model.
+fn model_parts(model: &[u8]) -> Option<Vec<ModelPart<'_>>> {
+    if !model.starts_with(b"RMV2") || u32_at(model, 8)? > 1 {
+        return None;
+    }
+
+    if u32_at(model, 8)? == 0 {
+        return Some(vec![]);
+    }
+
+    let mut rest = model.get(u32_at(model, 0x98)? as usize..)?;
+    let mut parts = vec![];
+    for _ in 0..u32_at(model, 0x8C)? {
+        let [size, from, count, to, triangles] = [4, 8, 0xC, 0x10, 0x14].map(|at| u32_at(rest, at).map(|v| v as usize));
+        let (part, next) = rest.split_at_checked(size?)?;
+        let (vertices, count) = (part.get(from?..to?)?, count?);
+        let indices: Vec<u32> =
+            part.get(to?..)?.as_chunks::<2>().0.iter().take(triangles?).map(|b| u16::from_le_bytes(*b).into()).collect();
+        let stride = vertices.len() / count.max(1);
+        if (count > 0 && stride < 12) || indices.iter().any(|&i| i as usize >= count) {
+            return None;
+        }
+
+        // the pivot, in the material behind the 0x50 bytes of the part's header
+        let [x, y, z] = [0x274, 0x278, 0x27C].map(|at| f32_at(part, at));
+        parts.push(ModelPart { vertices, stride: stride.max(1), indices, pivot: [x?, y?, z?] });
+        rest = next;
+    }
+
+    Some(parts)
+}
+
 /// `hf_water_map.compressed_map`: a field of -1000 with the river model (+ pivot, model units = pixels) rasterised in, normalised to
 /// its range. None without a river (BOB writes no water map).
 pub fn hf_water_map(river_model: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
     const NO_WATER: f32 = -1000.0;
-    let u32_at = |o: usize| u32::from_le_bytes(river_model[o..o + 4].try_into().unwrap()) as usize;
-    let f32_at = |o: usize| f32::from_le_bytes(river_model[o..o + 4].try_into().unwrap());
-    if river_model.len() <= 140 || u32_at(8) == 0 {
-        return None;
-    }
+    let parts = model_parts(river_model).filter(|parts| !parts.is_empty())?;
     let mut field = vec![NO_WATER; w * h];
-    let mut start = u32_at(0x98);
-    for _ in 0..u32_at(0x8C) {
-        let size = u32_at(start + 4);
-        let (vo, vn, io, ino) = (u32_at(start + 8), u32_at(start + 0xC), u32_at(start + 0x10), u32_at(start + 0x14));
-        let m = start + 0x50;
-        let pivot = [f32_at(m + 0x224), f32_at(m + 0x228), f32_at(m + 0x22C)];
-        let stride = (io - vo) / vn.max(1);
-        let v: Vec<[f32; 3]> = (0..vn)
-            .map(|i| {
-                let o = start + vo + i * stride;
-                [f32_at(o) + pivot[0], f32_at(o + 4) + pivot[1], f32_at(o + 8) + pivot[2]]
-            })
-            .collect();
-        let idx: Vec<u32> = (0..ino)
-            .map(|i| u32::from(u16::from_le_bytes([river_model[start + io + i * 2], river_model[start + io + i * 2 + 1]])))
-            .collect();
-        super::terrain::rasterise(&mut field, w, h, &v, idx.as_chunks::<3>().0, 1.0);
-        start += size;
+    for part in parts {
+        let v: Vec<[f32; 3]> = part.vertices.chunks_exact(part.stride).map(|vertex| part.position(vertex)).collect();
+        super::terrain::rasterise(&mut field, w, h, &v, part.indices.as_chunks::<3>().0, 1.0);
     }
     let (lo, hi) = field.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
     let mut px = vec![0u16; w * h];
@@ -622,4 +683,172 @@ pub fn hf_water_map(river_model: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
         }
     }
     Some(wce_formats::compressed_map::CompressedMap::from_pixels(w as u32, h as u32, (16, 16), [0.0, lo, 0.0, 0.0, hi, 0.0], &px).write())
+}
+
+/// Whether a tile's `hf_water_map.compressed_map` holds more water than its river model's: a sample of water with none of the rivers' in
+/// or next to it (`resource_han_tools_a`'s ponds; the wells and fields of tiles without a river).
+pub fn holds_other_water(water_map: &[u8], river_model: &[u8]) -> bool {
+    use wce_formats::compressed_map::CompressedMap;
+    let Ok(map) = CompressedMap::parse(water_map) else { return false };
+    let (w, h) = (map.width as usize, map.height as usize);
+    let Ok(all) = map.pixels() else { return false };
+    let rivers = hf_water_map(river_model, w, h).and_then(|m| CompressedMap::parse(&m).ok()?.pixels().ok()).unwrap_or(vec![0; w * h]);
+    let near = |v: usize, n: usize| v.saturating_sub(1)..=(v + 1).min(n - 1);
+    all.iter().enumerate().any(|(i, &v)| v > 0 && !near(i / w, h).any(|y| near(i % w, w).any(|x| rivers[y * w + x] > 0)))
+}
+
+/// How far a curve fitted to a river model's rows may pass from them (the files' units): BOB rounds the positions to half floats.
+pub const FIT_TOLERANCE: f32 = 0.25;
+
+/// A battle tile's rivers read back from its river model (`river_mesh.wsmodel.rigid_model_v2`, [`model_bytes`]), per part (a river)
+/// its rows of five vertices across in order along, in the files' frame (the model's positions plus the part's pivot: x and z the
+/// river's over `unit_scale`, as [`to_part`] wrote them; the rows of the tile's height map): the centre vertex, the width from the
+/// rows' offsets across (exact where the snap pass moved a vertex), `along` the row's share of the river's length. Rows missing a
+/// vertex (their triangles dropped) are left out; flow, alpha and foam are not in the model (TEd's defaults). `None` when one of the
+/// rivers does not read: an older vertex (one test tile) has no distance along.
+pub fn model_rows(model: &[u8], unit_scale: f32) -> Option<Vec<Vec<RiverRow>>> {
+    model_parts(model)?.iter().map(|part| part_rows(part, unit_scale)).collect()
+}
+
+fn part_rows(part: &ModelPart, unit_scale: f32) -> Option<Vec<RiverRow>> {
+    if part.stride != VERTEX {
+        return None;
+    }
+
+    // per distance along (x 0.1, the river's units): the vertices' positions and offsets across (x 0.1)
+    let mut by_along: std::collections::BTreeMap<u32, Vec<([f32; 3], f32)>> = std::collections::BTreeMap::new();
+    let mut total = 0f32;
+    for vertex in part.vertices.chunks_exact(VERTEX) {
+        let (position, across, along) = (part.position(vertex), f32_at(vertex, 16)?, f32_at(vertex, 20)?);
+        if !position.iter().chain([&across, &along]).all(|v| v.is_finite()) {
+            return None;
+        }
+
+        total = total.max(along);
+        by_along.entry(along.to_bits()).or_default().push((position, across));
+    }
+
+    let mut rows: Vec<RiverRow> = by_along
+        .into_iter()
+        .filter_map(|(along, mut row)| {
+            row.sort_by(|a, b| a.1.total_cmp(&b.1));
+            row.dedup_by(|a, b| a.1 == b.1);
+            (row.len() == 5).then(|| RiverRow {
+                centre: row[2].0,
+                along: if total > 0.0 { f32::from_bits(along) / total } else { 0.0 },
+                width: (row[4].1 - row[0].1) * 10.0 / unit_scale,
+                flow: 1.0,
+                alpha: 1.0,
+                foam: DEFAULT_FOAM,
+                marked: false,
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| a.along.total_cmp(&b.along));
+    (rows.len() >= 2).then_some(rows)
+}
+
+/// The project's rivers (its `river_spline<n>.xml`: per `SPLINE` the Bézier points `POINT0` .. `POINT3` in the files' frame,
+/// `attila::river::river_splines`) as the river entities BOB builds from (the river's frame: x, z and the width times `unit_scale`; the
+/// heights as they are).
+pub fn splines_of(rivers: &[Vec<RiverSegment>], unit_scale: f32) -> Vec<RiverSpline> {
+    let scene = |p: [f32; 3]| [f64::from(p[0] * unit_scale), f64::from(p[1]), f64::from(p[2] * unit_scale)];
+    let less = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    rivers
+        .iter()
+        .filter(|segments| !segments.is_empty())
+        .map(|segments| {
+            let mut points = vec![];
+            for k in 0..=segments.len() {
+                let (position, tangent_out, width) = match segments.get(k) {
+                    Some(s) => (scene(s.points[0]), less(scene(s.points[1]), scene(s.points[0])), s.width[0]),
+                    None => (scene(segments[k - 1].points[3]), [0.0; 3], segments[k - 1].width[1]),
+                };
+                let tangent_in = if k == 0 { [0.0; 3] } else { less(scene(segments[k - 1].points[2]), scene(segments[k - 1].points[3])) };
+                points.push(RiverPoint { position, tangent_in, tangent_out, width: f64::from(width * unit_scale) });
+            }
+
+            RiverSpline { position: [0.0; 3], yaw_degrees: 0.0, reverse: false, material: String::new(), points }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn river_sampling_skips_repeated_endpoints() {
+        // At the start the first interval already ends at zero. At the other end the three nonzero fractions
+        // add to just under one in both of BOB's searches. The widths change at the repeated points.
+        let points = [(0.0, 9.0), (0.0, 10.0), (2.0, 10.0), (34.0, 10.0), (83.0, 10.0), (83.0, 11.0)].map(|(x, width)| RiverPoint {
+            position: [x, -2.0, 32.0],
+            tangent_in: [0.0; 3],
+            tangent_out: [0.0; 3],
+            width,
+        });
+        let river = RiverSpline { position: [0.0; 3], yaw_degrees: 0.0, reverse: false, material: String::new(), points: points.to_vec() };
+        let spline = Spline::of(&river);
+        assert_eq!(spline.locate(0.0), (1, 0.0));
+        assert_eq!(spline.locate(1.0), (3, 1.0));
+        assert_eq!(spline.at(0.0), [0.0, -2.0, 32.0]);
+        assert_eq!(spline.at(1.0), [83.0, -2.0, 32.0]);
+        let files = battle_river_files(&[river], (1, 1), "m", "d");
+        let model = &files.iter().find(|(n, _)| n == "river_mesh.wsmodel.rigid_model_v2").unwrap().1;
+        let rows = model_rows(model, 2.0).expect("the rebuilt river is readable");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].iter().all(|r| (r.width - 5.0).abs() < 0.01));
+    }
+
+    /// A curving river of width 52 across a 2 x 2 tile, through BOB's model and back: the rows' centres and widths, then the fitted
+    /// splines' curve within a unit of the original's at the original's samples.
+    #[test]
+    fn river_model_rows_fit_back_to_the_spline() {
+        let point = |x: f64, z: f64, t: [f64; 3]| RiverPoint {
+            position: [x, -2.5, z],
+            tangent_in: [-t[0], 0.0, -t[2]],
+            tangent_out: t,
+            width: 52.0,
+        };
+        let river = RiverSpline {
+            position: [0.0; 3],
+            yaw_degrees: 0.0,
+            reverse: false,
+            material: String::new(),
+            points: vec![
+                point(0.0, 384.0, [60.0, 0.0, 0.0]),
+                point(256.0, 300.0, [80.0, 0.0, -20.0]),
+                point(512.0, 384.0, [60.0, 0.0, 0.0]),
+            ],
+        };
+        let files = battle_river_files(std::slice::from_ref(&river), (2, 2), "m", "d");
+        let model = &files.iter().find(|(n, _)| n == "river_mesh.wsmodel.rigid_model_v2").unwrap().1;
+        let rows = model_rows(model, 2.0).expect("reads");
+        assert_eq!(rows.len(), 1);
+        assert!(rows[0].len() >= 10, "{} rows", rows[0].len());
+        for r in &rows[0] {
+            assert!((r.width - 26.0).abs() < 0.05, "width {}", r.width);
+        }
+
+        let segments = crate::attila::river::fit_splines_within(&rows[0], FIT_TOLERANCE);
+        let back = splines_of(&[segments], 2.0);
+        assert_eq!(back.len(), 1);
+        assert!((back[0].points[0].width - 52.0).abs() < 0.1);
+        let (a, b) = (Spline::of(&river), Spline::of(&back[0]));
+        // Distances to the fitted curve: its nearest of 2000 samples (the parameters drift along). The rows (BOB's samples, river units)
+        // within the fit's tolerance and the half-floats' step; the original curve between them within 4 units, 8 % of the width: BOB keeps
+        // few rows on a gentle bend (13 over 512 units here) and the fit places a row by its share of the length, so between rows the
+        // curve is only near the original (3.35 units at worst here, whatever the tolerance; the rows' across direction, unused, could
+        // pin the tangents).
+        let fitted: Vec<[f32; 3]> = (0..=2000).map(|k| b.at(k as f32 / 2000.0)).collect();
+        let off = |p: [f32; 3]| fitted.iter().map(|q| (p[0] - q[0]).hypot(p[2] - q[2])).fold(f32::MAX, f32::min);
+        for r in &rows[0] {
+            let p = [r.centre[0] * 2.0, r.centre[1], r.centre[2] * 2.0];
+            assert!(off(p) < 0.8, "row {p:?} is {} from the fitted curve", off(p));
+        }
+        for k in 0..=40 {
+            let p = a.at(k as f32 / 40.0);
+            assert!(off(p) < 4.0, "sample {k}: {p:?} is {} from the fitted curve", off(p));
+        }
+    }
 }

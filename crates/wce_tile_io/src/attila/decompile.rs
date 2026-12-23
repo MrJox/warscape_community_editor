@@ -2458,18 +2458,32 @@ fn fallback_database(databases: &[TileDatabase], binary: &Tile, location: &str, 
 /// tile), its heights the file's (the factor 1 TEd's older rivers have, which the editor's save keeps: the editor draws a river at its
 /// points' heights).
 fn river_nodes(mesh: &[u8], extent_z: f64, unit: f64) -> (Vec<Node>, Vec<wce_tile_model::RiverSplines>) {
-    use super::river::{fit_splines, read_river_block, river_rows};
+    use super::river::{FIT_TOLERANCE, read_river_block, river_rows};
     let Some(block) = read_river_block(mesh) else { return (vec![], vec![]) };
+    river_nodes_of(&river_rows(&block), Some(extent_z), unit, FIT_TOLERANCE)
+}
+
+/// [`river_nodes`] from the rivers' rows, fitted within `tolerance`; their z counts from the tile's edge at `far`, or is the scene's.
+fn river_nodes_of(
+    rivers: &[Vec<super::river::RiverRow>],
+    far: Option<f64>,
+    unit: f64,
+    tolerance: f32,
+) -> (Vec<Node>, Vec<wce_tile_model::RiverSplines>) {
+    use super::river::fit_splines_within;
     let g = |v: f64| crate::xml::values::Num::G.quantise(v);
     let (mut instances, mut files) = (vec![], vec![]);
-    for (n, rows) in river_rows(&block).iter().enumerate() {
-        let segments = fit_splines(rows);
+    for (n, rows) in rivers.iter().enumerate() {
+        let segments = fit_splines_within(rows, tolerance);
         if segments.is_empty() {
             continue;
         }
 
         // The points: each segment's start, then the last one's end; per point its controls, values and the alpha there.
-        let file = |p: [f32; 3]| [f64::from(p[0]), f64::from(p[1]), extent_z - f64::from(p[2])];
+        let file = |p: [f32; 3]| {
+            let [x, y, z] = p.map(f64::from);
+            [x, y, far.map_or(z, |far| far - z)]
+        };
         let scene = |p: [f32; 3]| {
             let f = file(p);
             [unit * f[0], f[1], unit * f[2]]
@@ -3004,22 +3018,33 @@ pub fn decompile(binary: &Tile, folder: &str, ctx: &Context) -> Result<(Tile, Lo
     {
         use super::stage_b::{CARRIED_DIR, fingerprints, group_of};
         let (files, _) = super::TileBinary.write(binary).map_err(|e| e.to_string())?;
-        // The rivers the meshes hold, as splines to edit (the fingerprints include them: the meshes are written back while unchanged).
-        if let Some(mesh) = files.folder.get("mesh.rigid_model_v2").and_then(|b| b.bytes().ok()) {
-            let (rivers, splines) = river_nodes(&mesh, extent.1, unit);
-            if !rivers.is_empty() {
-                let mut l = layer("Decompiled rivers", "LayerExportType_Normal");
-                l.wrapped_mut("children").extend(rivers);
-                if let Some(p) = out.scene.as_mut() {
-                    graph(p).wrapped_mut("children").push(l);
-                }
-
-                losses.note(format!(
-                    "rivers: {} fitted to the water baked into the terrain mesh as splines (the packs have none)",
-                    splines.len()
-                ));
-                out.rivers = splines;
+        // The rivers as splines to edit (the fingerprints include them: the files are written back while unchanged): the terrain mesh's
+        // block, or a Three Kingdoms battle tile's river model, whose z is the scene's (a campaign tile's: the model is drawn, `baked_river`;
+        // its splines and their export are not known).
+        let place = format!("/{folder}");
+        let place = std::path::Path::new(&place);
+        let unit = wce_tile::tile_project::height_unit(place);
+        let bytes = |name: &str| files.folder.get(name).and_then(|b| b.bytes().ok());
+        let baked = bytes("mesh.rigid_model_v2").map(|mesh| (river_nodes(&mesh, extent.1, unit), "the water baked into the terrain mesh"));
+        let modelled = || {
+            use crate::three_kingdoms::river::{FIT_TOLERANCE, model_rows};
+            let model = bytes("river_mesh.wsmodel.rigid_model_v2").filter(|_| !wce_tile::tile_project::is_campaign_tile(place))?;
+            Some((
+                river_nodes_of(&model_rows(&model, unit as f32)?, None, unit, FIT_TOLERANCE),
+                "the river model (its widths; it has no flow, fade or foam)",
+            ))
+        };
+        if let Some(((rivers, splines), from)) = baked.filter(|((rivers, _), _)| !rivers.is_empty()).or_else(modelled)
+            && !rivers.is_empty()
+        {
+            let mut l = layer("Decompiled rivers", "LayerExportType_Normal");
+            l.wrapped_mut("children").extend(rivers);
+            if let Some(p) = out.scene.as_mut() {
+                graph(p).wrapped_mut("children").push(l);
             }
+
+            losses.note(format!("rivers: {} fitted to {from} as splines (the packs have none)", splines.len()));
+            out.rivers = splines;
         }
 
         let mut any = false;

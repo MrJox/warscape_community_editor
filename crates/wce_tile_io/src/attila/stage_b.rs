@@ -33,6 +33,18 @@ pub const CARRIED_DIR: &str = "decompiled_terrain";
 /// The fingerprint of the terrain's inputs but the rivers ([`fingerprints`]).
 const GROUND: &str = "ground";
 
+/// The fingerprint of the project's rivers alone (Three Kingdoms makes their files on their own: `three_kingdoms_rivers`).
+const RIVERS: &str = "rivers";
+
+/// Three Kingdoms' river files: the models BOB writes and the water map rasterised from them (none without a river).
+const RIVER_FILES: [&str; 5] = [
+    "river_mesh.wsmodel",
+    "river_mesh.wsmodel.rigid_model_v2",
+    "outfield_river_mesh.wsmodel",
+    "outfield_river_mesh.wsmodel.rigid_model_v2",
+    "hf_water_map.compressed_map",
+];
+
 /// The meshes, whose river block a river edit replaces.
 const MESHES: [&str; 2] = ["mesh.rigid_model_v2", "outfield_mesh.rigid_model_v2"];
 
@@ -137,7 +149,13 @@ pub fn fingerprints(raw: &Tile) -> std::collections::BTreeMap<&'static str, u64>
     let mut water = base;
     water.u32(rivers.0 as u32).u32((rivers.0 >> 32) as u32);
     instances(&mut water, super::compile::water_planes(raw));
-    std::collections::BTreeMap::from([("textures", textures.0), ("terrain", terrain.0), ("water", water.0), (GROUND, ground.0)])
+    std::collections::BTreeMap::from([
+        ("textures", textures.0),
+        ("terrain", terrain.0),
+        ("water", water.0),
+        (GROUND, ground.0),
+        (RIVERS, rivers.0),
+    ])
 }
 
 /// Whether a decompiled project's group is as it was decompiled (its stored fingerprint is the project's).
@@ -174,7 +192,10 @@ pub fn stage_b_files(raw: &Tile, ctx: &StageB, conventions: &TileConventions) ->
         if stored.is_empty() {
             return Err("a Three Kingdoms tile's terrain is made from an exported tile's only".into());
         }
-        return three_kingdoms_files(raw, &carried, &keep);
+
+        // the rivers edited since the decompile (not known of a project decompiled without its rivers: it stores no fingerprint of them)
+        let rivers_changed = stored.get(RIVERS).is_some_and(|v| current.get(RIVERS) != Some(v));
+        return three_kingdoms_files(raw, &carried, keep(Group::Terrain), rivers_changed);
     }
 
     let ground_kept = stored.get(GROUND).is_some_and(|v| current.get(GROUND) == Some(v));
@@ -185,7 +206,7 @@ pub fn stage_b_files(raw: &Tile, ctx: &StageB, conventions: &TileConventions) ->
         // The tile's cells along z: the grid's (h - 1) / density of `terrain_files`.
         let cells_y =
             raw.entry.as_ref().and_then(|e| e.root.get("height")).and_then(wce_tile_model::Value::as_int).unwrap_or(0).max(0) as usize;
-        super::river::tessellate_marked(&super::river::river_splines(raw, cells_y), river, &super::river::editor_rivers(raw))
+        super::river::tessellate_marked(&super::river::river_splines(raw, Some(cells_y)), river, &super::river::editor_rivers(raw))
     });
     for (name, blob) in &carried {
         let Some(g) = group_of(name) else { continue };
@@ -235,11 +256,13 @@ pub fn stage_b_files(raw: &Tile, ctx: &StageB, conventions: &TileConventions) ->
 }
 
 /// Stage B's files of a Three Kingdoms project: the decompiled tile's, but for its heights' where they changed
-/// ([`three_kingdoms_terrain`]). The edits that are not in the export are noted.
+/// ([`three_kingdoms_terrain`]; not looked for with `keep_terrain`) and its rivers' where `rivers_changed` ([`three_kingdoms_rivers`]).
+/// The edits that are not in the export are noted.
 fn three_kingdoms_files(
     raw: &Tile,
     carried: &[(&str, &wce_tile_model::Blob)],
-    keep: &dyn Fn(Group) -> bool,
+    keep_terrain: bool,
+    rivers_changed: bool,
 ) -> Result<(Files, CompileNotes), String> {
     let mut out: Files = vec![];
     for (name, blob) in carried.iter().filter(|(n, _)| group_of(n).is_some()) {
@@ -247,7 +270,7 @@ fn three_kingdoms_files(
     }
 
     let mut notes = CompileNotes::default();
-    if !keep(Group::Terrain) {
+    if !keep_terrain {
         match three_kingdoms_terrain(raw, carried) {
             Ok((made, more)) => {
                 // none for heights as they were (a building moved)
@@ -269,13 +292,100 @@ fn three_kingdoms_files(
         }
     }
 
-    for (group, what) in [(Group::Water, "rivers and the water"), (Group::Textures, "ground types")] {
-        if !keep(group) {
-            notes.notes.push(format!("Three Kingdoms: the {what} exported as decompiled, edits of them are NOT in the export"));
+    if rivers_changed {
+        match three_kingdoms_rivers(raw, carried) {
+            Ok((made, note)) => {
+                out.retain(|(name, _)| !RIVER_FILES.iter().any(|m| m.eq_ignore_ascii_case(name)));
+                out.extend(made);
+                notes.notes.push(format!("Three Kingdoms: the river models made from the project's rivers; {note}"));
+            }
+
+            Err(e) => {
+                notes.notes.push(format!("Three Kingdoms: the rivers exported as decompiled, edits of them are NOT in the export ({e})"));
+            }
         }
     }
 
+    if raw.map(MapKind::GroundType, 0).is_some_and(|m| types_painted(&m.raster)) {
+        notes.notes.push("Three Kingdoms: the ground types exported as decompiled, the painted ones are NOT in the export".to_owned());
+    }
+
     Ok((out, notes))
+}
+
+/// Whether a ground type map (RGB or RGBA) has a pixel that is not black: a painted ground type.
+fn types_painted(map: &wce_tile_model::Raster) -> bool {
+    matches!(&map.samples, wce_tile_model::Samples::U8(px) if px.chunks_exact(map.channels.max(3) as usize).any(|p| p[..3] != [0; 3]))
+}
+
+/// Three Kingdoms' river files ([`RIVER_FILES`]) made from the project's rivers, the decompile's (fitted to the carried model) or edited
+/// since, and what became of the water map. The models are BOB's (`three_kingdoms::river::battle_river_files`), every river a part with
+/// its material of the carried model; `hf_water_map.compressed_map` is the model rasterised, none without a river. A water map that
+/// holds other water than the carried rivers' stays as it is.
+///
+/// # Errors
+///
+/// A campaign tile (its river model's scale is unknown), a missing or unreadable river model, a rebuilt model that loses
+/// rivers, or no tile size in the entry.
+fn three_kingdoms_rivers(raw: &Tile, carried: &[(&str, &wce_tile_model::Blob)]) -> Result<(Files, &'static str), String> {
+    use crate::three_kingdoms::river as tk;
+    use wce_formats::compressed_map::CompressedMap;
+    const UNIT_SCALE: f32 = 2.0;
+    const WATER_MAP: &str = "hf_water_map.compressed_map";
+    const MODEL: &str = "river_mesh.wsmodel.rigid_model_v2";
+    let get = |n: &str| carried.iter().find(|(name, _)| name.eq_ignore_ascii_case(n)).and_then(|(_, b)| b.bytes().ok());
+    let model = get(MODEL).ok_or("no carried river model")?;
+    let before = tk::model_rows(&model, UNIT_SCALE).ok_or("the tile's river model does not read")?;
+
+    let entry = &raw.entry.as_ref().ok_or("the project has no tile database entry")?.root;
+    let location = entry.get("location").and_then(wce_tile_model::Value::as_str).ok_or("the entry has no location")?;
+    let folder = format!("{}/{}", location.replace('\\', "/"), raw.variation.as_deref().ok_or("the project has no variation")?);
+    if wce_tile::tile_project::is_campaign_tile(Path::new(&format!("/{folder}"))) {
+        return Err("a campaign tile's river model is not made yet".into());
+    }
+
+    let size =
+        |k: &str| entry.get(k).and_then(wce_tile_model::Value::as_int).filter(|&v| v > 0).ok_or_else(|| format!("the entry has no {k}"));
+    let cells = (size("width")? as usize, size("height")? as usize);
+    let splines: Vec<_> = super::river::river_splines(raw, None).into_iter().filter(|segments| !segments.is_empty()).collect();
+    let mut rivers = tk::splines_of(&splines, UNIT_SCALE);
+
+    // The materials by the parts' numbers; with a river more or less, by the carried river whose ends are nearest.
+    let materials = get("river_mesh.wsmodel").map(|b| tk::wsmodel_materials(&String::from_utf8_lossy(&b))).unwrap_or_default();
+    for (i, (river, segments)) in rivers.iter_mut().zip(&splines).enumerate() {
+        let (start, end) = (segments[0].points[0], segments[segments.len() - 1].points[3]);
+        let apart = |a: [f32; 3], b: [f32; 3]| (a[0] - b[0]).hypot(a[2] - b[2]);
+        let off = |rows: &[super::river::RiverRow]| apart(start, rows[0].centre) + apart(end, rows[rows.len() - 1].centre);
+        let part = if before.len() == splines.len() {
+            Some(i)
+        } else {
+            (0..before.len()).min_by(|&a, &b| off(&before[a]).total_cmp(&off(&before[b])))
+        };
+        river.material = part.and_then(|p| materials.get(p)).map_or(tk::DEFAULT_MATERIAL, String::as_str).to_owned();
+    }
+
+    let mut out = tk::battle_river_files(&rivers, cells, "", &folder);
+    let rebuilt = out.iter().find(|(name, _)| name == MODEL).map(|(_, b)| b).ok_or("no rebuilt river model")?;
+    if tk::model_rows(rebuilt, UNIT_SCALE).is_none_or(|rows| rows.len() != splines.len()) {
+        return Err("the rebuilt model does not contain a readable part for each river".into());
+    }
+
+    let water = get(WATER_MAP);
+    if let Some(water) = &water
+        && tk::holds_other_water(water, &model)
+    {
+        out.push((WATER_MAP.to_owned(), water.to_vec()));
+        return Ok((out, "hf_water_map exported as decompiled, it holds other water than the rivers"));
+    }
+
+    let map = water.or_else(|| get("hf_height_map.compressed_map")).ok_or("no carried height map")?;
+    let map = CompressedMap::parse(&map).map_err(|e| e.0)?;
+    let made = tk::hf_water_map(rebuilt, map.width as usize, map.height as usize);
+    let Some(made) = made else { return Ok((out, "no hf_water_map, as the tile has no river")) };
+    let mut made = CompressedMap::parse(&made).map_err(|e| e.0)?;
+    made.version = map.version;
+    out.push((WATER_MAP.to_owned(), made.write()));
+    Ok((out, "hf_water_map made from them"))
 }
 
 /// Three Kingdoms' terrain made from a changed project: the meshes the tile has, its height map file, `normal.dds` and the no-go
@@ -604,9 +714,136 @@ mod tests {
         let (out, notes) = made(&tile);
         assert!(same(&out) && notes.notes.is_empty(), "{:?}", notes.notes);
 
+        // another entry (the first save fits its height range to the heights): nothing of the terrain is lost
+        tile.entry = Some(wce_tile_model::Entry { file_name: "tile.xml".into(), root: wce_tile_model::Node::new("TILE") });
+        let (out, notes) = made(&tile);
+        assert!(same(&out) && notes.notes.is_empty(), "{:?}", notes.notes);
+
         tile.rivers.push(RiverSplines { index: Some(0), root: wce_tile_model::Node::new("river") });
         let (out, notes) = made(&tile);
         assert!(same(&out), "no mesh gets another game's river");
+        assert!(notes.notes.iter().any(|n| n.contains("rivers") && n.contains("NOT in the export")), "{:?}", notes.notes);
+
+        // an empty ground type map is no edit, a painted one is said
+        for (green, said) in [(0, false), (128, true)] {
+            let raster = Raster { width: 1, height: 1, channels: 4, samples: Samples::U8(vec![0, green, 0, 255]) };
+            tile.maps.retain(|m| m.kind != MapKind::GroundType);
+            tile.maps.push(TileMap { kind: MapKind::GroundType, index: 0, raster });
+            assert_eq!(made(&tile).1.notes.iter().any(|n| n.contains("ground types")), said);
+        }
+    }
+
+    /// A Three Kingdoms project with rivers (the files' frame, across its one cell at these z): its river files as BOB makes them, each
+    /// river with its own material, and its fingerprints.
+    fn river_project(zs: &[f32]) -> Tile {
+        use crate::three_kingdoms::river as tk;
+        let n = 129usize;
+        let map = |version, px: &[u16]| {
+            let mut m =
+                wce_formats::compressed_map::CompressedMap::from_pixels(n as u32, n as u32, (16, 16), [0.0, 0.0, 0.0, 0.0, 1.0, 0.0], px);
+            m.version = version;
+            m.write()
+        };
+        let mut tile = project(&vec![0; n * n]);
+        let mut entry = wce_tile_model::Node::new("TILE");
+        for (k, v) in [("width", 1), ("height", 1)] {
+            entry.set(k, wce_tile_model::Value::Int(v));
+        }
+
+        entry.set("location", wce_tile_model::Value::Str(r"terrain\tiles\battle\river".into()));
+        tile.entry = Some(wce_tile_model::Entry { file_name: "river_two.xml".into(), root: entry });
+        tile.variation = Some("two".into());
+        tile.rivers = zs.iter().enumerate().map(|(i, &z)| river(i as u32, z)).collect();
+        let mut rivers = tk::splines_of(&super::super::river::river_splines(&tile, None), 2.0);
+        for (i, r) in rivers.iter_mut().enumerate() {
+            r.material = format!("materials/{i}.xml.material");
+        }
+
+        let made = tk::battle_river_files(&rivers, (1, 1), "", "terrain/tiles/battle/river/two");
+        let prints = super::super::carry::text(&fingerprints(&tile)).into_bytes();
+        let others = [
+            ("hf_height_map.compressed_map", map(3, &vec![0; n * n])),
+            ("hf_water_map.compressed_map", map(2, &vec![0; n * n])),
+            (super::super::carry::FINGERPRINTS, prints),
+        ];
+        for (name, bytes) in made.into_iter().chain(others.map(|(n, b)| (n.to_owned(), b))) {
+            tile.files.push(OpaqueFile { path: format!("{CARRIED_DIR}/{name}"), data: Blob::Bytes(bytes.into()) });
+        }
+
+        tile
+    }
+
+    /// A straight river 10 wide along x at the files' z.
+    fn river(index: u32, z: f32) -> RiverSplines {
+        use wce_tile_model::{Node, Value};
+        let mut spline = Node::new("SPLINE");
+        for k in 0..4 {
+            let mut point = Node::new(format!("POINT{k}").as_str());
+            for (name, v) in [("x", 16.0 + 32.0 * k as f32), ("y", -2.0), ("z", z), ("width", 10.0)] {
+                point.set(name, Value::Float(f64::from(v)));
+            }
+
+            spline.children.push(point);
+        }
+
+        let mut root = Node::new("SEGMENTED_SPLINE");
+        root.children.push(spline);
+        RiverSplines { index: Some(index), root }
+    }
+
+    #[test]
+    fn a_collapsed_three_kingdoms_river_keeps_the_carried_files() {
+        let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+        let made = |tile: &Tile| stage_b_files(tile, &ctx, &TileConventions::THREE_KINGDOMS).expect("stage B");
+        let mut tile = river_project(&[30.0]);
+        let (before, _) = made(&tile);
+        for point in &mut tile.rivers[0].root.children[0].children {
+            point.set("x", wce_tile_model::Value::Float(16.0));
+        }
+
+        let (after, notes) = made(&tile);
+        assert!(before == after);
+        assert!(notes.notes.iter().any(|n| n.contains("rivers") && n.contains("NOT in the export")), "{:?}", notes.notes);
+    }
+
+    #[test]
+    fn a_removed_three_kingdoms_river_leaves_the_others_as_they_were() {
+        use crate::three_kingdoms::river as tk;
+        let ctx = StageB { roots: &[], models: &|_| None, height_meshes: None };
+        let made = |tile: &Tile| stage_b_files(tile, &ctx, &TileConventions::THREE_KINGDOMS).expect("stage B");
+        let file = |out: &Files, name: &str| out.iter().find(|(n, _)| n == name).map(|(_, b)| b.clone());
+        let (model, water) = ("river_mesh.wsmodel.rigid_model_v2", "hf_water_map.compressed_map");
+        let mut tile = river_project(&[30.0, 90.0]);
+        let (before, notes) = made(&tile);
+        assert!(notes.notes.is_empty(), "{:?}", notes.notes);
+        let rows = |out: &Files| tk::model_rows(&file(out, model).expect("model"), 2.0).expect("reads");
+        assert_eq!(rows(&before).len(), 2);
+
+        // the first removed: the other is the first now, in its place and with its material
+        tile.rivers = vec![river(0, 90.0)];
+        let (out, _) = made(&tile);
+        let (was, is) = (rows(&before), rows(&out));
+        assert_eq!((is.len(), is[0].len()), (1, was[1].len()));
+        assert!(is[0].iter().zip(&was[1]).all(|(a, b)| (0..3).all(|k| (a.centre[k] - b.centre[k]).abs() < 1e-3)));
+        let wsmodel = String::from_utf8(file(&out, "river_mesh.wsmodel").expect("wsmodel")).expect("text");
+        assert_eq!(tk::wsmodel_materials(&wsmodel), ["materials/1.xml.material"]);
+        assert!(wsmodel.contains("<geometry>terrain/tiles/battle/river/two/river_mesh.wsmodel.rigid_model_v2</geometry>"), "{wsmodel}");
+        let map = wce_formats::compressed_map::CompressedMap::parse(&file(&out, water).expect("water")).expect("parses");
+        assert_eq!(map.version, 2);
+
+        // both removed: a model without parts, no water map
+        tile.rivers.clear();
+        let (out, _) = made(&tile);
+        assert!(rows(&out).is_empty() && file(&out, water).is_none());
+        assert_eq!(out.len(), before.len() - 1);
+
+        // a model that does not read as rivers: nothing is made of it
+        let at = tile.files.iter_mut().find(|f| f.path.ends_with(&format!("/{model}")) && !f.path.contains("outfield")).expect("model");
+        let mut bytes = at.data.bytes().expect("bytes").to_vec();
+        bytes.truncate(bytes.len() - 1);
+        at.data = Blob::Bytes(bytes.into());
+        let (out, notes) = made(&tile);
+        assert_eq!(out.len(), before.len());
         assert!(notes.notes.iter().any(|n| n.contains("rivers") && n.contains("NOT in the export")), "{:?}", notes.notes);
     }
 }

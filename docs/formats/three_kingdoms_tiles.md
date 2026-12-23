@@ -12,7 +12,7 @@ What a 3K tile folder in the packs holds, and how WCE reads and writes it. Statu
 | `overlay_color.dds`, `ground_types.dds` | DDS | carried |
 | `bmd_data.bin`, `bmd_nogo_data.bin`, `catchment__bmd.bin` | BMD 35, read as a tree | objects decompiled (a prefab instance's in a group, variant filtered); files carried, written back with the scene's edits (below) |
 | `<climate>.tree_list.bin`, `<climate>.grass_list.bin` | tree list v3 (3K's layout), grass list v2 | read and written byte for byte (rpfm) |
-| `river_mesh.wsmodel` (+ `.rigid_model_v2`) and the outfield's | river meshes, vertex format 13 | carried |
+| `river_mesh.wsmodel` (+ `.rigid_model_v2`) and the outfield's | river meshes, vertex format 13 | decompiled to splines; made again when a river changes (below) |
 
 The tile's database entry is its own `terrain/tiles/battle/_tile_database/tiles/<set>_<name>.bin`
 (docs/formats/three_kingdoms_tile_database.md).
@@ -85,6 +85,35 @@ another file `wce_district_ref`), and the project carries where each stood (`dec
 
 The decompile shows the districts in one layer and each `override` file in one of its name. These layers are not exported, as their
 objects are written back into their own files; the viewport's Game view shows them all the same.
+
+## Rivers
+
+A battle tile's rivers are a model of their own, `river_mesh.wsmodel.rigid_model_v2`: a part a river, none on a tile without one (57 of
+the packs' 747 have a river). The packs hold no splines, so the decompile makes them from the model, for 56 of the 57
+(`test_tiles/12x12_temperate_test` has an older vertex without the distance along: its river is carried as it is):
+
+- **Rows** (`three_kingdoms::river::model_rows`): BOB lays five vertices across the river at each sample; the vertices of one distance
+  along are a row, its middle one the centre, its width from the offsets across. The model has no flow, fade or foam: TEd's defaults.
+- **Segments** use `river::fit_splines_within` as in Attila (docs/formats/tile_decompile.md, "Rivers"). BOB rounds positions
+  to half floats. The fit allows 0.25 tile units horizontally (0.5 m in battle). Across 4,108 rows in the packs' 159 rivers,
+  `river_fit_check` measured a maximum of 0.246 tile units from the sampled centres to the fitted curve. Between widely spaced
+  rows the curve can deviate further (3.35 m in a synthetic river 52 m wide).
+- z is the scene's, as the heights' and the objects' (above); Attila's river block counts it from the far edge.
+
+An export with the rivers as decompiled writes the packs' files. An edited, added or removed river makes the river files again
+(`stage_b::three_kingdoms_rivers`), all of the tile's rivers in them:
+
+- Both river models and their `.wsmodel` as BOB builds them (`battle_river_files`). Each part has the carried model's material of its
+  number; after a river was added or removed, that of the carried river whose ends are nearest (six of the packs' tiles have rivers of
+  different materials).
+- `hf_water_map.compressed_map`, the river model rasterised. It stays as decompiled where it holds other water than the rivers': three
+  of the packs' 53 battle tiles with both, `resource_han_farm_rice_a`, `resource_han_tools_a` and `large_waterfall_aa`.
+
+Consecutive rows can share a centre at either end, even where the width changes. Sampling skips zero-length intervals. All
+56 supported river models read back after rebuilding. If a spline collapses to a point or a river cannot be read back, the
+export keeps the original river files and reports that the edits were omitted.
+
+A campaign tile's river model (under `terrain/tiles/campaign`) is drawn, not decompiled: its scale is not known.
 
 ## Settlements
 

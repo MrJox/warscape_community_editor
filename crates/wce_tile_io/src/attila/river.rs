@@ -86,10 +86,11 @@ fn f32_attr(n: &Node, k: &str) -> f32 {
 }
 
 /// The project's rivers (`FUN_10011a20`): `river_spline0.xml`, `river_spline1.xml`, ... up to the first missing one; per `SPLINE`
-/// its `POINT0` .. `POINT3`. z becomes `((-((z + 128) - half)) + half) - 128` with half the tile's `(height + 2) x 128 / 2`.
-pub fn river_splines(raw: &Tile, cells_y: usize) -> Vec<Vec<RiverSegment>> {
-    let half = ((cells_y + 2) * 128) as f32 * 0.5;
-    let flip = |z: f32| ((-((z + 128.0) - half)) + half) - 128.0;
+/// its `POINT0` .. `POINT3`. z becomes `((-((z + 128) - half)) + half) - 128` with half the tile's `(height + 2) x 128 / 2` where the
+/// binaries count it from the far edge of a tile of `cells_y` cells; `None`: they hold the project's (Three Kingdoms).
+pub fn river_splines(raw: &Tile, cells_y: Option<usize>) -> Vec<Vec<RiverSegment>> {
+    let half = cells_y.map(|cells| ((cells + 2) * 128) as f32 * 0.5);
+    let flip = |z: f32| half.map_or(z, |half| ((-((z + 128.0) - half)) + half) - 128.0);
     let mut out = vec![];
     for n in 0.. {
         let Some(file) = raw.rivers.iter().find(|r| r.index == Some(n)) else { break };
@@ -393,7 +394,7 @@ pub struct RiverRow {
 }
 
 /// The foam of a river whose block has none (Attila's): TEd's default.
-const DEFAULT_FOAM: f32 = 0.1;
+pub const DEFAULT_FOAM: f32 = 0.1;
 
 /// The rivers of a river block as [`tessellate`] made them: the strips (connected triangles) in the order of their first vertices, each
 /// its rows of five vertices across in order along (a repeated row once). Rows without their five vertices are left out.
@@ -470,7 +471,7 @@ pub fn river_rows(mesh: &RiverMesh) -> Vec<Vec<RiverRow>> {
 }
 
 /// The largest distance (metres) of a fitted segment's curve from the rows it covers that is accepted.
-const FIT_TOLERANCE: f32 = 0.02;
+pub const FIT_TOLERANCE: f32 = 0.02;
 
 /// The most rows one segment covers.
 const FIT_MOST_ROWS: usize = 400;
@@ -484,6 +485,12 @@ const LEAD_IN: f32 = 0.5;
 /// and a segment by its own parameter, linearly); the inner control points are the least-squares fit to the rows inside, the ends the
 /// end rows.
 pub fn fit_splines(rows: &[RiverRow]) -> Vec<RiverSegment> {
+    fit_splines_within(rows, FIT_TOLERANCE)
+}
+
+/// [`fit_splines`] with another distance accepted between a curve and its rows than [`FIT_TOLERANCE`]
+/// (`three_kingdoms::river::FIT_TOLERANCE`).
+pub fn fit_splines_within(rows: &[RiverRow], tolerance: f32) -> Vec<RiverSegment> {
     let mut out = vec![];
     let mut a = 0;
     let mut owned;
@@ -514,7 +521,7 @@ pub fn fit_splines(rows: &[RiverRow]) -> Vec<RiverSegment> {
         // Past a change of the values no run fits; a curve that misses the rows may fit a longer run (more rows inside to fit to).
         let (mut best, mut changes) = (None, None);
         for b in a + 1..rows.len().min(a + FIT_MOST_ROWS + 1) {
-            match fit_segment(&rows[a..=b], a == 0) {
+            match fit_segment(&rows[a..=b], a == 0, tolerance) {
                 Ok(seg) => best = Some((b, seg)),
                 Err(Misfit::Values) => {
                     changes = Some(b);
@@ -563,7 +570,7 @@ enum Misfit {
 }
 
 /// A segment over `rows` when it passes them (the first row is the segment before's end, but on the river's first segment).
-fn fit_segment(rows: &[RiverRow], first: bool) -> Result<RiverSegment, Misfit> {
+fn fit_segment(rows: &[RiverRow], first: bool, tolerance: f32) -> Result<RiverSegment, Misfit> {
     let (r0, r1) = (&rows[0], &rows[rows.len() - 1]);
     let own = if first { rows } else { &rows[1..] };
     // The width comes from the edge vertices: f32 noise of a few 1e-5 of it.
@@ -628,9 +635,9 @@ fn fit_segment(rows: &[RiverRow], first: bool) -> Result<RiverSegment, Misfit> {
         let q = weigh(&seg.points, position_powers((t(&w[0]) + t(&w[1])) * 0.5));
         let m = [0, 1, 2].map(|k| (w[0].centre[k] + w[1].centre[k]) * 0.5);
         let chord = (w[1].centre[0] - w[0].centre[0]).hypot(w[1].centre[2] - w[0].centre[2]);
-        (q[0] - m[0]).hypot(q[2] - m[2]) > 0.03 * chord + FIT_TOLERANCE || (q[1] - m[1]).abs() > 0.05 + 0.005 * chord
+        (q[0] - m[0]).hypot(q[2] - m[2]) > 0.03 * chord + tolerance || (q[1] - m[1]).abs() > 0.05 + 0.005 * chord
     });
-    if worst <= FIT_TOLERANCE && !wanders { Ok(seg) } else { Err(Misfit::Curve) }
+    if worst <= tolerance && !wanders { Ok(seg) } else { Err(Misfit::Curve) }
 }
 
 /// A river block as the terrain meshes hold it after the terrain's blocks.

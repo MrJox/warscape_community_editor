@@ -4,13 +4,45 @@
 //! the river turns by about 11 degrees, so its chords sag from the curve (by up to 0.5 % of the radius) in other places for another
 //! segmentation. Fails when one is off by more than the tolerances.
 //!
+//! Three Kingdoms' battle tiles keep their rivers in a model of their own (`three_kingdoms::river::model_rows`): the same over
+//! `river_mesh.wsmodel.rigid_model_v2`, made again by `battle_river_files`, and whether `hf_water_map.compressed_map` holds that river
+//! alone (then a river edit makes it again; other water keeps it). Horizontal distances and widths are in the file's frame,
+//! one tile unit to two metres in battle.
+//!
 //!   cargo run --release -p wce_tile_io --example river_fit_check -- <game key> <data folder> [text in the path]
 
 use std::path::PathBuf;
 
 use rpfm_lib::files::pack::Pack;
 use rpfm_lib::games::supported_games::SupportedGames;
-use wce_tile_io::attila::river::{RiverRow, RiverSegment, fit_splines, read_river_block, river_rows, tessellate};
+use wce_formats::compressed_map::CompressedMap;
+use wce_tile_io::attila::river::{RiverRow, RiverSegment, fit_splines, fit_splines_within, read_river_block, river_rows, tessellate};
+use wce_tile_io::three_kingdoms::river as tk;
+
+/// A mesh's rivers, the segments fitted to them, the rivers made again from those, what the mesh is, and the distance accepted.
+type Fitted = (Vec<Vec<RiverRow>>, Vec<Vec<RiverSegment>>, Vec<Vec<RiverRow>>, String, f32);
+
+fn block_rivers(mesh: &[u8]) -> Option<Fitted> {
+    let block = read_river_block(mesh)?;
+    let rivers = river_rows(&block);
+    let fitted = rivers.iter().map(|r| fit_splines(r)).collect::<Vec<_>>();
+    let again = river_rows(&tessellate(&fitted, block.format));
+    Some((rivers, fitted, again, format!("{:?}", block.format), 0.1))
+}
+
+fn model_rivers(model: &[u8], water: Option<&[u8]>, rivers: Vec<Vec<RiverRow>>) -> Option<Fitted> {
+    let fitted = rivers.iter().map(|r| fit_splines_within(r, tk::FIT_TOLERANCE)).collect::<Vec<_>>();
+    // The cell count only sets the world UVs, which do not enter the fit or the row positions.
+    let files = tk::battle_river_files(&tk::splines_of(&fitted, 2.0), (1, 1), "", "");
+    let again = files.iter().find(|(n, _)| n == "river_mesh.wsmodel.rigid_model_v2").and_then(|(_, b)| tk::model_rows(b, 2.0))?;
+    let map = match water.and_then(|w| CompressedMap::parse(w).ok().map(|m| (w, m.width as usize, m.height as usize))) {
+        Some((w, x, y)) if tk::hf_water_map(model, x, y).as_deref() == Some(w) => "the water map its alone",
+        Some((w, ..)) if tk::holds_other_water(w, model) => "the water map holds other water",
+        Some(_) => "the water map its alone but for the edges",
+        None => "no water map",
+    };
+    Some((rivers, fitted, again, format!("a river model, {map}"), 0.3))
+}
 
 /// Fitted segments sampled densely, as rows (the alpha lerped, the other values the segment's).
 fn dense(segments: &[RiverSegment]) -> Vec<RiverRow> {
@@ -60,21 +92,42 @@ fn main() {
     packs.sort();
     let (mut meshes, mut bad) = (0, 0);
     let mut worst = [0.0f32; 4];
+    let model = args[0] == "three_kingdoms";
+    let unit = if model { "tile units" } else { "m" };
+    let file = if model { "/river_mesh.wsmodel.rigid_model_v2" } else { "/mesh.rigid_model_v2" };
+    let folder = if model { "terrain/tiles/battle/" } else { "terrain/tiles/" };
     for p in packs {
         let Ok(mut pack) = Pack::read_and_merge(std::slice::from_ref(&p), game, true, false, false) else { continue };
-        let names = pack
-            .files()
-            .keys()
-            .filter(|n| n.starts_with("terrain/tiles/") && n.ends_with("/mesh.rigid_model_v2") && n.contains(&filter))
-            .cloned()
-            .collect::<Vec<_>>();
+        let names =
+            pack.files().keys().filter(|n| n.starts_with(folder) && n.ends_with(file) && n.contains(&filter)).cloned().collect::<Vec<_>>();
         for n in names {
-            let Some(Ok(Some(b))) = pack.files_mut().get_mut(&n).map(|f| f.encode(&None, false, false, true)) else { continue };
-            let Some(block) = read_river_block(&b) else { continue };
+            let mut read = |n: &str| pack.files_mut().get_mut(n).and_then(|f| f.encode(&None, false, false, true).ok().flatten());
+            let Some(b) = read(&n) else {
+                println!("FAIL {n} could not be read");
+                bad += 1;
+                continue;
+            };
+            let (rivers, fitted, again, what, accepted) = if model {
+                let Some(rows) = tk::model_rows(&b, 2.0) else {
+                    println!("SKIP {n} unsupported source river model");
+                    continue;
+                };
+                if rows.is_empty() {
+                    continue;
+                }
+
+                let water = read(&n.replace(file, "/hf_water_map.compressed_map"));
+                let Some(fitted) = model_rivers(&b, water.as_deref(), rows) else {
+                    println!("FAIL {n} rebuilt river model could not be read");
+                    bad += 1;
+                    continue;
+                };
+                fitted
+            } else {
+                let Some(fitted) = block_rivers(&b) else { continue };
+                fitted
+            };
             meshes += 1;
-            let rivers = river_rows(&block);
-            let fitted = rivers.iter().map(|r| fit_splines(r)).collect::<Vec<_>>();
-            let again = river_rows(&tessellate(&fitted, block.format));
             let segments = fitted.iter().map(Vec::len).sum::<usize>();
             if std::env::var("VERBOSE").is_ok() {
                 for (k, (old, new)) in rivers.iter().zip(&again).enumerate() {
@@ -112,12 +165,11 @@ fn main() {
                 worst[k] = worst[k].max(off[k]);
             }
 
-            let fails = off[0] > 0.1 || off[1] > 0.5 || off[2] > 0.05 || off[3] > 1e-3;
+            let fails = off[0] > accepted || off[1] > 0.5 || off[2] > 0.05 || off[3] > 1e-3;
             bad += usize::from(fails);
             println!(
-                "{}{n} ({:?}): {} rivers, {rows} rows, {segments} segments; off {:.3} m, width {:.3}, alpha {:.3}, flow / foam {:.4}",
+                "{}{n} ({what}): {} rivers, {rows} rows, {segments} segments; off {:.3} {unit}, width {:.3}, alpha {:.3}, flow / foam {:.4}",
                 if fails { "FAIL " } else { "" },
-                block.format,
                 rivers.len(),
                 off[0],
                 off[1],
@@ -128,7 +180,7 @@ fn main() {
     }
 
     println!(
-        "{meshes} meshes with a river block, {bad} off; worst: {:.3} m, width {:.3}, alpha {:.3}, flow / foam {:.4}",
+        "{meshes} meshes with rivers, {bad} off; worst: {:.3} {unit}, width {:.3}, alpha {:.3}, flow / foam {:.4}",
         worst[0], worst[1], worst[2], worst[3]
     );
     if bad > 0 {
