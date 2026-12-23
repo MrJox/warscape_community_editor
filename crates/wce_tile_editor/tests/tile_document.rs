@@ -184,6 +184,30 @@ fn paint_after_an_undo_back_to_the_saved_depth_is_saved() {
     assert_ne!(file(), b1, "the second stroke is saved too");
 }
 
+#[test]
+fn the_game_view_shows_the_layers_of_a_tiles_own_object_files() {
+    use wce_scene::render_scene::RenderScene;
+    let shown_in_game = |reference: &str| {
+        let (dir, _) = open();
+        let ted =
+            TED.replace("LayerExportType_Normal", "LayerExportType_Off").replace("key=\"house\"", &format!("key=\"house\"{reference}"));
+        std::fs::write(dir.path().join("tile.ted"), ted).unwrap();
+        let mut d = checked(TileProject::open(dir.path()).unwrap(), None);
+        let house = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+        let mut scene = RenderScene::default();
+        let layer = scene.add_layer(d.id(), "tile");
+        d.publish(&mut scene, layer);
+        assert!(d.tile().shown(house), "the editor's view shows what is not exported");
+        d.tile_mut().set_game_layers(&mut scene, Some(0));
+        let walked = d.tile().shown(house);
+        d.publish(&mut scene, layer);
+        assert_eq!(d.tile().shown(house), walked, "as the index has it");
+        walked
+    };
+    assert!(!shown_in_game(""), "a layer that is not exported is not in the game");
+    assert!(shown_in_game(" wce_district_ref=\"bmd_data.override.buildings.bin#B0\""), "but one of a file of the tile is");
+}
+
 /// `open`'s tile as a decompiled Three Kingdoms one: its ground two 8 x 8 DXT5 maps, all the first texture.
 fn open_with_three_kingdoms_ground() -> (tempfile::TempDir, TileDocument) {
     let (dir, _) = open();
@@ -1657,6 +1681,22 @@ fn the_pieces_of_a_building_have_their_own_properties() {
     assert_eq!(d.tile().piece_props(b, 0).map(|p| p.opacity), Some(1.0));
     d.history_mut().redo();
     assert_eq!(d.tile().piece_props(b, 1).map(|p| p.opacity), Some(0.25));
+}
+
+#[test]
+fn a_building_of_another_ones_model_has_its_destruction_levels() {
+    let (_dir, mut d) = open_with_house();
+    let models = [("tower".to_owned(), "House".to_owned())].into_iter().collect();
+    d.set_pack_models(std::sync::Arc::new(models));
+    let b = d.tile().tscene().find_all("BUILDING_INSTANCE")[0];
+    assert!(d.set_attribute(b, "key", "tower"));
+    let mut scene = wce_scene::render_scene::RenderScene::default();
+    let layer = scene.add_layer(d.id(), "tile");
+    d.republish(&mut scene, layer, &wce_editor_core::command::Dirty::default());
+    let shown = d.tile().model_of(b).filter(|m| m.ok).map(|m| (m.pieces.len(), m.levels));
+    assert_eq!(shown, Some((2, 2)), "house's pieces, and its levels");
+    inspect(&mut d, b, Some(("destruction_level", Edit::Int(5))));
+    assert_eq!(d.tile().tscene().doc().get(b, "destruction_level").as_deref(), Some("1"));
 }
 
 #[test]

@@ -432,6 +432,10 @@ pub struct BuildingModel {
 
     /// Per piece, its own number of levels (a building's pieces don't all have the same: roman_fort_straight's have 2 or 3).
     pub piece_levels: Vec<u32>,
+
+    /// Per piece, where it sits in the building (Three Kingdoms' composite buildings, `wce_formats::bmd3k`); empty: every piece at the
+    /// building's origin.
+    pub locals: Vec<Float4x4>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -924,6 +928,9 @@ pub struct Tile {
     /// The buildings' categories in the game's packs, for what the kits lack (`TileDocument::set_pack_categories`).
     pub(crate) pack_categories: Option<Arc<HashMap<String, String>>>,
 
+    /// The buildings' model folders in the game's packs where they are not the key (`TileDocument::set_pack_models`).
+    pub(crate) pack_models: Option<Arc<HashMap<String, String>>>,
+
     /// How a Three Kingdoms tile's painted blend maps are written (`TileDocument::set_blend_encoder`).
     pub(crate) blend_encoder: Option<BlendEncoder>,
 
@@ -1312,6 +1319,7 @@ impl TileDocument {
             terrain_note: String::new(),
             climates: OnceCell::new(),
             pack_categories: None,
+            pack_models: None,
             blend_encoder: None,
             opened_blend_maps: BTreeMap::new(),
             building_db: OnceCell::new(),

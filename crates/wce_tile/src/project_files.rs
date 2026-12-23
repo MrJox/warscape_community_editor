@@ -564,8 +564,12 @@ pub const BMD_REF_ATTR: &str = "wce_bmd_ref";
 pub const COMPILE_ATTRS: [&str; 5] =
     [crate::river_files::SHADER_RIVER_ATTRS[0], crate::river_files::SHADER_RIVER_ATTRS[1], BMD_REF_ATTR, DISTRICT_REF_ATTR, crate::vegetation::STABLE_ATTR];
 
-/// A Three Kingdoms settlement district's object: `<district file>#<reference>` (the reference as [`BMD_REF_ATTR`]'s, of that file).
+/// An object of another object file of a Three Kingdoms tile, a settlement district's or a layer's: `<file>#<reference>` (the reference as
+/// [`BMD_REF_ATTR`]'s, of that file).
 pub const DISTRICT_REF_ATTR: &str = "wce_district_ref";
+
+/// The tag values an object of such a file has whatever the battle's variant is, by spaces (`building_level_5 settlement_district_ea`).
+pub const OWN_TAGS_ATTR: &str = "wce_own_tags";
 
 /// The project folder a decompiled Three Kingdoms tile's object files are carried in, and the file there with the variant its settlement
 /// was extracted in (its tag values, one a line).

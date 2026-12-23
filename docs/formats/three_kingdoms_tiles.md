@@ -41,8 +41,8 @@ All files of a tile share one frame, x east and z north while the tile is not tu
 ## The scene's edits in the BMDs
 
 The BMDs hold much that the scene does not show (lights, sounds, no-go lines, the other variants' objects), so the export writes the
-scene's edits into the carried files (`three_kingdoms::objects`). Each object of the scene names its node (`wce_bmd_ref`, a settlement
-district's `wce_district_ref`), and the project carries where each stood (`decompiled_objects/objects.txt`).
+scene's edits into the carried files (`three_kingdoms::objects`). Each object of the scene names its node (`wce_bmd_ref`, one of
+another file `wce_district_ref`), and the project carries where each stood (`decompiled_objects/objects.txt`).
 
 - A building or prop: its transform and its model are written, its node removed when it is gone. The building links name buildings and
   prefab instances by their numbers; they are counted again after a removal, a link to a removed one is -1.
@@ -53,3 +53,39 @@ district's `wce_district_ref`), and the project carries where each stood (`decom
   their objects or on none.
 - A prefab instance: moved when all its objects moved as one, removed when all of them are gone. Edited in part it stays as it was and
   the export says so: only the prefab's file has its lights, sounds, trees and other variants.
+- A building slot's objects, which the game places from the settlement's buildings, are shown only.
+
+## A tile's other object files
+
+`bmd_data.bin` names them in its `LAYER_INSTANCE_LIST` (`bmd_data.<layer>.bin` beside it), each with tags:
+
+- `settlement_district_*`, a settlement's houses by region and district (840 files of 100 tiles). The tags say which one it is.
+- `override.<name>` (12 files of nine tiles: the temple of `resource_han_temple_a`, the towns of two gate battles, six Nanman
+  settlements). Its flag, the game's `override_tags`, is set: the layer's tags (`building_level_5`, `settlement_district_ea`) hold for
+  its objects in place of the battle's variant (`wce_own_tags` on its buildings).
+
+The decompile shows the districts in one layer and each `override` file in one of its name. These layers are not exported, as their
+objects are written back into their own files; the viewport's Game view shows them all the same.
+
+## Settlements
+
+- A city or port tile has a folder per size: `small`, `small_walled` and `medium` (the Nanman ones `small` and `medium`). Walls are no
+  tag: every Han `small_walled` and `medium` places the city wall prefabs (`3k_main_han_city_wall_straight_01`, `_gate_01`,
+  `_bastion_01`, `_tower_01` ...), no `small` does (`han_c`'s two display stairs apart). `battles_tables` has a battle per folder
+  (`3k_main_settlement_city_han_e_small` ...): of the Han ones, `small` is of type `unfortified_settlement`, the others `siege`. So an
+  unfortified battle stands on `small`. The variant's *Walls* `unfortified` leaves a walled folder's wall pieces out of the project;
+  the exported `bmd_data.bin` keeps them.
+- A building's piece can be a BMD (`set03_ridges01/set03_ridges01_piece01_destruct01.bmd`, a composite) that places other buildings by
+  tag: five `3k_set03_ridge01side01<district>`, each for `building_level_5` and one `settlement_district_*`. The editor shows of a
+  composite the parts of the project's variant and, for a building of another file, of its district or own tags; one that places
+  nothing in the variant shows nothing.
+
+## Vegetation parameters
+
+The game ships what BOB generates its trees and grass from, in the packs and not in the kit: `battleterrain/vegetation/` has 27
+`<climate>_<texture>_tree_parameters.xml` (`ard`, `cld`, `nan`, `sbt`, `tmp`, `trp` and two `dyn_` climates; 127 groups, 1,226
+objects), `generation_categories.xml`, `per_climate_densities.xml` and `per_climate_tree_conversions.xml`, and
+`terrain/vegetation/battle/grass/grass_generation_spec.xml` the grass. Every group names a `<texture>`, none the `<channel_group>` of
+Attila's groups, which `wce_tile::vegetation::params` takes them by, so nothing is generated for a 3K tile: its tree and
+grass lists stay as the packs have them, also where its ground or its exclusion polygons were edited. Open: which ground a `<texture>`
+group grows on, checked against the packed lists.

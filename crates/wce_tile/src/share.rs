@@ -129,6 +129,11 @@ pub trait AssetFiles {
 
     /// The paths starting with `prefix` and ending with `extension`.
     fn list(&self, prefix: &str, extension: &str) -> Vec<String>;
+
+    /// The folder below `rigidmodels/buildings/` of a building's files, by its lower case key: its `model` in the game's table.
+    fn building_folder(&self, key: &str) -> String {
+        key.to_owned()
+    }
 }
 
 /// The files a tile's or a prefab's references ([`asset_references`]) stand for in `files`. One that is not there is the path it would have.
@@ -139,8 +144,9 @@ pub fn asset_files(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles)
         let key = key.replace('\\', "/").to_lowercase();
         match kind {
             AssetKind::Building => {
-                let found = files.list(&format!("rigidmodels/buildings/{key}/"), "");
-                let none = found.is_empty().then(|| format!("rigidmodels/buildings/{key}/{key}_tech.cs2.parsed"));
+                let folder = files.building_folder(&key);
+                let found = files.list(&format!("rigidmodels/buildings/{folder}/"), "");
+                let none = found.is_empty().then(|| format!("rigidmodels/buildings/{folder}/{folder}_tech.cs2.parsed"));
                 out.extend(found.into_iter().chain(none));
             }
 
@@ -159,14 +165,15 @@ pub fn asset_files(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles)
 }
 
 /// The assets of `refs` that `files` (the game's packs and loose folders) lacks, found as the editor draws them: a building by the models
-/// in its folder, a tree by `battleterrain/vegetation/shrubs` then `trees`, a prop or a decal by its model's path, an effect by its file.
+/// in its folder (or the BMDs of a Three Kingdoms composite), a tree by `battleterrain/vegetation/shrubs` then `trees`, a prop or a decal
+/// by its model's path, an effect by its file.
 #[must_use]
 pub fn lacking_assets(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles) -> Vec<(AssetKind, String)> {
     const BUILDINGS: &str = "rigidmodels/buildings/";
     let buildings = if refs.iter().any(|r| r.0 == AssetKind::Building) {
-        files
-            .list(BUILDINGS, ".rigid_model_v2")
-            .into_iter()
+        [".rigid_model_v2", ".bmd"]
+            .iter()
+            .flat_map(|ending| files.list(BUILDINGS, ending))
             .filter_map(|p| Some(p.get(BUILDINGS.len()..p.rfind('/')?)?.to_owned()))
             .collect::<BTreeSet<_>>()
     } else {
@@ -177,7 +184,7 @@ pub fn lacking_assets(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFil
     refs.iter()
         .filter(|(kind, key)| {
             let found = match kind {
-                AssetKind::Building => buildings.contains(&key.to_lowercase()),
+                AssetKind::Building => buildings.contains(&files.building_folder(&key.to_lowercase())),
                 AssetKind::Model | AssetKind::Decal => files.exists(&model(key)),
                 AssetKind::Tree => key.split_once('.').is_some_and(|(species, variant)| {
                     ["shrubs", "trees"].iter().any(|dir| {
@@ -943,6 +950,10 @@ mod tests {
         fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
             wce_vfs::files::Files::list(&self.0, prefix, extension)
         }
+
+        fn building_folder(&self, key: &str) -> String {
+            if key == "manor" { "hut" } else { key }.to_owned()
+        }
     }
 
     #[test]
@@ -954,11 +965,12 @@ mod tests {
         );
         write(
             &loc.join("b/tile.wce"),
-            r#"<project><VEGETATION_INSTANCE key="beech.beech_e"/><VEGETATION_INSTANCE key="oak.oak_a"/><SIMPLE_MESH_INSTANCE key="RigidModels\Props\Barrel.rigid_model_v2"/><ProjectedDecalInstance key="rigidmodels/decals/mud.rigid_model_v2"/><BUILDING_INSTANCE key="tower"/></project>"#,
+            r#"<project><VEGETATION_INSTANCE key="beech.beech_e"/><VEGETATION_INSTANCE key="oak.oak_a"/><SIMPLE_MESH_INSTANCE key="RigidModels\Props\Barrel.rigid_model_v2"/><ProjectedDecalInstance key="rigidmodels/decals/mud.rigid_model_v2"/><BUILDING_INSTANCE key="tower"/><BUILDING_INSTANCE key="Manor"/><BUILDING_INSTANCE key="yard"/></project>"#,
         );
         let game = dir.path().join("game");
         for f in [
             "rigidmodels/buildings/hut/hut_piece01.rigid_model_v2",
+            "rigidmodels/buildings/yard/yard_piece01_destruct01.bmd",
             "vfx/smoke.xml",
             "battleterrain/vegetation/trees/beech/beech_e.rigid_model_v2",
             "rigidmodels/props/barrel.rigid_model_v2",

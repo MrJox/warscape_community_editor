@@ -18,7 +18,8 @@ calls a `TileDocument` method, never edits tile.ted text itself.
   `placement.rs`, `layers.rs`, `view.rs`, `walls.rs`, `mouse.rs`, `prefabs.rs`; `mod.rs` registers them and has the arg helpers.
 - `actions.rs` — toolbar terrain brushes, snapping, actions outside panels; `gesture.rs` — the mouse edit under way.
 - Panels: `scene_panel.rs` (layer tree), `create_panel.rs` (Create panel + Space quick-add), `minimap_panel.rs`, `prefab_panel.rs`,
-  `weather_panel.rs`, `context_panel.rs` (map context), `layers_panel.rs`, `problems_panel.rs`, `changes_ui.rs`, `battle_ui.rs`.
+  `weather_panel.rs`, `context_panel.rs` (map context), `layers_panel.rs`, `problems_panel.rs`, `changes_ui.rs`, `battle_ui.rs`,
+  `tk_variant_ui.rs` (Three Kingdoms' settlement variant).
 - Windows: `texture_rules_panel.rs`, `biomes_panel.rs`, `generate_panel.rs` (Generate tile), `batch_generate.rs` (Generate
   variations: the batch), `shore_biome_ui.rs`, `veg_sets.rs`, `key_picker.rs`, `falloff_editor.rs`.
 - Inspector extras: `river_ui.rs`, `sight_ui.rs`, `building_spline_ui.rs`, `links_editor.rs`, `tile_properties.rs`.

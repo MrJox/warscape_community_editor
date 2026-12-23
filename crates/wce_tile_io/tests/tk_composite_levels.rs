@@ -38,7 +38,7 @@ fn a_composite_shows_its_level_set_only() {
     let list = |folder: &str| names.iter().filter(|n| n.starts_with(folder)).cloned().collect::<Vec<_>>();
 
     let resolve = |variant: &[String]| {
-        let src = Source { read: &read, list: &list, variant };
+        let src = Source { read: &read, list: &list, variant, own: &[] };
         let mut parts = Parts::default();
         building_parts(&src, KEY, &IDENTITY, 0, &mut parts);
         parts

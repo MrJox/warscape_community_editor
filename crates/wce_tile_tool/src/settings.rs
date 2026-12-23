@@ -55,6 +55,10 @@ pub fn source_of(raw_root: &Path) -> String {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TileSettings {
+    /// The variant Three Kingdoms' settlements are extracted in (tag values, one per category; `tk_variant_ui`); empty: the default.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tk_variant: Vec<String>,
+
     /// The sea at 0 m (the tile's plane and the map context's sea).
     pub show_sea: bool,
 
@@ -323,6 +327,7 @@ impl Default for ReferenceImage {
 impl Default for TileSettings {
     fn default() -> Self {
         Self {
+            tk_variant: vec![],
             show_sea: true,
             show_vfx_boxes: true,
             polygon_fill: 0.3,

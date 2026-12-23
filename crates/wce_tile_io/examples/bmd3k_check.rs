@@ -76,7 +76,7 @@ fn main() {
     // Building folders resolved to models.
     let read = |p: &str| vfs.read(p).ok();
     let list = |prefix: &str| vfs.list(prefix, "").into_iter().map(str::to_owned).collect::<Vec<_>>();
-    let src = Source { read: &read, list: &list, variant: &[] };
+    let src = Source { read: &read, list: &list, variant: &[], own: &[] };
     let folders: BTreeSet<String> = vfs
         .files()
         .keys()

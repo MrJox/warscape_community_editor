@@ -60,6 +60,8 @@ pub struct Source<'a> {
     /// The variant the parts are for (tag values, [`shows`]): a composite building holds a set of pieces per building level (`s_building11_nf`:
     /// set01 at levels 1 and 2, set02 at 3 and 4, set03 at 5), of which one shows. Empty: every part.
     pub variant: &'a [String],
+    /// The building's own values, in place of the variant's ([`with_own`]): its settlement district, what its layer gives.
+    pub own: &'a [String],
 }
 
 /// A version 35 BMD's tag table (`META_TAG_KEYS`): (category, value) per bit of its objects' `meta_tags`.
@@ -102,6 +104,14 @@ pub fn shows(n: &BmdNode, table: &[(String, String)], variant: &[String]) -> boo
             .collect();
         chosen.is_empty() || chosen.iter().any(|b| flags >> b & 1 == 1)
     })
+}
+
+/// `variant` with `own` values in place of its ones of the same categories (in the file's `table`).
+pub fn with_own(variant: &[String], own: &[String], table: &[(String, String)]) -> Vec<String> {
+    let category = |v: &String| table.iter().find(|(_, value)| value == v).map(|(c, _)| c);
+    let replaced: Vec<&String> = own.iter().filter_map(category).collect();
+    let kept = variant.iter().filter(|v| category(v).is_none_or(|c| !replaced.contains(&c)));
+    kept.chain(own).cloned().collect()
 }
 
 fn attr_f32(n: &BmdNode, name: &str) -> f32 {
@@ -151,7 +161,8 @@ pub fn bmd_parts(src: &Source, path: &str, base: &Matrix, depth: usize, out: &mu
     };
     // the objects of the variant only ([`Source::variant`])
     let table = tag_table(&tree);
-    let shown = |n: &BmdNode| shows(n, &table, src.variant);
+    let variant = with_own(src.variant, src.own, &table);
+    let shown = |n: &BmdNode| shows(n, &table, &variant);
 
     // Props: the model paths are a list of keys the props index.
     let mut lists = vec![];
@@ -235,6 +246,26 @@ pub fn building_parts(src: &Source, key: &str, base: &Matrix, depth: usize, out:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn own_values_replace_the_variants_of_their_categories() {
+        let words = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
+        let table: Vec<(String, String)> = [
+            ("building_level", "building_level_3"),
+            ("building_level", "building_level_5"),
+            ("season", "su"),
+            ("settlement_district", "settlement_district_ea"),
+        ]
+        .map(|(c, v)| (c.to_owned(), v.to_owned()))
+        .to_vec();
+        let variant = words("building_level_5 su unfortified");
+        assert_eq!(with_own(&variant, &words("building_level_3"), &table), words("su unfortified building_level_3"));
+        assert_eq!(
+            with_own(&variant, &words("settlement_district_ea"), &table),
+            words("building_level_5 su unfortified settlement_district_ea")
+        );
+        assert_eq!(with_own(&variant, &[], &table), variant);
+    }
 
     #[test]
     fn transform_rows_are_basis_vectors() {

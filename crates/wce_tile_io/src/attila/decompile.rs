@@ -37,6 +37,10 @@ pub type FileReader<'a> = &'a (dyn Fn(&str) -> Option<Vec<u8>> + Sync);
 /// A building key's `battlefield_buildings` category.
 pub type CategoryOf<'a> = &'a (dyn Fn(&str) -> Option<String> + Sync);
 
+/// Three Kingdoms: the prefab a building slot's group shows in a variant (`building_levels_campaign_building_slot_groups`: the group and
+/// the variant's `building_level_<n>` -> `prefab_name`), none when no building of that level fills the group.
+pub type SlotPrefabOf<'a> = &'a (dyn Fn(&str, &[String]) -> Option<String> + Sync);
+
 /// What the decompiler can be told besides the tile.
 #[derive(Default)]
 pub struct Context<'a> {
@@ -59,6 +63,9 @@ pub struct Context<'a> {
 
     /// The game's files, for what a tile references (Three Kingdoms: the prefabs its BMD instances); none: not read.
     pub read: Option<FileReader<'a>>,
+
+    /// Three Kingdoms: what fills a settlement's building slots ([`SlotPrefabOf`]); none: the slots stay empty.
+    pub slot_prefab: Option<SlotPrefabOf<'a>>,
 
     /// The variant Three Kingdoms' tagged objects are decompiled in (tag values: `building_level_3`, `wi` ...); none:
     /// [`TK_DEFAULT_VARIANT`].
@@ -554,9 +561,23 @@ struct TkObject {
     tree: bool,
 }
 
+/// Not a tag: a settlement with its walls (as when the variant names neither).
+pub const TK_WALLED: &str = "walled";
+
+/// Not a tag: a settlement folder's objects without its wall pieces ([`tk_is_wall`]). The game's unfortified battles stand on a folder
+/// that has none (`small`); this leaves them out of a walled one.
+pub const TK_UNFORTIFIED: &str = "unfortified";
+
+/// A wall piece, by its name: the cities' wall prefabs (`3k_main_han_city_wall_straight_01`, `_gate_01`, `_bastion_01`, `_tower_01`) and
+/// the wall buildings (`3k_citywall_*`).
+fn tk_is_wall(key: &str) -> bool {
+    let name = key.rsplit('/').next().unwrap_or(key);
+    name.contains("_city_wall_") || name.starts_with("3k_citywall")
+}
+
 /// The buildings and props of a BMD tree under `base` that show in `variant` ([`tk_shows`]), the prefab instances' own
-/// (`prefabs/<key>.bmd`, read through `read`) inlined with their instance's transform (nested up to 8 deep). Returns how many prefab
-/// instances could not be inlined.
+/// (`prefabs/<key>.bmd`, read through `read`) inlined with their instance's transform (nested up to 8 deep). Returns the file of each
+/// prefab instance that could not be inlined.
 fn tk_objects(
     tree: &rpfm_lib::files::bmd::table::BmdNode,
     base: &crate::bmd3k::Matrix,
@@ -566,7 +587,7 @@ fn tk_objects(
     variant: &[String],
     template: &mut Option<rpfm_lib::files::bmd::table::BmdNode>,
     out: &mut Vec<TkObject>,
-) -> usize {
+) -> Vec<String> {
     use crate::bmd3k::{bmd_tree, mul, transform_matrix};
     let table = tk_tag_table(tree);
     // an inlined prefab's object: `I<k>:<n>`, k its top-level instance in the tile's BMD, n its number among all the objects
@@ -574,10 +595,15 @@ fn tk_objects(
         None => own,
         Some(k) => format!("I{k}:{n}"),
     };
+    let unfortified = variant.iter().any(|v| v == TK_UNFORTIFIED);
     let mut found = vec![];
     tree.descendants("BUILDING", &mut found);
     for (n, bn) in found.into_iter().enumerate().filter(|(_, n)| tk_shows(n, &table, variant)) {
         let (Some(key), Some(t)) = (bn.attribute("building_key").and_then(|v| v.as_str()), bn.child("transform")) else { continue };
+        if unfortified && tk_is_wall(key) {
+            continue;
+        }
+
         if template.is_none() {
             *template = Some(bn.clone());
         }
@@ -618,26 +644,96 @@ fn tk_objects(
         }
     }
 
-    let mut missed = 0;
+    let mut missed = vec![];
     let mut instances = vec![];
     tree.descendants("PREFAB_INSTANCE", &mut instances);
     for (k, p) in instances.into_iter().enumerate().filter(|(_, p)| tk_shows(p, &table, variant)) {
         let (Some(key), Some(t)) = (p.attribute("key").and_then(|v| v.as_str()), p.child("transform")) else { continue };
         let key = key.replace('\\', "/").to_lowercase();
+        if unfortified && tk_is_wall(&key) {
+            continue;
+        }
+
         let file = if key.ends_with(".bmd") { key } else { format!("prefabs/{key}.bmd") };
         match read.filter(|_| depth < 8).and_then(|r| r(&file)).and_then(|b| bmd_tree(&b)) {
             Some(inner) => {
                 let at = mul(base, &transform_matrix(t));
-                missed += tk_objects(&inner, &at, depth + 1, instance.or(Some(k)), read, variant, template, out);
+                missed.extend(tk_objects(&inner, &at, depth + 1, instance.or(Some(k)), read, variant, template, out));
                 if let Some(veg) = read.and_then(|r| r(&format!("{file}.0.veg"))) {
                     tk_prefab_trees(&veg, &at, instance.or(Some(k)), out);
                 }
             }
-            None => missed += 1,
+            None => missed.push(file),
         }
     }
 
     missed
+}
+
+/// The objects a Three Kingdoms BMD's building slots (`BUILDING_SLOT`: `group_name`, a 4 x 4 `transform`; the settlement's district
+/// files) show in `variant`: the prefab `slot_prefab` gives the group, inlined at the slot as an instance's. The game places these at run
+/// time from the settlement's buildings (the palace of a city tile); the decompile shows one level's, read-only: their references are
+/// `S<k>:<n>` (slot k, object n), which no file's node answers to. Returns the prefab files that did not read.
+fn tk_slot_objects(
+    tree: &rpfm_lib::files::bmd::table::BmdNode,
+    read: Option<FileReader<'_>>,
+    variant: &[String],
+    slot_prefab: SlotPrefabOf<'_>,
+    out: &mut Vec<TkObject>,
+) -> Vec<String> {
+    use crate::bmd3k::{bmd_tree, transform_matrix};
+    let table = tk_tag_table(tree);
+    let mut slots = vec![];
+    tree.descendants("BUILDING_SLOT", &mut slots);
+    let mut missed = vec![];
+    for (k, slot) in slots.into_iter().enumerate().filter(|(_, n)| tk_shows(n, &table, variant)) {
+        let (Some(group), Some(t)) = (slot.attribute("group_name").and_then(|v| v.as_str()), slot.child("transform")) else { continue };
+        let Some(prefab) = slot_prefab(group, variant) else { continue };
+        let file = format!("prefabs/{}.bmd", prefab.to_lowercase());
+        let Some(inner) = read.and_then(|r| r(&file)).and_then(|b| bmd_tree(&b)) else {
+            missed.push(file);
+            continue;
+        };
+
+        let mut found = vec![];
+        let mut none = None;
+        missed.extend(tk_objects(&inner, &transform_matrix(t), 1, Some(0), read, variant, &mut none, &mut found));
+        if let Some(veg) = read.and_then(|r| r(&format!("{file}.0.veg"))) {
+            tk_prefab_trees(&veg, &transform_matrix(t), Some(0), &mut found);
+        }
+        for (n, mut o) in found.into_iter().enumerate() {
+            o.reference = format!("S{k}:{n}");
+            out.push(o);
+        }
+    }
+
+    missed
+}
+
+/// The tag values the objects of a tile's `file` ([`layer_of`]) have whatever the battle's variant is, by its `LAYER_INSTANCE` in `main`,
+/// the tile's `bmd_data.bin`; none for a layer without (the game's `override_tags`), as a settlement's districts.
+fn tk_own_tags(main: &rpfm_lib::files::bmd::table::BmdNode, file: &str) -> Vec<String> {
+    use rpfm_lib::files::bmd::table::BmdValue;
+    let mut layers = vec![];
+    main.descendants("LAYER_INSTANCE", &mut layers);
+    let layer = layers.into_iter().find(|l| {
+        let path = l.attribute("path").and_then(BmdValue::as_str).unwrap_or_default();
+        path.rsplit(['/', '\\']).next().is_some_and(|name| name.eq_ignore_ascii_case(file))
+    });
+    let own = layer.filter(|l| matches!(l.attribute("unknown_bool"), Some(BmdValue::Bool(true)))).and_then(|l| l.child("meta_tags"));
+    let flags = own.and_then(|t| t.attribute("flags")).and_then(BmdValue::as_u64).unwrap_or(0);
+    let table = tk_tag_table(main);
+    table.into_iter().take(64).enumerate().filter(|(b, _)| flags >> b & 1 == 1).map(|(_, (_, value))| value).collect()
+}
+
+/// The first few of `names` for a note, each once.
+fn some_names(mut names: Vec<String>) -> String {
+    const SHOWN: usize = 8;
+    names.sort();
+    names.dedup();
+    let more = names.len().saturating_sub(SHOWN);
+    names.truncate(SHOWN);
+    names.join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() }
 }
 
 /// The trees of a prefab's vegetation file (`prefabs/<name>.bmd.0.veg`, a FASTBIN tree list in the prefab's own frame, as its buildings'
@@ -751,7 +847,7 @@ pub fn three_kingdoms_prefab_group(
         g.wrapped_mut("children").push(tk_instance_node(o, pos, euler, scale));
     }
 
-    Ok((g, missed))
+    Ok((g, missed.len()))
 }
 
 /// The layer, and the first building met (the tile's or a prefab's: the template of a building the compile adds).
@@ -799,30 +895,42 @@ fn three_kingdoms_objects(binary: &Tile, fr: Frame, ctx: &Context, losses: &mut 
         l.wrapped_mut("children").push(tk_instance(o, pos, euler, scale));
     }
 
-    let missed = if missed > 0 {
-        format!("; {missed} prefab instances not inlined (no game files, or their BMD did not read)")
-    } else {
+    let missed = if missed.is_empty() {
         String::new()
+    } else {
+        format!("; {} prefab instances not inlined (no game files, or their BMD did not read): {}", missed.len(), some_names(missed))
     };
     losses.note(format!(
         "bmd_data.bin (Three Kingdoms): {buildings} buildings and {props} props decompiled (prefab instances inlined; the variant {}) with default building settings{missed}; {prefab_trees} trees of its prefabs not shown",
         variant.join(", ")
     ));
 
-    // A settlement's districts (`bmd_data.settlement_district_*.bin`: its houses, by region and district) in a layer that is not
-    // exported (TEd's export leaves it out); each object tied to its district file's node (`DISTRICT_REF_ATTR`): moved and removed objects
-    // are written back into that file by the compile (`three_kingdoms::objects::write_scene`).
+    // The tile's other object files in layers that are not exported (TEd's export leaves them out): a settlement's districts
+    // (`bmd_data.settlement_district_*.bin`: its houses, by region and district) in one, a file with tags of its own
+    // (`bmd_data.override.<name>.bin`: a resource tile's temple, the town of a gate battle) in one each. Each object is tied to its file's
+    // node (`DISTRICT_REF_ATTR`): moved and removed objects are written back into that file by the compile
+    // (`three_kingdoms::objects::write_scene`).
     let mut districts = layer("Settlement districts", "LayerExportType_Off");
+    let mut own_layers = vec![];
     let (mut files_read, mut shown) = (0, 0);
-    for d in binary.documents.iter().filter(|d| d.name.starts_with("bmd_data.settlement_district") && d.root.child("tree").is_some()) {
+    let (mut in_slots, mut slots_missed) = (0, vec![]);
+    let others = binary.documents.iter().filter(|d| d.root.child("tree").is_some());
+    for (d, name) in others.filter_map(|d| Some((d, crate::three_kingdoms::objects::layer_of(&d.name)?))) {
+        let own = tk_own_tags(&tree, &d.name);
         let one = Tile { documents: vec![d.clone()], source_format: Some(super::tile_binary::ID), ..Default::default() };
         let Ok((written, _)) = super::TileBinary.write(&one) else { continue };
         let Some(bytes) = written.folder.get(&d.name).and_then(|b| b.bytes().ok().map(|b| b.to_vec())) else { continue };
         let Some(tree) = crate::bmd3k::bmd_tree(&bytes) else { continue };
+        let variant = crate::bmd3k::with_own(&variant, &own, &tk_tag_table(&tree));
         let mut found = vec![];
         let mut none = None;
         tk_objects(&tree, &crate::bmd3k::IDENTITY, 0, None, read, &variant, &mut none, &mut found);
-        files_read += 1;
+        if let Some(slot_prefab) = ctx.slot_prefab {
+            let placed = found.len();
+            slots_missed.extend(tk_slot_objects(&tree, read, &variant, slot_prefab, &mut found));
+            in_slots += found.len() - placed;
+        }
+        let mut own_layer = name.strip_prefix("override.").map(|name| layer(name, "LayerExportType_Off"));
         for o in &found {
             let (pos, euler, scale) = frame.place(&o.matrix);
             let mut n = tk_instance_node(o, pos, euler, scale);
@@ -830,17 +938,41 @@ fn three_kingdoms_objects(binary: &Tile, fr: Frame, ctx: &Context, losses: &mut 
             if !o.tree {
                 n.set(wce_tile::project_files::DISTRICT_REF_ATTR, s(&format!("{}#{}", d.name, o.reference)));
             }
-            districts.wrapped_mut("children").push(n);
-            shown += 1;
+            if o.building && !own.is_empty() {
+                n.set(wce_tile::project_files::OWN_TAGS_ATTR, s(&own.join(" ")));
+            }
+            own_layer.as_mut().unwrap_or(&mut districts).wrapped_mut("children").push(n);
+        }
+
+        if let Some(l) = own_layer {
+            let tags = own.join(", ");
+            losses.note(format!(
+                "{} (Three Kingdoms): {} objects shown, with the tags {tags} (moved and removed ones are written back into it)",
+                d.name,
+                found.len()
+            ));
+            own_layers.push(l);
+        } else {
+            files_read += 1;
+            shown += found.len();
         }
     }
 
     if files_read > 0 {
         losses.note(format!("Three Kingdoms settlement districts: {shown} objects of {files_read} district BMDs shown (moved and removed ones are written back into their files)"));
+        if in_slots > 0 {
+            losses.note(format!("Three Kingdoms settlement districts: {in_slots} of them are building slots', which are not written back"));
+        }
 
+        if !slots_missed.is_empty() {
+            let n = slots_missed.len();
+            let names = some_names(slots_missed);
+            losses.note(format!("Three Kingdoms settlement districts: {n} prefabs of the building slots did not read: {names}"));
+        }
         l.wrapped_mut("children").push(districts);
     }
 
+    l.wrapped_mut("children").extend(own_layers);
     Ok(Some((l, template)))
 }
 
@@ -2883,6 +3015,50 @@ mod tests {
             [&GameProfile::ATTILA, &GameProfile::ROME_2, &GameProfile::THREE_KINGDOMS].map(at),
             [(20.0, 2028.0), (20.0, 2028.0), (20.0, 20.0)]
         );
+    }
+
+    #[test]
+    fn three_kingdoms_wall_pieces_by_name() {
+        for k in ["prefabs/3k_main_han_city_wall_straight_01.bmd", "3k_main_han_city_wall_gate_01", "3k_citywall_straightwall_stairs"] {
+            assert!(tk_is_wall(k), "{k}");
+        }
+
+        for k in ["prefabs/3k_main_han_city_barricade_01.bmd", "settlement_towers_40m_01", "3k_cityprop_bamboo_bridge_wide_3a"] {
+            assert!(!tk_is_wall(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn a_three_kingdoms_layers_own_tags_are_those_it_overrides_the_battles_with() {
+        use rpfm_lib::files::bmd::table::{BmdNode, BmdValue};
+        let el = |tag: &str, attrs: Vec<(&str, BmdValue)>, children: Vec<BmdNode>| {
+            let mut n = BmdNode::default();
+            n.set_tag(tag.to_owned());
+            n.set_attributes(attrs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+            n.set_children(children);
+            n
+        };
+        let value = |v: &&str| {
+            let mut n = el("value", vec![], vec![]);
+            n.set_text(Some(BmdValue::Str((*v).to_owned())));
+            n
+        };
+        let tags = |name: &str, values: &[&str]| {
+            el("meta_data_entry", vec![("name", BmdValue::Str(name.to_owned()))], values.iter().map(value).collect())
+        };
+        let layer = |file: &str, overrides: bool| {
+            let path = BmdValue::Str(format!("terrain/tiles/battle/a/{file}"));
+            let tags = el("meta_tags", vec![("flags", BmdValue::U64(0b110)), ("mask", BmdValue::U64(0b111))], vec![]);
+            el("LAYER_INSTANCE", vec![("path", path), ("unknown_bool", BmdValue::Bool(overrides))], vec![tags])
+        };
+        let levels = tags("building_level", &["building_level_3", "building_level_5"]);
+        let table = el("META_TAG_KEYS", vec![], vec![levels, tags("settlement_district", &["settlement_district_ea"])]);
+        let layers = vec![layer("bmd_data.settlement_district_ea.bin", false), layer("bmd_data.override.buildings.bin", true)];
+        let main = el("BMD", vec![], vec![table, el("LAYER_INSTANCES", vec![], layers)]);
+
+        assert_eq!(tk_own_tags(&main, "bmd_data.override.buildings.bin"), ["building_level_5", "settlement_district_ea"]);
+        assert!(tk_own_tags(&main, "bmd_data.settlement_district_ea.bin").is_empty(), "its tags say which district it is");
+        assert!(tk_own_tags(&main, "bmd_data.override.other.bin").is_empty(), "a file the tile does not name");
     }
 
     #[test]

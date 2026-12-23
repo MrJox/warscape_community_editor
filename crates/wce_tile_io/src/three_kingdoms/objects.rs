@@ -83,7 +83,12 @@ fn parse_placements(text: &str) -> Option<Placements> {
 /// the n-th BUILDING, `P<l>:<i>` prop i of PROP_LIST l, `I<k>:<n>` object n, of the k-th PREFAB_INSTANCE.
 pub const REF_ATTR: &str = BMD_REF_ATTR;
 
-/// A tile's object's reference: `<file>#<reference>`, of its `bmd_data.bin` ([`REF_ATTR`]) or a settlement district's file.
+/// The layer a tile's other object file holds, by its name `bmd_data.<layer>.bin`: `settlement_district_ea`, `override.buildings`.
+pub fn layer_of(file: &str) -> Option<&str> {
+    file.strip_prefix("bmd_data.")?.strip_suffix(".bin")
+}
+
+/// A tile's object's reference: `<file>#<reference>`, of its `bmd_data.bin` ([`REF_ATTR`]) or a layer's file ([`layer_of`]).
 fn tile_reference(n: &Node) -> Option<String> {
     let text = |attr: &str| n.get(attr).and_then(Value::as_str);
     text(REF_ATTR).map(|r| format!("{MAIN}#{r}")).or_else(|| text(DISTRICT_REF_ATTR).map(str::to_owned))
@@ -104,7 +109,7 @@ struct SceneObject<'a> {
     reference: Option<String>,
     at: Placement,
 
-    /// Not in a layer that is left out of the export (the decompile's settlement districts, whose objects are tied to their own files).
+    /// Not in a layer that is left out of the export (the decompile's of the tile's other files, whose objects are tied to those).
     exported: bool,
 }
 
@@ -368,7 +373,7 @@ pub fn write_scene(raw: &Tile, files: &mut [(String, Vec<u8>)]) -> Result<Option
     let sorted = sort_objects(&objects, &decompiled);
     let frame = Frame::of(raw).ok_or("no tile entry to place the objects by")?;
     let mut notes = vec![];
-    for (name, bytes) in files.iter_mut().filter(|(n, _)| n == MAIN || n.starts_with("bmd_data.settlement_district")) {
+    for (name, bytes) in files.iter_mut().filter(|(n, _)| n == MAIN || layer_of(n).is_some()) {
         let prefix = format!("{name}#");
         let was: Placements = decompiled.iter().filter_map(|(r, p)| Some((r.strip_prefix(&prefix)?.to_owned(), p.clone()))).collect();
         let now = sorted.now.iter().filter_map(|(r, p)| Some((r.strip_prefix(&prefix)?, *p))).collect();
@@ -638,6 +643,7 @@ fn edit_tree(
     };
     let originals: Vec<Option<BmdNode>> = added.iter().map(original).collect();
     let (mut moved, mut lost) = (0, 0);
+    let mut slots = 0;
     let mut gone: BTreeSet<Vec<usize>> = BTreeSet::new();
     let mut of_instances: BTreeMap<usize, Vec<(&Placement, Option<&Placement>)>> = BTreeMap::new();
     for (reference, was) in was {
@@ -648,6 +654,10 @@ fn edit_tree(
         let path = match (kind, &numbers[..]) {
             ("I", [k, ..]) => {
                 of_instances.entry(*k).or_default().push((was, now));
+                continue;
+            }
+            ("S", _) => {
+                slots += usize::from(edited);
                 continue;
             }
             _ if !edited => continue,
@@ -735,6 +745,7 @@ fn edit_tree(
         (instances_moved, "prefab instances moved"),
         (instances_removed, "prefab instances removed, with all their prefabs hold (lights, sounds, trees, other variants)"),
         (in_part, "prefab instances edited in part NOT written: move or remove all of an instance's objects, or edit its prefab"),
+        (slots, "edited objects of building slots NOT written: the game places them from the settlement's buildings"),
         (added.len() - written, "added objects NOT written: the file has none of their kind to copy"),
         (lost, "edited objects NOT written: not found in the file"),
     ];
@@ -1093,6 +1104,15 @@ mod tests {
         placed.get_mut("P0:1").unwrap().scale = Some([1.0, 2.5, 0.1]);
         assert_eq!(parse_placements(&placements_text(&placed)), Some(placed));
         assert_eq!(parse_placements("B0\t1 2"), None);
+    }
+
+    #[test]
+    fn the_tiles_other_files_by_their_names() {
+        assert_eq!(layer_of("bmd_data.override.buildings.bin"), Some("override.buildings"));
+        assert_eq!(layer_of("bmd_data.settlement_district_ea.bin"), Some("settlement_district_ea"));
+        for other in [MAIN, "bmd_nogo_data.bin", "arid_procedural_bmd_data.bin", "bmd_data_escalation1.bin"] {
+            assert_eq!(layer_of(other), None, "{other}");
+        }
     }
 
     #[test]

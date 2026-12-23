@@ -34,6 +34,23 @@ extracts over it. **To the Assembly Kit's version** on an extracted tile extract
 kept extracted tiles at `<tile>_extracted` folders and locations: the `migrate_extracted` command moves them to their own names and
 marks them, leaving any whose place has a project, or that is open, as it is (listed in the log).
 
+## Three Kingdoms' tiles
+
+A Three Kingdoms tile is extracted from the packs ([formats/three_kingdoms_tiles.md](../../formats/three_kingdoms_tiles.md)), saved as
+`tile.wce` and exported into a mod pack or a folder. The export writes the edits into the files of the game's tile, so a tile can't be
+made new yet: *New tile*, *Save tile as*, *Save as variation*, *Resize tile*, the tile generator and *New tile set* are greyed out and
+their commands refuse (`GameFeatures::new_tiles`). Nor can the editor start its battles yet (`GameFeatures::launch`).
+
+The game's files hold a settlement's buildings and props once per variant: density, building and tower level, state, siege escalation,
+season, climate. An extracted tile has those of one, chosen in the Tile panel's *Settlement variant* section (`tk_variant_ui.rs`; the
+`tile_tk_variant` command; kept in the settings) with what stands on the building slots and whether the wall pieces are there. It
+applies when a tile is extracted: *Extract again...* extracts the open one anew, asking first (above). The export leaves the other
+variants' objects as they are.
+
+A drawn river is the water and its bed, a drawn road its strip in the ground. The pieces the editor lays by itself in Attila's tiles
+are Attila's (*Tables in files* below), so in this game's a river has no shore, a road no fences and no bridges (it fords the water),
+and lakes, walls and the built-in biomes aren't offered (`GameFeatures::piece_tables`).
+
 ## Several Assembly Kits
 
 (Settings > Game, `GameSettings::assembly_kits`; `WCE_ASSEMBLY_KIT` is a `;` list): one list is the single place that says where the

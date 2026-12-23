@@ -24,6 +24,25 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_tk_variant",
+        "tile_tk_variant [value ...] | default",
+        "Three Kingdoms: the variant settlements are extracted in (tag values: building_level_3, settlement_tower_level_1, wi ...; the \
+         others the default's); with no value, shows it. Applies to the next extraction (open_exported ... --fresh)",
+        |e, a| {
+            if a.first().is_some_and(|x| x == "default") {
+                e.update_tool_settings(crate::settings::SETTINGS_ID, |s: &mut crate::settings::TileSettings| s.tk_variant.clear());
+            } else if !a.is_empty() {
+                match crate::tk_variant_ui::variant_of(a) {
+                    Ok(v) => e.update_tool_settings(crate::settings::SETTINGS_ID, |s: &mut crate::settings::TileSettings| s.tk_variant = v),
+                    Err(m) => return fail(&m),
+                }
+            }
+
+            ok(crate::tk_variant_ui::current(e).join(" "))
+        },
+    );
+
+    c.add(
         "open_exported",
         "open_exported <exported tile folder | terrain/tiles/... in the packs> [workspace folder] [--fresh]",
         "decompile an exported tile into a project in the workspace (default: the projects) and open it; a project there already opens \

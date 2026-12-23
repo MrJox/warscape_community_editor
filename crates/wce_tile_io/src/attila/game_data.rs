@@ -21,6 +21,7 @@ use crate::three_kingdoms::tile_database::{SETTINGS_FILE as TK_SETTINGS_FILE, Th
 use super::decompile::{Context, destruction_levels};
 
 type Lookup<T> = Box<dyn Fn(&str) -> Option<T> + Send + Sync>;
+type SlotLookup = Box<dyn Fn(&str, &[String]) -> Option<String> + Send + Sync>;
 
 /// The game's tile data, read once from its packs.
 pub struct GameData {
@@ -43,6 +44,8 @@ pub struct GameData {
     categories: Lookup<String>,
     thresholds: Lookup<Vec<f32>>,
     height_meshes: Lookup<bool>,
+    /// Three Kingdoms: the prefab of a slot group in a variant ([`SlotPrefabs`]).
+    slot_prefabs: SlotLookup,
 
     /// What could not be read (no schema: the buildings' categories and thresholds are unknown).
     pub warnings: Vec<String>,
@@ -58,6 +61,8 @@ struct BuildingRow {
     /// Lower case.
     key: String,
     category: String,
+    /// `model`: the folder of its pieces (not the key in Three Kingdoms' `3k_towerfreestanding_level3`); empty without the column.
+    model: String,
     thresholds: Vec<f32>,
 
     /// Whether BOB stamps the building's height-map mesh into the tile's height map; `None` in a table without the column.
@@ -82,11 +87,13 @@ fn building_table_rows(vfs: &Vfs, schema: &Schema, warnings: &mut Vec<String>) -
         let col = |c: &str| db.column_position_by_name(c);
         let (Some(k), Some(cat), Some(th)) = (col("key"), col("category"), col("destruct_thresholds")) else { continue };
         let hmm = col("height_map_mesh");
+        let mc = col("model");
         for row in db.data().iter() {
             let thresholds = row[th].data_to_string().split(',').filter_map(|v| v.trim().parse::<f32>().ok()).collect::<Vec<_>>();
             let height_mesh = hmm.map(|c| matches!(row[c].data_to_string().trim(), "true" | "1"));
             let key = row[k].data_to_string().to_lowercase();
-            rows.push((is_mod(n), BuildingRow { key, category: row[cat].data_to_string().into_owned(), thresholds, height_mesh }));
+            let model = mc.map(|c| row[c].data_to_string().to_lowercase()).unwrap_or_default();
+            rows.push((is_mod(n), BuildingRow { key, category: row[cat].data_to_string().into_owned(), model, thresholds, height_mesh }));
         }
     }
 
@@ -94,15 +101,109 @@ fn building_table_rows(vfs: &Vfs, schema: &Schema, warnings: &mut Vec<String>) -
     rows.into_iter().map(|(_, r)| r).collect()
 }
 
-/// The buildings' categories in the mounted packs, a mod's over the game's: what the Assembly Kits' tables do not have, which a mod's buildings
-/// are not in.
-pub fn building_categories_in_packs(vfs: &Vfs, schema: &Schema) -> std::collections::HashMap<String, String> {
-    let mut out = std::collections::HashMap::new();
-    for r in building_table_rows(vfs, schema, &mut vec![]) {
-        out.entry(r.key).or_insert(r.category);
+/// The rows of a Three Kingdoms DB table, lower case, for the named columns (in that order); a mod's rows before the game's. Empty
+/// without the table or a column.
+fn tk_table_rows(vfs: &Vfs, schema: &Schema, table: &str, columns: &[&str]) -> Vec<Vec<String>> {
+    let is_mod = |path: &str| vfs.owner(path).is_some_and(|p| vfs.packs()[p].is_mod);
+    let mut rows = vec![];
+    for n in vfs.list(&format!("db/{table}/"), "") {
+        let Ok(bytes) = vfs.read(n) else { continue };
+        let mut extra = DecodeableExtraData::default();
+        extra.set_schema(Some(schema));
+        extra.set_table_name(Some(table));
+        let Ok(db) = DB::decode(&mut Cursor::new(&bytes), &Some(extra)) else { continue };
+        let Some(cols) = columns.iter().map(|c| db.column_position_by_name(c)).collect::<Option<Vec<_>>>() else { continue };
+        for row in db.data().iter() {
+            rows.push((!is_mod(n), cols.iter().map(|&c| row[c].data_to_string().to_lowercase()).collect::<Vec<_>>()));
+        }
     }
 
-    out
+    rows.sort_by_key(|(game, _)| *game);
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The custom battle building sets of Three Kingdoms' settlements (`custom_battle_settlement_building_groups`): what a slot shows when
+/// the variant names one (the value [`SLOTS_EMPTY`], else a set's key; [`SLOTS_DEFAULT`] when it names none).
+pub const SLOT_SETS: [&str; 3] = ["balanced_01", "balanced_02", "balanced_03"];
+
+/// The variant value for empty slots: each slot group's `default_prefab` (a campaign settlement without a building there).
+pub const SLOTS_EMPTY: &str = "empty_slots";
+
+/// The set a variant that names none fills the slots with.
+pub const SLOTS_DEFAULT: &str = "balanced_01";
+
+/// Three Kingdoms' slot prefabs, from three tables (first row of a key wins, a mod's over the game's):
+/// - `custom_battle_settlement_building_groups_to_buildings`: (set, slot group) -> building level (`balanced_01` + `earth_default` ->
+///   `3k_district_government_rural_administration_1`);
+/// - `building_levels_campaign_building_slot_groups`: (building level, slot group) -> prefab;
+/// - `building_slot_groups`: slot group -> `default_prefab` (an empty slot: scaffolds, as a campaign siege of a settlement without the
+///   building shows them; a RenderDoc capture, Chang'an's inner compounds).
+#[derive(Default)]
+struct SlotPrefabs {
+    sets: BTreeMap<(String, String), String>,
+    prefabs: BTreeMap<(String, String), String>,
+    defaults: BTreeMap<String, String>,
+}
+
+impl SlotPrefabs {
+    fn read(vfs: &Vfs, schema: &Schema) -> Self {
+        let mut out = Self::default();
+        let tables = [
+            ("custom_battle_settlement_building_groups_to_buildings_tables", ["building_group", "building_slot_group", "building_level"]),
+            ("building_levels_campaign_building_slot_groups_tables", ["building_level", "group_key", "prefab_name"]),
+        ];
+        for (k, (table, cols)) in tables.iter().enumerate() {
+            let map = if k == 0 { &mut out.sets } else { &mut out.prefabs };
+            for r in tk_table_rows(vfs, schema, table, cols) {
+                if !r[2].is_empty() {
+                    map.entry((r[0].clone(), r[1].clone())).or_insert_with(|| r[2].clone());
+                }
+            }
+        }
+
+        for r in tk_table_rows(vfs, schema, "building_slot_groups_tables", &["key", "default_prefab"]) {
+            if !r[1].is_empty() {
+                out.defaults.entry(r[0].clone()).or_insert_with(|| r[1].clone());
+            }
+        }
+
+        out
+    }
+
+    /// The prefab of a slot group in a variant: its `default_prefab` for [`SLOTS_EMPTY`], else the set's building's (the variant's set,
+    /// [`SLOTS_DEFAULT`] when it names none); a group the set does not fill (`water_port`) shows its `default_prefab`.
+    fn of(&self, group: &str, variant: &[String]) -> Option<String> {
+        let group = group.to_lowercase();
+        let default = || self.defaults.get(&group).cloned();
+        if variant.iter().any(|v| v == SLOTS_EMPTY) {
+            return default();
+        }
+
+        let set = variant.iter().find(|v| SLOT_SETS.contains(&v.as_str())).map_or(SLOTS_DEFAULT, String::as_str);
+        match self.sets.get(&(set.to_owned(), group.clone())) {
+            Some(level) => self.prefabs.get(&(level.clone(), group.clone())).cloned().or_else(default),
+            None => default(),
+        }
+    }
+}
+
+/// The buildings of the mounted packs, a mod's over the game's (by lower case key): their categories (what the Assembly Kits' tables do not
+/// have, which a mod's buildings are not in), and the model folders of those whose `model` is not their key.
+pub fn building_categories_in_packs(vfs: &Vfs, schema: &Schema) -> [std::collections::HashMap<String, String>; 2] {
+    let (mut categories, mut models) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+    for r in building_table_rows(vfs, schema, &mut vec![]) {
+        if categories.contains_key(&r.key) {
+            continue;
+        }
+
+        if !r.model.is_empty() && r.model != r.key {
+            models.insert(r.key.clone(), r.model);
+        }
+
+        categories.insert(r.key, r.category);
+    }
+
+    [categories, models]
 }
 
 /// The categories of the buildings (`battlefield_buildings_tables`, given as the tables' bytes, a mod's before the game's), by lower case
@@ -219,6 +320,8 @@ impl GameData {
         };
 
         let rows = schema.as_ref().map_or_else(Vec::new, |schema| building_table_rows(vfs, schema, &mut warnings));
+        let slot_schema = schema.as_ref().filter(|_| vfs.profile().key == GameProfile::THREE_KINGDOMS.key);
+        let slot_prefabs = slot_schema.map_or_else(SlotPrefabs::default, |schema| SlotPrefabs::read(vfs, schema));
 
         let mut dbs: Vec<(bool, String, TileDatabase)> = vec![];
         let mut xml_databases = BTreeMap::new();
@@ -278,6 +381,7 @@ impl GameData {
             categories: Box::new(move |k| categories.get(&k.to_lowercase()).cloned()),
             thresholds: Box::new(move |k| thresholds.get(&k.to_lowercase()).filter(|t| !t.is_empty()).cloned()),
             height_meshes: Box::new(move |k| height_meshes.get(&k.to_lowercase()).copied()),
+            slot_prefabs: Box::new(move |group, variant| slot_prefabs.of(group, variant)),
             warnings,
         })
     }
@@ -292,6 +396,7 @@ impl GameData {
             conventions: self.conventions,
             tree_list,
             read: None,
+            slot_prefab: Some(&*self.slot_prefabs),
             variant: None,
         }
     }

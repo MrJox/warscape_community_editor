@@ -116,7 +116,7 @@ pub enum TileMode {
     Pinch,
 }
 
-/// A building key's category.
+/// A building key's category (or its model's folder).
 type PackCategories = Arc<std::collections::HashMap<String, String>>;
 
 /// What the water depth view shows (its tooltip).
@@ -823,8 +823,8 @@ pub struct TileTool {
 
     pub(crate) areas: Option<wce_tile_editor::tile_document::PolygonLook>,
 
-    /// The buildings' categories in the packs, and what they were read from.
-    pack_categories: Option<(Arc<wce_vfs::Vfs>, PackCategories)>,
+    /// The buildings' categories in the packs and their model folders where they are not the key, and what they were read from.
+    pack_categories: Option<(Arc<wce_vfs::Vfs>, [PackCategories; 2])>,
 
     /// The building technology chip's width (tech_chip.rs), last frame.
     pub(crate) tech_chip_width: f32,
@@ -2108,13 +2108,22 @@ impl TileTool {
         self.workspaces.insert(source_of(&workspace.join("raw_data")));
         let folder = Self::exported_folder(target)?;
         let dir = workspace.join("raw_data").join(&folder);
-        if wce_tile::tile_project::has_tile(&dir) {
-            if !fresh {
-                let msg = self.open_folder(e, &dir.display().to_string())?;
-                return Ok(format!("{msg}  (the projects' copy; open_exported {folder} --fresh extracts the tile over it)"));
-            }
+        let replaced = wce_tile::tile_project::has_tile(&dir);
+        if replaced && !fresh {
+            let msg = self.open_folder(e, &dir.display().to_string())?;
+            return Ok(format!("{msg}  (the projects' copy; open_exported {folder} --fresh extracts the tile over it)"));
+        }
 
-            // Replaced: the document of it goes first (not with unsaved changes), then the folder.
+        let game = self.exported_game(e)?;
+        let p = Path::new(target);
+        let files = if p.is_dir() {
+            wce_tile_io::TileFiles::from_dir(p).map_err(|err| err.to_string())?
+        } else {
+            game.exported_from_packs(&folder)?
+        };
+
+        if replaced {
+            // Now that the exported tile is read: the document of the project goes first (not with unsaved changes), then its folder.
             let open =
                 e.docs.order().iter().copied().find(|&id| e.docs.find(id).is_some_and(|d| d.opened_from(&dir.display().to_string())));
             if let Some(id) = open {
@@ -2128,19 +2137,13 @@ impl TileTool {
             std::fs::remove_dir_all(&dir).map_err(|err| format!("{}: {err}", dir.display()))?;
         }
 
-        let game = self.exported_game(e)?;
-        let p = Path::new(target);
-        let files = if p.is_dir() {
-            wce_tile_io::TileFiles::from_dir(p).map_err(|err| err.to_string())?
-        } else {
-            game.exported_from_packs(&folder)?
-        };
-
         // The decompile writes the whole entry: a project's entry keeps the other variations' numbers.
         let tile_location = folder.rsplit_once('/').map_or(folder.as_str(), |(t, _)| t).to_owned();
         let variation = folder.rsplit('/').next().unwrap_or_default().to_owned();
         let before = project_entries(&workspace.join("raw_data"), &tile_location);
-        let (dir, losses) = wce_tile_io::attila::workflow::open_exported(&game, &files, &folder, &workspace)?;
+        // Three Kingdoms' settlements: their objects in the chosen variant (`tk_variant_ui`).
+        let variant = crate::tk_variant_ui::current(e);
+        let (dir, losses) = wce_tile_io::attila::workflow::open_exported_variant(&game, &files, &folder, &workspace, Some(&variant))?;
         for n in &losses.notes {
             log::info(format!("{folder}: {n}"));
         }
@@ -2207,7 +2210,14 @@ impl TileTool {
             if e.docs.order().iter().any(|&id| e.docs.find(id).is_some_and(|d| d.opened_from(&path))) {
                 return self.open_folder(e, &path).unwrap_or_else(|m| format!("open failed: {m}"));
             }
+        }
 
+        self.extract_again(e, target)
+    }
+
+    /// [`Self::extract_or_ask`] that asks for an open project as well.
+    pub(crate) fn extract_again(&mut self, e: &mut Editor, target: &str) -> String {
+        if let Some(dir) = Self::extracted_project(e, target) {
             self.extract_prompt = Some(crate::extract_prompt::ExtractPrompt::new(target, &dir));
             self.extract_prompt_open = true;
             return format!("{} is a project already: open it, or extract the tile over it?", dir.display());
@@ -2374,7 +2384,7 @@ impl TileTool {
 
         let map_inputs = if export.map == Some(true) { Some(self.map_inputs(e)?) } else { None };
         let tile = document(e).map(|d| wce_editor_core::document::Document::title(d)).unwrap_or_default();
-        let uses = crate::project_items::used_by(e, &inputs)?.into_iter().map(|p| (p, tile.clone())).collect();
+        let uses = crate::project_items::used_by(self.game_files(e), &inputs)?.into_iter().map(|p| (p, tile.clone())).collect();
         Ok(crate::pack_export::PackJob { inputs, export: export.clone(), gone: gone.to_vec(), map_inputs, uses, along: e.pack_along() })
     }
 
@@ -3947,6 +3957,7 @@ impl TileTool {
         }
 
         self.draw_entry_section(e, id);
+        self.draw_tk_variant(e, id);
         self.prepare_neighbours(e);
         self.context.draw(e, id);
         gui::separator();
@@ -7553,7 +7564,8 @@ impl Tool for TileTool {
     }
 
     fn project_uses(&mut self, e: &mut Editor) -> Option<wce_editor::tool::ProjectUses> {
-        crate::project_items::uses_of_scenes(e)
+        let files = self.game_files(e)?;
+        Some(crate::project_items::uses_of_scenes(e, files))
     }
 
     fn draw_pack_item(&mut self, e: &mut Editor, id: &str) -> Option<String> {
@@ -7636,8 +7648,9 @@ impl TileTool {
         let mut tables = vec![projects.join("raw_data")];
         tables.extend(e.settings_ref().assembly_kit_raw_dirs());
         doc.set_building_tables(tables);
-        if let Some(categories) = self.pack_building_categories(e) {
+        if let Some([categories, models]) = self.pack_building_categories(e) {
             doc.set_pack_categories(categories);
+            doc.set_pack_models(models);
         }
 
         doc.set_blend_encoder(wce_tile_io::three_kingdoms::dxt5::dds_dxt5_edited);
@@ -7663,8 +7676,8 @@ pub(crate) fn kit_raws(e: &Editor) -> Vec<PathBuf> {
 }
 
 impl TileTool {
-    /// The buildings' categories in the mounted packs, read once for them (none without rpfm's schema: the Assembly Kits' tables alone).
-    fn pack_building_categories(&mut self, e: &Editor) -> Option<PackCategories> {
+    /// The buildings' categories and model folders in the mounted packs, read once for them (none without rpfm's schema: the Assembly Kits' tables alone).
+    fn pack_building_categories(&mut self, e: &Editor) -> Option<[PackCategories; 2]> {
         let vfs = e.vfs()?.clone();
         if let Some((mounted, categories)) = &self.pack_categories
             && Arc::ptr_eq(mounted, &vfs)
@@ -7673,9 +7686,15 @@ impl TileTool {
         }
 
         let schema = walls_schema(e).ok()?;
-        let categories = Arc::new(wce_tile_io::attila::game_data::building_categories_in_packs(&vfs, &schema));
+        let categories = wce_tile_io::attila::game_data::building_categories_in_packs(&vfs, &schema).map(Arc::new);
         self.pack_categories = Some((vfs, categories.clone()));
         Some(categories)
+    }
+
+    /// The game's mounted files with its buildings' model folders, for the checks of what the scenes place.
+    pub(crate) fn game_files(&mut self, e: &Editor) -> Option<crate::share_prompt::GameFiles> {
+        let models = self.pack_building_categories(e).map(|[_, models]| models).unwrap_or_default();
+        Some(crate::share_prompt::GameFiles { files: e.files()?, models })
     }
 }
 

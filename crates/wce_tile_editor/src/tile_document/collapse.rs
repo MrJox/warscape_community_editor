@@ -289,7 +289,7 @@ impl Tile {
         }
 
         let p = self.piece_props.get(&(elem, piece)).cloned().unwrap_or_default();
-        self.world_matrix(elem) * piece_local(&p)
+        self.world_matrix(elem) * self.composite_local(elem, piece) * piece_local(&p)
     }
 
     /// The standing file of piece `piece` of `elem` at `level`.

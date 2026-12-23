@@ -67,6 +67,25 @@ impl TileDocument {
         tile.building_db = std::cell::OnceCell::new();
     }
 
+    /// The buildings' model folders in the game's packs where they are not the key (`game_data::building_categories_in_packs`): after the
+    /// kits' tables.
+    pub fn set_pack_models(&mut self, models: std::sync::Arc<std::collections::HashMap<String, String>>) {
+        let tile = self.tile_mut();
+        // Keys looked up while their model folder was not known are looked at again.
+        let again: Vec<String> = tile.models.keys().filter(|k| models.contains_key(super::index::plain_key(k))).cloned().collect();
+        for k in &again {
+            tile.models.remove(k);
+        }
+
+        tile.fallbacks.retain(|k| !again.contains(k));
+        tile.pack_models = Some(models);
+        tile.building_db = std::cell::OnceCell::new();
+        if !again.is_empty() {
+            tile.resolve_buildings();
+            tile.rebuild_items(false);
+        }
+    }
+
     /// The compressor of a Three Kingdoms tile's painted blend maps; without one such a tile's painting is not saved, which the save says.
     pub fn set_blend_encoder(&mut self, encoder: super::BlendEncoder) {
         self.tile_mut().blend_encoder = Some(encoder);
