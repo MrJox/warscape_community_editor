@@ -56,7 +56,8 @@ const DECAL_PARALLAX_PS_PLAIN: &str = "dx11_sm_3_0_rigidprojecteddecal.hlsl_ps_p
 /// A decal is drawn while its radius covers at least this many pixels.
 const DECAL_MIN_PIXELS: f32 = 3.0;
 
-const INSTANCE_FLOATS: usize = 24;
+/// Attila's six instance rows (POSITION1..6), Three Kingdoms' eight (POSITION1..8: [`tk_instance`]); the buffer's stride is the larger.
+const INSTANCE_FLOATS: usize = 32;
 
 /// The decals culled together on a thread.
 const CULL_CHUNK: usize = 2048;
@@ -119,6 +120,25 @@ struct DecalTextures {
 
     /// The normal map is a `_parallax.dds` one: drawn with ps30_parallax.
     parallax: bool,
+
+    /// Three Kingdoms: `_material_map.dds` beside the base colour (the pixel shader writes it to the G-buffer's material target).
+    material: Option<String>,
+}
+
+/// A Three Kingdoms decal's instance (docs/re/three_kingdoms_renderer.md, "Projected decals"): the box's world rows, their inverse, the
+/// texture's tiling and the opacity, the colour multiplier and the flags. ASSUMPTION (the scene has none of these properties): tiling
+/// 1 x 1 (the box samples the texture once), white, and the decal's own normal over the surface's (bit 0), as most of the game's props.
+fn tk_instance(g: &Float4x4, opacity: f32) -> [f32; INSTANCE_FLOATS] {
+    let inv = wce_foundation::math::inverse(g);
+    let mut inst = [0.0f32; INSTANCE_FLOATS];
+    for row in 0..3 {
+        inst[row * 4..row * 4 + 4].copy_from_slice(&g.m[row]);
+        inst[12 + row * 4..16 + row * 4].copy_from_slice(&inv.m[row]);
+    }
+
+    inst[24..28].copy_from_slice(&[1.0, 1.0, opacity, 0.0]);
+    inst[28..32].copy_from_slice(&[1.0, 1.0, 1.0, 1.0 / 255.0]);
+    inst
 }
 
 /// A decal as the pass draws it.
@@ -186,19 +206,26 @@ impl Renderer {
             .ok();
 
         let rgb = (D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE) as u8;
-        d.bs = crate::particles::blend_state(
-            &dev,
-            D3D11_RENDER_TARGET_BLEND_DESC {
-                BlendEnable: true.into(),
-                SrcBlend: D3D11_BLEND_SRC_ALPHA,
-                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
-                BlendOp: D3D11_BLEND_OP_ADD,
-                SrcBlendAlpha: D3D11_BLEND_ZERO,
-                DestBlendAlpha: D3D11_BLEND_ONE,
-                BlendOpAlpha: D3D11_BLEND_OP_ADD,
-                RenderTargetWriteMask: rgb,
-            },
-        );
+        let over = D3D11_RENDER_TARGET_BLEND_DESC {
+            BlendEnable: true.into(),
+            SrcBlend: D3D11_BLEND_SRC_ALPHA,
+            DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+            BlendOp: D3D11_BLEND_OP_ADD,
+            SrcBlendAlpha: D3D11_BLEND_ZERO,
+            DestBlendAlpha: D3D11_BLEND_ONE,
+            BlendOpAlpha: D3D11_BLEND_OP_ADD,
+            RenderTargetWriteMask: rgb,
+        };
+        d.bs = if self.game == super::game::RenderGame::ThreeKingdoms {
+            // Its shader has mixed the normal with the surface's (two angles, which do not blend), so the target takes it as it is
+            // (shaders/techniques/rigid_projected_decal_*.technique).
+            let mut desc = D3D11_BLEND_DESC { IndependentBlendEnable: true.into(), ..Default::default() };
+            desc.RenderTarget[..3].fill(over);
+            desc.RenderTarget[0].BlendEnable = false.into();
+            dev.create_blend_state(&desc).ok()
+        } else {
+            crate::particles::blend_state(&dev, over)
+        };
     }
 
     /// The diffuse and normal map of a decal model (`<model>_diffuse.dds`, `_parallax.dds` or else `_normal.dds`).
@@ -215,7 +242,8 @@ impl Renderer {
             .into_iter()
             .find(|p| self.files.exists(p))
             .unwrap_or_else(|| format!("{base}_diffuse.dds"));
-        let t = DecalTextures { diffuse, normal, parallax };
+        let material = Some(format!("{base}_material_map.dds")).filter(|p| self.files.exists(p));
+        let t = DecalTextures { diffuse, normal, parallax, material };
         self.decals.textures.insert(model.to_owned(), t.clone());
         t
     }
@@ -224,6 +252,7 @@ impl Renderer {
     /// `pending`).
     fn decal_items<'a>(&mut self, scene: &RenderScene, entities: impl Iterator<Item = &'a wce_scene::render_scene::Entity>) {
         let (units, origin) = (self.camera.units, self.camera.origin);
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
         let d = &mut self.decals;
         let mut index: BTreeMap<String, u32> = d.models.iter().enumerate().map(|(i, m)| (m.clone(), i as u32)).collect();
         let mut push = |d: &mut DecalGpu, entity: EntityId, name: &str, w: &Float4x4, tiled: bool, opacity: f32, parallax: f32| {
@@ -235,6 +264,13 @@ impl Renderer {
             // The shaders get the box in game units; culling keeps the scene's.
             let g = rel_world(w, origin, units);
             let size = axis_sizes(&g);
+            let r = 0.5 * (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() / units;
+            if tk {
+                let inst = tk_instance(&g, opacity);
+                d.items.push(DecalItem { entity, model, inst, sphere: [w.m[0][3], w.m[1][3], w.m[2][3], r] });
+                return;
+            }
+
             let mut inst = [0.0f32; INSTANCE_FLOATS];
             for row in 0..3 {
                 inst[row * 4..row * 4 + 4].copy_from_slice(&g.m[row]);
@@ -245,7 +281,6 @@ impl Renderer {
             // inside them.
             let snow = if scene.snowy_at(w.m[0][3], w.m[2][3]) { 1.0 } else { 0.0 };
             inst[16..19].copy_from_slice(&[if tiled { 1.0 } else { 0.0 }, opacity, snow]);
-            let r = 0.5 * (size[0] * size[0] + size[1] * size[1] + size[2] * size[2]).sqrt() / units;
             d.items.push(DecalItem { entity, model, inst, sphere: [w.m[0][3], w.m[1][3], w.m[2][3], r] });
         };
 
@@ -261,10 +296,10 @@ impl Renderer {
                 // stretched once over it, opaque.
                 Payload::MeshInstance(mi) => match self.models.peek(&mi.model) {
                     (Some(gm), _) => {
-                        // Their boxes' z turned over: the `_bugged` shaders' v runs along +z (TEd's decals carry a negative z scale), and these
-                        // were drawn with v along -z before.
+                        // Their boxes' z turned over: the `_bugged` shaders' v runs along +z (TEd's decals carry a negative z scale). Three
+                        // Kingdoms' shader has v along -z and takes the box as it is.
                         let mut flip = Float4x4::IDENTITY;
-                        flip.m[2][2] = -1.0;
+                        flip.m[2][2] = if tk { 1.0 } else { -1.0 };
                         for decal in &gm.decals {
                             push(d, e.id, &decal.texture, &(e.world * decal.matrix * flip), false, 1.0, 0.0);
                         }
@@ -450,8 +485,10 @@ impl Renderer {
         };
         let parallax_ps = self.scene_shader(DECAL_PARALLAX_PS).or_else(|| self.scene_shader(DECAL_PARALLAX_PS_PLAIN));
         self.make_decal_resources();
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let rows = if tk { 8 } else { 6 };
         let el: Vec<InputElement> = std::iter::once(element(c"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, false))
-            .chain((1..=6).map(|i| element(c"POSITION", i, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, (i - 1) * 16, true)))
+            .chain((1..=rows).map(|i| element(c"POSITION", i, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, (i - 1) * 16, true)))
             .collect();
         let Some(layout) = self.layout(&vs, "projected_decal", &el) else { return };
 
@@ -528,6 +565,8 @@ impl Renderer {
                 bind_srv(ctx, &ps, "s_depth_buffer", self.gbuffer.channels[3].srv.as_ref());
                 bind_srv(ctx, &ps, "s_gbuffer_normal_wrap", self.decals.normal_copy.srv.as_ref());
                 bind_srv(ctx, &ps, "t_gbuffer_normal_ms", self.decals.normal_copy.srv.as_ref());
+                // Three Kingdoms' name for the normals.
+                bind_srv(ctx, &ps, "t_gbuffer_normals_copy", self.decals.normal_copy.srv.as_ref());
                 self.bind_gbuffer_ms(&ps);
                 let fog = self.shroud_srv();
                 let ctx = &self.ctx;
@@ -541,7 +580,7 @@ impl Renderer {
                 // The decal material's diffuse and normal samplers are the texture-quality class (fn 0x116e7430: vtable 0x11c8bab8, the
                 // texture filtering setting: anisotropic), clamped or wrapped; the plain trilinear clamp blurred the decals at low angles
                 // (the beach, the camp's planks).
-                for n in ["s_diffuse_map_clamp", "s_normal"] {
+                for n in ["s_diffuse_map_clamp", "s_normal", "s_base_colour", "s_material_map", "s_parallax_normal"] {
                     bind_sampler(ctx, &ps, n, self.states.s_clamp_aniso.as_ref());
                 }
 
@@ -551,8 +590,13 @@ impl Renderer {
             let srv = |t: Option<crate::model_cache::SharedTexture>| t.and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
             let diffuse = srv(self.textures.get(&tex.diffuse, true));
             let normal = srv(tex.normal.and_then(|n| self.textures.get(&n, false))).or_else(|| srv(Some(self.textures.flat_normal())));
-            if diffuse.is_some() {
+            // Three Kingdoms writes the material map into the G-buffer: a decal without one (3 of the packs' 147) is left out.
+            let material = if tk { srv(tex.material.as_ref().and_then(|m| self.textures.get(m, false))) } else { None };
+            if diffuse.is_some() && (!tk || material.is_some()) {
                 let ctx = &self.ctx;
+                bind_srv(ctx, &ps, "t_base_colour", diffuse.as_ref());
+                bind_srv(ctx, &ps, "t_material_map", material.as_ref());
+                bind_srv(ctx, &ps, "t_parallax_normal", normal.as_ref());
                 bind_srv(ctx, &ps, "s_diffuse_map_clamp", diffuse.as_ref());
                 bind_srv(ctx, &ps, "s_diffuse_map_wrap", diffuse.as_ref());
                 bind_srv(ctx, &ps, "s_normal", normal.as_ref());
