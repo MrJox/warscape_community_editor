@@ -42,6 +42,16 @@ impl RiverFormat {
     }
 }
 
+/// Whose BOB makes a tile's terrain files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Bob {
+    /// Attila's. Rome 2's tiles are made as its are, but for what the other conventions say.
+    Attila,
+
+    /// Three Kingdoms', a later build.
+    ThreeKingdoms,
+}
+
 /// The conventions of a game's exported tiles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TileConventions {

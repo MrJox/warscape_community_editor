@@ -26,11 +26,14 @@ pub struct DdsInfo {
 
     /// "DXT1", "DXT3", "DXT5", "BGRA8", "RGBA8" or "" when not supported.
     pub format: &'static str,
+
+    /// Where the pixels start: 128, or 148 after a DX10 header (Three Kingdoms' BC1 / BC2 / BC3 as DXGI formats 70 to 78).
+    pub data_offset: usize,
 }
 
 impl Default for DdsInfo {
     fn default() -> Self {
-        Self { width: 0, height: 0, mips: 1, format: "" }
+        Self { width: 0, height: 0, mips: 1, format: "", data_offset: 128 }
     }
 }
 
@@ -100,6 +103,7 @@ pub fn dds_info(f: &[u8]) -> DdsInfo {
     i.height = u32_at(f, 12);
     i.width = u32_at(f, 16);
     i.mips = u32_at(f, 28).max(1);
+    i.data_offset = 128;
     let pf_flags = u32_at(f, 80);
     if pf_flags & 4 != 0 {
         // DDPF_FOURCC.
@@ -107,6 +111,15 @@ pub fn dds_info(f: &[u8]) -> DdsInfo {
             b"DXT1" => "DXT1",
             b"DXT3" => "DXT3",
             b"DXT5" => "DXT5",
+            b"DX10" if f.len() >= 148 => {
+                i.data_offset = 148;
+                match u32_at(f, 128) {
+                    70..=72 => "DXT1",
+                    73..=75 => "DXT3",
+                    76..=78 => "DXT5",
+                    _ => "",
+                }
+            }
             _ => "",
         };
     } else if pf_flags & 0x40 != 0 && u32_at(f, 88) == 32 {
@@ -175,7 +188,7 @@ pub fn dds_decode_mip(f: &[u8], mip: u32) -> Result<Rgba8Image, &'static str> {
         }
     };
     const SHORT: &str = "the file is shorter than its header says";
-    let mut off = 128usize;
+    let mut off = info.data_offset;
     let (mut w, mut h) = (info.width, info.height);
     for _ in 0..mip {
         // Past the file's end no later mip can be in it: stop there (a header can say four billion mips).

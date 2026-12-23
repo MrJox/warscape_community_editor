@@ -776,7 +776,7 @@ pub fn with_river_block(b: &[u8], river: &RiverMesh) -> Option<Vec<u8>> {
 }
 
 /// IEEE half to f32 (exact).
-fn f16(bits: u16) -> f32 {
+pub(crate) fn f16(bits: u16) -> f32 {
     let (sign, exp, frac) = (u32::from(bits >> 15), u32::from((bits >> 10) & 0x1f), u32::from(bits & 0x3ff));
     let v = match exp {
         0 => frac as f32 * (1.0 / 16_777_216.0),
