@@ -194,6 +194,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [models_naval.md](formats/models_naval.md) (14 KB): `models_naval` (ship logic table)
 - [rome2_tiles.md](formats/rome2_tiles.md) (14 KB): Rome 2's tiles
 - [sound_data.md](formats/sound_data.md) (3 KB): The game's other sound data
+- [three_kingdoms_tile_database.md](formats/three_kingdoms_tile_database.md) (3 KB): Three Kingdoms' tile database
 - [tile_binary.md](formats/tile_binary.md) (15 KB): Exported (binary) tiles
 - [tile_compile.md](formats/tile_compile.md) (53 KB): Compiling a TEd project into an exported tile
 - [tile_database.md](formats/tile_database.md) (6 KB): tile_database.bin (FASTBIN0)
