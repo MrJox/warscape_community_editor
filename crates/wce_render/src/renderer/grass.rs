@@ -196,6 +196,47 @@ impl Renderer {
         seasonal.and_then(|p| srv(self.textures.get(&p, true))).or_else(|| srv(Some(mesh.tex[crate::model_cache::TEX_DIFFUSE].clone())))
     }
 
+    /// Three Kingdoms' `tint_colours` back to white after a pass's draws (a tree's tint must not reach the meshes drawn after it).
+    pub(crate) fn tk_tint_white(&mut self) {
+        if self.tk_tint_bound != [1.0; 12] {
+            self.tk_tint_bound = [1.0; 12];
+            self.cbs.set_f("tint_colours", "g_tint_colours", &[1.0; 12]);
+            self.upload();
+        }
+    }
+
+    /// A Three Kingdoms tree's own inputs (a RenderDoc capture of the game, its leaf, branch and billboard draws): its material's tint in
+    /// `tint_colours` (Attila's `vegetation_tint_colours` / `tree_billboard_constants` hold it there), the billboard's four faces
+    /// (`g_num_billboard_faces`: its pixel shaders divide by it), its textures under 3K's names (`t_tree_billboard_base_colour`,
+    /// `_normal`, `_material_map`) and the dissolve noise the game binds (`t_dissolve_map`,
+    /// `commontextures/dissolve.dds`: the billboard's faces cross-fade through it). `base` is the diffuse the caller picked (the season's).
+    pub(crate) fn bind_tk_tree(
+        &mut self,
+        s: &crate::shader_lib::GameShader,
+        mesh: &crate::model_cache::GpuMesh,
+        base: Option<ID3D11ShaderResourceView>,
+    ) {
+        use crate::model_cache::{MeshKind, TEX_DIFFUSE, TEX_NORMAL, TEX_SPECULAR};
+        let srv = |t: usize| mesh.tex[t].read().ok().and_then(|tex| tex.srv.clone());
+        if self.tk_tint_bound != mesh.tint {
+            self.tk_tint_bound = mesh.tint;
+            self.cbs.set_f("tint_colours", "g_tint_colours", &mesh.tint);
+        }
+
+        if mesh.kind == MeshKind::TreeBillboard {
+            self.cbs.set_f("tree_billboard_constants", "g_num_billboard_faces", &[4.0]);
+        }
+
+        self.upload();
+        let dissolve = self.textures.get(DISSOLVE_MAP, false).and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
+        bind_srv(&self.ctx, s, "t_dissolve_map", dissolve.as_ref().or(self.res.white_srv.as_ref()));
+        if mesh.kind == MeshKind::TreeBillboard {
+            bind_srv(&self.ctx, s, "t_tree_billboard_base_colour", base.or_else(|| srv(TEX_DIFFUSE)).as_ref());
+            bind_srv(&self.ctx, s, "t_tree_billboard_normal", srv(TEX_NORMAL).as_ref());
+            bind_srv(&self.ctx, s, "t_tree_billboard_material_map", srv(TEX_SPECULAR).as_ref());
+        }
+    }
+
     /// The resolver's `<name>_ab.dds` of a texture, if that file exists (looked up once).
     fn ab_variant(&mut self, path: &str) -> Option<String> {
         let stem = path.len().checked_sub(4).filter(|&n| path.get(n..).is_some_and(|e| e.eq_ignore_ascii_case(".dds")))?;
@@ -209,9 +250,10 @@ impl Renderer {
         found.then_some(ab)
     }
 
-    /// The resolver's `<prefix>_<tag>_diffuse<rest>` of the mesh's diffuse, if that file exists (looked up once).
+    /// The resolver's `<prefix>_<tag>_diffuse<rest>` of the mesh's diffuse, if that file exists (looked up once). Three Kingdoms names
+    /// its colour maps `_base_colour`: `willow_leaves_au_base_colour.dds`, `willow_g_billboard_br_base_colour.dds`.
     fn diffuse_variant(&mut self, mesh: &crate::model_cache::GpuMesh, tag: &str) -> Option<String> {
-        let at = mesh.diffuse_path.find("_diffuse")?;
+        let at = mesh.diffuse_path.find("_diffuse").or_else(|| mesh.diffuse_path.find("_base_colour"))?;
         let path = format!("{}_{tag}{}", &mesh.diffuse_path[..at], &mesh.diffuse_path[at..]);
         if let Some(found) = self.grass.variants.get(&path) {
             return found.then_some(path);

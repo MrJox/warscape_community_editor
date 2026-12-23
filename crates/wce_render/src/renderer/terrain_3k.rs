@@ -20,6 +20,8 @@ const GEOM_VS: &str = "dx11_rigidterrain.hlsl_sm_5_0__vs_vs41_geom_new";
 /// Its depth: o0.x the distance from the camera along the pixel's ray (what the blend's `t_depth_r32f_texture` is), o1 the far maps'
 /// uv derivatives.
 const DEPTH_PS: &str = "dx11_rigidterrain.hlsl_sm_5_0__ps_ps_depth";
+/// The terrain into a shadow cascade: `geom_new`'s inputs and constants.
+pub(crate) const SHADOW_VS: &str = "dx11_rigidterrain.hlsl_sm_5_0__vs_vs41_shadow_new";
 
 /// The blend boxes: a unit cube per tile, its instance row the tile's slices, box and blend parameter rows.
 const BLEND_VS: &str = "dx11_rigidterrain.hlsl_sm_5_0__vs_vs40_blend";
@@ -34,7 +36,7 @@ const RESOLVE_PS: &str = "dx11_rigidterrain.hlsl_sm_5_0__ps_ps40_terrain_to_gbuf
 const ROW_FLOATS: usize = 25;
 
 /// The G-buffer's z / w channel for the 3K surface (WCE's lighting reads it; 3K's `ps_depth` does not write it): the editor's own.
-const ZW_PS: &str = "float4 main(float4 pos : SV_Position) : SV_Target0 { return pos.z; }";
+pub(crate) const ZW_PS: &str = "float4 main(float4 pos : SV_Position) : SV_Target0 { return pos.z; }";
 
 /// A terrain without a 3K material (a synthetic or Attila-made terrain in a 3K scene: the editor's sample hill, a terrain whose tile has no
 /// 3K ground): a plain ground in 3K's G-buffer packing, from `vs41_geom_new`'s world position (TEXCOORD0). o0 the spherical normal as 3K's
@@ -185,10 +187,12 @@ impl Renderer {
                 ((lo.0.min(p.0), lo.1.min(p.1)), (hi.0.max(p.0), hi.1.max(p.1)))
             });
             rows.extend_from_slice(&g.slices.map(|v| v as f32));
-            // Its height: the material's (around the ground's own heights) through the matrix's y, with a margin. Not without bounds: a
-            // box that reaches past the far plane is clipped away.
+            // Its height: the material's (around the ground's own heights) through the matrix's y, lifted by the LF under it as the vertex
+            // shader lifts the ground, with a margin: outside its box the ground gets no blend (black). Not without bounds: a box that
+            // reaches past the far plane is clipped away.
+            let (lf_lo, lf_hi) = t.lf.as_ref().map_or((0.0, 0.0), |lf| lf.range(lo.0, lo.1, hi.0, hi.1));
             let (y0, y1) = (w[1][1] * m.y0 as f32 + w[1][3], w[1][1] * m.y1 as f32 + w[1][3]);
-            let (y0, y1) = (y0.min(y1) - 50.0, y0.max(y1) + 50.0);
+            let (y0, y1) = (y0.min(y1) + lf_lo - 50.0, y0.max(y1) + lf_hi + 50.0);
             // In the frame the shaders draw in (as WCE's own boxes, `gather_boxes`): the world less the camera's origin, in its units.
             let (o, u) = (self.camera.origin, self.camera.units);
             rows.extend_from_slice(&[

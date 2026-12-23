@@ -648,10 +648,21 @@ impl Renderer {
         }
     }
 
-    /// [`Self::env_srv`] as a cube array of one (Three Kingdoms' `t_environment_array`): the environment cube, else the sky cube (a campaign
-    /// map's file cube has no array view).
-    pub(crate) fn env_array_srv(&self) -> Option<ID3D11ShaderResourceView> {
-        if self.env.valid { self.env.cube.array_srv.clone() } else { self.sky.cube.array_srv.clone() }
+    /// The environment as Three Kingdoms' lit shaders read it (the light, the sea, the rivers): sets the constants that say so (the caller
+    /// uploads them) and gives `t_environment_array`. The probe of the scene (probe_3k.rs) alone at weight 1, as in the game's battle; no
+    /// environment (count 0) until it is drawn. No spherical harmonics yet (the game has them on): the ambient cube lights instead.
+    pub(crate) fn set_environment_3k(&mut self) -> Option<ID3D11ShaderResourceView> {
+        let probe = self.tk_probe.array();
+        self.cbs.set_f("environment_PS", "g_environment_count", &[if probe.is_some() { 1.0 } else { 0.0 }]);
+        let mut weights = [0.0f32; 29];
+        weights[0] = 1.0;
+        self.cbs.set_f("environment_PS", "g_environment_weights", &weights);
+        self.cbs.set_f("environment_PS", "g_environment_indices", &[0.0; 29]);
+        self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics", 0);
+        self.cbs.set_i("lighting_VS_PS", "g_use_spherical_harmonics_array", 0);
+        // At a count of 0 the slot still wants a cube array: the environment cube's, else the sky cube's.
+        let cube = if self.env.valid { &self.env.cube } else { &self.sky.cube };
+        probe.or_else(|| cube.array_srv.clone())
     }
 
     /// What the shaders' `s_environment` samples: the environment cube (the sky cube until it is made); on a campaign map its

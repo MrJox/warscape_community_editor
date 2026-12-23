@@ -45,7 +45,10 @@ mod oit;
 mod passes;
 mod post;
 mod post_3k;
+mod probe_3k;
 mod reflection;
+mod river_3k;
+mod shadow_3k;
 mod shadow_baked;
 mod shadow_fit;
 mod shared;
@@ -1149,6 +1152,9 @@ pub struct Renderer {
 
     /// The `rigid_config_PS.g_unlit` last set (the campaign skybox draws unlit).
     pub(crate) unlit_bound: bool,
+
+    /// Three Kingdoms' `tint_colours` as last set (a tree's material tint; white for every other mesh, which its rigid shaders share).
+    pub(crate) tk_tint_bound: [f32; 12],
     /// Three Kingdoms' sky: the environment prefab last resolved and its panorama (`sky_prefab::panorama`).
     pub(crate) tk_sky: Option<(String, Option<String>)>,
 
@@ -1192,6 +1198,9 @@ pub struct Renderer {
     tk_fog_amount: f32,
     /// The environment's cloud shadow texture when it has a cloud shadow (Three Kingdoms' `cloud_shadow_uv_scale` not 0).
     tk_cloud_shadow: Option<String>,
+    /// Three Kingdoms' environment probe (probe_3k.rs).
+    tk_probe: probe_3k::TkProbe,
+    tk_shadow: shadow_3k::TkShadowMask,
 
     /// When the caches last gave back what nothing draws (`release_unused`).
     released_at: Option<std::time::Instant>,
@@ -1327,9 +1336,20 @@ impl Renderer {
         cbs.declare("rigid_faction_colours", 64, &BTreeMap::from([("faction_colours".to_owned(), Var { offset: 0, size: 60 })]));
         cbs.set_f("rigid_faction_colours", "faction_colours", &[1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0, 0.0, 1.0, 1.0, 1.0]);
         // Three Kingdoms' rigid G-buffer shaders multiply the base colour by a three-point gradient of `tint_colours.g_tint_colours`
-        // (picked by the instance's tint value): zero, the default of a buffer, made every 3K model black. White = the base colour.
+        // (picked by the instance's tint value). White: the base colour as it is.
         cbs.declare("tint_colours", 48, &BTreeMap::from([("g_tint_colours".to_owned(), Var { offset: 0, size: 48 })]));
         cbs.set_f("tint_colours", "g_tint_colours", &[1.0; 12]);
+        // Its trees' `vegetation_params.g_leaf_params` (a RenderDoc capture, every tree draw: 0, 0.5, 1, 0): .y the leaves' alpha test
+        // in the shadow pass (at zero every texel casts), .x / .z a fade by the camera's distance.
+        cbs.declare(
+            "vegetation_params",
+            32,
+            &BTreeMap::from([
+                ("g_billboard_params".to_owned(), Var { offset: 0, size: 16 }),
+                ("g_leaf_params".to_owned(), Var { offset: 16, size: 16 }),
+            ]),
+        );
+        cbs.set_f("vegetation_params", "g_leaf_params", &[0.0, 0.5, 1.0, 0.0]);
         Ok(Self {
             game,
             dev: dev.clone(),
@@ -1384,6 +1404,7 @@ impl Renderer {
             world_yaw: 0.0,
             campaign_cubes: None,
             unlit_bound: false,
+            tk_tint_bound: [1.0; 12],
             tk_sky: None,
             shroud: shroud::ShroudGpu::default(),
             overlay: campaign_overlay::OverlayGpu::default(),
@@ -1407,6 +1428,8 @@ impl Renderer {
             tk_fog: None,
             tk_fog_amount: 1.0,
             tk_cloud_shadow: None,
+            tk_probe: Default::default(),
+            tk_shadow: Default::default(),
         })
     }
 
@@ -2293,6 +2316,7 @@ impl Renderer {
         if !scene.campaign {
             self.in_tile_units(|r| r.pass_grass(scene));
         }
+        self.fill_depth_channel();
         self.gpu_timer.mark("decals");
         self.pass_decals(scene);
         self.resolve_scene_depth();
@@ -2335,6 +2359,9 @@ impl Renderer {
             self.pass_water(scene, true);
         }
 
+        // With the waters' surfaces, for the fog, the particles and the depth of field.
+        self.fill_depth_channel();
+
         self.pass_environment_specular();
         self.pass_fog();
         // A campaign map's shroud plane, after the fog (RenderDoc, camp_attila: fog 18667, the plane 18699).
@@ -2354,6 +2381,8 @@ impl Renderer {
 
         if !self.settings.cut_out {
             self.pass_particles(scene, cam.eye, o, view_m, time_s, (width, height));
+            // Three Kingdoms' environment probe: the scene into a cube, a face a frame (the next frames' light reads it).
+            self.bake_tk_probe_face(scene, &env, time_s);
         }
 
         self.ctx.set_viewports(&[main_vp]);

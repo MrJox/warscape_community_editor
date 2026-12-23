@@ -692,8 +692,7 @@ impl Renderer {
     /// `g_viewport_dimensions` and `g_render_target_dimensions` the target's. The one texel is read back two frames later.
     ///
     /// Three Kingdoms' shader (`ps40_downsize_store_data`, disassembled) has no material bits and no far limit: it takes the size of
-    /// `gbuffer_channel_1_texture` and leaves out depth 1 only, so both its slots hold the depth-stencil's depth (its models leave
-    /// the z / w channel unwritten).
+    /// `gbuffer_channel_1_texture` and leaves out depth 1 only, so both its slots hold the depth.
     pub(crate) fn analyse_depth(&mut self) {
         if !self.game.has_depth_analysis() {
             return;
@@ -729,9 +728,7 @@ impl Renderer {
         }
 
         let (sw, sh) = (self.gbuffer.w as f32, self.gbuffer.h as f32);
-        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
-        let depth = if tk { self.gbuffer.depth.depth_srv.clone() } else { self.gbuffer.depth_srv() };
-        let bits = self.res.black_srv.clone();
+        let (bits, depth) = (self.res.black_srv.clone(), self.gbuffer.depth_srv());
         let mut input = None;
         for (k, t) in self.depth_range.chain.clone().iter().enumerate() {
             let n = t.w as f32;
@@ -744,12 +741,9 @@ impl Renderer {
             self.bind(ps);
             ps_samplers(&self.ctx, ps, &self.states.s_clamp_point_top);
             if k == 0 {
-                if tk {
-                    bind_srv(&self.ctx, ps, "gbuffer_channel_1_sampler", depth.as_ref());
-                } else {
-                    bind_srv(&self.ctx, ps, "gbuffer_channel_3_sampler", bits.as_ref());
-                }
+                bind_srv(&self.ctx, ps, "gbuffer_channel_3_sampler", bits.as_ref());
                 bind_srv(&self.ctx, ps, "gbuffer_channel_4_sampler", depth.as_ref());
+                bind_srv(&self.ctx, ps, "gbuffer_channel_1_sampler", depth.as_ref());
             } else {
                 bind_srv(&self.ctx, ps, "g_data_sampler", input.as_ref());
             }

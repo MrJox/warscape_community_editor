@@ -1491,8 +1491,8 @@ impl ModelInner {
             }
         }
 
-        // A billboard's normal and displacement map is named after its diffuse.
-        let normal = if kind == MeshKind::TreeBillboard {
+        // A billboard's normal and displacement map is named after its diffuse; Three Kingdoms' materials name theirs.
+        let normal = if kind == MeshKind::TreeBillboard && self.game != RenderGame::ThreeKingdoms {
             material
                 .textures()
                 .iter()

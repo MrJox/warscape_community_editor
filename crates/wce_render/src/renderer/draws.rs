@@ -450,6 +450,8 @@ impl Renderer {
         let _ = scene.structure_since(&mut self.draw_lists.structure_cursor);
         self.draw_lists.next_entity = scene.next_id();
         self.draw_lists.draws.clear();
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        (self.draw_lists.draws.unburnt_billboards, self.draw_lists.draws.never_faded) = (tk, tk);
         self.draw_lists.rigid_pool.clear();
         self.draw_lists.vis = Visible::default();
         self.draw_lists.item_of_entity = vec![NO_ITEM; scene.entities().last().map_or(0, |e| e.id as usize + 1)];

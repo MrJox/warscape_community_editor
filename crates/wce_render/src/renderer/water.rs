@@ -52,16 +52,16 @@ const REFRACTION_DEPTH: f32 = 0.75;
 /// The GPU copy of a water mesh.
 #[derive(Clone, Debug)]
 pub(crate) struct WaterMesh {
-    vb: Option<ID3D11Buffer>,
-    ib: Option<ID3D11Buffer>,
-    index_count: u32,
+    pub(crate) vb: Option<ID3D11Buffer>,
+    pub(crate) ib: Option<ID3D11Buffer>,
+    pub(crate) index_count: u32,
     version: u64,
 }
 
 /// The water pass's state.
 #[derive(Default)]
 pub(crate) struct WaterGpu {
-    meshes: BTreeMap<EntityId, WaterMesh>,
+    pub(crate) meshes: BTreeMap<EntityId, WaterMesh>,
 
     /// The half-resolution scene colour (rgb) + the refraction weight (a), s_terrain_refraction.
     pub(crate) refr: Target,
@@ -77,10 +77,16 @@ pub(crate) struct WaterGpu {
 
     /// The sea planes' ocean pass (renderer/ocean.rs).
     pub(crate) ocean: super::ocean::OceanGpu,
+
+    /// Three Kingdoms' rivers (river_3k.rs): their material, instance rows (and the world rows they hold), the shared normal frame.
+    pub(crate) tk_material: Option<Rc<super::river_3k::TkRiverMaterial>>,
+    pub(crate) tk_inst_vb: Option<ID3D11Buffer>,
+    pub(crate) tk_inst_rows: [f32; 12],
+    pub(crate) tk_frame_vb: Option<ID3D11Buffer>,
 }
 
 /// The size of a water vertex.
-const WATER_VERTEX: u32 = 32;
+pub(crate) const WATER_VERTEX: u32 = 32;
 
 impl Renderer {
     fn water_refraction(&mut self) {
@@ -235,7 +241,10 @@ impl Renderer {
         // The water planes' `t_normal`: the model's second texture when it names one, else the river's normal map
         // (`RIGID_WATER_MESH_V5::set_fx_mesh_parameters`; its constructor loads `BattleTerrain/river/river_normal`), an RGB normal map
         // with b up as `waterplane.hlsl` reads it ((r, a, b) * 2 - 1). The models' own second texture is not bound yet (TODO: per draw).
-        let nt = self.textures.get("battleterrain/river/river_normal.dds", false);
+        // Three Kingdoms has no `battleterrain/river`: its battle river material (`materials/battle_river.xml.material`, drawn by the game
+        // with `water_vtx.xml`) has `Sea/wave_01_normal.dds` for its near and far normals.
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let nt = self.textures.get(if tk { "sea/wave_01_normal.dds" } else { "battleterrain/river/river_normal.dds" }, false);
         let f4 = DXGI_FORMAT_R32G32B32A32_FLOAT;
         let layout = if rivers {
             let mut el = vec![element(c"POSITION", 0, f4, 0, 0, false), element(c"POSITION", 1, f4, 0, 16, false)];
@@ -275,6 +284,10 @@ impl Renderer {
         let offset = if self.game == super::game::RenderGame::Rome2 { 1.0 } else { 0.0 };
         let cbs = &mut self.cbs;
         cbs.set_f("river_CB", "g_vertical_offset", &[offset]);
+        // Three Kingdoms' river vertex shader divides x and z by `g_unit_scale` (the game's 2 for a battle tile's model; the mesh here is in
+        // the scene's frame already) and scales z by `g_lf_terrain_z_scale_factor`.
+        cbs.set_f("river_CB", "g_unit_scale", &[1.0]);
+        cbs.set_f("vs_height_map_cb", "g_lf_terrain_z_scale_factor", &[1.0]);
         self.upload();
 
         null_ps_srvs(&self.ctx, 16);
@@ -292,18 +305,18 @@ impl Renderer {
         self.ctx.set_input_layout(Some(&layout));
         self.ctx.set_topology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-        // Three Kingdoms: one environment, weight 1, its index 0 of the array (the game's battle: one, weight 1).
+        // Three Kingdoms' rivers: their own material and shader, as the game draws them (river_3k.rs).
+        if rivers && self.game == super::game::RenderGame::ThreeKingdoms {
+            let rows = [u, 0.0, 0.0, -o.x * u, 0.0, u, 0.0, -o.y * u, 0.0, 0.0, u, -o.z * u];
+            if self.pass_tk_rivers(scene, &water, &rows) {
+                return;
+            }
+        }
+
+        // Three Kingdoms' water reads the environment as a cube array: a plain cube in that slot reads as black.
+        let mut environment = None;
         if ps.textures.contains_key("t_environment_array") {
-            self.cbs.set_i("environment_PS", "g_environment_count", 1);
-            self.cbs.set_f(
-                "environment_PS",
-                "g_environment_weights",
-                &[
-                    1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0,
-                    0.0, 0.0, 0.0, 0.0, 0.0,
-                ],
-            );
-            self.cbs.set_f("environment_PS", "g_environment_indices", &[0.0; 29]);
+            environment = self.set_environment_3k();
             self.upload();
         }
 
@@ -322,11 +335,7 @@ impl Renderer {
         bind_srv(ctx, &ps, "s_normal", normal.as_ref());
         let (env, sky) = (self.env_srv(), self.sky_srv());
         bind_srv(ctx, &ps, "s_environment", env.as_ref());
-        // Three Kingdoms' water reads the environment as a cube array (`t_environment_array`, weighted by `environment_PS`: the game's
-        // battle has one environment, weight 1; a RenderDoc capture of the game); a plain cube there read black.
-        if ps.textures.contains_key("t_environment_array") {
-            bind_srv(ctx, &ps, "t_environment_array", self.env_array_srv().as_ref());
-        }
+        bind_srv(ctx, &ps, "t_environment_array", environment.as_ref());
         bind_srv(ctx, &ps, "s_sky", sky.as_ref());
         bind_srv(ctx, &ps, "s_terrain_refraction", self.water.refr.srv.as_ref());
         bind_srv(ctx, &ps, "gbuffer_channel_4_sampler", self.gbuffer.depth_srv().as_ref());
