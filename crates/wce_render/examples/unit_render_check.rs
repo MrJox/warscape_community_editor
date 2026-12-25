@@ -450,6 +450,7 @@ fn run(out: &Path, env_path: &str) -> Result<usize, String> {
                 .map(|p| SkinnedPart {
                     model: (*p).to_owned(),
                     tint: [0.0; 4],
+                    dirt_offset: [0.0; 2],
                     decal_diffuse: None,
                     decal_normal: None,
                     masks: [0, 1, 2, 3],

@@ -210,6 +210,9 @@ pub struct GpuMesh {
     /// The tiled dirt map's repeats per uv unit (the material's floats 0 and 1, `rigid_config_PS.g_uv2_tile_interval`); TiledDirtmap only.
     pub uv2_tile: [f32; 2],
 
+    /// Whether the material shifts its dirt map by the part's random offset, along u and v (its ints 1 and 2, `random_tile_u` / `_v`).
+    pub random_tile: [bool; 2],
+
     /// A tree mesh's three tint colours (its material's vector params 1, 2 and 3; white when absent): the game's
     /// `vegetation_tint_colours.g_tint_colours`, between which the instance's seed picks (RenderDoc captures, docs/re/vegetation.md).
     pub tint: [f32; 12],
@@ -1364,6 +1367,8 @@ impl ModelInner {
             } else {
                 [0.0; 2]
             },
+            random_tile: [1, 2]
+                .map(|id| (dirt || kind == MeshKind::Dirtmap) && material.params_i32().iter().any(|(i, v)| *i == id && *v != 0)),
             tint: tree_tint(material),
             offset: pivot,
             has_offset: pivot != Float3::default(),
@@ -1459,6 +1464,7 @@ impl ModelInner {
             bone: -1,
             decal_rect: [0.0, 0.0, 1.0, 1.0],
             uv2_tile: [0.0; 2],
+            random_tile: [false; 2],
             tint: [1.0; 12],
             offset: pivot,
             has_offset: pivot != Float3::default(),
@@ -2132,6 +2138,7 @@ fn build_patch(
         bone: -1,
         decal_rect: [0.0; 4],
         uv2_tile: [0.0; 2],
+        random_tile: [false; 2],
         tint: [1.0; 12],
         offset: Float3::new(x0, miny, z0),
         has_offset: x0 != 0.0 || miny != 0.0 || z0 != 0.0,

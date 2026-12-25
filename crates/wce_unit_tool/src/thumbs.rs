@@ -18,6 +18,7 @@ use wce_editor::{icons, theme};
 use wce_formats::variant_mesh::NodePath;
 use wce_foundation::math::{Float3, scaling};
 use wce_render::unit_assembly::{AssembledPart, Attach, Pins, SlotPin, assemble, assemble_ship, assemble_with, decals};
+use wce_render::unit_catalog::colour_group;
 use wce_scene::render_scene::{Payload, SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart};
 
 use super::{UnitTool, document, file_name};
@@ -167,7 +168,8 @@ impl UnitTool {
             .instances(-model.phase, false)
             .into_iter()
             .find(|i| i.mount == self.dressed_mount && i.sources.iter().any(Option::is_some))?;
-        let colours = self.colours.map_or(model.faction_colours, |c| [c[0], c[1], c[2], model.faction_colours[3]]);
+        let own = if self.dressed_mount { model.mount_colours } else { model.faction_colours };
+        let colours = self.colours.map_or(own, colour_group);
         let key = format!("front|{}|{:?}", figure.rig.skeleton.skeleton, colours.map(|c| c.map(|v| (v * 255.0).round() as u8)));
         Some(Kit { key, palette: body.instance.palette, bones: body.instance.bones, colours })
     }
@@ -194,6 +196,7 @@ impl UnitTool {
                 SkinnedPart {
                     model: p.model.clone(),
                     tint: p.tint,
+                    dirt_offset: p.dirt_offset,
                     decal_diffuse: p.decal_diffuse.clone(),
                     decal_normal: p.decal_normal.clone(),
                     masks: p.masks,
@@ -300,6 +303,7 @@ impl UnitTool {
                     decal_normal: None,
                     masks: [0, 1, 2, 3],
                     tint: [0.0; 4],
+                    dirt_offset: [0.0; 2],
                     attach: Attach::None,
                     weapons: 0,
                     node: None,

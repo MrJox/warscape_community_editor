@@ -128,8 +128,7 @@ Characters and armies:
 - **The starting rebels:** the army's general takes an art set by the rebels' subculture (Thrones has no rebel art sets) and no
   units; its faction is the one whose key ends `rebels_<culture>` (ASSUMPTION, by V2's colours); the force's size by difficulty
   is not shown. Any army without a legacy emblem carries `nomadic_emblem_07` (ASSUMPTION from the DLLs' string).
-- **The battle unit catalog** still colours units from `factions`; the campaign's rule (`faction_uniform_colours`) is not checked
-  for battles.
+- **The battle unit catalog** colours units from `faction_uniform_colours` too (2026-12-25; docs/re/units.md, "The looks tables").
 
 Environment and performance:
 - **Next performance pass (panning, 2026-11-26):** a pan of 100 units a frame from the user's far camera (26128, 15398, -58229 to

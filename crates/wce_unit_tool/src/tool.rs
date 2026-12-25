@@ -30,7 +30,7 @@ use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
 use wce_render::unit_animation::UnitModel;
 use wce_render::unit_animation_check::unit_problems;
 use wce_render::unit_assembly::{Pins, SlotPin, assemble_with, attachment_points, decals};
-use wce_render::unit_catalog::{UnitCatalog, variant_path};
+use wce_render::unit_catalog::{UnitCatalog, colour_group, variant_path};
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, SourceRef};
 use wce_vfs::files::Files;
@@ -179,7 +179,7 @@ pub struct UnitTool {
     time: f32,
     clock: Option<f64>,
 
-    /// The colours instead of the unit's (primary, secondary, uniform).
+    /// The colours instead of the unit's (primary, secondary, tertiary).
     colours: Option<[[f32; 3]; 3]>,
     pins: Pins,
 
@@ -907,7 +907,7 @@ impl UnitTool {
 
                 let mut instance = figure.instance;
                 if let Some(c) = self.colours {
-                    instance.faction_colours[..3].copy_from_slice(&c);
+                    instance.faction_colours = colour_group(c);
                 }
 
                 self.posed.push(Posed {
@@ -1475,7 +1475,7 @@ impl UnitTool {
         }
 
         if let Some(colours) = &mut self.colours {
-            for (k, name) in ["Primary", "Secondary", "Uniform"].iter().enumerate() {
+            for (k, name) in ["Primary", "Secondary", "Tertiary"].iter().enumerate() {
                 gui::color_edit3(name, &mut colours[k], 0);
             }
         }

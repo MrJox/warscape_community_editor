@@ -854,6 +854,7 @@ impl Figure {
                         SkinnedPart {
                             model: p.model.clone(),
                             tint: p.tint,
+                            dirt_offset: p.dirt_offset,
                             decal_diffuse: p.decal_diffuse.clone(),
                             decal_normal: p.decal_normal.clone(),
                             masks: p.masks,
@@ -875,6 +876,7 @@ impl Figure {
             let part = SkinnedPart {
                 model: prop.model.clone(),
                 tint: [0.0; 4],
+                dirt_offset: [0.0; 2],
                 decal_diffuse: None,
                 decal_normal: None,
                 masks: [0, 1, 2, 3],
@@ -982,6 +984,10 @@ pub struct UnitModel {
     pub scale: f32,
     pub faction_colours: [[f32; 3]; 4],
 
+    /// The mount's: the faction's, whatever the unit's own are (`empire.retail.dll` fn 0x10422cb0's kind 5; **ASSUMPTION**: that kind is
+    /// the mount).
+    pub mount_colours: [[f32; 3]; 4],
+
     /// Where in its schedule the unit is at time 0: soldiers aren't in step.
     pub phase: f32,
     seed: u64,
@@ -1022,7 +1028,8 @@ impl UnitModel {
         let scale = entry.height_scale.max(0.01) * (1.0 + entry.height_variation * spread);
         let white = [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]];
         let colours = catalog.colours_as(entry, faction, kind).unwrap_or(white);
-        let mut model = Self { man, mount: figure, scale, faction_colours: colours, phase: 0.0, seed };
+        let mount_colours = catalog.colours.get(faction).copied().unwrap_or(white);
+        let mut model = Self { man, mount: figure, scale, faction_colours: colours, mount_colours, phase: 0.0, seed };
         model.arm(read);
         let slots: &[&str] = if model.mount.is_some() {
             &["RIDER_STAND", "STAND", "MISSING_ANIM"]
@@ -1211,7 +1218,7 @@ impl UnitModel {
         let mut out = self.man.instances(t, self.scale, self.faction_colours, casts_shadow);
         if let Some(mount) = &self.mount {
             let mt = mount_t.map_or(t, |m| m + self.phase);
-            out.extend(mount.instances(mt, 1.0, self.faction_colours, casts_shadow).into_iter().map(|i| UnitInstance { mount: true, ..i }));
+            out.extend(mount.instances(mt, 1.0, self.mount_colours, casts_shadow).into_iter().map(|i| UnitInstance { mount: true, ..i }));
         }
 
         out

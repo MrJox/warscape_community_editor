@@ -159,6 +159,9 @@ pub struct SkinnedPart {
     /// other channels stay white.
     pub tint: [f32; 4],
 
+    /// Added to its dirt map's uv, on the axes its material asks a random tile for (the game rolls it per part of each soldier).
+    pub dirt_offset: [f32; 2],
+
     /// The decal's textures (VFS paths of the `.dds`), for the Weighted*Decal* materials.
     pub decal_diffuse: Option<String>,
     pub decal_normal: Option<String>,
