@@ -1055,7 +1055,8 @@ impl Editor {
         Ok(())
     }
 
-    /// Mounts the packs and creates the renderer. False (with a message in the log) when the game is not configured: the first-run dialog opens.
+    /// Mounts the packs and creates the renderer (for a game it draws: `GameFeatures::rendering`). False (with a message in the log) when the
+    /// game is not configured: the first-run dialog opens.
     pub fn start(&mut self) -> bool {
         let game_dir = self.settings.game_dir();
         log::info(format!("Data paths: game={}", game_dir.as_ref().map_or_else(|| "(unset)".to_owned(), |d| d.display().to_string())));
@@ -1072,7 +1073,8 @@ impl Editor {
 
         match mounted.and_then(|vfs| {
             let vfs = Arc::new(vfs);
-            let renderer = Renderer::new(&self.dev, &self.ctx, vfs.clone()).map_err(|e| e.0)?;
+            let renderer =
+                if game.features.rendering { Some(Renderer::new(&self.dev, &self.ctx, vfs.clone()).map_err(|e| e.0)?) } else { None };
             Ok((vfs, renderer))
         }) {
             Ok((vfs, renderer)) => {
@@ -1083,7 +1085,7 @@ impl Editor {
                 }
 
                 self.vfs = Some(vfs);
-                self.renderer = Some(renderer);
+                self.renderer = renderer;
                 self.renderer_generation += 1;
                 self.apply_graphics_settings();
                 self.status(&msg, false);
@@ -1508,7 +1510,7 @@ impl Editor {
             }
 
             self.layout_loaded = true;
-            if self.renderer.is_some() && self.tool_supported(self.active_tool) {
+            if self.vfs.is_some() && self.tool_supported(self.active_tool) {
                 self.with_tool_at(self.active_tool, |t, e| t.activated(e));
             }
         }
@@ -2150,7 +2152,7 @@ impl Editor {
             return;
         }
 
-        if self.renderer.is_some() {
+        if self.vfs.is_some() {
             wce_prof!("editor.tool_update");
             self.with_tool_at(self.active_tool, |t, e| t.update(e));
             self.update_particle_overlay();

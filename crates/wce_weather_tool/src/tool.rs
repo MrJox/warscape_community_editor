@@ -30,7 +30,7 @@ struct Category {
 // VFX files are the VFX tool's (docs/plans/vfx_tool.md); weather_definitions.xml, the only one the game reads, is the Weather definitions
 // panel's (docs/plans/weather_definitions_panel.md).
 const CATEGORIES: [Category; 2] = [
-    Category { label: "Battle environments", prefix: "", ext: ".environment" },
+    Category { label: "Environments", prefix: "", ext: ".environment" },
     Category { label: "Lighting (campaign, porthole)", prefix: "", ext: ".lighting" },
 ];
 
@@ -69,7 +69,9 @@ pub struct WeatherTool {
     // Lighting the scene.
     default_env: EnvironmentParams,
     default_env_loaded: bool,
-    /// The tool's document when it is an .environment / .lighting file (it lights the scene, live while it is edited).
+    /// The tool's document when it is an .environment / .lighting file the renderer draws (it lights the scene, live while it is edited): 0
+    /// for a format it does not draw (`is_component_format`), so what works on the scene's light (the sun handle, Mix, compare) leaves it
+    /// alone.
     pub(crate) env_doc: DocumentId,
 
     /// The environment that lit the scene last (its path, its parameters as the packs or the project have it): it goes on lighting the scene
@@ -172,8 +174,9 @@ pub(crate) fn active_xml(e: &mut Editor) -> Option<&mut XmlFileDocument> {
 /// The Weather tool's id: the owner of its documents.
 pub const WEATHER_TOOL_ID: &str = "weather";
 
-fn is_environment_doc(e: &Editor, id: DocumentId) -> bool {
-    e.docs.find_as::<XmlFileDocument>(id).is_some_and(|x| x.is_environment())
+/// True for a document that lights the scene: an environment file of the format the renderer draws.
+fn lights(e: &Editor, id: DocumentId) -> bool {
+    e.docs.find_as::<XmlFileDocument>(id).is_some_and(|x| x.is_environment() && !x.is_component_format())
 }
 
 impl WeatherTool {
@@ -186,7 +189,7 @@ impl WeatherTool {
         &mut self.picker
     }
 
-    /// The Weather files panel on battle environments, narrowed by the battle conditions.
+    /// The Weather files panel on environments, narrowed by the battle conditions.
     pub(crate) fn show_conditions(&mut self) {
         if CATEGORIES[self.category].ext != ".environment" {
             self.category = 0;
@@ -199,7 +202,7 @@ impl WeatherTool {
     /// The sample map is the stand-in scene of this tool: made when nothing else brings a ground (an open tile does), hidden and shown again
     /// by the document manager.
     fn ensure_sample_map(&mut self, e: &mut Editor) {
-        if e.vfs().is_none() || e.docs.shows_scene() {
+        if !e.has_renderer() || e.docs.shows_scene() {
             return;
         }
 
@@ -237,7 +240,7 @@ impl WeatherTool {
 
     // ---- panels
 
-    /// The Weather files panel: the files of a kind (battle environments or lightings) narrowed by a search and, for battle environments
+    /// The Weather files panel: the files of a kind (environments or lightings) narrowed by a search and, for environments
     /// in a game with the weather database, by the battle conditions (the files the game picks for them); as a list or thumbnails; a
     /// click opens one. Under them, when the game picks the open file.
     fn draw_files(&mut self, e: &mut Editor) {
@@ -274,7 +277,7 @@ impl WeatherTool {
             gui::set_tooltip("Lists only the files whose path contains this.");
         }
 
-        // The battle conditions: only battle environments, only a game with the database (Rome 2 picks by the weather folders).
+        // The battle conditions: only environments, only a game with the database (Rome 2 picks by the weather folders).
         let environments = CATEGORIES[self.category].ext == ".environment";
         let database = e.game().features.variation_db;
         let mut candidates = None;
@@ -291,7 +294,14 @@ impl WeatherTool {
                 candidates = self.picker.draw_conditions(e, &loose);
             }
         } else if environments {
-            gui::text_disabled("Battle conditions: none in this game");
+            let rendering = e.game().features.rendering;
+            gui::push_text_wrap_pos(0.0);
+            gui::text_disabled(if rendering {
+                "Battle conditions: none in this game"
+            } else {
+                "Battle conditions: not read for this game"
+            });
+            gui::pop_text_wrap_pos();
             if gui::is_item_hovered() {
                 gui::set_tooltip(&crate::picker::no_database(e.game()));
             }
@@ -316,7 +326,7 @@ impl WeatherTool {
             None => self.listing.clone(),
         };
 
-        // The count, then the view: a list or thumbnails (battle environments only).
+        // The count, then the view: a list or thumbnails (environments only).
         gui::align_text_to_frame_padding();
         match (&candidates, &chosen) {
             (Some(r), _) if r.candidates.is_empty() => gui::text_colored(theme::error(), "no file for these conditions"),
@@ -331,7 +341,7 @@ impl WeatherTool {
             _ => gui::text_colored(theme::dim(), &format!("{} files", shown.len())),
         }
 
-        if environments {
+        if environments && e.has_renderer() {
             let w = gui::frame_height() * 3.2;
             gui::same_line();
             gui::set_cursor_pos_x(gui::cursor_pos_x() + (gui::content_region_avail().x - w).max(0.0));
@@ -343,7 +353,7 @@ impl WeatherTool {
         }
 
         // The thumbnails are drawn (one a frame) while they are shown.
-        self.gallery.open = environments && self.grid;
+        self.gallery.open = environments && self.grid && e.has_renderer();
 
         if self.gallery.open {
             let refresh = format!("{}  From this camera", icons::REFRESH_CW);
@@ -366,7 +376,7 @@ impl WeatherTool {
             (true, false) => gui::frame_height_with_spacing(),
             (true, true) => (gui::content_region_avail().y * 0.4).max(160.0),
         };
-        let active = find_xml(e, self.env_doc).map(|x| x.source().vfs_path.clone()).unwrap_or_default();
+        let active = active_xml(e).map(|x| x.source().vfs_path.clone()).unwrap_or_default();
         let mut open = None;
         gui::begin_child("list", gui::v2(0.0, -footer), 0, 0);
         if self.gallery.open {
@@ -564,7 +574,9 @@ impl WeatherTool {
         }
 
         let Some(r) = e.renderer() else {
-            gui::text_disabled("Renderer unavailable (see the status line).");
+            gui::push_text_wrap_pos(0.0);
+            gui::text_disabled(&wce_editor::viewport::no_renderer(e));
+            gui::pop_text_wrap_pos();
             gui::end();
             return;
         };
@@ -609,6 +621,10 @@ impl WeatherTool {
         let lit_by = match (env_title, &self.last_env) {
             (Some(t), _) => t,
             (None, Some((path, _))) if e.docs.of_tool(WEATHER_TOOL_ID).is_some() => format!("{path} (the last one open, as saved)"),
+            _ if active_xml(e).is_some_and(|x| x.is_component_format()) => {
+                "the default dry day (the open file's format is not drawn)".to_owned()
+            }
+
             _ => "(none open: the default dry day)".to_owned(),
         };
 
@@ -730,11 +746,17 @@ impl Tool for WeatherTool {
     fn inspect(&mut self, e: &mut Editor, ins: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
         let Some(d) = active_xml(e).filter(|d| d.is_environment()) else { return false };
         gui::text_colored(theme::dim(), &d.title());
-        gui::text_disabled("Hover a name for what it does; a dim one is added when edited.");
-        if gui::is_item_hovered() {
-            gui::set_tooltip("A dim name is not in the file yet: editing it adds it.");
+        if d.is_component_format() {
+            gui::text_disabled("Hover a name for what it does.");
+        } else {
+            gui::text_disabled("Hover a name for what it does; a dim one is added when edited.");
+            if gui::is_item_hovered() {
+                gui::set_tooltip("A dim name is not in the file yet: editing it adds it.");
+            }
         }
-        let strips = crate::sky_strip::SkyStrips::images(e);
+
+        // The strips are the scene's sky: another file's while this one's format is not drawn.
+        let strips = if d.is_component_format() { vec![] } else { crate::sky_strip::SkyStrips::images(e) };
         // definition_name offers the definitions as the panel has them (its unsaved edits too).
         self.definitions.ensure_loaded(e);
         let definitions = self.definitions.names();
@@ -776,7 +798,7 @@ impl Tool for WeatherTool {
         let go = e.graphics_options();
         self.output_gamma = go.gamma;
         self.output_brightness = go.brightness;
-        if !self.default_env_loaded {
+        if !self.default_env_loaded && e.has_renderer() {
             match vfs
                 .read(e.game().default_environment)
                 .map_err(|e| e.to_string())
@@ -803,7 +825,7 @@ impl Tool for WeatherTool {
 
         self.tile_was_open = e.docs.shows_scene();
         let doc = e.docs.of_tool(WEATHER_TOOL_ID).unwrap_or(0);
-        self.env_doc = if is_environment_doc(e, doc) { doc } else { 0 };
+        self.env_doc = if lights(e, doc) { doc } else { 0 };
         let env = find_xml(e, self.env_doc).map(|x| (x.source().vfs_path.clone(), read_environment(x.xml())));
         let lit = env.is_some();
         let params = match env {

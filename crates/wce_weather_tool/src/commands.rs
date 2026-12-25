@@ -20,6 +20,15 @@ fn fail(m: impl Into<String>) -> CommandResult {
     CommandResult::fail(m)
 }
 
+/// `with_weather` for what works on the scene: fails when there is no renderer (a game the editor does not draw).
+fn with_scene(e: &mut Editor, run: impl FnOnce(&mut WeatherTool, &mut Editor) -> CommandResult) -> CommandResult {
+    if !e.has_renderer() {
+        return fail(wce_editor::viewport::no_renderer(e));
+    }
+
+    with_weather(e, run)
+}
+
 /// C's strtof / strtoul on a whole argument: the leading number, 0 when there is none.
 fn num(s: &str) -> f64 {
     wce_formats::c_num::strtod_prefix(s).map_or(0.0, |(v, _)| v)
@@ -165,7 +174,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
             let (Some(file), Some(t)) = (a.first().cloned(), a.get(1).map(|t| num(t) as f32)) else {
                 return fail("usage: weather_mix <file> <t> | off");
             };
-            with_weather(e, |tool, e| tool.mix.set(e, &file, t).map_or_else(fail, |()| ok("")))
+            with_scene(e, |tool, e| tool.mix.set(e, &file, t).map_or_else(fail, |()| ok("")))
         },
     );
 
@@ -282,7 +291,7 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
                 None => None,
                 _ => return fail("usage: weather_fog_rings [on|off]"),
             };
-            with_weather(e, |t, e| {
+            with_scene(e, |t, e| {
                 if let Some(on) = on {
                     t.visual.fog_rings = on;
                     return ok("");
@@ -322,20 +331,16 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add("sample", "sample <seed> <count>", "open a new sample map document (the old one goes)", |e, a| {
-        with_weather(e, |t, e| {
+        with_scene(e, |t, e| {
             t.scene_seed = a.first().map_or(1, |s| int(s) as u32 as i32);
             t.scene_count = a.get(1).map_or(16, |s| (int(s) as i32).clamp(1, 100));
-            if e.vfs().is_none() {
-                return fail("the game packs are not mounted");
-            }
-
             t.reroll(e);
             ok("sample map")
         })
     });
 
     c.add("reroll", "reroll", "generate the sample map again with the current seed and count", |e, _| {
-        with_weather(e, |t, e| {
+        with_scene(e, |t, e| {
             t.reroll(e);
             ok("")
         })

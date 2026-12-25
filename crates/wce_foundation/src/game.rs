@@ -86,9 +86,13 @@ pub struct GameFeatures {
     /// Lite building zones (`LiteBuildingZone`: the building list's `lite` flag, Attila's version 12).
     pub lite_buildings: bool,
 
-    /// The weather selection database (`warscape_asset_variation_db`), which picks a battle's environment file. Rome 2's engine has none
-    /// (no such name in its dll): its battles take the environment from the weather folders (`weather/<climate>/...`).
+    /// The weather selection database (`warscape_asset_variation_db`), which picks a battle's environment file, is there and read. Rome 2's
+    /// engine has none (no such name in its dll): its battles take the environment from the weather folders (`weather/<climate>/...`).
     pub variation_db: bool,
+
+    /// A renderer is made for this game. Off for one whose shaders it can't load yet: the viewport says so, and only tools that edit
+    /// without a scene are of use.
+    pub rendering: bool,
 }
 
 /// What Launch in game needs to know of a game (docs/re/game_command_line.md): the vanilla keys of its test battle's armies, and the
@@ -217,7 +221,14 @@ impl GameProfile {
         rpfm_schema: "schema_att.ron",
         campaign_battle_map: "terrain/battles/main_attila_map",
         default_environment: "weather/charlemagne/med_sp_land_day_dry.environment",
-        features: GameFeatures { kit_tiles: true, civilians: true, escalation: true, lite_buildings: true, variation_db: true },
+        features: GameFeatures {
+            kit_tiles: true,
+            civilians: true,
+            escalation: true,
+            lite_buildings: true,
+            variation_db: true,
+            rendering: true,
+        },
         unsupported_tools: &[],
         launch: LaunchFacts {
             defender_faction: "att_fact_western_roman_empire",
@@ -313,7 +324,14 @@ impl GameProfile {
         rpfm_schema: "schema_rom2.ron",
         campaign_battle_map: "terrain/battles/main_rome_map",
         default_environment: "weather/rome_med/land/day/dry/day_dry_01.environment",
-        features: GameFeatures { kit_tiles: false, civilians: false, escalation: false, lite_buildings: false, variation_db: false },
+        features: GameFeatures {
+            kit_tiles: false,
+            civilians: false,
+            escalation: false,
+            lite_buildings: false,
+            variation_db: false,
+            rendering: true,
+        },
         unsupported_tools: &[],
         // Rome against the Suebi (keys of the release's factions and main_units tables).
         launch: LaunchFacts {
@@ -361,7 +379,14 @@ impl GameProfile {
         rpfm_schema: "schema_tob.ron",
         campaign_battle_map: "terrain/battles/vik_attila_map",
         default_environment: "weather/vikings/at_sp_land_day_dry.environment",
-        features: GameFeatures { kit_tiles: true, civilians: true, escalation: true, lite_buildings: true, variation_db: true },
+        features: GameFeatures {
+            kit_tiles: true,
+            civilians: true,
+            escalation: true,
+            lite_buildings: true,
+            variation_db: true,
+            rendering: true,
+        },
         unsupported_tools: &[],
         // Wessex against East Engle (keys of the release's factions and main_units tables).
         launch: LaunchFacts {
@@ -412,7 +437,14 @@ impl GameProfile {
         campaign_battle_map: "terrain/battles/3k_main_map",
         default_environment: "weather/blue_01.environment",
         // `variation_db`: the packs have `warscape_asset_variation_db/`, version 3 of the format, which is not read yet.
-        features: GameFeatures { kit_tiles: false, civilians: false, escalation: false, lite_buildings: false, variation_db: false },
+        features: GameFeatures {
+            kit_tiles: false,
+            civilians: false,
+            escalation: false,
+            lite_buildings: false,
+            variation_db: false,
+            rendering: true,
+        },
         // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
         unsupported_tools: &["unit", "weather", "vfx", "terrain", "audio", "tile", "prefab", "cinematic"],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
@@ -451,8 +483,54 @@ impl GameProfile {
         },
     };
 
+    /// Total War: WARHAMMER III: a later engine (PFH5 packs, 64-bit, other shaders). The Weather tool edits its environment files
+    /// (`<environment_file>`, docs/plans/warhammer_3.md) without drawing them; the others don't read its files yet.
+    pub const WARHAMMER_3: GameProfile = GameProfile {
+        key: "warhammer_3",
+        display_name: "Total War: WARHAMMER III",
+        steam_folder: "Total War WARHAMMER III",
+        steam_app_id: 1_142_710,
+        appdata_folder: "Warhammer3",
+        data_dir: "data",
+        exe: "Warhammer3.exe",
+        used_mods_file: "used_mods.txt",
+        // The manifest lists every pack of the release, all the languages' too.
+        vanilla: VanillaPacks::Manifest { file: "manifest.txt", extra: &[] },
+        rpfm_schema: "schema_wh3.ron",
+        // Only the hidden tools use it, and no map of this game is checked: none.
+        campaign_battle_map: "",
+        default_environment: "weather/default.environment",
+        // `variation_db`: the packs have `warscape_asset_variation_db/`, which the editor does not read yet (its version is not checked).
+        features: GameFeatures {
+            kit_tiles: false,
+            civilians: false,
+            escalation: false,
+            lite_buildings: false,
+            variation_db: false,
+            rendering: false,
+        },
+        // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
+        unsupported_tools: &["unit", "vfx", "terrain", "audio", "tile", "prefab", "cinematic", "ui"],
+        // The Empire against Bretonnia (keys of the release's factions, main_units and cultures_subcultures tables). The switches are off:
+        // not checked in this game's executable, and no tool that launches a battle is shown.
+        launch: LaunchFacts {
+            defender_faction: "wh_main_emp_empire",
+            defender_unit: "wh_main_emp_inf_spearmen_0",
+            attacker_faction: "wh_main_brt_bretonnia",
+            attacker_unit: "wh_main_brt_inf_men_at_arms",
+            subculture: "wh_main_sc_emp_empire",
+            alliance_indices: false,
+            tile_upgrades: false,
+            siege_extras: false,
+        },
+        graphics: &crate::graphics::WARHAMMER_3,
+        // Attila's, not checked for this game: only the hidden tools use them.
+        map: Self::ATTILA.map,
+    };
+
     /// Every supported game, the default first.
-    pub const ALL: [&'static GameProfile; 4] = [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA, &Self::THREE_KINGDOMS];
+    pub const ALL: [&'static GameProfile; 5] =
+        [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA, &Self::THREE_KINGDOMS, &Self::WARHAMMER_3];
 
     /// False for a tool this game hides (`unsupported_tools`).
     pub fn supports_tool(&self, id: &str) -> bool {

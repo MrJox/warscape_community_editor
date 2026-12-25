@@ -557,7 +557,7 @@ impl Document for XmlFileDocument {
 
     /// An .environment / .lighting file can light any scene.
     fn environment(&self) -> Option<EnvironmentParams> {
-        self.is_environment().then(|| read_environment(self.xml()))
+        (self.is_environment() && !self.is_component_format()).then(|| read_environment(self.xml()))
     }
 
     fn as_any(&self) -> &dyn Any {

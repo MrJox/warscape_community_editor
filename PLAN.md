@@ -3,7 +3,8 @@
 ## Status (2026-11-22)
 
 `wce` is one Rust application (a Cargo workspace, one crate per layer under `crates/`) with one renderer on the game's own shaders, one
-shared scene and selectable tools, for Total War: Attila, Rome II and Thrones of Britannia (one game profile each, `wce_foundation::game`).
+shared scene and selectable tools, for Total War: Attila, Rome II and Thrones of Britannia, and Warhammer III's weather files
+(one game profile each, `wce_foundation::game`).
 It replaced the two C++ editors (weather_editor, Tile Studio) and the C++ `wce`: the merge (phases 0 to 8, 2026-10-09 to 10-13) and the
 Rust port (2026-10-13 to 10-19, then the C++ tree was removed) are done; their records are [docs/baseline.md](docs/baseline.md) (the gates
 and their baselines) and [docs/rust_port_app_and_gates.md](docs/rust_port_app_and_gates.md) (the port's decisions and the per-crate checks

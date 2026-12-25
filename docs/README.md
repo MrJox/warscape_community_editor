@@ -253,6 +253,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [ux_todo.md](plans/ux_todo.md) (2 KB): UX pass: to do later
 - [vegetation_remaining.md](plans/vegetation_remaining.md) (1 KB): Vegetation: what's left
 - [vfx_tool.md](plans/vfx_tool.md) (4 KB): The VFX tool
+- [warhammer_3.md](plans/warhammer_3.md) (3 KB): Warhammer III support
 - [weather.md](plans/weather.md) (3 KB): Weather tool: plan
 - [weather_current_state.md](plans/weather_current_state.md) (2 KB): Weather and particle engine: what is still approximate
 - [weather_definitions_panel.md](plans/weather_definitions_panel.md) (4 KB): Weather definitions panel: plan
