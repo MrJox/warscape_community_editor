@@ -32,14 +32,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use wce_formats::anim::{Animation, BoneLocal};
-use wce_formats::anim_meta::Meta;
+use wce_formats::anim_meta::{Meta, MetaEntry};
 use wce_formats::anim_tables::{AnimationTable, FragmentEntry, parse_fragment};
 use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
-use wce_scene::render_scene::{SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart};
+use wce_scene::render_scene::{KEPT_BONE, SKINNED_NO_OFFSET, SkinnedCut, SkinnedInstance, SkinnedPart, Wounds};
 
 use crate::anim_pose::{inverse_binds, palette, world_pose};
 use crate::unit_assembly::{AssembledUnit, Attach, Reader, Rng, assemble};
 use crate::unit_catalog::{UnitCatalog, variant_path};
+use crate::unit_gore::{self, FigureEffect, Harm, Limb};
 
 /// The hand pose (an index into [`HAND_POSES`]) of a hand the clip gives none: `HAND_POSE_RELAX`, as the game does.
 const HAND_RELAXED: usize = 0;
@@ -370,7 +371,7 @@ pub struct UnitInstance {
     pub mount: bool,
 }
 
-fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+pub(crate) fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     [
         a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
         a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
@@ -803,6 +804,106 @@ impl Figure {
         locals
     }
 
+    /// The entries of `kind` its clips have come to by `t`: the segment, how long ago (seconds), the entry. A sequence's earlier
+    /// clips' too, a looped clip's for its last few rounds.
+    fn met(&self, t: f32, kind: &str) -> Vec<(usize, f32, &MetaEntry)> {
+        let Some((k, inside)) = self.at(t) else { return vec![] };
+        let mut out = vec![];
+        for j in if self.held { 0 } else { k }..=k {
+            let s = &self.segments[j];
+            let played = if j == k { inside } else { s.length };
+            let since_start = inside + self.segments[j..k].iter().map(|s| s.length).sum::<f32>();
+            let rate = if s.rate > 0.0 { s.rate } else { 1.0 };
+            let period = s.clip.anim.duration() / rate;
+            for e in s.clip.meta.iter().flat_map(|m| &m.entries).filter(|e| e.kind == kind) {
+                // Before the segment's start when its front is trimmed off: it has happened.
+                let at = (e.start - s.offset) / rate;
+                if s.looped && period > 1e-4 {
+                    let at = at.rem_euclid(period);
+                    let round = ((played - at) / period).floor() as i32;
+                    out.extend((0..=round).rev().take(LOOP_ROUNDS).map(|r| (j, since_start - at - r as f32 * period, e)));
+                } else if at <= played {
+                    out.push((j, since_start - at, e));
+                }
+            }
+        }
+
+        out
+    }
+
+    /// The limb its clips have cut off by `t`, the last one; a looped clip's comes back with each round.
+    fn limb(&self, t: f32, seed: u64) -> Option<Limb> {
+        let (k, inside) = self.at(t)?;
+        let cuts = self.met(t, "DISMEMBER");
+        let (j, since, e) = cuts.into_iter().rev().find(|&(j, since, _)| {
+            let s = &self.segments[j];
+            let rate = if s.rate > 0.0 { s.rate } else { 1.0 };
+            j < k || !s.looped || since <= s.clip_time(inside) / rate + 1e-4
+        })?;
+        let v = |i: usize| Some([e.f32(i)?, e.f32(i + 1)?, e.f32(i + 2)?]);
+        let (bone, threshold, direction, rotation) = (e.u32(0)?, e.f32(1)?, v(2)?, v(5)?);
+        let parents = &self.rig.skeleton.parents;
+        if bone as usize >= parents.len() {
+            return None;
+        }
+
+        let before: f32 = self.segments[j..k].iter().map(|s| s.length).sum();
+        let locals = self.locals_at(j, (inside + before - since).max(0.0));
+        let world = world_pose(parents, &locals);
+        let at = world[bone as usize];
+        let turn = self.segments[j].root[2];
+        let turned3 = |[x, y, z]: [f32; 3]| {
+            let [x, z] = turned(turn, [x, z]);
+            [x, y, z]
+        };
+        let local = unit_gore::limb_flight([at.m[0][3], at.m[1][3], at.m[2][3]], turned3(direction), turned3(rotation), since, seed);
+        let (palette, bones) = self.rig.pose(&locals);
+        let gone = unit_gore::below(parents, bone as usize);
+        let weights = |limb: bool| Arc::new(gone.iter().map(|&g| if g == limb { KEPT_BONE } else { 0.0 }).collect::<Vec<f32>>());
+        let cut = |limb: bool| SkinnedCut { weights: weights(limb), threshold };
+        Some(Limb { segment: j, local, palette, bones, body: cut(false), limb: cut(true) })
+    }
+
+    /// The effects its clips play at `t`: their sprays of blood, and the fires of its burning ones. `figure` tells them from another
+    /// figure's.
+    fn effects(&self, t: f32, figure: usize, scale: f32) -> Vec<FigureEffect> {
+        let Some((k, inside)) = self.at(t) else { return vec![] };
+        let s = &self.segments[k];
+        let now = s.clip_time(inside);
+        let entries = s.clip.meta.iter().flat_map(|m| m.entries.iter().enumerate());
+        let on = entries.filter(|(_, e)| e.start <= now && (now < e.end || e.end <= e.start)).filter_map(|(i, e)| {
+            let name = e.str(0)?;
+            let blood = e.kind == "BLOOD";
+            (blood || (e.kind == "EFFECT" && unit_gore::is_fire(name))).then_some((i, e, name, blood))
+        });
+        let mut pose: Option<Vec<Float4x4>> = None;
+        on.filter_map(|(i, e, name, blood)| {
+            let f: Vec<f32> = (2..9).map(|n| e.f32(n)).collect::<Option<_>>()?;
+            let offset = world_pose(&[-1], &[([f[0], f[1], f[2]], [f[3], f[4], f[5], f[6]])])[0];
+            // One that doesn't track its bone stays where it started.
+            let tracks = e.str(1) != Some("false");
+            let started;
+            let world = if tracks {
+                &*pose.get_or_insert_with(|| world_pose(&self.rig.skeleton.parents, &self.locals_at(k, inside)))
+            } else {
+                let rate = if s.rate > 0.0 { s.rate } else { 1.0 };
+                started = world_pose(&self.rig.skeleton.parents, &self.locals_at(k, (inside - (now - e.start) / rate).max(0.0)));
+                &started
+            };
+            let bone = e.u32(9).and_then(|b| world.get(b as usize)).copied().unwrap_or(Float4x4::IDENTITY);
+            let size = e.f32(10).filter(|s| *s > 0.0).unwrap_or(1.0);
+            Some(FigureEffect {
+                id: (figure, k, i),
+                effect: name.to_owned(),
+                local: scaled(bone * offset, scale),
+                scale: size,
+                blood,
+                fades: true,
+            })
+        })
+        .collect()
+    }
+
     /// The figure at `t`, then the props the clip holds by then.
     /// A bone's point at `t` (model space), by name; none without it or a clip.
     pub fn bone_point(&self, name: &str, t: f32) -> Option<Float3> {
@@ -813,15 +914,34 @@ impl Figure {
         Some(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]))
     }
 
-    pub(crate) fn instances(&self, t: f32, scale: f32, faction_colours: [[f32; 3]; 4], casts_shadow: bool) -> Vec<UnitInstance> {
+    pub(crate) fn instances(
+        &self,
+        t: f32,
+        scale: f32,
+        faction_colours: [[f32; 3]; 4],
+        casts_shadow: bool,
+        harm: &Harm,
+    ) -> Vec<UnitInstance> {
         let Some((k, inside)) = self.at(t) else { return vec![] };
+        // A burning man isn't cut: the burn shaders draw him whole.
+        let limb = if harm.gore && harm.burn <= 0.0 { self.limb(t, harm.seed) } else { None };
+        let wounds = Wounds {
+            blood: if harm.gore { harm.bloodied(self.met(t, "BLOOD").into_iter().map(|(_, since, _)| since)) } else { 0.0 },
+            burn: harm.burn.clamp(0.0, 1.0),
+            cut: limb.as_ref().map(|l| l.body.clone()),
+        };
         let clip = &self.segments[k].clip;
         let locals = self.locals_at(k, inside);
         // The props and weapons as the clip has them at the time played (its offset, rate and loop).
         let inside = self.segments[k].clip_time(inside);
         let world = world_pose(&self.rig.skeleton.parents, &locals);
         let (body_palette, body_bones) = self.rig.pose(&locals);
-        let held: Vec<&Prop> = clip.props.iter().filter(|p| p.start <= inside).collect();
+        // The stumps of a cut limb show with it only, and stay after the clip that cut it.
+        let stump = |p: &Prop| p.model.contains("/bloodpack/");
+        let mut held: Vec<&Prop> = clip.props.iter().filter(|p| p.start <= inside && (limb.is_some() || !stump(p))).collect();
+        if let Some(l) = limb.as_ref().filter(|l| l.segment != k) {
+            held.extend(self.segments[l.segment].clip.props.iter().filter(|p| stump(p)));
+        }
         let equipment = self.segments[k].equipment;
         // Whether weapon bone `n` is displayed (`display_weapon_bone`): inside a `WEAPON_ON` window for it (start and end 0: the whole
         // clip) and not outside them when the clip has any; else not under an active prop on it; else as the fragment line's flags say.
@@ -865,10 +985,24 @@ impl Figure {
                 })
             })
             .unzip();
-        let body = SkinnedInstance { parts, palette: body_palette, bones: body_bones, casts_shadow, faction_colours, faction_scale: 0.0 };
+        // The limb: his parts with its bones alone, as they were when it was cut, all bloody. No shadow: the game's shadow shaders
+        // don't cut, it would be the whole man's.
+        let severed = limb.map(|l| {
+            let wounds = Wounds { blood: 1.0, burn: 0.0, cut: Some(l.limb) };
+            let instance =
+                SkinnedInstance { parts: parts.clone(), palette: l.palette, bones: l.bones, casts_shadow: false, faction_colours, wounds };
+            UnitInstance { scale, local: l.local, instance, sources: sources.clone(), mount: false }
+        });
+        let burnt = Wounds { burn: wounds.burn, ..Wounds::default() };
+        let pose = (body_palette.clone(), body_bones.clone());
+        let body = SkinnedInstance { parts, palette: body_palette, bones: body_bones, casts_shadow, faction_colours, wounds };
         let mut out = vec![UnitInstance { scale, local: Float4x4::IDENTITY, instance: body, sources, mount: false }];
+        out.extend(severed);
         for prop in held {
+            // A stump is made on the man's own skeleton, about its cut: it takes his pose.
+            let on_man = stump(prop);
             let (prop_palette, bones) = match &prop.anim {
+                _ if on_man => pose.clone(),
                 Some((rig, anim)) => rig.pose(&anim.sample(inside - prop.start)),
                 None => (Arc::new(palette(&[Float4x4::IDENTITY])), Arc::new(vec![])),
             };
@@ -894,13 +1028,26 @@ impl Figure {
             } else {
                 world.get(prop.bone as usize).copied().unwrap_or(Float4x4::IDENTITY)
             };
-            let instance =
-                SkinnedInstance { parts: vec![part], palette: prop_palette, bones, casts_shadow, faction_colours, faction_scale: 0.0 };
-            out.push(UnitInstance { scale, local: carrier * prop.offset, instance, sources: vec![None], mount: false });
+            let wounds = burnt.clone();
+            let instance = SkinnedInstance { parts: vec![part], palette: prop_palette, bones, casts_shadow, faction_colours, wounds };
+            let local = if on_man { Float4x4::IDENTITY } else { carrier * prop.offset };
+            out.push(UnitInstance { scale, local, instance, sources: vec![None], mount: false });
         }
 
         out
     }
+}
+
+/// How many of a looped clip's rounds its entries are looked for in ([`Figure::met`]): as many as fill the blood.
+const LOOP_ROUNDS: usize = 4;
+
+/// `m` in a figure's frame at the figure's size: its place scaled, its turn as it is.
+fn scaled(mut m: Float4x4, scale: f32) -> Float4x4 {
+    for row in m.m.iter_mut().take(3) {
+        row[3] *= scale;
+    }
+
+    m
 }
 
 /// Ground (metres) a clip played once must cover for its travel to be kept: a transition that moves (`WALK_TO_STAND`).
@@ -1214,14 +1361,48 @@ impl UnitModel {
 
     /// [`Self::instances`], the mount at its own time `mount_t` when it plays a sequence of its own ([`Self::play_mount_sequence`]).
     pub fn instances_with(&self, t: f32, mount_t: Option<f32>, casts_shadow: bool) -> Vec<UnitInstance> {
+        self.instances_hurt(t, mount_t, casts_shadow, &Harm::default())
+    }
+
+    /// [`Self::instances_with`], and what a movie shows of a fight: blood, burns, the limb a clip cuts off.
+    pub fn instances_hurt(&self, t: f32, mount_t: Option<f32>, casts_shadow: bool, harm: &Harm) -> Vec<UnitInstance> {
+        let harm = &Harm { seed: self.seed, ..*harm };
         let t = t + self.phase;
-        let mut out = self.man.instances(t, self.scale, self.faction_colours, casts_shadow);
+        let mut out = self.man.instances(t, self.scale, self.faction_colours, casts_shadow, harm);
         if let Some(mount) = &self.mount {
             let mt = mount_t.map_or(t, |m| m + self.phase);
-            out.extend(mount.instances(mt, 1.0, self.mount_colours, casts_shadow).into_iter().map(|i| UnitInstance { mount: true, ..i }));
+            let of_mount = mount.instances(mt, 1.0, self.mount_colours, casts_shadow, harm);
+            out.extend(of_mount.into_iter().map(|i| UnitInstance { mount: true, ..i }));
         }
 
         out
+    }
+
+    /// The effects his and his mount's clips play then: blood, and the burning clips' fire. A man set on fire by hand (`burning`) has
+    /// the game's own, where its burning clips have it.
+    pub fn effects(&self, t: f32, mount_t: Option<f32>, burning: bool) -> Vec<FigureEffect> {
+        let t = t + self.phase;
+        let mut out = self.man.effects(t, 0, self.scale);
+        if burning && out.iter().all(|f| f.blood) {
+            let bone = self.man.rig.bone(unit_gore::FIRE_BONE);
+            let world = self.man.at(t).map(|(k, inside)| world_pose(&self.man.rig.skeleton.parents, &self.man.locals_at(k, inside)));
+            if let Some(at) = world.zip(bone).and_then(|(w, b)| w.get(b as usize).copied()) {
+                out.push(unit_gore::keyed_fire(scaled(at, self.scale)));
+            }
+        }
+        if let Some(mount) = &self.mount {
+            out.extend(mount.effects(mount_t.map_or(t, |m| m + self.phase), 1, 1.0));
+        }
+
+        out
+    }
+
+    /// When a slot's clip draws blood (seconds into it) and how long it is.
+    pub fn slot_blood(&mut self, read: &Reader, slot: &str) -> Option<(Vec<f32>, f32)> {
+        let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
+        let s = self.man.segment(read, slot, &mut rng, 0.0)?;
+        let entries = s.clip.meta.iter().flat_map(|m| &m.entries);
+        Some((entries.filter(|e| e.kind == "BLOOD").map(|e| e.start).collect(), s.clip.anim.duration()))
     }
 
     /// The slots the mount can play, sorted; none on foot.

@@ -112,6 +112,11 @@ pub struct UnitState {
     pub mount_start: f64,
     /// The rows playing runs of their own lanes now; a row not listed plays the unit's.
     pub rows: Vec<RowState>,
+    /// The sections over before what it plays now, each from its start: the blood they drew stays on the men.
+    pub past: Vec<(f64, RunClip)>,
+    /// How bloodied at least and how charred its men are, 0 to 1 (0 where the clip has gore or burning off).
+    pub blood: f32,
+    pub burn: f32,
 }
 
 /// A row of a unit playing its own lane's run.
@@ -122,6 +127,16 @@ pub struct RowState {
     pub slot: String,
     pub slot_start: f64,
     pub run: Vec<RunClip>,
+    /// As [`UnitState::past`], of its lane.
+    pub past: Vec<(f64, RunClip)>,
+}
+
+/// A lane's sections started before `before`, each from its start.
+fn past_sections(lane: &[crate::scene::ActionKey], before: f64, end: f64) -> Vec<(f64, RunClip)> {
+    let mut sorted: Vec<_> = lane.iter().filter(|a| a.t < before - 1e-6).cloned().collect();
+    sorted.sort_by(|a, b| a.t.total_cmp(&b.t));
+    let ends = section_ends(&sorted, before.min(end));
+    sorted.iter().zip(ends).map(|(a, end)| (a.t, run_clip(a, end - a.t))).collect()
 }
 
 /// A lane's run at `t` (its sections sorted by start): the run's start, the section playing and the run.
@@ -172,21 +187,21 @@ pub fn action_run(actions: &[crate::scene::ActionKey], t: f64, end: f64) -> Opti
     while last + 1 < actions.len() && ends[last] + MEET >= actions[last + 1].t {
         last += 1;
     }
-    let run = (first..=last)
-        .map(|i| {
-            let a = &actions[i];
-            RunClip {
-                slot: a.slot.clone(),
-                length: (ends[i] - a.t).max(MEET),
-                place: a.place,
-                looped: a.looped,
-                offset: a.offset,
-                rate: if a.rate > 0.0 { a.rate } else { 1.0 },
-                locked: false,
-            }
-        })
-        .collect();
+    let run = (first..=last).map(|i| run_clip(&actions[i], (ends[i] - actions[i].t).max(MEET))).collect();
     Some((actions[first].t, run))
+}
+
+/// A section as it plays, for `length` seconds.
+fn run_clip(a: &crate::scene::ActionKey, length: f64) -> RunClip {
+    RunClip {
+        slot: a.slot.clone(),
+        length,
+        place: a.place,
+        looped: a.looped,
+        offset: a.offset,
+        rate: if a.rate > 0.0 { a.rate } else { 1.0 },
+        locked: false,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,12 +264,15 @@ pub struct SceneFrame {
     pub dof: Option<DofState>,
     pub weather: Option<WeatherState>,
     pub vfx: Vec<VfxState>,
+    /// Blood and cut limbs show; men burn (the clip's switches, [`Clip::gore`] and [`Clip::burning`]).
+    pub gore: bool,
+    pub burning: bool,
 }
 
 /// The clip's scene at `t` seconds (clamped to the clip).
 pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> SceneFrame {
     let t = t.clamp(0.0, clip.length.max(0.0));
-    let mut f = SceneFrame { t, ..SceneFrame::default() };
+    let mut f = SceneFrame { t, gore: clip.gore, burning: clip.burning, ..SceneFrame::default() };
     let mut animated = vec![];
     let mut rigs: Vec<(u32, &CameraRig)> = vec![];
     for track in clip.tracks.iter().filter(|tr| !tr.muted) {
@@ -262,19 +280,21 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             // After the units: a camera may look at one.
             TrackContent::Camera(rig) => rigs.push((track.id, rig)),
             TrackContent::Cuts { .. } => {}
-            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows } => {
+            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows, blood, burn } => {
                 let Some(su) = project.unit(*unit) else { continue };
                 // Dismounted: the men's own speeds and transitions, on foot (else the unit's: its mount's).
                 let dismounted = mount.iter().rev().find(|k| k.t <= t).is_some_and(|k| !k.mounted);
                 let own = |key: &str| if dismounted { format!("{key}{}", crate::scene::DISMOUNTED) } else { key.to_owned() };
                 let sp = speeds.get(&own(&su.unit)).or_else(|| speeds.get(&su.unit)).copied().unwrap_or_default();
                 let mut state = unit_on_path(su.id, su.start, su.facing, path, sp, t);
+                let mut playing_from = t;
                 // The run of sections it is in: played as one sequence from its first section's start.
                 if let Some((start, run)) = action_run(actions, t, clip.length) {
                     state.slot = actions.iter().rev().find(|k| k.t <= t).map_or_else(String::new, |k| k.slot.clone());
                     state.slot_start = start;
                     state.slot_distance = 0.0;
                     state.run = run;
+                    playing_from = start;
                 } else if let Some(r) = path_run(path, su.facing, sp, speeds, &own(su.slots_key()), clip.length, t) {
                     // Its path with the start, stop and gait-change animations.
                     (state.position, state.facing, state.speed) = (r.position, r.facing, r.speed);
@@ -283,6 +303,13 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                     (state.slot_start, state.slot_distance) = (r.start, 0.0);
                     state.run = r.clips;
                     state.path_run = true;
+                }
+                if clip.gore {
+                    state.past = past_sections(actions, playing_from, clip.length);
+                    state.blood = keyed(blood, t).unwrap_or(0.0).clamp(0.0, 1.0);
+                }
+                if clip.burning {
+                    state.burn = keyed(burn, t).unwrap_or(0.0).clamp(0.0, 1.0);
                 }
                 state.men = men.iter().rev().find(|k| k.t <= t).map_or(su.men, |k| k.men);
                 state.visible = visible.iter().rev().find(|k| k.t <= t).is_none_or(|k| k.visible);
@@ -296,7 +323,8 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                     .enumerate()
                     .filter_map(|(r, lane)| {
                         let (slot_start, slot, run) = lane_run(lane, t, clip.length)?;
-                        Some(RowState { row: r as u32, slot, slot_start, run })
+                        let past = if clip.gore { past_sections(lane, slot_start, clip.length) } else { vec![] };
+                        Some(RowState { row: r as u32, slot, slot_start, run, past })
                     })
                     .collect();
                 animated.push(su.id);
@@ -334,8 +362,8 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                     });
                 }
             }
-            TrackContent::Fade { keys } => f.fade = scalar_track(keys.iter().map(|k| (k.t, k.value, k.interp)), t).unwrap_or(0.0),
-            TrackContent::Letterbox { keys } => f.letterbox = scalar_track(keys.iter().map(|k| (k.t, k.value, k.interp)), t).unwrap_or(0.0),
+            TrackContent::Fade { keys } => f.fade = keyed(keys, t).unwrap_or(0.0),
+            TrackContent::Letterbox { keys } => f.letterbox = keyed(keys, t).unwrap_or(0.0),
             TrackContent::DepthOfField { keys } => {
                 let times: Vec<f64> = keys.iter().map(|k| k.t).collect();
                 if let Some((i, j, u)) = around(&times, t) {
@@ -380,6 +408,9 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             mount_run: vec![],
             mount_start: 0.0,
             rows: vec![],
+            past: vec![],
+            blood: 0.0,
+            burn: 0.0,
         });
     }
     f.units.sort_by_key(|u| u.unit);
@@ -473,6 +504,11 @@ pub fn shots(clip: &Clip) -> Vec<(f64, f64, u32)> {
     out
 }
 
+/// A value's keys at `t`; none without any.
+fn keyed(keys: &[crate::scene::ScalarKey], t: f64) -> Option<f32> {
+    scalar_track(keys.iter().map(|k| (k.t, k.value, k.interp)), t)
+}
+
 fn scalar_track(keys: impl Iterator<Item = (f64, f32, Interp)>, t: f64) -> Option<f32> {
     let keys: Vec<(f64, f32, Interp)> = keys.collect();
     let times: Vec<f64> = keys.iter().map(|k| k.0).collect();
@@ -538,6 +574,9 @@ fn unit_on_path(id: u32, start: [f32; 2], start_facing: f32, path: &[PathKey], s
         mount_run: vec![],
         mount_start: 0.0,
         rows: vec![],
+        past: vec![],
+        blood: 0.0,
+        burn: 0.0,
     };
     if path.is_empty() {
         return state;
@@ -618,18 +657,21 @@ fn unit_on_path(id: u32, start: [f32; 2], start_facing: f32, path: &[PathKey], s
 /// the engine runs it, roughly. A unit is teleported to its first path key, then each later key is an order given when its segment
 /// starts: the unit goes there in a straight line at its own walk or run speed (the export's choice) until it arrives or a newer
 /// order comes, so it can be late or early against its keys; a Hold segment teleports at its end. Animation slots other than a
-/// taunt, VFX and keyed weather are movie only: dropped. Men can only be fewer. The camera, sounds, music, subtitles, fades and
-/// depth of field are as keyed.
+/// taunt, VFX, keyed weather, blood and burning are movie only: dropped (the battle has its own of the last two).
+/// Men can only be fewer. The camera, sounds, music, subtitles, fades and depth of field are as keyed.
 pub fn evaluate_battle(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> SceneFrame {
     let mut f = evaluate(project, clip, speeds, t);
     f.vfx.clear();
     f.weather = None;
+    (f.gore, f.burning) = (false, false);
     for track in clip.tracks.iter().filter(|tr| !tr.muted) {
         let TrackContent::Unit { unit, path, actions, men, .. } = &track.content else { continue };
         let Some(su) = project.unit(*unit) else { continue };
         let Some(state) = f.units.iter_mut().find(|s| s.unit == *unit) else { continue };
         let sp = speeds.get(&su.unit).copied().unwrap_or_default();
         let ordered = ordered_move(su.start, su.facing, path, sp, t.max(0.0));
+        (state.blood, state.burn) = (0.0, 0.0);
+        state.past.clear();
         // The engine moves it: its own transitions, not the preview's.
         if state.path_run {
             state.run.clear();
@@ -770,7 +812,7 @@ mod tests {
         if !cuts.is_empty() {
             tracks.push(Track { id: 3, name: "Camera Cuts".into(), muted: false, content: TrackContent::Cuts { cuts } });
         }
-        Clip { id: 9, name: "c".into(), length: 10.0, fps: 30, tracks, skippable: true, motion_blur: false }
+        Clip { id: 9, name: "c".into(), length: 10.0, fps: 30, tracks, skippable: true, motion_blur: false, gore: true, burning: true }
     }
 
     #[test]
@@ -970,5 +1012,43 @@ mod tests {
         assert_eq!(later.units[0].position, [0.0, 10.0]);
         assert_eq!(later.units[0].slot, "STAND");
         assert!((later.units[0].slot_start - 6.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn blood_and_burning_are_keyed_for_movies_alone() {
+        use crate::scene::{ActionKey, ScalarKey};
+        let mut p = Project::new("t", "b");
+        let unit = p.new_id();
+        p.units.push(
+            serde_json::from_value(serde_json::json!({"id": unit, "name": "a", "unit": "u", "army": 0, "start": [0, 0], "facing": 0,
+            "width": 10, "men": 20, "seed": 1}))
+            .unwrap(),
+        );
+        let mut content = TrackContent::unit(unit, vec![], vec![ActionKey::new(1.0, "HIT", 1.0), ActionKey::new(4.0, "DEATH", 2.0)]);
+        if let TrackContent::Unit { blood, burn, .. } = &mut content {
+            *blood =
+                vec![ScalarKey { t: 0.0, value: 0.0, interp: Interp::Linear }, ScalarKey { t: 10.0, value: 1.0, interp: Interp::Linear }];
+            *burn = vec![ScalarKey { t: 0.0, value: 0.3, interp: Interp::Step }];
+        }
+        let mut clip = two_cameras(vec![]);
+        clip.tracks.push(Track { id: 7, name: "u".into(), muted: false, content });
+        let at = |clip: &Clip, t: f64| evaluate(&p, clip, &SpeedTable::new(), t);
+        let u = at(&clip, 5.0).units[0].clone();
+        assert!((u.blood - 0.5).abs() < 1e-5 && (u.burn - 0.3).abs() < 1e-5);
+        // The hit is over, the death plays.
+        assert_eq!(u.past.iter().map(|(t, c)| (*t, c.slot.as_str(), c.length)).collect::<Vec<_>>(), [(1.0, "HIT", 1.0)]);
+        assert_eq!(at(&clip, 7.0).units[0].past.len(), 2);
+        assert!(at(&clip, 1.5).units[0].past.is_empty());
+
+        let battle = evaluate_battle(&p, &clip, &SpeedTable::new(), 5.0);
+        assert!(!battle.gore && !battle.burning && battle.units[0].past.is_empty());
+        assert_eq!((battle.units[0].blood, battle.units[0].burn), (0.0, 0.0));
+        (clip.gore, clip.burning) = (false, false);
+        let off = at(&clip, 5.0);
+        assert_eq!((off.gore, off.units[0].blood, off.units[0].burn, off.units[0].past.len()), (false, 0.0, 0.0, 0));
+        // Kept in the file only when off.
+        assert!(serde_json::to_string(&clip).unwrap().contains("\"gore\":false"));
+        clip.gore = true;
+        assert!(!serde_json::to_string(&clip).unwrap().contains("gore"));
     }
 }

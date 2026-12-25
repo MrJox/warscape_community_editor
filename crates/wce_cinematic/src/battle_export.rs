@@ -693,6 +693,8 @@ mod tests {
             tracks: vec![cam(1, 0.0), cam(2, 100.0), cuts],
             skippable: true,
             motion_blur: false,
+            gore: true,
+            burning: true,
         }];
         let lua: String = battle_scripts(&p).files.values().cloned().collect();
         let moves: Vec<(u64, String)> = lua

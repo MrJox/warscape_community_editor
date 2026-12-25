@@ -439,7 +439,7 @@ pub const WEAPON_1_NODE: &str = "bn_weapon_01";
 impl CampaignFigure {
     /// What the scene draws at `t` (seconds), in the model's units (metres).
     pub fn instances(&self, t: f32, casts_shadow: bool) -> Vec<UnitInstance> {
-        self.figure.instances(t + self.phase, 1.0, self.colours, casts_shadow)
+        self.figure.instances(t + self.phase, 1.0, self.colours, casts_shadow, &Default::default())
     }
 
     /// Where its army's flag stands at `t` (model space): its weapon bone's point (`battle_skeletons.weapon1_node`, `bn_weapon_01` in

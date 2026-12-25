@@ -152,6 +152,12 @@ pub struct Clip {
     /// approved, 2026-11-20). Off by default.
     #[serde(default)]
     pub motion_blur: bool,
+    /// Movies: blood on the men and their sprays, the limbs their clips cut off (the game's own option is `gfx_blood_effects`).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub gore: bool,
+    /// Movies: men set on fire, by their keys or their clips.
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub burning: bool,
 }
 
 fn yes() -> bool {
@@ -208,6 +214,12 @@ pub enum TrackContent {
         /// The rows' own sections, front row first; where a row has none, it plays the unit's. As many lanes as the user split.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rows: Vec<Vec<ActionKey>>,
+        /// How bloodied its men are at least, 0 to 1; what their clips bloody them comes to more. Movies only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        blood: Vec<ScalarKey>,
+        /// How charred its men are, 0 to 1; they burn while it isn't 0. Movies only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        burn: Vec<ScalarKey>,
     },
     Sound {
         events: Vec<SoundEvent>,
@@ -730,6 +742,8 @@ impl Project {
             }],
             skippable: true,
             motion_blur: false,
+            gore: true,
+            burning: true,
         });
         p
     }
@@ -870,6 +884,8 @@ impl TrackContent {
             weapon: vec![],
             mount_actions: vec![],
             rows: vec![],
+            blood: vec![],
+            burn: vec![],
         }
     }
 
@@ -894,12 +910,13 @@ impl TrackContent {
         let mut out: Vec<f64> = match self {
             TrackContent::Camera(rig) => rig.times(),
             TrackContent::Cuts { cuts } => cuts.iter().map(|k| k.t).collect(),
-            TrackContent::Unit { path, actions, men, visible, .. } => path
+            TrackContent::Unit { path, actions, men, visible, blood, burn, .. } => path
                 .iter()
                 .map(|k| k.t)
                 .chain(actions.iter().map(|k| k.t))
                 .chain(men.iter().map(|k| k.t))
                 .chain(visible.iter().map(|k| k.t))
+                .chain(blood.iter().chain(burn).map(|k| k.t))
                 .collect(),
             TrackContent::Sound { events } => events.iter().map(|k| k.t).collect(),
             TrackContent::Music { cues } => cues.iter().map(|k| k.t).collect(),
@@ -920,12 +937,14 @@ impl TrackContent {
         match self {
             TrackContent::Camera(rig) => rig.normalize(),
             TrackContent::Cuts { cuts } => by(cuts, |k| k.t),
-            TrackContent::Unit { path, actions, men, visible, mount, .. } => {
+            TrackContent::Unit { path, actions, men, visible, mount, blood, burn, .. } => {
                 by(path, |k| k.t);
                 by(actions, |k| k.t);
                 by(men, |k| k.t);
                 by(visible, |k| k.t);
                 by(mount, |k| k.t);
+                by(blood, |k| k.t);
+                by(burn, |k| k.t);
             }
             TrackContent::Sound { events } => by(events, |k| k.t),
             TrackContent::Music { cues } => by(cues, |k| k.t),
@@ -980,6 +999,8 @@ mod dof_tests {
             ],
             skippable: true,
             motion_blur: false,
+            gore: true,
+            burning: true,
         });
         let q = Project::from_json(&p.to_json()).unwrap();
         let tracks = &q.clips.last().unwrap().tracks;

@@ -195,9 +195,35 @@ pub struct SkinnedInstance {
     /// The material masks' colours (`rigid_faction_colours`).
     pub faction_colours: [[f32; 3]; 4],
 
-    /// How much of the fourth colour it takes.
-    pub faction_scale: f32,
+    /// What a fight or a fire left on it.
+    pub wounds: Wounds,
 }
+
+/// Blood, burns and a cut limb on a skinned instance ([`SkinnedInstance::wounds`]): none by default.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Wounds {
+    /// How bloodied it is, 0 to 1 (the blood map's threshold in the game's blood shaders).
+    pub blood: f32,
+
+    /// How charred it is, 0 to 1. A burning instance shows no blood, unless it is cut.
+    pub burn: f32,
+
+    /// The part of it that is gone.
+    pub cut: Option<SkinnedCut>,
+}
+
+/// A skinned instance drawn without some of its bones: a body without the limb cut off it, or that limb alone.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SkinnedCut {
+    /// Per bone, [`KEPT_BONE`] or 0 (gone, and with it the static parts it carries).
+    pub weights: std::sync::Arc<Vec<f32>>,
+
+    /// A point whose weight (its bones', by their skin weights, at most 1) is under it isn't drawn.
+    pub threshold: f32,
+}
+
+/// The weight of a bone that stays ([`SkinnedCut::weights`]): the game's, so that a point with any hold on it stays whole.
+pub const KEPT_BONE: f32 = 100.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MeshInstance {
@@ -1271,6 +1297,9 @@ pub struct RenderScene {
     burn_log: Vec<EntityId>,
     burn_base: u64,
 
+    /// Moves of placed effects (`update_emitter`).
+    emitters_moved: u64,
+
     /// The structural changes since `structure_base` (see [`StructureChange`]).
     structure_log: Vec<StructureChange>,
     structure_base: u64,
@@ -1522,6 +1551,7 @@ impl Default for RenderScene {
             moved_log: vec![],
             moved_base: 0,
             burn_log: vec![],
+            emitters_moved: 0,
             burn_base: 0,
             structure_log: vec![],
             structure_base: 0,
@@ -1653,6 +1683,18 @@ impl RenderScene {
         }
 
         self.moved_log.push(id);
+    }
+
+    /// Moves a placed effect (one on a soldier's bone, every frame): as [`Self::update_world_quiet`], and [`Self::emitter_revision`] moves
+    /// on, which the particles alone follow.
+    pub fn update_emitter(&mut self, id: EntityId, world: Float4x4) {
+        self.emitters_moved += 1;
+        self.update_world_quiet(id, world);
+    }
+
+    /// Changes when a placed effect moved ([`Self::update_emitter`]).
+    pub fn emitter_revision(&self) -> u64 {
+        self.emitters_moved
     }
 
     /// A mesh instance's burn (its POSITION6): logged for [`Self::burn_since`], no change of anything else, so the renderer keeps its draws

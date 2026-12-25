@@ -876,7 +876,7 @@ impl RefUnits {
                             bones: rest.clone(),
                             casts_shadow: true,
                             faction_colours,
-                            faction_scale: 0.0,
+                            wounds: Default::default(),
                         }),
 
                         (Some((masks, faction_colours)), None) => {
@@ -897,7 +897,7 @@ impl RefUnits {
                                 bones: rest.clone(),
                                 casts_shadow: true,
                                 faction_colours,
-                                faction_scale: 0.0,
+                                wounds: Default::default(),
                             })
                         }
 

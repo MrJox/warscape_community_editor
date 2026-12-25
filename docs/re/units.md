@@ -62,7 +62,7 @@ lights have `ps30_skinlm_*` entries next to the `slm` one the renderer uses (`DI
 
 Instance inputs, from `ps30_gbuffer` and `ps30_gbuffer_skin` (2-bone numbering): `v12` is the tint, rgb with `.w` 1, 2 or 3 picking the
 colour mask channel it applies to (VMD `TINT`, `mask0..2`), read by the non-skin entries only: `.w` 0 leaves the mask to the faction colours,
-any other value sets the other channels white; `v9.y` scales the fourth faction colour; `v9.zw` offset the dirt map's uv (below);
+any other value sets the other channels white; `v9.y` is the blood amount (the blood entries only); `v9.zw` offset the dirt map's uv (below);
 `v10.zw` blend the colour and gloss towards something (0 leaves them alone); `v11.y` reaches the pixel shader unused here; the pixel
 selection id is `t1` at `instance id + cb1[4].w`, as the rigid shaders. Skin puts its mask in the third target, which is how the light
 pass can tell it.
@@ -80,19 +80,8 @@ POSITION7 (`m_tint`, same `.w`), the dirt map's offset in POSITION5.yz.
 The dirt offset is rolled per part of each soldier (`VARIANT_MESH_INSTANCE::INSTANCE_VARIATION_ENTRY::m_uv_offset`, from
 `m_instance_rand`), so men with the same shield are dirty in different places. **ASSUMPTION**: uniform over one repeat of the map (the
 draw isn't traced). In vanilla about 1,254 of 1,418 dirt meshes ask for it, 164 on neither axis. A decal without a normal map (36 of
-vanilla's definitions) lies flat (**ASSUMPTION**). Not drawn: blood, damage and burn, which need a battle's state.
-
-What drawing them takes (2026-12-25, read from the shaders, not built): the vertex shader the editor uses already hands all three on, so
-each is another pixel shader, a texture and an instance value.
-- **Blood**: `weightedwith[decal][dirt]blood`. `blood_amount` (TEXCOORD3.y) is a threshold on `s_decal_blood_map`'s alpha
-  (`commontextures/bloodmap.dds`, sampled at 0.75 of the uv plus the part's dirt offset): 0 draws none, 1 covers nearly all; the blood
-  is a fixed dark red that also sets the specular colour and gloss. The same shaders clip dismembered parts (a value the
-  `_dismember` vertex shaders work out against `dismember_clip_threshold`); the stumps are models of `blood.pack`.
-- **Burning**: `weightedwith[dirt|decal]burn`, `burn_amount` in TEXCOORD7.x and `s_fire_map` (`commontextures/vfx_fire_diffuse.dds`),
-  as the buildings' (docs/re/buildings.md). The flames are VFX.
-- **Damage**: `damage_amount` (TEXCOORD5.z) is read by `weightedcloth` only (`s_diffuse_damage_map`: holes and tears in sails and
-  cloth). Soldiers' bodies and armour have no damaged look.
-How the battle raises `blood_amount` over a fight is not traced.
+vanilla's definitions) lies flat (**ASSUMPTION**). Blood, burns and
+cut limbs: the section below.
 
 Skin lighting (2026-11-07). The engine registers a lighting pass per model with a number: default 0, `slm` 1, `ulm` 2, `skinlm` 3
 (fn 0x116e4b60, and 0x116d4720 the same for the sun) and its lights compare the stencil with mask 3 (capture), so skin pixels are stencil 3:
@@ -105,8 +94,46 @@ The engine's choice of entry (Linux `WEIGHTED_MESH_V5::technique_type`): materia
 `WEIGHTED_MESH_WITH_DIRTMAP_V5`, `_WITH_DECAL_V5`, `_WITH_DECAL_DIRTMAP_V5`, the `WEIGHTED_SKIN_MESH*` ones for skin); `_noclip` when
 the alpha mode isn't `IP_ALPHA_MODE_TEST` (only 1 is alpha-tested); `_no_faction_colour` when the mesh has no colour mask (texture
 slot 3, which `set_fx_mesh_parameters` binds as `m_colour_mask_map_texture`) or only the default one; blood and fire variations switch
-to the `withblood` / `withburn` shaders (`get_technique_pass`). The editor follows it except for blood and fire, taking a mask that
+to the `withblood` / `withburn` shaders (`get_technique_pass`). The editor follows it, taking a mask that
 doesn't load or is the engine's stand-in (`commontextures/default_*`) as the default one. Screenshots haven't checked it yet.
+
+## Blood, burns and cut limbs
+
+Movies only (`wce_render::unit_gore`, `Harm`; the Cinematic tool's Blood & gore and Burning): an exported battle has the game's own.
+The Unit and Tile tools show none, nor the stumps a clip carries. Read from the shaders and empire.retail.dll (2026-12-25); not
+compared with the game yet.
+
+**Shaders** (`renderer/skinned.rs`, `Look`). An instance takes one variation, burning before blood as in the engine:
+- Blood: `weightedwith[decal][dirt]blood` with the `vs30_main[_4_bones]_dismember` vertex shaders; `s_decal_blood_map` is
+  `commontextures/bloodmap.dds` (linear), sampled at 0.75 of the uv plus the part's dirt offset. TEXCOORD3.y is the amount, a threshold
+  on its alpha: 0 draws none, 1 covers nearly all. Static parts: `rigidwith[decal][dirt]bloodmesh`, POSITION6.w; a material with neither
+  has no blood shader and stays clean.
+- Burning: `weightedwith[decal][dirt]burn`, TEXCOORD7.x the amount and .y the glow (0.5), `s_fire_map` =
+  `commontextures/vfx_fire_diffuse.dds` (linear), as the buildings' (docs/re/buildings.md). Static parts: `rigidstandardfire` and the
+  `burnmesh` ones, POSITION6.x. The families with a decal have no skin entry: burning skin goes without its decal (**ASSUMPTION**).
+- Damage: `damage_amount` (TEXCOORD5.z) is read by `weightedcloth` only (`s_diffuse_damage_map`: holes in sails and cloth). Soldiers have
+  no damaged look, so the editor has none.
+
+**How bloody**: each hit adds 0.25, coming out over 1.5 s, at most 0.8 in all for a man (`BLOOD_INTENSITY_INCREMENT`,
+`BLOOD_INTENSITY_RAMP_IN_TIME`, `ENTITY_TRACKER_BLOOD_INTENSITY_CLAMP_MAN`). **ASSUMPTION**: a clip's `BLOOD` entries are its hits. A
+keyed amount is the least he has, up to 1. The sprays are the `BLOOD` entries' effects on their bones, started ones (their emitters end).
+
+**The cut** (`DISMEMBER`, 18 vanilla clips: bone, threshold, direction x y z, rotation x y z). A weight per bone follows the palette in the
+animation texture, four a texel from texel `3 * bones`, each texel wrapped at the texture's width; TEXCOORD5.x is the bone count (0: whole)
+and .y the threshold. The body has 100 on every bone but 0 on the cut one and those below it; the limb, drawn a second time in the pose of
+the cut with blood 1, the opposite. The vertex shader blends them by skin weight, saturates them, and the pixel shader drops what is under
+the threshold. A static part goes with its bone (a helmet with the head). The burn shaders don't cut: a burning man stays whole. The
+stumps are the clips' `PROP`s (`man/bloodpack/*_stump_*`), skinned to the man's own skeleton: they take his pose, whatever bone the entry
+names. The game's `_dismember` shadow shaders don't cut either, so the body's shadow is whole and the limb casts none.
+
+**The limb's flight** (fn 0x10467620): it turns about the cut bone; velocity = direction * 2 * (1 to 1.1), gravity 9.8, steps of 10 ms.
+With the bone under the ground and falling: at more than 0.25 m/s, and for at most 4 bounces, the vertical speed turns to -0.3 of itself;
+else it lies. Spin: from the launch direction back to upright, then to the entry's rotation (zero in every vanilla clip), * 2 * (1 to 1.1)
+a second; its sense is an **ASSUMPTION**. The engine's ground is the terrain's under the limb, the editor's the man's own height. The
+engine can also give a limb a blood trail (behind a tweak); not drawn.
+
+**Fire**: the burning clips' `EFFECT` entries (`action_vfx_fire_man_loop` on `bn_spine1` in 32 of them, `action_vfx_fire_entity_loop` on the
+limbs); a man burning by key has the former, placed as those clips place it.
 
 ## Animations
 

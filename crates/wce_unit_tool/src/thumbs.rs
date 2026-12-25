@@ -224,7 +224,7 @@ impl UnitTool {
             bones: kit.bones.clone(),
             casts_shadow: true,
             faction_colours: kit.colours,
-            faction_scale: 0.0,
+            wounds: Default::default(),
         };
         let parts = if lo.x > hi.x { vec![] } else { vec![(world, Payload::SkinnedInstance(instance))] };
         self.pics.thumbs.request_framed(id, parts, Some((lo, hi)), first);

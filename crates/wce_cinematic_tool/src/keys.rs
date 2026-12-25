@@ -30,6 +30,7 @@ pub fn lists(c: &TrackContent) -> Vec<(&'static str, &'static str)> {
             let mut v = vec![("path", "Movement"), ("actions", "Animation")];
             v.extend((0..rows.len().min(ROW_NAMES.len())).filter_map(|r| Some((wce_cinematic::scene::row_list(r)?, ROW_NAMES[r]))));
             v.extend([("weapon", "Weapon"), ("men", "Men"), ("visible", "Visible"), ("mount", "Mounted"), ("mount_actions", "Mount's")]);
+            v.extend([("blood", "Blood"), ("burn", "Burning")]);
             v
         }
         TrackContent::Cuts { .. } => vec![("cuts", "Cuts")],
@@ -52,6 +53,9 @@ pub fn list_times(c: &TrackContent, list: &str) -> Vec<f64> {
         (TrackContent::Unit { men, .. }, "men") => men.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { visible, .. }, "visible") => visible.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { mount, .. }, "mount") => mount.iter().map(|k| k.t).collect(),
+        (TrackContent::Unit { blood: keys, .. }, "blood") | (TrackContent::Unit { burn: keys, .. }, "burn") => {
+            keys.iter().map(|k| k.t).collect()
+        }
         (TrackContent::Unit { .. }, _) => vec![],
         (TrackContent::Sound { events }, _) => events.iter().map(|k| k.t).collect(),
         (TrackContent::Music { cues }, _) => cues.iter().map(|k| k.t).collect(),
@@ -105,6 +109,7 @@ pub fn set_key_time(c: &mut TrackContent, list: &str, i: usize, t: f64) {
         (TrackContent::Unit { men, .. }, "men") => at(men, i, |k| k.t = t),
         (TrackContent::Unit { visible, .. }, "visible") => at(visible, i, |k| k.t = t),
         (TrackContent::Unit { mount, .. }, "mount") => at(mount, i, |k| k.t = t),
+        (TrackContent::Unit { blood: keys, .. }, "blood") | (TrackContent::Unit { burn: keys, .. }, "burn") => at(keys, i, |k| k.t = t),
         (TrackContent::Unit { .. }, _) => {}
         (TrackContent::Sound { events }, _) => at(events, i, |k| k.t = t),
         (TrackContent::Music { cues }, _) => at(cues, i, |k| {
@@ -213,6 +218,7 @@ pub fn remove_key(c: &mut TrackContent, list: &str, i: usize) {
         (TrackContent::Unit { men, .. }, "men") => rm(men, i),
         (TrackContent::Unit { visible, .. }, "visible") => rm(visible, i),
         (TrackContent::Unit { mount, .. }, "mount") => rm(mount, i),
+        (TrackContent::Unit { blood: keys, .. }, "blood") | (TrackContent::Unit { burn: keys, .. }, "burn") => rm(keys, i),
         (TrackContent::Unit { .. }, _) => {}
         (TrackContent::Sound { events }, _) => rm(events, i),
         (TrackContent::Music { cues }, _) => rm(cues, i),
@@ -234,6 +240,9 @@ pub fn key_interp(c: &TrackContent, list: &str, i: usize) -> Option<Interp> {
             Channel::Dof => rig.dof.get(i).map(|k| k.interp),
         },
         (TrackContent::Unit { path, .. }, "path") => path.get(i).map(|k| k.interp),
+        (TrackContent::Unit { blood: keys, .. }, "blood") | (TrackContent::Unit { burn: keys, .. }, "burn") => {
+            keys.get(i).map(|k| k.interp)
+        }
         (TrackContent::Fade { keys } | TrackContent::Letterbox { keys }, _) => keys.get(i).map(|k| k.interp),
         (TrackContent::DepthOfField { keys }, _) => keys.get(i).map(|k| k.interp),
         (TrackContent::Weather { keys }, _) => keys.get(i).map(|k| k.interp),
@@ -251,6 +260,9 @@ pub fn set_key_interp(c: &mut TrackContent, list: &str, i: usize, m: Interp) {
             None => {}
         },
         (TrackContent::Unit { path, .. }, "path") => path.get_mut(i).into_iter().for_each(|k| k.interp = m),
+        (TrackContent::Unit { blood: keys, .. }, "blood") | (TrackContent::Unit { burn: keys, .. }, "burn") => {
+            keys.get_mut(i).into_iter().for_each(|k| k.interp = m);
+        }
         (TrackContent::Fade { keys } | TrackContent::Letterbox { keys }, _) => keys.get_mut(i).into_iter().for_each(|k| k.interp = m),
         (TrackContent::DepthOfField { keys }, _) => keys.get_mut(i).into_iter().for_each(|k| k.interp = m),
         (TrackContent::Weather { keys }, _) => keys.get_mut(i).into_iter().for_each(|k| k.interp = m),
@@ -324,6 +336,10 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
         (TrackContent::Unit { mount, .. }, "mount") => {
             mount.get(i).map_or_else(String::new, |k| if k.mounted { "Mounts".into() } else { "Dismounts".into() })
         }
+        (TrackContent::Unit { blood, .. }, "blood") => {
+            blood.get(i).map_or_else(String::new, |k| format!("Bloodied {:.0} %", k.value * 100.0))
+        }
+        (TrackContent::Unit { burn, .. }, "burn") => burn.get(i).map_or_else(String::new, |k| format!("Burnt {:.0} %", k.value * 100.0)),
         (TrackContent::Sound { events }, _) => events
             .get(i)
             .map_or_else(String::new, |k| if k.event.is_empty() { "Sound: none picked".into() } else { format!("Sound {}", k.event) }),

@@ -462,7 +462,7 @@ fn run(out: &Path, env_path: &str) -> Result<usize, String> {
             bones: Arc::new(vec![]),
             casts_shadow: false,
             faction_colours: [[0.7, 0.1, 0.1], [0.8, 0.7, 0.3], [0.2, 0.2, 0.6], [0.0; 3]],
-            faction_scale: 0.0,
+            wounds: Default::default(),
         };
 
         let unit = scene.add(layer, Float4x4::IDENTITY, Payload::SkinnedInstance(instance.clone()), SourceRef { doc: 1, item: 1 });
