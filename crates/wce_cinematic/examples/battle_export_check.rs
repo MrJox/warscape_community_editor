@@ -78,6 +78,7 @@ pub fn sample() -> Project {
             weapon: vec![],
             mount_actions: vec![],
             rows: vec![],
+            command_lanes: vec![],
             blood: vec![],
             burn: vec![],
         },
