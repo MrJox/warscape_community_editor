@@ -24,8 +24,12 @@ pub const WINDOW: &str = "Weather database";
 const VDB_BIN: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
 const VDB_XML: &str = "warscape_asset_variation_db/warscape_asset_variation_db.xml";
 
-/// Why a game has no picker: it has no weather selection database.
+/// Why a game has no picker: it has no weather selection database, or the editor does not read it.
 pub fn no_database(game: &wce_vfs::GameProfile) -> String {
+    if !game.features.rendering {
+        return format!("The editor does not read {}'s weather selection database (warscape_asset_variation_db) yet.", game.display_name);
+    }
+
     format!(
         "{} has no weather selection database (warscape_asset_variation_db): its battles take the environment from the weather folders \
          (weather/<climate>/<season>/<land|sea>/<day|night>/<precipitation>/), as the Tile tool's Weather section does.",

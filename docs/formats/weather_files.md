@@ -13,6 +13,26 @@ CLOUD_ELEMENT` (near and far planes, about 60 cloud elements per file); `SUN_MES
 Value syntax: plain floats and bools, `rgb(r,g,b)`, `argb(a,r,g,b)`, `variance(a,b)`, `euler(a,b,c)`. The game writes 6-decimal floats and
 `'` quotes; an unedited file must save byte for byte.
 
+## Warhammer III's environments (`<environment_file>`)
+
+Warhammer III's 87 `.environment` files (the campaign's too: `weather/campaign/<map>/*.environment`), as surveyed 2026-12-25. Text XML,
+CRLF, tabs, 6-decimal floats, `"` quotes in 65 files and `'` in 22.
+
+- The root `environment_file` has a `serialise_version` (11 in 72 files, 9 in 14, 10 in one), `environment_prefab`, `post_processes`
+  and, in version 11, `time_of_day`. Its children are the components, each with a `serialise_version` of its own: `lighting`, `sunsky`,
+  `sun_mesh`, `fog`, `tone_mapping`, `post_processing`, `bloom`, `ssao`, `depth_of_field`, `weather`, `near_cloud_plane_mesh`,
+  `far_cloud_plane_mesh`, `terrain_environment_data`, `audio`, `material_overrides`. A file has those of its version (`bloom` and
+  `terrain_environment_data` from 11, `material_overrides` from 10). `legacy_fog` and `legacy_hdr` hold Attila's `FOG` and `HDR`
+  settings beside the new `fog` and `tone_mapping`; six files of version 9 have `hdr` instead.
+- A colour is a child element of its component: `<sun_colour r="1.000000" g="0.917647" b="0.847059"/>` (some with `a`).
+- `component_common accumulate` is in several components; what it does is not known.
+- Unlimited distances are written out in full (`3402823346297367662189621542912.000000`).
+- `material_overrides`: `override key` (a material) with `parameter name data`, the data being the bytes of a value.
+- `<lighting_file>` is the `.lighting` form (5 files, versions 1, 3 and 9): the same components without the sky and clouds.
+- `<environment_group_file>` (`.environment_group`, 167 files, battles): several environments by `time_of_day` in one file. The editor
+  does not open it; a weather definition's rename writes the names in it.
+- `weather_definitions.xml` is as Attila's, with an `audio` attribute on some definitions.
+
 ## Weather definitions (`weather/weather_definitions.xml`)
 
 One `WEATHER_DEFINITION_GROUP` of `WEATHER_DEFINITION` rows (name, `type`, `severity`, `vfx1` / `vfx2` precipitation, wind gusts,
