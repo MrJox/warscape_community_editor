@@ -1910,6 +1910,25 @@ impl Tool for CinematicTool {
             Some(id) => queue(e, Pending::TrackSelect(id)),
             None => CommandResult::fail("usage: track_select <id>"),
         });
+        c.add(
+            "camera_look",
+            "camera_look <camera track> | cuts | free",
+            "What the viewport looks through: a camera, the live one through the cuts, or none (the toolbar's view)",
+            |e, a| {
+                use crate::scene_ui::ViewMode;
+                let view = match a.first().map(String::as_str) {
+                    Some("cuts") => ViewMode::Cuts,
+                    Some("free") => ViewMode::Free,
+                    Some(x) => match x.parse() {
+                        Ok(c) => ViewMode::Camera(c),
+                        Err(_) => return CommandResult::fail("usage: camera_look <track> | cuts | free"),
+                    },
+                    None => return CommandResult::fail("usage: camera_look <track> | cuts | free"),
+                };
+                e.with_tool::<CinematicTool, _>(|t, _| t.scene.set_view(view));
+                CommandResult::success("")
+            },
+        );
         c.add("camera_key", "camera_key <x y z> <tx ty tz> <fov>", "A camera key at the playhead (metres, degrees)", |e, a| {
             let v: Vec<f32> = a.iter().filter_map(|x| x.parse().ok()).collect();
             if v.len() != 7 {

@@ -190,10 +190,13 @@ impl SceneUi {
         } else {
             evaluate(p, &clip, &self.speeds, self.time)
         };
-        // Looking through one camera (while not playing, which shows the cuts): its view, live or not.
+        // Looking through one camera (while not playing, which shows the cuts): its view and its depth of field, live or not.
         if let Some(cam) = self.pilot {
             match f.cameras.iter().find(|(c, _)| *c == cam) {
-                Some((_, c)) if !self.playing => f.camera = Some(c.clone()),
+                Some((_, c)) if !self.playing => {
+                    f.camera = Some(c.clone());
+                    f.dof = wce_cinematic::eval::camera_dof(&clip, cam, self.time);
+                }
                 Some(_) => {}
                 None => self.pilot = None,
             }
