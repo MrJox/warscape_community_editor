@@ -531,7 +531,9 @@ impl Preview {
         let dof =
             frame.dof.as_ref().map_or([0; 3], |d| [d.focus_distance, d.focal_length, d.blur_size].map(|v| (v * 100.0).round() as u32));
         let lit = (from.clone(), to.clone(), (blend * 1000.0).round() as u32, dof);
-        if self.lit.as_ref() != Some(&lit) {
+        // Again too when another tool has lit the scene since (a tile's weather): the depth of field and the weather went with it.
+        let key = format!("cinematic:{from}");
+        if self.lit.as_ref() != Some(&lit) || e.weather_preview() != Some(key.as_str()) {
             let a = self
                 .environment(e, &from)
                 .or_else(|| Some(self.unlit.get_or_insert_with(|| e.scene.environment.active.clone().unwrap_or_default()).clone()));
@@ -555,7 +557,7 @@ impl Preview {
                 e.scene.environment.active = Some(params.clone());
                 e.scene.environment.blend = None;
                 e.scene.environment.blend_t = 0.0;
-                e.set_weather_params(&format!("cinematic:{from}"), params);
+                e.set_weather_params(&key, params);
             }
             self.lit = Some(lit);
         }

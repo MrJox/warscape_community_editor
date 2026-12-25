@@ -251,7 +251,11 @@ Disp8 note: fields below 0x80 are encoded as one byte, so `multi_disp.py`/`disp_
 
 - Battles composite DOF inside hdr_to_screen compiled with ENABLE_DEPTH_OF_FIELD (25 taps of sample_data_5x5 scaled by
   coc = 1 - exp(-(z - min(focus_distance, 500))^2 / focal_length^2); result = lerp(frame, blur, blur_kernel_scale)).
-  The separate DOF_COC / blur shaders (depth_of_field.hlsl) are another path and are not used by the editor.
+  The taps reach two pixels at most, so the game's blur is soft by design, whatever the values.
+  The separate DOF_COC / blur shaders (depth_of_field.hlsl) are a stronger path the game never takes: its test (fn 0x100c07a0)
+  is a constant false. The frame and the depth are sampled point, clamp (HDR_TO_FRAME_SHADER's constructor, fn 0x116dcd50:
+  filter 0, address 3); only the distortion and output samplers are linear. All of it needs `gfx_depth_of_field` above 0
+  (fn 0x118fef90).
 - Constants (fn 0x172aae0): use_DOF -> focus_distance = DOF_focus first value, focal_length = second value,
   blur_kernel_scale = DOF_blur_size (DOF block at scene +0x20a0: +0 use_DOF, +4/+8 DOF_focus, +0x14 DOF_blur_size);
   otherwise the battle camera's values (dumps: 0, 1000, 1) with the plain hdr_to_screen.

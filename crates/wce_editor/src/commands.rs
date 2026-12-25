@@ -562,7 +562,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "assert_env", "assert_env <field> <value>",
-        "test: the environment the viewport shows has this value (sun_elevation, sun_azimuth, fog_distance_start, has_sky, blend_t, sun_scale)", |e, a| {
+        "test: the environment the viewport shows has this value (sun_elevation, sun_azimuth, fog_distance_start, has_sky, blend_t, sun_scale, use_dof, dof_focus)", |e, a| {
             if a.len() < 2 {
                 return fail("usage: assert_env <field> <value>");
             }
@@ -574,6 +574,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
                 "fog_distance_start" => env.fog_distance_start,
                 "has_sky" => f32::from(u8::from(env.has_sky)),
                 "sun_scale" => env.sun_scale,
+                "use_dof" => f32::from(u8::from(env.use_dof)),
+                "dof_focus" => env.dof_focus[0],
                 "blend_t" => e.scene.environment.blend_t,
                 other => return fail(format!("unknown field '{other}'")),
             };

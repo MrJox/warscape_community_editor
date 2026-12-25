@@ -15,6 +15,12 @@ Status (2026-12-09, `fix/cinematic-feedback-2`): the tester's second round ("Tes
 the preview fix); 3 and 5's position errors wait for the tester's examples. Not committed; not checked in game; render checks: the
 scripted look at riders and archers, and the camera's depth of field on and off.
 
+Status (2026-12-25, `cinematic-dof-fixes`): depth of field that came and went, two causes fixed: looking through a camera showed the
+live camera's depth of field, not its own (`SceneUi::frame`, now `eval::camera_dof`); and once another tool had set the shared weather
+preview (a tile's weather) the scene's weather and depth of field stayed gone until a keyed value changed (`Preview::update` now checks
+whose preview it is). Script command `camera_look`; `assert_env use_dof | dof_focus`; both cases are in
+`scripts/cinematic_cameras.txt`.
+
 Status before (2026-12-06, `fix/cinematic-feedback-1`): the tester's first round (below, "Tester feedback, round 1"): the fixes, the
 movement transitions, matched combat (the audit, the jumps fixed, riders and dogs), dismounting and the export remake (item 2) done.
 Next: the user tries MP4 and the ffmpeg download (no ffmpeg on the dev machine); the gate's first per-shot movie differed between

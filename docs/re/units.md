@@ -82,6 +82,18 @@ The dirt offset is rolled per part of each soldier (`VARIANT_MESH_INSTANCE::INST
 draw isn't traced). In vanilla about 1,254 of 1,418 dirt meshes ask for it, 164 on neither axis. A decal without a normal map (36 of
 vanilla's definitions) lies flat (**ASSUMPTION**). Not drawn: blood, damage and burn, which need a battle's state.
 
+What drawing them takes (2026-12-25, read from the shaders, not built): the vertex shader the editor uses already hands all three on, so
+each is another pixel shader, a texture and an instance value.
+- **Blood**: `weightedwith[decal][dirt]blood`. `blood_amount` (TEXCOORD3.y) is a threshold on `s_decal_blood_map`'s alpha
+  (`commontextures/bloodmap.dds`, sampled at 0.75 of the uv plus the part's dirt offset): 0 draws none, 1 covers nearly all; the blood
+  is a fixed dark red that also sets the specular colour and gloss. The same shaders clip dismembered parts (a value the
+  `_dismember` vertex shaders work out against `dismember_clip_threshold`); the stumps are models of `blood.pack`.
+- **Burning**: `weightedwith[dirt|decal]burn`, `burn_amount` in TEXCOORD7.x and `s_fire_map` (`commontextures/vfx_fire_diffuse.dds`),
+  as the buildings' (docs/re/buildings.md). The flames are VFX.
+- **Damage**: `damage_amount` (TEXCOORD5.z) is read by `weightedcloth` only (`s_diffuse_damage_map`: holes and tears in sails and
+  cloth). Soldiers' bodies and armour have no damaged look.
+How the battle raises `blood_amount` over a fight is not traced.
+
 Skin lighting (2026-11-07). The engine registers a lighting pass per model with a number: default 0, `slm` 1, `ulm` 2, `skinlm` 3
 (fn 0x116e4b60, and 0x116d4720 the same for the sun) and its lights compare the stencil with mask 3 (capture), so skin pixels are stencil 3:
 the `_skin` G-buffer techniques write stencil ref 3, `_skin_slm` ref 1 (Linux `WEIGHTED_SKIN_BASE_SHADER` constructor).

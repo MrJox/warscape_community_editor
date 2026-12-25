@@ -18,6 +18,38 @@ unit_slots 10 50
 assert_live_camera 4 13
 assert_live_camera 6 14
 assert_live_camera 9 13
+# Depth of field on Camera 1 only: the camera looked through shows its own, live or not; the cuts the live one's.
+scene_time 6
+camera_dof 12 3 1
+camera_look cuts
+frames 5
+assert_env use_dof 0
+camera_look 13
+frames 5
+assert_env use_dof 1
+assert_env dof_focus 12
+scene_time 4
+camera_look 14
+frames 5
+assert_env use_dof 0
+camera_look cuts
+frames 5
+assert_env use_dof 1
+# Another tool lights the scene (a tile's weather): back here the scene has its weather and depth of field again.
+tool tile
+frames 3
+open_exported terrain/tiles/battle/farm_western/1x1/aa
+frames 5
+tile_weather weather/charlemagne/med_sp_land_day_dry.environment
+frames 5
+tool cinematic
+frames 5
+assert_env use_dof 1
+camera_dof off
+frames 5
+assert_env use_dof 0
+scene_time 6
+frames 5
 # A camera from the view (track 23), cut to at 10.5 s.
 scene_free_camera 1
 camera_new

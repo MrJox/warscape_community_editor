@@ -391,7 +391,7 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
     f.live_camera = live_camera(clip, t).filter(|id| f.cameras.iter().any(|(c, _)| c == id));
     f.camera = f.live_camera.and_then(|id| f.cameras.iter().find(|(c, _)| *c == id)).map(|(_, c)| c.clone());
     // The live camera's depth of field, when it has one keyed (a scene's old Depth of field track gave it otherwise).
-    if let Some(d) = f.live_camera.and_then(|id| rigs.iter().find(|(c, _)| *c == id)).and_then(|(_, rig)| rig.dof_at(t)) {
+    if let Some(d) = f.live_camera.and_then(|id| camera_dof(clip, id, t)) {
         f.dof = Some(d);
     }
     f
@@ -432,6 +432,14 @@ pub fn clip_cuts(clip: &Clip) -> Vec<crate::scene::CutKey> {
     cuts.retain(|c| cams.contains(&c.camera));
     cuts.sort_by(|a, b| a.t.total_cmp(&b.t));
     cuts
+}
+
+/// A camera's own depth of field at `t`, live or not: none without one keyed.
+pub fn camera_dof(clip: &Clip, camera: u32, t: f64) -> Option<DofState> {
+    clip.tracks.iter().find(|tr| tr.id == camera).and_then(|tr| match &tr.content {
+        TrackContent::Camera(rig) => rig.dof_at(t),
+        _ => None,
+    })
 }
 
 /// The live camera at `t`: the last cut's at or before it (before the first cut, the first cut's), else the first camera.
