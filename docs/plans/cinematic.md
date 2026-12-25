@@ -15,7 +15,13 @@ Status (2026-12-09, `fix/cinematic-feedback-2`): the tester's second round ("Tes
 the preview fix); 3 and 5's position errors wait for the tester's examples. Not committed; not checked in game; render checks: the
 scripted look at riders and archers, and the camera's depth of field on and off.
 
-Status (2026-12-25, `cinematic-dof-fixes`): depth of field that came and went, two causes fixed: looking through a camera showed the
+Status (2026-12-25, `unit-fixes-and-gore`: also the merged `unit-animation-problems`, `unit-material-fixes` and `cinematic-dof-fixes`):
+blood, cut limbs and burning men in movies (docs/tools/cinematic.md; facts in docs/re/units.md "Blood, burns and cut limbs"). Decisions
+(user): blood by the clips themselves plus a keyed amount; limbs only where the game's clips cut them; no damage (the game has no
+damaged look for soldiers). The switches are the clip's, as motion blur is: on the Timeline and in Render video. Script commands
+`clip_gore`, `clip_burning`. Next: compare with a kill in game (the limb's spin, burning skin with a decal).
+
+Status before (2026-12-25, `cinematic-dof-fixes`): depth of field that came and went, two causes fixed: looking through a camera showed the
 live camera's depth of field, not its own (`SceneUi::frame`, now `eval::camera_dof`); and once another tool had set the shared weather
 preview (a tile's weather) the scene's weather and depth of field stayed gone until a keyed value changed (`Preview::update` now checks
 whose preview it is). Script command `camera_look`; `assert_env use_dof | dof_focus`; both cases are in

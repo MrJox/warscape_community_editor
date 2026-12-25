@@ -61,7 +61,7 @@ impl AnimatedProp {
             bones,
             casts_shadow,
             faction_colours: [[1.0; 3], [1.0; 3], [1.0; 3], [0.0; 3]],
-            faction_scale: 0.0,
+            wounds: Default::default(),
         }
     }
 }

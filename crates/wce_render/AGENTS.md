@@ -23,7 +23,8 @@ tile, terrain or tool crates: those fill the scene, the renderer draws it. No Im
 - `cbuffers.rs` — the game shaders' constant buffers; `environment_apply.rs` — environment values into them.
 - `model_cache.rs` — GPU resources from scene payloads (textures, rigid models, terrain meshes) by VFS path; `texture.rs` DDS upload.
 - `particles.rs` — GPU particles (`particle_vfx_*.hlsl`); `vfx_rome2/` — Rome 2's CPU particles and their sort.
-- Units: `unit_catalog.rs` (DB), `unit_assembly.rs` (VMD parts), `unit_animation.rs`, `anim_pose.rs`, `skinned_geometry.rs`,
+- Units: `unit_catalog.rs` (DB), `unit_assembly.rs` (VMD parts), `unit_animation.rs`, `unit_gore.rs` (blood, burns, cut limbs),
+  `anim_pose.rs`, `skinned_geometry.rs`,
   `ship_model.rs`, `cloth_sim.rs`, `campaign_character.rs`, `animated_prop.rs`.
 - `wind.rs` battle wind; `sea_surface.rs`; `render_target.rs`; `image_io.rs` readback + PNG; `gpu_timer.rs`; `gpu_adapter.rs`.
 

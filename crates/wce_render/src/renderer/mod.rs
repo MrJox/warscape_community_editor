@@ -2319,7 +2319,9 @@ impl Renderer {
             self.vfx_scene = (0, u64::MAX, 0, 0, 0, 0);
         }
 
-        let scene_key = (scene.uid(), scene.revision(), units.to_bits(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
+        // Both only grow: their sum changes with either.
+        let revision = scene.revision() + scene.emitter_revision();
+        let scene_key = (scene.uid(), revision, units.to_bits(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
         if self.vfx_scene != scene_key {
             // A new origin moves the effects (the particles alive keep where they were).
             self.vfx_scene = scene_key;

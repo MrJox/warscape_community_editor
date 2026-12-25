@@ -24,11 +24,12 @@ use std::sync::Arc;
 use wce_d3d11::*;
 use wce_foundation::math::{Float3, Float4x4, length};
 use wce_foundation::wce_prof;
-use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, EntityId, MODEL_SKINNED_SUFFIX, Payload, RenderScene};
+use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, EntityId, KEPT_BONE, MODEL_SKINNED_SUFFIX, Payload, RenderScene, Wounds};
 
 use super::{
-    DIRT_GBUFFER_ALPHA_PS, DIRT_GBUFFER_PS, RIGID_GBUFFER_ALPHA_PS, RIGID_GBUFFER_PS, RIGID_VS, Renderer, SHADOW_PS as RIGID_SHADOW_PS,
-    SHADOW_VS as RIGID_SHADOW_VS, SKIN_STENCIL, dynamic_buffer, element, ps_samplers, rigid_layout,
+    DIRT_BURN_GBUFFER_ALPHA_PS, DIRT_BURN_GBUFFER_PS, DIRT_GBUFFER_ALPHA_PS, DIRT_GBUFFER_PS, FIRE_GBUFFER_ALPHA_PS, FIRE_GBUFFER_PS,
+    FIRE_MAP, RIGID_GBUFFER_ALPHA_PS, RIGID_GBUFFER_PS, RIGID_VS, Renderer, SHADOW_PS as RIGID_SHADOW_PS, SHADOW_VS as RIGID_SHADOW_VS,
+    SKIN_STENCIL, dynamic_buffer, element, ps_samplers, rigid_layout,
 };
 use crate::model_cache::{GpuMesh, GpuModel, MeshKind, RigidInstance};
 use crate::shader_lib::{GameShader, bind_srv};
@@ -45,9 +46,20 @@ const PALETTE_LINES: usize = 64;
 /// The weighted vertex shaders of the two vertex formats.
 const VS_2_BONES: &str = "dx11_sm_3_0_weightedcommon.hlsl_vs_vs30_main";
 const VS_4_BONES: &str = "dx11_sm_3_0_weightedcommon.hlsl_vs_vs30_main_4_bones";
+
+/// The ones that drop the points of a cut limb, which the engine takes with the blood shaders. Its shadow ones
+/// (`vs30_shadow_dismember`) do not cut, so a cut body keeps its whole shadow.
+const VS_2_BONES_CUT: &str = "dx11_sm_3_0_weightedcommon.hlsl_vs_vs30_main_dismember";
+const VS_4_BONES_CUT: &str = "dx11_sm_3_0_weightedcommon.hlsl_vs_vs30_main_4_bones_dismember";
 const SHADOW_VS_2_BONES: &str = "dx11_sm_3_0_weightedcommon.hlsl_vs_vs30_shadow";
 const SHADOW_VS_4_BONES: &str = "dx11_sm_3_0_weightedcommon.hlsl_vs_vs30_shadow_4_bones";
 const SHADOW_PS: &str = "dx11_sm_3_0_weightedcommon.hlsl_ps_ps30_shadow";
+
+/// The blood shaders' map (`s_decal_blood_map`): where blood shows as the amount rises.
+const BLOOD_MAP: &str = "commontextures/bloodmap.dds";
+
+/// How strongly a burning man's embers glow (the engine's constant).
+const BURN_GLOW: f32 = 0.5;
 
 /// The vertex stride of a two-bone mesh (`VertexFormat::Weighted`); a four-bone one (`Cinematic`) has 32.
 const STRIDE_2_BONES: u32 = 28;
@@ -59,18 +71,42 @@ pub(crate) struct SkinnedGpuInstance {
     /// TEXCOORD0..2: the rows of the 3x4 world matrix.
     world: [[f32; 4]; 3],
 
-    /// TEXCOORD3: .x the palette's first texel, .y scales the fourth faction colour, .zw added to the dirt map's uv.
+    /// TEXCOORD3: .x the palette's first texel, .y the blood amount, .zw added to the dirt map's uv.
     palette: [f32; 4],
 
     /// TEXCOORD4 to 5: passed to the pixel shader; 0 leaves the colour and gloss alone. The engine's (`WEIGHTED_MESH_V5::add_matrix_instance`):
-    /// TEXCOORD4 decal index, alpha, selection and hidden highlight; TEXCOORD5 blood weight count, dismember threshold, damage, burn.
+    /// TEXCOORD4 decal index, alpha, selection and hidden highlight; TEXCOORD5 the count of bone weights after the
+    /// palette ([`wce_scene::render_scene::SkinnedCut`]; 0: whole) and their threshold, damage,
+    /// burn.
     params: [[f32; 4]; 2],
 
     /// TEXCOORD6: the tint, rgb and in `.w` the colour mask channel it applies to (1 to 3; 0: none).
     tint: [f32; 4],
 
-    /// TEXCOORD7.
+    /// TEXCOORD7: .x the burn amount, .y its glow.
     extra: [f32; 4],
+}
+
+/// The variation of a material's shaders an instance takes (the engine's render flags 0x400 and 0x200).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Look {
+    #[default]
+    Plain,
+    Blood,
+    Burn,
+}
+
+impl Look {
+    /// A cut one the blood shaders, which alone drop the points cut off; else burning wins, as in the engine.
+    fn of(w: &Wounds) -> Self {
+        if w.cut.is_none() && w.burn > 0.0 {
+            Self::Burn
+        } else if w.cut.is_some() || w.blood > 0.0 {
+            Self::Blood
+        } else {
+            Self::Plain
+        }
+    }
 }
 
 /// The instances of one mesh, in a row of the instance buffer.
@@ -83,6 +119,7 @@ struct Run {
     mesh: usize,
     faction: [[f32; 3]; 4],
     casts_shadow: bool,
+    look: Look,
 
     /// The decal's textures (`SkinnedPart`), for a mesh with a decal.
     decal: [Option<String>; 2],
@@ -172,7 +209,10 @@ fn layout_of(stride: u32) -> Vec<InputElement> {
 /// `_skin_slm` only when the device turns stencil writes off), `_noclip` for the materials that aren't alpha-tested
 /// (`WEIGHTED_MESH_V5::technique_type`), and `_no_faction_colour` for a mesh without a colour mask of its own (slot 3 empty or the engine's
 /// stand-in: [`GpuMesh::colour_mask`]; docs/re/units.md).
-fn gbuffer_ps(m: &GpuMesh) -> String {
+///
+/// Bloodied and burning ones have families of their own. The burn ones with a decal have no skin entry: burning skin goes without its
+/// decal (**ASSUMPTION**: which one the engine takes isn't traced).
+fn gbuffer_ps(m: &GpuMesh, look: Look) -> String {
     // A sail: `weightedcloth`, which has no dirt or decal variants: it always samples its dirt map and mask (the mesh's `dirt`), and its
     // damage and fire maps (bound in `draw_skinned_gbuffer`).
     if m.kind == MeshKind::WeightedCloth {
@@ -181,31 +221,47 @@ fn gbuffer_ps(m: &GpuMesh) -> String {
         return format!("dx11_sm_3_0_weightedcloth.hlsl_ps_ps30_gbuffer{noclip}{faction}");
     }
 
-    let family = match (m.dirt, m.decal) {
-        (false, false) => "weighted",
-        (true, false) => "weightedwithdirt",
-        (false, true) => "weightedwithdecal",
-        (true, true) => "weightedwithdecaldirt",
+    let decal = m.decal && !(look == Look::Burn && m.kind == MeshKind::WeightedSkin);
+    let family = match (m.dirt, decal, look) {
+        (false, false, Look::Plain) => "weighted",
+        (false, false, _) => "weightedwith",
+        (true, false, _) => "weightedwithdirt",
+        (false, true, _) => "weightedwithdecal",
+        (true, true, _) => "weightedwithdecaldirt",
+    };
+    let variation = match look {
+        Look::Plain => "",
+        Look::Blood => "blood",
+        Look::Burn => "burn",
     };
 
     let skin = if m.kind == MeshKind::WeightedSkin { "_skin" } else { "" };
     let noclip = if m.alpha_mode == 1 { "" } else { "_noclip" };
     let faction = if m.colour_mask { "" } else { "_no_faction_colour" };
-    format!("dx11_sm_3_0_{family}.hlsl_ps_ps30_gbuffer{skin}{noclip}{faction}")
+    format!("dx11_sm_3_0_{family}{variation}.hlsl_ps_ps30_gbuffer{skin}{noclip}{faction}")
 }
 
-/// The G-buffer pixel shader of a static mesh on a bone.
-fn rigid_ps(m: &GpuMesh) -> String {
+/// The G-buffer pixel shader of a static mesh on a bone. A material with neither dirt nor decal has no blood shader: it stays clean.
+fn rigid_ps(m: &GpuMesh, look: Look) -> String {
     let alpha = m.alpha_mode == 1;
-    match (m.kind, m.dirt, alpha) {
-        (MeshKind::RigidDecal, true, false) => "dx11_sm_3_0_rigidwithdecaldirtmesh.hlsl_ps_ps30_gbuffer".to_owned(),
-        (MeshKind::RigidDecal, true, true) => "dx11_sm_3_0_rigidwithdecaldirtmesh.hlsl_ps_ps30_gbuffer_alpha_test".to_owned(),
-        (MeshKind::RigidDecal, false, false) => "dx11_sm_3_0_rigidwithdecalmesh.hlsl_ps_ps30_gbuffer".to_owned(),
-        (MeshKind::RigidDecal, false, true) => "dx11_sm_3_0_rigidwithdecalmesh.hlsl_ps_ps30_gbuffer_alpha_test".to_owned(),
-        (MeshKind::Dirtmap, _, false) => DIRT_GBUFFER_PS.to_owned(),
-        (MeshKind::Dirtmap, _, true) => DIRT_GBUFFER_ALPHA_PS.to_owned(),
-        (_, _, false) => RIGID_GBUFFER_PS.to_owned(),
-        (_, _, true) => RIGID_GBUFFER_ALPHA_PS.to_owned(),
+    let variation = match look {
+        Look::Plain => "",
+        Look::Blood => "blood",
+        Look::Burn => "burn",
+    };
+    let entry = if alpha { "ps30_gbuffer_alpha_test" } else { "ps30_gbuffer" };
+    match (m.kind, m.dirt, look, alpha) {
+        (MeshKind::RigidDecal, true, _, _) => format!("dx11_sm_3_0_rigidwithdecaldirt{variation}mesh.hlsl_ps_{entry}"),
+        (MeshKind::RigidDecal, false, _, _) => format!("dx11_sm_3_0_rigidwithdecal{variation}mesh.hlsl_ps_{entry}"),
+        (MeshKind::Dirtmap, _, Look::Blood, _) => format!("dx11_sm_3_0_rigidwithdirtbloodmesh.hlsl_ps_{entry}"),
+        (MeshKind::Dirtmap, _, Look::Burn, false) => DIRT_BURN_GBUFFER_PS.to_owned(),
+        (MeshKind::Dirtmap, _, Look::Burn, true) => DIRT_BURN_GBUFFER_ALPHA_PS.to_owned(),
+        (MeshKind::Dirtmap, _, Look::Plain, false) => DIRT_GBUFFER_PS.to_owned(),
+        (MeshKind::Dirtmap, _, Look::Plain, true) => DIRT_GBUFFER_ALPHA_PS.to_owned(),
+        (_, _, Look::Burn, false) => FIRE_GBUFFER_PS.to_owned(),
+        (_, _, Look::Burn, true) => FIRE_GBUFFER_ALPHA_PS.to_owned(),
+        (_, _, _, false) => RIGID_GBUFFER_PS.to_owned(),
+        (_, _, _, true) => RIGID_GBUFFER_ALPHA_PS.to_owned(),
     }
 }
 
@@ -260,7 +316,7 @@ impl Renderer {
 
         let (units, o) = (self.camera.units, self.camera.origin);
         let mut texels: Vec<[f32; 4]> = vec![];
-        let mut offset_of = HashMap::<usize, usize>::new();
+        let mut offset_of = HashMap::<(usize, usize), usize>::new();
         let rome2 = self.game == super::game::RenderGame::Rome2;
         // Rome II: a palette from a bone on (a sail's), a line of its own; by palette and first bone, its line.
         let mut line_of = HashMap::<(usize, usize), usize>::new();
@@ -274,16 +330,30 @@ impl Renderer {
                 continue;
             }
 
-            // A palette an instance shares with others is written once.
+            // Rome II's own shaders weren't looked at for these: its men stay as they are.
+            let look = if rome2 { Look::Plain } else { Look::of(&s.wounds) };
+            let cut = s.wounds.cut.as_ref().filter(|_| !rome2);
+
+            // A palette an instance shares with others is written once; a cut one's bone weights follow it, four a texel.
             let palette = if rome2 {
                 0
             } else {
-                *offset_of.entry(Arc::as_ptr(&s.palette) as usize).or_insert_with(|| {
+                let weights = cut.map_or(0, |c| Arc::as_ptr(&c.weights) as usize);
+                *offset_of.entry((Arc::as_ptr(&s.palette) as usize, weights)).or_insert_with(|| {
                     let at = texels.len();
                     texels.extend(s.palette.iter().flat_map(|m| m.as_chunks::<4>().0.iter().map(|r| [r[0], r[1], r[2], r[3]])));
+                    if let Some(c) = cut {
+                        let weight = |b: usize| c.weights.get(b).copied().unwrap_or(KEPT_BONE);
+                        texels.extend((0..s.palette.len().div_ceil(4)).map(|t| std::array::from_fn(|k| weight(t * 4 + k))));
+                        // The next palette on a bone's start again.
+                        texels.resize(texels.len().next_multiple_of(3), [0.0; 4]);
+                    }
+
                     at
                 })
             };
+            let cut_params = cut.map_or([0.0; 2], |c| [s.palette.len() as f32, c.threshold]);
+            let gone = |bone: Option<u32>| cut.zip(bone).is_some_and(|(c, b)| c.weights.get(b as usize) == Some(&0.0));
             let mut rome2_line = |base: usize| -> f32 {
                 let at = *line_of.entry((Arc::as_ptr(&s.palette) as usize, base)).or_insert_with(|| {
                     let line = lines_in(texels.len(), ROME2_PALETTE_WIDTH);
@@ -329,7 +399,8 @@ impl Renderer {
                 let faction = part.masks.map(|m| f[usize::from(m)]);
                 for mesh in 0..count {
                     let decal = [part.decal_diffuse.clone(), part.decal_normal.clone()];
-                    let run = Run { model: model.clone(), lod, mesh, faction, casts_shadow: s.casts_shadow, decal, first: 0, count: 1 };
+                    let casts_shadow = s.casts_shadow;
+                    let run = Run { model: model.clone(), lod, mesh, faction, casts_shadow, look, decal, first: 0, count: 1 };
                     let m = run.mesh();
                     let dirt = dirt_offset(m, part.dirt_offset);
                     let instance = if is_skinned(m) {
@@ -342,13 +413,19 @@ impl Renderer {
                             if rome2 { rome2_line(m.palette_base as usize) } else { (palette + 3 * m.palette_base as usize) as f32 };
                         Placed::Skinned(SkinnedGpuInstance {
                             world,
-                            palette: [first, s.faction_scale, dirt[0], dirt[1]],
+                            palette: [first, s.wounds.blood, dirt[0], dirt[1]],
+                            params: [[0.0; 4], [cut_params[0], cut_params[1], 0.0, 0.0]],
                             tint: part.tint,
-                            ..SkinnedGpuInstance::default()
+                            extra: if look == Look::Burn { [s.wounds.burn, BURN_GLOW, 0.0, 0.0] } else { [0.0; 4] },
                         })
                     } else {
                         // A static mesh: on its part's bone, or its material's, at the pivot its vertices are stored around.
-                        let bone = part.bone.or(u32::try_from(m.bone).ok()).and_then(|b| s.bones.get(b as usize));
+                        let bone = part.bone.or(u32::try_from(m.bone).ok());
+                        if gone(bone) {
+                            continue;
+                        }
+
+                        let bone = bone.and_then(|b| s.bones.get(b as usize));
                         let mut carrier = bone.map_or(e.world, |b| e.world * matrix_of(b)) * matrix_of(&part.offset);
                         if m.has_offset {
                             for r in 0..3 {
@@ -360,7 +437,13 @@ impl Renderer {
                         let p = |i: usize| std::array::from_fn(|k| DEFAULT_INSTANCE_PARAMS[i * 4 + k]);
                         // POSITION5.yz: the dirt map's offset; POSITION7: the tint (`STANDARD_RIGID_INSTANCE_DATA_VERTEX::m_tint`).
                         let p5 = [0.0, dirt[0], dirt[1], 0.0];
-                        Placed::Rigid(RigidInstance { world: rows(&carrier), p4: p(0), p5, p6: p(2), p7: part.tint })
+                        // POSITION6: .x the burn amount, .w the blood amount.
+                        let p6 = match look {
+                            Look::Plain => p(2),
+                            Look::Blood => [p(2)[0], p(2)[1], p(2)[2], s.wounds.blood],
+                            Look::Burn => [s.wounds.burn, p(2)[1], p(2)[2], p(2)[3]],
+                        };
+                        Placed::Rigid(RigidInstance { world: rows(&carrier), p4: p(0), p5, p6, p7: part.tint })
                     };
 
                     placed.push((run, instance));
@@ -372,8 +455,8 @@ impl Renderer {
         // Borrowed: cloning the decals' paths per comparison took 17 ms a frame with four ships' crews (2026-11-11).
         // By the model's path, not its address: the draw order (blended parts) is then the same in every run of the editor, so a
         // scripted shot or a movie gives the same pixels each time (the address order changed from one process to the next).
-        fn key(r: &Run) -> (&str, usize, usize, [[u32; 3]; 4], bool, &[Option<String>; 2]) {
-            (r.model.path.as_str(), r.lod, r.mesh, r.faction.map(|c| c.map(f32::to_bits)), r.casts_shadow, &r.decal)
+        fn key(r: &Run) -> (&str, usize, usize, [[u32; 3]; 4], (bool, Look), &[Option<String>; 2]) {
+            (r.model.path.as_str(), r.lod, r.mesh, r.faction.map(|c| c.map(f32::to_bits)), (r.casts_shadow, r.look), &r.decal)
         }
 
         placed.sort_by(|(a, _), (b, _)| key(a).cmp(&key(b)));
@@ -518,12 +601,14 @@ impl Renderer {
         crate::shader_lib::bind_sampler(&self.ctx, vs, "s_animation_map", self.states.s_clamp_point.as_ref());
     }
 
-    fn skinned_vs(&mut self, stride: u32, shadow: bool) -> Option<(Rc<GameShader>, ID3D11InputLayout)> {
-        let name = match (stride == STRIDE_2_BONES, shadow) {
-            (true, false) => VS_2_BONES,
-            (false, false) => VS_4_BONES,
-            (true, true) => SHADOW_VS_2_BONES,
-            (false, true) => SHADOW_VS_4_BONES,
+    fn skinned_vs(&mut self, stride: u32, shadow: bool, look: Look) -> Option<(Rc<GameShader>, ID3D11InputLayout)> {
+        let name = match (stride == STRIDE_2_BONES, shadow, look) {
+            (true, false, Look::Blood) => VS_2_BONES_CUT,
+            (false, false, Look::Blood) => VS_4_BONES_CUT,
+            (true, false, _) => VS_2_BONES,
+            (false, false, _) => VS_4_BONES,
+            (true, true, _) => SHADOW_VS_2_BONES,
+            (false, true, _) => SHADOW_VS_4_BONES,
         };
 
         let vs = self.shader(name)?;
@@ -547,19 +632,20 @@ impl Renderer {
     }
 
     /// The shaders of one mesh in the G-buffer, bound.
-    fn bind_mesh_gbuffer(&mut self, m: &GpuMesh) -> Option<Rc<GameShader>> {
+    fn bind_mesh_gbuffer(&mut self, m: &GpuMesh, look: Look) -> Option<Rc<GameShader>> {
         if is_skinned(m) {
-            let (vs, layout) = self.skinned_vs(m.stride, false)?;
-            let ps = self.shader(&gbuffer_ps(m))?;
+            let (vs, layout) = self.skinned_vs(m.stride, false, look)?;
+            let ps = self.shader(&gbuffer_ps(m, look))?;
             self.ctx.set_input_layout(Some(&layout));
             self.bind(&vs);
             self.bind_palette(&vs);
             self.bind(&ps);
+            self.bind_wounds(&ps, look);
             return Some(ps);
         }
 
         let vs = self.shader(RIGID_VS)?;
-        let ps = self.shader(&rigid_ps(m))?;
+        let ps = self.shader(&rigid_ps(m, look))?;
         let layout = self.layout(&vs, "rigid_std", &rigid_layout())?;
         self.ctx.set_input_layout(Some(&layout));
         self.bind(&vs);
@@ -570,18 +656,30 @@ impl Renderer {
         self.bind(&ps);
         let snow = self.snow_normals_srv();
         bind_srv(&self.ctx, &ps, "s_fire_map", self.res.black_srv.as_ref());
+        self.bind_wounds(&ps, look);
         bind_srv(&self.ctx, &ps, "s_snow_normals", snow.as_ref());
         bind_srv(&self.ctx, &ps, "s_diffuse_burn_map", self.res.black_srv.as_ref());
         bind_srv(&self.ctx, &ps, "s_dissolve_map", self.res.white_srv.as_ref());
         Some(ps)
     }
 
-    /// Draws the units into the bound G-buffer. The rigid instances stay bound afterwards.
+    /// The blood or fire map of a variation's shaders (linear: masks, not colours); without its file, nothing shows (black).
+    fn bind_wounds(&self, ps: &GameShader, look: Look) {
+        let (name, path) = match look {
+            Look::Plain => return,
+            Look::Blood => ("s_decal_blood_map", BLOOD_MAP),
+            Look::Burn => ("s_fire_map", FIRE_MAP),
+        };
+        let srv = self.textures.get(path, false).and_then(|t| t.read().ok().and_then(|t| t.srv.clone()));
+        bind_srv(&self.ctx, ps, name, srv.as_ref().or(self.res.black_srv.as_ref()));
+    }
+
     /// The skinned draws the last frame prepared (one per mesh and colours run): for checks.
     pub fn skinned_runs(&self) -> usize {
         self.skinned.runs.len()
     }
 
+    /// Draws the units into the bound G-buffer. The rigid instances stay bound afterwards.
     pub(crate) fn draw_skinned_gbuffer(&mut self) {
         if self.skinned.runs.is_empty() {
             return;
@@ -600,7 +698,7 @@ impl Renderer {
             }
 
             self.upload();
-            let Some(ps) = self.bind_mesh_gbuffer(m) else { continue };
+            let Some(ps) = self.bind_mesh_gbuffer(m, run.look) else { continue };
             self.bind_instances(m);
             ps_samplers(&self.ctx, &ps, &self.states.s_wrap_aniso);
             let slots = self.slots_of(&ps);
@@ -650,7 +748,7 @@ impl Renderer {
         for run in runs.iter().filter(|r| r.casts_shadow) {
             let m = run.mesh();
             if is_skinned(m) {
-                let Some((vs, layout)) = self.skinned_vs(m.stride, true) else { continue };
+                let Some((vs, layout)) = self.skinned_vs(m.stride, true, run.look) else { continue };
                 self.ctx.set_input_layout(Some(&layout));
                 self.bind(&vs);
                 self.bind_palette(&vs);
@@ -694,8 +792,9 @@ pub(crate) fn faction_constants(colours: &[[f32; 3]; 4]) -> [f32; 15] {
 
 #[cfg(test)]
 mod tests {
-    use super::{PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, lines_of};
+    use super::{Look, PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, lines_of, rigid_ps};
     use crate::model_cache::{GpuMesh, MeshKind};
+    use wce_scene::render_scene::{SkinnedCut, Wounds};
 
     #[test]
     fn a_bone_never_crosses_a_line() {
@@ -745,19 +844,45 @@ mod tests {
 
     #[test]
     fn a_material_picks_its_family_and_entry() {
-        assert_eq!(gbuffer_ps(&blank_mesh(MeshKind::Weighted, false, false, -1)), "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_noclip");
-        assert_eq!(gbuffer_ps(&blank_mesh(MeshKind::Weighted, true, true, 1)), "dx11_sm_3_0_weightedwithdecaldirt.hlsl_ps_ps30_gbuffer");
         assert_eq!(
-            gbuffer_ps(&blank_mesh(MeshKind::WeightedSkin, true, false, -1)),
+            gbuffer_ps(&blank_mesh(MeshKind::Weighted, false, false, -1), Look::Plain),
+            "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_noclip"
+        );
+        assert_eq!(
+            gbuffer_ps(&blank_mesh(MeshKind::Weighted, true, true, 1), Look::Plain),
+            "dx11_sm_3_0_weightedwithdecaldirt.hlsl_ps_ps30_gbuffer"
+        );
+        assert_eq!(
+            gbuffer_ps(&blank_mesh(MeshKind::WeightedSkin, true, false, -1), Look::Plain),
             "dx11_sm_3_0_weightedwithdirt.hlsl_ps_ps30_gbuffer_skin_noclip"
         );
         assert_eq!(
-            gbuffer_ps(&blank_mesh(MeshKind::WeightedSkin, false, true, 1)),
+            gbuffer_ps(&blank_mesh(MeshKind::WeightedSkin, false, true, 1), Look::Plain),
             "dx11_sm_3_0_weightedwithdecal.hlsl_ps_ps30_gbuffer_skin"
         );
-        let unmasked = |kind, alpha_mode| gbuffer_ps(&GpuMesh { colour_mask: false, ..blank_mesh(kind, false, false, alpha_mode) });
+        let unmasked =
+            |kind, alpha_mode| gbuffer_ps(&GpuMesh { colour_mask: false, ..blank_mesh(kind, false, false, alpha_mode) }, Look::Plain);
         assert_eq!(unmasked(MeshKind::WeightedSkin, -1), "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_skin_noclip_no_faction_colour");
         assert_eq!(unmasked(MeshKind::WeightedCloth, 1), "dx11_sm_3_0_weightedcloth.hlsl_ps_ps30_gbuffer_no_faction_colour");
+    }
+
+    #[test]
+    fn wounds_pick_the_games_variations() {
+        let ps = |kind, dirt, decal, look| gbuffer_ps(&blank_mesh(kind, dirt, decal, 1), look);
+        assert_eq!(ps(MeshKind::Weighted, false, false, Look::Blood), "dx11_sm_3_0_weightedwithblood.hlsl_ps_ps30_gbuffer");
+        assert_eq!(ps(MeshKind::WeightedSkin, true, true, Look::Blood), "dx11_sm_3_0_weightedwithdecaldirtblood.hlsl_ps_ps30_gbuffer_skin");
+        assert_eq!(ps(MeshKind::Weighted, true, true, Look::Burn), "dx11_sm_3_0_weightedwithdecaldirtburn.hlsl_ps_ps30_gbuffer");
+        // No skin entry with a decal: without it.
+        assert_eq!(ps(MeshKind::WeightedSkin, true, true, Look::Burn), "dx11_sm_3_0_weightedwithdirtburn.hlsl_ps_ps30_gbuffer_skin");
+        let rigid = |kind, look| rigid_ps(&blank_mesh(kind, false, false, -1), look);
+        assert_eq!(rigid(MeshKind::RigidDecal, Look::Blood), "dx11_sm_3_0_rigidwithdecalbloodmesh.hlsl_ps_ps30_gbuffer");
+        assert_eq!(rigid(MeshKind::Standard, Look::Blood), rigid(MeshKind::Standard, Look::Plain));
+        assert_eq!(rigid(MeshKind::Standard, Look::Burn), super::FIRE_GBUFFER_PS);
+
+        let cut = Some(SkinnedCut { weights: Default::default(), threshold: 0.5 });
+        assert_eq!(Look::of(&Wounds { blood: 0.5, burn: 0.3, cut: None }), Look::Burn);
+        assert_eq!(Look::of(&Wounds { blood: 0.0, burn: 0.3, cut }), Look::Blood);
+        assert_eq!(Look::of(&Wounds::default()), Look::Plain);
     }
 
     #[test]

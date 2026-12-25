@@ -116,7 +116,7 @@ fn render_scene() {
         bones: Default::default(),
         casts_shadow: true,
         faction_colours: [[0.0; 3]; 4],
-        faction_scale: 0.0,
+        wounds: Default::default(),
     };
 
     let (soldier, other) = (

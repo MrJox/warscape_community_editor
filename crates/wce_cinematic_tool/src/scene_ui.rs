@@ -490,13 +490,27 @@ impl SceneUi {
                         _ => rig.set_view(t, position, rotation, fov, Interp::Smooth),
                     }
                 }
-                TrackContent::Unit { unit, path, men, visible, mount, weapon, .. } => match list {
+                TrackContent::Unit { unit, path, men, visible, mount, weapon, blood, burn, .. } => match list {
                     Some("weapon") => {
                         weapon.retain(|k| (k.t - t).abs() > 1e-6);
                         weapon.push(WeaponKey { t, weapon: String::new() });
                     }
                     Some("men") => men.push(MenKey { t, men: frame.units.iter().find(|s| s.unit == *unit).map_or(1, |s| s.men) }),
                     Some("visible") => visible.push(VisibleKey { t, visible: true }),
+                    // The value there, else a wounded man's and a burning one's.
+                    Some("blood") => {
+                        let value = if blood.is_empty() {
+                            NEW_BLOOD
+                        } else {
+                            frame.units.iter().find(|s| s.unit == *unit).map_or(0.0, |s| s.blood)
+                        };
+                        blood.push(ScalarKey { t, value, interp: Interp::Linear });
+                    }
+                    Some("burn") => {
+                        let value =
+                            if burn.is_empty() { NEW_BURN } else { frame.units.iter().find(|s| s.unit == *unit).map_or(0.0, |s| s.burn) };
+                        burn.push(ScalarKey { t, value, interp: Interp::Linear });
+                    }
                     // A new key swaps: dismounts a unit riding there, mounts one on foot.
                     Some("mount") => {
                         let riding = frame.units.iter().find(|s| s.unit == *unit).is_none_or(|s| !s.dismounted);
@@ -659,7 +673,7 @@ impl SceneUi {
                 }
                 None => {}
             },
-            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows } => match k.list {
+            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows, blood, burn } => match k.list {
                 "path" => {
                     if let Some(c) = path.get_mut(k.index) {
                         time_row!(c.t);
@@ -871,6 +885,22 @@ impl SceneUi {
                                 "Riding from here (off: dismounted, the men on foot and the mounts gone, as the game swaps them)",
                             );
                         }
+                    }
+                }
+                list @ ("blood" | "burn") => {
+                    let (keys, name, tip) = if list == "blood" {
+                        (blood, "Bloodied", "At least this bloody; what their own animations bloody them comes to more")
+                    } else {
+                        (burn, "Burnt", "They burn while it isn't 0: 0.3 embers over dark cloth, 1 black all over")
+                    };
+                    if let Some(c) = keys.get_mut(k.index) {
+                        time_row!(c.t);
+                        gui::row(name);
+                        changed |= gui::slider_float("##v", &mut c.value, 0.0, 1.0, "%.2f");
+                        if gui::is_item_hovered() {
+                            gui::set_tooltip(tip);
+                        }
+                        changed |= interp_row(&mut c.interp);
                     }
                 }
                 _ => {
@@ -1426,6 +1456,10 @@ fn interp_row(i: &mut Interp) -> bool {
     r
 }
 
+/// A first Blood and a first Burning key's value (the burn: the engine's on a burning building).
+const NEW_BLOOD: f32 = 0.5;
+const NEW_BURN: f32 = 0.3;
+
 pub fn add_clip(p: &mut Project, name: &str) {
     let id = p.new_id();
     let cam = p.new_id();
@@ -1442,6 +1476,8 @@ pub fn add_clip(p: &mut Project, name: &str) {
         }],
         skippable: true,
         motion_blur: false,
+        gore: true,
+        burning: true,
     });
 }
 

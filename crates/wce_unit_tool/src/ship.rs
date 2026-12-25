@@ -606,7 +606,7 @@ fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4]) ->
             bones: rest.clone(),
             casts_shadow: true,
             faction_colours: colours,
-            faction_scale: 0.0,
+            wounds: Default::default(),
         }));
     }
 
@@ -627,7 +627,7 @@ fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4]) ->
             bones: rest.clone(),
             casts_shadow: true,
             faction_colours: colours,
-            faction_scale: 0.0,
+            wounds: Default::default(),
         }));
     }
 

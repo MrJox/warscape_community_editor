@@ -273,6 +273,25 @@ impl SceneUi {
             gui::set_tooltip("Motion blur in this clip's movie (4 sub-frames a frame, 180 degree shutter; not a game effect)");
         }
         gui::same_line();
+        let (mut gore, mut burning) = (clip.gore, clip.burning);
+        let mut c = gui::checkbox("Gore", &mut gore);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Blood on the men, their sprays and the limbs their animations cut off, in this clip's movie");
+        }
+        gui::same_line();
+        c |= gui::checkbox("Burning", &mut burning);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Men on fire, by their Burning keys or their animations, in this clip's movie");
+        }
+        if c {
+            let id = clip.id;
+            edit(e, "gore and burning", |p| {
+                if let Some(c) = p.clip_mut(id) {
+                    (c.gore, c.burning) = (gore, burning);
+                }
+            });
+        }
+        gui::same_line();
         gui::checkbox("Battle", &mut self.battle_preview);
         if gui::is_item_hovered() {
             gui::set_tooltip("Play it as the battle would: units under orders at their own speeds, movie-only tracks gone");
@@ -1580,6 +1599,8 @@ fn plus_tip(c: &TrackContent, list: Option<&str>) -> String {
         (TrackContent::Unit { .. }, Some("weapon")) => "A weapon key at the playhead".into(),
         (TrackContent::Unit { .. }, Some("path")) => "A movement key at the playhead (where the unit is then)".into(),
         (TrackContent::Unit { .. }, Some("men")) => "A men key at the playhead".into(),
+        (TrackContent::Unit { .. }, Some("blood")) => "Key how bloodied its men are at the playhead (movies only)".into(),
+        (TrackContent::Unit { .. }, Some("burn")) => "Key its men burning at the playhead (movies only)".into(),
         (TrackContent::Unit { .. }, Some(_)) => "A visibility key at the playhead".into(),
         (TrackContent::Cuts { .. }, _) => "A cut at the playhead (to the selected camera, else the next one)".into(),
         _ => "A key at the playhead".into(),

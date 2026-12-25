@@ -46,11 +46,14 @@ impl Settings {
     }
 }
 
-/// The export's choices: the clip, its motion blur (written into the clip exported), each format's output, and the one chosen.
+/// The export's choices: the clip, its motion blur, gore and burning (written into the clip exported),
+/// each format's output, and the one chosen.
 #[derive(Clone, Debug)]
 pub struct Options {
     pub clip: u32,
     pub blur: bool,
+    pub gore: bool,
+    pub burning: bool,
     pub format: Format,
     pub mp4: Output,
     pub ca_vp8: Output,
@@ -257,7 +260,8 @@ impl VideoExport {
     pub fn open(&mut self, e: &Editor, clip: &Clip) {
         let s: Settings = e.tool_settings(SETTINGS);
         let (mp4, ca_vp8) = (s.output(Format::Mp4), s.output(Format::CaVp8));
-        let mut o = Options { clip: clip.id, blur: clip.motion_blur, format: s.format, mp4, ca_vp8, custom: false };
+        let (blur, gore, burning) = (clip.motion_blur, clip.gore, clip.burning);
+        let mut o = Options { clip: clip.id, blur, gore, burning, format: s.format, mp4, ca_vp8, custom: false };
         o.custom = !RESOLUTIONS.iter().any(|r| (r.1, r.2) == (o.out().width, o.out().height));
         self.options = Some(o);
         self.ffmpeg.refresh(e);
@@ -279,7 +283,7 @@ impl VideoExport {
             if gui::combo("##vclip", &mut ci, &refs)
                 && let Some(c) = p.clips.get(ci as usize)
             {
-                (o.clip, o.blur) = (c.id, c.motion_blur);
+                (o.clip, o.blur, o.gore, o.burning) = (c.id, c.motion_blur, c.gore, c.burning);
             }
             gui::row("Format");
             gui::set_next_item_width(-1.0);
@@ -417,6 +421,16 @@ impl VideoExport {
             gui::checkbox("##vblur", &mut o.blur);
             if gui::is_item_hovered() {
                 gui::set_tooltip("Four moments of a 180 degree shutter each frame (slower to render)");
+            }
+            gui::row("Blood & gore");
+            gui::checkbox("##vgore", &mut o.gore);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Blood on the men, their sprays and the limbs their animations cut off");
+            }
+            gui::row("Burning");
+            gui::checkbox("##vburning", &mut o.burning);
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Men on fire, by their Burning keys or their animations");
             }
             gui::row("Sound");
             gui::checkbox("##vaudio", &mut out.audio);

@@ -579,7 +579,7 @@ impl CinematicTool {
         let mut q = p;
         if let Some(c) = q.clip_mut(o.clip) {
             c.fps = out.fps.max(1);
-            c.motion_blur = o.blur;
+            (c.motion_blur, c.gore, c.burning) = (o.blur, o.gore, o.burning);
         }
         self.start_job(e, path, q, o.clip, out);
     }
@@ -1972,21 +1972,13 @@ impl Tool for CinematicTool {
             },
         );
         c.add("clip_blur", "clip_blur 0|1", "Motion blur in the current clip's movie", |e, a| {
-            let on = a.first().is_none_or(|x| x != "0");
-            let r = e.with_tool::<CinematicTool, _>(|t, e| {
-                let p = scene_doc(e).map(|d| d.project().clone())?;
-                let id = t.scene.current_clip(&p)?.id;
-                edit(e, "motion blur", |p| {
-                    if let Some(c) = p.clip_mut(id) {
-                        c.motion_blur = on;
-                    }
-                });
-                Some(())
-            });
-            match r {
-                Some(Some(())) => CommandResult::success(format!("motion blur {on}")),
-                _ => CommandResult::fail("no scene or clip"),
-            }
+            clip_switch(e, a, "motion blur", |c, on| c.motion_blur = on)
+        });
+        c.add("clip_gore", "clip_gore 0|1", "Blood and cut limbs in the current clip's movie", |e, a| {
+            clip_switch(e, a, "blood and gore", |c, on| c.gore = on)
+        });
+        c.add("clip_burning", "clip_burning 0|1", "Burning men in the current clip's movie", |e, a| {
+            clip_switch(e, a, "burning", |c, on| c.burning = on)
         });
         c.add("scene_battle_preview", "scene_battle_preview 0|1", "Plays the scene as a battle would (units under orders)", |e, a| {
             queue(e, Pending::BattlePreview(a.first().is_none_or(|x| x != "0")))
@@ -2389,6 +2381,25 @@ pub fn scene_label(key: &str) -> String {
     match key.strip_prefix(SAMPLE_PREFIX) {
         Some(name) => format!("{name}  (sample)"),
         None => key.to_owned(),
+    }
+}
+
+/// A 0|1 command on the current clip.
+fn clip_switch(e: &mut Editor, a: &[String], what: &'static str, set: impl Fn(&mut wce_cinematic::scene::Clip, bool)) -> CommandResult {
+    let on = a.first().is_none_or(|x| x != "0");
+    let r = e.with_tool::<CinematicTool, _>(|t, e| {
+        let p = scene_doc(e).map(|d| d.project().clone())?;
+        let id = t.scene.current_clip(&p)?.id;
+        edit(e, what, |p| {
+            if let Some(c) = p.clip_mut(id) {
+                set(c, on);
+            }
+        });
+        Some(())
+    });
+    match r {
+        Some(Some(())) => CommandResult::success(format!("{what} {on}")),
+        _ => CommandResult::fail("no scene or clip"),
     }
 }
 

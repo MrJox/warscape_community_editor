@@ -25,6 +25,7 @@ pub mod unit_animation;
 pub mod unit_animation_check;
 pub mod unit_assembly;
 pub mod unit_catalog;
+pub mod unit_gore;
 pub mod vfx_rome2;
 pub mod wind;
 

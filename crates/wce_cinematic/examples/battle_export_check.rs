@@ -78,6 +78,8 @@ pub fn sample() -> Project {
             weapon: vec![],
             mount_actions: vec![],
             rows: vec![],
+            blood: vec![],
+            burn: vec![],
         },
     ));
     c.tracks.push(t(

@@ -15,6 +15,7 @@ use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_render::unit_animation::SequenceClip;
 use wce_render::unit_animation::{UnitInstance, UnitModel, Who};
 use wce_render::unit_catalog::{UnitCatalog, formation, ranks_for_width};
+use wce_render::unit_gore::{FigureEffect, Harm, hit_at};
 use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, blend_environments, read_environment};
 use wce_scene::render_scene::DocumentId;
@@ -145,6 +146,8 @@ pub struct Durations {
     models: HashMap<(String, String), UnitModel>,
     known: HashMap<(String, String), Option<f32>>,
     motions: HashMap<(String, String), Option<wce_cinematic::path_motion::Motion>>,
+    /// When an animation draws blood, and how long it is.
+    blood: HashMap<(String, String), Option<(Vec<f32>, f32)>>,
     vfs: Option<Arc<wce_vfs::Vfs>>,
     /// Each unit's rows' middles (metres along its facing from its middle, front row first), as the preview last stood them.
     rows: HashMap<u32, Vec<f32>>,
@@ -208,6 +211,30 @@ impl Durations {
         d
     }
 
+    /// The hits a unit's sections over by now gave its men ([`Harm::hits`]), at scene time `t`.
+    fn hits(&mut self, unit: &wce_cinematic::scene::SceneUnit, past: &[(f64, wce_cinematic::eval::RunClip)], t: f64) -> f32 {
+        past.iter().map(|(start, c)| self.blood_of(unit, &c.slot).map_or(0.0, |b| section_hits(&b, c, (t - start) as f32))).sum()
+    }
+
+    fn blood_of(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<(Vec<f32>, f32)> {
+        let key = (unit.slots_key().to_owned(), slot.to_owned());
+        if let Some(b) = self.blood.get(&key) {
+            return b.clone();
+        }
+        let vfs = self.vfs.clone()?;
+        let m = self.models.get_mut(&(unit.unit.clone(), unit.character.clone()))?;
+        let read = |p: &str| vfs.read(p).ok();
+        let own: Vec<String> = m.slots().into_iter().map(str::to_owned).collect();
+        let played = if slot.starts_with(wce_cinematic::scene::FILE_SLOT) {
+            Some(slot.to_owned())
+        } else {
+            wce_cinematic::scene::resolve_slot(slot, &own, stance_of(m, false)).first().map(|s| (*s).to_owned())
+        };
+        let b = played.and_then(|s| m.slot_blood(&read, &s));
+        self.blood.insert(key, b.clone());
+        b
+    }
+
     /// Where a unit's animation has its man's root at clip time `t`, as made ([`UnitModel::slot_root`]): None while its men load, or
     /// when it hasn't the animation.
     pub fn root(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str, t: f32) -> Option<[f32; 3]> {
@@ -263,11 +290,36 @@ impl Durations {
     }
 }
 
+/// The hits of a section's clip (when it draws blood, its length), `since` seconds after the section's start: those of its trimmed
+/// front too, a loop's every round.
+fn section_hits((at, duration): &(Vec<f32>, f32), c: &wce_cinematic::eval::RunClip, since: f32) -> f32 {
+    let length = c.length as f32;
+    let period = duration / c.rate.max(1e-3);
+    let mut hits = 0.0;
+    for a in at {
+        let first = (a - c.offset) / c.rate.max(1e-3);
+        if c.looped && period > 1e-3 {
+            let first = first.rem_euclid(period);
+            let rounds = if first <= length { ((length - first) / period) as usize + 1 } else { 0 };
+            // The engine's clamp fills with four.
+            hits += (0..rounds.min(4)).map(|r| hit_at(since - first - r as f32 * period)).sum::<f32>();
+        } else if first <= length {
+            hits += hit_at(since - first);
+        }
+    }
+
+    hits
+}
+
 /// Skeletons of animals that fight on their own (Attila's: `bandogge_mastiff`, `wolf01_s13`, `boar`, `lion`).
 const ANIMAL_SKELETONS: [&str; 5] = ["mastiff", "dog", "wolf", "boar", "lion"];
 
 /// Points of an animation's root over its length, for a path to follow it.
 const MOTION_SAMPLES: usize = 32;
+
+/// Which effect of which man: the unit, his place in it, what he played it in (when that started; none: his keyed fire, which goes on
+/// from one animation to the next), and the effect's own id.
+type ManEffect = (u32, [u32; 2], Option<u64>, (usize, usize, usize));
 
 #[derive(Default)]
 pub struct Preview {
@@ -288,6 +340,8 @@ pub struct Preview {
     men: Vec<EntityId>,
     /// The VFX instances shown: (effect, where, scale) and their emitters.
     vfx: Vec<((String, [i32; 4], u32), EntityId)>,
+    /// The emitters of the men's own effects: their blood, their fires.
+    men_vfx: HashMap<ManEffect, EntityId>,
     environments: HashMap<String, Option<EnvironmentParams>>,
     /// What lights the scene now: the two environments, the blend and the depth of field (rounded), to set it again only on change.
     lit: Option<(String, String, u32, [u32; 3])>,
@@ -315,6 +369,7 @@ impl Preview {
         self.ground = None;
         self.men.clear();
         self.vfx.clear();
+        self.men_vfx.clear();
         self.lit = None;
     }
 
@@ -566,7 +621,7 @@ impl Preview {
         // command group before or behind it; or one character in its place.
         let mut figures: Vec<(Float4x4, UnitInstance)> = vec![];
         let mut wanted: Option<(ModelKey, u64)> = None;
-        let mut poses: HashMap<(ModelKey, usize, usize), Vec<UnitInstance>> = HashMap::new();
+        let mut effects: Vec<(ManEffect, Float4x4, FigureEffect)> = vec![];
         if let Some(catalog) = self.catalog.clone() {
             for s in frame.units.iter().filter(|s| s.visible && s.men > 0) {
                 let Some(u) = project.unit(s.unit) else { continue };
@@ -579,6 +634,13 @@ impl Preview {
                 let mount_t = (!s.mount_run.is_empty()).then(|| (frame.t - s.mount_start).max(0.0) as f32);
                 // Groups of men playing one model: (who, the key's slot, when it started, a run, their places).
                 let mut groups: Vec<(String, String, f64, bool, Vec<[f32; 2]>)> = vec![];
+                // What the sections before did to the men, those of a row's lane to its own.
+                let hits_of = |past: &[(f64, wce_cinematic::eval::RunClip)]| -> f32 {
+                    if past.is_empty() { 0.0 } else { self.durations.lock().map_or(0.0, |mut d| d.hits(u, past, frame.t)) }
+                };
+                let hits = hits_of(&s.past);
+                let row_hits: Vec<(String, f64, f32)> =
+                    s.rows.iter().map(|r| (keyed(encode_run(&r.run)), r.slot_start, hits_of(&r.past))).collect();
                 if u.character.is_empty() {
                     let ranks = ranks_for_width(s.men, u.width, land.spacing[0]);
                     let places = formation(s.men, ranks, land.spacing);
@@ -656,6 +718,10 @@ impl Preview {
                     };
                     let offsets = if is_run { &RUN_OFFSETS } else { &LOOP_OFFSETS };
                     let alone = at.len() == 1;
+                    let hits = row_hits.iter().find(|(key, t, _)| is_run && *key == slot && *t == start).map_or(hits, |r| r.2);
+                    let harm = Harm { gore: frame.gore, blood: s.blood, hits, burn: s.burn, ..Harm::default() };
+                    // The men in step share a pose.
+                    let mut poses: HashMap<(usize, usize), (Vec<UnitInstance>, Vec<FigureEffect>)> = HashMap::new();
                     for (k, [x, z]) in at.into_iter().enumerate() {
                         // Each man one of the soldiers and a little out of step, by his place (a man alone: the first, in time).
                         let h = man_hash(u.seed.wrapping_add(g as u32 * 7919), k);
@@ -663,8 +729,12 @@ impl Preview {
                         let offset = if alone { 0 } else { ((h >> 32) % offsets.len() as u64) as usize };
                         let t = if is_run { (anim_t - offsets[offset]).max(0.0) } else { anim_t + offsets[offset] };
                         let mt = mount_t.map(|m| (m - RUN_OFFSETS[offset]).max(0.0));
-                        let pose =
-                            poses.entry((used.clone(), variation, offset)).or_insert_with(|| models[variation].instances_with(t, mt, true));
+                        let (pose, own_effects) = poses.entry((variation, offset)).or_insert_with(|| {
+                            let m = &models[variation];
+                            let mut fx = if frame.gore || frame.burning { m.effects(t, mt, s.burn > 0.0) } else { vec![] };
+                            fx.retain(|f| if f.blood { frame.gore } else { frame.burning });
+                            (m.instances_hurt(t, mt, true, &harm), fx)
+                        });
                         let mut man = place * translation(Float3::new(x / units, 0.0, z / units)) * rotation_y(s.figure_turn);
                         if let Some(h) = ground {
                             man.m[1][3] = h(man.m[0][3] * units, man.m[2][3] * units) / units;
@@ -678,6 +748,14 @@ impl Preview {
                                 }
                             }
                             figures.push((world * f.local, f.clone()));
+                        }
+                        for f in own_effects.iter() {
+                            let mut local = f.local;
+                            for row in local.m.iter_mut().take(3) {
+                                row[3] /= units;
+                            }
+                            let started = f.fades.then_some(start.to_bits());
+                            effects.push(((u.id, [x.to_bits(), z.to_bits()], started, f.id), man * local, f.clone()));
                         }
                     }
                 }
@@ -703,6 +781,26 @@ impl Preview {
         }
         for (&id, (world, f)) in self.men.iter().zip(figures) {
             e.scene.update_pose(id, world, f.instance);
+        }
+
+        // The men's blood and fires: an emitter each while it plays, going with its bone.
+        let now: HashSet<ManEffect> = effects.iter().map(|(k, ..)| *k).collect();
+        self.men_vfx.retain(|k, id| {
+            let kept = now.contains(k) && e.scene.find(*id).is_some();
+            if !kept {
+                e.scene.remove(*id);
+            }
+            kept
+        });
+        for (key, world, f) in effects {
+            match self.men_vfx.get(&key) {
+                Some(&id) => e.scene.update_emitter(id, world),
+                None => {
+                    let emitter = VfxEmitter { effect: f.effect, scale: f.scale / units, mesh: None, started: f.fades };
+                    let id = e.scene.add(layer, world, Payload::VfxEmitter(emitter), SourceRef { doc, item: 1 });
+                    self.men_vfx.insert(key, id);
+                }
+            }
         }
 
         // VFX instances alive at the playhead: an emitter each, made when one starts (particles live on from there; scrubbing back
@@ -847,6 +945,27 @@ mod tests {
         assert_eq!(front.iter().map(|p| p[0]).collect::<Vec<_>>(), [0.0, 1.6, -1.6], "the first in the middle, then each side");
         assert!(front.iter().all(|p| (p[1] - (2.0 * 1.4 + COMMAND_GAP)).abs() < 1e-5), "before the front rank: {front:?}");
         assert!(command_places(1, 5, 1.4, false)[0][1] < -2.0 * 1.4, "behind the last rank");
+    }
+
+    #[test]
+    fn a_section_over_leaves_its_hits() {
+        let clip = |length: f64, looped: bool, offset: f32| wce_cinematic::eval::RunClip {
+            slot: "HIT".into(),
+            length,
+            place: None,
+            looped,
+            offset,
+            rate: 1.0,
+            locked: false,
+        };
+        let blood = (vec![0.5, 1.5], 2.0);
+        assert_eq!(super::section_hits(&blood, &clip(2.0, false, 0.0), 10.0), 2.0);
+        // Cut short before its second.
+        assert_eq!(super::section_hits(&blood, &clip(1.0, false, 0.0), 10.0), 1.0);
+        // The last still coming out.
+        assert!((super::section_hits(&blood, &clip(2.0, false, 0.0), 2.25) - 1.5).abs() < 1e-5);
+        assert_eq!(super::section_hits(&(vec![0.5], 2.0), &clip(5.0, true, 0.0), 20.0), 3.0);
+        assert_eq!(super::section_hits(&blood, &clip(0.4, false, 1.0), 20.0), 1.0);
     }
 
     #[test]
