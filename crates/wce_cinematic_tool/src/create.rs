@@ -95,6 +95,9 @@ fn words(filter: &str) -> Vec<String> {
 }
 
 fn passes(i: &Item, words: &[String]) -> bool {
+    if words.is_empty() {
+        return true;
+    }
     let hay = format!("{} {}", i.name.to_lowercase(), i.key.to_lowercase());
     words.iter().all(|w| hay.contains(w.as_str()))
 }
@@ -140,15 +143,15 @@ impl Create {
     }
 
     /// The units listed for the draft's army: its faction's first.
-    fn unit_rows(&self, lists: &GameLists, p: &Project, words: &[String]) -> (String, Vec<Item>, Vec<Item>) {
+    fn unit_rows<'a>(&self, lists: &'a GameLists, p: &Project, words: &[String]) -> (String, Vec<&'a Item>, Vec<&'a Item>) {
         let faction = p.armies.get(self.draft.army).map(|a| a.faction.clone()).unwrap_or_default();
         let own = lists.units_of_faction.get(&faction);
         let (mut mine, mut rest) = (vec![], vec![]);
         for i in lists.units.iter().filter(|i| passes(i, words)) {
             if own.is_some_and(|s| s.contains(&i.key)) {
-                mine.push(i.clone());
+                mine.push(i);
             } else {
-                rest.push(i.clone());
+                rest.push(i);
             }
         }
         (faction, mine, rest)
@@ -260,10 +263,10 @@ impl Create {
         gui::end_child();
     }
 
-    fn unit_cells(&mut self, e: &mut Editor, lists: &GameLists, faction: &str, rows: &[Item], uid: &str) {
+    fn unit_cells(&mut self, e: &mut Editor, lists: &GameLists, faction: &str, rows: &[&Item], uid: &str) {
         if self.list_view {
             gui::clipped(rows.len(), |k| {
-                let i = &rows[k];
+                let i = rows[k];
                 let on = self.making == Some(Making::Unit(i.key.clone()));
                 if gui::selectable(&format!("{}  {}##{uid}{k}", icons::USERS, i.name), on, 0) {
                     self.making = Some(Making::Unit(i.key.clone()));
@@ -287,7 +290,7 @@ impl Create {
                 if n > 0 {
                     gui::same_line();
                 }
-                let i = &rows[k];
+                let i = rows[k];
                 let at = gui::cursor_screen_pos();
                 let on = making == Some(Making::Unit(i.key.clone()));
                 if gui::selectable_sized(&format!("##card{uid}{k}"), on, 0, v2(CARD_W, CARD_H + gui::text_line_height())) {

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use wce_d3d11::*;
 use wce_foundation::math::{Float3, Float4x4, length};
 use wce_foundation::wce_prof;
-use wce_scene::render_scene::{EntityId, MODEL_SNOW_SUFFIX, Payload, RenderScene, StructureChange};
+use wce_scene::render_scene::{EntityId, KindIndex, MODEL_SNOW_SUFFIX, Payload, RenderScene, StructureChange};
 
 use super::{Renderer, dynamic_buffer};
 use crate::draw_set::{DrawSet, Frustum, View as DrawView, Visible};
@@ -28,11 +28,14 @@ pub(crate) struct InstanceRing {
 
     /// The next Map discards (the buffer is new).
     pub fresh: bool,
+
+    /// Moves on when what was written before is lost (a new buffer, a discard).
+    pub generation: u64,
 }
 
 impl Default for InstanceRing {
     fn default() -> Self {
-        Self { buffer: None, capacity: 0, cursor: 0, fresh: true }
+        Self { buffer: None, capacity: 0, cursor: 0, fresh: true, generation: 0 }
     }
 }
 
@@ -84,9 +87,33 @@ pub(crate) struct SceneDraws {
     /// without it).
     pub vis_oit: Visible,
 
+    /// The camera's cull, made beside the shadow cascades' (`pass_shadows`) for the G-buffer pass of the same frame.
+    pub camera_cull: Option<CameraCull>,
+
     /// The effects' debris (particles::EffectRigid): per model, items of `draws` added for them and moved every frame (the unused ones
     /// out of sight). Emptied with the set.
     pub rigid_pool: HashMap<String, Vec<u32>>,
+}
+
+/// What the camera sees of the scene's draw set: made for a view and a range of the near leaves, only good for the same.
+pub struct CameraCull {
+    pub view: DrawView,
+    pub near: Option<(f32, f32)>,
+    pub vis: Visible,
+
+    /// The near leaves (gfx_alpha_blend), grouped apart when there is a range.
+    pub vis_oit: Visible,
+
+    /// Its instances' first in the ring, and the ring's generation then.
+    pub uploaded: Option<(u64, u32)>,
+}
+
+impl CameraCull {
+    pub fn new(draws: &DrawSet, view: DrawView, near: Option<(f32, f32)>) -> Self {
+        let (mut vis, mut vis_oit) = (Visible::default(), Visible::default());
+        draws.cull_split(&view, &mut vis, near.map(|range| (&mut vis_oit, range)));
+        Self { view, near, vis, vis_oit, uploaded: None }
+    }
 }
 
 impl Renderer {
@@ -217,55 +244,68 @@ impl Renderer {
     /// Writes the instances of both sets into the ring with one Map (growing or wrapping the ring must not lose what the first set wrote);
     /// returns the first instance of each set.
     pub(crate) fn upload_instances(&mut self, sets: [&DrawSet; 2], viss: [&Visible; 2]) -> [u32; 2] {
+        let firsts = self.upload_views(&[(sets[0], viss[0]), (sets[1], viss[1])]);
+        [firsts[0], firsts[1]]
+    }
+
+    /// As [`Self::upload_instances`], any number of views at once (the shadow cascades' and the camera's: a wait for the pool each was a
+    /// good part of their time).
+    pub(crate) fn upload_views(&mut self, views: &[(&DrawSet, &Visible)]) -> Vec<u32> {
+        use rayon::prelude::*;
         wce_prof!("render.upload_instances");
-        let (n0, n1) = (viss[0].instances(), viss[1].instances());
-        let n = n0 + n1;
+        let none = vec![0; views.len()];
+        let n = views.iter().map(|v| v.1.instances()).sum::<usize>();
         if n == 0 {
-            return [0, 0];
+            return none;
         }
 
-        if n > self.draw_lists.ring.capacity {
+        let ring = &mut self.draw_lists.ring;
+        if n > ring.capacity {
             wce_prof!("render.upload_instances.grow");
-            self.draw_lists.ring.capacity = (n * 2).max(1 << 16);
-            self.draw_lists.ring.buffer =
-                dynamic_buffer(&self.dev, self.draw_lists.ring.capacity * size_of::<RigidInstance>(), D3D11_BIND_VERTEX_BUFFER);
-            if self.draw_lists.ring.buffer.is_none() {
+            ring.capacity = (n * 2).max(1 << 16);
+            ring.buffer = dynamic_buffer(&self.dev, ring.capacity * size_of::<RigidInstance>(), D3D11_BIND_VERTEX_BUFFER);
+            (ring.cursor, ring.fresh) = (0, true);
+            if ring.buffer.is_none() {
+                ring.capacity = 0;
                 self.error("cannot create the instance buffer".to_owned());
-                self.draw_lists.ring.capacity = 0;
-                return [0, 0];
+                return none;
             }
-
-            self.draw_lists.ring.cursor = 0;
-            self.draw_lists.ring.fresh = true;
         }
 
-        let mut discard = self.draw_lists.ring.fresh;
-        if self.draw_lists.ring.cursor + n > self.draw_lists.ring.capacity {
-            self.draw_lists.ring.cursor = 0;
+        let ring = &mut self.draw_lists.ring;
+        let mut discard = ring.fresh;
+        if ring.cursor + n > ring.capacity {
+            ring.cursor = 0;
             discard = true;
         }
 
-        let Some(ring) = self.draw_lists.ring.buffer.clone() else { return [0, 0] };
-        let Ok(mut ms) = self.ctx.map(&ring, 0, if discard { D3D11_MAP_WRITE_DISCARD } else { D3D11_MAP_WRITE_NO_OVERWRITE }, 0) else {
-            return [0, 0];
+        if discard {
+            ring.generation += 1;
+        }
+
+        let Some(buffer) = &ring.buffer else { return none };
+        let Ok(mut ms) = self.ctx.map(buffer, 0, if discard { D3D11_MAP_WRITE_DISCARD } else { D3D11_MAP_WRITE_NO_OVERWRITE }, 0) else {
+            return none;
         };
         let size = size_of::<RigidInstance>();
-        let Some(Ok(dst)) = ms
-            .get_mut(self.draw_lists.ring.cursor * size..(self.draw_lists.ring.cursor + n) * size)
-            .map(bytemuck::try_cast_slice_mut::<u8, RigidInstance>)
+        let Some(Ok(mut rest)) =
+            ms.get_mut(ring.cursor * size..(ring.cursor + n) * size).map(bytemuck::try_cast_slice_mut::<u8, RigidInstance>)
         else {
-            return [0, 0];
+            return none;
         };
-        let (first, second) = dst.split_at_mut(n0);
         let (units, o) = (self.camera.units, self.camera.origin);
         let origin = [o.x * units, o.y * units, o.z * units];
-        sets[0].gather(viss[0], first, units, origin);
-        sets[1].gather(viss[1], second, units, origin);
-        drop(ms);
+        let (mut parts, mut firsts) = (vec![], vec![]);
+        for &(set, vis) in views {
+            let (head, tail) = rest.split_at_mut(vis.instances());
+            rest = tail;
+            firsts.push(ring.cursor as u32);
+            ring.cursor += head.len();
+            parts.push((set, vis, head));
+        }
 
-        self.draw_lists.ring.fresh = false;
-        let firsts = [self.draw_lists.ring.cursor as u32, (self.draw_lists.ring.cursor + n0) as u32];
-        self.draw_lists.ring.cursor += n;
+        parts.into_par_iter().for_each(|(set, vis, dst)| set.gather(vis, dst, units, origin));
+        ring.fresh = false;
         firsts
     }
 
@@ -322,7 +362,7 @@ impl Renderer {
         self.draw_lists.terrain_meshes = 0;
         self.draw_lists.legacy_terrain.clear();
         self.models.prune_terrain(scene);
-        for e in scene.entities() {
+        for e in KindIndex::entities(&self.kinds.terrain, scene) {
             let Payload::Terrain(t) = &e.payload else { continue };
             if !scene.drawable(e) || !t.legacy {
                 continue;
@@ -429,15 +469,22 @@ impl Renderer {
     }
 
     /// Follows the scene's structure log since the last build: the items of removed entities go, the added entities' come (a streamed map
-    /// context's chunks). False when the log asks for a rebuild (anything but removals and payloads that are no mesh instances).
+    /// context's chunks), and a changed mesh instance's is made again (the trees that follow a brush stroke: a full build at each step was
+    /// 15 ms on western_city_rome). False when the log asks for a rebuild.
     fn update_draws(&mut self, scene: &RenderScene, eye: Float3) -> bool {
         let mut cursor = self.draw_lists.structure_cursor;
         let Some(log) = scene.structure_since(&mut cursor) else { return false };
         let item = |l: &SceneDraws, id: EntityId| l.item_of_entity.get(id as usize).is_some_and(|&i| i != NO_ITEM);
         let mut gone: Vec<std::ops::Range<EntityId>> = vec![];
+        let mut changed: Vec<EntityId> = vec![];
         for c in &log {
             match c {
                 StructureChange::Removed(r) => gone.push(r.clone()),
+                // An entity still to be added below is added as it is now.
+                StructureChange::Payload(id) if *id >= self.draw_lists.next_entity => {}
+                StructureChange::Payload(id) if scene.find(*id).is_some_and(|e| !matches!(e.payload, Payload::Terrain(_))) => {
+                    changed.push(*id);
+                }
                 StructureChange::Payload(id)
                     if !item(&self.draw_lists, *id) && !scene.find(*id).is_some_and(|e| matches!(e.payload, Payload::MeshInstance(_))) => {}
                 _ => return false,
@@ -447,6 +494,9 @@ impl Renderer {
         wce_prof!("render.update_draws");
         self.draw_lists.structure_cursor = cursor;
         self.draw_lists.revision = scene.structure_revision();
+        changed.sort_unstable();
+        changed.dedup();
+        gone.extend(changed.iter().map(|&id| id..id + 1));
         if !gone.is_empty() {
             gone.sort_by_key(|r| r.start);
             let inside = |id: EntityId| {
@@ -500,7 +550,7 @@ impl Renderer {
         // Fixed-step runs: the new entities' models first, as a full build waits for them (a streamed chunk's tree drawn a frame sooner or
         // later as its model loaded: movies differed between runs from the frame a new chunk came).
         if self.settings.deterministic {
-            for e in &all[first..] {
+            for e in all[first..].iter().chain(changed.iter().filter_map(|&id| scene.find(id))) {
                 if let Payload::MeshInstance(mi) = &e.payload
                     && scene.drawable(e)
                 {
@@ -509,6 +559,12 @@ impl Renderer {
             }
 
             self.models.wait_all();
+        }
+
+        // The changed entities as they are now.
+        if !changed.is_empty() {
+            let back: Vec<wce_scene::render_scene::Entity> = changed.iter().filter_map(|&id| scene.find(id)).cloned().collect();
+            self.add_draws(scene, &back, eye);
         }
 
         // The entities whose models have come since (the others wait on), then the new ones.

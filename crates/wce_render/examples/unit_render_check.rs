@@ -297,10 +297,10 @@ fn legion(
                     e.variant,
                     model.man.rig.skeleton.skeleton,
                     model.mount.as_ref().map_or("none", |m| m.rig.skeleton.skeleton.as_str()),
-                    model.man.parts.parts.len(),
+                    model.man.parts().parts.len(),
                     model.man.segments[0].clip.anim.bones.len(),
                     model.man.segments.iter().map(|s| s.length).sum::<f32>(),
-                    model.man.parts.missing
+                    model.man.parts().missing
                 );
             }
 
@@ -329,7 +329,7 @@ fn legion(
             }
 
             wanted.extend(model.models());
-            different.insert(model.man.parts.parts.iter().map(|p| p.model.clone()).collect::<Vec<_>>().join("|"));
+            different.insert(model.man.parts().parts.iter().map(|p| p.model.clone()).collect::<Vec<_>>().join("|"));
             if model.mount.is_some() {
                 extent = 3.2;
             }
@@ -444,20 +444,21 @@ fn run(out: &Path, env_path: &str) -> Result<usize, String> {
         let mut rt = RenderTarget::new(&gpu.dev, W, H);
         let skin = skin_of(&vfs, case.clip);
         let mut instance = SkinnedInstance {
-            parts: case
-                .parts
-                .iter()
-                .map(|p| SkinnedPart {
-                    model: (*p).to_owned(),
-                    tint: [0.0; 4],
-                    dirt_offset: [0.0; 2],
-                    decal_diffuse: None,
-                    decal_normal: None,
-                    masks: [0, 1, 2, 3],
-                    bone: None,
-                    offset: SKINNED_NO_OFFSET,
-                })
-                .collect(),
+            parts: Arc::new(
+                case.parts
+                    .iter()
+                    .map(|p| SkinnedPart {
+                        model: (*p).to_owned(),
+                        tint: [0.0; 4],
+                        dirt_offset: [0.0; 2],
+                        decal_diffuse: None,
+                        decal_normal: None,
+                        masks: [0, 1, 2, 3],
+                        bone: None,
+                        offset: SKINNED_NO_OFFSET,
+                    })
+                    .collect(),
+            ),
             palette: Arc::new(palette(&skin)),
             bones: Arc::new(vec![]),
             casts_shadow: false,

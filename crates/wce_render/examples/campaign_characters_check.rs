@@ -62,7 +62,7 @@ fn main() {
                         c.id,
                         art,
                         afloat,
-                        f.figure.parts.parts.len(),
+                        f.figure.parts().parts.len(),
                         f.figure.segments.len(),
                         f.figure.set.skeleton
                     );

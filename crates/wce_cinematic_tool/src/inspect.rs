@@ -12,7 +12,7 @@ use wce_editor_core::inspector::Inspector;
 
 use crate::create::{Create, Making};
 use crate::items::{self, SceneItem, vfx_of_mut};
-use crate::pickers::picker;
+use crate::pickers::picker_of;
 use crate::scene_ui::{LANGUAGES, SceneUi, add_track, for_track, scene_doc};
 
 /// What the rows changed: the field last changed (a drag's edits merge by it), a picked value (an entry of its own), a drag ended.
@@ -96,11 +96,23 @@ pub fn inspect(e: &mut Editor, ins: &mut dyn Inspector, ui: &mut SceneUi, create
 
 /// A data field: its label in the Inspector's column, then a picker.
 fn pick_row(ui: &mut SceneUi, label: &str, id: &str, shown: &str, list: &[crate::pickers::Item], tip: &str) -> Option<String> {
+    pick_row_of(&mut ui.filters, label, id, shown, || list.into(), tip)
+}
+
+/// [`pick_row`] of a list put together only while it is open.
+fn pick_row_of<'a>(
+    filters: &mut crate::pickers::Filters,
+    label: &str,
+    id: &str,
+    shown: &str,
+    list: impl FnOnce() -> std::borrow::Cow<'a, [crate::pickers::Item]>,
+    tip: &str,
+) -> Option<String> {
     gui::row(label);
     if gui::is_item_hovered() {
         gui::set_tooltip(tip);
     }
-    let k = picker(&mut ui.filters, id, shown, list, -1.0);
+    let k = picker_of(filters, id, shown, list, -1.0);
     if gui::is_item_hovered() {
         gui::set_tooltip(tip);
     }
@@ -207,19 +219,18 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
         }
     }
     // The unit's own command group first, then everyone.
-    let mut characters: Vec<crate::pickers::Item> = group
-        .unwrap_or_default()
-        .into_iter()
-        .map(|(key, kind)| crate::pickers::Item { name: format!("{kind} of this unit"), key })
-        .collect();
-    characters.extend(ui.characters.iter().cloned());
+    let characters = || {
+        let own = group.unwrap_or_default().into_iter();
+        let own = own.map(|(key, kind)| crate::pickers::Item { name: format!("{kind} of this unit"), key });
+        own.chain(ui.characters.iter().cloned()).collect()
+    };
     let shown = crate::pickers::character_name(ui.catalog.as_deref(), &u.character);
-    if let Some(k) = pick_row(
-        ui,
+    if let Some(k) = pick_row_of(
+        &mut ui.filters,
         "Character",
         "character",
         &shown,
-        &characters,
+        characters,
         "One character alone in its place in a movie, on its mount; a battle has the unit",
     ) {
         u.character = k;
@@ -260,12 +271,12 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
             }
             r.picked = Some("path key".into());
         }
-        if let Some(slot) = pick_row(
-            ui,
+        if let Some(slot) = pick_row_of(
+            &mut ui.filters,
             "Animate",
             "animhere",
             "Play an animation here...",
-            &crate::pickers::slot_items(ui.slots.get(&*q.units[ix].slots_key()).map(|s| s.as_slice())),
+            || crate::pickers::slot_items(ui.slots.get(&*q.units[ix].slots_key()).map(|s| s.as_slice())).into(),
             "The whole unit plays it from the playhead, as long as the animation is (a section on its Animation row); in a battle only \
              a taunt plays",
         ) {

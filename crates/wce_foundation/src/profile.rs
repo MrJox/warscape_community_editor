@@ -13,7 +13,14 @@ pub struct Slot {
     pub ns: AtomicU64,
     pub calls: AtomicU64,
     pub worst: AtomicU64,
+
+    /// `ns` when the last frame ended, and the time of the slowest frame ([`end_frame`]).
+    frame_start: AtomicU64,
+    slowest: AtomicU64,
 }
+
+/// The slowest frame's time since the last [`reset`] (ns).
+static SLOWEST: AtomicU64 = AtomicU64::new(0);
 
 static SLOTS: LazyLock<Mutex<Vec<&'static Slot>>> = LazyLock::new(Default::default);
 
@@ -61,12 +68,40 @@ macro_rules! wce_prof {
     };
 }
 
+/// The end of a frame that took `ms`: when it is the slowest since the last [`reset`], what each slot took in it is kept
+/// ([`slowest_frame`]). A mean says nothing about a stutter; this names what the slow frame did.
+pub fn end_frame(ms: f64) {
+    let ns = (ms * 1e6) as u64;
+    let slowest = SLOWEST.fetch_max(ns, Ordering::Relaxed) < ns;
+    for slot in SLOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
+        let now = slot.ns.load(Ordering::Relaxed);
+        let before = slot.frame_start.swap(now, Ordering::Relaxed);
+        if slowest {
+            slot.slowest.store(now.saturating_sub(before), Ordering::Relaxed);
+        }
+    }
+}
+
+/// What the slots took in the slowest frame since the last [`reset`]: a line of names and ms, those of at least `min_ms`, the slowest
+/// first.
+pub fn slowest_frame(min_ms: f64) -> String {
+    let slots = SLOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let mut slots = slots.iter().map(|s| (s.slowest.load(Ordering::Relaxed) as f64 * 1e-6, s.name)).collect::<Vec<_>>();
+    slots.retain(|s| s.0 >= min_ms);
+    slots.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let parts = slots.iter().map(|(ms, name)| format!("{name} {ms:.2}")).collect::<Vec<_>>();
+    format!("  slowest frame {:.2} ms: {}\n", SLOWEST.load(Ordering::Relaxed) as f64 * 1e-6, parts.join(", "))
+}
+
 /// Zeroes every slot.
 pub fn reset() {
+    SLOWEST.store(0, Ordering::Relaxed);
     for slot in SLOTS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter() {
         slot.ns.store(0, Ordering::Relaxed);
         slot.calls.store(0, Ordering::Relaxed);
         slot.worst.store(0, Ordering::Relaxed);
+        slot.frame_start.store(0, Ordering::Relaxed);
+        slot.slowest.store(0, Ordering::Relaxed);
     }
 }
 

@@ -7,8 +7,8 @@
 //!
 //! The text is kept as bytes (see [`crate::text_encoding`]). Element and attribute names are read as UTF-8, lossily.
 
-use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, OnceLock};
 
 use crate::text_encoding::{OddUtf16, TextEncoding, decode_text, encode_text};
 
@@ -101,6 +101,10 @@ pub struct XmlDoc {
 
     /// (element, attribute index) -> raw value of an added attribute.
     appended_values: BTreeMap<(usize, usize), Vec<u8>>,
+
+    /// The elements of each name ([`Self::elements_named`]), made when first asked for and dropped when text is replaced (`replace_text`):
+    /// nothing else renames, adds or removes an element.
+    by_name: OnceLock<Arc<HashMap<String, Vec<usize>>>>,
 }
 
 /// Size from which [`XmlDoc::parse`] reads a text in pieces, side by side.
@@ -148,6 +152,25 @@ impl XmlDoc {
 
     pub fn elements(&self) -> &[XmlElement] {
         &self.elems
+    }
+
+    /// The elements of a name, in the document's order. From an index kept until the text changes: tools ask for a kind's elements every
+    /// frame, and a walk over a city's 130,000 elements took over a millisecond each time.
+    pub fn elements_named(&self, name: &str) -> &[usize] {
+        let index = self.by_name.get_or_init(|| {
+            let mut index = HashMap::<String, Vec<usize>>::new();
+            for (i, el) in self.elems.iter().enumerate() {
+                match index.get_mut(&el.name) {
+                    Some(of) => of.push(i),
+                    None => {
+                        index.insert(el.name.clone(), vec![i]);
+                    }
+                }
+            }
+
+            Arc::new(index)
+        });
+        index.get(name).map_or(&[], Vec::as_slice)
     }
 
     pub fn roots(&self) -> &[usize] {

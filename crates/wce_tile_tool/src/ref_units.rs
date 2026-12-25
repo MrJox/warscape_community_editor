@@ -871,7 +871,7 @@ impl RefUnits {
 
                         // Its cloth's bones, or at rest: every cloth bone where the file has it.
                         (Some((_, faction_colours)), None) if w.rest_part.is_some() => Payload::SkinnedInstance(SkinnedInstance {
-                            parts: w.rest_part.clone().into_iter().collect(),
+                            parts: Arc::new(w.rest_part.clone().into_iter().collect()),
                             palette: rest.clone(),
                             bones: rest.clone(),
                             casts_shadow: true,
@@ -892,7 +892,7 @@ impl RefUnits {
                             };
                             let palette = w.palette.clone().unwrap_or_else(|| rest.clone());
                             Payload::SkinnedInstance(SkinnedInstance {
-                                parts: vec![part],
+                                parts: Arc::new(vec![part]),
                                 palette,
                                 bones: rest.clone(),
                                 casts_shadow: true,

@@ -219,6 +219,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [campaign_tilemap_rome2.md](plans/campaign_tilemap_rome2.md) (35 KB): Rome 2's campaign tilemap rendering: plan
 - [cinematic.md](plans/cinematic.md) (52 KB): Cinematic: scenes, movies and historical battles
 - [crate_split.md](plans/crate_split.md) (8 KB): Splitting the big tile crates
+- [editor_frame_rates.md](plans/editor_frame_rates.md) (2 KB): Every editor at 144 fps
 - [editor_todo.md](plans/editor_todo.md) (6 KB): Editor: to do later
 - [ground_coverage.md](plans/ground_coverage.md) (5 KB): Experimental: automatic ground coverage (shelved)
 - [kit_walls.md](plans/kit_walls.md) (11 KB): Tile editor: walls of kit pieces

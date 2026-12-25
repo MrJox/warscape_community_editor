@@ -17,6 +17,9 @@ use wce_tile_editor::tile_document::context::{CHUNK, ChunkChange, ChunkKey, Fram
 
 use crate::maps::{GAME_FAR_PLANE, MINIMAP_KEY, MINIMAP_SIDE, minimap_pixels};
 
+/// The most models of a chunk put on the scene in a frame; the rest of it follow in the next ones (a forest's 36 000 at once was 27 ms).
+const APPLY_MODELS: usize = 6000;
+
 /// How long a frame spends putting finished chunks on the scene (one at least; the rest wait for the next frames).
 const APPLY_BUDGET: std::time::Duration = std::time::Duration::from_millis(3);
 
@@ -83,6 +86,14 @@ fn add_range(scene: &mut RenderScene, layer: LayerId, doc: DocumentId, entities:
     first..scene.next_id()
 }
 
+/// A large chunk's entities to put on now (all that is not a model, and the first of the models), and its other models, the last ones first.
+fn in_parts(entities: Vec<(Float4x4, Payload)>) -> (Vec<(Float4x4, Payload)>, Vec<(Float4x4, Payload)>) {
+    let (mut models, mut now): (Vec<_>, Vec<_>) = entities.into_iter().partition(|(_, p)| matches!(p, Payload::MeshInstance(_)));
+    models.reverse();
+    now.extend(models.drain(models.len().saturating_sub(APPLY_MODELS)..).rev());
+    (now, models)
+}
+
 /// Whether a tile's models at a scene point (x, z) are hidden ([`MapView::set_hidden_models`]).
 pub type HiddenAt = Arc<dyn Fn(f32, f32) -> bool + Send + Sync>;
 
@@ -107,6 +118,15 @@ static APPLY_COMING: std::sync::OnceLock<&'static wce_foundation::profile::Slot>
 /// a fast move from far away queues hundreds of chunks, and at 3 s the held ones went before their replacements came (the holes again).
 const GONE_HOLD: std::time::Duration = std::time::Duration::from_secs(15);
 
+type Ranges = Vec<std::ops::Range<EntityId>>;
+
+/// The models of a chunk not on the scene yet (the last ones first), and what the chunk replaces, which goes with the last of them.
+struct ChunkRest {
+    key: ChunkKey,
+    models: Vec<(Float4x4, Payload)>,
+    replaces: Ranges,
+}
+
 #[derive(Default)]
 pub struct MapView {
     /// The streamer, the scene layer of the view and the document it belongs to.
@@ -118,9 +138,12 @@ pub struct MapView {
     /// goes at the horizon.
     far_view: i32,
 
-    /// Each chunk's entities on the layer (added in a row: a range of ids) and its side (chunks), and the sea's (with the focus it is
-    /// around).
-    chunks: HashMap<ChunkKey, (std::ops::Range<EntityId>, i32)>,
+    /// Each chunk's entities on the layer (added in a row: a range of ids each time some of it was put on) and its side (chunks), and the
+    /// sea's (with the focus it is around).
+    chunks: HashMap<ChunkKey, (Ranges, i32)>,
+
+    /// What is still to be put on of the chunks on the scene (`APPLY_MODELS`).
+    rest: Vec<ChunkRest>,
 
     /// The streamer's chunks waiting for the renderer to have their terrains' GPU side and for their neighbours (with their sides and since
     /// when: `apply`), and the ones to take off: their square (key, side), entities and since when (`apply` keeps one until what
@@ -131,7 +154,7 @@ pub struct MapView {
     /// The waiting chunks whose terrains the renderer has ready (asked once: held for their neighbours, a fast move's hundreds were asked
     /// every frame, 2 ms of it).
     terrains_ok: std::collections::HashSet<ChunkKey>,
-    gone: Vec<(ChunkKey, i32, std::ops::Range<EntityId>, std::time::Instant)>,
+    gone: Vec<(ChunkKey, i32, Ranges, std::time::Instant)>,
 
     /// Where the tiles' models are not drawn, and which test that is (`set_hidden_models`).
     hidden: Option<(usize, HiddenAt)>,
@@ -226,6 +249,7 @@ impl MapView {
 
         self.chunks.clear();
         self.waiting.clear();
+        self.rest.clear();
         self.terrains_ok.clear();
         self.gone.clear();
 
@@ -406,6 +430,12 @@ impl MapView {
             .collect::<std::collections::HashSet<_>>();
         self.waiting.retain(|(w, _, _, _)| !touched.contains(w));
         self.terrains_ok.retain(|w| !touched.contains(w));
+        // A chunk removed or replaced before all of it was on: what it was to replace goes with it.
+        for rest in self.rest.extract_if(.., |r| touched.contains(&r.key)) {
+            if let Some((ranges, _)) = self.chunks.get_mut(&rest.key) {
+                ranges.extend(rest.replaces);
+            }
+        }
 
         // The batch's own last word per chunk, in its order.
         let mut set: Vec<(ChunkKey, i32, std::time::Instant, Vec<(Float4x4, Payload)>)> = vec![];
@@ -458,6 +488,9 @@ impl MapView {
         for (k, side, _, _) in &self.waiting {
             note(&mut coming, *k, *side);
         }
+        for r in &self.rest {
+            note(&mut coming, r.key, self.chunks.get(&r.key).map_or(1, |c| c.1));
+        }
 
         // Whether anything still coming lies over the chunks [x0, x1) x [y0, y1) but `own`.
         let any_coming = |coming: &std::collections::HashSet<ChunkKey>, squares: &[(ChunkKey, i32)], r: [i32; 4], own: ChunkKey| {
@@ -471,7 +504,8 @@ impl MapView {
         let mut gone: Vec<std::ops::Range<EntityId>> = vec![];
         let mut ready = vec![];
         let mut kept = Vec::with_capacity(self.waiting.len());
-        let mut spent = false;
+        // The rest of the last chunk first, with nothing else beside it.
+        let mut spent = budget.is_some() && !self.rest.is_empty();
         let mut waiting = std::mem::take(&mut self.waiting);
         waiting.sort_by_key(|(k, _, _, _)| (k.1, k.0));
         for (key, side, since, entities) in waiting {
@@ -493,13 +527,26 @@ impl MapView {
                 coming.remove(&key);
                 coming_squares.retain(|(k, _)| *k != key);
                 // What it replaces: off now when as large (or smaller: it covers it), else held as a removed piece.
+                let mut replaces = vec![];
                 match self.chunks.remove(&key) {
-                    Some((range, was)) if was > side => self.gone.push((key, was, range, std::time::Instant::now())),
-                    Some((range, _)) => gone.push(range),
+                    Some((ranges, was)) if was > side => self.gone.push((key, was, ranges, std::time::Instant::now())),
+                    Some((ranges, _)) => replaces = ranges,
                     None => {}
                 }
-                ready.push((key, side, entities));
-                spent = budget.is_some_and(|b| t0.elapsed() > b);
+
+                // A large one in parts: what is not a model with the first of them.
+                let (now, models) = match budget {
+                    Some(_) if entities.len() > APPLY_MODELS => in_parts(entities),
+                    _ => (entities, vec![]),
+                };
+                spent = budget.is_some_and(|b| t0.elapsed() > b) || !models.is_empty();
+                if models.is_empty() {
+                    gone.extend(replaces);
+                } else {
+                    self.rest.push(ChunkRest { key, models, replaces });
+                }
+
+                ready.push((key, side, now));
             } else {
                 kept.push((key, side, since, entities));
             }
@@ -512,17 +559,33 @@ impl MapView {
         let mut held = vec![];
         // (Its own key counts: a new version of it still coming is what replaces it.)
         let none = (i32::MIN, i32::MIN);
-        for (k, side, range, since) in std::mem::take(&mut self.gone) {
+        for (k, side, ranges, since) in std::mem::take(&mut self.gone) {
             let reach = [k.0, k.1, k.0 + side + band, k.1 + side + band];
             if since.elapsed() < GONE_HOLD && any_coming(&coming, &coming_squares, reach, none) {
-                held.push((k, side, range, since));
+                held.push((k, side, ranges, since));
             } else {
-                gone.push(range);
+                gone.extend(ranges);
             }
         }
 
         self.gone = held;
-        if gone.is_empty() && ready.is_empty() {
+
+        // The next part of a chunk being put on (without a budget, all that is left of every one).
+        let mut parts = vec![];
+        for rest in &mut self.rest {
+            if budget.is_some() && (!parts.is_empty() || !ready.is_empty()) {
+                break;
+            }
+
+            let from = if budget.is_some() { rest.models.len().saturating_sub(APPLY_MODELS) } else { 0 };
+            parts.push((rest.key, rest.models.drain(from..).rev().collect::<Vec<_>>()));
+            if rest.models.is_empty() {
+                gone.append(&mut rest.replaces);
+            }
+        }
+
+        self.rest.retain(|r| !r.models.is_empty());
+        if gone.is_empty() && ready.is_empty() && parts.is_empty() {
             return false;
         }
 
@@ -534,7 +597,15 @@ impl MapView {
         for (key, side, entities) in ready {
             let ids = add_range(scene, self.layer, self.doc, entities);
             hide_models(scene, ids.clone(), self.hidden.as_ref().map(|h| &h.1));
-            self.chunks.insert(key, (ids, side));
+            self.chunks.insert(key, (vec![ids], side));
+        }
+
+        for (key, models) in parts {
+            let ids = add_range(scene, self.layer, self.doc, models);
+            hide_models(scene, ids.clone(), self.hidden.as_ref().map(|h| &h.1));
+            if let Some((ranges, _)) = self.chunks.get_mut(&key) {
+                ranges.push(ids);
+            }
         }
 
         true
@@ -559,7 +630,7 @@ impl MapView {
             return;
         }
         self.hidden = key.zip(hidden());
-        let ranges: Vec<_> = self.chunks.values().map(|(r, _)| r.clone()).chain(self.gone.iter().map(|g| g.2.clone())).collect();
+        let ranges: Vec<_> = self.chunks.values().map(|(r, _)| r).chain(self.gone.iter().map(|g| &g.2)).flatten().cloned().collect();
         let mut changed = false;
         for r in ranges {
             changed |= hide_models(&mut e.scene, r, self.hidden.as_ref().map(|h| &h.1));
@@ -596,6 +667,7 @@ impl MapView {
         self.snow_key = None;
         self.chunks.clear();
         self.waiting.clear();
+        self.rest.clear();
         self.terrains_ok.clear();
         self.gone.clear();
         self.sea = None;

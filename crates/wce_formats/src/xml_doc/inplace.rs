@@ -54,6 +54,12 @@ impl XmlDoc {
         let end_pos = pos + remove_len;
         let n = self.elems.len();
         let a = self.elems.partition_point(|el| el.start_off < pos);
+
+        // From inside a start tag on (its name, an attribute): not whole elements.
+        if a.checked_sub(1).is_some_and(|c| pos < self.elems[c].start_end) {
+            return Ok(false);
+        }
+
         let mut b = a;
         while b < n && self.elems[b].start_off < end_pos {
             if self.elems[b].end_off > end_pos {
@@ -229,6 +235,8 @@ impl XmlDoc {
         if self.has_pending_edits() {
             return Err(XmlError::Edit("xml: splice with pending attribute edits".to_owned()));
         }
+
+        self.by_name.take();
 
         // A fragment that can't be read is no patch: the whole text is read again, which gives the error if there is one.
         let patched = match self.patch_start_tag(pos, remove_len, insert) {

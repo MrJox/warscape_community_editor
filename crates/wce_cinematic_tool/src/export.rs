@@ -377,6 +377,7 @@ impl MovieJob {
                 e.viewport.controller().set_camera(&camera_of(c, units));
             }
             ground.follow(e);
+            preview.ground_tiles = ground.tiles_loaded();
             let heights = ground.heights();
             preview.update(e, self.doc, &self.project, &frame, heights.as_ref().map(|h| h as &dyn Fn(f32, f32) -> f32));
             if preview.busy() {

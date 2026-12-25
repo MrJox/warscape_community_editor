@@ -78,8 +78,11 @@ pub struct UiTool {
     gesture: u64,
     xml: XmlPane,
     missing: HashSet<String>,
+    /// The pictures read this frame, and since when (a session stops after `LOAD_BUDGET`; the rest come in the next frames).
     loads: u32,
+    loads_since: Option<std::time::Instant>,
     draw_opts: DrawOptions,
+    laid: Option<Laid>,
     fonts: FontLibrary,
     skin: String,
     skins: Option<Vec<Skin>>,
@@ -120,6 +123,17 @@ pub struct UiTool {
     files: FilesPanel,
 }
 
+/// A layout's draw list, its components, which of them show and their rectangles, for a version of it shown with these options.
+#[derive(Clone)]
+struct Laid {
+    of: (DocumentId, u64),
+    opts: DrawOptions,
+    items: Rc<Vec<DrawItem>>,
+    entries: Rc<Vec<Entry>>,
+    shown: Rc<Vec<bool>>,
+    rects: Rc<Vec<wce_ui_model::layout::Rect>>,
+}
+
 /// Reference layers: drawn behind the layout (parents) and over it (children).
 #[derive(Default)]
 struct Layers {
@@ -144,6 +158,9 @@ struct AnimPlay {
 /// Screen sizes to preview the layout at.
 /// The File > Export > XML entry's key for its last destination (`Editor::export_dir`).
 const UI_XML_KEY: &str = "ui_xml";
+
+/// How long a frame goes on reading pictures (one at least).
+const LOAD_BUDGET: std::time::Duration = std::time::Duration::from_millis(2);
 
 const SCREEN_SIZES: [(i32, i32); 7] = [(1024, 768), (1280, 720), (1366, 768), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)];
 
@@ -218,6 +235,13 @@ impl UiTool {
             return;
         }
 
+        if self.loads == 0 {
+            self.loads_since = Some(std::time::Instant::now());
+        } else if !e.scripted_input() && self.loads_since.is_some_and(|t| t.elapsed() > LOAD_BUDGET) {
+            return;
+        }
+
+        wce_foundation::wce_prof!("ui.load_picture");
         self.loads += 1;
         let skin = (!self.skin.is_empty()).then_some(self.skin.clone());
         // the loose folder is read from disk each time, so a picture saved a moment ago shows
@@ -632,6 +656,7 @@ Only the preview: the file is not changed.");
     /// The panel that lists related layouts and lets each be switched off.
     /// The UI Files panel; a double-click opens the file in this tool (replacing the open layout, asking first when it has changes).
     fn files_panel(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.files");
         let open_doc = active_doc(e).and_then(|id| ui_doc_ref(e, id)).map(|d| d.source.vfs_path.clone());
         let mut files = std::mem::take(&mut self.files);
         let picked = files.draw(e, open_doc.as_deref().filter(|p| !p.is_empty()));
@@ -645,6 +670,7 @@ Only the preview: the file is not changed.");
     }
 
     fn related_panel(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.related");
         gui::set_next_window_size(v2(420.0, 260.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Related", None, 0) {
             gui::end();
@@ -746,7 +772,29 @@ linked by the component name '{}'",
         self.view = Some(View { zoom, ox: -(size.x / zoom - w) / 2.0, oy: -(size.y / zoom - h) / 2.0 });
     }
 
+    /// The open layout as the canvas draws it, kept until it is edited or shown another way.
+    fn laid_out(&mut self, e: &Editor, id: DocumentId) -> Laid {
+        let d = ui_doc_ref(e, id).unwrap();
+        if let Some(l) = self.laid.as_ref().filter(|l| l.of == (id, d.version()) && l.opts == self.draw_opts) {
+            return l.clone();
+        }
+
+        wce_foundation::wce_prof!("ui.lay_out");
+        let entries = d.entries();
+        let laid = Laid {
+            of: (id, d.version()),
+            opts: self.draw_opts.clone(),
+            items: Rc::new(d.model().draw_list_with(&self.draw_opts)),
+            shown: Rc::new(d.model().shown(&entries, &self.draw_opts)),
+            rects: Rc::new(d.model().geometry(&entries, &self.draw_opts)),
+            entries,
+        };
+        self.laid = Some(laid.clone());
+        laid
+    }
+
     fn canvas(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.canvas");
         self.loads = 0;
         gui::set_next_window_size(v2(960.0, 680.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Canvas", None, gui::WINDOW_NO_SCROLLBAR | gui::WINDOW_NO_SCROLL_WITH_MOUSE) {
@@ -840,13 +888,7 @@ linked by the component name '{}'",
 
         self.update_pose(e, id);
         let layers = self.related_layers(e, id);
-        let (items, entries, shown, rects) = {
-            let d = ui_doc_ref(e, id).unwrap();
-            let entries = d.entries();
-            let shown = d.model().shown(&entries, &self.draw_opts);
-            let rects = d.model().geometry(&entries, &self.draw_opts);
-            (std::rc::Rc::new(d.model().draw_list_with(&self.draw_opts)), entries, shown, rects)
-        };
+        let Laid { items, entries, shown, rects, .. } = self.laid_out(e, id);
 
         let dl = gui::window_draw_list();
         let (cmin, cmax) = (p0, v2(p0.x + size.x, p0.y + size.y));
@@ -1239,6 +1281,7 @@ linked by the component name '{}'",
     // ---- XML pane
 
     fn xml_pane(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.xml");
         gui::set_next_window_size(v2(760.0, 300.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI XML", None, 0) {
             gui::end();
@@ -1367,6 +1410,7 @@ linked by the component name '{}'",
     // ---- fields
 
     fn fields_panel(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.fields");
         gui::set_next_window_size(v2(420.0, 420.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Fields", None, 0) {
             gui::end();
@@ -1851,6 +1895,7 @@ linked by the component name '{}'",
     }
 
     fn layers_panel(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("ui.layers");
         gui::set_next_window_size(v2(300.0, 480.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Layers", None, 0) {
             gui::end();
@@ -2253,7 +2298,9 @@ fn layer_row(rename: &mut Option<(usize, String, u8)>, f: &mut LayerFrame, ents:
             f.rename_start = Some(i);
         }
 
-        if gui::begin_popup_context_item("##layer_menu") {
+        // Out of sight, only its place in the tree counts.
+        let seen = gui::is_item_visible();
+        if seen && gui::begin_popup_context_item("##layer_menu") {
             if gui::menu_item("Add child", None, false, true) {
                 f.menu = Some((i, "add"));
             }
@@ -2273,13 +2320,13 @@ fn layer_row(rename: &mut Option<(usize, String, u8)>, f: &mut LayerFrame, ents:
             gui::end_popup();
         }
 
-        if i != 0 && gui::begin_drag_drop_source() {
+        if i != 0 && (seen || gui::is_item_active()) && gui::begin_drag_drop_source() {
             gui::set_drag_drop_payload("UILAYER", &[i as i32]);
             gui::text(&en.name);
             gui::end_drag_drop_source();
         }
 
-        if gui::begin_drag_drop_target() {
+        if seen && gui::begin_drag_drop_target() {
             if let Some((data, delivered)) = gui::accept_drag_drop_payload("UILAYER") {
                 let (mn, mx) = gui::item_rect();
                 let h = mx.y - mn.y;

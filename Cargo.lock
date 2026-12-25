@@ -1944,6 +1944,7 @@ version = "0.1.8"
 dependencies = [
  "dear-imgui-sys",
  "dear-imnodes-sys",
+ "rayon",
  "rpfm_lib",
  "serde",
  "wce_audio",

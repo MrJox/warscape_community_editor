@@ -1654,6 +1654,38 @@ impl Tile {
         }
     }
 
+    /// The marker types left to make again for where the camera is now: about a sixth of the markers a frame, each type in turn (all at
+    /// once was a stutter every 20 m of a pan).
+    fn follow_lod_eye(&mut self, scene: &mut RenderScene) {
+        const FRAMES: usize = 6;
+        let types = self.lod_wanted.len();
+        if types == 0 {
+            return;
+        }
+
+        let mut left = self.markers.x.len() / FRAMES + 1;
+        for _ in 0..types {
+            let t = self.lod_next % types;
+            self.lod_next = t + 1;
+            if !std::mem::take(&mut self.lod_wanted[t]) {
+                continue;
+            }
+
+            self.rebuild_batch(scene, t);
+            let begin = &self.markers.group_begin;
+            let size = begin.get(t + 1).map_or(0, |&end| (end - begin[t]) as usize);
+            if size >= left {
+                break;
+            }
+
+            left -= size;
+        }
+
+        if !self.lod_wanted.contains(&true) {
+            self.lod_wanted.clear();
+        }
+    }
+
     fn rebuild_batch(&mut self, scene: &mut RenderScene, type_: usize) {
         wce_prof!("tile.rebuild_batch");
         if type_ >= self.batch_entity.len() || self.batch_entity[type_] == 0 {
@@ -2214,11 +2246,14 @@ impl Tile {
             wce_prof!("tile.view.follow_vegetation_inputs");
             self.follow_vegetation_inputs();
         }
+        let generating = self.trees.job.is_some();
         {
             wce_prof!("tile.view.update_list_trees");
             self.update_list_trees(scene, layer, false);
         }
-        {
+
+        // Not in the frame that starts the trees' generation: each copies the tile's maps for its thread.
+        if self.trees.job.is_none() || generating {
             wce_prof!("tile.view.update_grass");
             self.update_grass(scene, layer, false);
         }
@@ -2254,8 +2289,12 @@ impl Tile {
 
             // The markers pop at their draw distance by about that much.
             let hysteresis = 20.0f32.max(0.05 * self.display.veg_distance.min(self.display.decal_distance));
-            if self.lod_eye.x > 1e29 || dot(d, d) > hysteresis * hysteresis {
+            if self.lod_eye.x > 1e29 {
                 all = true;
+            } else if dot(d, d) > hysteresis * hysteresis {
+                self.lod_eye = eye;
+                self.lod_wanted.clear();
+                self.lod_wanted.resize(self.batch_entity.len(), true);
             }
         }
 
@@ -2293,7 +2332,10 @@ impl Tile {
 
             self.markers_dirty = false;
             self.dirty_type.fill(0);
+            self.lod_wanted.clear();
         }
+
+        self.follow_lod_eye(scene);
 
         for t in 0..self.dirty_type.len() {
             if self.dirty_type[t] != 0 {
@@ -2475,7 +2517,8 @@ impl Tile {
             let wanted = selected.iter().map(|&e| self.source(item_of(e))).collect::<HashSet<_>>();
             self.meshed = scene
                 .entities()
-                .iter()
+                .par_iter()
+                .with_min_len(4096)
                 .filter(|en| matches!(en.payload, Payload::MeshInstance(_)) && wanted.contains(&en.source))
                 .map(|en| en.source.item)
                 .collect();

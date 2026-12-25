@@ -185,6 +185,42 @@ Screenshots of the sea (both maps, two views each, fixed clock) differ from the 
 
 Left: shadows and terrain passes as before.
 
+## Every editor at 144 fps (2026-12-26)
+
+Plan and steps: [plans/editor_frame_rates.md](plans/editor_frame_rates.md). Release builds at 2560 x 1360 without vsync on the RTX 4070 Ti
+SUPER and Ryzen 7 7800X3D; the mean's frames per second, then the 99th percentile in milliseconds (144 fps is 6.94 ms).
+
+| | before | after |
+|---|---|---|
+| Weather, VFX, Audio, Unit | 325 to 3700 fps | about the same |
+| UI (`diplomacy_hud`) | 202 fps, 8.4 | 2170 to 2440 fps, 0.7 |
+| Prefab | not measured alike | 488 fps, 2.4 |
+| Terrain: a battle map / a campaign map, still | 258 / 235 fps | 389 / 331 fps |
+| Tile: Osgiliath minor, whole / close | 82 / 74 fps, 16.9 / 18.8 | 279 / 234 fps, 4.6 / 6.2 |
+| Tile: eastern city medium, whole / close | 55 / 50 fps, 22.1 / 26.8 | 254 / 201 fps, 5.0 / 7.1 |
+| Tile: Rome medium, whole / close | 60 / 54 fps, 20.5 / 27.8 | 237 / 230 fps, 4.8 / 8.1 |
+| Cinematic: 20 cohorts (3 240 men) from afar, still / playing | 15 / 18 fps | 219 / 193 fps, 5.5 / 9.1 |
+| the same with the camera among them, still / playing | not measured | 95 / 83 to 91 fps |
+
+Still over 6.94 ms: the camera among 3 240 men (72 M triangles of shadows, all of which fall in view), a brush stroke (108 to 121 fps) and
+its end (one frame of 45 to 55 ms), single frames while a building is dragged over grass (p99 8 to 13 ms) and while a map pans over new
+ground (p99 9 to 15 ms).
+
+What changed:
+
+* The sea and the campaign's overlays, the decals and the ropes no longer walk every entity of the scene each frame: the scene keeps an
+  index of its entities by kind (`KindIndex`) and a revision of its content (`content_revision`), and what is made from them is kept.
+* `XmlDoc::elements_named` reads an index made at first use and dropped when the text changes.
+* Soldiers (`renderer/skinned.rs`): poses, palettes and instances are made on the compute pool, and not at all while nothing moved
+  (`RenderScene::pose_revision`). A figure's parts are kept by the bones its weapons use (`Figure::parts`).
+* Soldiers are culled by crowds of up to 96. A shadow cascade draws only the crowds whose shadows can fall on the slice of the view it
+  serves (`draw_set::ShadowReach`): the slice drawn out towards the sun, a shadow ending under the lowest ground the slice shows. The
+  cascade's light box holds far more, and nothing reads the cascade there. The images are the same.
+* Pickers build their lists only while they are open; the UI tool keeps a layout's draw list until the layout changes.
+* `vsync off` presents with tearing where the system can: a flip-model window was paced by the compositor, so it measured the monitor.
+
+`scripts/perf/run.sh cinematic` is the army; `--window <WxH>` sets the window's size, and `perf full` names the slowest frame's scopes.
+
 ## Export pass (2026-10-28)
 
 Target set by the user: Save as exported tile / Launch in game (stages A, B and C, `attila::workflow::save_exported`) drastically faster,

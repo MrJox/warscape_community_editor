@@ -143,7 +143,7 @@ impl Renderer {
         let snapped = [(cam.eye.x / cell).round() as i32, (cam.eye.z / cell).round() as i32];
         let o = self.camera.origin;
         let key = (
-            scene.revision(),
+            scene.content_revision(),
             scene.structure_revision(),
             snapped,
             [light_dir.x.to_bits(), light_dir.y.to_bits(), light_dir.z.to_bits()],

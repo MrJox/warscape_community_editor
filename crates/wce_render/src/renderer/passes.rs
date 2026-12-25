@@ -8,9 +8,13 @@ use super::*;
 
 /// How far the environment cube's scene reaches (scene units).
 const ENV_CUBE_RANGE: f32 = 2000.0;
-use crate::draw_set::{Frustum, View as DrawView, Visible};
+use super::draws::CameraCull;
+use crate::draw_set::{Frustum, ShadowReach, View as DrawView, Visible};
 use crate::model_cache::{GpuMesh, MeshKind, TEX_SLOTS};
 use crate::shader_lib::{bind_sampler, bind_srv};
+
+/// How far under the lowest ground in view something may still be seen (a moat's or a cellar's floor), metres.
+const HOLES_DEPTH: f32 = 8.0;
 
 /// Battle rows of the split table (dll+0x1c88aa0; `s_split_distances`), indexed by `SPLIT_DISTANCES_QUALITY` (`attila_cascades`' row;
 /// the fourth, SDQ_EXTREME, no level picks).
@@ -110,24 +114,28 @@ impl Renderer {
         }
 
         let (terrain_draws, draws) = (std::mem::take(&mut self.draw_lists.terrain_draws), std::mem::take(&mut self.draw_lists.draws));
-        let (mut vis_terrain, mut vis) = (std::mem::take(&mut self.draw_lists.vis_terrain), std::mem::take(&mut self.draw_lists.vis));
-        terrain_draws.cull(&view, &mut vis_terrain);
-
-        // gfx_alpha_blend: the near leaves are the order-independent transparency's (`pass_oit`).
-        let mut vis_oit = Visible::default();
-        match self.oit_range() {
-            Some(range) => draws.cull_split(&view, &mut vis, Some((&mut vis_oit, range))),
-            None => draws.cull(&view, &mut vis),
-        }
-
-        self.draw_lists.vis_oit = vis_oit;
+        let mut vis_terrain = std::mem::take(&mut self.draw_lists.vis_terrain);
 
         // The ground is drawn by the terrain pass (game shaders), not as flat rigid patches.
         if self.terrain.active && !self.env.active {
             vis_terrain = Visible::default();
+        } else {
+            terrain_draws.cull(&view, &mut vis_terrain);
         }
 
-        let firsts = self.upload_instances([&terrain_draws, &draws], [&vis_terrain, &vis]);
+        // gfx_alpha_blend: the near leaves are the order-independent transparency's (`pass_oit`).
+        let near = self.oit_range();
+        let made = if self.env.active { None } else { self.draw_lists.camera_cull.take() };
+        let made = made.filter(|c| c.view == view && c.near == near).unwrap_or_else(|| CameraCull::new(&draws, view, near));
+        let vis = made.vis;
+        self.draw_lists.vis_oit = made.vis_oit;
+
+        // Written with the shadow cascades' when it was culled with them.
+        let written = made.uploaded.filter(|u| u.0 == self.draw_lists.ring.generation && vis_terrain.instances() == 0);
+        let firsts = match written {
+            Some((_, first)) => [first; 2],
+            None => self.upload_instances([&terrain_draws, &draws], [&vis_terrain, &vis]),
+        };
 
         // The terrain-blend meshes belong to the terrain pass when it draws the ground (below); without it they are ordinary meshes.
         let blend_in_terrain = self.terrain.active && !self.env.active;
@@ -760,6 +768,8 @@ impl Renderer {
     /// - s0 = start, s_i = start + scale * (cumulative row)_i; cascade i covers [s_i - 0.1 (s_i - s_(i-1)), s_(i+1)] (shadow_split_blend_fraction
     ///   0.1); g_fFadeRange = (0.1, (s4 - (far - 0.2 (s4 - s3))) / (0.2 (s4 - s3)) * 0.2) (final_shadow_split_blend_fraction 0.2).
     pub(crate) fn pass_shadows(&mut self, scene: &RenderScene, cam: &Camera, aspect: f32, light_dir: Float3, _time_s: f32) {
+        self.draw_lists.camera_cull = None;
+
         // The main camera's (the material pass's surface culls with the same: `terrain_view_jobs`).
         let main_cull = self.camera.view_proj;
         let setup = wce_foundation::profile::Scope::new(SHADOW_SETUP.get_or_init(|| wce_foundation::profile::slot("shadow.setup")));
@@ -874,6 +884,10 @@ impl Renderer {
         let mut light_rel = [Float4x4::IDENTITY; 4];
         let mut light_vp = [Float4x4::IDENTITY; 4];
         let mut texel_c = [0.0f32; 4];
+        // What casts on the slice each cascade shows, and how far around a point its filter reads (far more than it does). Rome 2's shader
+        // may choose its cascades another way: none.
+        let mut reaches: [Option<(ShadowReach, f32)>; 4] = Default::default();
+        let mut slices = [(0.0f32, 0.0f32); 4];
         for c in 0..4 {
             // The frustum slice's corners (fn 0x11698df0), fitted as the game does (shadow_fit.rs).
             let pts: [Float3; 8] = std::array::from_fn(|k| {
@@ -922,6 +936,17 @@ impl Renderer {
             light_rel[c] = fit.view_proj;
             light_vp[c] = fit.view_proj * translation(-o);
             texel_c[c] = fit.width / tile;
+
+            // The first from the camera itself (a pixel before the range measured takes it), the last a little past its end.
+            let (from, to) = (if c == 0 { cam.znear } else { slice_near[c] }, splits[c + 1] * if c + 1 == count { 1.05 } else { 1.0 });
+            slices[c] = (from, to);
+            let eye = cam.eye - o;
+            let slice = std::array::from_fn(|k| {
+                let d = if k & 4 != 0 { to } else { from };
+                let (hx, hy) = cam.half_extents(d, aspect);
+                inv_view.transform_point(Float3::new(if k & 1 != 0 { hx } else { -hx }, if k & 2 != 0 { hy } else { -hy }, d)) - eye
+            });
+            reaches[c] = Some((ShadowReach::new(&slice, light_dir, cam.eye), texel_c[c] * 16.0));
 
             // World -> atlas uv (y down) + depth: the lighting shader's lookup.
             // The cascade's square light view squeezed into its rectangle (`calculate_split_matrix`: the viewport over the map).
@@ -996,6 +1021,14 @@ impl Renderer {
             } else {
                 None
             };
+            // The units' shadows end at the lowest ground a slice shows, and what stands in holes under it.
+            if terrain_material && !scene.campaign && terrain_draws.items() == 0 {
+                let floors = self.lowest_ground(&main_cull, cam, slices);
+                for ((reach, _), floor) in reaches.iter_mut().zip(floors).filter_map(|(r, f)| Some((r.as_mut()?, f))) {
+                    *reach = std::mem::take(reach).above(floor.map(|y| y - HOLES_DEPTH / u));
+                }
+            }
+
             // Every cascade's view, and the models in each culled at once on the pool (one after another, four small culls left most of
             // it idle); the terrain's own draw set only without the material terrain, which casts with its own shaders
             // (`draw_terrain_shadow`), its cull thrown away.
@@ -1023,13 +1056,29 @@ impl Renderer {
                 })
                 .collect();
             // Beside the terrain's plans (`TerrainPlanner::run`): both on the pool, each leaving it partly idle alone.
-            let (planned, mut culled): (Vec<super::terrain::PreparedView>, Vec<Visible>) = {
+            // The camera's own cull too, for the G-buffer pass after this one (on a campaign map its vegetation goes by the camera that
+            // is set after this pass, so not there).
+            // The sea's textures of this frame as well: nothing of theirs waits for a pass.
+            let mut sea = self.sea_texels();
+            let camera_view = (!self.camera.campaign).then(|| (self.camera_view(1.0), self.oit_range()));
+            let ((planned, camera_cull), mut culled): ((Vec<super::terrain::PreparedView>, Option<CameraCull>), Vec<Visible>) = {
                 use rayon::prelude::*;
                 wce_prof!("shadow.join");
                 let draws = &draws;
                 let planner = self.terrain_planner();
                 rayon::join(
-                    || view_jobs.as_ref().map(|j| planner.run(j)).unwrap_or_default(),
+                    || {
+                        let (_, made) = rayon::join(
+                            || sea.iter_mut().for_each(super::ocean::SeaTexels::fill),
+                            || {
+                                rayon::join(
+                                    || view_jobs.as_ref().map(|j| planner.run(j)).unwrap_or_default(),
+                                    || camera_view.map(|(view, near)| CameraCull::new(draws, view, near)),
+                                )
+                            },
+                        );
+                        made
+                    },
                     || {
                         cascade_views
                             .par_iter()
@@ -1043,6 +1092,24 @@ impl Renderer {
                 )
             };
             self.keep_terrain_views(planned);
+            self.keep_sea_texels(sea);
+
+            // Every cascade's instances and the camera's written at once. The material terrain casts with the game's terrain shadow shaders
+            // below, not as legacy patches.
+            let mut culled_terrain = vec![Visible::default(); count];
+            if !terrain_material {
+                cascade_views.iter().zip(&mut culled_terrain).for_each(|(view, v)| terrain_draws.cull(view, v));
+            }
+
+            let mut camera_cull = camera_cull;
+            let mut views = culled_terrain.iter().zip(&culled).flat_map(|(t, v)| [(&terrain_draws, t), (&draws, v)]).collect::<Vec<_>>();
+            views.extend(camera_cull.as_ref().map(|c| (&draws, &c.vis)));
+            let firsts = self.upload_views(&views);
+            if let (Some(c), Some(&first)) = (&mut camera_cull, firsts.last()) {
+                c.uploaded = Some((self.draw_lists.ring.generation, first));
+            }
+
+            self.draw_lists.camera_cull = camera_cull;
 
             for c in 0..count {
                 self.ctx.set_input_layout(Some(&layout));
@@ -1055,15 +1122,9 @@ impl Renderer {
                     self.ctx.vs_set_shader_resources(slot, std::slice::from_ref(&self.res.instance_ids_srv));
                 }
 
-                // The material terrain casts with the game's terrain shadow shaders below, not as legacy patches.
-                if terrain_material {
-                    vis_terrain = Visible::default();
-                } else {
-                    terrain_draws.cull(&cascade_views[c], &mut vis_terrain);
-                }
+                vis_terrain = std::mem::take(&mut culled_terrain[c]);
                 vis = std::mem::take(&mut culled[c]);
-
-                let firsts = self.upload_instances([&terrain_draws, &draws], [&vis_terrain, &vis]);
+                let firsts = [firsts[c * 2], firsts[c * 2 + 1]];
                 for v in [&vis_terrain, &vis] {
                     self.draw_stats.views += 1;
                     self.draw_stats.instances += v.instances() as u64;
@@ -1106,7 +1167,7 @@ impl Renderer {
                 drop(rigid_scope);
                 {
                     wce_prof!("shadow.skinned_ropes");
-                    self.draw_skinned_shadow();
+                    self.draw_skinned_shadow(&cascade_views[c].frustum, reaches[c].as_ref());
                     self.draw_ropes_shadow();
                 }
                 self.ctx.set_rasterizer_state(rs_shadow.as_ref());

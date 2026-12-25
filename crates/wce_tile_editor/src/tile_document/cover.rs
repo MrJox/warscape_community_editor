@@ -8,6 +8,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
 use wce_scene::model_top::ModelTop;
@@ -86,7 +87,7 @@ impl Cover {
     }
 
     /// Over the rectangle `lo`..`hi` (x, z) and a margin for the edges' ribbons and the bumps' fall-off.
-    pub fn build(lo: [f32; 2], hi: [f32; 2], terrain: &dyn Fn(f32, f32) -> f32, solids: &[Solid]) -> Self {
+    pub fn build(lo: [f32; 2], hi: [f32; 2], terrain: &(dyn Fn(f32, f32) -> f32 + Sync), solids: &[Solid]) -> Self {
         wce_prof!("tile.cover");
         let (lo, hi) = Self::extent(lo, hi);
         let (w, d) = (hi[0] - lo[0], hi[1] - lo[1]);
@@ -98,25 +99,30 @@ impl Cover {
         let k = ((cell / SAMPLE_M).ceil() as usize).min(((MAX_SAMPLES / (cx * cz) as f32).sqrt() as usize).max(1)).max(1);
         let (lx, lz) = (cx * k + 1, cz * k + 1);
         let step = cell / k as f32;
-        let lattice = (0..lz)
-            .flat_map(|j| (0..lx).map(move |i| (i, j)))
-            .map(|(i, j)| terrain(lo[0] + i as f32 * step, lo[1] + j as f32 * step))
-            .collect::<Vec<_>>();
+        // On the pool, as the rest of the build (a 500 m deployment zone's after a brush stroke was most of a 70 ms frame).
+        let mut lattice = vec![0.0f32; lx * lz];
+        lattice.par_chunks_mut(lx).enumerate().for_each(|(j, row)| {
+            let z = lo[1] + j as f32 * step;
+            for (i, h) in row.iter_mut().enumerate() {
+                *h = terrain(lo[0] + i as f32 * step, z);
+            }
+        });
         let mut ground = vec![f32::MIN; cx * cz];
-        for j in 0..cz {
-            for i in 0..cx {
+        ground.par_chunks_mut(cx).enumerate().for_each(|(j, cells)| {
+            for (i, cell) in cells.iter_mut().enumerate() {
                 let mut m = f32::MIN;
                 for b in 0..=k {
                     let row = (j * k + b) * lx + i * k;
                     m = lattice[row..=row + k].iter().copied().fold(m, f32::max);
                 }
 
-                ground[j * cx + i] = m;
+                *cell = m;
             }
-        }
+        });
 
         // The buildings' tops over that ground, per cell.
         let mut bump = vec![0.0f32; cx * cz];
+        wce_prof!("tile.cover.bumps");
         let mut sources = BTreeSet::new();
         for s in solids {
             if !Self::touches(s, lo, hi) {
@@ -147,8 +153,13 @@ impl Cover {
             m
         };
 
-        let node_ground = (0..nz).flat_map(|j| (0..nx).map(move |i| (i, j))).map(|(i, j)| around(&ground, i, j)).collect::<Vec<_>>();
-        let mut node_bump = (0..nz).flat_map(|j| (0..nx).map(move |i| (i, j))).map(|(i, j)| around(&bump, i, j)).collect::<Vec<_>>();
+        let nodes = |f: &[f32]| {
+            let mut out = vec![0.0f32; nx * nz];
+            out.par_chunks_mut(nx).enumerate().for_each(|(j, row)| row.iter_mut().enumerate().for_each(|(i, v)| *v = around(f, i, j)));
+            out
+        };
+        let node_ground = nodes(&ground);
+        let mut node_bump = nodes(&bump);
 
         // The bump's envelope: dilated by r nodes, then two box blurs whose radii add up to r (every node in a window is within r of the
         // centre, so it is at least the centre's bump).
@@ -532,26 +543,27 @@ pub fn edge_strip(
 }
 
 /// `f` over windows of `radius` nodes to each side along x, then along z (the windows shrink at the borders).
-fn separable(v: &mut [f32], nx: usize, nz: usize, radius: usize, f: impl Fn(&[f32]) -> f32) {
+fn separable(v: &mut [f32], nx: usize, nz: usize, radius: usize, f: impl Fn(&[f32]) -> f32 + Sync) {
     if radius == 0 {
         return;
     }
 
-    let mut line = vec![];
-    let mut out = vec![];
-    for (len, count, index) in
-        [(nx, nz, (|a: usize, b: usize, nx: usize| b * nx + a) as fn(usize, usize, usize) -> usize), (nz, nx, |a, b, nx| a * nx + b)]
-    {
-        for b in 0..count {
-            line.clear();
-            line.extend((0..len).map(|a| v[index(a, b, nx)]));
-            out.clear();
-            out.extend((0..len).map(|a| f(&line[a.saturating_sub(radius)..(a + radius + 1).min(len)])));
-            for (a, &x) in out.iter().enumerate() {
-                v[index(a, b, nx)] = x;
-            }
-        }
-    }
+    let window = |line: &[f32], a: usize| f(&line[a.saturating_sub(radius)..(a + radius + 1).min(line.len())]);
+    v.par_chunks_mut(nx).for_each_init(Vec::new, |line, row| {
+        line.clear();
+        line.extend_from_slice(row);
+        row.iter_mut().enumerate().for_each(|(a, x)| *x = window(line, a));
+    });
+
+    // Along z: each column's result as a row, then back.
+    let mut columns = vec![0.0f32; nx * nz];
+    let rows = &*v;
+    columns.par_chunks_mut(nz).enumerate().for_each_init(Vec::new, |line, (i, column)| {
+        line.clear();
+        line.extend((0..nz).map(|j| rows[j * nx + i]));
+        column.iter_mut().enumerate().for_each(|(a, x)| *x = window(line, a));
+    });
+    v.par_chunks_mut(nx).enumerate().for_each(|(j, row)| row.iter_mut().enumerate().for_each(|(i, x)| *x = columns[i * nz + j]));
 }
 
 /// Sutherland-Hodgman of a convex x, z polygon against one axis-aligned line (`axis` 0: x, 1: z).
@@ -825,7 +837,9 @@ impl Tile {
             return c;
         }
 
-        let mut c = Cover::build(lo, hi, &|x, z| self.terrain_height(x, z), solids);
+        // As `terrain_height` reads them (on the pool).
+        let (project, unit) = (&self.project, self.unit());
+        let mut c = Cover::build(lo, hi, &|x, z| (project.height_at(f64::from(x), f64::from(z)) / unit) as f32, solids);
         c.key = key;
         c
     }

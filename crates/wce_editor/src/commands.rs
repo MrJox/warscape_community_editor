@@ -154,7 +154,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         ok("")
     });
 
-    c.add("perf", "perf [reset | full]", "frame times (mean / p95 / worst) of the last frames, the GPU time per pass and, with `full`, the CPU scope timers", |e, a| {
+    c.add("perf", "perf [reset | full]", "frame times (mean / p95 / worst) of the last frames, the GPU time per pass and, with `full`, the CPU scope timers and the slowest frame's", |e, a| {
         if a.first().is_some_and(|x| x == "reset") {
             e.perf.reset();
             profile::reset();
@@ -181,6 +181,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
         if a.first().is_some_and(|x| x == "full") {
             r += "  CPU scopes:\n";
             r += &profile::report(false, 0.05);
+            r += &profile::slowest_frame(0.05);
         }
 
         log::info(format!("perf:\n{r}"));

@@ -28,6 +28,7 @@
 
 use std::collections::BTreeMap;
 
+use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::wce_prof;
 use wce_scene::render_scene::{EntityId, Payload, RenderScene, StructureChange};
@@ -56,6 +57,11 @@ const DECAL_PARALLAX_PS_PLAIN: &str = "dx11_sm_3_0_rigidprojecteddecal.hlsl_ps_p
 const DECAL_MIN_PIXELS: f32 = 3.0;
 
 const INSTANCE_FLOATS: usize = 24;
+
+/// The decals culled together on a thread.
+const CULL_CHUNK: usize = 2048;
+
+static CULLING: std::sync::OnceLock<&'static wce_foundation::profile::Slot> = std::sync::OnceLock::new();
 
 /// The decal pass's state.
 #[derive(Default)]
@@ -354,13 +360,13 @@ impl Renderer {
 
         let d = &self.decals;
         let same = d.scene_id == id && d.units == units && d.origin == o && d.built;
-        if same && d.revision == scene.revision() && d.models_revision == models_revision {
+        if same && d.revision == scene.content_revision() && d.models_revision == models_revision {
             return;
         }
 
         if same && self.update_decals(scene) {
             let d = &mut self.decals;
-            (d.revision, d.structure, d.models_revision) = (scene.revision(), scene.structure_revision(), models_revision);
+            (d.revision, d.structure, d.models_revision) = (scene.content_revision(), scene.structure_revision(), models_revision);
             return;
         }
 
@@ -369,7 +375,7 @@ impl Renderer {
         d.units = units;
         d.origin = self.camera.origin;
         d.scene_id = id;
-        d.revision = scene.revision();
+        d.revision = scene.content_revision();
         d.structure = scene.structure_revision();
         let _ = scene.moved_since(&mut d.moved_cursor);
         let _ = scene.structure_since(&mut d.structure_cursor);
@@ -388,33 +394,47 @@ impl Renderer {
         self.collect_decals(scene);
         self.set_snowing(self.snow_region.unwrap_or(self.snow_weather));
 
+        let culling = wce_foundation::profile::Scope::new(CULLING.get_or_init(|| wce_foundation::profile::slot("decals.cull")));
         // The visible decals, in runs of one model.
         let frustum = Frustum::from_view_projection(&self.camera.view_proj);
 
         // Decals smaller than a few pixels on screen are skipped (ASSUMPTION: the game's own decal distance was not traced; a map context
         // around a city has some 180,000 of them).
         let (eye, distance, min_ratio) = (self.camera.eye, self.camera.distance, DECAL_MIN_PIXELS * self.camera.px_ratio);
-        let mut all = vec![];
-        let mut runs: Vec<(u32, u32)> = vec![];
-        for item in &self.decals.items {
-            if frustum.outside(&item.sphere[..3], item.sphere[3]) {
-                continue;
-            }
-
+        // In chunks on the pool, their instances and runs one after the other: the list's order.
+        let seen = |item: &DecalItem| {
             let (dx, dy, dz) = (item.sphere[0] - eye.x, item.sphere[1] - eye.y, item.sphere[2] - eye.z);
             let r = item.sphere[3] / min_ratio;
-            if distance.map_or(dx * dx + dy * dy + dz * dz, |d| d * d) > r * r {
-                continue;
-            }
+            !frustum.outside(&item.sphere[..3], item.sphere[3]) && distance.map_or(dx * dx + dy * dy + dz * dz, |d| d * d) <= r * r
+        };
+        let parts = self
+            .decals
+            .items
+            .par_chunks(CULL_CHUNK)
+            .map(|items| {
+                let mut instances: Vec<f32> = vec![];
+                let mut runs: Vec<(u32, u32)> = vec![];
+                for item in items.iter().filter(|i| seen(i)) {
+                    instances.extend_from_slice(&item.inst);
+                    match runs.last_mut() {
+                        Some(run) if run.0 == item.model => run.1 += 1,
+                        _ => runs.push((item.model, 1)),
+                    }
+                }
 
-            all.extend_from_slice(&item.inst);
+                (instances, runs)
+            })
+            .collect::<Vec<_>>();
+        let mut runs: Vec<(u32, u32)> = vec![];
+        for &(model, count) in parts.iter().flat_map(|p| &p.1) {
             match runs.last_mut() {
-                Some(run) if run.0 == item.model => run.1 += 1,
-                _ => runs.push((item.model, 1)),
+                Some(run) if run.0 == model => run.1 += count,
+                _ => runs.push((model, count)),
             }
         }
 
-        let total = all.len() / INSTANCE_FLOATS;
+        drop(culling);
+        let total = parts.iter().map(|p| p.0.len()).sum::<usize>() / INSTANCE_FLOATS;
         if total == 0 {
             return;
         }
@@ -437,9 +457,17 @@ impl Renderer {
         }
 
         let Some(inst_vb) = self.decals.inst_vb.clone() else { return };
-        if !self.ctx.map(&inst_vb, 0, D3D11_MAP_WRITE_DISCARD, 0).is_ok_and(|mut ms| ms.write(0, &all)) {
-            return;
+        let Ok(mut mapped) = self.ctx.map(&inst_vb, 0, D3D11_MAP_WRITE_DISCARD, 0) else { return };
+        let mut at = 0;
+        for (instances, _) in &parts {
+            if !mapped.write(at, instances) {
+                return;
+            }
+
+            at += size_of_val(instances.as_slice());
         }
+
+        drop(mapped);
 
         // The G-buffer normal before the decals.
         let (w, h, samples) = (self.gbuffer.w, self.gbuffer.h, self.gbuffer.samples());

@@ -150,39 +150,61 @@ pub fn ted_mul_f32(w: &[f32; 16], local: &[f32; 16]) -> [f32; 16] {
 /// `QTU::TedEntity::world_transform` in BOB's float arithmetic (QtToolUtility): each element's local matrix from its `position` and
 /// `orientation` (`sscanf` floats; [`ted_rotation_f32`]; unit scale), the world matrix the parent's times the local one ([`ted_mul_f32`]).
 pub fn ted_world_matrix_f32(scene: &TedScene, elem: usize) -> [f32; 16] {
+    placed_f32(scene, elem).unwrap_or(ted_rotation_f32([0.0; 3]))
+}
+
+/// [`ted_world_matrix_f32`] of many elements, the parent's matrix kept from one to the next (a city's trees lie by the thousand in a few
+/// groups).
+#[derive(Default)]
+pub struct SiblingMatricesF32 {
+    parent: Option<(usize, Option<[f32; 16]>)>,
+}
+
+impl SiblingMatricesF32 {
+    /// The same matrix, bit for bit, as [`ted_world_matrix_f32`] gives.
+    pub fn world(&mut self, scene: &TedScene, elem: usize) -> [f32; 16] {
+        let above = scene.doc().elements()[elem].parent.and_then(|p| match self.parent {
+            Some((kept, m)) if kept == p => m,
+            _ => {
+                let m = placed_f32(scene, p);
+                self.parent = Some((p, m));
+                m
+            }
+        });
+
+        under_f32(scene, elem, above).unwrap_or(ted_rotation_f32([0.0; 3]))
+    }
+}
+
+/// The world matrix of an element; none if neither it nor anything over it has a place.
+fn placed_f32(scene: &TedScene, elem: usize) -> Option<[f32; 16]> {
+    let chain = std::iter::successors(Some(elem), |&e| scene.doc().elements()[e].parent).collect::<Vec<_>>();
+    chain.into_iter().rev().fold(None, |world, e| under_f32(scene, e, world))
+}
+
+/// An element's world matrix from the one over it.
+fn under_f32(scene: &TedScene, elem: usize, world: Option<[f32; 16]>) -> Option<[f32; 16]> {
     let doc = scene.doc();
-    let vec3 = |e: usize, attr: &str, prefix: &str| -> [f32; 3] {
+    let (position, orientation) = (doc.get(elem, "position"), doc.get(elem, "orientation"));
+    if position.is_none() && orientation.is_none() {
+        return world;
+    }
+
+    let vec3 = |v: Option<String>, prefix: &str| -> [f32; 3] {
         let parse = || -> Option<[f32; 3]> {
-            let v = doc.get(e, attr)?;
-            let inner = v.trim().strip_prefix(prefix)?.strip_prefix('(')?.strip_suffix(')')?;
+            let inner = v.as_deref()?.trim().strip_prefix(prefix)?.strip_prefix('(')?.strip_suffix(')')?;
             let mut it = inner.split(',').map(|t| t.trim().parse::<f64>().ok().map(|f| f as f32));
             Some([it.next()??, it.next()??, it.next()??])
         };
         parse().unwrap_or([0.0; 3])
     };
-    let mut chain = vec![];
-    let mut e = Some(elem);
-    while let Some(x) = e {
-        chain.push(x);
-        e = doc.elements()[x].parent;
-    }
-
-    let mut world: Option<[f32; 16]> = None;
-    for &x in chain.iter().rev() {
-        if doc.get(x, "position").is_none() && doc.get(x, "orientation").is_none() {
-            continue;
-        }
-
-        let mut local = ted_rotation_f32(vec3(x, "orientation", "euler"));
-        let p = vec3(x, "position", "vector");
-        (local[3], local[7], local[11]) = (p[0], p[1], p[2]);
-        world = Some(match world {
-            None => local,
-            Some(w) => ted_mul_f32(&w, &local),
-        });
-    }
-
-    world.unwrap_or(ted_rotation_f32([0.0; 3]))
+    let mut local = ted_rotation_f32(vec3(orientation, "euler"));
+    let p = vec3(position, "vector");
+    (local[3], local[7], local[11]) = (p[0], p[1], p[2]);
+    Some(match world {
+        None => local,
+        Some(w) => ted_mul_f32(&w, &local),
+    })
 }
 
 #[cfg(test)]
@@ -199,6 +221,58 @@ mod tests {
                     assert!((a.m[r][c] - b.m[r][c]).abs() < 1e-9, "{yaw}: {a:?} {b:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn matrices_with_the_parents_kept_are_the_same_to_the_bit() {
+        // The products from the root down, as they were before the parent's was kept.
+        fn from_the_root(scene: &TedScene, elem: usize) -> [f32; 16] {
+            let mut chain = vec![elem];
+            while let Some(p) = scene.doc().elements()[chain[chain.len() - 1]].parent {
+                chain.push(p);
+            }
+
+            let vec3 = |v: Option<String>, prefix: &str| -> [f32; 3] {
+                let Some(v) = v else { return [0.0; 3] };
+                let inner = v.trim().trim_start_matches(prefix).trim_matches(['(', ')']).to_owned();
+                let n: Vec<f32> = inner.split(',').map(|t| t.trim().parse::<f64>().unwrap() as f32).collect();
+                [n[0], n[1], n[2]]
+            };
+            let mut world: Option<[f32; 16]> = None;
+            for e in chain.into_iter().rev() {
+                let (position, orientation) = (scene.doc().get(e, "position"), scene.doc().get(e, "orientation"));
+                if position.is_some() || orientation.is_some() {
+                    let mut local = ted_rotation_f32(vec3(orientation, "euler"));
+                    [local[3], local[7], local[11]] = vec3(position, "vector");
+                    world = Some(world.map_or(local, |w| ted_mul_f32(&w, &local)));
+                }
+            }
+
+            world.unwrap_or(ted_rotation_f32([0.0; 3]))
+        }
+
+        let tree = |k: usize| {
+            let k = k as f64;
+            format!("<T position=\"vector({},{},{})\" orientation=\"euler({},0,{})\"/>", k * 1.37, k * 0.11, -k * 2.93, k * 0.77, k * 0.013)
+        };
+        let trees = |n: usize| (0..n).map(tree).collect::<String>();
+        let text = format!(
+            "<R><T/><G position=\"vector(10.1,2.3,-7.7)\" orientation=\"euler(0.4,0.1,0)\">{}<G orientation=\"euler(1.1,0,0.2)\">{}</G>{}<G>{}</G></G>{}</R>",
+            trees(5),
+            trees(4),
+            trees(3),
+            trees(2),
+            trees(3)
+        );
+        let scene = TedScene::parse_any(text.into_bytes()).unwrap();
+        let mut kept = SiblingMatricesF32::default();
+        let elems: Vec<usize> = scene.doc().elements_named("T").to_vec();
+        assert_eq!(elems.len(), 18);
+        for e in elems {
+            let expected = from_the_root(&scene, e).map(f32::to_bits);
+            assert_eq!(kept.world(&scene, e).map(f32::to_bits), expected, "{e}");
+            assert_eq!(ted_world_matrix_f32(&scene, e).map(f32::to_bits), expected, "{e}");
         }
     }
 }
