@@ -166,6 +166,24 @@ limbs); a man burning by key has the former, placed as those clips place it.
   the bone shows it only between the entry's start and end (both 0: always); otherwise a `PROP` / `ANIMATED_PROP` entry active on that
   bone hides it (the prop takes its place); otherwise the fragment's `weapon_bone_N` flags decide. Torch bearers hide bones 1 and 2,
   standard bearers always show bone 1. The slots it switches are named, not attached: [variant_mesh_slots.md](variant_mesh_slots.md).
+- How a weapon stays in the hand (`WEAPON_RHAND`, `WEAPON_LHAND`, `WEAPON_HIP`: a weapon bone 1 to 5; Windows `empire.retail.dll`
+  `4d1140`, `4ccd20`): the bone is put where it is, relative to that hand (or the hips), in a **source pose**, on the final pose's hand,
+  blended by the entry's weight. The source pose is the clip's own at that time; when a `SPLICE` of the clip is marked as its weapon
+  pose (`is_weapon_pose`), the first such splice's clip at time 0. It runs after the layers and splices, the right hand first, then the
+  left, then the hip. Many clips need it: the bows' and crossbows' `SHOOT_STAND`, `SHOOT_WALK` and `SHOOT_RUN` are unarmed clips with
+  the bow on the back, a splice of `arc_ready.anim` and `WEAPON_LHAND` 4; slings, javelins on the march and swords have the same. The
+  same pass with the `STAND` and torch clips' entries, and the docking slots (`DOCK_EQPT_*`), aren't done here.
+- An entry's weight (`168f000`): start and end both 0, always 1; else 1 from start to end, rising over `blend_in` before the start and
+  falling over `blend_out` after the end.
+- `SPLICE` (`4a0ca0`, read by `16a92a0`): clip, reference (version 3 on), the weights of the torso, left arm, right arm and legs, blend in
+  and out, `additive` and `is_weapon_pose` (up to version 2 the last field is `is_weapon_pose`), `stretch` (version 4 on). The clip plays at
+  the same part of its length as the clip it is over; with `stretch`, over the entry's window. An additive one without a reference
+  takes its own first frame. The regions go by depth in the skeleton, applied in this order, a later one winning: the **torso** the bones
+  from `bn_spine`'s depth to above `bn_head`'s (the shoulders too); an **arm** from the shoulder to the hand, without the fingers; the
+  **legs** the hips alone, the five weapon bones and everything under the upper legs.
+- The weapon a unit holds unless told (**ASSUMPTION**: the engine's choice isn't traced): `AnimationSet::default_weapon`. A fragment
+  with `RIDER_` slots and no `STAND` is a rider's, one with `FIRE` or `RIDER_FIRE_*` shoots. A unit without a projectile doesn't
+  start with one that shoots (melee units share tables with javelins), nor does its command group, whose tables often list javelins.
 
 ## Assembly
 

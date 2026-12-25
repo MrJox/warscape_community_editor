@@ -438,7 +438,7 @@ impl CinematicTool {
         }
         for (u, dismounts) in moved {
             let Some(u) = p.unit(u) else { continue };
-            let kinds = [(u.slots_key().to_owned(), false), (format!("{}{}", u.slots_key(), wce_cinematic::scene::DISMOUNTED), true)];
+            let kinds = [(u.slots_key().into_owned(), false), (format!("{}{}", u.slots_key(), wce_cinematic::scene::DISMOUNTED), true)];
             for (kind, on_foot) in kinds.iter().take(if dismounts { 2 } else { 1 }) {
                 for slot in wce_cinematic::path_motion::MOTION_SLOTS {
                     if !self.scene.speeds.has_motion(kind, slot)
@@ -1652,7 +1652,7 @@ impl Tool for CinematicTool {
                 let Some(id) = a.first().and_then(|x| x.parse::<u32>().ok()) else {
                     return CommandResult::fail("usage: unit_slots <unit id> [min count]");
                 };
-                let Some(key) = scene_doc(e).and_then(|d| d.project().unit(id).map(|u| u.slots_key().to_owned())) else {
+                let Some(key) = scene_doc(e).and_then(|d| d.project().unit(id).map(|u| u.slots_key().into_owned())) else {
                     return CommandResult::fail(format!("no unit {id}"));
                 };
                 let slots = e.with_tool::<CinematicTool, _>(|t, _| t.scene.slots.get(&key).cloned()).flatten();

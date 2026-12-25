@@ -8,8 +8,11 @@
 //!   its rider's slot by slot, at the rider's lengths. **ASSUMPTION**: the engine's choice isn't traced; see [`pick`] for `single_frame_variant`.
 //! - A `.anim` moves the body; the fingers come from the clip's `RHAND_POSE` / `LHAND_POSE` entries, whose numbers are the `HAND_POSE_*` slots in the
 //!   engine's order (`BATTLE_ENTITY_ANIMATION_TYPE`); a hand without one is relaxed (`HAND_POSE_RELAX`).
-//! - `SPLICE` entries (`META_DATA_SPLICE`) lay another clip over parts of the body by the region weights: as a pose, or added as the difference from its
-//!   reference. The regions by bone name are **ASSUMPTION**: the engine's `SPLICE_INFO` works by depths in the skeleton.
+//! - `SPLICE` entries (`META_DATA_SPLICE`) lay another clip over parts of the body by the region weights ([`Rig::regions`]): as a pose, or added as
+//!   the difference from its reference.
+//! - `WEAPON_LHAND`, `WEAPON_RHAND` and `WEAPON_HIP` entries hold a weapon bone to the left hand, the right hand or the hips as the clip has it, or as
+//!   the clip's splice marked `is_weapon_pose` has it ([`Rig::hold_weapons`]). The bow in an archer's hand is there only by this: he stands and walks
+//!   on the unarmed clips, whose bow bone is on the back, under a splice of `arc_ready.anim`.
 //! - A clip's `PROP` and `ANIMATED_PROP` entries hold another model on a bone from their start to the clip's end (their end is their start): the bow
 //!   that bends while shooting, with a skeleton and a clip of its own. That clip is in the figure's space, so such a prop is placed at the figure's origin
 //!   (checked: the bow comes to the left hand). It takes the place of the weapon slot its bone shows, the rigid bow of the definition
@@ -18,15 +21,13 @@
 //!   `weapon_3`, `weapon_4` on weapon bones 1 to 5), as the game's `ENTITY_MAN_TRACKER::display_weapon_bone` displays the bone: inside a
 //!   `WEAPON_ON` window for it (start and end both 0: the whole clip); outside, when the clip has any for it, hidden; else hidden under an
 //!   active prop on it; else as the fragment line's `weapon_bone_n = on` flags say (none on: hidden). The weapon numbers are the
-//!   skeleton's indices of `bn_weapon_01..05` in the humanoid skeletons. Not modelled: the battle state the game checks first (a man's
-//!   equipment visibility), and its torch bearer (bones 1 and 2 hidden) and standard bearer (bone 1 shown).
+//!   skeleton's indices of `bn_weapon_01..05` in the humanoid skeletons. A standard bearer's bone 1, his standard, always shows. Not modelled: the
+//!   battle state the game checks first (a man's equipment visibility), and its torch bearer (bones 1 and 2 hidden).
 //!
 //! - A clip travels (`bn_hips` from its first to its last frame: the battle moves the entity along) and a schedule stays where it is: that travel, on the
 //!   ground plane, is taken out of the clip's root bones as it goes, so a walk loops on the spot. A timeline moving a unit would add it back: [`Clip::travel`].
 //!
-//! Not used: `WEAPON_RHAND`, `_LHAND`, `_HIP`. The clips' tracks carry the weapons (the poses are right without them), and over
-//! 1500 to 2500 clips neither says where a bone is or whether it jumps: on and off bones are near the body alike, `WEAPON_RHAND` of a sword has it in the
-//! hand 503 times and away 128. They look like the battle logic's state, not motion. Not here yet: `stretch`, face poses.
+//! Not here yet: face poses, the `DOCK_EQPT_*` entries (no vanilla unit's clip has one).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -73,18 +74,34 @@ pub struct Weapon {
     /// The fragment's name, as the table lists it.
     pub fragment: String,
 
-    /// A missile weapon's (bow, javelin, sling...), else a melee one's.
+    /// Held in the missile stance (the `SHOOT_` slots: a bow, a javelin, a sling, but a pike too), else a melee weapon's.
     pub missile: bool,
+
+    /// It shoots (`FIRE`, a rider's `RIDER_FIRE_*`): a pike doesn't.
+    pub shoots: bool,
+
+    /// A rider's ([`rides`]). The table of a man on foot often lists them too.
+    pub rider: bool,
 }
 
 /// What a fragment is, by the slots it holds (the names don't say: TDD's `dale_longbow_fragment`, `rom_horse_rider_galadhrim_bow`): a
 /// weapon when it holds a rider's `RIDER_CARRY_WEAPON`, a missile slot or (after the table's first fragment, the unarmed one) `STAND`;
 /// a missile weapon when it holds a missile slot and no first attack. None: the unarmed base, cinematics, matched combat.
 fn weapon_class(first: bool, slots: &FragmentSlots) -> Option<bool> {
-    let missile = slots.keys().any(|k| k == "FIRE" || k == "SHOOT_STAND" || k.starts_with("RIDER_FIRE_"));
+    let missile = shoots(slots) || slots.contains_key("SHOOT_STAND");
     let melee = slots.contains_key("ATTACK_1") || slots.contains_key("RIDER_ATTACK_1");
     let weapon = missile || slots.contains_key("RIDER_CARRY_WEAPON") || (!first && slots.contains_key("STAND"));
     weapon.then_some(missile && !melee)
+}
+
+/// A fragment's weapon is fired or thrown.
+fn shoots(slots: &FragmentSlots) -> bool {
+    slots.keys().any(|k| k == "FIRE" || k.starts_with("RIDER_FIRE_"))
+}
+
+/// A fragment is a rider's: it holds `RIDER_` slots and no `STAND` (some hold a few others, `VOMIT_SPLICE_1`).
+fn rides(slots: &FragmentSlots) -> bool {
+    !slots.contains_key("STAND") && slots.keys().any(|k| k.starts_with("RIDER_"))
 }
 
 /// A table's clips, by slot.
@@ -104,6 +121,10 @@ pub struct AnimationSet {
 
     /// The weapon in hand (an index into `weapons`).
     pub weapon: Option<usize>,
+
+    /// Whether its man rides (the riders' fragments are his) and whether his unit shoots: what his default weapon goes by.
+    pub rides: bool,
+    pub shoots: bool,
 }
 
 impl AnimationSet {
@@ -123,18 +144,27 @@ impl AnimationSet {
         let weapons = fragments
             .iter()
             .enumerate()
-            .filter_map(|(k, (name, slots))| weapon_class(k == 0, slots).map(|missile| Weapon { fragment: name.clone(), missile }))
+            .filter_map(|(k, (name, slots))| {
+                let missile = weapon_class(k == 0, slots)?;
+                Some(Weapon { fragment: name.clone(), missile, shoots: shoots(slots), rider: rides(slots) })
+            })
             .collect();
         let mut set = Self { skeleton: table.skeleton.clone(), fragments, weapons, ..Self::default() };
         set.set_weapon(None);
         set
     }
 
-    /// The weapon a unit holds unless told: its missile weapon if it has one (the game's missile units stand with it out), else its
-    /// melee weapon; the last of the table's of that kind (the one that wins its slots).
+    /// The weapon a unit holds unless told: its missile weapon (the game's missile units stand with it out) or its pike, else its melee
+    /// weapon; the last of the table's of that kind (the one that wins its slots). Not a weapon that shoots when the unit has nothing to
+    /// shoot (many melee units share a table with javelins), nor a rider's on foot, unless there is no other.
     pub fn default_weapon(&self) -> Option<usize> {
-        let last = |missile: bool| self.weapons.iter().rposition(|w| w.missile == missile);
-        last(true).or_else(|| last(false))
+        let last = |ok: &dyn Fn(&Weapon) -> bool| self.weapons.iter().rposition(ok);
+        let his = |w: &Weapon| w.rider == self.rides && (self.shoots || !w.shoots);
+        last(&|w| his(w) && w.missile)
+            .or_else(|| last(&his))
+            .or_else(|| last(&|w| w.rider == self.rides))
+            .or_else(|| last(&|w| w.missile))
+            .or_else(|| last(&|_| true))
     }
 
     /// Takes the weapon of `fragment` in hand (none, or one the table hasn't: the default one): the slots of the other fragments, then
@@ -207,7 +237,7 @@ fn lower_body_distance(bones: &[String], a: &[BoneLocal], b: &[BoneLocal]) -> f3
     bones
         .iter()
         .enumerate()
-        .filter(|(_, n)| n.as_str() == "bn_hips" || region(n) == Some(3))
+        .filter(|(_, n)| lower_body(n))
         .filter_map(|(i, _)| Some((a.get(i)?.1, b.get(i)?.1)))
         .map(|(p, q)| 2.0 * p.iter().zip(&q).map(|(x, y)| x * y).sum::<f32>().abs().min(1.0).acos())
         .sum()
@@ -244,10 +274,28 @@ pub struct Splice {
     pub blend_in: f32,
     pub blend_out: f32,
     pub additive: bool,
-    pub start: f32,
 
-    /// When it ends; its start: at the clip's end.
+    /// The clip's held weapons are held as this one holds them.
+    pub weapon_pose: bool,
+
+    /// It plays from its start to its end, else along the clip.
+    pub stretch: bool,
+    pub start: f32,
     pub end: f32,
+}
+
+/// How much an entry counts at `t` (the engine's `META_DATA` weight): all of it from its start to its end, or throughout when both are 0;
+/// it comes in over `blend_in` before its start and goes out over `blend_out` after its end.
+fn entry_weight(t: f32, start: f32, end: f32, blend_in: f32, blend_out: f32) -> f32 {
+    if start == 0.0 && end == 0.0 {
+        1.0
+    } else if t < start {
+        if blend_in > 0.0 { (1.0 - (start - t) / blend_in).max(0.0) } else { 0.0 }
+    } else if t > end {
+        if blend_out > 0.0 { (1.0 - (t - end) / blend_out).max(0.0) } else { 0.0 }
+    } else {
+        1.0
+    }
 }
 
 /// A clip on its skeleton, its metadata and what its entries add.
@@ -397,6 +445,38 @@ fn add_local(local: BoneLocal, base: BoneLocal, over: BoneLocal) -> BoneLocal {
     (std::array::from_fn(|c| local.0[c] + over.0[c] - base.0[c]), normalised(qmul(local.1, qmul(inverse, over.1))))
 }
 
+fn conjugate(q: [f32; 4]) -> [f32; 4] {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+
+fn rotate(q: [f32; 4], [x, y, z]: [f32; 3]) -> [f32; 3] {
+    let r = qmul(qmul(q, [x, y, z, 0.0]), conjugate(q));
+    [r[0], r[1], r[2]]
+}
+
+/// `child` (given in `parent`'s space) in the space `parent` is given in.
+fn compose(parent: BoneLocal, child: BoneLocal) -> BoneLocal {
+    let at = rotate(parent.1, child.0);
+    (std::array::from_fn(|c| parent.0[c] + at[c]), normalised(qmul(parent.1, child.1)))
+}
+
+/// `of` in `base`'s space, both given in one: [`compose`]'s inverse.
+fn relative(base: BoneLocal, of: BoneLocal) -> BoneLocal {
+    let inverse = conjugate(base.1);
+    (rotate(inverse, std::array::from_fn(|c| of.0[c] - base.0[c])), normalised(qmul(inverse, of.1)))
+}
+
+/// Bone `i` of a pose in the figure's space.
+fn bone_world(parents: &[i32], locals: &[BoneLocal], i: usize) -> Option<BoneLocal> {
+    let mut world = *locals.get(i)?;
+    let mut at = i;
+    while let Ok(p) = usize::try_from(*parents.get(at)?) {
+        world = compose(*locals.get(p)?, world);
+        at = p;
+    }
+    Some(world)
+}
+
 /// The fingers: which bones a hand pose moves. The clips name them `bn_lefthandindex1`...
 pub(crate) fn hand_side(bone: &str) -> Option<bool> {
     let finger = |b: &str| b.starts_with("index") || b.starts_with("ring") || b.starts_with("thumb");
@@ -409,24 +489,41 @@ pub(crate) fn hand_side(bone: &str) -> Option<bool> {
     }
 }
 
-/// The body region of a bone, as `Splice::weights` indexes them: torso, left arm, right arm, legs.
-fn region(bone: &str) -> Option<usize> {
-    let name = bone.strip_prefix("bn_")?;
-    let limb = |side: &str| name.strip_prefix(side).map(|rest| ["arm", "forearm", "shoulder", "hand"].iter().any(|p| rest.starts_with(p)));
-    let leg = ["upleg", "leg", "foot", "toe"]
-        .iter()
-        .any(|p| name.strip_prefix("left").or_else(|| name.strip_prefix("right")).is_some_and(|r| r.starts_with(p)));
-    if leg {
-        Some(3)
-    } else if limb("left") == Some(true) {
-        Some(1)
-    } else if limb("right") == Some(true) {
-        Some(2)
-    } else if ["hips", "spine", "neck", "head"].iter().any(|p| name.starts_with(p)) {
-        Some(0)
-    } else {
-        None
-    }
+/// A bone of the lower body: the hips and the legs.
+fn lower_body(bone: &str) -> bool {
+    let limb = bone.strip_prefix("bn_left").or_else(|| bone.strip_prefix("bn_right"));
+    bone == "bn_hips" || limb.is_some_and(|r| ["upleg", "leg", "foot", "toe"].iter().any(|p| r.starts_with(p)))
+}
+
+/// The weapon bones, by number from 1.
+const WEAPON_BONES: [&str; 5] = ["bn_weapon_01", "bn_weapon_02", "bn_weapon_03", "bn_weapon_04", "bn_weapon_05"];
+
+/// The bones each of a splice's weights moves (torso, left arm, right arm, legs), as the engine's splice picks them, by depth in the
+/// skeleton: the torso, from `bn_spine` down to the depth above `bn_head` (so the shoulders and upper arms at those depths too); an arm, from
+/// its shoulder to its hand's depth; the legs, the hips alone, the weapon bones and all below the upper legs. A bone may be of several: the
+/// later ones win.
+fn splice_regions(skeleton: &Animation) -> [Vec<usize>; 4] {
+    let bone = |name: &str| skeleton.bones.iter().position(|b| b == name);
+    let depth = |top: usize, mut i: usize| {
+        let mut d = 0;
+        while i != top {
+            i = usize::try_from(*skeleton.parents.get(i)?).ok()?;
+            d += 1;
+        }
+        Some(d)
+    };
+    let below = |top: Option<usize>, levels: usize| {
+        let bones = (0..skeleton.bones.len()).filter(move |i| top.and_then(|top| depth(top, *i)).is_some_and(|d| d < levels));
+        bones.collect::<Vec<usize>>()
+    };
+    let levels = |from: &str, to: &str| bone(from).zip(bone(to)).and_then(|(a, b)| depth(a, b));
+    let arm = |side: &str| {
+        below(bone(&format!("bn_{side}shoulder")), levels(&format!("bn_{side}shoulder"), &format!("bn_{side}hand")).map_or(0, |d| d + 1))
+    };
+    let mut legs: Vec<usize> = bone("bn_hips").into_iter().chain(WEAPON_BONES.iter().filter_map(|w| bone(w))).collect();
+    legs.extend(below(bone("bn_leftupleg"), usize::MAX));
+    legs.extend(below(bone("bn_rightupleg"), usize::MAX));
+    [below(bone("bn_spine"), levels("bn_spine", "bn_head").unwrap_or(0)), arm("left"), arm("right"), legs]
 }
 
 /// A skeleton with what it needs to pose: its bind and the hand poses of the set.
@@ -437,6 +534,9 @@ pub struct Rig {
 
     /// By `HAND_POSES`' number: per bone its local transform, where the bone is a finger.
     hands: Vec<Option<Vec<BoneLocal>>>,
+
+    /// The bones each of a splice's weights moves ([`splice_regions`]).
+    regions: [Vec<usize>; 4],
 }
 
 impl Rig {
@@ -457,7 +557,8 @@ impl Rig {
                 clip.frames.into_iter().next()
             })
             .collect();
-        Some(Self { skeleton, binds, hands })
+        let regions = splice_regions(&skeleton);
+        Some(Self { skeleton, binds, hands, regions })
     }
 
     pub fn bone(&self, name: &str) -> Option<u32> {
@@ -475,13 +576,15 @@ impl Rig {
     }
 
     /// A `SPLICE` entry. From version 3: clip, reference, the four weights, blend in and out, additive, weapon pose (and from 4, stretch); before: clip, the
-    /// four weights, a flag.
+    /// four weights, weapon pose.
     fn splice(&self, read: &Reader, e: &wce_formats::anim_meta::MetaEntry) -> Option<Splice> {
         let v = e.version.unwrap_or(0);
         let first = if v >= 3 { 2 } else { 1 };
         let weights = [e.f32(first)?, e.f32(first + 1)?, e.f32(first + 2)?, e.f32(first + 3)?];
         let (blend_in, blend_out) = if v >= 3 { (e.f32(6)?, e.f32(7)?) } else { (0.0, 0.0) };
         let additive = v >= 3 && e.str(8) == Some("true");
+        let weapon_pose = e.str(if v >= 3 { 9 } else { 5 }) == Some("true");
+        let stretch = v >= 4 && e.str(10) == Some("true");
         let on_skeleton = |path: &str| {
             let mut anim = Animation::decode(&read(&file_path(path))?, usize::MAX)?;
             anim.on_skeleton(&self.skeleton);
@@ -489,36 +592,85 @@ impl Rig {
         };
 
         let anim = on_skeleton(e.str(0)?)?;
-        let reference = if additive {
-            Some(on_skeleton(e.str(1).filter(|r| !r.is_empty()).unwrap_or_else(|| e.str(0).unwrap_or_default()))?.sample(0.0))
-        } else {
-            None
+        // The engine takes the clip itself where the splice names no reference.
+        let reference = match e.str(1).filter(|r| additive && !r.is_empty()) {
+            Some(path) => Some(on_skeleton(path)?.sample(0.0)),
+            None => None,
         };
-        Some(Splice { anim, reference, weights, blend_in, blend_out, additive, start: e.start, end: e.end })
+        Some(Splice { anim, reference, weights, blend_in, blend_out, additive, weapon_pose, stretch, start: e.start, end: e.end })
     }
 
-    /// Lays a clip's splices over a pose at `t` of the clip.
+    /// Lays a clip's splices over a pose at `t` of the clip, as the engine does: a splice plays as far along as the clip is (`stretch`: as
+    /// its own window), whatever its length.
     fn apply_splices(&self, clip: &Clip, t: f32, locals: &mut [BoneLocal]) {
-        let duration = clip.anim.duration();
+        let t = t.clamp(0.0, clip.anim.duration());
         for s in &clip.splices {
-            let end = if s.end > s.start { s.end } else { duration };
-            if t < s.start || t > end {
+            let weight = entry_weight(t, s.start, s.end, s.blend_in, s.blend_out);
+            if weight <= 0.0 {
                 continue;
             }
 
-            let into = if s.blend_in > 0.0 { ((t - s.start) / s.blend_in).min(1.0) } else { 1.0 };
-            let out = if s.blend_out > 0.0 { ((end - t) / s.blend_out).min(1.0) } else { 1.0 };
-            let time = (t - s.start).rem_euclid(s.anim.duration().max(1e-3));
-            let pose = s.anim.sample(time);
-            for (i, name) in clip.anim.bones.iter().enumerate() {
-                let Some(w) = region(name).map(|r| s.weights[r] * into * out).filter(|w| *w > 0.0) else { continue };
-                let (Some(local), Some(over)) = (locals.get(i).copied(), pose.get(i)) else { continue };
-                let target = match s.reference.as_ref().and_then(|r| r.get(i)) {
-                    Some(base) => add_local(local, *base, *over),
-                    None => *over,
+            let along =
+                if s.stretch && s.end - s.start > 1e-3 { (t - s.start) / (s.end - s.start) } else { t / clip.anim.duration().max(1e-3) };
+            let pose = s.anim.sample(along.clamp(0.0, 1.0) * s.anim.duration());
+            // What it adds to: the pose as it was before this splice, over all its regions.
+            let target: Vec<BoneLocal> = if s.additive {
+                let own;
+                let reference = match &s.reference {
+                    Some(r) => r,
+                    None => {
+                        own = clip.anim.sample(0.0);
+                        &own
+                    }
                 };
+                locals.iter().zip(reference).zip(&pose).map(|((l, base), over)| add_local(*l, *base, *over)).collect()
+            } else {
+                pose
+            };
+            for (bones, w) in self.regions.iter().zip(s.weights).filter(|(_, w)| *w > 0.0) {
+                for &i in bones {
+                    if let (Some(l), Some(to)) = (locals.get_mut(i), target.get(i)) {
+                        *l = blend_local(*l, *to, (w * weight).min(1.0));
+                    }
+                }
+            }
+        }
+    }
 
-                locals[i] = blend_local(local, target, w);
+    /// Holds the weapon bones a clip's `WEAPON_LHAND`, `WEAPON_RHAND` and `WEAPON_HIP` entries name to the hand (the hips) of the pose at
+    /// `t`, as they are to the hand of the clip itself; or, when one of its splices is a weapon pose, of the first such at its start.
+    fn hold_weapons(&self, clip: &Clip, t: f32, locals: &mut [BoneLocal]) {
+        let holds = |e: &&MetaEntry| matches!(e.kind.as_str(), "WEAPON_LHAND" | "WEAPON_RHAND" | "WEAPON_HIP");
+        let mut entries: Vec<&MetaEntry> = clip.meta.iter().flat_map(|m| &m.entries).filter(holds).collect();
+        if entries.is_empty() {
+            return;
+        }
+
+        // The right hand's, the left's, then the hips'.
+        entries.sort_by_key(|e| ["WEAPON_RHAND", "WEAPON_LHAND"].iter().position(|k| *k == e.kind).unwrap_or(2));
+        let source = clip.splices.iter().find(|s| s.weapon_pose).map_or_else(|| clip.anim.sample(t), |s| s.anim.sample(0.0));
+        let parents = &self.skeleton.parents;
+        for e in entries {
+            let by = match e.kind.as_str() {
+                "WEAPON_LHAND" => "bn_lefthand",
+                "WEAPON_RHAND" => "bn_righthand",
+                _ => "bn_hips",
+            };
+            let weight = entry_weight(t, e.start, e.end, e.f32(1).unwrap_or(0.0), e.f32(2).unwrap_or(0.0));
+            let weapon = e.u32(0).and_then(|n| WEAPON_BONES.get((n as usize).checked_sub(1)?)).and_then(|w| self.bone(w));
+            let (Some(weapon), Some(by), true) = (weapon.map(|b| b as usize), self.bone(by).map(|b| b as usize), weight > 0.0) else {
+                continue;
+            };
+            let held = (|| {
+                let hold = relative(bone_world(parents, &source, by)?, bone_world(parents, &source, weapon)?);
+                let world = compose(bone_world(parents, locals, by)?, hold);
+                Some(match usize::try_from(*parents.get(weapon)?) {
+                    Ok(p) => relative(bone_world(parents, locals, p)?, world),
+                    Err(_) => world,
+                })
+            })();
+            if let (Some(held), Some(l)) = (held, locals.get_mut(weapon)) {
+                *l = blend_local(*l, held, weight);
             }
         }
     }
@@ -550,6 +702,7 @@ impl Rig {
     pub fn locals(&self, clip: &Clip, t: f32) -> Vec<BoneLocal> {
         let mut locals = clip.anim.sample(t);
         self.apply_splices(clip, t, &mut locals);
+        self.hold_weapons(clip, t, &mut locals);
         let (left, right) = (Self::hand_at(clip, "LHAND_POSE", t), Self::hand_at(clip, "RHAND_POSE", t));
         for (i, name) in clip.anim.bones.iter().enumerate() {
             let Some(is_left) = hand_side(name) else { continue };
@@ -585,6 +738,9 @@ pub struct Figure {
 
     /// A rider's weapon pose, laid over his riding body ([`carries`]): his weapon's `RIDER_CARRY_WEAPON`.
     pub carry: Option<Arc<Layer>>,
+
+    /// A standard bearer: his weapon bone 1, the standard, always shows.
+    pub bearer: bool,
 }
 
 /// How long a schedule is, in clips, for a slot with idles.
@@ -651,7 +807,7 @@ impl Figure {
         let set = AnimationSet::load(read, table);
         let rig = Rig::load(read, &set).ok_or_else(|| format!("skeleton '{}' does not load", set.skeleton))?;
         let parts = assemble(read, &variant_path(variant), seed).ok_or_else(|| format!("variant '{variant}' does not load"))?;
-        Ok(Self { parts, rig, set, segments: vec![], held: false, carry: None })
+        Ok(Self { parts, rig, set, segments: vec![], held: false, carry: None, bearer: false })
     }
 
     /// A clip of `entry` as a layer: its reference the first frame of the base slot (among the rider's or a man's on foot) whose lower
@@ -946,6 +1102,10 @@ impl Figure {
         // Whether weapon bone `n` is displayed (`display_weapon_bone`): inside a `WEAPON_ON` window for it (start and end 0: the whole
         // clip) and not outside them when the clip has any; else not under an active prop on it; else as the fragment line's flags say.
         let displayed = |n: u32| {
+            if self.bearer && n == 1 {
+                return true;
+            }
+
             let mut ons = clip.meta.iter().flat_map(|m| &m.entries).filter(|e| e.kind == "WEAPON_ON" && e.u32(0) == Some(n)).peekable();
             if ons.peek().is_some() {
                 return ons.any(|e| (e.start == 0.0 && e.end == 0.0) || (e.start <= inside && inside <= e.end));
@@ -1167,7 +1327,12 @@ impl UnitModel {
             }
             Who::Uniform(variant) => (land.man_animation.as_str(), variant.as_str(), "officer"),
         };
-        let man = Figure::load(read, catalog, animation, variant, seed)?;
+        let mut man = Figure::load(read, catalog, animation, variant, seed)?;
+        man.bearer = kind == "standard_bearer";
+        // His unit's missile weapon is its soldiers'. **ASSUMPTION**: the men of the command group don't shoot.
+        man.set.rides = mount.is_some();
+        man.set.shoots = land.missile.is_some() && !matches!(who, Who::Personality(_));
+        man.set.set_weapon(None);
         let figure = mount.map(|m| Figure::load(read, catalog, &m.animation, &m.variant, seed.wrapping_add(1))).transpose()?;
 
         // Evenly over the variation, either way. **ASSUMPTION**: the engine's distribution isn't traced.
@@ -1201,9 +1366,9 @@ impl UnitModel {
         }
     }
 
-    /// The weapons his table has, in its order.
-    pub fn weapons(&self) -> &[Weapon] {
-        &self.man.set.weapons
+    /// The weapons his table has for him, in its order: not the riders' for a man of a unit on foot.
+    pub fn weapons(&self) -> impl Iterator<Item = &Weapon> {
+        self.man.set.weapons.iter().filter(|w| self.man.set.rides || !w.rider)
     }
 
     /// The weapon in hand ([`AnimationSet::weapon`]).
@@ -1270,10 +1435,16 @@ impl UnitModel {
 
     /// Plays `clips` once, one after the other (a timeline's keys): each for its length, placed and turned by its root, blending in from
     /// the one before over its fragment's blend or the clip's least one; after the last, its last frame holds. A slot the man hasn't plays
-    /// his standing slot for its length, so the clips after it keep their time. A mount follows clip by clip. False when none plays.
+    /// his standing slot (his missile weapon's) for its length, so the clips after it keep their time. A mount follows clip by clip. False when none plays.
     pub fn play_sequence(&mut self, read: &Reader, clips: &[SequenceClip]) -> bool {
         let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
-        let stand = if self.mount.is_some() { "RIDER_STAND" } else { "STAND" };
+        let stand = if self.mount.is_some() {
+            "RIDER_STAND"
+        } else if self.man.set.missile() && self.man.set.slots.contains_key("SHOOT_STAND") {
+            "SHOOT_STAND"
+        } else {
+            "STAND"
+        };
         let mut segments = vec![];
         for (k, c) in clips.iter().enumerate() {
             let Some(mut s) = self
@@ -1453,7 +1624,10 @@ mod tests {
 
     use wce_formats::anim_tables::FragmentEntry;
 
-    use super::{Clip, Figure, HAND_RELAXED, Rig, Segment, add_local, blend_local, file_path, hand_side, pick, region};
+    use super::{
+        AnimationSet, Clip, Figure, HAND_RELAXED, Rig, Segment, Splice, Weapon, add_local, blend_local, bone_world, compose, entry_weight,
+        file_path, hand_side, pick, relative, rides, splice_regions,
+    };
     use crate::unit_assembly::Rng;
 
     #[test]
@@ -1463,11 +1637,125 @@ mod tests {
         assert_eq!((hand_side("bn_lefthand"), hand_side("bn_head")), (None, None));
     }
 
+    /// A man of a few bones, all with no turn: the hips at 1 m, the arms' bones 0.2 m apart, the weapon bone 1 on his back.
+    fn skeleton() -> wce_formats::anim::Animation {
+        let bones = [
+            ("animroot", -1, [0.0, 0.0, 0.0]),
+            ("bn_hips", 0, [0.0, 1.0, 0.0]),
+            ("bn_leftupleg", 1, [0.1, 0.0, 0.0]),
+            ("bn_leftleg", 2, [0.0, -0.5, 0.0]),
+            ("bn_spine", 1, [0.0, 0.2, 0.0]),
+            ("bn_neck", 4, [0.0, 0.2, 0.0]),
+            ("bn_head", 5, [0.0, 0.2, 0.0]),
+            ("bn_leftshoulder", 4, [0.2, 0.0, 0.0]),
+            ("bn_leftarm", 7, [0.2, 0.0, 0.0]),
+            ("bn_lefthand", 8, [0.2, 0.0, 0.0]),
+            ("bn_lefthandindex1", 9, [0.1, 0.0, 0.0]),
+            ("bn_weapon_01", -1, [0.0, 1.2, -0.3]),
+        ];
+        wce_formats::anim::Animation {
+            fps: 10.0,
+            end: 1.0,
+            bones: bones.iter().map(|b| b.0.to_owned()).collect(),
+            parents: bones.iter().map(|b| b.1).collect(),
+            frames: vec![bones.iter().map(|b| (b.2, [0.0, 0.0, 0.0, 1.0])).collect(); 2],
+            ..Default::default()
+        }
+    }
+
     #[test]
-    fn bones_fall_in_their_regions() {
-        let of = |b: &str| region(b);
-        assert_eq!((of("bn_spine1"), of("bn_head"), of("bn_leftforearm"), of("bn_righthandring2")), (Some(0), Some(0), Some(1), Some(2)));
-        assert_eq!((of("bn_lefttoebase"), of("bn_rightupleg"), of("bn_weapon_03"), of("bn_jaw")), (Some(3), Some(3), None, None));
+    fn a_splices_regions_go_by_depth() {
+        let s = skeleton();
+        let [torso, left, right, legs] = splice_regions(&s).map(|r| r.iter().map(|&i| s.bones[i].as_str()).collect::<Vec<_>>());
+        // The depths above the head's: the neck and the shoulder beside it. The hand, not its fingers. The hips alone, and the weapons.
+        assert_eq!(torso, ["bn_spine", "bn_neck", "bn_leftshoulder"]);
+        assert_eq!(left, ["bn_leftshoulder", "bn_leftarm", "bn_lefthand"]);
+        assert!(right.is_empty());
+        assert_eq!(legs, ["bn_hips", "bn_weapon_01", "bn_leftupleg", "bn_leftleg"]);
+    }
+
+    #[test]
+    fn an_entry_counts_in_its_window_and_fades_outside_it() {
+        assert_eq!(entry_weight(9.0, 0.0, 0.0, 0.0, 0.0), 1.0);
+        assert_eq!([0.5, 1.0, 2.0, 2.5].map(|t| entry_weight(t, 1.0, 2.0, 0.0, 0.0)), [0.0, 1.0, 1.0, 0.0]);
+        assert_eq!([0.5, 0.75, 2.5, 4.0].map(|t| entry_weight(t, 1.0, 2.0, 0.5, 1.0)), [0.0, 0.5, 0.5, 0.0]);
+    }
+
+    #[test]
+    fn a_relative_bone_composes_back() {
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let (a, b) = (([1.0, 2.0, 3.0], [0.0, s, 0.0, s]), ([0.5, -1.0, 2.0], [s, 0.0, 0.0, s]));
+        let back = compose(a, relative(a, b));
+        assert!(back.0.iter().zip(b.0).all(|(x, y)| (x - y).abs() < 1e-5), "{back:?}");
+        assert!(back.1.iter().zip(b.1).all(|(x, y)| (x - y).abs() < 1e-5), "{back:?}");
+    }
+
+    #[test]
+    fn a_weapon_is_held_as_the_weapon_pose_has_it() {
+        let skeleton = skeleton();
+        let regions = splice_regions(&skeleton);
+        // The splice's clip: the weapon 0.1 m above the hand, and no weight on the body.
+        let mut ready = skeleton.clone();
+        for f in &mut ready.frames {
+            f[11].0 = [0.6, 1.3, 0.0];
+        }
+        let hold = MetaEntry {
+            kind: "WEAPON_LHAND".to_owned(),
+            version: None,
+            start: 0.0,
+            end: 0.0,
+            tag: String::new(),
+            fields: vec![MetaField::U32(1)],
+        };
+        let mut clip = Clip {
+            anim: skeleton.clone(),
+            meta: Some(Meta { version: 2, entries: vec![hold] }),
+            splices: vec![Splice { anim: ready, weapon_pose: true, ..Splice::default() }],
+            ..Clip::default()
+        };
+        // The clip's arm raised by a metre since.
+        for f in &mut clip.anim.frames {
+            f[9].0[1] += 1.0;
+        }
+        let rig = Rig { skeleton, regions, ..Rig::default() };
+        let at = |clip: &Clip| bone_world(&rig.skeleton.parents, &rig.locals(clip, 0.0), 11).unwrap().0;
+        let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5);
+        assert!(near(at(&clip), [0.6, 2.3, 0.0]), "{:?}", at(&clip));
+        // Without a weapon pose it stays where the clip has it: on his back.
+        clip.splices.clear();
+        assert!(near(at(&clip), [0.0, 1.2, -0.3]), "{:?}", at(&clip));
+    }
+
+    #[test]
+    fn a_riders_fragment_is_told_by_its_slots() {
+        let of = |slots: &[&str]| rides(&slots.iter().map(|s| ((*s).to_owned(), vec![])).collect());
+        assert!(of(&["RIDER_ATTACK_1", "RIDER_CARRY_WEAPON", "VOMIT_SPLICE_1"]));
+        assert!(!of(&["STAND", "ATTACK_1"]) && !of(&["STAND", "RIDER_ATTACK_1"]) && !of(&["VOMIT_SPLICE_1"]));
+    }
+
+    #[test]
+    fn the_default_weapon_is_one_the_unit_uses() {
+        let weapon = |fragment: &str, missile, shoots, rider| Weapon { fragment: fragment.to_owned(), missile, shoots, rider };
+        let mut set = AnimationSet {
+            weapons: vec![
+                weapon("sword", false, false, false),
+                weapon("javelin", true, true, false),
+                weapon("rider_sword", false, false, true),
+                weapon("rider_javelin", true, true, true),
+            ],
+            ..AnimationSet::default()
+        };
+        let mut of = |rides, shoots| {
+            (set.rides, set.shoots) = (rides, shoots);
+            set.default_weapon().map(|w| set.weapons[w].fragment.clone())
+        };
+        assert_eq!([of(false, false), of(false, true)].map(Option::unwrap), ["sword", "javelin"]);
+        assert_eq!([of(true, false), of(true, true)].map(Option::unwrap), ["rider_sword", "rider_javelin"]);
+        // A pike is held in the missile stance and doesn't shoot.
+        set.weapons = vec![weapon("sword", false, false, false), weapon("pike", true, false, false)];
+        set.rides = false;
+        set.shoots = false;
+        assert_eq!(set.default_weapon(), Some(1));
     }
 
     #[test]

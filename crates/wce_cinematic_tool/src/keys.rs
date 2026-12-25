@@ -3,7 +3,7 @@
 //! their interpolation and what a tooltip says of them.
 
 use wce_cinematic::camera::Channel;
-use wce_cinematic::scene::{Interp, Project, SECTION_LISTS, TrackContent};
+use wce_cinematic::scene::{CommandKind, Interp, Project, SECTION_LISTS, TrackContent, WEAPON_LISTS};
 
 /// The row lanes' names, front row first.
 const ROW_NAMES: [&str; wce_cinematic::scene::MAX_ROWS] =
@@ -12,6 +12,20 @@ const ROW_NAMES: [&str; wce_cinematic::scene::MAX_ROWS] =
 /// A list of a unit's that holds sections ([`SECTION_LISTS`]).
 pub fn is_sections(list: &str) -> bool {
     SECTION_LISTS.contains(&list)
+}
+
+/// A list of a unit's that holds weapon keys ([`WEAPON_LISTS`]).
+pub fn is_weapons(list: &str) -> bool {
+    WEAPON_LISTS.contains(&list)
+}
+
+/// A command group's lanes' names: its men's animations, their weapon.
+fn command_names(kind: CommandKind) -> (&'static str, &'static str) {
+    match kind {
+        CommandKind::Officer => ("Officers", "Officers' weapon"),
+        CommandKind::StandardBearer => ("Standard bearers", "Bearers' weapon"),
+        CommandKind::Musician => ("Musicians", "Musicians' weapon"),
+    }
 }
 
 /// Which key: the track, the list in it, the index.
@@ -26,9 +40,13 @@ pub struct KeyRef {
 pub fn lists(c: &TrackContent) -> Vec<(&'static str, &'static str)> {
     match c {
         TrackContent::Camera(_) => Channel::ALL.iter().map(|ch| (ch.list(), ch.name())).collect(),
-        TrackContent::Unit { rows, .. } => {
+        TrackContent::Unit { rows, command_lanes, .. } => {
             let mut v = vec![("path", "Movement"), ("actions", "Animation")];
             v.extend((0..rows.len().min(ROW_NAMES.len())).filter_map(|r| Some((wce_cinematic::scene::row_list(r)?, ROW_NAMES[r]))));
+            for kind in CommandKind::ALL.into_iter().filter(|k| command_lanes.iter().any(|l| l.kind == *k)) {
+                let (animations, weapon) = command_names(kind);
+                v.extend([(kind.list(), animations), (kind.weapon_list(), weapon)]);
+            }
             v.extend([("weapon", "Weapon"), ("men", "Men"), ("visible", "Visible"), ("mount", "Mounted"), ("mount_actions", "Mount's")]);
             v.extend([("blood", "Blood"), ("burn", "Burning")]);
             v
@@ -49,7 +67,7 @@ pub fn list_times(c: &TrackContent, list: &str) -> Vec<f64> {
         (TrackContent::Cuts { cuts }, _) => cuts.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { path, .. }, "path") => path.iter().map(|k| k.t).collect(),
         (c @ TrackContent::Unit { .. }, l) if is_sections(l) => c.sections(l).map(|v| v.iter().map(|k| k.t).collect()).unwrap_or_default(),
-        (TrackContent::Unit { weapon, .. }, "weapon") => weapon.iter().map(|k| k.t).collect(),
+        (c @ TrackContent::Unit { .. }, l) if is_weapons(l) => c.weapons(l).map(|v| v.iter().map(|k| k.t).collect()).unwrap_or_default(),
         (TrackContent::Unit { men, .. }, "men") => men.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { visible, .. }, "visible") => visible.iter().map(|k| k.t).collect(),
         (TrackContent::Unit { mount, .. }, "mount") => mount.iter().map(|k| k.t).collect(),
@@ -105,7 +123,11 @@ pub fn set_key_time(c: &mut TrackContent, list: &str, i: usize, t: f64) {
                 at(v, i, |k| k.t = t);
             }
         }
-        (TrackContent::Unit { weapon, .. }, "weapon") => at(weapon, i, |k| k.t = t),
+        (c @ TrackContent::Unit { .. }, l) if is_weapons(l) => {
+            if let Some(v) = c.weapons_mut(l) {
+                at(v, i, |k| k.t = t);
+            }
+        }
         (TrackContent::Unit { men, .. }, "men") => at(men, i, |k| k.t = t),
         (TrackContent::Unit { visible, .. }, "visible") => at(visible, i, |k| k.t = t),
         (TrackContent::Unit { mount, .. }, "mount") => at(mount, i, |k| k.t = t),
@@ -214,7 +236,11 @@ pub fn remove_key(c: &mut TrackContent, list: &str, i: usize) {
                 rm(v, i);
             }
         }
-        (TrackContent::Unit { weapon, .. }, "weapon") => rm(weapon, i),
+        (c @ TrackContent::Unit { .. }, l) if is_weapons(l) => {
+            if let Some(v) = c.weapons_mut(l) {
+                rm(v, i);
+            }
+        }
         (TrackContent::Unit { men, .. }, "men") => rm(men, i),
         (TrackContent::Unit { visible, .. }, "visible") => rm(visible, i),
         (TrackContent::Unit { mount, .. }, "mount") => rm(mount, i),
@@ -327,8 +353,14 @@ pub fn describe(p: &Project, c: &TrackContent, list: &str, i: usize, lang: &str)
             s
         }),
         (TrackContent::Unit { men, .. }, "men") => men.get(i).map_or_else(String::new, |k| format!("{} men", k.men)),
-        (TrackContent::Unit { weapon, .. }, "weapon") => weapon.get(i).map_or_else(String::new, |k| {
-            if k.weapon.is_empty() { "Weapon: the unit's default".into() } else { format!("Weapon: {}", k.weapon) }
+        (c @ TrackContent::Unit { .. }, l) if is_weapons(l) => c.weapons(l).and_then(|v| v.get(i)).map_or_else(String::new, |k| {
+            if !k.weapon.is_empty() {
+                format!("Weapon: {}", k.weapon)
+            } else if l == "weapon" {
+                "Weapon: the unit's default".into()
+            } else {
+                "Weapon: their default".into()
+            }
         }),
         (TrackContent::Unit { visible, .. }, "visible") => {
             visible.get(i).map_or_else(String::new, |k| if k.visible { "Shown".into() } else { "Hidden".into() })
@@ -392,6 +424,27 @@ mod tests {
         set_span_end(&mut c, "actions", 0, 2.01, 0.1);
         let TrackContent::Unit { actions, .. } = &c else { unreachable!() };
         assert!((actions[0].length - 0.1).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_command_groups_lanes_are_keyed_as_the_units() {
+        let mut c = unit(vec![]);
+        assert!(!lists(&c).iter().any(|l| l.0 == "officers"), "only once split out");
+        // A lane not split out isn't made by a key.
+        assert!(c.sections_mut("officers").is_none() && c.weapons_mut("officers_weapon").is_none());
+        let TrackContent::Unit { command_lanes, .. } = &mut c else { unreachable!() };
+        command_lanes.push(wce_cinematic::scene::CommandLane::new(CommandKind::Officer));
+        assert!(lists(&c).contains(&("officers", "Officers")) && lists(&c).contains(&("officers_weapon", "Officers' weapon")));
+        c.sections_mut("officers").unwrap().push(ActionKey::new(1.0, "TAUNT", 2.0));
+        c.weapons_mut("officers_weapon").unwrap().push(wce_cinematic::scene::WeaponKey { t: 0.5, weapon: String::new() });
+        set_key_time(&mut c, "officers", 0, 1.5);
+        set_key_time(&mut c, "officers_weapon", 0, 0.7);
+        assert_eq!((list_times(&c, "officers"), list_times(&c, "officers_weapon")), (vec![1.5], vec![0.7]));
+        assert_eq!(c.times(), [0.7, 1.5]);
+        assert_eq!(key_span(&c, "officers", 0, 9.0), Some((1.5, 3.5)));
+        remove_key(&mut c, "officers_weapon", 0);
+        remove_key(&mut c, "officers", 0);
+        assert!(c.times().is_empty());
     }
 
     #[test]

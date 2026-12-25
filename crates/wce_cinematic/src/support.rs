@@ -29,14 +29,18 @@ pub fn track_support(content: &TrackContent) -> (Support, &'static str) {
     match content {
         TrackContent::Camera { .. } => (Support::Exact, "baked into cam:move_to segments on the battle's 100 ms ticks"),
         TrackContent::Cuts { .. } => (Support::Exact, "each cut an instant cam:move_to to the camera cut to"),
-        TrackContent::Unit { actions, weapon, mount_actions, rows, blood, burn, .. } => {
+        TrackContent::Unit { actions, weapon, mount_actions, rows, command_lanes, blood, burn, .. } => {
             if !mount_actions.is_empty()
                 || rows.iter().any(|r| !r.is_empty())
+                || command_lanes.iter().any(|l| !l.is_empty())
                 || !weapon.is_empty()
                 || !blood.is_empty()
                 || !burn.is_empty()
             {
-                (Support::Approximate, "moves become orders; the rows', mounts', weapon, blood and burning keys are movie only")
+                (
+                    Support::Approximate,
+                    "moves become orders; the rows', command group's, mounts', weapon, blood and burning keys are movie only",
+                )
             } else if actions.iter().any(|a| !matches!(a.slot.as_str(), "AUTO" | "STAND") && crate::scene::slot_family(&a.slot) != "TAUNT")
             {
                 (Support::Approximate, "moves become orders (the game paths them); other animation slots than taunt are movie only")

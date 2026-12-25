@@ -9,12 +9,12 @@ use std::sync::mpsc::{Receiver, channel};
 
 use rpfm_lib::schema::Schema;
 use wce_cinematic::eval::SceneFrame;
-use wce_cinematic::scene::Project;
+use wce_cinematic::scene::{CommandKind, Project, SceneUnit};
 use wce_editor::editor::Editor;
 use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
 use wce_render::unit_animation::SequenceClip;
 use wce_render::unit_animation::{UnitInstance, UnitModel, Who};
-use wce_render::unit_catalog::{UnitCatalog, formation, ranks_for_width};
+use wce_render::unit_catalog::{CommandGroup, UnitCatalog, formation, ranks_for_width};
 use wce_render::unit_gore::{FigureEffect, Harm, hit_at};
 use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, blend_environments, read_environment};
@@ -127,6 +127,30 @@ fn man_hash(seed: u32, k: usize) -> u64 {
     z ^ (z >> 31)
 }
 
+/// A command group's men with their kinds, in [`CommandGroup::men`]'s order.
+///
+/// [`CommandGroup::men`]: wce_render::unit_catalog::CommandGroup::men
+pub fn command_men(g: &CommandGroup) -> impl Iterator<Item = (CommandKind, &String)> {
+    let of = |kind: CommandKind, men: &'_ Vec<String>| std::iter::repeat_n(kind, men.len());
+    let kinds = of(CommandKind::Officer, &g.officers)
+        .chain(of(CommandKind::StandardBearer, &g.standard_bearers))
+        .chain(of(CommandKind::Musician, &g.musicians));
+    kinds.zip(g.men())
+}
+
+/// The men of a unit playing one model.
+struct Group {
+    /// Empty for its soldiers, else a character ([`SceneUnit::character`]).
+    who: String,
+    /// The model key's slot or run ([`compose_key`]), and when it started.
+    slot: String,
+    start: f64,
+    is_run: bool,
+    /// What the sections before did to them ([`Harm::hits`]).
+    hits: f32,
+    places: Vec<[f32; 2]>,
+}
+
 /// Where a command group's men stand about the unit's middle (metres, front towards +z): side by side, the first in the middle,
 /// before the front rank or behind the last.
 fn command_places(count: usize, ranks: u32, rank_spacing: f32, front: bool) -> Vec<[f32; 2]> {
@@ -176,7 +200,7 @@ impl Durations {
     /// How long a unit's animation is (a slot, its family's first variant, or a `file:` clip), seconds. None while its men load, or
     /// when it hasn't it.
     pub fn get(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<f32> {
-        let key = (unit.slots_key().to_owned(), slot.to_owned());
+        let key = (unit.slots_key().into_owned(), slot.to_owned());
         if let Some(d) = self.known.get(&key) {
             return *d;
         }
@@ -217,7 +241,7 @@ impl Durations {
     }
 
     fn blood_of(&mut self, unit: &wce_cinematic::scene::SceneUnit, slot: &str) -> Option<(Vec<f32>, f32)> {
-        let key = (unit.slots_key().to_owned(), slot.to_owned());
+        let key = (unit.slots_key().into_owned(), slot.to_owned());
         if let Some(b) = self.blood.get(&key) {
             return b.clone();
         }
@@ -272,7 +296,8 @@ impl Durations {
         slot: &str,
         on_foot: bool,
     ) -> Option<wce_cinematic::path_motion::Motion> {
-        let kind = if on_foot { format!("{}{}", unit.slots_key(), wce_cinematic::scene::DISMOUNTED) } else { unit.slots_key().to_owned() };
+        let kind =
+            if on_foot { format!("{}{}", unit.slots_key(), wce_cinematic::scene::DISMOUNTED) } else { unit.slots_key().into_owned() };
         let key = (kind, slot.to_owned());
         if let Some(m) = self.motions.get(&key) {
             return m.clone();
@@ -414,7 +439,7 @@ impl Preview {
                     Ok(m) if !m.is_empty() => {
                         // A rider's: his own (`RIDER_`) slots alone. A character on animations of his own has his.
                         let mounted = m[0].mount.is_some();
-                        let known = if matches!(who_of(&key.3), Who::Personality(_)) { key.3.clone() } else { key.0.clone() };
+                        let known = wce_cinematic::scene::slots_key(&key.0, &key.3).into_owned();
                         if let Ok(mut d) = self.durations.lock() {
                             // A rider's model kept over his dismounted one: it knows both.
                             let k = (key.0.clone(), key.3.clone());
@@ -433,7 +458,7 @@ impl Preview {
                         }
                         self.weapons
                             .entry(known)
-                            .or_insert_with(|| Arc::new(m[0].weapons().iter().map(|w| (w.fragment.clone(), w.missile)).collect()));
+                            .or_insert_with(|| Arc::new(m[0].weapons().map(|w| (w.fragment.clone(), w.missile)).collect()));
                         self.models.insert(key, Arc::new(m));
                     }
                     Ok(_) => {
@@ -629,18 +654,23 @@ impl Preview {
                 let faction = project.armies.get(u.army).map_or(String::new(), |a| a.faction.clone());
                 // A run of action keys: one model playing the run (its key the run's clips), timed from the run's first key. The
                 // weapon in hand and the mounts' own run are in the key too.
-                let keyed = |slot: String| compose_key(&slot, &s.weapon, &s.mount_run);
+                let armed = |slot: &str, weapon: &str| compose_key(slot, weapon, &s.mount_run);
+                let keyed = |slot: String| armed(&slot, &s.weapon);
                 let slot = keyed(if s.run.is_empty() { s.slot.clone() } else { encode_run(&s.run) });
                 let mount_t = (!s.mount_run.is_empty()).then(|| (frame.t - s.mount_start).max(0.0) as f32);
-                // Groups of men playing one model: (who, the key's slot, when it started, a run, their places).
-                let mut groups: Vec<(String, String, f64, bool, Vec<[f32; 2]>)> = vec![];
-                // What the sections before did to the men, those of a row's lane to its own.
-                let hits_of = |past: &[(f64, wce_cinematic::eval::RunClip)]| -> f32 {
-                    if past.is_empty() { 0.0 } else { self.durations.lock().map_or(0.0, |mut d| d.hits(u, past, frame.t)) }
+                let mut groups: Vec<Group> = vec![];
+                // What the sections before did to the men, those of a lane to its own men.
+                let hits_of = |unit: &SceneUnit, past: &[(f64, wce_cinematic::eval::RunClip)]| -> f32 {
+                    if past.is_empty() { 0.0 } else { self.durations.lock().map_or(0.0, |mut d| d.hits(unit, past, frame.t)) }
                 };
-                let hits = hits_of(&s.past);
-                let row_hits: Vec<(String, f64, f32)> =
-                    s.rows.iter().map(|r| (keyed(encode_run(&r.run)), r.slot_start, hits_of(&r.past))).collect();
+                let own_group = |who: String, places: Vec<[f32; 2]>| Group {
+                    who,
+                    slot: slot.clone(),
+                    start: s.slot_start,
+                    is_run: !s.run.is_empty(),
+                    hits: hits_of(u, &s.past),
+                    places,
+                };
                 if u.character.is_empty() {
                     let ranks = ranks_for_width(s.men, u.width, land.spacing[0]);
                     let places = formation(s.men, ranks, land.spacing);
@@ -653,22 +683,32 @@ impl Preview {
                     }
                     // A row playing a lane of its own: its men apart, on its run.
                     let files = s.men.div_ceil(ranks.clamp(1, s.men.max(1))).max(1) as usize;
-                    let mut own = (String::new(), slot.clone(), s.slot_start, !s.run.is_empty(), vec![]);
-                    let mut by_row: Vec<(String, String, f64, bool, Vec<[f32; 2]>)> = vec![];
+                    let mut own = own_group(String::new(), vec![]);
+                    let mut by_row: Vec<Group> = vec![];
+                    let row_hits: Vec<f32> = s.rows.iter().map(|r| hits_of(u, &r.past)).collect();
                     for (k, at) in places.into_iter().enumerate() {
                         let rank = (k / files) as u32;
-                        match s.rows.iter().find(|r| r.row == rank) {
-                            Some(r) => {
-                                let key = keyed(encode_run(&r.run));
-                                match by_row.iter_mut().find(|g| g.1 == key && g.2 == r.slot_start) {
-                                    Some(g) => g.4.push(at),
-                                    None => by_row.push((String::new(), key, r.slot_start, true, vec![at])),
+                        match s.rows.iter().zip(&row_hits).find(|(r, _)| r.row == rank) {
+                            Some((r, &hits)) => {
+                                let slot = keyed(encode_run(&r.run));
+                                match by_row.iter_mut().find(|g| g.slot == slot && g.start == r.slot_start && g.hits == hits) {
+                                    Some(g) => g.places.push(at),
+                                    None => {
+                                        by_row.push(Group {
+                                            who: String::new(),
+                                            slot,
+                                            start: r.slot_start,
+                                            is_run: true,
+                                            hits,
+                                            places: vec![at],
+                                        });
+                                    }
                                 }
                             }
-                            None => own.4.push(at),
+                            None => own.places.push(at),
                         }
                     }
-                    if !own.4.is_empty() {
+                    if !own.places.is_empty() {
                         groups.push(own);
                     }
                     groups.extend(by_row);
@@ -678,25 +718,37 @@ impl Preview {
                         && let Some(g) = catalog.command_of(&u.unit)
                     {
                         // Without the men left out, the others closing up.
-                        let men: Vec<&String> =
-                            g.men().enumerate().filter(|(i, _)| !u.command_hidden.contains(&(*i as u32))).map(|(_, k)| k).collect();
+                        let men: Vec<(CommandKind, &String)> =
+                            command_men(g).enumerate().filter(|(i, _)| !u.command_hidden.contains(&(*i as u32))).map(|(_, m)| m).collect();
                         let places = command_places(men.len(), ranks.clamp(1, s.men.max(1)), land.spacing[1], g.front);
-                        for (key, at) in men.into_iter().zip(places) {
+                        for ((kind, key), at) in men.into_iter().zip(places) {
                             let who = format!("{}{key}", wce_cinematic::scene::CHARACTER_PERSONALITY);
-                            match groups.iter_mut().find(|g| g.0 == who) {
-                                Some(g) => g.4.push(at),
-                                None => groups.push((who, slot.clone(), s.slot_start, !s.run.is_empty(), vec![at])),
+                            let mut man = own_group(who, vec![at]);
+                            // His kind's own lanes: their run, their weapon, each else the unit's.
+                            if let Some(c) = s.command.iter().find(|c| c.kind == kind) {
+                                let weapon = c.weapon.as_deref().unwrap_or(&s.weapon);
+                                if c.run.is_empty() {
+                                    man.slot = armed(split_key(&slot).0, weapon);
+                                } else {
+                                    let himself = SceneUnit { character: man.who.clone(), ..u.clone() };
+                                    man.slot = armed(&encode_run(&c.run), weapon);
+                                    (man.start, man.is_run, man.hits) = (c.slot_start, true, hits_of(&himself, &c.past));
+                                }
+                            }
+                            match groups.iter_mut().find(|g| g.who == man.who && g.slot == man.slot && g.start == man.start) {
+                                Some(g) => g.places.push(at),
+                                None => groups.push(man),
                             }
                         }
                     }
                 } else {
-                    groups.push((u.character.clone(), slot.clone(), s.slot_start, !s.run.is_empty(), vec![[0.0, 0.0]]));
+                    groups.push(own_group(u.character.clone(), vec![[0.0, 0.0]]));
                 }
 
                 let place = translation(Float3::new(s.position[0] / units, 0.0, s.position[1] / units)) * rotation_y(s.facing);
-                for (g, (who, slot, start, is_run, at)) in groups.into_iter().enumerate() {
+                for (g, Group { who, slot, start, is_run, hits, places: at }) in groups.into_iter().enumerate() {
                     let key: ModelKey = (u.unit.clone(), faction.clone(), slot.clone(), who.clone(), s.dismounted);
-                    let stand: ModelKey = (u.unit.clone(), faction.clone(), keyed("STAND".into()), who, s.dismounted);
+                    let stand: ModelKey = (u.unit.clone(), faction.clone(), armed("STAND", split_key(&slot).1), who, s.dismounted);
                     let models = match self.models.get(&key).or_else(|| self.models.get(&stand)) {
                         Some(m) => m.clone(),
                         None => {
@@ -718,7 +770,6 @@ impl Preview {
                     };
                     let offsets = if is_run { &RUN_OFFSETS } else { &LOOP_OFFSETS };
                     let alone = at.len() == 1;
-                    let hits = row_hits.iter().find(|(key, t, _)| is_run && *key == slot && *t == start).map_or(hits, |r| r.2);
                     let harm = Harm { gore: frame.gore, blood: s.blood, hits, burn: s.burn, ..Harm::default() };
                     // The men in step share a pose.
                     let mut poses: HashMap<(usize, usize), (Vec<UnitInstance>, Vec<FigureEffect>)> = HashMap::new();
@@ -937,7 +988,21 @@ pub fn camera_of(c: &wce_cinematic::eval::CameraState, units: f32) -> Camera {
 
 #[cfg(test)]
 mod tests {
-    use super::{COMMAND_GAP, command_places, man_hash};
+    use super::{COMMAND_GAP, CommandKind, command_men, command_places, man_hash};
+
+    #[test]
+    fn a_command_groups_men_have_their_kinds() {
+        let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let g = wce_render::unit_catalog::CommandGroup {
+            officers: names(&["a", "b"]),
+            standard_bearers: names(&["c"]),
+            musicians: names(&["d"]),
+            front: true,
+        };
+        use CommandKind::{Musician, Officer, StandardBearer};
+        let men: Vec<_> = command_men(&g).map(|(k, m)| (k, m.as_str())).collect();
+        assert_eq!(men, [(Officer, "a"), (Officer, "b"), (StandardBearer, "c"), (Musician, "d")]);
+    }
 
     #[test]
     fn the_command_group_stands_before_or_behind() {

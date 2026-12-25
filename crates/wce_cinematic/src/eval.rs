@@ -112,6 +112,8 @@ pub struct UnitState {
     pub mount_start: f64,
     /// The rows playing runs of their own lanes now; a row not listed plays the unit's.
     pub rows: Vec<RowState>,
+    /// The kinds of its command group's men on a run or a weapon of their own now; the others do as the unit.
+    pub command: Vec<CommandState>,
     /// The sections over before what it plays now, each from its start: the blood they drew stays on the men.
     pub past: Vec<(f64, RunClip)>,
     /// How bloodied at least and how charred its men are, 0 to 1 (0 where the clip has gore or burning off).
@@ -127,6 +129,19 @@ pub struct RowState {
     pub slot: String,
     pub slot_start: f64,
     pub run: Vec<RunClip>,
+    /// As [`UnitState::past`], of its lane.
+    pub past: Vec<(f64, RunClip)>,
+}
+
+/// A kind of a unit's command group on its own lanes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CommandState {
+    pub kind: crate::scene::CommandKind,
+    /// Its own run, from `slot_start`; empty: the unit's.
+    pub run: Vec<RunClip>,
+    pub slot_start: f64,
+    /// Its own weapon (empty: its default); none: the unit's.
+    pub weapon: Option<String>,
     /// As [`UnitState::past`], of its lane.
     pub past: Vec<(f64, RunClip)>,
 }
@@ -280,7 +295,7 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             // After the units: a camera may look at one.
             TrackContent::Camera(rig) => rigs.push((track.id, rig)),
             TrackContent::Cuts { .. } => {}
-            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows, blood, burn } => {
+            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows, command_lanes, blood, burn } => {
                 let Some(su) = project.unit(*unit) else { continue };
                 // Dismounted: the men's own speeds and transitions, on foot (else the unit's: its mount's).
                 let dismounted = mount.iter().rev().find(|k| k.t <= t).is_some_and(|k| !k.mounted);
@@ -295,7 +310,7 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                     state.slot_distance = 0.0;
                     state.run = run;
                     playing_from = start;
-                } else if let Some(r) = path_run(path, su.facing, sp, speeds, &own(su.slots_key()), clip.length, t) {
+                } else if let Some(r) = path_run(path, su.facing, sp, speeds, &own(&su.slots_key()), clip.length, t) {
                     // Its path with the start, stop and gait-change animations.
                     (state.position, state.facing, state.speed) = (r.position, r.facing, r.speed);
                     state.figure_turn = r.figure_turn;
@@ -325,6 +340,17 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
                         let (slot_start, slot, run) = lane_run(lane, t, clip.length)?;
                         let past = if clip.gore { past_sections(lane, slot_start, clip.length) } else { vec![] };
                         Some(RowState { row: r as u32, slot, slot_start, run, past })
+                    })
+                    .collect();
+                state.command = command_lanes
+                    .iter()
+                    .filter_map(|lane| {
+                        let (slot_start, _, run) = lane_run(&lane.actions, t, clip.length).unwrap_or_default();
+                        let weapon = lane.weapon.iter().rev().find(|k| k.t <= t).map(|k| k.weapon.clone());
+                        let past =
+                            if clip.gore && !run.is_empty() { past_sections(&lane.actions, slot_start, clip.length) } else { vec![] };
+                        let own = !run.is_empty() || weapon.is_some();
+                        own.then_some(CommandState { kind: lane.kind, run, slot_start, weapon, past })
                     })
                     .collect();
                 animated.push(su.id);
@@ -408,6 +434,7 @@ pub fn evaluate(project: &Project, clip: &Clip, speeds: &SpeedTable, t: f64) -> 
             mount_run: vec![],
             mount_start: 0.0,
             rows: vec![],
+            command: vec![],
             past: vec![],
             blood: 0.0,
             burn: 0.0,
@@ -574,6 +601,7 @@ fn unit_on_path(id: u32, start: [f32; 2], start_facing: f32, path: &[PathKey], s
         mount_run: vec![],
         mount_start: 0.0,
         rows: vec![],
+        command: vec![],
         past: vec![],
         blood: 0.0,
         burn: 0.0,
@@ -792,6 +820,44 @@ mod tests {
             character: String::new(),
         });
         (p, id)
+    }
+
+    #[test]
+    fn a_command_groups_lanes_go_their_own_way() {
+        use crate::scene::{ActionKey, CommandKind, CommandLane, WeaponKey};
+        let (mut p, id) = project_with_unit();
+        let mut content = TrackContent::unit(id, vec![], vec![ActionKey::new(0.0, "STAND", 9.0)]);
+        let TrackContent::Unit { command_lanes, weapon, .. } = &mut content else { unreachable!() };
+        weapon.push(WeaponKey { t: 0.0, weapon: "sword".into() });
+        let key = |t: f64, w: &str| WeaponKey { t, weapon: w.into() };
+        *command_lanes = vec![
+            // Out of order, as a key added before another is.
+            CommandLane {
+                kind: CommandKind::Officer,
+                actions: vec![ActionKey::new(2.0, "TAUNT", 2.0)],
+                weapon: vec![key(5.0, ""), key(1.0, "axe")],
+            },
+            CommandLane::new(CommandKind::StandardBearer),
+        ];
+        let mut clip = two_cameras(vec![]);
+        clip.tracks = vec![Track { id: 5, name: "u".into(), muted: false, content }];
+        p.clips = vec![clip];
+        let p = Project::from_json(&p.to_json()).unwrap();
+        let at = |t: f64| evaluate(&p, &p.clips[0], &SpeedTable::default(), t).units[0].clone();
+        assert!(at(0.5).command.is_empty(), "as the unit until their first key; a lane with none always");
+        let of = |t: f64| {
+            let s = at(t);
+            assert_eq!((s.command.len(), s.command[0].kind, s.weapon.as_str()), (1, CommandKind::Officer, "sword"));
+            (s.command[0].weapon.clone().unwrap(), s.command[0].run.first().map(|c| c.slot.clone()), s.command[0].slot_start)
+        };
+        assert_eq!(of(1.5), ("axe".into(), None, 0.0));
+        assert_eq!(of(3.0), ("axe".into(), Some("TAUNT".into()), 2.0));
+        assert_eq!(of(8.0), (String::new(), None, 0.0));
+        // A project without them is written as before.
+        let (mut plain, id) = project_with_unit();
+        plain.clips = vec![two_cameras(vec![])];
+        plain.clips[0].tracks.push(Track { id: 5, name: "u".into(), muted: false, content: TrackContent::unit(id, vec![], vec![]) });
+        assert!(!plain.to_json().contains("command_lanes"));
     }
 
     /// A clip of two cameras (ids 1 and 2, each still at its own place) and cuts.

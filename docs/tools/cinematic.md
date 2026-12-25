@@ -18,11 +18,13 @@ field, its own lane under the camera): focus distance and sharp zone in metres a
 `gfx_depth_of_field` 0 turns it off here as in the game (the Inspector says so). A scene's old Depth of field track moves onto its
 cameras when it opens. A unit's animation keys offer its own animations (by family; red when it has not the one keyed). A
 run of keys plays as one sequence, each animation blending into the next; a key may name a `.anim` of the packs (`file:`, a matched
-combat's clip) and place it (x, z, turn). A unit's track has lanes: **Animations**; **Row 1..n** (track menu > Split into rows: a
-lane per rank of the unit, front first; a row's sections play instead of the unit's, and a matched combat made on a row lane pairs that
-row with the opponent's same row); **Weapon** (keys switching the weapon fragment: the unit starts with its missile weapon when it has
-one, so archers stand in `SHOOT_STAND`); for riders **Mount's** (the mount's own animations; empty: it follows the rider); **Blood** (how
-bloodied its men are at least, 0 to 1) and **Burning** (how charred, 0 to 1; they are in flames while it isn't 0), for movies only.
+combat's clip) and place it (x, z, turn). A unit's track has lanes: **Animations**; **Row 1..n** (track menu > Split into rows: a lane
+per rank of the unit, front first; a row's sections play instead of the unit's, and a matched combat made on a row lane pairs that row
+with the opponent's same row); **Weapon** (keys switching the weapon fragment: the unit starts with its missile weapon when it has one,
+so archers stand in `SHOOT_STAND`); **Officers**, **Standard bearers** and **Musicians**, each with a weapon lane (track menu > Split
+out command group: the kinds the unit has; they play and hold what these lanes say, from their own animation tables, and the unit's
+where a lane has nothing); for riders **Mount's** (the mount's own animations; empty: it follows the rider); **Blood** (how bloodied
+its men are at least, 0 to 1) and **Burning** (how charred, 0 to 1; they are in flames while it isn't 0), for movies only.
 **Blood, cut limbs and fire** ([re/units.md](../re/units.md) "Blood, burns and cut limbs"): the men's own animations play their sprays,
 bloody them for the rest of the clip and cut off the limbs the game's do, with no key. A clip's **Gore** and **Burning** switches (the
 Timeline's, and the Render video window's; both on to start with) turn each off, in the viewport as in the movie. A rider's

@@ -767,7 +767,8 @@ impl SceneUi {
                             "A lane for each row of the unit (once its men show in the viewport)".to_owned()
                         } else {
                             format!(
-                                "A lane for each of its {ranks} rows, front row first: a row's sections play instead of the unit's; a                                  matched combat made on a row lane pairs that row with the opponent's same row"
+                                "A lane for each of its {ranks} rows, front row first: a row's sections play instead of the unit's; a \
+                                 matched combat made on a row lane pairs that row with the opponent's same row"
                             )
                         });
                     }
@@ -781,6 +782,45 @@ impl SceneUi {
                                         while rows.last().is_some_and(Vec::is_empty) {
                                             rows.pop();
                                         }
+                                    }
+                                })
+                            }),
+                        ));
+                    }
+                }
+                // The command group: an Animations and a Weapon lane for each kind of its men (user, 2026-12-25).
+                if let TrackContent::Unit { unit, command_lanes, .. } = &track.content {
+                    let kinds = p.unit(*unit).map(|u| self.command_kinds(u)).unwrap_or_default();
+                    let missing: Vec<CommandKind> = kinds.iter().copied().filter(|k| !command_lanes.iter().any(|l| l.kind == *k)).collect();
+                    if gui::menu_item(&format!("{}  Split out command group", icons::FLAG), None, false, !missing.is_empty()) {
+                        let (id, cid) = (track.id, clip.id);
+                        pending = Some((
+                            "split out command group".into(),
+                            Box::new(move |p: &mut Project| {
+                                for_track(p, cid, id, |t| {
+                                    if let TrackContent::Unit { command_lanes, .. } = &mut t.content {
+                                        command_lanes.extend(missing.iter().map(|k| CommandLane::new(*k)));
+                                    }
+                                })
+                            }),
+                        ));
+                    }
+                    if gui::is_item_hovered_allow_disabled() {
+                        gui::set_tooltip(if kinds.is_empty() {
+                            "The unit shows no command group"
+                        } else {
+                            "Animations and weapons of their own for its officers, standard bearers and musicians, instead of the unit's"
+                        });
+                    }
+                    let empty = command_lanes.iter().any(CommandLane::is_empty);
+                    if gui::menu_item("Remove empty command group lanes", None, false, empty) {
+                        let (id, cid) = (track.id, clip.id);
+                        pending = Some((
+                            "remove empty command group lanes".into(),
+                            Box::new(move |p: &mut Project| {
+                                for_track(p, cid, id, |t| {
+                                    if let TrackContent::Unit { command_lanes, .. } = &mut t.content {
+                                        command_lanes.retain(|l| !l.is_empty());
                                     }
                                 })
                             }),
@@ -1430,6 +1470,7 @@ impl SceneUi {
             let whose = match (lane, wce_cinematic::scene::list_row(lane)) {
                 ("mount_actions", _) => format!("{}'s mounts", su.name),
                 (_, Some(r)) => format!("{} row {}", su.name, r + 1),
+                (l, None) if CommandKind::of_list(l).is_some() => format!("{}'s {}", su.name, l.replace('_', " ")),
                 _ => su.name.clone(),
             };
             gui::text(&format!("An animation for {whose} at {t:.2} s"));
@@ -1449,7 +1490,7 @@ impl SceneUi {
                 self.tl.add_section = None;
                 gui::close_current_popup();
             }
-            if lane != "mount_actions" && !self.matched_pairs_for(&su).is_empty() {
+            if lane != "mount_actions" && CommandKind::of_list(lane).is_none() && !self.matched_pairs_for(&su).is_empty() {
                 gui::separator();
                 if gui::selectable(&format!("{}  Matched combat with another unit...", icons::SWORDS), false, 0) {
                     self.matched.open = Some((track, t));
@@ -1596,7 +1637,7 @@ fn plus_tip(c: &TrackContent, list: Option<&str>) -> String {
         (TrackContent::Unit { .. }, Some("mount_actions")) => "Add an animation of the mounts at the playhead".into(),
         (TrackContent::Unit { .. }, Some(l)) if keys::is_sections(l) => "Add an animation at the playhead".into(),
         (TrackContent::Unit { .. }, None) => "Add an animation at the playhead".into(),
-        (TrackContent::Unit { .. }, Some("weapon")) => "A weapon key at the playhead".into(),
+        (TrackContent::Unit { .. }, Some(l)) if keys::is_weapons(l) => "A weapon key at the playhead".into(),
         (TrackContent::Unit { .. }, Some("path")) => "A movement key at the playhead (where the unit is then)".into(),
         (TrackContent::Unit { .. }, Some("men")) => "A men key at the playhead".into(),
         (TrackContent::Unit { .. }, Some("blood")) => "Key how bloodied its men are at the playhead (movies only)".into(),

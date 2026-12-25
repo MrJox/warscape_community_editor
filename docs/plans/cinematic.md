@@ -15,6 +15,11 @@ Status (2026-12-09, `fix/cinematic-feedback-2`): the tester's second round ("Tes
 the preview fix); 3 and 5's position errors wait for the tester's examples. Not committed; not checked in game; render checks: the
 scripted look at riders and archers, and the camera's depth of field on and off.
 
+Status (2026-12-25, `unit-fixes-and-gore`, later): tester feedback on ranged infantry and standard bearers. Weapons are held as the
+clips' `WEAPON_*HAND` and weapon-pose splices say (archers' bows were on their backs), melee units no longer start with javelins, and
+the command group has lanes of its own (`CommandLane`; decided by the user: a pair per kind of man, from the track's menu). Checked
+with captures of standing, walking, shooting, attacking and celebrating units; next: compare with the game.
+
 Status (2026-12-25, `unit-fixes-and-gore`: also the merged `unit-animation-problems`, `unit-material-fixes` and `cinematic-dof-fixes`):
 blood, cut limbs and burning men in movies (docs/tools/cinematic.md; facts in docs/re/units.md "Blood, burns and cut limbs"). Decisions
 (user): blood by the clips themselves plus a keyed amount; limbs only where the game's clips cut them; no damage (the game has no

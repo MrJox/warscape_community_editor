@@ -64,12 +64,12 @@ Each step ends with something visible and a gate (a Cargo example) or a shot.
    blending in from the one before over its `blend_in_time`; a mount follows its rider's schedule; a soldier starts at a phase of his own. `SPLICE`s
    (`META_DATA_SPLICE`) over the body regions, as poses or additive. `WEAPON_ON` shows a bone's parts from its start. `unit_render_check` steps a
    schedule at 30 fps and fails on a bone moving over 0.3 m in a frame, or two poses for one time.
-   Crossbows, slings and pikes look right, standing and firing. `weapon_bone_N` flags and `WEAPON_RHAND`, `_LHAND`, `_HIP` are left unused on measurement: the
-   clips' tracks carry the weapons (2500 clips; see `unit_animation.rs`). `bn_weapon_05` is the ammunition's: its parts show only under a `WEAPON_ON`.
+   Crossbows, slings and pikes look right, standing and firing. `WEAPON_RHAND`, `_LHAND` and `_HIP` were left unused at first; since 2026-12-25 they
+   hold the weapon as the engine does (docs/re/units.md), which the `SHOOT_` stances of bows and crossbows need. `bn_weapon_05` is the ammunition's: its parts show only under a `WEAPON_ON`.
    A clip's travel on the ground (`bn_hips`, first to last frame) is taken out of its root bones, so a walk loops on the spot; `Clip::travel` is there for a
    timeline that moves a unit.
    `single_frame_variant` is on plain looping clips too (a horse's `STAND` is nothing else): such lines play only in a slot without other lines, the first.
-   What the flag does in the engine isn't traced. Left: `stretch`, face poses. Splices play in the idles (`STAND` and most `STAND_IDLE_n` have one, 2026-11-07), not looked at closely.
+   What the flag does in the engine isn't traced. Left: face poses. Splices play in the idles (`STAND` and most `STAND_IDLE_n` have one, 2026-11-07), not looked at closely.
 7. **First consumers.** The references (`wce_tile_tool/src/ref_units.rs`; `ref_human` 2026-11-07, as entities with `ref_unit` the same day): tile elements
    `WceRefHuman` and `WceRefUnit`, placed from the Create panel's References, as many as wanted, saved in `tile.wce` and dropped by `to_ted`, so selection, gizmo,
    undo, groups and the Scene panel are the elements' own. `ref_unit`: `main_units.num_men` at the game's `gfx_unit_size`, `land_units.rank_depth`,
