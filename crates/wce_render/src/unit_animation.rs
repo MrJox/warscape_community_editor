@@ -7,7 +7,7 @@
 //!   standing slot mixes in its `<slot>_IDLE_n` slots. Each clip blends in from the one before over its `blend_in_time`. A mount's schedule follows
 //!   its rider's slot by slot, at the rider's lengths. **ASSUMPTION**: the engine's choice isn't traced; see [`pick`] for `single_frame_variant`.
 //! - A `.anim` moves the body; the fingers come from the clip's `RHAND_POSE` / `LHAND_POSE` entries, whose numbers are the `HAND_POSE_*` slots in the
-//!   engine's order (`BATTLE_ENTITY_ANIMATION_TYPE`).
+//!   engine's order (`BATTLE_ENTITY_ANIMATION_TYPE`); a hand without one is relaxed (`HAND_POSE_RELAX`).
 //! - `SPLICE` entries (`META_DATA_SPLICE`) lay another clip over parts of the body by the region weights: as a pose, or added as the difference from its
 //!   reference. The regions by bone name are **ASSUMPTION**: the engine's `SPLICE_INFO` works by depths in the skeleton.
 //! - A clip's `PROP` and `ANIMATED_PROP` entries hold another model on a bone from their start to the clip's end (their end is their start): the bow
@@ -41,8 +41,11 @@ use crate::anim_pose::{inverse_binds, palette, world_pose};
 use crate::unit_assembly::{AssembledUnit, Attach, Reader, Rng, assemble};
 use crate::unit_catalog::{UnitCatalog, variant_path};
 
+/// The hand pose (an index into [`HAND_POSES`]) of a hand the clip gives none: `HAND_POSE_RELAX`, as the game does.
+const HAND_RELAXED: usize = 0;
+
 /// The `HAND_POSE_*` slots, by the number a clip's metadata gives.
-const HAND_POSES: [&str; 9] = [
+pub(crate) const HAND_POSES: [&str; 9] = [
     "HAND_POSE_RELAX",
     "HAND_POSE_FLAX",
     "HAND_POSE_FLAT",
@@ -53,6 +56,12 @@ const HAND_POSES: [&str; 9] = [
     "HAND_POSE_SWORD_STRAIGHT",
     "HAND_POSE_POINT",
 ];
+
+/// The packs' path of a file the animation data names. Some of the game's metadata roots its paths (`/animations/...`: the splices of the
+/// raised shield and the crouch), as some materials do their textures.
+pub(crate) fn file_path(path: &str) -> String {
+    wce_vfs::normalize(path).trim_start_matches('/').to_owned()
+}
 
 /// A fragment's slots.
 type FragmentSlots = HashMap<String, Vec<FragmentEntry>>;
@@ -388,7 +397,7 @@ fn add_local(local: BoneLocal, base: BoneLocal, over: BoneLocal) -> BoneLocal {
 }
 
 /// The fingers: which bones a hand pose moves. The clips name them `bn_lefthandindex1`...
-fn hand_side(bone: &str) -> Option<bool> {
+pub(crate) fn hand_side(bone: &str) -> Option<bool> {
     let finger = |b: &str| b.starts_with("index") || b.starts_with("ring") || b.starts_with("thumb");
     if bone.strip_prefix("bn_lefthand").is_some_and(finger) {
         Some(true)
@@ -442,7 +451,7 @@ impl Rig {
             .iter()
             .map(|slot| {
                 let path = &set.slots.get(*slot)?.first()?.filename;
-                let mut clip = Animation::decode(&read(&wce_vfs::normalize(path))?, 1)?;
+                let mut clip = Animation::decode(&read(&file_path(path))?, 1)?;
                 clip.on_skeleton(&skeleton);
                 clip.frames.into_iter().next()
             })
@@ -455,10 +464,9 @@ impl Rig {
     }
 
     pub fn clip(&self, read: &Reader, entry: &FragmentEntry) -> Option<Clip> {
-        let mut anim = Animation::decode(&read(&wce_vfs::normalize(&entry.filename))?, usize::MAX)?;
+        let mut anim = Animation::decode(&read(&file_path(&entry.filename))?, usize::MAX)?;
         anim.on_skeleton(&self.skeleton);
-        let meta =
-            (!entry.metadata.is_empty()).then(|| read(&wce_vfs::normalize(&entry.metadata)).and_then(|b| Meta::decode(&b))).flatten();
+        let meta = (!entry.metadata.is_empty()).then(|| read(&file_path(&entry.metadata)).and_then(|b| Meta::decode(&b))).flatten();
         let entries = || meta.iter().flat_map(|m| &m.entries);
         let props = entries().filter(|e| matches!(e.kind.as_str(), "PROP" | "ANIMATED_PROP")).filter_map(|e| Self::prop(read, e)).collect();
         let splices = entries().filter(|e| e.kind == "SPLICE").filter_map(|e| self.splice(read, e)).collect();
@@ -474,7 +482,7 @@ impl Rig {
         let (blend_in, blend_out) = if v >= 3 { (e.f32(6)?, e.f32(7)?) } else { (0.0, 0.0) };
         let additive = v >= 3 && e.str(8) == Some("true");
         let on_skeleton = |path: &str| {
-            let mut anim = Animation::decode(&read(&wce_vfs::normalize(path))?, usize::MAX)?;
+            let mut anim = Animation::decode(&read(&file_path(path))?, usize::MAX)?;
             anim.on_skeleton(&self.skeleton);
             Some(anim)
         };
@@ -519,18 +527,22 @@ impl Rig {
         let f: Vec<f32> = (2..9).map(|i| e.f32(i)).collect::<Option<_>>()?;
         let offset = world_pose(&[-1], &[([f[0], f[1], f[2]], [f[3], f[4], f[5], f[6]])])[0];
         let anim = Some(e.str(1)?).filter(|a| !a.is_empty()).and_then(|path| {
-            let mut anim = Animation::decode(&read(&wce_vfs::normalize(path))?, usize::MAX)?;
+            let mut anim = Animation::decode(&read(&file_path(path))?, usize::MAX)?;
             let rig = Self::of_skeleton(read, &AnimationSet::default(), &anim.skeleton.clone())?;
             anim.on_skeleton(&rig.skeleton);
             Some((rig, anim))
         });
-        Some(Prop { model: wce_vfs::normalize(e.str(0)?), start: e.start, bone: e.u32(9)?, offset, anim })
+        Some(Prop { model: file_path(e.str(0)?), start: e.start, bone: e.u32(9)?, offset, anim })
     }
 
-    /// The hand pose number in force at `t`: the last entry of `kind` that has started.
-    fn hand_at(clip: &Clip, kind: &str, t: f32) -> Option<usize> {
+    /// The hand pose number in force at `t`: the last entry of `kind` that has started, else the relaxed hand.
+    fn hand_at(clip: &Clip, kind: &str, t: f32) -> usize {
         let entries = clip.meta.iter().flat_map(|m| &m.entries).filter(|e| e.kind == kind);
-        entries.filter(|e| e.start <= t).max_by(|a, b| a.start.total_cmp(&b.start)).and_then(|e| e.u32(0)).map(|n| n as usize)
+        entries
+            .filter(|e| e.start <= t)
+            .max_by(|a, b| a.start.total_cmp(&b.start))
+            .and_then(|e| e.u32(0))
+            .map_or(HAND_RELAXED, |n| n as usize)
     }
 
     /// The bones' local transforms of a clip at `t` (seconds, held at its end).
@@ -540,7 +552,7 @@ impl Rig {
         let (left, right) = (Self::hand_at(clip, "LHAND_POSE", t), Self::hand_at(clip, "RHAND_POSE", t));
         for (i, name) in clip.anim.bones.iter().enumerate() {
             let Some(is_left) = hand_side(name) else { continue };
-            let Some(pose) = (if is_left { left } else { right }).and_then(|n| self.hands.get(n)).and_then(Option::as_ref) else {
+            let Some(pose) = self.hands.get(if is_left { left } else { right }).and_then(Option::as_ref) else {
                 continue;
             };
             if let (Some(l), Some(p)) = (locals.get_mut(i), pose.get(i)) {
@@ -644,7 +656,7 @@ impl Figure {
     /// A clip of `entry` as a layer: its reference the first frame of the base slot (among the rider's or a man's on foot) whose lower
     /// body is nearest its first frame's.
     fn layer(&self, read: &Reader, entry: &FragmentEntry) -> Option<Layer> {
-        let mut anim = Animation::decode(&read(&wce_vfs::normalize(&entry.filename))?, usize::MAX)?;
+        let mut anim = Animation::decode(&read(&file_path(&entry.filename))?, usize::MAX)?;
         anim.on_skeleton(&self.rig.skeleton);
         let first = anim.sample(0.0);
         let bases: &[&str] = if entry.slot.starts_with("RIDER_") { &RIDER_BASES } else { &FOOT_BASES };
@@ -652,7 +664,7 @@ impl Figure {
             .iter()
             .filter_map(|b| {
                 let e = self.set.slots.get(*b)?.iter().find(|e| !is_layer(e))?;
-                let mut a = Animation::decode(&read(&wce_vfs::normalize(&e.filename))?, 1)?;
+                let mut a = Animation::decode(&read(&file_path(&e.filename))?, 1)?;
                 a.on_skeleton(&self.rig.skeleton);
                 Some(((*b).to_owned(), a.sample(0.0)))
             })
@@ -677,7 +689,7 @@ impl Figure {
             Some(file) => {
                 let file = file.split(MOUNT_SEPARATOR).next().unwrap_or(file);
                 let meta = file.strip_suffix(".anim").map(|stem| format!("{stem}.meta")).unwrap_or_default();
-                let meta = if read(&wce_vfs::normalize(&meta)).is_some() { meta } else { String::new() };
+                let meta = if read(&file_path(&meta)).is_some() { meta } else { String::new() };
                 FragmentEntry { slot: slot.to_owned(), filename: file.to_owned(), metadata: meta, ..FragmentEntry::default() }
             }
             None => pick(self.set.slots.get(slot)?, rng)?.clone(),
@@ -1253,7 +1265,7 @@ mod tests {
 
     use wce_formats::anim_tables::FragmentEntry;
 
-    use super::{Clip, Figure, Rig, Segment, add_local, blend_local, hand_side, pick, region};
+    use super::{Clip, Figure, HAND_RELAXED, Rig, Segment, add_local, blend_local, file_path, hand_side, pick, region};
     use crate::unit_assembly::Rng;
 
     #[test]
@@ -1306,6 +1318,12 @@ mod tests {
     }
 
     #[test]
+    fn a_rooted_path_is_the_packs() {
+        assert_eq!(file_path("/animations\\A.anim"), "animations/a.anim");
+        assert_eq!(file_path("animations/a.anim"), "animations/a.anim");
+    }
+
+    #[test]
     fn a_line_is_picked_by_its_weight() {
         let line = |name: &str, flags: &[(&str, &str)]| FragmentEntry {
             filename: name.to_owned(),
@@ -1340,7 +1358,8 @@ mod tests {
             fields: vec![MetaField::U32(pose), MetaField::F32(1.0)],
         };
         let clip = Clip { meta: Some(Meta { version: 2, entries: vec![entry(0.0, 3), entry(0.5, 6)] }), ..Clip::default() };
-        assert_eq!((Rig::hand_at(&clip, "LHAND_POSE", 0.2), Rig::hand_at(&clip, "LHAND_POSE", 0.7)), (Some(3), Some(6)));
-        assert_eq!(Rig::hand_at(&clip, "RHAND_POSE", 0.7), None);
+        assert_eq!((Rig::hand_at(&clip, "LHAND_POSE", 0.2), Rig::hand_at(&clip, "LHAND_POSE", 0.7)), (3, 6));
+        assert_eq!(Rig::hand_at(&clip, "RHAND_POSE", 0.7), HAND_RELAXED, "no entry for the hand");
+        assert_eq!(Rig::hand_at(&Clip::default(), "LHAND_POSE", 0.0), HAND_RELAXED, "no metadata");
     }
 }

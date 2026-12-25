@@ -59,6 +59,11 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   soldiers' (`weapon_01`, `weapon_5`, `Shield`, `shield 1`) is a warning there and in Problems.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
   of range, attach points nothing has, references that come back to the file. A click selects the node.
+  Below them, the previewed unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers'
+  table, then the mount's), each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable,
+  hand poses the table hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over
+  these, so a weapon held wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every
+  unit's table.
 - **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
   the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), its own colours
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
