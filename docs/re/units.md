@@ -110,8 +110,11 @@ doesn't load or is the engine's stand-in (`commontextures/default_*`) as the def
   on a bone. Finger poses come from the hand entries, which is why clips have no finger tracks. A pose number N is the fragment's
   `HAND_POSE_*` slot N (0 `RELAX`, 1 `FLAX`, 2 `FLAT`, 3 `SHIELD`, 4 `SPEAR_CLENCH`, 5 `SWORD_ANGLED`, 6 `SWORD_STAND`, 7
   `SWORD_STRAIGHT`, 8 `POINT`; Linux `EMPIREUTILITY::s_hand_pose_mapping`, `battle_entity_hand_pose`); a clip with no entry for a hand
-  takes `HAND_POSE_RELAX` (`ENTITY_MAN_TRACKER::mp_apply_face_hand_poses_metadata_impl`). The campaign's `hand_poses` folders hold its
+  takes `HAND_POSE_RELAX` (`ENTITY_MAN_TRACKER::mp_apply_face_hand_poses_metadata_impl`). The editor does so too, also over
+  the finger tracks some clips have of their own (251 of the clips vanilla units use). The campaign's `hand_poses` folders hold its
   own.
+- Some `.meta` paths start with a slash (`/animations/rome2/human/battle/...`: the splices of the raised shield, the crouch and the hit
+  reactions): the file is the one without it (`unit_animation::file_path`).
 - How a soldier's weapon slots show (Linux `ENTITY_MAN_TRACKER::display_weapon_bone`, per frame): a clip with a `WEAPON_ON` entry for
   the bone shows it only between the entry's start and end (both 0: always); otherwise a `PROP` / `ANIMATED_PROP` entry active on that
   bone hides it (the prop takes its place); otherwise the fragment's `weapon_bone_N` flags decide. Torch bearers hide bones 1 and 2,

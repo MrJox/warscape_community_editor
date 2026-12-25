@@ -28,10 +28,12 @@ use wce_foundation::math::{Float3, Float4x4, translation};
 use wce_foundation::settings::rpfm_schema_path;
 use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
 use wce_render::unit_animation::UnitModel;
+use wce_render::unit_animation_check::unit_problems;
 use wce_render::unit_assembly::{Pins, SlotPin, assemble_with, attachment_points, decals};
 use wce_render::unit_catalog::{UnitCatalog, variant_path};
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, SourceRef};
+use wce_vfs::files::Files;
 use wce_vfs::normalize;
 
 #[path = "ship.rs"]
@@ -88,6 +90,9 @@ struct Wanted {
 }
 
 type Loaded = (Wanted, Result<Vec<UnitModel>, String>);
+
+/// Whose animations were checked: the packs mounted (`Vfs::mount_id`) and the unit.
+type AnimationsOf = (u64, String);
 
 /// Lists of the packs' files, for the pickers: read once a game.
 #[derive(Default)]
@@ -221,6 +226,11 @@ pub struct UnitTool {
     problems: Vec<Problem>,
     problems_for: Option<(DocumentId, u64)>,
 
+    /// What is wrong with the previewed unit's animation data, checked on a thread, and whose it is.
+    animation_problems: Vec<String>,
+    animations_for: Option<AnimationsOf>,
+    animations_rx: Option<Receiver<(AnimationsOf, Vec<String>)>>,
+
     /// The camera was aimed at this document.
     aimed: DocumentId,
 
@@ -304,6 +314,9 @@ impl Default for UnitTool {
             ground: None,
             problems: vec![],
             problems_for: None,
+            animation_problems: vec![],
+            animations_for: None,
+            animations_rx: None,
             aimed: 0,
             default_pending: false,
             wearer_rx: None,
@@ -936,6 +949,36 @@ impl UnitTool {
         let exists = |p: &str| vfs.owner(p).is_some();
         self.problems = check(&read, &exists, &tree, &path);
         self.problems_for = Some(key);
+    }
+
+    /// The previewed unit's animation data checked, again when the unit or the packs change.
+    fn update_animation_problems(&mut self, e: &Editor) {
+        if let Some(rx) = &self.animations_rx {
+            match rx.try_recv() {
+                Ok((of, problems)) => {
+                    self.animation_problems = problems;
+                    self.animations_for = Some(of);
+                    self.animations_rx = None;
+                }
+
+                Err(TryRecvError::Disconnected) => self.animations_rx = None,
+                Err(TryRecvError::Empty) => return,
+            }
+        }
+
+        let (Some(vfs), Some(catalog)) = (e.vfs().cloned(), self.catalog.clone()) else { return };
+        let of = (vfs.mount_id(), self.unit.clone());
+        if self.animations_for.as_ref() == Some(&of) {
+            return;
+        }
+
+        self.animation_problems.clear();
+        let (tx, rx) = channel();
+        self.animations_rx = Some(rx);
+        std::thread::spawn(move || {
+            let problems = unit_problems(&|p| vfs.read(p).ok(), &catalog, &of.1);
+            let _ = tx.send((of, problems));
+        });
     }
 
     fn geometry_of(&mut self, e: &Editor, model: &str) -> Option<Arc<PartGeometry>> {
@@ -1799,6 +1842,18 @@ impl UnitTool {
                 actions.push(Action::Select(Some(p.path.clone())));
             }
         });
+
+        // The unit's own, not the file's: no node to select.
+        if !self.animation_problems.is_empty() {
+            gui::separator_text(&format!("Animations of {}", self.unit));
+            gui::clipped(self.animation_problems.len(), |k| {
+                gui::text(&self.animation_problems[k]);
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(&self.animation_problems[k]);
+                }
+            });
+        }
+
         gui::end();
         actions
     }
@@ -2389,6 +2444,7 @@ impl Tool for UnitTool {
         }
 
         self.update_problems(e);
+        self.update_animation_problems(e);
         let wanted = self.wanted();
         if self.catalog.is_some()
             && !wanted.unit.is_empty()
@@ -2840,6 +2896,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
             if t.loading.is_none()
                 && t.catalog_rx.is_none()
                 && t.wearer_rx.is_none()
+                && t.animations_rx.is_none()
                 && !t.pics_busy()
                 && !t.models.is_empty()
                 && t.worn == version
@@ -2910,7 +2967,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 .unwrap_or_default();
             let entry = t.catalog.as_ref().and_then(|c| c.entry(&t.unit, &t.faction)).map(|u| format!("{u:?}"));
             ok(format!(
-                "unit {} faction {} entry {entry:?} project rows {rows:?} seed {} soldiers {} scale {scale:.3} colours {colours:?} worn '{}' selected {:?} pins {} parts [{}] missing {:?} problems [{}] status '{}'",
+                "unit {} faction {} entry {entry:?} project rows {rows:?} seed {} soldiers {} scale {scale:.3} colours {colours:?} worn '{}' selected {:?} pins {} parts [{}] missing {:?} problems [{}] animation problems [{}] status '{}'",
                 t.unit,
                 t.faction,
                 t.seed,
@@ -2921,6 +2978,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 parts.join(" | "),
                 t.missing,
                 problems.join("; "),
+                t.animation_problems.join("; "),
                 t.status
             ))
         })

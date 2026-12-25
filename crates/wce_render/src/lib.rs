@@ -22,6 +22,7 @@ pub mod ship_model;
 pub mod skinned_geometry;
 pub mod texture;
 pub mod unit_animation;
+pub mod unit_animation_check;
 pub mod unit_assembly;
 pub mod unit_catalog;
 pub mod vfx_rome2;
