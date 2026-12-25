@@ -415,18 +415,46 @@ impl SceneUi {
         self.durations.lock().ok()?.get(unit, slot)
     }
 
-    /// The slots a unit's lane can play: the mount's for its mounts' lane, else the men's.
+    /// The kinds of men a unit's command group has.
+    pub fn command_kinds(&self, unit: &SceneUnit) -> Vec<CommandKind> {
+        let group = self.catalog.as_ref().filter(|_| unit.character.is_empty() && unit.command).and_then(|c| c.command_of(&unit.unit));
+        let has = |k: CommandKind| group.is_some_and(|g| crate::preview::command_men(g).any(|(kind, _)| kind == k));
+        CommandKind::ALL.into_iter().filter(|k| has(*k)).collect()
+    }
+
+    /// Whose animations a unit's lane has: for a command group's lane its first such man, as a character of the unit; else the unit.
+    fn lane_unit<'a>(&self, unit: &'a SceneUnit, lane: &str) -> std::borrow::Cow<'a, SceneUnit> {
+        let man = CommandKind::of_list(lane).and_then(|kind| {
+            let group = self.catalog.as_ref()?.command_of(&unit.unit)?;
+            // One drawn, if any: his animations are loaded.
+            let men = || crate::preview::command_men(group).enumerate().filter(|(_, (k, _))| *k == kind);
+            let drawn = men().find(|(i, _)| !unit.command_hidden.contains(&(*i as u32)));
+            drawn.or_else(|| men().next()).map(|(_, (_, key))| key)
+        });
+        match man {
+            Some(key) => std::borrow::Cow::Owned(SceneUnit { character: format!("{CHARACTER_PERSONALITY}{key}"), ..unit.clone() }),
+            None => std::borrow::Cow::Borrowed(unit),
+        }
+    }
+
+    /// The weapons (fragment, missile) of a unit's weapon lane: its men's, or its command group's own.
+    pub fn lane_weapons(&self, unit: &SceneUnit, lane: &str) -> Option<std::sync::Arc<Vec<(String, bool)>>> {
+        self.weapons.get(&*self.lane_unit(unit, lane).slots_key()).cloned()
+    }
+
+    /// The slots a unit's lane can play: the mount's for its mounts' lane, a command group's man's for his, else the men's.
     pub fn lane_slots(&self, unit: &SceneUnit, lane: &str) -> Option<std::sync::Arc<Vec<String>>> {
+        let unit = self.lane_unit(unit, lane);
         if lane == "mount_actions" {
             self.slots.get(&format!("{}{}", unit.slots_key(), crate::preview::MOUNT_SLOTS)).cloned()
         } else {
-            self.slots.get(unit.slots_key()).cloned()
+            self.slots.get(&*unit.slots_key()).cloned()
         }
     }
 
     /// How long an animation of a unit's lane is (the mounts' lane: the mount's own clip).
     pub fn lane_anim_length(&self, unit: &SceneUnit, lane: &str, slot: &str) -> Option<f32> {
-        self.durations.lock().ok()?.get_in(unit, lane, slot)
+        self.durations.lock().ok()?.get_in(&self.lane_unit(unit, lane), lane, slot)
     }
 
     /// A new section's length: its animation's, else two seconds.
@@ -490,11 +518,13 @@ impl SceneUi {
                         _ => rig.set_view(t, position, rotation, fov, Interp::Smooth),
                     }
                 }
-                TrackContent::Unit { unit, path, men, visible, mount, weapon, blood, burn, .. } => match list {
-                    Some("weapon") => {
+                c @ TrackContent::Unit { .. } if list.is_some_and(crate::keys::is_weapons) => {
+                    if let Some(weapon) = list.and_then(|l| c.weapons_mut(l)) {
                         weapon.retain(|k| (k.t - t).abs() > 1e-6);
                         weapon.push(WeaponKey { t, weapon: String::new() });
                     }
+                }
+                TrackContent::Unit { unit, path, men, visible, mount, blood, burn, .. } => match list {
                     Some("men") => men.push(MenKey { t, men: frame.units.iter().find(|s| s.unit == *unit).map_or(1, |s| s.men) }),
                     Some("visible") => visible.push(VisibleKey { t, visible: true }),
                     // The value there, else a wounded man's and a burning one's.
@@ -673,244 +703,249 @@ impl SceneUi {
                 }
                 None => {}
             },
-            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows, blood, burn } => match k.list {
-                "path" => {
-                    if let Some(c) = path.get_mut(k.index) {
-                        time_row!(c.t);
-                        gui::row("Position");
-                        changed |= gui::drag_float2("##pos", &mut c.position, 0.5, "%.1f");
-                        changed |= interp_row(&mut c.interp);
-                        let mut g = match c.gait {
-                            None => 0,
-                            Some(Gait::Walk) => 1,
-                            Some(Gait::Run) => 2,
-                            Some(Gait::Charge) => 3,
-                        };
-                        gui::row("Gait");
-                        if gui::combo("##gait", &mut g, &["From speed", "Walk", "Run", "Charge"]) {
-                            c.gait = [None, Some(Gait::Walk), Some(Gait::Run), Some(Gait::Charge)][g as usize];
-                            changed = true;
-                        }
-                        let mut smooth = !c.no_transition;
-                        gui::row("Transition");
-                        if gui::checkbox("##transition", &mut smooth) {
-                            c.no_transition = !smooth;
-                            changed = true;
-                        }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("The game's start, stop or gait-change animation here (off: at once)");
+            TrackContent::Unit { unit, path, actions, men, visible, mount, weapon, mount_actions, rows, command_lanes, blood, burn } => {
+                match k.list {
+                    "path" => {
+                        if let Some(c) = path.get_mut(k.index) {
+                            time_row!(c.t);
+                            gui::row("Position");
+                            changed |= gui::drag_float2("##pos", &mut c.position, 0.5, "%.1f");
+                            changed |= interp_row(&mut c.interp);
+                            let mut g = match c.gait {
+                                None => 0,
+                                Some(Gait::Walk) => 1,
+                                Some(Gait::Run) => 2,
+                                Some(Gait::Charge) => 3,
+                            };
+                            gui::row("Gait");
+                            if gui::combo("##gait", &mut g, &["From speed", "Walk", "Run", "Charge"]) {
+                                c.gait = [None, Some(Gait::Walk), Some(Gait::Run), Some(Gait::Charge)][g as usize];
+                                changed = true;
+                            }
+                            let mut smooth = !c.no_transition;
+                            gui::row("Transition");
+                            if gui::checkbox("##transition", &mut smooth) {
+                                c.no_transition = !smooth;
+                                changed = true;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("The game's start, stop or gait-change animation here (off: at once)");
+                            }
                         }
                     }
-                }
-                list if wce_cinematic::scene::SECTION_LISTS.contains(&list) => {
-                    let lane = match list {
-                        "actions" => Some(actions),
-                        "mount_actions" => Some(mount_actions),
-                        l => wce_cinematic::scene::list_row(l).and_then(|r| rows.get_mut(r)),
-                    };
-                    if let Some(c) = lane.and_then(|l| l.get_mut(k.index)) {
-                        time_row!(c.t);
-                        gui::row(if list == "mount_actions" { "Mount's" } else { "Animation" });
-                        // The mounts' lane: the mount's own slots.
-                        let own = p
-                            .unit(*unit)
-                            .and_then(|u| {
-                                if list == "mount_actions" {
-                                    self.slots.get(&format!("{}{}", u.slots_key(), crate::preview::MOUNT_SLOTS))
-                                } else {
-                                    self.slots.get(u.slots_key())
+                    list if wce_cinematic::scene::SECTION_LISTS.contains(&list) => {
+                        let lane = match list {
+                            "actions" => Some(actions),
+                            "mount_actions" => Some(mount_actions),
+                            l => match list_row(l) {
+                                Some(r) => rows.get_mut(r),
+                                None => command_lanes.iter_mut().find(|c| c.kind.list() == l).map(|c| &mut c.actions),
+                            },
+                        };
+                        if let Some(c) = lane.and_then(|l| l.get_mut(k.index)) {
+                            time_row!(c.t);
+                            gui::row(if list == "mount_actions" { "Mount's" } else { "Animation" });
+                            let own = p.unit(*unit).and_then(|u| self.lane_slots(u, list));
+                            if let Some(k) = picker(
+                                &mut self.filters,
+                                "slot",
+                                if c.slot.is_empty() { "Pick..." } else { &c.slot },
+                                &crate::pickers::slot_items(own.as_deref().map(Vec::as_slice)),
+                                -1.0,
+                            ) {
+                                c.slot = k;
+                                changed = true;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip(crate::pickers::slot_tip(&c.slot));
+                            }
+                            // A family of variants: any (spread over the men) or one.
+                            let family = wce_cinematic::scene::slot_family(&c.slot).to_owned();
+                            let variants: Vec<String> = own
+                                .as_deref()
+                                .map(|s| wce_cinematic::scene::slot_variants(&family, s).into_iter().map(str::to_owned).collect())
+                                .unwrap_or_default();
+                            if variants.len() > 1 {
+                                let mut names = vec!["Any (spread over the men)".to_owned()];
+                                names.extend(variants.iter().map(|v| v.rsplit_once('_').map_or(v.clone(), |(_, n)| n.to_owned())));
+                                let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                                let mut at = variants.iter().position(|v| *v == c.slot).map_or(0, |i| i as i32 + 1);
+                                gui::row("Variant");
+                                if gui::combo("##variant", &mut at, &refs) {
+                                    c.slot = if at == 0 { family.clone() } else { variants[at as usize - 1].clone() };
+                                    changed = true;
                                 }
-                            })
-                            .cloned();
-                        if let Some(k) = picker(
-                            &mut self.filters,
-                            "slot",
-                            if c.slot.is_empty() { "Pick..." } else { &c.slot },
-                            &crate::pickers::slot_items(own.as_deref().map(Vec::as_slice)),
-                            -1.0,
-                        ) {
-                            c.slot = k;
-                            changed = true;
+                            }
+                            if crate::pickers::slot_missing(&c.slot, own.as_deref().map(Vec::as_slice)) {
+                                gui::text_colored(
+                                    wce_editor::theme::palette().error,
+                                    &if CommandKind::of_list(list).is_some() {
+                                        format!("{}  They have no {}: they stand", icons::TRIANGLE_ALERT, c.slot)
+                                    } else {
+                                        format!("{}  The unit has no {}: it stands", icons::TRIANGLE_ALERT, c.slot)
+                                    },
+                                );
+                            }
+                            // How long it plays and how: the animation's own length beside it.
+                            let natural = p.unit(*unit).and_then(|u| self.lane_anim_length(u, list, &c.slot));
+                            let mut len = c.length as f32;
+                            gui::row("Length");
+                            gui::set_next_item_width(-60.0);
+                            if gui::drag_float("##len", &mut len, 0.01, 0.05, 600.0, "%.2f s") {
+                                c.length = f64::from(len.max(0.05));
+                                changed = true;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip(&match natural {
+                                    Some(d) => format!(
+                                        "How long the section plays. The animation is {d:.2} s: longer, it {} (or drag the bar's end)",
+                                        if c.looped { "loops" } else { "holds its last frame" }
+                                    ),
+                                    None => "How long the section plays (the animation's own length shows once the unit's men are loaded)"
+                                        .into(),
+                                });
+                            }
+                            gui::same_line();
+                            gui::begin_disabled(natural.is_none());
+                            if gui::small_button("Fit##fitlen")
+                                && let Some(d) = natural
+                            {
+                                let rate = if c.rate > 0.0 { c.rate } else { 1.0 };
+                                c.length = f64::from(((d - c.offset) / rate).max(0.05));
+                                changed = true;
+                            }
+                            gui::end_disabled();
+                            if gui::is_item_hovered_allow_disabled() {
+                                gui::set_tooltip("The animation played once, to its end");
+                            }
+                            gui::row("Loop");
+                            changed |= gui::checkbox("##loop", &mut c.looped);
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("Plays over and over for the section's length (off: once, its last frame held)");
+                            }
+                            gui::row("Start offset");
+                            if gui::drag_float("##offset", &mut c.offset, 0.01, 0.0, natural.unwrap_or(600.0), "%.2f s") {
+                                c.offset = c.offset.max(0.0);
+                                changed = true;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("Seconds into the animation where the section starts (or drag the bar's start)");
+                            }
+                            gui::row("Speed");
+                            if gui::drag_float("##rate", &mut c.rate, 0.01, 0.05, 4.0, "x %.2f") {
+                                c.rate = c.rate.clamp(0.05, 4.0);
+                                changed = true;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("The animation's speed (1: as made)");
+                            }
+                            // Where the animation's root goes in the unit's frame (a matched combat's clips are placed so).
+                            let mut place = c.place.unwrap_or([0.0; 3]);
+                            gui::row("Place");
+                            if gui::drag_float3("##place", &mut place, 0.01, "%.2f") {
+                                c.place = (place != [0.0; 3]).then_some(place);
+                                changed = true;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("Where the animation stands in the unit's frame: x and z (metres), a turn (degrees)");
+                            }
+                            if list != "mount_actions" && self.is_paired(&clip, *unit, list, c.t) {
+                                gui::same_line();
+                                if gui::small_button(&format!("{}##fitpair", icons::MAGNET)) {
+                                    refit = Some((*unit, list, c.t));
+                                }
+                                if gui::is_item_hovered() {
+                                    gui::set_tooltip("Lays this matched pair on where both men are when it starts, so they don't jump");
+                                }
+                            }
+                            if list != "mount_actions"
+                                && CommandKind::of_list(list).is_none()
+                                && !self.lists.matched.is_empty()
+                                && gui::button(&format!("{}  Matched combat here...", icons::SWORDS))
+                            {
+                                self.matched.open = Some((track.id, c.t));
+                                self.matched.lane = list;
+                            }
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip("A pair of the game's matched clips for this unit and another, from this section's start");
+                            }
                         }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip(crate::pickers::slot_tip(&c.slot));
-                        }
-                        // A family of variants: any (spread over the men) or one.
-                        let family = wce_cinematic::scene::slot_family(&c.slot).to_owned();
-                        let variants: Vec<String> = own
-                            .as_deref()
-                            .map(|s| wce_cinematic::scene::slot_variants(&family, s).into_iter().map(str::to_owned).collect())
-                            .unwrap_or_default();
-                        if variants.len() > 1 {
-                            let mut names = vec!["Any (spread over the men)".to_owned()];
-                            names.extend(variants.iter().map(|v| v.rsplit_once('_').map_or(v.clone(), |(_, n)| n.to_owned())));
-                            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                            let mut at = variants.iter().position(|v| *v == c.slot).map_or(0, |i| i as i32 + 1);
-                            gui::row("Variant");
-                            if gui::combo("##variant", &mut at, &refs) {
-                                c.slot = if at == 0 { family.clone() } else { variants[at as usize - 1].clone() };
+                    }
+                    "men" => {
+                        if let Some(c) = men.get_mut(k.index) {
+                            time_row!(c.t);
+                            let mut m = c.men as i32;
+                            gui::row("Men");
+                            if gui::drag_int_range("##men", &mut m, 1.0, 0, 1000, "%d") {
+                                c.men = m.max(0) as u32;
                                 changed = true;
                             }
                         }
-                        if crate::pickers::slot_missing(&c.slot, own.as_deref().map(Vec::as_slice)) {
-                            gui::text_colored(
-                                wce_editor::theme::palette().error,
-                                &format!("{}  The unit has no {}: it stands", icons::TRIANGLE_ALERT, c.slot),
-                            );
-                        }
-                        // How long it plays and how: the animation's own length beside it.
-                        let natural = p.unit(*unit).and_then(|u| self.lane_anim_length(u, list, &c.slot));
-                        let mut len = c.length as f32;
-                        gui::row("Length");
-                        gui::set_next_item_width(-60.0);
-                        if gui::drag_float("##len", &mut len, 0.01, 0.05, 600.0, "%.2f s") {
-                            c.length = f64::from(len.max(0.05));
-                            changed = true;
-                        }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip(&match natural {
-                                Some(d) => format!(
-                                    "How long the section plays. The animation is {d:.2} s: longer, it {} (or drag the bar's end)",
-                                    if c.looped { "loops" } else { "holds its last frame" }
-                                ),
-                                None => {
-                                    "How long the section plays (the animation's own length shows once the unit's men are loaded)".into()
-                                }
-                            });
-                        }
-                        gui::same_line();
-                        gui::begin_disabled(natural.is_none());
-                        if gui::small_button("Fit##fitlen")
-                            && let Some(d) = natural
-                        {
-                            let rate = if c.rate > 0.0 { c.rate } else { 1.0 };
-                            c.length = f64::from(((d - c.offset) / rate).max(0.05));
-                            changed = true;
-                        }
-                        gui::end_disabled();
-                        if gui::is_item_hovered_allow_disabled() {
-                            gui::set_tooltip("The animation played once, to its end");
-                        }
-                        gui::row("Loop");
-                        changed |= gui::checkbox("##loop", &mut c.looped);
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Plays over and over for the section's length (off: once, its last frame held)");
-                        }
-                        gui::row("Start offset");
-                        if gui::drag_float("##offset", &mut c.offset, 0.01, 0.0, natural.unwrap_or(600.0), "%.2f s") {
-                            c.offset = c.offset.max(0.0);
-                            changed = true;
-                        }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Seconds into the animation where the section starts (or drag the bar's start)");
-                        }
-                        gui::row("Speed");
-                        if gui::drag_float("##rate", &mut c.rate, 0.01, 0.05, 4.0, "x %.2f") {
-                            c.rate = c.rate.clamp(0.05, 4.0);
-                            changed = true;
-                        }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("The animation's speed (1: as made)");
-                        }
-                        // Where the animation's root goes in the unit's frame (a matched combat's clips are placed so).
-                        let mut place = c.place.unwrap_or([0.0; 3]);
-                        gui::row("Place");
-                        if gui::drag_float3("##place", &mut place, 0.01, "%.2f") {
-                            c.place = (place != [0.0; 3]).then_some(place);
-                            changed = true;
-                        }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("Where the animation stands in the unit's frame: x and z (metres), a turn (degrees)");
-                        }
-                        if list != "mount_actions" && self.is_paired(&clip, *unit, list, c.t) {
-                            gui::same_line();
-                            if gui::small_button(&format!("{}##fitpair", icons::MAGNET)) {
-                                refit = Some((*unit, list, c.t));
+                    }
+                    list if crate::keys::is_weapons(list) => {
+                        let lane = match list {
+                            "weapon" => Some(weapon),
+                            l => command_lanes.iter_mut().find(|c| c.kind.weapon_list() == l).map(|c| &mut c.weapon),
+                        };
+                        if let Some(c) = lane.and_then(|l| l.get_mut(k.index)) {
+                            time_row!(c.t);
+                            gui::row("Weapon");
+                            let own = p.unit(*unit).and_then(|u| self.lane_weapons(u, list)).unwrap_or_default();
+                            let mut names = vec![if list == "weapon" { "The unit's default" } else { "Their default" }.to_owned()];
+                            names.extend(own.iter().map(|(f, missile)| format!("{} ({})", f, if *missile { "missile" } else { "melee" })));
+                            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+                            let mut at = own.iter().position(|(f, _)| *f == c.weapon).map_or(0, |i| i as i32 + 1);
+                            if gui::combo("##weapon", &mut at, &refs) {
+                                c.weapon = if at == 0 { String::new() } else { own[at as usize - 1].0.clone() };
+                                changed = true;
                             }
                             if gui::is_item_hovered() {
-                                gui::set_tooltip("Lays this matched pair on where both men are when it starts, so they don't jump");
+                                gui::set_tooltip(if list == "weapon" {
+                                    "The weapon in hand from here: a fragment of the unit's animations. The default is its missile weapon if it \
+                                 has one (bow out), else its melee one"
+                                } else {
+                                    "The weapon they hold from here: a fragment of their own animations (before their first key, the unit's)"
+                                });
                             }
                         }
-                        if list != "mount_actions"
-                            && !self.lists.matched.is_empty()
-                            && gui::button(&format!("{}  Matched combat here...", icons::SWORDS))
-                        {
-                            self.matched.open = Some((track.id, c.t));
-                            self.matched.lane = list;
+                    }
+                    "mount" => {
+                        if let Some(c) = mount.get_mut(k.index) {
+                            time_row!(c.t);
+                            gui::row("Mounted");
+                            changed |= gui::checkbox("##mounted", &mut c.mounted);
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip(
+                                    "Riding from here (off: dismounted, the men on foot and the mounts gone, as the game swaps them)",
+                                );
+                            }
                         }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip("A pair of the game's matched clips for this unit and another, from this section's start");
+                    }
+                    list @ ("blood" | "burn") => {
+                        let (keys, name, tip) = if list == "blood" {
+                            (blood, "Bloodied", "At least this bloody; what their own animations bloody them comes to more")
+                        } else {
+                            (burn, "Burnt", "They burn while it isn't 0: 0.3 embers over dark cloth, 1 black all over")
+                        };
+                        if let Some(c) = keys.get_mut(k.index) {
+                            time_row!(c.t);
+                            gui::row(name);
+                            changed |= gui::slider_float("##v", &mut c.value, 0.0, 1.0, "%.2f");
+                            if gui::is_item_hovered() {
+                                gui::set_tooltip(tip);
+                            }
+                            changed |= interp_row(&mut c.interp);
+                        }
+                    }
+                    _ => {
+                        if let Some(c) = visible.get_mut(k.index) {
+                            time_row!(c.t);
+                            gui::row("Visible");
+                            changed |= gui::checkbox("##vis", &mut c.visible);
                         }
                     }
                 }
-                "men" => {
-                    if let Some(c) = men.get_mut(k.index) {
-                        time_row!(c.t);
-                        let mut m = c.men as i32;
-                        gui::row("Men");
-                        if gui::drag_int_range("##men", &mut m, 1.0, 0, 1000, "%d") {
-                            c.men = m.max(0) as u32;
-                            changed = true;
-                        }
-                    }
-                }
-                "weapon" => {
-                    if let Some(c) = weapon.get_mut(k.index) {
-                        time_row!(c.t);
-                        gui::row("Weapon");
-                        let own = p.unit(*unit).and_then(|u| self.weapons.get(u.slots_key())).cloned().unwrap_or_default();
-                        let mut names = vec!["The unit's default".to_owned()];
-                        names.extend(own.iter().map(|(f, missile)| format!("{} ({})", f, if *missile { "missile" } else { "melee" })));
-                        let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-                        let mut at = own.iter().position(|(f, _)| *f == c.weapon).map_or(0, |i| i as i32 + 1);
-                        if gui::combo("##weapon", &mut at, &refs) {
-                            c.weapon = if at == 0 { String::new() } else { own[at as usize - 1].0.clone() };
-                            changed = true;
-                        }
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip(
-                                "The weapon in hand from here: a fragment of the unit's animations. The default is its missile weapon if it \
-                                 has one (bow out), else its melee one",
-                            );
-                        }
-                    }
-                }
-                "mount" => {
-                    if let Some(c) = mount.get_mut(k.index) {
-                        time_row!(c.t);
-                        gui::row("Mounted");
-                        changed |= gui::checkbox("##mounted", &mut c.mounted);
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip(
-                                "Riding from here (off: dismounted, the men on foot and the mounts gone, as the game swaps them)",
-                            );
-                        }
-                    }
-                }
-                list @ ("blood" | "burn") => {
-                    let (keys, name, tip) = if list == "blood" {
-                        (blood, "Bloodied", "At least this bloody; what their own animations bloody them comes to more")
-                    } else {
-                        (burn, "Burnt", "They burn while it isn't 0: 0.3 embers over dark cloth, 1 black all over")
-                    };
-                    if let Some(c) = keys.get_mut(k.index) {
-                        time_row!(c.t);
-                        gui::row(name);
-                        changed |= gui::slider_float("##v", &mut c.value, 0.0, 1.0, "%.2f");
-                        if gui::is_item_hovered() {
-                            gui::set_tooltip(tip);
-                        }
-                        changed |= interp_row(&mut c.interp);
-                    }
-                }
-                _ => {
-                    if let Some(c) = visible.get_mut(k.index) {
-                        time_row!(c.t);
-                        gui::row("Visible");
-                        changed |= gui::checkbox("##vis", &mut c.visible);
-                    }
-                }
-            },
+            }
             TrackContent::Sound { events } => {
                 if let Some(c) = events.get_mut(k.index) {
                     time_row!(c.t);

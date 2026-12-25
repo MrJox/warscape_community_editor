@@ -265,7 +265,7 @@ fn unit(e: &mut Editor, r: &mut Rows, ui: &mut SceneUi, create: &mut Create, q: 
             "Animate",
             "animhere",
             "Play an animation here...",
-            &crate::pickers::slot_items(ui.slots.get(q.units[ix].slots_key()).map(|s| s.as_slice())),
+            &crate::pickers::slot_items(ui.slots.get(&*q.units[ix].slots_key()).map(|s| s.as_slice())),
             "The whole unit plays it from the playhead, as long as the animation is (a section on its Animation row); in a battle only \
              a taunt plays",
         ) {

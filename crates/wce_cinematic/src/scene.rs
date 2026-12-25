@@ -124,10 +124,16 @@ pub struct SceneUnit {
 }
 
 impl SceneUnit {
-    /// What its animation slots are known by: its kind, or a character on animations of his own (a `battle_personalities` row).
-    pub fn slots_key(&self) -> &str {
-        if self.character.starts_with(CHARACTER_PERSONALITY) { &self.character } else { &self.unit }
+    /// What its animation slots are known by: [`slots_key`].
+    pub fn slots_key(&self) -> std::borrow::Cow<'_, str> {
+        slots_key(&self.unit, &self.character)
     }
+}
+
+/// What a unit's animation slots are known by: its kind; for a character on animations of his own (a `battle_personalities` row) him
+/// in his unit, as an officer who leads both foot and horse has a rider's slots only in the horse.
+pub fn slots_key<'a>(unit: &'a str, character: &str) -> std::borrow::Cow<'a, str> {
+    if character.starts_with(CHARACTER_PERSONALITY) { format!("{character}@{unit}").into() } else { unit.into() }
 }
 
 /// A character that is a `battle_personalities` row: `personality:<key>`.
@@ -214,6 +220,9 @@ pub enum TrackContent {
         /// The rows' own sections, front row first; where a row has none, it plays the unit's. As many lanes as the user split.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         rows: Vec<Vec<ActionKey>>,
+        /// The command group's own animations and weapons, a lane pair for each kind of its men the user split out. Movies only.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        command_lanes: Vec<CommandLane>,
         /// How bloodied its men are at least, 0 to 1; what their clips bloody them comes to more. Movies only.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         blood: Vec<ScalarKey>,
@@ -421,7 +430,8 @@ pub struct Stance {
 
 /// What a key's slot plays among a man's slots: [`slot_variants`] of the slot, or for a rider of the first of [`rider_slots`] he has.
 /// A man on foot (a rider dismounted too) plays a rider's slot's own: `RIDER_CELEBRATE_1` as `CELEBRATE_1`, the gaits as his; in missile
-/// stance, its [`missile_slot`] first. A man whose table has no `RIDER_` slot at all plays on foot even mounted (a chariot's crew).
+/// stance, its [`missile_slot`] first; one who hasn't a `SHOOT_` slot plays the plain one (an archer unit's standard bearer: `SHOOT_WALK` as
+/// `WALK`). A man whose table has no `RIDER_` slot at all plays on foot even mounted (a chariot's crew).
 pub fn resolve_slot<'a>(slot: &str, own: &'a [String], stance: Stance) -> Vec<&'a str> {
     let mounted = stance.mounted && own.iter().any(|s| s.starts_with("RIDER_"));
     if !mounted {
@@ -439,7 +449,8 @@ pub fn resolve_slot<'a>(slot: &str, own: &'a [String], stance: Stance) -> Vec<&'
                 return v;
             }
         }
-        return slot_variants(on_foot, own);
+        let v = slot_variants(on_foot, own);
+        return if v.is_empty() && on_foot.starts_with("SHOOT_") { slot_variants(&on_foot.replace("SHOOT_", ""), own) } else { v };
     }
     rider_slots(slot).iter().map(|s| slot_variants(s, own)).find(|v| !v.is_empty()).unwrap_or_default()
 }
@@ -457,7 +468,7 @@ mod slot_tests {
         let back = serde_json::to_string(&u).unwrap();
         assert!(!back.contains("command") && !back.contains("character"), "defaults are left out: {back}");
         let officer = SceneUnit { character: format!("{CHARACTER_PERSONALITY}rom_officer"), ..u };
-        assert_eq!(officer.slots_key(), "personality:rom_officer", "a character on his own animations");
+        assert_eq!(officer.slots_key(), "personality:rom_officer@u", "a character on his own animations");
     }
 
     #[test]
@@ -492,6 +503,10 @@ mod slot_tests {
         assert_eq!(resolve_slot("WALK_TO_STAND", &own, shooting), ["SHOOT_WALK_TO_SHOOT_STAND"]);
         assert_eq!(resolve_slot("ATTACK", &own, shooting), ["ATTACK_1"], "no shoot slot: his own");
         assert_eq!(resolve_slot("STAND", &own, Stance::default()), ["STAND"]);
+        // The unit's standard bearer has none of them.
+        let bearer: Vec<String> = ["STAND", "WALK_1", "WALK_TO_STAND"].map(str::to_owned).to_vec();
+        assert_eq!(resolve_slot("SHOOT_WALK", &bearer, Stance::default()), ["WALK_1"]);
+        assert_eq!(resolve_slot("SHOOT_WALK_TO_SHOOT_STAND", &bearer, Stance::default()), ["WALK_TO_STAND"]);
         assert_eq!(missile_slot("TURN_LEFT_TO_WALK_90").as_deref(), Some("SHOOT_TURN_LEFT_TO_WALK_90"));
         assert_eq!(missile_slot("STAND_TO_WALK").as_deref(), Some("SHOOT_STAND_TO_SHOOT_WALK"));
         assert_eq!(missile_slot("RUN_TO_STAND").as_deref(), Some("SHOOT_RUN_TO_SHOOT_STAND"));
@@ -538,12 +553,90 @@ pub struct WeaponKey {
     pub weapon: String,
 }
 
+/// The kinds of men in a command group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CommandKind {
+    Officer,
+    StandardBearer,
+    Musician,
+}
+
+impl CommandKind {
+    pub const ALL: [CommandKind; 3] = [CommandKind::Officer, CommandKind::StandardBearer, CommandKind::Musician];
+
+    /// Its lane of sections' list name.
+    pub fn list(self) -> &'static str {
+        match self {
+            CommandKind::Officer => "officers",
+            CommandKind::StandardBearer => "standard_bearers",
+            CommandKind::Musician => "musicians",
+        }
+    }
+
+    /// Its weapon lane's list name.
+    pub fn weapon_list(self) -> &'static str {
+        match self {
+            CommandKind::Officer => "officers_weapon",
+            CommandKind::StandardBearer => "standard_bearers_weapon",
+            CommandKind::Musician => "musicians_weapon",
+        }
+    }
+
+    /// Whose lane a list is, its sections' or its weapon's.
+    pub fn of_list(list: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|k| k.list() == list || k.weapon_list() == list)
+    }
+}
+
+/// What one kind of a command group's men do apart from their unit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CommandLane {
+    pub kind: CommandKind,
+    /// Their own sections; where there is none, they play the unit's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<ActionKey>,
+    /// Their weapon from each key on (a fragment of their own table; empty: their default); before the first, the unit's.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub weapon: Vec<WeaponKey>,
+}
+
+impl CommandLane {
+    pub fn new(kind: CommandKind) -> Self {
+        CommandLane { kind, actions: vec![], weapon: vec![] }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.actions.is_empty() && self.weapon.is_empty()
+    }
+}
+
+/// The lists of a unit's track that hold weapon keys: the unit's, its command group's.
+pub const WEAPON_LISTS: [&str; 4] = ["weapon", "officers_weapon", "standard_bearers_weapon", "musicians_weapon"];
+
 /// The most row lanes a unit has.
 pub const MAX_ROWS: usize = 12;
 
-/// The lists of a unit's track that hold sections: its Animation lane, its mounts' lane, its row lanes.
-pub const SECTION_LISTS: [&str; 2 + MAX_ROWS] =
-    ["actions", "mount_actions", "row1", "row2", "row3", "row4", "row5", "row6", "row7", "row8", "row9", "row10", "row11", "row12"];
+/// The lists of a unit's track that hold sections: its Animation lane, its mounts' lane, its row lanes, its command
+/// group's lanes.
+pub const SECTION_LISTS: [&str; 5 + MAX_ROWS] = [
+    "actions",
+    "mount_actions",
+    "row1",
+    "row2",
+    "row3",
+    "row4",
+    "row5",
+    "row6",
+    "row7",
+    "row8",
+    "row9",
+    "row10",
+    "row11",
+    "row12",
+    "officers",
+    "standard_bearers",
+    "musicians",
+];
 
 /// A row lane's list name (row 0: the front row).
 pub fn row_list(row: usize) -> Option<&'static str> {
@@ -846,22 +939,44 @@ impl Project {
 }
 
 impl TrackContent {
-    /// A unit's sections of a list of [`SECTION_LISTS`] (a row lane the unit hasn't: none).
+    /// A unit's sections of a list of [`SECTION_LISTS`] (a row's or command group's lane the unit hasn't: none).
     pub fn sections(&self, list: &str) -> Option<&Vec<ActionKey>> {
-        let TrackContent::Unit { actions, mount_actions, rows, .. } = self else { return None };
+        let TrackContent::Unit { actions, mount_actions, rows, command_lanes, .. } = self else { return None };
         match list {
             "actions" => Some(actions),
             "mount_actions" => Some(mount_actions),
-            l => rows.get(list_row(l)?),
+            l => match list_row(l) {
+                Some(row) => rows.get(row),
+                None => command_lanes.iter().find(|c| c.kind.list() == l).map(|c| &c.actions),
+            },
+        }
+    }
+
+    /// A unit's weapon keys of a list of [`WEAPON_LISTS`].
+    pub fn weapons(&self, list: &str) -> Option<&Vec<WeaponKey>> {
+        let TrackContent::Unit { weapon, command_lanes, .. } = self else { return None };
+        match list {
+            "weapon" => Some(weapon),
+            l => command_lanes.iter().find(|c| c.kind.weapon_list() == l).map(|c| &c.weapon),
+        }
+    }
+
+    /// [`Self::weapons`], to change.
+    pub fn weapons_mut(&mut self, list: &str) -> Option<&mut Vec<WeaponKey>> {
+        let TrackContent::Unit { weapon, command_lanes, .. } = self else { return None };
+        match list {
+            "weapon" => Some(weapon),
+            l => command_lanes.iter_mut().find(|c| c.kind.weapon_list() == l).map(|c| &mut c.weapon),
         }
     }
 
     /// [`Self::sections`], to change; a row lane is made (with the ones before it) when asked for.
     pub fn sections_mut(&mut self, list: &str) -> Option<&mut Vec<ActionKey>> {
-        let TrackContent::Unit { actions, mount_actions, rows, .. } = self else { return None };
+        let TrackContent::Unit { actions, mount_actions, rows, command_lanes, .. } = self else { return None };
         match list {
             "actions" => Some(actions),
             "mount_actions" => Some(mount_actions),
+            l if CommandKind::of_list(l).is_some() => command_lanes.iter_mut().find(|c| c.kind.list() == l).map(|c| &mut c.actions),
             l => {
                 let row = list_row(l)?;
                 if rows.len() <= row {
@@ -884,6 +999,7 @@ impl TrackContent {
             weapon: vec![],
             mount_actions: vec![],
             rows: vec![],
+            command_lanes: vec![],
             blood: vec![],
             burn: vec![],
         }
@@ -910,12 +1026,14 @@ impl TrackContent {
         let mut out: Vec<f64> = match self {
             TrackContent::Camera(rig) => rig.times(),
             TrackContent::Cuts { cuts } => cuts.iter().map(|k| k.t).collect(),
-            TrackContent::Unit { path, actions, men, visible, blood, burn, .. } => path
+            TrackContent::Unit { path, men, visible, mount, blood, burn, .. } => path
                 .iter()
                 .map(|k| k.t)
-                .chain(actions.iter().map(|k| k.t))
+                .chain(SECTION_LISTS.iter().filter_map(|l| self.sections(l)).flatten().map(|k| k.t))
+                .chain(WEAPON_LISTS.iter().filter_map(|l| self.weapons(l)).flatten().map(|k| k.t))
                 .chain(men.iter().map(|k| k.t))
                 .chain(visible.iter().map(|k| k.t))
+                .chain(mount.iter().map(|k| k.t))
                 .chain(blood.iter().chain(burn).map(|k| k.t))
                 .collect(),
             TrackContent::Sound { events } => events.iter().map(|k| k.t).collect(),
@@ -937,9 +1055,16 @@ impl TrackContent {
         match self {
             TrackContent::Camera(rig) => rig.normalize(),
             TrackContent::Cuts { cuts } => by(cuts, |k| k.t),
-            TrackContent::Unit { path, actions, men, visible, mount, blood, burn, .. } => {
+            TrackContent::Unit { path, actions, men, visible, mount, weapon, mount_actions, rows, command_lanes, blood, burn, .. } => {
                 by(path, |k| k.t);
                 by(actions, |k| k.t);
+                by(weapon, |k| k.t);
+                by(mount_actions, |k| k.t);
+                rows.iter_mut().for_each(|r| by(r, |k| k.t));
+                for lane in command_lanes {
+                    by(&mut lane.actions, |k| k.t);
+                    by(&mut lane.weapon, |k| k.t);
+                }
                 by(men, |k| k.t);
                 by(visible, |k| k.t);
                 by(mount, |k| k.t);
