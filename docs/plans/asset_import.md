@@ -1,8 +1,9 @@
 # Asset import: CS2, textures and clips without BOB
 
 **Status** (2026-12-25, branch `feature/asset-import`): native converter and buildings first agreed (decisions 1 and 2). Phase 0 done:
-BOB runs as a reference and its rules for tangents, vertices and clips are known ([re/bob_assets.md](../re/bob_assets.md)); no editor code
-yet. Next: phase 1, the complete CS2 reader. Harness: `scripts/re/bob_oracle.py`. Attila first.
+BOB runs as a reference and its rules for tangents, vertices and clips are known ([re/bob_assets.md](../re/bob_assets.md)). Phase 1 done:
+`wce_formats::cas2` reads every chunk of the kits' 701 files. Next: phase 2, textures. Harness: `scripts/re/bob_oracle.py` and the
+example `cas2_check` (a gate). Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -181,8 +182,9 @@ comes from the CS2: BOB's `IgnoreMetadata` rule changes nothing in its output.
 
 - **`wce_import`** (new, headless): CS2 to game files, per kind; classification; settings; checks; staging and publishing. No UI, no
   GPU: usable from tests, a command line and the editor.
-- **`wce_formats`**: the CS2 reader completed. `cas2.rs` skips materials, skinned meshes, lines, instances and cameras, and keeps the
-  first key of each track. TGA decoding and the DXT encoder also go here.
+- **`wce_formats`**: the complete CS2 reader (`cas2.rs`, done). Lights, helpers and instances of a mesh are in no kit file, so their
+  layout is unproven: they come through unread in `Cas2File::other`, and the importer has to report them ("collapse the instance in 3ds
+  Max"), never drop them. TGA decoding and the DXT encoder also go here.
 - **`wce_editor`**: dialog, panel and drop handling, with one new `Tool` method that says what the tool does with an imported asset.
 - **Building files**: the RMV2, `.cs2.parsed` and row code of `wce_walls` moves down to a shared place rather than being written twice.
 - **Tests**: a gate that runs BOB on a scratch kit over the corpus once, keeps the outputs outside the repository, and compares. A
@@ -198,7 +200,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | # | Phase | Hours | Done when |
 |---|---|---|---|
 | 0 | BOB as oracle on a scratch kit; tangents, triangle order, `IgnoreMetadata` | **done** | each question answered from a run |
-| 1 | Complete CS2 reader | 0.5 to 1 | all kit files read to the last byte |
+| 1 | Complete CS2 reader | **done** | all kit files read to the last byte |
 | 2 | Textures | 1 to 1.5 | error no worse than BOB's on the kit's pairs |
 | 3 | Import core: classification, settings, checks, staging, publishing | 1.5 to 2.5 | import, reimport and delete by script |
 | 4 | Buildings | 4 to 6 | the kit's buildings match BOB; one plays in game |

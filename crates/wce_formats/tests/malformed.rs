@@ -7,7 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::time::{Duration, Instant};
 
 use wce_formats::anim::Animation;
-use wce_formats::cas2::Cas2File;
+use wce_formats::cas2::{Cas2File, Cas2Surface};
 use wce_formats::chmf::{ChmfFile, ChmfRegion, decode_block, encode_region};
 use wce_formats::compressed_map::CompressedMap;
 use wce_formats::dds_decode::{dds_decode_mip, dds_info};
@@ -622,28 +622,73 @@ impl Cs2 {
     }
 }
 
-/// A version 1.15 CS2: the header, a mesh of three vertices and one triangle, a scene of two nodes, and a chunk of another type.
+/// A version 1.15 CS2 with a chunk of every type read (a rigid and a skinned mesh of three vertices and one triangle, a line, a camera, a
+/// scene of two nodes, a shader and a standard material), and one of a type that is not.
 fn cas2() -> Vec<u8> {
     let mut out = vec![0x01, 0x32, 0x53, 0x43];
     let mut header = Cs2(vec![]);
     header.f32s(&[1.15]).s("max").s("exporter");
     Cs2::chunk(&mut out, 0, &header);
 
-    let mut mesh = Cs2(vec![]);
-    mesh.s("wall").s("").s("").u32(0).metadata();
-    mesh.u32(1).u32(11).u32(0).f32s(&[1.0]).u32(1).f32s(&[2.0]).u32(1).f32s(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
-    mesh.u32(1).u32(5).u32(0);
-    mesh.u32(3);
-    for i in 0..3 {
-        mesh.f32s(&[i as f32, 0.0, 0.0]).f32s(&[0.0, 1.0, 0.0]).f32s(&[1.0; 4]).u32(1).f32s(&[0.5, 0.5, 0.0]).u32(0);
+    let mesh = |name: &str, skinned: bool| {
+        let mut mesh = Cs2(vec![]);
+        mesh.s(name).s("").s("a = b").u32(0).metadata();
+        mesh.u32(1).u32(11).u32(0).f32s(&[1.0]).u32(1).f32s(&[2.0]).u32(1).f32s(&[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]);
+        mesh.u32(1).u32(5).u32(1).u32(1);
+        mesh.u32(3);
+        for i in 0..3 {
+            mesh.f32s(&[i as f32, 0.0, 0.0]).f32s(&[0.0, 1.0, 0.0]).f32s(&[1.0; 4]).u32(1).f32s(&[0.5, 0.5, 0.0]).u32(0);
+            if skinned {
+                mesh.u32(2).u32(0).f32s(&[0.25]).u32(1).f32s(&[0.75]).f32s(&[i as f32; 3]).f32s(&[0.0, 0.0, 1.0]);
+            }
+        }
+
+        mesh.u32(1).u32(1).u32(0).u32(1).u32(2).u32(u32::MAX).u32(3);
+        mesh
+    };
+    Cs2::chunk(&mut out, 7, &mesh("wall", false));
+
+    let mut info = Cs2(vec![]);
+    for n in [2, 0, 1, 1, 0, 0, 1, 1, 0, 2] {
+        info.u32(n);
     }
 
-    mesh.u32(1).u32(1).u32(0).u32(1).u32(2).u32(7).u32(0);
-    Cs2::chunk(&mut out, 7, &mesh);
+    Cs2::chunk(&mut out, 1, &info);
+    let mut time = Cs2(vec![]);
+    time.f32s(&[1.0, 3.5]).u32(0).u32(0);
+    Cs2::chunk(&mut out, 2, &time);
+    let mut frames = Cs2(vec![]);
+    frames.track(8, 1);
+    Cs2::chunk(&mut out, 22, &frames);
+    Cs2::chunk(&mut out, 10, &mesh("body", true));
 
     let mut other = Cs2(vec![]);
     other.u32(0xDEAD);
-    Cs2::chunk(&mut out, 3, &other);
+    Cs2::chunk(&mut out, 16, &other);
+
+    let mut lines = Cs2(vec![]);
+    lines.s("path").s("").s("").u32(4).metadata().u32(0).u32(1).u32(2).f32s(&[0.0, 0.0, 0.0, 1.0, 2.0, 3.0]).u32(1).u32(0).u32(1).u32(0);
+    Cs2::chunk(&mut out, 11, &lines);
+
+    let mut camera = Cs2(vec![]);
+    camera.s("cam").s("").s("").u32(5).metadata().u32(0).f32s(&[0.75]);
+    camera.track(0, 1).track(0, 1).track(1, 2).track(1, 2).u32(0);
+    Cs2::chunk(&mut out, 6, &camera);
+
+    let mut shader = Cs2(vec![]);
+    shader.u32(1).s("stone").s("rigid").metadata().s("a.fx").u32(5).u32(1).s("t_albedo").s("stone_diffuse.tga");
+    shader.u32(1).s("light").u32(2).u32(u32::MAX).u32(1).s("f").track(0, 1).u32(1).s("i").track(8, 1).u32(0);
+    shader.u32(1).s("v").track(9, 4).u32(0);
+    Cs2::chunk(&mut out, 13, &shader);
+
+    // Two maps: a bitmap, and one of a type that is not read.
+    let mut standard = Cs2(vec![]);
+    standard.u32(0).s("grey").s("").metadata().track(2, 4).track(2, 4).track(2, 4).u32(0);
+    standard.track(0, 1).track(0, 1).track(0, 1).u32(0).u32(0).u32(2).u32(2);
+    standard.u32(1).u32(0).s("Map #1").s("Diffuse").track(0, 1).u32(0).u32(1).track(4, 2).track(4, 2).u32(0).u32(0).track(3, 3);
+    standard.s("a.tga").u32(2).u32(1).u32(0).u32(0).track(7, 4).u32(0).u32(0).u32(1);
+    standard.u32(9).u32(0xBEEF);
+    Cs2::chunk(&mut out, 13, &standard);
 
     let mut scene = Cs2(vec![]);
     scene.u32(2);
@@ -657,10 +702,13 @@ fn cas2() -> Vec<u8> {
 
 fn check_cas2(b: &[u8]) {
     let Ok(f) = Cas2File::parse(b) else { return };
-    for m in &f.meshes {
+    assert!(f.skinned.iter().all(|s| s.skin.len() == s.mesh.positions.len()));
+    assert!(f.nodes.iter().enumerate().all(|(i, n)| n.parent < i as i32));
+    for m in f.meshes.iter().chain(f.skinned.iter().map(|s| &s.mesh)) {
         let n = m.positions.len();
         assert_eq!((m.normals.len(), m.colours.len(), m.uvs.len()), (n, n, n));
         assert_eq!(m.groups.iter().map(|g| g.0).sum::<usize>(), m.faces.len());
+        assert!(m.faces.iter().flatten().all(|&i| (i as usize) < n));
     }
 }
 
@@ -669,9 +717,50 @@ fn cas2_survives_truncation_hostile_fields_and_mutation() {
     let b = cas2();
     let f = Cas2File::parse(&b).unwrap();
     assert_eq!((f.version, f.meshes.len(), f.nodes.len()), (1.15, 1, 2));
-    assert_eq!((f.meshes[0].name.as_str(), f.meshes[0].positions.len(), f.meshes[0].faces.as_slice()), ("wall", 3, &[[0, 1, 2]][..]));
-    assert_eq!((f.nodes[1].name.as_str(), f.nodes[1].parent, f.nodes[1].rotation), ("child", 0, Some([0.5; 4])));
+    assert_eq!(
+        (f.meshes[0].object.name.as_str(), f.meshes[0].positions.len(), f.meshes[0].faces.as_slice()),
+        ("wall", 3, &[[0, 1, 2]][..])
+    );
+    assert_eq!((f.nodes[1].name.as_str(), f.nodes[1].parent, f.nodes[1].first_transform().1), ("child", 0, [0.5; 4]));
     torture(&b, 51, 3000, check_cas2);
+}
+
+#[test]
+fn cas2_reads_every_chunk_and_keeps_what_it_does_not_know() {
+    let f = Cas2File::parse(&cas2()).unwrap();
+    assert_eq!((f.exporter.as_str(), f.timeline.start, f.timeline.end, f.timeline.rest.len()), ("max", 1.0, 3.5, 8));
+    assert_eq!((f.meshes[0].groups.as_slice(), f.meshes[0].flags, f.meshes[0].object.properties.as_str()), (&[(1, -1)][..], 3, "a = b"));
+    assert_eq!(f.meshes[0].object.attributes.ints[0].1.as_ref().unwrap().values.len(), 1);
+    assert_eq!(f.frame_track.as_ref().unwrap().keys, [0.0]);
+    let s = &f.skinned[0];
+    assert_eq!((s.mesh.object.name.as_str(), &s.skin[2].bones, s.skin[2].position), ("body", &vec![(0, 0.25), (1, 0.75)], [2.0; 3]));
+    assert_eq!((f.lines[0].lines[0].points[1], f.lines[0].lines[0].segments[0]), ([1.0, 2.0, 3.0], [0, 1]));
+    assert_eq!((f.cameras[0].aspect, f.cameras[0].near_far.as_ref().unwrap().values[0]), (0.75, [0.5; 2]));
+    let Cas2Surface::Shader(shader) = &f.materials[0].surface else { panic!("a shader material") };
+    assert_eq!((shader.technique, &shader.textures), (5, &vec![("t_albedo".to_owned(), "stone_diffuse.tga".to_owned())]));
+    assert_eq!((shader.floats.len(), shader.ints.len(), shader.vec4s.len()), (1, 1, 1));
+    let Cas2Surface::Standard(standard) = &f.materials[1].surface else { panic!("a standard material") };
+    assert_eq!((standard.maps.len(), standard.maps[0].path.as_str(), standard.maps[0].slot.as_str()), (1, "a.tga", "Diffuse"));
+    assert_eq!(standard.unread, [9, 0, 0, 0, 0xEF, 0xBE, 0, 0]);
+    assert_eq!((f.other.len(), f.other[0].kind, f.other[0].payload.as_slice()), (1, 16, &0xDEADu32.to_le_bytes()[..]));
+}
+
+#[test]
+fn cas2_cut_between_chunks_is_an_error() {
+    let b = cas2();
+    let mut ends = vec![];
+    let mut p = 4;
+    while p < b.len() {
+        p += u32::from_le_bytes(b[p..p + 4].try_into().unwrap()) as usize;
+        ends.push(p);
+    }
+
+    // From the chunk counts (the third chunk's start) on, every cut short of the end is missing something the file says it has.
+    for &end in &ends[2..ends.len() - 1] {
+        assert!(Cas2File::parse(&b[..end]).is_err(), "cut at {end} of {}", b.len());
+    }
+
+    assert!(Cas2File::parse(&[&b[..], &[0; 3]].concat()).is_err(), "bytes after the last chunk");
 }
 
 #[test]
@@ -692,8 +781,8 @@ fn cas2_hostile_fields_are_errors() {
     name[mesh_at + 8..mesh_at + 10].copy_from_slice(&0xFFFFu16.to_le_bytes());
     assert!(Cas2File::parse(&name).is_err(), "a mesh name of 65535 units");
 
-    // The mesh: its name (2 + 8), two empty strings, a u32, then the metadata's string attribute count.
-    let meta_at = mesh_at + 8 + 10 + 2 + 2 + 4;
+    // The mesh: its name (2 + 8), an empty string, one of 2 + 10, a u32, then the metadata's string attribute count.
+    let meta_at = mesh_at + 8 + 10 + 2 + 12 + 4;
     for v in [0xFFFF, i32::MAX as u32, u32::MAX] {
         assert!(Cas2File::parse(&with_u32(&b, meta_at, v)).is_err(), "string attribute count {v}");
     }

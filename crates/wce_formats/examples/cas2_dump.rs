@@ -11,8 +11,8 @@ fn main() {
             Ok(f) => {
                 println!("{path}: version {}, {} meshes, {} nodes", f.version, f.meshes.len(), f.nodes.len());
                 for m in &f.meshes {
-                    let class = m.strings.iter().find(|(k, _)| k == "class_rigidINFO").map(|(_, v)| v.join(","));
-                    println!("  mesh {} ({class:?}): {} vertices, {} faces", m.name, m.positions.len(), m.faces.len());
+                    let class = m.object.attributes.strings.iter().find(|(k, _)| k == "class_rigidINFO").map(|(_, v)| v.join(","));
+                    println!("  mesh {} ({class:?}): {} vertices, {} faces", m.object.name, m.positions.len(), m.faces.len());
                     let range = |v: &mut dyn Iterator<Item = [f32; 3]>| {
                         v.fold(([f32::MAX; 3], [f32::MIN; 3]), |(lo, hi), p| {
                             (std::array::from_fn(|k| lo[k].min(p[k])), std::array::from_fn(|k| hi[k].max(p[k])))
