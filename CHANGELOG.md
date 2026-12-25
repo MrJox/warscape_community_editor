@@ -2,6 +2,46 @@
 
 What changed in each version of Warscape Community Editor. The editor shows it in Help > Changelog, and once after an update.
 
+## [0.1.8] - 2026-12-25
+
+### Cinematic editor
+
+- **Added**: blood and severed limbs. Soldiers' own animations spray blood, stain them and cut off limbs, as in the game.
+- **Added**: Blood and Burning lanes on a unit's track, to set how bloodied its men are or set them on fire.
+- **Added**: Gore and Burning switches for each clip, on the Timeline and in Render video.
+- **Added**: officers, standard bearers and musicians can have their own animations and weapons. Right-click a unit's track > Split out command group.
+- **Fixed**: archers, crossbowmen and slingers not holding their weapons properly when standing or walking.
+- **Fixed**: melee infantry standing as if to throw javelins, and cavalry celebrating with misplaced weapons.
+- **Fixed**: stiff hands, and missing raised shield, crouch and hit reactions.
+- **Fixed**: many factions' clothing showing black, and shields and helmets missing their tint.
+- **Fixed**: depth of field disappearing, or showing another camera's when looking through one.
+- **Fixed**: weapon, mount and row keys applying in the wrong order when added out of sequence.
+
+### Weather editor
+
+- **Added**: a Weather definitions panel to edit rain, snow and dust definitions as a table. Renaming one updates every weather that uses it.
+- **Changed**: the file list, gallery and picker are now one Weather files panel, with search, thumbnails and a filter by battle conditions.
+- **Changed**: the Inspector replaces the Properties panel, with a filter, a revert button per setting and a list of your changes.
+- **Changed**: cloud shapes are edited in a table with a sketch of their sprites, showing how likely each shape is.
+- **Fixed**: weathers whose sun texture the game can't find now show no sun disc, as in the game, and the Inspector warns.
+
+### Tile editor
+
+- **Fixed**: Generate SiegeAI making overlapping zones, which could crash battles. The checks now warn about them.
+- **Fixed**: buildings showing pieces that the game doesn't draw.
+- **Fixed**: building collapses with effects that never ended, and holes while the debris loads.
+- **Fixed**: Launch in game for Rome 2 loading the game's own tile instead of yours.
+- **Fixed**: units placed as references showing the wrong faction colours.
+
+### UI editor
+
+- **Added**: a UI Files panel to find and open layouts.
+
+### All editors
+
+- **Changed**: open and save dialogs are now the system's own and no longer freeze the editor.
+- **Fixed**: shadows of tall mountains being cut off in a straight line.
+
 ## [0.1.7] - 2026-12-12
 
 ### Added
