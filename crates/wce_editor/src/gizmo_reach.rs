@@ -88,7 +88,7 @@ impl Gizmo<'_> {
     /// `mScreenFactor`: the world length of an axis at the gizmo's distance.
     fn axis_length(&self) -> Option<f32> {
         let len = self.clip_length(self.centre, self.centre + self.right)?;
-        (len > 1e-6).then(|| self.size / len)
+        (len > 1e-6).then_some(self.size / len)
     }
 }
 

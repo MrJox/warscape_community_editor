@@ -966,7 +966,7 @@ fn natural_speed(m: &UnitModel) -> Option<f32> {
     let length = seg.clip.anim.duration();
     let [x, z] = seg.clip.travel(length);
     let metres = (x * x + z * z).sqrt() * m.scale;
-    (length > 0.0 && metres > 0.1).then(|| metres / length)
+    (length > 0.0 && metres > 0.1).then_some(metres / length)
 }
 
 /// Metres the keyed camera moves between two shown frames beyond which the view counts as a cut.

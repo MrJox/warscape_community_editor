@@ -1500,7 +1500,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
                 Some(sys::ImGuiKey_PageDown)
             } else if b.len() >= 2 && (b[0] == b'F' || b[0] == b'f') {
                 let n = atoi(&rest[1..]);
-                (1..=12).contains(&n).then(|| sys::ImGuiKey_F1 + n - 1)
+                if (1..=12).contains(&n) { Some(sys::ImGuiKey_F1 + n - 1) } else { None }
             } else {
                 None
             };

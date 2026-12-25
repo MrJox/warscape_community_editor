@@ -110,7 +110,7 @@ fn read_use(u: &Element, version: u32) -> Use {
 
 /// The 3x3 cell of a dock point 1..9: (row, column), `None` otherwise.
 fn cell(dock: i32) -> Option<(i32, i32)> {
-    (1..=9).contains(&dock).then(|| ((dock - 1) / 3, (dock - 1) % 3))
+    if (1..=9).contains(&dock) { Some(((dock - 1) / 3, (dock - 1) % 3)) } else { None }
 }
 
 /// Places every picture of `state` when the state is `now` big and was designed `design` big.

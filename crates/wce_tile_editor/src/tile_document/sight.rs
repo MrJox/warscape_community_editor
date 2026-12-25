@@ -170,7 +170,7 @@ impl FiringSample {
     /// The share of the ground in front reached; none when there is no ground in front within the range (it faces off the tile) or it
     /// is under a roof.
     pub fn share(&self) -> Option<f32> {
-        (self.all > 0 && !self.covered).then(|| self.hit as f32 / self.all as f32)
+        (self.all > 0 && !self.covered).then_some(self.hit as f32 / self.all as f32)
     }
 
     /// Its class: 0 good, 1 so-so, 2 poor ([`FIRING_GOOD`], [`FIRING_POOR`]), 3 facing no ground, 4 under a roof.
