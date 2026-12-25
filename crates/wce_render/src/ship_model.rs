@@ -400,6 +400,8 @@ impl ShipModel {
         wce_scene::render_scene::SkinnedPart {
             model: part.model.clone(),
             tint: part.tint,
+            // Sail materials don't ask for a random tile.
+            dirt_offset: [0.0; 2],
             decal_diffuse: part.decal_diffuse.clone(),
             decal_normal: part.decal_normal.clone(),
             masks: part.masks,

@@ -19,7 +19,7 @@ use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::{ShipModel, ShipPart, part_meshes};
 use wce_render::skinned_geometry::ray_triangle;
 use wce_render::unit_assembly::{AssembledPart, Pins, assemble_ship_with};
-use wce_render::unit_catalog::variant_path;
+use wce_render::unit_catalog::{colour_group, variant_path};
 use wce_scene::render_scene::{
     DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MODEL_SKINNED_SUFFIX, MeshInstance, Overlay, Payload,
     SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart, SourceRef,
@@ -272,7 +272,7 @@ impl UnitTool {
             && let Some(model) = &self.ship.model
         {
             let rest = self.ship.rest.get_or_insert_with(|| Arc::new(vec![SKINNED_NO_OFFSET; SAIL_BONES])).clone();
-            let colours = self.colours.map_or(model.faction_colours, |c| [c[0], c[1], c[2], model.faction_colours[3]]);
+            let colours = self.colours.map_or(model.faction_colours, colour_group);
             for (k, p) in model.parts.iter().enumerate() {
                 let world = place * ShipModel::part_at(p, 0.0, false);
                 let source = SourceRef { doc: id, item: SHIP_ITEM + k as u64 };
@@ -345,7 +345,7 @@ impl UnitTool {
     /// The faction colours the ship is drawn with, once it is made.
     pub(super) fn ship_colours(&self) -> Option<[[f32; 3]; 4]> {
         let model = self.ship.model.as_ref()?;
-        Some(self.colours.map_or(model.faction_colours, |c| [c[0], c[1], c[2], model.faction_colours[3]]))
+        Some(self.colours.map_or(model.faction_colours, colour_group))
     }
 
     /// Where the ship stands: lifted onto its keel, in scene units.
@@ -614,6 +614,7 @@ fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4]) ->
         let part = SkinnedPart {
             model: p.model.clone(),
             tint: [0.0; 4],
+            dirt_offset: [0.0; 2],
             decal_diffuse: None,
             decal_normal: None,
             masks: p.masks,

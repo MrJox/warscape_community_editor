@@ -62,17 +62,25 @@ lights have `ps30_skinlm_*` entries next to the `slm` one the renderer uses (`DI
 
 Instance inputs, from `ps30_gbuffer` and `ps30_gbuffer_skin` (2-bone numbering): `v12` is the tint, rgb with `.w` 1, 2 or 3 picking the
 colour mask channel it applies to (VMD `TINT`, `mask0..2`), read by the non-skin entries only: `.w` 0 leaves the mask to the faction colours,
-any other value sets the other channels white; `v9.y` scales the fourth faction colour; `v9.zw` offset the dirt map's uv (0 here);
+any other value sets the other channels white; `v9.y` scales the fourth faction colour; `v9.zw` offset the dirt map's uv (below);
 `v10.zw` blend the colour and gloss towards something (0 leaves them alone); `v11.y` reaches the pixel shader unused here; the pixel
 selection id is `t1` at `instance id + cb1[4].w`, as the rigid shaders. Skin puts its mask in the third target, which is how the light
 pass can tell it.
 
 What the engine writes there (Linux build: `WEIGHTED_INSTANCE_DATA_VERTEX`, its `create_input_layout_desc` (TEXCOORD3..7 in field
 order) and `WEIGHTED_MESH_V5::add_matrix_instance`): TEXCOORD3 (`v9`) = animation texture line, `blood_amount` (`RIGID_PARAMS`,
-clamped 0..1), `uv_offset` (the soldier's `DECAL_DIRT_PARAMS::m_offset_uv`, each axis only when the material's `random_tile_u` /
-`random_tile_v` is set, else 0); TEXCOORD4 (`v10`) = decal texture index, alpha, `selection_effect_amount`,
+clamped 0..1), `uv_offset` (the part's `DECAL_DIRT_PARAMS::m_offset_uv`, each axis only when the material's `random_tile_u` /
+`random_tile_v` is set, its ints 1 and 2, else 0); TEXCOORD4 (`v10`) = decal texture index, alpha, `selection_effect_amount`,
 `hidden_effect_amount` (so `v10.zw` is the selection and hidden highlight, not dirt and blood); TEXCOORD5 (`v11`) = blood weight count,
 `dismember_clip_threshold`, `damage_amount`, `burn_amount`; TEXCOORD6 = the tint; TEXCOORD7.xy = burn amount and burn glow.
+
+A static part (a shield, a helmet: `RigidStandard` instances, `STANDARD_RIGID_INSTANCE_DATA_VERTEX`) takes the same two: the tint in
+POSITION7 (`m_tint`, same `.w`), the dirt map's offset in POSITION5.yz.
+
+The dirt offset is rolled per part of each soldier (`VARIANT_MESH_INSTANCE::INSTANCE_VARIATION_ENTRY::m_uv_offset`, from
+`m_instance_rand`), so men with the same shield are dirty in different places. **ASSUMPTION**: uniform over one repeat of the map (the
+draw isn't traced). In vanilla about 1,254 of 1,418 dirt meshes ask for it, 164 on neither axis. A decal without a normal map (36 of
+vanilla's definitions) lies flat (**ASSUMPTION**). Not drawn: blood, damage and burn, which need a battle's state.
 
 Skin lighting (2026-11-07). The engine registers a lighting pass per model with a number: default 0, `slm` 1, `ulm` 2, `skinlm` 3
 (fn 0x116e4b60, and 0x116d4720 the same for the sun) and its lights compare the stencil with mask 3 (capture), so skin pixels are stencil 3:
@@ -158,6 +166,14 @@ Checked with the `wce_render` example `unit_tables_check`, vanilla and with TDD:
   of 2112 with TDD (25 of TDD's Arnor and Gondor units name files it doesn't ship).
 - `unit_variants_colours`: a unit's own colours by faction and soldier type (soldier, officer, standard bearer, musician), 2 rows in
   vanilla, 57 (28 units) in TDD.
+- A battle's men take their colours in this order (`empire.retail.dll` fn 0x10422cb0, by unit name, faction and soldier type): the
+  unit's `unit_variants_colours` row for the faction, its row with no faction, the faction's `faction_uniform_colours` row, else
+  magenta (1, 0, 1). The group has four colours: primary, secondary, tertiary and the primary again. `factions`' own colours aren't
+  used (black secondary in 236 of vanilla's 251, black uniform in 250). A faction without a uniform row, in vanilla and TDD alike:
+  `att_fact_rebel_slavs`, `att_fact_rebel_white_huns`, `att_fact_separatist_suebi`. The function's kind 5 skips the unit's rows
+  and loads one definition of its own: read as the mount (**ASSUMPTION**), so a mount takes the faction's colours, not the unit's own.
+  A battle's setup can replace them all with its own (a flag at the faction's setup + 0x10; which battles set it isn't traced, and the
+  editor doesn't).
 - A `unit_variants` row is told apart by its unit and faction (the schema's key columns), not its `name`, which repeats per faction.
 
 ## Other games

@@ -166,7 +166,9 @@ pub struct UnitCatalog {
     pub land_units: HashMap<String, LandUnit>,
     pub mounts: HashMap<String, Mount>,
 
-    /// By faction: primary, secondary and uniform colours, linear, as the shaders multiply them (**ASSUMPTION**: the tables' 0..255 are sRGB).
+    /// By faction, what its men and ships wear: the colour group the game makes them ([`colour_group`]) from `faction_uniform_colours`
+    /// (`empire.retail.dll` fn 0x10422cb0 for a battle's men), linear, as the shaders multiply them (**ASSUMPTION**: the tables' 0..255
+    /// are sRGB). [`NO_COLOURS`] for a faction without a row; `factions`' own colours in a game without that table.
     pub colours: HashMap<String, [[f32; 3]; 4]>,
 
     /// By faction: `faction_uniform_colours`' primary, secondary and tertiary colours, linear as [`Self::colours`] (a ship's faction flag).
@@ -176,8 +178,8 @@ pub struct UnitCatalog {
     pub flags_paths: HashMap<String, String>,
 
     /// `unit_variants_colours`: a unit's own colours, by (`unit_variants` row's name, faction, soldier type: `soldier`, `officer`,
-    /// `standard_bearer`, `musician`), as [`Self::colours`]. They take the faction's place for that unit (**ASSUMPTION**: not compared
-    /// with the game; vanilla Attila has 2 rows, TDD 57).
+    /// `standard_bearer`, `musician`), as [`Self::colours`]. They take the faction's place for that unit's men, not for their mounts
+    /// ([`crate::unit_animation::UnitModel::mount_colours`]; vanilla Attila has 2 rows, TDD 57).
     pub unit_colours: HashMap<(String, String, String), [[f32; 3]; 4]>,
     pub tables: HashMap<String, AnimationTable>,
 
@@ -245,6 +247,14 @@ pub(crate) fn hex_colour(text: &str) -> [f32; 3] {
     std::array::from_fn(|i| {
         text.get(i * 2..i * 2 + 2).and_then(|h| u8::from_str_radix(h, 16).ok()).map_or(0.0, |b| srgb_to_linear(f32::from(b)))
     })
+}
+
+/// What a faction without colours draws in: magenta, the game's (fn 0x10422cb0 starts from it).
+pub const NO_COLOURS: [[f32; 3]; 4] = [[1.0, 0.0, 1.0]; 4];
+
+/// A colour group from a table row's primary, secondary and tertiary: the fourth is the primary again (fn 0x10422cb0).
+pub fn colour_group([primary, secondary, tertiary]: [[f32; 3]; 3]) -> [[f32; 3]; 4] {
+    [primary, secondary, tertiary, primary]
 }
 
 impl UnitCatalog {
@@ -413,11 +423,6 @@ impl UnitCatalog {
             c.mounts.entry(r[0].clone()).or_insert(Mount { animation: r[1].clone(), variant: r[2].clone() });
         }
 
-        // rpfm_lib merges each colour's three columns into one, `RRGGBB`.
-        for r in rows(vfs, schema, "factions", &["key", "primary_colour_hex", "secondary_colour_hex", "uniform_colour_hex"])? {
-            c.colours.entry(r[0].clone()).or_insert([hex_colour(&r[1]), hex_colour(&r[2]), hex_colour(&r[3]), [0.0; 3]]);
-        }
-
         for r in rows_with(vfs, schema, "factions", &["key"], &["flags_path"])? {
             let path = r[1].replace('\\', "/").to_lowercase();
             // Rome 2's name the data folder: `data/ui/flags/rome`.
@@ -429,16 +434,22 @@ impl UnitCatalog {
             c.uniform_colours.entry(r[0].clone()).or_insert([hex_colour(&r[1]), hex_colour(&r[2]), hex_colour(&r[3])]);
         }
 
+        // rpfm_lib merges each colour's three columns into one, `RRGGBB`.
+        for r in rows(vfs, schema, "factions", &["key", "primary_colour_hex", "secondary_colour_hex", "uniform_colour_hex"])? {
+            let colours = match c.uniform_colours.get(&r[0]) {
+                Some(row) => colour_group(*row),
+                None if c.uniform_colours.is_empty() => colour_group([hex_colour(&r[1]), hex_colour(&r[2]), hex_colour(&r[3])]),
+                None => NO_COLOURS,
+            };
+            c.colours.entry(r[0].clone()).or_insert(colours);
+        }
+
         // Optional: a version of the table without the merged hex columns (rpfm's) is left out.
         let columns = ["unit_variant", "faction", "soldier_type", "primary_colour_hex", "secondary_colour_hex", "tertiary_colour_hex"];
         if let Ok(own) = rows(vfs, schema, "unit_variants_colours", &columns) {
             for r in own {
-                c.unit_colours.entry((r[0].clone(), r[1].clone(), r[2].clone())).or_insert([
-                    hex_colour(&r[3]),
-                    hex_colour(&r[4]),
-                    hex_colour(&r[5]),
-                    [0.0; 3],
-                ]);
+                let colours = colour_group([hex_colour(&r[3]), hex_colour(&r[4]), hex_colour(&r[5])]);
+                c.unit_colours.entry((r[0].clone(), r[1].clone(), r[2].clone())).or_insert(colours);
             }
         }
 
@@ -493,10 +504,11 @@ impl UnitCatalog {
         self.colours_as(entry, faction, "soldier")
     }
 
-    /// [`Self::colours_of`] for a kind of man (`soldier`, `officer`, `standard_bearer`, `musician`): the unit's own for him, else the faction's.
+    /// [`Self::colours_of`] for a kind of man (`soldier`, `officer`, `standard_bearer`, `musician`): the unit's own for him and
+    /// the faction, else for him and any faction (a row without one), else the faction's (the game's order, fn 0x10422cb0).
     pub fn colours_as(&self, entry: &UnitEntry, faction: &str, kind: &str) -> Option<[[f32; 3]; 4]> {
         let own = |f: &str| self.unit_colours.get(&(entry.name.clone(), f.to_owned(), kind.to_owned())).copied();
-        own(faction).or_else(|| own(&entry.faction)).or_else(|| self.colours.get(faction).copied())
+        own(faction).or_else(|| own("")).or_else(|| self.colours.get(faction).copied())
     }
 
     /// A naval unit's ship (`naval_unit` is `naval_units`' key): the faction's row when it has one, else the row of any faction, else the first.
@@ -578,7 +590,7 @@ pub fn variant_path(variant: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{LandUnit, UnitCatalog, UnitEntry, formation, hex_colour, men_at_size, srgb_to_linear};
+    use super::{LandUnit, UnitCatalog, UnitEntry, colour_group, formation, hex_colour, men_at_size, srgb_to_linear};
 
     fn entry(unit: &str, faction: &str, variant: &str) -> UnitEntry {
         UnitEntry { unit: unit.to_owned(), faction: faction.to_owned(), variant: variant.to_owned(), ..UnitEntry::default() }
@@ -624,6 +636,24 @@ mod tests {
         let f = formation(1000, super::ranks_for_width(1000, 30.0, 1.1), [1.1, 1.4]);
         let span = f.iter().map(|p| p[0]).fold(f32::MIN, f32::max) - f.iter().map(|p| p[0]).fold(f32::MAX, f32::min);
         assert!(span <= 30.0 + 1e-3, "{span}");
+    }
+
+    #[test]
+    fn a_unit_wears_its_own_colours_before_its_factions() {
+        let shade = |v: f32| colour_group([[v; 3], [v + 0.1; 3], [v + 0.2; 3]]);
+        assert_eq!(shade(0.5)[3], shade(0.5)[0], "the fourth is the primary");
+        let key = |faction: &str| ("a".to_owned(), faction.to_owned(), "soldier".to_owned());
+        let c = UnitCatalog {
+            colours: [("x", 0.1), ("y", 0.2)].map(|(f, v)| (f.to_owned(), shade(v))).into(),
+            unit_colours: [(key("x"), shade(0.3)), (key(""), shade(0.4))].into(),
+            ..UnitCatalog::default()
+        };
+        let unit = |name: &str| UnitEntry { name: name.to_owned(), faction: "z".to_owned(), ..UnitEntry::default() };
+        assert_eq!(c.colours_of(&unit("a"), "x"), Some(shade(0.3)));
+        assert_eq!(c.colours_of(&unit("a"), "y"), Some(shade(0.4)), "its row for any faction");
+        assert_eq!(c.colours_as(&unit("a"), "y", "officer"), Some(shade(0.2)));
+        assert_eq!(c.colours_of(&unit("b"), "y"), Some(shade(0.2)));
+        assert_eq!(c.colours_of(&unit("b"), "gone"), None);
     }
 
     #[test]

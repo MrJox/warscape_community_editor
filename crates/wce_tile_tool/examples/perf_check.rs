@@ -99,6 +99,7 @@ fn mesh() -> GpuMesh {
         bone: -1,
         decal_rect: [0.0; 4],
         uv2_tile: [0.0; 2],
+        random_tile: [false; 2],
         tint: [1.0; 12],
         offset: Float3::default(),
         has_offset: false,

@@ -667,6 +667,9 @@ when it holds a missile slot and no `ATTACK_1` / `RIDER_ATTACK_1`. Of 82 rider t
   (**ASSUMPTION**: what the game does); a skinned `DefaultMaterial` mesh (22 TDD meshes) draws as Weighted (**ASSUMPTION**). TDD
   data: 111 tinted Weighted meshes have no mask texture and 13 name a mask in no pack (the shader multiplies the tint by the mask);
   the tint's mask channel (`.w` = 1) stays an ASSUMPTION.
+- **Unit materials, second pass** (2026-12-25, branch `unit-material-fixes`): faction colours from `faction_uniform_colours` in the
+  game's order (many factions' cloth drew black), tints on static parts (shields, helmets), a dirt offset per part of each soldier, a
+  flat normal for a decal without one. Details: docs/re/units.md. Blood, damage and burn stay undrawn.
 - Not done: support for the new lanes in the battle export (movie only: `support.rs` says Approximate); the tester's examples for
   2, 3 and 5.
 

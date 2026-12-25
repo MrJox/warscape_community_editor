@@ -59,7 +59,7 @@ pub(crate) struct SkinnedGpuInstance {
     /// TEXCOORD0..2: the rows of the 3x4 world matrix.
     world: [[f32; 4]; 3],
 
-    /// TEXCOORD3: .x the palette's first texel, .y scales the fourth faction colour.
+    /// TEXCOORD3: .x the palette's first texel, .y scales the fourth faction colour, .zw added to the dirt map's uv.
     palette: [f32; 4],
 
     /// TEXCOORD4 to 5: passed to the pixel shader; 0 leaves the colour and gloss alone. The engine's (`WEIGHTED_MESH_V5::add_matrix_instance`):
@@ -209,6 +209,11 @@ fn rigid_ps(m: &GpuMesh) -> String {
     }
 }
 
+/// A part's dirt map offset on the axes the mesh's material asks for one.
+fn dirt_offset(m: &GpuMesh, offset: [f32; 2]) -> [f32; 2] {
+    std::array::from_fn(|i| if m.random_tile[i] { offset[i] } else { 0.0 })
+}
+
 /// The lines `texels` take in the palette texture.
 #[cfg(test)]
 fn lines_of(texels: usize) -> usize {
@@ -326,6 +331,7 @@ impl Renderer {
                     let decal = [part.decal_diffuse.clone(), part.decal_normal.clone()];
                     let run = Run { model: model.clone(), lod, mesh, faction, casts_shadow: s.casts_shadow, decal, first: 0, count: 1 };
                     let m = run.mesh();
+                    let dirt = dirt_offset(m, part.dirt_offset);
                     let instance = if is_skinned(m) {
                         if part.bone.is_some() {
                             continue;
@@ -336,7 +342,7 @@ impl Renderer {
                             if rome2 { rome2_line(m.palette_base as usize) } else { (palette + 3 * m.palette_base as usize) as f32 };
                         Placed::Skinned(SkinnedGpuInstance {
                             world,
-                            palette: [first, s.faction_scale, 0.0, 0.0],
+                            palette: [first, s.faction_scale, dirt[0], dirt[1]],
                             tint: part.tint,
                             ..SkinnedGpuInstance::default()
                         })
@@ -352,7 +358,9 @@ impl Renderer {
                         }
 
                         let p = |i: usize| std::array::from_fn(|k| DEFAULT_INSTANCE_PARAMS[i * 4 + k]);
-                        Placed::Rigid(RigidInstance { world: rows(&carrier), p4: p(0), p5: p(1), p6: p(2), p7: p(3) })
+                        // POSITION5.yz: the dirt map's offset; POSITION7: the tint (`STANDARD_RIGID_INSTANCE_DATA_VERTEX::m_tint`).
+                        let p5 = [0.0, dirt[0], dirt[1], 0.0];
+                        Placed::Rigid(RigidInstance { world: rows(&carrier), p4: p(0), p5, p6: p(2), p7: part.tint })
                     };
 
                     placed.push((run, instance));
@@ -482,7 +490,8 @@ impl Renderer {
         self.skinned.runs.iter().any(|r| r.mesh().kind == MeshKind::WeightedSkin)
     }
 
-    /// A mesh's decal: the part's textures, or none (its mask black, so that the decal adds nothing).
+    /// A mesh's decal: the part's textures, or none (its mask black, so that the decal adds nothing). A decal without a normal map lies flat
+    /// (**ASSUMPTION**: the game's stand-in isn't traced; 36 of vanilla's definitions name a diffuse alone).
     fn bind_decal(&self, ps: &GameShader, run: &Run) {
         let srv = |path: &Option<String>, srgb: bool| {
             path.as_ref().and_then(|p| self.textures.get(p, srgb)).and_then(|t| t.read().ok().and_then(|t| t.srv.clone()))
@@ -493,7 +502,8 @@ impl Renderer {
         }
 
         bind_srv(&self.ctx, ps, "s_decal_diffuse", diffuse.as_ref().or(self.res.black_srv.as_ref()));
-        bind_srv(&self.ctx, ps, "s_decal_normal", normal.as_ref().or(self.res.black_srv.as_ref()));
+        let normal = normal.or_else(|| self.textures.flat_normal().read().ok().and_then(|t| t.srv.clone()));
+        bind_srv(&self.ctx, ps, "s_decal_normal", normal.as_ref());
     }
 
     /// The vertex shader's textures: the palette, and the rigid passes' empty selection ids.
@@ -684,7 +694,7 @@ pub(crate) fn faction_constants(colours: &[[f32; 3]; 4]) -> [f32; 15] {
 
 #[cfg(test)]
 mod tests {
-    use super::{PALETTE_WIDTH, SkinnedGpuInstance, faction_constants, gbuffer_ps, layout_of, lines_of};
+    use super::{PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, lines_of};
     use crate::model_cache::{GpuMesh, MeshKind};
 
     #[test]
@@ -699,51 +709,63 @@ mod tests {
         assert_eq!((layout_of(28).len(), layout_of(32).len()), (6 + 8, 7 + 8));
     }
 
+    fn blank_mesh(kind: MeshKind, dirt: bool, decal: bool, alpha_mode: i32) -> GpuMesh {
+        let (vb, ib, offset, bmin, bmax) = (None, None, Default::default(), Default::default(), Default::default());
+        let tex = std::array::from_fn(|_| Default::default());
+        GpuMesh {
+            vb,
+            ib,
+            index_count: 0,
+            alpha_mode,
+            stride: 28,
+            kind,
+            dirt,
+            decal,
+            bone: -1,
+            decal_rect: [0.0; 4],
+            uv2_tile: [0.0; 2],
+            random_tile: [false; 2],
+            tint: [0.0; 12],
+            offset,
+            has_offset: false,
+            tex,
+            diffuse_path: String::new(),
+            normal_path: String::new(),
+            unlit: false,
+            colour_mask: true,
+            displacement: None,
+            bmin,
+            bmax,
+            snow: false,
+            palette_base: 0,
+            flag: false,
+            cloth_vertices: None,
+        }
+    }
+
     #[test]
     fn a_material_picks_its_family_and_entry() {
-        let mesh = |kind, dirt, decal, alpha_mode| {
-            let (vb, ib, offset, bmin, bmax) = (None, None, Default::default(), Default::default(), Default::default());
-            let tex = std::array::from_fn(|_| Default::default());
-            GpuMesh {
-                vb,
-                ib,
-                index_count: 0,
-                alpha_mode,
-                stride: 28,
-                kind,
-                dirt,
-                decal,
-                bone: -1,
-                decal_rect: [0.0; 4],
-                uv2_tile: [0.0; 2],
-                tint: [0.0; 12],
-                offset,
-                has_offset: false,
-                tex,
-                diffuse_path: String::new(),
-                normal_path: String::new(),
-                unlit: false,
-                colour_mask: true,
-                displacement: None,
-                bmin,
-                bmax,
-                snow: false,
-                palette_base: 0,
-                flag: false,
-                cloth_vertices: None,
-            }
-        };
-
-        assert_eq!(gbuffer_ps(&mesh(MeshKind::Weighted, false, false, -1)), "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_noclip");
-        assert_eq!(gbuffer_ps(&mesh(MeshKind::Weighted, true, true, 1)), "dx11_sm_3_0_weightedwithdecaldirt.hlsl_ps_ps30_gbuffer");
+        assert_eq!(gbuffer_ps(&blank_mesh(MeshKind::Weighted, false, false, -1)), "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_noclip");
+        assert_eq!(gbuffer_ps(&blank_mesh(MeshKind::Weighted, true, true, 1)), "dx11_sm_3_0_weightedwithdecaldirt.hlsl_ps_ps30_gbuffer");
         assert_eq!(
-            gbuffer_ps(&mesh(MeshKind::WeightedSkin, true, false, -1)),
+            gbuffer_ps(&blank_mesh(MeshKind::WeightedSkin, true, false, -1)),
             "dx11_sm_3_0_weightedwithdirt.hlsl_ps_ps30_gbuffer_skin_noclip"
         );
-        assert_eq!(gbuffer_ps(&mesh(MeshKind::WeightedSkin, false, true, 1)), "dx11_sm_3_0_weightedwithdecal.hlsl_ps_ps30_gbuffer_skin");
-        let unmasked = |kind, alpha_mode| gbuffer_ps(&GpuMesh { colour_mask: false, ..mesh(kind, false, false, alpha_mode) });
+        assert_eq!(
+            gbuffer_ps(&blank_mesh(MeshKind::WeightedSkin, false, true, 1)),
+            "dx11_sm_3_0_weightedwithdecal.hlsl_ps_ps30_gbuffer_skin"
+        );
+        let unmasked = |kind, alpha_mode| gbuffer_ps(&GpuMesh { colour_mask: false, ..blank_mesh(kind, false, false, alpha_mode) });
         assert_eq!(unmasked(MeshKind::WeightedSkin, -1), "dx11_sm_3_0_weighted.hlsl_ps_ps30_gbuffer_skin_noclip_no_faction_colour");
         assert_eq!(unmasked(MeshKind::WeightedCloth, 1), "dx11_sm_3_0_weightedcloth.hlsl_ps_ps30_gbuffer_no_faction_colour");
+    }
+
+    #[test]
+    fn dirt_moves_only_where_the_material_asks() {
+        let mesh = |random_tile| GpuMesh { random_tile, ..blank_mesh(MeshKind::Weighted, true, false, 1) };
+        assert_eq!(dirt_offset(&mesh([true, true]), [0.25, 0.5]), [0.25, 0.5]);
+        assert_eq!(dirt_offset(&mesh([false, true]), [0.25, 0.5]), [0.0, 0.5]);
+        assert_eq!(dirt_offset(&mesh([false, false]), [0.25, 0.5]), [0.0, 0.0]);
     }
 
     #[test]

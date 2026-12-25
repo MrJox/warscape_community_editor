@@ -44,6 +44,9 @@ pub struct AssembledPart {
 
     /// rgb and the mask channel it applies to (0: none).
     pub tint: [f32; 4],
+
+    /// Where its dirt map starts, in the map's uv, each part of each soldier its own.
+    pub dirt_offset: [f32; 2],
     pub attach: Attach,
 
     /// The weapons it is under, bit `n - 1` for weapon `n`: a slot named `weapon_1` (1), `weapon_2` (2), `shield` (3), `weapon_3` (4) or
@@ -365,6 +368,9 @@ impl Assembler<'_> {
             // Each soldier's tint off the mesh's by its random range, a percentage of brightness (`VARIANT_MESH_PART_SLOT::generate_variation`):
             // rgb times `1 + random_range / 100 * (2u - 1)`, no hue change, no clamp (1.0 on the shields' wood of Attila's units: +-1 %).
             let shade = rng.unit().mul_add(2.0, -1.0);
+            // The game keeps one offset per part of an instance (`VARIANT_MESH_INSTANCE::INSTANCE_VARIATION_ENTRY::m_uv_offset`), from the
+            // instance's own generator. **ASSUMPTION**: uniform over one repeat (the draw itself isn't traced; the map wraps).
+            let dirt_offset = [rng.unit(), rng.unit()];
             self.out.parts.push(AssembledPart {
                 model: model.clone(),
                 decal_diffuse: decal(self.read, mesh.decal_diffuse.as_deref(), decal_pick),
@@ -374,6 +380,7 @@ impl Assembler<'_> {
                     let m = 1.0 + t.random_range / 100.0 * shade;
                     [t.red * m, t.green * m, t.blue * m, 1.0]
                 }),
+                dirt_offset,
                 attach: attach.clone(),
                 weapons: at.weapons,
                 node: at.path.clone(),
@@ -477,6 +484,8 @@ mod tests {
         assert_eq!(u.parts[1].tint, [1.0, 0.5, 0.25, 1.0]);
         assert!(matches!(u.parts[1].decal_diffuse.as_deref(), Some("p/one.dds" | "p/two.dds")));
         assert_eq!(u.missing, ["gone.variantmeshdefinition"]);
+        assert!(u.parts.iter().flat_map(|p| p.dirt_offset).all(|v| (0.0..1.0).contains(&v)));
+        assert_ne!(u.parts[0].dirt_offset, u.parts[1].dirt_offset, "each part its own");
         assert_eq!(assemble(&read, "A.variantmeshdefinition", 1), Some(u), "a seed gives one soldier");
     }
 

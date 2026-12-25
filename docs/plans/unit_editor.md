@@ -83,7 +83,7 @@ is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
   Stats (`land_units`, `main_units`) are out of scope until asked for.
 - **Checked** (step 6, `wce_render` example `unit_tables_check`, 2026-11-14; the tables' contents in Attila: docs/re/units.md, "The
   looks tables (DB)"): a unit's `variant` is its VMD's file name, as the catalog had it. What the catalog missed is
-  `unit_variants_colours`; it reads them now, the soldiers' row over the faction's colours (**ASSUMPTION**: not compared with the game).
+  `unit_variants_colours`; it reads them now, the soldiers' row over the faction's colours (the game's order, 2026-12-25).
   Rome 2's packs aren't on this machine: not checked there.
 - **Keys:** a `unit_variants` row is told apart by its unit and faction (the schema's key columns), not its `name`, which repeats per
   faction. Every table's rows are keyed by the schema's key columns.

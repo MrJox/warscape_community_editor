@@ -48,6 +48,7 @@ impl AnimatedProp {
         let part = SkinnedPart {
             model: self.model.clone(),
             tint: [0.0; 4],
+            dirt_offset: [0.0; 2],
             decal_diffuse: None,
             decal_normal: None,
             masks: [0, 1, 2, 3],

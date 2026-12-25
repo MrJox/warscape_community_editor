@@ -20,7 +20,7 @@ use wce_render::cloth_sim::{ClothSim, FLAG_CLIP_DISTANCE, ship_wind};
 use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::ShipModel;
 use wce_render::unit_animation::{UnitInstance, UnitModel};
-use wce_render::unit_catalog::{UnitCatalog, formation, men_at_size};
+use wce_render::unit_catalog::{UnitCatalog, colour_group, formation, men_at_size};
 use wce_scene::environment::read_game_graphics_values;
 use wce_scene::render_scene::{
     ClothFrame, DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MeshInstance, Payload, RopeLine, Ropes,
@@ -738,7 +738,7 @@ impl RefUnits {
 
         for (&entity, (world, mut figure, colours)) in self.entities.iter().zip(placed) {
             if let Some(c) = colours {
-                figure.instance.faction_colours = [c[0], c[1], c[2], figure.instance.faction_colours[3]];
+                figure.instance.faction_colours = colour_group(c);
             }
 
             e.scene.update_pose(entity, world, figure.instance);
@@ -753,10 +753,7 @@ impl RefUnits {
         let units = e.scene.game_units.max(1e-3);
         for &elem in elems {
             let (place, ship, colours, rowing) = &ships[&elem];
-            let mut faction = ship.faction_colours;
-            if let Some(c) = colours {
-                faction[..3].copy_from_slice(c);
-            }
+            let faction = colours.map_or(ship.faction_colours, colour_group);
 
             for (k, p) in ship.parts.iter().enumerate() {
                 let world = *place * ShipModel::part_at(p, time, *rowing);
@@ -886,6 +883,7 @@ impl RefUnits {
                             let part = SkinnedPart {
                                 model: w.model.clone(),
                                 tint: [0.0; 4],
+                                dirt_offset: [0.0; 2],
                                 decal_diffuse: None,
                                 decal_normal: None,
                                 masks,
@@ -1017,7 +1015,7 @@ impl RefUnits {
         let mut colours = stored.unwrap_or([of_faction[0], of_faction[1], of_faction[2]]);
         let mut changed = false;
         let mut reset = false;
-        for (k, name) in ["Primary", "Secondary", "Uniform"].iter().enumerate() {
+        for (k, name) in ["Primary", "Secondary", "Tertiary"].iter().enumerate() {
             let r = styled::inspector_row(name, &format!("The {} colour, the faction's until you change it.", name.to_lowercase()));
             // The first row ends with the button back to the faction's colours.
             let reset_w = if k == 0 { gui::button_width(icons::UNDO_2) + gui::item_spacing().x } else { 0.0 };
