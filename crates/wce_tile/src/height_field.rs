@@ -531,7 +531,7 @@ impl HeightField {
         // The line's normal; a sample's signed distance from the line is along it.
         let normal = dir.and_then(|(dx, dy)| {
             let len = dx.hypot(dy);
-            (len > 1e-9).then(|| (-dy / len, dx / len))
+            (len > 1e-9).then_some((-dy / len, dx / len))
         });
         let (cx, cy, r) = (b.cx, b.cy, b.radius);
         self.apply(b, |_, x, y, w, cur| {
