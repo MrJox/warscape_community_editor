@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use wce_foundation::math::{Float3, length, normalize};
 use wce_scene::camera::Camera;
-use wce_scene::render_scene::{EntityId, Payload, RenderScene, StructureChange, Water};
+use wce_scene::render_scene::{EntityId, KindIndex, Payload, RenderScene, StructureChange, Water};
 
 use crate::gui;
 
@@ -99,6 +99,9 @@ pub struct GroundProbe {
 
     /// The last cursor ray (eye, direction) and what it hit.
     last: Option<([f32; 6], Option<Float3>)>,
+
+    /// The scene's terrains and waters.
+    grounds: KindIndex,
 }
 
 impl GroundProbe {
@@ -116,7 +119,8 @@ impl GroundProbe {
             self.buckets.clear();
             self.coarse.clear();
             self.seas.clear();
-            for e in scene.entities() {
+            self.grounds.refresh(scene);
+            for e in [&self.grounds.terrain, &self.grounds.water].map(|ids| KindIndex::entities(ids, scene)).into_iter().flatten() {
                 self.add(scene, e);
             }
 

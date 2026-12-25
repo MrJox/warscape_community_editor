@@ -11,6 +11,7 @@ use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
 use wce_editor::tool::Tool;
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
+use wce_foundation::wce_prof;
 use wce_vfs::files::Files;
 
 use wce_cinematic::scene::{Interp, PathKey, Project, TrackContent, sanitize_key};
@@ -2183,7 +2184,10 @@ impl Tool for CinematicTool {
     }
 
     fn draw_panels(&mut self, e: &mut Editor) {
-        self.poll(e);
+        {
+            wce_prof!("cine.poll");
+            self.poll(e);
+        }
         // No scene: the start buttons offer the projects folder's scenes; what they ask for is done here.
         if e.docs.of_tool("cinematic").is_none() && gui::time() as u64 != self.scene_list_at {
             self.scene_list_at = gui::time() as u64;
@@ -2216,8 +2220,12 @@ impl Tool for CinematicTool {
             self.scene.unit = sel_unit;
             self.synced_unit = sel_unit;
         }
-        self.movies_panel(e);
-        self.movie_panel(e);
+        {
+            wce_prof!("cine.movies");
+            self.movies_panel(e);
+            self.movie_panel(e);
+        }
+        wce_prof!("cine.project");
         let lists = self.scene.lists.clone();
         let project = scene_doc(e).map(|d| d.project().clone());
         // Recording the camera keys the view as the clip plays.
@@ -2228,10 +2236,16 @@ impl Tool for CinematicTool {
         {
             self.scene.tick(e, len);
         }
-        crate::outliner::panel(e, &mut self.scene, &mut self.create);
+        {
+            wce_prof!("cine.outliner");
+            crate::outliner::panel(e, &mut self.scene, &mut self.create);
+        }
         {
             let (create, scene) = (&mut self.create, &mut self.scene);
-            create.panel(e, &lists, project.as_ref(), &mut || scene.start_buttons());
+            {
+                wce_prof!("cine.create");
+                create.panel(e, &lists, project.as_ref(), &mut || scene.start_buttons());
+            }
         }
         // The Timeline asks the preview how long animations are (the preview loads the men).
         if !std::sync::Arc::ptr_eq(&self.scene.durations, &self.preview.durations) {
@@ -2239,24 +2253,42 @@ impl Tool for CinematicTool {
         }
         // A path's transitions follow how the units' animations move their men, as they load.
         if let Some(p) = &project {
-            self.path_motions(p);
+            {
+                wce_prof!("cine.motions");
+                self.path_motions(p);
+            }
             if let Some(c) = &self.scene.catalog {
                 let rides = |u: &wce_cinematic::scene::SceneUnit| c.land_units.get(&u.unit).is_some_and(|l| !l.mount.is_empty());
                 self.scene.mountable = p.units.iter().filter(|u| rides(u)).map(|u| u.id).collect();
             }
         }
-        self.scene.timeline_panel(e);
-        self.scene.timeline_keys(e);
+        {
+            wce_prof!("cine.timeline");
+            self.scene.timeline_panel(e);
+        }
+        {
+            wce_prof!("cine.timeline_keys");
+            self.scene.timeline_keys(e);
+        }
         self.scene.matched_window(e);
-        self.scene.layout_panel(e, &mut self.create);
-        self.logic.panel(e, &lists);
+        {
+            wce_prof!("cine.layout");
+            self.scene.layout_panel(e, &mut self.create);
+        }
+        {
+            wce_prof!("cine.logic");
+            self.logic.panel(e, &lists);
+        }
         self.new_scene_popup(e);
         if let Some(p) = &project {
             let (clip, time) = (self.scene.current_clip(p).map(|c| c.id), self.scene.time);
             self.create.quick_add(e, &lists, p, clip, time);
         }
-        self.scene_keys(e);
-        self.scene_requests(e);
+        {
+            wce_prof!("cine.requests");
+            self.scene_keys(e);
+            self.scene_requests(e);
+        }
         if let Some(r) = &mut self.launched
             && let Some(m) = r.poll()
         {
@@ -2299,6 +2331,7 @@ impl Tool for CinematicTool {
             }
             self.synced_unit = self.scene.unit;
         }
+        wce_prof!("cine.scene");
         // The scene in the viewport, at the playhead (the movie export poses it frame by frame meanwhile).
         if self.movie_job.is_some() {
             self.step_movie(e);
@@ -2321,7 +2354,9 @@ impl Tool for CinematicTool {
                     self.scene.time = t;
                 }
             }
+            wce_prof!("cine.frame");
             if let Some(mut frame) = self.scene.frame(&p) {
+                wce_prof!("cine.view");
                 // Where things are at the playhead, for the gizmo and the viewport's clicks.
                 let units = e.scene.game_units;
                 if let Some(d) = scene_doc(e) {
@@ -2344,7 +2379,9 @@ impl Tool for CinematicTool {
                 self.preview.free_camera = !self.scene.follows_keys();
                 self.scene.view_dirty = !self.scene.playing && self.preview.view_changed(e);
                 self.preview.game_limits = !self.scene.no_game_limits;
+                self.preview.ground_tiles = self.ground.tiles_loaded();
                 let heights = self.ground.heights();
+                wce_prof!("cine.preview");
                 self.preview.update(e, doc, &p, &frame, heights.as_ref().map(|h| h as &dyn Fn(f32, f32) -> f32));
                 if self.scene.slots.len() != self.preview.slots.len() {
                     self.scene.slots = self.preview.slots.clone();

@@ -15,6 +15,7 @@ pub mod static_cover;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use wce_formats::image_containers::TiffFile;
 
 use crate::ted_scene::TedScene;
@@ -34,7 +35,7 @@ pub struct Seeds {
 
 pub fn seeds(scene: &TedScene) -> Option<Seeds> {
     let doc = scene.doc();
-    let elem = doc.elements().iter().position(|e| e.name == "Vegetation")?;
+    let &elem = doc.elements_named("Vegetation").first()?;
     let get = |name: &str| doc.get(elem, name).and_then(|v| v.trim().parse::<u32>().ok()).unwrap_or(0);
     Some(Seeds { trees: get("generation_seed"), decals: get("decal_generation_seed"), vfx: get("vfx_generation_seed") })
 }
@@ -42,7 +43,7 @@ pub fn seeds(scene: &TedScene) -> Option<Seeds> {
 /// `<Grass generation_seed>` of tile.ted.
 pub fn grass_seed(scene: &TedScene) -> Option<u32> {
     let doc = scene.doc();
-    let elem = doc.elements().iter().position(|e| e.name == "Grass")?;
+    let &elem = doc.elements_named("Grass").first()?;
     doc.get(elem, "generation_seed").and_then(|v| v.trim().parse::<u32>().ok())
 }
 
@@ -118,11 +119,7 @@ pub fn exclusions(scene: &TedScene) -> Vec<Vec<(f32, f32)>> {
 pub fn exclusion_outlines(scene: &TedScene) -> Vec<(usize, Vec<(f32, f32)>)> {
     let doc = scene.doc();
     let mut out = vec![];
-    for (elem, e) in doc.elements().iter().enumerate() {
-        if e.name != "VegetationExclusionPolygonInstance" {
-            continue;
-        }
-
+    for &elem in doc.elements_named("VegetationExclusionPolygonInstance") {
         let w = world_transform(scene, elem);
         let points: Vec<(f32, f32)> = scene
             .polygon_points(elem)
@@ -244,6 +241,7 @@ pub fn tile_input_source(project: &TileProject) -> Result<TileInputSource, Strin
     let size = (hf.width() as usize, hf.height() as usize);
 
     // The heights as the next save writes them: in the range they are fitted to, which the entry then has.
+    wce_foundation::wce_prof!("veg.inputs");
     let (min, scale) = hf.fit_range();
     let raw = hf.quantized(min, scale);
     let mut entry = entry.clone();
@@ -253,7 +251,10 @@ pub fn tile_input_source(project: &TileProject) -> Result<TileInputSource, Strin
 
     // The painted blend map when the tile has one in memory (as the next save writes it).
     let blend = match &project.blend {
-        Some(b) => BlendSource::Painted(b.width() as usize, b.height() as usize, b.weights().to_vec()),
+        // Copied on the pool: 16 weights a pixel, most of a 40 ms frame after a stroke on a city's map.
+        Some(b) => {
+            BlendSource::Painted(b.width() as usize, b.height() as usize, b.weights().par_iter().with_min_len(1 << 16).copied().collect())
+        }
         None => BlendSource::File(project.dir.join("blend_map.tif")),
     };
 
@@ -536,31 +537,34 @@ pub fn static_trees(scene: &TedScene, inputs: &TileInputs) -> Vec<StaticTree> {
 /// [`static_trees`] by the exclusion polygons alone ([`TileInputSource::exclusions`]: before the inputs are made).
 pub fn static_trees_for(scene: &TedScene, exclusions: &[Vec<(f32, f32)>]) -> Vec<StaticTree> {
     let doc = scene.doc();
-    if !doc.elements().iter().any(|e| e.name == "VegetationExclusionPolygonInstance") {
+    if doc.elements_named("VegetationExclusionPolygonInstance").is_empty() {
         return vec![];
     }
 
+    // Read and tested on the pool (55 ms of a frame on western_city_rome), then put in the map in the document's order.
+    let trees = doc.elements_named("VEGETATION_INSTANCE").par_chunks(256).flat_map_iter(|elems| {
+        let mut matrices = crate::world_transform::SiblingMatricesF32::default();
+        elems.iter().filter_map(move |&elem| {
+            let w = matrices.world(scene, elem);
+            let [x, y, z] = [w[3], w[7], w[11]];
+            if !exclusions.iter().any(|poly| generate::point_in(poly, x, z)) {
+                return None;
+            }
+
+            let size = doc.get(elem, "scale").and_then(|s| wce_formats::c_num::strtod(s.trim())).map_or(1.0, |v| v as f32);
+            Some(StaticTree {
+                key: doc.get(elem, "key").unwrap_or_default(),
+                x,
+                y: z,
+                height: y,
+                size,
+                freeform: doc.get(elem, "surface_mode").as_deref() == Some("MSM_FREEFORM"),
+            })
+        })
+    });
     let mut map: ca_map::CaMap<ca_map::Vec2Key, StaticTree> = ca_map::CaMap::default();
-    for (elem, e) in doc.elements().iter().enumerate() {
-        if e.name != "VEGETATION_INSTANCE" {
-            continue;
-        }
-
-        let [x, y, z] = ted_world_position(scene, elem);
-        if !exclusions.iter().any(|poly| generate::point_in(poly, x, z)) {
-            continue;
-        }
-
-        let size = doc.get(elem, "scale").and_then(|s| wce_formats::c_num::strtod(s.trim())).map_or(1.0, |v| v as f32);
-        let st = StaticTree {
-            key: doc.get(elem, "key").unwrap_or_default(),
-            x,
-            y: z,
-            height: y,
-            size,
-            freeform: doc.get(elem, "surface_mode").as_deref() == Some("MSM_FREEFORM"),
-        };
-        map.insert(ca_map::Vec2Key(x, z), st);
+    for st in trees.collect::<Vec<_>>() {
+        map.insert(ca_map::Vec2Key(st.x, st.y), st);
     }
 
     map.iter().map(|(_, s)| s.clone()).collect()

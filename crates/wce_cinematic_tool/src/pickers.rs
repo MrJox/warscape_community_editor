@@ -10,7 +10,7 @@ use wce_cinematic::scene::AUTO_SLOT;
 use wce_editor::gui;
 use wce_vfs::files::Files;
 
-pub use wce_editor::pickers::{Filters, Item, item_picker as picker};
+pub use wce_editor::pickers::{Filters, Item, item_picker as picker, item_picker_of as picker_of};
 pub use wce_editor::unit_cards::Cards;
 
 /// The game's lists the Cinematic tool picks from: the shared ones (`wce_game_lists`: units, factions, cards...), read through, and its

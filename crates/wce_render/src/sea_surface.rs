@@ -265,12 +265,18 @@ impl SeaSurface {
         let (a, b) = (&self.frames[at.frame].angles, &self.frames[at.next].angles);
         let scale = [0, 1].map(|c| (f32::from(self.angle_max[c]) - f32::from(self.angle_min[c])) / 255.0);
         let min = [0, 1].map(|c| f32::from(self.angle_min[c]));
-        out.clear();
-        out.extend(a.iter().zip(b).enumerate().map(|(i, (&x, &y))| {
-            let c = i & 1;
+        // Two channels at a time without a branch or a call, so that the compiler does several at once (`round` on every value was three
+        // quarters of the time): the whole part, one more from a half up (what `round` gives), below 0 to 0 and past u16 to its end.
+        let texel = |c: usize, x: u8, y: u8| {
             let v = min[c] + (f32::from(x) + (f32::from(y) - f32::from(x)) * at.blend) * scale[c];
-            v.round().clamp(0.0, 65535.0) as u16
-        }));
+            let whole = v.clamp(0.0, 65535.0) as i32;
+            (whole + i32::from(v - whole as f32 >= 0.5)).min(65535) as u16
+        };
+        out.clear();
+        out.resize(a.len().min(b.len()), 0);
+        for ((o, x), y) in out.chunks_exact_mut(2).zip(a.chunks_exact(2)).zip(b.chunks_exact(2)) {
+            (o[0], o[1]) = (texel(0, x[0], y[0]), texel(1, x[1], y[1]));
+        }
     }
 
     /// The height at a world point (bilinear, the patch tiled), blended between the frame pair.
@@ -289,6 +295,29 @@ impl SeaSurface {
         let byte =
             (at_cell(i0, j0) * (1.0 - u) + at_cell(i1, j0) * u) * (1.0 - v) + (at_cell(i0, j1) * (1.0 - u) + at_cell(i1, j1) * u) * v;
         self.height_min + byte * (self.height_max - self.height_min) / 255.0
+    }
+
+    /// Adds [`Self::height_at`] at every point of a grid to `out` (rows of `xs`, one after the other per `zs`): the same values, the
+    /// places along each axis looked up once (the sea's chunks: a hundred thousand points a frame).
+    pub fn add_heights(&self, at: FrameAt, xs: &[f32], zs: &[f32], out: &mut [f32]) {
+        let n = self.n;
+        let axis = |p: &f32| {
+            let f = (p / self.patch).rem_euclid(1.0) * n as f32;
+            let i = f as usize % n;
+            (i, (i + 1) % n, f.fract())
+        };
+        let columns = xs.iter().map(axis).collect::<Vec<_>>();
+        let (a, b) = (&self.frames[at.frame].heights, &self.frames[at.next].heights);
+        for (row, z) in out.chunks_exact_mut(xs.len()).zip(zs) {
+            let (j0, j1, v) = axis(z);
+            let rows = [j0, j1].map(|j| (&a[j * n..(j + 1) * n], &b[j * n..(j + 1) * n]));
+            let cell = |(a, b): (&[u8], &[u8]), i: usize| f32::from(a[i]) + (f32::from(b[i]) - f32::from(a[i])) * at.blend;
+            for (o, &(i0, i1, u)) in row.iter_mut().zip(&columns) {
+                let byte = (cell(rows[0], i0) * (1.0 - u) + cell(rows[0], i1) * u) * (1.0 - v)
+                    + (cell(rows[1], i0) * (1.0 - u) + cell(rows[1], i1) * u) * v;
+                *o += self.height_min + byte * (self.height_max - self.height_min) / 255.0;
+            }
+        }
     }
 
     /// The whitecap array (fn 0x11769000): a slice per frame, RG8 (the blended heights, the foam), after the foam simulation has run
@@ -353,5 +382,50 @@ mod tests {
         assert!((at.blend - 0.65).abs() < 1e-3);
         assert_eq!(s.frame_at(9.99).next, 0);
         assert_eq!(s.frame_at(-0.05).frame, 99);
+    }
+
+    /// A surface of two frames with every byte pair in it somewhere, the heights and the angles scrambled.
+    fn scrambled() -> SeaSurface {
+        let n = 32;
+        let bytes = |seed: usize, len: usize| (0..len).map(|i| ((i * 2654435761 + seed * 40503) >> 7) as u8).collect::<Vec<_>>();
+        let frame = |k: usize| SurfaceFrame { heights: bytes(k, n * n), angles: bytes(k + 9, n * n * 2), foam: vec![] };
+        SeaSurface {
+            n,
+            patch: 70.0,
+            height_min: -1.7,
+            height_max: 2.3,
+            angle_min: [0, 812],
+            angle_max: [65535, 60211],
+            frames: vec![frame(1), frame(2)],
+            ..surface(2, 10.0)
+        }
+    }
+
+    #[test]
+    fn a_grid_of_heights_is_each_point_s() {
+        let s = scrambled();
+        let at = FrameAt { frame: 0, next: 1, blend: 0.37 };
+        let axis = |from: f32, step: f32| (0..33).map(|i| from + i as f32 * step).collect::<Vec<_>>();
+        for (x, z, step) in [(-512.0, 300.25, 0.5), (-3.0, -7.0, 16.0), (1999.5, 0.0, 4.0)] {
+            let (xs, zs) = (axis(x, step), axis(z, step));
+            let mut out = vec![0.0; xs.len() * zs.len()];
+            s.add_heights(at, &xs, &zs, &mut out);
+            let each = zs.iter().flat_map(|&z| xs.iter().map(move |&x| (x, z))).map(|(x, z)| s.height_at(at, x, z)).collect::<Vec<_>>();
+            assert_eq!(out, each);
+        }
+    }
+
+    #[test]
+    fn texels_are_the_rounded_blend() {
+        let s = scrambled();
+        for blend in [0.0, 0.25, 0.37, 0.5, 0.999] {
+            let at = FrameAt { frame: 0, next: 1, blend };
+            let want = (0..s.n * s.n * 2).map(|i| {
+                let (x, y) = (f32::from(s.frames[0].angles[i]), f32::from(s.frames[1].angles[i]));
+                let (lo, hi) = (f32::from(s.angle_min[i & 1]), f32::from(s.angle_max[i & 1]));
+                (lo + (x + (y - x) * blend) * ((hi - lo) / 255.0)).round().clamp(0.0, 65535.0) as u16
+            });
+            assert_eq!(s.angle_texels(at), want.collect::<Vec<_>>(), "blend {blend}");
+        }
     }
 }

@@ -219,7 +219,7 @@ impl UnitTool {
         }
 
         let instance = SkinnedInstance {
-            parts: skinned,
+            parts: Arc::new(skinned),
             palette: kit.palette.clone(),
             bones: kit.bones.clone(),
             casts_shadow: true,

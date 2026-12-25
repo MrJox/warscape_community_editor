@@ -129,8 +129,15 @@ struct OverlayBuffer {
 }
 
 impl OverlayBuffer {
+    /// The four batches as they are.
     fn upload(&mut self, dev: &ID3D11Device, ctx: &ID3D11DeviceContext, batches: &[Vec<OverlayVertex>; 4]) {
-        let total = batches.iter().map(Vec::len).sum::<usize>();
+        self.upload_from(dev, ctx, batches.each_ref().map(Vec::as_slice), None);
+    }
+
+    /// The batches' vertices straight into the buffer, moved by `world` when there is one (the markers around the camera are a few hundred
+    /// thousand vertices, made again as it moves: three copies of them on the way took 1.5 ms).
+    fn upload_from(&mut self, dev: &ID3D11Device, ctx: &ID3D11DeviceContext, batches: [&[OverlayVertex]; 4], world: Option<&Float4x4>) {
+        let total = batches.iter().map(|b| b.len()).sum::<usize>();
         self.count = [0; 4];
         if total == 0 {
             return;
@@ -141,23 +148,31 @@ impl OverlayBuffer {
             self.vb = dynamic_buffer(dev, self.capacity * OVERLAY_VERTEX, D3D11_BIND_VERTEX_BUFFER);
         }
 
-        let mut bytes = Vec::with_capacity(total * OVERLAY_VERTEX);
-        let mut first = [0; 4];
-        for b in 0..4 {
-            first[b] = (bytes.len() / OVERLAY_VERTEX) as u32;
-            bytes.extend(overlay_bytes(&batches[b]));
-        }
-
-        if self.vb.as_ref().is_some_and(|vb| write_dynamic(ctx, vb, &bytes)) {
-            self.first = first;
-            self.count = batches.each_ref().map(|v| v.len() as u32);
+        let Some(vb) = &self.vb else { return };
+        let Ok(mut mapped) = ctx.map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0) else { return };
+        let Some(mut rest) = mapped.get_mut(..total * OVERLAY_VERTEX) else { return };
+        let mut at = 0;
+        for (b, vertices) in batches.into_iter().enumerate() {
+            (self.first[b], self.count[b]) = (at, vertices.len() as u32);
+            at += self.count[b];
+            let (out, tail) = rest.split_at_mut(vertices.len() * OVERLAY_VERTEX);
+            rest = tail;
+            for (o, v) in out.chunks_exact_mut(OVERLAY_VERTEX).zip(vertices) {
+                let p = world.map_or(v.p, |w| w.transform_point(v.p));
+                o.copy_from_slice(bytemuck::bytes_of(&[p.x.to_bits(), p.y.to_bits(), p.z.to_bits(), v.rgba]));
+            }
         }
     }
 }
 
+/// The batches of an overlay's triangles and lines: with the depth test, or without.
+fn overlay_batches(o: &Overlay) -> (usize, usize) {
+    if o.depth_test { (0, 1) } else { (2, 3) }
+}
+
 /// Adds an overlay entity's vertices, in world space, to its batches.
 fn push_overlay(batches: &mut [Vec<OverlayVertex>; 4], e: &wce_scene::render_scene::Entity, o: &Overlay) {
-    let (tris, lines) = if o.depth_test { (0, 1) } else { (2, 3) };
+    let (tris, lines) = overlay_batches(o);
     batches[lines].extend(o.lines.iter().map(|v| OverlayVertex { p: e.world.transform_point(v.p), rgba: v.rgba }));
     batches[tris].extend(o.triangles.iter().map(|v| OverlayVertex { p: e.world.transform_point(v.p), rgba: v.rgba }));
 }
@@ -185,6 +200,9 @@ type BatchRanges = ([u32; 4], [u32; 4]);
 struct BigOverlay {
     gpu: OverlayBuffer,
     world: Float4x4,
+
+    /// Its overlay changed: made again, into the buffer it has.
+    stale: bool,
 }
 
 /// A surface under a pixel (`Renderer::pick_surface`): its world point, its normal, and the entity it belongs to (0: none known).
@@ -440,7 +458,7 @@ fn frame_cb(vp: &Float4x4) -> [u8; FRAME_CB] {
 }
 
 /// Writes data into a dynamic buffer; false when it can't be mapped or the data doesn't fit.
-fn write_dynamic<T: bytemuck::NoUninit>(ctx: &ID3D11DeviceContext, buffer: &ID3D11Buffer, data: &[T]) -> bool {
+pub(super) fn write_dynamic<T: bytemuck::NoUninit>(ctx: &ID3D11DeviceContext, buffer: &ID3D11Buffer, data: &[T]) -> bool {
     ctx.map(buffer, 0, D3D11_MAP_WRITE_DISCARD, 0).is_ok_and(|mut ms| ms.write(0, data))
 }
 
@@ -657,7 +675,7 @@ impl Renderer {
             self.editor.ovl_cache_ids.clear();
             self.editor.ovl_cache_marks.clear();
             let mut batches: [Vec<OverlayVertex>; 4] = Default::default();
-            for e in scene.entities() {
+            for e in KindIndex::entities(&self.kinds.overlays, scene) {
                 let Payload::Overlay(o) = &e.payload else { continue };
                 if o.selection_mask {
                     continue;
@@ -851,32 +869,35 @@ impl Renderer {
                 }
 
                 for id in changed {
-                    e.ovl_big.remove(id);
+                    if let Some(big) = e.ovl_big.get_mut(id) {
+                        big.stale = true;
+                    }
                 }
             }
 
             _ => e.ovl_big.clear(),
         }
 
-        // Gone (a single removal is logged as Other), become small or a selection mask, or moved.
+        // Gone (a single removal is logged as Other), or become small or a selection mask.
         e.ovl_big.retain(|id, b| {
-            scene
-                .find(*id)
-                .is_some_and(|x| x.world == b.world && matches!(&x.payload, Payload::Overlay(o) if own_buffer(o) && !o.selection_mask))
+            let Some(x) = scene.find(*id) else { return false };
+            b.stale |= x.world != b.world;
+            matches!(&x.payload, Payload::Overlay(o) if own_buffer(o) && !o.selection_mask)
         });
 
-        for x in scene.entities() {
+        for x in KindIndex::entities(&self.kinds.overlays, scene) {
             let Payload::Overlay(o) = &x.payload else { continue };
-            if !own_buffer(o) || o.selection_mask || e.ovl_big.contains_key(&x.id) {
+            if !own_buffer(o) || o.selection_mask || e.ovl_big.get(&x.id).is_some_and(|b| !b.stale) {
                 continue;
             }
 
             wce_prof!("render.overlay_big");
-            let mut batches: [Vec<OverlayVertex>; 4] = Default::default();
-            push_overlay(&mut batches, x, o);
-            let mut gpu = OverlayBuffer::default();
-            gpu.upload(&self.dev, &self.ctx, &batches);
-            e.ovl_big.insert(x.id, BigOverlay { gpu, world: x.world });
+            let (tris, lines) = overlay_batches(o);
+            let mut batches: [&[OverlayVertex]; 4] = [&[]; 4];
+            (batches[tris], batches[lines]) = (&o.triangles, &o.lines);
+            let mut gpu = e.ovl_big.remove(&x.id).map(|b| b.gpu).unwrap_or_default();
+            gpu.upload_from(&self.dev, &self.ctx, batches, Some(&x.world));
+            e.ovl_big.insert(x.id, BigOverlay { gpu, world: x.world, stale: false });
         }
     }
 

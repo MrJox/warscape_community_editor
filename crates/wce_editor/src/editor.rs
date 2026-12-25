@@ -1434,9 +1434,15 @@ impl Editor {
         self.clock.fixed_step()
     }
 
-    /// Between the platform's frame setup and Dear ImGui's frame: replays the scripted mouse (or parks the cursor) in fixed-step runs.
+    /// The pointer is the script's: in fixed-step runs, and in a `--live` one from its first `mouse` command to `mouse off` (a drag measured
+    /// at the speed of a session).
+    pub fn scripted_mouse(&self) -> bool {
+        self.clock.fixed_step() || self.mouse_active
+    }
+
+    /// Between the platform's frame setup and Dear ImGui's frame: replays the scripted mouse (or parks the cursor) in such runs.
     pub fn inject_input(&mut self) {
-        if !self.clock.fixed_step() {
+        if !self.scripted_mouse() {
             return;
         }
 

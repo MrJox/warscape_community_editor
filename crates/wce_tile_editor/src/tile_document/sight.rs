@@ -473,7 +473,7 @@ impl Tile {
         // bounds known, the units known): the picture stays as it is, without looking at every building and tree again.
         let mut g = std::hash::DefaultHasher::new();
         let heights = self.project.height.as_ref().map(wce_tile::height_field::HeightField::version);
-        (self.history_version, heights, scene.overlay_revision(), self.tops.len(), self.sight.bounds.len()).hash(&mut g);
+        (self.history_version, heights, scene.structure_revision(), self.tops.len(), self.sight.bounds.len()).hash(&mut g);
         let d = &self.display;
         (d.show_sight, &d.firing_unit, d.sight_high_arc, self.stroke_open, Arc::as_ptr(&self.sight.missiles) as usize).hash(&mut g);
         (d.polygon_over_buildings, d.defence_view, &d.attack_unit, d.fairness).hash(&mut g);

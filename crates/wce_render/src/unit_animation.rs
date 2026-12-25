@@ -30,7 +30,7 @@
 //! Not here yet: face poses, the `DOCK_EQPT_*` entries (no vanilla unit's clip has one).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use wce_formats::anim::{Animation, BoneLocal};
 use wce_formats::anim_meta::{Meta, MetaEntry};
@@ -413,7 +413,7 @@ pub struct UnitInstance {
     pub instance: SkinnedInstance,
 
     /// Per part of the instance, the figure's part it shows (an index into its `parts.parts`), `None` for a prop a clip holds.
-    pub sources: Vec<Option<usize>>,
+    pub sources: Arc<Vec<Option<usize>>>,
 
     /// The mount's (else the man's).
     pub mount: bool,
@@ -725,11 +725,22 @@ impl Rig {
     }
 }
 
+/// The parts a figure shows: per part, which of the figure's it is ([`UnitInstance::sources`]), and as they are drawn.
+#[derive(Clone, Debug)]
+struct DrawnParts {
+    sources: Arc<Vec<Option<usize>>>,
+    parts: Arc<Vec<SkinnedPart>>,
+}
+
 /// One figure of a unit: a soldier or his mount.
 #[derive(Clone, Debug, Default)]
 pub struct Figure {
-    pub parts: AssembledUnit,
+    parts: AssembledUnit,
     pub rig: Rig,
+
+    /// What he shows with each set of his five weapon bones displayed, once asked for: the men posed from him share one list of parts, so a
+    /// pose copies none and the renderer knows them for the same.
+    drawn: [OnceLock<DrawnParts>; 32],
     pub set: AnimationSet,
     pub segments: Vec<Segment>,
 
@@ -807,7 +818,55 @@ impl Figure {
         let set = AnimationSet::load(read, table);
         let rig = Rig::load(read, &set).ok_or_else(|| format!("skeleton '{}' does not load", set.skeleton))?;
         let parts = assemble(read, &variant_path(variant), seed).ok_or_else(|| format!("variant '{variant}' does not load"))?;
-        Ok(Self { parts, rig, set, segments: vec![], held: false, carry: None, bearer: false })
+        Ok(Self::new(parts, rig, set))
+    }
+
+    /// A figure that plays nothing yet.
+    pub(crate) fn new(parts: AssembledUnit, rig: Rig, set: AnimationSet) -> Self {
+        Self { parts, rig, set, ..Self::default() }
+    }
+
+    pub fn parts(&self) -> &AssembledUnit {
+        &self.parts
+    }
+
+    /// Dresses him in other parts.
+    pub fn set_parts(&mut self, parts: AssembledUnit) {
+        self.parts = parts;
+        self.drawn = Default::default();
+    }
+
+    /// The parts he shows with the weapon bones of `shown` displayed (bit n: weapon bone n + 1).
+    fn drawn_parts(&self, shown: usize) -> &DrawnParts {
+        self.drawn[shown].get_or_init(|| {
+            let (sources, parts) = self
+                .parts
+                .parts
+                .iter()
+                .enumerate()
+                // Its weapon slots, by name: hidden while their bone isn't displayed, whatever it is attached to.
+                .filter(|(_, p)| (0..5).all(|n| p.weapons & (1 << n) == 0 || shown & (1 << n) != 0))
+                .map(|(k, p)| {
+                    let (bone, offset) = match &p.attach {
+                        Attach::None => (None, SKINNED_NO_OFFSET),
+                        Attach::Bone(name) => (self.rig.bone(name), SKINNED_NO_OFFSET),
+                        Attach::Point { bone, matrix } => (Some(*bone), *matrix),
+                    };
+                    let part = SkinnedPart {
+                        model: p.model.clone(),
+                        tint: p.tint,
+                        dirt_offset: p.dirt_offset,
+                        decal_diffuse: p.decal_diffuse.clone(),
+                        decal_normal: p.decal_normal.clone(),
+                        masks: p.masks,
+                        bone,
+                        offset,
+                    };
+                    (Some(k), part)
+                })
+                .unzip();
+            DrawnParts { sources: Arc::new(sources), parts: Arc::new(parts) }
+        })
     }
 
     /// A clip of `entry` as a layer: its reference the first frame of the base slot (among the rider's or a man's on foot) whose lower
@@ -868,6 +927,8 @@ impl Figure {
             && let Some(other) = Rig::of_skeleton(read, &self.set, &own)
         {
             self.rig = other;
+            // The bones that carry his parts are another skeleton's.
+            self.drawn = Default::default();
             clip = self.rig.clip(read, &entry)?;
         }
 
@@ -1113,38 +1174,8 @@ impl Figure {
 
             !held.iter().any(|h| h.bone == n) && equipment.is_none_or(|mask| mask & (1 << (n - 1)) != 0)
         };
-        let shown: Vec<bool> = (1..=5).map(displayed).collect();
-
-        let (sources, parts): (Vec<Option<usize>>, Vec<SkinnedPart>) = self
-            .parts
-            .parts
-            .iter()
-            .enumerate()
-            .filter_map(|(k, p)| {
-                let (bone, offset) = match &p.attach {
-                    Attach::None => (None, SKINNED_NO_OFFSET),
-                    Attach::Bone(name) => (self.rig.bone(name), SKINNED_NO_OFFSET),
-                    Attach::Point { bone, matrix } => (Some(*bone), *matrix),
-                };
-
-                // Its weapon slots, by name: hidden while their bone isn't displayed, whatever it is attached to.
-                (0..5).all(|n| p.weapons & (1 << n) == 0 || shown[n]).then(|| {
-                    (
-                        Some(k),
-                        SkinnedPart {
-                            model: p.model.clone(),
-                            tint: p.tint,
-                            dirt_offset: p.dirt_offset,
-                            decal_diffuse: p.decal_diffuse.clone(),
-                            decal_normal: p.decal_normal.clone(),
-                            masks: p.masks,
-                            bone,
-                            offset,
-                        },
-                    )
-                })
-            })
-            .unzip();
+        let shown = (1..=5).filter(|&n| displayed(n)).fold(0, |mask, n| mask | 1 << (n - 1));
+        let DrawnParts { sources, parts } = self.drawn_parts(shown).clone();
         // The limb: his parts with its bones alone, as they were when it was cut, all bloody. No shadow: the game's shadow shaders
         // don't cut, it would be the whole man's.
         let severed = limb.map(|l| {
@@ -1189,9 +1220,10 @@ impl Figure {
                 world.get(prop.bone as usize).copied().unwrap_or(Float4x4::IDENTITY)
             };
             let wounds = burnt.clone();
-            let instance = SkinnedInstance { parts: vec![part], palette: prop_palette, bones, casts_shadow, faction_colours, wounds };
+            let instance =
+                SkinnedInstance { parts: Arc::new(vec![part]), palette: prop_palette, bones, casts_shadow, faction_colours, wounds };
             let local = if on_man { Float4x4::IDENTITY } else { carrier * prop.offset };
-            out.push(UnitInstance { scale, local, instance, sources: vec![None], mount: false });
+            out.push(UnitInstance { scale, local, instance, sources: Arc::new(vec![None]), mount: false });
         }
 
         out

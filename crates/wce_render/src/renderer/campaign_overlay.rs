@@ -25,6 +25,7 @@ use wce_foundation::wce_prof;
 use wce_scene::camera::Camera;
 use wce_scene::render_scene::{EntityId, Payload, RenderScene};
 
+use super::editor::write_dynamic;
 use super::*;
 use crate::shader_lib::{bind_sampler, bind_srv};
 
@@ -56,8 +57,24 @@ pub(crate) struct OverlayGpu {
     /// `g_overlay_view_projection` for world positions relative to the render origin (game units); None: no overlay this frame.
     pub view_proj: Option<Float4x4>,
 
-    /// The lines' buffers (for `CampaignLines::id`): vertices, indices, each line's (first index, count).
-    lines: Option<((u64, u32), Option<ID3D11Buffer>, Option<ID3D11Buffer>, Vec<(u32, u32)>)>,
+    lines: Option<LineBuffers>,
+}
+
+/// The lines' buffers.
+struct LineBuffers {
+    /// `CampaignLines::id`, and how much the narrowing lines are narrowed (bits).
+    id: u64,
+    narrow: u32,
+    vb: Option<ID3D11Buffer>,
+    ib: Option<ID3D11Buffer>,
+
+    /// Each line's first index and count.
+    ranges: Vec<(u32, u32)>,
+
+    /// The vertices, and the places in them of the narrowing lines' sides with their full half widths: only those are written again as the
+    /// camera comes closer (all of it again was 10 ms a step on a campaign map).
+    verts: Vec<f32>,
+    sides: Vec<(u32, f32)>,
 }
 
 impl Renderer {
@@ -280,8 +297,25 @@ impl Renderer {
         // ground (y = 0, the sea's level) between the screen's left and right edges at its middle row (`BORDERS_RENDER_DATA::draw`,
         // `EMPIRECAMPAIGN::frustum_width`), in steps of a hundredth.
         let narrow = (((self.ground_width(scene.sea_level) - 22.0) / 22.0).clamp(0.75, 1.0) * 100.0).round() / 100.0;
-        let key = (lines.id, narrow.to_bits());
-        if self.overlay.lines.as_ref().is_none_or(|l| l.0 != key) {
+        let buffer = |verts: &[f32]| {
+            (!verts.is_empty()).then(|| dynamic_buffer(&self.dev, std::mem::size_of_val(verts), D3D11_BIND_VERTEX_BUFFER)).flatten()
+        };
+        let write = |vb: &Option<ID3D11Buffer>, verts: &[f32]| {
+            if let Some(vb) = vb {
+                write_dynamic(&self.ctx, vb, verts);
+            }
+        };
+        if let Some(l) = self.overlay.lines.as_mut().filter(|l| l.id == lines.id) {
+            if l.narrow != narrow.to_bits() {
+                l.narrow = narrow.to_bits();
+                for &(at, half) in &l.sides {
+                    l.verts[at as usize] = half * narrow;
+                }
+
+                write(&l.vb, &l.verts);
+            }
+        } else {
+            let mut sides: Vec<(u32, f32)> = vec![];
             let mut verts: Vec<f32> = vec![];
             let mut idx: Vec<u32> = vec![];
             let mut ranges = vec![];
@@ -294,10 +328,13 @@ impl Renderer {
                     let last = k + 1 == n && line.close_end;
                     let ts = c.ts.iter().copied().chain(last.then_some(1.0));
                     for t in ts {
-                        let half = if line.narrows { line.half_width * narrow } else { line.half_width };
-                        for side in [-half, half] {
+                        for half in [-line.half_width, line.half_width] {
+                            let side = if line.narrows { half * narrow } else { half };
                             verts.extend([c.cp[0][0], c.cp[0][1], c.cp[1][0], c.cp[1][1], c.cp[2][0], c.cp[2][1], c.cp[3][0], c.cp[3][1]]);
                             verts.extend([t, c.uv[0], c.uv[1], side]);
+                            if line.narrows {
+                                sides.push((verts.len() as u32 - 1, half));
+                            }
                         }
 
                         columns += 1;
@@ -312,13 +349,14 @@ impl Renderer {
                 ranges.push((first, idx.len() as u32 - first));
             }
 
-            let vb =
-                (!verts.is_empty()).then(|| immutable_buffer(&self.dev, bytemuck::cast_slice(&verts), D3D11_BIND_VERTEX_BUFFER)).flatten();
+            let vb = buffer(&verts);
+            write(&vb, &verts);
             let ib = (!idx.is_empty()).then(|| immutable_buffer(&self.dev, bytemuck::cast_slice(&idx), D3D11_BIND_INDEX_BUFFER)).flatten();
-            self.overlay.lines = Some((key, vb, ib, ranges));
+            self.overlay.lines = Some(LineBuffers { id: lines.id, narrow: narrow.to_bits(), vb, ib, ranges, verts, sides });
         }
 
-        let Some((_, Some(vb), Some(ib), ranges)) = self.overlay.lines.clone() else { return };
+        let Some(LineBuffers { vb: Some(vb), ib: Some(ib), ranges, .. }) = &self.overlay.lines else { return };
+        let (vb, ib, ranges) = (vb.clone(), ib.clone(), ranges.clone());
         // The cubic Bézier basis as the game uploads it: row i the weights of control point i in (t^3, t^2, t, 1).
         self.cbs.set_f(
             "campaign_border_PS",

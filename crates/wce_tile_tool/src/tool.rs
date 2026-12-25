@@ -1526,7 +1526,7 @@ impl TileTool {
 
     /// The prefab's group, on a prefab's stage.
     pub(crate) fn stage_group(&self, d: &TileDocument) -> Option<usize> {
-        d.stage_group().filter(|_| self.profile == Profile::Prefab)
+        if self.profile == Profile::Prefab { d.stage_group() } else { None }
     }
 
     /// Whether a layer can be the working layer: a layer or the root in a tile; on a prefab's stage (`stage`: its group), the prefab's group
@@ -6257,7 +6257,7 @@ impl Tool for TileTool {
             self.camera_set_for = id;
             let d = e.docs.find_as::<TileDocument>(id).expect("a tile");
             let (ex, ez) = (d.tile().extent_x(), d.tile().extent_z());
-            match d.stage_group().filter(|_| self.profile == Profile::Prefab) {
+            match self.stage_group(d) {
                 // A prefab's stage: around the prefab, close.
                 Some(g) => {
                     let p = d.tile().world_position(g);

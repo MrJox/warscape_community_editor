@@ -367,7 +367,7 @@ script runs are not capped (perf measurements stay the real cost of a frame).
 
 ```
 wce [--tool <id>] [--open <path> | --open-disk <file> | --tile <target>] [--cam yaw pitch dist [target_y]] [--cmd "<command>"]...
-    [--script <file>] [--frames N] [--shot <file.png>] [--capture WxH <file.png>] [--fixed-step <seconds>] [--live] [--background | --foreground]
+    [--script <file>] [--frames N] [--shot <file.png>] [--capture WxH <file.png>] [--fixed-step <seconds>] [--live] [--window <WxH>] [--background | --foreground]
 ```
 
 `--shot`, `--capture` and `--script` runs are unattended: their window is created non-activating, kept out of the taskbar and Alt-Tab

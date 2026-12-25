@@ -122,7 +122,7 @@ const MASK_ITEM: u64 = 1;
 struct Posed {
     world: Float4x4,
     instance: wce_scene::render_scene::SkinnedInstance,
-    sources: Vec<Option<usize>>,
+    sources: Arc<Vec<Option<usize>>>,
     mount: bool,
     soldier: usize,
 }
@@ -861,8 +861,8 @@ impl UnitTool {
             self.missing.extend(parts.missing.iter().cloned());
             self.dressed_mount = on_mount && model.mount.is_some();
             match (&mut model.mount, on_mount) {
-                (Some(m), true) => m.parts = parts,
-                _ => model.man.parts = parts,
+                (Some(m), true) => m.set_parts(parts),
+                _ => model.man.set_parts(parts),
             }
         }
 
@@ -998,7 +998,7 @@ impl UnitTool {
             return None;
         }
 
-        figure.parts.parts.get((*posed.sources.get(part)?)?)?.node.clone()
+        figure.parts().parts.get((*posed.sources.get(part)?)?)?.node.clone()
     }
 
     /// The node of the part under a pixel of the viewport, the nearest one.
@@ -1494,7 +1494,7 @@ impl UnitTool {
             }
 
             let parts: usize =
-                self.models.iter().map(|m| m.man.parts.parts.len() + m.mount.as_ref().map_or(0, |x| x.parts.parts.len())).sum();
+                self.models.iter().map(|m| m.man.parts().parts.len() + m.mount.as_ref().map_or(0, |x| x.parts().parts.len())).sum();
             gui::text_colored(theme::dim(), &format!("{} soldiers, {parts} parts", self.models.len()));
         }
 
@@ -2946,7 +2946,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 .iter()
                 .map(|m| {
                     m.man
-                        .parts
+                        .parts()
                         .parts
                         .iter()
                         .map(|p| {

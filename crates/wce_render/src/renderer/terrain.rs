@@ -16,7 +16,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
-use wce_foundation::math::{Float3, Float4x4};
+use rayon::prelude::*;
+use wce_foundation::math::{Float3, Float4x4, dot, normalize};
 use wce_foundation::wce_prof;
 use wce_scene::render_scene::{EntityId, LfMap, Payload, RenderScene, Terrain, TerrainImage, TerrainMaterial};
 
@@ -455,21 +456,32 @@ fn fill_hf(dev: &ID3D11Device, flat_vbs: &FlatPatches, mut g: HfGeo, t: &Terrain
 
     let (old_h, nx) = (g.heights.clone(), t.nx as usize);
     let patches = std::mem::take(&mut g.patches);
+    // Which changed: compared on the pool (a city's heights are a millisecond at each step of a stroke).
+    let compare = reuse && !t.heights.is_empty() && old_h.len() == t.heights.len();
+    let rects = patches
+        .iter()
+        .map(|p| {
+            let (i, j) = ((p.pi * cells) as usize, (p.pj * cells) as usize);
+            (p.has_geometry(), [i, i + p.cx as usize, j, j + p.cz as usize])
+        })
+        .collect::<Vec<_>>();
+    let dirty = rects
+        .into_par_iter()
+        .map(|(made, [i0, i1, j0, j1])| {
+            !compare
+                || !made
+                || (j0..=j1).any(|j| {
+                    let row = j * nx + i0..=j * nx + i1;
+                    t.heights[row.clone()].iter().zip(&old_h[row]).any(|(a, b)| a.to_bits() != b.to_bits())
+                })
+        })
+        .collect::<Vec<_>>();
     g.patches = patches
         .into_iter()
-        .map(|mut p| {
+        .zip(dirty)
+        .map(|(mut p, dirty)| {
             let (i0, i1) = ((p.pi * cells) as usize, (p.pi * cells + p.cx) as usize);
             let (j0, j1) = ((p.pj * cells) as usize, (p.pj * cells + p.cz) as usize);
-            let dirty = !reuse
-                || !p.has_geometry()
-                || t.heights.is_empty()
-                || old_h.len() != t.heights.len()
-                || (j0..=j1).any(|j| {
-                    t.heights[j * nx + i0..=j * nx + i1]
-                        .iter()
-                        .zip(&old_h[j * nx + i0..=j * nx + i1])
-                        .any(|(a, b)| a.to_bits() != b.to_bits())
-                });
             if dirty {
                 let (mut lo, mut hi) = (f32::MAX, f32::MIN);
                 for j in j0..=j1 {
@@ -3216,6 +3228,26 @@ impl Renderer {
         Some(ViewJobs { jobs, shifts, boxes })
     }
 
+    /// The lowest the terrains go (their boxes) in each slice of a view (from and to its depths), the frame's list made
+    /// (`terrain_view_jobs`); none without one there.
+    pub(crate) fn lowest_ground<const N: usize>(&self, view: &Float4x4, cam: &Camera, slices: [(f32, f32); N]) -> [Option<f32>; N] {
+        let frustum = Frustum::new(view);
+        let dir = normalize(cam.target - cam.eye);
+        let mut lowest = [None; N];
+        for r in self.terrain.recs.iter().filter(|r| !r.dead && r.len > 0 && frustum.contains(r.bmin, r.bmax)) {
+            let (lo, hi) = (Float3::new(r.bmin[0], r.bmin[1], r.bmin[2]), Float3::new(r.bmax[0], r.bmax[1], r.bmax[2]));
+            let half = (hi - lo) * 0.5;
+            let (at, deep) = (dot((lo + hi) * 0.5 - cam.eye, dir), half.x * dir.x.abs() + half.y * dir.y.abs() + half.z * dir.z.abs());
+            for ((from, to), low) in slices.iter().zip(&mut lowest) {
+                if at + deep >= *from && at - deep <= *to {
+                    *low = Some(low.map_or(lo.y, |l: f32| l.min(lo.y)));
+                }
+            }
+        }
+
+        lowest
+    }
+
     /// What the plans are made from: the frame's records and clusters (`TerrainPlanner::run`).
     pub(crate) fn terrain_planner(&self) -> TerrainPlanner<'_> {
         let t = &self.terrain;
@@ -3483,7 +3515,6 @@ pub(crate) struct TerrainPlanner<'a> {
 impl TerrainPlanner<'_> {
     /// The jobs' plans, on the pool (`plan_view`; the surface's with its blend boxes).
     pub(crate) fn run(&self, j: &ViewJobs) -> Vec<PreparedView> {
-        use rayon::prelude::*;
         let _batching =
             wce_foundation::profile::Scope::new(BATCH_SLOT.get_or_init(|| wce_foundation::profile::slot("terrain.patches.batch")));
         j.jobs

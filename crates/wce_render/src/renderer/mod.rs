@@ -10,7 +10,7 @@ use wce_foundation::math::{Float3, Float4x4, inverse, look_at_lh, translation};
 use wce_foundation::wce_prof;
 use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, GraphicsOptions};
-use wce_scene::render_scene::{EntityId, RenderScene};
+use wce_scene::render_scene::{EntityId, KindIndex, RenderScene};
 use windows_core::Interface;
 
 use crate::RenderError;
@@ -1001,51 +1001,11 @@ impl Default for FrameClock {
 }
 
 /// The renderer: the game's passes over a set of GPU subsystems.
-/// The ids of the scene's entities of the kinds a pass looks for every frame (water, point lights, terrain), rebuilt when the scene's structure
-/// changes: a scene with a map context has over a million entities, and walking them all once per pass cost milliseconds each.
-#[derive(Default)]
-pub(crate) struct KindIndex {
-    scene: usize,
-    revision: u64,
-    pub water: Vec<wce_scene::render_scene::EntityId>,
-    pub lights: Vec<wce_scene::render_scene::EntityId>,
-    pub terrain: Vec<wce_scene::render_scene::EntityId>,
-    pub ropes: Vec<wce_scene::render_scene::EntityId>,
-}
-
-impl KindIndex {
-    fn refresh(&mut self, scene: &RenderScene) {
-        let key = (scene.uid(), scene.structure_revision());
-        if (self.scene, self.revision) == key {
-            return;
-        }
-
-        (self.scene, self.revision) = key;
-        self.water.clear();
-        self.lights.clear();
-        self.terrain.clear();
-        self.ropes.clear();
-        for e in scene.entities() {
-            match &e.payload {
-                wce_scene::render_scene::Payload::Ropes(_) => self.ropes.push(e.id),
-                wce_scene::render_scene::Payload::Water(_) => self.water.push(e.id),
-                wce_scene::render_scene::Payload::PointLight(_) => self.lights.push(e.id),
-                wce_scene::render_scene::Payload::Terrain(_) => self.terrain.push(e.id),
-                _ => {}
-            }
-        }
-    }
-
-    /// The entities of a list that still exist, in scene order.
-    pub fn entities<'s>(ids: &[wce_scene::render_scene::EntityId], scene: &'s RenderScene) -> Vec<&'s wce_scene::render_scene::Entity> {
-        ids.iter().filter_map(|&id| scene.find(id)).collect()
-    }
-}
-
 pub struct Renderer {
     /// The game whose renderer this is.
     pub(crate) game: game::RenderGame,
 
+    /// The entities of the kinds a pass looks for every frame.
     pub(crate) kinds: KindIndex,
     pub(crate) dev: ID3D11Device,
     pub(crate) ctx: ID3D11DeviceContext,
@@ -2200,8 +2160,14 @@ impl Renderer {
         self.resolve_scene_depth();
 
         self.gpu_timer.mark("depth + ssao");
-        self.analyse_depth();
-        self.pass_ssao(&cam);
+        {
+            wce_prof!("render.depth_range");
+            self.analyse_depth();
+        }
+        {
+            wce_prof!("render.ssao");
+            self.pass_ssao(&cam);
+        }
         self.gpu_timer.mark("sky/clouds/light/fog");
         self.ctx.set_viewports(&[main_vp]);
         if let Some(rtv) = &self.gbuffer.scene_hdr_rtv() {
@@ -2249,6 +2215,7 @@ impl Renderer {
         self.ctx.set_viewports(&[main_vp]);
 
         null_ps_srvs(&self.ctx, 16);
+        wce_prof!("render.post");
         let dt = self.clock.dt;
         self.gpu_timer.mark("tonemap + post");
         self.pass_tonemap(&env, dt);
@@ -2353,7 +2320,7 @@ impl Renderer {
         }
 
         // Both only grow: their sum changes with either.
-        let revision = scene.revision() + scene.emitter_revision();
+        let revision = scene.content_revision() + scene.emitter_revision();
         let scene_key = (scene.uid(), revision, units.to_bits(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
         if self.vfx_scene != scene_key {
             // A new origin moves the effects (the particles alive keep where they were).

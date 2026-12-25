@@ -21,16 +21,21 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use wce_d3d11::*;
 use wce_foundation::math::{Float3, Float4x4, length};
 use wce_foundation::wce_prof;
-use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, EntityId, KEPT_BONE, MODEL_SKINNED_SUFFIX, Payload, RenderScene, Wounds};
+use wce_scene::render_scene::{
+    DEFAULT_INSTANCE_PARAMS, Entity, EntityId, KEPT_BONE, MODEL_SKINNED_SUFFIX, Payload, RenderScene, SkinnedCut, SkinnedInstance,
+    SkinnedPart, Wounds,
+};
 
 use super::{
     DIRT_BURN_GBUFFER_ALPHA_PS, DIRT_BURN_GBUFFER_PS, DIRT_GBUFFER_ALPHA_PS, DIRT_GBUFFER_PS, FIRE_GBUFFER_ALPHA_PS, FIRE_GBUFFER_PS,
     FIRE_MAP, RIGID_GBUFFER_ALPHA_PS, RIGID_GBUFFER_PS, RIGID_VS, Renderer, SHADOW_PS as RIGID_SHADOW_PS, SHADOW_VS as RIGID_SHADOW_VS,
     SKIN_STENCIL, dynamic_buffer, element, ps_samplers, rigid_layout,
 };
+use crate::draw_set::{Frustum, ShadowReach};
 use crate::model_cache::{GpuMesh, GpuModel, MeshKind, RigidInstance};
 use crate::shader_lib::{GameShader, bind_srv};
 
@@ -88,7 +93,7 @@ pub(crate) struct SkinnedGpuInstance {
 }
 
 /// The variation of a material's shaders an instance takes (the engine's render flags 0x400 and 0x200).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Look {
     #[default]
     Plain,
@@ -109,6 +114,104 @@ impl Look {
     }
 }
 
+/// What the instances of a part's meshes share, but for the LOD: one draw a mesh. In the order of the draws: by the model's path, not its
+/// address, so that the draw order (blended parts) is the same in every run of the editor, and a scripted shot or a movie gives the same
+/// pixels each time.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct PartKey<'a> {
+    path: &'a str,
+
+    /// The faction colours' bits.
+    faction: [[u32; 3]; 4],
+    casts_shadow: bool,
+    look: Look,
+    decal: [Option<&'a str>; 2],
+}
+
+/// A part's look on some soldiers: [`PartKey`], and its model.
+struct PartLook<'a> {
+    key: PartKey<'a>,
+    model: Arc<GpuModel>,
+    faction: [[f32; 3]; 4],
+
+    /// Its place among the frame's paths, and among its keys: the order of the draws without comparing paths.
+    path_rank: usize,
+    rank: usize,
+
+    /// [`model_reach`].
+    reach: f32,
+}
+
+/// The instances of a part's meshes at a LOD among some of the soldiers: a mesh has only skinned ones or only rigid ones.
+struct PartInstances {
+    /// Into the frame's [`PartLook`]s.
+    look: usize,
+    lod: usize,
+    crowd: usize,
+    meshes: Vec<(Vec<SkinnedGpuInstance>, Vec<RigidInstance>)>,
+}
+
+/// `out` filled with the pieces, one after the other, on the pool.
+fn join_pieces<T: Copy + Send + Sync + bytemuck::Zeroable>(out: &mut Vec<T>, pieces: &[&[T]]) {
+    out.resize(pieces.iter().map(|p| p.len()).sum(), T::zeroed());
+    let mut rest = out.as_mut_slice();
+    let mut places = Vec::with_capacity(pieces.len());
+    for p in pieces {
+        let (place, after) = std::mem::take(&mut rest).split_at_mut(p.len());
+        places.push((place, *p));
+        rest = after;
+    }
+
+    places.into_par_iter().with_min_len(64).for_each(|(place, p)| place.copy_from_slice(p));
+}
+
+/// Rows of bones to put in the palette texture from a texel on, and the cut's weights after them.
+struct PaletteRows<'a> {
+    at: usize,
+    bones: &'a [[f32; 12]],
+    cut: Option<&'a SkinnedCut>,
+}
+
+impl PaletteRows<'_> {
+    /// The texels they take (the next palette on a bone's start again).
+    fn len(bones: usize, cut: bool) -> usize {
+        if cut { (bones * 3 + bones.div_ceil(4)).next_multiple_of(3) } else { bones * 3 }
+    }
+
+    /// Over `texels`, theirs.
+    fn write(&self, texels: &mut [[f32; 4]]) {
+        let (rows, rest) = texels.split_at_mut(self.bones.len() * 3);
+        rows.copy_from_slice(bytemuck::cast_slice(self.bones));
+        if let Some(c) = self.cut {
+            // Four a texel.
+            let weight = |b: usize| c.weights.get(b).copied().unwrap_or(KEPT_BONE);
+            let weights = self.bones.len().div_ceil(4);
+            for (t, texel) in rest.iter_mut().enumerate() {
+                *texel = if t < weights { std::array::from_fn(|k| weight(t * 4 + k)) } else { [0.0; 4] };
+            }
+        }
+    }
+}
+
+/// The most soldiers a thread takes at a time.
+const SOLDIERS_AT_ONCE: usize = 96;
+
+/// The soldiers `at` their places, in their order, by crowds: [`SOLDIERS_AT_ONCE`] at most, the next one's begun where a soldier stands
+/// far from the last (another unit, another rank), once a crowd has half of that.
+fn crowds_of(at: &[[f32; 3]]) -> Vec<std::ops::Range<usize>> {
+    let mut out = vec![];
+    let mut first = 0;
+    for i in 1..=at.len() {
+        let far = || (0..3).map(|k| (at[i][k] - at[i - 1][k]).powi(2)).sum::<f32>() > 12.0 * 12.0;
+        if i == at.len() || i - first >= SOLDIERS_AT_ONCE || (i - first >= SOLDIERS_AT_ONCE / 2 && far()) {
+            out.push(first..i);
+            first = i;
+        }
+    }
+
+    out
+}
+
 /// The instances of one mesh, in a row of the instance buffer.
 #[derive(Clone)]
 struct Run {
@@ -123,8 +226,73 @@ struct Run {
 
     /// The decal's textures (`SkinnedPart`), for a mesh with a decal.
     decal: [Option<String>; 2],
+    /// Whose they are, crowd by crowd: into [`SkinnedDraws::pieces`].
+    pieces: std::ops::Range<usize>,
+}
+
+/// A run's instances of one crowd.
+#[derive(Clone, Copy)]
+struct Piece {
+    crowd: usize,
     first: u32,
     count: u32,
+}
+
+/// The soldiers a thread took at once: the sphere no point of theirs is out of, in the scene. What a view doesn't reach isn't drawn in it.
+#[derive(Clone, Copy)]
+struct Crowd {
+    centre: [f32; 3],
+    radius: f32,
+
+    /// The highest any of them reaches.
+    top: f32,
+}
+
+impl Crowd {
+    /// Around spheres.
+    fn around(spheres: impl Iterator<Item = ([f32; 3], f32)>) -> Self {
+        let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
+        for (at, r) in spheres {
+            for k in 0..3 {
+                lo[k] = lo[k].min(at[k] - r);
+                hi[k] = hi[k].max(at[k] + r);
+            }
+        }
+
+        let half: [f32; 3] = std::array::from_fn(|k| (hi[k] - lo[k]) * 0.5);
+        Self { centre: std::array::from_fn(|k| (hi[k] + lo[k]) * 0.5), radius: half.iter().map(|h| h * h).sum::<f32>().sqrt(), top: hi[1] }
+    }
+}
+
+/// The most a matrix's 3x3 lengthens a vector (rows of 4; never less than it does): its longest column for a turn and a scale, else its
+/// Frobenius norm.
+fn stretch(m: &[f32]) -> f32 {
+    let column = |c: usize| [m[c], m[4 + c], m[8 + c]];
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let c = [column(0), column(1), column(2)];
+    let squares = c.map(|v| dot(v, v));
+    let longest = squares[0].max(squares[1]).max(squares[2]);
+    let square = [(0, 1), (0, 2), (1, 2)].iter().all(|&(a, b)| dot(c[a], c[b]).abs() <= longest * 1e-3);
+    // A hair over: the columns are square to a thousandth.
+    if square { (longest * 1.003).sqrt() } else { squares.iter().sum::<f32>().sqrt() }
+}
+
+/// How far from its bone's place, and how lengthened, a pose carries a point: the most over its bones.
+fn pose_reach(bones: &[[f32; 12]]) -> (f32, f32) {
+    bones
+        .iter()
+        .fold((0.0, 0.0), |(far, long), b| (f32::max(far, (b[3] * b[3] + b[7] * b[7] + b[11] * b[11]).sqrt()), f32::max(long, stretch(b))))
+}
+
+/// The farthest a model's vertices are from its origin, at any LOD.
+fn model_reach(model: &GpuModel) -> f32 {
+    let meshes = model.meshes.iter().chain(model.lods.iter().flat_map(|l| &l.meshes));
+    let far = meshes.map(|m| {
+        let corner = |lo: f32, hi: f32| lo.abs().max(hi.abs());
+        let c = Float3::new(corner(m.bmin.x, m.bmax.x), corner(m.bmin.y, m.bmax.y), corner(m.bmin.z, m.bmax.z));
+        length(c) + length(m.offset)
+    });
+    far.fold(0.0, f32::max)
 }
 
 impl Run {
@@ -148,17 +316,27 @@ pub(crate) struct SkinnedDraws {
     palette_srv: Option<ID3D11ShaderResourceView>,
     palette_lines: usize,
     palette_width: usize,
+
+    /// The runs' instances by crowd, and the crowds.
+    pieces: Vec<Piece>,
+    crowds: Vec<Crowd>,
+
+    /// What the runs and the buffers were made of: the scene and its revisions, the view's place; none: to make again.
+    made_of: Option<(usize, u64, u64, u64, [u32; 7])>,
+
+    /// The models they are of, by the cache's path.
+    models: Vec<(String, Arc<GpuModel>)>,
+
+    /// The palettes' texels, kept for the next frame's (ten megabytes with twenty cohorts).
+    texels: Vec<[f32; 4]>,
+
+    /// The instances, kept likewise.
+    placed: (Vec<SkinnedGpuInstance>, Vec<RigidInstance>),
     instances: Option<ID3D11Buffer>,
     capacity: usize,
     rigid_instances: Option<ID3D11Buffer>,
     rigid_capacity: usize,
     runs: Vec<Run>,
-}
-
-/// One placed mesh, before the sort.
-enum Placed {
-    Skinned(SkinnedGpuInstance),
-    Rigid(RigidInstance),
 }
 
 /// A mesh's vertices are skinned (else it is a static mesh on a bone).
@@ -291,12 +469,23 @@ impl Renderer {
             self.skinned.ids = scene.entities().iter().filter(|e| matches!(e.payload, Payload::SkinnedInstance(_))).map(|e| e.id).collect();
         }
 
-        self.skinned.runs.clear();
         if self.skinned.ids.is_empty() {
+            self.skinned.runs.clear();
             return;
         }
 
         wce_prof!("render.skinned_prepare");
+        // Nobody moved, nor the view (their LODs): the last frame's palettes and instances are still in their buffers.
+        let (units, o) = (self.camera.units, self.camera.origin);
+        let view = [eye.x, eye.y, eye.z, o.x, o.y, o.z, units].map(f32::to_bits);
+        let made_of = (scene_id, scene.structure_revision(), scene.content_revision(), scene.pose_revision(), view);
+        if !self.settings.deterministic && self.skinned.made_of == Some(made_of) && self.skinned_models_kept() {
+            self.set_palette_size();
+            return;
+        }
+
+        self.skinned.made_of = None;
+        self.skinned.runs.clear();
         // Fixed-step runs: every part's model is asked for, then waited on (as the mesh draws do), so a part never shows a frame
         // later in one run than in another (the Cinematic tool's movies, scripted shots).
         if self.settings.deterministic {
@@ -305,7 +494,7 @@ impl Renderer {
                     && let Payload::SkinnedInstance(s) = &e.payload
                     && scene.drawable(e)
                 {
-                    for part in &s.parts {
+                    for part in s.parts.iter() {
                         self.models.try_get(&format!("{}{MODEL_SKINNED_SUFFIX}", part.model), 0.0);
                     }
                 }
@@ -314,179 +503,343 @@ impl Renderer {
             self.models.wait_all();
         }
 
-        let (units, o) = (self.camera.units, self.camera.origin);
-        let mut texels: Vec<[f32; 4]> = vec![];
-        let mut offset_of = HashMap::<(usize, usize), usize>::new();
         let rome2 = self.game == super::game::RenderGame::Rome2;
-        // Rome II: a palette from a bone on (a sail's), a line of its own; by palette and first bone, its line.
-        let mut line_of = HashMap::<(usize, usize), usize>::new();
-        let mut placed: Vec<(Run, Placed)> = vec![];
-        // Each model looked up once a frame: a crew's men share a few dozen models over thousands of parts.
-        let mut found: HashMap<String, Option<Arc<GpuModel>>> = HashMap::new();
-        for id in self.skinned.ids.clone() {
-            let Some(e) = scene.find(id) else { continue };
-            let Payload::SkinnedInstance(s) = &e.payload else { continue };
-            if !scene.drawable(e) || s.palette.is_empty() {
-                continue;
-            }
+        let soldiers: Vec<(&Entity, &SkinnedInstance, f32)> = self
+            .skinned
+            .ids
+            .iter()
+            .filter_map(|&id| scene.find(id))
+            .filter_map(|e| match &e.payload {
+                Payload::SkinnedInstance(s) if scene.drawable(e) && !s.palette.is_empty() => {
+                    // The file's LOD distances are in game units.
+                    let pos = Float3::new(e.world.m[0][3], e.world.m[1][3], e.world.m[2][3]);
+                    Some((e, s, length(pos - eye) * units))
+                }
+                _ => None,
+            })
+            .collect();
 
+        // Each look of a part once a frame, numbered: a crew's men share a few dozen over thousands of parts, and the men in step share one
+        // list of parts.
+        let mut found: HashMap<&str, Option<Arc<GpuModel>>> = HashMap::new();
+        let mut looks: Vec<PartLook> = vec![];
+        let mut look_of: HashMap<PartKey, usize> = HashMap::new();
+        // By list of parts and what its men have besides: a look a part (none: its model isn't there yet).
+        let mut kits: Vec<Vec<Option<usize>>> = vec![];
+        let mut kit_of: HashMap<(usize, [[u32; 3]; 4], bool, Look), usize> = HashMap::new();
+        let mut worn: Vec<usize> = Vec::with_capacity(soldiers.len());
+        for (_, s, distance) in &soldiers {
             // Rome II's own shaders weren't looked at for these: its men stay as they are.
             let look = if rome2 { Look::Plain } else { Look::of(&s.wounds) };
-            let cut = s.wounds.cut.as_ref().filter(|_| !rome2);
-
-            // A palette an instance shares with others is written once; a cut one's bone weights follow it, four a texel.
-            let palette = if rome2 {
-                0
-            } else {
-                let weights = cut.map_or(0, |c| Arc::as_ptr(&c.weights) as usize);
-                *offset_of.entry((Arc::as_ptr(&s.palette) as usize, weights)).or_insert_with(|| {
-                    let at = texels.len();
-                    texels.extend(s.palette.iter().flat_map(|m| m.as_chunks::<4>().0.iter().map(|r| [r[0], r[1], r[2], r[3]])));
-                    if let Some(c) = cut {
-                        let weight = |b: usize| c.weights.get(b).copied().unwrap_or(KEPT_BONE);
-                        texels.extend((0..s.palette.len().div_ceil(4)).map(|t| std::array::from_fn(|k| weight(t * 4 + k))));
-                        // The next palette on a bone's start again.
-                        texels.resize(texels.len().next_multiple_of(3), [0.0; 4]);
-                    }
-
-                    at
-                })
-            };
-            let cut_params = cut.map_or([0.0; 2], |c| [s.palette.len() as f32, c.threshold]);
-            let gone = |bone: Option<u32>| cut.zip(bone).is_some_and(|(c, b)| c.weights.get(b as usize) == Some(&0.0));
-            let mut rome2_line = |base: usize| -> f32 {
-                let at = *line_of.entry((Arc::as_ptr(&s.palette) as usize, base)).or_insert_with(|| {
-                    let line = lines_in(texels.len(), ROME2_PALETTE_WIDTH);
-                    texels.resize(line * ROME2_PALETTE_WIDTH, [0.0; 4]);
-                    let bones = s.palette.iter().skip(base).take(ROME2_PALETTE_WIDTH / 3);
-                    texels.extend(bones.flat_map(|m| m.as_chunks::<4>().0.iter().map(|r| [r[0], r[1], r[2], r[3]])));
-                    line
-                });
-                at as f32 + 0.5
-            };
-
-            // Scene units to game units, around the render origin.
-            let rows = |m: &Float4x4| -> [[f32; 4]; 3] {
-                std::array::from_fn(|r| {
-                    let mut row: [f32; 4] = std::array::from_fn(|c| m.m[r][c] * units);
-                    row[3] -= [o.x, o.y, o.z][r] * units;
-                    row
-                })
-            };
-
-            let world = rows(&e.world);
-            // The file's LOD distances are in game units.
-            let pos = Float3::new(e.world.m[0][3], e.world.m[1][3], e.world.m[2][3]);
-            let distance = length(pos - eye) * units;
-            for part in &s.parts {
-                let model = match found.get(&part.model) {
-                    Some(m) => m.clone(),
-                    None => {
-                        let m = self.models.try_get(&format!("{}{MODEL_SKINNED_SUFFIX}", part.model), distance);
-                        found.insert(part.model.clone(), m.clone());
-                        m
-                    }
+            let colours = s.faction_colours.map(|c| c.map(f32::to_bits));
+            worn.push(*kit_of.entry((Arc::as_ptr(&s.parts) as usize, colours, s.casts_shadow, look)).or_insert_with(|| {
+                let of_part = |part: &SkinnedPart| {
+                    (part.masks.map(|m| s.faction_colours[usize::from(m)]), part.masks.map(|m| colours[usize::from(m)]))
                 };
-                let Some(model) = model else { continue };
-                let lod = (0..=model.lods.len())
-                    .find(|&l| match l {
-                        0 => model.distance == 0.0 || distance <= model.distance,
-                        l => distance <= model.lods[l - 1].distance,
-                    })
-                    .unwrap_or(model.lods.len());
-                let count = if lod == 0 { model.meshes.len() } else { model.lods[lod - 1].meshes.len() };
-                let f = s.faction_colours;
-                let faction = part.masks.map(|m| f[usize::from(m)]);
-                for mesh in 0..count {
-                    let decal = [part.decal_diffuse.clone(), part.decal_normal.clone()];
-                    let casts_shadow = s.casts_shadow;
-                    let run = Run { model: model.clone(), lod, mesh, faction, casts_shadow, look, decal, first: 0, count: 1 };
-                    let m = run.mesh();
-                    let dirt = dirt_offset(m, part.dirt_offset);
-                    let instance = if is_skinned(m) {
-                        if part.bone.is_some() {
-                            continue;
-                        }
-
-                        // A sail's mesh: its own bones, after the model's earlier sails' (3 texels a bone). Rome II: their line.
-                        let first =
-                            if rome2 { rome2_line(m.palette_base as usize) } else { (palette + 3 * m.palette_base as usize) as f32 };
-                        Placed::Skinned(SkinnedGpuInstance {
-                            world,
-                            palette: [first, s.wounds.blood, dirt[0], dirt[1]],
-                            params: [[0.0; 4], [cut_params[0], cut_params[1], 0.0, 0.0]],
-                            tint: part.tint,
-                            extra: if look == Look::Burn { [s.wounds.burn, BURN_GLOW, 0.0, 0.0] } else { [0.0; 4] },
+                kits.push(
+                    s.parts
+                        .iter()
+                        .map(|part| {
+                            let path = part.model.as_str();
+                            let model = found
+                                .entry(path)
+                                .or_insert_with(|| self.models.try_get(&format!("{path}{MODEL_SKINNED_SUFFIX}"), *distance))
+                                .as_ref()?;
+                            let (faction, bits) = of_part(part);
+                            let decal = [part.decal_diffuse.as_deref(), part.decal_normal.as_deref()];
+                            let key = PartKey { path, faction: bits, casts_shadow: s.casts_shadow, look, decal };
+                            Some(*look_of.entry(key).or_insert_with(|| {
+                                looks.push(PartLook {
+                                    key,
+                                    model: model.clone(),
+                                    faction,
+                                    path_rank: 0,
+                                    rank: 0,
+                                    reach: model_reach(model),
+                                });
+                                looks.len() - 1
+                            }))
                         })
-                    } else {
-                        // A static mesh: on its part's bone, or its material's, at the pivot its vertices are stored around.
-                        let bone = part.bone.or(u32::try_from(m.bone).ok());
-                        if gone(bone) {
-                            continue;
-                        }
+                        .collect(),
+                );
+                kits.len() - 1
+            }));
+        }
 
-                        let bone = bone.and_then(|b| s.bones.get(b as usize));
-                        let mut carrier = bone.map_or(e.world, |b| e.world * matrix_of(b)) * matrix_of(&part.offset);
-                        if m.has_offset {
-                            for r in 0..3 {
-                                carrier.m[r][3] +=
-                                    carrier.m[r][0] * m.offset.x + carrier.m[r][1] * m.offset.y + carrier.m[r][2] * m.offset.z;
-                            }
-                        }
+        // None while one isn't there (it may be loading).
+        let kept: Option<Vec<(String, Arc<GpuModel>)>> =
+            found.iter().map(|(path, model)| Some((format!("{path}{MODEL_SKINNED_SUFFIX}"), model.clone()?))).collect();
+        let mut by_key: Vec<usize> = (0..looks.len()).collect();
+        by_key.sort_unstable_by(|&a, &b| looks[a].key.cmp(&looks[b].key));
+        let mut path_rank = 0;
+        for (rank, &k) in by_key.iter().enumerate() {
+            if rank > 0 && looks[by_key[rank - 1]].key.path != looks[k].key.path {
+                path_rank += 1;
+            }
 
-                        let p = |i: usize| std::array::from_fn(|k| DEFAULT_INSTANCE_PARAMS[i * 4 + k]);
-                        // POSITION5.yz: the dirt map's offset; POSITION7: the tint (`STANDARD_RIGID_INSTANCE_DATA_VERTEX::m_tint`).
-                        let p5 = [0.0, dirt[0], dirt[1], 0.0];
-                        // POSITION6: .x the burn amount, .w the blood amount.
-                        let p6 = match look {
-                            Look::Plain => p(2),
-                            Look::Blood => [p(2)[0], p(2)[1], p(2)[2], s.wounds.blood],
-                            Look::Burn => [s.wounds.burn, p(2)[1], p(2)[2], p(2)[3]],
-                        };
-                        Placed::Rigid(RigidInstance { world: rows(&carrier), p4: p(0), p5, p6, p7: part.tint })
+            (looks[k].path_rank, looks[k].rank) = (path_rank, rank);
+        }
+
+        let lod_of = |model: &GpuModel, distance: f32| {
+            (0..=model.lods.len())
+                .find(|&l| match l {
+                    0 => model.distance == 0.0 || distance <= model.distance,
+                    l => distance <= model.lods[l - 1].distance,
+                })
+                .unwrap_or(model.lods.len())
+        };
+
+        // Where each palette goes. One an instance shares with others is written once; a cut one's bone weights follow it.
+        let mut palettes: Vec<PaletteRows> = vec![];
+        let mut texel_count = 0;
+        let mut offsets: Vec<usize> = vec![0; soldiers.len()];
+        // Rome II: a palette from a bone on (a sail's), a line of its own; by palette and first bone, its line.
+        let mut line_of = HashMap::<(usize, usize), usize>::new();
+        if rome2 {
+            for (_, s, distance) in &soldiers {
+                for part in s.parts.iter().filter(|p| p.bone.is_none()) {
+                    let Some(Some(model)) = found.get(part.model.as_str()) else { continue };
+                    let lod = lod_of(model, *distance);
+                    let meshes = if lod == 0 { &model.meshes } else { &model.lods[lod - 1].meshes };
+                    for base in meshes.iter().filter(|m| is_skinned(m)).map(|m| m.palette_base as usize) {
+                        line_of.entry((Arc::as_ptr(&s.palette) as usize, base)).or_insert_with(|| {
+                            let line = lines_in(texel_count, ROME2_PALETTE_WIDTH);
+                            let bones = &s.palette[base.min(s.palette.len())..];
+                            let bones = &bones[..bones.len().min(ROME2_PALETTE_WIDTH / 3)];
+                            palettes.push(PaletteRows { at: line * ROME2_PALETTE_WIDTH, bones, cut: None });
+                            texel_count = line * ROME2_PALETTE_WIDTH + PaletteRows::len(bones.len(), false);
+                            line
+                        });
+                    }
+                }
+            }
+        } else {
+            let mut offset_of = HashMap::<(usize, usize), usize>::new();
+            for ((_, s, _), offset) in soldiers.iter().zip(&mut offsets) {
+                let cut = s.wounds.cut.as_ref();
+                let weights = cut.map_or(0, |c| Arc::as_ptr(&c.weights) as usize);
+                *offset = *offset_of.entry((Arc::as_ptr(&s.palette) as usize, weights)).or_insert_with(|| {
+                    let at = texel_count;
+                    palettes.push(PaletteRows { at, bones: &s.palette, cut });
+                    texel_count += PaletteRows::len(s.palette.len(), cut.is_some());
+                    at
+                });
+            }
+        }
+
+        // What no point of a soldier is farther from him than: each pose's bones once, and his parts' models.
+        let mut pose_of: HashMap<(usize, usize), usize> = HashMap::new();
+        let mut poses: Vec<&SkinnedInstance> = vec![];
+        let posed: Vec<usize> = soldiers
+            .iter()
+            .map(|(_, s, _)| {
+                *pose_of.entry((Arc::as_ptr(&s.palette) as usize, Arc::as_ptr(&s.bones) as usize)).or_insert_with(|| {
+                    poses.push(s);
+                    poses.len() - 1
+                })
+            })
+            .collect();
+        let poses: Vec<[(f32, f32); 2]> =
+            poses.par_iter().with_min_len(16).map(|s| [pose_reach(&s.palette), pose_reach(&s.bones)]).collect();
+        let reach_of = |(e, s, _): &(&Entity, &SkinnedInstance, f32), kit: usize, pose: usize| -> f32 {
+            let [(skin_far, skin_long), (bone_far, bone_long)] = poses[pose];
+            let far = s.parts.iter().zip(&kits[kit]).filter_map(|(part, look)| {
+                let reach = looks[(*look)?].reach;
+                let (off, long) = pose_reach(std::slice::from_ref(&part.offset));
+                // Skinned, on a bone, or (without bones) on the figure itself.
+                let carried = off + long * reach;
+                Some((skin_far + skin_long * reach).max(bone_far + bone_long * carried).max(carried))
+            });
+            far.fold(0.0, f32::max) * stretch(e.world.m.as_flattened())
+        };
+        let places: Vec<[f32; 3]> = soldiers.iter().map(|(e, ..)| std::array::from_fn(|k| e.world.m[k][3])).collect();
+        let ranges = crowds_of(&places);
+        let crowds: Vec<Crowd> =
+            ranges.par_iter().map(|r| Crowd::around(r.clone().map(|i| (places[i], reach_of(&soldiers[i], worn[i], posed[i]))))).collect();
+
+        // The instances, on the pool: some soldiers at a time, by what a draw's share.
+        let (looks, kits, line_of) = (&looks, &kits, &line_of);
+        let made: Vec<Vec<PartInstances>> = ranges
+            .par_iter()
+            .enumerate()
+            .map(|(crowd, r)| {
+                let (some, offsets, worn) = (&soldiers[r.clone()], &offsets[r.clone()], &worn[r.clone()]);
+                // By look, where its LODs are in `out`.
+                let mut index: Vec<Vec<(usize, usize)>> = vec![vec![]; looks.len()];
+                let mut out: Vec<PartInstances> = vec![];
+                for ((&(e, s, distance), &palette), &kit) in some.iter().zip(offsets).zip(worn) {
+                    let look = if rome2 { Look::Plain } else { Look::of(&s.wounds) };
+                    let cut = s.wounds.cut.as_ref().filter(|_| !rome2);
+                    let cut_params = cut.map_or([0.0; 2], |c| [s.palette.len() as f32, c.threshold]);
+                    let gone = |bone: Option<u32>| cut.zip(bone).is_some_and(|(c, b)| c.weights.get(b as usize) == Some(&0.0));
+
+                    // Scene units to game units, around the render origin.
+                    let rows = |m: &Float4x4| -> [[f32; 4]; 3] {
+                        std::array::from_fn(|r| {
+                            let mut row: [f32; 4] = std::array::from_fn(|c| m.m[r][c] * units);
+                            row[3] -= [o.x, o.y, o.z][r] * units;
+                            row
+                        })
                     };
 
-                    placed.push((run, instance));
+                    let world = rows(&e.world);
+                    for (part, of) in s.parts.iter().zip(&kits[kit]) {
+                        let Some(of) = *of else { continue };
+                        let model = &looks[of].model;
+                        let lod = lod_of(model, distance);
+                        let meshes = if lod == 0 { &model.meshes } else { &model.lods[lod - 1].meshes };
+                        let at = match index[of].iter().find(|(l, _)| *l == lod) {
+                            Some(&(_, at)) => at,
+                            None => {
+                                index[of].push((lod, out.len()));
+                                out.push(PartInstances { look: of, lod, crowd, meshes: vec![Default::default(); meshes.len()] });
+                                out.len() - 1
+                            }
+                        };
+                        for (m, (skinned, rigid)) in meshes.iter().zip(&mut out[at].meshes) {
+                            let dirt = dirt_offset(m, part.dirt_offset);
+                            if is_skinned(m) {
+                                if part.bone.is_some() {
+                                    continue;
+                                }
+
+                                // A sail's mesh: its own bones, after the model's earlier sails' (3 texels a bone). Rome II: their line.
+                                let base = m.palette_base as usize;
+                                let first = if rome2 {
+                                    line_of.get(&(Arc::as_ptr(&s.palette) as usize, base)).copied().unwrap_or(0) as f32 + 0.5
+                                } else {
+                                    (palette + 3 * base) as f32
+                                };
+                                skinned.push(SkinnedGpuInstance {
+                                    world,
+                                    palette: [first, s.wounds.blood, dirt[0], dirt[1]],
+                                    params: [[0.0; 4], [cut_params[0], cut_params[1], 0.0, 0.0]],
+                                    tint: part.tint,
+                                    extra: if look == Look::Burn { [s.wounds.burn, BURN_GLOW, 0.0, 0.0] } else { [0.0; 4] },
+                                });
+                            } else {
+                                // A static mesh: on its part's bone, or its material's, at the pivot its vertices are stored around.
+                                let bone = part.bone.or(u32::try_from(m.bone).ok());
+                                if gone(bone) {
+                                    continue;
+                                }
+
+                                let bone = bone.and_then(|b| s.bones.get(b as usize));
+                                let mut carrier = bone.map_or(e.world, |b| e.world * matrix_of(b)) * matrix_of(&part.offset);
+                                if m.has_offset {
+                                    for r in 0..3 {
+                                        carrier.m[r][3] +=
+                                            carrier.m[r][0] * m.offset.x + carrier.m[r][1] * m.offset.y + carrier.m[r][2] * m.offset.z;
+                                    }
+                                }
+
+                                let p = |i: usize| std::array::from_fn(|k| DEFAULT_INSTANCE_PARAMS[i * 4 + k]);
+                                // POSITION5.yz: the dirt map's offset; POSITION7: the tint (`STANDARD_RIGID_INSTANCE_DATA_VERTEX::m_tint`).
+                                let p5 = [0.0, dirt[0], dirt[1], 0.0];
+                                // POSITION6: .x the burn amount, .w the blood amount.
+                                let p6 = match look {
+                                    Look::Plain => p(2),
+                                    Look::Blood => [p(2)[0], p(2)[1], p(2)[2], s.wounds.blood],
+                                    Look::Burn => [s.wounds.burn, p(2)[1], p(2)[2], p(2)[3]],
+                                };
+                                rigid.push(RigidInstance { world: rows(&carrier), p4: p(0), p5, p6, p7: part.tint });
+                            }
+                        }
+                    }
                 }
-            }
-        }
 
-        // The same mesh and colours in a row: one instanced draw.
-        // Borrowed: cloning the decals' paths per comparison took 17 ms a frame with four ships' crews (2026-11-11).
-        // By the model's path, not its address: the draw order (blended parts) is then the same in every run of the editor, so a
-        // scripted shot or a movie gives the same pixels each time (the address order changed from one process to the next).
-        fn key(r: &Run) -> (&str, usize, usize, [[u32; 3]; 4], (bool, Look), &[Option<String>; 2]) {
-            (r.model.path.as_str(), r.lod, r.mesh, r.faction.map(|c| c.map(f32::to_bits)), (r.casts_shadow, r.look), &r.decal)
-        }
+                out
+            })
+            .collect();
 
-        placed.sort_by(|(a, _), (b, _)| key(a).cmp(&key(b)));
-        let (mut skinned, mut rigid) = (vec![], vec![]);
+        // The same mesh and colours in a row: one instanced draw, its instances in the soldiers' order. (Sorting every instance, with its
+        // decals' paths, was most of 40 ms a frame with twenty cohorts.)
+        let mut groups: Vec<([usize; 4], &PartInstances)> = made
+            .iter()
+            .flatten()
+            .flat_map(|p| (0..p.meshes.len()).map(move |mesh| ([looks[p.look].path_rank, p.lod, mesh, looks[p.look].rank], p)))
+            .collect();
+        groups.sort_by_key(|(order, _)| *order);
+        let (mut skinned_pieces, mut rigid_pieces) = (vec![], vec![]);
+        let (mut skinned_count, mut rigid_count) = (0, 0);
         let mut runs: Vec<Run> = vec![];
-        for (mut run, instance) in placed {
-            let first = match instance {
-                Placed::Skinned(i) => {
-                    skinned.push(i);
-                    skinned.len()
+        let mut by_crowd: Vec<Piece> = vec![];
+        for same in groups.chunk_by(|(a, _), (b, _)| a == b) {
+            let ([_, lod, mesh, _], part) = same[0];
+            let first_piece = by_crowd.len();
+            for (_, p) in same {
+                let (skinned, rigid) = &p.meshes[mesh];
+                // A mesh has the ones or the others.
+                let (first, count) = if skinned.is_empty() { (rigid_count, rigid.len()) } else { (skinned_count, skinned.len()) };
+                if count > 0 {
+                    by_crowd.push(Piece { crowd: p.crowd, first: first as u32, count: count as u32 });
                 }
 
-                Placed::Rigid(i) => {
-                    rigid.push(i);
-                    rigid.len()
-                }
-            } as u32
-                - 1;
+                skinned_count += skinned.len();
+                rigid_count += rigid.len();
+                skinned_pieces.push(skinned.as_slice());
+                rigid_pieces.push(rigid.as_slice());
+            }
 
-            match runs.last_mut().filter(|last| key(last) == key(&run)) {
-                Some(last) => last.count += 1,
-                None => {
-                    run.first = first;
-                    runs.push(run);
-                }
+            if by_crowd.len() > first_piece {
+                let PartLook { key, model, faction, .. } = &looks[part.look];
+                runs.push(Run {
+                    model: model.clone(),
+                    lod,
+                    mesh,
+                    faction: *faction,
+                    casts_shadow: key.casts_shadow,
+                    look: key.look,
+                    decal: key.decal.map(|d| d.map(str::to_owned)),
+                    pieces: first_piece..by_crowd.len(),
+                });
             }
         }
 
+        let (mut skinned, mut rigid) = std::mem::take(&mut self.skinned.placed);
+        join_pieces(&mut skinned, &skinned_pieces);
+        join_pieces(&mut rigid, &rigid_pieces);
+
+        // The palettes' texels, each palette its own piece of them.
+        let mut texels = std::mem::take(&mut self.skinned.texels);
+        texels.resize(texel_count, [0.0; 4]);
+        let mut pieces = vec![];
+        let (mut rest, mut at) = (texels.as_mut_slice(), 0);
+        for p in &palettes {
+            let len = PaletteRows::len(p.bones.len(), p.cut.is_some());
+            let (piece, after) = std::mem::take(&mut rest).split_at_mut(p.at - at).1.split_at_mut(len);
+            pieces.push((p, piece));
+            (rest, at) = (after, p.at + len);
+        }
+
+        pieces.into_par_iter().with_min_len(16).for_each(|(p, piece)| p.write(piece));
         if self.write_palette(&texels) && self.write_instances(&skinned, &rigid) {
-            self.skinned.runs = runs;
+            (self.skinned.runs, self.skinned.pieces, self.skinned.crowds) = (runs, by_crowd, crowds);
+            self.skinned.made_of = kept.is_some().then_some(made_of);
+            self.skinned.models = kept.unwrap_or_default();
+        }
+
+        self.skinned.texels = texels;
+        self.skinned.placed = (skinned, rigid);
+    }
+
+    /// The runs' models are still the cache's (and in use: it drops the ones not asked for).
+    fn skinned_models_kept(&self) -> bool {
+        self.skinned.models.iter().all(|(path, model)| self.models.try_get(path, 0.0).is_some_and(|m| Arc::ptr_eq(&m, model)))
+    }
+
+    /// The palette texture's size for the weighted shaders.
+    fn set_palette_size(&mut self) {
+        // Every frame, not only when it is made: a value is dropped while no loaded shader declares its buffer, and the texture
+        // made on the first frame with a skinned model, before the weighted shaders loaded, kept zeros there for good (Rome 2's
+        // main_emperor: every bone read texel 0, the horses of its props drawn as sticks across the map).
+        let (width, height) = (self.skinned.palette_width, self.skinned.palette_lines);
+        if self.game == super::game::RenderGame::Rome2 {
+            // Read as (.y, .w): 1 / height and 1 / width.
+            self.cbs.set_f("variant_animation_size", "g_animation_texture_height", &[height as f32, 1.0 / height as f32]);
+            self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[width as f32, 1.0 / width as f32]);
+        } else {
+            self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[PALETTE_WIDTH as f32, height as f32]);
         }
     }
 
@@ -519,22 +872,17 @@ impl Renderer {
             self.skinned.palette_width = width;
         }
 
-        // Its size every frame, not only when it is made: a value is dropped while no loaded shader declares its buffer, and the texture
-        // made on the first frame with a skinned model, before the weighted shaders loaded, kept zeros there for good (Rome 2's
-        // main_emperor: every bone read texel 0, the horses of its props drawn as sticks across the map).
-        let height = self.skinned.palette_lines;
-        if self.game == super::game::RenderGame::Rome2 {
-            // Read as (.y, .w): 1 / height and 1 / width.
-            self.cbs.set_f("variant_animation_size", "g_animation_texture_height", &[height as f32, 1.0 / height as f32]);
-            self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[width as f32, 1.0 / width as f32]);
-        } else {
-            self.cbs.set_f("variant_animation_size", "g_animation_texture_width", &[PALETTE_WIDTH as f32, height as f32]);
-        }
-
+        self.set_palette_size();
         let Some(texture) = self.skinned.palette.clone() else { return false };
         let Ok(mut mapped) = self.ctx.map(&texture, 0, D3D11_MAP_WRITE_DISCARD, 0) else { return false };
         let pitch = mapped.row_pitch();
-        texels.chunks(width).enumerate().all(|(y, line)| mapped.write(y * pitch, line))
+        let row = width * size_of::<[f32; 4]>();
+        let Some(bytes) = mapped.get_mut(..(lines.max(1) - 1) * pitch + row) else { return false };
+        bytes.par_chunks_mut(pitch).zip(texels.par_chunks(width)).with_min_len(8).for_each(|(out, line)| {
+            let line: &[u8] = bytemuck::cast_slice(line);
+            out[..line.len()].copy_from_slice(line);
+        });
+        true
     }
 
     fn write_instances(&mut self, skinned: &[SkinnedGpuInstance], rigid: &[RigidInstance]) -> bool {
@@ -687,8 +1035,13 @@ impl Renderer {
 
         wce_prof!("render.skinned_gbuffer");
         let runs = std::mem::take(&mut self.skinned.runs);
+        let seen = self.crowds_in(&Frustum::from_view_projection(&self.camera.view_proj), None);
         self.ctx.set_rasterizer_state(self.states.rs_back.as_ref());
         for run in &runs {
+            if !self.run_seen(run, &seen) {
+                continue;
+            }
+
             let m = run.mesh();
             self.ctx
                 .set_depth_stencil_state(self.states.ds_gbuffer.as_ref(), if m.kind == MeshKind::WeightedSkin { SKIN_STENCIL } else { 1 });
@@ -723,7 +1076,7 @@ impl Renderer {
                 self.bind_decal(&ps, run);
             }
 
-            self.draw_run(run);
+            self.draw_run(run, &seen);
         }
 
         self.ctx.set_depth_stencil_state(self.states.ds_gbuffer.as_ref(), 1);
@@ -731,8 +1084,8 @@ impl Renderer {
         self.bind_rigid_ring();
     }
 
-    /// Draws the units' casters into the bound shadow cascade. The caller binds its own shaders again; the rigid instances stay bound.
-    pub(crate) fn draw_skinned_shadow(&mut self) {
+    /// Draws the units' casters into the bound shadow cascade, those it reaches. The caller binds its own shaders again; the rigid instances stay bound.
+    pub(crate) fn draw_skinned_shadow(&mut self, cascade: &Frustum, reach: Option<&(ShadowReach, f32)>) {
         if self.skinned.runs.is_empty() {
             return;
         }
@@ -744,8 +1097,13 @@ impl Renderer {
         };
         let Some(rigid_layout) = self.layout(&rigid_vs, "rigid_std", &rigid_layout()) else { return };
         let runs = std::mem::take(&mut self.skinned.runs);
+        let seen = self.crowds_in(cascade, reach);
         self.upload();
         for run in runs.iter().filter(|r| r.casts_shadow) {
+            if !self.run_seen(run, &seen) {
+                continue;
+            }
+
             let m = run.mesh();
             if is_skinned(m) {
                 let Some((vs, layout)) = self.skinned_vs(m.stride, true, run.look) else { continue };
@@ -767,21 +1125,41 @@ impl Renderer {
             }
 
             self.bind_instances(m);
-            self.draw_run(run);
-            self.draw_stats.shadow_instances += u64::from(run.count);
-            self.draw_stats.shadow_triangles += u64::from(m.index_count / 3 * run.count);
+            let count = self.draw_run(run, &seen);
+            self.draw_stats.shadow_instances += u64::from(count);
+            self.draw_stats.shadow_triangles += u64::from(m.index_count / 3 * count);
         }
 
         self.skinned.runs = runs;
         self.bind_rigid_ring();
     }
 
-    fn draw_run(&mut self, run: &Run) {
+    /// The crowds a view reaches; a cascade's, those whose shadows fall on what it shows (the reach, and how far its filter reads).
+    fn crowds_in(&self, frustum: &Frustum, reach: Option<&(ShadowReach, f32)>) -> Vec<bool> {
+        let casts = |c: &Crowd| reach.is_none_or(|(reach, blur)| !reach.outside(&c.centre, c.radius + blur, c.top + blur));
+        self.skinned.crowds.iter().map(|c| !frustum.outside(&c.centre, c.radius) && casts(c)).collect()
+    }
+
+    /// The instances of a run whose crowds are `seen`, in its order (a draw a stretch of them); how many.
+    fn draw_run(&mut self, run: &Run, seen: &[bool]) -> u32 {
         let m = run.mesh();
         self.ctx.set_vertex_buffers(0, std::slice::from_ref(&m.vb), &[m.stride], &[0]);
         self.ctx.set_index_buffer(m.ib.as_ref(), DXGI_FORMAT_R16_UINT, 0);
-        self.ctx.draw_indexed_instanced(m.index_count, run.count, 0, 0, run.first);
-        self.draw_stats.draw_calls += 1;
+        let mut drawn = 0;
+        for stretch in self.skinned.pieces[run.pieces.clone()].chunk_by(|a, b| seen[a.crowd] == seen[b.crowd]).filter(|p| seen[p[0].crowd])
+        {
+            let count = stretch.iter().map(|p| p.count).sum();
+            self.ctx.draw_indexed_instanced(m.index_count, count, 0, 0, stretch[0].first);
+            self.draw_stats.draw_calls += 1;
+            drawn += count;
+        }
+
+        drawn
+    }
+
+    /// Whether any crowd of a run is `seen`.
+    fn run_seen(&self, run: &Run, seen: &[bool]) -> bool {
+        self.skinned.pieces[run.pieces.clone()].iter().any(|p| seen[p.crowd])
     }
 }
 
@@ -792,7 +1170,10 @@ pub(crate) fn faction_constants(colours: &[[f32; 3]; 4]) -> [f32; 15] {
 
 #[cfg(test)]
 mod tests {
-    use super::{Look, PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, lines_of, rigid_ps};
+    use super::{
+        Crowd, Look, PALETTE_WIDTH, SkinnedGpuInstance, dirt_offset, faction_constants, gbuffer_ps, layout_of, lines_of, pose_reach,
+        rigid_ps, stretch,
+    };
     use crate::model_cache::{GpuMesh, MeshKind};
     use wce_scene::render_scene::{SkinnedCut, Wounds};
 
@@ -800,6 +1181,30 @@ mod tests {
     fn a_bone_never_crosses_a_line() {
         assert_eq!(PALETTE_WIDTH % 3, 0);
         assert_eq!((lines_of(0), lines_of(1), lines_of(PALETTE_WIDTH), lines_of(PALETTE_WIDTH + 1)), (0, 1, 1, 2));
+    }
+
+    #[test]
+    fn no_posed_point_is_out_of_its_crowd() {
+        // A turn, a scale of 1.5 and a move; and a sheared one, whose columns aren't square.
+        let (sin, cos) = (0.6_f32, 0.8_f32);
+        let turned = [cos * 1.5, 0.0, sin * 1.5, 2.0, 0.0, 1.5, 0.0, -1.0, -sin * 1.5, 0.0, cos * 1.5, 0.5];
+        let sheared = [1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 3.0, 0.0, 0.0, 1.0, 0.0];
+        let points = [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.577, 0.577, 0.577], [0.3, 0.9, 0.3]];
+        for bone in [turned, sheared] {
+            let (far, long) = pose_reach(&[bone]);
+            for p in points {
+                let at: [f32; 3] =
+                    std::array::from_fn(|r| bone[r * 4] * p[0] + bone[r * 4 + 1] * p[1] + bone[r * 4 + 2] * p[2] + bone[r * 4 + 3]);
+                let reach = at.iter().map(|v| v * v).sum::<f32>().sqrt();
+                let size = p.iter().map(|v| v * v).sum::<f32>().sqrt();
+                assert!(reach <= far + long * size + 1e-4, "{reach} > {far} + {long} * {size}");
+            }
+        }
+        assert!((stretch(&turned) - 1.5).abs() < 0.01);
+
+        let crowd = Crowd::around([([0.0; 3], 1.0), ([10.0, 0.0, 0.0], 2.0)].into_iter());
+        assert_eq!(crowd.centre, [5.5, 0.0, 0.0]);
+        assert!(crowd.radius >= 6.5 && crowd.top == 2.0);
     }
 
     #[test]

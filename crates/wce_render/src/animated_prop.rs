@@ -56,7 +56,7 @@ impl AnimatedProp {
             offset: SKINNED_NO_OFFSET,
         };
         SkinnedInstance {
-            parts: vec![part],
+            parts: Arc::new(vec![part]),
             palette,
             bones,
             casts_shadow,

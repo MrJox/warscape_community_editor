@@ -24,6 +24,7 @@ wce_tile_editor = { path = "../wce_tile_editor" }
 wce_ui_model = { path = "../wce_ui_model" }
 # ffmpeg fetched for the video export (BtbN's builds).
 wce_updater = { path = "../wce_updater" }
+rayon = "1"
 rpfm_lib.workspace = true
 serde = { version = "1", features = ["derive"] }
 wce_vfs = { path = "../wce_vfs" }

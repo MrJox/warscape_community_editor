@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use rayon::prelude::*;
-use wce_foundation::math::{Float3, Float4x4, dot, length};
+use wce_foundation::math::{Float3, Float4x4, cross, dot, length};
 use wce_foundation::wce_prof;
 use wce_scene::camera::Camera;
 use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, EntityId, FactionColours};
@@ -70,6 +70,77 @@ impl Frustum {
     /// If a sphere is completely outside.
     pub fn outside(&self, c: &[f32], r: f32) -> bool {
         self.p.iter().any(|pl| pl.n[0] * c[0] + pl.n[1] * c[1] + pl.n[2] * c[2] + pl.d < -r)
+    }
+}
+
+/// Where a caster stands for its shadow to fall on what one shadow cascade shows: the slice of the view the cascade serves, drawn out
+/// towards the sun without end. The cascade's light box holds far more, and what stands there casts on nothing that reads the cascade
+/// (the shaders choose a pixel's cascade by its view depth).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ShadowReach {
+    planes: Vec<Plane>,
+
+    /// The slice's faces a shadow comes in by: one that ends before them casts nothing there.
+    entries: Vec<Plane>,
+    light: Float3,
+
+    /// The height nothing is seen under (`above`): the shadows end there.
+    floor: Option<f32>,
+}
+
+impl ShadowReach {
+    /// `corners`: the slice's, relative to `eye` (bit 0 right, bit 1 up, bit 2 the far end); `light`: the direction the light travels.
+    pub fn new(corners: &[Float3; 8], light: Float3, eye: Float3) -> Self {
+        // Each face's corners; the faces either side of an edge.
+        const FACES: [[usize; 4]; 6] = [[0, 2, 4, 6], [1, 3, 5, 7], [0, 1, 4, 5], [2, 3, 6, 7], [0, 1, 2, 3], [4, 5, 6, 7]];
+        let middle = corners.iter().fold(Float3::default(), |a, &p| a + p) * 0.125;
+        let plane = |at: Float3, n: Float3| {
+            let long = length(n);
+            (long > 1e-12).then(|| {
+                let n = n * (if dot(n, middle - at) < 0.0 { -1.0 } else { 1.0 } / long);
+                Plane { n: [n.x, n.y, n.z], d: -dot(n, at + eye) }
+            })
+        };
+        // The face's diagonals: the widest its corners give.
+        let faces = FACES.map(|f| {
+            let [a, b, c, d] = f.map(|k| corners[k]);
+            plane((a + b + c + d) * 0.25, cross(d - a, c - b))
+        });
+        // Going towards the sun from inside never crosses these.
+        let kept = faces.map(|p| p.is_some_and(|p| p.n[0] * light.x + p.n[1] * light.y + p.n[2] * light.z <= 0.0));
+
+        let mut planes: Vec<Plane> = faces.iter().zip(kept).filter_map(|(p, k)| p.filter(|_| k)).collect();
+        for a in 0..8_usize {
+            for bit in [1, 2, 4] {
+                let b = a | bit;
+                let mut sides = (0..6).filter(|&f| FACES[f].contains(&a) && FACES[f].contains(&b));
+                if b != a
+                    && let (Some(f), Some(g)) = (sides.next(), sides.next())
+                    && kept[f] != kept[g]
+                {
+                    planes.extend(plane(corners[a], cross(corners[b] - corners[a], light)));
+                }
+            }
+        }
+
+        let entries = faces.iter().zip(kept).filter_map(|(p, k)| p.filter(|_| !k)).collect();
+        Self { planes, entries, light, floor: None }
+    }
+
+    /// With nothing to see under a height.
+    pub fn above(self, floor: Option<f32>) -> Self {
+        Self { floor, ..self }
+    }
+
+    /// If the shadow of everything in a sphere, none of it higher than `top`, is completely outside.
+    pub fn outside(&self, c: &[f32; 3], r: f32, top: f32) -> bool {
+        let before = |planes: &[Plane], c: &[f32; 3]| planes.iter().any(|pl| pl.n[0] * c[0] + pl.n[1] * c[1] + pl.n[2] * c[2] + pl.d < -r);
+        before(&self.planes, c)
+            || self.floor.filter(|_| self.light.y < -0.01).is_some_and(|floor| {
+                let l = self.light;
+                let way = ((top - floor) / -l.y).max(0.0);
+                before(&self.entries, &[c[0] + l.x * way, c[1] + l.y * way, c[2] + l.z * way])
+            })
     }
 }
 
@@ -142,7 +213,7 @@ fn colour_bits(c: &FactionColours) -> ([u32; 12], bool) {
 }
 
 /// One view's request.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub frustum: Frustum,
     pub eye: Float3,
@@ -376,8 +447,9 @@ pub struct DrawSet {
     params: Vec<f32>,
     entity: Vec<EntityId>,
 
-    /// The dead items' slots.
+    /// The dead items' slots, and their parameters'.
     free: Vec<u32>,
+    free_params: Vec<u32>,
 
     // Models and batches.
     models: Vec<ModelEntry>,
@@ -438,6 +510,10 @@ impl DrawSet {
     pub fn kill(&mut self, item: u32) {
         let i = item as usize;
         if i < self.flags.len() && self.flags[i] & DEAD == 0 {
+            if self.flags[i] & PARAMS != 0 {
+                self.free_params.push(self.params_index[i]);
+            }
+
             self.flags[i] = DEAD;
             self.entity[i] = 0;
             self.free.push(item);
@@ -565,8 +641,13 @@ impl DrawSet {
         let params_index = match params.filter(|p| **p != DEFAULT_INSTANCE_PARAMS) {
             Some(p) => {
                 f |= PARAMS;
-                self.params.extend_from_slice(p);
-                (self.params.len() / 16 - 1) as u32
+                if let Some(k) = self.free_params.pop() {
+                    self.params[k as usize * 16..][..16].copy_from_slice(p);
+                    k
+                } else {
+                    self.params.extend_from_slice(p);
+                    (self.params.len() / 16 - 1) as u32
+                }
             }
 
             None => 0,
@@ -634,6 +715,7 @@ impl DrawSet {
 
         self.params = params;
         self.free.clear();
+        self.free_params.clear();
         remap
     }
 
@@ -843,12 +925,14 @@ impl DrawSet {
     fn group(chunk_pairs: &[Vec<u64>], nb: usize, out: &mut Visible, near: bool) {
         let mine = |p: &&u64| (**p >> 63 == 1) == near;
         let batch = |p: u64| ((p >> 32) & 0x7fff_ffff) as usize;
-        out.count = vec![0; nb];
+        out.count.clear();
+        out.count.resize(nb, 0);
         for p in chunk_pairs.iter().flatten().filter(mine) {
             out.count[batch(*p)] += 1;
         }
 
-        out.start = vec![0; nb];
+        out.start.clear();
+        out.start.resize(nb, 0);
         out.active.clear();
         let mut at = 0;
         for b in 0..nb {
@@ -860,8 +944,9 @@ impl DrawSet {
         }
 
         let mut cursor = out.start.clone();
-        out.order = vec![0; at as usize];
-        out.batch_of = vec![0; at as usize];
+        // Every place is written below: the buffers' old values can stay in them.
+        out.order.resize(at as usize, 0);
+        out.batch_of.resize(at as usize, 0);
         for p in chunk_pairs.iter().flatten().filter(mine) {
             let b = batch(*p);
             let pos = cursor[b] as usize;
@@ -989,6 +1074,40 @@ impl DrawSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_caster_reaches_a_slice_from_the_suns_side_only() {
+        // A view along z from (100, 0, 0), a slice of it from 10 to 20; the light goes down and along x.
+        let corners: [Float3; 8] = std::array::from_fn(|k| {
+            let d = if k & 4 != 0 { 20.0 } else { 10.0 };
+            Float3::new(if k & 1 != 0 { d } else { -d }, if k & 2 != 0 { d } else { -d }, d)
+        });
+        let light = wce_foundation::math::normalize(Float3::new(1.0, -1.0, 0.0));
+        let reach = ShadowReach::new(&corners, light, Float3::new(100.0, 0.0, 0.0));
+        let out = |reach: &ShadowReach, at: [f32; 3], r: f32| reach.outside(&at, r, at[1] + r);
+
+        // Every sphere whose way along the light meets the slice is in, whatever else is.
+        let inside = |p: Float3| p.z >= 10.0 && p.z <= 20.0 && (p.x - 100.0).abs() <= p.z && p.y.abs() <= p.z;
+        for i in 0..4000 {
+            let at = Float3::new((i % 20) as f32 * 10.0, (i / 20 % 20) as f32 * 6.0 - 57.0, (i / 400) as f32 * 3.0);
+            let meets = (0..2000).any(|t| inside(at + light * (t as f32 * 0.1)));
+            assert!(!(meets && out(&reach, [at.x, at.y, at.z], 0.0)), "{at:?}");
+        }
+
+        assert!(!out(&reach, [60.0, 40.0, 15.0], 0.0), "up the light");
+        assert!(out(&reach, [140.0, -40.0, 15.0], 0.0), "down the light");
+        assert!(out(&reach, [60.0, 40.0, 5.0], 0.0) && !out(&reach, [60.0, 40.0, 5.0], 6.0), "before the slice");
+        assert!(out(&reach, [60.0, 40.0, 30.0], 0.0), "past it");
+
+        // Nothing to see under -5: a shadow that comes into the slice lower than that casts on nothing.
+        let above = reach.clone().above(Some(-5.0));
+        for i in 0..4000 {
+            let at = Float3::new((i % 20) as f32 * 10.0, (i / 20 % 20) as f32 * 6.0 - 57.0, (i / 400) as f32 * 3.0);
+            let meets = (0..2000).map(|t| at + light * (t as f32 * 0.1)).any(|p| inside(p) && p.y >= -5.0);
+            assert!(!(meets && out(&above, [at.x, at.y, at.z], 0.0)), "{at:?}");
+        }
+        assert!(!out(&reach, [75.0, 0.0, 15.0], 0.0) && out(&above, [75.0, 0.0, 15.0], 0.0), "under the ground");
+    }
 
     #[test]
     fn rome2_building_lod_distances_come_from_its_table() {
