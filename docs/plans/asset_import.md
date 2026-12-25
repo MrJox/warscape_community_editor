@@ -1,9 +1,10 @@
 # Asset import: CS2, textures and clips without BOB
 
-**Status** (2026-12-25, branch `feature/asset-import`): native converter and buildings first agreed (decisions 1 and 2). Phase 0 done:
+**Status** (2026-12-26, branch `feature/asset-import`): native converter and buildings first agreed (decisions 1 and 2). Phase 0 done:
 BOB runs as a reference and its rules for tangents, vertices and clips are known ([re/bob_assets.md](../re/bob_assets.md)). Phase 1 done:
-`wce_formats::cas2` reads every chunk of the kits' 701 files. Next: phase 2, textures. Harness: `scripts/re/bob_oracle.py` and the
-example `cas2_check` (a gate). Attila first.
+`wce_formats::cas2` reads every chunk of the kits' 701 files. Phase 2 done: `wce_formats::texture_convert` makes every texture of the
+kits with an error no larger than BOB's (248 of 248); not looked at in the game yet. Next: phase 3, the import core. Harness:
+`scripts/re/bob_oracle.py` and the examples `cas2_check` and `texture_check` (gates). Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -44,7 +45,7 @@ differ.
 | Unit part, weapon, shield `.cs2` | RMV2 with bone weights, LODs, attachment points | RMV2 writer exists | medium |
 | Skeleton `.cs2` + `.bone_table` | `.anim`, `.bone_inv_trans_mats` | `.anim` writer exists | small |
 | Clip `.cs2` | `.anim` | `.anim` writer exists | small |
-| `.tga` textures | `.dds`: DXT1/3/5, swizzled normals, gloss + level and mask 1-3 combined | reading only; **no DXT encoder** | medium |
+| `.tga` textures | `.dds`: DXT1/3/5, swizzled normals, gloss + level and mask 1-3 combined | done: `texture_convert`, `dxt_encode` | medium |
 | Siege vehicles, deployables | as buildings, plus wheel, ramp and lever clips and their own tables | known from compiled files; hardly any source samples | medium |
 | Ships | RMV2 with cloth, ropes, lights, bow wave; `models_naval` rows | `models_naval` reader and writer exist | medium |
 | Vegetation, campaign models, a tile's `custom_mesh.cs2` | RMV2, description file | partly read | small to medium |
@@ -184,13 +185,14 @@ comes from the CS2: BOB's `IgnoreMetadata` rule changes nothing in its output.
   GPU: usable from tests, a command line and the editor.
 - **`wce_formats`**: the complete CS2 reader (`cas2.rs`, done). Lights, helpers and instances of a mesh are in no kit file, so their
   layout is unproven: they come through unread in `Cas2File::other`, and the importer has to report them ("collapse the instance in 3ds
-  Max"), never drop them. TGA decoding and the DXT encoder also go here.
+  Max"), never drop them. Textures too (`texture_convert.rs`, `dxt_encode.rs`, done): roles and settings by a
+  file's name; what a folder's `rules.bob` changes (format, largest size, target path) is for the import core to pass in.
 - **`wce_editor`**: dialog, panel and drop handling, with one new `Tool` method that says what the tool does with an imported asset.
 - **Building files**: the RMV2, `.cs2.parsed` and row code of `wce_walls` moves down to a shared place rather than being written twice.
 - **Tests**: a gate that runs BOB on a scratch kit over the corpus once, keeps the outputs outside the repository, and compares. A
   person checks one asset per kind in the game.
 - **Licences**: the Blender add-on is GPLv3, as this repository is, and its two committers are MrJox and victimized_pc: its code can be
-  ported if both agree. The DXT encoder needs either a new crate (`texpresso`, MIT, pure Rust, is the candidate) or our own.
+  ported if both agree. The DXT encoder is our own: no new crate.
 
 ## Effort
 
@@ -201,7 +203,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 |---|---|---|---|
 | 0 | BOB as oracle on a scratch kit; tangents, triangle order, `IgnoreMetadata` | **done** | each question answered from a run |
 | 1 | Complete CS2 reader | **done** | all kit files read to the last byte |
-| 2 | Textures | 1 to 1.5 | error no worse than BOB's on the kit's pairs |
+| 2 | Textures | **done** | error no worse than BOB's on the kit's pairs |
 | 3 | Import core: classification, settings, checks, staging, publishing | 1.5 to 2.5 | import, reimport and delete by script |
 | 4 | Buildings | 4 to 6 | the kit's buildings match BOB; one plays in game |
 | 5 | Dialog, Imported assets, drag and drop | 2 to 3 | a dropped building stands in the tile |
@@ -233,5 +235,5 @@ Driving BOB instead of phases 1, 2, 4, 7, 8 and 10 would save roughly half, but 
 | 3 | Copy sources into the project, or leave them where they are? | Copy, and watch the original |
 | 4 | Import without a dialog when all is clear? | Yes, with a toast; a setting for "always ask" |
 | 5 | Team sharing outside `raw_data/art` | Move the repository's root up to `raw_data`, with a migration |
-| 6 | DXT encoder | `texpresso`, if its quality holds in phase 2 |
+| 6 | DXT encoder | Settled: our own, no worse than BOB's on every kit texture |
 | 7 | FBX and glTF | Later: the importer's core takes a neutral scene, so they can be added in front |

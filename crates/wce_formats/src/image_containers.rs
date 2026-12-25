@@ -4,6 +4,8 @@
 //! payload keep the header consistent. TEd and BOB write two fixed layouts that can be generated from the size alone: the R32F
 //! DDS of single-channel float textures, and the 242-byte TIFF header of blend maps.
 
+use crate::dds_decode::Rgba8Image;
+
 /// Errors of reading an image container.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -171,12 +173,12 @@ impl TgaFile {
     ///
     /// # Errors
     ///
-    /// Fails for a truncated file, or an image type other than colour-mapped, true colour, grey or RLE true colour.
+    /// Fails for a truncated file, or an image type other than colour-mapped, true colour or grey, each plain or RLE.
     pub fn parse(b: &[u8]) -> Result<Self, ImageError> {
         let Some(header) = b.get(..18) else { return fail("truncated TGA") };
         let mut t = Self { header: [0; 18], rest: b[18..].to_vec() };
         t.header.copy_from_slice(header);
-        if ![1, 2, 3, 10].contains(&t.header[2]) {
+        if ![1, 2, 3, 9, 10, 11].contains(&t.header[2]) {
             return fail("unsupported TGA type");
         }
 
@@ -185,6 +187,92 @@ impl TgaFile {
 
     pub fn write(&self) -> Vec<u8> {
         [&self.header[..], &self.rest].concat()
+    }
+
+    /// The pixels, rows top to bottom. A grey image has the grey in its three colours; one without alpha is opaque.
+    ///
+    /// # Errors
+    ///
+    /// Fails for a file shorter than its image, or a number of bits a pixel that its type can't have.
+    pub fn decode(&self) -> Result<Rgba8Image, ImageError> {
+        const SHORT: &str = "the TGA is shorter than its header says";
+        let h = &self.header;
+        let (w, height) = (usize::from(self.width()), usize::from(self.height()));
+        let (mapped, grey) = (h[2] & 3 == 1, h[2] & 3 == 3);
+        let size = match self.bits_per_pixel() {
+            8 if mapped || grey => 1,
+            15 | 16 if !mapped && !grey => 2,
+            24 if !mapped && !grey => 3,
+            32 if !mapped && !grey => 4,
+            n => return Err(ImageError(format!("a TGA of {n} bits a pixel is not supported"))),
+        };
+
+        // Blue, green, red and perhaps alpha, or 5 bits each.
+        let colour = |b: &[u8]| -> [u8; 4] {
+            match *b {
+                [v] => [v, v, v, 255],
+                [lo, hi] => {
+                    let v = u16::from_le_bytes([lo, hi]);
+                    let five = |shift: u32| {
+                        let c = (v >> shift & 31) as u8;
+                        c << 3 | c >> 2
+                    };
+                    [five(10), five(5), five(0), 255]
+                }
+                [b, g, r] => [r, g, b, 255],
+                [b, g, r, a] => [r, g, b, a],
+                _ => [0; 4],
+            }
+        };
+
+        // The colour map, after the id: its first index, its length and the bits of an entry.
+        let first = usize::from(u16::from_le_bytes([h[3], h[4]]));
+        let entry = usize::from(h[7]).div_ceil(8);
+        let map_bytes = if h[1] == 0 { 0 } else { usize::from(u16::from_le_bytes([h[5], h[6]])) * entry };
+        let Some(map) = self.rest.get(usize::from(h[0])..usize::from(h[0]) + map_bytes) else { return fail(SHORT) };
+        if mapped && !(2..=4).contains(&entry) {
+            return fail("a TGA with an unsupported colour map");
+        }
+
+        let mut data = &self.rest[usize::from(h[0]) + map_bytes..];
+        let total = w * height * size;
+        let plain;
+        if h[2] & 8 != 0 {
+            // Runs: a count, then one pixel to repeat or that many pixels.
+            let mut out = Vec::new();
+            while out.len() < total {
+                let Some((&head, rest)) = data.split_first() else { return fail(SHORT) };
+                let (count, repeat) = (usize::from(head & 127) + 1, head & 128 != 0);
+                let Some(run) = rest.get(..if repeat { size } else { count * size }) else { return fail(SHORT) };
+                (0..if repeat { count } else { 1 }).for_each(|_| out.extend_from_slice(run));
+                data = &rest[run.len()..];
+            }
+
+            plain = out;
+            data = &plain;
+        }
+
+        let Some(data) = data.get(..total) else { return fail(SHORT) };
+        let mut out = Rgba8Image { w: w as u32, h: height as u32, px: vec![0; w * height * 4] };
+        for (i, p) in data.chunks_exact(size).enumerate() {
+            let c = if mapped {
+                let at = usize::from(p[0]).checked_sub(first).map(|i| i * entry);
+                match at.and_then(|at| map.get(at..at + entry)) {
+                    Some(c) => colour(c),
+                    None => return fail("a TGA pixel outside its colour map"),
+                }
+            } else {
+                colour(p)
+            };
+
+            // Bit 5: the first row is the top one; bit 4: a row's first pixel is the right one.
+            let (x, y) = (i % w, i / w);
+            let (x, y) = (if h[17] & 16 != 0 { w - 1 - x } else { x }, if h[17] & 32 != 0 { y } else { height - 1 - y });
+            let to = (y * w + x) * 4;
+            out.px[to..to + 4].copy_from_slice(&c);
+        }
+
+        Ok(out)
     }
 }
 

@@ -288,6 +288,10 @@ fn tiff() -> Vec<u8> {
 
 fn check_containers(b: &[u8]) {
     if let Ok(t) = TgaFile::parse(b) {
+        if let Ok(i) = t.decode() {
+            assert_eq!(i.px.len(), i.w as usize * i.h as usize * 4);
+        }
+
         assert_eq!(t.write(), b);
     }
 
@@ -320,7 +324,7 @@ fn image_container_hostile_fields_are_errors() {
         assert!(TgaFile::parse(&tga[..n]).is_err(), "a TGA cut to {n} bytes");
     }
 
-    for kind in [0, 9, 11, 255] {
+    for kind in [0, 8, 12, 255] {
         let mut b = tga.clone();
         b[2] = kind;
         assert!(TgaFile::parse(&b).is_err(), "TGA type {kind}");

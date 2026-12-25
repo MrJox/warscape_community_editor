@@ -61,5 +61,49 @@ frames of each clip file for all bones: 17,571 rotations within 0.002 degrees, 6
 Compressed with `nvtt.dll` (NVIDIA Texture Tools); two runs give the same bytes. 40 TGA files made 34 DDS in 220 s, two BOBs at once.
 The formats come from the kit's own `raw_data/rules.bob`, by the end of the file's name:
 
-- `_diffuse`, `_ao`: DXT1 (with one-bit alpha when needed); `_specular`: DXT1; `_normal`: DXT5 with the channels moved (DXT5n).
-- `_gloss` and `_level` together make one `_gloss_map`, DXT1. Its mip chain is one level short; the others go down to 1 x 1.
+| Name ends in | Format | Channels | Smaller sizes average |
+|---|---|---|---|
+| `_diffuse`, `_ao` | DXT1, holes where alpha < 128 | as they are | colours to the power 1/2.2 |
+| `_specular` | DXT1 | as they are | 1/2.2 |
+| `_normal`, `_packed_normal` | DXT5 | x in alpha, y in green, red 255, blue 0 | normals, made length 1 again at every size |
+| `_gloss` + `_level` = `_gloss_map` | DXT1 | gloss's red in red, level's green in green, blue 0 | 2.2 |
+| `_mask1` to `_mask3` = `_mask` | DXT5 | the red of each in red, green, blue; alpha 1 (of 255) | 2.2 |
+| `_parallax` | DXT5 | red in alpha, green, alpha in blue, red 255 | 2.2, alpha as it is |
+| dirt, decal, weight and colour masks | DXT5 | as they are | 2.2, alpha as it is |
+| `_density` | DXT1 if alpha is 255 everywhere, else DXT3 | as they are | 2.2 |
+| `_diffuse_ab` | DXT5 | colour times alpha^(1/2.2) | 2.2 |
+| `_diffuse_alpha_data` | DXT5 | as they are | 2.2 |
+| anything else | DXT1 | alpha ignored | 2.2 |
+
+- **Smaller sizes** are means of 2 x 2 pixels, each colour raised to the power in the table before the mean and taken back after it.
+  `NeedGammaCorrection` with NVIDIA's compressor uses 1/2.2, so those come out darker than a plain mean; without it, 2.2. With
+  `Compressor = ati` it is 2.2 with the setting and a plain mean without.
+- **ATI's compressor** (gloss maps, `_ab`, `_alpha_data`) leaves out the last size, 1 x 1.
+- **`UseHighQualityOneBitAlphaFiltering`** keeps the share of opaque pixels the same in every size.
+- **Header**: flags 0xA1007, caps 0x401008, the first size's bytes as pitch; normals also have pixel format bit 31. Two reserved words
+  name NVIDIA's tools.
+- **Refused**: a side that isn't a multiple of 4; gloss and level of different sizes; gloss without level.
+- **Grey `.tga` files**: BOB uses the grey as alpha too, so a grey `_diffuse` or `_ao` gets holes where it is dark. The importer doesn't
+  copy this: its grey images are opaque.
+- `_smoothness` + `_metalness` and `_billboard_normal` + `_billboard_displacement` are also combined, for other games; not imported.
+- Folder rules in the kit change the format of some `_diffuse` (DXT5 for projected decals, `dxt1_or_dxt5` for decals, blended for unit
+  patterns) and the largest size (helmets).
+
+**How textures compare** (`texture_check`, root mean square error from the uncompressed pixels, all sizes; 155 textures BOB made in a
+scratch kit and 93 it had left in the campaign kit). The importer's is no larger than BOB's on any of the 248, neither in the largest
+size, which is compared with the source itself, nor over all sizes, which are compared with the averages above.
+
+| Textures | Colour | Specular | Normal | Gloss | Mask |
+|---|---|---|---|---|---|
+| Naval, BOB / ours | 6.92 / 3.12 | 2.31 / 1.71 | 1.64 / 1.31 | 1.61 / 1.57 | 3.29 / 2.18 |
+| Buildings | 4.56 / 3.11 | 1.78 / 1.28 | 2.00 / 1.79 | 2.50 / 2.48 | |
+| Units | 3.43 / 3.00 | 2.98 / 2.34 | 1.82 / 1.57 | 1.46 / 1.41 | 2.39 / 1.71 |
+| Campaign | 5.87 / 3.11 | 3.03 / 2.26 | 4.36 / 2.55 | 2.09 / 2.03 | |
+
+The campaign's figures for BOB include three textures whose source doesn't match its output (`byzantine_normal`,
+`slot_market_underlay_normal`, `mor_lava_rock_diffuse`), probably changed after BOB ran.
+
+**Colours between a block's end points** differ by device: Microsoft's software device rounds down, as `dds_decode` does; an RTX 4070 Ti
+and an AMD Radeon each round in their own way, mostly within 1, but NVIDIA's green is off by up to 5 when the ends are far apart. The
+errors above round down. As the NVIDIA card has them the importer's are still smaller for every kind of texture, but on 10 single
+textures (6 gloss maps and nearly flat ones) BOB's is, by 0.24 at most.

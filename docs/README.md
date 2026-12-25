@@ -42,7 +42,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_foundation` — math, simulation clock, log, machine settings, jobs, profiler, game ids; no wce deps; `src/lib.rs`, `src/math.rs`,
   `src/settings/`, `src/log.rs`, `src/jobs.rs`
 - `wce_formats` — editor's own formats: lossless XmlDoc, PNG/DDS, anims, rigid models, tile entry/index, formats rpfm_lib lacks;
-  `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`
+  textures from TGA (`src/texture_convert.rs`, `src/dxt_encode.rs`); `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`
 - `wce_vfs` — the game's file system: packs in priority order plus loose overlay folders, mod packs, Steam detection; `src/lib.rs`,
   `src/files.rs`, `src/mod_pack.rs`
 - `wce_d3d11` — generated D3D11/DXGI/D3DCompiler bindings; Windows native, DXVK-native + vkd3d-utils on Linux; `src/bindings.rs`,
@@ -158,7 +158,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [battle_ai.md](re/battle_ai.md) (18 KB): Battle AI and the map (ATTILA)
 - [battle_maps.md](re/battle_maps.md) (44 KB): Battle maps
 - [bob.md](re/bob.md) (7 KB): BOB headless: Phase 0 spike results
-- [bob_assets.md](re/bob_assets.md) (5 KB): BOB on models, clips and textures: what it does to a CS2
+- [bob_assets.md](re/bob_assets.md) (9 KB): BOB on models, clips and textures: what it does to a CS2
 - [buildings.md](re/buildings.md) (47 KB): Buildings: pieces, animations, attachments and effects
 - [cloth.md](re/cloth.md) (44 KB): Ship sails and ropes: cloth and rope simulation
 - [environment_to_shader.md](re/environment_to_shader.md) (6 KB): Environment XML → shader constants

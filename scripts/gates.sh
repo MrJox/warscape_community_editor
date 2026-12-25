@@ -88,6 +88,12 @@ run format_check      ex wce_formats format_check "$CACHE"
 run variation_check   ex wce_weather variation_check
 run rmv2_check        ex wce_formats rmv2_check "$CACHE"
 run cas2_check        ex wce_formats cas2_check "$BKIT/raw_data"
+
+# The importer's textures against those BOB left in the campaign kit.
+CKIT="$GAME/assembly_kit_campaign_tilemap"
+if [ -d "$CKIT/working_data/rigidmodels/campaign" ]; then
+    run texture_check ex wce_formats texture_check "$CKIT/raw_data/art/campaign" "$CKIT/working_data/rigidmodels/campaign"
+fi
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
 run unit_formats      ex wce_assets unit_formats_check "$GAME"
 run audio_formats     ex wce_audio_format audio_formats_check "$GAME"   # every bank, WEM and event_data.dat written back byte for byte (docs/plans/audio.md)
