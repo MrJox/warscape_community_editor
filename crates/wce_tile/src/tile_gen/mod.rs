@@ -194,6 +194,46 @@ pub trait Stage: Sync {
     ///
     /// It cannot (its settings are wrong for the tile, or there is no room for it).
     fn run(&self, cx: &Context, params: &Params, seed: u64) -> Result<Output, String>;
+
+    /// Its main settings, for the Generate tile panel (the rest stay the profile's).
+    fn knobs(&self) -> &'static [Knob] {
+        &[]
+    }
+}
+
+/// A main setting of a stage, which the Generate tile panel shows: drawn by the seed from the profile's range until set to a value.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Knob {
+    /// Its key in the stage's settings.
+    pub key: &'static str,
+    pub label: &'static str,
+    pub help: &'static str,
+    pub kind: KnobKind,
+}
+
+/// What a knob holds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum KnobKind {
+    /// A number from `min` to `max` (whole numbers when `whole`), in `unit`.
+    Number { min: f64, max: f64, whole: bool, unit: KnobUnit },
+
+    /// One of the biomes the profile's `biomes` weighs (set as that biome alone).
+    Biome,
+}
+
+/// A knob's unit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KnobUnit {
+    /// None (a count, or a plain number).
+    Plain,
+    Metres,
+
+    /// The game's units (heights).
+    Units,
+    Degrees,
+
+    /// A share, 0 to 1 (shown as a percentage).
+    Share,
 }
 
 /// A stage's output in a run, with its id.
@@ -222,6 +262,7 @@ pub fn run(
         return Err(format!("{} heights for a height map of {} x {}", base.len(), grid.w, grid.h));
     }
 
+    let profile = &record.applied(profile);
     let mut cx = Context { grid, profile, heights: base.to_vec(), claims, patches: vec![], known };
     let mut outs = vec![];
     for sc in &profile.stages {
@@ -276,6 +317,31 @@ mod tests {
         let extent = f64::from(cells) * 128.0;
         let w = (cells + 2) * 32 + 1;
         Grid { w, h: w, mpp: (4.0, 4.0), border: 128.0, extent: (extent, extent), unit_scale: 2.0 }
+    }
+
+    #[test]
+    fn a_knob_set_holds_its_stage_and_leaves_the_others() {
+        // Every knob is a setting the shipped profiles' stages have.
+        for p in &profile::PROFILES.shipped().profiles {
+            for sc in &p.stages {
+                for k in stage_named(&sc.kind).unwrap().knobs() {
+                    assert!(sc.params.contains_key(k.key), "{}: {} has no {}", p.name, sc.id(), k.key);
+                }
+            }
+        }
+
+        let g = grid(4);
+        let base = vec![0.0f32; g.pixels()];
+        let rugged = profile::PROFILES.shipped().named("rugged").unwrap();
+        let mut r = Record::new(9, "rugged");
+        let plain = run(rugged, &g, &base, tests::claims_of(&g), &r, &|_| false).unwrap();
+        r.set("forests", "cover", Some(toml::Value::Float(0.3)));
+        let set = run(rugged, &g, &base, tests::claims_of(&g), &r, &|_| false).unwrap();
+        let of = |outs: &[StageOutput], id: &str| outs.iter().find(|o| o.id == id).unwrap().output.clone();
+        assert_eq!(of(&plain, "landform"), of(&set, "landform"));
+        assert_eq!(of(&plain, "cliffs"), of(&set, "cliffs"));
+        assert_ne!(of(&plain, "forests"), of(&set, "forests"));
+        assert!(of(&set, "forests").summary.contains("30 %"), "{}", of(&set, "forests").summary);
     }
 
     #[test]

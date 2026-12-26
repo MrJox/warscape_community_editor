@@ -19,7 +19,8 @@ calls a `TileDocument` method, never edits tile.ted text itself.
 - `actions.rs` — toolbar terrain brushes, snapping, actions outside panels; `gesture.rs` — the mouse edit under way.
 - Panels: `scene_panel.rs` (layer tree), `create_panel.rs` (Create panel + Space quick-add), `minimap_panel.rs`, `prefab_panel.rs`,
   `weather_panel.rs`, `context_panel.rs` (map context), `layers_panel.rs`, `problems_panel.rs`, `changes_ui.rs`, `battle_ui.rs`.
-- Windows: `texture_rules_panel.rs`, `biomes_panel.rs`, `shore_biome_ui.rs`, `veg_sets.rs`, `key_picker.rs`, `falloff_editor.rs`.
+- Windows: `texture_rules_panel.rs`, `biomes_panel.rs`, `generate_panel.rs` (Generate tile), `shore_biome_ui.rs`, `veg_sets.rs`,
+  `key_picker.rs`, `falloff_editor.rs`.
 - Inspector extras: `river_ui.rs`, `sight_ui.rs`, `building_spline_ui.rs`, `links_editor.rs`, `tile_properties.rs`.
 - Viewport chips: `ground_views.rs`, `tech_chip.rs`, `areas_chip.rs`, `placement_modes.rs`, `veg_brush.rs`; tools: `measure_tool.rs`,
   `flip_tool.rs`, `selection_tools.rs`, `eyedropper.rs`, `area_brush.rs`, `image_brush.rs`, `brush_slots.rs`, `camera_views.rs`.

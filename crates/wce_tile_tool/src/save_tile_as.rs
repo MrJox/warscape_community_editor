@@ -49,6 +49,16 @@ impl TileTool {
         Ok(msg)
     }
 
+    /// Saves the open tile as a new variation of its entry (Tile > Save as variation, the Generate tile panel): the next free name,
+    /// and the document goes on as it.
+    pub(crate) fn save_as_variation(&mut self, e: &mut Editor, id: DocumentId) -> Result<String, String> {
+        let kits = self.battle_database_roots(e);
+        let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile")?;
+        let msg = d.save_as_variation(&kits)?;
+        self.status = msg.clone();
+        Ok(msg)
+    }
+
     pub(crate) fn draw_save_tile_as(&mut self, e: &mut Editor) {
         const WIDTH: f32 = 400.0;
         if let Some(ui) = self.save_as.as_mut()

@@ -11,6 +11,7 @@
 use super::noise::Rng;
 use super::profile::Params;
 use super::{Context, Output, Stage};
+use super::{Knob, KnobKind, KnobUnit};
 use crate::texture_rules::{Breakup, Range, Rule};
 
 pub struct Textures;
@@ -27,6 +28,15 @@ const ROCK: &str = "rock|rock_b|mountain|settlement_3|mud|mud_a|mud_b";
 impl Stage for Textures {
     fn kind(&self) -> &'static str {
         "textures"
+    }
+
+    fn knobs(&self) -> &'static [Knob] {
+        &[Knob {
+            key: "rock_slope",
+            label: "Rock from",
+            help: "The slope rock shows from",
+            kind: KnobKind::Number { min: 15.0, max: 60.0, whole: false, unit: KnobUnit::Degrees },
+        }]
     }
 
     fn run(&self, _cx: &Context, params: &Params, seed: u64) -> Result<Output, String> {

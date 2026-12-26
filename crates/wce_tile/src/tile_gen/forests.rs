@@ -13,7 +13,7 @@
 //! Settings: `cover` (the share of the tile wooded, a range), `slopes`, `tops`, `hollows`, `noise` (weights), `patch` (metres),
 //! `around` (metres the ground around a place is averaged over for its height against it), `min_area` (square metres), `clearance`
 //! (metres), `edge_keep` (metres in from the tile's edges over which woods thin out, 48; slopes and hollows count from twice as far
-//! in), `min_clearing` (square metres, 300), `glades` (0 to 1, 0.4), `glade_size` (metres, 45), `biomes` (weights by name), `edge`
+//! in), `min_clearing` (square metres, 300), `glades` (0 to 1, 0.4), `glade_size` (metres, 45), `biomes` (weights by name, or one name), `edge`
 //! (metres), `edge_density` (0 to 1).
 
 use std::collections::{BTreeMap, HashSet};
@@ -22,12 +22,25 @@ use super::claims::Claim;
 use super::noise::{Rng, fbm};
 use super::profile::Params;
 use super::{Context, Output, Stage, WoodArea};
+use super::{Knob, KnobKind, KnobUnit};
 
 pub struct Forests;
 
 impl Stage for Forests {
     fn kind(&self) -> &'static str {
         "forests"
+    }
+
+    fn knobs(&self) -> &'static [Knob] {
+        &[
+            Knob {
+                key: "cover",
+                label: "Cover",
+                help: "How much of the tile is wooded",
+                kind: KnobKind::Number { min: 0.0, max: 0.6, whole: false, unit: KnobUnit::Share },
+            },
+            Knob { key: "biomes", label: "Wood", help: "The biome of the tile's woods", kind: KnobKind::Biome },
+        ]
     }
 
     fn run(&self, cx: &Context, params: &Params, seed: u64) -> Result<Output, String> {

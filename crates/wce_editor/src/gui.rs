@@ -1432,6 +1432,7 @@ pub const CHILD_AUTO_RESIZE: i32 =
 pub const SELECTABLE_LINE: i32 =
     sys::ImGuiSelectableFlags_SpanAllColumns | sys::ImGuiSelectableFlags_AllowDoubleClick | sys::ImGuiSelectableFlags_AllowOverlap;
 pub const COL_CHILD_BG: i32 = sys::ImGuiCol_ChildBg;
+pub const COL_SLIDER_GRAB: i32 = sys::ImGuiCol_SliderGrab;
 pub const CHILD_AUTO_RESIZE_Y: i32 = sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;
 pub const KEY_UP_ARROW: i32 = sys::ImGuiKey_UpArrow;
 pub const KEY_LEFT_ARROW: i32 = sys::ImGuiKey_LeftArrow;

@@ -20,6 +20,7 @@ use super::erosion::{Hydraulic, hydraulic, thermal};
 use super::noise::{Rng, fbm, fbm_octaves, ridged};
 use super::profile::Params;
 use super::{Context, Output, Stage, span_on_tile};
+use super::{Knob, KnobKind, KnobUnit};
 
 pub struct Landform;
 
@@ -32,6 +33,29 @@ const OCTAVES: u32 = 6;
 impl Stage for Landform {
     fn kind(&self) -> &'static str {
         "landform"
+    }
+
+    fn knobs(&self) -> &'static [Knob] {
+        &[
+            Knob {
+                key: "scale",
+                label: "Hill size",
+                help: "How far apart the hills and valleys are",
+                kind: KnobKind::Number { min: 100.0, max: 600.0, whole: false, unit: KnobUnit::Metres },
+            },
+            Knob {
+                key: "ridges",
+                label: "Ridges",
+                help: "How much of the ground runs in sharp ridges rather than rounded hills",
+                kind: KnobKind::Number { min: 0.0, max: 1.0, whole: false, unit: KnobUnit::Share },
+            },
+            Knob {
+                key: "droplets",
+                label: "Erosion",
+                help: "How much water erosion carves gullies and valleys (droplets a cell)",
+                kind: KnobKind::Number { min: 0.0, max: 3.0, whole: false, unit: KnobUnit::Plain },
+            },
+        ]
     }
 
     fn run(&self, cx: &Context, params: &Params, seed: u64) -> Result<Output, String> {

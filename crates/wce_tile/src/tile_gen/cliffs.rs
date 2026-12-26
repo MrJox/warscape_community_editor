@@ -32,6 +32,7 @@ use super::cliff_sets::{CliffSet, FacePiece};
 use super::noise::{Rng, fbm};
 use super::profile::Params;
 use super::{Context, GenBuilding, Output, Stage};
+use super::{Knob, KnobKind, KnobUnit};
 
 pub struct Cliffs;
 
@@ -155,6 +156,29 @@ impl Shape {
 impl Stage for Cliffs {
     fn kind(&self) -> &'static str {
         "cliffs"
+    }
+
+    fn knobs(&self) -> &'static [Knob] {
+        &[
+            Knob {
+                key: "runs",
+                label: "Cliffs",
+                help: "How many cliffs (fewer when there is no room)",
+                kind: KnobKind::Number { min: 0.0, max: 5.0, whole: true, unit: KnobUnit::Plain },
+            },
+            Knob {
+                key: "length",
+                label: "Length",
+                help: "How long each cliff is",
+                kind: KnobKind::Number { min: 40.0, max: 250.0, whole: false, unit: KnobUnit::Metres },
+            },
+            Knob {
+                key: "drop",
+                label: "Height",
+                help: "How high a cliff's step is (at most 4 rows of the cliff set's pieces)",
+                kind: KnobKind::Number { min: 8.0, max: 36.0, whole: false, unit: KnobUnit::Units },
+            },
+        ]
     }
 
     fn run(&self, cx: &Context, params: &Params, seed: u64) -> Result<Output, String> {
