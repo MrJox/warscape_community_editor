@@ -159,6 +159,7 @@ impl TileDocument {
                 s.layers.retain(|l| !l.owner.starts_with(OWNER));
             }
         });
+        self.lay_unpaint("Remove generated tile", None);
         self.replace_generated_rules(vec![]);
         self.set_tile_gen_record(None);
         let n = self.history().position() - before;
@@ -193,7 +194,99 @@ impl TileDocument {
     }
 
     fn has_tile_gen_layers(&self) -> bool {
-        self.project().layers.as_ref().and_then(|l| l.height.as_ref()).is_some_and(|s| s.layers.iter().any(|l| l.owner.starts_with(OWNER)))
+        let ours = |owners: Option<Vec<&str>>| owners.is_some_and(|o| o.iter().any(|o| o.starts_with(OWNER)));
+        let l = self.project().layers.as_ref();
+        ours(l.and_then(|l| l.height.as_ref()).map(|s| s.layers.iter().map(|l| l.owner.as_str()).collect()))
+            || ours(l.and_then(|l| l.blend.as_ref()).map(|s| s.layers.iter().map(|l| l.owner.as_str()).collect()))
+            || ours(l.and_then(|l| l.ground.as_ref()).map(|s| s.layers.iter().map(|l| l.owner.as_str()).collect()))
+    }
+
+    /// Takes the kit's painted road off the tile's ground as a stage asks (`unpaint`: its id and what to take off; None: nothing),
+    /// in place of what the generator took off before: a blend layer and a ground type layer owned by the stage, under everything
+    /// else (an undo entry each when they change). A tile whose blend map does not load is left as it is.
+    fn lay_unpaint(&mut self, name: &str, unpaint: Option<(&str, &tile_gen::roads::Unpaint)>) {
+        use wce_tile::ground_types::NO_GROUND_TYPE;
+        let had = |t: &Tile| {
+            let l = t.project.layers.as_ref();
+            (
+                l.and_then(|l| l.blend.as_ref()).is_some_and(|s| s.layers.iter().any(|l| l.owner.starts_with(OWNER))),
+                l.and_then(|l| l.ground.as_ref()).is_some_and(|s| s.layers.iter().any(|l| l.owner.starts_with(OWNER))),
+            )
+        };
+        let (had_blend, had_ground) = had(self.tile());
+        if unpaint.is_none() && !had_blend && !had_ground {
+            return;
+        }
+
+        let t = self.tile_mut();
+        t.sync_terrain_layers();
+        let p = &mut t.project;
+        let (ex, ez, border) = (p.extent_x(), p.extent_z(), p.border_m());
+        let painted = unpaint.is_some() && p.load_blend().is_ok();
+        let typed = unpaint.is_some() && p.load_ground().is_ok();
+        let layers = p.layers.get_or_insert_with(TerrainLayers::default);
+        let (blend_id, ground_id) = (layers.new_id(), layers.new_id());
+
+        // The blend: the paint's pixels, from the tile's blend without the generator's layers.
+        let mut changed = vec![];
+        if let (true, Some((_, u)), Some(f)) = (painted, unpaint, p.blend.as_mut()) {
+            let s = layers.blend.get_or_insert_with(|| Stack::new(f));
+            let (w, h) = s.size();
+            let base = s.composite(&|l| !l.owner.starts_with(OWNER) && !l.owner.starts_with("road:"));
+            let mpp = ((ex + 2.0 * border) / f64::from(w)).max((ez + 2.0 * border) / f64::from(h));
+            changed = tile_gen::roads::unpaint(&base, w, h, mpp, u);
+        }
+
+        // The ground types: the road's, cleared.
+        let mut cleared = vec![];
+        if let (true, Some(f)) = (typed, p.ground.as_mut()) {
+            let s = layers.ground.get_or_insert_with(|| Stack::new(f));
+            let (w, h) = s.size();
+            let base = s.composite(&|l| !l.owner.starts_with(OWNER) && !l.owner.starts_with("road:"));
+            let road = wce_tile::ground_types::GROUND_TYPES.iter().find(|(n, _)| *n == "road").map(|(_, c)| *c);
+            if let Some(road) = road {
+                cleared = (0..w * h).filter(|&i| base[i as usize * 4..i as usize * 4 + 3] == road).map(|i| (i % w, i / w)).collect();
+            }
+        }
+
+        let owner = unpaint.map(|(id, _)| format!("{OWNER}{id}")).unwrap_or_default();
+        if had_blend || !changed.is_empty() {
+            self.change_stack(name, LayerType::Blend, |p| {
+                let Some(s) = p.layers.as_mut().and_then(|l| l.blend.as_mut()) else { return };
+                s.layers.retain(|l| !l.owner.starts_with(OWNER));
+                if !changed.is_empty() {
+                    let id = s.add(blend_id, "Generated: kit road taken off", &owner);
+                    // Right over the base: under the texture rules and everything else.
+                    if let Some(i) = s.index_of(id) {
+                        let l = s.layers.remove(i);
+                        s.layers.insert(0, l);
+                    }
+
+                    for (x, y, px) in &changed {
+                        s.put(id, *x, *y, px);
+                    }
+                }
+            });
+        }
+
+        if had_ground || !cleared.is_empty() {
+            self.change_stack(name, LayerType::Ground, |p| {
+                let Some(s) = p.layers.as_mut().and_then(|l| l.ground.as_mut()) else { return };
+                s.layers.retain(|l| !l.owner.starts_with(OWNER));
+                if !cleared.is_empty() {
+                    let id = s.add(ground_id, "Generated: kit road taken off", &owner);
+                    if let Some(i) = s.index_of(id) {
+                        let l = s.layers.remove(i);
+                        s.layers.insert(0, l);
+                    }
+
+                    let none = [NO_GROUND_TYPE[0], NO_GROUND_TYPE[1], NO_GROUND_TYPE[2], 255];
+                    for (x, y) in &cleared {
+                        s.put(id, *x, *y, &none);
+                    }
+                }
+            });
+        }
     }
 
     fn set_tile_gen_record(&mut self, record: Option<Record>) {
@@ -228,12 +321,20 @@ impl TileDocument {
             unit_scale: p.unit_scale,
         };
 
-        // The tile's heights as they would be without the generator: its layers and those of the patches it made left out.
+        // The tile's heights as they would be without the generator: its layers and those of the patches and roads it made left out.
         let generated = generated_elements(t);
+        let doc = t.tscene().doc();
         let patch_ids = generated
             .iter()
-            .filter_map(|&e| t.tscene().doc().get(e, wce_tile::new_instances::HEIGHT_PATCH_ID))
+            .filter_map(|&e| doc.get(e, wce_tile::new_instances::HEIGHT_PATCH_ID))
             .map(|id| format!("{}{id}#", wce_tile::height_patch::OWNER))
+            .chain(
+                generated
+                    .iter()
+                    .filter(|&&e| t.tscene().type_of(e) == wce_tile::new_instances::ROAD_SPLINE)
+                    .filter_map(|&e| doc.get(e, "road_id"))
+                    .flat_map(|id| [format!("road:{id}#"), format!("road:{id}@")]),
+            )
             .collect::<Vec<_>>();
         let ours = |owner: &str| owner.starts_with(OWNER) || patch_ids.iter().any(|o| owner.starts_with(o.as_str()));
         let p = &t.project;
@@ -314,6 +415,10 @@ impl TileDocument {
         });
         // The ground moved under the elements: the index's snapped places are rebuilt rather than patched as elements come.
         self.tile_mut().idx.valid = false;
+
+        // The kit's painted road, taken off where a stage lays a road in its place.
+        let unpaint = outputs.iter().find_map(|o| o.output.unpaint.as_ref().map(|u| (o.id.as_str(), u)));
+        self.lay_unpaint(name, unpaint);
 
         // The stages' elements, in the scene's Generated layer, each marked with its stage.
         let mut made_elements = 0;
@@ -408,6 +513,35 @@ impl TileDocument {
             }
         }
 
+        // The roads: procedural roads on the ground, their road made as any road's is.
+        if outputs.iter().any(|o| !o.output.roads.is_empty()) {
+            let layer = self.generated_layer()?;
+            for o in &outputs {
+                for (k, r) in o.output.roads.iter().enumerate() {
+                    let t = self.tile();
+                    let points = r
+                        .points
+                        .iter()
+                        .map(|q| Float3::new(q[0] as f32, t.terrain_height(q[0] as f32, q[1] as f32), q[1] as f32))
+                        .collect::<Vec<_>>();
+                    let attrs = [
+                        (wce_tile::new_instances::GEN_STAGE, o.id.clone()),
+                        ("name", format!("Road {}", k + 1)),
+                        ("road_type", r.road_type.clone()),
+                        ("road_width", format!("{:.2}", r.width)),
+                        ("road_fences", r.fences.clone()),
+                        ("road_fence_damage", format!("{:.2}", r.fence_damage)),
+                        ("road_seed", r.seed.to_string()),
+                    ]
+                    .into_iter()
+                    .map(|(a, v)| (a.to_owned(), v))
+                    .collect::<BTreeMap<_, _>>();
+                    self.create_with(wce_tile::new_instances::ROAD_SPLINE, layer, &Create::Line(points), "", &attrs)?;
+                    made_elements += 1;
+                }
+            }
+        }
+
         // The texture rules: the tile's own kept, the generator's earlier ones replaced.
         let generated_rules = outputs.iter().flat_map(|o| o.output.rules.iter().cloned()).collect::<Vec<_>>();
         self.replace_generated_rules(generated_rules);
@@ -460,6 +594,24 @@ const ROAD_HALF_M: f64 = 5.0;
 fn tile_claims(t: &Tile, grid: &Grid) -> tile_gen::claims::Claims {
     use tile_gen::claims::{Claim, Claims};
     let mut claims = Claims::new(grid.extent, tile_gen::EDGE_BAND_M);
+    claims.road_links = t.road_link_points().iter().map(|p| [f64::from(p.x), f64::from(p.z)]).collect();
+
+    // A masked tile's cells outside its mask are its neighbours' ground.
+    if let Some(entry) = &t.project.entry {
+        let (cw, ch) = (entry.width() as usize, entry.height() as usize);
+        let cells = entry.mask().bytes().map(|c| c == b'1').collect::<Vec<_>>();
+        if cw > 0 && ch > 0 && cells.len() == cw * ch && cells.contains(&false) {
+            // A cell's row counts from the far edge in z (`Tile::cell_rect`).
+            claims.mask_out(
+                |p| {
+                    let (x, row) = ((p[0] / 128.0).floor() as isize, ch as isize - 1 - (p[1] / 128.0).floor() as isize);
+                    x < 0 || row < 0 || x >= cw as isize || row >= ch as isize || !cells[row as usize * cw + x as usize]
+                },
+                tile_gen::EDGE_BAND_M,
+            );
+        }
+    }
+
     let water = t.water_map();
     claims.mark_where(Claim::Water, |p| {
         water.level(p[0], p[1]).is_some_and(|l| l > f64::from(t.terrain_height(p[0] as f32, p[1] as f32)) + 0.05)

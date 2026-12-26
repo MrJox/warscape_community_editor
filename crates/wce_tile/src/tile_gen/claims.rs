@@ -18,6 +18,9 @@ pub enum Claim {
 
     /// A building's footprint (the tile's own).
     Building = 64,
+
+    /// Not the tile's: a cell of its rectangle outside its entry's mask (the neighbours' ground there).
+    Outside = 128,
 }
 
 /// The raster: `cell` metres a side over the tile (x, z from its corner), each cell its claims.
@@ -27,6 +30,12 @@ pub struct Claims {
     pub nx: usize,
     pub nz: usize,
     cells: Vec<u8>,
+
+    /// How far each cell is from the nearest [`Claim::Outside`] (metres; infinite with none).
+    outside: Vec<f32>,
+
+    /// Where the tile's roads must leave it (x, z on its edges): its road links, in its entry's order.
+    pub road_links: Vec<[f64; 2]>,
 }
 
 /// The raster's cell size (metres).
@@ -37,7 +46,7 @@ impl Claims {
     #[must_use]
     pub fn new(extent: (f64, f64), edge_band: f64) -> Self {
         let (nx, nz) = (((extent.0 / CELL_M).ceil() as usize).max(1), ((extent.1 / CELL_M).ceil() as usize).max(1));
-        let mut c = Self { cell: CELL_M, nx, nz, cells: vec![0; nx * nz] };
+        let mut c = Self { cell: CELL_M, nx, nz, cells: vec![0; nx * nz], outside: vec![f32::INFINITY; nx * nz], road_links: vec![] };
         for j in 0..nz {
             for i in 0..nx {
                 let [x, z] = c.centre(i, j);
@@ -48,6 +57,29 @@ impl Claims {
         }
 
         c
+    }
+
+    /// Claims [`Claim::Outside`] the cells whose middle `outside` takes (a masked tile's cells not in its mask), and [`Claim::Edge`]
+    /// those within `edge_band` of them: the tile's edge runs round its mask.
+    pub fn mask_out(&mut self, outside: impl Fn([f64; 2]) -> bool, edge_band: f64) {
+        self.mark_where(Claim::Outside, outside);
+        self.outside = self.distance_to(&[Claim::Outside]);
+        for (c, &d) in self.cells.iter_mut().zip(&self.outside) {
+            if f64::from(d) < edge_band {
+                *c |= Claim::Edge as u8;
+            }
+        }
+    }
+
+    /// How far a place on a tile of `extent` metres is from its edge: from the rectangle's sides, or from its mask's outline when
+    /// nearer (0 outside it).
+    #[must_use]
+    pub fn edge_distance(&self, x: f64, z: f64, extent: (f64, f64)) -> f64 {
+        let d = x.min(z).min(extent.0 - x).min(extent.1 - z);
+        match self.cell_at(x, z) {
+            Some(c) => d.min(f64::from(self.outside[c])),
+            None => d,
+        }
     }
 
     /// A cell's middle (x, z).
@@ -158,5 +190,17 @@ mod tests {
         assert_eq!(d[0], 0.0);
         assert!((d[3] - 6.0).abs() < 1e-4 && (d[c.nx + 1] - 2.0 * std::f32::consts::SQRT_2).abs() < 1e-4);
         assert!(c.distance_to(&[Claim::Road]).iter().all(|v| v.is_infinite()));
+    }
+
+    #[test]
+    fn a_masked_tile_has_its_edge_round_its_mask() {
+        let mut c = Claims::new((256.0, 256.0), 20.0);
+        assert_eq!(c.edge_distance(128.0, 128.0, (256.0, 256.0)), 128.0);
+        // The right half is the neighbours'.
+        c.mask_out(|p| p[0] > 128.0, 20.0);
+        assert!(c.has(200.0, 128.0, Claim::Outside) && !c.has(100.0, 128.0, Claim::Outside));
+        assert!(c.has(120.0, 128.0, Claim::Edge) && !c.has(100.0, 128.0, Claim::Edge));
+        assert!((c.edge_distance(100.0, 128.0, (256.0, 256.0)) - 28.0).abs() < 2.5);
+        assert_eq!(c.edge_distance(200.0, 128.0, (256.0, 256.0)), 0.0);
     }
 }

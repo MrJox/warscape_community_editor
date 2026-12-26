@@ -1,10 +1,10 @@
 # Tile generator and height patches
 
 (`wce_tile::tile_gen`, `wce_tile::height_patch`, `tile_document/tile_gen.rs`, `tile_document/height_patches.rs`;
-docs/plans/tile_generator.md.) The generator makes alternative variations of the vanilla land tiles from a seed: an eroded landform,
-woods where the ground would grow them and texture rules that follow the ground now, and in later phases cliffs, rivers and roads. It
-works on the open tile, over the tile's own heights, and leaves them alone. What it makes goes in terrain layers it owns, in elements
-the user can edit afterwards, and in texture rules named `Generated: ...`.
+docs/plans/tile_generator.md.) The generator makes alternative variations of the vanilla land and road tiles from a seed: an eroded
+landform, roads from the tile's road links, cliffs, woods where the ground would grow them and texture rules that follow the ground;
+rivers come in a later phase. It works on the open tile, over the tile's own heights and maps, and leaves them alone. What it makes
+goes in terrain layers it owns, in elements the user can edit afterwards, and in texture rules named `Generated: ...`.
 
 ## Height patches
 
@@ -42,11 +42,12 @@ files"); a `tile_gen_<anything>.toml` beside it replaces a profile of the same n
 
 - **`tile_sets`**: name patterns (`*` for any run of letters) matched against the entry's `tile_set`; without an entry, the folder
   above its size folders. A tile gets the first profile that matches, so the narrower patterns come first. The shipped ones are
-  `rugged` (`*rugged*`, `*mountain*`), `rolling` (`*rolling*`, `*hills*`), `plains` (`*plains*`, `*steppe*`, `*farm*`, `*desert*`)
-  and `forest` (`*forest*`, `*wood*`).
+  `roads_mountain` (`roads_mountain`), `roads` (`roads`, `roads_stone`, `roads_eastern`, `roads_nordic`, `roads_sassanid`,
+  `roads_western`; not `roads_ambush`), `rugged` (`*rugged*`, `*mountain*`), `rolling` (`*rolling*`, `*hills*`), `plains`
+  (`*plains*`, `*steppe*`, `*farm*`, `*desert*`) and `forest` (`*forest*`, `*wood*`).
 - **`relief`**: the span of the variation's heights, from and to, in the game's units: the unit of an entry's `scale` and of the
-  height map. The editor shows half of that as metres. The shipped ranges: plains 30 to 50, forest 40 to 70, rolling 50 to 80, rugged
-  70 to 120, all under `middle_men_port_a`'s 134.
+  height map. The editor shows half of that as metres. The shipped ranges: roads 30 to 60, plains 30 to 50, forest 40 to 70, rolling
+  50 to 80, roads_mountain 60 to 100, rugged 70 to 120, all under `middle_men_port_a`'s 134.
 - **`[[profile.stage]]`**: `kind` is a stage's name and the rest are its settings. `id` names it in the record when a profile has
   two stages of one kind.
 
@@ -56,13 +57,16 @@ Each stage reads the tile's grid, its heights so far (the tile's own plus the ea
 each place is for. Before the first stage, the editor claims:
 
 - the 64 m band along the edges, for the neighbours;
+- on a masked tile (its entry's `mask`), the cells outside the mask, which are the neighbours' ground, and the 64 m band round them:
+  the tile's edge runs round its mask, for the landform's fade, the woods' thinning and the roads' routes alike;
 - the tile's water, wherever a river's, a lake's or the sea's surface is over the ground;
 - its roads, procedural or the kit's road splines;
 - its buildings.
 
-A stage also gets its own seed, drawn from the tile's seed, its id and how many times it was rerolled. It returns a height layer to
-add, height patches, biome areas and buildings to make, texture rules, and the places it claimed. The same seed and record always give
-the same tile.
+It also passes the tile's road links (`Tile::road_link_points`): where its roads must leave it. A stage also gets its own seed, drawn
+from the tile's seed, its id and how many times it was rerolled. It returns a height layer to add, height patches, roads, biome areas
+and buildings to make, texture rules, the kit's painted road to take off, and the places it claimed. The same seed and record always
+give the same tile.
 
 - **`landform`**: the ground as one landscape. A field of domain-warped fractal noise mixed with ridged noise (crests and the valleys
   between them) is faded into the tile's own ground over a wide edge band whose width a noise bends, so the land edges still meet the
@@ -108,7 +112,8 @@ the same tile.
   - The shipped sets are `vik` (TDD's: the 11 to 18 m faces of TDD 1.1; TDD 1.2 ships only its bases, piles and rocks, so it isn't
     taken), `vanilla` (`attila_cliff_01..03`, about 4 m) and `vanilla_mud`. The summary names the set, what it needs, and each
     cliff's middle.
-  - Shipped: `rugged` 1 to 3 cliffs (drops 24 to 36 units), `rolling` and `forest` 0 to 1; `plains` none.
+  - Shipped: `rugged` 1 to 3 cliffs (drops 24 to 36 units), `roads_mountain` 0 to 2, `rolling`, `forest` and `roads` 0 to 1;
+    `plains` none.
 - **`forests`**: woods where the ground would grow them, made as biome areas (`VegetationExclusionPolygonInstance` with `wce_biome`) in
   the `Generated` layer, marked with their stage. A forest field over the claims raster weighs steady slopes (`slopes`), the height
   against the ground `around` a place (`tops` for hilltops and crests, `hollows` for valley floors), a warped noise in patches of
@@ -125,6 +130,27 @@ the same tile.
   as bare earth, where the tile set has no rock), and at 0 to 1 strength `scree` under it, `silt` down the gullies where water runs,
   mud in `hollows` and drier grass on `crests`; a strength of 0 leaves the rule out. Generating again replaces them; the woods' floors
   come with their biomes.
+- **`roads`**: procedural roads (`WceRoadSpline`, [roads.md](roads.md)) from the tile's road links, made as any road is (its ground,
+  texture, pieces and fences, off the editor's thread). With two links or more, a road runs between the two farthest apart and each
+  other link branches onto it where the branch first comes onto the road (the editor makes the T junction). Each end leaves its link
+  20 m straight in, square to its edge, so it meets the neighbour's road. With one link, a road runs from it to the highest of the
+  places tried about `dead_end_length` metres in; with none, a dead end like it starts from the middle of an edge, with a chance of
+  `dead_end`. The way is routed over the ground (`road_route`): steep ground costs `grade_weight`, a turn of 45 degrees `turn`
+  metres (20), water and buildings are kept off, and so is a masked tile's outside, whose outline costs as the edges do. Its points
+  are kept 12 m apart, hairpins dropped, then moved sideways by up to `wander` metres where the grade stays within the road's
+  maximum and no turn gets sharper than 50 degrees; the stretches are then cut to 30 m at most, since a road's curve is a uniform
+  Catmull-Rom through its points and loops where its stretches differ much in length. Its corridor (half its width and `clearance`
+  metres) is claimed, so the cliffs and woods keep off it. Settings, each a range or one value:
+  - `type`: weights by road type (`dirt`, `dirt_track`, the road types' table), or one name. `width`: times the type's own width.
+  - `fences`: the chance of fences on both sides; `fence_damage`: the share of them destroyed.
+  - `wander` (metres), `grade_weight`, `turn` (metres), `clearance` (metres, 6).
+  - `dead_end` (0 to 1, 0) and `dead_end_length` (metres, 150 to 300).
+  - `paint`: the blend channels the kit's road tiles paint their road with (8 on the vanilla road sets: the third texture group's
+    first, a thin line over a wider band of the second). The pixels over a fifth of those channels and `paint_reach` metres round
+    them (8) take the ground around them, filled in from outside inwards; the road ground type is cleared all over. Both are
+    terrain layers owned `tile_gen#roads` at the bottom of their stacks, under the texture rules and the new road's own layers.
+  - Shipped: `roads` mostly dirt with a chance of fences, `roads_mountain` mostly tracks that keep to the contours (`grade_weight`
+    10 to 16); `plains` and `forest` a dead-end track 3 times in 10, `rolling` 1 in 4, `rugged` 15 in 100.
 - **`relief`** and **`features`**: the first generator's rolling noise and stamped height patches (domes, ridges, plateaus,
   escarpments, basins as `WceHeightPatch` elements), no longer in the shipped profiles; a profile may still list them. `relief`:
   `scale`, `warp`, `sharpness`, `below`, `edge_fade`, `water_fade`, `share`. `features`: `count`, `radius` (metres for an 8x8 tile,
@@ -136,10 +162,12 @@ the same tile.
 **Tile > Generate tile...** shows the Generate tile panel in the Inspector:
 
 - **Profile** and **Seed**, with a button for a new seed (the settings set are kept). Another profile starts from its own settings.
-- **Relief** (the height the tile spans) and each stage's main settings: landform's hill size, ridges and erosion; the cliffs' count,
-  length and height; the woods' cover and biome; the slope rock shows from. Each shows *From seed* and the profile's range until it is
-  dragged; then it holds that value (the reset button gives it back to the seed). A value set leaves the seed's draws as they were, so
-  the rest of the tile does not change with it. Heights show in the editor's metres (the game's units over 2).
+- **Relief** (the height the tile spans) and each stage's main settings: landform's hill size, ridges and erosion; the roads' type,
+  width, fences and their damage, wander and how much they avoid slopes; the cliffs' count, length and height; the woods' cover and
+  biome; the slope rock shows from. A choice (the woods' biome, the road type) lists the profile's names. Each shows *From seed* and
+  the profile's range until it is dragged; then it holds that value (the reset button gives it back to the seed). A value set leaves
+  the seed's draws as they were, so the rest of the tile does not change with it. Heights show in the editor's metres (the game's units
+  over 2).
 - Each stage's header has a **Reroll** button: a new seed for that stage alone.
 - A change generates the tile again off the editor's thread once the controls have been still for half a second. Results laid one after
   another, with nothing else edited between, are one undo entry; a result made from a tile edited meanwhile is let go.
@@ -155,7 +183,7 @@ elements; nothing is selected after it. The record (seed, profile, rerolls, the 
 saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for Assembly Kit gets the heights through the composed map.
 
 - `tile_gen <seed> [profile]` generates the open tile; with no profile named, it uses the one for its tile set. Generating again
-  replaces the generator's layers and elements (patches, woods, clearings, cliff pieces and rocks); their edits are lost then.
+  replaces the generator's layers and elements (patches, roads, woods, clearings, cliff pieces and rocks); their edits are lost then.
 - `tile_gen reroll <stage>` gives one stage a new seed and makes everything again from the record. The stages not rerolled come out
   the same.
 - `tile_gen seed <seed>` generates it again by another seed, its settings kept; `tile_gen set <stage> <key> <value>` sets a stage's

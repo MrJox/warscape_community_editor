@@ -39,7 +39,7 @@ impl Stage for Forests {
                 help: "How much of the tile is wooded",
                 kind: KnobKind::Number { min: 0.0, max: 0.6, whole: false, unit: KnobUnit::Share },
             },
-            Knob { key: "biomes", label: "Wood", help: "The biome of the tile's woods", kind: KnobKind::Biome },
+            Knob { key: "biomes", label: "Wood", help: "The biome of the tile's woods", kind: KnobKind::Choice },
         ]
     }
 
@@ -103,7 +103,7 @@ impl Stage for Forests {
                 let n = fbm(noise_seed, c[0] + warp, c[1] - warp, patch);
                 let fray = fbm(fray_seed, c[0], c[1], 18.0) * 0.25;
                 // Thinned out towards the tile's edges, so a wood is not cut off by them.
-                let d = c[0].min(c[1]).min(g.extent.0 - c[0]).min(g.extent.1 - c[1]);
+                let d = cl.edge_distance(c[0], c[1], g.extent);
                 let off_edge = if edge_keep > 0.0 { 2.0 * (1.0 - smooth(d / edge_keep)) } else { 0.0 };
                 // The band the landform fades out over: its slopes and its lowness against the middle are the fade's, not the ground's;
                 // counted there, the woods ring the tile.
