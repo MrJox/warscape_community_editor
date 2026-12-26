@@ -1196,6 +1196,7 @@ pub fn shore_layers(keys: &ShoreKeys, s: &ShoreSettings) -> Vec<Layer> {
         blocked_takes: false,
         off_ford_banks: false,
         clear_of: None,
+        slope: None,
     };
     let layer = |name: &str, bucket: &str, kind: Kind, group: Group, keys: &[String], place: Place| Layer {
         name: name.to_owned(),
@@ -1444,6 +1445,7 @@ pub fn coast_layers(keys: &ShoreKeys, name: &str) -> Vec<Layer> {
         blocked_takes: false,
         off_ford_banks: false,
         clear_of: None,
+        slope: None,
     };
     let layer = |name: &str, bucket: &str, kind: Kind, group: Group, keys: &[String], place: Place| Layer {
         name: name.to_owned(),

@@ -20,6 +20,11 @@
 #   between their reaches, below 0 they may meet); `clearance` (metres from the tile's water, roads and buildings, 25); `shapes`
 #   (weights: dome, ridge, plateau, escarpment, basin); `rims` (weights for plateaus', escarpments' and basins' sides: smooth,
 #   steep, terraced; domes and ridges are smooth).
+# - `forests`: woods as biome areas (editable afterwards), most on the features' hills (the area is the hill's outline, so the wood
+#   starts at its foot), a few on open ground, within a cap. `hills` (the chance a hill gets a wood, 0 to 1); `spill` (metres a
+#   hill's wood reaches past its foot, from and to); `free` (how many woods on open ground, from and to); `radius` (an open wood's,
+#   metres on an 8x8 tile, from and to); `cap` (the share of the tile woods may cover at most, 0 to 1); `clearance` (metres an open
+#   wood keeps from the tile's water, roads and buildings, 12); `biomes` (weights by biome name: one is drawn for the tile).
 
 [[profile]]
 name = "rugged"
@@ -45,6 +50,14 @@ roughness = [0.3, 0.6]
 shapes = { dome = 2, ridge = 3, plateau = 2, escarpment = 2 }
 rims = { steep = 3, terraced = 2, smooth = 1 }
 
+[[profile.stage]]
+kind = "forests"
+hills = 0.6
+spill = [0, 8]
+free = [0, 1]
+cap = 0.15
+biomes = { "Pine forest" = 2, "Broadleaf wood" = 1 }
+
 [[profile]]
 name = "rolling"
 description = "Rolling hills"
@@ -67,6 +80,14 @@ height = [12, 30]
 rim_width = [20, 40]
 shapes = { dome = 4, ridge = 3, plateau = 1, escarpment = 1 }
 rims = { smooth = 2, steep = 1, terraced = 1 }
+
+[[profile.stage]]
+kind = "forests"
+hills = 0.6
+spill = [0, 10]
+free = [0, 2]
+cap = 0.15
+biomes = { "Broadleaf wood" = 2, "Pine forest" = 1 }
 
 [[profile]]
 name = "plains"
@@ -91,6 +112,14 @@ rim_width = [25, 45]
 shapes = { dome = 4, ridge = 2, plateau = 1 }
 rims = { smooth = 3, terraced = 1 }
 
+[[profile.stage]]
+kind = "forests"
+hills = 0.4
+spill = [0, 10]
+free = [0, 1]
+cap = 0.08
+biomes = { "Broadleaf wood" = 2, "Pine forest" = 1 }
+
 [[profile]]
 name = "forest"
 description = "Forests: gentle ground"
@@ -113,3 +142,12 @@ height = [8, 20]
 rim_width = [20, 40]
 shapes = { dome = 3, ridge = 2, plateau = 1 }
 rims = { smooth = 2, steep = 1 }
+
+[[profile.stage]]
+kind = "forests"
+hills = 0.9
+spill = [5, 15]
+free = [2, 4]
+radius = [60, 130]
+cap = 0.25
+biomes = { "Broadleaf wood" = 2, "Pine forest" = 1 }

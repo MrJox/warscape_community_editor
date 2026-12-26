@@ -52,6 +52,34 @@ fn span_row(id: &str, label: &str, tip: &str, s: &mut Span, u: f32, lo: f32, hi:
     changed
 }
 
+/// A grid layer's slope condition: its toggle and its bar (degrees, soft ends); off, the layer lays on any slope.
+fn slope_row(slope: &mut Option<Range>) -> bool {
+    let first = Range { lo: None, hi: Some(25.0), fade: 8.0 };
+    let mut on = slope.is_some();
+    let (row, clicked) =
+        styled::toggle_row("slope", "Slope", &mut on, "The ground's slope in degrees it lays on (thinning out at the soft ends)");
+    let mut changed = false;
+    if clicked {
+        *slope = on.then_some(first);
+        changed = true;
+    }
+
+    let bar = styled::Bar { domain: (0.0, 90.0), step: 1.0, unit: "deg", open_ends: true, fade: true };
+    let mut shown = slope.unwrap_or(first);
+    let (dragged, ask) = styled::range_bar("slopebar", &mut shown, &bar, row.width, slope.is_some());
+    if ask || (dragged && slope.is_some()) {
+        *slope = Some(shown);
+        changed = true;
+    }
+
+    if let Some(r) = slope.as_mut() {
+        row.next_line();
+        changed |= crate::texture_rules_panel::range_fields("slope", r, &bar, row.width);
+    }
+
+    changed
+}
+
 /// A layer's sizes as a row: the least and how much more at most, two fields.
 fn size_fields(id: &str, base: &mut f32, spread: &mut f32) -> bool {
     let row = styled::row("Sizes", "Its size: the least and how much more at most");
@@ -335,6 +363,7 @@ impl TileTool {
 
                 changed |=
                     metres_row("spacing", "Spacing", "How far apart its things stand at least", &mut gr.spacing, u, 0.0, 30.0, "%.1f m");
+                changed |= slope_row(&mut gr.slope);
             }
 
             Place::Edge(ed) => {

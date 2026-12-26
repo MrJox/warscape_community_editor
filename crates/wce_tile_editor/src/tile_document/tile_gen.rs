@@ -200,6 +200,9 @@ impl TileDocument {
                 }
             }
         });
+        // The ground moved under the elements: the index's snapped places are rebuilt rather than patched as elements come.
+        self.tile_mut().idx.valid = false;
+
         // The stages' elements, in the scene's Generated layer, each marked with its stage.
         let mut made_elements = 0;
         if outputs.iter().any(|o| !o.output.patches.is_empty()) {
@@ -216,6 +219,41 @@ impl TileDocument {
                     attrs.insert(wce_tile::new_instances::GEN_STAGE.to_owned(), o.id.clone());
                     attrs.insert("name".to_owned(), format!("{} {}", patch.settings.shape.name(), k + 1));
                     self.create_with(wce_tile::new_instances::HEIGHT_PATCH, layer, &Create::Line(points), "", &attrs)?;
+                    made_elements += 1;
+                }
+            }
+        }
+
+        // The woods: biome areas (they lie on the ground whatever their points' heights), their biomes taken into the tile (its own
+        // copy first).
+        if outputs.iter().any(|o| !o.output.areas.is_empty()) {
+            use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR};
+            let layer = self.generated_layer()?;
+            for o in &outputs {
+                for (k, area) in o.output.areas.iter().enumerate() {
+                    if !self.tile_biomes().iter().any(|b| b.name == area.biome) {
+                        let Some(biome) = wce_tile::biomes::builtin().into_iter().find(|b| b.name == area.biome) else {
+                            return Err(format!("{}: no biome {}", o.id, area.biome));
+                        };
+                        self.adopt_biome(&biome);
+                    }
+
+                    let t = self.tile();
+                    let points = area
+                        .outline
+                        .iter()
+                        .map(|q| Float3::new(q[0] as f32, t.terrain_height(q[0] as f32, q[1] as f32), q[1] as f32))
+                        .collect::<Vec<_>>();
+                    let attrs = [
+                        (BIOME_ATTR, area.biome.clone()),
+                        (SEED_ATTR, area.seed.to_string()),
+                        (wce_tile::new_instances::GEN_STAGE, o.id.clone()),
+                        ("name", format!("{} {}", area.biome, k + 1)),
+                    ]
+                    .into_iter()
+                    .map(|(a, v)| (a.to_owned(), v))
+                    .collect::<BTreeMap<_, _>>();
+                    self.create_with(AREA_TYPE, layer, &Create::Line(points), "", &attrs)?;
                     made_elements += 1;
                 }
             }

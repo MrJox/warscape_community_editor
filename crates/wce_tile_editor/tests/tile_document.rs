@@ -5159,7 +5159,7 @@ fn a_generated_tile_lays_its_relief_as_its_own_layer_and_keeps_its_record() {
             .map_or(0, |s| s.layers.iter().filter(|l| l.owner.starts_with("tile_gen#")).count())
     };
     assert_eq!(owned(&d), 1);
-    assert!(d.reroll_tile_stage("forests").unwrap_err().contains("no stage forests"));
+    assert!(d.reroll_tile_stage("cliffs").unwrap_err().contains("no stage cliffs"));
 
     let here = wce_editor_core::document::SaveTarget { path: std::path::PathBuf::new() };
     d.save(&here).unwrap();
@@ -5180,6 +5180,37 @@ fn a_generated_tile_lays_its_relief_as_its_own_layer_and_keeps_its_record() {
     assert_eq!((d.tile_gen_record(), owned(&d)), (None, 0));
     d.save(&here).unwrap();
     assert!(!file.exists(), "taken away with the record");
+}
+
+/// The forests stage's woods are biome areas marked with their stage, their biome taken into the tile; generating again replaces
+/// them, taking the generator away removes them.
+#[test]
+fn a_generated_tiles_woods_are_biome_areas_of_its_forests_stage() {
+    let (_dir, mut d) = open();
+    let woods = |d: &TileDocument| {
+        let doc = d.tile().tscene().doc();
+        (0..doc.elements().len())
+            .filter(|&e| doc.get(e, wce_tile::new_instances::GEN_STAGE).as_deref() == Some("forests"))
+            .map(|e| doc.get(e, wce_tile::biomes::BIOME_ATTR).unwrap_or_default())
+            .collect::<Vec<_>>()
+    };
+    let mut found = None;
+    for seed in 1..12 {
+        let made = d.generate_tile(seed, Some("forest")).unwrap();
+        if !woods(&d).is_empty() {
+            found = Some((seed, made));
+            break;
+        }
+    }
+    let (seed, made) = found.expect("woods on some seed");
+    assert!(made.contains("forests:"), "{made}");
+    let first = woods(&d);
+    assert!(first.iter().all(|b| d.tile_biomes().iter().any(|t| &t.name == b)), "{first:?}");
+    assert_eq!(d.tile().biome_areas().len(), first.len());
+    d.generate_tile(seed, Some("forest")).unwrap();
+    assert_eq!(woods(&d), first, "the same again, not added");
+    assert!(d.remove_tile_gen());
+    assert!(woods(&d).is_empty());
 }
 
 /// A height patch owns a height layer made from it: drawn, it raises the ground inside its outline; a setting changed remakes it;

@@ -248,6 +248,9 @@ pub struct Grid {
 
     /// Taken away when within this many metres of a thing of the layer named (after everything is laid).
     pub clear_of: Option<(String, f32)>,
+
+    /// The ground's slope (degrees) it lays on, as a weight on its chance (none: any).
+    pub slope: Option<crate::texture_rules::Range>,
 }
 
 /// How likely an edge layer lays at a station: its number under (`Low`) or over one less (`High`) its group's amount times `factor`
@@ -611,6 +614,16 @@ pub fn lay(region: &dyn Region, features: &dyn Features, l: &Lay) -> Vec<Item> {
     out
 }
 
+/// How far apart the slope's samples are (metres either side).
+const SLOPE_STEP: f32 = 1.0;
+
+/// The ground's slope in degrees at a place (central differences [`SLOPE_STEP`] either side).
+fn slope_at(height: &dyn Fn(f32, f32) -> f32, x: f32, z: f32) -> f32 {
+    let gx = (height(x + SLOPE_STEP, z) - height(x - SLOPE_STEP, z)) / (2.0 * SLOPE_STEP);
+    let gz = (height(x, z + SLOPE_STEP) - height(x, z - SLOPE_STEP)) / (2.0 * SLOPE_STEP);
+    gx.hypot(gz).atan().to_degrees()
+}
+
 /// A grid layer at a place.
 #[allow(clippy::too_many_arguments)]
 fn grid_at(
@@ -642,6 +655,10 @@ fn grid_at(
     let mut p = gr.density;
     if gr.by_amount {
         p *= amount;
+    }
+
+    if let Some(r) = &gr.slope {
+        p *= r.weight(f64::from(slope_at(l.height, c.x, c.z))) as f32;
     }
 
     p *= area;
@@ -1048,6 +1065,11 @@ impl Layer {
                 if let Some((other, d)) = &g.clear_of {
                     a.push(("clear_of", format!("{} {other}", num_text(*d))));
                 }
+
+                if let Some(r) = &g.slope {
+                    a.push(("slope", r.text()));
+                    a.push(("slope_fade", num_text(r.fade)));
+                }
             }
 
             Place::Edge(e) => {
@@ -1144,6 +1166,7 @@ impl Layer {
                     blocked_takes: get("blocked_takes").as_deref().map(str::trim) == Some("1"),
                     off_ford_banks: get("off_ford_banks").as_deref().map(str::trim) == Some("1"),
                     clear_of,
+                    slope: get("slope").and_then(|v| crate::texture_rules::Range::parse(&v, f("slope_fade"))),
                 })
             }
 
@@ -1242,6 +1265,7 @@ mod tests {
                 blocked_takes: false,
                 off_ford_banks: false,
                 clear_of: None,
+                slope: None,
             }),
         }
     }
@@ -1266,5 +1290,41 @@ mod tests {
         let blocked = lay_it(&|x, z| x < 30.0 && z < 30.0);
         let far = |v: &[Item]| v.iter().filter(|i| i.placed.x > 40.0 || i.placed.z > 40.0).map(|i| i.placed.clone()).collect::<Vec<_>>();
         assert_eq!(far(&out), far(&blocked));
+    }
+
+    #[test]
+    fn a_slope_condition_keeps_a_layer_off_steep_ground_and_reads_back() {
+        let square = [(0.0, 0.0), (100.0, 0.0), (100.0, 100.0), (0.0, 100.0)];
+        let mut layer = tree_layer(0.02, 4.0);
+        let Place::Grid(g) = &mut layer.place else { unreachable!() };
+        g.slope = Some(crate::texture_rules::Range { lo: None, hi: Some(25.0), fade: 4.0 });
+        let layers = [layer];
+        let keys = [Keys::of_list(&["oak".to_owned()])];
+
+        // The west half flat, the east half a 45 degree side.
+        let ground = |x: f32, _: f32| (x - 50.0).max(0.0);
+        let l = Lay {
+            layers: &layers,
+            keys: &keys,
+            seed: 3,
+            height: &ground,
+            blocked: &|_, _| false,
+            amounts: &|_| FULL,
+            reach: 0.0,
+            step: 4.0,
+        };
+        let out = lay(&Area(&square), &Plain { outer: 0.0, inner: f32::NEG_INFINITY }, &l);
+        let east = out.iter().filter(|i| i.placed.x > 52.0).count();
+        assert!(out.len() > 40 && east == 0, "{} laid, {east} on the side", out.len());
+
+        let text = layers[0].element_text("");
+        assert!(text.contains("slope=\"- 25\"") && text.contains("slope_fade=\"4\""), "{text}");
+        let get = |k: &str| -> Option<String> {
+            let re = format!("{k}=\"");
+            let at = text.find(&format!(" {re}"))? + re.len() + 1;
+            Some(text[at..at + text[at..].find('"')?].to_owned())
+        };
+        let back = Layer::from_attrs(&get).expect("parses");
+        assert_eq!(back.place, layers[0].place);
     }
 }

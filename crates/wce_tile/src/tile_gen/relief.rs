@@ -146,7 +146,7 @@ mod tests {
         let span = super::span_on_tile(&g, |i| f64::from(base[i] + h[i]));
         let share = super::super::profile::Params(&profile.stages[0].params).number("share", 1.0);
         assert!(span >= profile.relief.0 * share - 0.5 && span <= profile.relief.1 * share + 0.5, "{span}");
-        let cx = super::Context { grid: &g, profile, heights: base, claims: Claims::new(g.extent, 64.0) };
+        let cx = super::Context { grid: &g, profile, heights: base, claims: Claims::new(g.extent, 64.0), patches: vec![] };
         assert!(cx.span() > 3.0, "the rise on the tile, its border left out");
     }
 
