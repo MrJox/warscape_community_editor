@@ -16,7 +16,7 @@ nearest layer above it with an export type says (`LayerExportType_Normal`: the t
 | `ProjectedDecalInstance` | 1,921,915 | yes (Create: click; a decal key) | properties | the decal | `prop_marker.markers` |
 | `POINT_LIGHT_INSTANCE` | 166,054 | yes (Create: click) | properties | the light (and a cross marker) | `point_light_marker.markers` |
 | `VFXInstance` | 33,956 | yes (Create: click; an effect) | properties | the effect when it plays (autoplay, season) and a box marker | emitter markers |
-| `SIMPLE_MESH_INSTANCE` | 1,233 | yes (Create: click; a model) | properties | the model (lake water planes among them) | `prop_marker.markers`, the water map |
+| `SIMPLE_MESH_INSTANCE` | 1,233 | yes (Create: click; a model, at scale 1) | properties | the model (lake water planes among them) | `prop_marker.markers`, the water map |
 | `AI_HINT_POLYGON_INSTANCE` | 6,166 | yes (Create panel: draw; its hint type in the Inspector) | properties, points | outline | AI hints |
 | `NOGO_REGION_POLYGON_INSTANCE` | 3,981 | yes (Create panel: draw) | properties, points | outline | no-go regions |
 | `GO_REGION_POLYGON_INSTANCE` | 222 | yes (Create panel: draw) | properties, points | outline | go regions |
