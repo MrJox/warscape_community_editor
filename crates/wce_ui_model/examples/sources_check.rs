@@ -55,7 +55,7 @@ fn main() {
     let available = profile.available_mod_packs(&game);
     t.check(!release.is_empty(), "the game has release packs");
     t.check(
-        available.iter().all(|m| !release.iter().any(|r| r.eq_ignore_ascii_case(m))),
+        available.iter().all(|m| !release.iter().any(|r| r.eq_ignore_ascii_case(&m.name))),
         "release packs and chooseable mod packs do not overlap",
     );
 
@@ -72,14 +72,14 @@ fn main() {
 
     match available.first() {
         Some(m) => {
-            let with = mount(&game, vec![m.clone()], vec![]);
-            let at = with.packs().iter().position(|p| p.name.eq_ignore_ascii_case(m));
+            let with = mount(&game, vec![m.name.clone()], vec![]);
+            let at = with.packs().iter().position(|p| p.name.eq_ignore_ascii_case(&m.name));
             t.check(at.is_some_and(|i| with.packs()[i].is_mod), "a chosen mod pack is mounted as a mod");
             let first_release = with.packs().iter().position(|p| !p.is_mod);
             t.check(matches!((at, first_release), (Some(a), Some(b)) if a < b), "a chosen mod pack is read before the release packs");
             t.check(with.packs().len() == release.len() + 1, "choosing one mod adds exactly one pack");
         }
-        None => println!("SKIPPED the mod pack checks: no mod pack is installed in the data folder"),
+        None => println!("SKIPPED the mod pack checks: no mod pack is installed"),
     }
 
     // ---- loose folder over the packs

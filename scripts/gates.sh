@@ -96,6 +96,7 @@ run audio_encode      ex wce_audio audio_encode_check                   # every 
 run audio_edit        ex wce_audio audio_edit_check "$GAME"             # replace / add / remove / property edits keep the banks consistent
 run audio_music       ex wce_audio audio_music_check "$GAME"            # playlist entries added / removed, segments replaced, item weights
 run audio_recipes     ex wce_audio audio_recipes_check "$GAME"          # music named by its switches, animation sounds (existing / new), culture lines
+run mod_list          ex wce_vfs mod_list_check "$GAME"                 # the mod packs offered: the data folder and the Workshop, none of the game's own; one mounted
 run game_lists        ex wce_game_lists game_lists_check "$GAME"       # units and factions named, generals, siege equipment and wall artillery of the in-game gates, a tile's walls
 run video_check       ex wce_video video_check "$GAME"                  # every movie written back byte for byte through rpfm_lib and decoded; an encoded clip read back (docs/plans/cinematic.md)
 run movie_catalog     ex wce_cinematic movie_catalog_check "$GAME"      # every movie with its videos row, sound event versions and subtitles inside its frames
@@ -175,6 +176,7 @@ fi
 # decompiled and compiled again (the multi-list capture file of the release pack's copy is a known loss), the editor's round trip
 if [ -n "${WCE_ROME2:-}" ]; then
     run rome2_tile_database ex wce_tile_io rome2_tile_database_check "$WCE_ROME2"
+    run rome2_mod_list ex_rome2 wce_vfs mod_list_check "$WCE_ROME2"
     run rome2_unit_formats ex_rome2 wce_assets unit_formats_check "$WCE_ROME2"
     run rome2_audio_formats ex_rome2 wce_audio_format audio_formats_check "$WCE_ROME2"
     run rome2_audio_decode ex_rome2 wce_audio audio_decode_check "$WCE_ROME2"

@@ -147,8 +147,7 @@ pub fn prepare(
     }
 
     launch::write_launch_pack(&pack, profile.key, crate::export::pack_files(&x.map, &x.files), &xml)?;
-    let mods: Vec<String> = e.selected_mod_packs().into_iter().filter(|m| data.join(m).is_file()).collect();
-    Ok(Prepared { command: launch::command_line(&Delivery::Pack, &mods), pack, xml })
+    Ok(Prepared { command: launch::command_line(&Delivery::Pack, &e.found_mod_packs()), pack, xml })
 }
 
 /// Starts the game with a prepared launch.

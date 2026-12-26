@@ -5,8 +5,9 @@
 //!   A mod pack's file wins over a loose one, so when a needed pack has a path the tile ships (TDD's tile database), that launch uses the
 //!   pack instead;
 //! - **pack** (the default of the Tile tool's launch settings): a mod pack `data\wce_launch.pack` (the game takes mod packs from `data\`
-//!   only) named first (first listed wins), then the mod packs chosen in the editor. It is removed when the game exits, or at the next
-//!   launch or start of the editor; it carries a marker, so a pack of that name the editor did not write is never removed.
+//!   and the working directories) named first (first listed wins), then the mod packs chosen in the editor. It is removed when the game
+//!   exits, or at the next launch or start of the editor; it carries a marker, so a pack of that name the editor did not write is never
+//!   removed.
 //!
 //! The launcher's `used_mods.txt` is never touched.
 
@@ -14,7 +15,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
-use wce_vfs::{LaunchFacts, Vfs, normalize};
+use wce_vfs::{LaunchFacts, ModPack, Vfs, normalize};
 
 use crate::TileWeather;
 use crate::config::{Army, LaunchConfig, Player};
@@ -452,23 +453,34 @@ pub enum Delivery {
     Pack,
 }
 
-/// The game's command line: the launch pack first (first listed wins), `mods` (file names in `data\`), the working directory of the
-/// loose files, no intro movies, and the battle.
-pub fn command_line(delivery: &Delivery, mods: &[String]) -> String {
+/// The game's command line: the working directories of the mods outside `data\` (the Workshop's), as the launcher gives them, the launch
+/// pack first of the packs (first listed wins), `mods`, the working directory of the loose files, no intro movies, and the battle.
+pub fn command_line(delivery: &Delivery, mods: &[ModPack]) -> String {
+    // As the launcher writes its own: forward slashes. A Linux path is the game's under Proton: `Z:` is `/`.
+    let folder = |dir: &Path| {
+        let dir = dir.to_string_lossy().replace('\\', "/");
+        let drive = if dir.starts_with('/') { "Z:" } else { "" };
+        format!("{drive}{}", dir.trim_end_matches('/'))
+    };
+    let mods = mods.iter().filter(|m| !m.name.eq_ignore_ascii_case(LAUNCH_PACK)).collect::<Vec<_>>();
     let mut c = Vec::new();
+    for dir in mods.iter().filter_map(|m| m.source.working_dir()) {
+        let dir = format!("add_working_directory \"{}\";", folder(dir));
+        if !c.contains(&dir) {
+            c.push(dir);
+        }
+    }
+
     if *delivery == Delivery::Pack {
         c.push(format!("mod \"{LAUNCH_PACK}\";"));
     }
 
-    for m in mods.iter().filter(|m| !m.eq_ignore_ascii_case(LAUNCH_PACK)) {
-        c.push(format!("mod \"{m}\";"));
+    for m in mods {
+        c.push(format!("mod \"{}\";", m.name));
     }
 
     if let Delivery::Loose(dir) = delivery {
-        // As the launcher writes its own: forward slashes, a trailing one. A Linux path is the game's under Proton: `Z:` is `/`.
-        let dir = dir.to_string_lossy().replace('\\', "/");
-        let drive = if dir.starts_with('/') { "Z:" } else { "" };
-        c.push(format!("add_working_directory \"{drive}{}/\";", dir.trim_end_matches('/')));
+        c.push(format!("add_working_directory \"{}/\";", folder(dir)));
     }
 
     c.push(format!("show_frontend_movies false; game_startup_mode battle {BATTLE_XML};"));
@@ -735,13 +747,17 @@ pub fn processes_running(exes: &[&str]) -> Option<Vec<bool>> {
     }
 }
 
+/// The longest command line: Windows' limit for a process is 32,767 characters with the executable's path, `cmd`'s (Proton's batch file)
+/// 8,191 for a line.
+const MAX_COMMAND_LINE: usize = if cfg!(windows) { 32_000 } else { 8_000 };
+
 /// Starts the game with the command line, from its folder: on Windows its executable; elsewhere its Windows build through Proton
 /// (`proton::start`: Steam's Proton for the game, else the settings' `proton` folder; `scratch` takes the batch file). Returns what was
 /// started, for the log.
 ///
 /// # Errors
 ///
-/// The game can't be started (elsewhere than Windows: a native Linux build, or no Proton or prefix).
+/// The command line is too long, or the game can't be started (elsewhere than Windows: a native Linux build, or no Proton or prefix).
 pub fn start(
     game_dir: &Path,
     game: &wce_vfs::GameProfile,
@@ -749,6 +765,14 @@ pub fn start(
     proton: Option<&Path>,
     scratch: &Path,
 ) -> Result<(Child, String), String> {
+    let length = command_line.encode_utf16().count();
+    if length > MAX_COMMAND_LINE {
+        return Err(format!(
+            "the game's command line would be {length} characters long, {MAX_COMMAND_LINE} is the most it can be: choose fewer mod packs, \
+             or copy some from the Workshop's folders to the data folder"
+        ));
+    }
+
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -816,6 +840,8 @@ impl Running {
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    use wce_vfs::ModSource;
 
     use super::*;
     use crate::config::{BattleType, Unit};
@@ -1088,9 +1114,26 @@ mod tests {
         assert!(x.contains("<tile_upgrade>level1</tile_upgrade>\n\t\t<tile_upgrade>escalation3</tile_upgrade>"));
     }
 
+    /// A mod pack in the data folder.
+    fn in_data(name: &str) -> ModPack {
+        ModPack::new(name, ModSource::Data(PathBuf::from("data")))
+    }
+
+    #[test]
+    fn command_line_names_the_folders_of_workshop_mods_first() {
+        let item = |id: u64| ModSource::Workshop(id, PathBuf::from(format!(r"D:\Steam\steamapps\workshop\content\779340\{id}")));
+        let mods = [ModPack::new("b.pack", item(22)), in_data("a.pack"), ModPack::new("c.pack", item(22)), ModPack::new("d.pack", item(3))];
+        assert_eq!(
+            command_line(&Delivery::Pack, &mods),
+            "add_working_directory \"D:/Steam/steamapps/workshop/content/779340/22\"; \
+             add_working_directory \"D:/Steam/steamapps/workshop/content/779340/3\"; mod \"wce_launch.pack\"; mod \"b.pack\"; mod \"a.pack\"; \
+             mod \"c.pack\"; mod \"d.pack\"; show_frontend_movies false; game_startup_mode battle script/wce/wce_launch.xml;"
+        );
+    }
+
     #[test]
     fn command_line_puts_the_launch_pack_first() {
-        let c = command_line(&Delivery::Pack, &["tdd_pack1_main_v1.1.0.pack".to_owned(), "wce_launch.pack".to_owned()]);
+        let c = command_line(&Delivery::Pack, &[in_data("tdd_pack1_main_v1.1.0.pack"), in_data("wce_launch.pack")]);
         assert_eq!(
             c,
             "mod \"wce_launch.pack\"; mod \"tdd_pack1_main_v1.1.0.pack\"; show_frontend_movies false; game_startup_mode battle script/wce/wce_launch.xml;"
@@ -1099,7 +1142,7 @@ mod tests {
 
     #[test]
     fn command_line_of_loose_files() {
-        let c = command_line(&Delivery::Loose(PathBuf::from(r"C:\out\launch\a1\game\")), &["tdd_pack4_models_v1.1.0.pack".to_owned()]);
+        let c = command_line(&Delivery::Loose(PathBuf::from(r"C:\out\launch\a1\game\")), &[in_data("tdd_pack4_models_v1.1.0.pack")]);
         assert_eq!(
             c,
             "mod \"tdd_pack4_models_v1.1.0.pack\"; add_working_directory \"C:/out/launch/a1/game/\"; show_frontend_movies false; game_startup_mode battle script/wce/wce_launch.xml;"

@@ -519,12 +519,15 @@ impl Editor {
         }
 
         gui::separator_text("Mod packs");
-        help("Read on top of the game's own packs. The launcher's list of enabled mods is not used.");
+        help(
+            "Read on top of the game's own packs: those in the data folder and the Steam Workshop's. The mods enabled in the game's launcher are taken over with its button only.",
+        );
         env_note("WCE_MOD_PACKS");
         gui::set_cursor_pos_x(LABEL_WIDTH);
         let game = game.map(|g| g.display().to_string()).unwrap_or_default();
         let (profile, chosen) = (d.game_profile(), d.mod_packs());
-        self.mod_pack_checks_at(&game, profile, &chosen, LABEL_WIDTH);
+        let width = gui::content_region_avail().x.min(560.0);
+        self.mod_pack_checks_at(&game, profile, &chosen, LABEL_WIDTH, width);
 
         let Some(d) = self.settings_window.draft.as_mut() else { return };
         gui::set_cursor_pos_x(LABEL_WIDTH);
@@ -610,7 +613,7 @@ impl Editor {
         }
 
         gui::set_cursor_pos_x(LABEL_WIDTH);
-        match wce_scene::environment::preferences_file(profile).filter(|p| p.is_file()) {
+        match profile.preferences_file().filter(|p| p.is_file()) {
             Some(p) => gui::text_disabled(&format!("The game's: {}", p.display())),
             None => gui::text_colored(
                 theme::warning(),
