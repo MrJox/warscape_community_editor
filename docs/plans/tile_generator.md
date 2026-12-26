@@ -3,8 +3,9 @@
 **Status (2026-12-26).** Branch `feature/tile-generator`, in the main checkout (the worktree removed for testing, user 2026-12-26;
 from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phases 1 (framework
 and relief), 2 (height patches and the features stage) and 3 (the slope condition on biome layers and the forests stage) done:
-"Phase 1 notes" to "Phase 3 notes". Next step: the user's review of the natural tiles rework's first pass
-(its section), then Phase 4 (the cliff biome and `cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
+"Phase 1 notes" to "Phase 3 notes". The natural tiles rework's first pass reviewed by the user ("looks way
+better now"; the biomes' rock rate left for a later biomes review, "Open questions"). Next step: Phase 4 (the cliff biome and
+`cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
 (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
 scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside
 it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll of its features; `gen3.txt` / `gen4.txt`: the forest profile seed 4 and
@@ -357,6 +358,8 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 
 ## Open questions
 
+- The biomes' rock rate (how many rocks a biome's areas lay): the user's note after the rework's first pass (2026-12-26), "looks way
+  better now"; to review in a later thread on how biomes work, not in this plan's phases.
 - The forest cap and the window rule's numbers: starting values above, tuned in Phase 6's review.
 - Regional looks: which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b lists
   them).
