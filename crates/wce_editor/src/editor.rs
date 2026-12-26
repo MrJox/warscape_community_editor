@@ -243,6 +243,7 @@ pub struct Editor {
     pub(crate) settings_window: crate::settings_window::SettingsWindow,
     pub(crate) updates: crate::updates::Updates,
     pub(crate) changelog: crate::changelog::Changelog,
+    pub(crate) lods: crate::lods_window::LodsWindow,
     pub(crate) art: crate::art_repo::ArtRepo,
     pub(crate) imports: crate::imports::Imports,
     pub(crate) project_pack: crate::project_pack::ProjectPack,
@@ -369,6 +370,7 @@ impl Editor {
             settings_window: Default::default(),
             updates: Default::default(),
             changelog: Default::default(),
+            lods: Default::default(),
             art: Default::default(),
             imports: Default::default(),
             project_pack: Default::default(),
@@ -2305,6 +2307,7 @@ impl Editor {
         self.draw_project_prompts();
         self.draw_recovery();
         self.draw_fix_window();
+        self.draw_lods_window();
         self.draw_settings_window();
         self.draw_updates();
         // Opened from the Update Manager, the changelog is drawn inside its window (a modal over a modal).

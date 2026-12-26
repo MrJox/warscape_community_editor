@@ -992,11 +992,29 @@ impl TileTool {
             gui::set_tooltip("Makes a new vegetation set out of the selected trees (asks for its name).");
         }
 
+        let models = selected_models(e);
+        if gui::menu_item(&one("Generate LODs...", icons::LAYERS), None, false, !models.is_empty()) {
+            e.open_lods(&models);
+        }
+
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(
+                "The levels of detail of the selected buildings' and props' models: what they have, and new ones made from them.",
+            );
+        }
+
         gui::separator();
         if gui::menu_item(&one("Delete", icons::TRASH_2), wce_editor::shortcuts::label("tile.delete").as_deref(), false, some) {
             self.request_delete(e);
         }
     }
+}
+
+/// The models of the selected buildings and props, piece by piece.
+pub(crate) fn selected_models(e: &mut Editor) -> Vec<String> {
+    let all = selected(e);
+    let Some(d) = document(e) else { return vec![] };
+    all.iter().filter_map(|&i| d.tile().model_of(i)).flat_map(|m| m.pieces.iter().cloned()).collect()
 }
 
 fn mode_name(m: TileMode) -> &'static str {

@@ -732,6 +732,11 @@ struct ModelInner {
     /// Changes whenever loaded models are dropped as their files changed.
     dropped: AtomicU64,
     errors: Mutex<Vec<String>>,
+
+    /// The files whose bytes are these now instead of the reader's ([`ModelCache::replace_file`]), by lower-case path, and how often one came.
+    replaced: Mutex<HashMap<String, Arc<Vec<u8>>>>,
+    replacements: AtomicU64,
+
     /// The caches using these models (`ModelCache::new` and every `sharing`); the queued loads are cancelled with the last one. The loads
     /// themselves hold the `Arc` too, so its count does not tell.
     owners: AtomicUsize,
@@ -1097,7 +1102,7 @@ impl ModelInner {
         cell.get_or_init(|| {
             let bytes = {
                 wce_prof!("model.read");
-                (self.read)(file)?
+                self.read_file(file)?
             };
             let mut empty = {
                 wce_prof!("model.parse");
@@ -1158,7 +1163,7 @@ impl ModelInner {
         } else {
             let bytes = {
                 wce_prof!("model.read");
-                (self.read)(file)?
+                self.read_file(file)?
             };
             wce_prof!("model.parse");
             wce_formats::rigid_model::decode(&bytes).map_err(|error| format!("rmv2: {error}"))?
@@ -1551,6 +1556,11 @@ impl ModelInner {
         })
     }
 
+    fn read_file(&self, file: &str) -> Result<Vec<u8>, String> {
+        let replaced = lock(&self.replaced).get(&file_key(file)).cloned();
+        replaced.map_or_else(|| (self.read)(file), |bytes| Ok(bytes.to_vec()))
+    }
+
     fn finish(&self, path: &str, model: Option<GpuModel>) {
         let mut models = lock(&self.models);
         let entry = models.entry(path.to_owned()).or_default();
@@ -1596,6 +1606,11 @@ impl ModelInner {
     }
 }
 
+/// A model path as files are told apart: lower case, forward slashes, without what follows a `#` (`MODEL_SKINNED_SUFFIX` and the like).
+pub(crate) fn file_key(path: &str) -> String {
+    path.split('#').next().unwrap_or(path).replace('\\', "/").to_lowercase()
+}
+
 impl ModelCache {
     /// A cache for another renderer that shares this one's models (and their textures): only the scene's terrain GPU data is its own.
     pub fn sharing(&self) -> Self {
@@ -1615,6 +1630,8 @@ impl ModelCache {
                 revision: AtomicU64::new(1),
                 dropped: AtomicU64::new(0),
                 errors: Mutex::new(vec![]),
+                replaced: Mutex::new(HashMap::new()),
+                replacements: AtomicU64::new(0),
                 owners: AtomicUsize::new(1),
                 bone_splits: Mutex::new(std::collections::VecDeque::new()),
             }),
@@ -1750,6 +1767,41 @@ impl ModelCache {
     /// Changes whenever a load finishes.
     pub fn revision(&self) -> u64 {
         self.inner.revision.load(Ordering::Acquire)
+    }
+
+    /// The file's bytes are these from now on: its models that were loaded load again (blocking, so nothing drawn goes missing meanwhile),
+    /// and the draw lists follow ([`ModelCache::replacements`]).
+    pub fn replace_file(&self, path: &str, bytes: Vec<u8>) {
+        let (inner, key) = (&self.inner, file_key(path));
+        lock(&inner.replaced).insert(key.clone(), Arc::new(bytes));
+        lock(&inner.bone_splits).retain(|(file, _)| file_key(file) != key);
+        let mut models = lock(&inner.models);
+
+        // A load under way may have read the old bytes: it finishes first.
+        while models.iter().any(|(p, e)| e.state == State::Loading && file_key(p) == key) {
+            models = inner.done.wait(models).unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+
+        // A queued load reads the new bytes.
+        let mut again = vec![];
+        models.retain(|p, e| {
+            let stale = matches!(e.state, State::Ready | State::Failed) && file_key(p) == key;
+            if stale {
+                again.push(p.clone());
+            }
+            !stale
+        });
+        drop(models);
+        for p in again {
+            self.model(&p);
+        }
+
+        inner.replacements.fetch_add(1, Ordering::AcqRel);
+    }
+
+    /// Changes whenever a file's bytes are replaced: what holds models takes them anew.
+    pub fn replacements(&self) -> u64 {
+        self.inner.replacements.load(Ordering::Acquire)
     }
 
     /// Blocks until nothing is pending.
