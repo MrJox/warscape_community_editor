@@ -458,7 +458,7 @@ impl GameProfile {
             rendering: true,
         },
         // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
-        unsupported_tools: &["unit", "weather", "terrain", "audio", "tile", "prefab", "cinematic"],
+        unsupported_tools: &["unit", "weather", "terrain", "tile", "prefab", "cinematic"],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
         // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
         launch: LaunchFacts {

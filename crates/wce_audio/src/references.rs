@@ -38,7 +38,7 @@ impl Reference {
     /// One line for the user.
     pub fn describe(&self, lib: &SoundLibrary) -> String {
         match self {
-            Reference::Object { bank, id, kind, how } => format!("{how} {} ({})", lib.label(*id, *kind), lib.banks[*bank].name),
+            Reference::Object { bank, id, kind, how } => format!("{how} {} ({})", lib.label(*id, *kind), lib.banks[*bank].label()),
             Reference::EventData { name } => format!("event_data.dat lists {name}: the game's code may trigger it"),
             Reference::Trigger { row, trigger, column } => {
                 format!("sound_animation_triggers.csv row {row} ({trigger}, {column}): animations fire it")
@@ -179,4 +179,38 @@ pub fn find(lib: &SoundLibrary, edits: &EditSet, index: &ReferenceIndex, id: u32
         }
     }
     out
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::library::tests::bank_v129;
+
+    /// Files held in memory, by path.
+    pub(crate) struct Memory(pub(crate) Vec<(&'static str, Vec<u8>)>);
+
+    impl Files for Memory {
+        fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+            self.0.iter().find(|(p, _)| *p == path).map(|(_, b)| b.clone()).ok_or_else(|| format!("missing {path}"))
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            self.0.iter().any(|(p, _)| *p == path)
+        }
+
+        fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
+            self.0.iter().map(|(p, _)| *p).filter(|p| p.starts_with(prefix) && p.ends_with(extension)).map(str::to_owned).collect()
+        }
+    }
+
+    #[test]
+    fn a_reference_tells_the_languages_banks_apart() {
+        let mut lib = SoundLibrary::default();
+        for path in ["audio/wwise/english/global_movies__core.bnk", "audio/wwise/chinese/global_movies__core.bnk"] {
+            lib.add_bank(path.into(), bank_v129(&[(4, 7, &[0])]));
+        }
+        let describe = |bank| Reference::Object { bank, id: 7, kind: 4, how: "Plays" }.describe(&lib);
+        assert_ne!(describe(0), describe(1));
+        assert!(describe(1).contains("global_movies__core (chinese)"), "{}", describe(1));
+    }
 }

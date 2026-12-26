@@ -14,6 +14,7 @@
 #   WCE_CBS    a dump_cbs.py output for env_vs_dump (skipped when not set)
 #   WCE_ROME2  Rome 2's folder: its gates run too (skipped when not set)
 #   WCE_THRONES  Thrones of Britannia's folder: its audio gates run too (skipped when not set)
+#   WCE_THREE_KINGDOMS  Three Kingdoms' folder: its audio gates run too (skipped when not set)
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
 #   WCE_BOB_KIT  a scratch Assembly Kit BOB_Terrain ran in: the Heights & Normals and Tilemap gates compare with its outputs (skipped when not set)
 #   WCE_BOB_BUILDINGS  the working_data BOB made of assembly_kit's buildings (scripts/re/bob_oracle.py run --processor Building): the importer's are compared with it (skipped when not set)
@@ -63,6 +64,10 @@ ex_rome2() { # ex_rome2 <crate> <example> [args...]: the same for Rome 2 (WCE_GA
 
 ex_thrones() { # ex_thrones <crate> <example> [args...]: the same for Thrones of Britannia (WCE_GAME_KEY=thrones_of_britannia)
     WCE_GAME_KEY=thrones_of_britannia ex "$@"
+}
+
+ex_three_kingdoms() { # ex_three_kingdoms <crate> <example> [args...]: the same for Three Kingdoms (WCE_GAME_KEY=three_kingdoms)
+    WCE_GAME_KEY=three_kingdoms ex "$@"
 }
 
 # ---- unit tests (the C++ foundation_check, editor_check, unit_tests and height_check are crate tests)
@@ -238,6 +243,15 @@ if [ -n "${WCE_THRONES:-}" ]; then
     run thrones_audio_edit ex_thrones wce_audio audio_edit_check "$WCE_THRONES"
     run thrones_audio_music ex_thrones wce_audio audio_music_check "$WCE_THRONES"
     run thrones_audio_recipes ex_thrones wce_audio audio_recipes_check "$WCE_THRONES"
+fi
+
+# ---- Three Kingdoms gates (docs/plans/three_kingdoms.md): its v129 banks typed and written back byte for byte, every bank loaded, the
+# edits and the music on its banks
+if [ -n "${WCE_THREE_KINGDOMS:-}" ]; then
+    run three_kingdoms_audio_formats ex_three_kingdoms wce_audio_format audio_formats_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_library ex_three_kingdoms wce_audio audio_library_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_edit ex_three_kingdoms wce_audio audio_edit_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_music ex_three_kingdoms wce_audio audio_music_check "$WCE_THREE_KINGDOMS"
 fi
 
 # ---- render gates (fixed camera and inputs; see docs/baseline.md for what is deterministic; the pixel regression is scripts/shots.sh)

@@ -2,15 +2,15 @@
 
 Behind the `audio` feature (on by default and in releases); the plan, its decisions and what is open are
 [plans/audio.md](../plans/audio.md). The game's Wwise sound banks with names instead of IDs, on panels of their own (no 3D viewport):
-**Audio Banks** (every bank, and the player: the waveform as the progress bar, play / pause / stop, loop, volume), **Audio Bank** (one
-bank's events, dialogue events, music, media and objects as readable trees; a unit voice bank's Containers and Sounds tabs), **Audio
-Search** (names across every bank), **Audio Object** (the selected object's fields, its waveform, *Used by*, *Delete...* with the
-game's uses as warnings, *New event playing this*, *Add to the animation triggers*, the "Nothing triggers this event" warning) and
-**Audio Game Data** (animation sounds on a timeline, campaign ambience, the sound DB tables, the localised voice banks). Edits (a sound
-replaced from WAV, Ogg or WEM, variations added and removed, properties, music playlists and switches, unit voice lines) are one
-document, "Audio edits": Edit > Undo / Redo, History, File > Save (the edited banks and files under the project's loose folder, the
-names given in the editor in `audio/names.txt`), File > Revert. Commands: `audio_bank`, `audio_search`, `audio_select`, `audio_expand`,
-`audio_show`, `audio_volume`, `audio_animation`, `audio_export`.
+**Audio Banks** (every bank, with its language where the game has one per language, and the player: the waveform as the progress bar,
+play / pause / stop, loop, volume), **Audio Bank** (one bank's events, dialogue events, music, media and objects as readable trees; a
+unit voice bank's Containers and Sounds tabs), **Audio Search** (names across every bank), **Audio Object** (the selected object's
+fields, its waveform, *Used by*, *Delete...* with the game's uses as warnings, *New event playing this*, *Add to the animation
+triggers*, the "Nothing triggers this event" warning) and **Audio Game Data** (animation sounds on a timeline, campaign ambience, the
+sound DB tables, the localised voice banks). Edits (a sound replaced from WAV, Ogg or WEM, variations added and removed, properties,
+music playlists and switches, unit voice lines) are one document, "Audio edits": Edit > Undo / Redo, History, File > Save (the edited
+banks and files under the project's loose folder, the names given in the editor in `audio/names.txt`), File > Revert. Commands:
+`audio_bank`, `audio_search`, `audio_select`, `audio_expand`, `audio_show`, `audio_volume`, `audio_animation`, `audio_export`.
 
 ## Export
 
@@ -32,3 +32,10 @@ voices"); Audio Game Data shows its subculture and faction voices. The library's
 line (`wce_audio::recipes::new_voice_culture`, `unit_voices::EditSet::add_selection_line`) are checked by `audio_recipes_check` and
 have no panel yet. In Thrones, replaced loose WEMs, an edited event bank and a new selection value with its DB rows work in game
 (2026-12-06); data banks and UI sounds are assumed to behave as in Attila.
+
+Three Kingdoms (CA's version 129, `audio/wwise/`; docs/formats/wwise_bank_three_kingdoms.md): the banks, the music and their edits. Its
+banks and voices come per language: the Audio language of the settings picks which are shown (applying another one reads the banks
+again; edits not saved stay with their banks, the undo steps go). What both languages have alike is edited in both. It has no triggers
+CSV and no campaign `.amb`; its `.snd.meta` (version 10) and the voices' actors are not read yet, a new event is not added to
+`event_data.dat`, a replaced sound's bank keeps the size of the old file, and a replaced voice is written beside the shared sounds
+instead of into its language's folder, for both languages where they use the same ID.

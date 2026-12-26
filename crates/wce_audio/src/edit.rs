@@ -5,7 +5,7 @@
 //! `file_id` = that bank's ID, `file_offset` = the media's offset from the start of that bank's file and `in_memory_size` = its size;
 //! a streamed source (`<sound folder><id>.wem`, `SoundLibrary::wem_path`) has `file_id` = its media ID and `in_memory_size` 0. After
 //! any change of a bank's media, every source pointing into it is set again ([`EditSet::fix_offsets`]). From bank version 125 on
-//! (Thrones) a source has no `file_id` and no offset: the game finds its media by ID alone.
+//! (Thrones, Three Kingdoms) a source has no `file_id` and no offset: the game finds its media by ID alone.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,6 +37,11 @@ impl EditSet {
     /// A bank as edited so far.
     pub fn bank<'a>(&'a self, lib: &'a SoundLibrary, index: usize) -> &'a Bank {
         self.banks.get(&index).unwrap_or(&lib.banks[index].bank)
+    }
+
+    /// The banks these edits hold otherwise than `before` did: the ones the edits since then went to.
+    pub fn banks_changed_since(&self, before: &EditSet) -> Vec<usize> {
+        self.banks.iter().filter(|(b, bank)| before.banks.get(b) != Some(*bank)).map(|(b, _)| *b).collect()
     }
 
     pub(crate) fn bank_mut(&mut self, lib: &SoundLibrary, index: usize) -> &mut Bank {
@@ -133,7 +138,16 @@ impl EditSet {
                 };
                 let mut any = false;
                 for s in sources {
-                    if s.stream_type == 2 {
+                    if s.stream_type == s.layout.streamed_type() {
+                        continue;
+                    }
+                    // Bank version 129: a source names no bank and no offset, only the size of a media held in a bank.
+                    if s.layout == hirc::Layout::V129 {
+                        let size = layout.values().find_map(|m| m.get(&s.source_id)).map(|&(_, size)| size);
+                        if let Some(size) = size.filter(|size| s.stream_type == 0 && s.in_memory_size != *size) {
+                            s.in_memory_size = size;
+                            any = true;
+                        }
                         continue;
                     }
                     let Some((offset, size)) = s.file_id.and_then(|f| layout.get(&f)).and_then(|m| m.get(&s.source_id)).copied() else {
@@ -317,7 +331,7 @@ impl EditSet {
     }
 
     /// Sets (or removes, `None`) one of an action's properties: its delay and fade time (`Layout::action_time_props`: 14 and 15 in
-    /// seconds in bank version 112, 15 and 16 in integer milliseconds as f32 bits in 126), its probability (%: 16 in 112, 17 in 126).
+    /// seconds in bank version 112, 15 and 16 in integer milliseconds as f32 bits later), its probability (%: 16 in 112, 17 later).
     ///
     /// # Errors
     ///
@@ -615,7 +629,7 @@ impl EditSet {
         let version = lib.banks[bank].version;
         let objects = self.bank(lib, bank).objects();
         if !objects.iter().any(|o| o.id == target) {
-            return Err(AudioError::Invalid(format!("#{target} is not in {}", lib.banks[bank].name)));
+            return Err(AudioError::Invalid(format!("#{target} is not in {}", lib.banks[bank].label())));
         }
         let template = objects
             .iter()
@@ -623,7 +637,7 @@ impl EditSet {
                 Some(Ok(Object::Action(a))) if a.action_type >> 8 == 0x04 && objects.iter().any(|t| t.id == a.target_id) => Some(a),
                 _ => None,
             })
-            .ok_or_else(|| AudioError::Invalid(format!("{} has no Play action to copy", lib.banks[bank].name)))?;
+            .ok_or_else(|| AudioError::Invalid(format!("{} has no Play action to copy", lib.banks[bank].label())))?;
 
         let action_id = self.new_id(lib, id);
         let mut action = template;
@@ -718,7 +732,14 @@ fn drop_ids(object: &mut Object, doomed: &BTreeSet<u32>) -> bool {
         Object::ActorMixer(a) => a.children.retain(|c| !gone(c)),
         Object::Blend(b) => {
             b.children.retain(|c| !gone(c));
-            b.layers.iter_mut().for_each(|l| l.associations.retain(|(c, _)| !gone(c)));
+            for l in &mut b.layers {
+                // CA's bytes of an association go with it.
+                if let Some(custom) = &mut l.association_custom {
+                    let mut children = l.associations.iter();
+                    custom.retain(|_| children.next().is_some_and(|(c, _)| !gone(c)));
+                }
+                l.associations.retain(|(c, _)| !gone(c));
+            }
         }
         _ => return false,
     }

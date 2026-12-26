@@ -8,6 +8,7 @@ Gate: `audio_formats_check <game folder>` with `WCE_GAME_KEY=three_kingdoms` rea
 types each object and writes it back: all 86 banks and every typed object byte for byte (State 2427, Sound 309 167, Action 77 445,
 Event 74 758, the containers, Bus 691, Auxiliary Bus 159, Attenuation 434, Dialogue Event 778, Effect ShareSet 238, Effect 1910, the
 music objects). Left as bytes: the LFO and envelope modulators and the audio device (24 objects; not typed for Attila either).
+`audio_edit_check` (replacing media, adding and removing variations, properties, new events) and `audio_music_check` pass on its banks.
 
 ## What version 129 has of version 126
 
@@ -31,3 +32,15 @@ Play actions: delays 10 to 60,000, fades 100 to 5,000).
   first effect and its share-set byte come before the override-attachment byte.
 - **Effects:** after the RTPCs the state chunk, then u16 n, n (var parameter ID, u8 accumulation, f32 value).
 - **`event_data.dat`** has a layout of its own ([sound_data.md](sound_data.md)).
+
+## Languages
+
+Three Kingdoms keeps a set of banks and voice files per language (`audio/wwise/english/`, `audio/wwise/chinese/`) holding the same
+objects. `SoundLibrary::load` reads the chosen audio language's first (Settings > Game > Audio language, English by default;
+`WCE_AUDIO_LANGUAGE` overrides): the chosen language's copy of an object is the one shown. An edit goes into it and into every copy
+equal to it, in the other language's bank too. That is nearly every object but the sounds: the 36,368 actions, 36,092 events, 6,679
+random containers, 670 actor-mixers, 304 dialogue events and 100 switches in both languages' banks are the same byte for byte, while
+70,547 sounds differ and 938 are the same. So a container's volume or a variation is edited in both languages, a differing sound's
+own properties in the chosen one only. The tool names such a bank with its language, `global_movies__core (english)`
+(`BankEntry::label`), and the message of an edit names the banks it went to. `media_of` looks in `audio/wwise/`, then in that
+language's folder, then in the other's.

@@ -66,6 +66,29 @@ impl AudioDocument {
         self.history.push(Box::new(Snapshot { name: name.to_owned(), before, after: Arc::new(after) }));
     }
 
+    /// The banks read again (another audio language, other mods, a save). An edited bank is known by its place in the library, so the
+    /// edits move to their banks' new places; the undo steps hold the old places and go when these changed. Returns the paths of the
+    /// edited banks the files no longer have: their edits are dropped.
+    pub fn set_library(&mut self, lib: Arc<SoundLibrary>) -> Vec<String> {
+        let old = std::mem::replace(&mut self.lib, lib);
+        if old.banks.iter().map(|b| &b.path).eq(self.lib.banks.iter().map(|b| &b.path)) {
+            return vec![];
+        }
+        let edits = self.history.model_mut();
+        let mut lost = vec![];
+        for (b, bank) in std::mem::take(&mut edits.banks) {
+            let path = &old.banks[b].path;
+            match self.lib.banks.iter().position(|e| e.path == *path) {
+                Some(at) => {
+                    edits.banks.insert(at, bank);
+                }
+                None => lost.push(path.clone()),
+            }
+        }
+        self.history.clear();
+        lost
+    }
+
     pub fn take_saved(&mut self) -> Option<Vec<String>> {
         self.saved.take()
     }
@@ -195,6 +218,8 @@ impl Document for AudioDocument {
 
 #[cfg(test)]
 mod tests {
+    use wce_audio_format::bank::{Bank, Chunk};
+
     use super::*;
 
     #[test]
@@ -210,6 +235,31 @@ mod tests {
         assert_eq!(text, "old_event\nmy_event\n#7 kept\n#42 my label\n");
         assert!(doc.history().can_undo());
         doc.history_mut().undo();
+        assert!(doc.edits().is_empty());
+    }
+
+    #[test]
+    fn edits_stay_with_their_banks_when_the_banks_are_read_in_another_order() {
+        let library = |paths: &[&str]| {
+            let mut lib = SoundLibrary::default();
+            paths.iter().for_each(|p| lib.add_bank((*p).to_owned(), Bank { chunks: vec![] }));
+            Arc::new(lib)
+        };
+        let edited = Bank { chunks: vec![Chunk::Data(vec![1])] };
+        let (english, chinese) = ("audio/wwise/english/a.bnk", "audio/wwise/chinese/a.bnk");
+        let mut doc = AudioDocument::new(library(&[english, chinese]), PathBuf::new(), PathBuf::new());
+        let mut edits = EditSet::default();
+        edits.banks.insert(0, edited.clone());
+        doc.push("volume", edits);
+
+        assert!(doc.set_library(library(&[english, chinese])).is_empty());
+        assert!(doc.history().can_undo());
+
+        assert!(doc.set_library(library(&[chinese, english])).is_empty());
+        assert_eq!(doc.edits().banks.iter().collect::<Vec<_>>(), [(&1, &edited)]);
+        assert!(doc.modified() && !doc.history().can_undo());
+
+        assert_eq!(doc.set_library(library(&[chinese])), [english]);
         assert!(doc.edits().is_empty());
     }
 }

@@ -243,7 +243,9 @@ fn encoding(v: &VorbisInfo) -> String {
 pub(super) fn place(media: &MediaRef, lib: Option<&SoundLibrary>) -> String {
     match media {
         MediaRef::InBank { bank, id } => {
-            format!("#{id} in {}.bnk", lib.and_then(|l| l.banks.get(*bank)).map_or("?", |b| b.name.as_str()))
+            let entry = lib.and_then(|l| l.banks.get(*bank));
+            let language = entry.and_then(|b| b.language()).map(|l| format!(" ({l})")).unwrap_or_default();
+            format!("#{id} in {}.bnk{language}", entry.map_or("?", |b| b.name.as_str()))
         }
         MediaRef::Loose { path, .. } => format!("{path} (streamed)"),
         MediaRef::Missing { id } => format!("#{id}: in no bank and no pack"),
@@ -433,8 +435,9 @@ impl AudioTool {
 
     /// Edits change what a media ID plays: the previews are read again.
     pub(super) fn forget_previews(&mut self) {
-        // The trees too: they show the edits.
+        // The trees and the uses too: they show the edits.
         self.trees.clear();
+        self.used_by = None;
         self.lists.clear();
         self.previews.clear();
         self.preview_loading = None;

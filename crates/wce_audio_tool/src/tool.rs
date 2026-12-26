@@ -12,11 +12,10 @@ use wce_audio::edit::EditSet;
 use wce_audio::encode::{DEFAULT_QUALITY, QUALITIES, encode_wem};
 use wce_audio::export::{Format as ExportFormat, export_wem};
 use wce_audio::import::read_sound;
-use wce_audio::library::{MediaRef, PlayNode, SoundLibrary, action_name};
+use wce_audio::library::{BankEntry, MediaRef, PlayNode, SoundLibrary, action_name};
 use wce_audio::music::{group_kind, item_tree};
 use wce_audio::names::NameSource;
 use wce_audio::references::{self, Reference, ReferenceIndex};
-use wce_audio_format::bank::kind_name;
 use wce_audio_format::hirc::{Layout, MusicPlaylist, NodeBase, Object};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
@@ -148,6 +147,9 @@ pub struct AudioTool {
     results: Vec<(String, u32, u8, usize)>,
     selected: Option<u32>,
     trees: HashMap<u32, Arc<PlayNode>>,
+    /// Who uses the selected object (its ID first): kept until the edits, the banks or the game's references change, as finding them
+    /// reads every object of every bank.
+    used_by: Option<(u32, Arc<Vec<Reference>>)>,
     decoding: Option<(String, Option<MediaRef>, Receiver<Result<Pcm, String>>)>,
     player: Player,
     rng: u64,
@@ -241,10 +243,21 @@ impl AudioTool {
                 e.status(&format!("{path}: {why}"), true);
             }
             let lib = Arc::new(lib);
+            // The bank shown and the edits stay with their banks, whose places differ with another audio language or other mods.
+            if let Some(old) = &self.library {
+                self.bank = self.bank.and_then(|b| lib.banks.iter().position(|e| e.path == old.banks[b].path));
+            }
+            if let Some(d) = audio_doc(e) {
+                let lost = d.set_library(lib.clone());
+                if !lost.is_empty() {
+                    let lost = lost.join(", ");
+                    e.status(&format!("Audio: {lost} is no longer among the game's files: its edits not saved are dropped"), true);
+                }
+            }
             self.library = Some(lib.clone());
             self.loading = None;
-            self.lists.clear();
-            self.trees.clear();
+            self.forget_previews();
+            self.sync_document(e);
             self.results.clear();
             self.searched.clear();
             if let Some(files) = self.files.clone() {
@@ -260,6 +273,7 @@ impl AudioTool {
             && let Ok((index, data)) = rx.try_recv()
         {
             self.references = Some(Arc::new(index));
+            self.used_by = None;
             self.game_data = Some(Arc::new(data));
             self.references_loading = None;
         }
@@ -356,7 +370,7 @@ impl AudioTool {
 
     fn apply_pending(&mut self, lib: &SoundLibrary, e: &mut Editor) {
         if let Some(name) = self.pending.0.take() {
-            match lib.banks.iter().position(|b| b.name.eq_ignore_ascii_case(name.trim_end_matches(".bnk"))) {
+            match lib.bank_named(name.trim_end_matches(".bnk")) {
                 Some(i) => self.bank = Some(i),
                 None => e.status(&format!("no bank {name}"), true),
             }
@@ -531,6 +545,7 @@ impl AudioTool {
         let mut next = self.edits.clone();
         match apply(&mut next, &lib, files.as_ref()) {
             Ok(note) => {
+                let place = languages_note(&lib, &next.banks_changed_since(&self.edits));
                 // An undo step of the Audio edits document (made with the first edit).
                 if audio_doc(e).is_none() {
                     let doc = AudioDocument::new(lib.clone(), e.loose_dir(), names_file(e));
@@ -543,7 +558,7 @@ impl AudioTool {
                     None => self.edits = next,
                 }
                 self.sync_document(e);
-                e.status(&format!("Audio: {what}{note} (not saved yet)"), false);
+                e.status(&format!("Audio: {what}{note}{place} (not saved yet)"), false);
             }
             Err(err) => e.status(&format!("Audio: cannot {}: {err}", what.trim_start_matches("removed ").trim_start_matches("set ")), true),
         }
@@ -640,7 +655,7 @@ impl AudioTool {
                 let Some(entry) = lib.banks.get(b) else { return };
                 let bank = self.edits.banks.get(&b).unwrap_or(&entry.bank);
                 let roots = bank.objects().iter().filter(|o| matches!(o.kind, 2 | 11)).map(|o| o.id).collect();
-                (roots, bank.media_index().iter().map(|m| m.id).collect(), entry.name.clone())
+                (roots, bank.media_index().iter().map(|m| m.id).collect(), entry.label())
             }
         };
 
@@ -896,7 +911,7 @@ impl AudioTool {
 
         gui::input_text("##banks", Some("Filter banks"), &mut self.bank_filter, 128, 0);
         let filter = self.bank_filter.to_lowercase();
-        let shown: Vec<usize> = (0..lib.banks.len()).filter(|&i| filter.is_empty() || lib.banks[i].name.contains(&filter)).collect();
+        let shown: Vec<usize> = (0..lib.banks.len()).filter(|&i| filter.is_empty() || lib.banks[i].label().contains(&filter)).collect();
         let can_export = self.exporting.is_none();
         if gui::begin_child("bank list", v2(0.0, 0.0), 0, 0) {
             gui::clipped(shown.len(), |row| {
@@ -908,12 +923,12 @@ impl AudioTool {
                     (o, 0) => format!("{o} objects"),
                     (o, m) => format!("{o} objects, {m} sounds"),
                 };
-                if gui::selectable(&format!("{}##{i}", b.name), self.bank == Some(i), 0) {
+                if gui::selectable(&format!("{}##{i}", b.label()), self.bank == Some(i), 0) {
                     self.bank = Some(i);
                     self.list_filter.clear();
                 }
                 if gui::is_item_hovered() {
-                    gui::set_tooltip(&format!("{}\nbank version {}, {what}\nRight-click to export its sounds.", b.path, b.version));
+                    gui::set_tooltip(&format!("{}\nbank version {}, {what}\nRight-click to export its sounds.", b.path, bank_version(b)));
                 }
                 if gui::begin_popup_context_item(&format!("bankmenu{i}")) {
                     for format in ExportFormat::ALL {
@@ -945,9 +960,9 @@ impl AudioTool {
         };
 
         let entry = &lib.banks[bank];
-        gui::text(&entry.name);
+        gui::text(&entry.label());
         gui::same_line();
-        gui::text_disabled(&format!("{}  (version {})", entry.path, entry.version));
+        gui::text_disabled(&format!("{}  (version {})", entry.path, bank_version(entry)));
         gui::input_text("##list", Some("Filter by name"), &mut self.list_filter, 128, 0);
         let filter = self.list_filter.to_lowercase();
         let Some(lists) = self.lists(bank) else {
@@ -1034,7 +1049,7 @@ impl AudioTool {
                             requests.push(Request::Select(*id));
                         }
                         gui::same_line();
-                        gui::text_disabled(kind_name(*kind));
+                        gui::text_disabled(lib.kind_label(*kind));
                     });
                 }
                 gui::end_child();
@@ -1094,7 +1109,9 @@ impl AudioTool {
             }
             gui::same_line();
             let where_ = match media {
-                MediaRef::InBank { bank, id } => format!("#{id} in {}", lib.as_ref().map_or("?", |l| l.banks[*bank].name.as_str())),
+                MediaRef::InBank { bank, id } => {
+                    format!("#{id} in {}", lib.as_ref().map_or_else(|| "?".to_owned(), |l| l.banks[*bank].label()))
+                }
                 MediaRef::Loose { path, .. } => path.clone(),
                 MediaRef::Missing { id } => format!("#{id}: in no bank and no pack"),
             };
@@ -1172,7 +1189,7 @@ impl AudioTool {
                     chosen = Some((*id, *bank));
                 }
                 gui::same_line();
-                gui::text_disabled(&format!("{}, {}", kind_name(*kind), lib.banks[*bank].name));
+                gui::text_disabled(&format!("{}, {}", lib.kind_label(*kind), lib.banks[*bank].label()));
             });
             if let Some((id, bank)) = chosen {
                 self.bank = Some(bank);
@@ -1209,7 +1226,7 @@ impl AudioTool {
         let is_new = lib.object(id).is_none();
 
         gui::text(&self.edits.names.get(&id).cloned().unwrap_or_else(|| lib.label(id, kind)));
-        gui::text_disabled(&format!("{}  #{id}", kind_name(kind)));
+        gui::text_disabled(&format!("{}  #{id}", lib.kind_label(kind)));
         // Your own name for it (kept in the project's names.txt, read with the banks).
         if self.rename.0 != id {
             self.rename = (id, self.edits.names.get(&id).cloned().unwrap_or_default());
@@ -1226,9 +1243,9 @@ impl AudioTool {
         } else if let Some(source) = lib.names.source(id) {
             gui::text_disabled(&format!("Name from {}", source.describe()));
         }
-        let banks: Vec<&str> = lib.banks_of(id).iter().map(|b| lib.banks[*b].name.as_str()).collect();
+        let banks = lib.banks_of(id);
         if !banks.is_empty() {
-            gui::text_wrapped(&format!("In {}: {}", if banks.len() == 1 { "bank" } else { "banks" }, banks.join(", ")));
+            gui::text_wrapped(&format!("In {}: {}", if banks.len() == 1 { "bank" } else { "banks" }, bank_labels(&lib, &banks)));
         }
         if gui::button("Play")
             && let Some(tree) = self.tree(id)
@@ -1322,10 +1339,19 @@ impl AudioTool {
         gui::end();
     }
 
+    /// Who uses the object (`None`: the game's references are still being read).
+    fn uses(&mut self, lib: &SoundLibrary, id: u32) -> Option<Arc<Vec<Reference>>> {
+        let index = self.references.as_ref()?;
+        if self.used_by.as_ref().is_none_or(|(of, _)| *of != id) {
+            self.used_by = Some((id, Arc::new(references::find(lib, &self.edits, index, id))));
+        }
+        self.used_by.as_ref().map(|(_, refs)| refs.clone())
+    }
+
     /// Who uses the object, Delete (confirmed, with the game's uses as warnings), New event, Add to the animation triggers.
     fn references_section(&mut self, lib: &SoundLibrary, id: u32, kind: u8, is_new: bool, requests: &mut Vec<Request>) {
         gui::separator();
-        let refs = self.references.as_ref().map(|index| references::find(lib, &self.edits, index, id));
+        let refs = self.uses(lib, id);
         match &refs {
             None => gui::text_disabled("Finding what uses it..."),
             Some(refs) if refs.is_empty() => {
@@ -1362,7 +1388,7 @@ impl AudioTool {
                 "Delete {} and everything only it uses?",
                 self.edits.names.get(&target).cloned().unwrap_or_else(|| lib.label(target, kind))
             ));
-            let game: Vec<String> = refs.iter().flatten().filter(|r| r.from_game()).map(|r| r.describe(lib)).collect();
+            let game: Vec<String> = refs.iter().flat_map(|refs| refs.iter()).filter(|r| r.from_game()).map(|r| r.describe(lib)).collect();
             if !game.is_empty() {
                 gui::text_colored([1.0, 0.6, 0.3, 1.0], "The game still uses it:");
                 for g in game.iter().take(12) {
@@ -1410,6 +1436,22 @@ impl AudioTool {
             }
         }
     }
+}
+
+/// A bank's version as Wwise counts them: CA's builds of it set the top bit (Thrones of Britannia, Three Kingdoms).
+fn bank_version(bank: &BankEntry) -> u32 {
+    bank.version & 0x7FFF_FFFF
+}
+
+/// The banks' labels in a row.
+fn bank_labels(lib: &SoundLibrary, banks: &[usize]) -> String {
+    banks.iter().map(|&b| lib.banks[b].label()).collect::<Vec<_>>().join(", ")
+}
+
+/// The banks an edit went to, for its message, when one of them is a language's: the same object in another language's bank is edited
+/// with it only where the two were the same.
+fn languages_note(lib: &SoundLibrary, banks: &[usize]) -> String {
+    if banks.iter().any(|&b| lib.banks[b].language().is_some()) { format!(", in {}", bank_labels(lib, banks)) } else { String::new() }
 }
 
 /// Where an object sits, by the switch values above it (the nearest last): "Barbarian / Inf1 / attack_dogs".
@@ -1469,9 +1511,11 @@ fn fields(id: u32, object: &Object, lib: &SoundLibrary, requests: &mut Vec<Reque
     match object {
         Object::Sound(s) => {
             let stream = match s.source.stream_type {
+                // Three Kingdoms' may be a loose file all the same.
+                0 if s.source.layout == Layout::V129 => "loaded whole",
                 0 => "in the bank",
-                1 => "prefetched, then streamed",
-                _ => "streamed from a file",
+                t if t == s.source.layout.streamed_type() => "streamed from a file",
+                _ => "prefetched, then streamed",
             };
             row("Media", format!("#{} ({stream})", s.source.source_id));
             row("Size in memory", format!("{} bytes", s.source.in_memory_size));
@@ -1647,7 +1691,7 @@ fn parse_export(text: &str, lib: &SoundLibrary) -> Option<(ExportSource, ExportF
     };
     let target = words.next()?;
     let source = match target.strip_prefix("bank:") {
-        Some(name) => ExportSource::Bank(lib.banks.iter().position(|b| b.name.eq_ignore_ascii_case(name))?),
+        Some(name) => ExportSource::Bank(lib.bank_named(name)?),
         None => ExportSource::Object(target.trim_start_matches('#').parse().ok()?),
     };
     let path = words.next()?.trim();
@@ -1711,8 +1755,12 @@ fn node_fields(node: &NodeBase, layout: Option<Layout>, lib: &SoundLibrary, requ
         gui::text_disabled(&format!("Output bus: {}", lib.label(node.override_bus_id, 8)));
     }
     for (id, value) in &node.props {
-        // Bank version 126's delay and transition time are integer milliseconds.
-        let value = if layout == Some(Layout::V126) && matches!(id, 0x0F | 0x10) { value.to_bits() as i32 as f32 } else { *value };
+        // From bank version 126 on the delay and the transition time are integer milliseconds.
+        let value = if matches!(layout, Some(Layout::V126 | Layout::V129)) && matches!(id, 0x0F | 0x10) {
+            value.to_bits() as i32 as f32
+        } else {
+            *value
+        };
         gui::text_disabled(&format!("{}: {value}", property_name(layout, *id)));
     }
     for (id, min, max) in &node.ranged_props {
@@ -1979,7 +2027,7 @@ fn container_settings(id: u32, r: &wce_audio_format::hirc::RandomSequence, reque
 
 /// A node property's name. Bank version 112: Wwise 2014's property IDs (as wwiser lists them; volume, pitch and low-pass checked in
 /// the oracle's banks). Version 126: Wwise 2017.1's (as wwiser lists them; delay, transition time and probability checked in Thrones'
-/// actions).
+/// actions). Version 129 has 126's (Three Kingdoms' values agree), but 7 is the priority: 0 to 100 on 73,367 of its nodes.
 fn property_name(layout: Option<Layout>, id: u8) -> String {
     const NAMES_V126: [&str; 60] = [
         "Volume (dB)",
@@ -2043,7 +2091,10 @@ fn property_name(layout: Option<Layout>, id: u8) -> String {
         "Loop count",
         "Initial delay (s)",
     ];
-    if layout == Some(Layout::V126) {
+    if layout == Some(Layout::V129) && id == 0x07 {
+        return "Priority".to_owned();
+    }
+    if matches!(layout, Some(Layout::V126 | Layout::V129)) {
         return NAMES_V126.get(usize::from(id)).map_or_else(|| format!("Property {id}"), |n| (*n).to_owned());
     }
     const NAMES: [&str; 33] = [
@@ -2218,5 +2269,30 @@ impl Tool for AudioTool {
 
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wce_audio_format::bank::{Bank, Chunk};
+
+    use super::*;
+
+    #[test]
+    fn an_edit_names_the_languages_banks_it_went_to() {
+        let mut lib = SoundLibrary::default();
+        for path in ["audio/wwise/init.bnk", "audio/wwise/english/movies.bnk", "audio/wwise/chinese/movies.bnk"] {
+            lib.add_bank(path.to_owned(), Bank { chunks: vec![] });
+        }
+        let edited = |byte| Bank { chunks: vec![Chunk::Data(vec![byte])] };
+        let mut before = EditSet::default();
+        before.banks.insert(1, edited(1));
+        let mut after = before.clone();
+        after.banks.insert(2, edited(2));
+        assert_eq!(languages_note(&lib, &after.banks_changed_since(&before)), ", in movies (chinese)");
+        after.banks.insert(1, edited(3));
+        assert_eq!(languages_note(&lib, &after.banks_changed_since(&before)), ", in movies (english), movies (chinese)");
+        // A game without banks per language: the message stays as it is.
+        assert_eq!(languages_note(&lib, &[0]), "");
     }
 }

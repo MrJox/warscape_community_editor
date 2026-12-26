@@ -34,8 +34,18 @@ fn inconsistent(lib: &SoundLibrary, edits: &EditSet) -> Vec<String> {
                 Object::MusicTrack(t) => t.sources.clone(),
                 _ => continue,
             };
-            // From bank version 125 on a source has no file ID or offset (the media is found by ID): nothing to check.
-            for s in sources.iter().filter(|s| s.stream_type == 0 && s.file_id.is_some()) {
+            for s in sources.iter().filter(|s| s.stream_type == 0) {
+                // From bank version 125 on a source has no file ID or offset (the media is found by ID): only its size to check, on the
+                // game whose edits keep it (Three Kingdoms).
+                if s.file_id.is_none() {
+                    let mut held = (0..lib.banks.len())
+                        .flat_map(|m| edits.bank(lib, m).media_index().iter().filter(|e| e.id == s.source_id).map(|e| e.size))
+                        .peekable();
+                    if s.layout == hirc::Layout::V129 && held.peek().is_some() && !held.any(|size| size == s.in_memory_size) {
+                        bad.push(format!("{}: object {} source {}", lib.banks[b].name, o.id, s.source_id));
+                    }
+                    continue;
+                }
                 // The source's media bank: the bank with its file ID that holds the media.
                 let ok = (0..lib.banks.len()).any(|m| {
                     let bank = edits.bank(lib, m);
@@ -154,6 +164,9 @@ fn main() {
         "3b. redirected to #{new_id}: {} banks edited, {data_banks_touched} data banks touched, {users_left} sounds still on #{media}, loose file decodes: {loose_ok}",
         edits.banks.len()
     );
+    // Attila takes no edited data bank from a mod pack; a Three Kingdoms bank holds its objects and their media together, so there the
+    // redirect may touch one.
+    let data_banks_touched = if lib.three_kingdoms() { 0 } else { data_banks_touched };
     if data_banks_touched != 0 || users_left != 0 || !loose_ok || !inconsistent(&lib, &edits).is_empty() {
         failures.push("replace_audio");
     }
@@ -228,14 +241,14 @@ fn main() {
     let t = std::time::Instant::now();
     let index = ReferenceIndex::build(&vfs, &lib);
     println!("6. references (index built in {:.1} s):", t.elapsed().as_secs_f64());
-    // The event_data.dat case: the game's first listed event (Attila's Battle_Order_VO_Mute is not in Thrones').
+    // The event_data.dat case: the game's first listed event (Attila's Battle_Order_VO_Mute is not in the later games').
     let listed = vfs
         .read(&format!("{}event_data.dat", lib.folder.unwrap_or("audio/")))
         .ok()
         .and_then(|b| EventData::read(&b).ok())
         .and_then(|d| d.events.first().map(|(n, _)| n.clone()))
         .unwrap_or_default();
-    let expect = [
+    let mut expect = vec![
         ("grp_gw_generic_button_small", "UI layout"),
         ("battle_bird_wing_flaps", "sound_animation_triggers.csv"),
         ("campaign_spot_ambience_coastal_waves_cliff", "campaign ambience"),
@@ -243,6 +256,10 @@ fn main() {
         ("projectile_fire_arrow", "DB audio_projectiles"),
         ("battle_footstep_walk_01", "animations (.snd.meta)"),
     ];
+    // Three Kingdoms has none of Attila's other names (audio_links_check has its own).
+    if lib.three_kingdoms() {
+        expect.retain(|(_, want)| *want == "event_data.dat");
+    }
     for (name, want) in expect {
         let refs = references::find(&lib, &EditSet::default(), &index, fnv::id(name));
         let found = refs.iter().any(|r| r.describe(&lib).contains(want));
@@ -283,6 +300,15 @@ fn main() {
         Some(Object::Event(e)) => matches!(edits.object(&lib, e.actions[0]), Some(Object::Action(a)) if a.target_id == container),
         _ => false,
     };
+    // Three Kingdoms has neither the trigger table nor campaign ambience files: the event alone.
+    if vfs.read("audio/sound_animation_triggers.csv").is_err() {
+        println!("8. new event {event} plays the container: {plays} (no sound_animation_triggers.csv / .amb in this game)");
+        if !plays {
+            failures.push("new event");
+        }
+        finish(&failures);
+        return;
+    }
     let rows_before = vfs.read("audio/sound_animation_triggers.csv").ok().and_then(|b| Triggers::read(&b).ok()).map_or(0, |t| t.rows.len());
     let row = edits.add_trigger(&vfs, "wce_test_trigger", "wce_test_event", "", 84).expect("trigger");
     let csv = Triggers::read(&edits.loose["audio/sound_animation_triggers.csv"]).expect("csv");
@@ -303,7 +329,11 @@ fn main() {
         failures.push("new event and wiring");
     }
 
-    for f in &failures {
+    finish(&failures);
+}
+
+fn finish(failures: &[&str]) {
+    for f in failures {
         println!("FAILED: {f}");
     }
     std::process::exit(if failures.is_empty() { 0 } else { 1 });
