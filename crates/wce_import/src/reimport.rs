@@ -5,9 +5,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use crate::hash;
-use crate::import::Outcome;
+use crate::import::{Change, Outcome};
 use crate::look::{Batch, Choices, Side, look_again};
-use crate::problem::Problem;
+use crate::problem::{Answer, Problem};
 use crate::publish::{all_or_none, output};
 use crate::settings::{ENDING, Entry, ImportFile, Project, loose_path};
 
@@ -178,8 +178,8 @@ pub fn reimport(project: &Project, settings: &Path, choices: &Choices) -> Batch 
     let mut batch = look_again(project, settings, &paths, choices);
     if both && choices.side.is_none() {
         for a in &mut batch.assets {
-            let text = "its source was edited both in the project and where it came from. Take which one? (from=project or from=original)";
-            a.problems.push(Problem::question(text));
+            let text = "its source was edited both in the project and where it came from. Take which one?";
+            a.problems.push(Problem::question(Answer::Side, text));
         }
     }
 
@@ -195,7 +195,7 @@ pub fn reimport(project: &Project, settings: &Path, choices: &Choices) -> Batch 
 /// were in the project before, unless `overwrite`: then only the latter do.
 pub fn delete(project: &Project, settings: &Path, overwrite: bool) -> Outcome {
     let name = project.asset_name(settings);
-    let mut out = Outcome { asset: name.clone(), kind: None, written: vec![], deleted: vec![], problems: vec![] };
+    let mut out = Outcome { asset: name.clone(), ..Outcome::default() };
     let file = match ImportFile::load(settings) {
         Ok(file) => file,
         Err(e) => {
@@ -230,15 +230,21 @@ pub fn delete(project: &Project, settings: &Path, overwrite: bool) -> Outcome {
         }
     }
 
-    if let Err(e) = all_or_none(writes, project) {
-        out.deleted.clear();
-        out.problems.push(Problem::error(format!("nothing was deleted: {e}")));
-        return out;
+    match all_or_none(writes, project) {
+        Ok(before) => out.changes = before.0.into_iter().map(|(path, before)| Change { path, before, after: None }).collect(),
+        Err(e) => {
+            out.deleted.clear();
+            out.problems.push(Problem::error(format!("nothing was deleted: {e}")));
+            return out;
+        }
     }
 
-    if let Err(e) = project.remember(|m| drop(m.originals.remove(&name))) {
+    let mut originals = None;
+    if let Err(e) = project.remember(|m| originals = m.originals.remove(&name)) {
         out.problems.push(Problem::warning(e));
     }
+
+    out.originals = originals;
 
     out
 }

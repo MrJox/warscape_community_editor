@@ -76,12 +76,13 @@ pub struct Panels {
     pub assets: bool,
     pub log: bool,
     pub history: bool,
+    pub imports: bool,
 }
 
-/// The Assets panel starts hidden (little used; View > Assets shows it).
+/// The Assets panel starts hidden (little used; View > Assets shows it), and so do the Imported assets.
 impl Default for Panels {
     fn default() -> Self {
-        Self { viewport: true, inspector: true, assets: false, log: true, history: true }
+        Self { viewport: true, inspector: true, assets: false, log: true, history: true, imports: false }
     }
 }
 
@@ -242,6 +243,12 @@ pub struct Editor {
     pub(crate) art: crate::art_repo::ArtRepo,
     pub(crate) imports: crate::imports::Imports,
 
+    /// Files of the loose folders that changed and the tools were not told of yet ([`Editor::tell_changed_files`]).
+    changed_files: Vec<String>,
+
+    /// Counts the changes of the loose folders' files.
+    pub(crate) files_version: u64,
+
     /// Quit was asked while something was being written (`writes_in_progress`): it goes on once that is done.
     quit_waiting: bool,
 
@@ -359,6 +366,8 @@ impl Editor {
             changelog: Default::default(),
             art: Default::default(),
             imports: Default::default(),
+            changed_files: vec![],
+            files_version: 0,
             quit_waiting: false,
             remember_tool: false,
             display_scale: 1.0,
@@ -678,6 +687,12 @@ impl Editor {
     /// The game's files, for the renderer and the tools.
     pub fn files(&self) -> Option<Arc<dyn Files>> {
         self.vfs.clone().map(|v| v as Arc<dyn Files>)
+    }
+
+    /// The game's files as they are at each read, with what a save or an import changes from then on: for what outlives the moment
+    /// ([`Self::files`] stays as it was).
+    pub fn live_files(&self) -> Option<Arc<dyn Files>> {
+        self.live_files.clone().map(|f| f as Arc<dyn Files>)
     }
 
     pub fn renderer(&mut self) -> Option<&mut Renderer> {
@@ -1268,6 +1283,21 @@ impl Editor {
                 log::warn(format!("weather preview: {err}"));
             }
         }
+
+        self.changed_files.extend(paths);
+        self.files_version += 1;
+    }
+
+    /// Tells every tool of the loose files that changed since the last call ([`Tool::game_files_changed`]). Per frame, with no tool lent out.
+    pub(crate) fn tell_changed_files(&mut self) {
+        if self.changed_files.is_empty() {
+            return;
+        }
+
+        let paths = std::mem::take(&mut self.changed_files);
+        for i in 0..self.tools.len() {
+            self.with_tool_at(i, |t, e| t.game_files_changed(e, &paths));
+        }
     }
 
     /// The documents saved since the last call whose file is a loose copy of a game file: [`Editor::loose_changed`] for each.
@@ -1520,6 +1550,7 @@ impl Editor {
             if p.exists() {
                 gui::load_ini(&p);
                 self.layout_pending_default = false;
+                self.imports.no_place = crate::imports::has_no_place(&std::fs::read_to_string(&p).unwrap_or_default());
             } else {
                 gui::load_ini_empty();
                 self.layout_pending_default = true;
@@ -2210,6 +2241,7 @@ impl Editor {
             self.with_tool_at(self.active_tool, |t, _| t.default_layout(dockspace));
             gui::dock_builder_finish(self.dockspace);
             self.layout_pending_default = false;
+            self.imports.no_place = true;
         }
 
         gui::end();
@@ -2293,6 +2325,7 @@ impl Editor {
 
         self.draw_prompt();
         self.draw_changed_save_prompt();
+        self.draw_imports();
     }
 
     /// When what the Inspector shows changes (the selection, the active tool's part of it: a mode, what it places, a brush's settings) to
@@ -2347,6 +2380,11 @@ impl Editor {
         if self.panels.history {
             wce_prof!("panel.history");
             crate::panels::history(self);
+        }
+
+        if self.panels.imports {
+            wce_prof!("panel.imports");
+            crate::imports::draw_panel(self);
         }
 
         wce_prof!("panel.tool");
@@ -2642,6 +2680,17 @@ impl Editor {
             }
 
             self.with_tool_at(self.active_tool, |t, e| t.file_menu(e, FileMenu::Open));
+            let blocked = self.import_blocked();
+            if gui::menu_item(&format!("{}  Import...", icons::DOWNLOAD), None, false, blocked.is_none()) {
+                self.ask_import();
+            }
+
+            if gui::is_item_hovered_allow_disabled() {
+                gui::set_tooltip(blocked.as_deref().unwrap_or(
+                    "Makes the game's files of models (CS2) and textures (TGA), into the project. Dropping them on the window does too.",
+                ));
+            }
+
             gui::separator();
             if gui::menu_item(&format!("{}  Save", icons::SAVE), crate::shortcuts::label("save").as_deref(), false, can_save && modified) {
                 let _ = CommandRegistry::run(self, "save");
@@ -2820,6 +2869,7 @@ impl Editor {
             gui::menu_item_toggle("Assets", &mut self.panels.assets);
             gui::menu_item_toggle("Log", &mut self.panels.log);
             gui::menu_item_toggle("History", &mut self.panels.history);
+            gui::menu_item_toggle("Imported assets", &mut self.panels.imports);
             gui::separator();
             if gui::menu_item(
                 &format!("{}  Focus selection", icons::FOCUS),

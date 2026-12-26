@@ -8,7 +8,7 @@ use wce_formats::texture_convert::{TextureName, TextureRole};
 
 use crate::building::{self, BuildingSettings};
 use crate::names;
-use crate::problem::Problem;
+use crate::problem::{Answer, Problem};
 use crate::rules::Rules;
 use crate::settings::{ImportFile, Kind, Original, Project, Purpose, TextureSettings, settings_path};
 use crate::{ready, scene, texture};
@@ -134,6 +134,20 @@ pub struct Asset {
 impl Asset {
     pub fn settings_path(&self) -> PathBuf {
         settings_path(&self.folder, &self.name)
+    }
+
+    /// Takes the choices that need no other look at its files: a building's settings, a texture's largest size, writing over.
+    pub fn choose(&mut self, choices: &Choices) {
+        if let Some(b) = &mut self.building {
+            choices.building.put_in(b);
+        }
+
+        if let (Some(t), Some(size)) = (&mut self.texture, choices.max_size) {
+            t.options.max_size = (size > 0).then_some(size);
+        }
+
+        self.overwrite = choices.overwrite;
+        self.overwrite_sources |= choices.overwrite;
     }
 
     /// If something keeps it from being imported.
@@ -386,9 +400,8 @@ impl Look<'_> {
             settings.options = options;
             problems.extend(found);
         } else if role == TextureRole::Plain && self.choices.role.is_none() && rules.is_none() {
-            let text =
-                "its name doesn't say what it is. End it with _diffuse, _normal, _specular, _gloss or _mask1, or choose (role=colour)";
-            problems.push(Problem::question(text));
+            let text = "its name doesn't say what it is. End it with _diffuse, _normal, _specular, _gloss or _mask1, or choose";
+            problems.push(Problem::question(Answer::Role, text));
         }
 
         // The largest size of a folder counts whatever the format.
@@ -406,8 +419,8 @@ impl Look<'_> {
         let by_rules = rules.as_ref().and_then(|r| r.target(&first)).or(mirrored);
         let target = chosen.or_else(|| last.as_ref().map(|l| l.target.clone())).or(by_rules).unwrap_or_else(|| {
             if told.is_none() {
-                let text = format!("kept with the textures of a {}, as nothing says what it is for (for=unit and so on)", purpose.id());
-                problems.push(Problem::note(text));
+                let text = format!("kept with the textures of a {}, as nothing says what it is for", purpose.id());
+                problems.push(Problem::note(text).answered_by(Answer::Purpose));
             }
 
             purpose.textures().to_owned()
@@ -447,8 +460,7 @@ impl Look<'_> {
                 kind = kind.or(place.last.as_ref().map(|l| l.kind)).or(found);
                 problems.extend(scene::check(&scene));
                 if kind.is_none() {
-                    let text = "nothing in it tells what it is. Choose: kind=building, prop, campaign_model, clip or skeleton";
-                    problems.push(Problem::question(text));
+                    problems.push(Problem::question(Answer::Kind, "nothing in it tells what it is"));
                 }
             }
 
@@ -501,8 +513,7 @@ impl Look<'_> {
         let place = self.place(path, name, &self.project.ready_dir(), None, guess);
         let mut problems = place.problems;
         let target = wanted.or_else(|| place.last.as_ref().map(|l| l.target.clone())).or(by_folder).unwrap_or_else(|| {
-            let text = "nothing says which folder of the game it goes in. Choose one: to=rigidmodels/buildings/<name>, for example";
-            problems.push(Problem::question(text));
+            problems.push(Problem::question(Answer::Target, "nothing says which folder of the game it goes in"));
             String::new()
         });
         self.batch.assets.push(Asset {

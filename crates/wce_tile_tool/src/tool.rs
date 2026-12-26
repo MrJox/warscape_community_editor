@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::tool::{Tool, ViewportEvent, ViewportEventKind};
+use wce_editor::tool::{ImportedAsset, Tool, ViewportEvent, ViewportEventKind};
 use wce_editor::{gui, icons, settings_window, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
@@ -881,6 +881,9 @@ pub struct TileTool {
     /// The keys of each type, per tile.
     catalogues: HashMap<(DocumentId, String), Arc<Vec<String>>>,
 
+    /// Counts the changes of the buildings' files (an import): the Create panel's entries are listed again.
+    pub(crate) files_version: u64,
+
     /// The text of the prefab being placed (read once per placing).
     pub(crate) placing_prefab_text: Option<(String, Vec<u8>)>,
 
@@ -1307,6 +1310,7 @@ impl Default for TileTool {
             chips_width: 0.0,
             right_used: false,
             catalogues: HashMap::new(),
+            files_version: 0,
             placing_prefab_text: None,
             preview_forced: false,
             camera_set_for: 0,
@@ -5944,6 +5948,40 @@ impl Tool for TileTool {
         }
     }
 
+    fn game_files_changed(&mut self, e: &mut Editor, paths: &[String]) {
+        let changed = paths.iter().filter_map(|p| Some(p.strip_prefix("rigidmodels/buildings/")?.rsplit_once('/')?.0));
+        let changed: std::collections::BTreeSet<&str> = changed.collect();
+        if changed.is_empty() {
+            return;
+        }
+
+        self.files_version += 1;
+        self.catalogues.clear();
+        for key in changed {
+            let id = self.building_thumbnail(key);
+            self.thumbs.forget(e, &id);
+        }
+
+        for id in e.docs.order().to_vec() {
+            if let Some(d) = e.docs.find_as_mut::<TileDocument>(id) {
+                d.tile_mut().files_changed(&mut e.scene, paths);
+            }
+        }
+    }
+
+    fn import_use(&self, e: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
+        (asset.building.is_some() && document_id(e).is_some()).then_some("Place")
+    }
+
+    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, ray: Option<(Float3, Float3)>) -> Result<String, String> {
+        let key = asset.building.as_deref().ok_or("only buildings are placed on a tile")?;
+        self.place_building(e, key, ray)
+    }
+
+    fn drop_hint(&self, e: &Editor) -> Option<&'static str> {
+        document_id(e).map(|_| "A building goes where you drop it; anything else into the project")
+    }
+
     fn game_changed(&mut self, e: &mut Editor) {
         // Everything but the tool's choices belongs to the old game: the map context, the browser's kits and packs, the prefabs. A launch
         // being prepared or a launched game goes on (it knows its game), so that its files are removed when it ends.
@@ -7451,7 +7489,7 @@ impl TileTool {
             }
         };
 
-        let mut doc = TileDocument::new(project, e.files());
+        let mut doc = TileDocument::new(project, e.live_files());
         if converted {
             doc.set_converted_on_open();
         }

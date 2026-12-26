@@ -7,7 +7,9 @@ the kits with an error no larger than BOB's (248 of 248); not looked at in the g
 `import`, `reimport`, `delete_import` and `imports` ([importing.md](../importing.md)) handle textures and game-ready files; a `.cs2` is
 told and checked, then refused until its kind has a converter. Phase 4 done: buildings ([importing.md](../importing.md), "Buildings").
 The 70 compared match BOB but for the differences listed in [re/bob_assets.md](../re/bob_assets.md), "What is not as BOB has it"; two,
-launched from the editor's pack, were in a battle, burnt and collapsed. Next: phase 5, the dialog and drag and drop. Harness:
+launched from the editor's pack, were in a battle, burnt and collapsed. Phase 5 done: File > Import..., drag and drop, the dialog, the
+Imported assets panel and the watch on changed sources ([importing.md](../importing.md), "In the editor"). Checked by script; a drag
+with a real mouse from the file manager is still to be tried by a person. Next: phase 6, the project to a mod pack. Harness:
 `scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`, `import_check` and `building_check` (gates) and
 `scripts/import_check.sh`. Attila first.
 
@@ -69,7 +71,7 @@ BOB's: its compressors (`nvtt.dll`, ATI's) are closed and cannot be shipped.
 
 ### Three ways in, one path
 
-**File > Import...**, drag and drop (files or folders; SDL's drop events are not handled yet), and the script command `import
+**File > Import...**, drag and drop (files or folders), and the script command `import
 <path>...`. All three make one batch:
 
 1. **Look**: read the files, tell what each is, find its companions (textures beside it, `rules.bob` above it, a `.bone_table`).
@@ -82,12 +84,12 @@ BOB's: its compressors (`nvtt.dll`, ATI's) are closed and cannot be shipped.
 ### The dialog
 
 Left: the batch, one row per asset with its kind, a state (ready, needs an answer, error) and a picture. Right: the selected asset's
-few settings, a preview, its problems. **Advanced** is closed. Several rows selected are edited together. **Import** stays off only for
-assets with errors; the others can go ahead.
+few settings, its problems and a preview (not done: the model is only made on import). **Advanced** is closed. Several rows selected
+are edited together. **Import** stays off only for assets with errors; the others can go ahead.
 
 | Kind | Asked, prefilled | Advanced |
 |---|---|---|
-| Building | Category (dropdown, 9 values), Material sound (dropdown, 28), Hit points, Capacity | Can burn, Auxiliary, Joiner, 3D collision, Gun type, fire spacing, animation FPS |
+| Building | Category (dropdown, 9 values), Material sound (dropdown: `wood` and `stone`, all the game's buildings use; the Assembly Kit's table of 28 has swords and water too, and is in no pack), Hit points, Capacity | Can burn, Auxiliary, Joiner, 3D collision, Gun type, fire spacing, animation FPS |
 | Unit part | **Skeleton** (dropdown with pictures: the game's 77 and the project's, best bone match first), Part of (helmet, shield, ...) | LOD distances, single LOD, bones per vertex, alpha test |
 | Weapon, shield, prop | Kind only | LOD distances |
 | Clip | Skeleton; **Replaces** a game clip or New | FPS, which hand, face and core channels to keep, cinematic variants |
@@ -113,8 +115,7 @@ A drop never fails because of the tool: what the tool cannot use is imported and
 | Audio | Sound (`.wav`, `.ogg`, `.wem`): replaces the selected sound, as its own command does | models and textures: kept |
 | Terrain, Weather, VFX, UI, Cinematic | nothing in the first release | kept |
 
-- While files hover, the window says what a drop will do ("Import and place 1 building", "Import only"). SDL may not give the file
-  names before the drop on every platform; then the text is general.
+- While files hover, the window says what a drop will do there. SDL gives the files' names only with the drop, so the text is general.
 - Several files on a scene are all imported; only a single placeable asset is placed, so 40 pieces don't land in one heap.
 - Game-ready files (`.rigid_model_v2`, `.anim`, `.dds`, `.cs2.parsed`) are checked and copied.
 - A sound belongs in a bank, so it is the one thing not kept: on the Tile tool the answer is "The Tile tool can't use sounds. Open the
@@ -124,8 +125,9 @@ A drop never fails because of the tool: what the tool cannot use is imported and
 ### Imported assets
 
 A panel available from every tool: pictures, filter by kind, state (up to date, source changed, broken), and per asset **Place / Use**,
-**Reimport**, **Settings...**, **Show source**, **Used by**, **Delete**. When a source changes on disk (a new export from Blender) the
-editor offers to reimport; an option does it at once, which gives a live Blender to editor loop.
+**Reimport**, **Settings...**, **Show source**, **Used by** (to do, with phase 6's following of references), **Delete**. When a source
+changes on disk (a new export from Blender) the editor offers to reimport; an option does it at once, which gives a live Blender to
+editor loop.
 
 ## Where the files live
 
@@ -193,7 +195,7 @@ comes from the CS2: BOB's `IgnoreMetadata` rule changes nothing in its output.
   layout is unproven: they come through unread in `Cas2File::other`, and the importer has to report them ("collapse the instance in 3ds
   Max"), never drop them. Textures too (`texture_convert.rs`, `dxt_encode.rs`, done): roles and settings by a
   file's name; what a folder's `rules.bob` changes (format, largest size, target path) is for the import core to pass in.
-- **`wce_editor`**: dialog, panel and drop handling, with one new `Tool` method that says what the tool does with an imported asset.
+- **`wce_editor`** (`src/imports/`, done): dialog, panel, notices, watch and drop handling; a tool says what it does with an asset.
 - **Building files**: the RMV2, `.cs2.parsed` and row code of `wce_walls` moves down to a shared place rather than being written twice.
 - **Tests**: a gate that runs BOB on a scratch kit over the corpus once, keeps the outputs outside the repository, and compares. A
   person checks one asset per kind in the game.
@@ -212,7 +214,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | 2 | Textures | **done** | error no worse than BOB's on the kit's pairs |
 | 3 | Import core: classification, settings, checks, staging, publishing | **done** | import, reimport and delete by script |
 | 4 | Buildings | **done** | the kit's buildings match BOB; one plays in game |
-| 5 | Dialog, Imported assets, drag and drop | 2 to 3 | a dropped building stands in the tile |
+| 5 | Dialog, Imported assets, drag and drop | **done** | a dropped building stands in the tile |
 | 6 | Project to mod pack, references followed, team rebuild | 1 to 1.5 | the pack works on a clean install |
 | | **First release** | **11 to 17** | |
 | 7 | Unit parts, weapons | 2 to 3 | worn by a unit in game |
@@ -239,7 +241,7 @@ Driving BOB instead of phases 1, 2, 4, 7, 8 and 10 would save roughly half, but 
 | 1 | Native port, or drive BOB? | Native; BOB only in tests |
 | 2 | Buildings or units first? | Buildings: the Tile tool is in releases and can place them at once; the Unit tool isn't |
 | 3 | Copy sources into the project, or leave them where they are? | Copy, and watch the original |
-| 4 | Import without a dialog when all is clear? | Yes, with a toast; a setting for "always ask" |
+| 4 | Import without a dialog when all is clear? | Settled: yes, with a notice; a setting for "always ask" |
 | 5 | Team sharing outside `raw_data/art` | Move the repository's root up to `raw_data`, with a migration |
 | 6 | DXT encoder | Settled: our own, no worse than BOB's on every kit texture |
 | 7 | FBX and glTF | Later: the importer's core takes a neutral scene, so they can be added in front |

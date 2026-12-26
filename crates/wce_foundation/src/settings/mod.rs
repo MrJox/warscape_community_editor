@@ -360,6 +360,17 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Asset import (docs/importing.md).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImportSettings {
+    /// The dialog opens for every import, not only when something is unclear.
+    pub always_ask: bool,
+
+    /// What was imported is imported again when its source changes, without asking.
+    pub reimport_changed: bool,
+}
+
 /// Autosave (docs/plans/autosave.md): copies of the modified documents in `<projects>/autosave/`, never over their files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -427,6 +438,7 @@ pub struct Settings {
     pub cameras: BTreeMap<String, CameraSettings>,
     pub updates: UpdateSettings,
     pub autosave: AutosaveSettings,
+    pub imports: ImportSettings,
 
     /// The keyboard shortcuts the user changed: an action's id and its two keys (`Ctrl+Shift+Z`, empty: none); the others have their
     /// defaults (`wce_editor::shortcuts`).
@@ -528,6 +540,7 @@ impl Default for Settings {
             cameras: BTreeMap::new(),
             updates: UpdateSettings::default(),
             autosave: AutosaveSettings::default(),
+            imports: ImportSettings::default(),
             shortcuts: BTreeMap::new(),
             games: BTreeMap::new(),
             tools: BTreeMap::new(),

@@ -9,7 +9,7 @@
 //! 3. [`Prepared::publish`]: writes the asset's sources, game files and settings file, all of them or none.
 //!
 //! [`reimport()`] and [`delete`] work from the settings file (`<asset>.wce_import`) an import leaves beside its source: it lists what was
-//! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked.
+//! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked. [`undo`] takes back what was just imported.
 
 pub mod building;
 pub mod geometry;
@@ -32,9 +32,9 @@ pub mod words;
 
 pub use building::BuildingSettings;
 pub use hash::hash;
-pub use import::{Outcome, Owners, Prepared, import, prepare};
+pub use import::{Outcome, Owners, Prepared, import, prepare, undo};
 pub use look::{Asset, Batch, Choices, Refused, Source, look};
-pub use problem::{Level, Problem};
+pub use problem::{Answer, Level, Problem};
 pub use reimport::{State, delete, find, list, reimport, state};
 pub use settings::{ImportFile, Kind, Machine, Project, Purpose, TextureSettings};
 

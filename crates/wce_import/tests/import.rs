@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::texture_convert::TextureRole;
 use wce_import::look::Side;
-use wce_import::{Batch, Choices, Kind, Level, Outcome, Project, Purpose, delete, find, import, look, reimport, state};
+use wce_import::{Batch, Choices, Kind, Level, Outcome, Project, Purpose, delete, find, import, look, reimport, state, undo};
 
 struct Bench {
     dir: tempfile::TempDir,
@@ -94,7 +94,7 @@ impl Bench {
 }
 
 fn has(out: &Outcome, level: Level, text: &str) -> bool {
-    out.problems.iter().any(|p| p.level == level && p.text.contains(text))
+    out.problems.iter().any(|p| p.level == level && p.to_string().contains(text))
 }
 
 const WALL: &str = "rigidmodels/buildings/textures/wall_diffuse.dds";
@@ -405,4 +405,50 @@ fn settings_that_cant_be_read_are_left_alone() {
     assert!(!out.imported() && has(&out, Level::Error, "newer"), "{out:?}");
     assert!(!delete(&b.project, &settings, true).imported());
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), "version = 99\n");
+}
+
+#[test]
+fn an_import_is_taken_back() {
+    let b = Bench::new();
+    let source = b.write("work/wall_diffuse.tga", &tga(4, 4, RED));
+    let first = b.ok(&source);
+    let settings = find(&b.project, WALL).unwrap();
+    let before = std::fs::read(&settings).unwrap();
+
+    // A second import, taken back: the first one's files and what is remembered of it.
+    b.write("work/wall_diffuse.tga", &tga(4, 4, BLUE));
+    let second = b.again(WALL, &Choices::default());
+    assert!(b.pixel(WALL)[2] > 200);
+    assert_eq!(undo(&b.project, std::slice::from_ref(&second)).unwrap(), [WALL]);
+    assert!(b.pixel(WALL)[0] > 200);
+    assert_eq!(std::fs::read(&settings).unwrap(), before);
+    assert!(b.state(WALL).contains("source changed"), "the change is still there to import");
+
+    // The first one, taken back: nothing is left of it.
+    undo(&b.project, &[first]).unwrap();
+    assert!(!settings.exists() && !b.loose(WALL).exists() && !b.raw(WALLS).exists());
+    assert!(b.project.machine().originals.is_empty());
+}
+
+#[test]
+fn a_deletion_is_taken_back() {
+    let b = Bench::new();
+    b.ok(&b.write("work/wall_diffuse.tga", &tga(4, 4, RED)));
+    let settings = find(&b.project, WALL).unwrap();
+    let (before, originals) = (std::fs::read(&settings).unwrap(), b.project.machine().originals.len());
+    let gone = delete(&b.project, &settings, false);
+    assert!(!settings.exists() && !b.loose(WALL).exists());
+    assert_eq!(undo(&b.project, &[gone]).unwrap(), [WALL]);
+    assert_eq!(std::fs::read(&settings).unwrap(), before);
+    assert_eq!(b.project.machine().originals.len(), originals);
+    assert!(b.pixel(WALL)[0] > 200);
+}
+
+#[test]
+fn what_was_edited_after_an_import_is_not_taken_back() {
+    let b = Bench::new();
+    let out = b.ok(&b.write("work/wall_diffuse.tga", &tga(4, 4, RED)));
+    std::fs::write(b.loose(WALL), b"mine").unwrap();
+    assert!(undo(&b.project, &[out]).unwrap_err().contains("changed after"));
+    assert!(find(&b.project, WALL).is_ok(), "nothing else went");
 }

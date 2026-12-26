@@ -241,3 +241,32 @@ impl GameLists {
         self.equipment.iter().find(|e| e.key == key).map_or_else(|| readable(key), |e| e.name.clone())
     }
 }
+/// What a building of the game can be made of and armed with.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct BuildingLists {
+    /// The materials of the sounds the game's buildings have, the most common first. (All there are is a table that is in no pack.)
+    pub sounds: Vec<String>,
+
+    /// The gun types the game's buildings have.
+    pub guns: Vec<String>,
+}
+
+impl BuildingLists {
+    /// Reads the lists from the mounted packs; empty with no schema for the game.
+    pub fn load(files: &dyn Files) -> Self {
+        let schema = files.game().and_then(wce_foundation::settings::rpfm_schema_path).and_then(|p| Schema::load(&p, None).ok());
+        let Some(schema) = schema else { return Self::default() };
+        let buildings = table_rows(&schema, files, "battlefield_buildings_tables");
+        let used = |column: &str| -> Vec<String> {
+            let mut count: HashMap<&str, usize> = HashMap::new();
+            for v in buildings.iter().filter_map(|r| r.get(column)).filter(|v| !v.is_empty()) {
+                *count.entry(v).or_default() += 1;
+            }
+
+            let mut all: Vec<(&str, usize)> = count.into_iter().collect();
+            all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+            all.into_iter().map(|(v, _)| v.to_owned()).collect()
+        };
+        Self { sounds: used("audio_material"), guns: used("gun_type") }
+    }
+}

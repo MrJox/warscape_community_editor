@@ -361,7 +361,7 @@ pub(crate) fn folder_tree(id: &str, folders: &FolderRows, filtering: bool, mut r
 }
 
 /// What the entries were made for: the tile and the prefab library's version.
-type EntriesStamp = (DocumentId, u64, u64);
+type EntriesStamp = (DocumentId, u64, u64, u64);
 
 /// What the Create panel shows: the entries (made again for another tile or another prefab library), its filter, the rows it let through,
 /// the favourites and recent entries (the settings' lists, read once), and the Space popup's filter.
@@ -471,7 +471,7 @@ impl TileTool {
     /// The entries of the open tile (with the prefab library).
     fn create_entries(&mut self, e: &mut Editor) -> Arc<Vec<Entry>> {
         let Some(id) = document(e).map(|d| d.id()) else { return Arc::default() };
-        let stamp = (id, self.prefab_version, self.veg_sets.version);
+        let stamp = (id, self.prefab_version, self.veg_sets.version, self.files_version);
         if let Some((s, entries)) = &self.create.entries
             && *s == stamp
         {
@@ -1263,6 +1263,42 @@ impl TileTool {
         }
 
         placed
+    }
+
+    /// The thumbnail id of a building's entry.
+    pub(crate) fn building_thumbnail(&self, key: &str) -> String {
+        Entry::placing("BUILDING_INSTANCE", key).id()
+    }
+
+    /// Puts a building on the ground where a ray meets it, selected, ready for the gizmo; without a ray, it is placed by the next clicks.
+    ///
+    /// # Errors
+    ///
+    /// No tile is open, or the ray does not meet its ground.
+    pub(crate) fn place_building(&mut self, e: &mut Editor, key: &str, ray: Option<(Float3, Float3)>) -> Result<String, String> {
+        document(e).ok_or("no tile is open")?;
+        let Some((from, towards)) = ray else {
+            self.start_making(e, &Entry::placing("BUILDING_INSTANCE", key));
+            return Ok(format!("Click where {key} goes (Esc stops)"));
+        };
+
+        self.stop_making();
+        self.set_mode(crate::tool::TileMode::Select);
+        self.placement_modes(e);
+        let d = document(e).ok_or("no tile is open")?;
+        let at = d.tile().pick_terrain(from, towards).ok_or("there is no ground where it was dropped")?;
+        let at = self.snap_point(d, at, None);
+        let into = self.new_items_layer(d).ok_or("this tile has no scene graph")?;
+        let text = d.draft_text(&wce_tile_editor::tile_document::Draft::new("BUILDING_INSTANCE", key)).ok_or("nothing to place")?;
+
+        // As a click places it, but the slope under a drop is only the terrain's.
+        let text = self.apply_placement_modes_on(text, None);
+        let slope = self.modes.unwrap_or_default().1 == crate::settings::RotationMode::Slope;
+        let text = if slope { d.tile().slope_tilted_text(&text, at) } else { text };
+
+        // Its selection hint stays: it is selected in the next frame.
+        d.place_text(&format!("Add {key}"), &text, into, at, None, true)?;
+        Ok(format!("Added {key}"))
     }
 
     /// Where the shape being drawn goes: a holder's shape (a deployment zone's region, a siege AI node's or edge's shape, a capture

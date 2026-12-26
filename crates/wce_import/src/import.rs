@@ -2,12 +2,13 @@
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use wce_formats::cas2::Cas2File;
 
 use crate::look::{Asset, Batch, Refused};
-use crate::problem::Problem;
+use crate::problem::{Answer, Problem};
 use crate::publish::{all_or_none, output};
 use crate::settings::{Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
 use crate::{GamePacks, building, hash, names, ready, texture};
@@ -48,8 +49,18 @@ pub struct Prepared {
     sources: Vec<(String, Arc<[u8]>)>,
 }
 
-/// How an asset's import ended.
+/// A file an import wrote or deleted.
 #[derive(Clone, Debug)]
+pub(crate) struct Change {
+    pub(crate) path: PathBuf,
+    pub(crate) before: Option<Arc<[u8]>>,
+
+    /// The [`hash()`] of what the import left there; None: it was deleted.
+    pub(crate) after: Option<String>,
+}
+
+/// How an asset's import ended.
+#[derive(Clone, Debug, Default)]
 pub struct Outcome {
     /// [`Project::asset_name`].
     pub asset: String,
@@ -59,6 +70,10 @@ pub struct Outcome {
     pub written: Vec<String>,
     pub deleted: Vec<String>,
     pub problems: Vec<Problem>,
+
+    /// For [`undo`]: the files it changed, and where this machine had the sources from before.
+    pub(crate) changes: Vec<Change>,
+    pub(crate) originals: Option<BTreeMap<String, Original>>,
 }
 
 impl Outcome {
@@ -169,7 +184,7 @@ fn check_places(project: &Project, owners: &Owners, asset: &Asset, out: &mut Pre
         if asset.overwrite {
             Problem::note(format!("{text}: it is written over"))
         } else {
-            Problem::question(format!("{text}. Write over it? (overwrite)"))
+            Problem::question(Answer::Overwrite, format!("{text}. Write over it?"))
         }
     };
 
@@ -235,8 +250,7 @@ impl Prepared {
     pub fn publish(self, project: &Project, owners: &mut Owners) -> Outcome {
         let asset = &self.asset;
         let name = project.asset_name(&asset.settings_path());
-        let mut outcome =
-            Outcome { asset: name.clone(), kind: asset.kind, written: vec![], deleted: vec![], problems: asset.problems.clone() };
+        let mut outcome = Outcome { asset: name.clone(), kind: asset.kind, problems: asset.problems.clone(), ..Outcome::default() };
         let (Some(kind), false) = (asset.kind, asset.blocked()) else { return outcome };
 
         let entries = |files: &Files| files.iter().map(|(f, b)| Entry { file: f.clone(), hash: hash(b) }).collect::<Vec<_>>();
@@ -272,14 +286,27 @@ impl Prepared {
         }
 
         writes.push(output(asset.settings_path(), Some(file.text().into_bytes().into()), 2));
-        if outcome.imported()
-            && let Err(e) = all_or_none(writes, project)
-        {
-            outcome.problems.push(Problem::error(format!("nothing was written: {e}")));
-        }
-
         if !outcome.imported() {
             return outcome;
+        }
+
+        let after: Vec<Option<String>> = writes
+            .iter()
+            .map(|w| match &w.source {
+                wce_foundation::publication::Source::Bytes(b) => Some(hash(b)),
+                _ => None,
+            })
+            .collect();
+        match all_or_none(writes, project) {
+            Ok(before) => {
+                let changes = before.0.into_iter().zip(after);
+                outcome.changes = changes.map(|((path, before), after)| Change { path, before, after }).collect();
+            }
+
+            Err(e) => {
+                outcome.problems.push(Problem::error(format!("nothing was written: {e}")));
+                return outcome;
+            }
         }
 
         owners.set(&name, &file.outputs);
@@ -287,7 +314,8 @@ impl Prepared {
         outcome.deleted.clone_from(&self.gone);
         let remembered = project.remember(|m| {
             m.purpose = asset.purpose.or(m.purpose);
-            let mut known = m.originals.remove(&name).unwrap_or_default();
+            outcome.originals = m.originals.remove(&name);
+            let mut known = outcome.originals.clone().unwrap_or_default();
             known.retain(|n, _| self.sources.iter().any(|(s, _)| s == n));
             for o in known.values_mut() {
                 if let Ok(now) = std::fs::read(&o.path) {
@@ -311,6 +339,38 @@ impl Prepared {
 
         outcome
     }
+}
+
+/// Takes imports back: every file they wrote or deleted is as it was before them. Returns the game files that changed.
+///
+/// # Errors
+///
+/// A file was changed since, or can't be written: nothing is taken back.
+pub fn undo(project: &Project, outcomes: &[Outcome]) -> Result<Vec<String>, String> {
+    let mut files: BTreeMap<&PathBuf, (&Option<Arc<[u8]>>, &Option<String>)> = BTreeMap::new();
+    for c in outcomes.iter().flat_map(|o| &o.changes) {
+        files.entry(&c.path).or_insert((&c.before, &c.after)).1 = &c.after;
+    }
+
+    for (path, (_, after)) in &files {
+        if std::fs::read(path).ok().map(|b| hash(&b)) != **after {
+            return Err(format!("{} was changed after the import", path.display()));
+        }
+    }
+
+    // The settings files last, as when they were written.
+    let settings = |p: &PathBuf| p.to_string_lossy().ends_with(crate::settings::ENDING);
+    let writes = files.into_iter().map(|(p, (before, _))| output(p.clone(), before.clone(), u8::from(settings(p))));
+    all_or_none(writes.collect(), project)?;
+    project.remember(|m| {
+        for o in outcomes.iter().rev().filter(|o| o.imported()) {
+            match &o.originals {
+                Some(before) => m.originals.insert(o.asset.clone(), before.clone()),
+                None => m.originals.remove(&o.asset),
+            };
+        }
+    })?;
+    Ok(outcomes.iter().flat_map(|o| o.written.iter().chain(&o.deleted)).cloned().collect())
 }
 
 /// Imports the assets of a batch one after the other (each uses every core), and tells `progress` how many are done and which is next:

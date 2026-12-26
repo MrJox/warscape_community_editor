@@ -1,8 +1,8 @@
 # Importing assets
 
-An artist's files become the files the game reads, without BOB (`wce_import`, headless; the commands are in `wce_editor/src/imports.rs`).
-What is planned beyond this, a dialog and drag and drop among it: [plans/asset_import.md](plans/asset_import.md). What BOB does with the
-same files: [re/bob_assets.md](re/bob_assets.md).
+An artist's files become the files the game reads, without BOB (`wce_import`, headless; the dialog, the panel, drag and drop and the
+commands are in `wce_editor/src/imports/`). Total War: Attila only. What is planned beyond this:
+[plans/asset_import.md](plans/asset_import.md). What BOB does with the same files: [re/bob_assets.md](re/bob_assets.md).
 
 ## What can be imported
 
@@ -16,6 +16,33 @@ same files: [re/bob_assets.md](re/bob_assets.md).
 
 A `.cs2`'s kind comes from its contents where they tell (pieces with destruction states, bones, no mesh), else from its folder
 (`wce_import::scene`). All 701 in the kits are told, but for one with cameras only.
+
+## In the editor
+
+**File > Import...** (several files at once), or files and folders dropped on the window, in any tool. When nothing about them is
+unclear or wrong they are imported at once. A notice at the bottom right says what became of them, with **Settings...**, **Undo** and,
+when the open tool can use the asset, **Place**. Undo puts the project's files back as they were, unless one was edited since.
+
+**The dialog** (`dialog.rs`) opens when something needs an answer or is wrong, for **Settings...**, and for every import when **Always
+show the import dialog** is on (Settings > General). Left: the assets, what needs an answer first; Ctrl and Shift select several, which
+are then changed together. Right: what is wrong with it, and its settings; the rare ones are under Advanced. **Import** takes those
+that are ready; the others stay in the dialog.
+
+**A drop** (`drop.rs`) says while the files hover what happens with them. One building dropped on the 3D view of the Tile or Prefab
+tool stands on the ground there, selected, as one undo step; undoing the import takes it away too, as long as the document was not
+edited since. Several buildings are only imported. A sound replaces the one selected in the Audio tool; elsewhere the notice leads
+there.
+
+**View > Imported assets** (`panel.rs`) lists what the project has, with pictures and whether it is up to date. A double click or
+**Place** has the tool place a building with the next clicks; the right-click menu has Reimport, Settings..., Show the source and
+Delete (with an Undo in its notice).
+
+**Changes on disk** (`watch.rs`): the sources, where they were copied from, and the game files are looked at every 2 seconds on a
+thread. A change is taken up when the file is the same at two looks, so that one still being written isn't read. The editor then offers
+**Reimport**, once for each change; Settings > General > **Reimport changed files without asking** does it at once.
+
+A tool takes part through `Tool::import_use`, `use_import`, `drop_hint` and `take_dropped`; `Tool::game_files_changed` tells every tool
+which loose files are new, and an open tile reads its buildings again.
 
 ## Commands
 
@@ -38,6 +65,10 @@ waits at its line, and the line fails when something was not imported (what coul
 - `from=original|project` (reimport): which copy of the source, when both changed.
 - For buildings: `category`, `sound`, `hit_points`, `burns=yes|no`, `collision_3d=yes|no`, `joiner=yes|no`, `auxiliary=yes|no`,
   `gun=<type>|none`, `fire_spacing=<metres>`, `fps=<number>`.
+
+For scripts that check the interface: `import_files <files>` (as the menu), `drop <x> <y> <files>`, `drop hover <x> <y>`, `drop off`,
+`import_wait`, `import_dialog [open <asset>|import|cancel|select <name>|set <choices>]` and
+`import_notice [use|settings|undo|reimport|close]`; without a word the last two say what is shown.
 
 ## Where the files are
 
@@ -138,8 +169,8 @@ they are staged beside their places and renamed; when a rename fails, those befo
 the last, so an import cut off by a crash shows as edited or changed and can be run again. A game file that an import no longer makes is
 deleted, unless it was edited.
 
-The renderer reads the new files at once: what draws with a texture gets the new one in place, and an imported model is loaded again
-when it is next asked for. A model already placed in an open document may stay as it was until the document is opened again.
+The renderer reads the new files at once: what draws with a texture gets the new one in place, and an open tile shows an imported
+building's new model. A procedural wall built from an imported building keeps the old one until the tile is opened again.
 
 ## Checks
 
@@ -149,4 +180,5 @@ when it is next asked for. A model already placed in an open document may stay a
   also made are where BOB put them.
 - `building_check` (an example, a gate when `WCE_BOB_BUILDINGS` names BOB's output): converts the kit's buildings and compares every
   property with BOB's files; what differs and why: [re/bob_assets.md](re/bob_assets.md), "What is not as BOB has it".
-- `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`.
+- `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`, then the menu, the dialog, the notices and the
+  offer to reimport; with `WCE_BUILDING_CS2` (a building's `.cs2`) also a drop on a tile.

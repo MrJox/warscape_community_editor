@@ -1154,7 +1154,9 @@ pub fn assets(e: &mut Editor) {
 const COMMAND_ROWS: usize = 8;
 
 pub fn log(e: &mut Editor) {
-    if !gui::begin("Log", Some(&mut e.panels.log), 0) {
+    let shown = gui::begin("Log", Some(&mut e.panels.log), 0);
+    e.imports.dock = gui::window_dock_id();
+    if !shown {
         e.panel_data.log_focused = false;
         gui::end();
         return;

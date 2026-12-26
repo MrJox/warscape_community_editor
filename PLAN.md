@@ -107,6 +107,8 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 - **Map context: lakes at altitude** (2026-10-31, TDD's `rom_third_age_map`, the Long Lake around Esgaroth, 626 m): fixed in the editor
   (its `sea` tiles stay on the land's LF when it is above the sea, `Frame::on_sea_lf`); the lake's water there comes from its tiles
   (which ones not traced). Not checked in game: whether the game draws water on such a lake.
+- **New tile at density 32** (2026-12-26): the dialog offers it for small tiles too, and exporting one panics in
+  `wce_tile_io/src/attila/bob_tile.rs`. The kits have it on campaign tiles and on the largest battle tiles only.
 - **Fixes to port to rpfm_lib** (a pass later, user 2026-11-06; until then the editor works around them):
   - `rigidmodel`: a `Weighted` vertex's second weight. rpfm reads byte 3, unused and always 0; the shaders use `1 - w` of byte 2. Reads only:
     the bytes round-trip. Worked around by `wce_render::anim_pose::vertex_weights`.

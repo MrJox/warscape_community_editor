@@ -8,6 +8,7 @@ use std::any::Any;
 
 use wce_editor_core::command_registry::CommandRegistry;
 use wce_editor_core::document::Document;
+use wce_foundation::math::Float3;
 use wce_foundation::settings::Settings;
 use wce_scene::render_scene::{EntityId, SourceRef};
 
@@ -65,6 +66,15 @@ pub struct ViewportEvent {
 
     /// 0 left, 1 right, 2 middle.
     pub button: i32,
+}
+
+/// Something imported (`crate::imports`), as a tool is asked about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedAsset {
+    pub name: String,
+
+    /// A building's key: its folder in `rigidmodels/buildings/`. None: it is something else.
+    pub building: Option<String>,
 }
 
 /// The standard layout every tool starts from: inspector right, assets / log / history below, the viewport in the middle; a tool's main
@@ -366,6 +376,40 @@ pub trait Tool: Any {
     /// files are mounted every tool is activated again.
     fn game_changed(&mut self, editor: &mut Editor) {
         let _ = editor;
+    }
+
+    /// Files of the loose folders were written or deleted (normalized game paths: an import, a save): drop what was read of them. Told to
+    /// every tool, the active one or not.
+    fn game_files_changed(&mut self, editor: &mut Editor, paths: &[String]) {
+        let _ = (editor, paths);
+    }
+
+    /// What the tool does with something imported, as a button says it ("Place"); None when it has no use for it now.
+    fn import_use(&self, editor: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
+        let _ = (editor, asset);
+        None
+    }
+
+    /// Does it: where the camera's ray (origin, direction) meets the scene, selected; or, without a ray, wherever the user clicks next.
+    ///
+    /// # Errors
+    ///
+    /// Why it can't.
+    fn use_import(&mut self, editor: &mut Editor, asset: &ImportedAsset, ray: Option<(Float3, Float3)>) -> Result<String, String> {
+        let _ = (editor, asset, ray);
+        Err(format!("{} has no use for it", self.title()))
+    }
+
+    /// What the tool does with a file dropped on it, said while files hover over its view; None: it is only imported.
+    fn drop_hint(&self, editor: &Editor) -> Option<&'static str> {
+        let _ = editor;
+        None
+    }
+
+    /// Takes a dropped file that no import knows (a sound). None: it is not the tool's.
+    fn take_dropped(&mut self, editor: &mut Editor, path: &std::path::Path) -> Option<Result<String, String>> {
+        let _ = (editor, path);
+        None
     }
 
     /// The tool became the active one (open a default document, set the camera, ...).

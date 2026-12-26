@@ -2,7 +2,8 @@
 # Asset import in wce.exe, scripted, in throw-away settings and projects folders. The first run imports a texture (the mounted game files
 # have it at once), another by the name of one of the game's (it says so), and a broken one (refused, the script goes on). Then the
 # source changes, and the second run imports what changed again and deletes it. Checks that the bytes the editor reads follow, and that
-# nothing is left. (The importer itself: `cargo test -p wce_import` and its example import_check.)
+# nothing is left. Then the same as with the mouse; WCE_BUILDING_CS2=<a building's .cs2> adds a drop on a tile.
+# (The importer itself: `cargo test -p wce_import` and its example import_check.)
 #   scripts/import_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -69,7 +70,83 @@ says second "with 1 game file(s)"
 says second "nothing was imported"
 [ -s "$OUT/first.dds" ] && [ -s "$OUT/second.dds" ] && ! cmp -s "$OUT/first.dds" "$OUT/second.dds" || fail "the game file does not follow its source"
 [ ! -e "$OUT/third.dds" ] || fail "a deleted import is still read"
+# What the mouse does: a clear file is imported at once and undone, an unclear one opens the dialog, a source that changes is offered.
+tga "$WORK/wce_wall_diffuse.tga" 255 0 0
+tga "$WORK/wce_odd.tga" 0 255 0
+run third <<S
+import_files "$WORK/wce_wall_diffuse.tga"
+import_wait
+import_notice
+import_notice undo
+imports
+import_files "$WORK/wce_odd.tga"
+import_wait
+import_dialog
+import_dialog set role=colour
+import_wait
+import_dialog import
+import_wait
+imports
+import_dialog open wce_odd.tga
+import_wait
+import_dialog set max_size=4
+import_dialog import
+import_wait
+import_notice
+quit
+S
+says third "Imported wce_wall_diffuse.tga"
+says third "Import undone"
+says third "nothing was imported"
+says third "its name doesn't say what it is"
+says third "wce_odd.tga: up to date"
+
+tga "$WORK/wce_odd.tga" 0 0 255
+run fourth <<S
+import_wait
+import_notice
+import_notice reimport
+import_wait
+imports
+delete_import wce_odd.tga
+quit
+S
+says fourth "wce_odd.tga changed since it was imported"
+says fourth "wce_odd.tga: up to date"
+
 left="$(find "$OUT/projects/loose" "$OUT/projects/assembly_kit" -type f 2>/dev/null)"
 [ -z "$left" ] || fail "left in the project: $left"
+
+if [ -n "${WCE_BUILDING_CS2:-}" ]; then
+    cp "$WCE_BUILDING_CS2" "$OUT/work/wce_house.cs2"
+    run fifth <<S
+tool tile
+new_tile wce_import_check 4 4
+cam_look 275 18 275 256 6 256
+frames 60
+drop 500 350 "$WORK/wce_house.cs2"
+import_wait
+frames 5
+assert_selected 1
+import_notice undo
+frames 5
+assert_selected 0
+imports
+drop 500 350 "$WORK/wce_house.cs2"
+import_wait
+frames 5
+assert_selected 1
+undo
+frames 5
+assert_selected 0
+imports
+quit
+S
+    says fifth "Imported and placed wce_house.cs2"
+    says fifth "nothing was imported"
+    says fifth "wce_house.cs2: up to date"
+    rm -rf "${OUT:?}/projects/assembly_kit" "${OUT:?}/projects/loose"
+fi
+
 [ $bad = 0 ] && echo "import_check: ok" || echo "import_check: FAILED"
 exit $bad

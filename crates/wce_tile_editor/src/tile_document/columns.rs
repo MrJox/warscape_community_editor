@@ -635,6 +635,16 @@ impl Tile {
         self.columns.dirty = true;
     }
 
+    /// Forgets what was read of the buildings whose files changed.
+    pub(crate) fn forget_columns(&mut self, changed: &dyn Fn(&str) -> bool) {
+        self.columns.logic.retain(|k, _| !changed(k));
+        self.columns.relevant.retain(|k, _| !changed(k));
+
+        // By file: few, and quickly read again.
+        self.columns.models.clear();
+        self.columns.metas.clear();
+    }
+
     /// Forgets the columns (the scene they were in is gone).
     pub(crate) fn reset_columns(&mut self) {
         self.columns.by_elem.clear();

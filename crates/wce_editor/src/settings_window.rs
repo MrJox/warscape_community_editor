@@ -473,6 +473,13 @@ impl Editor {
             "Copies of the documents with unsaved changes go into the project's autosave folder (<projects>/autosave), never over their files. When the editor did not close cleanly, the next start offers them back (File > Recover autosaves... too). A clean quit deletes them.",
         );
 
+        gui::separator_text("Import");
+        gui::checkbox("Always show the import dialog", &mut d.imports.always_ask);
+        gui::checkbox("Reimport changed files without asking", &mut d.imports.reimport_changed);
+        help(
+            "Files that are clear are imported at once: the dialog opens only when something needs an answer. When a file changes that was imported, the editor offers to import it again.",
+        );
+
         gui::separator_text("Updates");
         gui::checkbox("Check for updates at start", &mut d.updates.check_on_start);
         gui::checkbox("Include pre-releases (betas)", &mut d.updates.prereleases);

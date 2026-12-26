@@ -1,6 +1,7 @@
 //! Writing several files so that either all of them are the new ones or all are the old ones.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use wce_foundation::files::write_replacing;
 use wce_foundation::publication::{Output, Source, Staged};
@@ -8,13 +9,13 @@ use wce_foundation::publication::{Output, Source, Staged};
 use crate::settings::Project;
 
 /// What files held before they were written: None, there was none.
-#[derive(Debug, Default)]
-struct Undo(Vec<(PathBuf, Option<Vec<u8>>)>);
+#[derive(Clone, Debug, Default)]
+pub struct Undo(pub Vec<(PathBuf, Option<Arc<[u8]>>)>);
 
 impl Undo {
     fn of(outputs: &[Output]) -> Result<Self, String> {
         let before = |path: &PathBuf| match std::fs::read(path) {
-            Ok(b) => Ok((path.clone(), Some(b))),
+            Ok(b) => Ok((path.clone(), Some(b.into()))),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((path.clone(), None)),
             Err(e) => Err(format!("{}: {e}", path.display())),
         };
@@ -38,27 +39,30 @@ impl Undo {
     }
 }
 
-/// Writes (or deletes) all of the files or none.
+/// Writes (or deletes) all of the files or none. Returns what they held before.
 ///
 /// # Errors
 ///
 /// A file can't be written: the others are as they were (or the message says which are not).
-pub fn all_or_none(outputs: Vec<Output>, project: &Project) -> Result<(), String> {
+pub fn all_or_none(outputs: Vec<Output>, project: &Project) -> Result<Undo, String> {
     checked(outputs, &[project.raw_dir(), project.ready_dir(), project.loose_dir()], |_| Ok(()))
 }
 
-fn checked(outputs: Vec<Output>, roots: &[PathBuf], before: impl FnMut(&Path) -> Result<(), String>) -> Result<(), String> {
+fn checked(outputs: Vec<Output>, roots: &[PathBuf], before: impl FnMut(&Path) -> Result<(), String>) -> Result<Undo, String> {
     let undo = Undo::of(&outputs)?;
     let paths: Vec<PathBuf> = outputs.iter().map(|o| o.path.clone()).collect();
     let result = Staged::prepare(outputs).and_then(|s| s.publish_checked(before, |_| Ok(())));
-    let done = result.map(|_| ()).map_err(|failure| {
-        let stuck = undo.undo(&failure.published);
-        if stuck.is_empty() {
-            failure.message
-        } else {
-            format!("{}; these files could not be put back: {}", failure.message, stuck.join(", "))
+    let done = match result {
+        Ok(_) => Ok(undo),
+        Err(failure) => {
+            let stuck = undo.undo(&failure.published);
+            Err(if stuck.is_empty() {
+                failure.message
+            } else {
+                format!("{}; these files could not be put back: {}", failure.message, stuck.join(", "))
+            })
         }
-    });
+    };
 
     // Folders made for nothing, or left without a file.
     paths.iter().filter(|p| !p.exists()).for_each(|p| remove_empty(p, roots));
@@ -76,7 +80,7 @@ fn remove_empty(file: &Path, roots: &[PathBuf]) {
 }
 
 /// An output of [`all_or_none`]: bytes, or None to delete the file. The files of a lower `order` are written first.
-pub fn output(path: PathBuf, bytes: Option<std::sync::Arc<[u8]>>, order: u8) -> Output {
+pub fn output(path: PathBuf, bytes: Option<Arc<[u8]>>, order: u8) -> Output {
     let mut out = Output::new(path, bytes.map_or(Source::Remove, Source::Bytes));
     out.priority = order;
     out
@@ -85,7 +89,6 @@ pub fn output(path: PathBuf, bytes: Option<std::sync::Arc<[u8]>>, order: u8) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Arc;
 
     #[test]
     fn a_failure_in_the_middle_leaves_every_file_as_it_was() {
