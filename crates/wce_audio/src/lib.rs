@@ -16,6 +16,7 @@ pub mod decode;
 pub mod edit;
 pub mod encode;
 pub mod export;
+pub mod game_links;
 pub mod import;
 pub mod library;
 pub mod mix;

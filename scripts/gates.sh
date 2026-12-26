@@ -130,6 +130,7 @@ run audio_export      ex wce_audio audio_export_check "$GAME"           # every 
 run audio_encode      ex wce_audio audio_encode_check                   # every offered quality x channels x rate encodes with a known setup and decodes back
 run audio_edit        ex wce_audio audio_edit_check "$GAME"             # replace / add / remove / property edits keep the banks consistent
 run audio_music       ex wce_audio audio_music_check "$GAME"            # playlist entries added / removed, segments replaced, item weights
+run audio_links       ex wce_audio audio_links_check "$GAME"            # what in the game's data names an event: each kind found, no cell twice, only events
 run audio_recipes     ex wce_audio audio_recipes_check "$GAME"          # music named by its switches, animation sounds (existing / new), culture lines
 run mod_list          ex wce_vfs mod_list_check "$GAME"                 # the mod packs offered: the data folder and the Workshop, none of the game's own; one mounted
 run game_lists        ex wce_game_lists game_lists_check "$GAME"       # units and factions named, generals, siege equipment and wall artillery of the in-game gates, a tile's walls
@@ -246,12 +247,13 @@ if [ -n "${WCE_THRONES:-}" ]; then
 fi
 
 # ---- Three Kingdoms gates (docs/plans/three_kingdoms.md): its v129 banks typed and written back byte for byte, every bank loaded, the
-# edits and the music on its banks
+# edits and the music on its banks, what in its data names an event
 if [ -n "${WCE_THREE_KINGDOMS:-}" ]; then
     run three_kingdoms_audio_formats ex_three_kingdoms wce_audio_format audio_formats_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_library ex_three_kingdoms wce_audio audio_library_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_edit ex_three_kingdoms wce_audio audio_edit_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_music ex_three_kingdoms wce_audio audio_music_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_links ex_three_kingdoms wce_audio audio_links_check "$WCE_THREE_KINGDOMS"
 fi
 
 # ---- render gates (fixed camera and inputs; see docs/baseline.md for what is deterministic; the pixel regression is scripts/shots.sh)

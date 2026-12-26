@@ -1,6 +1,7 @@
 //! Who uses a sound object: before deleting one, or to see why it plays. The game's own references are found by ID (an event's ID is
 //! the FNV-1 of its name): `event_data.dat` (events the game's code triggers by name), `sound_animation_triggers.csv` (what the
-//! animations' `.snd.meta` frames fire), campaign `.amb` emitters and the UI layouts (a component names the event it fires). Inside
+//! animations' `.snd.meta` frames fire), campaign `.amb` emitters, the UI layouts (a component names the event it fires), and with
+//! [`crate::game_links`] the DB tables, the advice, the movies, the Lua scripts, Three Kingdoms' music scripts and its engine. Inside
 //! the banks: parents, actions, switch assignments, dialogue and music trees, playlists.
 
 use std::collections::HashMap;
@@ -28,10 +29,20 @@ pub enum Reference {
     Ambience { path: String, emitters: usize },
     /// Named by a UI layout.
     UiLayout { path: String },
-    /// Named by a DB table's row (`audio_projectiles`, `audio_explosions`).
+    /// Named by a cell of a DB table (any table; `table` as its folder under `db/`), itself or as `Play_` + it, or through a movie.
     Db { table: String, key: String, column: String },
     /// Fired by animations: `count` `.snd.meta` files hold a trigger row naming it.
     Animations { count: usize },
+    /// An `advice_levels` row plays it (`Play_<thread>_<level>`).
+    Advice { thread: String, level: String, key: String },
+    /// A `videos` row's movie plays it (`Play_Movie_<name>`).
+    Movie { key: String, video: String },
+    /// A Lua script names it (or its advice thread).
+    Script { path: String, line: usize, snippet: String },
+    /// A compiled music state machine (Three Kingdoms' `audio/scripts/*_music.dat`) posts it.
+    MusicScript { path: String },
+    /// The engine posts it by itself (by its name: `game_links::engine_note`).
+    Engine { note: String },
 }
 
 impl Reference {
@@ -47,6 +58,11 @@ impl Reference {
             Reference::UiLayout { path } => format!("UI layout {path}"),
             Reference::Db { table, key, column } => format!("DB {table}: row {key}, {column}"),
             Reference::Animations { count } => format!("{count} animations (.snd.meta) fire it"),
+            Reference::Advice { thread, level, key } => format!("advice thread {thread} (level {level}): advice_levels row {key}"),
+            Reference::Movie { key, video } => format!("movie {key} ({video})"),
+            Reference::Script { path, line, snippet } => format!("{path} line {line}: {snippet}"),
+            Reference::MusicScript { path } => format!("posted by the music state machine {path}"),
+            Reference::Engine { note } => format!("engine: {note}"),
         }
     }
 
@@ -68,7 +84,8 @@ fn words(bytes: &[u8]) -> impl Iterator<Item = &str> {
 }
 
 impl ReferenceIndex {
-    /// Reads `event_data.dat`, the triggers CSV, every `.amb` and every UI layout of the files (a few seconds: on a worker).
+    /// Reads what the module lists: `event_data.dat`, the triggers CSV and the animations' `.snd.meta`, every `.amb`, UI layout, DB
+    /// table and Lua script of the files, the music scripts (some seconds: on a worker).
     pub fn build(files: &dyn Files, lib: &SoundLibrary) -> Self {
         let mut index = Self::default();
         let mut add = |id: u32, r: Reference| {
@@ -83,6 +100,13 @@ impl ReferenceIndex {
         {
             for name in data.events.iter().map(|(n, _)| n).chain(data.dialogue_events.iter().map(|(n, _)| n)) {
                 add(fnv::id(name), Reference::EventData { name: name.clone() });
+            }
+            // Events the engine posts by itself, by name (Three Kingdoms' engine: read in its executable). The names are this file's: in
+            // `lib.names` a label of the user's hides an event's own.
+            for (name, _) in data.events.iter().filter(|_| lib.three_kingdoms()) {
+                if let Some(note) = crate::game_links::engine_note(name) {
+                    add(fnv::id(name), Reference::Engine { note });
+                }
             }
         }
 
@@ -108,20 +132,29 @@ impl ReferenceIndex {
             }
         }
 
-        // UI layouts: only the words that are names of objects the banks have (events mostly).
+        // UI layouts: only the words that are names of events the banks have.
         for path in files.list("ui/", "") {
+            // The layouts only: an image's bytes can spell an event's name by chance (a 3K character portrait did).
+            let lower = path.to_ascii_lowercase();
+            if [".png", ".dds", ".jpg", ".jpeg", ".tga", ".ttf", ".otf"].iter().any(|e| lower.ends_with(e)) {
+                continue;
+            }
             let Ok(bytes) = files.read(&path) else { continue };
             for w in words(&bytes) {
-                let id = fnv::id(w);
-                if lib.has_object(id) {
+                if let Some(id) = lib.event_named(w) {
                     add(id, Reference::UiLayout { path: path.clone() });
                 }
             }
         }
 
-        // The DB tables naming events.
+        // The sound tables' events, also those no bank has (yet).
         for (table, key, column, event) in crate::sound_db::SoundDb::read(files).events() {
             add(fnv::id(&event), Reference::Db { table, key, column });
+        }
+
+        // Every DB table, the advice, the movies, Lua, the music scripts.
+        for (id, r) in crate::game_links::links(files, lib) {
+            add(id, r);
         }
 
         // Animations: each .snd.meta frame's trigger row names events.
@@ -185,6 +218,7 @@ pub fn find(lib: &SoundLibrary, edits: &EditSet, index: &ReferenceIndex, id: u32
 pub(crate) mod tests {
     use super::*;
     use crate::library::tests::bank_v129;
+    use crate::names::NameSource;
 
     /// Files held in memory, by path.
     pub(crate) struct Memory(pub(crate) Vec<(&'static str, Vec<u8>)>);
@@ -201,6 +235,42 @@ pub(crate) mod tests {
         fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
             self.0.iter().map(|(p, _)| *p).filter(|p| p.starts_with(prefix) && p.ends_with(extension)).map(str::to_owned).collect()
         }
+    }
+
+    fn event_data(events: &[&str]) -> Vec<u8> {
+        EventData {
+            events: events.iter().map(|e| ((*e).to_owned(), 0.0)).collect(),
+            state_groups: vec![],
+            state_groups_2: vec![],
+            dialogue_events: vec![],
+            game_parameters: vec![],
+            dialogue_trees: vec![],
+            three_kingdoms: None,
+        }
+        .write()
+    }
+
+    #[test]
+    fn a_label_does_not_hide_what_the_engine_does() {
+        let id = fnv::id("Global_Music_Play");
+        let mut lib = SoundLibrary::default();
+        lib.add_bank("audio/wwise/init.bnk".into(), bank_v129(&[(4, id, &[0])]));
+        // A label of letters longer than a byte, too.
+        lib.names.add_id(id, "Удар", NameSource::Label);
+        let files = Memory(vec![("audio/event_data.dat", event_data(&["Global_Music_Play"]))]);
+        let index = ReferenceIndex::build(&files, &lib);
+        assert!(index.game(id).iter().any(|r| matches!(r, Reference::Engine { .. })));
+    }
+
+    #[test]
+    fn a_script_names_events_not_buses() {
+        let (event, dialogue, bus) = (fnv::id("Play_X"), fnv::id("battle_vo_x"), fnv::id("Campaign"));
+        let mut lib = SoundLibrary::default();
+        lib.add_bank("audio/wwise/init.bnk".into(), bank_v129(&[(4, event, &[0]), (15, dialogue, &[0]), (8, bus, &[0; 4])]));
+        let script = br#"post("Play_X"); post("battle_vo_x"); mode = "campaign""#.to_vec();
+        let files = Memory(vec![("script/a.lua", script)]);
+        let index = ReferenceIndex::build(&files, &lib);
+        assert_eq!([event, dialogue, bus].map(|id| index.game(id).len()), [1, 1, 0]);
     }
 
     #[test]

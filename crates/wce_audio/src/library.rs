@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use wce_audio_format::bank::{Bank, HircObject, kind_name_in};
+use wce_audio_format::fnv;
 use wce_audio_format::hirc::{self, Object, Source};
 use wce_vfs::GameProfile;
 use wce_vfs::files::Files;
@@ -215,6 +216,21 @@ impl SoundLibrary {
     /// If any bank has an object with this ID.
     pub fn has_object(&self, id: u32) -> bool {
         self.objects.contains_key(&id)
+    }
+
+    /// The ID of the event or dialogue event with this name, if a bank has it: what the game's data names. An ID is a hash, so that any
+    /// word can have an object's by chance: a bus's or a sound's is no event, and neither is one `event_data.dat` has another name for.
+    pub fn event_named(&self, name: &str) -> Option<u32> {
+        let id = fnv::id(name);
+        let is_event = self.locations(id).iter().any(|&(b, i)| matches!(self.banks[b].bank.objects()[i].kind, 4 | 15));
+        let another =
+            self.names.source(id) == Some(NameSource::EventData) && !self.names.get(id).is_some_and(|n| n.eq_ignore_ascii_case(name));
+        (is_event && !another).then_some(id)
+    }
+
+    /// If any bank has an auxiliary bus with this ID.
+    pub fn is_aux_bus(&self, id: u32) -> bool {
+        self.locations(id).iter().any(|&(b, i)| matches!(&self.banks[b].typed[i], Some(Object::Bus(bus)) if bus.aux))
     }
 
     /// If any bank holds media with this ID.
@@ -477,6 +493,16 @@ pub(crate) mod tests {
             assert_eq!(voice(&lib, 5), format!("audio/wwise/{chosen}/5.wem"));
             assert_eq!(voice(&lib, 6), "audio/wwise/english/6.wem");
         }
+    }
+
+    #[test]
+    fn a_words_hash_can_be_another_events_by_chance() {
+        let mut lib = SoundLibrary::default();
+        let id = fnv::id("Play_X");
+        lib.add_bank("audio/wwise/init.bnk".into(), bank_v129(&[(4, id, &[0])]));
+        assert_eq!(lib.event_named("play_x"), Some(id));
+        lib.names.add_id(id, "Play_Y", NameSource::EventData);
+        assert_eq!(lib.event_named("play_x"), None);
     }
 
     #[test]

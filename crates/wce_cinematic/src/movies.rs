@@ -12,9 +12,6 @@ use wce_audio::library::{MediaRef, PlayNode, SoundLibrary};
 use wce_audio::sound_db::table_rows;
 use wce_vfs::files::Files;
 
-/// The prefix of a movie's sound event (the engine's string `Play_Movie_`).
-pub const AUDIO_EVENT_PREFIX: &str = "Play_Movie_";
-
 /// A movie file of the packs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MovieEntry {
@@ -49,7 +46,7 @@ pub struct MovieCatalog {
 
 /// The audio event's name for a movie.
 pub fn audio_event(movie: &str) -> String {
-    format!("{AUDIO_EVENT_PREFIX}{movie}")
+    wce_audio::game_links::movie_event_name(movie)
 }
 
 fn file_stem(path: &str) -> String {

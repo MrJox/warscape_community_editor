@@ -38,4 +38,6 @@ banks and voices come per language: the Audio language of the settings picks whi
 again; edits not saved stay with their banks, the undo steps go). What both languages have alike is edited in both. It has no triggers
 CSV and no campaign `.amb`; its `.snd.meta` (version 10) and the voices' actors are not read yet, a new event is not added to
 `event_data.dat`, a replaced sound's bank keeps the size of the old file, and a replaced voice is written beside the shared sounds
-instead of into its language's folder, for both languages where they use the same ID.
+instead of into its language's folder, for both languages where they use the same ID. *Used by* also lists what in the game's data names an
+event (`wce_audio::game_links`, on every game): DB rows, advice, movies, Lua scripts, and for Three Kingdoms the music scripts and what
+its engine posts by itself.
