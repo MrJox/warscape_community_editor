@@ -2351,7 +2351,7 @@ impl Renderer {
                 .collect::<Vec<_>>();
             if self.game == game::RenderGame::Rome2 {
                 self.vfx_rome2.set_world_effects(&effects);
-            } else {
+            } else if self.files.game().is_none_or(|g| g.draws_particles()) {
                 self.particles.set_world_effects(&effects);
             }
         }

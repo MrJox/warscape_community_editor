@@ -23,7 +23,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 | Drawing (models, terrain, sky, light) | not yet |
 | Unit tool | hidden |
 | Terrain and Prefab tools | hidden |
-| VFX tool | hidden |
+| VFX tool | all 665 effects open, are edited (curves with their interpolations) and saved; the particles are not drawn, the handles and tooltips know Attila's names |
 | Tile tool | hidden |
 | UI tool | shown, as the editor needs one tool: opens one of the game's seven binary layouts (versions 129, 130, 133), not yet its 611 `.twui.xml` |
 | Weather tool | hidden |

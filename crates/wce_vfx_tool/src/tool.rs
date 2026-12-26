@@ -140,6 +140,9 @@ pub struct VfxTool {
     pub(crate) prop_filter: String,
     pub(crate) pending: Option<PendingText>,
 
+    /// The key whose interpolations the Inspector shows: its property's element, its curve's name, its place in t order.
+    pub(crate) shown_key: Option<(usize, String, usize)>,
+
     /// The handle being dragged in the viewport (gizmos.rs).
     pub(crate) drag: Option<crate::gizmos::HandleDrag>,
     pub(crate) hot_handle: Option<crate::gizmos::Handle>,
@@ -182,6 +185,7 @@ impl Default for VfxTool {
             only_focused: false,
             prop_filter: String::new(),
             pending: None,
+            shown_key: None,
             drag: None,
             hot_handle: None,
             probe: Default::default(),
@@ -494,8 +498,21 @@ impl VfxTool {
 
         let title = d.title();
         let path = preview_path(d);
+        let game = e.game();
+        let drawn = game.draws_particles();
+        if !drawn {
+            gui::text_colored(
+                theme::warning(),
+                &format!(
+                    "{} {}: the effects open, are edited and saved, but their particles are not drawn yet.",
+                    icons::TRIANGLE_ALERT,
+                    game.display_name
+                ),
+            );
+        }
 
         // Playback.
+        gui::begin_disabled(!drawn);
         let play_label = if self.play.playing { format!("{} Pause", icons::SQUARE) } else { format!("{} Play", icons::PLAY) };
         if gui::button(&play_label) {
             self.play.playing = !self.play.playing;
@@ -528,6 +545,7 @@ impl VfxTool {
         gui::drag_float("##loop", &mut self.play.loop_s, 0.05, 0.1, 600.0, "%.1f s");
         gui::same_line();
         gui::text_colored(theme::dim(), &format!("t = {:.1} s", self.play.elapsed));
+        gui::end_disabled();
 
         // Where it plays.
         gui::separator();
@@ -626,7 +644,7 @@ impl VfxTool {
 
         // Particle state.
         gui::separator();
-        if let Some(r) = e.renderer() {
+        if drawn && let Some(r) = e.renderer() {
             let p = r.particles();
             gui::text_colored(theme::dim(), &format!("particles {} / {}", p.alive(), p.capacity()));
             for err in p.errors().iter().take(8) {
@@ -952,6 +970,7 @@ impl Tool for VfxTool {
         self.solo = None;
         self.focus = None;
         self.pending = None;
+        self.shown_key = None;
         self.play.elapsed = 0.0;
         self.restart_asked = true;
         Ok(Box::new(doc))

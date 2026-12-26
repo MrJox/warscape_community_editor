@@ -69,8 +69,10 @@ impl VfxCurve {
     }
 }
 
-/// `alpha_min,16711680;0.0,0.000212;0.204703,0.801828|alpha_max,65280;...` -> one curve per name.
+/// `alpha_min,16711680;0.0,0.000212;0.204703,0.801828|alpha_max,65280;...` -> one curve per name. Three Kingdoms' keys go on after the
+/// value (interpolations, tangents: not read) and a list of the axes follows its curves (`...:x,1;0,1`).
 pub fn parse_curves(text: &str) -> BTreeMap<String, VfxCurve> {
+    let text = text.split_once(':').map_or(text, |(curves, _)| curves);
     let mut out = BTreeMap::new();
     for curve in getline_split(text, '|') {
         let parts = getline_split(curve, ';');
@@ -619,6 +621,12 @@ mod tests {
         assert_eq!(c["a"].keys, [(0.0, 9.0)]);
         let c = parse_curves("a;0.5abc,2x;junk,1");
         assert_eq!(c["a"].keys, [(0.0, 1.0), (0.5, 2.0)]);
+
+        // Three Kingdoms': the interpolations and the list of the axes are no keys or curves.
+        let c = parse_curves("x_min,1;1.0,2.0,sine,linear;0.0,1.0,linear,log3|y_min,2;0.0,3.0,linear,linear:x,1;0,0|y,0;1,1");
+        assert_eq!(c.keys().collect::<Vec<_>>(), ["x_min", "y_min"]);
+        assert_eq!(c["x_min"].keys, [(0.0, 1.0), (1.0, 2.0)]);
+        assert_eq!(c["y_min"].keys, [(0.0, 3.0)]);
     }
 
     #[test]
