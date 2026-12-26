@@ -47,7 +47,7 @@ mod weather;
 
 use crate::db::{LooksTables, Row, project_path};
 use crate::document::{Source, Structural, VmdDocument};
-use crate::problems::{Problem, WEAPON_POINTS, check};
+use crate::problems::{Problem, check, weapon_points};
 use crate::slot_kinds::{Field, SlotKinds};
 
 /// The Unit tool's id: the owner of its documents, its settings' table.
@@ -61,6 +61,7 @@ fn default_unit(game: &str) -> (&'static str, &'static str) {
     match game {
         "attila" => ("att_rom_legio_comitatenses", "att_fact_western_roman_empire"),
         "rome_2" => ("Rom_Hastati", "rom_rome"),
+        "three_kingdoms" => ("3k_main_unit_metal_sabre_infantry", "3k_main_faction_cao_cao"),
         _ => ("", ""),
     }
 }
@@ -947,7 +948,8 @@ impl UnitTool {
         let (tree, path) = (d.tree(), d.source().vfs_path.clone());
         let read = |p: &str| vfs.read(p).ok();
         let exists = |p: &str| vfs.owner(p).is_some();
-        self.problems = check(&read, &exists, &tree, &path);
+        let three_kingdoms = e.game().key == "three_kingdoms";
+        self.problems = check(three_kingdoms, &read, &exists, &tree, &path);
         self.problems_for = Some(key);
     }
 
@@ -2093,6 +2095,7 @@ impl UnitTool {
 
     fn inspect_slot(&mut self, e: &mut Editor, path: &NodePath) {
         let vfs = e.vfs().cloned();
+        let three_kingdoms = e.game().key == "three_kingdoms";
         let Some(d) = document(e) else { return };
         let tree = d.tree();
         let Some(Node::Slot(slot)) = tree.node(path) else { return };
@@ -2110,10 +2113,13 @@ impl UnitTool {
         }
 
         if gui::is_item_hovered() {
-            gui::set_tooltip(
+            gui::set_tooltip(if three_kingdoms {
+                "What the slot holds. The game's soldiers have their weapons and shields in the slots weapon_1 to weapon_6, each hanging \
+                 from the bone of the same name."
+            } else {
                 "Any name: the game reads it as a label (docs/re/variant_mesh_slots.md), but for the ones it looks up: a soldier's \
-                 shield and weapon_1 to weapon_4, a ship piece's _dm<state>.",
-            );
+                 shield and weapon_1 to weapon_4, a ship piece's _dm<state>."
+            });
         }
 
         // The names the game's slots have, most used first.
@@ -2129,9 +2135,9 @@ impl UnitTool {
         }
 
         gui::push_text_wrap_pos(0.0);
-        if let Some(m) = crate::slot_kinds::meaning(&slot.name) {
+        if let Some(m) = crate::slot_kinds::meaning(three_kingdoms, &slot.name) {
             gui::text_colored(theme::palette().highlight, &format!("{} {m}", wce_editor::icons::INFO));
-        } else if let Some(like) = crate::slot_kinds::near_miss(&slot.name) {
+        } else if let Some(like) = crate::slot_kinds::near_miss(three_kingdoms, &slot.name) {
             gui::text_colored(
                 theme::warning(),
                 &format!(
@@ -2146,7 +2152,7 @@ impl UnitTool {
 
         // The points: the weapon bones, and the parent model's own.
         let parent_model = parent_model(&tree, path);
-        let mut points: Vec<String> = WEAPON_POINTS.iter().map(|p| (*p).to_owned()).collect();
+        let mut points: Vec<String> = weapon_points(three_kingdoms).iter().map(|p| (*p).to_owned()).collect();
         if let (Some(vfs), Some(model)) = (&vfs, &parent_model) {
             let read = |p: &str| vfs.read(p).ok();
             points.extend(attachment_points(&read, model));
@@ -2169,8 +2175,9 @@ impl UnitTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip(&format!(
-                "What the slot's part hangs from: a weapon bone (weapon_01 to 05, moved by the animations), or an attachment point of the \
-                 model above it{}. Empty: skinned to the body.",
+                "What the slot's part hangs from: a weapon bone ({}, moved by the animations), or an attachment point of the model above \
+                 it{}. Empty: skinned to the body.",
+                if three_kingdoms { "weapon_1 to 6" } else { "weapon_01 to 05" },
                 parent_model.as_deref().map(|m| format!(" ({})", file_name(m))).unwrap_or_default()
             ));
         }

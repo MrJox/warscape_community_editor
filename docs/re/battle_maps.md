@@ -411,11 +411,12 @@ one: docs/plans/radar.md.
   `settlement_<city|port>_<culture>_<letter>_<size>`, 27 `resource_*`, 7 `historical_battle_*`, the others ambush, dynasty and test
   maps). The map views list them by `tile_list.bin` (`wce_map_view::maps::game_maps`). Beside it: `lf_height_map.dds` with a `.data`
   (81) or a `.compressed_map` (57), the same of `lf_sea_height_map`, `climate_map.cm` (125), `tile_map.bmd` (107).
-- Where a battle map has a `lf_height_map.compressed_map` (those 57, `3k_main_map` and `3k_siege_map`), its `lf_height_map.dds` is
-  stretched over the full 16 bits. The real range stands in the `.compressed_map`'s header, as fractions of 1 (`3k_main_map`: 0 to
-  0.4098): a sample stands for `lowest + (highest - lowest) * sample / 65535`, which the database's height range turns into metres. The
-  map views take the DDS as it is, so their ground is not right on these 59 maps yet. Nor is its scale on any map of the game: they
-  take Attila's `lf_height` of 3000, this game's tile database (`_tile_database/_settings.bin`) has 4000.
+- Where a battle map has a `lf_height_map.compressed_map` (those 57, `3k_main_map` and `3k_siege_map`), its `lf_height_map.dds` has the
+  same samples, stretched over the full 16 bits (all 0 on a flat map). The real range stands in the `.compressed_map`'s header, as
+  fractions of 1 (`3k_main_map`: 0 to 0.4098): a sample stands for `lowest + (highest - lowest) * sample / 65535`, which the database's
+  height range turns into metres. `lf_sea_height_map` has the two files alike. `wce_tile::battle_map::built_lf_heights` reads the heights
+  with the range. Their scale is not right on any map of the game yet: the map views take Attila's `lf_height` of 3000, this game's tile
+  database (`_tile_database/_settings.bin`) has 4000.
 - `tile_list.bin` is a `FASTBIN0` form of version 11's tile list (`wce_tile::battle_map::tile_list`, the module's notes): the names
   first, then the file's own climates (a placement's climate byte numbers them), an extra u32 before the battle size, 21-byte
   placements. All 160 lists of the packs (these, 14 of vistas and 8 of campaigns) fit the layout to their last byte.

@@ -845,9 +845,40 @@ fn anim_4() -> Vec<u8> {
     b
 }
 
+/// Two bones, two frames, version 7 (Three Kingdoms): bone x moves (dynamic tracks), bone y has a static rotation and no translation.
+fn anim_7() -> Vec<u8> {
+    let mut b = vec![];
+    [7u32, 1].iter().for_each(|v| put_u32(&mut b, *v));
+    put_f32(&mut b, 10.0);
+    b.extend([1, 0, b'b']);
+    put_u32(&mut b, 1);
+    b.extend([1, 0, b'e']);
+    put_f32(&mut b, 0.1);
+    put_u32(&mut b, 2);
+    for (name, parent) in [(b'x', -1i32), (b'y', 0)] {
+        b.extend([1, 0, name]);
+        put_u32(&mut b, parent as u32);
+    }
+
+    for v in [0i32, -1, 0, 10_000] {
+        put_u32(&mut b, v as u32);
+    }
+
+    let rotation = |b: &mut Vec<u8>, q: [i16; 4]| q.iter().for_each(|v| b.extend(v.to_le_bytes()));
+    [0u32, 1].iter().for_each(|v| put_u32(&mut b, *v));
+    rotation(&mut b, [0, 32767, 0, 0]);
+    [1u32, 1, 2].iter().for_each(|v| put_u32(&mut b, *v));
+    for x in [1f32, 2.0] {
+        [x, 0.0, 0.0].iter().for_each(|v| put_f32(&mut b, *v));
+        rotation(&mut b, [0, 0, 0, 32767]);
+    }
+
+    b
+}
+
 fn check_anim(b: &[u8]) {
     // A bounded frame count: an unbounded one is `animation_frame_counts_are_bounded_by_the_data`'s (ignored) case.
-    for max_frames in [1, 64] {
+    for max_frames in [0, 1, 64] {
         let Some(a) = Animation::decode(b, max_frames) else { continue };
         let n = a.bones.len();
         assert_eq!((a.parents.len(), a.tracked.len()), (n, n));
@@ -867,13 +898,16 @@ fn animations_survive_truncation_hostile_fields_and_mutation() {
     let a = Animation::decode(&anim_5(), usize::MAX).unwrap();
     assert_eq!((a.bones.len(), a.frames.len(), a.tracked.clone()), (2, 2, vec![(true, true), (false, true)]));
     assert_eq!(Animation::decode(&anim_4(), usize::MAX).unwrap().frames.len(), 2);
+    let a = Animation::decode(&anim_7(), usize::MAX).unwrap();
+    assert_eq!((a.bones.len(), a.frames.len(), a.tracked.clone()), (2, 2, vec![(true, true), (false, true)]));
     torture(&anim_5(), 71, 3000, check_anim);
     torture(&anim_4(), 72, 3000, check_anim);
+    torture(&anim_7(), 73, 3000, check_anim);
 }
 
 #[test]
 fn animation_hostile_fields_are_none() {
-    for b in [anim_5(), anim_4()] {
+    for b in [anim_5(), anim_4(), anim_7()] {
         for v in [3, 6, u32::MAX] {
             assert!(Animation::decode(&with_u32(&b, 0, v), usize::MAX).is_none(), "version {v}");
         }
@@ -883,8 +917,8 @@ fn animation_hostile_fields_are_none() {
         assert!(Animation::decode(&name, usize::MAX).is_none(), "a skeleton name of 65535 characters");
     }
 
-    // The bone count: after the skeleton name ("b", 3 bytes; "man", 8) and the end time.
-    for (b, at) in [(anim_5(), 12 + 3 + 4), (anim_4(), 12 + 8 + 4)] {
+    // The bone count: after the skeleton name ("b", 3 bytes; "man", 8; version 7: "b" and a list of one name, 10) and the end time.
+    for (b, at) in [(anim_5(), 12 + 3 + 4), (anim_4(), 12 + 8 + 4), (anim_7(), 12 + 10 + 4)] {
         for v in [3, 0xFFFF, i32::MAX as u32, u32::MAX] {
             assert!(Animation::decode(&with_u32(&b, at, v), usize::MAX).is_none(), "bone count {v}");
         }
@@ -895,6 +929,18 @@ fn animation_hostile_fields_are_none() {
     let counts_at = 12 + 3 + 4 + 4 + 14 + 16;
     for (i, v) in [(0, u32::MAX), (1, u32::MAX), (2, u32::MAX), (0, 0x4000_0000), (2, i32::MAX as u32)] {
         assert!(Animation::decode(&with_u32(&b, counts_at + 4 * i, v), usize::MAX).is_none(), "count {i} = {v}");
+    }
+
+    // Version 7: the static frame's two counts and its rotation (8 bytes), then the dynamic frames' three. A track index that is in neither
+    // frame, as every index into the dynamic frames is when their tracks or their count is 0, has no value to give.
+    let b = anim_7();
+    let tables_at = 12 + 10 + 4 + 4 + 14;
+    let (static_at, dynamic_at) = (tables_at + 16, tables_at + 16 + 8 + 8);
+    let hostile = [0, 0x4000_0000, i32::MAX as u32, -1i32 as u32];
+    let counts = hostile.iter().flat_map(|v| [static_at + 4, dynamic_at, dynamic_at + 4, dynamic_at + 8].map(|at| (at, *v)));
+    let indices = [(tables_at, 1), (tables_at, 10_000), (tables_at + 8, 1), (tables_at + 12, 10_001), (tables_at + 12, i32::MAX as u32)];
+    for (at, v) in counts.chain(indices) {
+        assert!(Animation::decode(&with_u32(&b, at, v), usize::MAX).is_none(), "{v} at {at}");
     }
 }
 
@@ -911,8 +957,19 @@ fn animation_frame_counts_are_bounded_by_the_data() {
     v4.extend([0, 0]);
     [0u32, 0, 0, 0, u32::MAX].iter().for_each(|v| put_u32(&mut v4, *v));
 
+    // Version 7 with one bone and a static rotation only, as 220 of Three Kingdoms' files have: no data in its u32::MAX (or -1) frames.
+    let mut v7 = vec![];
+    [7u32, 1, 0].iter().for_each(|v| put_u32(&mut v7, *v));
+    v7.extend([0, 0]);
+    [0u32, 0, 1].iter().for_each(|v| put_u32(&mut v7, *v));
+    v7.extend([1, 0, b'x']);
+    [u32::MAX, u32::MAX, 10_000, 0, 1].iter().for_each(|v| put_u32(&mut v7, *v));
+    v7.extend([0, 0, 0, 0, 0, 0, 0xFF, 0x7F]);
+    [0u32, 0, i32::MAX as u32].iter().for_each(|v| put_u32(&mut v7, *v));
+    assert_eq!(Animation::decode(&v7, 64).map(|a| a.frames.len()), Some(1), "all its frames are one pose");
+
     // A million frames as the limit keeps a failure at megabytes; the callers that pass usize::MAX would ask for about 100 GB.
-    for b in [v5, v4] {
+    for b in [v5, v4, v7] {
         let frames = Animation::decode(&b, 1_000_000).map_or(0, |a| a.frames.len());
         assert!(frames <= b.len(), "{} bytes gave {frames} frames", b.len());
     }

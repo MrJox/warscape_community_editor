@@ -185,6 +185,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 ## File formats (`formats/`)
 
+- [anim_three_kingdoms.md](formats/anim_three_kingdoms.md) (2 KB): Three Kingdoms' unit animations
 - [campaign_borders.md](formats/campaign_borders.md) (13 KB): Campaign borders and trade routes (Attila, Rome 2)
 - [campaign_shroud.md](formats/campaign_shroud.md) (4 KB): Campaign shroud (Attila)
 - [compressed_map.md](formats/compressed_map.md) (2 KB): `.compressed_map` (Three Kingdoms)
@@ -193,7 +194,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [map_files.md](formats/map_files.md) (4 KB): Map files: the Terrain tool's model and formats
 - [models_naval.md](formats/models_naval.md) (14 KB): `models_naval` (ship logic table)
 - [rome2_tiles.md](formats/rome2_tiles.md) (14 KB): Rome 2's tiles
-- [sound_data.md](formats/sound_data.md) (3 KB): The game's other sound data
+- [sound_data.md](formats/sound_data.md) (4 KB): The game's other sound data
+- [three_kingdoms_tile_database.md](formats/three_kingdoms_tile_database.md) (3 KB): Three Kingdoms' tile database
 - [tile_binary.md](formats/tile_binary.md) (15 KB): Exported (binary) tiles
 - [tile_compile.md](formats/tile_compile.md) (53 KB): Compiling a TEd project into an exported tile
 - [tile_database.md](formats/tile_database.md) (6 KB): tile_database.bin (FASTBIN0)
@@ -202,9 +204,11 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [tile_ted.md](formats/tile_ted.md) (36 KB): tile.ted (scene graph of a tile)
 - [tile_wce.md](formats/tile_wce.md) (7 KB): tile.wce and terrain_layers.wcl (the editor's tile project)
 - [tile_workflow.md](formats/tile_workflow.md) (5 KB): Opening and saving exported tiles in the editor
+- [ui_three_kingdoms.md](formats/ui_three_kingdoms.md) (3 KB): Three Kingdoms' UI layouts
 - [weather_files.md](formats/weather_files.md) (6 KB): Weather, lighting, VFX and shader files
 - [wem.md](formats/wem.md) (5 KB): Wwise sound files (`.wem`)
 - [wwise_bank.md](formats/wwise_bank.md) (6 KB): Wwise sound banks (`.bnk`)
+- [wwise_bank_three_kingdoms.md](formats/wwise_bank_three_kingdoms.md) (4 KB): Three Kingdoms' sound banks (bank version 129)
 
 ## Plans and status (`plans/`)
 

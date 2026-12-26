@@ -41,6 +41,13 @@ pub fn ui_to_xml(data: &[u8]) -> Result<UiXml, UiError> {
     reader::convert(data).map(|c| UiXml { xml: c.xml, version: c.version }).map_err(UiError)
 }
 
+/// The XML of [`ui_to_xml`] with the offset in the file after each line, as far as it can be read, and the error that ends it: to find out
+/// what a version has that the reader does not know.
+pub fn ui_trace(data: &[u8]) -> (String, Result<(), UiError>) {
+    let (xml, read) = reader::trace(data);
+    (xml, read.map_err(UiError))
+}
+
 /// XML of `ui_to_xml` (or edited by hand or by the editor) back to the binary file.
 pub fn xml_to_ui(xml: &str) -> Result<Vec<u8>, UiError> {
     writer::convert(xml).map_err(UiError)

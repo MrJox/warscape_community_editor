@@ -1,7 +1,7 @@
 //! Reads every unit file of a game (and its enabled mods) with the `wce_formats` parsers: clips, `.meta`s (which must encode back to their
 //! bytes), variant mesh definitions (saved back unchanged, with every element and attribute known) and the animation tables. Prints what
 //! failed and what it found, and exits non-zero on a failure. A definition that isn't well-formed XML is listed but is no failure: TDD ships
-//! 11 (doubled quotes, stray end tags), and the loader skips them.
+//! 11 (doubled quotes, stray end tags), and the loader skips them. Three Kingdoms' `.meta`s are not read yet: they are its failures.
 //!
 //!   unit_formats_check <game folder> [mod pack...]
 
@@ -10,7 +10,7 @@ use std::path::PathBuf;
 
 use wce_formats::anim::Animation;
 use wce_formats::anim_meta::Meta;
-use wce_formats::anim_tables::{parse_fragment, parse_tables};
+use wce_formats::anim_tables::{parse_fragment, parse_fragment_three_kingdoms, parse_table_three_kingdoms, parse_tables};
 use wce_formats::variant_mesh::VariantMeshFile;
 use wce_vfs::{Config, GameProfile, Vfs};
 
@@ -104,11 +104,18 @@ fn main() {
         }
     }
 
+    let three_kingdoms = vfs.profile().key == "three_kingdoms";
+    let (tables_in, fragments_in) = if three_kingdoms {
+        ("animations/database/battle/tables/", "animations/database/battle/fragments/")
+    } else {
+        ("animations/animation_tables/", "animations/animation_fragments/")
+    };
+
     let mut fragments = Tally::default();
     let mut slots = BTreeMap::<String, usize>::new();
-    for path in vfs.list("animations/animation_fragments/", ".txt") {
+    for path in vfs.list(fragments_in, ".txt") {
         let text = String::from_utf8_lossy(&vfs.read(path).expect("readable")).into_owned();
-        let f = parse_fragment(&text);
+        let f = if three_kingdoms { parse_fragment_three_kingdoms(&text) } else { parse_fragment(&text) };
         for e in f.iter().flat_map(|f| &f.entries) {
             *slots.entry(e.slot.clone()).or_default() += 1;
         }
@@ -118,11 +125,11 @@ fn main() {
 
     let mut tables = Tally::default();
     let mut dangling = 0;
-    for path in vfs.list("animations/animation_tables/", ".txt") {
+    for path in vfs.list(tables_in, ".txt") {
         let text = String::from_utf8_lossy(&vfs.read(path).expect("readable")).into_owned();
-        let t = parse_tables(&text);
+        let t = if three_kingdoms { parse_table_three_kingdoms(&text).map(|t| vec![t]) } else { parse_tables(&text) };
         for table in t.iter().flatten() {
-            dangling += table.fragments.iter().filter(|f| vfs.owner(&format!("animations/animation_fragments/{f}.txt")).is_none()).count();
+            dangling += table.fragments.iter().filter(|f| vfs.owner(&format!("{fragments_in}{f}.txt")).is_none()).count();
         }
 
         println!("{path}: {} tables", t.as_ref().map_or(0, Vec::len));

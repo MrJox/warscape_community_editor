@@ -48,7 +48,7 @@ pub struct TransitionRule {
     pub destinations: Vec<u32>,
     pub source_rule: SourceRule,
     pub destination_rule: DestinationRule,
-    /// CA's (state group, state) after the destination rule: only in [`Layout::V126`].
+    /// CA's (state group, state) after the destination rule: not in [`Layout::V112`].
     pub custom_state: Option<(u32, u32)>,
     pub transition_flag: u8,
     /// A segment played between them; present when the flag is 1.
@@ -104,7 +104,7 @@ pub struct MusicSegment {
     /// Milliseconds.
     pub duration: f64,
     pub markers: Vec<Marker>,
-    /// CA's trailing 16-byte entries (meaning not known): only in [`Layout::V126`].
+    /// CA's trailing 16-byte entries (meaning not known): not in [`Layout::V112`].
     pub custom: Option<Vec<[u32; 4]>>,
 }
 
@@ -271,7 +271,7 @@ fn read_rules(r: &mut Reader, l: Layout) -> Result<Vec<TransitionRule>> {
                 play_pre_entry: r.u8()?,
                 match_source_cue_name: r.u8()?,
             };
-            let custom_state = if l == Layout::V126 { Some((r.u32()?, r.u32()?)) } else { None };
+            let custom_state = if l != Layout::V112 { Some((r.u32()?, r.u32()?)) } else { None };
             let transition_flag = r.u8()?;
             let transition_object = if transition_flag == 1 {
                 Some(TransitionObject {
@@ -336,7 +336,7 @@ pub(super) fn read_segment(r: &mut Reader, l: Layout) -> Result<MusicSegment> {
             Ok(Marker { id, position, name: r.take(len)?.to_vec() })
         })
         .collect::<Result<_>>()?;
-    let custom = if l == Layout::V126 {
+    let custom = if l != Layout::V112 {
         let n = r.count(16)?;
         Some((0..n).map(|_| Ok([r.u32()?, r.u32()?, r.u32()?, r.u32()?])).collect::<Result<_>>()?)
     } else {

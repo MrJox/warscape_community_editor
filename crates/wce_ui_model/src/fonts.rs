@@ -84,7 +84,9 @@ impl FontLibrary {
         self.load_sizes(vfs);
         let mut family = name.to_lowercase();
         if !self.sizes.contains_key(&family) {
-            family = "la_gioconda".to_string();
+            // The game's default face: Attila's, else Three Kingdoms' (`fontcategories.xml` default_font).
+            family =
+                ["la_gioconda", "firasans-regular"].into_iter().find(|f| self.sizes.contains_key(*f)).unwrap_or("la_gioconda").to_string();
         }
 
         let avail = self.sizes.get(&family)?;
@@ -93,7 +95,9 @@ impl FontLibrary {
         let cuf = self
             .fonts
             .entry(key.clone())
-            .or_insert_with(|| vfs.read(&format!("font/{key}.cuf")).ok().and_then(|b| Cuf::parse(&b).ok()).map(Rc::new))
+            .or_insert_with(|| {
+                vfs.read(&format!("font/{key}.cuf")).ok().and_then(|b| Cuf::parse(&b).ok()).filter(Cuf::has_bitmaps).map(Rc::new)
+            })
             .clone()?;
         Some((cuf, key))
     }

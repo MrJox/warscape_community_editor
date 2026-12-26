@@ -4,6 +4,10 @@
 //! A slot can have several lines (the alternatives the game picks among). A fragment line is
 //! `SLOT filename = "..." metadata = "..." metadata_sound = "..." flags` (the two metadata optional), the flags separated by commas (`blend_in_time = 0.20`,
 //! `weapon_bone_2 = on`, `single_frame_variant = true`), or just a slot and flags (`RIDER_SHIELD_UP cancel,`).
+//!
+//! Three Kingdoms has both as JSON, one file per table, read into the same types.
+
+use serde_json::Value;
 
 /// A clip of a slot.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -153,9 +157,68 @@ pub fn parse_tables(text: &str) -> Option<Vec<AnimationTable>> {
     Some(out)
 }
 
+/// The string `key` of a JSON object; empty when it has none.
+fn string(v: &Value, key: &str) -> String {
+    v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
+}
+
+/// Parses a Three Kingdoms table (`animations/database/battle/tables/<name>.txt`): its `Properties` (`TableName`, `SkeletonName`,
+/// `MountTableName`) and the `Entries` of `Type` `Fragment`, whose `Value` names `animations/database/battle/fragments/<name>.txt`. An
+/// entry of `Type` `Table`, which names another table, is left out. `None` when it isn't one.
+pub fn parse_table_three_kingdoms(text: &str) -> Option<AnimationTable> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let properties = v.get("Properties")?;
+    let entries = v.get("Entries")?.as_array()?;
+    Some(AnimationTable {
+        name: string(properties, "TableName"),
+        skeleton: string(properties, "SkeletonName"),
+        skeleton_cinematic: None,
+        mount_table: Some(string(properties, "MountTableName")).filter(|m| !m.is_empty()),
+        fragments: entries.iter().filter(|e| string(e, "Type") == "Fragment").map(|e| string(e, "Value")).collect(),
+    })
+}
+
+/// Parses a Three Kingdoms fragment (`animations/database/battle/fragments/<name>.txt`): per slot of `SlotData` its `Config`
+/// (`BlendInTime`, `SelectionWeight`, `SingleFrameVariant`: Attila's flags of these names) and its `Entries` (`#1`, `#2`...: the clip
+/// `animation`, and `metadata`, the clip's and its sound's). A slot with `Disable` set is left out. The slots are in the order of their
+/// names, as in the game's files. `None` when it isn't one.
+pub fn parse_fragment_three_kingdoms(text: &str) -> Option<Fragment> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let mut out = Fragment { skeleton: string(v.get("Properties")?, "SkeletonName"), ..Fragment::default() };
+    for (slot, data) in v.get("SlotData")?.as_object()? {
+        let config = |key: &str| data.get("Config").and_then(|c| c.get(key));
+        let is_set = |key: &str| config(key).and_then(Value::as_bool) == Some(true);
+        let Some(entries) = data.get("Entries").and_then(Value::as_object).filter(|_| !is_set("Disable")) else { continue };
+
+        let mut flags = vec![];
+        for (key, flag) in [("BlendInTime", "blend_in_time"), ("SelectionWeight", "selection_weight")] {
+            flags.extend(config(key).and_then(Value::as_f64).map(|v| (flag.to_owned(), v.to_string())));
+        }
+
+        if is_set("SingleFrameVariant") {
+            flags.push(("single_frame_variant".to_owned(), "true".to_owned()));
+        }
+
+        let mut entries: Vec<(&String, &Value)> = entries.iter().collect();
+        entries.sort_by_key(|(k, _)| k.trim_start_matches('#').parse::<u32>().unwrap_or(u32::MAX));
+        for (_, e) in entries {
+            let metadata = |i: usize| e.get("metadata").and_then(|m| m.get(i)).and_then(Value::as_str).unwrap_or_default().to_owned();
+            out.entries.push(FragmentEntry {
+                slot: slot.clone(),
+                filename: string(e, "animation"),
+                metadata: metadata(0),
+                metadata_sound: metadata(1),
+                flags: flags.clone(),
+            });
+        }
+    }
+
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{parse_fragment, parse_tables};
+    use super::{parse_fragment, parse_fragment_three_kingdoms, parse_table_three_kingdoms, parse_tables};
 
     #[test]
     fn reads_a_fragment() {
@@ -191,5 +254,45 @@ mod tests {
         );
         assert_eq!((t[1].name.as_str(), t[1].skeleton.as_str(), t[1].mount_table.as_deref()), ("mount", "horse_r2", None));
         assert!(parse_tables("animation_table a\n{\n\tother x\n}\n").is_none());
+    }
+
+    #[test]
+    fn reads_a_three_kingdoms_table() {
+        let t = parse_table_three_kingdoms(
+            r#"{"Entries": [{"Export": true, "Type": "Table", "Value": "x"}, {"Export": true, "Type": "Fragment", "Value": "a"}],
+            "Properties": {"MountTableName": "horse", "SkeletonName": "male01", "TableName": "t"}, "Version": 2}"#,
+        )
+        .expect("parses");
+        assert_eq!((t.name.as_str(), t.skeleton.as_str(), t.mount_table.as_deref()), ("t", "male01", Some("horse")));
+        assert_eq!(t.fragments, ["a"]);
+        let t = parse_table_three_kingdoms(r#"{"Entries": [], "Properties": {"MountTableName": ""}}"#).expect("parses");
+        assert_eq!(t.mount_table, None);
+        for text in ["", "version 1", "[]", r#"{"Entries": []}"#, r#"{"Properties": {}, "Entries": {}}"#] {
+            assert!(parse_table_three_kingdoms(text).is_none(), "{text}");
+        }
+    }
+
+    #[test]
+    fn reads_a_three_kingdoms_fragment() {
+        let f = parse_fragment_three_kingdoms(
+            r##"{"Properties": {"SkeletonName": "male01"}, "SlotData": {
+            "RUN": {"Config": {"Disable": true}, "Entries": {"#1": {"animation": "off.anim", "metadata": ["", ""]}}},
+            "STAND": {"Config": {"BlendInTime": 0.25, "SelectionWeight": 1, "SingleFrameVariant": true, "Disable": false},
+                "Entries": {"#10": {"animation": "c.anim"}, "#2": {"animation": "b.anim", "metadata": ["", ""]},
+                    "#1": {"animation": "a.anim", "metadata": ["a.anm.meta", "a.snd.meta"]}}},
+            "WALK": {"Config": {}, "Entries": {}}}}"##,
+        )
+        .expect("parses");
+        assert_eq!(f.skeleton, "male01");
+        assert_eq!(f.entries.iter().map(|e| e.filename.as_str()).collect::<Vec<_>>(), ["a.anim", "b.anim", "c.anim"]);
+        let e = &f.entries[0];
+        assert_eq!((e.slot.as_str(), e.metadata.as_str(), e.metadata_sound.as_str()), ("STAND", "a.anm.meta", "a.snd.meta"));
+        assert_eq!(
+            (e.flag("blend_in_time"), e.flag("selection_weight"), e.flag("single_frame_variant")),
+            (Some("0.25"), Some("1"), Some("true"))
+        );
+        for text in ["", "version 1", "[]", r#"{"SlotData": {}}"#, r#"{"Properties": {}, "SlotData": []}"#] {
+            assert!(parse_fragment_three_kingdoms(text).is_none(), "{text}");
+        }
     }
 }
