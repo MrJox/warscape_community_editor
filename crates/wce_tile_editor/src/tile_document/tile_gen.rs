@@ -90,6 +90,7 @@ impl TileDocument {
                 s.layers.retain(|l| !l.owner.starts_with(OWNER));
             }
         });
+        self.replace_generated_rules(vec![]);
         self.set_tile_gen_record(None);
         let n = self.history().position() - before;
         if n > 1 {
@@ -97,6 +98,17 @@ impl TileDocument {
         }
 
         true
+    }
+
+    /// The tile's texture rules with the generator's (named `tile_gen::textures::PREFIX` first) replaced by `rules`, after the tile's own;
+    /// none left: none (an undo entry when they change).
+    fn replace_generated_rules(&mut self, rules: Vec<wce_tile::texture_rules::Rule>) {
+        let prefix = tile_gen::textures::PREFIX;
+        let mut set = self.texture_rules().cloned().unwrap_or_default();
+        set.rules.retain(|r| !r.name.starts_with(prefix));
+        set.rules.extend(rules);
+        let after = (!set.rules.is_empty()).then_some(set);
+        self.set_texture_rules(after);
     }
 
     /// The scene layer the generator's elements go in ([`GENERATED_LAYER`]): the first of that name, else a new one under the root
@@ -232,9 +244,14 @@ impl TileDocument {
             for o in &outputs {
                 for (k, area) in o.output.areas.iter().enumerate() {
                     if !self.tile_biomes().iter().any(|b| b.name == area.biome) {
-                        let Some(biome) = wce_tile::biomes::builtin().into_iter().find(|b| b.name == area.biome) else {
+                        let Some(mut biome) = wce_tile::biomes::builtin().into_iter().find(|b| b.name == area.biome) else {
                             return Err(format!("{}: no biome {}", o.id, area.biome));
                         };
+                        if let Some((width, density)) = area.edge {
+                            biome.edge = width;
+                            biome.edge_tree_density = density;
+                        }
+
                         self.adopt_biome(&biome);
                     }
 
@@ -258,6 +275,10 @@ impl TileDocument {
                 }
             }
         }
+
+        // The texture rules: the tile's own kept, the generator's earlier ones replaced.
+        let generated_rules = outputs.iter().flat_map(|o| o.output.rules.iter().cloned()).collect::<Vec<_>>();
+        self.replace_generated_rules(generated_rules);
 
         self.set_tile_gen_record(Some(record.clone()));
         let n = self.history().position() - before;

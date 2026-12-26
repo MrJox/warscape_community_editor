@@ -38,6 +38,38 @@ pub fn fbm(seed: u64, x: f64, z: f64, size: f64) -> f64 {
     sum / total
 }
 
+/// Fractal noise of `octaves` octaves, each half the size and `gain` times the weight of the last; about -1 to 1.
+#[must_use]
+pub fn fbm_octaves(seed: u64, x: f64, z: f64, size: f64, octaves: u32, gain: f64) -> f64 {
+    let (mut sum, mut weight, mut total, mut s) = (0.0, 1.0, 0.0, size);
+    for k in 0..u64::from(octaves.max(1)) {
+        sum += value_noise(seed.wrapping_add(k.wrapping_mul(0x51_7cc1_b727_220a)), x, z, s) * weight;
+        total += weight;
+        weight *= gain;
+        s *= 0.5;
+    }
+
+    sum / total
+}
+
+/// Ridged fractal noise: sharp crests where a noise crosses 0, rounded valleys between; 0 to 1. Each octave is weighted by the crest
+/// under it, so the fine ridges run on the big ones' crests and the valleys stay smooth.
+#[must_use]
+pub fn ridged(seed: u64, x: f64, z: f64, size: f64, octaves: u32) -> f64 {
+    let (mut sum, mut weight, mut total, mut s, mut prev) = (0.0, 1.0, 0.0, size, 1.0);
+    for k in 0..u64::from(octaves.max(1)) {
+        let n = 1.0 - value_noise(seed.wrapping_add(k.wrapping_mul(0x2545_f491_4f6c_dd1d)), x, z, s).abs();
+        let n = n * n;
+        sum += n * weight * prev;
+        total += weight;
+        prev = n;
+        weight *= 0.5;
+        s *= 0.5;
+    }
+
+    (sum / total).clamp(0.0, 1.0)
+}
+
 /// Fractal noise read at a place pushed aside by two other fractal noises (domain warping): `warp` is how far, as a share of `size`.
 /// Hills lose the grid's regularity: they bend, stretch into ridges and run into one another.
 #[must_use]

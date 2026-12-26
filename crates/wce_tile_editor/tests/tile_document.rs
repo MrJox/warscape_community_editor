@@ -5139,7 +5139,7 @@ fn a_generated_tile_lays_its_relief_as_its_own_layer_and_keeps_its_record() {
     let before = d.history().position();
     assert!(d.generate_tile(7, Some("nothing")).is_err());
     let made = d.generate_tile(7, Some("plains")).unwrap();
-    assert!(made.contains("profile plains, seed 7") && made.contains("relief: the tile spans"), "{made}");
+    assert!(made.contains("profile plains, seed 7") && made.contains("landform: the tile spans"), "{made}");
     assert_eq!(d.history().position(), before + 1, "one undo entry");
     let first = heights(&d);
     assert!(first.iter().zip(&original).enumerate().all(|(i, (a, b))| !edge(i) || (a - b).abs() < 0.01), "the edges as they were");
@@ -5149,7 +5149,7 @@ fn a_generated_tile_lays_its_relief_as_its_own_layer_and_keeps_its_record() {
     // Generated again by the same seed: the same; rerolled: other relief, one layer still.
     d.generate_tile(7, Some("plains")).unwrap();
     assert!(heights(&d).iter().zip(&first).all(|(a, b)| (a - b).abs() < 1e-3));
-    d.reroll_tile_stage("relief").unwrap();
+    d.reroll_tile_stage("landform").unwrap();
     assert!(heights(&d).iter().zip(&first).any(|(a, b)| (a - b).abs() > 0.5));
     let owned = |d: &TileDocument| {
         d.project()
@@ -5165,7 +5165,7 @@ fn a_generated_tile_lays_its_relief_as_its_own_layer_and_keeps_its_record() {
     d.save(&here).unwrap();
     let file = dir.path().join(wce_tile::tile_gen::record::FILE);
     let record = wce_tile::tile_gen::record::parse(&std::fs::read(&file).unwrap()).unwrap();
-    assert_eq!((record.seed, record.rerolls_of("relief")), (7, 1));
+    assert_eq!((record.seed, record.rerolls_of("landform")), (7, 1));
     assert_eq!(TileProject::open(dir.path()).unwrap().tile_gen, Some(record));
 
     // Undone to before the first: the ground and no record; taken away: the same.

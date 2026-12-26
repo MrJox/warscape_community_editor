@@ -3,7 +3,8 @@
 **Status (2026-12-26).** Branch `feature/tile-generator`, in the main checkout (the worktree removed for testing, user 2026-12-26;
 from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phases 1 (framework
 and relief), 2 (height patches and the features stage) and 3 (the slope condition on biome layers and the forests stage) done:
-"Phase 1 notes" to "Phase 3 notes". Next step: Phase 4 (the cliff biome and `cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
+"Phase 1 notes" to "Phase 3 notes". Next step: the user's review of the natural tiles rework's first pass
+(its section), then Phase 4 (the cliff biome and `cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
 (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
 scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside
 it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll of its features; `gen3.txt` / `gen4.txt`: the forest profile seed 4 and
@@ -235,6 +236,44 @@ impostors and shadows were not traced. The cliff pieces have no collision or pla
 (their textures stretch with them: about 1.5x at most before the rock reads too coarse, to check by eye in Phase 4) and of their
 shadows and LODs (to check in the game then). Thrones' cliffs need none: its faces are built of mixed heights, which the generator
 does too; scale is for fitting a face to a drop between the pieces' heights.
+
+## Natural tiles rework (user review, 2026-12-26)
+
+The user's review of Phases 1 to 3: the tiles do not look natural. "A plain with a blob of forest and a stamped shape is not natural";
+the tile as a whole has to read as one landscape. What the shots showed: the hills are stamps (a hard ring at the foot, a cone, a
+mesa), the relief under them is nearly flat and they ignore it, the woods are blobs that cap a whole hill and copy its outline, and
+the ground's textures do not change at all. Decisions (2026-12-26):
+
+- **Hybrid landform.** The ground is one landform field baked into the generator's height layer: domain-warped noise with a ridged
+  share (ridges and valleys, not bumps), then eroded (water droplets cut gullies and lay soft foot slopes and fans; a talus pass
+  keeps slopes under the profile's angle), faded to the tile's own ground over a wide, noise-bent edge band (not a straight 64 m
+  rim). Height patches stay as a hand tool and for the cliff step, not made by default; their feet get softer and their shapes less
+  regular.
+- **Woods follow the ground.** A forest field from the ground (slope, height against the ground around: hilltops and sides, hollows
+  and valley floors by profile) plus noise, cut at the level that gives the profile's cover; small pieces dropped, the rest traced
+  into ragged outlines. A hill gets part of a wood, not a cap. Fringe trees past the edge by a wider, sparser edge band; clearings as
+  exclusion polygons inside the woods that the biome keeps off.
+- **Textures now.** A texture rules step after the woods: rock on steep faces, the forest floor under and around the woods, mud or
+  darker grass in hollows, by the tile set's texture groups.
+
+Order: landform (replaces relief and features in the profiles) -> woods -> textures; then back to the cliff step. Each step is
+checked on shots of the plains, rolling, rugged and forest profiles before the next.
+
+First pass (2026-12-26), shots on the steppes 4x4 (`gen_run/land.txt`, `woods.txt`, `tex.txt`; `l_*`, `w_*`, `t_*` in `out/`):
+
+- `landform` (`tile_gen/landform.rs`, `erosion.rs`): warped fbm (6 octaves) mixed with ridged noise, a bent edge band (a fifth of the
+  tile), droplet erosion (Beyer's particle method; the counts per cell of a 2 m grid) and a talus pass, scaled again after the
+  erosion (it wore the plains' span from 10 to 7.6 game units). Rugged seed 9: a ridged mass with gullies; the gentle profiles roll.
+- `forests` rewritten: the forest field (slopes, tops, hollows, noise, fray) cut at the drawn cover's level, pieces traced
+  (outer sides followed round, Chaikin, Douglas-Peucker). Woods piled against the flat edge band at first: `edge_keep` thins them
+  over 48 m from the edges. The built-in biomes' 12 m edge band at 0.4 kept; a 20 m band at 0.2 left narrow woods nearly empty.
+  The outline is traced with a BTreeMap: a HashMap's order made the outlines differ run to run.
+- `textures`: rules named `Generated: ...` after the tile's own. Rock falls back to mud, not sand: the steppes' sand is near white
+  and read as snow on the slopes.
+- The shipped profiles are landform, forests, textures; relief and features stay as kinds. The features' patches as a hand tool:
+  their softer feet and less regular shapes not done yet.
+- Not done yet: clearings (biome areas have no holes: exclusion polygons the biome keeps off), keeping woods off deployment zones,
+  and the user's review of the four profiles.
 
 ## Phases
 

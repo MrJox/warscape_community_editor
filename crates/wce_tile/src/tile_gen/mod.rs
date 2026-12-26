@@ -7,12 +7,15 @@
 //! leaves the others' as they were. A new kind of feature is a new stage registered in [`STAGES`] and a line in the profiles.
 
 pub mod claims;
+pub mod erosion;
 pub mod features;
 pub mod forests;
+pub mod landform;
 pub mod noise;
 pub mod profile;
 pub mod record;
 pub mod relief;
+pub mod textures;
 
 use claims::{Claim, Claims};
 use profile::{Params, Profile};
@@ -25,7 +28,7 @@ pub const OWNER: &str = "tile_gen#";
 pub const EDGE_BAND_M: f64 = 64.0;
 
 /// The stages there are, by kind.
-pub static STAGES: &[&dyn Stage] = &[&relief::Relief, &features::Features, &forests::Forests];
+pub static STAGES: &[&dyn Stage] = &[&landform::Landform, &relief::Relief, &features::Features, &forests::Forests, &textures::Textures];
 
 /// A stage by kind.
 #[must_use]
@@ -67,6 +70,20 @@ impl Grid {
         let [px, pz] = self.place(x, y);
         let e = 1e-6;
         px >= -e && pz >= -e && px <= self.extent.0 + e && pz <= self.extent.1 + e
+    }
+
+    /// A value per pixel (`values`, row after row) at a place on the tile (bilinear; clamped to the map).
+    #[must_use]
+    pub fn sample(&self, values: &[f32], x: f64, z: f64) -> f64 {
+        let fx = ((x + self.border) / self.mpp.0).clamp(0.0, f64::from(self.w - 1));
+        let fz = ((z + self.border) / self.mpp.1).clamp(0.0, f64::from(self.h - 1));
+        let (i, j) = (fx.floor() as u32, fz.floor() as u32);
+        let (i1, j1) = ((i + 1).min(self.w - 1), (j + 1).min(self.h - 1));
+        let (u, v) = (fx - f64::from(i), fz - f64::from(j));
+        let at = |i: u32, j: u32| f64::from(values[(j * self.w + i) as usize]);
+        let a = at(i, j) * (1.0 - u) + at(i1, j) * u;
+        let b = at(i, j1) * (1.0 - u) + at(i1, j1) * u;
+        a * (1.0 - v) + b * v
     }
 
     #[must_use]
@@ -125,6 +142,9 @@ pub struct Output {
     /// Biome areas to make as elements (woods).
     pub areas: Vec<WoodArea>,
 
+    /// Texture rules for the tile's (named [`textures::PREFIX`] first).
+    pub rules: Vec<crate::texture_rules::Rule>,
+
     /// The cells it claimed.
     pub claims: Vec<(usize, Claim)>,
 
@@ -132,12 +152,14 @@ pub struct Output {
     pub summary: String,
 }
 
-/// A biome area a stage made: its closed outline (x, z on the tile), its biome's name and its seed.
+/// A biome area a stage made: its closed outline (x, z on the tile), its biome's name and its seed, and the edge band (metres, the
+/// trees' density at the boundary) its biome takes when the tile takes it in.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WoodArea {
     pub outline: Vec<[f64; 2]>,
     pub biome: String,
     pub seed: u64,
+    pub edge: Option<(f32, f32)>,
 }
 
 /// A step of the generator.
@@ -237,7 +259,7 @@ mod tests {
         let a = run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap();
         assert_eq!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap(), "deterministic");
         let mut rerolled = r.clone();
-        rerolled.reroll("relief");
+        rerolled.reroll("landform");
         assert_ne!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &rerolled).unwrap());
         assert!(run(&profile, &g, &base[1..], crate::tile_gen::tests::claims_of(&g), &r).is_err());
 

@@ -1,0 +1,200 @@
+//! The landform stage (docs/plans/tile_generator.md, "Natural tiles rework"): the tile's ground as one landscape, not bumps on a plain.
+//!
+//! 1. A field of domain-warped fractal noise mixed with ridged noise (`ridges`: crests and the valleys between them), shaped by
+//!    `sharpness` (over 1: open low ground, the high ground gathered into hills) with a share (`below`) under the edges' level.
+//! 2. Faded to the tile's own ground over a wide edge band whose width a noise bends (`edge_band`, `edge_warp`), so the land edges
+//!    still meet the neighbours but no straight rim shows; and over `water_fade` from the tile's water.
+//! 3. Scaled until the tile spans a height drawn from the profile's `relief` (as the relief stage).
+//! 4. Eroded (`erosion`): water droplets cut gullies and lay soft feet and floors (`droplets` a cell), then a talus pass keeps slopes
+//!    under `talus` degrees. Both fade out over the edge band and by the water, as the field does.
+//!
+//! Settings (a range drawn by the seed, or one number): `scale` (the largest landforms, metres), `warp`, `ridges` (0 to 1), `sharpness`,
+//! `below`, `edge_band` (metres; default a fifth of the tile, at least 64), `edge_warp` (0 to 1), `water_fade` (metres, 60),
+//! `droplets` (a cell; 0: no water erosion), `talus` (degrees; 90: none), `share` (of the drawn relief, 1).
+
+use rayon::prelude::*;
+
+use super::claims::Claim;
+use super::erosion::{Hydraulic, hydraulic, thermal};
+use super::noise::{Rng, fbm, fbm_octaves, ridged};
+use super::profile::Params;
+use super::{Context, Output, Stage, span_on_tile};
+
+pub struct Landform;
+
+/// How many times the scale is halved looking for the drawn span.
+const SEARCH_STEPS: usize = 40;
+
+/// The noise's octaves: the finest about the grid's few metres on the largest landforms of a few hundred.
+const OCTAVES: u32 = 6;
+
+impl Stage for Landform {
+    fn kind(&self) -> &'static str {
+        "landform"
+    }
+
+    fn run(&self, cx: &Context, params: &Params, seed: u64) -> Result<Output, String> {
+        let g = cx.grid;
+        let mut rng = Rng::new(seed);
+        let size = rng.range(params.range("scale", (250.0, 450.0))).max(16.0);
+        let warp = rng.range(params.range("warp", (0.3, 0.5))).max(0.0);
+        let ridges = rng.range(params.range("ridges", (0.2, 0.4))).clamp(0.0, 1.0);
+        let sharpness = rng.range(params.range("sharpness", (1.0, 1.3))).clamp(0.2, 5.0);
+        let below = rng.range(params.range("below", (0.25, 0.35))).clamp(0.0, 1.0);
+        let band = params.number("edge_band", (g.extent.0.min(g.extent.1) * 0.2).max(super::EDGE_BAND_M)).max(1.0);
+        let edge_warp = params.number("edge_warp", 0.4).clamp(0.0, 1.0);
+        let water_fade = params.number("water_fade", 60.0).max(0.0);
+        let droplets = rng.range(params.range("droplets", (1.0, 1.0))).max(0.0);
+        let talus = rng.range(params.range("talus", (35.0, 35.0))).clamp(1.0, 90.0);
+        let share = params.number("share", 1.0).clamp(0.0, 1.0);
+        let target = rng.range(cx.profile.relief) * share;
+        let (field_seed, edge_seed, erosion_seed) = (rng.next_u64(), rng.next_u64(), rng.next_u64());
+
+        // How much of the landform stands at a place: 0 at the edges and on the water, 1 inside the band, its width bent by a noise.
+        let water = cx.claims.distance_to(&[Claim::Water]);
+        let weight_at = |px: f64, pz: f64| -> f64 {
+            let d = px.min(pz).min(g.extent.0 - px).min(g.extent.1 - pz);
+            if d <= 0.0 {
+                return 0.0;
+            }
+
+            let bent = d * (1.0 + edge_warp * fbm(edge_seed, px, pz, band * 1.5));
+            let t = (bent / band).clamp(0.0, 1.0);
+            let edge = t * t * (3.0 - 2.0 * t);
+            let wet = match cx.claims.cell_at(px, pz) {
+                Some(c) if water_fade > 0.0 && water[c].is_finite() => {
+                    let t = (f64::from(water[c]) / water_fade).min(1.0);
+                    t * t * (3.0 - 2.0 * t)
+                }
+                _ => 1.0,
+            };
+            edge * wet
+        };
+
+        let (w, d) = (g.w as usize, g.h as usize);
+        let fields = (0..d)
+            .into_par_iter()
+            .flat_map_iter(|y| {
+                (0..w).map(move |x| {
+                    let [px, pz] = g.place(x as u32, y as u32);
+                    let wt = weight_at(px, pz);
+                    if wt <= 0.0 {
+                        return (0.0, 0.0);
+                    }
+
+                    // Warped: the landforms bend and run together.
+                    let qx = fbm(field_seed ^ 0x11, px, pz, size * 0.8) * warp * size;
+                    let qz = fbm(field_seed ^ 0x12, px, pz, size * 0.8) * warp * size;
+                    let (wx, wz) = (px + qx, pz + qz);
+                    let rolling = (fbm_octaves(field_seed, wx, wz, size, OCTAVES, 0.5) * 0.5 + 0.5).clamp(0.0, 1.0);
+                    let crests = ridged(field_seed ^ 0x21, wx, wz, size * 1.2, OCTAVES);
+                    let t = rolling * (1.0 - ridges) + crests * ridges;
+                    ((t.powf(sharpness) - below) * wt, wt)
+                })
+            })
+            .collect::<Vec<(f64, f64)>>();
+        let shape = fields.iter().map(|f| f.0).collect::<Vec<_>>();
+        let weight = fields.iter().map(|f| f.1).collect::<Vec<_>>();
+
+        let span_with = |k: f64| span_on_tile(g, |i| f64::from(cx.heights[i]) + k * shape[i]);
+        let own = span_on_tile(g, |i| shape[i]);
+        if own <= 1e-9 {
+            return Err("the tile is too small for a landform inside its edges".to_owned());
+        }
+
+        let (mut lo, mut hi) = (0.0, 2.0 * (target + cx.span()) / own);
+        for _ in 0..SEARCH_STEPS {
+            let mid = 0.5 * (lo + hi);
+            if span_with(mid) < target { lo = mid } else { hi = mid }
+        }
+        let k = (0.5 * (lo + hi)).max(cx.profile.relief.0 * share / own);
+
+        // Eroded in cells (a cell's height over its width), the tile's own ground with it.
+        let cell = g.mpp.0.max(1e-6);
+        let to_cells = 1.0 / (g.unit_scale.max(1e-6) * cell);
+        let before = (0..w * d).map(|i| (f64::from(cx.heights[i]) + k * shape[i]) * to_cells).collect::<Vec<_>>();
+        let mut after = before.clone();
+        if droplets > 0.0 {
+            // Fewer droplets on a fine grid would leave it unworn; the counts are per cell of a 2 m grid's.
+            let per_cell = droplets * (cell / 2.0).powi(2).clamp(0.25, 4.0);
+            hydraulic(&mut after, w, d, &weight, &Hydraulic { droplets: per_cell, ..Hydraulic::default() }, erosion_seed);
+        }
+
+        if talus < 90.0 {
+            thermal(&mut after, w, d, &weight, talus.to_radians().tan(), 30);
+        }
+
+        // Erosion wears the crests down: scaled again so the tile spans the drawn height (or the profile's lowest at least).
+        let worn = (0..w * d).map(|i| k * shape[i] + (after[i] - before[i]) / to_cells).collect::<Vec<_>>();
+        let span_by = |m: f64| span_on_tile(g, |i| f64::from(cx.heights[i]) + m * worn[i]);
+        let goal = target.max(cx.profile.relief.0 * share);
+        let (mut lo, mut hi) = (0.0, 4.0);
+        for _ in 0..SEARCH_STEPS {
+            let mid = 0.5 * (lo + hi);
+            if span_by(mid) < goal { lo = mid } else { hi = mid }
+        }
+
+        // A tile whose own ground spans that much already still gets a landform spanning the profile's lowest on its own.
+        let own_worn = span_on_tile(g, |i| worn[i]).max(1e-9);
+        let m = (0.5 * (lo + hi)).max(cx.profile.relief.0 * share / own_worn);
+        let height = worn.iter().map(|v| (v * m) as f32).collect::<Vec<_>>();
+        let span = span_on_tile(g, |i| f64::from(cx.heights[i] + height[i]));
+        Ok(Output {
+            height: Some(height),
+            summary: format!(
+                "landform: the tile spans {span:.0} game units ({:.1} m), landforms {size:.0} m, ridges {ridges:.2}, warp {warp:.2}, \
+                 edge band {band:.0} m, erosion {droplets:.1} droplets a cell, talus {talus:.0} deg",
+                span / g.unit_scale
+            ),
+            ..Output::default()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::profile::{Profile, StageConfig};
+    use super::super::record::Record;
+    use super::super::run;
+    use super::super::tests::{claims_of, grid};
+
+    fn profile(params: &str) -> Profile {
+        Profile {
+            name: "test".to_owned(),
+            description: String::new(),
+            tile_sets: vec![],
+            relief: (40.0, 60.0),
+            stages: vec![StageConfig { kind: "landform".to_owned(), id: String::new(), params: toml::from_str(params).unwrap() }],
+        }
+    }
+
+    #[test]
+    fn a_landform_spans_the_relief_keeps_the_edges_and_erosion_wears_it() {
+        let g = grid(4);
+        let base = vec![0.0; g.pixels()];
+        let rough = profile("droplets = 0\ntalus = 90");
+        let worn = profile("droplets = 1\ntalus = 35");
+        let record = Record { seed: 5, ..Record::default() };
+        let a = run(&rough, &g, &base, claims_of(&g), &record).unwrap();
+        let b = run(&worn, &g, &base, claims_of(&g), &record).unwrap();
+        let (ha, hb) = (a[0].output.height.as_ref().unwrap(), b[0].output.height.as_ref().unwrap());
+        let span = super::span_on_tile(&g, |i| f64::from(ha[i]));
+        assert!((40.0 - 1e-6..=60.0 + 1e-6).contains(&span), "{span}");
+        for y in 0..g.h {
+            for x in 0..g.w {
+                let [px, pz] = g.place(x, y);
+                if px <= 0.0 || pz <= 0.0 || px >= g.extent.0 || pz >= g.extent.1 {
+                    let i = (y * g.w + x) as usize;
+                    assert!(ha[i].abs() < 1e-6 && hb[i].abs() < 1e-6, "the edge at {px}, {pz}");
+                }
+            }
+        }
+
+        // Worn: changed, and no slope steeper than the talus by much (2 game units a metre: 4 m cells).
+        assert!(ha.iter().zip(hb).any(|(a, b)| (a - b).abs() > 0.1));
+        let w = g.w as usize;
+        let slope =
+            |h: &[f32]| (1..h.len()).filter(|i| i % w != 0).map(|i| f64::from((h[i] - h[i - 1]).abs()) / 2.0 / g.mpp.0).fold(0.0, f64::max);
+        assert!(slope(hb) <= slope(ha).max(35f64.to_radians().tan()) + 0.05, "{} vs {}", slope(hb), slope(ha));
+    }
+}
