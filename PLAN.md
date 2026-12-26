@@ -52,6 +52,7 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 | [ground_coverage.md](docs/plans/ground_coverage.md) | automatic ground coverage | shelved 2026-11-21 (`feature/shelved_ground_coverage`) |
 | [vegetation_remaining.md](docs/plans/vegetation_remaining.md) | the vegetation port's leftovers | missing converted models, farm_eastern squares, leaf density |
 | [map_context_todo.md](docs/plans/map_context_todo.md) | the neighbour tiles, the seams, far maps, the outfield | seams item 1 done; items 2 and 3, far maps / outfield, resolve layers, far-tile culling |
+| [tile_generator.md](docs/plans/tile_generator.md) | alternative battle tiles from a seed: relief, forests, cliffs, roads, rivers, batch | built 2026-12-26; fields parked, playability check, biomes review ("To do later") |
 
 **Maps and campaigns**
 
