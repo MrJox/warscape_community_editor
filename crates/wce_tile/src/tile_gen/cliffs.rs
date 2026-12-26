@@ -7,21 +7,21 @@
 //! a step there: the drop (drawn from `drop`, the game's units; a short cliff's lower) dies away over `taper` of the cliff's length at
 //! each end (no shorter than 1.1 m a unit of the drop); `low` of it is cut below the line (fading back to the ground over `front`
 //! metres; a deep or short cut leaves a ditch in front of the face) and the rest raised above it (flat for `hold` metres behind the
-//! rim, then back to the ground over `back`), the face `face` metres wide, and wider (by `spread` of the drop over the set's tallest
-//! piece) where the face is higher than that piece, and at least as wide as its rows of pieces need (their faces' depth and a metre's
-//! ledge each). The pieces have no collision (docs/plans/tile_generator.md, "Phase 0 findings"): the step's slope is what stops units.
+//! rim, then back to the ground over `back`), where the pieces cover the face its ground stairs (a riser for each row of pieces,
+//! hidden behind their rock, and a ledge `ledge` metres deep under the row's flat top), elsewhere (a low drop, the ends) a plain slope
+//! `face` metres wide. The pieces have no collision (docs/plans/tile_generator.md, "Phase 0 findings"): the step's slope is what stops
+//! units.
 //!
 //! The pieces are laid as Thrones of Britannia lays them: along the line (their local x) `spacing` metres apart, overlapping, their
-//! faces (local -z) to the low side, turned up to `turn` degrees and tilted by `tilt` at random; at each place the lowest piece whose
-//! top reaches the step, its top level with the high ground; now and then a low mound from the set's `bases` at the foot (`bases`, a
-//! chance a place). A face higher than the set's tallest piece is built of rows of them (up to 4, so up to about 3.4 times that
-//! piece), each standing for its band of the drop up the face, like broken bands of rock. Rock piles lie at the foot (`piles`, a
-//! chance a piece), rocks sunk into the ground on the top and at the foot (`rocks`), a pillar stands in front of a cliff now and then
-//! (`pillars`, a chance a cliff). The set is the first of `sets` (all, in the table's order, when none) the game's files have a face
-//! piece of, with the pieces they have (`cliff_sets`).
+//! faces (local -z) to the low side, turned up to `turn` degrees and tilted by `tilt` at random; at each place a row of pieces on each
+//! riser, the lowest piece whose face reaches it, its flat top a little over the ledge behind it; now and then a low mound from the
+//! set's `bases` at the foot (`bases`, a chance a place). Up to 4 rows, each standing for about 80 % of the tallest piece's face, like
+//! broken bands of rock. Rock piles lie at the foot (`piles`, a chance a piece), rocks sunk into the ground on the top and at the foot
+//! (`rocks`), a pillar stands in front of a cliff now and then (`pillars`, a chance a cliff). The set is the first of `sets` (all, in
+//! the table's order, when none) the game's files have a face piece of, with the pieces they have (`cliff_sets`).
 //!
 //! Settings: `runs` (cliffs, from and to), `length` (metres, from and to), `drop` (the game's units, from and to), `face`, `hold`,
-//! `back`, `front` (metres), `low` (0 to 1), `taper` (0 to 0.5), `spread` (0.5), `spacing` (metres, from and to), `turn` (degrees),
+//! `back`, `front` (metres), `low` (0 to 1), `taper` (0 to 0.5), `ledge` (metres), `spacing` (metres, from and to), `turn` (degrees),
 //! `tilt` (degrees, from and to; 2 to 6), `piles`, `rocks`, `pillars`, `bases` (chances), `keep`, `clearance`, `apart` (metres),
 //! `sets` (names).
 
@@ -81,15 +81,22 @@ struct Nearest {
 
 /// The most rows of pieces a face is built of, and how much of its tallest piece's height a row stands for (the rest overlaps).
 const MAX_ROWS: usize = 4;
-const ROW_SHARE: f64 = 0.85;
+const ROW_SHARE: f64 = 0.8;
 
 /// How far a piece is sunk into the ground (the game's units), and half its length for how far its tilt lifts an end (the game's
 /// units; the pieces are 35 to 55 long).
 const PIECE_SINK: f64 = 0.3;
 const PIECE_HALF_LONG: f64 = 15.0;
 
-/// The ledge each row of pieces gets on the step besides its face (metres).
-const ROW_LEDGE_M: f64 = 1.0;
+/// How much wider a riser of the step is than its pieces' faces are deep, so that the ground stays behind their faces; and at
+/// least how wide (metres), so that the height map (a metre a pixel) holds the stairs.
+const RISER_SHARE: f64 = 1.6;
+const MIN_RISER_M: f64 = 2.0;
+
+/// How far in front of its riser's foot a piece's face stands (metres), and how far its top stands over its ledge (the game's
+/// units), so that its rock covers the riser's foot and its top the ledge's edge.
+const FACE_AHEAD_M: f64 = 0.3;
+const TOP_LIFT: f64 = 0.3;
 
 #[derive(Clone, Copy)]
 struct Shape {
@@ -100,30 +107,48 @@ struct Shape {
     low: f64,
     taper: f64,
 
-    /// The set's tallest piece (the game's units), and how much wider a face higher than it grows (`spread`).
-    tallest: f64,
-    spread: f64,
+    /// How much of the drop each row of pieces stands for (the game's units): a share of the set's tallest piece.
+    band: f64,
 
-    /// How deep its pieces' faces run across them, on average (metres): a row of them needs that much of the step's width and a
-    /// ledge, or the ground, steeper than they are, buries them.
-    depth: f64,
+    /// How wide a riser of the step is (metres; wider than the pieces' faces are deep, so they hide it), and the ledge behind it.
+    riser: f64,
+    ledge: f64,
+
+    /// The lowest drop a row of pieces covers (the game's units): below it the step is a plain slope `face` wide.
+    covered: f64,
 }
 
 impl Shape {
     /// How many rows of pieces a face of a drop is built of.
     fn rows(&self, drop: f64) -> usize {
-        if drop <= self.tallest { 1 } else { ((drop / (self.tallest * ROW_SHARE)).ceil() as usize).clamp(1, MAX_ROWS) }
+        ((drop / self.band).ceil() as usize).clamp(1, MAX_ROWS)
     }
 
-    /// How wide a face of a drop is (metres): `face`, wider for a drop the rows of a tall cliff stand up.
+    /// How wide the stairs of a drop are (metres): a riser and a ledge for each row, a part of them for the top row's part of a band.
+    fn stairs(&self, drop: f64) -> f64 {
+        drop / self.band * (self.riser + self.ledge)
+    }
+
+    /// How wide a face of a drop is (metres): its stairs, and at least `face`.
     fn face_at(&self, drop: f64) -> f64 {
-        let rows = self.rows(drop) as f64;
-        (self.face * (self.spread * drop / self.tallest.max(1.0)).max(1.0)).max(rows * (self.depth + ROW_LEDGE_M))
+        self.face.max(self.stairs(drop))
+    }
+
+    /// Where row `k` of a drop's stairs starts across the face (metres off the line), how high its riser is (the game's units) and
+    /// how wide (metres).
+    fn row(&self, drop: f64, k: usize) -> (f64, f64, f64) {
+        let rise = (drop - k as f64 * self.band).clamp(0.0, self.band);
+        (-self.stairs(drop) * 0.5 + k as f64 * (self.riser + self.ledge), rise, self.riser * rise / self.band)
+    }
+
+    /// How much of the face is stairs rather than a plain slope: none below the lowest drop the pieces cover, all a little above it.
+    fn stepped(&self, drop: f64) -> f64 {
+        smooth((drop - self.covered * 0.65) / (self.covered * 0.35))
     }
 
     /// The highest drop its pieces can face.
     fn highest(&self) -> f64 {
-        self.tallest * ROW_SHARE * MAX_ROWS as f64
+        self.band * MAX_ROWS as f64
     }
 }
 
@@ -150,10 +175,13 @@ impl Stage for Cliffs {
             back: params.number("back", 70.0).max(1.0),
             front: params.number("front", 60.0).max(1.0),
             low: params.number("low", 0.2).clamp(0.0, 1.0),
-            taper: params.number("taper", 0.25).clamp(0.01, 0.5),
-            tallest: set.highest().max(1.0),
-            spread: params.number("spread", 0.5).max(0.0),
-            depth: set.faces.iter().map(|f| f.face.1 - f.face.0).sum::<f64>() / set.faces.len().max(1) as f64 / g.unit_scale,
+            taper: params.number("taper", 0.15).clamp(0.01, 0.5),
+            band: set.highest().max(1.0) * ROW_SHARE,
+            riser: (set.faces.iter().map(|f| f.face.1 - f.face.0).sum::<f64>() / set.faces.len().max(1) as f64 / g.unit_scale
+                * RISER_SHARE)
+                .max(MIN_RISER_M),
+            ledge: params.number("ledge", 2.0).max(0.0),
+            covered: set.faces.iter().map(FacePiece::height).fold(f64::INFINITY, f64::min).max(1.0) * 0.6,
         };
         let keep = params.number("keep", 40.0).max(0.0);
         let clearance = params.number("clearance", 20.0).max(0.0);
@@ -236,13 +264,12 @@ impl Stage for Cliffs {
 
         // The pieces, the piles, the rocks and the pillars.
         let spacing = params.range("spacing", (7.5, 8.5));
-        let turn = params.number("turn", 20.0).abs();
+        let turn = params.number("turn", 8.0).abs();
         let tilt = params.range("tilt", (2.0, 6.0));
         let (pile_chance, rock_chance, pillar_chance, base_chance) =
             (params.number("piles", 0.5), params.number("rocks", 0.8), params.number("pillars", 0.3), params.number("bases", 0.4));
         let mut buildings = vec![];
         let to_m = 1.0 / g.unit_scale;
-        let lowest = set.faces.iter().map(|f| f.top).fold(f64::INFINITY, f64::min);
         for line in &lines {
             let mut r = Rng::new(line.seed);
             let total = *line.along.last().unwrap_or(&0.0);
@@ -251,12 +278,15 @@ impl Stage for Cliffs {
                 let d = drop_at(line, a, shape.taper);
                 let (p, n) = point_at(line, a);
                 let width = shape.face_at(d);
-                if d >= lowest * 0.6 {
-                    // A face higher than the tallest piece: rows of them up it, each standing for its band of the drop.
+                if d >= shape.covered {
+                    // A row of pieces on each riser of the stairs, each standing for its band of the drop.
                     let rows = shape.rows(d);
-                    let band = d / rows as f64;
-                    let across = |share: f64| -width * 0.5 + width * unsmooth(share);
                     for row in 0..rows {
+                        let (foot, rise, riser) = shape.row(d, row);
+                        if rise < shape.band * 0.2 && row > 0 {
+                            break;
+                        }
+
                         // A little along from the row under it, so the seams do not line up.
                         let along = a + row as f64 * spacing.0 * 0.37;
                         if along >= total {
@@ -264,22 +294,20 @@ impl Stage for Cliffs {
                         }
 
                         let (p, n) = point_at(line, along);
-                        let piece = pick_face(&set, band, &mut r);
+                        let piece = pick_face(&set, rise.max(shape.band * 0.5), &mut r);
                         let yaw = r.range((-turn, turn)).to_radians();
                         let uphill = rotate(n, yaw);
-                        // Its face's foot at the foot of its band (its face steeper than the step's ground, which so stays behind
-                        // it rather than burying it), its top level with the ground at the band's top, sunk as far as its tilt
-                        // lifts an end.
-                        let (k, rows_f) = (row as f64, rows as f64);
-                        let foot = across(k / rows_f);
-                        let top = across((k + 1.0) / rows_f) + if row + 1 == rows { 2.0 } else { 0.5 };
+                        // Its face's foot a little in front of its riser's foot (its face steeper than the riser, which so stays
+                        // behind it), its top a little over the ledge behind the riser, sunk as far as its tilt lifts an end.
+                        let top = foot + riser + shape.ledge.min(2.0) * 0.5;
+                        let foot = foot - FACE_AHEAD_M;
                         let start = piece.face.0 * to_m;
                         let origin = [p[0] + n[0] * foot - uphill[0] * start, p[1] + n[1] * foot - uphill[1] * start];
                         let high = ground_at([p[0] + n[0] * top, p[1] + n[1] * top]);
                         let low = ground_at([p[0] + n[0] * foot, p[1] + n[1] * foot]);
                         let lean = r.range(tilt).to_radians();
                         let sink = PIECE_SINK + PIECE_HALF_LONG * lean.sin();
-                        let y = ((high - piece.top).min(low) - sink) * to_m;
+                        let y = ((high + TOP_LIFT - piece.top).min(low - piece.foot) - sink) * to_m;
                         let rotation = tilted(facing(uphill), r.unit() * std::f64::consts::TAU, lean);
                         buildings.push(GenBuilding { key: piece.key.clone(), position: [origin[0], y, origin[1]], rotation });
                     }
@@ -290,13 +318,13 @@ impl Stage for Cliffs {
                 }
 
                 // A low mound at its foot, half sunk, now and then.
-                if d >= lowest * 0.6 && !set.bases.is_empty() && r.unit() < base_chance {
+                if d >= shape.covered && !set.bases.is_empty() && r.unit() < base_chance {
                     let piece = pick_face_of(&set.bases, d * 0.4, &mut r);
                     let uphill = rotate(n, r.range((-turn, turn)).to_radians());
                     let zm = (piece.face.0 + piece.face.1) * 0.5 * to_m;
                     let at = -width * 0.5 - (piece.face.1 - piece.face.0) * 0.25 * to_m;
                     let origin = [p[0] + n[0] * at - uphill[0] * zm, p[1] + n[1] * at - uphill[1] * zm];
-                    let y = (ground_at([p[0] + n[0] * at, p[1] + n[1] * at]) - piece.top * 0.4) * to_m;
+                    let y = (ground_at([p[0] + n[0] * at, p[1] + n[1] * at]) - piece.foot - piece.height() * 0.4) * to_m;
                     let rotation = tilted(facing(uphill), r.unit() * std::f64::consts::TAU, r.range(tilt).to_radians());
                     buildings.push(GenBuilding { key: piece.key.clone(), position: [origin[0], y, origin[1]], rotation });
                 }
@@ -594,13 +622,24 @@ fn step_at(line: &Line, p: [f64; 2], s: Shape) -> f64 {
 }
 
 /// A cliff's cross-section: how much a step of drop `d` raises (or cuts) the ground `side` metres off its line (on its high side;
-/// negative on its low side; the game's units).
+/// negative on its low side; the game's units). Where the pieces cover the face its ground is stairs: a riser for each row of them,
+/// steep but less than their faces, so it stays behind them, and a ledge at its top; elsewhere (a low drop, the ends) a plain slope.
 fn across(d: f64, side: f64, s: Shape) -> f64 {
     if d <= 0.0 {
         return 0.0;
     }
 
-    let face = s.face_at(d);
+    let stepped = s.stepped(d);
+    let slope = slope_across(d, side, s.face_at(d), s);
+    if stepped <= 0.0 {
+        return slope;
+    }
+
+    let stairs = stairs_across(d, side, s);
+    slope + (stairs - slope) * stepped
+}
+
+fn slope_across(d: f64, side: f64, face: f64, s: Shape) -> f64 {
     let half = face * 0.5;
     let (below, above) = (-s.low * d, (1.0 - s.low) * d);
     if side <= -half {
@@ -610,6 +649,19 @@ fn across(d: f64, side: f64, s: Shape) -> f64 {
     } else {
         below + (above - below) * smooth((side + half) / face)
     }
+}
+
+fn stairs_across(d: f64, side: f64, s: Shape) -> f64 {
+    let half = s.stairs(d) * 0.5;
+    if side <= -half || side >= half {
+        return slope_across(d, side, half * 2.0, s);
+    }
+
+    let pitch = s.riser + s.ledge;
+    let k = (((side + half) / pitch).floor().max(0.0) as usize).min(d.div_euclid(s.band) as usize);
+    let (start, rise, riser) = s.row(d, k);
+    let base = -s.low * d + k as f64 * s.band;
+    base + rise * smooth((side - start) / riser.max(1e-6))
 }
 
 /// A place `along` metres along a cliff's line and the normal there to its high side.
@@ -631,9 +683,9 @@ fn pick_face<'a>(set: &'a CliffSet, drop: f64, r: &mut Rng) -> &'a FacePiece {
 
 /// [`pick_face`] of a list of pieces (not empty).
 fn pick_face_of<'a>(pieces: &'a [FacePiece], drop: f64, r: &mut Rng) -> &'a FacePiece {
-    let reach = pieces.iter().filter(|f| f.top >= drop).map(|f| f.top).fold(f64::INFINITY, f64::min);
-    let at = if reach.is_finite() { reach } else { pieces.iter().map(|f| f.top).fold(0.0, f64::max) };
-    let near = pieces.iter().filter(|f| f.top >= at - 1e-9 && f.top <= at + 3.0).collect::<Vec<_>>();
+    let reach = pieces.iter().map(FacePiece::height).filter(|&h| h >= drop).fold(f64::INFINITY, f64::min);
+    let at = if reach.is_finite() { reach } else { pieces.iter().map(FacePiece::height).fold(0.0, f64::max) };
+    let near = pieces.iter().filter(|f| f.height() >= at - 1e-9 && f.height() <= at + 3.0).collect::<Vec<_>>();
     near[((r.unit() * near.len() as f64) as usize).min(near.len() - 1)]
 }
 
@@ -670,11 +722,6 @@ fn tilted(base: Double3x3, heading: f64, angle: f64) -> Double3x3 {
     let m = [[t * ax * ax + c, -s * az, t * ax * az], [s * az, c, -s * ax], [t * ax * az, s * ax, t * az * az + c]];
     let tilt = Double3x3 { m };
     tilt * base
-}
-
-/// Where across 0 to 1 a smoothstep reaches `share` (its inverse).
-fn unsmooth(share: f64) -> f64 {
-    0.5 - ((1.0 - 2.0 * share.clamp(0.0, 1.0)).asin() / 3.0).sin()
 }
 
 fn smooth(t: f64) -> f64 {
@@ -748,7 +795,6 @@ mod tests {
         let ys = rows.iter().map(|b| b.position[1]).collect::<Vec<_>>();
         let (lo, hi) = ys.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &y| (a.min(y), b.max(y)));
         assert!(hi - lo > 8.0, "the rows span {} m", hi - lo);
-        assert!((unsmooth(smooth(0.3)) - 0.3).abs() < 1e-9 && unsmooth(0.0).abs() < 1e-12 && (unsmooth(1.0) - 1.0).abs() < 1e-12);
     }
 
     #[test]

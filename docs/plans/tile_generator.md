@@ -380,9 +380,15 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   the game's files have one of its faces, then filtered to the pieces they have (`CliffSets::pick`); with TDD 1.2 that is `vanilla`.
   The vik faces stay in `cliffs.toml` for packs that have them. The vik bases are 30 to 37 degree mounds, gentler than the step, so
   they are `bases` (dressing at the foot), not faces.
-- The vanilla faces are about 4 m high (8 units); a drop of 24 to 36 units is built of 2 to 4 rows, each standing for its band of the
-  drop up the face, offset along the line so their joints don't line up. The face widens to fit the rows (each its pieces' depth and
-  a 1 m ledge), which gives terraced rock shelves.
+- First review (user, rugged seed 9): "the cliffs barely show up outside the ground, when their goal is to hide the ground". Two
+  causes. The vanilla pieces' `top` was their bounding box's (8.2 units), but their flat top starts at 6.5 and their face reaches down
+  to -4 (measured from their front profiles, the pivot added; the face is a near-vertical skin with a flat top plate about 5.5 m
+  deep), so they stood too low. And the ground was a smooth slope up the face, which rose behind each row and buried most of it.
+  Now the face's ground is stairs where pieces cover it: a riser for each row (at least 2 m wide, as the height map holds a metre a
+  pixel; a 1.2 m riser and 0.5 m ledge blurred into a plain slope), hidden behind the row's rock, and a ledge (`ledge`, 2 m) under the
+  row's top plate; rows stand for 80 % of the tallest face each. `foot` was added to the pieces (face height = `top` - `foot`); the
+  vik tops were near their profiles' already (feet added). `turn` went from 20 to 8 degrees (a turned 35 u piece's ends left its
+  riser), `taper` from 0.25 to 0.15 (the tapered ends, half of a cliff, were mostly bare slope).
 - The step's ground must have no seams: the drop at a place is a blend of the line's samples near it (not the nearest one's, which
   jumped where a curling line's nearest part switched to its end and left bare vertical walls), with zero-drop points continuing past
   each end, and the side measured across the line's interpolated normal. The line is smoothed and trimmed where it bends more than 75
