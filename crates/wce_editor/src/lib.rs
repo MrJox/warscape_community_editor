@@ -15,6 +15,7 @@ pub mod gizmo_reach;
 pub mod gui;
 pub mod icons;
 pub mod images;
+mod imports;
 pub mod panels;
 pub mod particle_overlay;
 pub mod perf;

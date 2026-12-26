@@ -86,6 +86,8 @@ The formats come from the kit's own `raw_data/rules.bob`, by the end of the file
 - **Grey `.tga` files**: BOB uses the grey as alpha too, so a grey `_diffuse` or `_ao` gets holes where it is dark. The importer doesn't
   copy this: its grey images are opaque.
 - `_smoothness` + `_metalness` and `_billboard_normal` + `_billboard_displacement` are also combined, for other games; not imported.
+- **`TargetPath`** is a base: the folders between its `rules.bob` and the file are kept below it. When it ends in a folder called `_`
+  (`RigidModels\campaign\prop\textures\_`), every file goes straight into the folder above that.
 - Folder rules in the kit change the format of some `_diffuse` (DXT5 for projected decals, `dxt1_or_dxt5` for decals, blended for unit
   patterns) and the largest size (helmets).
 

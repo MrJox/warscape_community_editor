@@ -1,0 +1,20 @@
+[package]
+name = "wce_import"
+description = "Asset import: an artist's files to the files the game reads. What a file is, its settings, the checks, and writing all of an asset's files or none (docs/plans/asset_import.md)."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rpfm_lib.workspace = true
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+wce_formats = { path = "../wce_formats" }
+wce_foundation = { path = "../wce_foundation" }
+wce_vfs = { path = "../wce_vfs" }
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

@@ -6,7 +6,8 @@ use crate::dxt_encode::{DxtFormat, encode};
 use crate::image_containers::DdsFile;
 
 /// What a texture holds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TextureRole {
     /// `_diffuse`, `_ao`: colour, with holes where alpha is under half.
     Colour,
@@ -105,7 +106,8 @@ impl TextureName {
 }
 
 /// How the pixels are compressed, before the image is looked at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Compression {
     /// Alpha is ignored.
     Dxt1,
@@ -123,7 +125,7 @@ pub enum Compression {
 }
 
 /// The settings of a conversion. [`TextureRole::options`] has BOB's.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextureOptions {
     pub compression: Compression,
 
@@ -137,17 +139,32 @@ pub struct TextureOptions {
     pub short_chain: bool,
 
     /// Leaves out the largest sizes, down to one that fits in this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_size: Option<u32>,
 }
 
 /// A display's: averages amounts of light.
-const LIGHT: f32 = 2.2;
+pub const LIGHT: f32 = 2.2;
 
 /// What BOB's `NeedGammaCorrection` does with its usual compressor: the average is darker than of the numbers themselves. The game's own
 /// colour textures have it, so the importer does the same.
-const DARKER: f32 = 1.0 / 2.2;
+pub const DARKER: f32 = 1.0 / 2.2;
 
 impl TextureRole {
+    pub const ALL: [Self; 11] = [
+        Self::Colour,
+        Self::Blended,
+        Self::ColourAndData,
+        Self::Specular,
+        Self::Gloss,
+        Self::Mask,
+        Self::Normal,
+        Self::Parallax,
+        Self::Data,
+        Self::Density,
+        Self::Plain,
+    ];
+
     /// The ends of the names of the files that go in one texture; empty when it is a single file.
     pub fn parts(self) -> &'static [&'static str] {
         match self {

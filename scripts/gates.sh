@@ -94,6 +94,11 @@ CKIT="$GAME/assembly_kit_campaign_tilemap"
 if [ -d "$CKIT/working_data/rigidmodels/campaign" ]; then
     run texture_check ex wce_formats texture_check "$CKIT/raw_data/art/campaign" "$CKIT/working_data/rigidmodels/campaign"
 fi
+
+# The importer: textures of the campaign kit go where BOB put them, again and away; the kind of every .cs2 of the battle kit.
+if [ -d "$CKIT/working_data/rigidmodels/campaign" ]; then
+    run import_check ex wce_import import_check "$CKIT/raw_data/art/campaign/prop" --into "$CKIT/working_data/rigidmodels" --kinds "$BKIT/raw_data"
+fi
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
 run unit_formats      ex wce_assets unit_formats_check "$GAME"
 run audio_formats     ex wce_audio_format audio_formats_check "$GAME"   # every bank, WEM and event_data.dat written back byte for byte (docs/plans/audio.md)
@@ -223,6 +228,7 @@ if [ "$RENDER" = 1 ]; then
     run tile_entry_script env WCE_BIN="$WB" bash "$ROOT/scripts/tile_entry_run.sh" "$OUT/tile_entry_script"   # the tile tool opens tiles by entry, name, folder and tile.ted; assert_entry; the tile browser's rows
     run cinematic_tool_check env WCE_BIN="$WB" bash "$ROOT/scripts/cinematic_check.sh" "$OUT/cinematic_tool_check"   # the Cinematic tool scripted: movies opened, seeks, playback on the fixed clock, subtitles; two runs identical
     run cross_tool_check env WCE_BIN="$WB" bash "$ROOT/scripts/cross_tool_check.sh" "$OUT/cross_tool_check"   # wce.exe scripted: a tile lit by a weather file of the packs, then that file open at once and edited live, one edit in each, the unsaved-changes prompts, Save All writes only the two edited spans; two runs identical
+    run import_tool_check env WCE_BIN="$WB" bash "$ROOT/scripts/import_check.sh" "$OUT/import_tool_check"   # wce.exe scripted: a texture imported, imported again after a change, deleted
     run render_check  ex wce_render render_check   # scene, picking, terrain, overlays and capture through a headless D3D11 device
 fi
 

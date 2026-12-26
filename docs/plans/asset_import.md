@@ -1,10 +1,12 @@
 # Asset import: CS2, textures and clips without BOB
 
 **Status** (2026-12-26, branch `feature/asset-import`): native converter and buildings first agreed (decisions 1 and 2). Phase 0 done:
-BOB runs as a reference and its rules for tangents, vertices and clips are known ([re/bob_assets.md](../re/bob_assets.md)). Phase 1 done:
-`wce_formats::cas2` reads every chunk of the kits' 701 files. Phase 2 done: `wce_formats::texture_convert` makes every texture of the
-kits with an error no larger than BOB's (248 of 248); not looked at in the game yet. Next: phase 3, the import core. Harness:
-`scripts/re/bob_oracle.py` and the examples `cas2_check` and `texture_check` (gates). Attila first.
+BOB runs as a reference and its rules for tangents, vertices and clips are known ([re/bob_assets.md](../re/bob_assets.md)). Phase 1
+done: `wce_formats::cas2` reads every chunk of the kits' 701 files. Phase 2 done: `wce_formats::texture_convert` makes every texture of
+the kits with an error no larger than BOB's (248 of 248); not looked at in the game yet. Phase 3 done: `wce_import` and the commands
+`import`, `reimport`, `delete_import` and `imports` ([importing.md](../importing.md)) handle textures and game-ready files; a `.cs2` is
+told and checked, then refused until its kind has a converter. Next: phase 4, buildings. Harness: `scripts/re/bob_oracle.py`, the
+examples `cas2_check`, `texture_check` and `import_check` (gates) and `scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -18,8 +20,8 @@ scene.
   kit, and crashes without a message on some bad input (a building without a collision mesh). It stays as the reference in tests.
 - **Effort (Claude's working time): about 11 to 17 h for a first release** (textures, buildings, import dialog, drag and drop, pack
   export), **19 to 30.5 h for everything BOB does with assets.** Reviews and in-game checks by a person come on top.
-- **`.meta` and `.snd.meta` are not BOB outputs.** BOB run with `IgnoreMetadata` off writes the same clips and no such file, and no kit DLL
-  holds a `.snd.meta` string. There is nothing to convert; they need a small authoring step of their own (see "Events").
+- **`.meta` and `.snd.meta` are not BOB outputs.** BOB run with `IgnoreMetadata` off writes the same clips and no such file, and no kit
+  DLL holds a `.snd.meta` string. There is nothing to convert; they need a small authoring step of their own (see "Events").
 - **Sharing needs work too.** The Tile and Unit tools' pack exports would leave imported assets out; the UI tool's packs the whole
   project folder, unchecked.
 
@@ -90,8 +92,8 @@ assets with errors; the others can go ahead.
 | Texture | Nothing: the role comes from the name's suffix (`_diffuse`, `_normal`, `_gloss`, `_mask1`); a dropdown when it has none | format, maximum size, mips, 1-bit alpha quality |
 
 Defaults come from the first of: this asset's last import; a `rules.bob` that covers the source; the last choices for the kind in this
-project; a similar game asset; BOB's documented default. Values with an enum in the game's tables are dropdowns; so is the gun type,
-from the values the game's buildings use.
+project; a similar game asset (to do, with the first kind that needs it: buildings); BOB's documented default. Values with an enum in
+the game's tables are dropdowns; so is the gun type, from the values the game's buildings use.
 
 **Handled without asking:** output paths and folder rules (`TargetPath`, `TextureFolder`, `TextureSubFolder`), table row names,
 `UpdateDatabase`, `RigidCategory`, `ExportAsReferencePose`, the reference pose, texture combining. **Ignored:** `SaveAGF`,
@@ -128,7 +130,7 @@ editor offers to reimport; an option does it at once, which gives a live Blender
 |---|---|---|
 | **Raw**: the CS2 and TGA, copied in | `assembly_kit/raw_data/...`, the kit's layout | the team |
 | **Import settings**: `<file>.wce_import` beside its source | same place | the team |
-| **Intermediate**: conversion in progress, previews | `build/import/`, throw-away | nobody |
+| **Intermediate**: previews | `build/import/`, throw-away (conversion is in memory, and files are staged beside their places) | nobody |
 | **Game-ready**: models, textures, clips, DB rows | `loose/...`, the path the game reads | players, in a pack |
 
 - The source is **copied** by default, so a project never depends on somebody's `D:\Work`. The original's path is remembered per
@@ -160,7 +162,7 @@ Everything is checked before a file is published; a failed import leaves the ear
 |---|---|
 | **Fixed, and noted** | triangles without area; weights that don't add up to 1 or name more bones than the format holds (the smallest dropped); names with capitals or spaces; missing LODs; a skin part without masks (the kit's black mask, as CA does); no level map |
 | **Warning** | gap in the LOD chain; one or two of three tint masks (BOB drops the colouring silently); texture not found; very heavy model or texture; clip with movement in channels that will be dropped; **the name replaces a game file** |
-| **Error, asset not published** | truncated CS2; no UVs or no material; a building level without a collision mesh (crashes BOB); a platform that is too steep, an outline that isn't closed; a bone missing or more than 2 cm from the skeleton (BOB's own rule); no skeleton chosen; more than 65,535 vertices in a mesh (16-bit indices); texture sides not a multiple of 4; a rope without its spline, an uneven cloth grid; a DB key already used |
+| **Error, asset not published** | truncated CS2; no UVs or no material; a building level without a collision mesh (crashes BOB); a platform that is too steep, an outline that isn't closed; a bone missing or more than 2 cm from the skeleton (BOB's own rule); no skeleton chosen; more than 65,535 vertices in a model made from a mesh (16-bit indices; the CS2 itself has three for each triangle, and CA's go over it); texture sides not a multiple of 4; a rope without its spline, an uneven cloth grid; a DB key already used |
 
 - Messages name the object as the artist knows it, say what to do, and select it in the preview: "`piece02_destruct01` has no collision
   mesh. Add one in Blender, or import without damage level 2."
@@ -181,8 +183,9 @@ comes from the CS2: BOB's `IgnoreMetadata` rule changes nothing in its output.
 
 ## How to build it
 
-- **`wce_import`** (new, headless): CS2 to game files, per kind; classification; settings; checks; staging and publishing. No UI, no
-  GPU: usable from tests, a command line and the editor.
+- **`wce_import`** (headless; done for textures and ready files, a kind's converter goes in `import.rs`'s `convert`): CS2 to game
+  files, per kind; classification; settings; checks; staging and publishing. No UI, no GPU: usable from tests, a command line and the
+  editor.
 - **`wce_formats`**: the complete CS2 reader (`cas2.rs`, done). Lights, helpers and instances of a mesh are in no kit file, so their
   layout is unproven: they come through unread in `Cas2File::other`, and the importer has to report them ("collapse the instance in 3ds
   Max"), never drop them. Textures too (`texture_convert.rs`, `dxt_encode.rs`, done): roles and settings by a
@@ -204,7 +207,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | 0 | BOB as oracle on a scratch kit; tangents, triangle order, `IgnoreMetadata` | **done** | each question answered from a run |
 | 1 | Complete CS2 reader | **done** | all kit files read to the last byte |
 | 2 | Textures | **done** | error no worse than BOB's on the kit's pairs |
-| 3 | Import core: classification, settings, checks, staging, publishing | 1.5 to 2.5 | import, reimport and delete by script |
+| 3 | Import core: classification, settings, checks, staging, publishing | **done** | import, reimport and delete by script |
 | 4 | Buildings | 4 to 6 | the kit's buildings match BOB; one plays in game |
 | 5 | Dialog, Imported assets, drag and drop | 2 to 3 | a dropped building stands in the tile |
 | 6 | Project to mod pack, references followed, team rebuild | 1 to 1.5 | the pack works on a clean install |

@@ -193,6 +193,9 @@ Throw-away build files (the launch staging folders, dry runs, the export a terra
 written for its exports and the loaders in `build/variations`) go to `<projects>/build` (`Editor::build_dir`), which nothing reads back
 between runs. Combine and Separate keep what they replace in `<projects>/backup/combine/` and `backup/separate/`, by date and time.
 
+Imported assets ([importing.md](importing.md)) are kept as their sources and settings in `<projects>/assembly_kit` and as game files in
+`<projects>/loose`; the commands are `import`, `reimport`, `delete_import` and `imports`.
+
 ### Autosave
 
 [plans/autosave.md](plans/autosave.md). Every few minutes (Settings > General: **Autosave**, on by default, every 5 minutes, 3 copies

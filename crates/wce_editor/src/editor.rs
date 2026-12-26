@@ -236,6 +236,7 @@ pub struct Editor {
     pub(crate) updates: crate::updates::Updates,
     pub(crate) changelog: crate::changelog::Changelog,
     pub(crate) art: crate::art_repo::ArtRepo,
+    pub(crate) imports: crate::imports::Imports,
 
     /// Quit was asked while something was being written (`writes_in_progress`): it goes on once that is done.
     quit_waiting: bool,
@@ -352,6 +353,7 @@ impl Editor {
             updates: Default::default(),
             changelog: Default::default(),
             art: Default::default(),
+            imports: Default::default(),
             quit_waiting: false,
             remember_tool: false,
             display_scale: 1.0,
@@ -367,6 +369,7 @@ impl Editor {
         e.viewport.gizmo_points = e.settings.appearance.gizmo_size;
         e.apply_camera_settings();
         crate::commands::register_builtin(&mut e.commands);
+        crate::imports::register(&mut e.commands);
         e
     }
 
@@ -1415,6 +1418,11 @@ impl Editor {
         self.remember_tool
     }
 
+    /// A script has lines left to run.
+    pub(crate) fn running_script(&self) -> bool {
+        !self.script.done() && !self.script.failed()
+    }
+
     /// A script's line is running (a question to the user would wait for nobody).
     pub fn in_script(&self) -> bool {
         self.in_script
@@ -1804,6 +1812,7 @@ impl Editor {
         let mut w = vec![];
         w.extend(self.updates.writing().map(str::to_owned));
         w.extend(self.art.writing().map(str::to_owned));
+        w.extend(self.imports.writing().map(str::to_owned));
         w.extend(self.fix_writing());
         w.extend(self.tools.iter().flatten().filter_map(|t| t.writing()));
         w
@@ -2124,6 +2133,7 @@ impl Editor {
         // A file dialog's answer runs what waited for it; while one is open, the card over the window (drawn over everything else).
         self.poll_file_dialog();
         self.draw_file_dialog_overlay();
+        self.poll_import();
 
         self.follow_saves();
         if !self.first_run {

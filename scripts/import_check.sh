@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# Asset import in wce.exe, scripted, in throw-away settings and projects folders. The first run imports a texture (the mounted game files
+# have it at once), another by the name of one of the game's (it says so), and a broken one (refused, the script goes on). Then the
+# source changes, and the second run imports what changed again and deletes it. Checks that the bytes the editor reads follow, and that
+# nothing is left. (The importer itself: `cargo test -p wce_import` and its example import_check.)
+#   scripts/import_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
+set -u
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+. "$ROOT/scripts/lib.sh"
+OUT="${1:-$ROOT/build/import_check}"; mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
+BIN="${WCE_BIN:-${CARGO_TARGET_DIR:-$ROOT/target}/release}"
+bad=0
+fail() { echo "FAILED: $*"; bad=1; }
+
+for d in settings projects work; do rm -rf "${OUT:?}/$d"; mkdir -p "$OUT/$d"; done
+rm -f "$OUT"/*.dds "$OUT"/*.log
+cp "$SETTINGS_SRC/settings.toml" "$OUT/settings/" 2>/dev/null
+no_mod_packs "$OUT/settings/settings.toml"
+WORK="$(mixpath "$OUT/work")"; TO="$(mixpath "$OUT")"
+WALL=rigidmodels/buildings/textures/wce_wall_diffuse.dds
+
+# tga <file> <red> <green> <blue>: 8 x 8 pixels of one colour
+tga() { "$PY" -c "
+import sys
+r, g, b = map(int, sys.argv[2:])
+open(sys.argv[1], 'wb').write(bytes([0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 8, 0, 24, 0]) + bytes([b, g, r]) * 64)" "$@"; }
+
+# run <name>: the script on stdin
+run() {
+    cat > "$OUT/$1.txt"
+    WCE_SETTINGS_DIR="$(winpath "$OUT/settings")" WCE_PROJECTS="$(winpath "$OUT/projects")" \
+        wce_timeout 120 "$BIN/wce$EXE" --script "$(winpath "$OUT/$1.txt")" > "$OUT/$1.log" 2>&1
+    rc=$?
+    echo "$1: exit $rc"
+    [ $rc = 0 ] || { bad=1; grep -E "error" "$OUT/$1.log" | head -5; }
+}
+
+says() { grep -qF -- "$2" "$OUT/$1.log" && echo "ok: $2" || fail "$1 does not say: $2"; }
+
+tga "$WORK/wce_wall_diffuse.tga" 255 0 0
+tga "$WORK/rubble_1_diffuse.tga" 255 0 0
+head -c 60 "$OUT/work/wce_wall_diffuse.tga" > "$OUT/work/wce_broken_diffuse.tga"
+run first <<S
+import "$WORK/wce_wall_diffuse.tga"
+game_file $WALL "$TO/first.dds"
+import "$WORK/rubble_1_diffuse.tga" for=building
+-import "$WORK/wce_broken_diffuse.tga"
+imports
+quit
+S
+says first "1 asset imported"
+says first "wce_wall_diffuse.tga: up to date"
+says first "it replaces the game's own"
+says first "0 assets imported, 1 not"
+
+tga "$WORK/wce_wall_diffuse.tga" 0 0 255
+run second <<S
+imports
+reimport changed
+game_file $WALL "$TO/second.dds"
+delete_import wce_wall_diffuse.tga
+delete_import rubble_1_diffuse.tga
+-game_file $WALL "$TO/third.dds"
+imports
+quit
+S
+says second "source changed: wce_wall_diffuse.tga"
+says second "with 1 game file(s)"
+says second "nothing was imported"
+[ -s "$OUT/first.dds" ] && [ -s "$OUT/second.dds" ] && ! cmp -s "$OUT/first.dds" "$OUT/second.dds" || fail "the game file does not follow its source"
+[ ! -e "$OUT/third.dds" ] || fail "a deleted import is still read"
+left="$(find "$OUT/projects/loose" "$OUT/projects/assembly_kit" -type f 2>/dev/null)"
+[ -z "$left" ] || fail "left in the project: $left"
+[ $bad = 0 ] && echo "import_check: ok" || echo "import_check: FAILED"
+exit $bad

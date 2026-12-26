@@ -1,0 +1,37 @@
+//! Asset import: an artist's files (`.tga`, `.cs2`) and game-ready ones to the files the game reads, without BOB. No UI and no GPU: the
+//! editor, a command line and the tests use it alike. The design: `docs/plans/asset_import.md`.
+//!
+//! An import goes in steps, so that a dialog can stand between any two of them:
+//!
+//! 1. [`look()`]: files and folders become [`Asset`]s, each with its kind, its companion files, the settings it would be imported with
+//!    ([`settings`] has the order they are taken in) and what is wrong so far.
+//! 2. [`prepare`]: converts and checks one asset. Nothing is written.
+//! 3. [`Prepared::publish`]: writes the asset's sources, game files and settings file, all of them or none.
+//!
+//! [`reimport()`] and [`delete`] work from the settings file (`<asset>.wce_import`) an import leaves beside its source: it lists what was
+//! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked.
+
+mod hash;
+pub mod import;
+pub mod look;
+pub mod names;
+pub mod problem;
+mod publish;
+pub mod ready;
+pub mod reimport;
+pub mod rules;
+pub mod scene;
+pub mod settings;
+pub mod texture;
+pub mod words;
+
+pub use hash::hash;
+pub use import::{Outcome, Owners, Prepared, import, prepare};
+pub use look::{Asset, Batch, Choices, Refused, Source, look};
+pub use problem::{Level, Problem};
+pub use reimport::{State, delete, find, list, reimport, state};
+pub use settings::{ImportFile, Kind, Machine, Project, Purpose, TextureSettings};
+
+/// The pack of the game or of a mod that has a file, by the path the game reads it at (loose files don't count): importing over it
+/// replaces it.
+pub type GamePacks<'a> = &'a dyn Fn(&str) -> Option<String>;
