@@ -23,11 +23,27 @@ use crate::road_route::{RouteSettings, route_within, simplify};
 
 pub struct Roads;
 
-/// The kit's painted road to take off the ground ([`unpaint`]): the blend channels it is painted with, and how far round them (metres).
-#[derive(Clone, Debug, PartialEq)]
+/// The kit's paint to take off the ground ([`unpaint`]; a painted road, a river's bed): the blend channels it is painted with, how far
+/// round them (metres), the ground types it set (cleared) and where (`near`: lines of x, z and a half width in metres, the paint
+/// counted within its reach of them; none: anywhere).
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Unpaint {
     pub channels: Vec<usize>,
     pub reach: f64,
+    pub ground: Vec<[u8; 3]>,
+    pub near: Vec<Vec<[f64; 3]>>,
+}
+
+impl Unpaint {
+    /// Whether the paint at a place (x, z on the tile) is taken off: anywhere without `near` lines, else within its reach of one.
+    #[must_use]
+    pub fn takes(&self, p: [f64; 2]) -> bool {
+        self.near.is_empty()
+            || self.near.iter().any(|line| {
+                let river = super::claims::OldRiver { points: line.iter().map(|q| [q[0], q[1], q[2], 0.0]).collect() };
+                river.inside(p) > -self.reach
+            })
+    }
 }
 
 /// How far a road's end runs straight in from its link before it is routed (metres): it leaves the tile square to its edge, as the
@@ -125,7 +141,13 @@ impl Stage for Roads {
         let (route_seed, place_seed, jitter_seed) = (rng.next_u64(), rng.next_u64(), rng.next_u64());
         let dead_end = params.number("dead_end", 0.0).clamp(0.0, 1.0);
         let clearance = params.number("clearance", 6.0).max(0.0);
-        let unpaint = paint_channels(params).map(|channels| Unpaint { channels, reach: params.number("paint_reach", 8.0).max(0.0) });
+        let road_ground = crate::ground_types::GROUND_TYPES.iter().filter(|(n, _)| *n == "road").map(|(_, c)| *c).collect();
+        let unpaint = paint_channels(params).map(|channels| Unpaint {
+            channels,
+            reach: params.number("paint_reach", 8.0).max(0.0),
+            ground: road_ground,
+            near: vec![],
+        });
 
         let turn = params.number("turn", 20.0).max(0.0);
         let s = RouteSettings { grade_weight, turn, ..RouteSettings::default() };
@@ -517,7 +539,7 @@ fn type_width(road_type: &str) -> f64 {
 }
 
 /// The blend channels `paint` names (0 to 15), None with none.
-fn paint_channels(params: &Params) -> Option<Vec<usize>> {
+pub(crate) fn paint_channels(params: &Params) -> Option<Vec<usize>> {
     let channels = match params.0.get("paint") {
         Some(toml::Value::Array(a)) => a.iter().filter_map(toml::Value::as_integer).collect::<Vec<_>>(),
         Some(toml::Value::Integer(i)) => vec![*i],
@@ -527,12 +549,13 @@ fn paint_channels(params: &Params) -> Option<Vec<usize>> {
     (!channels.is_empty()).then_some(channels)
 }
 
-/// Takes a kit's painted road off a blend map (`blend`: 16 weights a pixel, row after row, `w` x `h` pixels of `mpp` metres): the pixels
-/// whose weight in the paint's channels is over a fifth, and those within its reach of them, take the ground around them, filled in from
-/// the outside of that region inwards (each pixel the mean of its neighbours outside it or filled already). The pixels changed and
-/// their new weights (summing to 65535), in order.
+/// Takes a kit's paint off a blend map (`blend`: 16 weights a pixel, row after row, `w` x `h` pixels of `mpp` metres, the first
+/// `border` metres before the tile's corner): the pixels whose weight in the paint's channels is over a fifth (where
+/// [`Unpaint::takes`] them), and those within its reach of them, take the ground around them, filled in from the outside of that region
+/// inwards (each pixel the mean of its neighbours outside it or filled already). The pixels changed and their new weights (summing to
+/// 65535), in order.
 #[must_use]
-pub fn unpaint(blend: &[u16], w: u32, h: u32, mpp: f64, u: &Unpaint) -> Vec<(u32, u32, [u16; 16])> {
+pub fn unpaint(blend: &[u16], w: u32, h: u32, mpp: f64, border: f64, u: &Unpaint) -> Vec<(u32, u32, [u16; 16])> {
     let (w, h) = (w as usize, h as usize);
     let n = w * h;
     if blend.len() < n * 16 || u.channels.is_empty() {
@@ -541,7 +564,10 @@ pub fn unpaint(blend: &[u16], w: u32, h: u32, mpp: f64, u: &Unpaint) -> Vec<(u32
 
     // The painted pixels, then the region within reach of them.
     let painted = (0..n)
-        .map(|i| u.channels.iter().map(|&c| f64::from(blend[i * 16 + c])).sum::<f64>() / 65535.0 > PAINT_THRESHOLD)
+        .map(|i| {
+            u.channels.iter().map(|&c| f64::from(blend[i * 16 + c])).sum::<f64>() / 65535.0 > PAINT_THRESHOLD
+                && u.takes([(i % w) as f64 * mpp - border, (i / w) as f64 * mpp - border])
+        })
         .collect::<Vec<_>>();
     if !painted.contains(&true) {
         return vec![];
@@ -708,7 +734,8 @@ mod tests {
             let (a, b) = (r.points[0], r.points[r.points.len() - 1]);
             assert!(a[0].min(a[1]).min(512.0 - a[0]).min(512.0 - a[1]) < 1e-9, "starts on an edge: {a:?}");
             assert!(b[0].min(b[1]).min(512.0 - b[0]).min(512.0 - b[1]) >= super::super::EDGE_BAND_M, "ends inside: {b:?}");
-            assert_eq!(out.unpaint, Some(Unpaint { channels: vec![8], reach: 8.0 }));
+            let u = out.unpaint.as_ref().unwrap();
+            assert_eq!((u.channels.as_slice(), u.reach, u.ground.as_slice()), (&[8][..], 8.0, &[[255, 96, 0]][..]));
         }
     }
 
@@ -749,7 +776,7 @@ mod tests {
             }
         }
 
-        let changed = unpaint(&blend, w, h, 1.0, &Unpaint { channels: vec![8], reach: 3.0 });
+        let changed = unpaint(&blend, w, h, 1.0, 0.0, &Unpaint { channels: vec![8], reach: 3.0, ..Unpaint::default() });
         // The line and 3 pixels either side of it.
         assert_eq!(changed.len(), (w * 7) as usize);
         for (_, y, px) in &changed {
@@ -758,6 +785,11 @@ mod tests {
             assert!(px[8] == 0 && px[6] > 60000, "{px:?}");
         }
 
-        assert!(unpaint(&blend, w, h, 1.0, &Unpaint { channels: vec![3], reach: 3.0 }).is_empty());
+        assert!(unpaint(&blend, w, h, 1.0, 0.0, &Unpaint { channels: vec![3], reach: 3.0, ..Unpaint::default() }).is_empty());
+
+        // Near a line only: the paint's left half (x under 20) taken off, the rest kept.
+        let near = Unpaint { channels: vec![8], reach: 3.0, near: vec![vec![[0.0, 15.0, 1.0], [12.0, 15.0, 1.0]]], ..Unpaint::default() };
+        let changed = unpaint(&blend, w, h, 1.0, 0.0, &near);
+        assert!(!changed.is_empty() && changed.iter().all(|(x, ..)| *x < 20), "{:?}", changed.iter().map(|c| c.0).max());
     }
 }

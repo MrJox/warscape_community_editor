@@ -36,6 +36,52 @@ pub struct Claims {
 
     /// Where the tile's roads must leave it (x, z on its edges): its road links, in its entry's order.
     pub road_links: Vec<[f64; 2]>,
+
+    /// Where the tile's rivers must leave it: its river links, in its entry's order.
+    pub river_links: Vec<RiverLink>,
+
+    /// The kit's rivers a rivers stage replaces (their water is claimed: the stage gives it back where its river does not run).
+    pub old_rivers: Vec<OldRiver>,
+}
+
+/// A river link of the tile: where a river's end goes (x, z, a little past the edge), the way into the tile there, the water's
+/// height at the link (the height map's units) and the river's full width there (metres).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RiverLink {
+    pub at: [f64; 2],
+    pub inward: [f64; 2],
+    pub water: f64,
+    pub width: f64,
+}
+
+/// A kit river: its points in order (x, z, half its width in metres, its water in the height map's units).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OldRiver {
+    pub points: Vec<[f64; 4]>,
+}
+
+impl OldRiver {
+    /// How far a place is inside the river's water (metres; negative outside it: how far past its bank), its half width between its
+    /// points as far along as the place is.
+    #[must_use]
+    pub fn inside(&self, p: [f64; 2]) -> f64 {
+        let mut best = f64::NEG_INFINITY;
+        for w in self.points.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = dx * dx + dz * dz;
+            let t = if len2 > 1e-12 { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let d = (p[0] - a[0] - dx * t).hypot(p[1] - a[1] - dz * t);
+            best = best.max(a[2] + (b[2] - a[2]) * t - d);
+        }
+
+        if self.points.len() == 1 {
+            let a = self.points[0];
+            best = a[2] - (p[0] - a[0]).hypot(p[1] - a[1]);
+        }
+
+        best
+    }
 }
 
 /// The raster's cell size (metres).
@@ -46,7 +92,16 @@ impl Claims {
     #[must_use]
     pub fn new(extent: (f64, f64), edge_band: f64) -> Self {
         let (nx, nz) = (((extent.0 / CELL_M).ceil() as usize).max(1), ((extent.1 / CELL_M).ceil() as usize).max(1));
-        let mut c = Self { cell: CELL_M, nx, nz, cells: vec![0; nx * nz], outside: vec![f32::INFINITY; nx * nz], road_links: vec![] };
+        let mut c = Self {
+            cell: CELL_M,
+            nx,
+            nz,
+            cells: vec![0; nx * nz],
+            outside: vec![f32::INFINITY; nx * nz],
+            road_links: vec![],
+            river_links: vec![],
+            old_rivers: vec![],
+        };
         for j in 0..nz {
             for i in 0..nx {
                 let [x, z] = c.centre(i, j);
@@ -111,6 +166,13 @@ impl Claims {
     pub fn mark(&mut self, cell: usize, claim: Claim) {
         if let Some(c) = self.cells.get_mut(cell) {
             *c |= claim as u8;
+        }
+    }
+
+    /// Takes a claim off a cell (by index).
+    pub fn unmark(&mut self, cell: usize, claim: Claim) {
+        if let Some(c) = self.cells.get_mut(cell) {
+            *c &= !(claim as u8);
         }
     }
 

@@ -76,7 +76,7 @@ impl TileDocument {
     pub fn start_tile_gen(&mut self, record: Record) -> Result<(), String> {
         let profile =
             tile_gen::profile::profiles().named(&record.profile).cloned().ok_or_else(|| format!("no profile {}", record.profile))?;
-        let prepared = self.prepare_tile_gen()?;
+        let prepared = self.prepare_tile_gen(replaces_rivers(&profile))?;
         let Prepared { grid, base, claims, held, known } = prepared;
         let version = self.history().version();
         let run_record = record.clone();
@@ -159,7 +159,11 @@ impl TileDocument {
                 s.layers.retain(|l| !l.owner.starts_with(OWNER));
             }
         });
-        self.lay_unpaint("Remove generated tile", None);
+        self.lay_unpaint("Remove generated tile", &[]);
+        if let Some(stash) = self.tile_gen_record().map(|r| r.stash.clone()) {
+            self.restore_stashed(&stash);
+        }
+
         self.replace_generated_rules(vec![]);
         self.set_tile_gen_record(None);
         let n = self.history().position() - before;
@@ -201,10 +205,10 @@ impl TileDocument {
             || ours(l.and_then(|l| l.ground.as_ref()).map(|s| s.layers.iter().map(|l| l.owner.as_str()).collect()))
     }
 
-    /// Takes the kit's painted road off the tile's ground as a stage asks (`unpaint`: its id and what to take off; None: nothing),
-    /// in place of what the generator took off before: a blend layer and a ground type layer owned by the stage, under everything
-    /// else (an undo entry each when they change). A tile whose blend map does not load is left as it is.
-    fn lay_unpaint(&mut self, name: &str, unpaint: Option<(&str, &tile_gen::roads::Unpaint)>) {
+    /// Takes the kit's paint off the tile's ground as the stages ask (`unpaints`: each stage's id and what to take off: a painted road,
+    /// a river's bed), in place of what the generator took off before: a blend layer and a ground type layer owned by the stages, under
+    /// everything else (an undo entry each when they change). A tile whose blend map does not load is left as it is.
+    fn lay_unpaint(&mut self, name: &str, unpaints: &[(&str, &tile_gen::roads::Unpaint)]) {
         use wce_tile::ground_types::NO_GROUND_TYPE;
         let had = |t: &Tile| {
             let l = t.project.layers.as_ref();
@@ -214,7 +218,7 @@ impl TileDocument {
             )
         };
         let (had_blend, had_ground) = had(self.tile());
-        if unpaint.is_none() && !had_blend && !had_ground {
+        if unpaints.is_empty() && !had_blend && !had_ground {
             return;
         }
 
@@ -222,40 +226,57 @@ impl TileDocument {
         t.sync_terrain_layers();
         let p = &mut t.project;
         let (ex, ez, border) = (p.extent_x(), p.extent_z(), p.border_m());
-        let painted = unpaint.is_some() && p.load_blend().is_ok();
-        let typed = unpaint.is_some() && p.load_ground().is_ok();
+        let painted = !unpaints.is_empty() && p.load_blend().is_ok();
+        let typed = !unpaints.is_empty() && p.load_ground().is_ok();
         let layers = p.layers.get_or_insert_with(TerrainLayers::default);
         let (blend_id, ground_id) = (layers.new_id(), layers.new_id());
 
-        // The blend: the paint's pixels, from the tile's blend without the generator's layers.
+        // The derived layers of roads and rivers are not the kit's paint.
+        let kit = |owner: &str| !owner.starts_with(OWNER) && !owner.starts_with("road:") && !owner.starts_with("river:");
+
+        // The blend: the paint's pixels, from the tile's blend without the generator's layers, each stage's taken off in turn.
         let mut changed = vec![];
-        if let (true, Some((_, u)), Some(f)) = (painted, unpaint, p.blend.as_mut()) {
+        if let (true, Some(f)) = (painted, p.blend.as_mut()) {
             let s = layers.blend.get_or_insert_with(|| Stack::new(f));
             let (w, h) = s.size();
-            let base = s.composite(&|l| !l.owner.starts_with(OWNER) && !l.owner.starts_with("road:"));
+            let mut base = s.composite(&|l| kit(&l.owner));
             let mpp = ((ex + 2.0 * border) / f64::from(w)).max((ez + 2.0 * border) / f64::from(h));
-            changed = tile_gen::roads::unpaint(&base, w, h, mpp, u);
+            let mut by_pixel = BTreeMap::new();
+            for (_, u) in unpaints {
+                for (x, y, px) in tile_gen::roads::unpaint(&base, w, h, mpp, border, u) {
+                    let i = (y * w + x) as usize * 16;
+                    base[i..i + 16].copy_from_slice(&px);
+                    by_pixel.insert((y, x), px);
+                }
+            }
+
+            changed = by_pixel.into_iter().map(|((y, x), px)| (x, y, px)).collect();
         }
 
-        // The ground types: the road's, cleared.
+        // The ground types the paint set, cleared where it is taken off.
         let mut cleared = vec![];
         if let (true, Some(f)) = (typed, p.ground.as_mut()) {
             let s = layers.ground.get_or_insert_with(|| Stack::new(f));
             let (w, h) = s.size();
-            let base = s.composite(&|l| !l.owner.starts_with(OWNER) && !l.owner.starts_with("road:"));
-            let road = wce_tile::ground_types::GROUND_TYPES.iter().find(|(n, _)| *n == "road").map(|(_, c)| *c);
-            if let Some(road) = road {
-                cleared = (0..w * h).filter(|&i| base[i as usize * 4..i as usize * 4 + 3] == road).map(|i| (i % w, i / w)).collect();
-            }
+            let base = s.composite(&|l| kit(&l.owner));
+            let mpp = ((ex + 2.0 * border) / f64::from(w)).max((ez + 2.0 * border) / f64::from(h));
+            cleared = (0..w * h)
+                .filter(|&i| {
+                    let px = &base[i as usize * 4..i as usize * 4 + 3];
+                    let at = [f64::from(i % w) * mpp - border, f64::from(i / w) * mpp - border];
+                    unpaints.iter().any(|(_, u)| u.ground.iter().any(|g| g[..] == *px) && u.takes(at))
+                })
+                .map(|i| (i % w, i / w))
+                .collect();
         }
 
-        let owner = unpaint.map(|(id, _)| format!("{OWNER}{id}")).unwrap_or_default();
+        let owner = format!("{OWNER}{}", unpaints.iter().map(|(id, _)| *id).collect::<Vec<_>>().join("+"));
         if had_blend || !changed.is_empty() {
             self.change_stack(name, LayerType::Blend, |p| {
                 let Some(s) = p.layers.as_mut().and_then(|l| l.blend.as_mut()) else { return };
                 s.layers.retain(|l| !l.owner.starts_with(OWNER));
                 if !changed.is_empty() {
-                    let id = s.add(blend_id, "Generated: kit road taken off", &owner);
+                    let id = s.add(blend_id, "Generated: kit paint taken off", &owner);
                     // Right over the base: under the texture rules and everything else.
                     if let Some(i) = s.index_of(id) {
                         let l = s.layers.remove(i);
@@ -274,7 +295,7 @@ impl TileDocument {
                 let Some(s) = p.layers.as_mut().and_then(|l| l.ground.as_mut()) else { return };
                 s.layers.retain(|l| !l.owner.starts_with(OWNER));
                 if !cleared.is_empty() {
-                    let id = s.add(ground_id, "Generated: kit road taken off", &owner);
+                    let id = s.add(ground_id, "Generated: kit paint taken off", &owner);
                     if let Some(i) = s.index_of(id) {
                         let l = s.layers.remove(i);
                         s.layers.insert(0, l);
@@ -299,14 +320,16 @@ impl TileDocument {
     /// Runs a record's stages over the tile's heights without the generator's layers, and lays their layers in place of those.
     fn apply_tile_gen(&mut self, record: Record, name: &str) -> Result<String, String> {
         let profile = tile_gen::profile::profiles().named(&record.profile).ok_or_else(|| format!("no profile {}", record.profile))?;
-        let Prepared { grid, base, claims, held, known } = self.prepare_tile_gen()?;
+        let Prepared { grid, base, claims, held, known } = self.prepare_tile_gen(replaces_rivers(profile))?;
         let outputs = tile_gen::run(profile, &grid, &base, claims, &record, &|key: &str| known.contains(key))?;
         self.lay_tile_gen(&record, name, &held, outputs)
     }
 
     /// What a run of the generator reads from the tile: its height map's grid, its heights without the generator's layers, what it
-    /// claims, and the building keys the game's files have of the cliff sets'.
-    fn prepare_tile_gen(&mut self) -> Result<Prepared, String> {
+    /// claims, and the building keys the game's files have of the cliff sets'. `replacing_rivers`: a rivers stage takes the kit's
+    /// rivers off, their own layers (a bed they cut) with them, so the stages read the heights without those (the claims read them with
+    /// them: the kit river's water is over its cut bed).
+    fn prepare_tile_gen(&mut self, replacing_rivers: bool) -> Result<Prepared, String> {
         self.end_stroke();
         let t = self.tile_mut();
         t.sync_terrain_layers();
@@ -335,6 +358,13 @@ impl TileDocument {
                     .filter_map(|&e| doc.get(e, "road_id"))
                     .flat_map(|id| [format!("road:{id}#"), format!("road:{id}@")]),
             )
+            .chain(
+                generated
+                    .iter()
+                    .filter(|&&e| t.tscene().type_of(e) == "SplineRiverInstance")
+                    .filter_map(|&e| doc.get(e, super::river_links::RIVER_ID_ATTR))
+                    .flat_map(|id| [format!("river:{id}#"), format!("river:{id}@")]),
+            )
             .collect::<Vec<_>>();
         let ours = |owner: &str| owner.starts_with(OWNER) || patch_ids.iter().any(|o| owner.starts_with(o.as_str()));
         let p = &t.project;
@@ -345,7 +375,22 @@ impl TileDocument {
                 (0..h).flat_map(|y| (0..w).map(move |x| f.metres(x, y) as f32)).collect()
             }
         };
-        let claims = tile_claims(t, &grid);
+        let claims = tile_claims(t, &grid, &base);
+        let base = if replacing_rivers {
+            let sc = t.tscene();
+            let kit = t
+                .kit_rivers()
+                .into_iter()
+                .filter_map(|(e, _)| sc.get(e, super::river_links::RIVER_ID_ATTR))
+                .flat_map(|id| [format!("river:{id}#"), format!("river:{id}@")])
+                .collect::<Vec<_>>();
+            match p.layers.as_ref().and_then(|l| l.height.as_ref()) {
+                Some(s) if !kit.is_empty() => s.composite(&|l| !ours(&l.owner) && !kit.iter().any(|o| l.owner.starts_with(o.as_str()))),
+                _ => base,
+            }
+        } else {
+            base
+        };
         let held = {
             use tile_gen::claims::Claim;
             format!(
@@ -415,13 +460,26 @@ impl TileDocument {
         });
         // The ground moved under the elements: the index's snapped places are rebuilt rather than patched as elements come.
         self.tile_mut().idx.valid = false;
+        let mut made_elements = 0;
 
-        // The kit's painted road, taken off where a stage lays a road in its place.
-        let unpaint = outputs.iter().find_map(|o| o.output.unpaint.as_ref().map(|u| (o.id.as_str(), u)));
-        self.lay_unpaint(name, unpaint);
+        // The kit's paint, taken off where a stage lays a road or a river in its place.
+        let unpaints = outputs.iter().filter_map(|o| o.output.unpaint.as_ref().map(|u| (o.id.as_str(), u))).collect::<Vec<_>>();
+        self.lay_unpaint(name, &unpaints);
+
+        // The kit's rivers: taken off (kept in the record) where a stage lays rivers in their place, else put back.
+        let mut record = record.clone();
+        record.stash = self.tile_gen_record().map(|r| r.stash.clone()).unwrap_or_default();
+        if outputs.iter().any(|o| !o.output.rivers.is_empty()) {
+            let taken = self.stash_kit_rivers();
+            record.stash.extend(taken);
+            let layer = self.generated_layer()?;
+            made_elements += self.lay_gen_rivers(&outputs, layer)?;
+        } else if !record.stash.is_empty() {
+            let stash = std::mem::take(&mut record.stash);
+            self.restore_stashed(&stash);
+        }
 
         // The stages' elements, in the scene's Generated layer, each marked with its stage.
-        let mut made_elements = 0;
         if outputs.iter().any(|o| !o.output.patches.is_empty()) {
             let layer = self.generated_layer()?;
             for o in &outputs {
@@ -565,6 +623,11 @@ impl TileDocument {
     }
 }
 
+/// Whether a profile replaces the tile's kit rivers (it has a rivers stage).
+fn replaces_rivers(profile: &tile_gen::profile::Profile) -> bool {
+    profile.stages.iter().any(|s| s.kind == "rivers")
+}
+
 /// What a run of the generator reads from the tile ([`TileDocument::prepare_tile_gen`]).
 struct Prepared {
     grid: Grid,
@@ -590,11 +653,20 @@ pub const GENERATED_LAYER: &str = "Generated";
 const ROAD_HALF_M: f64 = 5.0;
 
 /// What the tile has already, claimed for the generator: its edge band, its water (where a river's, a lake's or the sea's surface is over
-/// the ground), its roads (procedural and the kit's road splines) and its buildings. The generator's own elements are left out.
-fn tile_claims(t: &Tile, grid: &Grid) -> tile_gen::claims::Claims {
+/// its ground without the generator's layers, `base`), its roads (procedural and the kit's road splines) and its buildings. The
+/// generator's own elements are left out.
+fn tile_claims(t: &Tile, grid: &Grid, base: &[f32]) -> tile_gen::claims::Claims {
     use tile_gen::claims::{Claim, Claims};
     let mut claims = Claims::new(grid.extent, tile_gen::EDGE_BAND_M);
     claims.road_links = t.road_link_points().iter().map(|p| [f64::from(p.x), f64::from(p.z)]).collect();
+    claims.river_links = t.gen_river_links();
+    // The kit's rivers, those on the tile and those a rivers stage took off already (kept in the record).
+    claims.old_rivers = t.kit_rivers().into_iter().map(|(_, r)| r).collect();
+    if let Some(record) = &t.project.tile_gen {
+        claims
+            .old_rivers
+            .extend(record.stash.iter().filter(|s| s.river.len() >= 2).map(|s| tile_gen::claims::OldRiver { points: s.river.clone() }));
+    }
 
     // A masked tile's cells outside its mask are its neighbours' ground.
     if let Some(entry) = &t.project.entry {
@@ -612,10 +684,15 @@ fn tile_claims(t: &Tile, grid: &Grid) -> tile_gen::claims::Claims {
         }
     }
 
-    let water = t.water_map();
-    claims.mark_where(Claim::Water, |p| {
-        water.level(p[0], p[1]).is_some_and(|l| l > f64::from(t.terrain_height(p[0] as f32, p[1] as f32)) + 0.05)
-    });
+    // The water without the generator's rivers, over the ground without its layers.
+    let mut water = t.water_map();
+    let sc = t.tscene();
+    let mut kit =
+        t.river_ribbons_by_elem().into_iter().filter(|(e, _)| sc.get(*e, wce_tile::new_instances::GEN_STAGE).is_none()).collect::<Vec<_>>();
+    kit.sort_by_key(|(e, _)| *e);
+    water.rivers = kit.into_iter().map(|(_, (_, samples))| samples.iter().map(|s| [s.x, s.z, s.y, s.width * 0.5]).collect()).collect();
+    claims
+        .mark_where(Claim::Water, |p| water.level(p[0], p[1]).is_some_and(|l| l > grid.sample(base, p[0], p[1]) / grid.unit_scale + 0.05));
 
     let doc = t.tscene().doc();
     let mut roads = vec![];

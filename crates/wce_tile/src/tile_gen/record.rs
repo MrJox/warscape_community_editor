@@ -24,6 +24,20 @@ pub struct Record {
     /// Settings set over the profile's: a stage (by its id), a key of its settings and the value in place of the profile's. A number in
     /// place of a range holds the stage at it; the seed's draws stay as they were, so the rest of the tile does not change with it.
     pub sets: Vec<(String, String, toml::Value)>,
+
+    /// The kit's elements the generator took off the tile (a river it replaced and what lay by it), which taking the generator off
+    /// puts back.
+    pub stash: Vec<Stashed>,
+}
+
+/// A kit element the generator took off the tile: its text (as `TedScene::element_text` gives it), the name of the layer it was in,
+/// and, for a river, its points (x, z, half its width in metres, its water in the height map's units: `claims::OldRiver`), which the
+/// rivers stage still replaces.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Stashed {
+    pub parent: String,
+    pub text: String,
+    pub river: Vec<[f64; 4]>,
 }
 
 impl Record {
@@ -114,6 +128,11 @@ pub fn text(r: &Record) -> Vec<u8> {
         out += &format!("    <set stage=\"{}\" key=\"{}\" value=\"{}\"/>\n", escape(stage), escape(key), escape(&value.to_string()));
     }
 
+    for st in &r.stash {
+        let river = st.river.iter().map(|p| format!("{} {} {} {}", p[0], p[1], p[2], p[3])).collect::<Vec<_>>().join(";");
+        out += &format!("    <stashed parent=\"{}\" river=\"{river}\" text=\"{}\"/>\n", escape(&st.parent), escape(&st.text));
+    }
+
     out += &format!("</{ROOT}>\n");
     out.into_bytes()
 }
@@ -144,7 +163,23 @@ pub fn parse(bytes: &[u8]) -> Result<Record, String> {
         .filter_map(|e| Some((doc.get(e, "stage")?, doc.get(e, "key")?, value_of(&doc.get(e, "value")?)?)))
         .collect();
     let relief = doc.get(0, "relief").and_then(|v| v.trim().parse().ok());
-    Ok(Record { seed, profile: doc.get(0, "profile").unwrap_or_default(), rerolls, relief, sets })
+    let stash = (0..els.len())
+        .filter(|&e| els[e].name == "stashed")
+        .map(|e| Stashed {
+            parent: doc.get(e, "parent").unwrap_or_default(),
+            text: doc.get(e, "text").unwrap_or_default(),
+            river: doc
+                .get(e, "river")
+                .unwrap_or_default()
+                .split(';')
+                .filter_map(|p| {
+                    let v = p.split_whitespace().filter_map(|v| v.parse().ok()).collect::<Vec<f64>>();
+                    (v.len() == 4).then(|| [v[0], v[1], v[2], v[3]])
+                })
+                .collect(),
+        })
+        .collect();
+    Ok(Record { seed, profile: doc.get(0, "profile").unwrap_or_default(), rerolls, relief, sets, stash })
 }
 
 /// A setting's value from its TOML text.
@@ -179,6 +214,12 @@ mod tests {
         r.set("forests", "biomes", Some(toml::Value::Table(toml::Table::from_iter([("Pine \"x\" & co".to_owned(), 1.into())]))));
         r.set("cliffs", "runs", Some(2.into()));
         r.set("cliffs", "runs", None);
+        r.stash.push(Stashed {
+            parent: "Rivers & co".to_owned(),
+            text: "<SplineRiverInstance name=\"a\">\r\n\t<x v='1'/>\r\n</SplineRiverInstance>".to_owned(),
+            river: vec![[1.5, 2.0, 10.0, -6.25], [3.0, 4.0, 11.0, -6.0]],
+        });
+        r.stash.push(Stashed { parent: String::new(), text: "<BUILDING_INSTANCE/>".to_owned(), river: vec![] });
         assert_eq!(parse(&text(&r)).unwrap(), r);
         assert_eq!(r.set_value("cliffs", "drop"), Some(&toml::Value::Float(30.0)));
         assert!(r.set_value("cliffs", "runs").is_none());

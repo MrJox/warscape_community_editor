@@ -84,19 +84,20 @@ kit's and TEd's rivers, which may be there for their flowing water alone) until 
 ford turn it on). a river the editor draws runs 2 m under the ground it is drawn on and cuts its bed (`wce_bed="1"`; the kit's rivers
 do not unless the Inspector's *River bed* turns it on): the kit's river cross-section (bed 5.7 under the water for 45 m wide in the
 game's height units, 2.85 m in the editor's), scaled to the river's width and its *bed depth* (default in proportion to the width, 0.5
-.. 8 m), its banks climbing past it at the *bank slope* (30°) until they meet the ground; it only cuts, and its joins lie over it. In
-the river's own height layer, made again when the river or the ground under it changes. Its bed is painted with the *bed texture* (a
-blend layer of the river's): where the ground it leaves is under its water or up to 0.3 m over it, fading out by 1.5 m over it (its
-banks keep their own texture, and the shore's decals show on it), within its width and 4 m past each edge (at a link, the river's width
-the same way: the rest of a join only levels the ground); and the ground under its water takes the kit's ground type, by the water's
-depth over the ground there as the river leaves it: *deep water* where it is 3 or more of the game's units deep (the kit's `river`
-tiles), *shallow water* where it is shallower or at a ford (`river_shallow`'s), and none where the ground is not under the water, even
-under the edges of its ribbon (wider than the water it shows: the game's water types only slow units, so a dry bank typed as water
-slowed them on dry ground, docs/re/river_hints.md); the same at a link's join, by the connection's water: one of the tile's texture
-groups, by default the first named like mud, dirt, rock or sand; none leaves the ground's. The ground stands at least 0.3 m over the
-water at its drawn edge (the edge never hangs over lower ground). Battle rivers are drawn at their file's width (the game's), half the
-point's for today's TEd; a click on a river's water selects it, as a click inside a polygon does. Grass and trees are left out wherever
-the ground is under a river's or a lake's water (`water_mask.rs`), drawn again when the water changes.
+.. 8 m), within the river's width; from its edges its banks climb at the *bank slope* (30°) until they meet the ground (the kit's
+profile runs on past the water as a gentle shore its ground was shaped to, which the bed does not cut to). It only cuts, and its joins
+lie over it. In the river's own height layer, made again when the river or the ground under it changes. Its bed is painted with the
+*bed texture* (a blend layer of the river's): where the ground it leaves is under its water or up to 0.3 m over it, fading out by 1.5 m
+over it (its banks keep their own texture, and the shore's decals show on it), within its width and 4 m past each edge (at a link, the
+river's width the same way: the rest of a join only levels the ground); and the ground under its water takes the kit's ground type, by
+the water's depth over the ground there as the river leaves it: *deep water* where it is 3 or more of the game's units deep (the kit's
+`river` tiles), *shallow water* where it is shallower or at a ford (`river_shallow`'s), and none where the ground is not under the
+water, even under the edges of its ribbon (wider than the water it shows: the game's water types only slow units, so a dry bank typed
+as water slowed them on dry ground, docs/re/river_hints.md); the same at a link's join, by the connection's water: one of the tile's
+texture groups, by default the first named like mud, dirt, rock or sand; none leaves the ground's. The ground stands at least 0.3 m
+over the water at its drawn edge (the edge never hangs over lower ground). Battle rivers are drawn at their file's width (the game's),
+half the point's for today's TEd; a click on a river's water selects it, as a click inside a polygon does. Grass and trees are left out
+wherever the ground is under a river's or a lake's water (`water_mask.rs`), drawn again when the water changes.
 
 ## Water checks
 
@@ -137,7 +138,9 @@ level from one link's water to the other's, its widths varied; on every other se
 (stopping short of the road's crossing); woods away from the water; a dirt road routed round steep ground from road link to road link
 (`road=<link>`: from that one over the river to the far side), bridged where the river is deep; with no road, a ford near the middle on
 a straight stretch. `clear` first takes the tile's instances away and resets its paint. One undo entry. `water_at <x> <z>` logs the
-water and ground at a place; `set_attr <attr> <value>` sets an attribute of the selected element.
+water and ground at a place; `set_attr <attr> <value>` sets an attribute of the selected element. The tile generator's `rivers` stage
+([tile_generator.md](tile_generator.md)) does the same on the kit's river tiles from a profile, keeping the kit river's ends and the
+rest of the tile.
 
 ## Joining rivers
 

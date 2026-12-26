@@ -1,10 +1,11 @@
 # Tile generator and height patches
 
 (`wce_tile::tile_gen`, `wce_tile::height_patch`, `tile_document/tile_gen.rs`, `tile_document/height_patches.rs`;
-docs/plans/tile_generator.md.) The generator makes alternative variations of the vanilla land and road tiles from a seed: an eroded
-landform, roads from the tile's road links, cliffs, woods where the ground would grow them and texture rules that follow the ground;
-rivers come in a later phase. It works on the open tile, over the tile's own heights and maps, and leaves them alone. What it makes
-goes in terrain layers it owns, in elements the user can edit afterwards, and in texture rules named `Generated: ...`.
+docs/plans/tile_generator.md.) The generator makes alternative variations of the vanilla land, road and river tiles from a seed: a
+meandering river in place of the kit's, an eroded landform, roads from the tile's road links, cliffs, woods where the ground would
+grow them and texture rules that follow the ground. It works on the open tile, over the tile's own heights and maps, and leaves them
+alone. What it makes goes in terrain layers it owns, in elements the user can edit afterwards, and in texture rules named
+`Generated: ...`.
 
 ## Height patches
 
@@ -42,12 +43,13 @@ files"); a `tile_gen_<anything>.toml` beside it replaces a profile of the same n
 
 - **`tile_sets`**: name patterns (`*` for any run of letters) matched against the entry's `tile_set`; without an entry, the folder
   above its size folders. A tile gets the first profile that matches, so the narrower patterns come first. The shipped ones are
-  `roads_mountain` (`roads_mountain`), `roads` (`roads`, `roads_stone`, `roads_eastern`, `roads_nordic`, `roads_sassanid`,
-  `roads_western`; not `roads_ambush`), `rugged` (`*rugged*`, `*mountain*`), `rolling` (`*rolling*`, `*hills*`), `plains`
-  (`*plains*`, `*steppe*`, `*farm*`, `*desert*`) and `forest` (`*forest*`, `*wood*`).
-- **`relief`**: the span of the variation's heights, from and to, in the game's units: the unit of an entry's `scale` and of the
-  height map. The editor shows half of that as metres. The shipped ranges: roads 30 to 60, plains 30 to 50, forest 40 to 70, rolling
-  50 to 80, roads_mountain 60 to 100, rugged 70 to 120, all under `middle_men_port_a`'s 134.
+  `rivers_shallow` (`river_shallow`, `river_start_shallow`, `river_mouth_shallow`), `rivers` (`river`, `river_crossing`, `river_ford`,
+  `river_start`, `river_mouth`), `roads_mountain` (`roads_mountain`), `roads` (`roads`, `roads_stone`, `roads_eastern`, `roads_nordic`,
+  `roads_sassanid`, `roads_western`; not `roads_ambush`), `rugged` (`*rugged*`, `*mountain*`), `rolling` (`*rolling*`, `*hills*`),
+  `plains` (`*plains*`, `*steppe*`, `*farm*`, `*desert*`) and `forest` (`*forest*`, `*wood*`).
+- **`relief`**: the span of the variation's heights, from and to, in the game's units: the unit of an entry's `scale` and of the height
+  map. The editor shows half of that as metres. The shipped ranges: rivers_shallow 20 to 45, rivers 25 to 55, roads 30 to 60, plains 30
+  to 50, forest 40 to 70, rolling 50 to 80, roads_mountain 60 to 100, rugged 70 to 120, all under `middle_men_port_a`'s 134.
 - **`[[profile.stage]]`**: `kind` is a stage's name and the rest are its settings. `id` names it in the record when a profile has
   two stages of one kind.
 
@@ -63,17 +65,45 @@ each place is for. Before the first stage, the editor claims:
 - its roads, procedural or the kit's road splines;
 - its buildings.
 
-It also passes the tile's road links (`Tile::road_link_points`): where its roads must leave it. A stage also gets its own seed, drawn
-from the tile's seed, its id and how many times it was rerolled. It returns a height layer to add, height patches, roads, biome areas
-and buildings to make, texture rules, the kit's painted road to take off, and the places it claimed. The same seed and record always
-give the same tile.
+It also passes the tile's road links (`Tile::road_link_points`), where its roads must leave it, its river links (each with its water
+level and width) and its kit rivers' lines: the kit's `SplineRiverInstance`s, and those a river stage took off before. A stage also
+gets its own seed, drawn from the tile's seed, its id and how many times it was rerolled. It returns a height layer to add, height
+patches, roads, biome areas and buildings to make, texture rules, the kit's painted road to take off, and the places it claimed. The
+same seed and record always give the same tile.
 
+- **`rivers`**: a river tile's kit river replaced by a meandering one between the same ends. It runs first, so the stages after keep
+  off its water. Each kit river gives one new river: an end within 64 m of a river link is that link's (square to the edge, 50 m
+  straight in, at the link's water level and width), and an end inside the tile (a start's spring, a mouth's sea) stays where the kit
+  has it. On a Y tile, a river whose end is within 10 m of another's water is made after it and ends on the new river. Between its ends
+  the line meanders by `meander`; its corners are cut and its bends eased until each turns on at least 1.5 times its half width, so the
+  inner bank never folds. Its points are 25 m apart, its width `width` varied by `width_variation` along it and blended to the links'
+  over 60 m.
+  - The ground: the kit river's old bed, to `fill_reach` metres past its water (12), is filled from its banks (from the ground without
+    the kit river's own bed, which goes with it); the new river's valley floor lies `floor` metres (1) over its water out to `bank`
+    metres past it (8), and the ground beyond is lowered towards it out to `valley` metres, never raised. Both fade out over the edge
+    band, so the kit's ground stays at the links. The river's own bed is cut as any drawn river's is ([rivers.md](rivers.md)), at the
+    stage's water at every point (an end inside the tile included).
+  - The kit's bed paint (`paint`: blend channels 0 and 12 on the vanilla sets) within `paint_reach` metres (6) of the kit river and
+    its water ground types are taken off, in a terrain layer owned `tile_gen#rivers` under everything else.
+  - The shore: a shore biome (`shore_biome`, weights by name) with its reeds and stones (`reeds`, `stones`: weights by `none`, `few`,
+    `some`, `thick`), a cliff bank on the outer side of the sharpest bend with a chance of `cliff_bank`, and on a tile with no road
+    link a ford near the middle of the first river, `ford_length` metres long. A road over the river gets its ford or bridge from
+    the roads stage, as any road does.
+  - The kit river comes off the tile with the elements within 15 m of its water (buildings such as bridges, vegetation, AI hint and
+    no-go polygons, decals, particle emitters, vegetation exclusion polygons). They are kept in the record, and **Remove**, an undo, or
+    a profile with no `rivers` stage puts them back, each in its layer (at its end). The new river is a `SplineRiverInstance` named
+    `River <n>` in the `Generated` layer, marked with its stage.
+  - A tile with no kit river is left as it is: the vanilla `river_mouth` 2x2 tiles (river carved and painted, no river element) and
+    the big `river_start` tiles (meshes only).
+  - Shipped: `rivers` 30 to 45 m wide, cliff banks 0.3 to 0.6; `rivers_shallow` 22 to 35 m, 0.1 to 0.3. Both go on with a landform
+    (`water_fade` 70), roads, woods and texture rules; `rivers` also has cliffs.
 - **`landform`**: the ground as one landscape. A field of domain-warped fractal noise mixed with ridged noise (crests and the valleys
   between them) is faded into the tile's own ground over a wide edge band whose width a noise bends, so the land edges still meet the
   neighbours without a straight rim, and over `water_fade` metres from the tile's water. It is scaled to a span drawn from the
   profile's `relief`, then eroded: water droplets run downhill cutting gullies and laying soft feet, fans and floors, and a talus pass
-  lets ground steeper than `talus` slide. It is scaled again after the erosion, which wears the crests down. Its settings, each a range
-  drawn by the seed or one number:
+  lets ground steeper than `talus` slide. It is scaled again after the erosion, which wears the crests down, but never so far that its
+  slopes (all but the steepest 1 %) pass `talus`: the span gives way (the summary says "lower, to keep its slopes under the talus").
+  Its settings, each a range drawn by the seed or one number:
   - `scale`: the largest landforms, in metres.
   - `warp`: how much they bend and run together.
   - `ridges`: 0 to 1, the share of ridged noise.
@@ -162,7 +192,8 @@ give the same tile.
 **Tile > Generate tile...** shows the Generate tile panel in the Inspector:
 
 - **Profile** and **Seed**, with a button for a new seed (the settings set are kept). Another profile starts from its own settings.
-- **Relief** (the height the tile spans) and each stage's main settings: landform's hill size, ridges and erosion; the roads' type,
+- **Relief** (the height the tile spans) and each stage's main settings: the river's meander, width and its variation, shore
+  biome, reeds, stones and cliff bank; landform's hill size, ridges and erosion; the roads' type,
   width, fences and their damage, wander and how much they avoid slopes; the cliffs' count, length and height; the woods' cover and
   biome; the slope rock shows from. A choice (the woods' biome, the road type) lists the profile's names. Each shows *From seed* and
   the profile's range until it is dragged; then it holds that value (the reset button gives it back to the seed). A value set leaves
@@ -183,7 +214,8 @@ elements; nothing is selected after it. The record (seed, profile, rerolls, the 
 saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for Assembly Kit gets the heights through the composed map.
 
 - `tile_gen <seed> [profile]` generates the open tile; with no profile named, it uses the one for its tile set. Generating again
-  replaces the generator's layers and elements (patches, roads, woods, clearings, cliff pieces and rocks); their edits are lost then.
+  replaces the generator's layers and elements (rivers, patches, roads, woods, clearings, cliff pieces and rocks); their edits are
+  lost then.
 - `tile_gen reroll <stage>` gives one stage a new seed and makes everything again from the record. The stages not rerolled come out
   the same.
 - `tile_gen seed <seed>` generates it again by another seed, its settings kept; `tile_gen set <stage> <key> <value>` sets a stage's
@@ -191,7 +223,8 @@ saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for A
   `tile_gen relief <units>` sets the relief (`seed`: the profile's range again).
 - `tile_gen wait` waits for the panel's run and lays it; `generate_panel [close]` shows or hides the panel, and
   `generate_panel profile <name>` / `generate_panel seed <seed>` change it as its controls do (generated off the editor's thread).
-- `tile_gen remove` takes the generator's layers, elements, texture rules and record away, and keeps the user's own edits.
+- `tile_gen remove` takes the generator's layers, elements, texture rules and record away, puts back the kit river and the elements
+  the rivers stage took off with it, and keeps the user's own edits.
 - `tile_gen profiles` lists the profiles.
 
 Each command is one undo entry.
