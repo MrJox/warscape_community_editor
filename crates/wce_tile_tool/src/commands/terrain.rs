@@ -655,18 +655,27 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "generate_panel",
-        "generate_panel [close]",
-        "Tile > Generate tile...: show the Generate tile panel in the Inspector (close: hide it)",
+        "generate_panel [close | profile <name> | seed <seed>]",
+        "Tile > Generate tile...: show the Generate tile panel in the Inspector (close: hide it); choose its profile or seed as its \
+         controls do (generated off the editor's thread once still; tile_gen wait lays it)",
         |e, a| {
-            let close = a.first().is_some_and(|w| w == "close");
-            with_tile(e, |t, e| {
-                if close {
+            let what = a.first().cloned().unwrap_or_default();
+            let arg = a.get(1).cloned();
+            with_tile(e, |t, e| match (what.as_str(), arg) {
+                ("close", None) => {
                     t.close_detail_panels();
-                } else {
-                    t.open_generate(e);
+                    ok("")
                 }
-
-                ok("")
+                ("", None) => {
+                    t.open_generate(e);
+                    ok("")
+                }
+                ("profile", Some(name)) => t.generate_choose(e, Some(&name), None).map_or_else(fail, |()| ok("")),
+                ("seed", Some(v)) => match v.parse::<u64>() {
+                    Ok(seed) => t.generate_choose(e, None, Some(seed)).map_or_else(fail, |()| ok("")),
+                    Err(_) => fail("usage: generate_panel seed <seed>"),
+                },
+                _ => fail("usage: generate_panel [close | profile <name> | seed <seed>]"),
             })
         },
     );

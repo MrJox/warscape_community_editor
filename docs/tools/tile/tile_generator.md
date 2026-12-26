@@ -161,7 +161,8 @@ saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for A
 - `tile_gen seed <seed>` generates it again by another seed, its settings kept; `tile_gen set <stage> <key> <value>` sets a stage's
   setting over the profile's (a TOML value, else the words as a text, such as a biome's name; `seed`: the profile's again);
   `tile_gen relief <units>` sets the relief (`seed`: the profile's range again).
-- `tile_gen wait` waits for the panel's run and lays it; `generate_panel [close]` shows or hides the panel.
+- `tile_gen wait` waits for the panel's run and lays it; `generate_panel [close]` shows or hides the panel, and
+  `generate_panel profile <name>` / `generate_panel seed <seed>` change it as its controls do (generated off the editor's thread).
 - `tile_gen remove` takes the generator's layers, elements, texture rules and record away, and keeps the user's own edits.
 - `tile_gen profiles` lists the profiles.
 

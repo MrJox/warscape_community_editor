@@ -59,6 +59,28 @@ impl TileTool {
         self.generate.draft.clone()
     }
 
+    /// The panel's profile or seed changed (`generate_panel profile|seed`, as its controls do): another profile starts from its own
+    /// settings.
+    pub(crate) fn generate_choose(&mut self, e: &mut Editor, profile: Option<&str>, seed: Option<u64>) -> Result<(), String> {
+        let mut draft = self.generate_draft(e).ok_or("no tile")?;
+        if let Some(name) = profile {
+            if wce_tile::tile_gen::profile::profiles().named(name).is_none() {
+                return Err(format!("no profile {name}"));
+            }
+
+            if name != draft.profile {
+                draft = Record::new(draft.seed, name);
+            }
+        }
+
+        if let Some(seed) = seed {
+            draft.seed = seed;
+        }
+
+        self.generate_changed(draft, false);
+        Ok(())
+    }
+
     /// A change of the record: generated once the controls are still (`now`: at once, a button's).
     fn generate_changed(&mut self, record: Record, now: bool) {
         self.generate.draft = Some(record);
@@ -88,7 +110,13 @@ impl TileTool {
                 Ok(made) => (made, false),
                 Err(why) => (why, true),
             };
+
+            // Laid during the tool's update, after the editor published its documents this frame: published now, as the editor does
+            // after any edit, before the tile's view runs over its elements (their indices moved).
+            e.docs.update(&mut e.scene);
         }
+
+        let Some(d) = document(e) else { return };
 
         // Nothing waiting or running: the panel shows the tile's record (an undo, a command changed it).
         if self.generate.pending.is_none()
