@@ -6,7 +6,7 @@ relief), 2 (height patches and the features stage), 3 (the slope condition on bi
 stage and `cliffs.toml`) done: "Phase 1 notes" to "Phase 4 notes". The natural tiles rework reviewed by the user ("they finally look
 good"; the biomes' rock rate left for a later biomes review, "Open questions"). Phase 4 reviewed by the user after the stairs fix
 ("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Phase 6 (the Generate tile panel and Save as variation)
-done, to review with the user ("Phase 6 notes"); the next step after the review: Phase 7 (roads on road sets). Scratch:
+done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Next step: Phase 7 (roads on road sets). Scratch:
 `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
 the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
 settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
