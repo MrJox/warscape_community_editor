@@ -34,7 +34,8 @@ scripted checks cover the copies and the restores, not those two).
     <slot>/                   a document's: its key made file-safe, and a hash of the key
       meta.toml               tool, kind, title, where its Save writes, what reopens it, its file in a copy, the copies (time, folder)
       1/ 2/ 3/                the copies, oldest removed first
-    restored/<n>/             copies taken back into this session's documents (they read their files there until the session ends)
+    restored/<n>/             copies of the copies taken back into this session's documents (they read their files there until the
+                              session ends)
 ```
 
 - **One folder per process:** two editors may run at once (the settings already merge each other's writes); they never share a slot.
@@ -65,7 +66,7 @@ the heights' stored range) is put back after the copy, so the next real Save is 
 1. `wce_editor_core::autosave::stale` lists the slots of sessions whose lock can be taken; empty sessions are removed on the way.
 2. The dialog lists their documents: title, kind, its target, a warning when the target was written after the copy, the copy (the newest
    by default, the others in a drop-down), **Restore**, **Discard**; **Discard all** and **Later** below.
-3. **Restore** moves the copy into this session (`restored/<n>`) and the tool takes it back (`Tool::restore`):
+3. **Restore** copies the copy into this session (`restored/<n>`) and the tool takes it back (`Tool::restore`):
    - weather file, UI layout: the file opened again from where it is, the copy laid over it as one undoable edit (Undo goes back to the
      file);
    - tile: opened from the copy, its Save redirected to the tile's target (`TileDocument::set_restored`): the first Save writes every
@@ -73,7 +74,9 @@ the heights' stored range) is put back after the copy, so the next real Save is 
    - map: the copy made whole (`MapDocument::complete_autosave`: the files it names copied in, every file dated now so that Save writes
      them all), read on a worker as the map, its Save into the map's projects folder as always;
    - weather database: the picker's working copy, edited.
-   The document opens modified. A restore that fails puts the copy back (`autosave::give_back`) and says why; it is offered again.
+   The document opens modified. Once it is there, the copy it came from becomes this session's first copy of it, with its own time
+   (`Session::keep_restored`), and goes as any other: after enough newer ones, or once the document is saved or closed. An editor that
+   ends again before its first autosave leaves it to be offered again. A restore that fails says why, and its copies stay offered.
 4. A session left with no documents is deleted. Also reachable as File > Recover autosaves....
 
 ## Checked (2026-11-14)
@@ -85,7 +88,7 @@ direct save for a weather file of the packs (`med_sp_land_day_dry.environment`, 
 height, its entry identical too), a project tile restored over its folder (the same files; the only difference: a `blend_map.tif.bak`, as
 the restored Save writes every file), a kit battle map (`settlement_eastern_city_a_minor`, an LF stroke: its copy held the LF alone and
 `refs.txt`) and the weather database (an added climate value, `.xml` and `.bin`). The autosave folder was empty after each second run.
-Unit tests: `wce_editor_core::autosave` (rotation, a failed copy, a clean end, a gone session offered, taken, given back, discarded) and
+Unit tests: `wce_editor_core::autosave` (rotation, a failed copy, a clean end, a gone session offered, taken, kept, discarded) and
 `XmlDoc::parse_over`.
 
 ## Open points

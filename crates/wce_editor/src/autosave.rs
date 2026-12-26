@@ -27,10 +27,23 @@ pub struct Autosaver {
     /// Per tool and piece of its work (`AutosaveMeta::kind`): the key of its copy (`Tool::autosave_work`).
     work: HashMap<(String, String), String>,
 
+    /// Copies the tool takes back on its own (a map read on a worker, the weather database), until the work is there: the gone session
+    /// keeps them, still offered if the tool fails.
+    restoring: Vec<Restoring>,
+
     /// The last copy failed and said so: the next failure is not said again until one works.
     failing: bool,
 
     recovery: Recovery,
+}
+
+/// A copy being taken back.
+struct Restoring {
+    found: Found,
+    copy: usize,
+
+    /// The documents open before it: none of them is the restored one.
+    before: Vec<DocumentId>,
 }
 
 impl Default for Autosaver {
@@ -40,6 +53,7 @@ impl Default for Autosaver {
             last: Instant::now(),
             copied: HashMap::new(),
             work: HashMap::new(),
+            restoring: vec![],
             failing: false,
             recovery: Recovery::default(),
         }
@@ -113,6 +127,7 @@ impl Editor {
     ///
     /// The copies that failed, one line each (the others were written).
     pub fn autosave_run(&mut self) -> Result<usize, String> {
+        self.autosave_settle_restored();
         let started = Instant::now();
         let root = self.autosave_root();
         let session = match self.autosaver.session.take() {
@@ -125,6 +140,7 @@ impl Editor {
 
                 self.autosaver.copied.clear();
                 self.autosaver.work.clear();
+                self.autosaver.restoring.clear();
                 Session::start(&root)?
             }
         };
@@ -196,6 +212,7 @@ impl Editor {
 
     /// Copies of documents that no longer need them go: saved since (nothing unsaved), closed, or of the tools' work that was saved.
     fn autosave_clean_up(&mut self) {
+        self.autosave_settle_restored();
         let Some(session) = self.autosaver.session.as_ref() else { return };
         let gone = self
             .autosaver
@@ -230,10 +247,61 @@ impl Editor {
         }
     }
 
+    /// A copy a tool took back on its own becomes this session's once the work is there ([`Session::keep_restored`]).
+    fn autosave_settle_restored(&mut self) {
+        for r in std::mem::take(&mut self.autosaver.restoring) {
+            let (meta, key) = (&r.found.meta, r.found.meta.key());
+            let doc = self.docs.order().iter().copied().find(|id| {
+                !r.before.contains(id)
+                    && self.docs.tool_of(*id) == meta.tool
+                    && self.docs.find(*id).and_then(|d| d.autosave_meta()).is_some_and(|m| m.key() == key)
+            });
+            if let Some(id) = doc {
+                // One that comes unmodified was opened from its file after the copy failed: the copy stays offered.
+                if self.docs.find(id).is_some_and(|d| d.modified()) {
+                    self.keep_restored(&r.found, r.copy, Some(id));
+                }
+
+                continue;
+            }
+
+            let i = self.tool_ids().iter().position(|t| *t == meta.tool);
+            let work = i.and_then(|i| self.tool_ref(i)).map(|t| t.autosave_work(self)).unwrap_or_default();
+            if work.iter().any(|(m, _)| m.kind == meta.kind && m.key() == key) {
+                self.keep_restored(&r.found, r.copy, None);
+            } else {
+                self.autosaver.restoring.push(r);
+            }
+        }
+    }
+
+    /// The copy a document (none: a tool's work) was restored from stays this session's until there is a newer one, or the work is saved
+    /// or closed: a crash before that would lose it.
+    fn keep_restored(&mut self, found: &Found, copy: usize, id: Option<DocumentId>) {
+        let Some(session) = &self.autosaver.session else { return };
+        if let Err(e) = session.keep_restored(found, copy) {
+            log::warn(format!("autosave: {} stays: {e}", found.slot.display()));
+            return;
+        }
+
+        let key = found.meta.key();
+        match id {
+            Some(id) => {
+                let stamp = self.docs.find(id).map_or(0, |d| d.autosave_stamp());
+                self.autosaver.copied.insert(id, (stamp, key));
+            }
+
+            None => {
+                self.autosaver.work.insert((found.meta.tool.clone(), found.meta.kind.clone()), key);
+            }
+        }
+    }
+
     /// The editor is closing cleanly (what was unsaved was saved or discarded): its copies go.
     pub fn finish_autosave(&mut self) {
         self.autosaver.copied.clear();
         self.autosaver.work.clear();
+        self.autosaver.restoring.clear();
         if let Some(s) = self.autosaver.session.take() {
             s.end();
         }
@@ -244,9 +312,19 @@ impl Editor {
     pub fn abandon_autosave(&mut self) {
         self.autosaver.copied.clear();
         self.autosaver.work.clear();
+        self.autosaver.restoring.clear();
         if let Some(s) = self.autosaver.session.take() {
             std::mem::forget(s);
         }
+    }
+
+    /// Tests: this session as a crash leaves it, its lock let go by dropping what is returned.
+    #[cfg(all(test, windows))]
+    pub(crate) fn crash_autosave(&mut self) -> Option<Session> {
+        self.autosaver.copied.clear();
+        self.autosaver.work.clear();
+        self.autosaver.restoring.clear();
+        self.autosaver.session.take()
     }
 
     /// What autosave has now, for the `autosave_status` command: its settings and the copies of this session.
@@ -316,20 +394,32 @@ impl Editor {
             Some(s) if s.root() == root => s,
             _ => Session::start(&root)?,
         };
+        let before = self.docs.order().to_vec();
         let taken = session.take(found, copy);
         self.autosaver.session = Some(session);
         let dir = taken?;
         let r = self.with_tool_at(i, |t, e| t.restore(e, &dir, &found.meta)).unwrap_or_else(|| Err(format!("{tool} is busy")));
         let r = r.and_then(|doc| match doc {
-            Some(doc) => self.replace_document(&tool, doc).map(|_| ()),
-            None => Ok(()),
+            Some(doc) => self.replace_document(&tool, doc).map(Some),
+            None => Ok(None),
         });
-        if let Err(e) = r {
-            autosave::give_back(found, copy, &dir);
-            return Err(format!("{} not restored: {e}", found.meta.title));
+        let id = match r {
+            Ok(id) => id,
+            Err(e) => {
+                let _ = std::fs::remove_dir_all(&dir);
+                return Err(format!("{} not restored: {e}", found.meta.title));
+            }
+        };
+
+        // The copies of the document it replaced go first: it may have been the same one.
+        self.autosave_clean_up();
+        if id.is_some() {
+            self.keep_restored(found, copy, id);
+        } else {
+            self.autosaver.restoring.push(Restoring { found: found.clone(), copy, before });
+            self.autosave_settle_restored();
         }
 
-        autosave::discard(found);
         self.set_tool(&tool);
         let message = format!("{} restored from its autosave of {} (save to keep it)", found.meta.title, ago(found.meta.copies[copy].time));
         log::info(&message);
