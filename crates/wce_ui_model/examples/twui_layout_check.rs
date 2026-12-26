@@ -1,4 +1,4 @@
-//! Lays out every `.twui.xml` layout of the game's packs: as written, and with a schema for the default player with the
+//! Lays out every `.twui.xml` layout of the game's packs as the canvas does: as written, and with a schema for the default player with the
 //! game's tables, texts and scripts. Fails when a template or an embedded layout is in no pack, a layout draws nothing but its root while
 //! its tree has more to show, or something is placed at no finite position. Prints what was drawn and which layouts took longest.
 //!

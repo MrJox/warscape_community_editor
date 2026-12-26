@@ -6,6 +6,7 @@ mod files_panel;
 pub mod settings;
 mod tool;
 mod twui_document;
+mod twui_files;
 mod twui_panel;
 
 pub use document::{Source, UiDocument};

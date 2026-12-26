@@ -118,12 +118,15 @@ The same operations are in the UI menu, on the keyboard (Del, Ctrl+D) and for sc
 
 ## `.twui.xml` layouts (Three Kingdoms)
 
-Three Kingdoms' text layouts ([twui_xml.md](formats/twui_xml.md)) open the same way (UI Files, Assets, `ui_open`), as a document of their
-own (`TwuiDocument`): every edit is a span of the text, one undo step, and Save writes the file with only those spans changed.
+Three Kingdoms' text layouts ([twui_xml.md](formats/twui_xml.md)) open the same way (UI Files, Assets, `ui_open`), as a document of
+their own (`TwuiDocument`): every edit is a span of the text, one undo step, and Save writes the file with only those spans changed.
 
-* **UI Canvas** does not draw them yet.
-* **UI Layers** has the same buttons, drag and drop and renaming as for the binary layouts; the **Inspector** edits the attributes of the
-  selected component, its states and images.
+* **UI Canvas** draws the layout where the game puts it ([twui_layout.md](formats/twui_layout.md)), with its templates and the game's
+  text. Its contexts (visibility, labels, pictures) are evaluated for the campaign and faction picked in the toolbar; what only a
+  running game knows stays as written. **Static** draws the whole layout as written, **List rows** draws each list's row once. Click
+  selects; components are not dragged here.
+* **UI Layers** has the same buttons, drag and drop and renaming as for the binary layouts; the **Inspector** edits the attributes of
+  the selected component, its states and images.
 * The keyboard (Del, Ctrl+D, the arrows), UI XML, UI Fields, UI Related, Export's entries for one layout and the reload of a file
   changed on disk know only the binary layouts.
 

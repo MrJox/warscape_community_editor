@@ -1,6 +1,6 @@
 # Drawing `.twui.xml` layouts
 
-Where the components of a [`.twui.xml` layout](twui_xml.md) go on the screen, and what is made of the layout's expressions.
+How the UI canvas places the components of a [`.twui.xml` layout](twui_xml.md), and what it makes of the layout's expressions.
 
 ## Where a layout draws (`wce_ui_model::twui_layout`)
 
