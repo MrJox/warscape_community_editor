@@ -8,8 +8,10 @@ good"; the biomes' rock rate left for a later biomes review, "Open questions"). 
 ("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Phase 6 (the Generate tile panel and Save as variation)
 done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Phase 7 (roads on road sets) done and approved (the
 user moved on to the next step). Phase 8 (rivers on river sets) done; the user's first review (a rock face with no cliff pieces, the
-dark band by the Y tile's river) fixed ("Phase 8 notes"), committed (cfc4773e). Phase 9 (batch) done ("Phase 9 notes"); next step: the
-user's review of the dialog (scripted shots don't show modals) and of a batch's sheets, then Phase 10. Scratch:
+dark band by the Y tile's river) fixed ("Phase 8 notes"), committed (cfc4773e). Phase 9 (batch) done and approved by the user ("it
+seems it works correctly"; "Phase 9 notes"), committed (7b58fe96). Phase 10 (fields) tried and reverted: the results were bad, and
+the farm generator is left for a later development (user, 2026-12-26; "Phase 10 notes"). The tile generator stands without it; no
+next phase is planned. Scratch:
 `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
 the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
 settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
@@ -324,7 +326,7 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 7. **Roads on road sets** (P4).
 8. **Rivers on river sets** (P5): `river`, `river_shallow`, `river_crossing`, `river_ford`; `river_tile_gen` becomes a profile.
 9. **Batch**: headless, N variations per set from a list of seeds into the projects, with a contact sheet of shots for review.
-10. **Fields** (if P9 holds): the mixed group, and a fields stage.
+10. **Fields** (if P9 holds): the mixed group, and a fields stage. Tried and reverted (2026-12-26); left for later.
 
 ## Phase 1 notes (2026-12-26)
 
@@ -526,6 +528,21 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 - Harness: `~/wce_re/scratch/tilegen/batch_run` (empty projects, the user_run settings), `b1.txt` (2 per tile of
   `gaul_light_forest_rugged`, 71 s), `b3.txt` (reject: `aa` refused, `aj ai` taken back), `b4.txt` (`plains`: 1x1 skipped, `3x1`
   failed, three made); the sheets in `projects/assembly_kit/tile_gen_review/`.
+
+## Phase 10 notes (2026-12-26)
+
+- Tried on the farm sets (`farm_western`, `farm_eastern`, `farm_nordic`, `farm_sassanid`, each its own profile) and reverted
+  uncommitted: the user found the results "quite bad" and left the farm generator for a later development. Nothing of it is in the
+  tree.
+- What was built is kept as a patch against 7b58fe96, with the plan as it stood (the grill's answers, the vanilla farm survey, the
+  design and what the runs showed): `~/wce_re/scratch/tilegen/phase10_fields_parked/` (`phase10_fields.patch`, `git apply` from the
+  repository root; `tile_generator_plan_with_phase10.md`). In short: a `fields` stage of procedural parcels (greedy rectangles along
+  the contours and roads, `field_*` decals tiled over agri paint, `border_1` decals, `lowfence_3` fences or a `Hedgerow` biome
+  strip), orchard prefabs fitted by their footprints, small farmsteads; the vanilla farm content taken off by name patterns and kept
+  in the record (a `by` field on the stash); each field a `UserInstanceGroup`.
+- Lessons for the next attempt: the crop paint must go over the texture rules' layer (under it the rules hide it); the agri texture
+  of these sets is a green crop, so the look rests on the decals; parcels as plain rectangles tiled with small decals read as a grid
+  of stripes, nothing like the vanilla fields' large `global_fields_*` decals and hand-shaped quads.
 
 ## Open questions
 
