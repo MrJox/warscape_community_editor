@@ -18,11 +18,11 @@ use crate::editor::{Answer, Editor, PromptKind};
 use crate::gui;
 use crate::viewport::{self, GizmoMode};
 
-fn ok(m: impl Into<String>) -> CommandResult {
+pub(crate) fn ok(m: impl Into<String>) -> CommandResult {
     CommandResult::success(m)
 }
 
-fn fail(m: impl Into<String>) -> CommandResult {
+pub(crate) fn fail(m: impl Into<String>) -> CommandResult {
     CommandResult::fail(m)
 }
 
@@ -149,6 +149,8 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
             ok("changelog shown")
         },
     );
+
+    crate::lods_window::register(c);
 
     c.add("echo", "echo text...", "write to the log", |_, a| {
         log::info(a.join(" "));

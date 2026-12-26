@@ -760,6 +760,18 @@ impl UnitTool {
             }
         }
 
+        gui::separator();
+        if super::lods::menu_item(row.kind != Kind::Mesh || !row.file.is_empty()) {
+            // The alternative clicked, not another one of the same model.
+            if row.kind != Kind::Slot
+                && let Some((k, slot)) = row.path.split_last()
+            {
+                actions.push(Action::Pin(slot.to_vec(), Some(SlotPin::Alternative(*k))));
+            }
+
+            actions.push(Action::LodsOf(row.path.clone()));
+        }
+
         if row.kind != Kind::Root {
             gui::separator();
             if gui::menu_item(&format!("{} Duplicate", icons::COPY), Some("Ctrl+D"), false, true) {

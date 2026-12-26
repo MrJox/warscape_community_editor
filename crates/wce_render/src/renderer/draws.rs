@@ -59,6 +59,7 @@ pub(crate) struct SceneDraws {
     pub terrain_revision: u64,
     pub model_revision: u64,
     pub models_dropped: u64,
+    pub model_replacements: u64,
     pub moved_cursor: u64,
     pub burn_cursor: u64,
 
@@ -395,6 +396,13 @@ impl Renderer {
     /// when they finish; fixed-step runs wait for every model so that frame N is the same every run.
     pub(crate) fn build_draws(&mut self, scene: &RenderScene, eye: Float3) {
         self.draw_lists.draws.stable = self.settings.deterministic;
+        let replacements = self.models.replacements();
+        if replacements != self.draw_lists.model_replacements {
+            // The items hold the old models: none of them stays.
+            self.draw_lists.model_replacements = replacements;
+            self.draw_lists.scene_id = usize::MAX;
+        }
+
         let scene_id = scene.uid();
 
         // A model whose files changed is drawn as it was until the sets ask for it again.

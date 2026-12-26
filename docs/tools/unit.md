@@ -26,11 +26,12 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   probability, tints, decal); at the right edge a warning for its problems (dimmed on a closed node with problems below) and what the
   preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks). A filter (slots,
   models, files), a toolbar (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand /
-  Collapse all below), rename in place for a slot (F2, double-click; a new slot starts in it), the arrow keys, Delete, Ctrl+D, and drag
-  and drop: a node among its siblings (one undo entry), a definition from Unit files onto a slot (a reference to it). A double-click on
-  a reference opens it. The counts and the problems are at the bottom. The **Inspector** edits the selected node: a mesh's model,
-  decals and imposter (with a filtered list of the packs' files), its colour mask, tints; a slot's name, attach point (the weapon bones
-  and the points of the model above), probability; a reference's file; attributes the panel doesn't know as text.
+  Collapse all below; *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
+  in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Unit files
+  onto a slot (a reference to it). A double-click on a reference opens it. The counts and the problems are at the bottom. The
+  **Inspector** edits the selected node: a mesh's model, decals and imposter (with a filtered list of the packs' files), its colour
+  mask, tints; a slot's name, attach point (the weapon bones and the points of the model above), probability; a reference's file;
+  attributes the panel doesn't know as text.
 - **The viewport**: a click selects the part under the cursor (a ray against the soldiers' parts as posed that frame, on the CPU:
   `wce_render::skinned_geometry`); the selected node's parts are outlined as a selected building is (a `selection_mask` overlay of
   their triangles, made again each frame). A part from another file selects its reference.
@@ -67,16 +68,17 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   fragments and `land_units` row), and **Put back the game's** in the Preview panel removes them. "Plays" shows the clip's file while an
   imported one plays.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
-  of range, attach points nothing has, references that come back to the file. A click selects the node.
-  Below them, the previewed unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers'
-  table, then the mount's), each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable,
-  hand poses the table hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over
-  these, so a weapon held wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every
-  unit's table.
+  of range, attach points nothing has, references that come back to the file. A click selects the node. Below them, the previewed
+  unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers' table, then the mount's),
+  each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable, hand poses the table
+  hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over these, so a weapon held
+  wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every unit's table.
 - **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
   the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), its own colours
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
+- **LODs** (`lods.rs`): *Generate LODs...* in the right-click menu of a part in the viewport, of a picture and of a row, and in a
+  mesh's Inspector ([lods.md](lods.md)).
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
 - **Animation events** (`timeline.rs`, `speaker.rs`; a panel below the 3D view): the clip the first soldier plays, on a timeline, with
   a lane for each group of events: sounds, hands and face, weapons, hits and shots, effects and props, other animations. A mark is
@@ -89,5 +91,5 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
     armour that are the banks' defaults, louder than in the game. The game's banks are read when it is first turned on.
 - Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_event`,
-  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`,
-  `unit_ready` (waits for the soldiers), `unit_summary`.
+  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_grid`,
+  `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.
