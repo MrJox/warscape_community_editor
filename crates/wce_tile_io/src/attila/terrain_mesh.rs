@@ -662,11 +662,11 @@ impl HeightMesh {
     pub fn of(f: &wce_formats::cas2::Cas2File) -> Self {
         let mut out = Self::default();
         for m in &f.meshes {
-            if !m.strings.iter().any(|(_, vs)| vs.iter().any(|v| v.starts_with("height_map_mesh"))) {
+            if !m.object.attributes.strings.iter().any(|(_, vs)| vs.iter().any(|v| v.starts_with("height_map_mesh"))) {
                 continue;
             }
 
-            let t = f.nodes.iter().position(|n| n.name == m.name).map_or(IDENTITY_3X4, |i| node_matrix(f, i));
+            let t = f.nodes.iter().position(|n| n.name == m.object.name).map_or(IDENTITY_3X4, |i| node_matrix(f, i));
             let base = out.positions.len() as u32;
             for &[x, y, z] in &m.positions {
                 out.positions.push([
@@ -689,9 +689,7 @@ const IDENTITY_3X4: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.
 /// scale: BOB's own composition is not checked against a rotated node.)
 fn node_matrix(f: &wce_formats::cas2::Cas2File, i: usize) -> [f32; 12] {
     let n = &f.nodes[i];
-    let [qx, qy, qz, qw] = n.rotation.unwrap_or([0.0, 0.0, 0.0, 1.0]);
-    let [sx, sy, sz] = n.scale.unwrap_or([1.0; 3]);
-    let [tx, ty, tz] = n.position.unwrap_or([0.0; 3]);
+    let ([tx, ty, tz], [qx, qy, qz, qw], [sx, sy, sz]) = n.first_transform();
     let r = [
         [1.0 - 2.0 * (qy * qy + qz * qz), 2.0 * (qx * qy - qz * qw), 2.0 * (qx * qz + qy * qw)],
         [2.0 * (qx * qy + qz * qw), 1.0 - 2.0 * (qx * qx + qz * qz), 2.0 * (qy * qz - qx * qw)],

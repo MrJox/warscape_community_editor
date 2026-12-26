@@ -98,9 +98,6 @@ pub struct UiTool {
     new_skin_msg: String,
     /// What the skin list was built from: the mounted files and the loose skin folders.
     skin_sig: (usize, Vec<String>),
-    export_popup: bool,
-    export_path: String,
-    export_msg: String,
     /// Pictures read from the project folder, with the file's time: a change reloads them.
     loose_imgs: HashMap<String, (PathBuf, std::time::SystemTime, [u8; 4])>,
     /// `ui_mark_count`: the component count to compare with.
@@ -1824,45 +1821,6 @@ linked by the component name '{}'",
 
             gui::end_popup();
         }
-
-        if self.export_popup {
-            self.export_popup = false;
-            self.export_msg.clear();
-            if self.export_path.is_empty() {
-                self.export_path = Some(e.tool_settings::<UiSettings>(SETTINGS_ID).export_pack)
-                    .filter(|p| !p.is_empty())
-                    .or_else(|| Some(format!("{}.pack", e.loose_dir().display())))
-                    .unwrap_or_default();
-            }
-
-            gui::open_popup("Export mod pack");
-        }
-
-        if gui::begin_popup_modal("Export mod pack", None, gui::WINDOW_ALWAYS_AUTO_RESIZE) {
-            gui::text_wrapped(
-                "Writes everything in the project folder (layouts you saved, your pictures) into one mod pack you can share. Layouts with unsaved changes are saved into the folder first. The game's own packs are never touched.",
-            );
-            gui::set_next_item_width(560.0);
-            gui::input_text("Pack file", Some("C:\\Mods\\my_ui_skin.pack"), &mut self.export_path, 1024, 0);
-            if !self.export_msg.is_empty() {
-                gui::text_wrapped(&self.export_msg);
-            }
-
-            if gui::button("Export") {
-                let p = self.export_path.clone();
-                self.export_msg = match self.export_pack(e, &p) {
-                    Ok(n) => format!("Done: {n} files written."),
-                    Err(m) => m,
-                };
-            }
-
-            gui::same_line();
-            if gui::button("Close") {
-                gui::close_current_popup();
-            }
-
-            gui::end_popup();
-        }
     }
 
     // ---- layers: make, remove, reorder and reparent components
@@ -2484,14 +2442,6 @@ impl Tool for UiTool {
         let has = active_doc(e).is_some();
         if gui::menu_item("Layout into a mod pack...", None, false, has) {
             self.open_pack_popup = true;
-        }
-
-        if gui::menu_item("Project as a mod pack...", None, false, true) {
-            self.export_popup = true;
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The project's UI files (skins, saved layouts, pictures in its loose folder) as one mod pack.");
         }
 
         if gui::menu_item("XML...", None, false, has)

@@ -110,8 +110,8 @@ fn resolve_doc(e: &Editor, spec: &str) -> Option<DocumentId> {
     })
 }
 
-const PANELS: [&str; 5] = ["viewport", "inspector", "assets", "log", "history"];
-const PANEL_TITLES: [&str; 5] = ["Viewport", "Inspector", "Assets", "Log", "History"];
+const PANELS: [&str; 6] = ["viewport", "inspector", "assets", "log", "history", "imports"];
+const PANEL_TITLES: [&str; 6] = ["Viewport", "Inspector", "Assets", "Log", "History", "Imported assets"];
 
 fn panel_flag<'a>(e: &'a mut Editor, name: &str) -> Option<&'a mut bool> {
     let p = &mut e.panels;
@@ -121,6 +121,7 @@ fn panel_flag<'a>(e: &'a mut Editor, name: &str) -> Option<&'a mut bool> {
         "assets" => &mut p.assets,
         "log" => &mut p.log,
         "history" => &mut p.history,
+        "imports" => &mut p.imports,
         _ => return None,
     })
 }

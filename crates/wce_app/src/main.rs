@@ -405,6 +405,25 @@ fn handle_event(
         } else if (ty == SDL_EVENT_WINDOW_CLOSE_REQUESTED && e.window.windowID == SDL_GetWindowID(window)) || ty == SDL_EVENT_QUIT {
             // Unsaved changes: the editor asks first (it quits itself with the answer).
             return !editor.window_close_requested();
+        } else if !editor.file_dialog_open() {
+            // Files dragged from the system's file manager. SDL's strings live only as long as the event.
+            match ty {
+                SDL_EVENT_DROP_POSITION => editor.drop_over(e.drop.x, e.drop.y),
+                SDL_EVENT_DROP_FILE if !e.drop.data.is_null() => {
+                    editor.drop_file(std::ffi::CStr::from_ptr(e.drop.data).to_string_lossy().into_owned().into());
+                }
+
+                SDL_EVENT_DROP_COMPLETE => {
+                    // Where they were let go, when nothing told where they hovered.
+                    if e.drop.x > 0.0 || e.drop.y > 0.0 {
+                        editor.drop_over(e.drop.x, e.drop.y);
+                    }
+
+                    editor.drop_end();
+                }
+
+                _ => {}
+            }
         }
     }
 

@@ -79,6 +79,6 @@ fn containers_round_trip() {
     tga.extend_from_slice(&[1, 2, 3]);
     let parsed = TgaFile::parse(&tga).unwrap();
     assert_eq!((parsed.width(), parsed.write()), (5, tga.clone()));
-    tga[2] = 9;
+    tga[2] = 4;
     assert!(TgaFile::parse(&tga).is_err());
 }

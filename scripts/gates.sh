@@ -16,6 +16,7 @@
 #   WCE_THRONES  Thrones of Britannia's folder: its audio gates run too (skipped when not set)
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
 #   WCE_BOB_KIT  a scratch Assembly Kit BOB_Terrain ran in: the Heights & Normals and Tilemap gates compare with its outputs (skipped when not set)
+#   WCE_BOB_BUILDINGS  the working_data BOB made of assembly_kit's buildings (scripts/re/bob_oracle.py run --processor Building): the importer's are compared with it (skipped when not set)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib.sh"
@@ -87,6 +88,26 @@ run xml_roundtrip     ex wce_formats xml_roundtrip "$CACHE"
 run format_check      ex wce_formats format_check "$CACHE"
 run variation_check   ex wce_weather variation_check
 run rmv2_check        ex wce_formats rmv2_check "$CACHE"
+run cas2_check        ex wce_formats cas2_check "$BKIT/raw_data"
+
+# The importer's textures against those BOB left in the campaign kit.
+CKIT="$GAME/assembly_kit_campaign_tilemap"
+if [ -d "$CKIT/working_data/rigidmodels/campaign" ]; then
+    run texture_check ex wce_formats texture_check "$CKIT/raw_data/art/campaign" "$CKIT/working_data/rigidmodels/campaign"
+fi
+
+# The importer: textures of the campaign kit go where BOB put them, again and away; the kind of every .cs2 of the battle kit.
+if [ -d "$CKIT/working_data/rigidmodels/campaign" ]; then
+    run import_check ex wce_import import_check "$CKIT/raw_data/art/campaign/prop" --into "$CKIT/working_data/rigidmodels" --kinds "$BKIT/raw_data"
+fi
+# The importer's buildings against BOB's, made of the same kit's sources (docs/re/bob_assets.md).
+if [ -n "${WCE_BOB_BUILDINGS:-}" ]; then
+    run building_check ex wce_import building_check "$GAME/assembly_kit/raw_data/art/battle/land/models/architecture" --bob "$WCE_BOB_BUILDINGS"
+fi
+# The importer's unit parts and weapons against BOB's (working_data of `bob_oracle.py run --processor Cs2`).
+if [ -n "${WCE_BOB_PARTS:-}" ]; then
+    run part_check ex wce_import part_check "$GAME/assembly_kit/raw_data/VariantMeshes" --bob "$WCE_BOB_PARTS" --skeletons "$WCE_BOB_PARTS"
+fi
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
 run unit_formats      ex wce_assets unit_formats_check "$GAME"
 run audio_formats     ex wce_audio_format audio_formats_check "$GAME"   # every bank, WEM and event_data.dat written back byte for byte (docs/plans/audio.md)
@@ -216,6 +237,7 @@ if [ "$RENDER" = 1 ]; then
     run tile_entry_script env WCE_BIN="$WB" bash "$ROOT/scripts/tile_entry_run.sh" "$OUT/tile_entry_script"   # the tile tool opens tiles by entry, name, folder and tile.ted; assert_entry; the tile browser's rows
     run cinematic_tool_check env WCE_BIN="$WB" bash "$ROOT/scripts/cinematic_check.sh" "$OUT/cinematic_tool_check"   # the Cinematic tool scripted: movies opened, seeks, playback on the fixed clock, subtitles; two runs identical
     run cross_tool_check env WCE_BIN="$WB" bash "$ROOT/scripts/cross_tool_check.sh" "$OUT/cross_tool_check"   # wce.exe scripted: a tile lit by a weather file of the packs, then that file open at once and edited live, one edit in each, the unsaved-changes prompts, Save All writes only the two edited spans; two runs identical
+    run import_tool_check env WCE_BIN="$WB" bash "$ROOT/scripts/import_check.sh" "$OUT/import_tool_check"   # wce.exe scripted: a texture imported, imported again after a change, deleted
     run render_check  ex wce_render render_check   # scene, picking, terrain, overlays and capture through a headless D3D11 device
 fi
 

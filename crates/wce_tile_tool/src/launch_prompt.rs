@@ -327,6 +327,9 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
     };
     files.push((launch::BATTLE_XML.to_owned(), xml.as_bytes().to_vec()));
 
+    let agf = std::fs::read_to_string(plan.staging.join(&folder).join("tile.agf")).unwrap_or_default();
+    let buildings: Vec<String> = agf.lines().filter_map(|l| l.trim().strip_prefix("battle/buildings/")).map(str::to_owned).collect();
+
     // Loose files, with the mod packs their assets need; the pack when loose files would lose to one of them.
     let mut loose = plan.settings.delivery == LaunchDelivery::Loose;
     let mut mods = plan.mods.clone();
@@ -356,8 +359,8 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
         loose = false;
     }
 
-    // The launch pack takes every mod pack chosen in the editor: of the dependencies only the weather file can be an edit of the editor's
-    // (its loose folders), carried along.
+    // The launch pack takes every mod pack chosen in the editor: of the dependencies, the weather file and the imported buildings are in the
+    // editor's loose folders, carried along.
     if !loose
         && let Some(vfs) = plan.vfs.as_ref()
         && !plan.weather.environment.is_empty()
@@ -369,8 +372,6 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
     if loose && let Some(vfs) = plan.vfs.as_ref() {
         progress(Msg::Step(DEPS));
         wce_foundation::wce_prof!("launch.needs");
-        let agf = std::fs::read_to_string(plan.staging.join(&folder).join("tile.agf")).unwrap_or_default();
-        let buildings: Vec<String> = agf.lines().filter_map(|l| l.trim().strip_prefix("battle/buildings/")).map(str::to_owned).collect();
         let mut prefixes = vec!["terrain/textures/battle/default/".to_owned()];
         if !plan.weather.climate.is_empty() {
             let c = plan.weather.climate.to_lowercase();
@@ -411,8 +412,11 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
         }
     }
 
-    // The editor's own edits the tile uses (a weather file saved into the project's loose folder): carried along.
+    // The editor's own files the tile uses (a weather file saved into the project's loose folder, imported buildings): carried along.
     if let Some(vfs) = plan.vfs.as_ref() {
+        overlay.extend(launch::loose_buildings(vfs, &buildings));
+        overlay.sort();
+        overlay.dedup();
         for path in &overlay {
             if let Ok(bytes) = vfs.read(path) {
                 files.push((path.clone(), bytes));

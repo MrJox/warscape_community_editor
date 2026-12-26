@@ -885,6 +885,14 @@ impl Tile {
         self.tech.dirty = true;
     }
 
+    /// Forgets what was read of the buildings whose files changed.
+    pub(crate) fn forget_tech(&mut self, changed: &dyn Fn(&str) -> bool) {
+        self.tech.models.retain(|k, _| !changed(k));
+        self.tech.metas.clear();
+        self.tech.built.clear();
+        self.tech.dirty = true;
+    }
+
     /// An element moved or was edited: a building's own overlay is made again; anything else (a group, a layer: what is in it moved too)
     /// makes every building's again.
     pub(crate) fn tech_element_changed(&mut self, elem: usize) {

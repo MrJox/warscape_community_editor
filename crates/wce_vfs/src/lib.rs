@@ -27,6 +27,7 @@ pub mod files;
 pub mod generated;
 pub mod mod_pack;
 pub mod steam_detect;
+pub mod uses;
 
 /// Errors of the file system.
 #[derive(Debug, thiserror::Error)]

@@ -8,6 +8,7 @@ use std::any::Any;
 
 use wce_editor_core::command_registry::CommandRegistry;
 use wce_editor_core::document::Document;
+use wce_foundation::math::Float3;
 use wce_foundation::settings::Settings;
 use wce_scene::render_scene::{EntityId, SourceRef};
 
@@ -67,6 +68,44 @@ pub struct ViewportEvent {
     pub button: i32,
 }
 
+/// Something imported (`crate::imports`), as a tool is asked about it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportedAsset {
+    pub name: String,
+
+    /// A building's key: its folder in `rigidmodels/buildings/`. None: it is something else.
+    pub building: Option<String>,
+
+    /// The path in the game of a model for units: a part, a weapon, a prop.
+    pub model: Option<String>,
+
+    /// If that one moves with bones, or hangs from one whole; None: it was not looked at.
+    pub skinned: Option<bool>,
+}
+
+/// Where a tool is to use something imported.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UseAt {
+    /// Where a ray of the camera (origin, direction) meets the scene.
+    Ray(Float3, Float3),
+
+    /// One of [`Tool::import_places`], or a [`DropPlace`]'s, by its id.
+    Place(String),
+
+    /// Where the user clicks next.
+    Click,
+}
+
+/// What a point of the view is to files dropped there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DropPlace {
+    /// Its id, for [`UseAt::Place`]; None: nothing there takes one.
+    pub id: Option<String>,
+
+    /// The game's folder of the models that belong there; empty when nothing tells.
+    pub folder: String,
+}
+
 /// The standard layout every tool starts from: inspector right, assets / log / history below, the viewport in the middle; a tool's main
 /// panel, when it has one named like the tool, tabs with the inspector.
 pub fn default_layout(dockspace: gui::ImGuiID, title: &str) {
@@ -79,6 +118,32 @@ pub fn default_layout(dockspace: gui::ImGuiID, title: &str) {
     gui::dock_builder_dock_window("Log", bottom);
     gui::dock_builder_dock_window("History", bottom);
     gui::dock_builder_dock_window(title, right);
+}
+
+/// Something of the project a tool compiles into a mod pack ([`Tool::pack_items`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackItem {
+    /// It in the settings and for the tool: a path in the projects folder, the same on every machine.
+    pub id: String,
+    pub name: String,
+
+    /// Its tooltip.
+    pub about: String,
+}
+
+/// Puts an item into the pack given (made if missing; what other items put there stays), telling what it is doing.
+/// The work of [`Tool::project_uses`].
+pub type ProjectUses = Box<dyn FnOnce() -> Vec<(String, String)> + Send>;
+
+pub type PackItemJob = Box<dyn FnOnce(&std::path::Path, &dyn Fn(String)) -> Result<PackedItem, String> + Send>;
+
+/// What an item was packed with.
+pub struct PackedItem {
+    /// The game files it places, by their paths: they are followed as those are that its files name.
+    pub uses: Vec<String>,
+
+    /// For [`Tool::pack_item_done`].
+    pub kept: Box<dyn std::any::Any + Send>,
 }
 
 pub trait Tool: Any {
@@ -208,6 +273,50 @@ pub trait Tool: Any {
     fn share_menu(&mut self, editor: &mut Editor) -> bool {
         let _ = editor;
         false
+    }
+
+    /// What the tool has in the projects folder that goes into a mod pack only once it is compiled (File > Export > Project to mod pack);
+    /// the files of the project's loose folder are taken as they are, by the editor.
+    fn pack_items(&mut self, editor: &mut Editor) -> Vec<PackItem> {
+        let _ = editor;
+        vec![]
+    }
+
+    /// Work for a thread that finds the game files that the tool's things in the projects folder use: each path with the thing's name.
+    fn project_uses(&mut self, editor: &mut Editor) -> Option<ProjectUses> {
+        let _ = editor;
+        None
+    }
+
+    /// Widgets for what the tool has to be told to pack an item, on what is left of its line. Returns why it can't be packed yet.
+    fn draw_pack_item(&mut self, editor: &mut Editor, id: &str) -> Option<String> {
+        let _ = (editor, id);
+        None
+    }
+
+    /// Tells the tool what it would ask for an item (a script's answer to [`Tool::draw_pack_item`]).
+    ///
+    /// # Errors
+    ///
+    /// The tool asks nothing, or takes no such answer.
+    fn answer_pack_item(&mut self, editor: &mut Editor, id: &str, answer: &str) -> Result<(), String> {
+        let _ = (editor, id);
+        Err(format!("nothing takes '{answer}'"))
+    }
+
+    /// The work that puts an item into a pack, made here and run on a thread.
+    ///
+    /// # Errors
+    ///
+    /// The item can't be packed.
+    fn pack_item_job(&mut self, editor: &mut Editor, id: &str) -> Result<PackItemJob, String> {
+        let _ = editor;
+        Err(format!("{id} can't be packed"))
+    }
+
+    /// Takes back what a job of [`Tool::pack_item_job`] read and the next one needs too.
+    fn pack_item_done(&mut self, editor: &mut Editor, kept: Box<dyn std::any::Any + Send>) {
+        let _ = (editor, kept);
     }
 
     /// Items of File > Export: what the tool writes for the game or for TEd (a kit, a mod pack, an exported tile...), each asking for its
@@ -366,6 +475,52 @@ pub trait Tool: Any {
     /// files are mounted every tool is activated again.
     fn game_changed(&mut self, editor: &mut Editor) {
         let _ = editor;
+    }
+
+    /// Files of the loose folders were written or deleted (normalized game paths: an import, a save): drop what was read of them. Told to
+    /// every tool, the active one or not.
+    fn game_files_changed(&mut self, editor: &mut Editor, paths: &[String]) {
+        let _ = (editor, paths);
+    }
+
+    /// What the tool does with something imported, as a button says it ("Place"); None when it has no use for it now.
+    fn import_use(&self, editor: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
+        let _ = (editor, asset);
+        None
+    }
+
+    /// The places the user has to choose from first, when there are several (a unit's slots): each one's id and name, the likeliest first.
+    fn import_places(&mut self, editor: &mut Editor, asset: &ImportedAsset) -> Vec<(String, String)> {
+        let _ = (editor, asset);
+        vec![]
+    }
+
+    /// Uses it, and says what was done.
+    ///
+    /// # Errors
+    ///
+    /// Why it can't.
+    fn use_import(&mut self, editor: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        let _ = (editor, asset, at);
+        Err(format!("{} has no use for it", self.title()))
+    }
+
+    /// What the tool does with a file dropped on it, said while files hover over its view; None: it is only imported.
+    fn drop_hint(&self, editor: &Editor) -> Option<&'static str> {
+        let _ = editor;
+        None
+    }
+
+    /// What is under a ray of the camera for files about to be imported from there, when the tool can tell before it knows what they are.
+    fn drop_place(&mut self, editor: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
+        let _ = (editor, ray);
+        None
+    }
+
+    /// Takes a dropped file that no import knows (a sound). None: it is not the tool's.
+    fn take_dropped(&mut self, editor: &mut Editor, path: &std::path::Path) -> Option<Result<String, String>> {
+        let _ = (editor, path);
+        None
     }
 
     /// The tool became the active one (open a default document, set the camera, ...).

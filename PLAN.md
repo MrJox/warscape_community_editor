@@ -107,6 +107,8 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
 - **Map context: lakes at altitude** (2026-10-31, TDD's `rom_third_age_map`, the Long Lake around Esgaroth, 626 m): fixed in the editor
   (its `sea` tiles stay on the land's LF when it is above the sea, `Frame::on_sea_lf`); the lake's water there comes from its tiles
   (which ones not traced). Not checked in game: whether the game draws water on such a lake.
+- **New tile at density 32** (2026-12-26): the dialog offers it for small tiles too, and exporting one panics in
+  `wce_tile_io/src/attila/bob_tile.rs`. The kits have it on campaign tiles and on the largest battle tiles only.
 - **Fixes to port to rpfm_lib** (a pass later, user 2026-11-06; until then the editor works around them):
   - `rigidmodel`: a `Weighted` vertex's second weight. rpfm reads byte 3, unused and always 0; the shaders use `1 - w` of byte 2. Reads only:
     the bytes round-trip. Worked around by `wce_render::anim_pose::vertex_weights`.
@@ -115,7 +117,8 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
     `CollisionTriangle.padding` / `zero_4` `used` / `type`; `Destruct.uk_2` `hit_points_threshold`, `bounding_box` `extents`;
     `SoftCollisions.uk_1` `matrix_node_index`, `point_1` radius and height; `FileRef.uk_1` `matrix_node_index`; `EFLine.parent_index`
     `platform_id`; `action_vfx` / `action_vfx_attachments` `incendiary_points`, `action_vfx_triangles` / `bin_data_2` `influence_map`.
-    Also check `docking_points` / `docking_lines` (docs/plans/re_audit_followups.md).
+    Also check `docking_points` / `docking_lines` (docs/plans/re_audit_followups.md). `PipeType` refuses 12, 15, 16, 28, 29 and 31,
+    which buildings of the kit have: `wce_formats::building_logic` reads any.
   - `anim`: only the header is decoded; `wce_formats::anim` reads versions 4 and 5 whole, and the bones without a track take the skeleton's
     pose. Also `anim_meta`, the variant mesh parser and the fragments, if they should live there.
 - **After the final baseline, not before** (user 2026-11-07: accuracy to the game first, improvements on top of it once everything important renders properly):

@@ -181,6 +181,34 @@ pub fn read_pack_files(path: &Path, game: &str) -> Result<Vec<(String, Vec<u8>)>
     Ok(out)
 }
 
+/// The files of a pack whose path (normalized) `wanted` says, with their bytes; none when there is no pack.
+///
+/// # Errors
+///
+/// rpfm doesn't know the game, or the pack or a file in it can't be read.
+pub fn read_files(game: &GameProfile, pack_path: &Path, wanted: &dyn Fn(&str) -> bool) -> Result<Vec<(String, Vec<u8>)>, String> {
+    if !pack_path.is_file() {
+        return Ok(vec![]);
+    }
+
+    let games = SupportedGames::default();
+    let info = games.game(game.key).ok_or_else(|| format!("rpfm does not know {}", game.key))?;
+    let failed = |e: String| format!("{}: {e}", pack_path.display());
+    let mut pack = Pack::read_and_merge(std::slice::from_ref(&pack_path.to_path_buf()), info, true, false, false)
+        .map_err(|e| failed(e.to_string()))?;
+    let mut out = vec![];
+    for (path, file) in pack.files_mut().iter_mut().filter(|(p, _)| wanted(&crate::normalize(p))) {
+        match file.encode(&None, false, false, true) {
+            Ok(Some(bytes)) => out.push((path.clone(), bytes)),
+            Ok(None) => return Err(failed(format!("{path}: no bytes"))),
+            Err(e) => return Err(failed(format!("{path}: {e}"))),
+        }
+    }
+
+    out.sort();
+    Ok(out)
+}
+
 /// Saves the pack beside `pack_path` and puts it in its place once written whole: a pack in the game's data folder cut short (a crash, a
 /// full disk) would break the game's start, the old one is kept until then.
 fn save_replacing(pack: &mut Pack, pack_path: &Path, info: &rpfm_lib::games::GameInfo) -> Result<(), String> {

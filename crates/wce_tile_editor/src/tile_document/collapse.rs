@@ -206,6 +206,16 @@ impl Tile {
         self.collapses.generated.clear();
     }
 
+    /// Forgets what was read of files that changed.
+    pub(crate) fn forget_collapses(&mut self, paths: &[String]) {
+        for p in paths {
+            self.collapses.anims.remove(p);
+            self.collapses.metas.remove(p);
+            self.collapses.piece_meshes.remove(p);
+            self.collapses.emit_meshes.retain(|(file, _), _| file != p);
+        }
+    }
+
     /// The elements were renumbered: the generated pieces, and their collapses, follow their wall or road (those of one gone go).
     pub(crate) fn generated_shifted(&mut self, map: &super::shift::ElementMap) {
         let generated = std::mem::take(&mut self.collapses.generated);

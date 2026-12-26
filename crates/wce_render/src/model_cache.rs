@@ -380,6 +380,9 @@ struct TextureInner {
     read: SharedReader,
     cache: Mutex<HashMap<String, Arc<OnceLock<Option<SharedTexture>>>>>,
 
+    /// What is drawn for textures that weren't there, by the cache's keys: when the file comes, they become it.
+    stand_ins: Mutex<HashMap<String, Vec<SharedTexture>>>,
+
     /// When each was last asked for: one fetched every frame and not kept (a sky's, the ground's) is in use though only the cache holds it.
     touched: Mutex<HashMap<String, std::time::Instant>>,
     errors: Mutex<Vec<String>>,
@@ -449,6 +452,7 @@ impl TextureCache {
                 dev: SharedDevice(dev.clone()),
                 read,
                 cache: Mutex::new(HashMap::new()),
+                stand_ins: Mutex::new(HashMap::new()),
                 touched: Mutex::new(HashMap::new()),
                 errors: Mutex::new(vec![]),
                 logged: Mutex::new(HashSet::new()),
@@ -488,8 +492,22 @@ impl TextureCache {
         }
     }
 
+    /// What to draw for a texture that isn't there: a copy of `fallback` that becomes the texture when its file comes.
+    fn stand_in(&self, path: &str, srgb: bool, fallback: &SharedTexture) -> SharedTexture {
+        let copy = fallback.read().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        let copy = Arc::new(RwLock::new(copy));
+        lock(&self.inner.stand_ins).entry(Self::key(path, srgb)).or_default().push(copy.clone());
+
+        // The file came since it was looked for: nobody will say so again.
+        self.get_quiet(path, srgb).unwrap_or(copy)
+    }
+
+    fn key(path: &str, srgb: bool) -> String {
+        format!("{}|{}", wce_vfs::normalize(path), if srgb { "s" } else { "l" })
+    }
+
     fn get_or_load(&self, path: &str, srgb: bool, quiet: bool) -> Option<SharedTexture> {
-        let key = format!("{}|{}", wce_vfs::normalize(path), if srgb { "s" } else { "l" });
+        let key = Self::key(path, srgb);
         lock(&self.inner.touched).insert(key.clone(), std::time::Instant::now());
         let slot = lock(&self.inner.cache).entry(key).or_default().clone();
         slot.get_or_init(|| self.load(path, srgb, quiet)).clone()
@@ -562,6 +580,42 @@ impl TextureCache {
                 None
             }
         }
+    }
+
+    /// A texture's file changed or came: what draws with it, or with a stand-in for it, gets the new one in place. True when that can't be
+    /// done, or it can't be read any more: the models that need it have to be made again.
+    fn file_changed(&self, path: &str) -> bool {
+        let mut again = false;
+        for srgb in [true, false] {
+            let key = Self::key(path, srgb);
+            let mut cache = lock(&self.inner.cache);
+            let Some(slot) = cache.get(&key) else { continue };
+            let file = (self.inner.read)(path).ok().and_then(|bytes| load_dds(self.inner.dev.device(), &bytes, srgb).ok());
+            match (slot.get().cloned().flatten(), file) {
+                (Some(texture), Some(file)) => *texture.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = file,
+                (None, Some(file)) => {
+                    let stand_ins = lock(&self.inner.stand_ins).remove(&key).unwrap_or_default();
+                    for t in &stand_ins {
+                        *t.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = file.clone();
+                    }
+
+                    again |= stand_ins.is_empty();
+                    match stand_ins.into_iter().next() {
+                        Some(t) => _ = cache.insert(key, Arc::new(OnceLock::from(Some(t)))),
+                        None => _ = cache.remove(&key),
+                    }
+                }
+
+                // Still not there.
+                (None, None) => {}
+                (Some(_), None) => {
+                    cache.remove(&key);
+                    again = true;
+                }
+            }
+        }
+
+        again
     }
 
     pub fn set_streaming(&self, on: bool) {
@@ -674,6 +728,9 @@ struct ModelInner {
     done: Condvar,
     pending: AtomicUsize,
     revision: AtomicU64,
+
+    /// Changes whenever loaded models are dropped as their files changed.
+    dropped: AtomicU64,
     errors: Mutex<Vec<String>>,
     /// The caches using these models (`ModelCache::new` and every `sharing`); the queued loads are cancelled with the last one. The loads
     /// themselves hold the `Arc` too, so its count does not tell.
@@ -831,7 +888,7 @@ fn material_texture(
         .or_else(|| texture_candidates(model, &path).into_iter().find_map(|c| textures.get_quiet(&c, srgb)))
         .unwrap_or_else(|| {
             textures.report_missing(&path, &format!("{model}, {kind:?}"), textures.solid_name(&fallback));
-            fallback
+            textures.stand_in(&path, srgb, &fallback)
         })
 }
 
@@ -1556,6 +1613,7 @@ impl ModelCache {
                 done: Condvar::new(),
                 pending: AtomicUsize::new(0),
                 revision: AtomicU64::new(1),
+                dropped: AtomicU64::new(0),
                 errors: Mutex::new(vec![]),
                 owners: AtomicUsize::new(1),
                 bone_splits: Mutex::new(std::collections::VecDeque::new()),
@@ -1648,6 +1706,31 @@ impl ModelCache {
             !(e.state == State::Ready && unused && e.touched.is_none_or(|t| now.duration_since(t) > idle))
         });
         before - models.len()
+    }
+
+    /// Files changed (normalized paths): their models are loaded again when next asked for, and their textures are drawn as they are now.
+    pub fn files_changed(&self, paths: &[String]) {
+        let mut all = false;
+        for path in paths.iter().filter(|p| p.ends_with(".dds")) {
+            all |= self.inner.textures.file_changed(path);
+        }
+
+        let mut models = lock(&self.inner.models);
+        let before = models.len();
+        // One being loaded now is left: it is counted and waited for.
+        models.retain(|path, entry| {
+            let changed = all || paths.contains(&wce_vfs::normalize(path));
+            !changed || !matches!(entry.state, State::Ready | State::Failed)
+        });
+        if models.len() != before {
+            self.inner.dropped.fetch_add(1, Ordering::AcqRel);
+            self.inner.revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Changes whenever [`Self::files_changed`] dropped a model: what was built with the models has to ask for them again.
+    pub fn dropped(&self) -> u64 {
+        self.inner.dropped.load(Ordering::Acquire)
     }
 
     /// Re-ranks a queued load.

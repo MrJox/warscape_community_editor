@@ -342,6 +342,12 @@ pub fn progress_bar(fraction: f32, width: f32, overlay: &str) {
     call!(sys::igProgressBar(fraction.clamp(0.0, 1.0), v2(width, 0.0), c.as_ptr()))
 }
 
+/// A bar that keeps moving: work that can't say how far it is.
+pub fn busy_bar(width: f32, overlay: &str) {
+    let c = cs(overlay);
+    call!(sys::igProgressBar(-(time() as f32).max(0.001), v2(width, 0.0), c.as_ptr()))
+}
+
 /// A turning arc of `radius` (pixels) at the cursor, as an item: work going on that has no measure.
 pub fn spinner(radius: f32, thickness: f32, col: [f32; 4]) {
     let at = cursor_screen_pos();
@@ -1150,6 +1156,16 @@ pub fn is_popup_open(id: &str) -> bool {
     call!(sys::igIsPopupOpen_Str(c.as_ptr(), 0))
 }
 
+/// Whether a popup is open over the one being drawn (a dropdown in a dialog).
+pub fn is_popup_over_open() -> bool {
+    call!(sys::igIsPopupOpen_Str(std::ptr::null(), sys::ImGuiPopupFlags_AnyPopupId))
+}
+
+/// Whether any popup is open: a menu, a dropdown, a dialog.
+pub fn is_any_popup_open() -> bool {
+    call!(sys::igIsPopupOpen_Str(std::ptr::null(), sys::ImGuiPopupFlags_AnyPopup))
+}
+
 // ---- item state
 
 /// Hovered, also when the item is disabled (to explain why).
@@ -1413,6 +1429,8 @@ pub use sys::{
 };
 pub const CHILD_AUTO_RESIZE: i32 =
     sys::ImGuiChildFlags_AutoResizeX | sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;
+pub const SELECTABLE_LINE: i32 =
+    sys::ImGuiSelectableFlags_SpanAllColumns | sys::ImGuiSelectableFlags_AllowDoubleClick | sys::ImGuiSelectableFlags_AllowOverlap;
 pub const COL_CHILD_BG: i32 = sys::ImGuiCol_ChildBg;
 pub const CHILD_AUTO_RESIZE_Y: i32 = sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;
 pub const KEY_UP_ARROW: i32 = sys::ImGuiKey_UpArrow;
