@@ -85,7 +85,13 @@ fn a_building_gets_its_model_its_logic_and_its_rows() {
         "db/models_building_tables/wce_building_wce_hut",
     ];
     assert_eq!(names(&made), own);
-    assert!(made.textures.contains(&"rigidmodels/buildings/textures/wall_diffuse.dds".to_owned()), "{:?}", made.textures);
+    assert!(
+        made.textures
+            .iter()
+            .any(|t| t.game == "rigidmodels/buildings/textures/wall_diffuse.dds" && t.paths == ["C:\\art\\wall_diffuse.tga"]),
+        "{:?}",
+        made.textures
+    );
 
     let logic = Logic::parse(&made.files[1].1).expect("the logic file reads back");
     let level = &logic.pieces[0].levels[0];
@@ -106,7 +112,7 @@ fn a_building_gets_its_model_its_logic_and_its_rows() {
 #[test]
 fn where_a_building_is_kept_and_what_the_game_has_count() {
     let (made, problems) = make("global/walls", &scene(), true);
-    assert!(made.textures.iter().all(|t| t.starts_with("rigidmodels/buildings/textures/global/")), "{:?}", made.textures);
+    assert!(made.textures.iter().all(|t| t.game.starts_with("rigidmodels/buildings/textures/global/")), "{:?}", made.textures);
     assert!(!names(&made).iter().any(|n| n.starts_with("db/battlefield_buildings_tables/")), "the game's own row is kept");
     assert!(problems.iter().any(|p| p.level == Level::Note), "and that is said: {problems:?}");
 }

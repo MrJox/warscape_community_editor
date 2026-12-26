@@ -22,8 +22,8 @@ use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
 use wce_foundation::math::Float3;
 use wce_import::{
-    Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, delete, delete_leftovers, find, list, look, prepare,
-    reimport, undo,
+    Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, Wanted, delete, delete_leftovers, find, list, look,
+    prepare, reimport, undo,
 };
 use wce_scene::render_scene::DocumentId;
 
@@ -121,6 +121,15 @@ impl Found {
         self.refused.extend(batch.refused);
     }
 
+    /// Adds the textures that buildings need and only this machine has.
+    fn textures(&mut self, project: &Project, wanted: &[Wanted]) {
+        for (choices, batch) in wce_import::textures(project, wanted) {
+            let row = |a: Asset| Row::new(Origin::Files(a.sources.iter().map(|s| s.from.clone()).collect()), &choices, a);
+            self.rows.extend(batch.assets.into_iter().map(row));
+            self.refused.extend(batch.refused);
+        }
+    }
+
     /// Adds an asset looked at by its settings file.
     fn add(&mut self, batch: Batch, settings: &Path) {
         self.rows.extend(batch.assets.into_iter().map(|a| Row::new(Origin::Settings(settings.to_path_buf()), &Choices::default(), a)));
@@ -163,6 +172,9 @@ enum By {
     /// Game files to make of what came from a teammate.
     Rebuild,
 
+    /// The textures of buildings that were just imported, which are told of with them.
+    Textures(Box<Ended>),
+
     /// A command: it is said in the status bar and the log. The script line that waits for it.
     Command(Option<(String, Vec<String>)>),
 }
@@ -172,6 +184,18 @@ struct Order {
     find: Box<dyn FnOnce(&Project) -> Found + Send>,
     ask: Ask,
     by: By,
+}
+
+/// An import that ended, until it is told of.
+struct Ended {
+    done: Done,
+    by: By,
+
+    /// The document its building was placed in, and that one's version then; or why it was not.
+    placed: Option<Result<(DocumentId, u64), String>>,
+
+    /// When it began, by the editor's clock.
+    began: f64,
 }
 
 struct Job {
@@ -188,9 +212,13 @@ struct Job {
 struct Progress {
     /// How many are done, of how many, and which is next.
     at: Mutex<(usize, usize, String)>,
+
+    /// Game files of textures made since the editor last took them: what draws with them needn't wait for the others.
+    ready: Mutex<Vec<String>>,
     stop: AtomicBool,
 }
 
+#[derive(Default)]
 struct Done {
     /// Each with its outcome; None: it wasn't tried.
     rows: Vec<(Row, Option<Outcome>)>,
@@ -288,7 +316,16 @@ fn warnings<'a>(outcomes: impl ExactSizeIterator<Item = &'a Outcome>) -> Vec<Str
 }
 
 /// Finds what was asked for and imports it, unless the dialog has to open first.
-fn work(project: &Project, packs: wce_import::GamePacks<'_>, find: impl FnOnce(&Project) -> Found, ask: Ask, progress: &Progress) -> Done {
+///
+/// `along`: the textures that its buildings need are imported too, before it ends.
+fn work(
+    project: &Project,
+    packs: wce_import::GamePacks<'_>,
+    find: impl FnOnce(&Project) -> Found,
+    ask: Ask,
+    along: bool,
+    progress: &Progress,
+) -> Done {
     let mut found = find(project);
 
     // The textures first: a building says which of its own are nowhere.
@@ -299,9 +336,29 @@ fn work(project: &Project, packs: wce_import::GamePacks<'_>, find: impl FnOnce(&
     }
 
     let mut owners = Owners::of(project);
-    let all = found.rows.len();
+    let mut rows = import_all(project, packs, found.rows, &mut owners, progress);
+    let wanted: Vec<Wanted> = rows.iter().filter_map(|(_, o)| o.as_ref()).flat_map(|o| o.wanted.iter().cloned()).collect();
+    if along && !wanted.is_empty() {
+        let mut textures = Found::default();
+        textures.textures(project, &wanted);
+        found.refused.extend(textures.refused);
+        rows.extend(import_all(project, packs, textures.rows, &mut owners, progress));
+    }
+
+    Done { rows, refused: found.refused, asks: false }
+}
+
+/// Imports assets one after the other, until it is told to stop.
+fn import_all(
+    project: &Project,
+    packs: wce_import::GamePacks<'_>,
+    found: Vec<Row>,
+    owners: &mut Owners,
+    progress: &Progress,
+) -> Vec<(Row, Option<Outcome>)> {
+    let all = found.len();
     let mut rows = vec![];
-    for (i, mut row) in found.rows.into_iter().enumerate() {
+    for (i, mut row) in found.into_iter().enumerate() {
         if progress.stop.load(Ordering::Relaxed) {
             rows.push((row, None));
             continue;
@@ -310,15 +367,19 @@ fn work(project: &Project, packs: wce_import::GamePacks<'_>, find: impl FnOnce(&
         log::info(format!("importing {} of {all}: {}", i + 1, row.asset.name));
         *progress.at.lock().unwrap_or_else(PoisonError::into_inner) = (i, all, row.asset.name.clone());
         let known = row.asset.problems.len();
-        let outcome = prepare(project, &owners, row.asset.clone(), packs).publish(project, &mut owners);
+        let outcome = prepare(project, owners, row.asset.clone(), packs).publish(project, owners);
         if !outcome.imported() {
             row.tried = outcome.problems.get(known..).unwrap_or_default().to_vec();
+        }
+
+        if row.asset.kind == Some(Kind::Texture) {
+            progress.ready.lock().unwrap_or_else(PoisonError::into_inner).extend(outcome.written.iter().cloned());
         }
 
         rows.push((row, Some(outcome)));
     }
 
-    Done { rows, refused: found.refused, asks: false }
+    rows
 }
 
 /// What the tools and the notices know of something imported.
@@ -328,6 +389,58 @@ fn imported_asset(settings: &Path, kind: Kind, target: &str) -> ImportedAsset {
     let folder = format!("{}/", wce_import::building::FOLDER);
     let building = if kind == Kind::Building { target.strip_prefix(&folder).map(str::to_owned) } else { None };
     ImportedAsset { name, building }
+}
+
+/// The building of an import with one, when it was imported.
+fn one_building(done: &Done) -> Option<ImportedAsset> {
+    let mut buildings = done.rows.iter().filter(|(r, _)| r.asset.kind == Some(Kind::Building));
+    let ((row, outcome), None) = (buildings.next()?, buildings.next()) else { return None };
+    let imported = outcome.as_ref().is_some_and(Outcome::imported);
+    imported.then(|| imported_asset(&row.asset.settings_path(), Kind::Building, &row.asset.target))
+}
+
+/// The textures of new buildings that the game has others of by the same names, and what to say of them.
+fn theirs<'a>(outcomes: impl Iterator<Item = &'a Outcome>) -> Option<(Vec<Wanted>, String)> {
+    let mut found: Vec<Wanted> = vec![];
+    for w in outcomes.flat_map(|o| &o.theirs) {
+        if !found.iter().any(|f| f.game == w.game) {
+            found.push(w.clone());
+        }
+    }
+
+    let names: Vec<&str> = found.iter().map(|w| w.game.rsplit('/').next().unwrap_or_default()).collect();
+    let note = format!("The game has textures of these names, and its own are used, not your files: {}", names.join(", "));
+    (!found.is_empty()).then_some((found, note))
+}
+
+/// The textures imported for buildings, and a line for each that was not.
+fn textures_said(done: Done) -> (Vec<(ImportedAsset, PathBuf, Outcome)>, Vec<(Level, String)>) {
+    let (mut ended, mut said, mut stopped) = (vec![], vec![], 0);
+    said.extend(
+        warnings(done.outcomes().filter(|o| o.imported()).collect::<Vec<_>>().into_iter()).into_iter().map(|w| (Level::Warning, w)),
+    );
+    for (row, outcome) in done.rows {
+        match outcome {
+            Some(o) if o.imported() => {
+                let settings = row.asset.settings_path();
+                ended.push((imported_asset(&settings, Kind::Texture, &row.asset.target), settings, o));
+            }
+
+            Some(_) => {
+                let why = row.problems().find(|p| p.blocks()).map_or("", |p| &p.text);
+                said.push((Level::Warning, format!("{} was not imported: {why}", row.asset.name)));
+            }
+
+            None => stopped += 1,
+        }
+    }
+
+    if stopped > 0 {
+        said.push((Level::Warning, format!("{} not imported: stopped", plural(stopped, "texture"))));
+    }
+
+    said.extend(done.refused.iter().map(|r| (Level::Warning, format!("{}: {}", r.path.display(), r.why))));
+    (ended, said)
 }
 
 impl Editor {
@@ -361,17 +474,20 @@ impl Editor {
         let vfs = self.vfs().cloned();
         let progress = Arc::new(Progress::default());
         let Order { find, ask, by } = order;
+        let along = matches!(by, By::Command(_));
+        let began = if let By::Textures(e) = &by { e.began } else { self.clock.time() };
+        let own = self.loose_dir();
         let worker = std::thread::spawn({
             let progress = progress.clone();
             move || {
                 let packs = |path: &str| {
                     let vfs = vfs.as_ref()?;
-                    vfs.owners(path).iter().map(|&i| &vfs.packs()[i]).find(|p| !p.loose).map(|p| p.name.clone())
+                    vfs.owners(path).iter().map(|&i| &vfs.packs()[i]).find(|p| !p.loose || p.path != own).map(|p| p.name.clone())
                 };
-                work(&project, &packs, find, ask, &progress)
+                work(&project, &packs, find, ask, along, &progress)
             }
         });
-        self.imports.job = Some(Job { worker, progress, by, began: self.clock.time() });
+        self.imports.job = Some(Job { worker, progress, by, began });
     }
 
     /// Imports files and folders for the user; `at`: where they were dropped on the 3D view.
@@ -393,6 +509,16 @@ impl Editor {
             found
         };
         self.order_import(Order { find: Box::new(find), ask, by });
+    }
+
+    /// Imports the user's textures in the place of the game's.
+    fn import_mine(&mut self, wanted: Vec<Wanted>) {
+        let find = move |project: &Project| {
+            let mut found = Found::default();
+            found.textures(project, &wanted);
+            found
+        };
+        self.order_import(Order { find: Box::new(find), ask: Ask::IfNeeded, by: By::User });
     }
 
     /// Imports lines of the dialog.
@@ -425,7 +551,7 @@ impl Editor {
             }
 
             return match self.finish_import() {
-                Some((done, _)) => {
+                Some((done, ..)) => {
                     let (ok, said) = summary(&done);
                     if ok { CommandResult::success(said) } else { CommandResult::fail(said) }
                 }
@@ -444,31 +570,53 @@ impl Editor {
     }
 
     /// Takes a finished import's outcome: the editor reads the new files from then on. None: its thread died.
-    fn finish_import(&mut self) -> Option<(Done, By)> {
+    fn finish_import(&mut self) -> Option<(Done, By, f64)> {
+        self.take_ready_textures();
         let job = self.imports.job.take()?;
-        let done = job.worker.join().ok()?;
-        self.loose_changed_all(&touched(done.outcomes()));
+        let done = match job.worker.join() {
+            Ok(done) => done,
+
+            // The buildings are there all the same.
+            Err(_) if matches!(job.by, By::Textures(_)) => {
+                log::error("importing the textures stopped: please report this");
+                Done::default()
+            }
+
+            Err(_) => return None,
+        };
+
+        // The editor has the textures already.
+        let told = |o: &&Outcome| o.kind == Some(Kind::Texture) && o.deleted.is_empty();
+        self.loose_changed_all(&touched(done.outcomes().filter(|o| !told(o))));
         self.imports.watch.changed();
         log_outcomes(&done);
 
-        Some((done, job.by))
+        Some((done, job.by, job.began))
+    }
+
+    /// The textures an import has made so far are drawn from now on.
+    fn take_ready_textures(&mut self) {
+        let Some(job) = &self.imports.job else { return };
+        let ready = std::mem::take(&mut *job.progress.ready.lock().unwrap_or_else(PoisonError::into_inner));
+        self.loose_changed_all(&ready);
     }
 
     /// Per frame: an import no script waits for, what was dropped, and the files that changed.
     pub(crate) fn poll_import(&mut self) {
+        self.take_ready_textures();
         self.tell_changed_files();
         let script_waits = |j: &Job| matches!(j.by, By::Command(Some(_))) && self.running_script();
         if self.imports.job.as_ref().is_some_and(|j| j.worker.is_finished() && !script_waits(j)) {
             match self.finish_import() {
-                Some((done, By::Command(_))) => {
+                Some((done, By::Command(_), _)) => {
                     let (ok, said) = summary(&done);
                     self.status(&said, !ok);
                 }
 
-                Some((done, by)) => {
+                Some((done, by, began)) => {
                     // Before a building is placed.
                     self.tell_changed_files();
-                    self.import_done(done, by);
+                    self.import_done(done, by, began);
                 }
 
                 None => self.notify(Notice::error("The import stopped: please report this.")),
@@ -486,17 +634,47 @@ impl Editor {
         self.poll_delete();
     }
 
-    /// Says how an import that a user asked for ended, and puts a dropped building where it was dropped.
-    fn import_done(&mut self, done: Done, by: By) {
-        let alone = matches!(by, By::Watch);
-        let rebuilt = matches!(by, By::Rebuild);
-        let at = if let By::Drop(at) = by { Some(at) } else { None };
+    /// An import that a user asked for ended: puts a dropped building where it was dropped, and goes on with the textures it needs. How it
+    /// ended is said when they are done.
+    fn import_done(&mut self, done: Done, by: By, began: f64) {
+        if let By::Textures(first) = by {
+            return self.tell_import(*first, Some(done));
+        }
+
         if done.asks {
+            let at = if let By::Drop(at) = by { Some(at) } else { None };
             let rows = done.rows.into_iter().map(|(r, _)| r).collect();
             return self.open_import_dialog(rows, done.refused, at);
         }
 
-        let buildings = done.rows.iter().filter(|(r, _)| r.asset.kind == Some(Kind::Building)).count();
+        // The one building that was dropped stands where it was dropped.
+        let mut placed = None;
+        if let (By::Drop(at), Some(asset)) = (&by, one_building(&done)) {
+            placed = Some(self.place_dropped(&asset, at));
+        }
+
+        // Not of what came from a teammate: it says where the textures are on another machine.
+        let wanted: Vec<Wanted> = done.outcomes().flat_map(|o| o.wanted.iter().cloned()).collect();
+        let first = Ended { done, by, placed, began };
+        if wanted.is_empty() || matches!(first.by, By::Rebuild) {
+            return self.tell_import(first, None);
+        }
+
+        let find = move |project: &Project| {
+            let mut found = Found::default();
+            found.textures(project, &wanted);
+            found
+        };
+        self.order_import(Order { find: Box::new(find), ask: Ask::Never, by: By::Textures(Box::new(first)) });
+    }
+
+    /// Says how an import ended, with the textures that were imported for its buildings.
+    fn tell_import(&mut self, first: Ended, textures: Option<Done>) {
+        let Ended { done, by, placed, .. } = first;
+        let one = one_building(&done);
+        let alone = matches!(by, By::Watch);
+        let rebuilt = matches!(by, By::Rebuild);
+        let at = if let By::Drop(at) = by { Some(at) } else { None };
         let mut ended: Vec<(ImportedAsset, PathBuf, Outcome)> = vec![];
         let (mut failed, mut stopped) = (vec![], 0);
         for (row, outcome) in done.rows {
@@ -512,16 +690,8 @@ impl Editor {
             }
         }
 
-        // The one building that was dropped stands where it was dropped.
-        let one = ended.iter().find(|(a, ..)| a.building.is_some()).map(|(a, ..)| a.clone()).filter(|_| buildings == 1);
-        let mut placed = None;
         let mut said = vec![];
-        if let (Some(at), Some(asset)) = (&at, &one) {
-            match self.place_dropped(asset, at) {
-                Ok(p) => placed = Some(p),
-                Err(why) => said.push((Level::Warning, format!("Not placed: {why}"))),
-            }
-        }
+        let placed = placed.and_then(|p| p.map_err(|why| said.push((Level::Warning, format!("Not placed: {why}")))).ok());
 
         if !ended.is_empty() || !done.refused.is_empty() || stopped > 0 {
             let mut text = match (&ended[..], placed.is_some()) {
@@ -542,7 +712,20 @@ impl Editor {
                 text = format!("{text}, {stopped} not: stopped");
             }
 
+            // What the textures are for says enough of them: a building's own trouble comes first.
             said.extend(warnings(ended.iter().map(|(_, _, o)| o)).into_iter().map(|w| (Level::Warning, w)));
+            let theirs = theirs(ended.iter().map(|(_, _, o)| o)).filter(|_| !alone && !rebuilt);
+            if let Some(textures) = textures {
+                let (more, trouble) = textures_said(textures);
+                if !more.is_empty() {
+                    text = format!("{text}, with {}", plural(more.len(), "texture"));
+                }
+
+                said.extend(trouble);
+                ended.extend(more);
+            }
+
+            said.extend(theirs.as_ref().map(|(_, note)| (Level::Note, note.clone())));
             said.extend(done.refused.iter().map(|r| {
                 let name = r.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 (Level::Error, format!("{name}: {}", r.why))
@@ -554,6 +737,10 @@ impl Editor {
                     && let Some(asset) = one
                 {
                     actions.push(Action::Use(asset));
+                }
+
+                if let Some((mine, _)) = theirs {
+                    actions.push(Action::Mine(mine));
                 }
 
                 actions.push(Action::Settings(ended.iter().map(|(_, s, _)| s.clone()).collect()));
@@ -838,7 +1025,7 @@ fn register_ui(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "import_notice",
-        "import_notice [undo | settings | use | reimport | remove | close]",
+        "import_notice [undo | settings | use | mine | reimport | remove | close]",
         "script: a button of the newest import notice; without one, what it says",
         |e, a| {
             let Some(n) = e.imports.notices.len().checked_sub(1) else { return CommandResult::fail("no notice") };

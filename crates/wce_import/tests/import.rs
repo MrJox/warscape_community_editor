@@ -6,8 +6,8 @@ use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::texture_convert::TextureRole;
 use wce_import::look::Side;
 use wce_import::{
-    Batch, Choices, Kind, Level, Outcome, Project, Purpose, delete, delete_leftovers, find, import, leftovers, look, rebuild, reimport,
-    state, undo,
+    Batch, Choices, Kind, Level, Outcome, Project, Purpose, Wanted, delete, delete_leftovers, find, import, leftovers, look, rebuild,
+    reimport, state, textures, undo,
 };
 
 struct Bench {
@@ -590,4 +590,33 @@ fn every_source_is_kept_where_the_team_shares_it() {
     assert_eq!(out.written, ["variantmeshes/x/axe_diffuse.dds"], "it goes where the kit's folder says");
     let ready = b.write("work/variantmeshes/y/axe.dds", &std::fs::read(b.loose("variantmeshes/x/axe_diffuse.dds")).unwrap());
     assert_eq!(b.ok(&ready).asset, "raw_data/art/ready/variantmeshes/y/axe.dds");
+}
+
+#[test]
+fn a_texture_a_building_needs_goes_where_it_looks() {
+    let b = Bench::new();
+    let gloss = b.write("work/New Wall_gloss.tga", &tga(8, 8, RED));
+    let level = b.write("work/New Wall_level.tga", &tga(8, 8, RED));
+    let plain = b.write("work/plaster.tga", &tga(8, 8, RED));
+    let want = |game: &str, role, files: &[&PathBuf]| Wanted {
+        game: format!("rigidmodels/buildings/textures/global/{game}.dds"),
+        role,
+        files: files.iter().map(|&f| f.clone()).collect(),
+    };
+    let all = [want("new_wall_gloss_map", None, &[&gloss, &level]), want("plaster", Some(TextureRole::Colour), &[&plain])];
+    let twice = [&all[..], &all[..]].concat();
+    let made: Vec<Outcome> = textures(&b.project, &twice).into_iter().flat_map(|(_, batch)| b.run(batch)).collect();
+    assert_eq!(made.len(), 2, "each once");
+    for (outcome, wanted) in made.iter().zip(&all) {
+        assert_eq!(outcome.written, [wanted.game.clone()], "{:?}", outcome.problems);
+    }
+
+    assert!(textures(&b.project, &all).is_empty(), "the project has them now");
+    undo(&b.project, &made).unwrap();
+    assert!(!b.loose("rigidmodels").exists());
+
+    // One imported for something else stays where it is.
+    b.import(&[&plain], &Choices { purpose: Some(Purpose::Unit), role: Some(TextureRole::Colour), ..Choices::default() });
+    let (_, batch) = textures(&b.project, &all[1..]).remove(0);
+    assert!(batch.assets[0].problems.iter().any(|p| p.blocks() && p.text.contains("imported already")), "{:?}", batch.assets[0].problems);
 }

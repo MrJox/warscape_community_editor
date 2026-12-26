@@ -23,6 +23,17 @@ A `.cs2`'s kind comes from its contents where they tell (pieces with destruction
 unclear or wrong they are imported at once. A notice at the bottom right says what became of them, with **Settings...**, **Undo** and,
 when the open tool can use the asset, **Place**. Undo puts the project's files back as they were, unless one was edited since.
 
+**A building's textures** come by themselves (`wce_import::wanted`): a CS2 has the path of each on the artist's machine. One that
+neither the project nor the game nor a mod has is imported from there, into the folder the model looks in; with no file at that path,
+the building is imported all the same and a warning names the texture and the path. The building is there (and placed) first; its
+textures follow in the background, and each is drawn as soon as it is made. The card at the bottom right shows how far it is, with
+**Cancel**; then one notice tells of all of it, and its Undo takes all of it back.
+
+Where the game has a texture of that name, it is used, and nothing is converted. When the file the CS2 names is on this machine too,
+the notice says so and offers **Use my textures**, which replaces the game's. A path to another computer (`\\server\...`) is never
+opened, as a CS2 may be a stranger's; a `.psd` or `.png` there is named, to be saved as TGA. The files of a gloss map or a mask are
+taken from one folder. The game files made of a teammate's import bring no textures from paths: those are of another machine.
+
 **The dialog** (`dialog.rs`) opens when something needs an answer or is wrong, for **Settings...**, and for every import when **Always
 show the import dialog** is on (Settings > General). Left: the assets, what needs an answer first; Ctrl and Shift select several, which
 are then changed together. Right: what is wrong with it, and its settings; the rare ones are under Advanced. **Import** takes those
@@ -77,7 +88,7 @@ the game files made.
 
 | Command | Does |
 |---|---|
-| `import <file or folder>... [choices]` | imports; a folder with everything in it |
+| `import <file or folder>... [choices]` | imports; a folder with everything in it; a building with the textures it needs |
 | `reimport <asset>...\|changed\|all [choices]` | imports again with the settings of the last time; `changed`: what `imports` doesn't call up to date or edited |
 | `delete_import <asset> [overwrite]` | deletes the game files, the project's copies of the sources and the settings file |
 | `imports` | lists what was imported and how it stands: up to date, source changed, game file missing or edited |
@@ -149,7 +160,7 @@ A hash is the length and FNV-1a of the contents. Keys an editor doesn't know are
 
 ## Buildings
 
-`import wall.cs2` with the textures in the same command (or a folder with all of it) is enough: the building can be placed, launched
+`import wall.cs2` is enough (its textures come from where it says they are, or import them with it): the building can be placed, launched
 in a battle and packed at once. Its key is the file's name. The objects of the scene are told by their names, those the 3ds Max scripts
 and the Blender add-on give them:
 
@@ -203,8 +214,8 @@ they are staged beside their places and renamed; when a rename fails, those befo
 the last, so an import cut off by a crash shows as edited or changed and can be run again. A game file that an import no longer makes is
 deleted, unless it was edited.
 
-The renderer reads the new files at once: what draws with a texture gets the new one in place, and an open tile shows an imported
-building's new model. A procedural wall built from an imported building keeps the old one until the tile is opened again.
+The renderer reads the new files at once: what draws with a texture, or lacked it, gets the new one in place, and an open tile shows an
+imported building's new model. A procedural wall built from an imported building keeps the old one until the tile is opened again.
 
 ## Checks
 

@@ -18,6 +18,7 @@ use crate::names;
 use crate::problem::Problem;
 use crate::rules::Values;
 use crate::settings::Purpose;
+use crate::wanted::Stored;
 
 /// The game's folder of the buildings.
 pub const FOLDER: &str = "rigidmodels/buildings";
@@ -176,8 +177,8 @@ pub struct Made {
     /// Paths of the game and what they hold.
     pub files: Vec<(String, Arc<[u8]>)>,
 
-    /// The textures its models name, paths of the game.
-    pub textures: Vec<String>,
+    /// The textures its models name.
+    pub textures: Vec<Stored>,
 }
 
 /// Makes a building's files. `key` is its name in the game, `folder` the kit's folder for it, `in_game` whether the game has a row for it.

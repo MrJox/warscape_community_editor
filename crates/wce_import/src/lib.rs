@@ -10,7 +10,9 @@
 //!
 //! [`reimport()`] and [`delete`] work from the settings file (`<asset>.wce_import`) an import leaves beside its source: it lists what was
 //! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked. [`rebuild`] makes the game files again from
-//! sources and settings that came from a teammate. [`undo`] takes back what was just imported. [`pack`] puts all that the project has for the game into a mod pack.
+//! sources and settings that came from a teammate. [`undo`] takes back what was just imported.
+//! [`textures()`] looks at what an imported building still needs, where its file says it is. [`pack`] puts all that the project has for the
+//! game into a mod pack.
 
 pub mod building;
 pub mod geometry;
@@ -30,6 +32,7 @@ pub mod scene;
 pub mod settings;
 pub mod texture;
 mod vertex_order;
+pub mod wanted;
 pub mod words;
 
 pub use building::BuildingSettings;
@@ -39,6 +42,7 @@ pub use look::{Asset, Batch, Choices, Refused, Source, look};
 pub use problem::{Answer, Level, Problem};
 pub use reimport::{State, delete, delete_leftovers, find, leftovers, list, rebuild, reimport, state};
 pub use settings::{ImportFile, Kind, Machine, Project, Purpose, TextureSettings};
+pub use wanted::{Wanted, textures};
 
 /// The pack of the game or of a mod that has a file, by the path the game reads it at (loose files don't count): importing over it
 /// replaces it.

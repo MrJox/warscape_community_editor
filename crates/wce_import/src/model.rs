@@ -17,6 +17,7 @@ use crate::geometry::{self, Bounds, Matrix, cross, dot, minus, unit};
 use crate::material::{Material, material};
 use crate::problem::Problem;
 use crate::vertex_order;
+use crate::wanted::Stored;
 
 /// Indices are 16 bits.
 const MOST_VERTICES: usize = 65_535;
@@ -275,12 +276,11 @@ impl<'a> Materials<'a> {
         Some(self.made.entry(index).or_insert_with(|| material(source, self.folder, problems)))
     }
 
-    /// The files of the textures used so far.
-    pub fn textures(&self) -> Vec<String> {
-        let decals = self.made.values().filter(|m| !m.decal.is_empty()).map(|m| format!("{}_diffuse.dds", m.decal));
-        let mut out: Vec<String> = self.made.values().flat_map(|m| &m.textures).map(|t| t.1.clone()).chain(decals).collect();
-        out.sort_unstable();
-        out.dedup();
+    /// The textures used so far, each once, by their names.
+    pub fn textures(&self) -> Vec<Stored> {
+        let mut out: Vec<Stored> = self.made.values().flat_map(|m| m.stored.iter().cloned()).collect();
+        out.sort_by(|a, b| a.game.cmp(&b.game));
+        out.dedup_by(|a, b| a.game == b.game);
         out
     }
 }

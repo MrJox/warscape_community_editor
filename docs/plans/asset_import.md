@@ -12,9 +12,10 @@ Imported assets panel and the watch on changed sources ([importing.md](../import
 with a real mouse from the file manager is still to be tried by a person. Phase 6 done: Project to mod pack, references followed in
 every pack export and in Share project, "Used by", and the game files of a team's imports made on arrival
 ([importing.md](../importing.md), "The project as a mod pack"). A pack with an imported building, its textures and a custom battle map
-played in the game, started with that pack only (besides the movie packs of the data folder, which always load). Next: phase 7, unit
-parts and weapons. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`, `import_check` and `building_check`
-(gates) and `scripts/import_check.sh`. Attila first.
+played in the game, started with that pack only (besides the movie packs of the data folder, which always load). Then added: a
+building's missing textures are imported from the paths its CS2 has, in the background ([importing.md](../importing.md), "In the
+editor"). Next: phase 7, unit parts and weapons. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`,
+`import_check` and `building_check` (gates) and `scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the

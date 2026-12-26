@@ -6,9 +6,11 @@
 use nalgebra::Vector4;
 use rpfm_lib::files::rigidmodel::materials::{MaterialType, TextureType};
 use wce_formats::cas2::{Cas2Material, Cas2Shader, Cas2Surface, Named};
+use wce_formats::texture_convert::TextureRole;
 
 use crate::names;
 use crate::problem::Problem;
+use crate::wanted::Stored;
 
 /// A texture of the shader: its slot in the model, and its name in the CS2.
 type Slot = (TextureType, &'static str);
@@ -69,6 +71,19 @@ pub struct Material {
 
     /// A projected decal's textures: their path without `_diffuse.dds` and the like.
     pub decal: String,
+
+    /// Where the CS2 says its textures are.
+    pub stored: Vec<Stored>,
+}
+
+/// What the shader reads a texture as.
+fn role(key: &str) -> TextureRole {
+    match key {
+        "t_normal" => TextureRole::Normal,
+        "t_specular_colour" => TextureRole::Specular,
+        "t_albedo" | "t_ambient_occlusion_uv2" | "t_dirtmap_uv2" | "t_decal_dirtmap" => TextureRole::Colour,
+        _ => TextureRole::Data,
+    }
 }
 
 /// A texture's name in the game, from its path on the artist's machine.
@@ -114,6 +129,10 @@ pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>
     let ours = matches!(source.surface, Cas2Surface::Shader(_));
     let file = |key: &str| surface.textures.iter().find(|(k, _)| k == key).and_then(|(_, path)| stem(path));
     let path = |stem: &str| names::join(folder, &format!("{stem}.dds"));
+    let from = |game: String, keys: &[&str]| {
+        let paths = keys.iter().filter_map(|key| surface.textures.iter().find(|(k, p)| k == key && stem(p).is_some()));
+        Stored { game, role: keys.first().map(|k| role(k)), paths: paths.map(|(_, p)| p.clone()).collect() }
+    };
     let mut out = Material { kind: shader.kind, ..Material::default() };
     let albedo = file("t_albedo");
     if albedo.is_none() && ours {
@@ -122,10 +141,25 @@ pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>
 
     if shader.kind == MaterialType::ProjectedDecalV3 {
         out.decal = albedo.map(|a| names::join(folder, a.strip_suffix("_diffuse").unwrap_or(&a))).unwrap_or_default();
+        if !out.decal.is_empty() {
+            out.stored.push(from(format!("{}_diffuse.dds", out.decal), &["t_albedo"]));
+
+            // The game finds the others by the first one's name.
+            let others = ["_normal", "_parallax"].map(|end| format!("{}{end}.dds", out.decal));
+            let normal = file("t_normal").map(|n| path(&n)).filter(|n| others.contains(n));
+            out.stored.extend(normal.map(|n| from(n, &["t_normal"])));
+        }
+
         return out;
     }
 
-    out.textures.extend(albedo.map(|a| (TextureType::Diffuse, path(&a))));
+    let mut put = |slot: TextureType, stem: Option<String>, keys: &[&str]| {
+        if let Some(game) = stem.map(|s| path(&s)) {
+            out.stored.push(from(game.clone(), keys));
+            out.textures.push((slot, game));
+        }
+    };
+    put(TextureType::Diffuse, albedo, &["t_albedo"]);
     if shader.kind != MaterialType::Unlit {
         let normal = file("t_normal");
         let gloss = file("t_smoothness");
@@ -135,16 +169,19 @@ pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>
             }
         }
 
-        out.textures.extend(normal.map(|n| (TextureType::Normal, path(&n))));
-        out.textures.extend(shader.extra.iter().filter_map(|&(slot, key)| Some((slot, path(&file(key)?)))));
-        out.textures.extend(file("t_specular_colour").map(|s| (TextureType::Specular, path(&s))));
-        if shader.mask {
-            out.textures.extend(file("t_mask1").map(|m| (TextureType::Mask, path(&format!("{}_mask", base(&m))))));
+        put(TextureType::Normal, normal, &["t_normal"]);
+        for &(slot, key) in shader.extra {
+            put(slot, file(key), &[key]);
         }
 
-        out.textures.extend(gloss.map(|g| (TextureType::GlossMap, path(&format!("{}_gloss_map", base(&g))))));
+        put(TextureType::Specular, file("t_specular_colour"), &["t_specular_colour"]);
+        if shader.mask {
+            put(TextureType::Mask, file("t_mask1").map(|m| format!("{}_mask", base(&m))), &["t_mask1", "t_mask2", "t_mask3"]);
+        }
+
+        put(TextureType::GlossMap, gloss.map(|g| format!("{}_gloss_map", base(&g))), &["t_smoothness", "t_reflectivity"]);
         if shader.decal {
-            out.textures.extend(file("t_decal_mask").map(|m| (TextureType::DecalMask, path(&m))));
+            put(TextureType::DecalMask, file("t_decal_mask"), &["t_decal_mask"]);
             let [x, y, z, w] = value(&surface.vec4s, "vec4_uv_rect").unwrap_or([0.0, 0.0, 1.0, 1.0]);
             out.vec4s.push((0, Vector4::new(x, y, z, w)));
         }

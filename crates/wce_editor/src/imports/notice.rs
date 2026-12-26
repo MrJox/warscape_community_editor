@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
-use wce_import::{Level, Outcome};
+use wce_import::{Level, Outcome, Wanted};
 use wce_scene::render_scene::DocumentId;
 
 use super::{Ask, By};
@@ -19,6 +19,9 @@ const LINES: usize = 3;
 
 /// The characters a line has; the whole of it is in its tooltip and the log.
 const LONGEST: usize = 170;
+
+/// Seconds a new card's buttons do nothing: it may come where another card's button was about to be clicked.
+const SETTLES: f64 = 0.7;
 
 /// The cards kept: the oldest goes first.
 const MOST: usize = 4;
@@ -38,6 +41,9 @@ pub(crate) enum Action {
     Settings(Vec<PathBuf>),
     Undo(Box<Taken>),
 
+    /// Imports these files in the place of the game's textures.
+    Mine(Vec<Wanted>),
+
     /// Deletes the game files of these assets, which are gone themselves.
     Remove(Vec<String>),
 
@@ -56,6 +62,7 @@ impl Action {
             Self::Reimport(_) => "reimport",
             Self::Settings(_) => "settings",
             Self::Undo(_) => "undo",
+            Self::Mine(_) => "mine",
             Self::Remove(_) => "remove",
             Self::Folder(_) => "folder",
             Self::Tool(_) => "tool",
@@ -70,13 +77,16 @@ pub(crate) struct Notice {
 
     /// Seconds it still shows; the mouse over it stops them.
     left: f64,
+
+    /// Seconds it has shown.
+    age: f64,
 }
 
 impl Notice {
     pub fn new(text: impl Into<String>, said: Vec<(Level, String)>, actions: Vec<Action>) -> Self {
         // Time to read it, and longer to decide.
         let left = 6.0 + 3.0 * said.len().min(LINES) as f64 + if actions.is_empty() { 0.0 } else { 6.0 };
-        Self { text: text.into(), said, actions, left }
+        Self { text: text.into(), said, actions, left, age: 0.0 }
     }
 
     pub fn error(text: &str) -> Self {
@@ -162,9 +172,18 @@ impl Editor {
             begin_card("##import_progress", corner);
             gui::spinner(gui::text_line_height() * 0.4, 2.0, crate::styled::accent());
             gui::same_line();
-            gui::text(&if all == 0 { "Looking at the files...".to_owned() } else { format!("Importing {name}") });
+            let textures = matches!(job.by, By::Textures(_));
+            gui::text(&match (all, textures) {
+                (0, false) => "Looking at the files...".to_owned(),
+                (0, true) => "Looking for its textures...".to_owned(),
+                (_, false) => format!("Importing {name}"),
+                (_, true) => format!("Importing the texture {name}"),
+            });
+            let width = gui::content_region_avail().x;
             if all > 1 {
-                gui::progress_bar(done as f32 / all as f32, gui::content_region_avail().x, &format!("{} of {all}", done + 1));
+                gui::progress_bar(done as f32 / all as f32, width, &format!("{} of {all}", done + 1));
+            } else {
+                gui::busy_bar(width, "");
             }
 
             let stopping = job.progress.stop.load(Ordering::Relaxed);
@@ -239,6 +258,10 @@ impl Editor {
                         (format!("{}  Settings...", icons::SETTINGS), "What it was imported with: change it and import it again.")
                     }
                     Action::Undo(_) => (format!("{}  Undo", icons::UNDO_2), "The project's files as they were before."),
+                    Action::Mine(_) => (
+                        format!("{}  Use my textures", icons::IMAGE),
+                        "Imports your files in the place of the game's textures, for everything that uses them.",
+                    ),
                     Action::Remove(_) => {
                         (format!("{}  Delete them", icons::TRASH_2), "Somebody deleted the import; the game still reads its files here.")
                     }
@@ -249,7 +272,7 @@ impl Editor {
                     gui::same_line();
                 }
 
-                if gui::button(&format!("{label}##notice{n}_{i}")) {
+                if gui::button(&format!("{label}##notice{n}_{i}")) && notice.age > SETTLES {
                     pressed = Some((n, i));
                 }
 
@@ -258,6 +281,7 @@ impl Editor {
                 }
             }
 
+            notice.age += dt;
             if !gui::is_window_hovered_with_children() {
                 notice.left -= dt;
             }
@@ -290,6 +314,7 @@ impl Editor {
             Action::Reimport(settings) => self.import_again(settings, Ask::IfNeeded, By::User),
             Action::Settings(settings) => self.import_again(settings, Ask::Always, By::User),
             Action::Undo(taken) => self.undo_import(&taken),
+            Action::Mine(wanted) => self.import_mine(wanted),
             Action::Remove(names) => self.remove_leftovers(&names),
             Action::Folder(file) => super::panel::show_file(&file),
             Action::Tool(id) => {

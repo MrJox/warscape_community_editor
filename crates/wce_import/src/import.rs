@@ -11,6 +11,7 @@ use crate::look::{Asset, Batch, Refused};
 use crate::problem::{Answer, Problem};
 use crate::publish::{all_or_none, output};
 use crate::settings::{Built, Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
+use crate::wanted::{self, Wanted};
 use crate::{GamePacks, building, hash, names, ready, texture};
 
 /// Which import made each of the project's game files.
@@ -48,6 +49,9 @@ pub struct Prepared {
     pub gone: Vec<String>,
     sources: Vec<(String, Arc<[u8]>)>,
 
+    /// Of a building: the textures it needs and nothing has, and those the game's are used for.
+    needs: wanted::Found,
+
     /// Files a rebuild made that aren't written, as those there were edited.
     left: Vec<(String, Arc<[u8]>)>,
 }
@@ -74,6 +78,12 @@ pub struct Outcome {
     pub deleted: Vec<String>,
     pub problems: Vec<Problem>,
 
+    /// Textures it needs that neither the project nor the game has, but this machine: to be imported with [`crate::textures()`].
+    pub wanted: Vec<Wanted>,
+
+    /// Textures on this machine that the game has others of, by their names: its own are used.
+    pub theirs: Vec<Wanted>,
+
     /// For [`undo`]: the files it changed, and what this machine remembered of the asset before.
     pub(crate) changes: Vec<Change>,
     pub(crate) originals: Option<BTreeMap<String, Original>>,
@@ -88,8 +98,14 @@ impl Outcome {
 
 type Files = Vec<(String, Arc<[u8]>)>;
 
-/// A building's files, and what they need that isn't there.
-fn building(project: &Project, asset: &Asset, bytes: &[u8], packs: GamePacks<'_>) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+/// A building's files, and the textures they need.
+fn building(
+    project: &Project,
+    asset: &Asset,
+    bytes: &[u8],
+    packs: GamePacks<'_>,
+    needs: &mut wanted::Found,
+) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
     let scene = Cas2File::parse(bytes).map_err(|e| vec![Problem::error(format!("it is damaged or cut short ({e}). Export it again."))])?;
     let settings = asset.building.clone().unwrap_or_default();
     let mut problems = settings.check();
@@ -97,20 +113,22 @@ fn building(project: &Project, asset: &Asset, bytes: &[u8], packs: GamePacks<'_>
     let folder = names::below(&asset.folder.join(&asset.name), "architecture").map(|f| names::folder(&f)).filter(|f| !f.is_empty());
     let in_game = packs(&format!("{}/{key}/{key}_tech.cs2.parsed", building::FOLDER)).is_some();
     let made = building::make(&key, folder.as_deref(), &scene, &settings, in_game, &mut problems);
-    let there = |t: &String| packs(t).is_some() || loose_path(project, t).is_ok_and(|p| p.is_file());
-    let missing: Vec<&str> = made.textures.iter().filter(|t| !there(t) && !wce_vfs::uses::stand_in(t)).map(|t| names::split(t).0).collect();
-    if !missing.is_empty() {
-        problems.push(Problem::warning(format!(
-            "neither the project nor the game has its texture(s) yet, import them too: {}",
-            missing.join(", ")
-        )));
-    }
+    let loose = |t: &str| loose_path(project, t).is_ok_and(|p| p.is_file());
+    *needs = wanted::find(&made.textures, &loose, &|t| packs(t).is_some());
+    problems.extend(needs.problem.take());
 
     if problems.iter().any(Problem::blocks) { Err(problems) } else { Ok((made.files, problems)) }
 }
 
 /// The game files of an asset from its sources' bytes.
-fn convert(project: &Project, asset: &Asset, sources: &Files, packs: GamePacks<'_>, problems: &mut Vec<Problem>) -> Files {
+fn convert(
+    project: &Project,
+    asset: &Asset,
+    sources: &Files,
+    packs: GamePacks<'_>,
+    needs: &mut wanted::Found,
+    problems: &mut Vec<Problem>,
+) -> Files {
     let below = |files: Files| -> Files { files.into_iter().map(|(n, b)| (names::join(&asset.target, &n), b)).collect() };
     let found = match (asset.kind, &asset.texture) {
         (Some(Kind::Texture), Some(settings)) => {
@@ -133,7 +151,7 @@ fn convert(project: &Project, asset: &Asset, sources: &Files, packs: GamePacks<'
             if found.iter().any(Problem::blocks) { Err(found) } else { Ok((below(vec![file]), found)) }
         }
 
-        (Some(Kind::Building), _) => building(project, asset, &sources[0].1, packs),
+        (Some(Kind::Building), _) => building(project, asset, &sources[0].1, packs, needs),
         (Some(kind), _) => Err(vec![Problem::error(format!("{} can't be converted yet", kind.plural()))]),
         (None, _) => Err(vec![]),
     };
@@ -144,7 +162,8 @@ fn convert(project: &Project, asset: &Asset, sources: &Files, packs: GamePacks<'
 
 /// Converts and checks an asset. Nothing is written; what keeps it from being is among its problems.
 pub fn prepare(project: &Project, owners: &Owners, mut asset: Asset, packs: GamePacks<'_>) -> Prepared {
-    let mut out = Prepared { outputs: vec![], gone: vec![], sources: vec![], left: vec![], asset: asset.clone() };
+    let mut out =
+        Prepared { outputs: vec![], gone: vec![], sources: vec![], needs: Default::default(), left: vec![], asset: asset.clone() };
     if asset.blocked() {
         return out;
     }
@@ -162,13 +181,15 @@ pub fn prepare(project: &Project, owners: &Owners, mut asset: Asset, packs: Game
 
     if !asset.blocked() {
         let mut problems = vec![];
+        let mut needs = wanted::Found::default();
 
         // Whatever a file holds, it can't take the editor down.
-        match catch_unwind(AssertUnwindSafe(|| convert(project, &asset, &out.sources, packs, &mut problems))) {
+        match catch_unwind(AssertUnwindSafe(|| convert(project, &asset, &out.sources, packs, &mut needs, &mut problems))) {
             Ok(files) => out.outputs = files,
             Err(_) => problems.push(Problem::error("the importer failed on it: please report this, with the file")),
         }
 
+        out.needs = needs;
         asset.problems.extend(problems);
     }
 
@@ -338,6 +359,8 @@ impl Prepared {
         owners.set(&name, &file.outputs);
         outcome.written = self.outputs.iter().map(|(n, _)| n.clone()).collect();
         outcome.deleted.clone_from(&self.gone);
+        outcome.wanted = self.needs.wanted;
+        outcome.theirs = self.needs.theirs;
         let made = self.outputs.iter().chain(&self.left).map(|(n, b)| (n.clone(), hash(b))).collect();
         let remembered = project.remember(|m| {
             outcome.built = m.built.insert(name.clone(), Built { recipe: file.recipe(), files: made });

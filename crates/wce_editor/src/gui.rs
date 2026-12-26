@@ -342,6 +342,12 @@ pub fn progress_bar(fraction: f32, width: f32, overlay: &str) {
     call!(sys::igProgressBar(fraction.clamp(0.0, 1.0), v2(width, 0.0), c.as_ptr()))
 }
 
+/// A bar that keeps moving: work that can't say how far it is.
+pub fn busy_bar(width: f32, overlay: &str) {
+    let c = cs(overlay);
+    call!(sys::igProgressBar(-(time() as f32).max(0.001), v2(width, 0.0), c.as_ptr()))
+}
+
 /// A turning arc of `radius` (pixels) at the cursor, as an item: work going on that has no measure.
 pub fn spinner(radius: f32, thickness: f32, col: [f32; 4]) {
     let at = cursor_screen_pos();
