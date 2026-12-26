@@ -260,13 +260,13 @@ impl TileTool {
                             },
                         );
                     }
-                    KnobKind::Biome => {
-                        let biomes = params.weights(k.key, &[]);
+                    KnobKind::Choice => {
+                        let names = params.weights(k.key, &[]);
                         let chosen = set.as_ref().and_then(|v| v.as_str().map(str::to_owned));
                         let row = styled::row(k.label, k.help);
                         gui::set_next_item_width(row.width);
                         let shown = chosen.clone().unwrap_or_else(|| {
-                            format!("From seed ({})", biomes.iter().map(|(b, _)| b.as_str()).collect::<Vec<_>>().join(", "))
+                            format!("From seed ({})", names.iter().map(|(b, _)| b.as_str()).collect::<Vec<_>>().join(", "))
                         });
                         if gui::begin_combo(&format!("##{id}"), &shown) {
                             if gui::selectable("From seed", chosen.is_none(), 0) && chosen.is_some() {
@@ -274,7 +274,7 @@ impl TileTool {
                                 changed = true;
                             }
 
-                            for (b, _) in &biomes {
+                            for (b, _) in &names {
                                 if gui::selectable(b, chosen.as_deref() == Some(b.as_str()), 0) {
                                     draft.set(sc.id(), k.key, Some(toml::Value::String(b.clone())));
                                     changed = true;

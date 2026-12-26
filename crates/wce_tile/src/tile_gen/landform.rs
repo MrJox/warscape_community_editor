@@ -78,7 +78,7 @@ impl Stage for Landform {
         // How much of the landform stands at a place: 0 at the edges and on the water, 1 inside the band, its width bent by a noise.
         let water = cx.claims.distance_to(&[Claim::Water]);
         let weight_at = |px: f64, pz: f64| -> f64 {
-            let d = px.min(pz).min(g.extent.0 - px).min(g.extent.1 - pz);
+            let d = cx.claims.edge_distance(px, pz, g.extent);
             if d <= 0.0 {
                 return 0.0;
             }

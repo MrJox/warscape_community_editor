@@ -35,3 +35,6 @@ the chosen one's width), made of the kit's road decals when its `global_dirt_roa
 (`road_dirt::game_has_decals`: Thrones of Britannia's kit has no prefabs, its packs have every decal). A piece marks its road with
 `WceRoadGuide` lines (`guide_role` centre, edge, verge or port), shown on the Prefab tool's stage only and dropped by every save for
 TEd; a part's own `road_anchor` (surface, edge, verge, fixed) overrides where it stands.
+
+The tile generator lays roads too, routed from a road tile's links over the ground it makes ([tile_generator.md](tile_generator.md),
+its `roads` stage).

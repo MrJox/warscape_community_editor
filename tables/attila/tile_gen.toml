@@ -8,7 +8,7 @@
 # `relief`: how far a generated variation's heights span, from and to, in the game's units (an entry's `scale`; the editor shows half
 # of them as metres). The vanilla plains span about 10, `middle_men_port_a` about 134; these stay under 134.
 #
-# Stages (more come with the later phases):
+# Stages, in the order a profile lists them (more come with the later phases):
 # - `landform`: the ground as one landscape: warped noise with a ridged share, faded into the tile's own ground over a noise-bent
 #   edge band and by its water, scaled to a span drawn from `relief`, then eroded by water droplets and a talus pass. `scale`: the
 #   largest landforms (metres); `warp`; `ridges` (0 to 1: crests and valleys); `sharpness`; `below` (the share of the ground inside
@@ -37,8 +37,114 @@
 # - `textures`: texture rules (named "Generated: ...", after the tile's own) that follow the ground: rock on faces steeper than
 #   `rock_slope` (degrees, 32; mud where the tile set has no rock), and at 0 to 1 strength: `scree` under it, `silt` down the
 #   gullies, mud in `hollows`, drier grass on `crests` (0 leaves a rule out).
+# - `roads`: procedural roads (editable afterwards) from the tile's road links: between the two farthest apart, routed round steep
+#   ground (`grade_weight`, from and to: how much the grade counts against a way), each end leaving its link square to its edge, the
+#   other links branching onto it; from a tile's one link, a road `dead_end_length` metres in (from and to, 150 to 300) to the highest
+#   of the places tried; with no link, a dead end like it from the middle of an edge with a chance of `dead_end` (0). Its points
+#   moved sideways by up to `wander` metres (from and to) where the grade allows. `type`: weights by road type (`road_types.toml`:
+#   dirt, dirt_track; or one name); `width`: times the type's own (from and to); `fences`: the chance of fences on both sides (from
+#   and to); `fence_damage`: the share of them destroyed (from and to); `clearance`: metres past its edge the stages after keep off
+#   (6). `paint`: the blend channels the kit's road tiles paint their road with (the vanilla road sets: 8, mud's first); those
+#   pixels and `paint_reach` metres round them (8) take the ground around them and the road's ground type is cleared, since the
+#   generated road takes its place.
 # - `relief` and `features`: the first generator's rolling noise and stamped height patches, not in these profiles (their settings:
 #   docs/tools/tile/tile_generator.md).
+
+[[profile]]
+name = "roads_mountain"
+description = "Mountain roads: high ground with a road winding through"
+tile_sets = ["roads_mountain"]
+relief = [60, 100]
+
+[[profile.stage]]
+kind = "landform"
+scale = [180, 320]
+warp = [0.3, 0.5]
+ridges = [0.35, 0.6]
+sharpness = [0.85, 1.0]
+below = [0.25, 0.35]
+droplets = [1.0, 1.5]
+talus = [34, 38]
+
+[[profile.stage]]
+kind = "roads"
+type = { dirt_track = 2, dirt = 1 }
+width = [0.9, 1.1]
+fences = [0, 0.1]
+fence_damage = [0.1, 0.5]
+wander = [2, 6]
+grade_weight = [10, 16]
+paint = [8]
+
+[[profile.stage]]
+kind = "cliffs"
+runs = [0, 2]
+length = [60, 140]
+drop = [18, 30]
+
+[[profile.stage]]
+kind = "forests"
+cover = [0.06, 0.14]
+slopes = 1.2
+tops = 0.4
+hollows = 0.6
+biomes = { "Pine forest" = 2, "Broadleaf wood" = 1 }
+
+[[profile.stage]]
+kind = "textures"
+rock_slope = 30
+scree = 0.6
+silt = 0.6
+hollows = 0.4
+crests = 0.6
+
+[[profile]]
+name = "roads"
+description = "Road tiles: rolling ground with the road between its links"
+tile_sets = ["roads", "roads_stone", "roads_eastern", "roads_nordic", "roads_sassanid", "roads_western"]
+relief = [30, 60]
+
+[[profile.stage]]
+kind = "landform"
+scale = [220, 420]
+warp = [0.25, 0.45]
+ridges = [0.05, 0.25]
+sharpness = [0.9, 1.2]
+below = [0.4, 0.5]
+droplets = [0.6, 1.0]
+talus = [26, 30]
+
+[[profile.stage]]
+kind = "roads"
+type = { dirt = 3, dirt_track = 1 }
+width = [0.9, 1.15]
+fences = [0.2, 0.4]
+fence_damage = [0, 0.3]
+wander = [3, 10]
+grade_weight = [5, 10]
+paint = [8]
+
+[[profile.stage]]
+kind = "cliffs"
+runs = [0, 1]
+length = [60, 120]
+drop = [14, 22]
+
+[[profile.stage]]
+kind = "forests"
+cover = [0.05, 0.12]
+slopes = 1.0
+tops = 0.5
+hollows = 0.5
+biomes = { "Broadleaf wood" = 2, "Pine forest" = 1 }
+
+[[profile.stage]]
+kind = "textures"
+rock_slope = 32
+scree = 0.4
+silt = 0.5
+hollows = 0.5
+crests = 0.5
 
 [[profile]]
 name = "rugged"
@@ -55,6 +161,16 @@ sharpness = [0.85, 1.0]
 below = [0.2, 0.3]
 droplets = [1.2, 1.8]
 talus = [36, 40]
+
+[[profile.stage]]
+kind = "roads"
+type = "dirt_track"
+width = [0.9, 1.1]
+fences = 0
+fence_damage = [0, 0.3]
+wander = [3, 8]
+grade_weight = [6, 10]
+dead_end = 0.15
 
 [[profile.stage]]
 kind = "cliffs"
@@ -95,6 +211,16 @@ droplets = [0.8, 1.2]
 talus = [28, 32]
 
 [[profile.stage]]
+kind = "roads"
+type = "dirt_track"
+width = [0.9, 1.1]
+fences = 0
+fence_damage = [0, 0.3]
+wander = [3, 8]
+grade_weight = [6, 10]
+dead_end = 0.25
+
+[[profile.stage]]
 kind = "cliffs"
 runs = [0, 1]
 length = [60, 130]
@@ -133,6 +259,16 @@ droplets = [0.5, 0.8]
 talus = [22, 26]
 
 [[profile.stage]]
+kind = "roads"
+type = "dirt_track"
+width = [0.9, 1.1]
+fences = 0
+fence_damage = [0, 0.3]
+wander = [3, 8]
+grade_weight = [6, 10]
+dead_end = 0.3
+
+[[profile.stage]]
 kind = "forests"
 cover = [0.02, 0.06]
 slopes = 0.8
@@ -164,6 +300,16 @@ sharpness = [0.9, 1.2]
 below = [0.35, 0.45]
 droplets = [0.8, 1.2]
 talus = [28, 32]
+
+[[profile.stage]]
+kind = "roads"
+type = "dirt_track"
+width = [0.9, 1.1]
+fences = 0
+fence_damage = [0, 0.3]
+wander = [3, 8]
+grade_weight = [6, 10]
+dead_end = 0.3
 
 [[profile.stage]]
 kind = "cliffs"

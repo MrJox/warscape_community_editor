@@ -6,12 +6,16 @@ relief), 2 (height patches and the features stage), 3 (the slope condition on bi
 stage and `cliffs.toml`) done: "Phase 1 notes" to "Phase 4 notes". The natural tiles rework reviewed by the user ("they finally look
 good"; the biomes' rock rate left for a later biomes review, "Open questions"). Phase 4 reviewed by the user after the stairs fix
 ("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Phase 6 (the Generate tile panel and Save as variation)
-done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Next step: Phase 7 (roads on road sets). Scratch:
+done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Phase 7 (roads on road sets) done, waiting for the
+user's review ("Phase 7 notes"). Next step: the user's review of Phase 7, then Phase 8 (rivers on river sets). Scratch:
 `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
 the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
 settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
 rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` and `s_*` for cliffs; `panel.txt`: the panel and the `tile_gen set` commands,
-shots `p_*`).
+shots `p_*`; Phase 7: `roads/` beside the plains tile, scratch copies of `roads_4x4_y_l1_b3_r0` and the masked
+`roads_8x5_straight_l0_r4` with their entries, `../roads_bak` a clean copy of the folder (a save also refits the entry's
+`min_height`/`scale`: restore it from the kit), `road1.txt` to `road6.txt`, `seeds.txt` (16 runs, the editor's tight-turn
+warnings), `plains.txt` (dead ends), `stress.txt`; shots `r*_`; `../blend_stats.py` reads a blend map's channels).
 
 ## Goal
 
@@ -426,6 +430,31 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   projects have no entry, the tile's own entry copied whole with the new variation added (Save tile as copied only the variation and
   gave it a new colour: right for a new tile, wrong for a variation). The save fits the range (harness: rugged seed 9 with relief 60,
   `ad` saved with min_height -11.5, scale 60.6).
+
+## Phase 7 notes (2026-12-26)
+
+- With the user: the generator lays its own road (a `WceRoadSpline`) between the links and the kit's painted road goes, the terrain
+  being new; road types dirt and dirt_track only (stone and the rest once they exist); knobs for the type and width, the fences and
+  their damage, and the wander and grade weight; tiles with no road link get a dead-end track when the profile asks.
+- The vanilla road sets' tiles have no road elements: the road is painted, in the blend map's channel 8 (the third texture group's
+  first: a thin line) over a wider band of channel 9, and the road ground type, on every road set but `roads_ambush` (mostly
+  channels 9 and 10: an ambush map, left without a profile). The stage asks for channel 8 to come off (`paint`); its pixels and 8 m
+  round them are filled from the ground around (outside in), as terrain layers under everything else, so the textures stage and
+  the new road paint over them.
+- Road tiles are often masked (`roads_8x5_straight_l0_r4`: a staircase of 128 m cells): the claims gained `Outside` and the edge
+  band round the mask, and the landform and forests measure the edge round it (`Claims::edge_distance`); the route keeps off the
+  outside and its outline costs as an edge (`road_route::route_within`), else the road ran along the flat band at the mask's
+  outline in square corners.
+- The routes came out with square corners and, once their points wandered, with zigzags and hairpins (the editor's road layout
+  warned of turns of 90 to 180 degrees in 8 m). Fixed by: a 45 degree turn costing 20 m in the route (6 for the river tiles'
+  roads), an end reached going out square to its edge (`arrive`), the points kept 12 m apart and hairpins (over 75 degrees)
+  dropped before they wander, a wander capped at 0.3 of the nearer stretch and by the turns it makes, a branch ending where it first
+  comes onto the road instead of running along it to its junction, and every stretch cut to 30 m at most: the road's curve is a
+  uniform Catmull-Rom through its points, whose handle (a sixth of the way between a point's neighbours) loops past a short
+  stretch beside a long one (a 37 m handle on a 12 m stretch made the 167 degree turns at the links). 16 runs on the two harness
+  tiles: no warning left.
+- A run of the panel with `wander 25` before those fixes never quit: the editor's road job on the looping line did not end (the
+  quit waits for it). Not seen since (`stress.txt`: wander 30 on 7 seeds).
 
 ## Open questions
 

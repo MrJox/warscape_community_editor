@@ -17,6 +17,7 @@ pub mod noise;
 pub mod profile;
 pub mod record;
 pub mod relief;
+pub mod roads;
 pub mod textures;
 
 use claims::{Claim, Claims};
@@ -31,7 +32,7 @@ pub const EDGE_BAND_M: f64 = 64.0;
 
 /// The stages there are, by kind.
 pub static STAGES: &[&dyn Stage] =
-    &[&landform::Landform, &relief::Relief, &features::Features, &cliffs::Cliffs, &forests::Forests, &textures::Textures];
+    &[&landform::Landform, &relief::Relief, &features::Features, &roads::Roads, &cliffs::Cliffs, &forests::Forests, &textures::Textures];
 
 /// A stage by kind.
 #[must_use]
@@ -155,6 +156,12 @@ pub struct Output {
     /// Buildings to make as elements (cliff pieces, rocks).
     pub buildings: Vec<GenBuilding>,
 
+    /// Procedural roads to make as elements.
+    pub roads: Vec<GenRoad>,
+
+    /// The kit's painted road to take off the tile's ground, None to leave it.
+    pub unpaint: Option<roads::Unpaint>,
+
     /// The cells it claimed.
     pub claims: Vec<(usize, Claim)>,
 
@@ -181,6 +188,18 @@ pub struct GenBuilding {
     pub key: String,
     pub position: [f64; 3],
     pub rotation: wce_foundation::math::Double3x3,
+}
+
+/// A procedural road a stage made: its points (x, z on the tile; the editor puts them on the ground), its road type, width (metres),
+/// fences (`none`, `left`, `right`, `both`) and how many of them are destroyed (0 to 1), its seed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenRoad {
+    pub points: Vec<[f64; 2]>,
+    pub road_type: String,
+    pub width: f64,
+    pub fences: String,
+    pub fence_damage: f64,
+    pub seed: u64,
 }
 
 /// A step of the generator.
@@ -217,8 +236,8 @@ pub enum KnobKind {
     /// A number from `min` to `max` (whole numbers when `whole`), in `unit`.
     Number { min: f64, max: f64, whole: bool, unit: KnobUnit },
 
-    /// One of the biomes the profile's `biomes` weighs (set as that biome alone).
-    Biome,
+    /// One of the names the profile's weights at the knob's key weigh (set as that name alone: a biome, a road type).
+    Choice,
 }
 
 /// A knob's unit.

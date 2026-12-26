@@ -5278,6 +5278,102 @@ fn a_generated_tiles_cliff_pieces_are_buildings_of_its_cliffs_stage() {
     assert!(pieces(&d).is_empty());
 }
 
+/// The roads stage on a road tile: a procedural road from road link to road link, marked with its stage; the kit's road painted in
+/// the blend map and the ground types taken off under a layer of the stage's; generated again: replaced; undone or taken away: the
+/// tile as it was.
+#[test]
+fn a_generated_road_tiles_road_goes_link_to_link_and_the_kits_painted_road_comes_off() {
+    let (dir, _) = open();
+    // A blend map and ground types with the kit's road painted along the row at z = 128 (channel 8, the road ground type).
+    let (w, h) = (64u32, 64u32);
+    let road_row = 32;
+    let mut bytes = wce_formats::image_containers::TiffFile::ted_header(w, h);
+    for y in 0..h {
+        for _ in 0..w {
+            let mut px = [0u16; 16];
+            px[if y == road_row { 8 } else { 0 }] = u16::MAX;
+            bytes.extend(px.iter().flat_map(|v| v.to_le_bytes()));
+        }
+    }
+
+    std::fs::write(dir.path().join("blend_map.tif"), bytes).unwrap();
+    let road_rgb = [255u8, 96, 0];
+    let pixels = (0..h).flat_map(|y| (0..w).flat_map(move |_| if y == road_row { road_rgb } else { [0, 0, 0] })).collect();
+    let png = wce_formats::png_file::PngFile {
+        width: w,
+        height: h,
+        bit_depth: 8,
+        color_type: 2,
+        pixels,
+        pixels_edited: true,
+        ..Default::default()
+    };
+    std::fs::write(dir.path().join("ground_type_map.png"), png.write().unwrap()).unwrap();
+
+    let mut p = TileProject::open(dir.path()).unwrap();
+    let link = |x: i32, y: i32| {
+        format!(
+            "<TILE_LINK serialise_version='1' link_set='roads' x='{x}' y='{y}' base_x='1' base_y='0' is_entry='false' blend_size='64' \
+             no_offline_blend='false' test='TLT_EQUALS'><blend_quad/></TILE_LINK>"
+        )
+    };
+    let entry = format!(
+        "<TILE serialise_version='3' location='terrain\\tiles\\battle\\roads\\2x2' tile_set='roads' width='2' height='2'>\
+         <TEXTURE_GROUP red='grass' green='mud' blue='forest' alpha='rock'/><VARIATIONS/><TILE_LINKS>{}{}</TILE_LINKS></TILE>",
+        link(-1, 0),
+        link(2, 1),
+    );
+    p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.into_bytes()).unwrap());
+    (p.info.cells_x, p.info.cells_y) = (2, 2);
+    p.info.found = true;
+    let mut d = checked(p, None);
+    assert_eq!(d.tile_set_name(), "roads");
+
+    let roads = |d: &TileDocument| {
+        let doc = d.tile().tscene().doc();
+        (0..doc.elements().len())
+            .filter(|&e| doc.get(e, wce_tile::new_instances::GEN_STAGE).as_deref() == Some("roads"))
+            .map(|e| {
+                assert_eq!(d.tile().tscene().type_of(e), wce_tile::new_instances::ROAD_SPLINE);
+                let line = d.tile().polygon_world_points(e).iter().map(|q| [q.x.round(), q.z.round()]).collect::<Vec<_>>();
+                (doc.get(e, "road_type").unwrap_or_default(), line)
+            })
+            .collect::<Vec<_>>()
+    };
+    // The road's pixel of each map with the roads' own layers left out (their road is another test's).
+    let painted = |d: &TileDocument| {
+        let l = d.project().layers.as_ref();
+        let i = (road_row * w + 28) as usize;
+        let blend = l.and_then(|l| l.blend.as_ref()).map_or(u16::MAX, |s| s.composite(&|l| !l.owner.starts_with("road:"))[i * 16 + 8]);
+        let ground = l
+            .and_then(|l| l.ground.as_ref())
+            .map_or(road_rgb.to_vec(), |s| s.composite(&|l| !l.owner.starts_with("road:"))[i * 4..i * 4 + 3].to_vec());
+        (blend, ground)
+    };
+    assert_eq!(painted(&d), (u16::MAX, road_rgb.to_vec()));
+
+    let before = d.history().position();
+    let made = d.generate_tile(3, None).unwrap();
+    assert!(made.contains("profile roads") && made.contains("from 2 road links"), "{made}");
+    assert_eq!(d.history().position(), before + 1, "one undo entry");
+    let first = roads(&d);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let line = &first[0].1;
+    assert_eq!((line[0], line[line.len() - 1]), ([0.0, 192.0], [256.0, 64.0]), "from link to link");
+    assert_eq!(painted(&d), (0, vec![0, 0, 0]), "the kit's road taken off");
+
+    d.generate_tile(3, None).unwrap();
+    assert_eq!(roads(&d), first, "the same again, not added");
+    d.history_mut().undo();
+    d.history_mut().undo();
+    assert!(roads(&d).is_empty());
+    assert_eq!(painted(&d), (u16::MAX, road_rgb.to_vec()), "undone: painted again");
+    d.history_mut().redo();
+    assert!(d.remove_tile_gen());
+    assert!(roads(&d).is_empty());
+    assert_eq!(painted(&d), (u16::MAX, road_rgb.to_vec()), "taken away: painted again");
+}
+
 /// The Generate tile panel's runs: off the editor's thread, laid when polled, the same as a run on it; results laid one after another
 /// are one undo entry; a result made from a tile edited meanwhile is let go; what a record sets goes into its run and its file.
 #[test]

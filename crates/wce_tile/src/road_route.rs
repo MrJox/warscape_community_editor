@@ -102,6 +102,26 @@ pub fn route(
     seed: u64,
     s: &RouteSettings,
 ) -> Option<Vec<[f64; 2]>> {
+    route_within(from, inward, to, None, extent, height, water, &|_, _| f64::INFINITY, seed, s)
+}
+
+/// [`route`] on a tile whose ground ends before its rectangle does (a masked tile): `edge` says how far a place is from the end of
+/// the tile's ground (metres; infinite where only the rectangle ends it). The way keeps `margin` from that end (near its ends too)
+/// and costs more near it, as near the rectangle's edges. With `arrive` (a unit direction) the way reaches `to` going that way (within
+/// 45 degrees): a road's end that leaves the tile square to its edge.
+#[must_use]
+pub fn route_within(
+    from: [f64; 2],
+    inward: [f64; 2],
+    to: [f64; 2],
+    arrive: Option<[f64; 2]>,
+    extent: (f64, f64),
+    height: &dyn Fn(f64, f64) -> f64,
+    water: &dyn Fn(f64, f64) -> bool,
+    edge: &dyn Fn(f64, f64) -> f64,
+    seed: u64,
+    s: &RouteSettings,
+) -> Option<Vec<[f64; 2]>> {
     let (nx, nz) = ((extent.0 / s.cell).floor() as i64 + 1, (extent.1 / s.cell).floor() as i64 + 1);
     let cell_of = |p: [f64; 2]| {
         ((p[0] / s.cell).round().clamp(0.0, (nx - 1) as f64) as i64, (p[1] / s.cell).round().clamp(0.0, (nz - 1) as f64) as i64)
@@ -154,7 +174,13 @@ pub fn route(
             continue;
         }
 
-        if (i, j) == goal {
+        let arrives = |d: usize| {
+            arrive.is_none_or(|a| {
+                let (dx, dz) = DIRS[d];
+                (dx as f64 * a[0] + dz as f64 * a[1]) / (dx as f64).hypot(dz as f64) > 0.7
+            })
+        };
+        if (i, j) == goal && arrives(d) {
             reached = Some(st);
             break;
         }
@@ -172,14 +198,15 @@ pub fn route(
             }
 
             let p = at(ni, nj);
-            if !inside(p) && !near_end(p) {
+            let ground_edge = edge(p[0], p[1]);
+            if (!inside(p) && !near_end(p)) || ground_edge < s.margin {
                 continue;
             }
 
             let nk = (nj * nx + ni) as usize;
             let len = (dx as f64).hypot(dz as f64) * s.cell;
             let grade = (ground[nk] - ground[k]).abs() / len;
-            let edge = p[0].min(p[1]).min(extent.0 - p[0]).min(extent.1 - p[1]);
+            let edge = p[0].min(p[1]).min(extent.0 - p[0]).min(extent.1 - p[1]).min(ground_edge);
             let by_edge = if near_end(p) { 0.0 } else { (1.0 - edge / s.edge_reach).max(0.0) * s.edge_weight };
             let mut c = len * (1.0 + s.grade_weight * (grade / s.max_grade).powi(2) + s.noise_weight * noise[nk] + by_edge);
             if grade > s.max_grade {
