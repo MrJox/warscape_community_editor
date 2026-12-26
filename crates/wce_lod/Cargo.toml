@@ -1,0 +1,17 @@
+[package]
+name = "wce_lod"
+description = "Makes the lower levels of detail (LODs) of rigid models: simplification that keeps the outline, the shading and the bone weights."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rayon = "1"
+rpfm_lib.workspace = true
+wce_formats = { path = "../wce_formats" }
+
+[dev-dependencies]
+wce_vfs = { path = "../wce_vfs" }
+
+[lints]
+workspace = true

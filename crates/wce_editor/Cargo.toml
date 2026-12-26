@@ -9,12 +9,14 @@ license.workspace = true
 dear-imgui-rs = "0.23"
 dear-imgui-sys = "0.23"
 dear-imguizmo-sys = "0.23"
+rpfm_lib.workspace = true
 serde = "1"
 wce_d3d11 = { path = "../wce_d3d11" }
 wce_editor_core = { path = "../wce_editor_core" }
 wce_formats = { path = "../wce_formats" }
 wce_game_lists = { path = "../wce_game_lists" }
 wce_foundation = { path = "../wce_foundation" }
+wce_lod = { path = "../wce_lod" }
 wce_imgui = { path = "../wce_imgui" }
 wce_render = { path = "../wce_render" }
 wce_scene = { path = "../wce_scene" }

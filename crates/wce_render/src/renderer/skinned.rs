@@ -388,12 +388,14 @@ impl Renderer {
                     }
                 };
                 let Some(model) = model else { continue };
-                let lod = (0..=model.lods.len())
+                let shown = self.settings.shown_lod.as_ref().and_then(|s| s.of(&part.model, model.lods.len() + 1));
+                let by_distance = (0..=model.lods.len())
                     .find(|&l| match l {
                         0 => model.distance == 0.0 || distance <= model.distance,
                         l => distance <= model.lods[l - 1].distance,
                     })
                     .unwrap_or(model.lods.len());
+                let lod = shown.unwrap_or(by_distance);
                 let count = if lod == 0 { model.meshes.len() } else { model.lods[lod - 1].meshes.len() };
                 let f = s.faction_colours;
                 let faction = part.masks.map(|m| f[usize::from(m)]);

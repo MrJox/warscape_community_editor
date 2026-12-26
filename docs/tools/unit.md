@@ -26,11 +26,12 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   probability, tints, decal); at the right edge a warning for its problems (dimmed on a closed node with problems below) and what the
   preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks). A filter (slots,
   models, files), a toolbar (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand /
-  Collapse all below), rename in place for a slot (F2, double-click; a new slot starts in it), the arrow keys, Delete, Ctrl+D, and drag
-  and drop: a node among its siblings (one undo entry), a definition from Unit files onto a slot (a reference to it). A double-click on
-  a reference opens it. The counts and the problems are at the bottom. The **Inspector** edits the selected node: a mesh's model,
-  decals and imposter (with a filtered list of the packs' files), its colour mask, tints; a slot's name, attach point (the weapon bones
-  and the points of the model above), probability; a reference's file; attributes the panel doesn't know as text.
+  Collapse all below; a mesh's *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
+  in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Unit files
+  onto a slot (a reference to it). A double-click on a reference opens it. The counts and the problems are at the bottom. The
+  **Inspector** edits the selected node: a mesh's model, decals and imposter (with a filtered list of the packs' files), its colour
+  mask, tints; a slot's name, attach point (the weapon bones and the points of the model above), probability; a reference's file;
+  attributes the panel doesn't know as text.
 - **The viewport**: a click selects the part under the cursor (a ray against the soldiers' parts as posed that frame, on the CPU:
   `wce_render::skinned_geometry`); the selected node's parts are outlined as a selected building is (a `selection_mask` overlay of
   their triangles, made again each frame). A part from another file selects its reference.

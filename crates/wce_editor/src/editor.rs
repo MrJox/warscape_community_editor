@@ -235,6 +235,7 @@ pub struct Editor {
     pub(crate) settings_window: crate::settings_window::SettingsWindow,
     pub(crate) updates: crate::updates::Updates,
     pub(crate) changelog: crate::changelog::Changelog,
+    pub(crate) lods: crate::lods_window::LodsWindow,
     pub(crate) art: crate::art_repo::ArtRepo,
 
     /// Quit was asked while something was being written (`writes_in_progress`): it goes on once that is done.
@@ -351,6 +352,7 @@ impl Editor {
             settings_window: Default::default(),
             updates: Default::default(),
             changelog: Default::default(),
+            lods: Default::default(),
             art: Default::default(),
             quit_waiting: false,
             remember_tool: false,
@@ -2191,6 +2193,7 @@ impl Editor {
         self.draw_project_prompts();
         self.draw_recovery();
         self.draw_fix_window();
+        self.draw_lods_window();
         self.draw_settings_window();
         self.draw_updates();
         // Opened from the Update Manager, the changelog is drawn inside its window (a modal over a modal).

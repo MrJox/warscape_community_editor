@@ -622,6 +622,9 @@ pub struct RenderSettings {
     /// Multiplies every LOD distance (the editor can trade detail for speed).
     pub lod_scale: f32,
 
+    /// One model at a LOD of choice (the LODs window's look at it).
+    pub shown_lod: Option<crate::draw_set::ShownLod>,
+
     /// LOD items smaller than this many pixels (radius) are not drawn.
     pub min_pixels: f32,
 
@@ -755,6 +758,7 @@ impl Default for RenderSettings {
     fn default() -> Self {
         Self {
             lod_scale: 1.0,
+            shown_lod: None,
             min_pixels: 0.75,
             settled_exposure: false,
             shadow_min_texels: 2.0,
@@ -1993,6 +1997,7 @@ impl Renderer {
         self.textures.set_streaming(!self.settings.deterministic);
         self.textures.pump();
         self.build_draws(scene, cam.eye);
+        self.draw_lists.draws.show_lod(self.settings.shown_lod.as_ref());
         self.update_cloths(scene);
         self.place_effect_rigids();
         let waiting = self.draw_lists.waiting;

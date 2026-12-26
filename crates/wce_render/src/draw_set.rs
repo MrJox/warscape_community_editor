@@ -115,6 +115,25 @@ struct ModelEntry {
 
     /// A campaign map's vegetation (every mesh `MeshKind::CampaignVegetation`): whether a grass model ([`CampaignTrees`]).
     campaign_vegetation: Option<bool>,
+
+    /// The LOD it is drawn at whatever the distance ([`DrawSet::show_lod`]).
+    shown_lod: Option<usize>,
+}
+
+/// One model drawn at one LOD whatever its distance and size: to look at the LOD.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShownLod {
+    pub model: String,
+
+    /// Past the model's last LOD: its last.
+    pub lod: usize,
+}
+
+impl ShownLod {
+    /// The LOD to draw a model at, of `lods`; `None`: not this model.
+    pub(crate) fn of(&self, path: &str, lods: usize) -> Option<usize> {
+        (crate::model_cache::file_key(&self.model) == crate::model_cache::file_key(path)).then(|| self.lod.min(lods.saturating_sub(1)))
+    }
 }
 
 /// A batch: a mesh of a model at one LOD (0 is the model's own meshes).
@@ -385,6 +404,7 @@ pub struct DrawSet {
     /// faded instances of a model, and each set of colours, have batches of their own.
     model_of: HashMap<ModelKey, u32>,
     batch: Vec<Batch>,
+    shown_lod: Option<ShownLod>,
 
     /// The culled instances of a batch in an order of their own (where they stand), not the items' (fixed-step renders: a streamed map's
     /// chunks reach the scene in another order every run, and the trees' instances were drawn in it: movies differed between runs).
@@ -416,6 +436,19 @@ impl DrawSet {
         self.world.reserve(n);
         self.params_index.reserve(n);
         self.entity.reserve(n);
+    }
+
+    /// Draws one model at a LOD of choice (`None`: every model by its distance).
+    pub fn show_lod(&mut self, shown: Option<&ShownLod>) {
+        if self.shown_lod.as_ref() == shown {
+            return;
+        }
+
+        self.shown_lod = shown.cloned();
+        for me in &mut self.models {
+            let model = me.lod_batch.first().map(|&b| &self.batch[b as usize].model);
+            me.shown_lod = shown.zip(model).and_then(|(s, m)| s.of(&m.path, m.lods.len() + 1));
+        }
     }
 
     /// The live items.
@@ -498,6 +531,7 @@ impl DrawSet {
             last_solid: m.lods.iter().take_while(|l| l.meshes.iter().all(|g| g.kind != MeshKind::TreeBillboard)).count(),
             material: m.material,
             campaign_vegetation: None,
+            shown_lod: self.shown_lod.as_ref().and_then(|s| s.of(&m.path, m.lods.len() + 1)),
         };
         let vegetation =
             std::iter::once(&m.meshes).chain(m.lods.iter().map(|l| &l.meshes)).flatten().all(|g| g.kind == MeshKind::CampaignVegetation);
@@ -803,6 +837,8 @@ impl DrawSet {
         if let (Some(grass), Some(ct)) = (me.campaign_vegetation, v.campaign_trees) {
             let lods = me.lod_first.len() - 1;
             let Some(l) = ct.lod(v.eye, Float3::new(s[0], s[1], s[2]), s[3], lods, grass) else { return };
+            lod = l;
+        } else if let Some(l) = me.shown_lod {
             lod = l;
         } else if f & LOD != 0 {
             let (dx, dy, dz) = (s[0] - v.eye.x, s[1] - v.eye.y, s[2] - v.eye.z);

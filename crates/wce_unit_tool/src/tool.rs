@@ -142,6 +142,9 @@ enum Action {
     Pin(NodePath, Option<SlotPin>),
     Open(String),
     OpenUnit(String, String),
+
+    /// The LODs window on a model.
+    Lods(String),
 }
 
 pub struct UnitTool {
@@ -1128,6 +1131,7 @@ impl UnitTool {
                     }
                 }
 
+                Action::Lods(path) => e.open_lods(&[path]),
                 Action::Open(path) => {
                     if let Err(error) = e.open_path_from(self, &path, true, true) {
                         e.status(&error, true);
