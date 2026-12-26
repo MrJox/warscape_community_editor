@@ -258,6 +258,11 @@ impl Done {
 }
 
 impl Imports {
+    /// Cards are at the bottom right of the window, or an import that shows one is under way.
+    pub(crate) fn shows_cards(&self) -> bool {
+        !self.notices.is_empty() || self.job.is_some()
+    }
+
     /// Quitting waits for it.
     pub(crate) fn writing(&self) -> Option<&'static str> {
         self.job.as_ref().map(|_| "the import")
@@ -833,6 +838,10 @@ impl Editor {
             }));
 
             let mut actions = vec![];
+            if done.refused.iter().any(|r| r.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("blend"))) {
+                actions.push(Action::Blender);
+            }
+
             if !ended.is_empty() && !rebuilt {
                 if (placed.is_none() || plays)
                     && let Some(asset) = one
@@ -1249,7 +1258,7 @@ fn register_ui(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "import_notice",
-        "import_notice [undo | settings | use | mine | reimport | remove | close]",
+        "import_notice [undo | settings | use | mine | reimport | remove | blender | close]",
         "script: a button of the newest import notice; without one, what it says",
         |e, a| {
             let Some(n) = e.imports.notices.len().checked_sub(1) else { return CommandResult::fail("no notice") };

@@ -51,6 +51,9 @@ pub(crate) enum Action {
 
     /// Another tool is the one for this.
     Tool(&'static str),
+
+    /// Installs the add-on that exports CS2 from Blender; not shown when a Blender has it, or there is none.
+    Blender,
 }
 
 impl Action {
@@ -65,6 +68,7 @@ impl Action {
             Self::Remove(_) => "remove",
             Self::Folder(_) => "folder",
             Self::Tool(_) => "tool",
+            Self::Blender => "blender",
         }
     }
 }
@@ -206,6 +210,7 @@ impl Editor {
         for n in (0..self.imports.notices.len()).rev() {
             let uses = self.imports.notices[n].actions.iter().find_map(|a| if let Action::Use(a) = a { Some(a.clone()) } else { None });
             let uses = uses.and_then(|a| self.import_use(&a));
+            let blender = self.imports.notices[n].actions.iter().any(|a| matches!(a, Action::Blender)) && self.blender_addon_offered();
             let notice = &mut self.imports.notices[n];
             begin_card(&format!("##import_notice{n}"), corner);
             let worst = notice.said.iter().map(|s| s.0).max();
@@ -266,6 +271,10 @@ impl Editor {
                     }
                     Action::Folder(_) => (format!("{}  Show in folder", icons::FOLDER_OPEN), ""),
                     Action::Tool(_) => ("Open the Audio tool".to_owned(), ""),
+                    Action::Blender if !blender => continue,
+                    Action::Blender => {
+                        (format!("{}  Install the Blender add-on...", icons::DOWNLOAD), "It exports models from Blender as CS2.")
+                    }
                 };
                 if !std::mem::take(&mut first) {
                     gui::same_line();
@@ -316,6 +325,10 @@ impl Editor {
             Action::Folder(file) => super::panel::show_file(&file),
             Action::Tool(id) => {
                 self.set_tool(id);
+            }
+
+            Action::Blender => {
+                self.ask_blender_addon();
             }
         }
     }

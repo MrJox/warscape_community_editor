@@ -221,8 +221,8 @@ impl Editor {
         self.poll_blender();
         self.draw_blender_dialog();
 
-        // Not under a window that opened at the start.
-        if self.blender.notice.is_some() && !self.updates.is_open() && !self.changelog.is_open() {
+        // Not under a window that opened at the start, nor where the imports' cards are.
+        if self.blender.notice.is_some() && !self.updates.is_open() && !self.changelog.is_open() && !self.imports.shows_cards() {
             self.draw_blender_notice();
         }
     }
