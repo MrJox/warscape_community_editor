@@ -458,7 +458,7 @@ fn put_entry(entry: &TileEntry, raw: &Path) -> Result<(), String> {
 }
 
 /// Moves a file or folder, its parent made; across volumes, copied and removed.
-fn move_path(from: &Path, to: &Path) -> Result<(), String> {
+pub(crate) fn move_path(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(dir) = to.parent() {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }

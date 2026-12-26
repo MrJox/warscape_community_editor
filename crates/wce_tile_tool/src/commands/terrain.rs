@@ -583,15 +583,54 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "tile_gen",
         "tile_gen <seed> [profile] | tile_gen reroll <stage> | tile_gen seed <seed> | tile_gen set <stage> <key> <value|seed> | tile_gen \
-         relief <units|seed> | tile_gen wait | tile_gen remove | tile_gen profiles",
+         relief <units|seed> | tile_gen wait | tile_gen remove | tile_gen profiles | tile_gen batch <count> <tile set>... | tile_gen batch \
+         cancel | tile_gen reject <tile> <variation>...",
         "generate the open tile by a seed with a profile of the tile generator (none named: the first for its tile set), its layers over \
          the tile's own; reroll one stage of a generated tile (the others kept); generate it again by another seed (its settings kept); \
          set a stage's setting over the profile's (a TOML value, else the words as a text; seed: the profile's again) or its relief, and generate it again; wait \
          for the Generate tile panel's run and lay it; remove the generated layers; list the profiles (one undo entry each; \
-         docs/plans/tile_generator.md)",
+         docs/plans/tile_generator.md); batch: <count> new variations of every tile of the tile sets (Tile > Generate variations..., \
+         waiting for it; review sheets in <projects>/tile_gen_review); reject: take back variations the generator made (moved to the \
+         projects' backup)",
         |e, a| {
             const USAGE: &str = "usage: tile_gen <seed> [profile] | tile_gen reroll <stage> | tile_gen seed <seed> | tile_gen set <stage> \
-                                 <key> <value|seed> | tile_gen relief <units|seed> | tile_gen wait | tile_gen remove | tile_gen profiles";
+                                 <key> <value|seed> | tile_gen relief <units|seed> | tile_gen wait | tile_gen remove | tile_gen profiles \
+                                 | tile_gen batch <count> <tile set>... | tile_gen batch cancel | tile_gen reject <tile> <variation>...";
+            match (a.first().map(String::as_str), a.get(1).map(String::as_str)) {
+                (Some("batch"), Some("cancel")) => {
+                    return with_tile(e, |t, _| if t.cancel_batch() { ok("stopping after the step under way") } else { fail("no batch runs") });
+                }
+
+                (Some("batch"), _) => {
+                    let count = a.get(1).and_then(|v| v.parse::<u32>().ok());
+                    let sets = a.iter().skip(2).cloned().collect::<Vec<_>>();
+                    return with_tile(e, |t, e| {
+                        // Waits for the run it started (the line runs again each frame until then).
+                        if t.batch_running() {
+                            return ok("").again();
+                        }
+
+                        if let Some(done) = t.take_batch_result() {
+                            return done.map_or_else(fail, ok);
+                        }
+
+                        let Some(count) = count.filter(|_| !sets.is_empty()) else { return fail(USAGE) };
+                        match t.start_batch(e, &sets, count, true) {
+                            Ok(msg) => ok(msg).again(),
+                            Err(why) => fail(why),
+                        }
+                    });
+                }
+
+                (Some("reject"), Some(tile)) if a.len() > 2 => {
+                    let (tile, names) = (tile.to_owned(), a[2..].to_vec());
+                    return with_tile(e, |t, e| t.reject_variations(e, &tile, &names).map_or_else(fail, ok));
+                }
+
+                (Some("reject"), _) => return fail(USAGE),
+                _ => {}
+            }
+
             if a.first().map(String::as_str) == Some("profiles") {
                 let all = wce_tile::tile_gen::profile::profiles();
                 return ok(all
@@ -650,6 +689,20 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 Ok(made) => ok(made),
                 Err(why) => fail(why),
             }
+        },
+    );
+
+    c.add(
+        "generate_variations",
+        "generate_variations [<tile set>...]",
+        "Tile > Generate variations...: open the dialog (the tile sets named ticked; tile_gen batch runs a batch without it)",
+        |e, a| {
+            let sets = a.to_vec();
+            with_tile(e, |t, e| {
+                t.open_batch(e);
+                t.tick_batch_sets(&sets);
+                ok("")
+            })
         },
     );
 

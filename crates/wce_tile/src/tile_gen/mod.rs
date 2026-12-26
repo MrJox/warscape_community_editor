@@ -6,6 +6,7 @@
 //! claims. A stage's seed comes from the tile's seed, its id and its rerolls ([`record::Record::stage_seed`]), so rerolling one stage
 //! leaves the others' as they were. A new kind of feature is a new stage registered in [`STAGES`] and a line in the profiles.
 
+pub mod batch;
 pub mod claims;
 pub mod cliff_sets;
 pub mod cliffs;

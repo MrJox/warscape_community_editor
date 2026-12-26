@@ -66,8 +66,8 @@ impl TileTool {
 
         let chosen = self.kit_choice.as_deref().is_some_and(|k| same_folder(k, &kit));
         if !chosen {
-            // A script, or a session that asks nothing: the project's, as the open did before.
-            if e.in_script() || !e.interactive() {
+            // A script, a session that asks nothing or a batch (`batch_generate.rs`): the project's, as the open did before.
+            if e.in_script() || !e.interactive() || self.batch_running() {
                 return Ok(None);
             }
 
