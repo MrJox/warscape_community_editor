@@ -243,6 +243,7 @@ pub struct Editor {
     pub(crate) settings_window: crate::settings_window::SettingsWindow,
     pub(crate) updates: crate::updates::Updates,
     pub(crate) changelog: crate::changelog::Changelog,
+    pub(crate) blender: crate::blender_addon::BlenderAddon,
     pub(crate) art: crate::art_repo::ArtRepo,
     pub(crate) imports: crate::imports::Imports,
     pub(crate) project_pack: crate::project_pack::ProjectPack,
@@ -369,6 +370,7 @@ impl Editor {
             settings_window: Default::default(),
             updates: Default::default(),
             changelog: Default::default(),
+            blender: Default::default(),
             art: Default::default(),
             imports: Default::default(),
             project_pack: Default::default(),
@@ -1915,6 +1917,7 @@ impl Editor {
         w.extend(self.art.writing().map(str::to_owned));
         w.extend(self.imports.writing().map(str::to_owned));
         w.extend(self.project_pack.writing().map(str::to_owned));
+        w.extend(self.blender.writing().map(str::to_owned));
         w.extend(self.fix_writing());
         w.extend(self.tools.iter().flatten().filter_map(|t| t.writing()));
         w
@@ -2311,6 +2314,8 @@ impl Editor {
         if !self.updates.is_open() {
             self.draw_changelog();
         }
+
+        self.draw_blender_addon();
 
         self.draw_art_publish();
         if self.quit_waiting && self.writes_in_progress().is_empty() {

@@ -303,6 +303,29 @@ from the next start; another game switches to it, below); Cancel drops it. A fie
 adds its page with `Tool::has_settings` / `draw_settings` (on the copy, its own table) and hears of applied settings in
 `settings_applied`.
 
+### The Blender add-on
+
+The Total War add-on for Blender ([blender-cs2-toolkit](https://github.com/MrJox/blender-cs2-toolkit): models, skeletons and clips
+exported as CS2) can be installed from the editor (`blender_addon.rs`; the work in `wce_updater::blender`). **Settings > Folders**,
+*Blender*, has a row per Blender found with its add-on's version, and *Install add-on...* or *Update...*; *Pick...* adds one that was
+not found (`[blender] program`). These act at once, not with the window's OK. A dialog asks first, then shows the outcome. An
+interactive start with a Blender 4.2 or newer and no add-on in any shows a **notice** in the window's corner, once
+(`[blender] notice_seen`; not on the first run). Command: `blender_addon status | notice | ask | install`.
+
+- **Finding Blender** starts none where it can: the usual install folders, Steam's libraries and the `PATH` (on Linux the host's, with
+  Flathub's). The version comes from the folder of Blender's scripts (`5.2/scripts`), else from `blender --version`; the add-on from
+  the profile's `extensions/*/total_war_cs2_addon` or `scripts/addons`. The Microsoft Store's Blender may keep its profile elsewhere:
+  its add-on is then not seen.
+- **Installing** is done by Blender in the background (`--background --online-mode`, a script given on the command line): it adds the
+  add-on's extension repository, installs from it, switches the add-on on and saves its preferences. Blender's own *Allow Online
+  Access* is left as it is; with it on, Blender looks for the add-on's updates itself.
+- **Another copy** (from the zip, or in `scripts/addons`) is switched off, not deleted: two at once register the same classes.
+- **An open Blender** stops the install: on closing it could write its old preferences back.
+- Blender's operators say *finished* after a failed download too, so its `FATAL_ERROR` lines are read.
+
+`BLENDER_USER_RESOURCES` (Blender's own variable) and `WCE_BLENDER_REPOSITORY` point a test at a throwaway profile and a local
+repository: `scripts/blender_addon_check.sh <the add-on's zip>` does, by hand, not in `gates.sh`.
+
 ### Games
 
 The supported games are `wce_foundation::game::GameProfile`s (`ATTILA`, `ROME_2`, `THRONES_OF_BRITANNIA`, `THREE_KINGDOMS`,

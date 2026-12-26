@@ -44,6 +44,15 @@ pub(crate) struct SettingsWindow {
     capture: Option<(&'static str, usize)>,
 }
 
+impl SettingsWindow {
+    /// Changes the open window's copies as the settings themselves were just changed: its OK does not undo that.
+    pub(crate) fn each_copy(&mut self, change: impl Fn(&mut Settings)) {
+        for copy in [&mut self.draft, &mut self.opened].into_iter().flatten() {
+            change(copy);
+        }
+    }
+}
+
 /// The labels' column.
 pub const LABEL_WIDTH: f32 = 150.0;
 
@@ -936,5 +945,6 @@ impl Editor {
         env_note("WCE_SETTINGS_DIR");
         env_note("WCE_CACHE_DIR");
         help("The caches (map context terrain, tile index) are rebuilt when deleted.");
+        self.draw_blender_settings();
     }
 }
