@@ -5374,6 +5374,123 @@ fn a_generated_road_tiles_road_goes_link_to_link_and_the_kits_painted_road_comes
     assert_eq!(painted(&d), (u16::MAX, road_rgb.to_vec()), "taken away: painted again");
 }
 
+/// A river tile generated: its kit river (along z = 192, from link to link, its bed painted in channel 0 with the deep water ground
+/// type) replaced by a generated one between the same links, the kit's paint taken off, the kit river kept in the record and put
+/// back by undo and by taking the generator off.
+#[test]
+fn a_generated_river_tiles_river_replaces_the_kits_and_taking_it_off_puts_the_kits_back() {
+    let (dir, _) = open();
+    // 8 m a pixel over the tile and its border: the row at z = 192 is 40.
+    let (w, h) = (64u32, 64u32);
+    let bed_rows = 39..=41;
+    let mut bytes = wce_formats::image_containers::TiffFile::ted_header(w, h);
+    for y in 0..h {
+        for _ in 0..w {
+            let mut px = [0u16; 16];
+            px[if bed_rows.contains(&y) { 0 } else { 1 }] = u16::MAX;
+            bytes.extend(px.iter().flat_map(|v| v.to_le_bytes()));
+        }
+    }
+
+    std::fs::write(dir.path().join("blend_map.tif"), bytes).unwrap();
+    let water_rgb = [0u8, 0, 255];
+    let pixels = (0..h).flat_map(|y| (0..w).flat_map(move |_| if (39..=41).contains(&y) { water_rgb } else { [0, 0, 0] })).collect();
+    let png = wce_formats::png_file::PngFile {
+        width: w,
+        height: h,
+        bit_depth: 8,
+        color_type: 2,
+        pixels,
+        pixels_edited: true,
+        ..Default::default()
+    };
+    std::fs::write(dir.path().join("ground_type_map.png"), png.write().unwrap()).unwrap();
+
+    let mut p = TileProject::open(dir.path()).unwrap();
+    let link = |x: i32, y: i32| {
+        format!(
+            "<TILE_LINK serialise_version='1' link_set='river' x='{x}' y='{y}' base_x='1' base_y='0' is_entry='false' blend_size='64' \
+             no_offline_blend='false' test='TLT_EQUALS'><blend_quad/></TILE_LINK>"
+        )
+    };
+    let entry = format!(
+        "<TILE serialise_version='3' location='terrain\\tiles\\battle\\river\\2x2' tile_set='river' width='2' height='2'>\
+         <TEXTURE_GROUP red='grass' green='mud' blue='forest' alpha='rock'/><VARIATIONS/>\
+         <TILE_LINK_TARGETS><TILE_LINK_TARGET serialise_version='1' tile_set='river' x='0' y='0'/>\
+         <TILE_LINK_TARGET serialise_version='1' tile_set='river' x='1' y='0'/></TILE_LINK_TARGETS><TILE_LINKS>{}{}</TILE_LINKS></TILE>",
+        link(-1, 0),
+        link(2, 0),
+    );
+    p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.into_bytes()).unwrap());
+    (p.info.cells_x, p.info.cells_y) = (2, 2);
+    p.info.found = true;
+    let mut d = checked(p, None);
+
+    // The kit's river: plain (no bed of its own, no shore), from link to link.
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let line = vec![Float3::new(-6.0, -3.0, 192.0), Float3::new(128.0, -3.0, 192.0), Float3::new(262.0, -3.0, 192.0)];
+    let kit = d.create("SplineRiverInstance", graph, &Create::Line(line), "").unwrap();
+    for a in ["wce_bed", "wce_river_patch", "wce_shores"] {
+        d.set_attribute(kit, a, "0");
+    }
+
+    let rivers = |d: &TileDocument| {
+        let sc = d.tile().tscene();
+        sc.find_all("SplineRiverInstance")
+            .into_iter()
+            .map(|e| {
+                let line = d.tile().polygon_world_points(e).iter().map(|q| [q.x.round(), q.z.round()]).collect::<Vec<_>>();
+                (sc.get(e, wce_tile::new_instances::GEN_STAGE), line)
+            })
+            .collect::<Vec<_>>()
+    };
+    let kit_rivers = rivers(&d);
+    assert_eq!(kit_rivers.len(), 1);
+    // The bed's pixel (z = 192, x = 128) of each map with the rivers' and roads' own layers left out.
+    let painted = |d: &TileDocument| {
+        let l = d.project().layers.as_ref();
+        let i = (40 * w + 32) as usize;
+        let ours = |o: &str| !o.starts_with("road:") && !o.starts_with("river:");
+        let blend = l.and_then(|l| l.blend.as_ref()).map_or(u16::MAX, |s| s.composite(&|l| ours(&l.owner))[i * 16]);
+        let ground =
+            l.and_then(|l| l.ground.as_ref()).map_or(water_rgb.to_vec(), |s| s.composite(&|l| ours(&l.owner))[i * 4..i * 4 + 3].to_vec());
+        (blend, ground)
+    };
+    assert_eq!(painted(&d), (u16::MAX, water_rgb.to_vec()));
+
+    let before = d.history().position();
+    let made = d.generate_tile(3, None).unwrap();
+    assert!(made.contains("profile rivers") && made.contains("rivers: a river"), "{made}");
+    assert_eq!(d.history().position(), before + 1, "one undo entry");
+    let first = rivers(&d);
+    assert_eq!(first.len(), 1, "the kit's river replaced: {first:?}");
+    assert_eq!(first[0].0.as_deref(), Some("rivers"));
+    let line = &first[0].1;
+    assert_eq!((line[0], line[line.len() - 1]), ([-6.0, 192.0], [262.0, 192.0]), "from link to link");
+    assert!(line.len() > 3 && line.iter().any(|p| (p[1] - 192.0).abs() > 4.0), "meandering: {line:?}");
+    // Its water the stage's at every point: both links' here, as the links put its ends.
+    let made_river = d.tile().tscene().find_all("SplineRiverInstance")[0];
+    let water = d.river_profile(made_river).unwrap().points.iter().map(|q| q.water).collect::<Vec<_>>();
+    assert!(water.iter().all(|w| (w - water[0]).abs() < 1e-3), "level from link to link: {water:?}");
+    let stash = d.tile_gen_record().unwrap().stash.clone();
+    assert_eq!(stash.len(), 1, "the kit's river kept");
+    assert!(stash[0].text.starts_with("<SplineRiverInstance") && stash[0].river.len() >= 2);
+    assert_eq!(painted(&d), (0, vec![0, 0, 0]), "the kit's bed paint taken off");
+
+    d.generate_tile(3, None).unwrap();
+    assert_eq!(rivers(&d), first, "the same again, not added");
+    assert_eq!(d.tile_gen_record().unwrap().stash, stash, "kept once");
+    d.history_mut().undo();
+    d.history_mut().undo();
+    assert_eq!(rivers(&d), kit_rivers, "undone: the kit's river back");
+    assert_eq!(painted(&d), (u16::MAX, water_rgb.to_vec()), "undone: painted again");
+    d.history_mut().redo();
+    assert!(d.remove_tile_gen());
+    assert_eq!(rivers(&d), kit_rivers, "taken off: the kit's river back");
+    assert_eq!(painted(&d), (u16::MAX, water_rgb.to_vec()), "taken off: painted again");
+    assert!(d.tile_gen_record().is_none());
+}
+
 /// The Generate tile panel's runs: off the editor's thread, laid when polled, the same as a run on it; results laid one after another
 /// are one undo entry; a result made from a tile edited meanwhile is let go; what a record sets goes into its run and its file.
 #[test]
@@ -5469,4 +5586,89 @@ fn a_height_patch_raises_the_ground_inside_it_and_its_layer_follows_it() {
     d.refresh_terrain();
     assert_eq!(owners(&d).len(), 1);
     assert!((at(&d, cx, cz) - mid0 + 12.0).abs() < 0.3);
+}
+
+/// A river tile whose kit river cuts its own bed (its terrain patch on, a layer of its own): the generator fills the old bed from the
+/// tile's ground without that cut, since the kit river and its layer go when the generated river takes its place (read with the cut,
+/// the fill was laid over ground without it and rose by the cut's depth over its banks: a strip with a cliff at its edge).
+#[test]
+fn a_generated_river_fills_a_kit_rivers_own_cut_bed_from_the_ground_without_it() {
+    let (dir, _) = open();
+    // Flat ground, as the kit's river tiles have round their rivers: the bed's cut stays within the old bed the stage fills.
+    let (w, h) = (64u32, 64u32);
+    let png = wce_formats::png_file::PngFile {
+        width: w,
+        height: h,
+        bit_depth: 16,
+        color_type: 0,
+        pixels: (0..w * h).flat_map(|_| 0u16.to_be_bytes()).collect(),
+        pixels_edited: true,
+        ..Default::default()
+    };
+    std::fs::write(dir.path().join("height_map_0.png"), png.write().unwrap()).unwrap();
+    let mut p = TileProject::open(dir.path()).unwrap();
+    let link = |x: i32, y: i32| {
+        format!(
+            "<TILE_LINK serialise_version='1' link_set='river' x='{x}' y='{y}' base_x='1' base_y='0' is_entry='false' blend_size='64' \
+             no_offline_blend='false' test='TLT_EQUALS'><blend_quad/></TILE_LINK>"
+        )
+    };
+    let entry = format!(
+        "<TILE serialise_version='3' location='terrain\\tiles\\battle\\river\\2x2' tile_set='river' width='2' height='2'>\
+         <TEXTURE_GROUP red='grass' green='mud' blue='forest' alpha='rock'/><VARIATIONS/>\
+         <TILE_LINK_TARGETS><TILE_LINK_TARGET serialise_version='1' tile_set='river' x='0' y='0'/>\
+         <TILE_LINK_TARGET serialise_version='1' tile_set='river' x='1' y='0'/></TILE_LINK_TARGETS><TILE_LINKS>{}{}</TILE_LINKS></TILE>",
+        link(-1, 0),
+        link(2, 0),
+    );
+    p.entry = Some(wce_formats::tile_entry::TileEntry::parse(entry.into_bytes()).unwrap());
+    (p.info.cells_x, p.info.cells_y) = (2, 2);
+    p.info.found = true;
+    let mut d = checked(p, None);
+
+    // The kit's river with a bed of its own (as the editor draws one), from link to link.
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let line = vec![Float3::new(-6.0, -3.0, 192.0), Float3::new(128.0, -3.0, 192.0), Float3::new(262.0, -3.0, 192.0)];
+    let kit = d.create("SplineRiverInstance", graph, &Create::Line(line), "").unwrap();
+    d.set_attribute(kit, "wce_shores", "0");
+    d.tile_mut().finish_road_jobs();
+
+    let heights = |d: &TileDocument, keep: &dyn Fn(&str) -> bool| {
+        d.project().layers.as_ref().and_then(|l| l.height.as_ref()).unwrap().composite(&|l| keep(&l.owner))
+    };
+    let raw = heights(&d, &|_| false);
+    let cut = heights(&d, &|o| o.starts_with("river:")).iter().zip(&raw).map(|(c, r)| r - c).fold(0.0f32, f32::max);
+    assert!(cut > 2.0, "the kit river cuts its bed: {cut}");
+
+    // The old bed's middle away from the new river and the edges, over a few seeds (each meanders its own way), each generated from
+    // the kit's river (undone after it: generated again, the kit's river is in the record and its layer gone already).
+    let (w, mpp, border) = {
+        let p = d.project();
+        (p.height.as_ref().unwrap().width() as usize, p.mpp_x(), p.border_m())
+    };
+    let mut seen = 0;
+    for seed in 1..12 {
+        // Swinging far and in a narrow valley: the old bed's middle lies past the new valley's reach, where only the fill acts.
+        let sets = [("meander", toml::Value::Float(0.6)), ("valley", toml::Value::Float(40.0))];
+        let sets = sets.into_iter().map(|(k, v)| ("rivers".to_owned(), k.to_owned(), v)).collect();
+        let record = wce_tile::tile_gen::record::Record { seed, profile: "rivers".to_owned(), sets, ..Default::default() };
+        d.generate_tile_with(record).unwrap();
+        d.tile_mut().finish_road_jobs();
+        let made = d.tile().tscene().find_all("SplineRiverInstance")[0];
+        let new = d.tile().polygon_world_points(made).iter().map(|q| [f64::from(q.x), f64::from(q.z)]).collect::<Vec<_>>();
+        let rivers = heights(&d, &|o| o == "tile_gen#rivers");
+        for (i, (v, r)) in rivers.iter().zip(&raw).enumerate() {
+            let p = [(i % w) as f64 * mpp - border, (i / w) as f64 * mpp - border];
+            let away = wce_tile::river_tile_gen::distance_to_line(p, &wce_tile::river_tile_gen::smooth_line(&new, 4)) > 45.0;
+            if (p[1] - 192.0).abs() < 4.0 && (80.0..176.0).contains(&p[0]) && away {
+                assert!(v - r < cut * 0.5, "seed {seed}: the old bed at {p:?} raised by {} over the ground (cut {cut})", v - r);
+                seen += 1;
+            }
+        }
+
+        d.history_mut().undo();
+        d.tile_mut().finish_road_jobs();
+    }
+
+    assert!(seen > 0, "no seed left the old bed away from the new river");
 }

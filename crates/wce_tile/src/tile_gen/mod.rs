@@ -17,6 +17,7 @@ pub mod noise;
 pub mod profile;
 pub mod record;
 pub mod relief;
+pub mod rivers;
 pub mod roads;
 pub mod textures;
 
@@ -31,8 +32,16 @@ pub const OWNER: &str = "tile_gen#";
 pub const EDGE_BAND_M: f64 = 64.0;
 
 /// The stages there are, by kind.
-pub static STAGES: &[&dyn Stage] =
-    &[&landform::Landform, &relief::Relief, &features::Features, &roads::Roads, &cliffs::Cliffs, &forests::Forests, &textures::Textures];
+pub static STAGES: &[&dyn Stage] = &[
+    &rivers::Rivers,
+    &landform::Landform,
+    &relief::Relief,
+    &features::Features,
+    &roads::Roads,
+    &cliffs::Cliffs,
+    &forests::Forests,
+    &textures::Textures,
+];
 
 /// A stage by kind.
 #[must_use]
@@ -159,11 +168,17 @@ pub struct Output {
     /// Procedural roads to make as elements.
     pub roads: Vec<GenRoad>,
 
-    /// The kit's painted road to take off the tile's ground, None to leave it.
+    /// Rivers to make as elements (in place of the kit's, [`Claims::old_rivers`]).
+    pub rivers: Vec<GenRiver>,
+
+    /// The kit's paint to take off the tile's ground (a painted road, a river's bed), None to leave it.
     pub unpaint: Option<roads::Unpaint>,
 
     /// The cells it claimed.
     pub claims: Vec<(usize, Claim)>,
+
+    /// The claims it took off cells (before those it claimed): the water of a kit river it replaced.
+    pub unclaims: Vec<(usize, Claim)>,
 
     /// What it made, for the user.
     pub summary: String,
@@ -200,6 +215,21 @@ pub struct GenRoad {
     pub fences: String,
     pub fence_damage: f64,
     pub seed: u64,
+}
+
+/// A river a stage made: its points (x, z on the tile; the editor puts its ends at a link on it), its full width at each point
+/// (metres), its water at each point (the height map's units, the river file's heights: the valley was cut for it), its points marked a cliff bank and on which side (1: its left, going along it; -1: its right), a ford (its
+/// place and its length, metres), its shore biome and how thick its reeds and its stones are (`shores::AMOUNTS`' names).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenRiver {
+    pub points: Vec<[f64; 2]>,
+    pub widths: Vec<f64>,
+    pub water: Vec<f64>,
+    pub cliffs: Vec<(usize, f64)>,
+    pub ford: Option<([f64; 2], f64)>,
+    pub shore_biome: String,
+    pub reeds: String,
+    pub stones: String,
 }
 
 /// A step of the generator.
@@ -297,6 +327,10 @@ pub fn run(
             for (x, y, v) in patch.raster(grid) {
                 cx.heights[y as usize * grid.w as usize + x as usize] += v;
             }
+        }
+
+        for &(cell, claim) in &output.unclaims {
+            cx.claims.unmark(cell, claim);
         }
 
         for &(cell, claim) in &output.claims {

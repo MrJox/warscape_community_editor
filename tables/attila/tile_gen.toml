@@ -47,8 +47,136 @@
 #   (6). `paint`: the blend channels the kit's road tiles paint their road with (the vanilla road sets: 8, mud's first); those
 #   pixels and `paint_reach` metres round them (8) take the ground around them and the road's ground type is cleared, since the
 #   generated road takes its place.
+# - `rivers`: a river tile's kit river replaced by a meandering one between the same ends (each end by a river link joined to it, an
+#   end inside the tile, a start's spring or a mouth's sea, kept where the kit has it); a tile with no kit river is left as it is.
+#   `meander` (a share of the river's length, from and to); `width` (metres, from and to: the full width away from the links, the
+#   link's at them); `width_variation` (a share, from and to); `shore_biome` (weights by shore biome name), `reeds` and `stones`
+#   (weights by amount: none, few, some, thick); `cliff_bank` (the chance of a cliff bank on the outer side of the sharpest bend, from
+#   and to); `valley` (metres the ground is lowered towards the river out to, from and to); `ford_length` (metres, from and to: the
+#   ford a tile with no road link gets); `floor` (metres over the water the valley floor lies, 1); `bank` (metres past the water
+#   claimed with it, 8); `fill_reach` (metres past the kit river's water its old bed is filled to, 12). `paint`: the blend channels
+#   the kit's river tiles paint their bed with (0, its banks 12); those pixels near the kit river and `paint_reach` metres round
+#   them (6) take the ground around them and its water ground types are cleared. It runs first: the stages after keep off its water.
 # - `relief` and `features`: the first generator's rolling noise and stamped height patches, not in these profiles (their settings:
 #   docs/tools/tile/tile_generator.md).
+
+[[profile]]
+name = "rivers_shallow"
+description = "Shallow river tiles: the kit's river replaced by a meandering one between its ends"
+tile_sets = ["river_shallow", "river_start_shallow", "river_mouth_shallow"]
+relief = [20, 45]
+
+[[profile.stage]]
+kind = "rivers"
+meander = [0.15, 0.3]
+width = [22, 35]
+width_variation = [0.1, 0.25]
+shore_biome = { "River shore" = 1 }
+reeds = { few = 1, some = 2, thick = 2 }
+stones = { few = 2, some = 1 }
+cliff_bank = [0.1, 0.3]
+valley = [40, 60]
+ford_length = [20, 34]
+paint = [0, 12]
+
+[[profile.stage]]
+kind = "landform"
+scale = [240, 420]
+warp = [0.25, 0.45]
+ridges = [0.05, 0.2]
+sharpness = [0.9, 1.2]
+below = [0.4, 0.5]
+droplets = [0.6, 1.0]
+talus = [26, 30]
+water_fade = 70
+
+[[profile.stage]]
+kind = "roads"
+type = { dirt = 3, dirt_track = 1 }
+width = [0.9, 1.1]
+fences = [0, 0.2]
+fence_damage = [0, 0.3]
+wander = [3, 8]
+grade_weight = [5, 10]
+paint = [8]
+
+[[profile.stage]]
+kind = "forests"
+cover = [0.06, 0.14]
+slopes = 0.8
+tops = 0.4
+hollows = 0.7
+biomes = { "Broadleaf wood" = 2, "Pine forest" = 1 }
+
+[[profile.stage]]
+kind = "textures"
+rock_slope = 32
+scree = 0.3
+silt = 0.5
+hollows = 0.6
+crests = 0.4
+
+[[profile]]
+name = "rivers"
+description = "River tiles: the kit's river replaced by a meandering one between its ends"
+tile_sets = ["river", "river_crossing", "river_ford", "river_start", "river_mouth"]
+relief = [25, 55]
+
+[[profile.stage]]
+kind = "rivers"
+meander = [0.15, 0.3]
+width = [30, 45]
+width_variation = [0.1, 0.25]
+shore_biome = { "River shore" = 1 }
+reeds = { few = 1, some = 2, thick = 1 }
+stones = { few = 1, some = 2 }
+cliff_bank = [0.3, 0.6]
+valley = [45, 70]
+ford_length = [24, 40]
+paint = [0, 12]
+
+[[profile.stage]]
+kind = "landform"
+scale = [220, 420]
+warp = [0.25, 0.45]
+ridges = [0.1, 0.3]
+sharpness = [0.9, 1.2]
+below = [0.4, 0.5]
+droplets = [0.6, 1.0]
+talus = [26, 30]
+water_fade = 70
+
+[[profile.stage]]
+kind = "roads"
+type = { dirt = 3, dirt_track = 1 }
+width = [0.9, 1.1]
+fences = [0, 0.2]
+fence_damage = [0, 0.3]
+wander = [3, 8]
+grade_weight = [5, 10]
+paint = [8]
+
+[[profile.stage]]
+kind = "cliffs"
+runs = [0, 1]
+length = [60, 120]
+drop = [14, 22]
+
+[[profile.stage]]
+kind = "forests"
+cover = [0.06, 0.14]
+slopes = 1.0
+tops = 0.5
+hollows = 0.5
+biomes = { "Broadleaf wood" = 2, "Pine forest" = 1 }
+
+[[profile.stage]]
+kind = "textures"
+rock_slope = 32
+scree = 0.4
+silt = 0.5
+hollows = 0.5
+crests = 0.5
 
 [[profile]]
 name = "roads_mountain"

@@ -78,6 +78,7 @@ pub mod stage;
 mod tech;
 pub mod texture_rules;
 pub mod tile_gen;
+mod tile_gen_rivers;
 mod vegetation;
 mod view;
 mod walls;

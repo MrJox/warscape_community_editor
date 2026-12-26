@@ -479,7 +479,7 @@ impl Channel {
     pub fn across_at(&self, r: f64, water: f64, width: f64, along: f64) -> f64 {
         let k = (width / DEEP.width).max(0.05);
         let half = width * 0.5;
-        let river = self.profile(r, water, k).max(self.edge_floor(r, water, half));
+        let river = self.profile(r, water, k, half).max(self.edge_floor(r, water, half));
         if along.is_nan() || self.fords.is_empty() {
             return river;
         }
@@ -503,25 +503,24 @@ impl Channel {
         water + EDGE_LIFT * v - (half - r.abs()).max(0.0) * self.rise()
     }
 
-    /// The river's own bed `r` metres from its centre (the kit's profile scaled by its depth, its banks past it).
-    fn profile(&self, r: f64, water: f64, k: f64) -> f64 {
+    /// The river's own bed `r` metres from its centre: the kit's profile scaled by its depth within its width (`half` either side),
+    /// its banks climbing from its edges at the bank slope. The kit's profile runs on past the water (to 64 m for a 45 m river), a gentle
+    /// shore the kit's ground was shaped to, which the bed does not cut to: the ground outside the river is its own.
+    fn profile(&self, r: f64, water: f64, k: f64, half: f64) -> f64 {
         let scale = self.depth / KIT_DEPTH;
-        let t = r.abs() / (PROFILE_STEP * k);
-        let last = KIT_BED.len() - 1;
-        if t >= last as f64 {
-            let past = r.abs() - last as f64 * PROFILE_STEP * k;
-            return water + KIT_BED[last] * scale + past * self.rise();
-        }
-
-        let i = t.floor() as usize;
-        let f = t - i as f64;
-        water + (KIT_BED[i] + (KIT_BED[i + 1] - KIT_BED[i]) * f) * scale
+        let kit = |r: f64| {
+            let t = (r / (PROFILE_STEP * k)).min((KIT_BED.len() - 1) as f64);
+            let i = (t.floor() as usize).min(KIT_BED.len() - 2);
+            let f = t - i as f64;
+            water + (KIT_BED[i] + (KIT_BED[i + 1] - KIT_BED[i]) * f) * scale
+        };
+        let r = r.abs();
+        if r <= half { kit(r) } else { kit(half) + (r - half) * self.rise() }
     }
 
     /// How far from the centre it reaches at a width (metres).
     pub fn reach(&self, width: f64) -> f64 {
-        let k = (width / DEEP.width).max(0.05);
-        let bed = (KIT_BED.len() - 1) as f64 * PROFILE_STEP * k + BANK_RISE / self.rise();
+        let bed = width * 0.5 + BANK_RISE / self.rise();
         if self.cliffs.is_empty() { bed } else { bed.max(width * 0.5 + CLIFF_REACH) }
     }
 
@@ -1421,15 +1420,20 @@ mod tests {
             cuts: true,
             cliffs: vec![],
         };
-        // The kit's river: its profile.
+        // The kit's river: its profile within its width (22.5 m either side).
         assert!((c.across(0.0, -6.2, 45.0) - DEEP.profile[0]).abs() < 0.11);
-        assert!((c.across(24.0, -6.2, 45.0) - DEEP.profile[3]).abs() < 0.11);
-        assert!((c.across(64.0, -6.2, 45.0) - 0.0).abs() < 0.11);
-        assert!((c.across(74.0, -6.2, 45.0) - 10.0).abs() < 0.11, "past it, the bank at 45 degrees");
+        assert!((c.across(16.0, -6.2, 45.0) - DEEP.profile[2]).abs() < 0.11);
+        let edge = -6.2 + KIT_BED[2] + (KIT_BED[3] - KIT_BED[2]) * (22.5 / PROFILE_STEP - 2.0);
+        assert!((c.across(22.5, -6.2, 45.0) - edge).abs() < 1e-9);
+
+        // Past its edges the banks climb at their slope (45 degrees) from there, not on along the kit's gentle shore (which ran out to
+        // 64 m and cut the ground over it there).
+        assert!((c.across(32.5, -6.2, 45.0) - (edge + 10.0)).abs() < 1e-9, "past it, the bank at 45 degrees");
+        assert!(c.across(40.0, -6.2, 45.0) > DEEP.profile[5] + 10.0, "far over the kit's shore 40 m out");
 
         // Half as wide and half as deep: the same shape, halved.
         let half = Channel { depth: 2.85, ..c.clone() };
-        assert!((half.across(12.0, 0.0, 22.5) - 2.3 * 0.5).abs() < 1e-9);
+        assert!((half.across(8.0, 0.0, 22.5) - KIT_BED[2] * 0.5).abs() < 1e-9);
 
         // On a grid: lowest along the line, the ground left where it is lower.
         let g = c.fill([0.0, -100.0], [10.0, 10.0], (11, 21));

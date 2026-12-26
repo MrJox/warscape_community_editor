@@ -6,16 +6,20 @@ relief), 2 (height patches and the features stage), 3 (the slope condition on bi
 stage and `cliffs.toml`) done: "Phase 1 notes" to "Phase 4 notes". The natural tiles rework reviewed by the user ("they finally look
 good"; the biomes' rock rate left for a later biomes review, "Open questions"). Phase 4 reviewed by the user after the stairs fix
 ("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Phase 6 (the Generate tile panel and Save as variation)
-done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Phase 7 (roads on road sets) done, waiting for the
-user's review ("Phase 7 notes"). Next step: the user's review of Phase 7, then Phase 8 (rivers on river sets). Scratch:
+done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Phase 7 (roads on road sets) done and approved (the
+user moved on to the next step). Phase 8 (rivers on river sets) done; the user's first review (a rock face with no cliff pieces, the
+dark band by the Y tile's river) fixed ("Phase 8 notes"). Next step: the user's review of the fixes, then Phase 9 (batch). Scratch:
 `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
 the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
 settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
 rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` and `s_*` for cliffs; `panel.txt`: the panel and the `tile_gen set` commands,
 shots `p_*`; Phase 7: `roads/` beside the plains tile, scratch copies of `roads_4x4_y_l1_b3_r0` and the masked
 `roads_8x5_straight_l0_r4` with their entries, `../roads_bak` a clean copy of the folder (a save also refits the entry's
-`min_height`/`scale`: restore it from the kit), `road1.txt` to `road6.txt`, `seeds.txt` (16 runs, the editor's tight-turn
-warnings), `plains.txt` (dead ends), `stress.txt`; shots `r*_`; `../blend_stats.py` reads a blend map's channels).
+`min_height`/`scale`: restore it from the kit), `road1.txt` to `road6.txt`, `seeds.txt` (16 runs, the editor's tight-turn warnings),
+`plains.txt` (dead ends), `stress.txt`; shots `r*_`; `../blend_stats.py` reads a blend map's channels; Phase 8: scratch copies of
+`river/2x2_bl_rt`, `river/4x4_y_l1_r0_b3`, `river_crossing/2x2_riv_bl_lt_road_lb_br` and `river_start/2x2_small_bl` with their entries,
+`../river_bak` clean copies (restore after a `save`), `v_*.txt` one run a tile (the editor won't open another tile over unsaved
+changes), `y*.txt` / `x*.txt` close shots of the Y and crossing tiles, `../river_paint.py` the kit's river paint).
 
 ## Goal
 
@@ -455,6 +459,49 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   tiles: no warning left.
 - A run of the panel with `wander 25` before those fixes never quit: the editor's road job on the looping line did not end (the
   quit waits for it). Not seen since (`stress.txt`: wander 30 on 7 seeds).
+
+## Phase 8 notes (2026-12-26)
+
+- With the user: the kit river is replaced (kept in the record; Remove or an undo puts it back) and its old bed filled and its paint
+  taken off; starts and mouths too; knobs for the meander, the width and its variation, the shore (biome, reeds, stones) and the
+  cliff bank; crossings as today's river tiles have them (a road over the river gets its ford or bridge from the roads code; a tile
+  with no road a ford near the middle).
+- The kit's river paint (measured, `river_paint.py`): blend channel 0 is the bed (about 0.8 inside), channel 12 its banks, and the
+  ground type under the water deep water. The roads stage's `Unpaint` became general (ground types to clear, and the lines it is
+  restricted to), so the rivers stage asks for those to come off near the kit river only.
+- Kit facts: the `river_mouth` 2x2 tiles have no river element (carved and painted), so the stage leaves them; the big `river_start`
+  tiles have only meshes; `river_start_2x2_small` has a river and a lake (`water_plane`), and its new river ends at the kit's spring
+  by the lake. `river_crossing` has a wooden bridge, AI hints, no-go polygons, rocks and reeds by the river: the elements within 15 m
+  of the kit river's water go with it into the record (`Stashed`: their text and parent layer), the rocks farther out stay.
+- The claims on a regenerate counted the generated river's water and the generated ground (the tile's water read 1.2, 12.1, 9.2 %
+  on three runs of one seed): the water map now takes the kit rivers alone and the ground from the base heights.
+- The Y tile's branch ended at the old junction, off the new main river: an end within 10 m of another kit river's water is now
+  moved onto the new river. The corner tiles' inner bank folded at the 90 degree turn: the line's corners are cut (Chaikin, 3
+  times); a wide river (about 50 m on the crossing tile) still turned on its half width by the link, so its bends are eased until
+  each turns on 1.5 times its half width (the test fails without it).
+- User review (2026-12-26): on the user's `river_crossing/2x2_riv_bl_lt_road_lb_rt` (seed 1501968628, harness
+  `~/wce_re/scratch/tilegen/user_run`: a copy of the user's project tile and settings, `u*.txt`) a stepped face with rock texture and
+  no cliff pieces, and the dark band beside the Y tile's river. Measured (temporary prints of each height layer at a row of places),
+  four causes:
+  - The user's kit river cuts its own bed (a `river:` layer). The stages read the heights with it, the old bed was filled against
+    them, then the river went with its layer: the fill stood over ground without the cut and rose by its depth (about 6 m over the
+    banks, a cliff at its edge). A profile with a rivers stage now reads the heights without the kit rivers' own layers (the claims
+    still read them, the kit's water standing over its cut bed).
+  - The editor's bed for a drawn river followed the kit's cross-section, gentle out to 64 m x width / 45 from its middle (2.8 times
+    its half width), and cut whatever stood over it; the landform had raised the ground there, and the bed shaved a band off the
+    hillside with a crease at each side (the dark band). A bug of the bed (user): it now follows the kit's profile within the river's
+    width only, its banks climbing at the bank slope from its edges (`river_bed::Channel::profile`). A first fix, a `Bank` claim the
+    landform faded from, was dropped for it.
+  - A river's end inside the tile (the Y's junction, a start's spring) was made at the ground and kept that water, so its bed cut
+    under the valley's floor (a 2.6 m shelf). `GenRiver` carries the stage's water at every point, set on the river (the river's
+    heights are the game units over the unit scale, as `river_links` puts an end on its link).
+  - On a small tile the landform barely varies across it (a field of 0.32 to 0.41 over 80 m), and the scale to the drawn span made 5 m
+    trenches of the fine octaves; the talus pass runs before that scale, so its slope did not hold (37 degrees for a talus of 28). The
+    scale now gives way so the slopes (but the steepest 1 %) stay under the talus. Of 16 runs on the land and road tiles, rugged
+    1 to 3, rolling 2, forest 2 and roads 2 and 4 came out lower, all within their profiles' relief.
+- Open: restored elements go at the end of their layer, not their old place (the bytes of tile.ted differ in order after Remove, the
+  elements are the same). A start tile with no road gets a ford too. The rugged tiles' slopes now hold their talus (36 to 40
+  degrees) outside the cliffs, a change to the look reviewed in Phase 4: to check with the user.
 
 ## Open questions
 

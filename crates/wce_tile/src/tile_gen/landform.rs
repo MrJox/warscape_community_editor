@@ -177,18 +177,53 @@ impl Stage for Landform {
         // A tile whose own ground spans that much already still gets a landform spanning the profile's lowest on its own.
         let own_worn = span_on_tile(g, |i| worn[i]).max(1e-9);
         let m = (0.5 * (lo + hi)).max(cx.profile.relief.0 * share / own_worn);
+
+        // No slope steeper than the talus, as laid: the scale after the erosion steepens what the talus pass left, and on a small
+        // tile, whose landform barely varies across it, scaled up to the drawn span, the fine octaves' wiggles became trenches with
+        // rock faces and no cliff pieces. The span gives way.
+        let steepest = steep_slope(g, &worn, &weight);
+        let most = if talus < 90.0 && steepest > 1e-12 { talus.to_radians().tan() / steepest } else { f64::INFINITY };
+        let capped = m > most;
+        let m = m.min(most);
         let height = worn.iter().map(|v| (v * m) as f32).collect::<Vec<_>>();
         let span = span_on_tile(g, |i| f64::from(cx.heights[i] + height[i]));
         Ok(Output {
             height: Some(height),
             summary: format!(
-                "landform: the tile spans {span:.0} game units ({:.1} m), landforms {size:.0} m, ridges {ridges:.2}, warp {warp:.2}, \
+                "landform: the tile spans {span:.0} game units ({:.1} m){}, landforms {size:.0} m, ridges {ridges:.2}, warp {warp:.2}, \
                  edge band {band:.0} m, erosion {droplets:.1} droplets a cell, talus {talus:.0} deg",
-                span / g.unit_scale
+                span / g.unit_scale,
+                if capped { " (lower, to keep its slopes under the talus)" } else { "" }
             ),
             ..Output::default()
         })
     }
+}
+
+/// The share of the landform's ground whose slope [`steep_slope`] reads: the steepest few cells are left out (a crest's crease).
+const SLOPE_QUANTILE: f64 = 0.99;
+
+/// How steep a landform layer (the game's units) is on the ground it stands on (its weight over 0), as the tangent of its slope at
+/// [`SLOPE_QUANTILE`] of the cells.
+fn steep_slope(g: &super::Grid, layer: &[f64], weight: &[f64]) -> f64 {
+    let (w, d) = (g.w as usize, g.h as usize);
+    let (sx, sz) = (g.unit_scale.max(1e-6) * g.mpp.0.max(1e-6), g.unit_scale.max(1e-6) * g.mpp.1.max(1e-6));
+    let mut slopes = Vec::with_capacity(w * d);
+    for z in 0..d.saturating_sub(1) {
+        for x in 0..w.saturating_sub(1) {
+            let i = z * w + x;
+            if weight[i] > 0.0 {
+                slopes.push(((layer[i + 1] - layer[i]) / sx).hypot((layer[i + w] - layer[i]) / sz));
+            }
+        }
+    }
+
+    if slopes.is_empty() {
+        return 0.0;
+    }
+
+    let at = (((slopes.len() - 1) as f64) * SLOPE_QUANTILE).round() as usize;
+    *slopes.select_nth_unstable_by(at, f64::total_cmp).1
 }
 
 #[cfg(test)]
@@ -236,5 +271,23 @@ mod tests {
         let slope =
             |h: &[f32]| (1..h.len()).filter(|i| i % w != 0).map(|i| f64::from((h[i] - h[i - 1]).abs()) / 2.0 / g.mpp.0).fold(0.0, f64::max);
         assert!(slope(hb) <= slope(ha).max(35f64.to_radians().tan()) + 0.05, "{} vs {}", slope(hb), slope(ha));
+    }
+
+    #[test]
+    fn a_small_tiles_landform_keeps_its_slopes_under_the_talus() {
+        // A 2x2 tile under landforms wider than it: scaled up to the relief, the noise's fine wiggles became rock faces.
+        let g = grid(2);
+        let base = vec![0.0; g.pixels()];
+        let p = profile("scale = 420\nridges = 0.3\ndroplets = 1\ntalus = 28");
+        let mut capped = 0;
+        for seed in 1..9 {
+            let out = run(&p, &g, &base, claims_of(&g), &Record { seed, ..Record::default() }, &|_| false).unwrap();
+            let h = out[0].output.height.as_ref().unwrap().iter().map(|&v| f64::from(v)).collect::<Vec<_>>();
+            let steep = super::steep_slope(&g, &h, &vec![1.0; h.len()]).atan().to_degrees();
+            assert!(steep <= 28.0 + 0.1, "seed {seed}: slopes of {steep:.1} deg");
+            capped += usize::from(out[0].output.summary.contains("under the talus"));
+        }
+
+        assert!(capped > 0, "no seed needed the cap: the test no longer shows the case");
     }
 }
