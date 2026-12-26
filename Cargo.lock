@@ -2022,6 +2022,7 @@ dependencies = [
  "dear-imgui-rs",
  "dear-imgui-sys",
  "dear-imguizmo-sys",
+ "rpfm_lib",
  "sdl3-sys",
  "serde",
  "wce_d3d11",
@@ -2030,6 +2031,8 @@ dependencies = [
  "wce_foundation",
  "wce_game_lists",
  "wce_imgui",
+ "wce_import",
+ "wce_lod",
  "wce_render",
  "wce_scene",
  "wce_updater",
@@ -2054,6 +2057,8 @@ dependencies = [
  "memchr",
  "rayon",
  "rpfm_lib",
+ "serde",
+ "serde_json",
  "tempfile",
  "thiserror",
 ]
@@ -2090,6 +2095,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "wce_import"
+version = "0.1.8"
+dependencies = [
+ "nalgebra",
+ "rpfm_lib",
+ "serde",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "wce_formats",
+ "wce_foundation",
+ "wce_vfs",
+]
+
+[[package]]
 name = "wce_launch"
 version = "0.1.8"
 dependencies = [
@@ -2102,6 +2121,16 @@ dependencies = [
  "wce_tile_editor",
  "wce_vfs",
  "wce_walls",
+]
+
+[[package]]
+name = "wce_lod"
+version = "0.1.8"
+dependencies = [
+ "rayon",
+ "rpfm_lib",
+ "wce_formats",
+ "wce_vfs",
 ]
 
 [[package]]
@@ -2349,10 +2378,14 @@ version = "0.1.8"
 dependencies = [
  "rpfm_lib",
  "serde",
+ "wce_audio",
+ "wce_audio_format",
+ "wce_audio_tool",
  "wce_editor",
  "wce_editor_core",
  "wce_formats",
  "wce_foundation",
+ "wce_import",
  "wce_render",
  "wce_scene",
  "wce_vfs",
