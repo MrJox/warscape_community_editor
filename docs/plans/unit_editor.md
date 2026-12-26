@@ -14,6 +14,9 @@ imposters. The packs hold no pictures of them: the engine draws its own while it
 of the game's 4,283 name one). A first step could dress the soldier in those; the pictures themselves need its pages, angles and distances
 found in `empire.retail.dll` (`ImposterSceneNode`, `render_imposters`).
 
+2026-12-27, branch `feature/events-any-clip`: the events of any animation, done: for one unit or for all that use the same files, made
+where the game has none, and *Use for...* on the game's clips too. Not tried in a battle yet.
+
 ## What it builds on
 
 - `wce_formats::variant_mesh` (`VariantMeshFile`: a tree over a lossless `XmlDoc`; attributes outside the tree and unknown children stay

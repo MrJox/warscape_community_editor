@@ -187,15 +187,18 @@ pub fn with_clip(text: &str, slot: &str, new: impl FnOnce(&FragmentEntry) -> [St
     Some(out)
 }
 
-/// A fragment's text where the lines of a clip name these files of its events (`metadata`, `metadata_sound`); all else stays as it is.
-/// `None` when they do already, or no line has the clip.
-pub fn with_events(text: &str, clip: &str, files: &[String; 2]) -> Option<String> {
+/// A fragment's text where the lines of a clip that are `meant` name these files of its events (`metadata`, `metadata_sound`); all else
+/// stays as it is. `None` when they do already, or there is no such line.
+pub fn with_events(text: &str, clip: &str, files: &[String; 2], meant: impl Fn(&FragmentEntry) -> bool) -> Option<String> {
     let same = |a: &str| a.replace('\\', "/").trim_start_matches('/').eq_ignore_ascii_case(clip);
     let mut out = String::with_capacity(text.len());
     let mut changed = false;
     for line in text.split_inclusive('\n') {
-        let own =
-            line.trim().split_once(char::is_whitespace).and_then(|(slot, rest)| fragment_line(slot, rest)).filter(|e| same(&e.filename));
+        let own = line
+            .trim()
+            .split_once(char::is_whitespace)
+            .and_then(|(slot, rest)| fragment_line(slot, rest))
+            .filter(|e| same(&e.filename) && meant(e));
         let Some(own) = own.filter(|e| e.metadata != files[0] || e.metadata_sound != files[1]) else {
             out += line;
             continue;
@@ -309,7 +312,7 @@ mod tests {
     fn the_lines_of_a_clip_name_its_events() {
         let text = "version 1\r\nWALK_1\t\tfilename = \"\\Animations\\w.anim\"\t\tx = on, \r\nRUN_1\t\tfilename = \"r.anim\"\t\tmetadata = \"r.meta\"\t\t\r\nWALK_2 filename = \"animations/w.anim\" metadata = \"old\" metadata_sound = \"\" y = 1, \r\n";
         let files = ["animations/w.meta", "animations/w.snd.meta"].map(str::to_owned);
-        let new = with_events(text, "animations/w.anim", &files).expect("two lines have it");
+        let new = with_events(text, "animations/w.anim", &files, |_| true).expect("two lines have it");
         let (old, f) = (parse_fragment(text).expect("parses"), parse_fragment(&new).expect("parses"));
         for k in [0, 2] {
             let e = &f.entries[k];
@@ -318,8 +321,10 @@ mod tests {
         }
 
         assert!(new.contains(text.split_inclusive('\n').nth(2).expect("a line")), "the other line is as it was");
-        assert_eq!(with_events(&new, "animations/w.anim", &files), None, "they do already");
-        assert_eq!(with_events(text, "animations/x.anim", &files), None);
+        assert_eq!(with_events(&new, "animations/w.anim", &files, |_| true), None, "they do already");
+        assert_eq!(with_events(text, "animations/x.anim", &files, |_| true), None);
+        let new = with_events(text, "animations/w.anim", &files, |e| e.metadata == "old").expect("one line has these");
+        assert_eq!(parse_fragment(&new).expect("parses").entries[0], old.entries[0], "the clip's other line keeps its own");
     }
 
     #[test]

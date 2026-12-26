@@ -1,6 +1,7 @@
 //! The Animation events panel: what happens during the clip the first soldier plays, on a timeline: sounds, how the hands are held, blows,
 //! effects. A mark is dragged to its moment, and the soldier shown at it; a right click adds and removes; the selected one's values are at
-//! the side. What is changed is kept when the mouse lets go: in the project, beside the clip.
+//! the side. What is changed is kept when the mouse lets go: in the project, for the unit alone or for all that use the same files
+//! ([`super::own_events`]).
 //!
 //! The files aren't the document's, but their changes are undone among its own: a command that only asks for them to be written.
 
@@ -22,13 +23,21 @@ use wce_formats::xml_doc::XmlDoc;
 use wce_import::events::{EventFiles, Events, Footsteps, decode, empty, encode, insert, paths, speed, steps, with_steps};
 
 use super::clips::{FILE, OWN, file_path, label};
-use super::{UnitTool, document, file_name};
+use super::own_events::{Others, UNITS, UsesReader, Whose, both, new_files};
+use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, document, file_name};
 use crate::speaker::{Score, Speaker};
 
 pub(super) const TITLE: &str = "Animation events";
 
+const NO_FILE: &str = "the animation names no file for this: change its events for this unit only";
+
 /// Where the game's sounds of animations are listed.
 const TRIGGERS: &str = "audio/sound_animation_triggers.csv";
+
+/// If a pack has a file, whatever the project has.
+fn packed(e: &Editor, path: &str) -> bool {
+    e.vfs().is_some_and(|v| v.owners(path).iter().any(|&p| !v.packs()[p].path.is_dir()))
+}
 
 /// The width of the lanes' names, and of the values at the side.
 const NAMES: f32 = 130.0;
@@ -105,11 +114,21 @@ impl Lists {
 
 /// The clip on the timeline.
 struct Shown {
-    /// Its file, and those its events are in; empty where the animation table names none.
+    /// Its file, and those a change of its events goes into; empty where there can be none.
     paths: [String; 3],
 
-    /// Made by an import; else it is the game's, and other units may play it.
-    own: bool,
+    /// Those its line of the animation table names now; empty where it names none.
+    named: [String; 2],
+    whose: Whose,
+
+    /// Who else uses them, once it is known.
+    others: Option<Others>,
+
+    /// A change makes files of the unit's own (`paths`) and has the unit's lines name them.
+    moves: bool,
+
+    /// Of the unit's own files: those the game's line names in their place, if it plays this clip too. Outer `None`: not looked up yet.
+    games: Option<Option<[String; 2]>>,
 
     /// As they are on the disk, and as they are now.
     files: EventFiles,
@@ -139,26 +158,44 @@ enum Hold {
     Time,
 }
 
+/// The files of a clip's events, by name and as they are on the disk.
+#[derive(Clone)]
+struct State {
+    names: [String; 2],
+    files: EventFiles,
+}
+
+/// A change of a clip's events.
+#[derive(Clone)]
+struct Change {
+    clip: String,
+    unit: String,
+    whose: Whose,
+
+    /// The unit's lines name other files after it; else what is in the files changes.
+    moves: bool,
+}
+
 /// What an undo or redo asks to be written: only over what it was made of.
 struct Ask {
-    paths: [String; 3],
-    from: EventFiles,
-    to: EventFiles,
+    change: Change,
+    from: State,
+    to: State,
 }
 
 type Asks = Arc<Mutex<Vec<Ask>>>;
 
 struct EventsCommand {
     name: String,
-    paths: [String; 3],
-    before: EventFiles,
-    after: EventFiles,
+    change: Change,
+    before: State,
+    after: State,
     asks: Asks,
 }
 
 impl EventsCommand {
-    fn ask(&self, from: &EventFiles, to: &EventFiles) {
-        let ask = Ask { paths: self.paths.clone(), from: from.clone(), to: to.clone() };
+    fn ask(&self, from: &State, to: &State) {
+        let ask = Ask { change: self.change.clone(), from: from.clone(), to: to.clone() };
         self.asks.lock().unwrap_or_else(PoisonError::into_inner).push(ask);
     }
 }
@@ -209,6 +246,9 @@ pub(super) struct Timeline {
     /// What undo and redo ask for, until the next frame.
     asks: Asks,
     filters: Filters,
+
+    /// Which animations and units use which files.
+    uses: UsesReader,
 
     /// The time the menu was opened at.
     menu_at: f32,
@@ -395,7 +435,7 @@ impl Timeline {
         let file = match (sound, shown.paths[1].is_empty(), shown.paths[2].is_empty()) {
             (true, _, false) => 1,
             (_, false, _) => 0,
-            _ => return Err("the animation table names no file for this: give the unit an animation of its own".to_owned()),
+            _ => return Err(NO_FILE.to_owned()),
         };
         let index = insert(shown.events[file].get_or_insert_with(empty), entry);
         self.selected = Some((file, index));
@@ -453,22 +493,74 @@ impl UnitTool {
             self.timeline.shown = None;
             return;
         };
-        let Some((k, _)) = model.playing(self.time) else { return };
-        let segment = &model.man.segments[k];
-        let own = segment.slot.starts_with(FILE) || model.man.set.fragment_of(&segment.slot).is_some_and(|f| f.starts_with(OWN));
-        let files = segment.clip.files.as_ref();
-        let imported = !files[0].is_empty() && e.loose_copy(&files[0]).is_some();
-        let beside = paths(&files[0]);
-        let path = |k: usize| match files[k + 1].as_str() {
-            _ if imported => beside[k].clone(),
-            "" if own => beside[k].clone(),
-            named => named.to_owned(),
-        };
-        let paths = [files[0].clone(), path(0), path(1)];
-        self.timeline.segment = k;
-        if self.timeline.shown.as_ref().is_some_and(|s| s.paths == paths) || self.timeline.hold.is_some() {
+        // What was asked to be written is told by the soldiers only once they are loaded again.
+        let wanted = self.wanted();
+        let loading = self.models_for.as_ref() != Some(&wanted) && !self.failed.contains(&wanted);
+        if loading || !self.timeline.asks.lock().unwrap_or_else(PoisonError::into_inner).is_empty() {
             return;
         }
+
+        let (Some((k, _)), Some(vfs)) = (model.playing(self.time), e.vfs()) else { return };
+        let segment = &model.man.segments[k];
+        let files = segment.clip.files.as_ref();
+        let named = [files[1].clone(), files[2].clone()];
+        let place = self.own_place(e);
+        let mut others = None;
+        let whose = if !files[0].is_empty() && e.loose_copy(&files[0]).is_some() {
+            Whose::Import
+        } else if segment.slot.starts_with(FILE) {
+            Whose::Clip
+        } else if named.iter().all(String::is_empty) {
+            Whose::Unnamed
+        } else if named.iter().any(|f| f.starts_with(UNITS)) {
+            Whose::Unit
+        } else {
+            let uses = place.as_ref().zip(self.timeline.uses.get());
+            others = uses.map(|(p, uses)| uses.others(&named, &files[0], &p.land, &p.table));
+            if others.as_ref().is_some_and(Others::none) { Whose::Unit } else { Whose::Shared }
+        };
+        let own = place.filter(|_| whose == Whose::Unnamed || (whose == Whose::Shared && !self.settings.events_for_all));
+        let moves = own.is_some();
+        let [meta, sounds] = match (whose, own) {
+            (Whose::Import | Whose::Clip, _) => paths(&files[0]),
+            (_, Some(own)) => new_files(vfs, &own.own, &files[0]),
+            // Its own line can name a second file; one that is there and isn't named isn't the clip's.
+            (Whose::Unit, _) if model.man.set.fragment_of(&segment.slot).is_some_and(|f| f.starts_with(OWN)) => {
+                let all = both(&named);
+                [0, 1].map(|k| if named[k].is_empty() && vfs.owner(&all[k]).is_some() { String::new() } else { all[k].clone() })
+            }
+            _ => named.clone(),
+        };
+        let paths = [files[0].clone(), meta, sounds];
+        let games = (whose == Whose::Unit && named.iter().any(|f| f.starts_with(UNITS))).then(|| segment.slot.clone());
+        let files = files.clone();
+        self.timeline.segment = k;
+        if let Some(s) = self.timeline.shown.as_mut().filter(|s| s.paths == paths) {
+            if s.named != named {
+                s.games = None;
+            }
+
+            (s.named, s.whose, s.others, s.moves) = (named, whose, others, moves);
+        } else if self.timeline.hold.is_none() {
+            self.read_shown(e, &files, paths);
+            if let Some(s) = &mut self.timeline.shown {
+                (s.named, s.whose, s.others, s.moves) = (named, whose, others, moves);
+            }
+        }
+
+        if let Some(s) = self.timeline.shown.as_ref().filter(|s| s.games.is_none()) {
+            let own = self.own_place(e);
+            let games = games.zip(own).and_then(|(action, own)| self.games_events(e, &own.own, &action, &s.paths[0]));
+            if let Some(s) = &mut self.timeline.shown {
+                s.games = Some(games);
+            }
+        }
+    }
+
+    /// Takes a clip to the timeline: `files` as the soldier plays it, `paths` where its events are kept.
+    fn read_shown(&mut self, e: &Editor, files: &[String; 3], paths: [String; 3]) {
+        let Some((k, _)) = self.models.first().and_then(|m| m.playing(self.time)) else { return };
+        let segment = &self.models[0].man.segments[k];
 
         let read = |p: &String| e.vfs().filter(|_| !p.is_empty()).and_then(|v| v.read(p).ok()).map(Arc::from);
         // An import given with the events of another names those.
@@ -481,7 +573,20 @@ impl UnitTool {
             self.timeline.clip.clone_from(&paths[0]);
         }
 
-        self.timeline.shown = Some(Shown { paths, own: imported, events: saved.clone(), files, saved, damaged, length, fps });
+        self.timeline.shown = Some(Shown {
+            paths,
+            named: Default::default(),
+            whose: Whose::Shared,
+            others: None,
+            moves: false,
+            games: None,
+            events: saved.clone(),
+            files,
+            saved,
+            damaged,
+            length,
+            fps,
+        });
         if let (Some(a), Some(s)) = (self.timeline.selected, &self.timeline.shown)
             && at(&s.events, a).is_none()
         {
@@ -531,7 +636,13 @@ impl UnitTool {
 
     /// Before the soldiers are posed: only the clip on the timeline if that is asked for; the sounds; what undo and redo ask to be written.
     pub(super) fn update_timeline(&mut self, e: &mut Editor) {
-        let asks = std::mem::take(&mut *self.timeline.asks.lock().unwrap_or_else(PoisonError::into_inner));
+        if let (Some(vfs), Some(catalog)) = (e.vfs(), &self.catalog) {
+            self.timeline.uses.update(vfs, catalog);
+        }
+
+        // The tables may still be read again after the last change.
+        let ready = self.catalog.is_some() || self.catalog_failed;
+        let asks = if ready { std::mem::take(&mut *self.timeline.asks.lock().unwrap_or_else(PoisonError::into_inner)) } else { vec![] };
         for ask in asks {
             if let Err(why) = self.write_events(e, &ask) {
                 e.status(&why, true);
@@ -571,19 +682,53 @@ impl UnitTool {
 
     fn write_events(&mut self, e: &mut Editor, ask: &Ask) -> Result<(), String> {
         let vfs = e.vfs().cloned().ok_or("the game's files aren't read")?;
-        let [clip, files @ ..] = &ask.paths;
+        let Ask { change: Change { clip, unit, whose, moves }, from, to } = ask;
         if vfs.owner(clip).is_none() {
             return Err(format!("{} isn't there any more", file_name(clip)));
         }
 
-        let now = [0, 1].map(|k| Some(&files[k]).filter(|p| !p.is_empty()).and_then(|p| vfs.read(p).ok()));
-        if (0..2).any(|k| now[k].as_deref() != ask.from[k].as_deref()) {
+        let now = [0, 1].map(|k| Some(&from.names[k]).filter(|p| !p.is_empty()).and_then(|p| vfs.read(p).ok()));
+        if (0..2).any(|k| now[k].as_deref() != from.files[k].as_deref()) {
             return Err(format!("the events of {} were changed since by something else: they are left as they are", file_name(clip)));
         }
 
-        e.keep_events(&ask.paths, &ask.to)?;
-        let there = files.clone().map(|p| if e.vfs().is_some_and(|v| v.owner(&p).is_some()) { p } else { String::new() });
-        self.name_events(e, clip, &there)
+        // The timeline stays as it is while the soldiers are loaded again, but after an undo.
+        let shown = self.timeline.shown.take().filter(|s| s.paths[0] == *clip && s.files == to.files);
+        let there = |e: &Editor| {
+            let names = from.names.clone();
+            names.map(|p| if e.vfs().is_some_and(|v| v.owner(&p).is_some()) { p } else { String::new() })
+        };
+        let files = |state: &State| [clip.clone(), state.names[0].clone(), state.names[1].clone()];
+        if *moves {
+            let own = |state: &State| state.names.iter().any(|f| f.starts_with(UNITS));
+            if own(to) {
+                e.keep_events(&files(to), &to.files)?;
+            }
+
+            let told = self.rename_events(e, unit, clip, &from.names, &to.names);
+            // The files nothing names: those before, or the new ones when that failed.
+            let gone = if told.is_ok() { from } else { to };
+            if own(gone) {
+                e.keep_events(&files(gone), &[None, None])?;
+            }
+
+            let others = told?;
+            e.status(&format!("the events of {} are changed for {unit}{others}", file_name(clip)), false);
+        } else {
+            let before = there(e);
+            e.keep_events(&files(to), &to.files)?;
+            let after = there(e);
+            match whose {
+                Whose::Import => self.name_events(e, clip, &after, None)?,
+                _ if before == after => {}
+                Whose::Unit => self.rename_events(e, unit, clip, &before, &after).map(|_| ())?,
+                Whose::Clip if before.iter().any(|f| !f.is_empty()) => self.name_events(e, clip, &after, Some(&before))?,
+                _ => {}
+            }
+        }
+
+        self.timeline.shown = shown;
+        Ok(())
     }
 
     /// Keeps what was changed on the timeline: one step to undo.
@@ -595,20 +740,26 @@ impl UnitTool {
         for k in 0..2 {
             if shown.events[k] == shown.saved[k] {
                 after[k].clone_from(&shown.files[k]);
-            } else if after[k].is_none() && e.loose_copy(&shown.paths[0]).is_none() {
+            } else if after[k].is_none() && shown.whose != Whose::Import && packed(e, &shown.paths[k + 1]) {
                 // Without a file of the project's the game's would be there again.
                 after[k] = Some(empty().encode().into());
             }
         }
 
+        let paths = [shown.paths[1].clone(), shown.paths[2].clone()];
+        let made = [0, 1].map(|k| if after[k].is_some() { paths[k].clone() } else { String::new() });
         let command = EventsCommand {
             name: format!("{} in {}", std::mem::take(&mut t.doing), file_name(&shown.paths[0])),
-            paths: shown.paths.clone(),
-            before: shown.files.clone(),
-            after: after.clone(),
+            change: Change { clip: shown.paths[0].clone(), unit: self.unit.clone(), whose: shown.whose, moves: shown.moves },
+            before: State { names: if shown.moves { shown.named.clone() } else { paths.clone() }, files: shown.files.clone() },
+            after: State { names: if shown.moves { made.clone() } else { paths }, files: after.clone() },
             asks: t.asks.clone(),
         };
         (shown.files, shown.saved) = (after, shown.events.clone());
+        if shown.moves {
+            (shown.named, shown.whose, shown.moves, shown.games) = (made, Whose::Unit, false, None);
+        }
+
         let clip = shown.paths[0].clone();
         let meta = shown.events[0].clone();
         match document(e) {
@@ -645,7 +796,7 @@ impl UnitTool {
         let shown = self.timeline.shown.as_mut().ok_or("no animation is played")?;
         let new = decode(&files);
         if (0..2).any(|k| new[k].is_some() && shown.paths[k + 1].is_empty()) {
-            return Err("the animation table names no file for them: give the unit an animation of its own".to_owned());
+            return Err(NO_FILE.to_owned());
         }
 
         shown.events = new;
@@ -669,7 +820,7 @@ impl UnitTool {
         let mut events = shown.events.clone();
         with_steps(&mut events, &found, speed(&anim), &sounds.footsteps);
         if events[1].is_some() && shown.paths[2].is_empty() {
-            return Err("the animation table names no file for sounds: give the unit an animation of its own".to_owned());
+            return Err(NO_FILE.to_owned());
         }
 
         shown.events = events;
@@ -680,7 +831,7 @@ impl UnitTool {
 
     /// The game's own events of the clip again.
     fn game_events(&self, e: &Editor) -> Option<Events> {
-        let shown = self.timeline.shown.as_ref().filter(|s| e.loose_copy(&s.paths[0]).is_none())?;
+        let shown = self.timeline.shown.as_ref().filter(|s| s.whose != Whose::Import && !s.moves)?;
         let vfs = e.vfs()?;
         let changed = shown.paths[1..].iter().any(|p| !p.is_empty() && e.loose_copy(p).is_some());
         let theirs = |p: &String| {
@@ -688,6 +839,73 @@ impl UnitTool {
             Meta::decode(&vfs.read_from(pack, p).ok()?)
         };
         changed.then(|| [1, 2].map(|k| theirs(&shown.paths[k])))
+    }
+
+    /// The unit's lines name the game's files again, and its own go.
+    fn name_games_events(&mut self, e: &mut Editor, names: [String; 2]) {
+        let Some(vfs) = e.vfs().cloned() else { return };
+        let Some(shown) = &self.timeline.shown else { return };
+        let read = |p: &String| Some(p).filter(|p| !p.is_empty()).and_then(|p| vfs.read(p).ok()).map(Arc::from);
+        let files = [read(&names[0]), read(&names[1])];
+        let command = EventsCommand {
+            name: format!("Put back the game's events in {}", file_name(&shown.paths[0])),
+            change: Change { clip: shown.paths[0].clone(), unit: self.unit.clone(), whose: Whose::Unit, moves: true },
+            before: State { names: shown.named.clone(), files: shown.files.clone() },
+            after: State { names, files },
+            asks: self.timeline.asks.clone(),
+        };
+        self.timeline.selected = None;
+        match document(e) {
+            Some(d) => d.push(Box::new(command)),
+            None => command.ask(&command.before, &command.after),
+        }
+    }
+
+    /// For whom a change is: said, or chosen where others use the same files.
+    fn draw_whose(&mut self, e: &mut Editor) {
+        let can = self.own_place(e).is_some();
+        let Some(shown) = &self.timeline.shown else { return };
+        let who = shown.others.as_ref().map_or_else(|| "Other units may use them too".to_owned(), Others::told);
+        let said = match shown.whose {
+            Whose::Import => return,
+            Whose::Shared if can => {
+                let tips = [
+                    format!("A change is for this unit only: it gets events of its own.\n{who}"),
+                    format!("A change is for all that use the same events.\n{who}"),
+                ];
+                gui::same_line();
+                let width = gui::calc_text_size("This unit").x * 2.0 + gui::frame_height() * 1.6;
+                let now = usize::from(self.settings.events_for_all);
+                let tips = [tips[0].as_str(), tips[1].as_str()];
+                if let Some(k) = styled::segmented_tips("tl_for", &["This unit", "All"], &tips, Some(now), width) {
+                    self.set_events_for_all(e, k == 1);
+                }
+
+                return;
+            }
+
+            Whose::Shared => (theme::warning(), "The game's", format!("A change is for all that use the same events.\n{who}")),
+            // Nothing plays events the game doesn't have, until the animation is used for an action.
+            Whose::Clip if shown.named.iter().all(|p| p.is_empty() || !packed(e, p)) => return,
+            Whose::Clip => (
+                theme::warning(),
+                "The game's",
+                "A change is for every unit that plays this animation with the events beside it".to_owned(),
+            ),
+
+            Whose::Unit | Whose::Unnamed => (theme::dim(), "This unit's", "A change is for this unit only".to_owned()),
+        };
+        gui::same_line();
+        gui::align_text_to_frame_padding();
+        gui::text_colored(said.0, said.1);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(&said.2);
+        }
+    }
+
+    fn set_events_for_all(&mut self, e: &mut Editor, all: bool) {
+        self.settings.events_for_all = all;
+        e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.events_for_all = all);
     }
 
     pub(super) fn draw_timeline(&mut self, e: &mut Editor) {
@@ -766,7 +984,7 @@ impl UnitTool {
         let segments: Vec<String> = model.map_or_else(Vec::new, |m| {
             m.man.segments.iter().map(|s| file_name(&s.clip.files[0]).trim_end_matches(".anim").to_owned()).collect()
         });
-        gui::set_next_item_width(200.0);
+        gui::set_next_item_width(if self.slot.starts_with(FILE) { 140.0 } else { 200.0 });
         if gui::begin_combo("##tl_clip", segments.get(self.timeline.segment).map_or("", String::as_str)) {
             for (k, name) in segments.iter().enumerate() {
                 if gui::selectable(&format!("{name}##{k}"), k == self.timeline.segment, 0)
@@ -785,24 +1003,22 @@ impl UnitTool {
             gui::set_tooltip("The animation on the timeline: those the soldier plays one after the other");
         }
 
-        if self.timeline.shown.as_ref().is_some_and(|s| !s.own) {
-            gui::same_line();
-            gui::align_text_to_frame_padding();
-            gui::text_colored(theme::warning(), "The game's");
-            if gui::is_item_hovered() {
-                gui::set_tooltip("A change goes into the project, and every unit that plays this animation has it");
-            }
-        }
-
+        gui::same_line();
+        self.use_for(e, "tl_use");
+        self.draw_whose(e);
         gui::same_line();
         let side = gui::frame_height() * 1.4;
-        if let Some(theirs) = self.game_events(e) {
-            if gui::button(&format!("{}##tl_back", icons::UNDO_2))
-                && let Some(s) = &mut self.timeline.shown
-            {
-                s.events = theirs;
-                self.timeline.selected = None;
-                "Put back the game's events".clone_into(&mut self.timeline.doing);
+        let names = self.timeline.shown.as_ref().and_then(|s| s.games.clone().flatten());
+        let theirs = if names.is_none() { self.game_events(e) } else { None };
+        if names.is_some() || theirs.is_some() {
+            if gui::button(&format!("{}##tl_back", icons::UNDO_2)) {
+                if let Some(names) = names {
+                    self.name_games_events(e, names);
+                } else if let (Some(s), Some(theirs)) = (&mut self.timeline.shown, theirs) {
+                    s.events = theirs;
+                    self.timeline.selected = None;
+                    "Put back the game's events".clone_into(&mut self.timeline.doing);
+                }
             }
 
             if gui::is_item_hovered() {
@@ -1260,7 +1476,7 @@ fn called_file(path: &str) -> String {
 // ---- the scripts
 
 const USAGE: &str = "usage: unit_event list | add <kind> <time> | move <n> <start> [end] | set <n> <field> <value> | remove <n> | steps | \
-                     like <action> | sounds";
+                     like <action> | sounds | whose | for <unit|all> | back";
 
 impl UnitTool {
     /// The event of a number: as `list` counts them.
@@ -1282,6 +1498,35 @@ impl UnitTool {
                 });
                 let head = format!("{} ({:.3} s)", shown.paths[0], shown.length);
                 return Ok(std::iter::once(head).chain(lines).collect::<Vec<_>>().join("\n"));
+            }
+
+            Some("whose") => {
+                if !self.timeline.uses.ready() && self.catalog.is_some() {
+                    return Err("who uses which events isn't read yet".to_owned());
+                }
+
+                let s = self.timeline.shown.as_ref().ok_or("no animation is played")?;
+                let others = s.others.as_ref().filter(|o| !o.none()).map(|o| format!("; {}", o.told())).unwrap_or_default();
+                let back = if s.games.clone().flatten().is_some() { "; the game's can be put back" } else { "" };
+                let made = if s.moves { " (new)" } else { "" };
+                return Ok(format!("{:?}; named {:?}; a change goes to {:?}{made}{back}{others}", s.whose, s.named, &s.paths[1..]));
+            }
+
+            Some("for") => {
+                let all = match args.get(1).map(String::as_str) {
+                    Some("unit") => false,
+                    Some("all") => true,
+                    _ => return Err(USAGE.to_owned()),
+                };
+                self.set_events_for_all(e, all);
+                self.show_clip(e);
+                return Ok("set".to_owned());
+            }
+
+            Some("back") => {
+                let games = self.timeline.shown.as_ref().and_then(|s| s.games.clone().flatten());
+                self.name_games_events(e, games.ok_or("they are the game's, or the game has none")?);
+                return Ok("put back".to_owned());
             }
 
             Some("sounds") => {
@@ -1380,7 +1625,11 @@ mod tests {
         let events = events(&[("LHAND_POSE", 0.1, 0.1), ("LHAND_POSE", 0.4, 0.4), ("WEAPON_ON", 0.5, 0.9)]);
         let shown = Shown {
             paths: Default::default(),
-            own: true,
+            named: Default::default(),
+            whose: Whose::Shared,
+            others: None,
+            moves: false,
+            games: None,
             files: Default::default(),
             saved: events.clone(),
             events,
