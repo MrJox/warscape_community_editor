@@ -216,9 +216,9 @@ session folder, held by a lock on `session.lock` while it runs: a session whose 
 interactive start (and the first frame after a game switch) looks for such sessions and opens **Recover autosaved work**: per document,
 its copies (the newest by default), a warning when its file was written after the copy, **Restore** (opened modified, Save writes it
 into the project; Undo goes back to the file for a weather file or a layout; File > Revert is refused for a restored tile or map: close
-it without saving) and **Discard**; **Later** keeps them for **File > Recover autosaves...**. Commands: `autosave_now`,
-`autosave_status`, `autosave_found`, `autosave_restore <n> [copy]`, `autosave_discard <n>`, and for tests `autosave_abandon` (leave the
-copies as a crash would).
+it without saving; the copy is kept as its own copies are) and **Discard**; **Later** keeps them for **File >
+Recover autosaves...**. Commands: `autosave_now`, `autosave_status`, `autosave_found`, `autosave_restore <n> [copy]`,
+`autosave_discard <n>`, and for tests `autosave_abandon` (leave the copies as a crash would).
 
 ## File dialogs
 

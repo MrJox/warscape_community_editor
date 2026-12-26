@@ -430,3 +430,99 @@ fn save_as_to_the_owned_folder_notifies_the_indexer() {
     assert_eq!(f.editor().docs.take_saved(), vec![path.to_string_lossy().into_owned()]);
     assert!(!f.editor().docs.find(id).unwrap().modified());
 }
+
+/// Takes a copy back as a document at once, or on its own a while later (`late`, as a map read on a worker).
+struct RestoreTool {
+    late: bool,
+}
+impl Tool for RestoreTool {
+    fn id(&self) -> &str {
+        "tool-0"
+    }
+    fn title(&self) -> &str {
+        "fixture"
+    }
+    fn restore(&mut self, _: &mut Editor, copy: &Path, meta: &AutosaveMeta) -> Result<Option<Box<dyn Document>>, String> {
+        assert!(copy.join("draft.txt").is_file());
+        Ok((!self.late).then(|| Box::new(SaveDoc::new(meta.target.clone(), false)) as Box<dyn Document>))
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+#[test]
+fn restored_work_keeps_a_copy_until_it_is_saved() {
+    for late in [false, true] {
+        let mut f = Fixture::new();
+        f.editor().add_tool(Box::new(RestoreTool { late }));
+        let (first, _) = f.add(false);
+        let e = f.editor();
+        assert_eq!(e.autosave_run(), Ok(1));
+        // As a crash leaves it, its lock let go.
+        drop(e.crash_autosave());
+        e.close_document(first);
+
+        let found = e.autosave_found();
+        assert_eq!(found.len(), 1);
+        e.restore_autosave(&found[0], 0).unwrap();
+        e.autosave_tick();
+        assert_eq!(e.autosave_status().contains("save fixture"), !late);
+        if late {
+            assert_eq!(e.autosave_found().len(), 1, "still offered until the work is there");
+            let doc = SaveDoc::new(found[0].meta.target.clone(), false);
+            e.docs.add(&mut e.scene, Box::new(doc), "tool-0").unwrap();
+            e.autosave_tick();
+            assert!(e.autosave_status().contains("save fixture"));
+        }
+
+        // Gone again before its first autosave: offered again.
+        let id = e.docs.of_tool("tool-0").unwrap();
+        drop(e.crash_autosave());
+        e.close_document(id);
+        let again = e.autosave_found();
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].meta.newest().unwrap().time, found[0].meta.newest().unwrap().time);
+
+        // Restored and saved: nothing left to offer.
+        e.restore_autosave(&again[0], 0).unwrap();
+        if late {
+            let doc = SaveDoc::new(again[0].meta.target.clone(), false);
+            e.docs.add(&mut e.scene, Box::new(doc), "tool-0").unwrap();
+        }
+        e.autosave_tick();
+        let id = e.docs.of_tool("tool-0").unwrap();
+        e.docs.save_one(id).unwrap();
+        e.autosave_tick();
+        assert!(!e.autosave_status().contains("save fixture"));
+        drop(e.crash_autosave());
+        assert!(e.autosave_found().is_empty());
+    }
+}
+
+#[test]
+fn a_copy_the_tool_fails_to_take_back_stays_offered() {
+    let mut f = Fixture::new();
+    f.editor().add_tool(Box::new(RestoreTool { late: true }));
+    let (first, _) = f.add(false);
+    let e = f.editor();
+    assert_eq!(e.autosave_run(), Ok(1));
+    drop(e.crash_autosave());
+    e.close_document(first);
+    let found = e.autosave_found();
+    e.restore_autosave(&found[0], 0).unwrap();
+    e.autosave_tick();
+
+    // Its document never came: the same file opened instead, edited and saved, is not the restored one.
+    let mut doc = SaveDoc::new(found[0].meta.target.clone(), false);
+    doc.dirty = false;
+    let id = e.docs.add(&mut e.scene, Box::new(doc), "tool-0").unwrap();
+    e.autosave_tick();
+    e.docs.find_mut(id).unwrap().as_any_mut().downcast_mut::<SaveDoc>().unwrap().dirty = true;
+    e.autosave_tick();
+    assert_eq!(e.autosave_run(), Ok(1), "its own edit is copied");
+    e.docs.save_one(id).unwrap();
+    e.autosave_tick();
+    e.finish_autosave();
+    assert_eq!(e.autosave_found().len(), 1);
+}

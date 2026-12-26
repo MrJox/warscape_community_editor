@@ -221,6 +221,39 @@ impl Session {
         Ok(meta)
     }
 
+    /// The copy a document was restored from ([`Session::take`]) becomes a copy of this session's, with its own time, and the gone
+    /// session's others go: if this editor ends without cleaning up too, the work is offered again.
+    ///
+    /// # Errors
+    ///
+    /// The copy can't be moved or copied, or the slot's meta written: the gone session's copies stay then.
+    pub fn keep_restored(&self, found: &Found, copy: usize) -> Result<(), String> {
+        let record = found.meta.copies.get(copy).ok_or("no such copy")?;
+        let from = found.slot.join(&record.folder);
+        let slot = self.slot(&found.meta.key());
+        let _ = remove_dir(&slot);
+        std::fs::create_dir_all(&slot).map_err(|e| format!("{}: {e}", slot.display()))?;
+        let to = slot.join("1");
+        let moved = std::fs::rename(&from, &to).is_ok();
+        if !moved && let Err(e) = copy_tree(&from, &to) {
+            let _ = remove_dir(&slot);
+            return Err(format!("{} to {}: {e}", from.display(), to.display()));
+        }
+
+        let copies = vec![CopyRecord { folder: "1".to_owned(), time: record.time }];
+        if let Err(e) = write_meta(&slot, &AutosaveMeta { copies, ..found.meta.clone() }) {
+            // What can't be moved back stays where it is rather than go.
+            if !moved || std::fs::rename(&to, &from).is_ok() {
+                let _ = remove_dir(&slot);
+            }
+
+            return Err(e);
+        }
+
+        discard(found);
+        Ok(())
+    }
+
     /// Drops a document's copies (saved, closed, or its key changed).
     pub fn remove(&self, key: &str) {
         let _ = remove_dir(&self.slot(key));
@@ -231,13 +264,13 @@ impl Session {
         slots_of(&self.dir).into_iter().map(|(_, m)| m).collect()
     }
 
-    /// Takes a copy of another session into this one (`restored/<n>`), where the restored document reads its files from until the
-    /// session ends. The caller then drops the other session's slot ([`discard`]) once the document is back, or puts the copy back
-    /// ([`give_back`]) when it could not be.
+    /// Copies a copy of another session into this one (`restored/<n>`), where the restored document reads its files from until the
+    /// session ends. The other session keeps its own until the document is back: the caller then calls [`Session::keep_restored`], or
+    /// removes the folder returned when the document could not be restored.
     ///
     /// # Errors
     ///
-    /// The copy is gone, or can't be moved or copied.
+    /// The copy is gone, or can't be copied.
     pub fn take(&mut self, found: &Found, copy: usize) -> Result<PathBuf, String> {
         let record = found.meta.copies.get(copy).ok_or("no such copy")?;
         let from = found.slot.join(&record.folder);
@@ -248,11 +281,10 @@ impl Session {
         self.restored += 1;
         let to = self.dir.join(RESTORED).join(format!("{}_{}", self.restored, slot_name(&found.meta.key())));
         let _ = remove_dir(&to);
-        std::fs::create_dir_all(to.parent().unwrap_or(&self.dir)).map_err(|e| e.to_string())?;
-        if std::fs::rename(&from, &to).is_err() {
-            copy_tree(&from, &to).map_err(|e| format!("{} to {}: {e}", from.display(), to.display()))?;
-        }
-
+        copy_tree(&from, &to).map_err(|e| {
+            let _ = remove_dir(&to);
+            format!("{} to {}: {e}", from.display(), to.display())
+        })?;
         Ok(to)
     }
 
@@ -344,17 +376,6 @@ pub fn stale(root: &Path) -> Vec<Found> {
     out
 }
 
-/// A copy [`Session::take`] took that no document came of: back into its slot (copied there when it can't be moved), so it is offered
-/// again.
-pub fn give_back(found: &Found, copy: usize, taken: &Path) {
-    let Some(back) = found.copy_dir(copy) else { return };
-    // Already back (copied, not moved), moved back, or copied back: what is left in this session goes.
-    let back_there = back.exists() || std::fs::rename(taken, &back).is_ok() || copy_tree(taken, &back).is_ok();
-    if back_there {
-        let _ = remove_dir(taken);
-    }
-}
-
 /// Drops a document's copies of a gone session (and the session when nothing is left in it).
 pub fn discard(found: &Found) {
     let _ = remove_dir(&found.slot);
@@ -427,11 +448,8 @@ mod tests {
         assert_eq!(std::fs::read_to_string(taken.join("tile.wce")).unwrap(), "x");
         assert!(taken.starts_with(now.dir()));
 
-        // Not taken back: offered again.
-        give_back(tile, 0, &taken);
-        assert_eq!(stale(&root).len(), 2);
-        let taken = now.take(tile, 0).unwrap();
-        discard(tile);
+        assert_eq!(stale(&root).len(), 2, "still offered until its document is back");
+        now.keep_restored(tile, 0).unwrap();
         assert!(taken.join("tile.wce").is_file());
         assert_eq!(stale(&root).len(), 1, "the other document is still offered");
 
@@ -440,6 +458,42 @@ mod tests {
         assert!(stale(&root).is_empty());
         assert!(!other.session.exists(), "the old session went with its last slot");
         now.end();
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restored_work_is_offered_again_after_a_second_crash() {
+        let root = scratch("restored");
+        let m = meta("/projects/a/tile");
+        let write = |s: &Session, text: &str| {
+            s.write(&m, 3, |dir| std::fs::write(dir.join("tile.wce"), text).map_err(|e| e.to_string())).unwrap();
+        };
+        let first = Session::start(&root).unwrap();
+        write(&first, "old");
+        write(&first, "work");
+        drop(first);
+
+        // Restored, then gone before this session's first autosave.
+        let mut second = Session::start(&root).unwrap();
+        let found = stale(&root).remove(0);
+        second.take(&found, 1).unwrap();
+        second.keep_restored(&found, 1).unwrap();
+        assert!(stale(&root).is_empty(), "not offered while its document is open");
+        drop(second);
+        let again = stale(&root);
+        assert_eq!(again.len(), 1);
+        assert_eq!(again[0].meta.copies.iter().map(|c| c.time).collect::<Vec<_>>(), [found.meta.copies[1].time]);
+        assert_eq!(std::fs::read_to_string(again[0].copy_dir(0).unwrap().join("tile.wce")).unwrap(), "work");
+
+        // The next session's own copies follow it.
+        let mut third = Session::start(&root).unwrap();
+        third.take(&again[0], 0).unwrap();
+        third.keep_restored(&again[0], 0).unwrap();
+        write(&third, "more work");
+        assert_eq!(third.slots()[0].copies.len(), 2);
+        third.remove(&m.key());
+        drop(third);
+        assert!(stale(&root).is_empty(), "saved or closed: nothing to offer");
         let _ = std::fs::remove_dir_all(&root);
     }
 
