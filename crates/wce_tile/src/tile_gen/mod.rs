@@ -7,6 +7,8 @@
 //! leaves the others' as they were. A new kind of feature is a new stage registered in [`STAGES`] and a line in the profiles.
 
 pub mod claims;
+pub mod cliff_sets;
+pub mod cliffs;
 pub mod erosion;
 pub mod features;
 pub mod forests;
@@ -28,7 +30,8 @@ pub const OWNER: &str = "tile_gen#";
 pub const EDGE_BAND_M: f64 = 64.0;
 
 /// The stages there are, by kind.
-pub static STAGES: &[&dyn Stage] = &[&landform::Landform, &relief::Relief, &features::Features, &forests::Forests, &textures::Textures];
+pub static STAGES: &[&dyn Stage] =
+    &[&landform::Landform, &relief::Relief, &features::Features, &cliffs::Cliffs, &forests::Forests, &textures::Textures];
 
 /// A stage by kind.
 #[must_use]
@@ -104,6 +107,10 @@ pub struct Context<'a> {
 
     /// The height patches the earlier stages made.
     pub patches: Vec<crate::height_patch::HeightPatch>,
+
+    /// Whether the game's files have a building key (the building list of the Assembly Kits and of the packs loaded; none known
+    /// without them): which cliff set there is.
+    pub known: &'a (dyn Fn(&str) -> bool + Sync),
 }
 
 impl Context<'_> {
@@ -145,6 +152,9 @@ pub struct Output {
     /// Texture rules for the tile's (named [`textures::PREFIX`] first).
     pub rules: Vec<crate::texture_rules::Rule>,
 
+    /// Buildings to make as elements (cliff pieces, rocks).
+    pub buildings: Vec<GenBuilding>,
+
     /// The cells it claimed.
     pub claims: Vec<(usize, Claim)>,
 
@@ -162,6 +172,15 @@ pub struct WoodArea {
     pub biome: String,
     pub seed: u64,
     pub edge: Option<(f32, f32)>,
+}
+
+/// A building a stage made: its key, where its origin stands (x, z on the tile, y the height in the editor's metres: the height map's
+/// units over the unit scale) and how it is turned (world = rotation x local; its local y up).
+#[derive(Clone, Debug, PartialEq)]
+pub struct GenBuilding {
+    pub key: String,
+    pub position: [f64; 3],
+    pub rotation: wce_foundation::math::Double3x3,
 }
 
 /// A step of the generator.
@@ -186,17 +205,24 @@ pub struct StageOutput {
 
 /// Runs a profile's stages over a tile whose heights are `base` (the height map's units, a pixel of `grid` each) and whose places are
 /// claimed as `claims` says (its edge band, and what the tile has already: water, roads, buildings; [`Claims::new`]), with the record's
-/// seeds. The same inputs give the same outputs.
+/// seeds; `known` says which building keys the game's files have ([`Context::known`]). The same inputs give the same outputs.
 ///
 /// # Errors
 ///
 /// A stage's kind is unknown, or a stage fails.
-pub fn run(profile: &Profile, grid: &Grid, base: &[f32], claims: Claims, record: &Record) -> Result<Vec<StageOutput>, String> {
+pub fn run(
+    profile: &Profile,
+    grid: &Grid,
+    base: &[f32],
+    claims: Claims,
+    record: &Record,
+    known: &(dyn Fn(&str) -> bool + Sync),
+) -> Result<Vec<StageOutput>, String> {
     if base.len() != grid.pixels() {
         return Err(format!("{} heights for a height map of {} x {}", base.len(), grid.w, grid.h));
     }
 
-    let mut cx = Context { grid, profile, heights: base.to_vec(), claims, patches: vec![] };
+    let mut cx = Context { grid, profile, heights: base.to_vec(), claims, patches: vec![], known };
     let mut outs = vec![];
     for sc in &profile.stages {
         let stage = stage_named(&sc.kind).ok_or_else(|| format!("profile {}: no stage of kind {}", profile.name, sc.kind))?;
@@ -258,16 +284,18 @@ mod tests {
         let profile = profile::PROFILES.shipped().named("plains").unwrap().clone();
         let base = vec![0.0f32; g.pixels()];
         let r = Record::new(9, "plains");
-        let a = run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap();
-        assert_eq!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap(), "deterministic");
+        let a = run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r, &|_| false).unwrap();
+        assert_eq!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r, &|_| false).unwrap(), "deterministic");
         let mut rerolled = r.clone();
         rerolled.reroll("landform");
-        assert_ne!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &rerolled).unwrap());
-        assert!(run(&profile, &g, &base[1..], crate::tile_gen::tests::claims_of(&g), &r).is_err());
+        assert_ne!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &rerolled, &|_| false).unwrap());
+        assert!(run(&profile, &g, &base[1..], crate::tile_gen::tests::claims_of(&g), &r, &|_| false).is_err());
 
         let mut odd = profile.clone();
         odd.stages[0].kind = "nothing".to_owned();
-        assert!(run(&odd, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap_err().contains("no stage of kind nothing"));
+        assert!(
+            run(&odd, &g, &base, crate::tile_gen::tests::claims_of(&g), &r, &|_| false).unwrap_err().contains("no stage of kind nothing")
+        );
     }
 
     #[test]

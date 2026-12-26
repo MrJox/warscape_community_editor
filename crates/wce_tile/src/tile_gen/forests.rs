@@ -3,12 +3,12 @@
 //! A forest field over the tile's claims raster: how much a place suits a wood by its slope (`slopes`: steady sides, too steep to
 //! plough), its height against the ground around it (`tops`: hilltops and crests; `hollows`: valley floors and hollows), and a warped
 //! noise (`noise`, in patches about `patch` metres across) with a finer one that frays the edges. The field is cut at the level that
-//! leaves the drawn `cover` of the tile wooded, off the tile's water, roads and buildings (by `clearance`); pieces smaller than
-//! `min_area` are dropped, and each wood traced into a ragged outline. A hole in a wood of `min_clearing` square metres or more is a
-//! clearing (a plain vegetation exclusion polygon, which the wood's contents keep off), a smaller one is filled; `glades` opens more
-//! of them in the bigger woods (a noise of patches about `glade_size` metres across lowers the field). One biome is drawn for the tile's
-//! woods (`biomes`); `edge` and `edge_density` give a wood's edge band (sparser, smaller trees towards the boundary) when the biome is
-//! taken into the tile.
+//! leaves the drawn `cover` of the tile wooded, off the tile's water, roads, buildings and cliffs (by `clearance`); pieces smaller
+//! than `min_area` are dropped, and each wood traced into a ragged outline. A hole in a wood of `min_clearing` square metres or more
+//! is a clearing (a plain vegetation exclusion polygon, which the wood's contents keep off), a smaller one is filled; `glades` opens
+//! more of them in the bigger woods (a noise of patches about `glade_size` metres across lowers the field). One biome is drawn for the
+//! tile's woods (`biomes`); `edge` and `edge_density` give a wood's edge band (sparser, smaller trees towards the boundary) when the
+//! biome is taken into the tile.
 //!
 //! Settings: `cover` (the share of the tile wooded, a range), `slopes`, `tops`, `hollows`, `noise` (weights), `patch` (metres),
 //! `around` (metres the ground around a place is averaged over for its height against it), `min_area` (square metres), `clearance`
@@ -74,7 +74,7 @@ impl Stage for Forests {
         let rel = ground.iter().zip(&mean).map(|(h, m)| h - m).collect::<Vec<_>>();
         let spread = (rel.iter().map(|r| r * r).sum::<f64>() / rel.len().max(1) as f64).sqrt().max(0.25);
 
-        let taken = cl.distance_to(&[Claim::Water, Claim::Road, Claim::Building]);
+        let taken = cl.distance_to(&[Claim::Water, Claim::Road, Claim::Building, Claim::Cliff]);
         let field = (0..nx * nz)
             .map(|k| {
                 if f64::from(taken[k]) < clearance {
@@ -417,7 +417,7 @@ mod tests {
         claims.mark_where(Claim::Road, |q| (q[0] - 256.0).abs() < 4.0);
         let p = profile(&[("landform", "droplets = 0\ntalus = 90"), ("forests", "cover = 0.2\nclearance = 10")]);
         for seed in 1..4 {
-            let outs = run(&p, &g, &vec![0.0; g.pixels()], claims.clone(), &Record { seed, ..Record::default() }).unwrap();
+            let outs = run(&p, &g, &vec![0.0; g.pixels()], claims.clone(), &Record { seed, ..Record::default() }, &|_| false).unwrap();
             let f = &outs[1].output;
             let share = f.claims.len() as f64 / (claims.nx * claims.nz) as f64;
             assert!((0.12..0.3).contains(&share), "seed {seed}: {}", f.summary);
@@ -439,7 +439,7 @@ mod tests {
         let p = profile(&[("landform", "droplets = 0\ntalus = 90"), ("forests", "cover = 0.45\nglades = 1\nmin_clearing = 200")]);
         let mut seen = 0;
         for seed in 1..5 {
-            let outs = run(&p, &g, &vec![0.0; g.pixels()], claims.clone(), &Record { seed, ..Record::default() }).unwrap();
+            let outs = run(&p, &g, &vec![0.0; g.pixels()], claims.clone(), &Record { seed, ..Record::default() }, &|_| false).unwrap();
             let f = &outs[1].output;
             let wood = f.claims.iter().map(|c| c.0).collect::<HashSet<_>>();
             for a in &f.areas {

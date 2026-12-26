@@ -146,9 +146,15 @@ mod tests {
         let base = vec![0.0f32; g.pixels()];
         let mut shapes = std::collections::HashSet::new();
         for seed in 0..12 {
-            let out =
-                run(&profile("count = [2, 4]\ngap = 20"), &g, &base, crate::tile_gen::tests::claims_of(&g), &Record::new(seed, "test"))
-                    .unwrap();
+            let out = run(
+                &profile("count = [2, 4]\ngap = 20"),
+                &g,
+                &base,
+                crate::tile_gen::tests::claims_of(&g),
+                &Record::new(seed, "test"),
+                &|_| false,
+            )
+            .unwrap();
             let f = &out[1].output;
             assert!(f.height.is_none(), "their heights are their elements' layers");
             assert!(!f.patches.is_empty(), "seed {seed}: {}", f.summary);
@@ -176,6 +182,7 @@ mod tests {
             &base,
             crate::tile_gen::tests::claims_of(&g),
             &Record::new(1, "test"),
+            &|_| false,
         )
         .unwrap();
         let p = &one[1].output.patches[0];
@@ -189,7 +196,7 @@ mod tests {
         for seed in 0..6 {
             let mut claims = super::super::tests::claims_of(&g);
             claims.mark_where(super::Claim::Road, |p| (p[0] - 512.0).abs() < 4.0);
-            let out = run(&profile("count = [2, 4]\nclearance = 20"), &g, &base, claims, &Record::new(seed, "test")).unwrap();
+            let out = run(&profile("count = [2, 4]\nclearance = 20"), &g, &base, claims, &Record::new(seed, "test"), &|_| false).unwrap();
             for p in &out[1].output.patches {
                 assert!(p.outline.iter().all(|q| (q[0] - 512.0).abs() > 4.0 + 20.0), "seed {seed}: clear of the road");
             }

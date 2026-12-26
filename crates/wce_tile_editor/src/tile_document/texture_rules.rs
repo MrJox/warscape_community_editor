@@ -252,9 +252,15 @@ impl Tile {
     /// The real buildings as circles: x, z and the radius of their model across (0 until it loads), world metres; the bridges among them
     /// if `bridges`.
     pub(super) fn real_buildings(&self, bridges: bool) -> Vec<[f64; 3]> {
+        self.real_buildings_where(bridges, &|_| true)
+    }
+
+    /// [`Self::real_buildings`] of the elements `keep` takes.
+    pub(super) fn real_buildings_where(&self, bridges: bool, keep: &dyn Fn(usize) -> bool) -> Vec<[f64; 3]> {
         let sc = self.tscene();
         self.real_building_elems(bridges)
             .into_iter()
+            .filter(|&e| keep(e))
             .map(|e| {
                 let p = self.world_position(e);
                 let radius = self.model_of(e).filter(|m| m.ok && m.resolved).map_or(0.0, |m| {

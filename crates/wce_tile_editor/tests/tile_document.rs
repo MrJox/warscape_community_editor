@@ -5239,6 +5239,45 @@ fn a_generated_tiles_woods_are_biome_areas_of_its_forests_stage() {
     assert!(woods(&d).is_empty());
 }
 
+/// A generated tile's cliffs are buildings of its cliffs stage (standing free where the stage put them): the same seed makes the same
+/// ones, a reroll of the stage others, undo brings the first back, and taking the generator off takes them away.
+#[test]
+fn a_generated_tiles_cliff_pieces_are_buildings_of_its_cliffs_stage() {
+    let (_dir, mut d) = open();
+    let pieces = |d: &TileDocument| {
+        let doc = d.tile().tscene().doc();
+        (0..doc.elements().len())
+            .filter(|&e| doc.get(e, wce_tile::new_instances::GEN_STAGE).as_deref() == Some("cliffs"))
+            .map(|e| {
+                assert_eq!(d.tile().tscene().type_of(e), "BUILDING_INSTANCE");
+                assert_eq!(doc.get(e, "surface_mode").as_deref(), Some("MSM_FREEFORM"));
+                let p = wce_tile::world_transform::world_transform(d.tile().tscene(), e).position;
+                (doc.get(e, "key").unwrap_or_default(), format!("{:.2} {:.2} {:.2}", p.x, p.y, p.z))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut found = None;
+    for seed in 1..16 {
+        let made = d.generate_tile(seed, Some("rugged")).unwrap();
+        if !pieces(&d).is_empty() {
+            found = Some((seed, made));
+            break;
+        }
+    }
+    let (seed, made) = found.expect("cliffs on some seed");
+    assert!(made.contains("cliffs: ") && made.contains(" set"), "{made}");
+    let first = pieces(&d);
+    assert!(first.iter().any(|(k, _)| k.starts_with("attila_cliff_")), "no kit packs here: the vanilla set; {first:?}");
+    d.generate_tile(seed, Some("rugged")).unwrap();
+    assert_eq!(pieces(&d), first, "the same again, not added");
+    d.reroll_tile_stage("cliffs").unwrap();
+    assert_ne!(pieces(&d), first, "rerolled");
+    d.history_mut().undo();
+    assert_eq!(pieces(&d), first, "undone");
+    assert!(d.remove_tile_gen());
+    assert!(pieces(&d).is_empty());
+}
+
 /// A height patch owns a height layer made from it: drawn, it raises the ground inside its outline; a setting changed remakes it;
 /// deleted, its layer goes; undone, it comes back; Save for Assembly Kit keeps its heights and drops the element.
 #[test]

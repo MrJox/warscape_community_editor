@@ -45,8 +45,8 @@ files"); a `tile_gen_<anything>.toml` beside it replaces a profile of the same n
   `rugged` (`*rugged*`, `*mountain*`), `rolling` (`*rolling*`, `*hills*`), `plains` (`*plains*`, `*steppe*`, `*farm*`, `*desert*`)
   and `forest` (`*forest*`, `*wood*`).
 - **`relief`**: the span of the variation's heights, from and to, in the game's units: the unit of an entry's `scale` and of the
-  height map. The editor shows half of that as metres. The shipped ranges: plains 10 to 30, forest 15 to 40, rolling 25 to 60, rugged
-  50 to 100, all under `middle_men_port_a`'s 134.
+  height map. The editor shows half of that as metres. The shipped ranges: plains 30 to 50, forest 40 to 70, rolling 50 to 80, rugged
+  70 to 120, all under `middle_men_port_a`'s 134.
 - **`[[profile.stage]]`**: `kind` is a stage's name and the rest are its settings. `id` names it in the record when a profile has
   two stages of one kind.
 
@@ -61,8 +61,8 @@ each place is for. Before the first stage, the editor claims:
 - its buildings.
 
 A stage also gets its own seed, drawn from the tile's seed, its id and how many times it was rerolled. It returns a height layer to
-add, height patches and biome areas to make, texture rules, and the places it claimed. The same seed and record always give the
-same tile.
+add, height patches, biome areas and buildings to make, texture rules, and the places it claimed. The same seed and record always give
+the same tile.
 
 - **`landform`**: the ground as one landscape. A field of domain-warped fractal noise mixed with ridged noise (crests and the valleys
   between them) is faded into the tile's own ground over a wide edge band whose width a noise bends, so the land edges still meet the
@@ -81,18 +81,45 @@ same tile.
   - `droplets`: water erosion, droplets per cell of a 2 m grid; 0 for none.
   - `talus`: the steepest slope loose ground holds, in degrees; 90 for no talus pass.
   - `share`: the share of the drawn relief it spans (1).
-- **`forests`**: woods where the ground would grow them, made as biome areas (`VegetationExclusionPolygonInstance` with `wce_biome`)
-  in the `Generated` layer, marked with their stage. A forest field over the claims raster weighs steady slopes (`slopes`), the height
+- **`cliffs`**: escarpments cut into the ground along its contours, dressed with a cliff set's pieces. From a free place a cliff walks
+  both ways along the line of that place's height (straight on where the ground is flat) until it has its drawn `length` or meets the
+  edge band (`keep`, 40 m past it), the tile's water, roads or buildings (`clearance`, 20 m) or another cliff (`apart`, 60 m); the
+  walked line is smoothed and cut where it bends more than 75 degrees from its middle's heading. Its high side is the side the ground
+  climbs to. The ground is cut into a step there: a `drop` (the game's units, from and to) that dies away over `taper` (0.25) of the
+  length at each end, each end ramp at least 1.1 m long per unit of drop. `low` (0.2) of the drop is cut below the line, fading back
+  over `front` metres (60), and the rest is raised behind it, flat for `hold` metres (8), then back to the ground over `back` (70). The
+  face is `face` metres wide (6), wider for a drop higher than the set's tallest piece (`spread`, 0.5), and at least as wide as its
+  rows of pieces need. The step reads the line's drop as a smooth mean of its points' drops, so a bending line leaves no wall in
+  the ground.
+  - The pieces have no collision; the step's slope is what stops units.
+  - The pieces go along the line as Thrones of Britannia lays them: `spacing` metres apart (7.5 to 8.5), overlapping, their faces to
+    the low side, turned up to `turn` degrees (20) and tilted by `tilt` (2 to 6). At each place the stage takes the lowest piece whose
+    top reaches the step, its top level with the high ground. A face higher than the tallest piece is built of up to 4 rows of them,
+    each with its foot at the foot of its band of the drop and its top level with the band's top.
+  - Low mounds from the set's `bases` stand at the foot now and then (`bases`, a chance a place, 0.4), as do rock piles (`piles`,
+    0.5). Rocks are sunk into the ground on the top and at the foot (`rocks`, 0.8), and a pillar stands in front of a cliff now and
+    then (`pillars`, 0.3).
+  - The pieces are `BUILDING_INSTANCE`s, `MSM_FREEFORM`, in the `Generated` layer, marked with their stage. The step's face and a
+    few metres either side of it are claimed, so the woods keep off.
+  - The set comes from `tables/<game>/cliffs.toml` (`cliffs_<anything>.toml` over it). The stage takes the first set the game's files
+    have a face piece of (by the building list of the kits and packs, or the piece's model in the packs), with the pieces they have;
+    `sets` names the sets a profile takes. With no building list, it takes the first set that needs nothing.
+  - The shipped sets are `vik` (TDD's: the 11 to 18 m faces of TDD 1.1; TDD 1.2 ships only its bases, piles and rocks, so it isn't
+    taken), `vanilla` (`attila_cliff_01..03`, about 4 m) and `vanilla_mud`. The summary names the set, what it needs, and each
+    cliff's middle.
+  - Shipped: `rugged` 1 to 3 cliffs (drops 24 to 36 units), `rolling` and `forest` 0 to 1; `plains` none.
+- **`forests`**: woods where the ground would grow them, made as biome areas (`VegetationExclusionPolygonInstance` with `wce_biome`) in
+  the `Generated` layer, marked with their stage. A forest field over the claims raster weighs steady slopes (`slopes`), the height
   against the ground `around` a place (`tops` for hilltops and crests, `hollows` for valley floors), a warped noise in patches of
   `patch` metres (`noise`) and a finer one that frays the edges. It is cut at the level that woods the drawn `cover`, off the tile's
-  water, roads and buildings by `clearance` and thinning out over `edge_keep` metres from the tile's edges. Pieces under `min_area`
-  square metres are dropped, and each traced into a ragged outline. A hole of `min_clearing` square metres (300) or more is a
-  clearing, made as a plain vegetation exclusion polygon (`Clearing <wood>.<n>`, also in the `Generated` layer); smaller holes are
-  filled. `glades` (0 to 1, 0.4) opens more clearings in the bigger woods, in patches about `glade_size` metres across (45). Slopes
-  and hollows count only from twice `edge_keep` in: the band the landform fades over is low and sloped against the middle, and
-  counted there the woods ring the tile. One biome is drawn for the tile
-  (`biomes`, weights by name); the tile's own copy of it is used if it has one, else the built-in one is taken in with an edge band of
-  `edge` metres (12) and `edge_density` (0.35) of the trees at the boundary.
+  water, roads, buildings and cliffs by `clearance` and thinning out over `edge_keep` metres from the tile's edges. Pieces under
+  `min_area` square metres are dropped, and each traced into a ragged outline. A hole of `min_clearing` square metres (300) or more is
+  a clearing, made as a plain vegetation exclusion polygon (`Clearing <wood>.<n>`, also in the `Generated` layer); smaller holes are
+  filled. `glades` (0 to 1, 0.4) opens more clearings in the bigger woods, in patches about `glade_size` metres across (45). Slopes and
+  hollows count only from twice `edge_keep` in: the band the landform fades over is low and sloped against the middle, and counted
+  there the woods ring the tile. One biome is drawn for the tile (`biomes`, weights by name); the tile's own copy of it is used if it
+  has one, else the built-in one is taken in with an edge band of `edge` metres (12) and `edge_density` (0.35) of the trees at the
+  boundary.
 - **`textures`**: texture rules after the tile's own, named `Generated: ...`: rock on faces steeper than `rock_slope` degrees (mud,
   as bare earth, where the tile set has no rock), and at 0 to 1 strength `scree` under it, `silt` down the gullies where water runs,
   mud in `hollows` and drier grass on `crests`; a strength of 0 leaves the rule out. Generating again replaces them; the woods' floors
@@ -106,11 +133,12 @@ same tile.
 ## In the editor
 
 `tile_gen <seed> [profile]` generates the open tile; with no profile named, it uses the one for its tile set. A stage's height layer is
-laid as a terrain layer owned `tile_gen#<stage>`, and its patches as elements. The record of seed, profile and rerolls is kept with
-the tile and saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for Assembly Kit gets the heights through the
-composed map.
+laid as a terrain layer owned `tile_gen#<stage>`, and its patches, woods and buildings as elements. The record of seed, profile and
+rerolls is kept with the tile and saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for Assembly Kit gets the
+heights through the composed map.
 
-- Generating again replaces the generator's layers and elements; a patch's edits are lost then.
+- Generating again replaces the generator's layers and elements (patches, woods, clearings, cliff pieces and rocks); their edits are
+  lost then.
 - `tile_gen reroll <stage>` gives one stage a new seed and makes everything again from the record. The stages not rerolled come out
   the same.
 - `tile_gen remove` takes the generator's layers, elements, texture rules and record away, and keeps the user's own edits.
