@@ -40,6 +40,19 @@ pub struct Animation {
     pub frames: Vec<Vec<BoneLocal>>,
 }
 
+/// The name of the skeleton an `.anim` is made for, from its first bytes; `None` for what isn't one.
+pub fn skeleton_name(bytes: &[u8]) -> Option<String> {
+    let mut r = Reader(ByteReader::new(bytes));
+    let version = r.u32().ok()?;
+    if !matches!(version, 4 | 5 | 7) {
+        return None;
+    }
+
+    r.u32().ok()?;
+    r.f32().ok()?;
+    r.string(version == 4)
+}
+
 /// The index of a version 7 file's first static track.
 const STATIC: usize = 10_000;
 

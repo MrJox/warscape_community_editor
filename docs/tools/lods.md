@@ -22,7 +22,7 @@ Right-click > *Generate LODs...*:
   allowed.
 - **Inner faces** (Keep, Drop linings, Linings and caps): what the far LODs do without. Advanced: from which LOD.
 - **Advanced**: each LOD's share and distance; per mesh Simplify, Keep as it is, or Gone from LOD n.
-- **Show** draws the model at one LOD in the viewport whatever the distance (`RenderSettings::shown_lod`).
+- **Show** draws the model at one LOD in the viewport whatever the distance (`RenderSettings::lods`, its `one`).
 - **Build** writes the model into the project's loose folder and the viewport shows it at once (`ModelCache::replace_file`). **Revert**
   puts back what was there before the first build of the session: the older loose copy, or none.
 

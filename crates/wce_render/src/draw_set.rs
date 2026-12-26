@@ -207,6 +207,21 @@ impl ShownLod {
     }
 }
 
+/// The LODs drawn whatever the distance: one model's, and every other's. A model with fewer LODs shows its last.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LodChoice {
+    pub one: Option<ShownLod>,
+    pub all: Option<usize>,
+}
+
+impl LodChoice {
+    /// The LOD to draw a model at, of `lods`; `None`: by its distance.
+    pub(crate) fn of(&self, path: &str, lods: usize) -> Option<usize> {
+        let one = self.one.as_ref().and_then(|s| s.of(path, lods));
+        one.or_else(|| self.all.map(|lod| lod.min(lods.saturating_sub(1))))
+    }
+}
+
 /// A batch: a mesh of a model at one LOD (0 is the model's own meshes).
 #[derive(Clone, Debug)]
 struct Batch {
@@ -476,7 +491,7 @@ pub struct DrawSet {
     /// faded instances of a model, and each set of colours, have batches of their own.
     model_of: HashMap<ModelKey, u32>,
     batch: Vec<Batch>,
-    shown_lod: Option<ShownLod>,
+    lod_choice: LodChoice,
 
     /// The culled instances of a batch in an order of their own (where they stand), not the items' (fixed-step renders: a streamed map's
     /// chunks reach the scene in another order every run, and the trees' instances were drawn in it: movies differed between runs).
@@ -510,16 +525,16 @@ impl DrawSet {
         self.entity.reserve(n);
     }
 
-    /// Draws one model at a LOD of choice (`None`: every model by its distance).
-    pub fn show_lod(&mut self, shown: Option<&ShownLod>) {
-        if self.shown_lod.as_ref() == shown {
+    /// Draws models at LODs of choice (the default: every model by its distance).
+    pub fn show_lod(&mut self, choice: &LodChoice) {
+        if self.lod_choice == *choice {
             return;
         }
 
-        self.shown_lod = shown.cloned();
+        self.lod_choice.clone_from(choice);
         for me in &mut self.models {
             let model = me.lod_batch.first().map(|&b| &self.batch[b as usize].model);
-            me.shown_lod = shown.zip(model).and_then(|(s, m)| s.of(&m.path, m.lods.len() + 1));
+            me.shown_lod = model.and_then(|m| choice.of(&m.path, m.lods.len() + 1));
         }
     }
 
@@ -607,7 +622,7 @@ impl DrawSet {
             last_solid: m.lods.iter().take_while(|l| l.meshes.iter().all(|g| g.kind != MeshKind::TreeBillboard)).count(),
             material: m.material,
             campaign_vegetation: None,
-            shown_lod: self.shown_lod.as_ref().and_then(|s| s.of(&m.path, m.lods.len() + 1)),
+            shown_lod: self.lod_choice.of(&m.path, m.lods.len() + 1),
         };
         let vegetation =
             std::iter::once(&m.meshes).chain(m.lods.iter().map(|l| &l.meshes)).flatten().all(|g| g.kind == MeshKind::CampaignVegetation);
@@ -1110,6 +1125,17 @@ impl DrawSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lod_of_choice_is_one_models_before_every_models() {
+        let helmet = ShownLod { model: "variantmeshes/helmet.rigid_model_v2".to_owned(), lod: 1 };
+        let mut choice = LodChoice::default();
+        assert_eq!(choice.of(&helmet.model, 4), None, "by the distance");
+        choice.all = Some(3);
+        assert_eq!((choice.of(&helmet.model, 4), choice.of("a", 2), choice.of("a", 1)), (Some(3), Some(1), Some(0)), "the last it has");
+        choice.one = Some(helmet.clone());
+        assert_eq!((choice.of(&helmet.model, 4), choice.of("a", 4)), (Some(1), Some(3)));
+    }
 
     #[test]
     fn a_caster_reaches_a_slice_from_the_suns_side_only() {

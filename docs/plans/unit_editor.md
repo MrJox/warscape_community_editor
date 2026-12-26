@@ -8,6 +8,12 @@ State (2026-11-22): planned 2026-11-14, decisions taken with the user (the list 
 master (feature `unit`, in the default features; kept out of the `release` set 2026-11-21, "not ready for production"). What is left
 is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
 
+2026-12-26, branch `feature/unit-viewport` (on `feature/asset-import` and `feature/lod-generation`): the viewport's chips, done: the
+skeletons with their names, one LOD for everything, the preview's sun, any animation of the skeleton, every weather. Not started: the
+imposters. The packs hold no pictures of them: the engine draws its own while it runs, from the `imposter_model`s of a definition (2,792
+of the game's 4,283 name one). A first step could dress the soldier in those; the pictures themselves need its pages, angles and distances
+found in `empire.retail.dll` (`ImposterSceneNode`, `render_imposters`).
+
 ## What it builds on
 
 - `wce_formats::variant_mesh` (`VariantMeshFile`: a tree over a lossless `XmlDoc`; attributes outside the tree and unknown children stay

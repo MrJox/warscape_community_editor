@@ -48,6 +48,8 @@ mod structure;
 mod thumbs;
 #[path = "timeline.rs"]
 mod timeline;
+#[path = "view.rs"]
+mod view;
 #[path = "wear.rs"]
 mod wear;
 #[path = "weather.rs"]
@@ -84,6 +86,15 @@ struct UnitSettings {
 
     /// The weather chips' filters (category, value; empty: any): climate and season pick the ground's grass too.
     weather_query: BTreeMap<String, String>,
+
+    /// The cloud chip lists every weather file, whatever the filters.
+    all_weathers: bool,
+
+    /// The skeletons are drawn over the soldiers.
+    skeleton: bool,
+
+    /// The LOD everything is shown at (`None`: by the distance).
+    lod: Option<usize>,
 
     /// Per definition (its path in the packs), the unit and faction it was last previewed as.
     preview: BTreeMap<String, (String, String)>,
@@ -283,6 +294,9 @@ pub struct UnitTool {
     /// The Animation events panel.
     timeline: timeline::Timeline,
 
+    /// What the viewport's own chips set.
+    view: view::View,
+
     // The filters of the lists and pickers.
     file_filter: String,
     unit_filter: String,
@@ -293,6 +307,7 @@ impl Default for UnitTool {
     fn default() -> Self {
         Self {
             timeline: timeline::Timeline::default(),
+            view: view::View::default(),
             settings: UnitSettings::default(),
             catalog: None,
             catalog_rx: None,
@@ -577,7 +592,7 @@ impl UnitTool {
                 definitions: owned(vfs.list("variantmeshes/", ".variantmeshdefinition")),
                 models: owned(vfs.list("variantmeshes/", ".rigid_model_v2")),
                 textures,
-                weathers: owned(vfs.list("weather/", ".environment")),
+                weathers: owned(vfs.list("", ".environment")),
             });
         }
 
@@ -666,6 +681,7 @@ impl UnitTool {
         let go = e.graphics_options();
         params.output_gamma = go.gamma;
         params.output_brightness = go.brightness;
+        self.move_sun(&mut params);
         let slot = &mut e.scene.environment;
         slot.active = Some(params);
         slot.blend = None;
@@ -919,6 +935,12 @@ impl UnitTool {
     }
 
     /// The soldiers in a row along x, centred, each posed at the clock's time.
+    /// Where soldier `k` stands in the row (the scene's x).
+    fn place_of(&self, k: usize, units: f32) -> f32 {
+        let gap = if self.models.first().is_some_and(|m| m.mount.is_some()) { 2.2 } else { 1.1 };
+        (k as f32 - (self.models.len() as f32 - 1.0) / 2.0) * gap / units
+    }
+
     fn pose(&mut self, e: &mut Editor) {
         let now = e.clock.time();
         let dt = self.clock.map_or(0.0, |was| (now - was).max(0.0)) as f32;
@@ -940,11 +962,9 @@ impl UnitTool {
 
         let units = e.scene.game_units.max(1e-3);
         self.posed.clear();
-        let n = self.models.len();
-        let gap = if self.models.first().is_some_and(|m| m.mount.is_some()) { 2.2 } else { 1.1 };
         let mut placed = vec![];
         for (k, model) in self.models.iter().enumerate() {
-            let x = (k as f32 - (n as f32 - 1.0) / 2.0) * gap / units;
+            let x = self.place_of(k, units);
             for figure in model.instances(self.time, true) {
                 let mut world = translation(Float3::new(x, 0.0, 0.0));
                 let s = figure.scale / units;
@@ -1541,11 +1561,7 @@ impl UnitTool {
 
         gui::separator_text("Animation");
         let slots: Vec<String> = self.models.first().map(|m| m.slots().into_iter().map(str::to_owned).collect()).unwrap_or_default();
-        let shown = match self.slot.strip_prefix(clips::FILE) {
-            Some(file) => file_name(file).to_owned(),
-            None if self.slot.is_empty() => "STAND".to_owned(),
-            None => self.slot.clone(),
-        };
+        let shown = self.shown_animation();
         if let Some(s) = self.combo("Plays", "The animation slot the soldiers loop, from their animation table.", &shown, &slots) {
             self.slot = s;
         }
@@ -2642,6 +2658,11 @@ impl Tool for UnitTool {
 
     /// A click picks the part under the cursor (its node selected in the tree and outlined), or nothing; a right click opens its menu.
     fn viewport_input(&mut self, e: &mut Editor, event: &wce_editor::tool::ViewportEvent) -> bool {
+        if event.kind == wce_editor::tool::ViewportEventKind::Hover {
+            self.sun_key();
+            return false;
+        }
+
         if event.kind == wce_editor::tool::ViewportEventKind::ContextMenu && document(e).is_some() {
             return self.part_clicked(e, event);
         }
@@ -2680,6 +2701,10 @@ impl Tool for UnitTool {
         register(commands);
     }
 
+    fn shortcuts(&self) -> &'static [wce_editor::shortcuts::Action] {
+        view::SHORTCUTS
+    }
+
     fn activated(&mut self, e: &mut Editor) {
         self.settings = e.tool_settings(UNIT_TOOL_ID);
         self.hide_others(e);
@@ -2689,6 +2714,10 @@ impl Tool for UnitTool {
     fn deactivated(&mut self, e: &mut Editor) {
         self.show_others(e);
         self.hush(e);
+        if let Some(r) = e.renderer() {
+            r.settings.lods.all = None;
+        }
+
         // The outlines' selection is the tool's own (its masks, a ship's parts): the next tool starts without it; it comes back with the
         // tool.
         if self.doc != 0 && e.selection.items().iter().any(|r| r.doc == self.doc) {
@@ -2700,6 +2729,7 @@ impl Tool for UnitTool {
     }
 
     fn game_files_changed(&mut self, e: &mut Editor, paths: &[String]) {
+        self.forget_view_files(e, paths);
         self.forget_files(e, paths);
     }
 
@@ -2800,6 +2830,7 @@ impl Tool for UnitTool {
         }
 
         self.wear_lods_model(e);
+        self.update_lod(e);
 
         self.update_thumbs(e);
     }
@@ -2849,7 +2880,10 @@ impl Tool for UnitTool {
 
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
         if document(e).is_some() {
-            self.draw_weather_chips(e, origin, size);
+            if let Some(below) = self.draw_weather_chips(e, origin, size) {
+                self.draw_view_chips(e, origin, size, below);
+            }
+
             self.draw_part_menu(e);
         }
     }
@@ -2993,13 +3027,14 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "unit_weather",
-        "unit_weather [<category> <value|any> | file <path>]",
-        "the weather chips: set a filter (climate, season, precipitation, time_of_day, climate_change_index, map, snow_attrition) or \
-         the file; prints the filters, the file and the ground",
+        "unit_weather [<category> <value|any> | file <path> | all <on|off>]",
+        "the weather chips: set a filter (climate, season, precipitation, time_of_day, climate_change_index, map, snow_attrition), \
+         the file, or whether every weather is listed; prints the filters, the file, the ground and how many files are listed",
         |e, a| {
             with_unit(e, |t, e| {
                 match (a.first().map(String::as_str), a.get(1)) {
                     (Some("file"), Some(f)) => t.set_weather_file(e, f),
+                    (Some("all"), Some(on)) => t.list_all_weathers(e, on == "on"),
                     (Some(category), Some(v)) => {
                         let v = if v == "any" { "" } else { v.as_str() };
                         if let Err(m) = t.set_weather_filter(e, category, v) {
@@ -3008,10 +3043,44 @@ fn register(c: &mut CommandRegistry<Editor>) {
                     }
 
                     (None, _) => {}
-                    _ => return fail("usage: unit_weather [<category> <value|any> | file <path>]"),
+                    _ => return fail("usage: unit_weather [<category> <value|any> | file <path> | all <on|off>]"),
                 }
 
-                ok(format!("filters {:?} file '{}' ground {}", t.settings.weather_query, t.settings.weather, t.ground_texture(e)))
+                let listed = t.listed_weathers(e).len();
+                let (query, file) = (&t.settings.weather_query, &t.settings.weather);
+                ok(format!("filters {query:?} file '{file}' ground {}, {listed} listed", t.ground_texture(e)))
+            })
+        },
+    );
+    c.add(
+        "unit_view",
+        "unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | clips]",
+        "the viewport's chips: the skeletons, one LOD for everything, the preview's sun; clips: waits until those of the skeleton are \
+         listed; prints them",
+        |e, a| {
+            let args: Vec<String> = a.to_vec();
+            with_unit(e, |t, e| {
+                match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+                    [] => {}
+                    ["skeleton", on @ ("on" | "off")] => t.show_skeleton(e, *on == "on"),
+                    ["lod", "auto"] => t.show_lod(e, None),
+                    ["lod", n] if n.parse::<usize>().is_ok() => t.show_lod(e, n.parse().ok()),
+                    ["sun", "off"] => t.set_sun(None),
+                    ["sun", direction, height] => match (direction.parse(), height.parse()) {
+                        (Ok(d), Ok(h)) => t.set_sun(Some((d, h))),
+                        _ => return fail("the sun's direction and height are degrees"),
+                    },
+                    ["clips"] => {
+                        return match t.clip_count(e) {
+                            Some(n) => ok(format!("{n} clips for {}", t.skeleton())),
+                            None => CommandResult { repeat: true, ..ok("") },
+                        };
+                    }
+
+                    _ => return fail("usage: unit_view [skeleton <on|off> | lod <auto|N> | sun <direction> <height> | sun off | clips]"),
+                }
+
+                ok(t.view_state())
             })
         },
     );
