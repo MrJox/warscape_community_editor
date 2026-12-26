@@ -195,6 +195,13 @@ impl TileDocument {
             shown.extend(wce_tile::new_instances::REF_TOOL_ATTRS);
         }
 
+        // A height patch's id is the editor's (its layer's); the generator's stage is not edited.
+        if tag == wce_tile::new_instances::HEIGHT_PATCH {
+            shown.extend([wce_tile::new_instances::HEIGHT_PATCH_ID, "polygon_closed"]);
+        }
+
+        shown.extend([wce_tile::new_instances::GEN_STAGE]);
+
         if wce_tile::new_instances::MEASURE_KINDS.contains(&tag.as_str()) {
             shown.extend(wce_tile::new_instances::MEASURE_HIDDEN_ATTRS);
         }
@@ -503,6 +510,12 @@ impl TileDocument {
 
         if tag == super::super::BUILDING_SPLINE
             && let Some(tip) = wce_tile::properties::building_spline_tip(prop.attr)
+        {
+            ins.hint(tip);
+        }
+
+        if tag == wce_tile::new_instances::HEIGHT_PATCH
+            && let Some(tip) = wce_tile::properties::height_patch_tip(prop.attr)
         {
             ins.hint(tip);
         }

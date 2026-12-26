@@ -46,8 +46,9 @@ const BLOCK: u32 = 64;
 const STATES: usize = 512;
 
 /// The owners whose layers go **under** the user's, right over the base, instead of over them: what the user paints goes over what they
-/// make (the texture rules, docs/plans/auto_detail.md). An owner is one of them when it starts with one of these.
-pub const UNDER_OWNERS: &[&str] = &[crate::texture_rules::OWNER];
+/// make (the texture rules, docs/plans/auto_detail.md; the landforms: the tile generator's and the height patches', so that the roads and
+/// rivers are laid over them too, docs/plans/tile_generator.md). An owner is one of them when it starts with one of these.
+pub const UNDER_OWNERS: &[&str] = &[crate::texture_rules::OWNER, crate::tile_gen::OWNER, crate::height_patch::OWNER];
 
 /// The owners of layers a tool no longer in the editor made (the erosion, shelved 2026-11-21): dropped when a tile is opened, as nothing
 /// makes them again or takes them away.

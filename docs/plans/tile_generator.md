@@ -1,12 +1,12 @@
 # Tile generator: alternative battle tiles with features (plan, 2026-12-13)
 
-**Status (2026-12-26).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Phase 0
-done: (a), (b) and (d) from the data; (c) the test tile seen in the editor and in game (summer and winter: good, user); findings in
-"Phase 0 findings". Phase 1 done (framework and relief; "Phase 1 notes"). Next step: Phase 2 (height patches). Scratch:
-`~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
-the pack's sources and scripts, `paint_blend.py`, `build_pack_files.py`). Harness: `gen_run/` there (a scratch copy of
-`attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside it; `gen.txt`: `tile_gen 7`, a reroll and `tile_gen 7
-rugged`, shots in `out/`).
+**Status (2026-12-26).** Branch `feature/tile-generator`, in the main checkout (the worktree removed for testing, user 2026-12-26;
+from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phase 1 done (framework
+and relief) and Phase 2 done (height patches and the features stage): "Phase 1 notes", "Phase 2 notes". Next step: Phase 3 (biome
+layer conditions and the forests stage). Scratch: `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's
+building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of
+`attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll
+of its features, `height_patches` after each, shots in `out/`).
 
 ## Goal
 
@@ -273,6 +273,30 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   one `change_stack` and the record set by its own command, joined into one undo entry. The `Generated` scene layer comes with the
   first stage that makes elements (Phase 2).
 - Profile matching reads the entry's `tile_set` (the project folder is a variation's, `<set>/<size>/<variation>`).
+
+## Phase 2 notes (2026-12-26)
+
+- **Units, a Phase 1 bug fixed**: the height map holds the game's units, not the editor's metres (`terrain_height` is the map's value
+  over `unit_scale`). Phase 1 divided the profile's game units by 2 and made half the relief it reported. Now a profile's ranges go
+  into the map as they are; a patch's height is in the editor's metres (as its Inspector row says) and `HeightPatch::raster` writes
+  it times `unit_scale`.
+- `WceHeightPatch` follows the prefabs' ground (`prefab_ground.rs`): derived layers, owner `height_patch#<id>#<signature>` (outline,
+  settings, variations), remade by `refresh_height_patches` (gate: history, structure, edits, drafts; before the prefabs' ground,
+  the rivers and the roads, and in `finish_road_jobs`). No undo command of its own.
+- The landforms (`tile_gen#`, `height_patch#`) are `UNDER_OWNERS`: under the user's height layers, so roads, rivers and hand paint
+  go over them. Heights add, so only the roads' and rivers' grading sees the order.
+- Shapes are read from the distance inside the outline (a dome and a ridge over the deepest distance, a plateau over the side width,
+  an escarpment with a per-edge width by its facing). The roughness only pulls the foot inward, so the outline is the patch's base
+  (P1's "base outline"). P1's "steep sides" are left to Phase 4, which can trace them from the composed heights.
+- The features stage's sizes are an 8x8 tile's, scaled to the tile (a 4x4 half; at least 0.35): with the 8x8 sizes a 4x4 got one
+  patch at most and never a ridge.
+- The editor claims the tile's water (surface over the ground: rivers, lakes, the sea), roads (procedural and the kit's road
+  splines) and buildings before the stages; features keep `clearance` past their reach from them, the relief fades out over
+  `water_fade` from the water. Reported in the command's result (the steppes 4x4 has none: its blue shape is a deployment zone).
+- A generate or reroll removes the generator's elements first (`wce_gen_stage`), the base heights read without their layers, and
+  makes the new ones in the `Generated` scene layer; all one undo entry.
+- The relief's `share` leaves part of the profile's range to the features (rugged 0.5, the others 0.6); the total is not fitted yet
+  (the range stage, Phase 6, fits `min_height` / `scale` to whatever the tile spans).
 
 ## Open questions
 

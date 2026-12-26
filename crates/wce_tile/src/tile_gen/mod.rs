@@ -7,6 +7,7 @@
 //! leaves the others' as they were. A new kind of feature is a new stage registered in [`STAGES`] and a line in the profiles.
 
 pub mod claims;
+pub mod features;
 pub mod noise;
 pub mod profile;
 pub mod record;
@@ -23,7 +24,7 @@ pub const OWNER: &str = "tile_gen#";
 pub const EDGE_BAND_M: f64 = 64.0;
 
 /// The stages there are, by kind.
-pub static STAGES: &[&dyn Stage] = &[&relief::Relief];
+pub static STAGES: &[&dyn Stage] = &[&relief::Relief, &features::Features];
 
 /// A stage by kind.
 #[must_use]
@@ -47,7 +48,8 @@ pub struct Grid {
     /// The tile's size (metres, x and z).
     pub extent: (f64, f64),
 
-    /// The game's units a metre of the height map is (2 for a battle tile).
+    /// The height map's units a metre of the tile is (2 for a battle tile: the height map holds the game's units, the editor shows
+    /// half of them as metres; the tile database's `unit_scale`).
     pub unit_scale: f64,
 }
 
@@ -77,13 +79,14 @@ pub struct Context<'a> {
     pub grid: &'a Grid,
     pub profile: &'a Profile,
 
-    /// The heights so far (metres, a pixel each, row after row): the tile's own and the earlier stages' layers.
+    /// The heights so far (the height map's units, the game's: a pixel each, row after row): the tile's own and the earlier stages'
+    /// layers.
     pub heights: Vec<f32>,
     pub claims: Claims,
 }
 
 impl Context<'_> {
-    /// How far the heights on the tile span (metres; the border left out).
+    /// How far the heights on the tile span (the height map's units; the border left out).
     #[must_use]
     pub fn span(&self) -> f64 {
         span_on_tile(self.grid, |i| f64::from(self.heights[i]))
@@ -109,8 +112,11 @@ pub fn span_on_tile(grid: &Grid, value: impl Fn(usize) -> f64) -> f64 {
 /// What a stage made.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {
-    /// A height layer to add over what is there (metres, a pixel each, row after row), None for none.
+    /// A height layer to add over what is there (the height map's units, a pixel each, row after row), None for none.
     pub height: Option<Vec<f32>>,
+
+    /// Height patches to make as elements (each owning its height layer; the stages after see their heights).
+    pub patches: Vec<crate::height_patch::HeightPatch>,
 
     /// The cells it claimed.
     pub claims: Vec<(usize, Claim)>,
@@ -139,18 +145,19 @@ pub struct StageOutput {
     pub output: Output,
 }
 
-/// Runs a profile's stages over a tile whose heights are `base` (metres, a pixel of `grid` each), with the record's seeds. The same
-/// inputs give the same outputs.
+/// Runs a profile's stages over a tile whose heights are `base` (the height map's units, a pixel of `grid` each) and whose places are
+/// claimed as `claims` says (its edge band, and what the tile has already: water, roads, buildings; [`Claims::new`]), with the record's
+/// seeds. The same inputs give the same outputs.
 ///
 /// # Errors
 ///
 /// A stage's kind is unknown, or a stage fails.
-pub fn run(profile: &Profile, grid: &Grid, base: &[f32], record: &Record) -> Result<Vec<StageOutput>, String> {
+pub fn run(profile: &Profile, grid: &Grid, base: &[f32], claims: Claims, record: &Record) -> Result<Vec<StageOutput>, String> {
     if base.len() != grid.pixels() {
         return Err(format!("{} heights for a height map of {} x {}", base.len(), grid.w, grid.h));
     }
 
-    let mut cx = Context { grid, profile, heights: base.to_vec(), claims: Claims::new(grid.extent, EDGE_BAND_M) };
+    let mut cx = Context { grid, profile, heights: base.to_vec(), claims };
     let mut outs = vec![];
     for sc in &profile.stages {
         let stage = stage_named(&sc.kind).ok_or_else(|| format!("profile {}: no stage of kind {}", profile.name, sc.kind))?;
@@ -158,6 +165,12 @@ pub fn run(profile: &Profile, grid: &Grid, base: &[f32], record: &Record) -> Res
         if let Some(h) = &output.height {
             for (a, b) in cx.heights.iter_mut().zip(h) {
                 *a += b;
+            }
+        }
+
+        for patch in &output.patches {
+            for (x, y, v) in patch.raster(grid) {
+                cx.heights[y as usize * grid.w as usize + x as usize] += v;
             }
         }
 
@@ -187,6 +200,10 @@ pub fn edge_weight(x: f64, z: f64, extent: (f64, f64), fade: f64) -> f64 {
 mod tests {
     use super::*;
 
+    pub(crate) fn claims_of(g: &Grid) -> Claims {
+        Claims::new(g.extent, EDGE_BAND_M)
+    }
+
     pub(crate) fn grid(cells: u32) -> Grid {
         // A bordered tile's height map: a cell of border round it, 4 metres a pixel.
         let extent = f64::from(cells) * 128.0;
@@ -200,16 +217,16 @@ mod tests {
         let profile = profile::PROFILES.shipped().named("plains").unwrap().clone();
         let base = vec![0.0f32; g.pixels()];
         let r = Record::new(9, "plains");
-        let a = run(&profile, &g, &base, &r).unwrap();
-        assert_eq!(a, run(&profile, &g, &base, &r).unwrap(), "deterministic");
+        let a = run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap();
+        assert_eq!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap(), "deterministic");
         let mut rerolled = r.clone();
         rerolled.reroll("relief");
-        assert_ne!(a, run(&profile, &g, &base, &rerolled).unwrap());
-        assert!(run(&profile, &g, &base[1..], &r).is_err());
+        assert_ne!(a, run(&profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &rerolled).unwrap());
+        assert!(run(&profile, &g, &base[1..], crate::tile_gen::tests::claims_of(&g), &r).is_err());
 
         let mut odd = profile.clone();
         odd.stages[0].kind = "nothing".to_owned();
-        assert!(run(&odd, &g, &base, &r).unwrap_err().contains("no stage of kind nothing"));
+        assert!(run(&odd, &g, &base, crate::tile_gen::tests::claims_of(&g), &r).unwrap_err().contains("no stage of kind nothing"));
     }
 
     #[test]

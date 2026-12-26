@@ -604,6 +604,8 @@ fn to_ted_keeping(wce: Vec<u8>, keep: &[&str], building_scale: bool) -> Result<(
         let name = scene.doc().elements()[e].name.clone();
         if name == crate::prefab_terrain::ELEMENT {
             report.dropped.push("the prefab's height layer (TEd's prefabs have no terrain)".to_owned());
+        } else if name == crate::new_instances::HEIGHT_PATCH {
+            report.polyfilled.push(format!("height patch '{}' written as the heights it makes", scene.name(e)));
         } else {
             report.dropped.push(format!("{name} '{}'", scene.name(e)));
         }

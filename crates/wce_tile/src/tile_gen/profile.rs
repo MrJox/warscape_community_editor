@@ -159,6 +159,17 @@ impl Params<'_> {
     }
 }
 
+impl Params<'_> {
+    /// Weights by name: a table `{ name = weight, ... }` (in the names' order), else the defaults.
+    #[must_use]
+    pub fn weights(&self, key: &str, default: &[(&str, f64)]) -> Vec<(String, f64)> {
+        match self.0.get(key) {
+            Some(toml::Value::Table(t)) => t.iter().filter_map(|(k, v)| Some((k.clone(), as_number(v)?))).collect(),
+            _ => default.iter().map(|(k, w)| ((*k).to_owned(), *w)).collect(),
+        }
+    }
+}
+
 fn as_number(v: &toml::Value) -> Option<f64> {
     match v {
         toml::Value::Float(f) => Some(*f),

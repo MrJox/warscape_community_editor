@@ -2163,6 +2163,10 @@ impl Tile {
             self.sync_terrain_layers();
         }
         {
+            wce_prof!("tile.view.refresh_height_patches");
+            self.refresh_height_patches();
+        }
+        {
             wce_prof!("tile.view.refresh_prefab_ground");
             self.refresh_prefab_ground();
         }

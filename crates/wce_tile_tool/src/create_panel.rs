@@ -109,7 +109,7 @@ fn generic_folder(counts: &std::collections::HashMap<String, usize>, key: &str) 
 }
 
 /// The types without a key of each fixed category (category, type, drawn).
-const FIXED: [(usize, &str, bool); 22] = [
+const FIXED: [(usize, &str, bool); 23] = [
     (11, "WceRefHuman", false),
     (11, "WceRefUnit", false),
     (11, "WceRefShip", false),
@@ -132,6 +132,7 @@ const FIXED: [(usize, &str, bool); 22] = [
     (8, "AISeparatorInstance", true),
     (10, "SplineRiverInstance", true),
     (10, wce_tile_editor::tile_document::LAKE, true),
+    (10, wce_tile::new_instances::HEIGHT_PATCH, true),
 ];
 
 /// The types made only inside a holder (`wce_tile::parents`), drawn from the holder's Inspector (`TileTool::inspect_holder`): not entries of

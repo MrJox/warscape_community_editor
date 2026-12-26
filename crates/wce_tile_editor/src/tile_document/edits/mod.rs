@@ -1342,6 +1342,7 @@ impl TileDocument {
             "AI_HINT_POLYGON_INSTANCE" => "AI hint polygon",
             super::WALL_SPLINE => "Wall",
             super::ROAD_SPLINE => "Road",
+            wce_tile::new_instances::HEIGHT_PATCH => "Height patch",
             super::BUILDING_SPLINE => "Building spline",
             wce_tile::new_instances::MEASURE_LINE => "Tape measure",
             wce_tile::new_instances::ANGLE_FINDER => "Angle finder",

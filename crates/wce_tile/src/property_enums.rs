@@ -187,6 +187,13 @@ pub const ROAD_FENCE_JOINERS: &[(&str, &str)] = &[];
 /// in the settings folder, the user's to edit), put in the row's place (`Tile::game_choices`).
 pub const ROAD_BRIDGE: &[(&str, &str)] = &[];
 
+/// Not TEd's: a `WceHeightPatch`'s shapes (`height_patch::Shape`).
+pub const HEIGHT_PATCH_SHAPE: &[(&str, &str)] =
+    &[("dome", "Dome"), ("plateau", "Plateau"), ("ridge", "Ridge"), ("escarpment", "Escarpment"), ("basin", "Basin")];
+
+/// Not TEd's: how a `WceHeightPatch`'s sides fall (`height_patch::Rim`).
+pub const HEIGHT_PATCH_RIM: &[(&str, &str)] = &[("smooth", "Smooth"), ("steep", "Steep"), ("terraced", "Terraced")];
+
 /// Not TEd's: the ground types a `WceRoadSpline` (docs/plans/procedural_roads.md) can be, by the names of `ground_types::GROUND_TYPES`.
 pub const ROAD_GROUND: &[(&str, &str)] =
     &[("road", "Road"), ("mud", "Mud"), ("sand", "Sand"), ("grass", "Grass"), ("rock", "Rock"), ("wooden floor", "Wooden floor")];

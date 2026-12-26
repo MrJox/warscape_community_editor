@@ -1301,6 +1301,7 @@ impl TedScene {
             // Not TEd's: a procedural wall (docs/plans/procedural_walls.md), with its template's values.
             crate::new_instances::WALL_SPLINE
             | crate::new_instances::ROAD_SPLINE
+            | crate::new_instances::HEIGHT_PATCH
             | crate::new_instances::ROAD_GUIDE
             | crate::building_spline::BUILDING_SPLINE
             | crate::new_instances::MEASURE_LINE

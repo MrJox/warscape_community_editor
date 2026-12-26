@@ -55,6 +55,7 @@ mod preview;
 mod radar;
 pub use radar::RadarRequest;
 pub mod changes;
+pub mod height_patches;
 pub mod lakes;
 pub mod river_bake;
 mod river_beds;
@@ -816,6 +817,10 @@ pub struct Tile {
     pub(crate) prefab_ground_seen: u64,
     pub(crate) prefab_ground_stale: bool,
 
+    /// The height patches (`height_patches.rs`): what they were last looked at for, and whether to look again whatever.
+    pub(crate) patches_seen: u64,
+    pub(crate) patches_stale: bool,
+
     /// Whether a Prefab tool is there to open a reference's prefab in, and the key the Inspector asked it to open.
     pub(crate) prefab_tool_ready: bool,
     pub(crate) prefab_open_request: Option<String>,
@@ -1231,6 +1236,8 @@ impl TileDocument {
             history_version: 0,
             prefab_ground_seen: 0,
             prefab_ground_stale: false,
+            patches_seen: 0,
+            patches_stale: false,
             prefab_tool_ready: false,
             prefab_open_request: None,
             stage_outline: (0, None),
@@ -1470,6 +1477,7 @@ impl TileDocument {
         let t = self.tile_mut();
         t.history_version = version;
         t.sync_terrain_layers();
+        t.refresh_height_patches();
         t.refresh_prefab_ground();
         t.refresh_rivers();
         t.refresh_roads();
