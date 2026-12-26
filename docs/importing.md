@@ -287,7 +287,8 @@ the same `land_units` row, which it names):
 - The unit gets a table of its own, `animations/animation_tables/wce_<unit>_animation_tables.txt`, a copy of the one it had, and copies
   of the fragments that have the action, `animations/animation_fragments/wce_<unit>_<fragment>.txt`; every other line stays as it was.
 - Its `land_units` row, in the project's `db/land_units_tables/!wce_unit_tool`, names that table.
-- The clip has the old one's sounds and events, fitted to it, unless it came with its own ([below](#events-of-an-animation)).
+- The clip has the old one's sounds and events, fitted to it, unless it has its own ([below](#events-of-an-animation)).
+- One of the game's clips can be given too (**Use for...** on the timeline and in the viewport's *Animation* chip).
 - **Put back the game's** (Preview panel) removes the unit's table, fragments and row; the clip stays imported.
 
 A mod pack of the unit takes all of it along, and so does the project as a mod pack: a unit's row, its table, the fragments and the
@@ -304,7 +305,8 @@ blow lands, effects, props, animations laid over it) and `<clip>.snd.meta` (its 
   same share of the new clip. The footsteps go where its feet land (`steps`: a foot or a toe that comes to rest near the ground), with
   the game's walking or running sounds, whichever the old clip had. When no foot lands, the old footsteps stay at their share.
 - **Edited**: on the timeline of the Unit tool ([tools/unit.md](tools/unit.md), "Animation events"). `events::keep` writes the game's
-  files and the ones beside the source, so a team gets them, and importing the `.cs2` again leaves them as they are.
+  files and the ones beside the source, so a team gets them, and importing the `.cs2` again leaves them as they are. Those of the
+  game's clips are kept for one unit only, in `animations/units/wce_<unit>/`, or for all that use them, as copies in the game's places.
 
 Against the game's own clips (`events_check`: each fitted to itself): of the footsteps of walks and runs 80 % are found, of the others
 73 %; four in five of those found are the game's, 94 to 95 % of them the right foot. The other events are not changed in any of the

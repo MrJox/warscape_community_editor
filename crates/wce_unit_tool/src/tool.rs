@@ -40,6 +40,8 @@ use wce_vfs::normalize;
 mod clips;
 #[path = "lods.rs"]
 mod lods;
+#[path = "own_events.rs"]
+mod own_events;
 #[path = "ship.rs"]
 mod ship;
 #[path = "structure.rs"]
@@ -95,6 +97,9 @@ struct UnitSettings {
 
     /// The LOD everything is shown at (`None`: by the distance).
     lod: Option<usize>,
+
+    /// A change of an animation's events is for all that use the same files, not for the previewed unit only.
+    events_for_all: bool,
 
     /// Per definition (its path in the packs), the unit and faction it was last previewed as.
     preview: BTreeMap<String, (String, String)>,
@@ -221,6 +226,9 @@ pub struct UnitTool {
     loading: Option<Receiver<Loaded>>,
     failed: HashSet<Wanted>,
 
+    /// The filter of the actions a clip is given to.
+    use_filters: wce_editor::pickers::Filters,
+
     /// What the soldiers' parts were made from: document version, pins, selection, models.
     parts_key: Option<u64>,
     missing: Vec<String>,
@@ -338,6 +346,7 @@ impl Default for UnitTool {
             models_for: None,
             loading: None,
             failed: HashSet::new(),
+            use_filters: Default::default(),
             parts_key: None,
             missing: vec![],
             worn_how: String::new(),
@@ -1567,13 +1576,33 @@ impl UnitTool {
         }
 
         if self.has_own_clips() {
+            const CONFIRM: &str = "put_back_animations";
+            let mut put_back = false;
             if gui::button(&format!("{}  Put back the game's", icons::UNDO_2)) {
-                let said = self.drop_own_clips(e);
-                e.status(said.as_ref().unwrap_or_else(|why| why), said.is_err());
+                put_back = self.own_event_files(e).is_empty();
+                if !put_back {
+                    gui::open_popup(CONFIRM);
+                }
             }
 
             if gui::is_item_hovered() {
                 gui::set_tooltip("The unit has animations of its own in the project. This gives it the game's again; imported clips stay.");
+            }
+
+            if gui::begin_popup(CONFIRM) {
+                let count = self.own_event_files(e).len();
+                gui::text(&format!("The events made for this unit only are deleted: {count} file{}.", if count == 1 { "" } else { "s" }));
+                if gui::button("Delete them and put back the game's") {
+                    put_back = true;
+                    gui::close_current_popup();
+                }
+
+                gui::end_popup();
+            }
+
+            if put_back {
+                let said = self.put_back_games(e);
+                e.status(said.as_ref().unwrap_or_else(|why| why), said.is_err());
             }
         }
 
@@ -3266,7 +3295,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
             with_unit(e, |t, e| {
                 let said = match (first.as_str(), slot) {
                     ("", _) => Err("usage: unit_clip <clip> [slot] | revert".to_owned()),
-                    ("revert", _) => t.drop_own_clips(e),
+                    ("revert", _) => t.put_back_games(e),
                     (clip, Some(slot)) => t.give_clip(e, clip, &slot),
                     (clip, None) => t.use_clip(e, clip, &UseAt::Click),
                 };
@@ -3277,8 +3306,9 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "unit_event",
-        "unit_event list | add <kind> <time> | move <n> <start> [end] | set <n> <field> <value> | remove <n> | steps | like <action> | sounds",
-        "the events of the clip the first soldier plays: what is there, a change, footsteps where the feet land, those of an action; what is heard",
+        "unit_event list | add <kind> <time> | move <n> <start> [end] | set <n> <field> <value> | remove <n> | steps | like <action> | sounds | whose | for <unit|all> | back",
+        "the events of the clip the first soldier plays: what is there, a change, footsteps where the feet land, those of an action; what is heard; \
+         whose they are, for whom a change is, the game's again",
         |e, a| {
             let args = a.to_vec();
             with_unit(e, |t, e| t.event_command(e, &args).map_or_else(fail, ok))

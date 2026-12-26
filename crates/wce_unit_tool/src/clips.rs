@@ -1,19 +1,21 @@
 //! Imported animations on the unit: one dropped on a soldier is played at once; then the user may have the unit play it for one of its
 //! actions (a slot of its animation table), the likeliest first. The unit gets animations of its own for that, in the project's loose
 //! folder: a table `wce_<unit>`, which is a copy of the unit's with a copy of the one fragment that has the action, and the `land_units`
-//! row that names it. No other unit's change.
+//! row that names it. No other unit's change. So with the events of an animation that are for one unit only ([`super::own_events`]).
 
 use std::path::Path;
 
 use wce_editor::editor::Editor;
+use wce_editor::gui;
+use wce_editor::pickers::{Item, item_picker_of};
 use wce_editor::tool::UseAt;
 use wce_formats::anim::{Animation, Tracks};
-use wce_formats::anim_tables::{FragmentEntry, table_text, with_clip, with_events};
+use wce_formats::anim_tables::{FragmentEntry, parse_fragment, table_text, with_clip, with_events};
 use wce_import::events;
 pub(super) use wce_render::unit_animation::FILE_SLOT as FILE;
 use wce_render::unit_catalog::UnitCatalog;
 
-use super::{UnitTool, file_name};
+use super::{UnitTool, file_name, own_events};
 use crate::db::{ANIMATION_TABLES, LooksTables};
 
 /// Before the id of an action.
@@ -39,7 +41,7 @@ fn table_path(own: &str) -> String {
     format!("{TABLE_FOLDER}/{own}_animation_tables.txt")
 }
 
-fn fragment_path(fragment: &str) -> String {
+pub(super) fn fragment_path(fragment: &str) -> String {
     format!("{FRAGMENTS}/{}.txt", fragment.to_lowercase())
 }
 
@@ -48,6 +50,29 @@ pub(super) fn label(action: &str) -> String {
     let text = action.to_lowercase().replace('_', " ");
     let mut chars = text.chars();
     chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
+}
+
+/// The files a line names for its events, as they are listed.
+fn named(line: &FragmentEntry) -> [String; 2] {
+    [file_path(&line.metadata), file_path(&line.metadata_sound)]
+}
+
+/// The `land_units` key of a unit, and the other units whose men it is of.
+fn land_of(c: &UnitCatalog, unit: &str) -> Result<(String, Vec<String>), String> {
+    let land = c.land_units.get(unit).ok_or("the unit has no land_units row")?.land.clone();
+    let of = c.land_units.iter().filter(|(k, l)| l.land == land && *k != unit && **k != land);
+    let mut others: Vec<String> = of.map(|(k, _)| k.clone()).collect();
+    others.sort();
+    Ok((land, others))
+}
+
+/// A unit that can have animations of its own.
+pub(super) struct OwnPlace {
+    pub land: String,
+
+    /// Its table now, and the name its own has or would have.
+    pub table: String,
+    pub own: String,
 }
 
 /// The words of a name; numbers only where they mean something (degrees, not which of several).
@@ -115,6 +140,30 @@ impl UnitTool {
         Err(format!("it was made for the skeleton {made_for}, and this unit's soldiers have {theirs}"))
     }
 
+    /// The button that gives the clip that is played by itself to one of the unit's actions, the likeliest first.
+    pub(super) fn use_for(&mut self, e: &mut Editor, id: &str) {
+        let Some(clip) = self.slot.strip_prefix(FILE).map(str::to_owned) else { return };
+        if self.own_place(e).is_none() {
+            return;
+        }
+
+        let mut filters = std::mem::take(&mut self.use_filters);
+        let places = || {
+            let all = self.clip_places(&clip).into_iter();
+            all.map(|(id, name)| Item { key: id[ACTION.len()..].to_owned(), name }).collect::<Vec<_>>().into()
+        };
+        let action = item_picker_of(&mut filters, id, "Use for...", places, 110.0);
+        self.use_filters = filters;
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Have this unit play the animation, with its events, for one of its actions");
+        }
+
+        if let Some(action) = action {
+            let said = self.give_clip(e, &clip, &action);
+            e.status(said.as_ref().unwrap_or_else(|why| why), said.is_err());
+        }
+    }
+
     /// The skeleton of the soldiers.
     pub(super) fn skeleton(&self) -> String {
         self.models.first().map(|m| m.man.set.skeleton.clone()).unwrap_or_default()
@@ -135,13 +184,13 @@ impl UnitTool {
         }
     }
 
-    /// The unit's `land_units` key, and those of the other units whose men it is of.
-    fn land(&self, c: &UnitCatalog) -> Result<(String, Vec<String>), String> {
-        let land = c.land_units.get(&self.unit).ok_or("the unit has no land_units row")?.land.clone();
-        let mut others: Vec<String> =
-            c.land_units.iter().filter(|(k, l)| l.land == land && **k != self.unit && **k != land).map(|(k, _)| k.clone()).collect();
-        others.sort();
-        Ok((land, others))
+    /// Where the unit's own animations go. None: it can't have any (no row of the DB for its men, or tables that aren't Attila's).
+    pub(super) fn own_place(&self, e: &Editor) -> Option<OwnPlace> {
+        let (c, vfs) = (self.catalog.as_ref()?, e.vfs()?);
+        let l = c.land_units.get(&self.unit)?;
+        let table = c.tables.get(&l.man_animation)?;
+        let there = table.fragments.iter().any(|f| vfs.owner(&fragment_path(f)).is_some());
+        there.then(|| OwnPlace { land: l.land.clone(), table: l.man_animation.clone(), own: own_table(&l.land) })
     }
 
     /// If the project gives the unit animations of its own.
@@ -153,13 +202,10 @@ impl UnitTool {
     /// Has the unit play a clip for one of its actions, in the place of all the action has.
     pub(super) fn give_clip(&mut self, e: &mut Editor, clip: &str, action: &str) -> Result<String, String> {
         self.fits_unit(e, clip)?;
-        let (Some(vfs), Some(schema), Some(c)) = (e.vfs().cloned(), self.schema.clone(), self.catalog.clone()) else {
+        let (Some(vfs), Some(c)) = (e.vfs().cloned(), self.catalog.clone()) else {
             return Err("the unit tables aren't read yet".to_owned());
         };
-        let (land, others) = self.land(&c)?;
-        let own = own_table(&land);
-        let named = &c.land_units[&self.unit].man_animation;
-        let mut table = c.tables.get(named).cloned().ok_or_else(|| format!("no animation table '{named}'"))?;
+        let (land, _) = land_of(&c, &self.unit)?;
         let set = self.models.first().map(|m| &m.man.set).ok_or("the unit is still loading")?;
         let fragment = set.fragment_of(action).ok_or_else(|| format!("the unit has no action {action}"))?.to_owned();
 
@@ -167,8 +213,13 @@ impl UnitTool {
         let read = |p: &str| vfs.read(p).ok();
         let bytes = read(&fragment_path(&fragment)).ok_or_else(|| format!("{} isn't there", fragment_path(&fragment)))?;
         let text = String::from_utf8(bytes).map_err(|_| format!("{fragment} is no plain text"))?;
-        let beside = events::paths(clip);
+        let mut beside = events::paths(clip);
         let own_events = beside.iter().any(|p| vfs.owner(p).is_some());
+        if !own_events && e.loose_copy(clip).is_none() {
+            // The clip is the game's: what is made for this unit isn't put beside it.
+            beside = own_events::new_files(&vfs, &own_table(&land), clip);
+        }
+
         let (mut note, mut made) = (String::new(), None);
         let new = with_clip(&text, action, |old| {
             let here = if own_events {
@@ -193,10 +244,31 @@ impl UnitTool {
             e.keep_events(&[clip.to_owned(), meta, sounds], &files)?;
         }
 
+        self.slot = action.to_owned();
+        self.playing = true;
+        note += &self.keep_fragments(e, &self.unit.clone(), vec![(fragment, new)])?;
+        Ok(format!("{} plays {} for {} now{note}", self.unit, file_name(clip), label(action)))
+    }
+
+    /// Gives a unit a table of its own with these texts for its fragments. What is to be told of other units.
+    fn keep_fragments(&mut self, e: &mut Editor, unit: &str, texts: Vec<(String, String)>) -> Result<String, String> {
+        let (Some(vfs), Some(schema), Some(c)) = (e.vfs().cloned(), self.schema.clone(), self.catalog.clone()) else {
+            return Err("the unit tables aren't read yet".to_owned());
+        };
+        let (land, others) = land_of(&c, unit)?;
+        let own = own_table(&land);
+        let table = &c.land_units[unit].man_animation;
+        let mut table = c.tables.get(table).cloned().ok_or_else(|| format!("no animation table '{table}'"))?;
         let mine = format!("{own}_");
-        let copy = if fragment.starts_with(&mine) { fragment.clone() } else { format!("{mine}{fragment}") };
-        table.fragments.iter_mut().filter(|f| **f == fragment).for_each(|f| f.clone_from(&copy));
+        let mut files = vec![];
+        for (fragment, text) in texts {
+            let copy = if fragment.starts_with(&mine) { fragment.clone() } else { format!("{mine}{fragment}") };
+            table.fragments.iter_mut().filter(|f| **f == fragment).for_each(|f| f.clone_from(&copy));
+            files.push((fragment_path(&copy), text));
+        }
+
         table.name.clone_from(&own);
+        files.push((table_path(&own), table_text(&table)));
 
         // The row last: until it is there, nothing uses the files.
         let loose = e.loose_dir();
@@ -204,18 +276,98 @@ impl UnitTool {
         let units = rows.table_mut("land_units");
         let row = units.row(&[("key", &land)]).ok_or("the unit has no land_units row")?;
         units.set(&row, &[("man_animation", &own)])?;
-        let mut changed = vec![fragment_path(&copy), table_path(&own)];
-        write(&loose, &changed[0], &new)?;
-        write(&loose, &changed[1], &table_text(&table))?;
-        changed.extend(rows.save(e.game().key, &loose)?);
-        self.slot = action.to_owned();
-        self.playing = true;
-        self.reload_tables(e, &changed);
-        if !others.is_empty() {
-            note += &format!(". So do the units with the same men: {}", others.join(", "));
+        let mut changed = vec![];
+        for (path, text) in files {
+            write(&loose, &path, &text)?;
+            changed.push(path);
         }
 
-        Ok(format!("{} plays {} for {} now{note}", self.unit, file_name(clip), label(action)))
+        changed.extend(rows.save(e.game().key, &loose)?);
+        self.reload_tables(e, &changed);
+        Ok(if others.is_empty() { String::new() } else { format!(". So do the units with the same men: {}", others.join(", ")) })
+    }
+
+    /// Has the lines of a unit's table that play a clip with the events `from` name `to`, in fragments of its own. When that leaves them
+    /// as the game's, the unit has the game's again. What is to be told of other units.
+    pub(super) fn rename_events(
+        &mut self,
+        e: &mut Editor,
+        unit: &str,
+        clip: &str,
+        from: &[String; 2],
+        to: &[String; 2],
+    ) -> Result<String, String> {
+        let (Some(vfs), Some(c)) = (e.vfs().cloned(), self.catalog.clone()) else {
+            return Err("the unit tables aren't read yet".to_owned());
+        };
+        let (land, _) = land_of(&c, unit)?;
+        let table = c.tables.get(&c.land_units[unit].man_animation).ok_or("the unit has no animation table")?;
+        let read = |f: &str| vfs.read(&fragment_path(f)).ok().and_then(|b| String::from_utf8(b).ok());
+        let from = from.clone().map(|f| file_path(&f));
+        let mut texts: Vec<(String, String)> = vec![];
+        for f in &table.fragments {
+            if !texts.iter().any(|(there, _)| there == f)
+                && let Some(new) = read(f).and_then(|text| with_events(&text, clip, to, |l| named(l) == from))
+            {
+                texts.push((f.clone(), new));
+            }
+        }
+
+        if texts.is_empty() {
+            return Err(format!("no action of {unit} plays {} with these events any more", file_name(clip)));
+        }
+
+        let mine = format!("{}_", own_table(&land));
+        let lines = |text: &str| {
+            let all = parse_fragment(text)?.entries;
+            Some(all.into_iter().map(|l| (named(&l), l.slot, file_path(&l.filename), l.flags)).collect::<Vec<_>>())
+        };
+        let as_the_games = |f: &String| {
+            let changed = texts.iter().find(|(name, _)| name == f).map(|(_, text)| text.clone());
+            let Some(theirs) = f.strip_prefix(&mine) else { return changed.is_none() };
+            let theirs = read(theirs).and_then(|t| lines(&t));
+            theirs.is_some() && changed.or_else(|| read(f)).and_then(|t| lines(&t)) == theirs
+        };
+        if table.fragments.iter().all(as_the_games) {
+            return self.drop_own_clips(e, unit).map(|_| String::new());
+        }
+
+        self.keep_fragments(e, unit, texts)
+    }
+
+    /// The files the game's own line names for the events of a clip one of the unit's actions plays by a line of its own.
+    pub(super) fn games_events(&self, e: &Editor, own: &str, action: &str, clip: &str) -> Option<[String; 2]> {
+        let mine = self.models.first()?.man.set.fragment_of(action)?;
+        let text = e.vfs()?.read(&fragment_path(mine.strip_prefix(&format!("{own}_"))?)).ok()?;
+        let lines = parse_fragment(&String::from_utf8_lossy(&text))?.entries;
+        lines.iter().find(|l| l.slot == action && file_path(&l.filename) == clip).map(named)
+    }
+
+    /// The project's files of the unit's own events.
+    pub(super) fn own_event_files(&self, e: &Editor) -> Vec<String> {
+        let Some(place) = self.own_place(e) else { return vec![] };
+        let folder = own_events::folder(&place.own);
+        let files = std::fs::read_dir(e.loose_dir().join(&folder)).into_iter().flatten().flatten();
+        let names = files.map(|f| f.file_name().to_string_lossy().to_lowercase()).filter(|n| events::which(n).is_some());
+        names.map(|n| format!("{folder}/{n}")).collect()
+    }
+
+    /// Gives the previewed unit the game's animations back, and removes the events made for it alone.
+    pub(super) fn put_back_games(&mut self, e: &mut Editor) -> Result<String, String> {
+        let files = self.own_event_files(e);
+        let said = self.drop_own_clips(e, &self.unit.clone())?;
+        for path in &files {
+            let file = e.loose_dir().join(path);
+            std::fs::remove_file(&file).map_err(|why| format!("{}: {why}", file.display()))?;
+        }
+
+        if let Some(folder) = files.first().and_then(|f| f.rsplit_once('/')) {
+            // Only when nothing else is in it.
+            let _ = std::fs::remove_dir(e.loose_dir().join(folder.0));
+        }
+
+        e.loose_changed_all(&files);
+        Ok(said)
     }
 
     /// The events of an animation (its files: the clip, its events, its sounds) made to fit a clip of this unit's soldiers.
@@ -238,8 +390,14 @@ impl UnitTool {
         Some(anim)
     }
 
-    /// Has the project's own fragments name the files a clip's events are in.
-    pub(super) fn name_events(&mut self, e: &mut Editor, clip: &str, files: &[String; 2]) -> Result<(), String> {
+    /// Has the project's own fragments name the files a clip's events are in: all lines of the clip, or those that name `from`.
+    pub(super) fn name_events(
+        &mut self,
+        e: &mut Editor,
+        clip: &str,
+        files: &[String; 2],
+        from: Option<&[String; 2]>,
+    ) -> Result<(), String> {
         let loose = e.loose_dir();
         let mut changed = vec![];
         for file in std::fs::read_dir(loose.join(FRAGMENTS)).into_iter().flatten().flatten() {
@@ -250,7 +408,7 @@ impl UnitTool {
 
             let path = format!("{FRAGMENTS}/{name}");
             let text = std::fs::read_to_string(file.path()).map_err(|why| format!("{path}: {why}"))?;
-            if let Some(new) = with_events(&text, clip, files) {
+            if let Some(new) = with_events(&text, clip, files, |l| from.is_none_or(|f| named(l) == *f)) {
                 write(&loose, &path, &new)?;
                 changed.push(path);
             }
@@ -263,17 +421,17 @@ impl UnitTool {
         Ok(())
     }
 
-    /// Gives the unit the game's animations back: the project's row and files for it go; the clips stay.
-    pub(super) fn drop_own_clips(&mut self, e: &mut Editor) -> Result<String, String> {
+    /// Gives a unit the game's animations back: the project's row and files for it go; the clips stay.
+    fn drop_own_clips(&mut self, e: &mut Editor, unit: &str) -> Result<String, String> {
         let (Some(vfs), Some(schema), Some(c)) = (e.vfs().cloned(), self.schema.clone(), self.catalog.clone()) else {
             return Err("the unit tables aren't read yet".to_owned());
         };
-        if !self.has_own_clips() {
+        let (land, _) = land_of(&c, unit)?;
+        let own = own_table(&land);
+        if c.land_units[unit].man_animation != own {
             return Err("the unit has the game's animations".to_owned());
         }
 
-        let (land, _) = self.land(&c)?;
-        let own = own_table(&land);
         let loose = e.loose_dir();
         let mut rows = LooksTables::load(&vfs, &schema, &loose, &ANIMATION_TABLES)?;
         rows.table_mut("land_units").remove(&[("key", &land), ("man_animation", &own)]);
@@ -289,7 +447,7 @@ impl UnitTool {
         }
 
         self.reload_tables(e, &changed);
-        Ok(format!("{} has the game's animations again", self.unit))
+        Ok(format!("{unit} has the game's animations again"))
     }
 
     /// Clips and what names them changed: the soldiers are made again.

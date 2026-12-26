@@ -189,6 +189,7 @@ impl UnitTool {
             self.playing = false;
         }
 
+        self.use_for(e, "unitchipuse");
         self.animation_list(e);
         end_chip_popup();
     }
