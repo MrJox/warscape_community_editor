@@ -46,7 +46,8 @@ that are ready; the others stay in the dialog.
 tool stands on the ground there, selected, as one undo step; undoing the import takes it away too, as long as the document was not
 edited since. Several buildings are only imported. In the Unit tool one part dropped on the soldier is worn by it
 ([below](#unit-parts-and-weapons)), and one animation is played by it ([below](#animations-and-skeletons)). A sound replaces the one selected in the Audio tool; elsewhere the notice leads
-there.
+there. A `.blend` is refused ("Export it as CS2 first."); when a Blender is there without the Total War add-on, the notice offers to
+install it ([editor.md](editor.md#the-blender-add-on)), as the empty Imported assets panel does.
 
 **View > Imported assets** (`panel.rs`) lists what the project has, with pictures and whether it is up to date. A double click or
 **Place** has the tool place a building with the next clicks; the right-click menu has Reimport, Settings..., Show the source and

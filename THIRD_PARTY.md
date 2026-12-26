@@ -81,6 +81,10 @@ ships nor links it: it runs an ffmpeg the user has (the PATH, `WCE_FFMPEG`, or o
 export window, fetches the newest static GPL build from BtbN's FFmpeg-Builds GitHub releases into the editor's data folder
 (`crates/wce_updater/src/ffmpeg.rs`) and runs it as a separate process.
 
+The Total War add-on for Blender (MrJox/blender-cs2-toolkit, GPL-3.0-or-later) is installed when the user presses Install: the user's own
+Blender downloads it from the add-on's extension repository into its profile (`crates/wce_updater/src/blender.rs`). The editor neither
+ships nor loads it.
+
 ## Windows release
 
 The release zip (`.github/workflows/release.yml`) ships `wce.exe` (with README.md and this file): SDL3, which sdl3-sys builds from SDL's

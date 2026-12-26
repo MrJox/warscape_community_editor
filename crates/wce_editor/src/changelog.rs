@@ -27,6 +27,11 @@ pub(crate) struct Changelog {
 }
 
 impl Changelog {
+    /// The window is shown.
+    pub(crate) fn is_open(&self) -> bool {
+        self.open
+    }
+
     fn sections(&mut self) -> &[Section] {
         self.sections.get_or_insert_with(|| changelog::parse(CHANGELOG))
     }

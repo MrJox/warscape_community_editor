@@ -387,6 +387,15 @@ pub(crate) fn draw(e: &mut Editor) {
     let mut asked = None;
     if items.is_empty() {
         gui::text_disabled("Nothing is imported yet. Drop models (CS2) or textures (TGA) on the window.");
+        if e.blender_addon_offered() {
+            if gui::small_button(&format!("{}  Making models in Blender?", icons::BOX)) {
+                e.ask_blender_addon();
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Installs the add-on that exports them as CS2");
+            }
+        }
     } else if shown.is_empty() {
         gui::text_disabled("None of them fits the filter.");
     } else if gui::begin_table("##imported", 5, gui::TABLE_SCROLL_Y | gui::TABLE_ROW_BG | gui::TABLE_RESIZABLE, gui::v2(0.0, 0.0)) {

@@ -1779,6 +1779,28 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "blender_addon",
+        "blender_addon status | notice | ask | install",
+        "the Total War add-on for Blender: the Blenders found and their add-on (none until looked for), the notice that offers it, its dialog, or the install the dialog starts",
+        |e, a| match a.first().map(String::as_str) {
+            Some("status") => {
+                e.blender_addon_offered();
+                ok(e.blender_text().unwrap_or_else(|| "busy".to_owned()))
+            }
+
+            Some("notice") => {
+                e.blender_notice();
+                ok("")
+            }
+
+            Some("ask") if e.ask_blender_addon() => ok(""),
+            Some("install") if e.install_blender_addon_offered() => ok(""),
+            Some("ask" | "install") => fail("no Blender without the add-on is known (blender_addon status looks for them)"),
+            _ => fail("usage: blender_addon status | notice | ask | install"),
+        },
+    );
+
+    c.add(
         "setup",
         "setup <game folder>",
         "what the first-run dialog's button does: store the game folder in the settings and mount",
