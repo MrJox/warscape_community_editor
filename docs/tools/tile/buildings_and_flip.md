@@ -22,6 +22,11 @@ every tile that places it; both convert when the tile is exported. Save prefab f
 (`PrefabLibrary::save_for_kit`), as a tile's save does, and says in the log that a tile placing the prefab loses the water planes
 after those models in TEd's own export: the prefab cannot know them.
 
+## Generate LODs
+
+The selection's right-click menu > *Generate LODs...* (command `tile_lods`): the levels of detail of the selected buildings' and props'
+pieces ([../lods.md](../lods.md)).
+
 ## Building technology
 
 (`tile_document/tech.rs`, `tech_chip.rs`; TEd's Building Settings): a chip at the viewport's top right, left of the ground views' (a

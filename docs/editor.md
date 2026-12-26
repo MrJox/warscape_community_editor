@@ -35,6 +35,7 @@ Each tool has its own page:
 - [Audio tool](tools/audio.md)
 - [Unit tool](tools/unit.md)
 - [Cinematic tool](tools/cinematic.md)
+- [The LODs window](tools/lods.md) (Unit and Tile tools)
 
 Registered by `wce_app::tools::all_tools`, one Cargo feature of `wce_app` per tool, in the switcher's order: Weather, VFX, Prefab,
 Tile, Terrain, UI, Audio, Unit, Cinematic (each in [tools/](tools/)). The default build has them all; the `release` feature (the CI
