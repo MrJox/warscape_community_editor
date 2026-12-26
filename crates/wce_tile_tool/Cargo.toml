@@ -9,6 +9,7 @@ license.workspace = true
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 rpfm_lib.workspace = true
 serde = { version = "1", features = ["derive"] }
+toml = "1"
 wce_editor = { path = "../wce_editor" }
 wce_editor_core = { path = "../wce_editor_core" }
 wce_map_view = { path = "../wce_map_view" }

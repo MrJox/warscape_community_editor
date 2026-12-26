@@ -5278,6 +5278,49 @@ fn a_generated_tiles_cliff_pieces_are_buildings_of_its_cliffs_stage() {
     assert!(pieces(&d).is_empty());
 }
 
+/// The Generate tile panel's runs: off the editor's thread, laid when polled, the same as a run on it; results laid one after another
+/// are one undo entry; a result made from a tile edited meanwhile is let go; what a record sets goes into its run and its file.
+#[test]
+fn a_generated_tile_made_off_the_thread_is_the_same_and_its_runs_join_in_one_undo_entry() {
+    use wce_tile::tile_gen::record::Record;
+
+    let (_dir, mut d) = open();
+    let position = d.history().position();
+    let mut record = Record::new(5, "rolling");
+    d.start_tile_gen(record.clone()).unwrap();
+    assert!(d.tile_gen_running());
+    d.poll_tile_gen(true).expect("a result").unwrap();
+    assert!(!d.tile_gen_running());
+    let layers =
+        |d: &TileDocument| d.project().layers.as_ref().and_then(|l| l.height.as_ref()).map(|s| s.composite(&|_| true)).unwrap_or_default();
+    let first = layers(&d);
+    let plain = record.clone();
+
+    // A setting set: another run, joined with the first in one undo entry.
+    record.set("forests", "cover", Some(toml::Value::Float(0.3)));
+    d.start_tile_gen(record.clone()).unwrap();
+    let made = d.poll_tile_gen(true).unwrap().unwrap();
+    assert!(made.contains("30 %") || made.contains("forests: "), "{made}");
+    assert_eq!(d.tile_gen_record(), Some(&record));
+    assert_eq!(d.history().position(), position + 1, "one undo entry for both runs");
+    d.history_mut().undo();
+    assert!(d.tile_gen_record().is_none());
+
+    // The first record on the editor's thread: the same heights.
+    d.generate_tile_with(plain).unwrap();
+    assert_eq!(layers(&d), first, "{made}");
+    d.history_mut().undo();
+
+    // Edited while it ran: its result goes.
+    d.start_tile_gen(record.clone()).unwrap();
+    d.generate_tile(9, Some("plains")).unwrap();
+    assert!(d.poll_tile_gen(true).is_none(), "a run on the editor's thread lets the waiting one go");
+    d.start_tile_gen(record.clone()).unwrap();
+    assert!(d.remove_tile_gen());
+    assert!(d.poll_tile_gen(true).unwrap().is_err());
+    assert!(d.tile_gen_record().is_none());
+}
+
 /// A height patch owns a height layer made from it: drawn, it raises the ground inside its outline; a setting changed remakes it;
 /// deleted, its layer goes; undone, it comes back; Save for Assembly Kit keeps its heights and drops the element.
 #[test]

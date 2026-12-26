@@ -1010,6 +1010,11 @@ pub struct TileDocument {
     /// The last check pass (`checks.rs`), and the map context's neighbour river ends it checks the seams against.
     pub(crate) check_report: Option<checks::CheckReport>,
     pub(crate) neighbour_ends: Option<Vec<river_links::NeighbourEnd>>,
+
+    /// The tile generator run off the editor's thread (the Generate tile panel), and the history's version after the last result it
+    /// laid (a newer one joins its undo entry while nothing else was edited between).
+    pub(crate) tile_gen_job: Option<tile_gen::TileGenJob>,
+    pub(crate) tile_gen_live: Option<u64>,
 }
 
 /// What saving a stage does: it writes what the stage holds (a prefab), not the tile under it. Returns what it saved.
@@ -1342,6 +1347,8 @@ impl TileDocument {
             shore_var_draft: None,
             check_report: None,
             neighbour_ends: None,
+            tile_gen_job: None,
+            tile_gen_live: None,
         }
     }
 

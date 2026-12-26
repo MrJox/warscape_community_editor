@@ -133,15 +133,35 @@ the same tile.
 
 ## In the editor
 
-`tile_gen <seed> [profile]` generates the open tile; with no profile named, it uses the one for its tile set. A stage's height layer is
-laid as a terrain layer owned `tile_gen#<stage>`, and its patches, woods and buildings as elements. The record of seed, profile and
-rerolls is kept with the tile and saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for Assembly Kit gets the
-heights through the composed map.
+**Tile > Generate tile...** shows the Generate tile panel in the Inspector:
 
-- Generating again replaces the generator's layers and elements (patches, woods, clearings, cliff pieces and rocks); their edits are
-  lost then.
+- **Profile** and **Seed**, with a button for a new seed (the settings set are kept). Another profile starts from its own settings.
+- **Relief** (the height the tile spans) and each stage's main settings: landform's hill size, ridges and erosion; the cliffs' count,
+  length and height; the woods' cover and biome; the slope rock shows from. Each shows *From seed* and the profile's range until it is
+  dragged; then it holds that value (the reset button gives it back to the seed). A value set leaves the seed's draws as they were, so
+  the rest of the tile does not change with it. Heights show in the editor's metres (the game's units over 2).
+- Each stage's header has a **Reroll** button: a new seed for that stage alone.
+- A change generates the tile again off the editor's thread once the controls have been still for half a second. Results laid one after
+  another, with nothing else edited between, are one undo entry; a result made from a tile edited meanwhile is let go.
+- **Generate** (a tile not generated yet), **Save as variation** and **Remove**. What the last run made shows below them.
+
+**Tile > Save as variation** (also `save_as_variation`) saves the open tile as a new variation of its tile in the projects folder: the
+first free name (`aa`, `ab`, ...), its height range fitted to its heights. When the projects have no entry for the tile yet, the
+vanilla entry is copied whole (its colours and variations kept; their folders stay where they are) and the new variation added. The
+vanilla variations are never written. The editor goes on with the new variation.
+
+The generator lays a stage's height layer as a terrain layer owned `tile_gen#<stage>`, and its patches, woods and buildings as
+elements; nothing is selected after it. The record (seed, profile, rerolls, the relief and settings set) is kept with the tile and
+saved as `tile_gen.wce` beside `tile.wce`. TEd never sees the record; Save for Assembly Kit gets the heights through the composed map.
+
+- `tile_gen <seed> [profile]` generates the open tile; with no profile named, it uses the one for its tile set. Generating again
+  replaces the generator's layers and elements (patches, woods, clearings, cliff pieces and rocks); their edits are lost then.
 - `tile_gen reroll <stage>` gives one stage a new seed and makes everything again from the record. The stages not rerolled come out
   the same.
+- `tile_gen seed <seed>` generates it again by another seed, its settings kept; `tile_gen set <stage> <key> <value>` sets a stage's
+  setting over the profile's (a TOML value, else the words as a text, such as a biome's name; `seed`: the profile's again);
+  `tile_gen relief <units>` sets the relief (`seed`: the profile's range again).
+- `tile_gen wait` waits for the panel's run and lays it; `generate_panel [close]` shows or hides the panel.
 - `tile_gen remove` takes the generator's layers, elements, texture rules and record away, and keeps the user's own edits.
 - `tile_gen profiles` lists the profiles.
 

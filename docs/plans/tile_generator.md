@@ -5,11 +5,13 @@ master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fi
 relief), 2 (height patches and the features stage), 3 (the slope condition on biome layers and the forests stage) and 4 (the cliffs
 stage and `cliffs.toml`) done: "Phase 1 notes" to "Phase 4 notes". The natural tiles rework reviewed by the user ("they finally look
 good"; the biomes' rock rate left for a later biomes review, "Open questions"). Phase 4 reviewed by the user after the stairs fix
-("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Next step: Phase 6 (the Generate tile dialog and Save as
-variation). Scratch: `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`,
-`entries.py`; `agri_test/`: the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4
-in its `projects`, the run's settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs;
-`cliffs.txt`, `face.txt`, `mid.txt`: rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` for cliffs).
+("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Phase 6 (the Generate tile panel and Save as variation)
+done, to review with the user ("Phase 6 notes"); the next step after the review: Phase 7 (roads on road sets). Scratch:
+`~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
+the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
+settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
+rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` and `s_*` for cliffs; `panel.txt`: the panel and the `tile_gen set` commands,
+shots `p_*`).
 
 ## Goal
 
@@ -398,6 +400,27 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 - The pieces are `BUILDING_INSTANCE`s, freeform, tagged with the stage (`GEN_STAGE`) like the other stages' elements, so a reroll or
   a remove takes them; `Context::known` tells a stage which models the game has. Woods keep off the cliffs' claims.
 - Not done: trees on the cliffs' tops (left for the biomes review with the rock rate).
+
+## Phase 6 notes (2026-12-26)
+
+- With the user: the panel in the Inspector, as the biomes' (the Tile tool has no floating windows; the first answer, a floating
+  window, was on the wrong idea that the biomes had one); main knobs only (relief, landform, cliffs, forests and textures), each *From
+  seed* or a value set; a change generates live, debounced; the profile's stages only (no stage turned on or off); Save as variation
+  goes on with the new variation.
+- A stage says its knobs (`Stage::knobs`: key, label, help, a number's range and unit, or a biome). The record holds the relief and
+  the settings set (`Record::relief`, `Record::sets`; `<set stage key value>` in `tile_gen.wce`, the value as TOML), and `run` lays
+  them over the profile (`Record::applied`). A number in place of a range still takes the seed's draw, so a knob changes its own stage
+  and what follows from it, not the other stages' draws. `biomes` takes one name too.
+- Live runs: the generator's inputs are read on the editor's thread (the cliff sets' keys the game has, as a set), the run is a job
+  (`jobs.rs`) and its result laid when polled (`TileTool::update_generate` every frame) if the history's version is the one it was
+  started at; one laid while the last laid is still the top of the history (its version) joins its undo entry. A debug build takes
+  about 3 s a run on a 4x4.
+- Laying it selected the last element made, and a new selection closes the Inspector's detail panel: the generator now sets an empty
+  selection hint.
+- Save as variation reuses Save tile as: the next free name of the projects' entry (else the tile's own) and folders, and when the
+  projects have no entry, the tile's own entry copied whole with the new variation added (Save tile as copied only the variation and
+  gave it a new colour: right for a new tile, wrong for a variation). The save fits the range (harness: rugged seed 9 with relief 60,
+  `ad` saved with min_height -11.5, scale 60.6).
 
 ## Open questions
 

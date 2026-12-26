@@ -721,6 +721,17 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add(
+        "save_as_variation",
+        "save_as_variation",
+        "Tile > Save as variation: the open tile as a new variation of its entry (the next free name: aa, ab, ...; the vanilla entry \
+         copied into the projects folder with its variations), and the document goes on as it",
+        |e, _| {
+            let Some(id) = crate::tool::document_id(e) else { return no_tile() };
+            with_tile(e, |t, e| t.save_as_variation(e, id).map_or_else(fail, ok))
+        },
+    );
+
     c.add("resize_tile", "resize_tile <x cells> <z cells> [centre | <x cell> <z cell>] [flat]", "Tile > Resize tile... (TEd's Resize Tile): the old tile centred (default) or at a cell, the new area carried out from the edges (or flat); saved and opened again", |e, a| {
         let (Some(x), Some(z)) = (a.first().and_then(|v| v.parse::<i32>().ok()), a.get(1).and_then(|v| v.parse::<i32>().ok())) else { return fail("usage: resize_tile <x cells> <z cells> [centre | <x cell> <z cell>] [flat]") };
         let Some(id) = crate::tool::document_id(e) else { return no_tile() };

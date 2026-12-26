@@ -23,6 +23,7 @@ pub mod extract_prompt;
 mod eyedropper;
 mod falloff_editor;
 pub mod flip_tool;
+mod generate_panel;
 mod gesture;
 pub mod ground_views;
 mod height_import_dialog;

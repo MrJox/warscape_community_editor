@@ -175,6 +175,7 @@ impl Params<'_> {
     pub fn weights(&self, key: &str, default: &[(&str, f64)]) -> Vec<(String, f64)> {
         match self.0.get(key) {
             Some(toml::Value::Table(t)) => t.iter().filter_map(|(k, v)| Some((k.clone(), as_number(v)?))).collect(),
+            Some(toml::Value::String(one)) => vec![(one.clone(), 1.0)],
             _ => default.iter().map(|(k, w)| ((*k).to_owned(), *w)).collect(),
         }
     }

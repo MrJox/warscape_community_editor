@@ -20,6 +20,7 @@ wce_vfs = { path = "../wce_vfs" }
 wce_walls = { path = "../wce_walls" }
 
 [dev-dependencies]
+toml = "1"
 tempfile = "3"
 
 [lints]

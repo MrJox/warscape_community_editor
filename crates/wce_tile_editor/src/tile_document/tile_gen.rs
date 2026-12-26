@@ -4,13 +4,14 @@
 //! the record (the stages not rerolled come out the same). One undo entry each.
 
 use std::any::Any;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use wce_editor_core::command::Command;
 use wce_editor_core::document::Document;
 use wce_tile::terrain_layers::{Stack, TerrainLayers};
+use wce_tile::tile_gen::claims::Claims;
 use wce_tile::tile_gen::record::Record;
-use wce_tile::tile_gen::{self, Grid, OWNER};
+use wce_tile::tile_gen::{self, Grid, OWNER, StageOutput};
 
 use wce_foundation::math::Float3;
 
@@ -51,7 +52,74 @@ impl TileDocument {
             }
         };
 
-        self.apply_tile_gen(Record::new(seed, &p.name), "Generate tile")
+        let record = Record::new(seed, &p.name);
+        self.tile_gen_job = None;
+        self.apply_tile_gen(record, "Generate tile")
+    }
+
+    /// Generates the open tile from a record (its seed, profile, rerolls and settings). One undo entry; what it made.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::generate_tile`].
+    pub fn generate_tile_with(&mut self, record: Record) -> Result<String, String> {
+        self.tile_gen_job = None;
+        self.apply_tile_gen(record, "Generate tile")
+    }
+
+    /// Starts generating the open tile from a record off the editor's thread (the Generate tile panel's live changes): its result is
+    /// laid by [`Self::poll_tile_gen`] when the tile was not edited meanwhile, in place of one started earlier.
+    ///
+    /// # Errors
+    ///
+    /// No such profile, or the tile has no height map.
+    pub fn start_tile_gen(&mut self, record: Record) -> Result<(), String> {
+        let profile =
+            tile_gen::profile::profiles().named(&record.profile).cloned().ok_or_else(|| format!("no profile {}", record.profile))?;
+        let prepared = self.prepare_tile_gen()?;
+        let Prepared { grid, base, claims, held, known } = prepared;
+        let version = self.history().version();
+        let run_record = record.clone();
+        let job = super::jobs::Job::spawn("tile_gen", move || {
+            let known = |key: &str| known.contains(key);
+            tile_gen::run(&profile, &grid, &base, claims, &run_record, &known)
+        });
+        self.tile_gen_job = Some(TileGenJob { job, record, version, held });
+        Ok(())
+    }
+
+    /// Whether the generator runs off the editor's thread.
+    #[must_use]
+    pub fn tile_gen_running(&self) -> bool {
+        self.tile_gen_job.is_some()
+    }
+
+    /// Lays the result of [`Self::start_tile_gen`] once it is done (`wait`: waits for it): one undo entry, joined with the last one it
+    /// laid when nothing else was edited between. None while it runs or when there is none; a result made from a tile edited meanwhile
+    /// is let go (Err).
+    pub fn poll_tile_gen(&mut self, wait: bool) -> Option<Result<String, String>> {
+        let j = self.tile_gen_job.as_ref()?;
+        let outputs = match if wait { j.job.wait() } else { j.job.poll() } {
+            super::jobs::Poll::Running => return None,
+            super::jobs::Poll::Done(o) => o,
+            super::jobs::Poll::Failed => Err("the tile generator stopped (the log has why)".to_owned()),
+        };
+        let j = self.tile_gen_job.take().expect("a job");
+        if self.history().version() != j.version {
+            return Some(Err("the tile was edited while it was generated: generate it again".to_owned()));
+        }
+
+        let join = self.tile_gen_live == Some(self.history().version());
+        let result = outputs.and_then(|o| self.lay_tile_gen(&j.record, "Generate tile", &j.held, o));
+        if result.is_ok() {
+            if join {
+                self.join_last(2, "Generate tile");
+            }
+
+            self.tile_gen_live = Some(self.history().version());
+        }
+
+        Some(result)
     }
 
     /// Rerolls one stage of the open generated tile (a new seed for it), the others' kept. One undo entry; what it made.
@@ -68,6 +136,7 @@ impl TileDocument {
         }
 
         record.reroll(stage);
+        self.tile_gen_job = None;
         self.apply_tile_gen(record, &format!("Reroll {stage}"))
     }
 
@@ -137,6 +206,14 @@ impl TileDocument {
     /// Runs a record's stages over the tile's heights without the generator's layers, and lays their layers in place of those.
     fn apply_tile_gen(&mut self, record: Record, name: &str) -> Result<String, String> {
         let profile = tile_gen::profile::profiles().named(&record.profile).ok_or_else(|| format!("no profile {}", record.profile))?;
+        let Prepared { grid, base, claims, held, known } = self.prepare_tile_gen()?;
+        let outputs = tile_gen::run(profile, &grid, &base, claims, &record, &|key: &str| known.contains(key))?;
+        self.lay_tile_gen(&record, name, &held, outputs)
+    }
+
+    /// What a run of the generator reads from the tile: its height map's grid, its heights without the generator's layers, what it
+    /// claims, and the building keys the game's files have of the cliff sets'.
+    fn prepare_tile_gen(&mut self) -> Result<Prepared, String> {
         self.end_stroke();
         let t = self.tile_mut();
         t.sync_terrain_layers();
@@ -178,16 +255,29 @@ impl TileDocument {
             )
         };
         // The building keys the game's files have (the kits' and the packs' building lists, or the model in the packs or loose
-        // folders): which cliff set there is.
+        // folders) of the cliff sets' pieces: which cliff set there is.
         let db = t.building_db();
         let files = t.files.clone();
-        let known = |key: &str| {
-            db.category(key).is_some()
-                || files
-                    .as_ref()
-                    .is_some_and(|f| f.exists(&format!("{}{key}_piece01_destruct01.rigid_model_v2", wce_walls::building::folder(key))))
-        };
-        let outputs = tile_gen::run(profile, &grid, &base, claims, &record, &known)?;
+        let known = tile_gen::cliff_sets::sets()
+            .sets
+            .iter()
+            .flat_map(|s| {
+                s.faces.iter().chain(&s.bases).map(|f| f.key.clone()).chain(s.pillars.iter().chain(&s.piles).chain(&s.rocks).cloned())
+            })
+            .filter(|key| {
+                db.category(key).is_some()
+                    || files
+                        .as_ref()
+                        .is_some_and(|f| f.exists(&format!("{}{key}_piece01_destruct01.rigid_model_v2", wce_walls::building::folder(key))))
+            })
+            .collect();
+        Ok(Prepared { grid, base, claims, held, known })
+    }
+
+    /// Lays a run's outputs on the tile in place of the generator's earlier ones, with the record. One undo entry; what it made.
+    fn lay_tile_gen(&mut self, record: &Record, name: &str, held: &str, outputs: Vec<StageOutput>) -> Result<String, String> {
+        let generated = generated_elements(self.tile());
+        let (w, h) = self.project().height.as_ref().map(|f| (f.width(), f.height())).ok_or("the tile has no height map")?;
 
         // The height stack first, so that the undo entry's state before has it.
         let p = &mut self.tile_mut().project;
@@ -332,10 +422,31 @@ impl TileDocument {
             self.tile_mut().patches_stale = true;
         }
 
-        let mut made = vec![format!("profile {}, seed {}", record.profile, record.seed), held];
+        // Nothing selected after it (not the last element it made: the Generate tile panel stays in the Inspector).
+        self.tile_mut().hint = Some(vec![]);
+
+        let mut made = vec![format!("profile {}, seed {}", record.profile, record.seed), held.to_owned()];
         made.extend(outputs.iter().map(|o| o.output.summary.clone()).filter(|s| !s.is_empty()));
         Ok(made.join("; "))
     }
+}
+
+/// What a run of the generator reads from the tile ([`TileDocument::prepare_tile_gen`]).
+struct Prepared {
+    grid: Grid,
+    base: Vec<f32>,
+    claims: Claims,
+    held: String,
+    known: HashSet<String>,
+}
+
+/// The generator run off the editor's thread: its outputs, the record it runs, the history's version it was started at and what the
+/// tile held.
+pub(crate) struct TileGenJob {
+    job: super::jobs::Job<Result<Vec<StageOutput>, String>>,
+    record: Record,
+    version: u64,
+    held: String,
 }
 
 /// The scene layer the generator's elements go in.

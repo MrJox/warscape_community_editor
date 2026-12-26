@@ -208,6 +208,20 @@ impl TileDocument {
             let n = all.len() - 1;
             there.set_variations(&all).map_err(|e| e.to_string())?;
             (there, n)
+        } else if entry.location().replace('/', "\\").eq_ignore_ascii_case(&format!("terrain\\tiles\\battle\\{set}\\{name}")) {
+            // A new variation of the tile's own entry (the vanilla one, in a kit): the entry copied whole, its colours and variations
+            // kept (those stay where they are), this one added.
+            let mut there = entry.clone();
+            there.set_file(&entry_path);
+            if there.find_variation(&variation).is_some() {
+                return Err(format!("{set}/{name} has a variation {variation} already"));
+            }
+
+            let mut all = (0..there.variations().len()).filter_map(|i| there.variation_text(i)).map(|t| (t, None)).collect::<Vec<_>>();
+            all.push((text, Some(variation.clone())));
+            let n = all.len() - 1;
+            there.set_variations(&all).map_err(|e| e.to_string())?;
+            (there, n)
         } else {
             let mut there = entry.clone();
             there.set_file(&entry_path);
@@ -245,6 +259,39 @@ impl TileDocument {
         self.tile_mut().project.dir = folder;
         self.save_tile(&wce_editor_core::document::SaveTarget::default())?;
         Ok(format!("saved as {set}/{name}/{variation}: {msg}"))
+    }
+
+    /// The tile's set and name (its entry's location, `terrain\tiles\battle\<set>\<name>`) and the first variation name its entry
+    /// (the projects' copy, else its own) and the projects' folders don't have yet (`aa`, `ab`, ...).
+    #[must_use]
+    pub fn next_variation(&self) -> Option<(String, String, String)> {
+        let p = self.project();
+        let parts = p.info.location.split(['\\', '/']).collect::<Vec<_>>();
+        let (set, name) = (parts.get(3)?.to_string(), parts.get(4..).map(|p| p.join("_"))?);
+        let raw = self.projects_root()?.join("raw_data");
+        let entry_path = raw.join("terrain/tiles/battle/_tile_database/TILES").join(format!("{set}_{name}.xml"));
+        let entry = match wce_formats::tile_entry::TileEntry::load(&entry_path) {
+            Ok(e) => e,
+            Err(_) => p.entry.clone()?,
+        };
+        let folder = raw.join("terrain/tiles/battle").join(&set).join(&name);
+        let letters = b'a'..=b'z';
+        let variation = letters
+            .clone()
+            .flat_map(|a| letters.clone().map(move |b| String::from_utf8(vec![a, b]).expect("ascii")))
+            .find(|v| entry.find_variation(v).is_none() && !folder.join(v).exists())?;
+        Some((set, name, variation))
+    }
+
+    /// Saves the open tile as a new variation of its entry ([`Self::next_variation`], [`Self::save_tile_as`]): the document goes on as
+    /// it. What was saved.
+    ///
+    /// # Errors
+    ///
+    /// No location or projects folder, or as [`Self::save_tile_as`].
+    pub fn save_as_variation(&mut self, kits: &[PathBuf]) -> Result<String, String> {
+        let (set, name, variation) = self.next_variation().ok_or("the tile has no location or there is no projects folder")?;
+        self.save_tile_as(&set, &name, &variation, kits)
     }
 
     /// TEd's Resize Tile (Phase 6b of docs/plans/tile_ted_parity.md): the scene moved by the resize's offset (whole cells; one undo entry,

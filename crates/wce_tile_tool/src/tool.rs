@@ -869,6 +869,7 @@ pub struct TileTool {
     /// The area brush (any closed polygon painted).
     pub(crate) area_brush: crate::area_brush::AreaBrushUi,
     pub(crate) biomes: crate::biomes_panel::BiomesUi,
+    pub(crate) generate: crate::generate_panel::GenerateUi,
 
     /// The biome presets (`create_panel::biome_presets`), read on first use.
     pub(crate) biome_presets: Option<Arc<Vec<wce_tile::biomes::Biome>>>,
@@ -1324,6 +1325,7 @@ impl Default for TileTool {
             biome_presets: None,
             area_brush: Default::default(),
             biomes: Default::default(),
+            generate: Default::default(),
             snap_outlines: Default::default(),
             neighbour_ends_for: None,
             bridge_overlay: true,
@@ -4560,14 +4562,15 @@ impl TileTool {
         shown
     }
 
-    /// Whether the Inspector shows the texture rules or a biome.
+    /// Whether the Inspector shows the texture rules, a biome or the Generate tile panel.
     pub(crate) fn detail_shown(&self) -> bool {
-        self.rules_ui.open || self.biomes.open
+        self.rules_ui.open || self.biomes.open || self.generate.open
     }
 
     /// Closes the texture rules and the biome in the Inspector (one shows at a time).
     pub(crate) fn close_detail_panels(&mut self) {
         self.biomes.open = false;
+        self.generate.open = false;
         self.rules_ui.open = false;
         self.detail_selection = None;
     }
@@ -6283,6 +6286,7 @@ impl Tool for TileTool {
         self.update_open_progress(e);
         self.follow_tile(e);
         self.update_launch(e);
+        self.update_generate(e);
         self.scene_unit = crate::units::unit(e);
 
         // The Inspector's "Open in Prefab tool".
@@ -6621,6 +6625,33 @@ impl Tool for TileTool {
         if gui::is_item_hovered() {
             gui::set_tooltip(
                 "TEd's Resize Tile: a new size in cells, the old tile centred in it (or at a cell you give), the new area flat or carried out from the edges. Saved and opened again; no undo.",
+            );
+        }
+
+        if gui::menu_item(&format!("{}  Generate tile...", icons::SPARKLES), None, false, document(e).is_some()) {
+            self.open_generate(e);
+        }
+
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(
+                "A new look for the open tile by a seed (its ground, cliffs, woods and textures, from a profile), with its main settings, \
+                 and Save as variation. Shown in the Inspector.",
+            );
+        }
+
+        if gui::menu_item(&format!("{}  Save as variation", icons::SAVE), None, false, document(e).is_some())
+            && let Some(id) = document_id(e)
+        {
+            match self.save_as_variation(e, id) {
+                Ok(msg) => e.status(&msg, false),
+                Err(why) => e.status(&why, true),
+            }
+        }
+
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(
+                "Saves the open tile as a new variation of its tile (the next free name: aa, ab, ...) in the projects folder; the editor \
+                 goes on with the new one.",
             );
         }
 
@@ -7078,6 +7109,8 @@ impl Tool for TileTool {
                 self.detail_selection = Some(now);
                 if self.rules_ui.open {
                     self.inspect_texture_rules(e);
+                } else if self.generate.open {
+                    self.inspect_generate(e);
                 } else {
                     self.inspect_biomes(e);
                 }
