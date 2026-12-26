@@ -2108,6 +2108,21 @@ impl Tool for AudioTool {
         false
     }
 
+    fn drop_hint(&self, _: &Editor) -> Option<&'static str> {
+        Some("A sound (WAV, OGG, WEM) replaces the one selected; anything else into the project")
+    }
+
+    fn take_dropped(&mut self, e: &mut Editor, path: &Path) -> Option<Result<String, String>> {
+        let sound = self.selected.zip(self.library.clone()).and_then(|(id, lib)| {
+            let edited = self.edits.object(&lib, id);
+            let object = edited.as_ref().or_else(|| lib.object(id).and_then(|(_, _, typed)| typed));
+            if let Some(Object::Sound(s)) = object { Some(s.source.source_id) } else { None }
+        });
+        let Some(sound) = sound else { return Some(Err("Select the sound it replaces first, then drop it.".to_owned())) };
+        self.import_from(e, path.to_path_buf(), ImportTarget::Replace(sound));
+        Some(Ok(e.status_text().to_owned()))
+    }
+
     fn default_layout(&self, dockspace: gui::ImGuiID) {
         let (left, center) = gui::dock_builder_split(dockspace, gui::DIR_LEFT, 0.22);
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.30);

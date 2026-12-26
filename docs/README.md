@@ -22,6 +22,7 @@ are in [formats/](formats/); work in progress and its status is in [plans/](plan
 | Battle maps, Terrain tool, Terry | [tools/terrain.md](tools/terrain.md), [re/battle_maps.md](re/battle_maps.md), [re/terry.md](re/terry.md), [formats/map_files.md](formats/map_files.md), [plans/terrain_editor.md](plans/terrain_editor.md) | `wce_terrain*`, `wce_map_view` |
 | Launch in game | [tools/tile/saving_and_launch.md](tools/tile/saving_and_launch.md), [re/game_command_line.md](re/game_command_line.md), [re/battle_xml.md](re/battle_xml.md), [plans/launch_in_game.md](plans/launch_in_game.md), [plans/launch_in_game_rework.md](plans/launch_in_game_rework.md) | `wce_launch`, `wce_game_lists` |
 | Weather, lighting, VFX | [tools/weather.md](tools/weather.md), [tools/vfx.md](tools/vfx.md), [formats/weather_files.md](formats/weather_files.md), [re/environment_to_shader.md](re/environment_to_shader.md), [re/particles.md](re/particles.md), [re/variation_db.md](re/variation_db.md) | `wce_weather*`, `wce_vfx_tool`, `wce_assets` |
+| Importing assets (textures, CS2) | [importing.md](importing.md), [plans/asset_import.md](plans/asset_import.md), [re/bob_assets.md](re/bob_assets.md) | `wce_import`, `wce_formats` |
 | Units | [tools/unit.md](tools/unit.md), [re/units.md](re/units.md), [plans/units.md](plans/units.md) | `wce_unit_tool` |
 | UI layouts | [tools/ui.md](tools/ui.md), [ui_editor.md](ui_editor.md) | `wce_ui_*` |
 | Audio | [tools/audio.md](tools/audio.md), [re/audio.md](re/audio.md), [formats/wwise_bank.md](formats/wwise_bank.md), [formats/wem.md](formats/wem.md) | `wce_audio*` |
@@ -42,9 +43,9 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_foundation` — math, simulation clock, log, machine settings, jobs, profiler, game ids; no wce deps; `src/lib.rs`, `src/math.rs`,
   `src/settings/`, `src/log.rs`, `src/jobs.rs`
 - `wce_formats` — editor's own formats: lossless XmlDoc, PNG/DDS, anims, rigid models, tile entry/index, formats rpfm_lib lacks;
-  `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`
+  textures from TGA (`src/texture_convert.rs`, `src/dxt_encode.rs`); `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`
 - `wce_vfs` — the game's file system: packs in priority order plus loose overlay folders, mod packs, Steam detection; `src/lib.rs`,
-  `src/files.rs`, `src/mod_pack.rs`
+  `src/files.rs`, `src/mod_pack.rs`, `src/uses.rs` (what files name, followed)
 - `wce_d3d11` — generated D3D11/DXGI/D3DCompiler bindings; Windows native, DXVK-native + vkd3d-utils on Linux; `src/bindings.rs`,
   `src/safe.rs`, `build.rs`
 - `wce_d3d11_bindgen` — regenerates `wce_d3d11/src/bindings.rs` (`cargo run -p wce_d3d11_bindgen`; the API list is in `src/main.rs`);
@@ -108,7 +109,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_weather` — weather tool without window: sample map, .environment/.lighting/weather_definitions/vfx XML documents, variation
   rules; `src/sample_map.rs`, `src/xml_file_document.rs`
 - `wce_audio` — headless audio: WEM decode/encode, sound names, bank library, event resolution; `src/library.rs`, `src/decode.rs`,
-  `src/names.rs`
+  `src/names.rs`, events mixed to one sound `src/mix.rs`
 - `wce_cinematic` — cinematic headless layer: movies with audio/subtitles, keyed scene model, evaluation, movie and battle export;
   `src/scene.rs`, `src/eval.rs`, `src/movie_export.rs`
 - `wce_ui_model` — editable UI layout model: round-tripping XML tree, entries with rects, edit ops, draw list; `src/model.rs`,
@@ -124,8 +125,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/tool.rs`, `src/commands.rs`
 - `wce_vfx_tool` — VFX tool: vfx/*.xml edited visually, played on the sample map, curves, viewport handles; `src/tool.rs`,
   `src/model.rs`, `src/ops.rs`
-- `wce_unit_tool` — Unit tool: variant mesh definitions as documents, unit rendered wearing them, unit-look DB rows; `src/tool.rs`,
-  `src/document.rs`, `src/db.rs`
+- `wce_unit_tool` — Unit tool: variant mesh definitions as documents, unit rendered wearing them, unit-look DB rows, the events
+  of its animations on a timeline; `src/tool.rs`, `src/document.rs`, `src/db.rs`, `src/timeline.rs`
 - `wce_audio_tool` — Audio tool: sound banks as named trees, cross-bank search, playback; `src/tool.rs`, `src/tool/`, `src/player.rs`
 - `wce_cinematic_tool` — Cinematic tool: movie viewer, keyed scene editor with timeline, exports and launch; `src/tool.rs`,
   `src/timeline.rs`, `src/scene_doc.rs`
@@ -138,6 +139,10 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_launch` — launch the game on a tile or battle map: launch configurations, army presets, battle XML, launch pack, Proton on
   Linux, process watch; `src/config.rs`, `src/presets.rs`, `src/launch.rs`, `src/proton.rs`, `tests/golden/` (the battle XML of each
   type)
+- `wce_import` — asset import without BOB, no UI: what a file is, `rules.bob`, settings files, checks, all-or-none writing, reimport,
+  delete, undo, a team's imports rebuilt; the project as a mod pack (`src/pack.rs`); `src/look.rs`, `src/import.rs`, `src/reimport.rs`,
+  `src/settings.rs`; CS2 to models `src/model.rs`, buildings `src/building/`, unit parts and weapons `src/part.rs`, their skeletons
+  `src/skeleton.rs`; animations `src/clip.rs`, their events `src/events.rs`, skeletons `src/rig.rs`
 - `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
   settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are
   `wce_editor::pickers`, its cards `wce_editor::unit_cards`
@@ -152,6 +157,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_cinematic` (headless) writes its packs with `wce_vfs::mod_pack`, not through `wce_walls`: it builds without the tile crates.
 - `wce_map_view` and `wce_launch` sit between domain and tools (map_view needs `wce_editor`; launch needs `wce_tile_editor`).
 - `wce_render` dev-depends on `wce_terrain_io` and `wce_weather` (examples only).
+- `wce_import` depends on `wce_formats`, `wce_vfs` and `wce_foundation` only; `wce_editor` depends on it.
 - `wce_game_lists` depends on `wce_vfs` (its `db` module reads the tables and loc) and `wce_foundation` only; `wce_editor` depends on it.
 
 ## How the games work (reverse engineering) (`re/`)
@@ -160,6 +166,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [battle_ai.md](re/battle_ai.md) (18 KB): Battle AI and the map (ATTILA)
 - [battle_maps.md](re/battle_maps.md) (44 KB): Battle maps
 - [bob.md](re/bob.md) (7 KB): BOB headless: Phase 0 spike results
+- [bob_assets.md](re/bob_assets.md) (16 KB): BOB on models, buildings, clips and textures: what it does to a CS2
 - [buildings.md](re/buildings.md) (47 KB): Buildings: pieces, animations, attachments and effects
 - [cloth.md](re/cloth.md) (44 KB): Ship sails and ropes: cloth and rope simulation
 - [environment_to_shader.md](re/environment_to_shader.md) (6 KB): Environment XML → shader constants
@@ -214,6 +221,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 ## Plans and status (`plans/`)
 
+- [asset_import.md](plans/asset_import.md) (24 KB): Asset import: CS2, textures and clips without BOB
 - [audio.md](plans/audio.md) (12 KB): Audio: the Audio tool and the shared audio layer
 - [audio_thrones.md](plans/audio_thrones.md) (4 KB): Audio: Thrones of Britannia support
 - [auto_detail.md](plans/auto_detail.md) (12 KB): Tile editor: automatic detail

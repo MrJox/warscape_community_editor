@@ -189,6 +189,18 @@ impl AnimationSet {
         self.slots = slots;
     }
 
+    /// The slots whose clips are of the whole body: no hand poses, no layers over another clip.
+    pub fn actions(&self) -> impl Iterator<Item = (&str, &[FragmentEntry])> {
+        let whole = |(slot, lines): &(&String, &Vec<FragmentEntry>)| !HAND_POSES.contains(&slot.as_str()) && !lines.iter().any(is_layer);
+        self.slots.iter().filter(whole).map(|(slot, lines)| (slot.as_str(), lines.as_slice()))
+    }
+
+    /// The fragment a slot's clips are of, with the weapon in hand.
+    pub fn fragment_of(&self, slot: &str) -> Option<&str> {
+        let shown = self.slots.get(slot)?;
+        self.fragments.iter().rev().find(|(_, own)| own.get(slot) == Some(shown)).map(|(name, _)| name.as_str())
+    }
+
     /// The weapon in hand is a missile weapon.
     pub fn missile(&self) -> bool {
         self.weapon.is_some_and(|w| self.weapons[w].missile)
@@ -301,6 +313,8 @@ fn entry_weight(t: f32, start: f32, end: f32, blend_in: f32, blend_out: f32) -> 
 /// A clip on its skeleton, its metadata and what its entries add.
 #[derive(Clone, Debug, Default)]
 pub struct Clip {
+    /// The clip's file, and those of its events, as the line of the fragment names them.
+    pub files: Arc<[String; 3]>,
     pub anim: Animation,
     pub meta: Option<Meta>,
     pub props: Vec<Prop>,
@@ -569,10 +583,19 @@ impl Rig {
         let mut anim = Animation::decode(&read(&file_path(&entry.filename))?, usize::MAX)?;
         anim.on_skeleton(&self.skeleton);
         let meta = (!entry.metadata.is_empty()).then(|| read(&file_path(&entry.metadata)).and_then(|b| Meta::decode(&b))).flatten();
+        let files = [&entry.filename, &entry.metadata, &entry.metadata_sound].map(|p| file_path(p));
+        let mut clip = Clip { files: Arc::new(files), anim, ..Clip::default() };
+        self.put_events(read, &mut clip, meta);
+        Some(clip)
+    }
+
+    /// Gives a clip these events: what is shown of them comes with them.
+    fn put_events(&self, read: &Reader, clip: &mut Clip, meta: Option<Meta>) {
         let entries = || meta.iter().flat_map(|m| &m.entries);
-        let props = entries().filter(|e| matches!(e.kind.as_str(), "PROP" | "ANIMATED_PROP")).filter_map(|e| Self::prop(read, e)).collect();
-        let splices = entries().filter(|e| e.kind == "SPLICE").filter_map(|e| self.splice(read, e)).collect();
-        Some(Clip { anim, meta, props, splices })
+        clip.props =
+            entries().filter(|e| matches!(e.kind.as_str(), "PROP" | "ANIMATED_PROP")).filter_map(|e| Self::prop(read, e)).collect();
+        clip.splices = entries().filter(|e| e.kind == "SPLICE").filter_map(|e| self.splice(read, e)).collect();
+        clip.meta = meta;
     }
 
     /// A `SPLICE` entry. From version 3: clip, reference, the four weights, blend in and out, additive, weapon pose (and from 4, stretch); before: clip, the
@@ -904,9 +927,17 @@ impl Figure {
             // A rider's names his mount's clip after his own: the mount plays that one.
             Some(file) => {
                 let file = file.split(MOUNT_SEPARATOR).next().unwrap_or(file);
-                let meta = file.strip_suffix(".anim").map(|stem| format!("{stem}.meta")).unwrap_or_default();
-                let meta = if read(&file_path(&meta)).is_some() { meta } else { String::new() };
-                FragmentEntry { slot: slot.to_owned(), filename: file.to_owned(), metadata: meta, ..FragmentEntry::default() }
+                let beside = |ending: &str| {
+                    let path = file.strip_suffix(".anim").map(|stem| format!("{stem}{ending}")).unwrap_or_default();
+                    if read(&file_path(&path)).is_some() { path } else { String::new() }
+                };
+                FragmentEntry {
+                    slot: slot.to_owned(),
+                    filename: file.to_owned(),
+                    metadata: beside(".meta"),
+                    metadata_sound: beside(".snd.meta"),
+                    ..FragmentEntry::default()
+                }
             }
             None => pick(self.set.slots.get(slot)?, rng)?.clone(),
         };
@@ -1446,12 +1477,34 @@ impl UnitModel {
         slots
     }
 
+    /// What the man plays at `t`: which of his segments, and where in its clip he is.
+    pub fn playing(&self, t: f32) -> Option<(usize, f32)> {
+        let (k, inside) = self.man.at(t + self.phase)?;
+        Some((k, self.man.segments[k].clip_time(inside)))
+    }
+
+    /// The time from 0 on at which he is `inside` seconds into a segment.
+    pub fn time_of(&self, segment: usize, inside: f32) -> f32 {
+        let before: f32 = self.man.segments.iter().take(segment).map(|s| s.length).sum();
+        let length = self.man.segments.get(segment).map_or(0.0, |s| s.length);
+        (before + inside.clamp(0.0, (length - 1e-4).max(0.0)) - self.phase).rem_euclid(self.man.duration())
+    }
+
+    /// Shows the man's clip of a file with these events instead of its own.
+    pub fn show_events(&mut self, read: &Reader, clip: &str, meta: Option<&Meta>) {
+        let man = &mut self.man;
+        for s in man.segments.iter_mut().filter(|s| s.clip.files[0] == clip) {
+            man.rig.put_events(read, Arc::make_mut(&mut s.clip), meta.cloned());
+        }
+    }
+
     /// Plays a slot, with its variations and idles, in a loop; a mount follows clip by clip, with its slots without the `RIDER_`. False when the man
     /// hasn't the slot.
     pub fn play(&mut self, read: &Reader, slot: &str) -> bool {
         let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
         let slots = self.man.schedule(slot, &mut rng);
-        if !self.man.set.slots.contains_key(slot) || !self.man.play(read, &slots, &[], &mut rng) {
+        let there = slot.starts_with(FILE_SLOT) || self.man.set.slots.contains_key(slot);
+        if !there || !self.man.play(read, &slots, &[], &mut rng) {
             return false;
         }
 

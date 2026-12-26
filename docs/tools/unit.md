@@ -59,6 +59,14 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   soldier's `shield` and `weapon_1` to `weapon_4`, a ship piece's `<piece>_dm<state>`, `misc_99_dm1`, `night_lights_dm1`. The slot's
   name field lists the names the game uses (most used first) and says what the engine makes of one; a name that is nearly one of the
   soldiers' (`weapon_01`, `weapon_5`, `Shield`, `shield 1`) is a warning there and in Problems.
+- **Imported parts** (`wear.rs`; [importing.md](../importing.md), "Unit parts and weapons"): a unit part's or a weapon's `.cs2` dropped
+  on the soldier joins the choices of the slot under the cursor, or of the selected one, and is pinned, so that the soldier wears it.
+  The same from the import notice and from View > Imported assets (**Wear**), which list the slots when none is told. A reimport shows
+  at once.
+- **Imported animations** (`clips.rs`; [importing.md](../importing.md), "Animations and skeletons"): an animation's `.cs2` dropped on
+  the soldier plays at once; **Use for...** gives it to one of the unit's actions, for this unit only (its own animation table,
+  fragments and `land_units` row), and **Put back the game's** in the Preview panel removes them. "Plays" shows the clip's file while an
+  imported one plays.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
   of range, attach points nothing has, references that come back to the file. A click selects the node. Below them, the previewed
   unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers' table, then the mount's),
@@ -72,6 +80,16 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
 - **LODs** (`lods.rs`): *Generate LODs...* in the right-click menu of a part in the viewport, of a picture and of a row, and in a
   mesh's Inspector ([lods.md](lods.md)).
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
-  `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready`
-  (waits for the soldiers), `unit_summary`.
+- **Animation events** (`timeline.rs`, `speaker.rs`; a panel below the 3D view): the clip the first soldier plays, on a timeline, with
+  a lane for each group of events: sounds, hands and face, weapons, hits and shots, effects and props, other animations. A mark is
+  dragged to its moment (to the clip's frames; Shift: freely), and the soldier is shown at it; one that lasts has ends to drag. A click
+  on the lanes moves the playhead, a right click adds or removes, Del removes. The selected event's values are at the side, with
+  pickers for sounds, bones, effects, models and clips. **Footsteps** puts them where the feet land; **Events of...** takes those of
+  one of the unit's actions, fitted ([importing.md](../importing.md), "Events of an animation").
+  - A change is kept when the mouse lets go, in the project beside the clip; Ctrl+Z undoes it, although the definition isn't changed.
+    The game's own clip says "The game's": every unit that plays it has the change; a button beside it puts the game's events back.
+  - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
+    armour that are the banks' defaults, louder than in the game. The game's banks are read when it is first turned on.
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_event`,
+  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_grid`,
+  `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.

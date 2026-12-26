@@ -14,6 +14,9 @@ use wce_audio::decode::{Pcm, decode_wem};
 use wce_audio::edit::EditSet;
 use wce_audio::encode::{DEFAULT_QUALITY, encode_wem};
 use wce_audio::library::SoundLibrary;
+/// The movies' mixdown rate (vanilla's movie sounds are 48 kHz).
+pub use wce_audio::mix::MIX_RATE;
+use wce_audio::mix::{stereo, to_stereo_48k};
 use wce_vfs::files::Files;
 use wce_video::{Encoder, EncoderSettings, Movie, yuv};
 
@@ -21,8 +24,6 @@ use crate::eval::{SpeedTable, evaluate};
 use crate::movies::{audio_event, preferred_version};
 use crate::scene::{Clip, Project, TrackContent, sanitize_key};
 
-/// The movies' mixdown rate (vanilla's movie sounds are 48 kHz).
-pub const MIX_RATE: u32 = 48_000;
 /// The sound vanilla's `global_movies.bnk` plays for the SEGA sting: a stereo sound with no container, the template of a new
 /// movie's sound (copied by `EditSet::new_sound_like`).
 pub const TEMPLATE_SOUND: u32 = 32_672_080;
@@ -74,38 +75,6 @@ pub fn frame_count(clip: &Clip) -> usize {
     (clip.length * clip.fps.max(1) as f64).round() as usize
 }
 
-fn to_stereo_48k(pcm: &Pcm) -> Vec<[f32; 2]> {
-    let ch = usize::from(pcm.channels.max(1));
-    let frames = pcm.samples.len() / ch;
-    let frame = |i: usize| -> [f32; 2] {
-        let s = &pcm.samples[i * ch..i * ch + ch];
-        match ch {
-            1 => [s[0], s[0]],
-            2 => [s[0], s[1]],
-            // Wwise 5.1 (FL FR C LFE BL BR): centre and back folded in at -3 dB, LFE dropped.
-            6 => {
-                let k = std::f32::consts::FRAC_1_SQRT_2;
-                [s[0] + k * s[2] + k * s[4], s[1] + k * s[2] + k * s[5]]
-            }
-            _ => [s[0], s[1.min(ch - 1)]],
-        }
-    };
-    if pcm.sample_rate == MIX_RATE || pcm.sample_rate == 0 {
-        return (0..frames).map(frame).collect();
-    }
-    // Linear resampling: plenty for a guide mix of the game's own sounds.
-    let ratio = pcm.sample_rate as f64 / MIX_RATE as f64;
-    let out = (frames as f64 / ratio).floor() as usize;
-    (0..out)
-        .map(|i| {
-            let x = i as f64 * ratio;
-            let (a, w) = (x.floor() as usize, (x - x.floor()) as f32);
-            let (p, q) = (frame(a.min(frames - 1)), frame((a + 1).min(frames - 1)));
-            [p[0] + (q[0] - p[0]) * w, p[1] + (q[1] - p[1]) * w]
-        })
-        .collect()
-}
-
 /// The decoded sound an event plays: its stereo version when it switches on the speakers, else its first media.
 fn event_pcm(lib: &SoundLibrary, files: &dyn Files, event: &str) -> Option<Pcm> {
     let id = wce_audio_format::fnv::id(event);
@@ -135,11 +104,7 @@ pub fn audition(lib: &SoundLibrary, files: &dyn Files, event: Option<&str>, mood
     } else {
         crate::music::render(lib, files, moods, seconds, &|b| decode_wem(b).ok().map(|p| to_stereo_48k(&p)))?
     };
-    Some(Pcm {
-        channels: 2,
-        sample_rate: MIX_RATE,
-        samples: frames.into_iter().flat_map(|s| [s[0].clamp(-1.0, 1.0), s[1].clamp(-1.0, 1.0)]).collect(),
-    })
+    Some(stereo(frames))
 }
 
 /// The clip's sound: every sound event at its time and volume, every music cue with its fades, mixed to 48 kHz stereo, as long as
@@ -198,11 +163,7 @@ pub fn mixdown(_project: &Project, clip: &Clip, lib: &SoundLibrary, files: &dyn 
             _ => {}
         }
     }
-    Pcm {
-        channels: 2,
-        sample_rate: MIX_RATE,
-        samples: mix.into_iter().flat_map(|s| [s[0].clamp(-1.0, 1.0), s[1].clamp(-1.0, 1.0)]).collect(),
-    }
+    stereo(mix)
 }
 
 /// The clip's subtitles as (start frame, end frame, text), in `language`.

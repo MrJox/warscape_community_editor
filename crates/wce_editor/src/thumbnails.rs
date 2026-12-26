@@ -113,6 +113,9 @@ pub struct Thumbnails {
     looked: HashSet<String>,
     idle_since: f64,
 
+    /// `Editor::files_version` when the renderer was made: it keeps the models it read.
+    files_version: u64,
+
     /// The cache folder for the game the parts came from.
     pub dir: PathBuf,
 
@@ -176,6 +179,18 @@ impl Thumbnails {
         Some(self.dir.join(file_name(id))).filter(|p| p.exists())
     }
 
+    /// What it shows changed: its picture is made again when it is asked for.
+    pub fn forget(&mut self, e: &mut Editor, id: &str) {
+        let _ = std::fs::remove_file(self.dir.join(file_name(id)));
+        e.images.forget(&image_key(id));
+        self.failed.remove(id);
+        self.looked.remove(id);
+        self.queue.retain(|(q, ..)| q != id);
+        if self.job.as_ref().is_some_and(|j| j.id == id) {
+            self.job = None;
+        }
+    }
+
     pub fn failed(&self, id: &str) -> bool {
         self.failed.contains(id)
     }
@@ -231,7 +246,12 @@ impl Thumbnails {
         }
 
         self.idle_since = now;
+        if self.job.is_none() && self.files_version != e.files_version {
+            self.renderer = None;
+        }
+
         if self.renderer.is_none() {
+            self.files_version = e.files_version;
             let Some(vfs) = e.vfs().cloned() else { return self.cancel() };
             match Renderer::new(e.device(), e.context(), vfs) {
                 Ok(mut r) => {

@@ -613,6 +613,7 @@ pub fn save_walls_to_pack(
     let mut notes = lowered.notes;
     notes.extend(compiled.notes);
     let walls = lowered.bases.len();
+    wce_tile_io::attila::workflow::keep_pack_entries(game, pack, &folder, &mut pack_files)?;
     pack_files.extend(lowered.files);
     let kept = crate::pack::replace_in_pack(pack, game.profile.key, &prefix, &folder, pack_files, lowered.tables.into_iter().collect())?;
     notes.push(format!("{walls} wall piece(s) generated; {kept} file(s) of the pack kept"));

@@ -1477,6 +1477,35 @@ impl Tile {
         Ok(())
     }
 
+    /// Game files changed (normalized paths: a building imported again): what was read of these buildings is read again, and the tile is
+    /// published again when it has one of them.
+    pub fn files_changed(&mut self, scene: &mut wce_scene::render_scene::RenderScene, paths: &[String]) {
+        let key_of = |p: &String| p.strip_prefix("rigidmodels/buildings/").and_then(|p| Some(p.rsplit_once('/')?.0.to_owned()));
+        let keys: BTreeSet<String> = paths.iter().filter_map(key_of).collect();
+        if keys.is_empty() {
+            return;
+        }
+
+        let changed = |key: &str| keys.contains(&key.to_lowercase());
+        let used = self.idx.keys.iter().any(|k| changed(k));
+        self.models.retain(|k, _| !changed(k));
+        self.fallbacks.retain(|k| !changed(k));
+        self.forget_columns(&changed);
+        self.forget_collapses(paths);
+        self.forget_tech(&changed);
+        paths.iter().for_each(|p| _ = self.tops.remove(p));
+        if !used {
+            return;
+        }
+
+        self.structure_version += 1;
+        self.rebuild_items(true);
+        if self.scene_key == super::scene_key(scene) && self.terrain_entity != 0 {
+            let layer = self.layer;
+            self.publish_items(scene, layer, true);
+        }
+    }
+
     /// Views a variation of a combined project for an export only: its scene and terrain in the project (`TileProject::view_variation`),
     /// its procedural roads' pieces to be made for it; the element index and the entities stay the viewed one's. [`Self::end_export_view`]
     /// goes back.

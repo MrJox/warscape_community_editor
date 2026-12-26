@@ -2,6 +2,7 @@
 //! memory ([`crate::generated`]) first.
 
 use std::path::PathBuf;
+use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::{GameProfile, Vfs, generated, list_folder, normalize};
 
@@ -67,6 +68,53 @@ impl Files for Vfs {
     fn source(&self, path: &str) -> Option<(usize, String)> {
         let i = self.owner(path)?;
         Some((i, self.packs().get(i)?.name.clone()))
+    }
+}
+
+/// The mounted files as they are now, for a reader that keeps them for long (the renderer): a loose file written since is found in them.
+pub struct LiveFiles {
+    game: GameProfile,
+    now: RwLock<Arc<Vfs>>,
+}
+
+impl LiveFiles {
+    pub fn new(files: Arc<Vfs>) -> Self {
+        Self { game: files.profile().clone(), now: RwLock::new(files) }
+    }
+
+    /// The same game's files, changed.
+    pub fn set(&self, files: Arc<Vfs>) {
+        *self.now.write().unwrap_or_else(PoisonError::into_inner) = files;
+    }
+
+    fn now(&self) -> Arc<Vfs> {
+        self.now.read().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Files for LiveFiles {
+    fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+        Files::read(self.now().as_ref(), path)
+    }
+
+    fn exists(&self, path: &str) -> bool {
+        self.now().exists(path)
+    }
+
+    fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
+        Files::list(self.now().as_ref(), prefix, extension)
+    }
+
+    fn game(&self) -> Option<&GameProfile> {
+        Some(&self.game)
+    }
+
+    fn mount_id(&self) -> u64 {
+        Files::mount_id(self.now().as_ref())
+    }
+
+    fn source(&self, path: &str) -> Option<(usize, String)> {
+        self.now().source(path)
     }
 }
 

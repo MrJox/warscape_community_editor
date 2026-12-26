@@ -58,6 +58,7 @@ pub(crate) struct SceneDraws {
     pub revision: u64,
     pub terrain_revision: u64,
     pub model_revision: u64,
+    pub models_dropped: u64,
     pub model_replacements: u64,
     pub moved_cursor: u64,
     pub burn_cursor: u64,
@@ -403,7 +404,10 @@ impl Renderer {
         }
 
         let scene_id = scene.uid();
-        let same = self.draw_lists.scene_id == scene_id && self.draw_lists.revision == scene.structure_revision();
+
+        // A model whose files changed is drawn as it was until the sets ask for it again.
+        let known = self.draw_lists.scene_id == scene_id && self.draw_lists.models_dropped == self.models.dropped();
+        let same = known && self.draw_lists.revision == scene.structure_revision();
         if same && (self.draw_lists.waiting == 0 || self.models.revision() == self.draw_lists.model_revision) {
             self.follow_burns(scene);
             // Nothing structural changed: patch the entities that only moved (a dragged building) instead of rebuilding 100 000 items.
@@ -430,7 +434,7 @@ impl Renderer {
             return;
         }
 
-        if self.draw_lists.scene_id == scene_id && self.update_draws(scene, eye) {
+        if known && self.update_draws(scene, eye) {
             return;
         }
 
@@ -438,6 +442,7 @@ impl Renderer {
         self.draw_lists.scene_id = scene_id;
         self.draw_lists.revision = scene.structure_revision();
         self.draw_lists.model_revision = self.models.revision();
+        self.draw_lists.models_dropped = self.models.dropped();
 
         // Everything is rebuilt from the current state: forget what was logged.
         let _ = scene.moved_since(&mut self.draw_lists.moved_cursor);

@@ -40,6 +40,9 @@ pub struct UnitEntry {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LandUnit {
     pub man_animation: String,
+
+    /// Its `land_units` key.
+    pub land: String,
     pub mount: String,
 
     /// The men at the largest unit size.
@@ -309,29 +312,27 @@ impl UnitCatalog {
             .into_iter()
             .map(|r| (r[0].clone(), r[1].clone()))
             .collect();
-        let land: HashMap<String, LandUnit> = rows_with(
+        // The first row of a key counts, as everywhere here: a project's own.
+        let mut land: HashMap<String, LandUnit> = HashMap::new();
+        for r in rows_with(
             vfs,
             schema,
             "land_units",
             &["key", "man_animation", "mount", "rank_depth", "spacing"],
             &["officers", "primary_missile_weapon"],
-        )?
-        .into_iter()
-        .map(|r| {
-            (
-                r[0].clone(),
-                LandUnit {
-                    man_animation: r[1].clone(),
-                    mount: r[2].clone(),
-                    rank_depth: number(&r[3]) as u32,
-                    spacing: spacings.get(&r[4]).copied().unwrap_or_default(),
-                    officers: r[5].clone(),
-                    missile: weapons.get(&r[6]).and_then(|p| projectiles.get(p)).cloned(),
-                    ..LandUnit::default()
-                },
-            )
-        })
-        .collect();
+        )? {
+            land.entry(r[0].clone()).or_insert_with(|| LandUnit {
+                land: r[0].clone(),
+                man_animation: r[1].clone(),
+                mount: r[2].clone(),
+                rank_depth: number(&r[3]) as u32,
+                spacing: spacings.get(&r[4]).copied().unwrap_or_default(),
+                officers: r[5].clone(),
+                missile: weapons.get(&r[6]).and_then(|p| projectiles.get(p)).cloned(),
+                ..LandUnit::default()
+            });
+        }
+
         // `naval_units` (key, ship, category, primary and secondary weapon) and `ship_dbs` (key, model).
         let naval: HashMap<String, Vec<String>> = rows_with(
             vfs,

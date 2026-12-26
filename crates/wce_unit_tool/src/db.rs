@@ -1,10 +1,11 @@
-//! The DB rows that decide a unit's looks, as the project changes them: `unit_variants` (a unit's definition per faction, its height),
-//! `variants` (the definitions' names) and `unit_variants_colours` (a unit's own colours). The project's rows are table files of their own,
-//! `<projects>/loose/db/<table>_tables/!wce_unit_tool`, encoded by rpfm: the loose folder is mounted before the packs, so the editor reads
-//! them as the game's, and they go into a mod pack as they are.
+//! The DB rows that decide a unit's looks and animations, as the project changes them: `unit_variants` (a unit's definition per faction,
+//! its height), `variants` (the definitions' names), `unit_variants_colours` (a unit's own colours) and `land_units` (its animation
+//! table). The project's rows are table files of their own, `<projects>/loose/db/<table>_tables/!wce_unit_tool`, encoded by rpfm: the
+//! loose folder is mounted before the packs, so the editor reads them as the game's, and they go into a mod pack as they are.
 //!
-//! **ASSUMPTION** (modders' practice, not traced here): the game reads a table's files in the order of their names and keeps a key's
-//! first row, so a file whose name starts with `!` takes the place of the game's rows. The editor's catalog reads them that way too.
+//! The game reads a table's files in the order of their names and keeps a key's first row, so a file whose name starts with `!` takes the
+//! place of the game's rows (seen in a battle for `land_units`: the men had the ammunition of the project's row; **ASSUMPTION** for the
+//! other tables). The editor's catalog reads them that way too.
 
 use std::collections::BTreeMap;
 use std::io::Cursor;
@@ -22,6 +23,10 @@ pub const TABLE_FILE: &str = "!wce_unit_tool";
 
 /// The tables.
 pub const TABLES: [&str; 3] = ["unit_variants", "variants", "unit_variants_colours"];
+
+/// The table that says which animations a unit's men have (`man_animation`). The names of the animation tables have a table of their own in
+/// the schema, `battle_animations_table`, which no pack of the game has.
+pub const ANIMATION_TABLES: [&str; 1] = ["land_units"];
 
 /// A row, its columns as text.
 pub type Row = BTreeMap<String, String>;
@@ -114,7 +119,7 @@ impl Table {
     }
 }
 
-/// The three tables.
+/// [`TABLES`], or [`ANIMATION_TABLES`].
 pub struct LooksTables {
     pub tables: BTreeMap<String, Table>,
 }
@@ -138,9 +143,9 @@ impl LooksTables {
     /// # Errors
     ///
     /// A table doesn't decode, or the game has none to take the definition from.
-    pub fn load(vfs: &Vfs, schema: &Schema, loose: &Path) -> Result<Self, String> {
+    pub fn load(vfs: &Vfs, schema: &Schema, loose: &Path, names: &[&str]) -> Result<Self, String> {
         let mut tables = BTreeMap::new();
-        for table in TABLES {
+        for &table in names {
             let mut game = vec![];
             let mut template = None;
             for path in vfs.list(&format!("db/{table}_tables/"), "") {
@@ -176,7 +181,7 @@ impl LooksTables {
     }
 
     pub fn table_mut(&mut self, name: &str) -> &mut Table {
-        self.tables.get_mut(name).expect("one of TABLES")
+        self.tables.get_mut(name).expect("one that was loaded")
     }
 
     /// Writes the project's files (a table without rows: its file goes). Returns the paths written or removed, in the packs' terms.

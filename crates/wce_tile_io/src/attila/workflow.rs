@@ -286,19 +286,91 @@ pub fn merge_entries(base: &TileDatabase, settings: &str, entries: &[&str]) -> R
         }
     }
 
-    for tile in built.tiles() {
-        let tiles = out.tiles_mut();
-        match tiles.iter().position(|t| t.location().eq_ignore_ascii_case(tile.location())) {
-            Some(i) => tiles[i] = tile.clone(),
-            None => {
-                let size = tile.width() * tile.height();
-                let at = tiles.iter().position(|t| (t.width() * t.height(), tile.location()) < (size, t.location())).unwrap_or(tiles.len());
-                tiles.insert(at, tile.clone());
-            }
+    built.tiles().iter().for_each(|tile| put_tile(&mut out, tile));
+
+    Ok(out)
+}
+
+/// The folder of a pack where the game finds entries to add to the tile database of a kind (`battle`), one XML file each.
+pub fn pack_entries_folder(kind: &str) -> String {
+    format!("terrain/tiles/{kind}/_ak_bf_tile_database/tiles")
+}
+
+/// Whether a tile database in a pack has entries of its own: tiles that `base` (the game's) lacks or has otherwise, but `location`'s.
+pub fn has_other_entries(base: &TileDatabase, pack: &TileDatabase, location: &str) -> bool {
+    pack.tiles().iter().any(|t| !same_location(t.location(), location) && !base.tiles().contains(t))
+}
+
+fn same_location(a: &str, b: &str) -> bool {
+    wce_vfs::normalize(a).trim_matches('/') == wce_vfs::normalize(b).trim_matches('/')
+}
+
+/// The tile database among `files` (an export's, to go into `pack`) gets the entries of the tiles the pack has already: a pack's database
+/// takes the place of the game's whole, so the tiles exported into it before would be lost with their entries. Those of the pack's
+/// database that the game's lacks, and those it has as XML ([`pack_entries_folder`]); not `folder`'s, the tile exported.
+///
+/// # Errors
+///
+/// The pack or an entry in it does not read.
+pub fn keep_pack_entries(game: &Game, pack: &Path, folder: &str, files: &mut [(String, Vec<u8>)]) -> Result<(), String> {
+    let kind = kind_of(folder);
+    let name = format!("terrain/tiles/{kind}/tile_database.bin");
+    let Some((_, bytes)) = files.iter_mut().find(|(p, _)| *p == name) else { return Ok(()) };
+    let Some(base) = game.data.database(&kind) else { return Ok(()) };
+    let entries = format!("{}/", pack_entries_folder(&kind));
+    let before = wce_vfs::mod_pack::read_files(&game.profile, pack, &|p| p == name || p.starts_with(&entries) && p.ends_with(".xml"))?;
+    if before.is_empty() {
+        return Ok(());
+    }
+
+    let (location, _) = super::decompile::split_location(folder);
+    let mut out = read_database(bytes)?;
+    let mut kept = base.clone();
+    let xml: Vec<String> = before
+        .iter()
+        .filter(|(p, _)| *p != name)
+        .map(|(_, b)| String::from_utf8_lossy(b).trim_start_matches('\u{feff}').to_owned())
+        .collect();
+    if !xml.is_empty() {
+        let settings = game.kit_settings(&kind)?;
+        kept = merge_entries(&kept, &String::from_utf8_lossy(&settings), &xml.iter().map(String::as_str).collect::<Vec<_>>())?;
+    }
+
+    // The database's own come last: they have what the compile put in them.
+    let mut found: Vec<TileDatabase> = vec![kept];
+    if let Some((_, b)) = before.iter().find(|(p, _)| *p == name) {
+        found.push(read_database(b)?);
+    }
+
+    found.iter().for_each(|db| keep_entries(&mut out, base, db, &location));
+    bytes.clear();
+    out.encode(bytes, &None).map_err(|e| e.to_string())
+}
+
+/// Puts the entries that `db` has and `base` lacks, or has otherwise, into `out`, with `db`'s tile sets; not `location`'s.
+fn keep_entries(out: &mut TileDatabase, base: &TileDatabase, db: &TileDatabase, location: &str) {
+    for set in db.tile_sets() {
+        if !out.tile_sets().iter().any(|s| s.name().eq_ignore_ascii_case(set.name())) {
+            out.tile_sets_mut().push(set.clone());
         }
     }
 
-    Ok(out)
+    for tile in db.tiles().iter().filter(|t| !same_location(t.location(), location) && !base.tiles().contains(t)) {
+        put_tile(out, tile);
+    }
+}
+
+/// Puts a tile in place of the one of its location, or where BOB's order has it (larger tiles first, then by location).
+fn put_tile(db: &mut TileDatabase, tile: &rpfm_lib::files::tile_database::tile::Tile) {
+    let tiles = db.tiles_mut();
+    if let Some(i) = tiles.iter().position(|t| t.location().eq_ignore_ascii_case(tile.location())) {
+        tiles[i] = tile.clone();
+        return;
+    }
+
+    let size = tile.width() * tile.height();
+    let at = tiles.iter().position(|t| (t.width() * t.height(), tile.location()) < (size, t.location())).unwrap_or(tiles.len());
+    tiles.insert(at, tile.clone());
 }
 
 /// Compiles a project (a variation folder under a `raw_data` tree with its entry, the workspace's or a kit's) into an exported tile under
@@ -837,6 +909,34 @@ mod tests {
         let fresh = entry(("-20.000000", "26.000000"), ("-20.000000", "26.798322"), " x='1'");
         let merged = merge_entry(old.as_bytes(), fresh.as_bytes(), "2x2_AB").expect("merged");
         assert_eq!(String::from_utf8(merged).unwrap(), entry(("-20.000000", "25.958466"), ("-20.000000", "26.798322"), " x='1'"));
+    }
+
+    #[test]
+    fn a_pack_keeps_the_entries_of_its_other_tiles() {
+        let database = |tiles: &[(&str, u32)]| {
+            let mut db = TileDatabase::default();
+            for (location, size) in tiles {
+                let mut tile = rpfm_lib::files::tile_database::tile::Tile::default();
+                tile.set_location(format!("terrain/tiles/battle/{location}/"));
+                tile.set_width(*size);
+                tile.set_height(*size);
+                db.tiles_mut().push(tile);
+            }
+
+            db
+        };
+        let game = database(&[("game/big", 8), ("game/small", 2)]);
+
+        // The pack has another tile, an older state of the one exported now, and one of the game's changed.
+        let pack = database(&[("game/big", 8), ("mine/first", 4), ("mine/now", 4), ("game/small", 3)]);
+        let mut out = database(&[("game/big", 8), ("mine/now", 6), ("game/small", 2)]);
+        keep_entries(&mut out, &game, &pack, "terrain/tiles/battle/mine/now");
+        let found: Vec<(&str, u32)> = out.tiles().iter().map(|t| (t.location().as_str(), *t.width())).collect();
+        let at = |l: &str| found.iter().find(|(p, _)| p.contains(l)).map(|(_, w)| *w);
+        assert_eq!(found.len(), 4, "{found:?}");
+        assert_eq!((at("mine/first"), at("mine/now"), at("game/small"), at("game/big")), (Some(4), Some(6), Some(3), Some(8)));
+        assert!(has_other_entries(&game, &pack, "terrain/tiles/battle/mine/now"));
+        assert!(!has_other_entries(&game, &database(&[("game/big", 8), ("mine/now", 4)]), "terrain/tiles/battle/mine/now"));
     }
 
     #[test]

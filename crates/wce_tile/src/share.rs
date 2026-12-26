@@ -131,6 +131,33 @@ pub trait AssetFiles {
     fn list(&self, prefix: &str, extension: &str) -> Vec<String>;
 }
 
+/// The files a tile's or a prefab's references ([`asset_references`]) stand for in `files`. One that is not there is the path it would have.
+#[must_use]
+pub fn asset_files(refs: &BTreeSet<(AssetKind, String)>, files: &dyn AssetFiles) -> Vec<String> {
+    let mut out = vec![];
+    for (kind, key) in refs {
+        let key = key.replace('\\', "/").to_lowercase();
+        match kind {
+            AssetKind::Building => {
+                let found = files.list(&format!("rigidmodels/buildings/{key}/"), "");
+                let none = found.is_empty().then(|| format!("rigidmodels/buildings/{key}/{key}_tech.cs2.parsed"));
+                out.extend(found.into_iter().chain(none));
+            }
+
+            AssetKind::Model | AssetKind::Decal => out.push(key),
+            AssetKind::Tree => {
+                let Some((species, variant)) = key.split_once('.') else { continue };
+                let path = |dir: &str| format!("battleterrain/vegetation/{dir}/{species}/{variant}.rigid_model_v2");
+                out.push(if files.exists(&path("shrubs")) { path("shrubs") } else { path("trees") });
+            }
+
+            AssetKind::Vfx => out.push(format!("vfx/{key}.xml")),
+        }
+    }
+
+    out
+}
+
 /// The assets of `refs` that `files` (the game's packs and loose folders) lacks, found as the editor draws them: a building by the models
 /// in its folder, a tree by `battleterrain/vegetation/shrubs` then `trees`, a prop or a decal by its model's path, an effect by its file.
 #[must_use]
@@ -597,8 +624,28 @@ fn open_zip(path: &Path) -> Result<zip::ZipArchive<std::io::BufReader<File>>, St
     zip::ZipArchive::new(std::io::BufReader::new(file)).map_err(|e| format!("{} is not a zip: {e}", path.display()))
 }
 
+/// The texts of the files in a shared zip whose names end in `ending`.
+///
+/// # Errors
+///
+/// It is no zip, or does not read.
+pub fn texts_in_zip(zip_path: &Path, ending: &str) -> Result<Vec<String>, String> {
+    let mut zip = open_zip(zip_path)?;
+    let mut out = vec![];
+    for i in 0..zip.len() {
+        let mut entry = zip.by_index(i).map_err(|e| e.to_string())?;
+        if entry.name().is_ok_and(|n| n.ends_with(ending)) {
+            let mut bytes = vec![];
+            entry.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+            out.push(String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+
+    Ok(out)
+}
+
 /// Whether a file of a share (relative to `raw_data`) is a scene that places assets: a tile (`.wce`, `.ted`) or a prefab (`art/prefabs`).
-fn is_scene(rel: &str) -> bool {
+pub fn is_scene(rel: &str) -> bool {
     let lower = rel.to_ascii_lowercase();
     lower.ends_with(".wce") || lower.ends_with(".ted") || (lower.starts_with("art/prefabs/") && lower.ends_with(".xml"))
 }

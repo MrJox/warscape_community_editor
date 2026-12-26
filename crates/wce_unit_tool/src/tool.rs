@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
 use wce_editor::pickers::{pick_button, search_combo};
-use wce_editor::theme;
-use wce_editor::tool::Tool;
+use wce_editor::tool::{DropPlace, ImportedAsset, ProjectUses, Tool, UseAt};
+use wce_editor::{icons, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
 use wce_editor_core::inspector::Inspector;
@@ -36,6 +36,8 @@ use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, S
 use wce_vfs::files::Files;
 use wce_vfs::normalize;
 
+#[path = "clips.rs"]
+mod clips;
 #[path = "lods.rs"]
 mod lods;
 #[path = "ship.rs"]
@@ -44,10 +46,14 @@ mod ship;
 mod structure;
 #[path = "thumbs.rs"]
 mod thumbs;
+#[path = "timeline.rs"]
+mod timeline;
+#[path = "wear.rs"]
+mod wear;
 #[path = "weather.rs"]
 mod weather;
 
-use crate::db::{LooksTables, Row, project_path};
+use crate::db::{LooksTables, Row, TABLES, project_path};
 use crate::document::{Source, Structural, VmdDocument};
 use crate::problems::{Problem, check, weapon_points};
 use crate::slot_kinds::{Field, SlotKinds};
@@ -274,6 +280,9 @@ pub struct UnitTool {
     /// The wardrobe shows parts of this kind only (`None`: all).
     wardrobe_kind: Option<Kind>,
 
+    /// The Animation events panel.
+    timeline: timeline::Timeline,
+
     // The filters of the lists and pickers.
     file_filter: String,
     unit_filter: String,
@@ -283,6 +292,7 @@ pub struct UnitTool {
 impl Default for UnitTool {
     fn default() -> Self {
         Self {
+            timeline: timeline::Timeline::default(),
             settings: UnitSettings::default(),
             catalog: None,
             catalog_rx: None,
@@ -818,6 +828,18 @@ impl UnitTool {
         let Some(vfs) = e.vfs().cloned() else { return };
         let Some(d) = document(e) else { return };
         let (tree, version, path) = (d.tree(), d.version(), d.source().vfs_path.clone());
+
+        // An undone edit may have taken what was shown or selected.
+        if self.worn != Some(version) {
+            let there = |at: &NodePath, pin: &SlotPin| match (tree.node(at), pin) {
+                (Some(Node::Slot(s)), SlotPin::Alternative(k)) => *k < s.alternatives.len(),
+                (Some(Node::Slot(_)), SlotPin::Off) => true,
+                _ => false,
+            };
+            self.pins.slots.retain(|at, pin| there(at, pin));
+            self.selected = self.selected.take().filter(|s| tree.node(s).is_some());
+        }
+
         let pins = self.effective_pins();
         let key = hash_of(&(
             version,
@@ -1030,6 +1052,11 @@ impl UnitTool {
     /// The node of the part under a pixel of the viewport, the nearest one.
     fn pick_part(&mut self, e: &Editor, x: i32, y: i32) -> Option<(NodePath, String)> {
         let (origin, dir) = e.viewport.ray(x, y)?;
+        self.pick_ray(e, origin, dir)
+    }
+
+    /// The node of the nearest part that a ray meets, and its model.
+    fn pick_ray(&mut self, e: &Editor, origin: Float3, dir: Float3) -> Option<(NodePath, String)> {
         let mut best: Option<(f32, NodePath, String)> = None;
         let posed = std::mem::take(&mut self.posed);
         for p in &posed {
@@ -1514,9 +1541,24 @@ impl UnitTool {
 
         gui::separator_text("Animation");
         let slots: Vec<String> = self.models.first().map(|m| m.slots().into_iter().map(str::to_owned).collect()).unwrap_or_default();
-        let shown = if self.slot.is_empty() { "STAND".to_owned() } else { self.slot.clone() };
+        let shown = match self.slot.strip_prefix(clips::FILE) {
+            Some(file) => file_name(file).to_owned(),
+            None if self.slot.is_empty() => "STAND".to_owned(),
+            None => self.slot.clone(),
+        };
         if let Some(s) = self.combo("Plays", "The animation slot the soldiers loop, from their animation table.", &shown, &slots) {
             self.slot = s;
+        }
+
+        if self.has_own_clips() {
+            if gui::button(&format!("{}  Put back the game's", icons::UNDO_2)) {
+                let said = self.drop_own_clips(e);
+                e.status(said.as_ref().unwrap_or_else(|why| why), said.is_err());
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The unit has animations of its own in the project. This gives it the game's again; imported clips stay.");
+            }
         }
 
         gui::checkbox("Play", &mut self.playing);
@@ -1826,7 +1868,7 @@ impl UnitTool {
         let (Some(vfs), Some(schema)) = (e.vfs().cloned(), self.schema.clone()) else {
             return Err("the unit tables aren't read yet".to_owned());
         };
-        self.looks = Some(LooksTables::load(&vfs, &schema, &e.loose_dir())?);
+        self.looks = Some(LooksTables::load(&vfs, &schema, &e.loose_dir(), &TABLES)?);
         Ok(())
     }
 
@@ -1884,7 +1926,9 @@ impl UnitTool {
 
     fn draw_problems(&mut self) -> Vec<Action> {
         let mut actions = vec![];
-        if !gui::begin("Problems", None, 0) {
+        let open = gui::begin("Problems", None, 0);
+        self.timeline.dock = gui::window_dock_id();
+        if !open {
             gui::end();
             return actions;
         }
@@ -2578,13 +2622,14 @@ impl Tool for UnitTool {
         let (left_bottom, left_top) = gui::dock_builder_split(left, gui::DIR_DOWN, 0.45);
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.3);
         let (right_bottom, right_top) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.4);
-        let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
+        let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.28);
         gui::dock_builder_dock_window("Viewport", center);
         gui::dock_builder_dock_window("Structure", left_top);
         gui::dock_builder_dock_window("Unit files", left_bottom);
         gui::dock_builder_dock_window("Units", left_bottom);
         gui::dock_builder_dock_window("Inspector", right_top);
         gui::dock_builder_dock_window("Preview", right_bottom);
+        gui::dock_builder_dock_window(timeline::TITLE, bottom);
         gui::dock_builder_dock_window("Problems", bottom);
         gui::dock_builder_dock_window("Assets", bottom);
         gui::dock_builder_dock_window("Log", bottom);
@@ -2643,6 +2688,7 @@ impl Tool for UnitTool {
 
     fn deactivated(&mut self, e: &mut Editor) {
         self.show_others(e);
+        self.hush(e);
         // The outlines' selection is the tool's own (its masks, a ship's parts): the next tool starts without it; it comes back with the
         // tool.
         if self.doc != 0 && e.selection.items().iter().any(|r| r.doc == self.doc) {
@@ -2651,6 +2697,47 @@ impl Tool for UnitTool {
 
         self.mask_for = None;
         self.ship_selection_lost();
+    }
+
+    fn game_files_changed(&mut self, e: &mut Editor, paths: &[String]) {
+        self.forget_files(e, paths);
+    }
+
+    fn import_use(&self, e: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
+        let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
+        match asset {
+            _ if !open => None,
+            ImportedAsset { model: Some(_), .. } => Some("Wear"),
+            ImportedAsset { clip: Some(_), .. } => Some("Use for..."),
+            _ => None,
+        }
+    }
+
+    fn import_places(&mut self, e: &mut Editor, asset: &ImportedAsset) -> Vec<(String, String)> {
+        match &asset.clip {
+            Some(clip) => self.clip_places(clip),
+            None => self.wear_places(e, asset),
+        }
+    }
+
+    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        match &asset.clip {
+            Some(clip) => self.use_clip(e, clip, at),
+            None => self.wear(e, asset, at),
+        }
+    }
+
+    fn drop_hint(&self, e: &Editor) -> Option<&'static str> {
+        let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
+        open.then_some("A part or weapon joins the models of the slot under the cursor; an animation is played")
+    }
+
+    fn drop_place(&mut self, e: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
+        self.wear_place(e, ray)
+    }
+
+    fn project_uses(&mut self, e: &mut Editor) -> Option<ProjectUses> {
+        Self::uses_of_document(e)
     }
 
     fn game_changed(&mut self, e: &mut Editor) {
@@ -2708,6 +2795,7 @@ impl Tool for UnitTool {
             self.update_ship(e);
         } else {
             self.dress(e);
+            self.update_timeline(e);
             self.pose(e);
         }
 
@@ -2722,6 +2810,7 @@ impl Tool for UnitTool {
         actions.extend(self.draw_units(e));
         actions.extend(self.draw_preview(e));
         actions.extend(self.draw_problems());
+        self.draw_timeline(e);
         self.apply(e, actions);
     }
 
@@ -2781,7 +2870,7 @@ impl Tool for UnitTool {
                     "wce_units.pack",
                     &[("Mod pack".to_owned(), "*.pack".to_owned()), ("All files".to_owned(), "*.*".to_owned())],
                     |e, path| match export_pack(e, &path) {
-                        Ok(n) => e.status(&format!("wrote {n} files into {}", path.display()), false),
+                        Ok((n, more)) => e.status(&format!("wrote {n} files into {}{more}", path.display()), false),
                         Err(error) => e.status(&error, true),
                     },
                 );
@@ -2790,8 +2879,8 @@ impl Tool for UnitTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Into a mod pack (a new one, or added to one): the project's definitions (its loose variantmeshes folder) and the \
-                 DB rows of the Unit tool.",
+                "Into a mod pack (a new one, or added to one): the project's definitions (its loose variantmeshes folder), the \
+                 DB rows of the Unit tool, and what these use of the project's own files.",
             );
         }
 
@@ -2821,15 +2910,21 @@ impl Tool for UnitTool {
     }
 }
 
-/// File > Export > To mod pack: the project's files of the tool into the pack (made, or added to). Returns how many.
-fn export_pack(e: &Editor, path: &std::path::Path) -> Result<usize, String> {
+/// File > Export > To mod pack: the project's files of the tool into the pack (made, or added to), with those of the project's that they
+/// use. Returns how many the tool's are, and what there is to say of the others.
+fn export_pack(e: &Editor, path: &std::path::Path) -> Result<(usize, String), String> {
     let files = project_files(&e.loose_dir());
     if files.is_empty() {
         return Err("the project has no definitions or DB rows of the Unit tool to export".to_owned());
     }
 
     wce_vfs::mod_pack::write_files(e.game(), path, &[], &files).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(files.len())
+    let count = files.len();
+    let said = match e.pack_along() {
+        Some(along) => along.add(path, files, vec![])?,
+        None => vec![],
+    };
+    Ok((count, said.iter().map(|line| format!("; {line}")).collect()))
 }
 
 /// What File > Export > To mod pack takes from the project's loose folder: its definitions (`variantmeshes/**.variantmeshdefinition`)
@@ -2851,7 +2946,7 @@ fn project_files(loose: &std::path::Path) -> Vec<(String, Vec<u8>)> {
         }
     }
 
-    for table in crate::db::TABLES {
+    for table in TABLES.into_iter().chain(crate::db::ANIMATION_TABLES) {
         let path = project_path(table);
         if let Ok(bytes) = std::fs::read(loose.join(&path)) {
             out.push((path, bytes));
@@ -3094,6 +3189,34 @@ fn register(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add(
+        "unit_clip",
+        "unit_clip <clip> [slot] | revert",
+        "the unit plays a clip (its path in the game), for one of its actions if given; revert: the game's animations again",
+        |e, a| {
+            let (first, slot) = (a.first().cloned().unwrap_or_default(), a.get(1).cloned());
+            with_unit(e, |t, e| {
+                let said = match (first.as_str(), slot) {
+                    ("", _) => Err("usage: unit_clip <clip> [slot] | revert".to_owned()),
+                    ("revert", _) => t.drop_own_clips(e),
+                    (clip, Some(slot)) => t.give_clip(e, clip, &slot),
+                    (clip, None) => t.use_clip(e, clip, &UseAt::Click),
+                };
+                said.map_or_else(fail, ok)
+            })
+        },
+    );
+
+    c.add(
+        "unit_event",
+        "unit_event list | add <kind> <time> | move <n> <start> [end] | set <n> <field> <value> | remove <n> | steps | like <action> | sounds",
+        "the events of the clip the first soldier plays: what is there, a change, footsteps where the feet land, those of an action; what is heard",
+        |e, a| {
+            let args = a.to_vec();
+            with_unit(e, |t, e| t.event_command(e, &args).map_or_else(fail, ok))
+        },
+    );
+
+    c.add(
         "unit_click_part",
         "unit_click_part <path> [right]",
         "click with the scripted mouse where the first soldier shows a node's parts (the middle of their triangles that face the camera)",
@@ -3240,7 +3363,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
     c.add("unit_export", "unit_export <pack>", "File > Export > To mod pack, into this pack", |e, a| {
         let Some(path) = a.first() else { return fail("usage: unit_export <pack>") };
         match export_pack(e, std::path::Path::new(path)) {
-            Ok(n) => ok(format!("{n} files")),
+            Ok((n, more)) => ok(format!("{n} files{more}")),
             Err(error) => fail(error),
         }
     });

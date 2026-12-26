@@ -74,7 +74,12 @@ jobs:
 
       # AGENTS.md: every change is formatted (cargo fmt --all) before it is committed.
       - name: Formatting
-        run: cargo fmt --all -- --check
+        # A crate at a time: --all names every target on one command line, which is longer than Windows allows.
+        shell: bash
+        run: |
+          bad=0
+          for crate in crates/*/; do cargo fmt -p "$(basename "$crate")" -- --check || bad=1; done
+          exit $bad
 
       - uses: Swatinem/rust-cache@v2
 

@@ -18,7 +18,8 @@
 //! - A clip's entries: `RHAND_POSE`, `LHAND_POSE`, `FACE_POSE` (pose number, weight), `WEAPON_RHAND`, `WEAPON_LHAND`, `WEAPON_HIP`, `WEAPON_ON`
 //!   (a number, and from version 3 two floats), `SPLICE` (another clip, its reference clip, the torso, left arm, right arm and legs
 //!   weights, blend in / out, `is_additive`, `is_weapon_pose`, `stretch`: Linux `META_DATA_SPLICE`), `PROP`, `ANIMATED_PROP`
-//!   (a model, a clip, position, rotation, bone, up to two numbers) and the sounds and positions the game logic reads.
+//!   (a model, a clip, position, rotation, bone, how it is attached, the weapon it takes the place of) and the sounds and positions the
+//!   game logic reads. [`crate::anim_events`] says what each kind does and what its fields are.
 
 use crate::bytes::{ByteReader, format_reader};
 
@@ -94,14 +95,14 @@ pub struct Meta {
 }
 
 /// An entry's fields by kind and version (0 for the form without one): `u` a u32, `f` an f32, `s` a string. `None`: not a known kind.
-fn grammar(kind: &str, version: u32) -> Option<String> {
+pub(crate) fn grammar(kind: &str, version: u32) -> Option<String> {
     Some(match kind {
         "RHAND_POSE" | "LHAND_POSE" | "FACE_POSE" => "uf".to_owned(),
         "WEAPON_RHAND" | "WEAPON_LHAND" | "WEAPON_HIP" | "WEAPON_ON" | "DOCK_EQPT_BACK" | "DOCK_EQPT_LHAND" => {
             if version >= 3 { "uff" } else { "u" }.to_owned()
         }
         "SOUND_TRIGGER" | "SOUND_IMPACT" => "uu".to_owned(),
-        "SOUND_ATTACK_TYPE" | "SOUND_DEFEND_TYPE" => if version >= 3 { "uuu" } else { "u" }.to_owned(),
+        "SOUND_ATTACK_TYPE" | "SOUND_DEFEND_TYPE" => if version >= 3 { "uff" } else { "u" }.to_owned(),
         "IMPACT_POS" | "FIRE_POS" | "TARGET_POS" => "fff".to_owned(),
         "PULL_ROPE" => String::new(),
         "DISTANCE" => "f".to_owned(),

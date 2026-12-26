@@ -1,12 +1,12 @@
 //! Gate of the game lists on a game's data (docs/plans/launch_in_game_rework.md, phase 2): the units and factions are named, the
 //! launch preset's factions have a general, the assault equipment and wall artillery of the in-game gates are listed, and a settlement
-//! tile's walls are its upgrade groups and escalations.
+//! tile's walls are its upgrade groups and escalations. The import dialog's lists for a building have what the game's buildings use.
 //!
 //!   game_lists_check <game folder> [mod pack...]   (Attila; WCE_GAME picks another profile)
 
 use std::path::PathBuf;
 
-use wce_game_lists::{GameLists, tile_upgrades};
+use wce_game_lists::{BuildingLists, GameLists, tile_upgrades};
 
 use wce_vfs::{Config, GameProfile, Vfs};
 
@@ -53,6 +53,9 @@ fn main() {
     }
 
     if profile.key == GameProfile::ATTILA.key {
+        let b = BuildingLists::load(&vfs);
+        check(b.sounds.iter().any(|s| s == "wood") && b.sounds.len() > 1, format!("a building's sounds: {:?}", b.sounds));
+        check(!b.guns.is_empty(), format!("a building's guns: {:?}", b.guns));
         for key in ["battering_ram_heavy", "siege_tower_8m_medium", "siege_ladder_8m"] {
             let e = g.equipment.iter().find(|e| e.key == key);
             check(e.is_some(), format!("equipment {key} (gate G5e): {e:?}"));

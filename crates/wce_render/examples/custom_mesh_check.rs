@@ -119,7 +119,7 @@ fn main() {
             println!(
                 "lod {l} ({}): model {} vertices {} indices, kit {} vertices {} triangles; {found} found by position; uv max |du| {du:.4} |dv| {dv:.4}, \
                  |1-v| {dfv:.4}, |1-u| {dfu:.4}; normal max diff {dn:.3}; uk_1 most {uks:?}",
-                m.name,
+                m.object.name,
                 mesh.vertices().len(),
                 mesh.indices().len(),
                 m.positions.len(),

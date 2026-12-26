@@ -44,6 +44,7 @@ pub mod placement_modes;
 pub mod prefab_panel;
 pub mod prefab_tool;
 mod problems_panel;
+mod project_items;
 mod ref_units;
 mod reference_image;
 mod resize_tile;

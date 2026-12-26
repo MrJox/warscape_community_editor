@@ -9,12 +9,13 @@ use std::sync::{Arc, Mutex};
 
 use sdl3_sys::dialog::{
     SDL_DialogFileFilter, SDL_FileDialogType, SDL_PROP_FILE_DIALOG_FILTERS_POINTER, SDL_PROP_FILE_DIALOG_LOCATION_STRING,
-    SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, SDL_PROP_FILE_DIALOG_TITLE_STRING, SDL_PROP_FILE_DIALOG_WINDOW_POINTER,
-    SDL_ShowFileDialogWithProperties,
+    SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, SDL_PROP_FILE_DIALOG_NFILTERS_NUMBER, SDL_PROP_FILE_DIALOG_TITLE_STRING,
+    SDL_PROP_FILE_DIALOG_WINDOW_POINTER, SDL_ShowFileDialogWithProperties,
 };
 use sdl3_sys::error::SDL_GetError;
 use sdl3_sys::properties::{
-    SDL_CreateProperties, SDL_DestroyProperties, SDL_SetNumberProperty, SDL_SetPointerProperty, SDL_SetStringProperty,
+    SDL_CreateProperties, SDL_DestroyProperties, SDL_SetBooleanProperty, SDL_SetNumberProperty, SDL_SetPointerProperty,
+    SDL_SetStringProperty,
 };
 use sdl3_sys::stdinc::SDL_free;
 use sdl3_sys::video::{SDL_GetWindows, SDL_Window};
@@ -28,7 +29,8 @@ use wce_vfs::steam_detect::dialog_start;
 /// What the user did in the dialog.
 #[derive(Debug)]
 enum Outcome {
-    Picked(PathBuf),
+    /// At least one; more only of [`Kind::OpenMany`].
+    Picked(Vec<PathBuf>),
     Cancelled,
     Failed(String),
 }
@@ -36,8 +38,17 @@ enum Outcome {
 /// Where SDL's callback (on any thread) leaves the outcome for the main thread.
 type Slot = Arc<Mutex<Option<Outcome>>>;
 
-/// What runs with the chosen path, on the main thread. Nothing runs when the dialog was cancelled.
-type Done = Box<dyn FnOnce(&mut Editor, PathBuf)>;
+/// What runs with the chosen paths, on the main thread. Nothing runs when the dialog was cancelled.
+type Done = Box<dyn FnOnce(&mut Editor, Vec<PathBuf>)>;
+
+/// `done`, for a dialog that gives one path.
+fn one(done: impl FnOnce(&mut Editor, PathBuf) + 'static) -> Done {
+    Box::new(|e, paths| {
+        if let Some(path) = paths.into_iter().next() {
+            done(e, path);
+        }
+    })
+}
 
 /// The dialog open now.
 pub(crate) struct Pending {
@@ -53,6 +64,7 @@ pub(crate) struct Pending {
 #[derive(Clone, Copy)]
 enum Kind {
     Open,
+    OpenMany,
     Save,
     Folder,
 }
@@ -111,13 +123,19 @@ impl Editor {
 
         let kind = if save { Kind::Save } else { Kind::Open };
         let what = if save { "Choose where to save" } else { "Choose a file" };
-        self.show_file_dialog(kind, None, &location, filters, what, Box::new(done));
+        self.show_file_dialog(kind, None, &location, filters, what, one(done));
+    }
+
+    /// An open file dialog that takes several files, starting in the folder `start` (where the last one was, when it is none).
+    pub fn files_dialog(&mut self, start: &Path, filters: &[(String, String)], done: impl FnOnce(&mut Editor, Vec<PathBuf>) + 'static) {
+        let location = if start.is_dir() { format!("{}{MAIN_SEPARATOR}", start.display()) } else { String::new() };
+        self.show_file_dialog(Kind::OpenMany, None, &location, filters, "Choose files", Box::new(done));
     }
 
     /// A folder picker titled `title`, starting at `start` when it is a folder. `done` runs with the chosen folder in a later frame.
     pub fn pick_folder(&mut self, title: &str, start: &Path, done: impl FnOnce(&mut Editor, PathBuf) + 'static) {
         let location = if start.is_dir() { start.display().to_string() } else { String::new() };
-        self.show_file_dialog(Kind::Folder, Some(title), &location, &[], title, Box::new(done));
+        self.show_file_dialog(Kind::Folder, Some(title), &location, &[], title, one(done));
     }
 
     /// Whether a file dialog is open (the app takes no input then).
@@ -148,7 +166,7 @@ impl Editor {
         let location = CString::new(location).unwrap_or_default();
         let title = title.and_then(|t| CString::new(t).ok());
         let ty = match kind {
-            Kind::Open => SDL_FileDialogType::OPENFILE,
+            Kind::Open | Kind::OpenMany => SDL_FileDialogType::OPENFILE,
             Kind::Save => SDL_FileDialogType::SAVEFILE,
             Kind::Folder => SDL_FileDialogType::OPENFOLDER,
         };
@@ -169,6 +187,10 @@ impl Editor {
             SDL_SetPointerProperty(props, SDL_PROP_FILE_DIALOG_WINDOW_POINTER, main_window().cast());
             if !location.is_empty() {
                 SDL_SetStringProperty(props, SDL_PROP_FILE_DIALOG_LOCATION_STRING, location.as_ptr());
+            }
+
+            if matches!(kind, Kind::OpenMany) {
+                SDL_SetBooleanProperty(props, SDL_PROP_FILE_DIALOG_MANY_BOOLEAN, true);
             }
 
             if let Some(t) = &title {
@@ -195,7 +217,7 @@ impl Editor {
         let Some(outcome) = self.file_dialog.as_ref().and_then(|p| p.slot.lock().ok()?.take()) else { return };
         let pending = self.file_dialog.take().expect("answered above");
         match outcome {
-            Outcome::Picked(path) => (pending.done)(self, path),
+            Outcome::Picked(paths) => (pending.done)(self, paths),
             Outcome::Cancelled => {}
             Outcome::Failed(why) => {
                 let msg = format!("The file dialog could not open: {why}");
@@ -262,7 +284,8 @@ unsafe extern "C" fn answered(userdata: *mut c_void, filelist: *const *const c_c
         } else if (*filelist).is_null() {
             Outcome::Cancelled
         } else {
-            Outcome::Picked(PathBuf::from(CStr::from_ptr(*filelist).to_string_lossy().into_owned()))
+            let paths = (0..).map(|i| *filelist.add(i)).take_while(|p| !p.is_null());
+            Outcome::Picked(paths.map(|p| PathBuf::from(CStr::from_ptr(p).to_string_lossy().into_owned())).collect())
         };
 
         (slot, outcome)

@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wce_editor::editor::Editor;
-use wce_editor::tool::{Tool, ViewportEvent};
+use wce_editor::tool::{ImportedAsset, Tool, UseAt, ViewportEvent};
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
@@ -1410,6 +1410,22 @@ impl Tool for PrefabTool {
 
         self.tile.update(e);
         self.update_outline(e);
+    }
+
+    fn game_files_changed(&mut self, e: &mut Editor, paths: &[String]) {
+        self.tile.game_files_changed(e, paths);
+    }
+
+    fn import_use(&self, e: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
+        self.tile.import_use(e, asset)
+    }
+
+    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        self.tile.use_import(e, asset, at)
+    }
+
+    fn drop_hint(&self, e: &Editor) -> Option<&'static str> {
+        self.tile.drop_hint(e)
     }
 
     fn game_changed(&mut self, e: &mut Editor) {
