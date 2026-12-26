@@ -100,6 +100,16 @@ fn attribute_edits_and_revert() {
 }
 
 #[test]
+fn baked_edits_are_not_saved_ones() {
+    let mut doc = XmlDoc::parse(b"<a x='1'/>".to_vec()).expect("parses");
+    assert!(!doc.baked_copy().expect("baked").modified(), "nothing was edited");
+    doc.set(0, "x", "2");
+    let baked = doc.baked_copy().expect("baked");
+    assert!(!baked.has_pending_edits() && baked.modified());
+    assert_eq!(baked.original_text(), b"<a x='2'/>");
+}
+
+#[test]
 fn structural_edits() {
     let d = doc(SAMPLE);
     let removed = d.removed_element(1).unwrap();

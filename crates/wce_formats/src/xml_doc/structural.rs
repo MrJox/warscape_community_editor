@@ -379,4 +379,65 @@ impl XmlDoc {
 
         Some((p, end))
     }
+
+    /// The document with its attribute edits baked into the text: then [`Self::original_text`] is what [`Self::save`] writes, and the
+    /// offsets of [`Self::elements`] index it. The base of [`Self::with_spans_replaced`]. The edits count as a structural one: they are
+    /// not saved yet.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the text can't be read again.
+    pub fn baked_copy(&self) -> Result<Self> {
+        let mut doc = self.baked()?;
+        doc.structural += u32::from(self.has_pending_edits());
+        Ok(doc)
+    }
+
+    /// The span an element takes: its whole lines (indentation and line break included) when it has them to itself, else its own
+    /// text. The flag says which.
+    pub fn element_lines(&self, e: usize) -> (usize, usize, bool) {
+        let el = &self.elems[e];
+        let k = block_of(&self.text, el);
+        if k.aligned { (k.ls, k.le, true) } else { (el.start_off, el.end_off, false) }
+    }
+
+    /// The text's line break: CRLF if it has any.
+    pub fn eol(&self) -> &'static [u8] {
+        eol_of(&self.text)
+    }
+
+    /// The indentation of the line holding the offset.
+    pub fn indent_at(&self, off: usize) -> Vec<u8> {
+        line_indent(&self.text, off)
+    }
+
+    /// The document with spans of [`Self::original_text`] replaced, as one structural edit: `(start, end, new text)`, in any order, not
+    /// overlapping (two insertions at one offset keep their order). The text outside the spans stays byte-identical.
+    ///
+    /// # Errors
+    ///
+    /// Fails if attribute edits are pending (take a [`Self::baked_copy`] first), if spans overlap or fall outside the text, or if the
+    /// result can't be read.
+    pub fn with_spans_replaced(&self, mut spans: Vec<(usize, usize, Vec<u8>)>) -> Result<Self> {
+        if self.has_pending_edits() {
+            return edit_error("attribute edits are pending");
+        }
+
+        // Stable: insertions at one offset keep the caller's order.
+        spans.sort_by_key(|s| s.0);
+        let mut t = Vec::with_capacity(self.text.len() + spans.iter().map(|s| s.2.len()).sum::<usize>());
+        let mut pos = 0;
+        for (start, end, text) in spans {
+            if start < pos || end < start || end > self.text.len() {
+                return edit_error("overlapping or invalid spans");
+            }
+
+            t.extend_from_slice(&self.text[pos..start]);
+            t.extend_from_slice(&text);
+            pos = end;
+        }
+
+        t.extend_from_slice(&self.text[pos..]);
+        self.rebuilt(&t)
+    }
 }
