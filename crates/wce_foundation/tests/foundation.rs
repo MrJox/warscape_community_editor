@@ -417,6 +417,36 @@ fn two_editors_saving_keep_each_others_changes() {
 }
 
 #[test]
+fn an_editor_saving_again_after_a_merge_keeps_the_others_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::in_dir(dir.path());
+    Settings::load(paths.clone()).save().unwrap();
+
+    let mut a = Settings::load(paths.clone());
+    let mut b = Settings::load(paths.clone());
+    b.frame_cap = 77;
+    b.save().unwrap();
+
+    // The first save merges b's change; the next ones find the file as that merge left it.
+    for tool in ["tile", "unit", "weather"] {
+        a.last_tool = tool.to_owned();
+        a.save().unwrap();
+        let both = Settings::load(paths.clone());
+        assert_eq!((both.last_tool.as_str(), both.frame_cap), (tool, 77));
+    }
+
+    // Nor does b, saving again, undo what a wrote; the last to change a setting has it.
+    b.game_mut().dir = Some("/games/attila".into());
+    b.save().unwrap();
+    a.frame_cap = 144;
+    a.save().unwrap();
+    b.save().unwrap();
+    let both = Settings::load(paths);
+    assert_eq!((both.last_tool.as_str(), both.frame_cap), ("weather", 144));
+    assert_eq!(both.game_dir().as_deref(), Some(std::path::Path::new("/games/attila")));
+}
+
+#[test]
 fn export_observes_its_map_and_pack_while_other_projects_and_autosaves_change() {
     use wce_foundation::disk_changes::Changes;
     let root = tempfile::tempdir().unwrap();

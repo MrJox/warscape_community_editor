@@ -456,8 +456,8 @@ pub struct Settings {
 }
 
 /// When this editor last read or wrote the file: its settings then (as TOML: the base of a merge) and the file's content then (another
-/// editor wrote it when it differs now; a file migrated as it was read differs from the settings, not from itself). Shared by clones: the
-/// Settings window's draft is one.
+/// editor wrote it when it differs now; a file migrated as it was read differs from the settings, not from itself), `None` while the file
+/// holds another editor's changes that these settings don't. Shared by clones: the Settings window's draft is one.
 #[derive(Clone, Default)]
 struct SavedBase(std::sync::Arc<std::sync::Mutex<(Option<toml::Table>, Option<toml::Table>)>>);
 
@@ -618,12 +618,18 @@ impl Settings {
         // the rest of that one's stays (each wrote its whole copy before: the last to save undid the other's changes).
         let disk = std::fs::read_to_string(&file).ok().and_then(|t| t.parse::<toml::Table>().ok());
         let (base, seen) = self.base.get();
-        let text = match (base, disk) {
-            (Some(base), Some(disk)) if seen.as_ref() != Some(&disk) => toml::to_string(&merge3(&base, &mine, &disk)),
-            _ => toml::to_string(self),
+        let merged = match (base, disk) {
+            (Some(base), Some(disk)) if seen.as_ref() != Some(&disk) => Some(merge3(&base, &mine, &disk)),
+            _ => None,
+        };
+        let text = match &merged {
+            Some(merged) => toml::to_string(merged),
+            None => toml::to_string(self),
         }
         .map_err(std::io::Error::other)?;
-        let written = text.parse::<toml::Table>().ok();
+
+        // The other editor's changes are in the file, not in these settings: the next save merges again, or it would undo them.
+        let written = if merged.is_some_and(|m| m != mine) { None } else { text.parse::<toml::Table>().ok() };
         crate::files::write_replacing(&file, text)?;
         self.base.set(Some(mine), written);
         Ok(())
