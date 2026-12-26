@@ -415,6 +415,11 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   (`jobs.rs`) and its result laid when polled (`TileTool::update_generate` every frame) if the history's version is the one it was
   started at; one laid while the last laid is still the top of the history (its version) joins its undo entry. A debug build takes
   about 3 s a run on a 4x4.
+- A crash after a few profile changes in the panel (user, 2026-12-26: index out of bounds in `TedScene::type_of` under
+  `Tile::update_view`): the editor publishes its documents before the tool's update, and the panel's result was laid in the tool's
+  update, so the view ran over element indices the lay had moved. The panel now publishes the document right after laying (as the
+  editor does after an edit). Shown with a probe on the harness's rapid profile changes (`crash2.txt`, `generate_panel profile`): an
+  instance 913 of 464 elements before, none in two runs after.
 - Laying it selected the last element made, and a new selection closes the Inspector's detail panel: the generator now sets an empty
   selection hint.
 - Save as variation reuses Save tile as: the next free name of the projects' entry (else the tile's own) and folders, and when the
