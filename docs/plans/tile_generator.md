@@ -5,10 +5,11 @@ master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fi
 relief), 2 (height patches and the features stage), 3 (the slope condition on biome layers and the forests stage) and 4 (the cliffs
 stage and `cliffs.toml`) done: "Phase 1 notes" to "Phase 4 notes". The natural tiles rework reviewed by the user ("they finally look
 good"; the biomes' rock rate left for a later biomes review, "Open questions"). Phase 4 reviewed by the user after the stairs fix
-("looks good now"). Next step: Phase 5 (playability). Scratch: `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and
-TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy
-of `attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the
-earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`: rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` for cliffs).
+("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Next step: Phase 6 (the Generate tile dialog and Save as
+variation). Scratch: `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`,
+`entries.py`; `agri_test/`: the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4
+in its `projects`, the run's settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs;
+`cliffs.txt`, `face.txt`, `mid.txt`: rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` for cliffs).
 
 ## Goal
 
@@ -305,7 +306,8 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 2. **Height patches** (P1), by hand and as the features stage.
 3. **Biome layer conditions** (P2) and the forests stage (hills carrying woods).
 4. **Cliff biome** (P3), `cliffs.toml`, the cliffs stage.
-5. **Playability check** (P7), caps and rerolls in the pipeline.
+5. **Playability check** (P7), caps and rerolls in the pipeline. Dropped for now (user, 2026-12-26: "no need for that phase, at least
+   for now").
 6. **Generate tile dialog** (styled as the biomes window: profile, seed and its reroll, per-stage reroll and main knobs) and **Save as
    variation** (P8). First user review of generated plains, rolling and forest tiles.
 7. **Roads on road sets** (P4).
