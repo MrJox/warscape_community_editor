@@ -8,6 +8,7 @@ use wce_formats::texture_convert::{TextureName, TextureRole};
 
 use crate::building::{self, BuildingSettings};
 use crate::names;
+use crate::part::{self, PartSettings};
 use crate::problem::{Answer, Problem};
 use crate::rules::Rules;
 use crate::settings::{ImportFile, Kind, Original, Project, Purpose, TextureSettings, settings_path};
@@ -40,6 +41,7 @@ pub struct Choices {
     pub max_size: Option<u32>,
 
     pub building: BuildingChoices,
+    pub part: PartChoices,
 
     /// Files somebody else made, or edited since, are written over (and deleted).
     pub overwrite: bool,
@@ -61,6 +63,16 @@ pub struct BuildingChoices {
     pub gun_type: Option<String>,
     pub fire_spacing: Option<f32>,
     pub fps: Option<f32>,
+}
+
+/// What somebody chose for a unit's part, or showed by dropping it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PartChoices {
+    pub skeleton: Option<String>,
+
+    /// It was dropped on a unit: the game's folder of what is worn there, empty when nothing tells. For a file that no folder of a kit
+    /// and no last import places.
+    pub near: Option<String>,
 }
 
 impl BuildingChoices {
@@ -115,6 +127,10 @@ pub struct Asset {
     pub target: String,
     pub texture: Option<TextureSettings>,
     pub building: Option<BuildingSettings>,
+    pub part: Option<PartSettings>,
+
+    /// The skeletons that have all the bones it moves with, the likeliest first.
+    pub fits: Vec<String>,
 
     /// The sources were in the project already.
     pub in_place: bool,
@@ -143,6 +159,10 @@ impl Asset {
     pub fn choose(&mut self, choices: &Choices) {
         if let Some(b) = &mut self.building {
             choices.building.put_in(b);
+        }
+
+        if let (Some(p), Some(skeleton)) = (&mut self.part, &choices.part.skeleton) {
+            p.skeleton.clone_from(skeleton);
         }
 
         if let (Some(t), Some(size)) = (&mut self.texture, choices.max_size) {
@@ -437,6 +457,8 @@ impl Look<'_> {
             target,
             texture: Some(settings),
             building: None,
+            part: None,
+            fits: vec![],
             in_place,
             purpose: self.choices.purpose,
             last,
@@ -451,18 +473,21 @@ impl Look<'_> {
         let mut problems = vec![];
         let mut kind = self.choices.kind;
         let read = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| Cas2File::parse(&b).map_err(|e| e.to_string()));
-        let found = read.as_ref().ok().and_then(|scene| scene::kind(scene, path));
+        let near = self.choices.part.near.as_deref();
+        let mesh = |scene: &Cas2File| near.is_some() && !scene.meshes.is_empty();
+        let found = read.as_ref().ok().and_then(|scene| scene::kind(scene, path).or_else(|| mesh(scene).then_some(Kind::Prop)));
         let folder = match kind.or(found) {
             Some(Kind::Building) => "art/battle/land/models/architecture/imported",
+            Some(Kind::UnitPart | Kind::Prop) => "art/units/imported",
             _ => "art/imported",
         };
         let inner = names::below(path, "raw_data");
         let place = self.place(path, name, &self.project.raw_dir(), inner, || folder.to_owned());
         problems.extend(place.problems);
-        match read {
+        match &read {
             Ok(scene) => {
                 kind = kind.or(place.last.as_ref().map(|l| l.kind)).or(found);
-                problems.extend(scene::check(&scene));
+                problems.extend(scene::check(scene));
                 if kind.is_none() {
                     problems.push(Problem::question(Answer::Kind, "nothing in it tells what it is"));
                 }
@@ -474,7 +499,30 @@ impl Look<'_> {
         let rules = Rules::covering(path);
         let target = ["RigidModelV2", "Animation"].iter().find_map(|s| rules.section(s)?.target(path));
         let mut target = self.choices.target.as_deref().map(names::folder).or(target).unwrap_or_default();
-        let mut building = None;
+        let (mut building, mut part, mut fits) = (None, None, vec![]);
+        if let (Some(k @ (Kind::UnitPart | Kind::Prop)), Ok(scene)) = (kind, &read) {
+            let rules = rules.section("RigidModelV2");
+            let by_kit = || part::kit_target(crate::settings::in_kit(place.inner.as_deref()?));
+            let chosen = self.choices.target.is_some().then(|| target.clone());
+            let last = place.last.as_ref().map(|l| l.target.clone());
+            let by_folder = || rules.as_ref().and_then(|r| r.target(path)).or_else(by_kit).or_else(|| near.map(str::to_owned));
+            target = chosen.or(last).or_else(by_folder).unwrap_or_default();
+            if target.is_empty() {
+                let text = "nothing says what it is part of: choose the game's folder of others like it";
+                problems.push(Problem::question(Answer::Target, text));
+            }
+
+            let settings = place.last.as_ref().and_then(|l| l.part.clone());
+            let mut settings = settings.unwrap_or_else(|| rules.as_ref().map(PartSettings::of_rules).unwrap_or_default());
+            if k == Kind::UnitPart {
+                fits = self.skeleton(scene, &mut settings, &mut problems);
+            } else {
+                settings.skeleton.clear();
+            }
+
+            part = Some(settings);
+        }
+
         if kind == Some(Kind::Building) {
             // The game looks for a building's files nowhere else.
             let own = format!("{}/{}", building::FOLDER, names::game_name(names::split(name).0));
@@ -498,6 +546,8 @@ impl Look<'_> {
             target,
             texture: None,
             building,
+            part,
+            fits,
             in_place: place.in_place,
             purpose: None,
             last: place.last,
@@ -506,6 +556,44 @@ impl Look<'_> {
             rebuild: false,
             problems,
         });
+    }
+
+    /// Finds the skeleton of a part where nothing names it. Returns all that fit.
+    fn skeleton(&self, scene: &Cas2File, settings: &mut PartSettings, problems: &mut Vec<Problem>) -> Vec<String> {
+        let known = self.project.skeletons();
+        let rig = part::rig(scene);
+        let (fits, sure) = known.fitting(&rig);
+        let fits: Vec<String> = fits.iter().map(|s| s.name.clone()).collect();
+        if let Some(chosen) = &self.choices.part.skeleton {
+            settings.skeleton.clone_from(chosen);
+        }
+
+        if !settings.skeleton.is_empty() {
+            if known.find(&settings.skeleton).is_none() {
+                let text = format!("the game has no skeleton called {}: choose another, or enable the mod that has it", settings.skeleton);
+                problems.push(Problem::question(Answer::Skeleton, text));
+            }
+
+            return fits;
+        }
+
+        match fits.first() {
+            Some(best) if sure => settings.skeleton.clone_from(best),
+            Some(best) => problems.push(Problem::question(
+                Answer::Skeleton,
+                format!(
+                    "several skeletons have the bones it moves with, {best} and {} more: choose the one it was made for",
+                    fits.len() - 1
+                ),
+            )),
+            None => problems.push(Problem::question(
+                Answer::Skeleton,
+                "no skeleton of the game has all the bones it moves with: enable the mod that has it, or choose the one it was meant for \
+                 to see which bones are missing",
+            )),
+        }
+
+        fits
     }
 
     fn ready(&mut self, path: &Path, name: &str) {
@@ -531,6 +619,8 @@ impl Look<'_> {
             target,
             texture: None,
             building: None,
+            part: None,
+            fits: vec![],
             in_place: place.in_place,
             purpose: self.choices.purpose.filter(|_| dds),
             last: place.last,

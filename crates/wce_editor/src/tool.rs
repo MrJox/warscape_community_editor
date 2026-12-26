@@ -75,6 +75,35 @@ pub struct ImportedAsset {
 
     /// A building's key: its folder in `rigidmodels/buildings/`. None: it is something else.
     pub building: Option<String>,
+
+    /// The path in the game of a model for units: a part, a weapon, a prop.
+    pub model: Option<String>,
+
+    /// If that one moves with bones, or hangs from one whole; None: it was not looked at.
+    pub skinned: Option<bool>,
+}
+
+/// Where a tool is to use something imported.
+#[derive(Clone, Debug, PartialEq)]
+pub enum UseAt {
+    /// Where a ray of the camera (origin, direction) meets the scene.
+    Ray(Float3, Float3),
+
+    /// One of [`Tool::import_places`], or a [`DropPlace`]'s, by its id.
+    Place(String),
+
+    /// Where the user clicks next.
+    Click,
+}
+
+/// What a point of the view is to files dropped there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DropPlace {
+    /// Its id, for [`UseAt::Place`]; None: nothing there takes one.
+    pub id: Option<String>,
+
+    /// The game's folder of the models that belong there; empty when nothing tells.
+    pub folder: String,
 }
 
 /// The standard layout every tool starts from: inspector right, assets / log / history below, the viewport in the middle; a tool's main
@@ -460,19 +489,31 @@ pub trait Tool: Any {
         None
     }
 
-    /// Does it: where the camera's ray (origin, direction) meets the scene, selected; or, without a ray, wherever the user clicks next.
+    /// The places the user has to choose from first, when there are several (a unit's slots): each one's id and name, the likeliest first.
+    fn import_places(&mut self, editor: &mut Editor, asset: &ImportedAsset) -> Vec<(String, String)> {
+        let _ = (editor, asset);
+        vec![]
+    }
+
+    /// Uses it, and says what was done.
     ///
     /// # Errors
     ///
     /// Why it can't.
-    fn use_import(&mut self, editor: &mut Editor, asset: &ImportedAsset, ray: Option<(Float3, Float3)>) -> Result<String, String> {
-        let _ = (editor, asset, ray);
+    fn use_import(&mut self, editor: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        let _ = (editor, asset, at);
         Err(format!("{} has no use for it", self.title()))
     }
 
     /// What the tool does with a file dropped on it, said while files hover over its view; None: it is only imported.
     fn drop_hint(&self, editor: &Editor) -> Option<&'static str> {
         let _ = editor;
+        None
+    }
+
+    /// What is under a ray of the camera for files about to be imported from there, when the tool can tell before it knows what they are.
+    fn drop_place(&mut self, editor: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
+        let _ = (editor, ray);
         None
     }
 

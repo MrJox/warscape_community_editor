@@ -20,6 +20,7 @@ use wce_foundation::math::{Float3, scaling};
 use wce_render::unit_assembly::{AssembledPart, Attach, Pins, SlotPin, assemble, assemble_ship, assemble_with, decals};
 use wce_render::unit_catalog::colour_group;
 use wce_scene::render_scene::{Payload, SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart};
+use wce_vfs::normalize;
 
 use super::{UnitTool, document, file_name};
 
@@ -73,6 +74,9 @@ pub(super) struct ThumbState {
     /// An alternative's thumbnail id as of a document version (assembling it is not free).
     alternatives: HashMap<NodePath, (u64, Option<String>)>,
 
+    /// What the project's own files were when their pictures were asked for: another import of a model is another picture.
+    stamps: HashMap<String, String>,
+
     /// Textures with no picture (a format the decoder doesn't read, a file gone).
     no_texture: HashSet<String>,
     requests: u32,
@@ -92,6 +96,24 @@ impl ThumbState {
     /// The browse popups start as grids of pictures; the panels as lists.
     pub fn new() -> Self {
         Self { browse_grid: true, restrict: true, ..Self::default() }
+    }
+
+    /// Files of the loose folders changed.
+    pub fn files_changed(&mut self) {
+        self.stamps.clear();
+        self.alternatives.clear();
+        self.no_texture.clear();
+        self.images.clear();
+    }
+
+    /// What tells a file of the project from what it was before; nothing for the game's.
+    fn stamp(&mut self, e: &Editor, path: &str) -> String {
+        let read = || {
+            let about = std::fs::metadata(e.loose_copy(path)?).ok()?;
+            let at = about.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis();
+            Some(format!("|{}|{at}", about.len()))
+        };
+        self.stamps.entry(path.to_owned()).or_insert_with(|| read().unwrap_or_default()).clone()
     }
 }
 
@@ -256,8 +278,8 @@ impl UnitTool {
 
         let kit = self.kit()?;
         let id = match thing {
-            Thing::Model(p) => format!("unit|model|{}|{p}", kit.key),
-            Thing::Definition(p) => format!("unit|definition|{}|{p}", kit.key),
+            Thing::Model(p) => format!("unit|model|{}|{p}{}", kit.key, self.pics.stamp(e, p)),
+            Thing::Definition(p) => format!("unit|definition|{}|{p}{}", kit.key, self.pics.stamp(e, p)),
             Thing::Alternative(path) => {
                 let version = document(e).map(|d| d.version())?;
                 match self.pics.alternatives.get(path) {
@@ -269,7 +291,10 @@ impl UnitTool {
 
                         self.pics.requests += 1;
                         let parts = self.alternative_parts(e, path).unwrap_or_default();
-                        let shown: Vec<String> = parts.iter().map(|p| format!("{:?}", AssembledPart { node: None, ..p.clone() })).collect();
+                        let shown: Vec<String> = parts
+                            .iter()
+                            .map(|p| format!("{:?}{}", AssembledPart { node: None, ..p.clone() }, self.pics.stamp(e, &normalize(&p.model))))
+                            .collect();
                         let id = (!parts.is_empty()).then(|| format!("unit|alternative|{}|{:016x}", kit.key, hash_of(&shown.join("|"))));
                         self.pics.alternatives.insert(path.clone(), (version, id.clone()));
                         let id = id?;

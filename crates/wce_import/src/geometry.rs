@@ -6,7 +6,8 @@ pub type Matrix = [[f64; 4]; 4];
 
 pub const IDENTITY: Matrix = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
 
-fn times(a: &Matrix, b: &Matrix) -> Matrix {
+/// The transform `a`, then `b`.
+pub fn times(a: &Matrix, b: &Matrix) -> Matrix {
     std::array::from_fn(|r| std::array::from_fn(|c| (0..4).map(|k| a[r][k] * b[k][c]).sum()))
 }
 
@@ -17,6 +18,11 @@ fn local(node: &Cas2Node) -> Matrix {
     }
 
     let (p, q, s) = node.first_transform();
+    transform(p, q, s)
+}
+
+/// A scale, then a turn (x y z w), then a move.
+pub fn transform(p: [f32; 3], q: [f32; 4], s: [f32; 3]) -> Matrix {
     let [x, y, z, w] = q.map(f64::from);
     let turn = [
         [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y)],
@@ -35,8 +41,40 @@ fn local(node: &Cas2Node) -> Matrix {
     m
 }
 
+/// What undoes a transform that has no scale.
+pub fn undone(m: &Matrix) -> Matrix {
+    let mut out = IDENTITY;
+    for r in 0..3 {
+        for c in 0..3 {
+            out[r][c] = m[c][r];
+        }
+
+        out[3][r] = -(0..3).map(|k| m[3][k] * m[r][k]).sum::<f64>();
+    }
+
+    out
+}
+
+/// A transform without its scale.
+pub fn unscaled(m: &Matrix) -> Matrix {
+    let mut out = *m;
+    for row in &mut out[..3] {
+        let length = row[..3].iter().map(|v| v * v).sum::<f64>().sqrt();
+        if length > 1e-12 {
+            row[..3].iter_mut().for_each(|v| *v /= length);
+        }
+    }
+
+    out
+}
+
 /// A node's transform in the scene, below the scene's root.
 pub fn world(nodes: &[Cas2Node], index: usize) -> Matrix {
+    below(nodes, index, |_| false).0
+}
+
+/// A node's transform below the nearest of its parents that is `one`, and that parent; else in the scene.
+pub fn below(nodes: &[Cas2Node], index: usize, one: impl Fn(usize) -> bool) -> (Matrix, Option<usize>) {
     let mut m = IDENTITY;
     let mut at = index;
 
@@ -44,12 +82,13 @@ pub fn world(nodes: &[Cas2Node], index: usize) -> Matrix {
     while at > 0 && at < nodes.len() {
         m = times(&m, &local(&nodes[at]));
         match usize::try_from(nodes[at].parent) {
+            Ok(p) if one(p) => return (m, Some(p)),
             Ok(p) if p < at => at = p,
             _ => break,
         }
     }
 
-    m
+    (m, None)
 }
 
 pub fn point(m: &Matrix, p: [f32; 3]) -> [f32; 3] {

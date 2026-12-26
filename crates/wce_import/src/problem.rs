@@ -26,18 +26,20 @@ pub enum Answer {
     Target,
     Side,
     Overwrite,
+    Skeleton,
 }
 
 impl Answer {
     /// How a command answers.
     fn words(self) -> &'static str {
         match self {
-            Self::Kind => "kind=building, prop, campaign_model, clip or skeleton",
+            Self::Kind => "kind=building, unit_part, prop, campaign_model, clip or skeleton",
             Self::Role => "role=colour and so on",
             Self::Purpose => "for=unit and so on",
-            Self::Target => "to=rigidmodels/buildings/<name>, for example",
+            Self::Target => "to=<folder of the game>",
             Self::Side => "from=project or from=original",
             Self::Overwrite => "overwrite",
+            Self::Skeleton => "skeleton=rome_man_game, for example",
         }
     }
 }

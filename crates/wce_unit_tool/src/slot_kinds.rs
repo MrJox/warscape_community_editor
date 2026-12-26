@@ -116,6 +116,25 @@ impl SlotKinds {
         }
     }
 
+    /// The folder that most of a slot's models are in, or else most of the game's in slots of its name.
+    pub fn home(&self, slot: &Slot) -> Option<String> {
+        const MODELS: &str = "variantmeshes/_variantmodels/";
+        let mut own: HashMap<String, usize> = HashMap::new();
+        for a in &slot.alternatives {
+            // Definitions of parts are beside the models they are of.
+            let file = if let Alternative::Reference { definition, .. } = a { Some(definition) } else { None };
+            if let Some(path) = file.or(if let Alternative::Mesh(m) = a { m.model.as_ref() } else { None }) {
+                *own.entry(folder(path)).or_default() += 1;
+            }
+        }
+
+        let most = |counts: &HashMap<String, usize>| {
+            let models = counts.iter().filter(|(f, _)| f.starts_with(MODELS));
+            models.max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0))).map(|(f, _)| f.clone())
+        };
+        most(&own).or_else(|| most(self.counts.get(&(slot.name.to_lowercase(), Field::Part))?))
+    }
+
     /// The folders a slot's field takes, sorted; `None`: anything (nothing is known of it).
     pub fn folders(&self, slot: &Slot, field: Field) -> Option<Vec<String>> {
         let mut out: Vec<String> =
@@ -185,6 +204,29 @@ mod tests {
 
     fn parse(text: &str) -> VariantMeshFile {
         VariantMeshFile::parse(text.as_bytes().to_vec()).expect("parses")
+    }
+
+    #[test]
+    fn a_slots_home_is_where_most_of_its_models_are() {
+        let mut kinds = SlotKinds::default();
+        let mesh = |f: &str| format!("<VARIANT_MESH model=\"VariantMeshes/_VariantModels/{f}.rigid_model_v2\"/>");
+        kinds.add(&parse(&format!(
+            "<VARIANT_MESH><SLOT name=\"shield\">{}{}{}</SLOT></VARIANT_MESH>",
+            mesh("s/a"),
+            mesh("s/b"),
+            mesh("t/c")
+        )));
+        let edited = parse(&format!(
+            "<VARIANT_MESH><SLOT name=\"shield\"/><SLOT name=\"shield\">{}</SLOT><SLOT name=\"x\"/></VARIANT_MESH>",
+            mesh("t/c")
+        ));
+        let home = |k: usize| match edited.node(&[k]) {
+            Some(Node::Slot(s)) => kinds.home(s),
+            _ => panic!("a slot"),
+        };
+        assert_eq!(home(0).as_deref(), Some("variantmeshes/_variantmodels/s"));
+        assert_eq!(home(1).as_deref(), Some("variantmeshes/_variantmodels/t"), "its own first");
+        assert_eq!(home(2), None);
     }
 
     #[test]

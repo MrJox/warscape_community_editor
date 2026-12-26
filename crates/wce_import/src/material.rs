@@ -12,6 +12,18 @@ use crate::names;
 use crate::problem::Problem;
 use crate::wanted::Stored;
 
+/// What a material is on, which decides the shaders it can have.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Family {
+    Building,
+
+    /// A weapon, a shield, a crest: nothing in it bends.
+    Prop,
+
+    /// A mesh that moves with bones.
+    Skinned,
+}
+
 /// A texture of the shader: its slot in the model, and its name in the CS2.
 type Slot = (TextureType, &'static str);
 
@@ -22,6 +34,9 @@ struct Shader {
     /// Between the normal map and the specular one.
     extra: &'static [Slot],
     mask: bool,
+
+    /// Its mask is of the skin's colours; there is no specular map.
+    skin: bool,
     decal: bool,
 
     /// How often the second UV channel's texture repeats.
@@ -30,13 +45,53 @@ struct Shader {
 }
 
 const PLAIN: Shader =
-    Shader { kind: MaterialType::DefaultMaterial, extra: &[], mask: true, decal: false, tiles: false, random_tiles: false };
+    Shader { kind: MaterialType::DefaultMaterial, extra: &[], mask: true, skin: false, decal: false, tiles: false, random_tiles: false };
 const DIRT: &[Slot] = &[(TextureType::DecalDirtmap, "t_decal_dirtmap"), (TextureType::DecalDirtmask, "t_decal_dirtmask")];
 
-/// The materials there are, for a message.
-const KNOWN: &str = "default, tiled_dirtmap, ship_ambientmap, terrain_blend, decal, decal_dirtmap, dirtmap, unlit or projected_decal";
+const WEIGHTED: Shader = Shader { kind: MaterialType::Weighted, ..PLAIN };
+const SKIN: Shader = Shader { kind: MaterialType::WeightedSkin, skin: true, ..PLAIN };
 
-fn shader(name: &str) -> Option<Shader> {
+/// The materials there are, for a message.
+const RIGID: &str = "default, tiled_dirtmap, ship_ambientmap, terrain_blend, decal, decal_dirtmap, dirtmap, unlit or projected_decal";
+const SKINNED: &str = "weighted, weighted_dirtmap, weighted_decal, weighted_decal_dirtmap, weighted_skin, weighted_skin_dirtmap, \
+     weighted_skin_decal, weighted_skin_decal_dirtmap or weighted_unlit";
+
+/// The same shader for meshes with bones, or without: the one BOB would have refused.
+fn other(name: &str, family: Family) -> Option<&'static str> {
+    const PAIRS: [(&str, &str); 5] = [
+        ("default", "weighted"),
+        ("dirtmap", "weighted_dirtmap"),
+        ("decal", "weighted_decal"),
+        ("decal_dirtmap", "weighted_decal_dirtmap"),
+        ("unlit", "weighted_unlit"),
+    ];
+    if family == Family::Skinned {
+        PAIRS.iter().find(|p| p.0 == name).map(|p| p.1)
+    } else {
+        PAIRS.iter().find(|p| p.1 == name).map(|p| p.0)
+    }
+}
+
+fn weighted(name: &str) -> Option<Shader> {
+    Some(match name {
+        "" | "weighted" => WEIGHTED,
+        "weighted_dirtmap" => Shader { kind: MaterialType::WeightedDirtmap, extra: DIRT, tiles: true, random_tiles: true, ..WEIGHTED },
+        "weighted_decal" => Shader { kind: MaterialType::WeightedDecal, decal: true, ..WEIGHTED },
+        "weighted_decal_dirtmap" => {
+            Shader { kind: MaterialType::WeightedDecalDirtmap, extra: DIRT, decal: true, tiles: true, random_tiles: true, ..WEIGHTED }
+        }
+        "weighted_skin" => SKIN,
+        "weighted_skin_dirtmap" => Shader { kind: MaterialType::WeightedSkinDirtmap, extra: DIRT, tiles: true, random_tiles: true, ..SKIN },
+        "weighted_skin_decal" => Shader { kind: MaterialType::WeightedSkinDecal, decal: true, ..SKIN },
+        "weighted_skin_decal_dirtmap" => {
+            Shader { kind: MaterialType::WeightedSkinDecalDirtmap, extra: DIRT, decal: true, tiles: true, random_tiles: true, ..SKIN }
+        }
+        "weighted_unlit" => Shader { kind: MaterialType::WeightedUnlit, ..WEIGHTED },
+        _ => return None,
+    })
+}
+
+fn rigid(name: &str) -> Option<Shader> {
     Some(match name {
         "" | "default" => PLAIN,
         "tiled_dirtmap" => Shader {
@@ -72,6 +127,9 @@ pub struct Material {
     /// A projected decal's textures: their path without `_diffuse.dds` and the like.
     pub decal: String,
 
+    /// Its triangles are not drawn: they are left out.
+    pub ignored: bool,
+
     /// Where the CS2 says its textures are.
     pub stored: Vec<Stored>,
 }
@@ -104,15 +162,29 @@ fn value<T: Copy>(list: &[Named<T>], name: &str) -> Option<T> {
 
 /// A material for a model whose textures are in the game's folder `folder`. What is wrong with it goes to `problems`; the material is as
 /// much of it as there is.
-pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>) -> Material {
+pub fn material(source: &Cas2Material, folder: &str, family: Family, problems: &mut Vec<Problem>) -> Material {
     let name = if source.name.is_empty() { &source.second_name } else { &source.name };
     let wanted = source.attributes.strings.iter().find(|(k, _)| k == "rigid_material").and_then(|(_, v)| v.first());
     let wanted = wanted.map(|w| w.trim().to_ascii_lowercase()).unwrap_or_default();
-    let shader = shader(&wanted).unwrap_or_else(|| {
+    if wanted == "ignore" && family != Family::Building {
+        return Material { ignored: true, ..Material::default() };
+    }
+
+    let (shaders, plain, whose, known): (fn(&str) -> Option<Shader>, _, _, _) = match family {
+        Family::Building => (rigid, PLAIN, "buildings", RIGID),
+        Family::Prop => (rigid, PLAIN, "meshes without bones", RIGID),
+        Family::Skinned => (weighted, WEIGHTED, "meshes with bones", SKINNED),
+    };
+    let meant = shaders(&wanted).or_else(|| {
+        let other = other(&wanted, family)?;
+        problems.push(Problem::note(format!("material `{name}` is of the type {wanted}, which is not for {whose}: {other} is used")));
+        shaders(other)
+    });
+    let shader = meant.unwrap_or_else(|| {
         problems.push(Problem::error(format!(
-            "material `{name}` is of the type {wanted}, which buildings can't have. Set its Rigid Material to {KNOWN}."
+            "material `{name}` is of the type {wanted}, which {whose} can't have. Set its Rigid Material to {known}."
         )));
-        PLAIN
+        plain
     });
 
     let empty = Cas2Shader::default();
@@ -160,7 +232,7 @@ pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>
         }
     };
     put(TextureType::Diffuse, albedo, &["t_albedo"]);
-    if shader.kind != MaterialType::Unlit {
+    if !matches!(shader.kind, MaterialType::Unlit | MaterialType::WeightedUnlit) {
         let normal = file("t_normal");
         let gloss = file("t_smoothness");
         for (missing, what) in [(normal.is_none(), "normal map (t_normal)"), (gloss.is_none(), "gloss map (t_smoothness)")] {
@@ -170,16 +242,29 @@ pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>
         }
 
         put(TextureType::Normal, normal, &["t_normal"]);
-        for &(slot, key) in shader.extra {
-            put(slot, file(key), &[key]);
+        let dirt = |put: &mut dyn FnMut(TextureType, Option<String>, &[&str])| {
+            for &(slot, key) in shader.extra {
+                put(slot, file(key), &[key]);
+            }
+        };
+        if !shader.skin {
+            dirt(&mut put);
+            put(TextureType::Specular, file("t_specular_colour"), &["t_specular_colour"]);
         }
 
-        put(TextureType::Specular, file("t_specular_colour"), &["t_specular_colour"]);
         if shader.mask {
-            put(TextureType::Mask, file("t_mask1").map(|m| format!("{}_mask", base(&m))), &["t_mask1", "t_mask2", "t_mask3"]);
+            let slot = if shader.skin { TextureType::SkinMask } else { TextureType::Mask };
+            let mask = file("t_mask1").map(|m| format!("{}_mask", base(&m)));
+
+            // The game's own skins without one name this, which it has not. BOB makes no skin without a mask.
+            put(slot, mask.or_else(|| shader.skin.then(|| "test_mask".to_owned())), &["t_mask1", "t_mask2", "t_mask3"]);
         }
 
         put(TextureType::GlossMap, gloss.map(|g| format!("{}_gloss_map", base(&g))), &["t_smoothness", "t_reflectivity"]);
+        if shader.skin {
+            dirt(&mut put);
+        }
+
         if shader.decal {
             put(TextureType::DecalMask, file("t_decal_mask"), &["t_decal_mask"]);
             let [x, y, z, w] = value(&surface.vec4s, "vec4_uv_rect").unwrap_or([0.0, 0.0, 1.0, 1.0]);
@@ -188,9 +273,13 @@ pub fn material(source: &Cas2Material, folder: &str, problems: &mut Vec<Problem>
     }
 
     let int = |key: &str| value(&surface.ints, key);
-    out.ints.push((0, int("i_alpha_mode").unwrap_or(-1)));
+    let alpha = (0, int("i_alpha_mode").unwrap_or(-1));
+    out.ints.push(alpha);
     if shader.random_tiles {
         out.ints.extend([(1, int("i_random_tile_u").unwrap_or(0)), (2, int("i_random_tile_v").unwrap_or(0))]);
+        if family == Family::Skinned {
+            out.ints.rotate_left(1);
+        }
     }
 
     if shader.tiles {

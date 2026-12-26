@@ -2,7 +2,8 @@
 # Asset import in wce.exe, scripted, in throw-away settings and projects folders. The first run imports a texture (the mounted game files
 # have it at once), another by the name of one of the game's (it says so), and a broken one (refused, the script goes on). Then the
 # source changes, and the second run imports what changed again and deletes it. Checks that the bytes the editor reads follow, and that
-# nothing is left. Then the same as with the mouse; WCE_BUILDING_CS2=<a building's .cs2> adds a drop on a tile.
+# nothing is left. Then the same as with the mouse; WCE_BUILDING_CS2=<a building's .cs2> adds a drop on a tile,
+# WCE_PART_CS2=<a helmet's .cs2, for the skeleton of men> one on a soldier.
 # (The importer itself: `cargo test -p wce_import` and its example import_check.)
 #   scripts/import_check.sh [out dir]        Environment: WCE_BIN (default target/release, or $CARGO_TARGET_DIR/release), WCE_GAME
 set -u
@@ -179,6 +180,41 @@ S
     says seventh "Made the game files of wce_house.cs2"
     says seventh "wce_house.cs2: up to date"
     rm -rf "${OUT:?}/projects/assembly_kit" "${OUT:?}/projects/loose"
+fi
+
+if [ -n "${WCE_PART_CS2:-}" ]; then
+    # Dropped on a soldier's helmet: worn at once, and taken along with the definition that has it.
+    cp "$WCE_PART_CS2" "$OUT/work/wce_helm.cs2"
+    LEGIO=att_rom_legio_comitatenses_west.variantmeshdefinition
+    run eighth <<S
+tool unit
+open variantmeshes/variantmeshdefinitions/$LEGIO
+frames 100
+unit_ready
+unit_play - 0
+frames 60
+drop 420 250 "$WORK/wce_helm.cs2"
+import_wait
+frames 30
+unit_summary
+import_notice undo
+frames 30
+unit_summary
+drop 420 250 "$WORK/wce_helm.cs2"
+import_wait
+frames 30
+save
+imports
+project_pack untick all
+project_pack tick $LEGIO
+project_pack write "$TO/unit.pack" overwrite
+quit
+S
+    says eighth "Imported wce_helm.cs2, and the unit wears it"
+    [ "$(grep unit_summary "$OUT/eighth.log" | grep -c wce_helm.rigid_model_v2)" = 1 ] || fail "worn after the drop, and not after its undo"
+    says eighth "wce_helm.cs2: up to date"
+    says eighth "Taken along, as they are used: wce_helm.cs2"
+    rm -rf "${OUT:?}/projects/assembly_kit" "${OUT:?}/projects/loose" "$OUT/unit.pack"
 fi
 
 [ $bad = 0 ] && echo "import_check: ok" || echo "import_check: FAILED"

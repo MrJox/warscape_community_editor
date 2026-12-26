@@ -5,7 +5,6 @@ use std::sync::PoisonError;
 use std::sync::atomic::Ordering;
 
 use wce_import::{Level, Outcome, Wanted};
-use wce_scene::render_scene::DocumentId;
 
 use super::{Ask, By};
 use crate::editor::Editor;
@@ -30,8 +29,8 @@ const MOST: usize = 4;
 pub(crate) struct Taken {
     pub outcomes: Vec<Outcome>,
 
-    /// The document its building was placed in, and that one's version then.
-    pub placed: Option<(DocumentId, u64)>,
+    /// Where its model was placed.
+    pub placed: Option<super::Placed>,
 }
 
 pub(crate) enum Action {
@@ -250,7 +249,7 @@ impl Editor {
             for (i, action) in notice.actions.iter().enumerate() {
                 let (label, tip) = match action {
                     Action::Use(_) => match uses {
-                        Some(word) => (word.to_owned(), "Then click where it goes."),
+                        Some(word) => (word.to_owned(), "Then choose where it goes."),
                         None => continue,
                     },
                     Action::Reimport(_) => (format!("{}  Reimport", icons::REFRESH_CW), "Imports them again, with the settings they have."),
@@ -306,9 +305,7 @@ impl Editor {
         let mut notice = self.imports.notices.remove(notice);
         match notice.actions.swap_remove(action) {
             Action::Use(asset) => {
-                let said = self.use_import(&asset, None);
-                let failed = said.is_err();
-                self.status(&said.unwrap_or_else(|e| e), failed);
+                self.use_or_ask(asset);
             }
 
             Action::Reimport(settings) => self.import_again(settings, Ask::IfNeeded, By::User),

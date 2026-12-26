@@ -13,7 +13,8 @@ use wce_formats::building_lines::{write_docking_lines, write_ef_lines};
 use wce_formats::cas2::Cas2File;
 
 use crate::geometry::IDENTITY;
-use crate::model::{self, Materials, Model, Part};
+use crate::material::Family;
+use crate::model::{self, DISTANCES, Materials, Model, Part};
 use crate::names;
 use crate::problem::Problem;
 use crate::rules::Values;
@@ -26,9 +27,6 @@ pub const FOLDER: &str = "rigidmodels/buildings";
 /// What a building is in battle (the game's table `battlefield_building_categories`).
 pub const CATEGORIES: [&str; 9] =
     ["generic", "incidental", "fort_wall", "unbreachable_fort_wall", "fort_tower", "gate", "bridge", "ground_platform", "vaultable"];
-
-/// How far each level of detail is drawn, by its number.
-pub const DISTANCES: [f32; 5] = [100.0, 200.0, 400.0, 500.0, 1000.0];
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BuildingSettings {
@@ -204,7 +202,7 @@ pub fn make<'a>(
     // What all cultures share has its textures in a folder of their own.
     let shared = folder.is_some_and(|f| f.split('/').next() == Some("global"));
     let textures = if shared { names::join(&settings.textures, "global") } else { settings.textures.clone() };
-    let mut materials = Materials::new(&scene.materials, &textures);
+    let mut materials = Materials::new(&scene.materials, &textures, Family::Building);
     let mut file = |name: String, bytes: Vec<u8>| out.files.push((names::join(&target, &name), bytes.into()));
     for (piece, levels) in &parts.pieces {
         let mut drawn = 0;
@@ -212,12 +210,10 @@ pub fn make<'a>(
             for (ending, lods) in &parts.models {
                 let name = format!("{key}_{piece}_{level}{ending}.rigid_model_v2");
                 let lods = lods.iter().map(|(&number, items)| {
-                    let at = (number.max(1) as usize - 1).min(settings.lod_distances.len().max(1) - 1);
-                    let distance = settings.lod_distances.get(at).copied().unwrap_or(DISTANCES[0]);
-                    let part = |i: &parts::Item<'a>| Some(Part { mesh: i.mesh()?, name: i.name, place: i.place, bone: -1 });
-                    (distance, items.iter().filter_map(part).collect())
+                    let part = |i: &parts::Item<'a>| Some(Part { mesh: i.mesh()?, name: i.name, place: i.place, bone: -1, skin: None });
+                    (model::distance(&settings.lod_distances, number), items.iter().filter_map(part).collect())
                 });
-                let model = Model { skeleton: "", lods: lods.collect() };
+                let model = Model { skeleton: "", lods: lods.collect(), points: vec![] };
                 if let Some(bytes) = model::file(&model, &mut materials, problems) {
                     file(name, bytes);
                     drawn += 1;
@@ -232,10 +228,12 @@ pub fn make<'a>(
 
     for (name, items) in &parts.clips {
         let bones = items.iter().enumerate();
-        let bones = bones.filter_map(|(bone, i)| Some(Part { mesh: i.mesh()?, name: i.name, place: IDENTITY, bone: bone as i32 }));
+        let bones =
+            bones.filter_map(|(bone, i)| Some(Part { mesh: i.mesh()?, name: i.name, place: IDENTITY, bone: bone as i32, skin: None }));
         let model = Model {
             skeleton: clip::SKELETON,
             lods: vec![(settings.lod_distances.first().copied().unwrap_or(DISTANCES[0]), bones.collect())],
+            points: vec![],
         };
         if let Some(bytes) = model::file(&model, &mut materials, problems) {
             file(format!("{key}_{name}.rigid_model_v2"), bytes);

@@ -12,7 +12,7 @@ use crate::problem::{Answer, Problem};
 use crate::publish::{all_or_none, output};
 use crate::settings::{Built, Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
 use crate::wanted::{self, Wanted};
-use crate::{GamePacks, building, hash, names, ready, texture};
+use crate::{GamePacks, building, hash, names, part, ready, texture};
 
 /// Which import made each of the project's game files.
 #[derive(Clone, Debug, Default)]
@@ -49,7 +49,7 @@ pub struct Prepared {
     pub gone: Vec<String>,
     sources: Vec<(String, Arc<[u8]>)>,
 
-    /// Of a building: the textures it needs and nothing has, and those the game's are used for.
+    /// Of a model: the textures it needs and nothing has, and those the game's are used for.
     needs: wanted::Found,
 
     /// Files a rebuild made that aren't written, as those there were edited.
@@ -120,6 +120,35 @@ fn building(
     if problems.iter().any(Problem::blocks) { Err(problems) } else { Ok((made.files, problems)) }
 }
 
+/// The model of a unit's part or a prop, and the textures it needs.
+fn part(
+    project: &Project,
+    asset: &Asset,
+    bytes: &[u8],
+    packs: GamePacks<'_>,
+    needs: &mut wanted::Found,
+) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+    let scene = Cas2File::parse(bytes).map_err(|e| vec![Problem::error(format!("it is damaged or cut short ({e}). Export it again."))])?;
+    let settings = asset.part.clone().unwrap_or_default();
+    let mut problems = vec![];
+    let skeleton = if asset.kind == Some(Kind::UnitPart) {
+        let found = project.skeletons().find(&settings.skeleton);
+        Some(found.ok_or_else(|| vec![Problem::question(Answer::Skeleton, "choose the skeleton it moves with")])?)
+    } else {
+        None
+    };
+    let folder = names::join(&asset.target, &settings.textures);
+    let made = part::make(&scene, folder.trim_end_matches('/'), &settings, skeleton, &mut problems);
+    let loose = |t: &str| loose_path(project, t).is_ok_and(|p| p.is_file());
+    *needs = wanted::find(&made.textures, &loose, &|t| packs(t).is_some());
+    problems.extend(needs.problem.take());
+    let name = format!("{}.rigid_model_v2", names::game_name(names::split(&asset.name).0));
+    match made.file {
+        Some(file) if !problems.iter().any(Problem::blocks) => Ok((vec![(name, file)], problems)),
+        _ => Err(problems),
+    }
+}
+
 /// The game files of an asset from its sources' bytes.
 fn convert(
     project: &Project,
@@ -152,6 +181,7 @@ fn convert(
         }
 
         (Some(Kind::Building), _) => building(project, asset, &sources[0].1, packs, needs),
+        (Some(Kind::UnitPart | Kind::Prop), _) => part(project, asset, &sources[0].1, packs, needs).map(|(f, p)| (below(f), p)),
         (Some(kind), _) => Err(vec![Problem::error(format!("{} can't be converted yet", kind.plural()))]),
         (None, _) => Err(vec![]),
     };
@@ -307,6 +337,7 @@ impl Prepared {
             in_place: last.map_or(asset.in_place, |l| l.in_place && asset.in_place),
             texture: asset.texture,
             building: asset.building.clone(),
+            part: asset.part.clone(),
             sources: entries(&self.sources),
             outputs: entries(&self.outputs),
             other: last.map(|l| l.other.clone()).unwrap_or_default(),

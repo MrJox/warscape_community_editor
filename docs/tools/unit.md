@@ -57,6 +57,10 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   soldier's `shield` and `weapon_1` to `weapon_4`, a ship piece's `<piece>_dm<state>`, `misc_99_dm1`, `night_lights_dm1`. The slot's
   name field lists the names the game uses (most used first) and says what the engine makes of one; a name that is nearly one of the
   soldiers' (`weapon_01`, `weapon_5`, `Shield`, `shield 1`) is a warning there and in Problems.
+- **Imported parts** (`wear.rs`; [importing.md](../importing.md), "Unit parts and weapons"): a unit part's or a weapon's `.cs2` dropped
+  on the soldier joins the choices of the slot under the cursor, or of the selected one, and is pinned, so that the soldier wears it.
+  The same from the import notice and from View > Imported assets (**Wear**), which list the slots when none is told. A reimport shows
+  at once.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
   of range, attach points nothing has, references that come back to the file. A click selects the node.
   Below them, the previewed unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers'

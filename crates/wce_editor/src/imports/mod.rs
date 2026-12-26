@@ -20,15 +20,16 @@ use std::thread::JoinHandle;
 
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
-use wce_foundation::math::Float3;
+use wce_import::skeleton::{self, Skeletons};
 use wce_import::{
     Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, Wanted, delete, delete_leftovers, find, list, look,
-    prepare, reimport, undo,
+    names, prepare, reimport, undo,
 };
 use wce_scene::render_scene::DocumentId;
 
 use crate::editor::Editor;
-use crate::tool::ImportedAsset;
+use crate::gui;
+use crate::tool::{ImportedAsset, UseAt};
 pub(crate) use notice::{Action, Notice, marked_text, sentence};
 
 #[derive(Default)]
@@ -43,6 +44,12 @@ pub(crate) struct Imports {
     panel: panel::Panel,
     drops: drop::Drops,
     users: users::Users,
+
+    /// The mounted files' skeletons, with the mount they are of; None: not asked for yet, or one of them changed.
+    skeletons: Option<(u64, Arc<Skeletons>)>,
+
+    /// Something imported whose place the user chooses from a list, which opens in this frame.
+    placing: Option<(ImportedAsset, Vec<(String, String)>, bool)>,
 
     /// The dock the Log is in this frame (0: it is not shown): where the panel goes in a layout that has no place for it.
     pub(crate) dock: crate::gui::ImGuiID,
@@ -121,7 +128,7 @@ impl Found {
         self.refused.extend(batch.refused);
     }
 
-    /// Adds the textures that buildings need and only this machine has.
+    /// Adds the textures that models need and only this machine has.
     fn textures(&mut self, project: &Project, wanted: &[Wanted]) {
         for (choices, batch) in wce_import::textures(project, wanted) {
             let row = |a: Asset| Row::new(Origin::Files(a.sources.iter().map(|s| s.from.clone()).collect()), &choices, a);
@@ -153,8 +160,10 @@ struct DropAt {
     tool: String,
     doc: DocumentId,
 
-    /// The camera's ray there: its origin and direction.
-    ray: (Float3, Float3),
+    at: UseAt,
+
+    /// The game's folder of the models that belong there ([`crate::tool::DropPlace`]); None: the tool can't tell yet.
+    near: Option<String>,
 }
 
 /// Who asked for an import, which says how its end is told.
@@ -172,7 +181,7 @@ enum By {
     /// Game files to make of what came from a teammate.
     Rebuild,
 
-    /// The textures of buildings that were just imported, which are told of with them.
+    /// The textures of models that were just imported, which are told of with them.
     Textures(Box<Ended>),
 
     /// A command: it is said in the status bar and the log. The script line that waits for it.
@@ -186,13 +195,22 @@ struct Order {
     by: By,
 }
 
+/// Where a dropped model went.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Placed {
+    doc: DocumentId,
+
+    /// The document's version with it; None: it was there already.
+    version: Option<u64>,
+}
+
 /// An import that ended, until it is told of.
 struct Ended {
     done: Done,
     by: By,
 
-    /// The document its building was placed in, and that one's version then; or why it was not.
-    placed: Option<Result<(DocumentId, u64), String>>,
+    /// The document that the one dropped was placed in, and that one's version then; or why it was not.
+    placed: Option<Result<Placed, String>>,
 
     /// When it began, by the editor's clock.
     began: f64,
@@ -317,7 +335,7 @@ fn warnings<'a>(outcomes: impl ExactSizeIterator<Item = &'a Outcome>) -> Vec<Str
 
 /// Finds what was asked for and imports it, unless the dialog has to open first.
 ///
-/// `along`: the textures that its buildings need are imported too, before it ends.
+/// `along`: the textures that its models need are imported too, before it ends.
 fn work(
     project: &Project,
     packs: wce_import::GamePacks<'_>,
@@ -328,8 +346,8 @@ fn work(
 ) -> Done {
     let mut found = find(project);
 
-    // The textures first: a building says which of its own are nowhere.
-    found.rows.sort_by_key(|r| r.asset.kind == Some(Kind::Building));
+    // The textures first: a model says which of its own are nowhere.
+    found.rows.sort_by_key(|r| matches!(r.asset.kind, Some(Kind::Building | Kind::UnitPart | Kind::Prop)));
     let unclear = || found.rows.iter().any(Row::blocked);
     if !found.rows.is_empty() && (ask == Ask::Always || ask == Ask::IfNeeded && unclear()) {
         return Done { rows: found.rows.into_iter().map(|r| (r, None)).collect(), refused: found.refused, asks: true };
@@ -388,18 +406,28 @@ fn imported_asset(settings: &Path, kind: Kind, target: &str) -> ImportedAsset {
     let name = file.strip_suffix(wce_import::settings::ENDING).unwrap_or(&file).to_owned();
     let folder = format!("{}/", wce_import::building::FOLDER);
     let building = if kind == Kind::Building { target.strip_prefix(&folder).map(str::to_owned) } else { None };
-    ImportedAsset { name, building }
+    let (stem, ending) = names::split(&name);
+    let model = match kind {
+        Kind::UnitPart | Kind::Prop => Some(format!("{target}/{}.rigid_model_v2", names::game_name(stem))),
+        Kind::Ready if ending == "rigid_model_v2" && target.starts_with("variantmeshes/") => {
+            Some(format!("{target}/{}.{ending}", names::game_name(stem)))
+        }
+
+        _ => None,
+    };
+    let skinned = matches!(kind, Kind::UnitPart | Kind::Prop).then_some(kind == Kind::UnitPart);
+    ImportedAsset { name, building, model, skinned }
 }
 
-/// The building of an import with one, when it was imported.
-fn one_building(done: &Done) -> Option<ImportedAsset> {
-    let mut buildings = done.rows.iter().filter(|(r, _)| r.asset.kind == Some(Kind::Building));
-    let ((row, outcome), None) = (buildings.next()?, buildings.next()) else { return None };
-    let imported = outcome.as_ref().is_some_and(Outcome::imported);
-    imported.then(|| imported_asset(&row.asset.settings_path(), Kind::Building, &row.asset.target))
+/// The model of an import with one, when it was imported.
+fn one_model(done: &Done) -> Option<ImportedAsset> {
+    let asset = |r: &Row| imported_asset(&r.asset.settings_path(), r.asset.kind.unwrap_or(Kind::Ready), &r.asset.target);
+    let mut models = done.rows.iter().map(|(r, o)| (asset(r), o)).filter(|(a, _)| a.building.is_some() || a.model.is_some());
+    let ((asset, outcome), None) = (models.next()?, models.next()) else { return None };
+    outcome.as_ref().is_some_and(Outcome::imported).then_some(asset)
 }
 
-/// The textures of new buildings that the game has others of by the same names, and what to say of them.
+/// The textures of new models that the game has others of by the same names, and what to say of them.
 fn theirs<'a>(outcomes: impl Iterator<Item = &'a Outcome>) -> Option<(Vec<Wanted>, String)> {
     let mut found: Vec<Wanted> = vec![];
     for w in outcomes.flat_map(|o| &o.theirs) {
@@ -413,7 +441,7 @@ fn theirs<'a>(outcomes: impl Iterator<Item = &'a Outcome>) -> Option<(Vec<Wanted
     (!found.is_empty()).then_some((found, note))
 }
 
-/// The textures imported for buildings, and a line for each that was not.
+/// The textures imported for models, and a line for each that was not.
 fn textures_said(done: Done) -> (Vec<(ImportedAsset, PathBuf, Outcome)>, Vec<(Level, String)>) {
     let (mut ended, mut said, mut stopped) = (vec![], vec![], 0);
     said.extend(
@@ -448,6 +476,29 @@ impl Editor {
         Project::new(self.projects_dir(), self.settings_ref().paths().config_dir())
     }
 
+    /// The project with the skeletons that parts of units can have, which are read when one needs them.
+    fn importer(&mut self) -> Project {
+        let project = self.import_project();
+        let Some(vfs) = self.vfs().cloned() else { return project };
+        let mount = self.renderer_generation;
+        let known = self.imports.skeletons.as_ref().filter(|(of, _)| *of == mount).map(|(_, s)| s.clone());
+        let skeletons = known.unwrap_or_else(|| {
+            Arc::new(Skeletons::new(move || {
+                let name = |p: &str| names::split(p.rsplit('/').next().unwrap_or_default()).0.to_owned();
+                vfs.list(skeleton::FOLDER, ".anim").iter().filter_map(|p| Some((name(p), vfs.read(p).ok()?))).collect()
+            }))
+        });
+        self.imports.skeletons = Some((mount, skeletons.clone()));
+        project.with_skeletons(skeletons)
+    }
+
+    /// Files of the loose folders changed: the skeletons may have.
+    pub(crate) fn import_files_changed(&mut self, paths: &[String]) {
+        if paths.iter().any(|p| p.starts_with(skeleton::FOLDER)) {
+            self.imports.skeletons = None;
+        }
+    }
+
     /// Why nothing can be imported now: the files made are Attila's.
     pub(crate) fn import_blocked(&self) -> Option<String> {
         let game = self.game();
@@ -470,7 +521,7 @@ impl Editor {
             return;
         }
 
-        let project = self.import_project();
+        let project = self.importer();
         let vfs = self.vfs().cloned();
         let progress = Arc::new(Progress::default());
         let Order { find, ask, by } = order;
@@ -497,7 +548,9 @@ impl Editor {
         }
 
         let ask = self.import_ask();
-        let find = move |project: &Project| Found::files(project, &files, &Choices::default());
+        let mut choices = Choices::default();
+        choices.part.near = at.as_ref().and_then(|at| at.near.clone());
+        let find = move |project: &Project| Found::files(project, &files, &choices);
         self.order_import(Order { find: Box::new(find), ask, by: at.map_or(By::User, By::Drop) });
     }
 
@@ -576,7 +629,7 @@ impl Editor {
         let done = match job.worker.join() {
             Ok(done) => done,
 
-            // The buildings are there all the same.
+            // The models are there all the same.
             Err(_) if matches!(job.by, By::Textures(_)) => {
                 log::error("importing the textures stopped: please report this");
                 Done::default()
@@ -614,7 +667,7 @@ impl Editor {
                 }
 
                 Some((done, by, began)) => {
-                    // Before a building is placed.
+                    // Before a model is placed.
                     self.tell_changed_files();
                     self.import_done(done, by, began);
                 }
@@ -634,7 +687,7 @@ impl Editor {
         self.poll_delete();
     }
 
-    /// An import that a user asked for ended: puts a dropped building where it was dropped, and goes on with the textures it needs. How it
+    /// An import that a user asked for ended: puts a dropped model where it was dropped, and goes on with the textures it needs. How it
     /// ended is said when they are done.
     fn import_done(&mut self, done: Done, by: By, began: f64) {
         if let By::Textures(first) = by {
@@ -647,9 +700,9 @@ impl Editor {
             return self.open_import_dialog(rows, done.refused, at);
         }
 
-        // The one building that was dropped stands where it was dropped.
+        // The one model that was dropped goes where it was dropped.
         let mut placed = None;
-        if let (By::Drop(at), Some(asset)) = (&by, one_building(&done)) {
+        if let (By::Drop(at), Some(asset)) = (&by, one_model(&done)) {
             placed = Some(self.place_dropped(&asset, at));
         }
 
@@ -668,10 +721,10 @@ impl Editor {
         self.order_import(Order { find: Box::new(find), ask: Ask::Never, by: By::Textures(Box::new(first)) });
     }
 
-    /// Says how an import ended, with the textures that were imported for its buildings.
+    /// Says how an import ended, with the textures that were imported for its models.
     fn tell_import(&mut self, first: Ended, textures: Option<Done>) {
         let Ended { done, by, placed, .. } = first;
-        let one = one_building(&done);
+        let one = one_model(&done);
         let alone = matches!(by, By::Watch);
         let rebuilt = matches!(by, By::Rebuild);
         let at = if let By::Drop(at) = by { Some(at) } else { None };
@@ -691,13 +744,17 @@ impl Editor {
         }
 
         let mut said = vec![];
-        let placed = placed.and_then(|p| p.map_err(|why| said.push((Level::Warning, format!("Not placed: {why}")))).ok());
+        let worn = one.as_ref().is_some_and(|a| a.model.is_some());
+        let placed = placed
+            .and_then(|p| p.map_err(|why| said.push((if worn { Level::Question } else { Level::Warning }, notice::sentence(&why)))).ok());
 
         if !ended.is_empty() || !done.refused.is_empty() || stopped > 0 {
             let mut text = match (&ended[..], placed.is_some()) {
                 ([], _) => "Nothing was imported".to_owned(),
+                ([(a, ..)], true) if worn => format!("Imported {}, and the unit wears it", a.name),
                 ([(a, ..)], true) => format!("Imported and placed {}", a.name),
                 ([(a, ..)], false) => format!("Imported {}", a.name),
+                (many, true) if worn => format!("Imported {}, and the unit wears the model", plural(many.len(), "asset")),
                 (many, true) => format!("Imported {}, and placed the building", plural(many.len(), "asset")),
                 (many, false) => format!("Imported {}", plural(many.len(), "asset")),
             };
@@ -712,7 +769,7 @@ impl Editor {
                 text = format!("{text}, {stopped} not: stopped");
             }
 
-            // What the textures are for says enough of them: a building's own trouble comes first.
+            // What the textures are for says enough of them: a model's own trouble comes first.
             said.extend(warnings(ended.iter().map(|(_, _, o)| o)).into_iter().map(|w| (Level::Warning, w)));
             let theirs = theirs(ended.iter().map(|(_, _, o)| o)).filter(|_| !alone && !rebuilt);
             if let Some(textures) = textures {
@@ -766,21 +823,22 @@ impl Editor {
         }
     }
 
-    /// Puts a building where it was dropped. Returns the document and its version then, for undoing it.
-    fn place_dropped(&mut self, asset: &ImportedAsset, at: &DropAt) -> Result<(DocumentId, u64), String> {
+    /// Puts a model where it was dropped.
+    fn place_dropped(&mut self, asset: &ImportedAsset, at: &DropAt) -> Result<Placed, String> {
         if self.active_tool_id() != at.tool || self.docs.active_id() != at.doc {
-            return Err("another document is open now".to_owned());
+            return Err("it was not placed: another document is open now".to_owned());
         }
 
-        self.use_import(asset, Some(at.ray))?;
-        let version = self.docs.find(at.doc).map_or(0, |d| d.history().version());
-        Ok((at.doc, version))
+        let version = |e: &Self| e.docs.find(at.doc).map(|d| d.history().version());
+        let before = version(self);
+        self.use_import(asset, &at.at)?;
+        Ok(Placed { doc: at.doc, version: version(self).filter(|v| Some(*v) != before) })
     }
 
-    /// Has the active tool use something imported, at a ray of its 3D view or where the user clicks next.
-    fn use_import(&mut self, asset: &ImportedAsset, ray: Option<(Float3, Float3)>) -> Result<String, String> {
+    /// Has the active tool use something imported.
+    fn use_import(&mut self, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
         self.with_active_tool(|t, e| match t.import_use(e, asset) {
-            Some(_) => t.use_import(e, asset, ray),
+            Some(_) => t.use_import(e, asset, at),
             None => Err(format!("{} has no use for it", t.title())),
         })
         .unwrap_or_else(|| Err("no tool is active".to_owned()))
@@ -791,15 +849,56 @@ impl Editor {
         self.with_active_tool(|t, e| t.import_use(e, asset)).flatten()
     }
 
-    /// Takes back an import (and the building it placed).
+    /// A button that uses something imported was pressed: the user is asked for its place, when the tool has several.
+    fn use_or_ask(&mut self, asset: ImportedAsset) {
+        let places = self.with_active_tool(|t, e| t.import_places(e, &asset)).unwrap_or_default();
+        if places.is_empty() {
+            let said = self.use_import(&asset, &UseAt::Click);
+            let failed = said.is_err();
+            self.status(&said.unwrap_or_else(|e| e), failed);
+        } else {
+            self.imports.placing = Some((asset, places, true));
+        }
+    }
+
+    /// Puts what the user was asked about at one of the places.
+    fn place_at(&mut self, asset: &ImportedAsset, id: String) {
+        let said = self.use_import(asset, &UseAt::Place(id));
+        let failed = said.is_err();
+        self.status(&said.unwrap_or_else(|e| e), failed);
+    }
+
+    /// The list of places for something imported.
+    fn draw_places(&mut self) {
+        const LIST: &str = "##import_places";
+        let Some((asset, places, opens)) = self.imports.placing.take() else { return };
+        if opens {
+            gui::open_popup(LIST);
+        }
+
+        if !gui::begin_popup(LIST) {
+            return;
+        }
+
+        gui::text_disabled(&format!("{} goes in", asset.name));
+        gui::separator();
+        let picked = places.iter().find(|(id, name)| gui::selectable(&format!("{name}##{id}"), false, 0)).map(|p| p.0.clone());
+        gui::end_popup();
+        match picked {
+            Some(id) => self.place_at(&asset, id),
+            None => self.imports.placing = Some((asset, places, false)),
+        }
+    }
+
+    /// Takes back an import (and the model it placed).
     fn undo_import(&mut self, taken: &notice::Taken) {
         match undo(&self.import_project(), &taken.outcomes) {
             Ok(files) => {
                 let mut said = vec![];
-                if let Some((doc, version)) = taken.placed {
+                if let Some(Placed { doc, version: Some(version) }) = taken.placed {
                     let placed = self.docs.find_mut(doc).filter(|d| d.history().version() == version);
                     if !placed.is_some_and(|d| d.history_mut().undo()) {
-                        said.push((Level::Warning, "The building it placed stays there: the document was edited since.".to_owned()));
+                        said.push((Level::Warning, "What it placed stays there: the document was edited since.".to_owned()));
                     }
                 }
 
@@ -862,6 +961,7 @@ impl Editor {
         self.draw_import_dialog();
         self.draw_delete_question();
         self.draw_import_notices();
+        self.draw_places();
         self.draw_drop_overlay();
     }
 }
@@ -872,7 +972,7 @@ pub(crate) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "import",
         &format!("import <file or folder>... {}", wce_import::words::USAGE),
-        "convert buildings and textures, and copy files the game reads as they are, into the project; a script waits for it",
+        "convert buildings, unit parts, weapons and textures, and copy files the game reads as they are, into the project; a script waits for it",
         |e, a| match Choices::of(a) {
             Err(why) => CommandResult::fail(why),
             Ok((_, paths)) if paths.is_empty() => CommandResult::fail("usage: import <file or folder>..."),
@@ -1022,6 +1122,22 @@ fn register_ui(c: &mut CommandRegistry<Editor>) {
             result.map_or_else(CommandResult::fail, |said| CommandResult::success(said).wait(2))
         },
     );
+
+    c.add("import_place", "import_place [name]", "script: a place of the list a notice's `use` opened; without one, the list", |e, a| {
+        let Some((asset, places, _)) = e.imports.placing.clone() else { return CommandResult::fail("no list of places is open") };
+        let Some(name) = a.first() else {
+            return CommandResult::success(places.into_iter().map(|p| p.1).collect::<Vec<_>>().join("\n"));
+        };
+        match places.into_iter().find(|p| p.1 == *name) {
+            Some((id, _)) => {
+                e.imports.placing = None;
+                e.place_at(&asset, id);
+                CommandResult::success("").wait(2)
+            }
+
+            None => CommandResult::fail(format!("no place '{name}'")),
+        }
+    });
 
     c.add(
         "import_notice",

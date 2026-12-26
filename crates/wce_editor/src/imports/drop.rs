@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use super::DropAt;
 use super::notice::{Action, Notice};
 use crate::editor::Editor;
+use crate::tool::UseAt;
 use crate::{gui, icons, styled, theme};
 
 #[derive(Default)]
@@ -87,7 +88,12 @@ impl Editor {
         let ray = self.view_pixel(at).and_then(|(x, y)| self.viewport.ray(x, y));
         let doc = self.docs.active_id();
         let places = self.with_active_tool(|t, e| t.drop_hint(e)).flatten().is_some();
-        let at = ray.filter(|_| places).map(|ray| DropAt { tool: self.active_tool_id().to_owned(), doc, ray });
+        let at = ray.filter(|_| places).map(|ray| {
+            let place = self.with_active_tool(|t, e| t.drop_place(e, ray)).flatten();
+            let near = place.as_ref().map(|p| p.folder.clone());
+            let at = place.and_then(|p| p.id).map_or(UseAt::Ray(ray.0, ray.1), UseAt::Place);
+            DropAt { tool: self.active_tool_id().to_owned(), doc, at, near }
+        });
         self.import_files(files, at);
     }
 

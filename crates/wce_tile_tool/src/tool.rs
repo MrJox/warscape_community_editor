@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::tool::{ImportedAsset, Tool, ViewportEvent, ViewportEventKind};
+use wce_editor::tool::{ImportedAsset, Tool, UseAt, ViewportEvent, ViewportEventKind};
 use wce_editor::{gui, icons, settings_window, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
@@ -6011,8 +6011,9 @@ impl Tool for TileTool {
         (asset.building.is_some() && document_id(e).is_some()).then_some("Place")
     }
 
-    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, ray: Option<(Float3, Float3)>) -> Result<String, String> {
+    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
         let key = asset.building.as_deref().ok_or("only buildings are placed on a tile")?;
+        let ray = if let UseAt::Ray(from, along) = *at { Some((from, along)) } else { None };
         self.place_building(e, key, ray)
     }
 

@@ -104,6 +104,10 @@ fi
 if [ -n "${WCE_BOB_BUILDINGS:-}" ]; then
     run building_check ex wce_import building_check "$GAME/assembly_kit/raw_data/art/battle/land/models/architecture" --bob "$WCE_BOB_BUILDINGS"
 fi
+# The importer's unit parts and weapons against BOB's (working_data of `bob_oracle.py run --processor Cs2`).
+if [ -n "${WCE_BOB_PARTS:-}" ]; then
+    run part_check ex wce_import part_check "$GAME/assembly_kit/raw_data/VariantMeshes" --bob "$WCE_BOB_PARTS" --skeletons "$WCE_BOB_PARTS"
+fi
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
 run unit_formats      ex wce_assets unit_formats_check "$GAME"
 run audio_formats     ex wce_audio_format audio_formats_check "$GAME"   # every bank, WEM and event_data.dat written back byte for byte (docs/plans/audio.md)

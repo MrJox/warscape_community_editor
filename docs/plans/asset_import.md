@@ -14,8 +14,11 @@ every pack export and in Share project, "Used by", and the game files of a team'
 ([importing.md](../importing.md), "The project as a mod pack"). A pack with an imported building, its textures and a custom battle map
 played in the game, started with that pack only (besides the movie packs of the data folder, which always load). Then added: a
 building's missing textures are imported from the paths its CS2 has, in the background ([importing.md](../importing.md), "In the
-editor"). Next: phase 7, unit parts and weapons. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`,
-`import_check` and `building_check` (gates) and `scripts/import_check.sh`. Attila first.
+editor"). Phase 7 done: unit parts, weapons, shields and crests
+([importing.md](../importing.md), "Unit parts and weapons"), dropped on a soldier in the Unit tool and worn; the kit's match BOB but
+for the differences in [re/bob_assets.md](../re/bob_assets.md), "Unit parts". A legionary's unit wore three of them in a battle; not
+looked at on the screen. Next: phase 8, skeletons and clips. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`,
+`texture_check`, `import_check`, `building_check` and `part_check` (gates) and `scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -53,7 +56,7 @@ differ.
 | Input | Output | State in the editor | Work |
 |---|---|---|---|
 | Building `.cs2` | RMV2 per piece, damage level and gate state; collapse `.anim`; `_tech.cs2.parsed`; `battlefield_buildings` and `models_building` rows | writers and row handling exist (`wce_walls`) | **large** |
-| Unit part, weapon, shield `.cs2` | RMV2 with bone weights, LODs, attachment points | RMV2 writer exists | medium |
+| Unit part, weapon, shield `.cs2` | RMV2 with bone weights, LODs, attachment points | done: `wce_import::part` | medium |
 | Skeleton `.cs2` + `.bone_table` | `.anim`, `.bone_inv_trans_mats` | `.anim` writer exists | small |
 | Clip `.cs2` | `.anim` | `.anim` writer exists | small |
 | `.tga` textures | `.dds`: DXT1/3/5, swizzled normals, gloss + level and mask 1-3 combined | done: `texture_convert`, `dxt_encode` | medium |
@@ -177,7 +180,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | 5 | Dialog, Imported assets, drag and drop | **done** | a dropped building stands in the tile |
 | 6 | Project to mod pack, references followed, team rebuild | **done** | the pack works on a clean install |
 | | **First release** | **11 to 17** | |
-| 7 | Unit parts, weapons | 2 to 3 | worn by a unit in game |
+| 7 | Unit parts, weapons | **done** | worn by a unit in game |
 | 8 | Skeletons and clips, fragment entries | 1 to 1.5 | `.anim` files match BOB's |
 | 9 | Events | 1 to 2 | a new clip has its sounds |
 | 10 | Vehicles, ships, vegetation, campaign and tile meshes | 4 to 7 | per kind, as phase 4 |

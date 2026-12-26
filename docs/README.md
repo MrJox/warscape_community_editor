@@ -140,7 +140,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_import` — asset import without BOB, no UI: what a file is, `rules.bob`, settings files, checks, all-or-none writing, reimport,
   delete, undo, a team's imports rebuilt; the project as a mod pack (`src/pack.rs`); `src/look.rs`, `src/import.rs`, `src/reimport.rs`,
   `src/settings.rs`; CS2 to models `src/model.rs`, buildings
-  `src/building/`
+  `src/building/`, unit parts and weapons `src/part.rs`, their skeletons `src/skeleton.rs`
 - `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
   settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are
   `wce_editor::pickers`, its cards `wce_editor::unit_cards`

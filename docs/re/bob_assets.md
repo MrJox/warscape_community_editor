@@ -115,6 +115,46 @@ In game (2026-12-26): `eastern_new_1` and `gondorean_marchingcamp_table`, import
 in the battle under their keys at full health; a battle script set the first on fire, which took it to 49 % in a minute, and destroyed
 the second, which went to 0 with its collapse; no crash. Read from the game by the script, not looked at on the screen.
 
+## Unit parts
+
+Skinned parts, weapons and shields: `Cs2` in the configuration, `[RigidModelV2]` in `rules.bob`. The kit has 17 with their sources;
+probes with changed copies settled the rest (`part_check`, 2026-12-26). RMV2 version 6; the material names and textures of "Buildings"
+hold, with the weighted shaders for skinned meshes.
+
+- **Levels of detail** go by the number in `_lodN` at the end of the name (any case): 100, 200, 400, 500 and 1000 m. `LODDistance1` to
+  `4` change nothing. A drawn mesh without it is an error; with `SingleLOD` all meshes are in one level at 100 m.
+- **Names**: a skinned mesh loses `_lodN`, a rigid one keeps it; cut to 31 characters. Parent and matrix index -1, identity matrices.
+- **Skinned**: pivot 0; positions are the scene's (the node's place is ignored) turned half a turn about Y: (-x, y, -z). Directions are
+  stored x, y, z, rounded; the tangent's slot has the direction of v, the bitangent's that of u.
+- **Rigid**: not turned, the pivot is the middle of the box; directions as in buildings (z, y, x, cut).
+- **Weights**: strongest first, `floor(w * 255)`. Two bones a vertex, but four for the skeletons whose `.bone_table` says so. With two,
+  the second's byte is 0 and what was dropped is not made up for; with four, the kept ones are made 1 and the rest of the numbers
+  repeat the first bone. Weights that add up to less than 1 make BOB shrink the position.
+- **Attachment points**: an `AP_` mesh's place relative to the bone it is below; in a rigid model bone -1 and its place in the scene.
+  After them `weapon_01`, `03`, `02`, `04`, `05` for the skeletons that have those bones. On every mesh of every level.
+- **BOB refuses**: a skinned mesh with a rigid shader and the reverse, `weighted_cloth` and `weighted_cloak`, a skeleton it doesn't
+  know, bones the skeleton lacks, vertices without weights, missing textures (diffuse, gloss, normal; the mask of a skin).
+  `AnimationType` left empty on a skinned part gives an empty file and no error.
+- `DisableAlphaTest = true` leaves out the material's list of integers. The importer has no such setting, nor `SingleLOD`.
+
+### What is not as BOB has it: unit parts
+
+Levels, names, bounds, pivots, materials, textures, attachment points and triangles are the same on all 15 that both make.
+
+| What | The same | Why |
+|---|---|---|
+| Made | 15 of 17 | **deliberate**: a shield with a weighted shader (the rigid one is taken) and a head without a skin mask (the game's stand-in `test_mask` is named), both of which BOB refuses |
+| Vertices | 66 of 67 meshes | as in buildings: BOB keeps some that agree apart |
+| Normals | 253,418 of 253,974 corners | a byte off |
+| Bones and weights | 241,566 of 241,608 corners | **deliberate**: a bone named twice in a vertex is counted once, and the weights kept are made 1 |
+
+Not compared: four bones a vertex against BOB's files of whole parts, only on single probes.
+
+In game (2026-12-26): a helmet, a shield (both under new names) and an armour of the kit, dropped on `att_rom_legio_comitatenses_west`
+in the Unit tool and packed with **Project to mod pack**, played in a battle. A second battle had the other models of the three slots
+taken out of the packed definition by script, so that every man had to wear the imported ones. Both times all 160 men stood to the end
+of the check, without a crash; the second time the game's memory held data of all three models. Not looked at on the screen.
+
 ## Clips
 
 Checked on every frame of 77 clips for the bones whose CS2 parent is a skeleton bone (worst difference 0.008 degrees), and on three

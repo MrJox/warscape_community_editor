@@ -14,11 +14,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use wce_editor::editor::Editor;
-use wce_editor::tool::{ImportedAsset, Tool, ViewportEvent};
+use wce_editor::tool::{ImportedAsset, Tool, UseAt, ViewportEvent};
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
-use wce_foundation::math::Float3;
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_tile::prefab_stage::{FEATHER_ATTR, NORMALIZE_ATTR, STAGE_ATTR, StageSettings};
 use wce_tile::prefab_terrain::DEFAULT_FEATHER;
@@ -1421,8 +1420,8 @@ impl Tool for PrefabTool {
         self.tile.import_use(e, asset)
     }
 
-    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, ray: Option<(Float3, Float3)>) -> Result<String, String> {
-        self.tile.use_import(e, asset, ray)
+    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        self.tile.use_import(e, asset, at)
     }
 
     fn drop_hint(&self, e: &Editor) -> Option<&'static str> {

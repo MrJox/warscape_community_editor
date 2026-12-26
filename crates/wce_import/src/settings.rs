@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use wce_formats::texture_convert::{TextureOptions, TextureRole};
@@ -13,6 +14,8 @@ use wce_foundation::files::write_replacing;
 
 use crate::building::BuildingSettings;
 use crate::names;
+use crate::part::PartSettings;
+use crate::skeleton::Skeletons;
 
 /// The end of a settings file's name.
 pub const ENDING: &str = ".wce_import";
@@ -207,6 +210,10 @@ pub struct ImportFile {
     pub texture: Option<TextureSettings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub building: Option<BuildingSettings>,
+
+    /// Of a unit part, a weapon or a prop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<PartSettings>,
     #[serde(default, rename = "source")]
     pub sources: Vec<Entry>,
     #[serde(default, rename = "output")]
@@ -273,12 +280,24 @@ pub struct Project {
 
     /// This machine's [`Machine`] file.
     machine: PathBuf,
+
+    /// The skeletons a unit's parts can move with: the game's and the project's.
+    skeletons: Arc<Skeletons>,
 }
 
 impl Project {
     /// `root`: the projects folder. `config`: the folder of this machine's settings.
     pub fn new(root: impl Into<PathBuf>, config: &Path) -> Self {
-        Self { root: root.into(), machine: config.join("imports.toml") }
+        Self { root: root.into(), machine: config.join("imports.toml"), skeletons: Arc::default() }
+    }
+
+    #[must_use]
+    pub fn with_skeletons(self, skeletons: Arc<Skeletons>) -> Self {
+        Self { skeletons, ..self }
+    }
+
+    pub fn skeletons(&self) -> &Skeletons {
+        &self.skeletons
     }
 
     /// The sources of what is converted, in the Assembly Kit's layout.
@@ -419,6 +438,7 @@ mod tests {
             in_place: false,
             texture: Some(TextureSettings { role: TextureRole::Colour, options: TextureRole::Colour.options() }),
             building: None,
+            part: None,
             sources: vec![Entry { file: "a_diffuse.tga".to_owned(), hash: "1-2".to_owned() }],
             outputs: vec![Entry { file: "rigidmodels/decals/a_diffuse.dds".to_owned(), hash: "3-4".to_owned() }],
             other: toml::Table::new(),
@@ -430,6 +450,8 @@ mod tests {
         let mut file = sample();
         assert_eq!(ImportFile::parse(&file.text()).unwrap(), file);
         file.building = Some(BuildingSettings { can_burn: false, fire_spacing: 4.5, ..BuildingSettings::default() });
+        assert_eq!(ImportFile::parse(&file.text()).unwrap(), file);
+        file.part = Some(PartSettings { skeleton: "rome_man_game".to_owned(), ..PartSettings::default() });
         assert_eq!(ImportFile::parse(&file.text()).unwrap(), file);
         file.other.insert("later".to_owned(), toml::Value::Integer(7));
         file.other.insert("table".to_owned(), toml::Value::Table([("x".to_owned(), toml::Value::Boolean(true))].into_iter().collect()));

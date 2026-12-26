@@ -9,7 +9,7 @@ use crate::settings::{Kind, Purpose};
 /// The words [`Choices::take`] knows, for a command's help.
 pub const USAGE: &str = "[for=building|unit|ship|decal|campaign] [to=<game folder>] [role=colour|normal|...] [max_size=<pixels>] [kind=...] [overwrite]; for a \
      building [category=generic|fort_wall|gate|...] [sound=stone|wood|...] [hit_points=<n>] [burns=yes|no] [collision_3d=yes|no] \
-     [joiner=yes|no] [auxiliary=yes|no] [gun=<gun type>] [fire_spacing=<metres>] [fps=<n>]";
+     [joiner=yes|no] [auxiliary=yes|no] [gun=<gun type>] [fire_spacing=<metres>] [fps=<n>]; for a unit part [skeleton=<name>]";
 
 /// The value called `word`, or a message with the ones there are.
 fn one_of<T: Copy + serde::Serialize>(word: &str, all: &[T]) -> Result<T, String> {
@@ -64,6 +64,7 @@ impl Choices {
             "gun" => self.building.gun_type = Some(if value == "none" { String::new() } else { value.to_owned() }),
             "fire_spacing" => self.building.fire_spacing = Some(number(value)?),
             "fps" => self.building.fps = Some(number(value)?),
+            "skeleton" => self.part.skeleton = Some(value.to_ascii_lowercase()),
             "from" => {
                 self.side = Some(match value {
                     "original" => Side::Original,

@@ -11,7 +11,8 @@ commands are in `wce_editor/src/imports/`). Total War: Attila only. What is plan
 | `.tga` | `.dds`. The end of the name says what it is (`_diffuse`, `_normal`, `_gloss`, ...); `_gloss` and `_level`, and `_mask1` to `_mask3`, become one texture, and one of them brings the others from its folder or the project |
 | `.dds`, `.rigid_model_v2`, `.anim`, `.cs2.parsed` | the same file, checked |
 | `.cs2` of a building | its models, collapses, logic file, defence zones and database rows ([below](#buildings)) |
-| any other `.cs2` | nothing yet: its kind (unit part, clip, ...) is told and its meshes are checked, then it is refused, as only buildings have a converter |
+| `.cs2` of a unit part (skinned: a body, a helmet, clothes) or of a weapon, shield or crest (rigid) | its model ([below](#unit-parts-and-weapons)) |
+| any other `.cs2` | nothing yet: its kind (clip, skeleton, ...) is told and its meshes are checked, then it is refused, as it has no converter |
 | anything else | refused, with what to do instead ("Export it as CS2 first.") |
 
 A `.cs2`'s kind comes from its contents where they tell (pieces with destruction states, bones, no mesh), else from its folder
@@ -23,9 +24,9 @@ A `.cs2`'s kind comes from its contents where they tell (pieces with destruction
 unclear or wrong they are imported at once. A notice at the bottom right says what became of them, with **Settings...**, **Undo** and,
 when the open tool can use the asset, **Place**. Undo puts the project's files back as they were, unless one was edited since.
 
-**A building's textures** come by themselves (`wce_import::wanted`): a CS2 has the path of each on the artist's machine. One that
-neither the project nor the game nor a mod has is imported from there, into the folder the model looks in; with no file at that path,
-the building is imported all the same and a warning names the texture and the path. The building is there (and placed) first; its
+**The textures of a building or a unit part** come by themselves (`wce_import::wanted`): a CS2 has the path of each on the artist's
+machine. One that neither the project nor the game nor a mod has is imported from there, into the folder the model looks in; with no
+file at that path, the model is imported all the same and a warning names the texture and the path. It is there (and placed) first; its
 textures follow in the background, and each is drawn as soon as it is made. The card at the bottom right shows how far it is, with
 **Cancel**; then one notice tells of all of it, and its Undo takes all of it back.
 
@@ -41,7 +42,8 @@ that are ready; the others stay in the dialog.
 
 **A drop** (`drop.rs`) says while the files hover what happens with them. One building dropped on the 3D view of the Tile or Prefab
 tool stands on the ground there, selected, as one undo step; undoing the import takes it away too, as long as the document was not
-edited since. Several buildings are only imported. A sound replaces the one selected in the Audio tool; elsewhere the notice leads
+edited since. Several buildings are only imported. In the Unit tool one part dropped on the soldier is worn by it
+([below](#unit-parts-and-weapons)). A sound replaces the one selected in the Audio tool; elsewhere the notice leads
 there.
 
 **View > Imported assets** (`panel.rs`) lists what the project has, with pictures and whether it is up to date. A double click or
@@ -106,14 +108,16 @@ waits at its line, and the line fails when something was not imported (what coul
 - `to=<folder>`: the game's folder, over `for`.
 - `role=colour|normal|...`, `max_size=<pixels>` (0: as large as the source): for textures.
 - `kind=<kind>`: for a `.cs2` that nothing tells the kind of.
+- `skeleton=<name>`: for a unit part.
 - `overwrite`: files that were edited, or that no import made, are written over.
 - `from=original|project` (reimport): which copy of the source, when both changed.
 - For buildings: `category`, `sound`, `hit_points`, `burns=yes|no`, `collision_3d=yes|no`, `joiner=yes|no`, `auxiliary=yes|no`,
   `gun=<type>|none`, `fire_spacing=<metres>`, `fps=<number>`.
 
 For scripts that check the interface: `import_files <files>` (as the menu), `drop <x> <y> <files>`, `drop hover <x> <y>`, `drop off`,
-`import_wait`, `import_dialog [open <asset>|import|cancel|select <name>|set <choices>]` and
-`import_notice [use|settings|undo|reimport|close]`; without a word the last two say what is shown.
+`import_wait`, `import_place [name]` (a slot of the list that a notice's Wear opened; without a name, the list), `import_dialog [open
+<asset>|import|cancel|select <name>|set <choices>]` and `import_notice [use|settings|undo|reimport|close]`; without a word the last two
+say what is shown.
 
 ## Where the files are
 
@@ -154,7 +158,7 @@ file = "rigidmodels/buildings/textures/wall_diffuse.dds"
 hash = "b8-90a1d2a2f8f5b1c3"
 ```
 
-A building's file has a `[building]` table instead, with the settings below.
+A building's file has a `[building]` table instead, a unit part's or a weapon's a `[part]` table, with the settings below.
 
 A hash is the length and FNV-1a of the contents. Keys an editor doesn't know are kept; a file with a higher `version` is not touched.
 
@@ -200,6 +204,46 @@ so soldiers walk through it); firing and docking lines without their properties;
 
 Launch in game takes the imported buildings of the tile along: their files, the textures these name, and their rows.
 
+## Unit parts and weapons
+
+One `.rigid_model_v2` (`wce_import::part`). A CS2 with skinned meshes is a **unit part**, one with rigid meshes only that nothing else
+claims a **prop** (a weapon, a shield, a crest). The objects of the scene:
+
+| Name | What it is |
+|---|---|
+| `helmet_lod1` to `helmet_lod5` | what is drawn, nearest level of detail first; several meshes may have the same number |
+| `AP_crest` | a place where other models are put, called `crest`; it belongs to the bone it is below |
+| anything without a material | a helper, left out |
+
+A part of the skeleton of men also gets the places `weapon_01` to `weapon_05` for its weapon bones, as the game's own models have.
+
+**The folder** ("Part of" in the dialog) is what tells a helmet from a cloak: `variantmeshes/_variantmodels/...`. The first of these
+that says: the choice; the last import; a `rules.bob`'s `TargetPath`; the source's own folder below `VariantModels` of a kit's
+`raw_data` (also a copy of it); the folder of what the soldier wears where it was dropped. Else it is asked, from a list of the game's
+folders.
+
+**The skeleton** (`wce_import::skeleton`): one of the game's or the project's `animations/skeletons` that has every bone the vertices
+move with; best first by the bones the scene has, how near they are, and battle skeletons (two bones a vertex) before cinematic ones.
+It is asked only when the best is a guess. The bones' numbers in the model are the skeleton's own order.
+
+| Setting | `rules.bob`, `[RigidModelV2]` | Usual |
+|---|---|---|
+| the folder | `TargetPath` | as above |
+| `skeleton` | `AnimationType` | the best match |
+| `textures`: the folder below its own | `TextureSubFolder` | `tex` |
+| `lod_distances` | none (BOB ignores `LODDistance1` to `4`) | 100, 200, 400, 500, 1000 |
+
+**Errors**: a bone the skeleton doesn't have; vertices without a weight; a drawn mesh without a level's number beside others that have
+one; a rigid mesh in a skinned part, or the reverse. **Warnings**: bones more than 5 cm from the skeleton's; one level of detail only;
+more than 10,000 triangles; a texture nobody has. A note says when vertices move with more bones than the skeleton's models have: the
+strongest are kept and make up the whole.
+
+**In the Unit tool** (`wce_unit_tool/src/wear.rs`): a part dropped on the soldier joins the choices of the slot of the part under the
+cursor, or of the selected slot; the soldier wears it at once, as one undo step that the import's Undo takes away too. When the game
+keeps models of that folder in other slots (a shield dropped on a helmet), or nothing is under the cursor, it is imported and the
+notice's **Wear** lists the slots, the likeliest first. The definition is saved by the user. Nothing in a slot is replaced: to have
+every man wear it, delete the slot's other models.
+
 ## What is checked
 
 A problem is a note (decided or put right), a warning (imported all the same), a question (not imported until a choice answers it) or an
@@ -225,6 +269,8 @@ imported building's new model. A procedural wall built from an imported building
   also made are where BOB put them.
 - `building_check` (an example, a gate when `WCE_BOB_BUILDINGS` names BOB's output): converts the kit's buildings and compares every
   property with BOB's files; what differs and why: [re/bob_assets.md](re/bob_assets.md), "What is not as BOB has it".
+- `part_check` (an example, a gate when `WCE_BOB_PARTS` names BOB's `working_data`): the same for unit parts, weapons and shields; what
+  differs and why: [re/bob_assets.md](re/bob_assets.md), "Unit parts".
 - `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`, then the menu, the dialog, the notices and the
   offer to reimport; with `WCE_BUILDING_CS2` (a building's `.cs2`) also a drop on a tile, the project as a mod pack, and a shared zip whose
-  game files are made.
+  game files are made; with `WCE_PART_CS2` (a helmet's) a drop on a soldier, its undo, and the unit's definition as a mod pack.

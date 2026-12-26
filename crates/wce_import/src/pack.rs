@@ -17,6 +17,7 @@ use crate::{State, state};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Group {
     Buildings,
+    Parts,
     Textures,
     Ready,
     Units,
@@ -28,8 +29,9 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Buildings,
+        Self::Parts,
         Self::Textures,
         Self::Ready,
         Self::Units,
@@ -43,6 +45,7 @@ impl Group {
     pub fn label(self) -> &'static str {
         match self {
             Self::Buildings => "Imported buildings",
+            Self::Parts => "Imported unit parts",
             Self::Textures => "Imported textures",
             Self::Ready => "Other imports",
             Self::Units => "Units",
@@ -96,6 +99,7 @@ pub fn items(project: &Project) -> Vec<Item> {
         let id = project.asset_name(&settings);
         let group = match file.kind {
             Kind::Building => Group::Buildings,
+            Kind::UnitPart | Kind::Prop => Group::Parts,
             Kind::Texture => Group::Textures,
             _ => Group::Ready,
         };

@@ -17,7 +17,7 @@ use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
 use wce_editor::pickers::{pick_button, search_combo};
 use wce_editor::theme;
-use wce_editor::tool::Tool;
+use wce_editor::tool::{DropPlace, ImportedAsset, ProjectUses, Tool, UseAt};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
 use wce_editor_core::inspector::Inspector;
@@ -42,6 +42,8 @@ mod ship;
 mod structure;
 #[path = "thumbs.rs"]
 mod thumbs;
+#[path = "wear.rs"]
+mod wear;
 #[path = "weather.rs"]
 mod weather;
 
@@ -794,6 +796,18 @@ impl UnitTool {
         let Some(vfs) = e.vfs().cloned() else { return };
         let Some(d) = document(e) else { return };
         let (tree, version, path) = (d.tree(), d.version(), d.source().vfs_path.clone());
+
+        // An undone edit may have taken what was shown or selected.
+        if self.worn != Some(version) {
+            let there = |at: &NodePath, pin: &SlotPin| match (tree.node(at), pin) {
+                (Some(Node::Slot(s)), SlotPin::Alternative(k)) => *k < s.alternatives.len(),
+                (Some(Node::Slot(_)), SlotPin::Off) => true,
+                _ => false,
+            };
+            self.pins.slots.retain(|at, pin| there(at, pin));
+            self.selected = self.selected.take().filter(|s| tree.node(s).is_some());
+        }
+
         let pins = self.effective_pins();
         let key = hash_of(&(
             version,
@@ -1004,6 +1018,11 @@ impl UnitTool {
     /// The node of the part under a pixel of the viewport, the nearest one.
     fn pick_part(&mut self, e: &Editor, x: i32, y: i32) -> Option<(NodePath, String)> {
         let (origin, dir) = e.viewport.ray(x, y)?;
+        self.pick_ray(e, origin, dir)
+    }
+
+    /// The node of the nearest part that a ray meets, and its model.
+    fn pick_ray(&mut self, e: &Editor, origin: Float3, dir: Float3) -> Option<(NodePath, String)> {
         let mut best: Option<(f32, NodePath, String)> = None;
         let posed = std::mem::take(&mut self.posed);
         for p in &posed {
@@ -2404,6 +2423,36 @@ impl Tool for UnitTool {
 
         self.mask_for = None;
         self.ship_selection_lost();
+    }
+
+    fn game_files_changed(&mut self, e: &mut Editor, paths: &[String]) {
+        self.forget_files(e, paths);
+    }
+
+    fn import_use(&self, e: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
+        let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
+        (open && asset.model.is_some()).then_some("Wear")
+    }
+
+    fn import_places(&mut self, e: &mut Editor, asset: &ImportedAsset) -> Vec<(String, String)> {
+        self.wear_places(e, asset)
+    }
+
+    fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
+        self.wear(e, asset, at)
+    }
+
+    fn drop_hint(&self, e: &Editor) -> Option<&'static str> {
+        let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
+        open.then_some("A part or weapon joins the models of the slot under the cursor")
+    }
+
+    fn drop_place(&mut self, e: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
+        self.wear_place(e, ray)
+    }
+
+    fn project_uses(&mut self, e: &mut Editor) -> Option<ProjectUses> {
+        Self::uses_of_document(e)
     }
 
     fn game_changed(&mut self, e: &mut Editor) {

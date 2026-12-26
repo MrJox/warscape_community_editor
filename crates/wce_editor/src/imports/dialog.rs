@@ -9,6 +9,7 @@ use wce_formats::texture_convert::TextureRole;
 use wce_game_lists::{BuildingLists, readable};
 use wce_import::building::CATEGORIES;
 use wce_import::look::Side;
+use wce_import::part;
 use wce_import::{Answer, Choices, Kind, Level, Project, Purpose, Refused};
 
 use super::notice::{mark, marked_text, sentence};
@@ -348,7 +349,7 @@ impl Dialog {
     }
 
     /// The settings of the lines selected.
-    fn draw_settings(&mut self, e: &Editor) -> Option<Asked> {
+    fn draw_settings(&mut self, e: &mut Editor) -> Option<Asked> {
         let selected: Vec<usize> = self.selected.iter().copied().filter(|&i| i < self.rows.len()).collect();
         let rows: Vec<&Row> = selected.iter().map(|&i| &self.rows[i]).collect();
         let first = *rows.first()?;
@@ -384,12 +385,14 @@ impl Dialog {
             };
             gui::set_next_item_width(r.width);
             if gui::begin_combo("##kind", shown) {
-                if gui::selectable(kind_name(Kind::Building), kind == Some(Some(Kind::Building)), 0) {
-                    asked = choose_and_look(|c| c.kind = Some(Kind::Building));
+                for k in [Kind::Building, Kind::UnitPart, Kind::Prop] {
+                    if gui::selectable(kind_name(k), kind == Some(Some(k)), 0) {
+                        asked = choose_and_look(move |c| c.kind = Some(k));
+                    }
                 }
 
                 gui::begin_disabled(true);
-                for k in [Kind::UnitPart, Kind::Prop, Kind::Clip, Kind::Skeleton, Kind::Vegetation, Kind::Ship, Kind::CampaignModel] {
+                for k in [Kind::Clip, Kind::Skeleton, Kind::Vegetation, Kind::Ship, Kind::CampaignModel] {
                     gui::selectable(&format!("{} (not yet)", kind_name(k)), kind == Some(Some(k)), 0);
                 }
 
@@ -407,6 +410,11 @@ impl Dialog {
             }
 
             Some(Kind::Texture) => self.draw_texture(&selected, e),
+            Some(Kind::UnitPart | Kind::Prop) => {
+                drop(rows);
+                self.draw_part(&selected, e)
+            }
+
             Some(Kind::Ready) => self.draw_ready(&selected, e),
             _ => None,
         };
@@ -494,6 +502,59 @@ impl Dialog {
         let mut fps = first.fps;
         if gui::drag_float("##fps", &mut fps, 0.1, 1.0, 120.0, "%.0f fps") {
             asked = choose(move |x| x.building.fps = Some(fps));
+        }
+
+        asked
+    }
+
+    /// The settings of unit parts, weapons and props.
+    fn draw_part(&mut self, selected: &[usize], e: &mut Editor) -> Option<Asked> {
+        let folders = self.folders.entry(part::FOLDER.to_owned()).or_insert_with(|| {
+            let files = e.vfs().map(|v| v.list(part::FOLDER, ".rigid_model_v2")).unwrap_or_default();
+            let below = |f: &&str| Some(f.strip_prefix(part::FOLDER)?.trim_start_matches('/').rsplit_once('/')?.0.to_owned());
+            files.iter().filter_map(below).collect::<BTreeSet<String>>().into_iter().collect()
+        });
+        let target = common(selected.iter().map(|&i| self.rows[i].asset.target.as_str()));
+        let below = |t: &str| t.strip_prefix(part::FOLDER).map_or(t, |t| t.trim_start_matches('/')).to_owned();
+        let shown = match target {
+            Some("") => "Choose...".to_owned(),
+            Some(t) => below(t),
+            None => SEVERAL.to_owned(),
+        };
+        let mut asked = None;
+        let r = styled::row("Part of", "The game's folder with others like it. Type a new one's name to use it.");
+        gui::set_next_item_width(r.width);
+        let filter = self.filters.get_mut("part");
+        let typed = wce_import::names::folder(filter.trim());
+        let new = !typed.is_empty() && !folders.contains(&typed);
+        let with_new: Vec<&str> = folders.iter().map(String::as_str).chain(new.then_some(typed.as_str())).collect();
+        if let Some(picked) = pickers::search_combo("##part", target.unwrap_or_default(), filter, &shown, &with_new) {
+            asked = choose_and_look(move |x| x.target = Some(format!("{}/{picked}", part::FOLDER)));
+        }
+
+        if selected.iter().any(|&i| self.rows[i].asset.kind != Some(Kind::UnitPart)) {
+            return asked;
+        }
+
+        // Those that fit the first, then the others: what they lack is said once one is chosen.
+        let settings = selected.iter().filter_map(|&i| self.rows[i].asset.part.as_ref());
+        let current = common(settings.map(|p| p.skeleton.as_str()));
+        let shown = match current {
+            Some("") => "Choose...",
+            Some(s) => s,
+            None => SEVERAL,
+        };
+        let mut names = selected.first().map(|&i| self.rows[i].asset.fits.clone()).unwrap_or_default();
+        let project = e.importer();
+        let others: Vec<String> = project.skeletons().all().iter().map(|s| s.name.clone()).filter(|n| !names.contains(n)).collect();
+        names.extend(others);
+        let r = styled::row(
+            "Skeleton",
+            "Whose animations move it. The ones that have all of its bones come first; rome_man_game is the men of battles.",
+        );
+        gui::set_next_item_width(r.width);
+        if let Some(picked) = pickers::search_combo("##skeleton", "", self.filters.get_mut("skeleton"), shown, &names) {
+            asked = choose_and_look(move |x| x.part.skeleton = Some(picked.clone()));
         }
 
         asked
@@ -640,7 +701,7 @@ impl Editor {
 
     /// Script: choices for the lines selected.
     pub(super) fn set_in_dialog(&mut self, words: &[String]) -> Result<(), String> {
-        let project = self.import_project();
+        let project = self.importer();
         let d = self.imports.dialog.as_mut().ok_or("the dialog is not open")?;
         for w in words {
             if !Choices::default().take(w)? {
@@ -648,7 +709,7 @@ impl Editor {
             }
 
             let w = w.clone();
-            let look = ["for=", "to=", "kind=", "role=", "from="].iter().any(|k| w.starts_with(k));
+            let look = ["for=", "to=", "kind=", "role=", "from=", "skeleton="].iter().any(|k| w.starts_with(k));
             let change = move |c: &mut Choices| drop(c.take(&w));
             d.apply(&project, Asked::Choose(Box::new(change), look));
         }
@@ -671,7 +732,7 @@ impl Editor {
 
     pub(super) fn draw_import_dialog(&mut self) {
         let Some(mut d) = self.imports.dialog.take() else { return };
-        let project = self.import_project();
+        let project = self.importer();
         d.look(&project);
 
         // Another dialog may be open: this one waits for its end.

@@ -1273,6 +1273,7 @@ impl Editor {
             }
         }
 
+        self.import_files_changed(&paths);
         if let (Some(live), Some(vfs)) = (&self.live_files, &self.vfs) {
             live.set(vfs.clone());
             if let Some(renderer) = self.renderer.as_mut() {

@@ -22,7 +22,7 @@ const TITLE: &str = "Imported assets";
 const PICTURE: f32 = 36.0;
 
 /// The kinds the filter has: those that can be imported.
-const KINDS: [Kind; 3] = [Kind::Building, Kind::Texture, Kind::Ready];
+const KINDS: [Kind; 5] = [Kind::Building, Kind::UnitPart, Kind::Prop, Kind::Texture, Kind::Ready];
 
 #[derive(Default)]
 pub(super) struct Panel {
@@ -422,9 +422,7 @@ pub(crate) fn draw(e: &mut Editor) {
     let these = if selected.contains(&item.settings) { selected } else { vec![item.settings.clone()] };
     match (what, asset) {
         (Asked::Use, Some(asset)) => {
-            let said = e.use_import(&asset, None);
-            let failed = said.is_err();
-            e.status(&said.unwrap_or_else(|e| e), failed);
+            e.use_or_ask(asset);
         }
 
         (Asked::Use, None) => {}
