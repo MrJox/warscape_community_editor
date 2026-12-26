@@ -20,6 +20,7 @@ mod imports;
 mod project_pack;
 pub use project_pack::{PackAlong, files_of_import};
 pub use wce_import::settings::ENDING as IMPORT_ENDING;
+pub mod lods_window;
 pub mod panels;
 pub mod particle_overlay;
 pub mod perf;

@@ -186,6 +186,40 @@ struct ModelEntry {
 
     /// A campaign map's vegetation (every mesh `MeshKind::CampaignVegetation`): whether a grass model ([`CampaignTrees`]).
     campaign_vegetation: Option<bool>,
+
+    /// The LOD it is drawn at whatever the distance ([`DrawSet::show_lod`]).
+    shown_lod: Option<usize>,
+}
+
+/// One model drawn at one LOD whatever its distance and size: to look at the LOD.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShownLod {
+    pub model: String,
+
+    /// Past the model's last LOD: its last.
+    pub lod: usize,
+}
+
+impl ShownLod {
+    /// The LOD to draw a model at, of `lods`; `None`: not this model.
+    pub(crate) fn of(&self, path: &str, lods: usize) -> Option<usize> {
+        (crate::model_cache::file_key(&self.model) == crate::model_cache::file_key(path)).then(|| self.lod.min(lods.saturating_sub(1)))
+    }
+}
+
+/// The LODs drawn whatever the distance: one model's, and every other's. A model with fewer LODs shows its last.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LodChoice {
+    pub one: Option<ShownLod>,
+    pub all: Option<usize>,
+}
+
+impl LodChoice {
+    /// The LOD to draw a model at, of `lods`; `None`: by its distance.
+    pub(crate) fn of(&self, path: &str, lods: usize) -> Option<usize> {
+        let one = self.one.as_ref().and_then(|s| s.of(path, lods));
+        one.or_else(|| self.all.map(|lod| lod.min(lods.saturating_sub(1))))
+    }
 }
 
 /// A batch: a mesh of a model at one LOD (0 is the model's own meshes).
@@ -457,6 +491,7 @@ pub struct DrawSet {
     /// faded instances of a model, and each set of colours, have batches of their own.
     model_of: HashMap<ModelKey, u32>,
     batch: Vec<Batch>,
+    lod_choice: LodChoice,
 
     /// The culled instances of a batch in an order of their own (where they stand), not the items' (fixed-step renders: a streamed map's
     /// chunks reach the scene in another order every run, and the trees' instances were drawn in it: movies differed between runs).
@@ -488,6 +523,19 @@ impl DrawSet {
         self.world.reserve(n);
         self.params_index.reserve(n);
         self.entity.reserve(n);
+    }
+
+    /// Draws models at LODs of choice (the default: every model by its distance).
+    pub fn show_lod(&mut self, choice: &LodChoice) {
+        if self.lod_choice == *choice {
+            return;
+        }
+
+        self.lod_choice.clone_from(choice);
+        for me in &mut self.models {
+            let model = me.lod_batch.first().map(|&b| &self.batch[b as usize].model);
+            me.shown_lod = model.and_then(|m| choice.of(&m.path, m.lods.len() + 1));
+        }
     }
 
     /// The live items.
@@ -574,6 +622,7 @@ impl DrawSet {
             last_solid: m.lods.iter().take_while(|l| l.meshes.iter().all(|g| g.kind != MeshKind::TreeBillboard)).count(),
             material: m.material,
             campaign_vegetation: None,
+            shown_lod: self.lod_choice.of(&m.path, m.lods.len() + 1),
         };
         let vegetation =
             std::iter::once(&m.meshes).chain(m.lods.iter().map(|l| &l.meshes)).flatten().all(|g| g.kind == MeshKind::CampaignVegetation);
@@ -886,6 +935,8 @@ impl DrawSet {
             let lods = me.lod_first.len() - 1;
             let Some(l) = ct.lod(v.eye, Float3::new(s[0], s[1], s[2]), s[3], lods, grass) else { return };
             lod = l;
+        } else if let Some(l) = me.shown_lod {
+            lod = l;
         } else if f & LOD != 0 {
             let (dx, dy, dz) = (s[0] - v.eye.x, s[1] - v.eye.y, s[2] - v.eye.z);
             let dist = v.distance.unwrap_or_else(|| (dx * dx + dy * dy + dz * dz).sqrt());
@@ -1074,6 +1125,17 @@ impl DrawSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lod_of_choice_is_one_models_before_every_models() {
+        let helmet = ShownLod { model: "variantmeshes/helmet.rigid_model_v2".to_owned(), lod: 1 };
+        let mut choice = LodChoice::default();
+        assert_eq!(choice.of(&helmet.model, 4), None, "by the distance");
+        choice.all = Some(3);
+        assert_eq!((choice.of(&helmet.model, 4), choice.of("a", 2), choice.of("a", 1)), (Some(3), Some(1), Some(0)), "the last it has");
+        choice.one = Some(helmet.clone());
+        assert_eq!((choice.of(&helmet.model, 4), choice.of("a", 4)), (Some(1), Some(3)));
+    }
 
     #[test]
     fn a_caster_reaches_a_slice_from_the_suns_side_only() {

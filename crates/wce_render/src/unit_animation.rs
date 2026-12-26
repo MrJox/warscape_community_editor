@@ -755,6 +755,16 @@ struct DrawnParts {
     parts: Arc<Vec<SkinnedPart>>,
 }
 
+/// A skeleton as it stands at a moment: a figure's, or that of a weapon or prop with a clip of its own.
+#[derive(Clone, Debug)]
+pub struct PosedSkeleton<'a> {
+    /// Its name, its bones' names and their parents.
+    pub skeleton: &'a Animation,
+
+    /// Where each bone is (metres, in the soldier's space).
+    pub points: Vec<Float3>,
+}
+
 /// One figure of a unit: a soldier or his mount.
 #[derive(Clone, Debug, Default)]
 pub struct Figure {
@@ -1162,6 +1172,36 @@ impl Figure {
         Some(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]))
     }
 
+    /// Where a model with a clip of its own stands `inside` seconds into a segment's clip: as the figure's root is, the travel taken
+    /// out, then turned and moved by the segment's root (a matched pair's place); without it a kill's gore stayed where the pair was made.
+    fn own_clip_place(&self, k: usize, inside: f32) -> Float4x4 {
+        let [x, z] = self.segments[k].removed(inside);
+        let [ox, oz, turn] = self.segments[k].root;
+        translation(Float3::new(ox, 0.0, oz)) * rotation_y(turn) * translation(Float3::new(-x, 0.0, -z))
+    }
+
+    /// His skeleton at `t`, then those of what he holds that has a clip of its own (a bow).
+    fn skeletons(&self, t: f32, scale: f32) -> Vec<PosedSkeleton<'_>> {
+        let Some((k, inside)) = self.at(t) else { return vec![] };
+        let at = |place: Float4x4, skeleton: &Animation, locals: &[BoneLocal]| -> Vec<Float3> {
+            let world = world_pose(&skeleton.parents, locals);
+            world.iter().map(|m| place.transform_point(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3])) * scale).collect()
+        };
+        let own = &self.rig.skeleton;
+        let mut out = vec![PosedSkeleton { skeleton: own, points: at(Float4x4::IDENTITY, own, &self.locals_at(k, inside)) }];
+        let inside = self.segments[k].clip_time(inside);
+        // A stump of a cut limb is made on the man's own.
+        for prop in self.segments[k].clip.props.iter().filter(|p| p.start <= inside && !p.model.contains("/bloodpack/")) {
+            if let Some((rig, anim)) = &prop.anim {
+                let place = self.own_clip_place(k, inside) * prop.offset;
+                let points = at(place, &rig.skeleton, &anim.sample(inside - prop.start));
+                out.push(PosedSkeleton { skeleton: &rig.skeleton, points });
+            }
+        }
+
+        out
+    }
+
     pub(crate) fn instances(
         &self,
         t: f32,
@@ -1241,12 +1281,8 @@ impl Figure {
             };
 
             // A clip of its own is authored in the figure's space, as the figure's are: the bone only says what it replaces.
-            // Placed as the figure's root is: the travel taken out, then turned and moved by the segment's root (a matched pair's
-            // place); without it a kill's gore stayed where the pair was made.
-            let [x, z] = self.segments[k].removed(inside);
-            let [ox, oz, turn] = self.segments[k].root;
             let carrier = if prop.anim.is_some() {
-                translation(Float3::new(ox, 0.0, oz)) * rotation_y(turn) * translation(Float3::new(-x, 0.0, -z))
+                self.own_clip_place(k, inside)
             } else {
                 world.get(prop.bone as usize).copied().unwrap_or(Float4x4::IDENTITY)
             };
@@ -1483,6 +1519,19 @@ impl UnitModel {
         Some((k, self.man.segments[k].clip_time(inside)))
     }
 
+    /// How long what the man plays is before it begins again (seconds).
+    pub fn round(&self) -> f32 {
+        self.man.duration()
+    }
+
+    /// The skeletons at `t`: the man's and what he holds, then the mount's, and whether each is the mount's.
+    pub fn skeletons(&self, t: f32) -> Vec<(bool, PosedSkeleton<'_>)> {
+        let t = t + self.phase;
+        let man = self.man.skeletons(t, self.scale).into_iter().map(|s| (false, s));
+        let mount = self.mount.iter().flat_map(|m| m.skeletons(t, 1.0)).map(|s| (true, s));
+        man.chain(mount).collect()
+    }
+
     /// The time from 0 on at which he is `inside` seconds into a segment.
     pub fn time_of(&self, segment: usize, inside: f32) -> f32 {
         let before: f32 = self.man.segments.iter().take(segment).map(|s| s.length).sum();
@@ -1709,6 +1758,7 @@ mod tests {
 
     use wce_formats::anim_tables::FragmentEntry;
 
+    use super::{Animation, Float3, Prop, translation};
     use super::{
         AnimationSet, Clip, Figure, HAND_RELAXED, Rig, Segment, Splice, Weapon, add_local, blend_local, bone_world, compose, entry_weight,
         file_path, hand_side, pick, relative, rides, splice_regions,
@@ -1906,6 +1956,39 @@ mod tests {
         let f = Figure { segments: vec![segment(1.0), segment(2.0)], ..Figure::default() };
         assert_eq!((f.at(0.5), f.at(1.5), f.at(3.5), f.at(-0.5)), (Some((0, 0.5)), Some((1, 0.5)), Some((0, 0.5)), Some((1, 1.5))));
         assert_eq!(Figure::default().at(1.0), None);
+    }
+
+    #[test]
+    fn a_bows_skeleton_stands_where_the_clip_has_the_bow() {
+        let skeleton = |name: &str, at: [f32; 3]| Animation {
+            skeleton: name.to_owned(),
+            bones: vec!["root".to_owned(), "tip".to_owned()],
+            parents: vec![-1, 0],
+            frames: vec![vec![([0.0; 3], [0.0, 0.0, 0.0, 1.0]), (at, [0.0, 0.0, 0.0, 1.0])]],
+            ..Animation::default()
+        };
+        let bow = skeleton("bow", [0.0, 0.0, 3.0]);
+        let prop = Prop {
+            model: "bow.rigid_model_v2".to_owned(),
+            start: 0.5,
+            bone: 0,
+            offset: translation(Float3::new(0.0, 1.0, 0.0)),
+            anim: Some((Rig { skeleton: bow.clone(), ..Rig::default() }, bow)),
+        };
+        let man = skeleton("man", [0.0, 2.0, 0.0]);
+        let clip = Clip { anim: man.clone(), props: vec![prop], ..Clip::default() };
+        let f = Figure {
+            rig: Rig { skeleton: man, ..Rig::default() },
+            segments: vec![Segment { clip: std::sync::Arc::new(clip), length: 1.0, root: [5.0, 0.0, 0.0], ..Segment::default() }],
+            ..Figure::default()
+        };
+        let at = |t: f32| -> Vec<(String, Vec<[f32; 3]>)> {
+            let points = |p: &[Float3]| p.iter().map(|p| [p.x, p.y, p.z]).collect();
+            f.skeletons(t, 2.0).iter().map(|s| (s.skeleton.skeleton.clone(), points(&s.points))).collect()
+        };
+        let own = ("man".to_owned(), vec![[10.0, 0.0, 0.0], [10.0, 4.0, 0.0]]);
+        assert_eq!(at(0.2), [own.clone()], "the bow isn't in his hand yet");
+        assert_eq!(at(0.7), [own, ("bow".to_owned(), vec![[10.0, 2.0, 0.0], [10.0, 2.0, 6.0]])]);
     }
 
     #[test]
