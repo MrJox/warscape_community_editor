@@ -11,7 +11,7 @@ user moved on to the next step). Phase 8 (rivers on river sets) done; the user's
 dark band by the Y tile's river) fixed ("Phase 8 notes"), committed (cfc4773e). Phase 9 (batch) done and approved by the user ("it
 seems it works correctly"; "Phase 9 notes"), committed (7b58fe96). Phase 10 (fields) tried and reverted: the results were bad, and
 the farm generator is left for a later development (user, 2026-12-26; "Phase 10 notes"). The tile generator stands without it; no
-next phase is planned. Scratch:
+next phase is planned; what is left is in "To do later". Scratch:
 `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
 the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
 settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
@@ -544,10 +544,16 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   of these sets is a green crop, so the look rests on the decals; parcels as plain rectangles tiled with small decals read as a grid
   of stripes, nothing like the vanilla fields' large `global_fields_*` decals and hand-shaped quads.
 
-## Open questions
+## To do later
 
-- The biomes' rock rate (how many rocks a biome's areas lay): the user's note after the rework's first pass (2026-12-26), "looks way
-  better now"; to review in a later thread on how biomes work, not in this plan's phases.
-- The forest cap and the window rule's numbers: starting values above, tuned in Phase 6's review.
-- Regional looks: which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b lists
-  them).
+The plan's phases are done; these are left for later (user, 2026-12-27), none blocking the branch:
+
+- **Fields (the farm generator).** Parked: the patch and the earlier plan are in
+  `~/wce_re/scratch/tilegen/phase10_fields_parked/` ("Phase 10 notes"). A new try wants large field decals and irregular plots, not
+  rectangles tiled with small decals.
+- **Playability check** (Phase 5, P7): the unwalkable-share caps and the rerolls in the pipeline. Dropped for now.
+- **Biomes review** (its own thread, on how biomes work): the biomes' rock rate (the user after the rework's first pass, 2026-12-26:
+  "looks way better now"); trees on the cliffs' tops; the rock formations' softer feet and less regular shapes.
+- **Forest numbers:** the forest cap and the window rule's numbers are still the starting values above; tune them from use.
+- **Regional looks:** which biome presets per region (steppe, mediterranean, desert, atlantic, gaul) exist or must be made (Phase 0b
+  lists them).
