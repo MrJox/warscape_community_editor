@@ -8,7 +8,7 @@ use std::sync::Arc;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::tile_db::TileDatabase;
-use wce_tile::battle_map::{load_game_map, load_kit_map};
+use wce_tile::battle_map::{built_lf_heights, load_game_map, load_kit_map};
 use wce_vfs::files::Files;
 
 /// The campaign battle map of the game's files.
@@ -213,14 +213,14 @@ pub fn load_map(
     if let Some(folder) = game_map_folder(name, game_dir) {
         let files = files.ok_or("no game files")?;
         let read = |n: &str| files.read(&format!("{folder}/{n}"));
-        let lf = read("lf_height_map.dds").ok();
+        let lf = built_lf_heights("lf_height_map", |n| read(n).ok());
         // A tile map, else (most of Rome 2's maps) the battle field.
         let map = match (read("tile_map.index"), read("tile_map.tiles")) {
-            (Ok(index), Ok(tiles)) => load_game_map(name, db, &index, &tiles, lf.as_deref())?,
+            (Ok(index), Ok(tiles)) => load_game_map(name, db, &index, &tiles, lf)?,
             _ => {
                 let list = read("terrain.tile_list").or_else(|e| read("tile_list.bin").map_err(|_| e))?;
                 let list = wce_tile::battle_map::tile_list::TileList::parse(&list)?;
-                PlacedMap::from_tile_list(name, &list, db, lf.as_deref().and_then(wce_tile::battle_map::l16_dds_heights))
+                PlacedMap::from_tile_list(name, &list, db, lf)
             }
         };
 

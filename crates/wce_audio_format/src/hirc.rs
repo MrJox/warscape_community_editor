@@ -1,4 +1,4 @@
-//! Typed views of the hierarchy's objects (the [`Layout`]s: bank versions 112 and 125/126). A [`crate::bank::HircObject`] keeps its
+//! Typed views of the hierarchy's objects (the [`Layout`]s: bank versions 112, 125/126 and 129). A [`crate::bank::HircObject`] keeps its
 //! body as bytes; [`parse`] reads it into an [`Object`] and [`Object::write`] gives the body back, byte for byte for every object the
 //! gate has seen. A field only one layout has is an `Option` (or [`Event::layout`]), so an object writes back in its own layout.
 //! Kinds and versions not typed ([`parse`] returns `None`) stay bytes. Layouts: docs/formats/wwise_bank.md.
@@ -46,10 +46,16 @@ pub struct Bus {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BusParams {
+    /// What picks the order of a few fields ([`Layout::V129`]).
+    pub layout: Layout,
+    /// The audio device's share set, of a bus without a parent: only in [`Layout::V129`].
+    pub device_share_set: Option<u32>,
     pub props: Vec<(u8, f32)>,
     pub positioning: Positioning,
-    /// The aux send bits and buses (as a node's): only in [`Layout::V126`].
+    /// The aux send bits and buses (as a node's): not in [`Layout::V112`].
     pub aux: Option<(u8, Option<[u32; 4]>)>,
+    /// The bus of the early reflections, present when the aux bits' bit 4 is set: only in [`Layout::V129`].
+    pub reflections_aux_bus: Option<u32>,
     pub advanced_bits: u8,
     pub max_instances: u16,
     pub channel_config: u32,
@@ -64,8 +70,8 @@ pub struct BusParams {
     pub effect_0_id: u32,
     pub effect_0_is_share_set: u8,
     pub rtpcs: Vec<Rtpc>,
-    /// The state properties: only in [`Layout::V126`] (see [`NodeBase::state_props`]).
-    pub state_props: Option<Vec<(u32, u8)>>,
+    /// The state properties: not in [`Layout::V112`] (see [`NodeBase::state_props`]).
+    pub state_props: Option<Vec<StateProp>>,
     pub state_groups: Vec<StateGroupRef>,
 }
 
@@ -103,7 +109,7 @@ pub struct DialogueEvent {
     /// The tree's nodes, breadth first, 12 bytes each: (key, children (first u16, count u16) or the audio node's ID at a leaf,
     /// weight, probability).
     pub nodes: Vec<TreeNode>,
-    /// Properties and ranged properties after the tree: only in [`Layout::V126`].
+    /// Properties and ranged properties after the tree: not in [`Layout::V112`].
     pub props: Option<(Vec<(u8, f32)>, Vec<(u8, f32, f32)>)>,
 }
 
@@ -127,12 +133,25 @@ pub struct Effect {
     pub rtpc_init_flags: Option<u16>,
     /// [`Layout::V126`]'s initial parameter values: (two unused bytes, (parameter, value) pairs).
     pub init: Option<([u8; 2], Vec<(u32, f32)>)>,
+    /// [`Layout::V129`]'s states and initial parameter values.
+    pub states_and_init: Option<EffectStates>,
+}
+
+/// What follows an effect's RTPCs in [`Layout::V129`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct EffectStates {
+    pub state_props: Vec<StateProp>,
+    pub state_groups: Vec<StateGroupRef>,
+    /// (parameter, accumulation, value).
+    pub init: Vec<(u32, u8, f32)>,
 }
 
 /// Kind 1: a state's property overrides.
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
     pub props: Vec<(u8, f32)>,
+    /// The count and the property IDs are u8 up to [`Layout::V126`], u16 in [`Layout::V129`].
+    pub layout: Layout,
 }
 
 /// Kind 2: one sound and where its media is.
@@ -147,7 +166,8 @@ pub struct Sound {
 pub struct Source {
     /// The codec or source plugin (0x40001 Vorbis; the low nibble 2 or 5 means the plugin has parameters).
     pub plugin_id: u32,
-    /// 0 in the bank's `DATA`, 1 prefetched and streamed, 2 streamed (a loose `audio/<id>.wem`).
+    /// 0 in the bank's `DATA`, 1 prefetched and streamed, 2 streamed (a loose `audio/<id>.wem`); in [`Layout::V129`] 1 is streamed and
+    /// 2 prefetched ([`Layout::streamed_type`]).
     pub stream_type: u8,
     pub source_id: u32,
     /// The bank holding the media, or the media's ID for a streamed file. Only in [`Layout::V112`]: later the media is found by
@@ -159,6 +179,7 @@ pub struct Source {
     pub source_bits: u8,
     /// A plugin's parameter block (with its u32 size), for plugins that have one.
     pub plugin_params: Option<Vec<u8>>,
+    pub layout: Layout,
 }
 
 /// Kind 3: an action an event runs (play, stop, set state...). Only its type and target are typed; the parameters that follow
@@ -176,7 +197,7 @@ pub struct Action {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
     pub actions: Vec<u32>,
-    /// The count is a u32 in [`Layout::V112`], a variable-length number in [`Layout::V126`].
+    /// The count is a u32 in [`Layout::V112`], a variable-length number later.
     pub layout: Layout,
 }
 
@@ -238,7 +259,7 @@ pub struct Blend {
     pub node: NodeBase,
     pub children: Vec<u32>,
     pub layers: Vec<Layer>,
-    /// Only in [`Layout::V126`].
+    /// Not in [`Layout::V112`].
     pub continuous_validation: Option<u8>,
 }
 
@@ -250,7 +271,7 @@ pub struct Layer {
     pub crossfade_rtpc_type: u8,
     /// (child, its crossfade curve: (from, to, interpolation)).
     pub associations: Vec<(u32, Vec<CurvePoint>)>,
-    /// CA's two bytes per association (after the child's ID): only in [`Layout::V126`].
+    /// CA's two bytes per association (after the child's ID): not in [`Layout::V112`].
     pub association_custom: Option<Vec<[u8; 2]>>,
 }
 
@@ -275,11 +296,20 @@ pub struct NodeBase {
     /// Present when the aux bits' bit 3 is set.
     pub aux_buses: Option<[u32; 4]>,
     pub advanced: AdvancedSettings,
-    /// The properties states change, (property, accumulation): only in [`Layout::V126`], whose state chunk counts are
-    /// variable-length numbers (`Some` also marks that layout when empty).
-    pub state_props: Option<Vec<(u32, u8)>>,
+    /// The properties states change: not in [`Layout::V112`]; the later layouts' state chunk counts are variable-length numbers
+    /// (`Some` also marks such a layout when empty).
+    pub state_props: Option<Vec<StateProp>>,
     pub state_groups: Vec<StateGroupRef>,
     pub rtpcs: Vec<Rtpc>,
+}
+
+/// A property states change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StateProp {
+    pub property: u32,
+    pub accumulation: u8,
+    /// Only in [`Layout::V129`].
+    pub in_db: Option<u8>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -290,8 +320,8 @@ pub struct EffectSlot {
     pub rendered: u8,
 }
 
-/// 2D/3D positioning. The 3D block is present when bit 0 and bit 3 ([`Layout::V112`]) or 4 ([`Layout::V126`]) are set; its path
-/// block when the 3D bits' low two bits are not 1 (V112) or their bit 4 is not set (V126).
+/// 2D/3D positioning. The 3D block is present when bit 0 and bit 3 ([`Layout::V112`]) or 4 (later) are set; its path block
+/// when the 3D bits' low two bits are not 1 (V112), or their bit 4 (V126) or 6 (V129) is not set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Positioning {
     pub bits: u8,
@@ -339,7 +369,7 @@ pub struct Rtpc {
     pub rtpc_id: u32,
     pub rtpc_type: u8,
     pub accumulation: u8,
-    /// A u8 in [`Layout::V112`], a variable-length number in [`Layout::V126`] (read only below 128, where both are one byte).
+    /// A u8 in [`Layout::V112`], a variable-length number later (read only below 128, where both are one byte).
     pub param_id: u8,
     pub curve_id: u32,
     pub scaling: u8,
@@ -361,6 +391,8 @@ pub enum Layout {
     /// CA's bank version 126 (`0x8000007E`): Wwise 2017.1's layout (bank version 125) with CA's own fields (in blend layers'
     /// associations, music transition rules and segments). Thrones of Britannia.
     V126,
+    /// CA's bank version 129 (`0x80000081`): Wwise 2017.2's layout with CA's own fields of V126. Three Kingdoms.
+    V129,
 }
 
 impl Layout {
@@ -369,16 +401,38 @@ impl Layout {
         match bank_version {
             112 => Some(Self::V112),
             0x8000_007E => Some(Self::V126),
+            0x8000_0081 => Some(Self::V129),
             _ => None,
         }
     }
 
     /// An action's delay and fade-time property IDs, and whether their values are milliseconds as i32 bits (else seconds as f32):
-    /// V112 0x0E and 0x0F in seconds; V126 0x0F and 0x10 in milliseconds (Thrones' banks: delays 50 to 25,000, fades 100 to 6,000).
+    /// V112 0x0E and 0x0F in seconds; V126 0x0F and 0x10 in milliseconds (Thrones' banks: delays 50 to 25,000, fades 100 to 6,000),
+    /// and V129 the same.
     pub fn action_time_props(self) -> (u8, u8, bool) {
         match self {
             Self::V112 => (0x0E, 0x0F, false),
-            Self::V126 => (0x0F, 0x10, true),
+            Self::V126 | Self::V129 => (0x0F, 0x10, true),
+        }
+    }
+
+    /// The stream type of a source that plays a loose file: 2 in V112 and V126, 1 in V129, whose 2 is prefetched and then streamed.
+    pub fn streamed_type(self) -> u8 {
+        match self {
+            Self::V112 | Self::V126 => 2,
+            Self::V129 => 1,
+        }
+    }
+
+    /// The kind whose reading an object of this layout has: Wwise renumbered the kinds after 15 by version 129 (`bank::kind_name_in`).
+    /// `None` for a kind not typed.
+    fn typed_kind(self, kind: u8) -> Option<u8> {
+        match (self, kind) {
+            (Self::V129, 16) => Some(18),
+            (Self::V129, 17) => Some(19),
+            (Self::V129, 18) => Some(20),
+            (Self::V129, 19..) => None,
+            _ => Some(kind),
         }
     }
 }
@@ -387,8 +441,8 @@ impl Layout {
 pub fn parse(bank_version: u32, kind: u8, body: &[u8]) -> Option<Result<Object>> {
     let l = Layout::of(bank_version)?;
     let mut r = Reader::new(body);
-    let object = match kind {
-        1 => read_state(&mut r).map(Object::State),
+    let object = match l.typed_kind(kind)? {
+        1 => read_state(&mut r, l).map(Object::State),
         2 => read_sound(&mut r, l).map(Object::Sound),
         3 => read_action(&mut r).map(Object::Action),
         4 => read_event(&mut r, l).map(Object::Event),
@@ -396,10 +450,10 @@ pub fn parse(bank_version: u32, kind: u8, body: &[u8]) -> Option<Result<Object>>
         6 => read_switch(&mut r, l).map(Object::Switch),
         7 => read_actor_mixer(&mut r, l).map(Object::ActorMixer),
         9 => read_blend(&mut r, l).map(Object::Blend),
-        8 | 20 => read_bus(&mut r, kind == 20, l).map(Object::Bus),
+        k @ (8 | 20) => read_bus(&mut r, k == 20, l).map(Object::Bus),
         14 => read_attenuation(&mut r, l).map(Object::Attenuation),
         15 => read_dialogue_event(&mut r, l).map(Object::DialogueEvent),
-        18 | 19 => read_effect(&mut r, kind == 18, l).map(Object::Effect),
+        k @ (18 | 19) => read_effect(&mut r, k == 18, l).map(Object::Effect),
         10 => music::read_segment(&mut r, l).map(Object::MusicSegment),
         11 => music::read_track(&mut r, l).map(Object::MusicTrack),
         12 => music::read_switch(&mut r, l).map(Object::MusicSwitch),
@@ -417,7 +471,8 @@ pub fn parse(bank_version: u32, kind: u8, body: &[u8]) -> Option<Result<Object>>
 }
 
 impl Object {
-    /// The hierarchy kind this object is written as.
+    /// The hierarchy kind this object is written as, in the numbering of versions 112 and 126 ([`Layout::V129`]'s differs after 15); a
+    /// bank keeps each object's own.
     pub fn kind(&self) -> u8 {
         match self {
             Object::State(_) => 1,
@@ -485,7 +540,7 @@ impl Object {
     pub fn write(&self) -> Vec<u8> {
         let mut w = vec![];
         match self {
-            Object::State(o) => put_props(&mut w, &o.props),
+            Object::State(o) => write_state(&mut w, o),
             Object::Sound(o) => {
                 write_source(&mut w, &o.source);
                 write_node(&mut w, &o.node);
@@ -498,7 +553,7 @@ impl Object {
             }
             Object::Event(o) => match o.layout {
                 Layout::V112 => put_ids32(&mut w, &o.actions),
-                Layout::V126 => {
+                Layout::V126 | Layout::V129 => {
                     put_var(&mut w, o.actions.len() as u32);
                     o.actions.iter().for_each(|id| w.put_u32(*id));
                 }
@@ -621,6 +676,15 @@ impl Object {
                     w.put_u16(values.len() as u16);
                     for (param, value) in values {
                         put_var(&mut w, *param);
+                        w.put_f32(*value);
+                    }
+                }
+                if let Some(s) = &o.states_and_init {
+                    put_state_chunk(&mut w, Some(&s.state_props), &s.state_groups);
+                    w.put_u16(s.init.len() as u16);
+                    for (param, accumulation, value) in &s.init {
+                        put_var(&mut w, *param);
+                        w.put_u8(*accumulation);
                         w.put_f32(*value);
                     }
                 }
@@ -862,8 +926,28 @@ fn put_props(w: &mut Vec<u8>, props: &[(u8, f32)]) {
     props.iter().for_each(|(_, v)| w.put_f32(*v));
 }
 
-fn read_state(r: &mut Reader) -> Result<State> {
-    Ok(State { props: read_props(r)? })
+fn read_state(r: &mut Reader, l: Layout) -> Result<State> {
+    let props = match l {
+        Layout::V112 | Layout::V126 => read_props(r)?,
+        Layout::V129 => {
+            let n = r.u16()? as usize;
+            let ids = (0..n).map(|_| r.u16()).collect::<Result<Vec<_>>>()?;
+            let narrow = |id| u8::try_from(id).map_err(|_| FormatError::Invalid(format!("a state's property ID of {id} (not typed)")));
+            ids.into_iter().map(|id| Ok((narrow(id)?, r.f32()?))).collect::<Result<_>>()?
+        }
+    };
+    Ok(State { props, layout: l })
+}
+
+fn write_state(w: &mut Vec<u8>, s: &State) {
+    match s.layout {
+        Layout::V112 | Layout::V126 => put_props(w, &s.props),
+        Layout::V129 => {
+            w.put_u16(s.props.len() as u16);
+            s.props.iter().for_each(|(id, _)| w.put_u16(u16::from(*id)));
+            s.props.iter().for_each(|(_, v)| w.put_f32(*v));
+        }
+    }
 }
 
 fn read_point(r: &mut Reader) -> Result<CurvePoint> {
@@ -880,7 +964,7 @@ fn read_rtpc(r: &mut Reader, l: Layout) -> Result<Rtpc> {
     let (rtpc_id, rtpc_type, accumulation) = (r.u32()?, r.u8()?, r.u8()?);
     let param_id = match l {
         Layout::V112 => r.u8()?,
-        Layout::V126 => u8::try_from(read_var(r)?)
+        Layout::V126 | Layout::V129 => u8::try_from(read_var(r)?)
             .ok()
             .filter(|p| *p < 0x80)
             .ok_or_else(|| FormatError::Invalid("an RTPC parameter ID of 128 or more (not typed)".into()))?,
@@ -906,7 +990,7 @@ fn read_positioning(r: &mut Reader, l: Layout) -> Result<Positioning> {
     let bits = r.u8()?;
     let has_3d = match l {
         Layout::V112 => (bits >> 3) & 1 == 1,
-        Layout::V126 => (bits >> 4) & 1 == 1,
+        Layout::V126 | Layout::V129 => (bits >> 4) & 1 == 1,
     };
     let three_d = if bits & 1 == 1 && has_3d {
         let bits_3d = r.u8()?;
@@ -914,6 +998,7 @@ fn read_positioning(r: &mut Reader, l: Layout) -> Result<Positioning> {
         let has_path = match l {
             Layout::V112 => bits_3d & 3 != 1,
             Layout::V126 => (bits_3d >> 4) & 1 != 1,
+            Layout::V129 => (bits_3d >> 6) & 1 != 1,
         };
         let path = if has_path {
             let mode = r.u8()?;
@@ -1054,17 +1139,18 @@ fn read_source(r: &mut Reader, l: Layout) -> Result<Source> {
             let file_id = r.u32()?;
             (Some(file_id), if stream_type != 2 { Some(r.u32()?) } else { None })
         }
-        Layout::V126 => (None, None),
+        Layout::V126 | Layout::V129 => (None, None),
     };
     let (in_memory_size, source_bits) = (r.u32()?, r.u8()?);
-    let plugin_params = if matches!(plugin_id & 0x0F, 2 | 5) {
+    let has_params = plugin_id & 0x0F == 2 || (plugin_id & 0x0F == 5 && l != Layout::V129);
+    let plugin_params = if has_params {
         let n = r.u32()? as usize;
         Some(r.take(n)?.to_vec())
     } else {
         None
     };
 
-    Ok(Source { plugin_id, stream_type, source_id, file_id, file_offset, in_memory_size, source_bits, plugin_params })
+    Ok(Source { plugin_id, stream_type, source_id, file_id, file_offset, in_memory_size, source_bits, plugin_params, layout: l })
 }
 
 fn write_source(w: &mut Vec<u8>, s: &Source) {
@@ -1094,7 +1180,7 @@ impl Source {
     /// Points the source at a streamed loose file of media `media` (`<audio folder>/<media>.wem`), in the source's own layout.
     pub fn stream_loose(&mut self, media: u32) {
         self.source_id = media;
-        self.stream_type = 2;
+        self.stream_type = self.layout.streamed_type();
         if self.file_id.is_some() {
             self.file_id = Some(media);
         }
@@ -1106,7 +1192,7 @@ impl Source {
 fn read_event(r: &mut Reader, l: Layout) -> Result<Event> {
     let actions = match l {
         Layout::V112 => ids32(r)?,
-        Layout::V126 => {
+        Layout::V126 | Layout::V129 => {
             let n = var_count(r, 4)?;
             (0..n).map(|_| r.u32()).collect::<Result<_>>()?
         }
@@ -1246,18 +1332,18 @@ fn read_blend(r: &mut Reader, l: Layout) -> Result<Blend> {
             let associations = (0..count)
                 .map(|_| {
                     let child = r.u32()?;
-                    if l == Layout::V126 {
+                    if l != Layout::V112 {
                         custom.push(r.array::<2>()?);
                     }
                     let points = r.count(12)?;
                     Ok((child, (0..points).map(|_| read_point(r)).collect::<Result<_>>()?))
                 })
                 .collect::<Result<_>>()?;
-            let association_custom = (l == Layout::V126).then_some(custom);
+            let association_custom = (l != Layout::V112).then_some(custom);
             Ok(Layer { id, rtpcs, crossfade_rtpc_id, crossfade_rtpc_type, associations, association_custom })
         })
         .collect::<Result<_>>()?;
-    let continuous_validation = if l == Layout::V126 { Some(r.u8()?) } else { None };
+    let continuous_validation = if l != Layout::V112 { Some(r.u8()?) } else { None };
     Ok(Blend { node, children, layers, continuous_validation })
 }
 
@@ -1271,13 +1357,17 @@ fn put_rtpcs(w: &mut Vec<u8>, rtpcs: &[Rtpc]) {
     rtpcs.iter().for_each(|rtpc| write_rtpc(w, rtpc));
 }
 
-/// The state chunk: [`Layout::V112`] u32 and u16 counts; [`Layout::V126`] the state properties first, and variable-length counts.
-fn read_state_chunk(r: &mut Reader, l: Layout) -> Result<(Option<Vec<(u32, u8)>>, Vec<StateGroupRef>)> {
+/// The state chunk: [`Layout::V112`] u32 and u16 counts; later the state properties first, and variable-length counts.
+fn read_state_chunk(r: &mut Reader, l: Layout) -> Result<(Option<Vec<StateProp>>, Vec<StateGroupRef>)> {
     let state_props = match l {
         Layout::V112 => None,
-        Layout::V126 => {
+        Layout::V126 | Layout::V129 => {
             let n = var_count(r, 2)?;
-            Some((0..n).map(|_| Ok((read_var(r)?, r.u8()?))).collect::<Result<_>>()?)
+            let prop = |_| -> Result<StateProp> {
+                let (property, accumulation) = (read_var(r)?, r.u8()?);
+                Ok(StateProp { property, accumulation, in_db: if l == Layout::V129 { Some(r.u8()?) } else { None } })
+            };
+            Some((0..n).map(prop).collect::<Result<_>>()?)
         }
     };
     let n = if l == Layout::V112 { r.count(7)? } else { var_count(r, 6)? };
@@ -1292,14 +1382,17 @@ fn read_state_chunk(r: &mut Reader, l: Layout) -> Result<(Option<Vec<(u32, u8)>>
     Ok((state_props, groups))
 }
 
-/// Writes a state chunk in the layout `state_props` marks (`Some`: [`Layout::V126`]).
-fn put_state_chunk(w: &mut Vec<u8>, state_props: Option<&[(u32, u8)]>, groups: &[StateGroupRef]) {
+/// Writes a state chunk in the layout `state_props` marks (`Some`: later than [`Layout::V112`]).
+fn put_state_chunk(w: &mut Vec<u8>, state_props: Option<&[StateProp]>, groups: &[StateGroupRef]) {
     let v125 = state_props.is_some();
     if let Some(props) = state_props {
         put_var(w, props.len() as u32);
-        for (id, accumulation) in props {
-            put_var(w, *id);
-            w.put_u8(*accumulation);
+        for p in props {
+            put_var(w, p.property);
+            w.put_u8(p.accumulation);
+            if let Some(in_db) = p.in_db {
+                w.put_u8(in_db);
+            }
         }
         put_var(w, groups.len() as u32);
     } else {
@@ -1352,14 +1445,19 @@ fn read_bus(r: &mut Reader, aux: bool, l: Layout) -> Result<Bus> {
         return Ok(Bus { aux, parent_bus_id, params: None });
     }
 
+    let device_share_set = if l == Layout::V129 && parent_bus_id == 0 { Some(r.u32()?) } else { None };
     let props = read_props(r)?;
     let positioning = read_positioning(r, l)?;
     let aux_sends = match l {
         Layout::V112 => None,
-        Layout::V126 => {
+        Layout::V126 | Layout::V129 => {
             let bits = r.u8()?;
             Some((bits, if (bits >> 3) & 1 == 1 { Some([r.u32()?, r.u32()?, r.u32()?, r.u32()?]) } else { None }))
         }
+    };
+    let reflections_aux_bus = match aux_sends {
+        Some((bits, _)) if l == Layout::V129 && (bits >> 4) & 1 == 1 => Some(r.u32()?),
+        _ => None,
     };
     let (advanced_bits, max_instances, channel_config, hdr_bits) = (r.u8()?, r.u16()?, r.u32()?, r.u8()?);
     let (recovery_time, max_duck_volume) = (r.u32()? as i32, r.f32()?);
@@ -1377,13 +1475,22 @@ fn read_bus(r: &mut Reader, aux: bool, l: Layout) -> Result<Bus> {
         })
         .collect::<Result<_>>()?;
     let (effects, effects_bypass) = read_effect_slots(r)?;
-    let (override_attachment, effect_0_id, effect_0_is_share_set) = (r.u8()?, r.u32()?, r.u8()?);
+    // V129: the first effect before the override byte.
+    let (override_attachment, effect_0_id, effect_0_is_share_set) = if l == Layout::V129 {
+        let (id, share_set) = (r.u32()?, r.u8()?);
+        (r.u8()?, id, share_set)
+    } else {
+        (r.u8()?, r.u32()?, r.u8()?)
+    };
     let rtpcs = read_rtpcs(r, l)?;
     let (state_props, state_groups) = read_state_chunk(r, l)?;
     let params = BusParams {
+        layout: l,
+        device_share_set,
         props,
         positioning,
         aux: aux_sends,
+        reflections_aux_bus,
         advanced_bits,
         max_instances,
         channel_config,
@@ -1406,11 +1513,14 @@ fn read_bus(r: &mut Reader, aux: bool, l: Layout) -> Result<Bus> {
 fn write_bus(w: &mut Vec<u8>, b: &Bus) {
     w.put_u32(b.parent_bus_id);
     let Some(p) = &b.params else { return };
+    if let Some(id) = p.device_share_set {
+        w.put_u32(id);
+    }
     put_props(w, &p.props);
     write_positioning(w, &p.positioning);
     if let Some((bits, buses)) = p.aux {
         w.put_u8(bits);
-        buses.iter().flatten().for_each(|b| w.put_u32(*b));
+        buses.iter().flatten().chain(&p.reflections_aux_bus).for_each(|b| w.put_u32(*b));
     }
     w.put_u8(p.advanced_bits);
     w.put_u16(p.max_instances);
@@ -1428,9 +1538,15 @@ fn write_bus(w: &mut Vec<u8>, b: &Bus) {
         w.put_u8(d.target_prop);
     }
     put_effect_slots(w, &p.effects, p.effects_bypass);
-    w.put_u8(p.override_attachment);
-    w.put_u32(p.effect_0_id);
-    w.put_u8(p.effect_0_is_share_set);
+    if p.layout == Layout::V129 {
+        w.put_u32(p.effect_0_id);
+        w.put_u8(p.effect_0_is_share_set);
+        w.put_u8(p.override_attachment);
+    } else {
+        w.put_u8(p.override_attachment);
+        w.put_u32(p.effect_0_id);
+        w.put_u8(p.effect_0_is_share_set);
+    }
     put_rtpcs(w, &p.rtpcs);
     put_state_chunk(w, p.state_props.as_deref(), &p.state_groups);
 }
@@ -1487,7 +1603,7 @@ fn write_tree(w: &mut Vec<u8>, arguments: &[(u32, u8)], mode: u8, nodes: &[TreeN
 fn read_dialogue_event(r: &mut Reader, l: Layout) -> Result<DialogueEvent> {
     let probability = r.u8()?;
     let (arguments, mode, nodes) = read_tree(r)?;
-    let props = if l == Layout::V126 { Some((read_props(r)?, read_ranged(r)?)) } else { None };
+    let props = if l != Layout::V112 { Some((read_props(r)?, read_ranged(r)?)) } else { None };
     Ok(DialogueEvent { probability, arguments, mode, nodes, props })
 }
 
@@ -1506,7 +1622,15 @@ fn read_effect(r: &mut Reader, share_set: bool, l: Layout) -> Result<Effect> {
             let values = (0..n).map(|_| Ok((read_var(r)?, r.f32()?))).collect::<Result<_>>()?;
             (None, Some((unused, values)))
         }
-        Layout::V126 => (None, None),
+        Layout::V126 | Layout::V129 => (None, None),
     };
-    Ok(Effect { share_set, plugin_id, params, media, rtpcs, rtpc_init_flags, init })
+    let states_and_init = if l == Layout::V129 {
+        let (state_props, state_groups) = read_state_chunk(r, l)?;
+        let n = r.u16()? as usize;
+        let init = (0..n).map(|_| Ok((read_var(r)?, r.u8()?, r.f32()?))).collect::<Result<_>>()?;
+        Some(EffectStates { state_props: state_props.unwrap_or_default(), state_groups, init })
+    } else {
+        None
+    };
+    Ok(Effect { share_set, plugin_id, params, media, rtpcs, rtpc_init_flags, init, states_and_init })
 }

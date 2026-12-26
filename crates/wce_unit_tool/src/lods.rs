@@ -214,7 +214,7 @@ impl UnitTool {
 
         let at = best.map(|(_, i, k)| {
             let p = &posed[i];
-            let others = posed.iter().filter(|o| o.soldier == p.soldier).flat_map(|o| &o.instance.parts).map(|o| o.model.clone());
+            let others = posed.iter().filter(|o| o.soldier == p.soldier).flat_map(|o| o.instance.parts.iter()).map(|o| o.model.clone());
             (self.node_of(p, k), with_first(p.instance.parts[k].model.clone(), others.collect()))
         });
         self.posed = posed;
@@ -287,6 +287,8 @@ impl UnitTool {
             |p: &NodePath| (self.selected.as_ref().map_or(0, |s| shared(p, s)), worn.iter().map(|w| shared(p, w)).max().unwrap_or(0));
         let Some(path) = paths_to(&read, &tree.root, &m).into_iter().rev().max_by_key(near) else { return };
         for k in (0..path.len()).step_by(2) {
+            // A part of the wardrobe on trial there would hide it.
+            self.pins.tries.remove(&path[..=k]);
             self.pins.slots.insert(path[..=k].to_vec(), SlotPin::Alternative(path[k + 1]));
         }
 

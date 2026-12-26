@@ -12,6 +12,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use wce_tile::prefab_terrain::{Grid, Placement, PrefabTerrain};
 use wce_tile::project_files::PREFAB_ATTR;
 use wce_tile::terrain_layers::{Stack, TerrainLayers};
@@ -93,11 +94,9 @@ impl Tile {
         // it belongs to has it, else the first it belongs to.
         let all = &self.project.variations;
         let mut out = vec![];
-        for e in (0..els.len()).filter(|&e| els[e].name == "UserInstanceGroup") {
-            if !is_ref(e) {
-                continue;
-            }
-
+        // Which groups are references: read on the pool (a city's thousands of groups took 3 ms at each step of a building's drag).
+        let refs = doc.elements_named("UserInstanceGroup").par_iter().with_min_len(256).copied().filter(|&e| is_ref(e)).collect::<Vec<_>>();
+        for e in refs {
             let variations = if all.is_empty() { vec![] } else { wce_tile::variations::effective(doc, e, all) };
             if !all.is_empty() && variations.is_empty() {
                 continue;

@@ -4,6 +4,9 @@
 //! these elements that no section lists follow under "Other attributes". Each cloud layer lists its cloud shapes (`CLOUD`) and their sprites
 //! (`CLOUD_ELEMENT`); a missing element can be added; an edited row has a revert button and the Changes section lists every edit; the
 //! elements the game ignores are listed apart. A filter row narrows the rows to those whose name has its text.
+//!
+//! Warhammer III writes another format, `<environment_file>` (`<lighting_file>`): the same Inspector with that format's sections
+//! (`environment_file_sections`), which shows only what the file holds, as what the game assumes for the rest is not known.
 
 use std::collections::HashMap;
 
@@ -13,8 +16,9 @@ use wce_formats::env_value::{EnvValue, NumStyle, ValueKind, format_value, parse_
 use wce_formats::xml_doc::{decode_entities, encode_entities};
 use wce_foundation::log;
 use wce_foundation::math::Float3;
-use wce_scene::environment::{EnvironmentParams, SUN_TEXTURES, attila_sun_texture};
+use wce_scene::environment::{EnvironmentParams, SUN_TEXTURES, attila_sun_texture, is_component_format};
 
+use crate::environment_file_sections;
 use crate::xml_file_document::{Op, XmlFileDocument, edit_array};
 
 /// How a setting is edited.
@@ -33,6 +37,9 @@ pub enum Kind {
 
     /// `argb(r,g,b,a)` (the files list r, g, b, a).
     ColourA,
+
+    /// A child element named as the setting, the channels in its `r`, `g` and `b` attributes (an `<environment_file>`'s colours).
+    ColourElement,
 
     /// `variance(a,b)`.
     Pair,
@@ -72,12 +79,12 @@ pub struct Section {
     pub each_element: bool,
 }
 
-const fn f(elem: &'static str, attr: &'static str, label: &'static str, kind: Kind, tip: &'static str) -> Field {
+pub(crate) const fn f(elem: &'static str, attr: &'static str, label: &'static str, kind: Kind, tip: &'static str) -> Field {
     Field { elem, attr, label, kind, tip }
 }
 
-const RGB: Kind = Kind::Trio(["_r", "_g", "_b"]);
-const RGB_LONG: Kind = Kind::Trio(["_red", "_green", "_blue"]);
+pub(crate) const RGB: Kind = Kind::Trio(["_r", "_g", "_b"]);
+pub(crate) const RGB_LONG: Kind = Kind::Trio(["_red", "_green", "_blue"]);
 
 pub static SECTIONS: &[Section] = &[
     Section {
@@ -782,7 +789,7 @@ fn default_of(p: &EnvironmentParams, f: &Field, component: usize) -> EnvValue {
         _ => match f.kind {
             Kind::Bool => EnvValue { kind: ValueKind::Bool, ..Default::default() },
             Kind::Colour => rgb(Float3::new(1.0, 1.0, 1.0)),
-            Kind::ColourA => EnvValue { kind: ValueKind::Argb, f: vec![1.0; 4], ..Default::default() },
+            Kind::ColourA | Kind::ColourElement => EnvValue { kind: ValueKind::Argb, f: vec![1.0; 4], ..Default::default() },
             Kind::Pair => EnvValue { kind: ValueKind::Variance, f: vec![0.0; 2], ..Default::default() },
             Kind::Text | Kind::Definition => EnvValue { kind: ValueKind::String, ..Default::default() },
             Kind::Number | Kind::Int | Kind::Trio(_) | Kind::Choice(_) => num(0.0),
@@ -797,6 +804,7 @@ fn fits(kind: Kind, v: &EnvValue) -> bool {
         Kind::Number | Kind::Int | Kind::Trio(_) | Kind::Choice(_) => matches!(v.kind, ValueKind::Int | ValueKind::Float),
         Kind::Colour => v.kind == ValueKind::Rgb,
         Kind::ColourA => v.kind == ValueKind::Argb,
+        Kind::ColourElement => false,
         Kind::Pair => v.kind == ValueKind::Variance,
         Kind::Text | Kind::Definition => true,
     }
@@ -863,6 +871,9 @@ fn field_attrs(f: &Field) -> Vec<String> {
     }
 }
 
+/// The attributes of a colour element (`Kind::ColourElement`).
+const CHANNELS: [&str; 3] = ["r", "g", "b"];
+
 /// The float widgets show a number the way the file writes it, not rounded to 3 decimals.
 const FLOAT_FORMAT: &str = "%.6g";
 
@@ -900,6 +911,14 @@ impl XmlFileDocument {
     /// A row's revert button, drawn while one of its attributes differs from the file as opened or last saved (or since the last structural
     /// edit, which rebuilds the file's text). An attribute the edit added has nothing to go back to.
     fn revert_button(&mut self, ins: &mut dyn Inspector, elem: usize, f: &Field, field: &str) {
+        if f.kind == Kind::ColourElement {
+            if let Some(&colour) = self.children_named(elem, f.attr).first() {
+                self.revert_attrs(ins, colour, &CHANNELS.map(str::to_owned), f.label, field);
+            }
+
+            return;
+        }
+
         self.revert_attrs(ins, elem, &field_attrs(f), f.label, field);
     }
 
@@ -931,6 +950,11 @@ impl XmlFileDocument {
 
     /// The editing widget of a row.
     fn edit_row(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, elem: usize, f: &Field, field: &str, gesture: u64) {
+        if f.kind == Kind::ColourElement {
+            self.edit_colour_element(ins, elem, f, field, gesture);
+            return;
+        }
+
         let (defaults, definitions) = (ctx.defaults, ctx.definitions);
         let hint = |present: bool, elem_name: &str| {
             if present {
@@ -1009,7 +1033,8 @@ impl XmlFileDocument {
         let changed = match kind {
             Kind::Bool => ins.edit_bool(field, f.label, &mut v.b),
             Kind::Int if was_int => ins.edit_int(field, f.label, &mut v.i, 0.2),
-            Kind::Number | Kind::Int | Kind::Trio(_) => {
+            // Trio and ColourElement are drawn above.
+            Kind::Number | Kind::Int | Kind::Trio(_) | Kind::ColourElement => {
                 let mut x = v.f.first().copied().unwrap_or(0.0);
                 ins.format_next(FLOAT_FORMAT);
                 let speed = (x.abs() * 0.005).max(0.001);
@@ -1053,6 +1078,40 @@ impl XmlFileDocument {
         if changed {
             self.write_value(elem, f.attr, at, &v, gesture);
         }
+    }
+
+    /// The colour of a child element (`Kind::ColourElement`): only the channels that changed are written, as one undo entry.
+    fn edit_colour_element(&mut self, ins: &mut dyn Inspector, elem: usize, f: &Field, field: &str, gesture: u64) {
+        let Some(&colour) = self.children_named(elem, f.attr).first() else { return };
+        let found = CHANNELS
+            .iter()
+            .map(|c| self.attr_value(colour, c).filter(|(_, v)| matches!(v.kind, ValueKind::Int | ValueKind::Float)))
+            .collect::<Option<Vec<_>>>();
+        let Some(found) = found else {
+            ins.hint(&format!("{} A channel is missing or is not a number: it is not edited here.", f.tip));
+            ins.text(field, f.label, "not a colour");
+            return;
+        };
+
+        ins.hint(f.tip);
+
+        let before = found.iter().map(|(_, v)| v.f[0]).collect::<Vec<_>>();
+        let mut now = before.clone();
+        if !edit_array::<3>(&mut now, |c| ins.edit_color3(field, f.label, c)) {
+            return;
+        }
+
+        let attrs = &self.xml().elements()[colour].attrs;
+        let values = found
+            .iter()
+            .zip(before.iter().zip(&now))
+            .filter(|(_, (was, x))| was != x)
+            .map(|((a, v), (_, &x))| {
+                let out = format_value(&number(x, v.kind == ValueKind::Int, v.style));
+                (*a, encode_entities(out.as_bytes(), attrs[*a].quote))
+            })
+            .collect::<Vec<_>>();
+        self.set_attrs(colour, values, gesture);
     }
 
     /// `definition_name` as a combo box of the definitions. A name that is not one of them (undefined, another case, an old file's own
@@ -1133,7 +1192,7 @@ impl XmlFileDocument {
                 let names: Vec<(String, usize)> = match f.kind {
                     Kind::Trio(suffixes) => suffixes.iter().enumerate().map(|(i, x)| (format!("{}{x}", f.attr), i)).collect(),
                     Kind::Number | Kind::Int | Kind::Colour | Kind::ColourA | Kind::Pair => vec![(f.attr.to_owned(), 0)],
-                    Kind::Bool | Kind::Text | Kind::Definition | Kind::Choice(_) => continue,
+                    Kind::Bool | Kind::Text | Kind::Definition | Kind::Choice(_) | Kind::ColourElement => continue,
                 };
 
                 for (name, component) in names {
@@ -1187,12 +1246,25 @@ impl XmlFileDocument {
         let mut ctx =
             RowContext { defaults: &defaults, definitions, needle, title_match: false, deferred: None, attila_sun: state.attila_sun };
         let gesture_base = (u64::from(id) << 40) ^ 0x1d;
-        for s in SECTIONS {
+        let components = self.is_component_format();
+        if components {
+            ins.warning_note(
+                "The viewport does not draw this format. The tooltips go by the settings' names and Attila's settings: few are checked in the game.",
+            );
+        }
+
+        for s in self.sections() {
             let element = s.fields[0].elem;
             let elems = self.elements_named(element);
+            let held = |f: &Field| self.elements_named(f.elem).first().is_some_and(|&e| self.has_setting(e, f));
+            if components && !s.fields.iter().any(held) {
+                continue;
+            }
+
             let clouds = element == "CLOUD_PLANE_MESH";
             ctx.title_match = !ctx.needle.is_empty() && ctx.has(s.title);
-            let shown = ctx.shows_all() || s.fields.iter().any(|f| ctx.shows(f)) || (clouds && cloud_rows_shown(&ctx));
+            let shown =
+                ctx.shows_all() || s.fields.iter().any(|f| ctx.shows(f) && (!components || held(f))) || (clouds && cloud_rows_shown(&ctx));
             if !shown {
                 continue;
             }
@@ -1216,6 +1288,10 @@ impl XmlFileDocument {
                 for fld in s.fields {
                     // A section may span elements (the Sun: LIGHTING and SUN_MESH).
                     let target = if fld.elem == element { Some(e) } else { self.elements_named(fld.elem).first().copied() };
+                    if components && target.is_none_or(|t| !self.has_setting(t, fld)) {
+                        continue;
+                    }
+
                     let Some(target) = target else {
                         if !missing.contains(&fld.elem) {
                             missing.push(fld.elem);
@@ -1233,7 +1309,7 @@ impl XmlFileDocument {
                     self.missing_row(ins, &mut ctx, elem);
                 }
 
-                if s.title == "Fog" && ctx.shows_all() {
+                if s.title == "Fog" && ctx.shows_all() && !components {
                     self.fog_curve(ins);
                 }
 
@@ -1721,6 +1797,50 @@ impl XmlFileDocument {
         ins.plot("fog_curve", "fog by distance", &[([0.75, 0.82, 1.0, 1.0], values)], &format!("{end:.0} m"));
     }
 
+    /// True for an `<environment_file>` or a `<lighting_file>`, Warhammer III's format.
+    pub fn is_component_format(&self) -> bool {
+        is_component_format(self.xml())
+    }
+
+    /// The sections of the file's format.
+    fn sections(&self) -> &'static [Section] {
+        if self.is_component_format() { environment_file_sections::SECTIONS } else { SECTIONS }
+    }
+
+    /// True when `elem` holds a setting: one of its attributes, or its colour element.
+    fn has_setting(&self, elem: usize, f: &Field) -> bool {
+        match f.kind {
+            Kind::ColourElement => !self.children_named(elem, f.attr).is_empty(),
+            _ => field_attrs(f).iter().any(|a| self.xml().find_attr(elem, a).is_some()),
+        }
+    }
+
+    /// True inside an `<environment_file>`'s material overrides, which "Other attributes" leaves out: their parameters are the bytes of a value.
+    fn is_material_override(&self, elem: usize) -> bool {
+        let els = self.xml().elements();
+        std::iter::successors(Some(elem), |&e| els[e].parent).any(|e| els[e].name == "material_overrides")
+    }
+
+    /// True for a channel of a colour a section lists (`Kind::ColourElement`).
+    fn is_listed_channel(&self, elem: usize, attr: &str) -> bool {
+        let els = self.xml().elements();
+        CHANNELS.contains(&attr)
+            && els[elem].parent.is_some_and(|p| {
+                let is_colour = |f: &Field| f.kind == Kind::ColourElement && f.elem == els[p].name && f.attr == els[elem].name;
+                self.sections().iter().flat_map(|s| s.fields).any(is_colour)
+            })
+    }
+
+    /// An attribute's name under "Other attributes". In an `<environment_file>` several components have a child of one name
+    /// (`component_common`): its component is named too.
+    fn other_label(&self, elem: usize, attr: &str) -> String {
+        let els = self.xml().elements();
+        match els[elem].parent {
+            Some(p) if self.is_component_format() && els[p].parent.is_some() => format!("{}/{}.{attr}", els[p].name, els[elem].name),
+            _ => format!("{}.{attr}", els[elem].name),
+        }
+    }
+
     /// The elements of a name, in file order.
     fn elements_named(&self, name: &str) -> Vec<usize> {
         self.xml().elements().iter().enumerate().filter(|(_, e)| e.name == name).map(|(i, _)| i).collect()
@@ -1728,26 +1848,38 @@ impl XmlFileDocument {
 
     /// The attributes of the section elements that no section lists, edited as they are written.
     fn inspect_other_attributes(&mut self, ins: &mut dyn Inspector, ctx: &RowContext, gesture_base: u64) {
+        let components = self.is_component_format();
+        let sections = self.sections();
         let listed = |elem: &str, attr: &str| {
-            attr == "name"
-                || SECTIONS.iter().flat_map(|s| s.fields).any(|f| {
-                    f.elem == elem
-                        && match f.kind {
-                            Kind::Trio(suffixes) => suffixes.iter().any(|s| attr == format!("{}{s}", f.attr)),
-                            _ => f.attr == attr,
-                        }
-                })
+            sections.iter().flat_map(|s| s.fields).any(|f| {
+                f.elem == elem
+                    && match f.kind {
+                        Kind::Trio(suffixes) => suffixes.iter().any(|s| attr == format!("{}{s}", f.attr)),
+                        _ => f.attr == attr,
+                    }
+            })
         };
 
         let mut rows = vec![];
         for (e, el) in self.xml().elements().iter().enumerate() {
-            if !SECTION_ELEMENTS.contains(&el.name.as_str()) {
+            let shown = if components { !self.is_material_override(e) } else { SECTION_ELEMENTS.contains(&el.name.as_str()) };
+            if !shown {
                 continue;
             }
 
             for attr in &el.attrs {
-                if !listed(&el.name, &attr.name) && (ctx.shows_all() || ctx.has(&format!("{}.{}", el.name, attr.name))) {
-                    rows.push((e, el.name.clone(), attr.name.clone()));
+                let skipped = if components {
+                    attr.name == "serialise_version" || self.is_listed_channel(e, &attr.name)
+                } else {
+                    attr.name == "name"
+                };
+                if skipped || listed(&el.name, &attr.name) {
+                    continue;
+                }
+
+                let label = self.other_label(e, &attr.name);
+                if ctx.shows_all() || ctx.has(&label) {
+                    rows.push((e, el.name.clone(), attr.name.clone(), label));
                 }
             }
         }
@@ -1760,16 +1892,20 @@ impl XmlFileDocument {
             return;
         }
 
-        for (e, elem, attr) in rows {
+        for (e, elem, attr, label) in rows {
             let Some((_, mut v)) = self.attr_value(e, &attr) else { continue };
             let field = format!("other.{elem}#{e}.{attr}");
             let gesture = gesture_base ^ gesture_key(&field);
-            let label = format!("{elem}.{attr}");
-            let note = IGNORED
-                .iter()
-                .find(|(el, at, _)| *el == elem && *at == attr)
-                .map_or("Not one of the settings the game reads for an effect.", |i| i.2);
-            ins.hint(note);
+            if components {
+                ins.hint(&format!("{label}: what the game does with it is not known."));
+            } else {
+                let note = IGNORED
+                    .iter()
+                    .find(|(el, at, _)| *el == elem && *at == attr)
+                    .map_or("Not one of the settings the game reads for an effect.", |i| i.2);
+                ins.hint(note);
+            }
+
             ins.reserve_row_buttons(1);
             let was_int = v.kind == ValueKind::Int;
             let changed = match v.kind {
@@ -1778,7 +1914,9 @@ impl XmlFileDocument {
                     let mut x = v.f.first().copied().unwrap_or(0.0);
                     ins.format_next(FLOAT_FORMAT);
                     let speed = (x.abs() * 0.005).max(0.001);
-                    let changed = ins.edit_float(&field, &label, &mut x, speed, -1e9, 1e9);
+                    // Warhammer III's files write "no limit" as 3.4e30: the first drag does not pull it into the range.
+                    let limit = x.abs().max(1e9);
+                    let changed = ins.edit_float(&field, &label, &mut x, speed, -limit, limit);
                     if changed {
                         v = number(x, was_int, v.style);
                     }

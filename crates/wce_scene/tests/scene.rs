@@ -99,19 +99,26 @@ fn render_scene() {
     assert_eq!(scene.find(terrain).map(|e| e.kind()), Some(Kind::Terrain));
 
     let (revision, structure, terrain_rev) = (scene.revision(), scene.structure_revision(), scene.terrain_revision());
+    let content = scene.content_revision();
     let mut cursor = 0;
     assert_eq!(scene.moved_since(&mut cursor), Some(vec![]));
     scene.update_world(mesh, translation(Float3::new(1.0, 0.0, 0.0)));
     scene.update_payload(terrain, Payload::Terrain(Terrain::default()));
     scene.update_payload(overlay, Payload::Overlay(Overlay::default()));
     assert_eq!((scene.revision(), scene.structure_revision(), scene.terrain_revision()), (revision + 3, structure, terrain_rev + 1));
+
+    // An overlay's payload and place are no content; a mesh's and a terrain's are, and an entity added.
+    assert_eq!(scene.content_revision(), content + 2);
     assert_eq!(scene.moved_since(&mut cursor), Some(vec![mesh]));
     assert_eq!(scene.moved_since(&mut cursor), Some(vec![]));
     assert_eq!(scene.moved_since(&mut 99), None);
+    scene.update_world(overlay, translation(Float3::new(0.0, 1.0, 0.0)));
+    assert_eq!(scene.content_revision(), content + 2);
+    assert_eq!(scene.moved_since(&mut cursor), Some(vec![overlay]), "moved all the same");
 
     // A pose moves nothing on, past the first, which lists the entity; ids removed together are ranges, which the renderer can follow.
     let skinned = || SkinnedInstance {
-        parts: vec![],
+        parts: Default::default(),
         palette: Default::default(),
         bones: Default::default(),
         casts_shadow: true,
@@ -128,9 +135,11 @@ fn render_scene() {
     let mut moved = 0;
     scene.moved_since(&mut moved);
     let pose = translation(Float3::new(2.0, 0.0, 0.0));
+    let posed = scene.pose_revision();
     scene.update_pose(soldier, pose, skinned());
     assert_eq!((scene.revision(), scene.structure_revision()), (revision, structure));
     assert_eq!(scene.find(soldier).map(|e| e.world), Some(pose));
+    assert_ne!(scene.pose_revision(), posed);
     assert_eq!(scene.moved_since(&mut moved), Some(vec![]));
 
     let mut changes = 0;

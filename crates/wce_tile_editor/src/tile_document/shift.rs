@@ -474,6 +474,7 @@ impl Tile {
             if Some(t) == building {
                 buildings = true;
                 self.columns.dirty = true;
+                self.columns.gather = true;
                 self.tech.dirty = true;
             }
         }

@@ -193,6 +193,8 @@ fn game_folders_tell_games_apart() {
     assert_eq!(GameProfile::by_key("thrones_of_britannia"), Some(&GameProfile::THRONES_OF_BRITANNIA));
     assert!(GameProfile::THREE_KINGDOMS.folder_problem(dir.path()).is_some_and(|p| p.contains("Three_Kingdoms.exe")));
     assert_eq!(GameProfile::by_key("three_kingdoms"), Some(&GameProfile::THREE_KINGDOMS));
+    assert!(GameProfile::WARHAMMER_3.folder_problem(dir.path()).is_some_and(|p| p.contains("Warhammer3.exe")));
+    assert_eq!(GameProfile::by_key("warhammer_3"), Some(&GameProfile::WARHAMMER_3));
 }
 
 #[test]

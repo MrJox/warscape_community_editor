@@ -944,6 +944,9 @@ pub struct PanelState {
     /// The picked lines (by their sequence) and the last one clicked (Shift+click picks from it).
     log_selected: std::collections::BTreeSet<u64>,
     log_anchor: Option<u64>,
+    /// The line whose menu is open.
+    log_menu: Option<u64>,
+    log_view: LogView,
     /// The log's lines have the keyboard: Ctrl+C copies them, not what the tool has selected.
     pub(crate) log_focused: bool,
     /// Scroll to the end on the next frame (a command was run).
@@ -971,6 +974,8 @@ impl Default for PanelState {
             log_seen: 0,
             log_selected: Default::default(),
             log_anchor: None,
+            log_menu: None,
+            log_view: LogView::default(),
             log_focused: false,
             log_follow: false,
             command_line: String::new(),
@@ -1020,6 +1025,7 @@ pub fn inspector(e: &mut Editor) {
                     gui::text_disabled(&format!("{count} items selected, showing the first"));
                 }
 
+                wce_foundation::wce_prof!("inspector.item");
                 let what = d.describe(r);
                 gui::text(if what.is_empty() { "Item" } else { &what });
                 gui::separator();
@@ -1377,17 +1383,59 @@ fn run_command_line(e: &mut Editor, line: &str) {
 
 /// The log's lines, leaving `footer` points under them: each one selectable (a click picks it, Ctrl+click adds or removes it, Shift+click a
 /// run of them), Ctrl+C or the right-click menu copies the picked ones, Ctrl+A picks them all.
-fn log_lines(st: &mut PanelState, footer: f32) {
-    let entries = log::entries();
-    let shown = entries
-        .iter()
-        .filter(|entry| match entry.level {
-            LogLevel::Info => st.show_info,
-            LogLevel::Warning => st.show_warn,
-            LogLevel::Error => st.show_error,
-        })
-        .collect::<Vec<_>>();
+/// The log's lines shown and where each lies, kept until the log, the levels shown or the font change (each of 2000 lines measured and drawn
+/// again took 1 to 2 ms of every frame).
+#[derive(Debug, Default)]
+struct LogView {
+    built: Option<((u64, usize), [bool; 3], u32)>,
+    lines: Vec<log::LogEntry>,
+    sizes: Vec<gui::Vec2>,
+    /// The top of each line from the first's, and the end of the last.
+    tops: Vec<f32>,
+    width: f32,
+}
 
+impl LogView {
+    /// With the lines' font set.
+    fn refresh(&mut self, levels: [bool; 3]) {
+        let row = gui::text_line_height_with_spacing();
+        let key = (log::stamp(), levels, row.to_bits());
+        if self.built == Some(key) {
+            return;
+        }
+
+        // The sizes of the lines that were here already, in the same font.
+        let same_font = self.built.is_some_and(|b| b.2 == key.2);
+        let (old, sizes) = (std::mem::take(&mut self.lines), std::mem::take(&mut self.sizes));
+        self.built = Some(key);
+        self.lines = log::entries();
+        self.lines.retain(|entry| match entry.level {
+            LogLevel::Info => levels[0],
+            LogLevel::Warning => levels[1],
+            LogLevel::Error => levels[2],
+        });
+        self.sizes = self
+            .lines
+            .iter()
+            .map(|entry| match old.binary_search_by_key(&entry.sequence, |o| o.sequence) {
+                Ok(k) if same_font => sizes[k],
+                _ => gui::calc_text_size(&entry.text),
+            })
+            .collect();
+        self.width = self.sizes.iter().map(|s| s.x).fold(0.0, f32::max);
+        // As the items lay themselves out: whole pixels.
+        let spacing = gui::item_spacing().y;
+        self.tops.clear();
+        self.tops.push(0.0);
+        let mut y = 0.0f32;
+        for s in &self.sizes {
+            y = (y + s.y + spacing).floor();
+            self.tops.push(y);
+        }
+    }
+}
+
+fn log_lines(st: &mut PanelState, footer: f32) {
     let open = gui::begin_child("##log", gui::v2(0.0, -footer), 0, gui::WINDOW_HORIZONTAL_SCROLLBAR);
     st.log_focused = open && gui::is_window_focused_with_children();
     if !open {
@@ -1398,11 +1446,27 @@ fn log_lines(st: &mut PanelState, footer: f32) {
     let at_bottom = gui::scroll_y() >= gui::scroll_max_y() - 4.0;
     let mut copy = false;
     crate::theme::push_mono();
-    for (k, entry) in shown.iter().enumerate() {
+    let mut view = std::mem::take(&mut st.log_view);
+    view.refresh([st.show_info, st.show_warn, st.show_error]);
+    let shown = &view.lines;
+
+    // The lines in sight (and a few around them for the keyboard), the one whose menu is open and the last, which ends the list. The widest
+    // one's width is held for the horizontal scrollbar.
+    let origin = gui::cursor_screen_pos();
+    gui::dummy(gui::v2(view.width, 0.0));
+    let (lo, hi) = (gui::scroll_y() - 200.0, gui::scroll_y() + gui::window_height() + 200.0);
+    let first = view.tops.partition_point(|&y| y < lo).saturating_sub(1);
+    let last = view.tops.partition_point(|&y| y < hi).min(shown.len());
+    let menu = st.log_menu.take().and_then(|m| shown.binary_search_by_key(&m, |x| x.sequence).ok());
+    let rows = menu.filter(|&m| m < first).into_iter().chain(first..last.max(first));
+    let rows = rows.chain(menu.filter(|&m| m >= last && m + 1 < shown.len())).chain(shown.len().checked_sub(1).filter(|&k| k >= last));
+    for k in rows {
+        let entry = &shown[k];
         let seq = entry.sequence;
         let selected = st.log_selected.contains(&seq);
-        let pos = gui::cursor_screen_pos();
-        let height = gui::calc_text_size(&entry.text).y;
+        let pos = gui::v2(origin.x, origin.y + view.tops[k]);
+        gui::set_cursor_screen_pos(pos);
+        let height = view.sizes[k].y;
         if gui::selectable_sized(&format!("##log{seq}"), selected, 0, gui::v2(0.0, height)) {
             let io = gui::io();
             let anchor = st.log_anchor.and_then(|a| shown.iter().position(|x| x.sequence == a));
@@ -1432,6 +1496,7 @@ fn log_lines(st: &mut PanelState, footer: f32) {
         }
 
         if gui::begin_popup_context_item(&format!("##log_menu{seq}")) {
+            st.log_menu = Some(seq);
             if !selected {
                 st.log_selected.clear();
                 st.log_selected.insert(seq);
@@ -1482,10 +1547,12 @@ fn log_lines(st: &mut PanelState, footer: f32) {
     }
 
     // The picked lines the log has since dropped are forgotten.
-    if let Some(first) = entries.first().map(|x| x.sequence) {
-        st.log_selected.retain(|&s| s >= first);
+    let (added, kept) = log::stamp();
+    if kept > 0 && st.log_selected.first().is_some_and(|&s| s + kept as u64 <= added) {
+        st.log_selected.retain(|&s| s + kept as u64 > added);
     }
 
+    st.log_view = view;
     let now = log::sequence();
     if (now != st.log_seen && at_bottom) || std::mem::take(&mut st.log_follow) {
         gui::set_scroll_here_y(1.0);

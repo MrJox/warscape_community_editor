@@ -44,6 +44,7 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   name, and the slot's own alternatives' folders; models and definitions apart from decals): a `helmets` slot's model lists helmets.
   *Only what '<slot>' takes* lifts it; a slot name the game never uses, without alternatives, lists everything. `unit_takes <slot
   path>` tells the folders; the example `slot_kinds` reports them for every slot name.
+- **Wardrobe** (`wardrobe.rs`, below a slot's alternatives in the Inspector): lists every part slots of that name hold in the game's definitions (a model or a referenced definition), most worn first, as pictures filtered by kind and words. Click a part to try it on (`Pins::tries`): it uses the part's tints, decals and slots, whatever the slot's probability, without changing the file. *Keep* writes its element after the slot's alternatives (`Structural::Wear`, one undo entry); *Keep it alone* replaces them; *Put back* ends the trial. A kept part stays pinned in view. The `unit_try` and `unit_keep` script commands control trials and keeps.
 - **A ship's definition** (`ship.rs`: one a `unit_variants_ships` row names, or whose root has `_dm1` slots) is drawn as the ship, not
   worn by a soldier: assembled as the game assembles a ship (its pieces intact, a part on every point of a list), with the oars and
   weapons of its naval unit's logic (the row's; with none naming the file, the unit whose ship's definition is named most like it;

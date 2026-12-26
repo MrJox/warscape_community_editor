@@ -1,4 +1,4 @@
-//! Animations (`.anim`, versions 4 and 5; rpfm_lib reads the header only): units, and the buildings' working animations and collapses.
+//! Animations (`.anim`, versions 4, 5 and 7; rpfm_lib reads the header only): units, and the buildings' working animations and collapses.
 //!
 //! Layout: u32 version, u32 (bone table version), f32 frame rate, string skeleton name, f32 end time, u32 bone count; per bone
 //! its name (string) and parent (i32, -1 for a root); per bone the index of its translation track, then per bone the index of its rotation
@@ -8,6 +8,12 @@
 //! Version 4 (31 files, siege towers and archers firing from walls) has UTF-16 strings and no track tables: after the bones, two bit sets
 //! (the bone count, then a u32 per 32 bones; the bones a version 5 file would give tracks), the frame count, then per frame per bone a
 //! translation and a rotation, all f32, whatever the sets say; 4 bytes end the file.
+//!
+//! Version 7 (Three Kingdoms: 4,663 of its 4,677 files, the rest version 5) is version 5 with two additions. After the skeleton's name
+//! comes a list of names (u32 count, strings; empty but in `skeletons/horse01_3k.anim`: "none"). After the track tables comes a static
+//! frame (u32 translation count, u32 rotation count, its translations and rotations) for the tracks that do not change; the counts of
+//! the moving tracks and of the frames follow, then the frames. A track index from 10,000 on is the static frame's track (index - 10,000).
+//! 220 files have static tracks only.
 //!
 //! A bone without a track keeps its skeleton's pose (`on_skeleton`), not the identity: a unit's clip moves 6 of its 50 bones and turns 32.
 
@@ -34,6 +40,9 @@ pub struct Animation {
     pub frames: Vec<Vec<BoneLocal>>,
 }
 
+/// The index of a version 7 file's first static track.
+const STATIC: usize = 10_000;
+
 format_reader!(Reader);
 
 impl Reader<'_> {
@@ -47,6 +56,18 @@ impl Reader<'_> {
             self.take(n).ok().map(|b| String::from_utf8_lossy(b).into_owned())
         }
     }
+
+    /// A frame of version 5 or 7: `nt` translations, `nr` rotations.
+    fn frame(&mut self, nt: usize, nr: usize) -> Option<(Vec<[f32; 3]>, Vec<[f32; 4]>)> {
+        let ts = (0..nt).map(|_| Some([self.f32().ok()?, self.f32().ok()?, self.f32().ok()?])).collect::<Option<Vec<_>>>()?;
+        let qs = (0..nr)
+            .map(|_| {
+                let q = [self.i16().ok()?, self.i16().ok()?, self.i16().ok()?, self.i16().ok()?];
+                Some(normalised(q.map(|v| f32::from(v) / 32767.0)))
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some((ts, qs))
+    }
 }
 
 fn normalised(q: [f32; 4]) -> [f32; 4] {
@@ -54,12 +75,18 @@ fn normalised(q: [f32; 4]) -> [f32; 4] {
     if len < 1e-6 { [0.0, 0.0, 0.0, 1.0] } else { q.map(|v| v / len) }
 }
 
+/// A bone's value in a frame, by its track's index: one of the frame's own, or of the static frame's (version 7; empty for the others).
+fn track<T: Copy>(index: i32, moving: &[T], fixed: &[T]) -> Option<T> {
+    let k = usize::try_from(index).ok()?;
+    k.checked_sub(STATIC).and_then(|k| fixed.get(k)).or_else(|| moving.get(k)).copied()
+}
+
 impl Animation {
     /// Decodes a `.anim`; `None` when it isn't one this reads. `max_frames` limits how many frames are read (1: the first frame only).
     pub fn decode(bytes: &[u8], max_frames: usize) -> Option<Self> {
         let mut r = Reader(ByteReader::new(bytes));
         let version = r.u32().ok()?;
-        if version != 4 && version != 5 {
+        if !matches!(version, 4 | 5 | 7) {
             return None;
         }
 
@@ -67,6 +94,12 @@ impl Animation {
         r.u32().ok()?;
         let fps = r.f32().ok()?;
         let skeleton = r.string(wide)?;
+        if version == 7 {
+            for _ in 0..r.u32().ok()? {
+                r.string(false)?;
+            }
+        }
+
         let end = r.f32().ok()?;
         let n = r.u32().ok()? as usize;
         let mut bones = Vec::with_capacity(n.min(4096));
@@ -104,8 +137,28 @@ impl Animation {
 
         let tmap = (0..n).map(|_| r.i32().ok()).collect::<Option<Vec<_>>>()?;
         let rmap = (0..n).map(|_| r.i32().ok()).collect::<Option<Vec<_>>>()?;
+
+        let (static_ts, static_qs) = if version == 7 {
+            let (nt, nr) = (r.u32().ok()? as usize, r.u32().ok()? as usize);
+            if r.left() < nt.checked_mul(12)?.checked_add(nr.checked_mul(8)?)? {
+                return None;
+            }
+
+            r.frame(nt, nr)?
+        } else {
+            (vec![], vec![])
+        };
+
         let (nt, nr, count) = (r.u32().ok()? as usize, r.u32().ok()? as usize, r.u32().ok()? as usize);
         if count == 0 || r.left() < count.checked_mul(nt.checked_mul(12)?.checked_add(nr.checked_mul(8)?)?)? {
+            return None;
+        }
+
+        // A version 7 file whose bones name tracks it doesn't have is damaged: none of the game's does.
+        let held = |tracks: &[i32], moving: usize, fixed: usize| {
+            tracks.iter().filter_map(|k| usize::try_from(*k).ok()).all(|k| k.checked_sub(STATIC).map_or(k < moving, |k| k < fixed))
+        };
+        if version == 7 && !(held(&tmap, nt, static_ts.len()) && held(&rmap, nr, static_qs.len())) {
             return None;
         }
 
@@ -113,15 +166,12 @@ impl Animation {
         let keep = if nt == 0 && nr == 0 { 1.min(max_frames) } else { count.min(max_frames) };
         let mut frames = Vec::with_capacity(keep.min(4096));
         for _ in 0..keep {
-            let ts = (0..nt).map(|_| Some([r.f32().ok()?, r.f32().ok()?, r.f32().ok()?])).collect::<Option<Vec<_>>>()?;
-            let qs = (0..nr)
-                .map(|_| Some(normalised([r.i16().ok()?, r.i16().ok()?, r.i16().ok()?, r.i16().ok()?].map(|v| f32::from(v) / 32767.0))))
-                .collect::<Option<Vec<_>>>()?;
+            let (ts, qs) = r.frame(nt, nr)?;
             frames.push(
                 (0..n)
                     .map(|i| {
-                        let t = usize::try_from(tmap[i]).ok().and_then(|k| ts.get(k)).copied().unwrap_or([0.0; 3]);
-                        let q = usize::try_from(rmap[i]).ok().and_then(|k| qs.get(k)).copied().unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                        let t = track(tmap[i], &ts, &static_ts).unwrap_or([0.0; 3]);
+                        let q = track(rmap[i], &qs, &static_qs).unwrap_or([0.0, 0.0, 0.0, 1.0]);
                         (t, q)
                     })
                     .collect(),
@@ -407,6 +457,48 @@ mod tests {
         let a = Animation::decode(&version_4(), usize::MAX).expect("decodes");
         assert_eq!((a.skeleton.as_str(), a.bones[0].as_str(), a.frames.len()), ("man", "x", 2));
         assert_eq!(a.frames[1][0], ([2.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]));
+    }
+
+    #[test]
+    fn reads_version_7() {
+        let mut b = vec![];
+        let ints = |b: &mut Vec<u8>, v: &[i32]| v.iter().for_each(|v| b.extend(v.to_le_bytes()));
+        let floats = |b: &mut Vec<u8>, v: &[f32]| v.iter().for_each(|v| b.extend(v.to_le_bytes()));
+        let string = |b: &mut Vec<u8>, s: &str| {
+            b.extend((s.len() as u16).to_le_bytes());
+            b.extend(s.as_bytes());
+        };
+        ints(&mut b, &[7, 1]);
+        floats(&mut b, &[20.0]);
+        string(&mut b, "male01");
+        ints(&mut b, &[1]);
+        string(&mut b, "none");
+        floats(&mut b, &[0.05]);
+        ints(&mut b, &[3]);
+        for (name, parent) in [("animroot", -1), ("hand_left", 0), ("weapon_1", 0)] {
+            string(&mut b, name);
+            ints(&mut b, &[parent]);
+        }
+
+        // The translations: dynamic, static, none. The rotations: static, dynamic, none.
+        ints(&mut b, &[0, 10_001, -1, 10_000, 0, -1]);
+        ints(&mut b, &[2, 1]);
+        floats(&mut b, &[9.0, 9.0, 9.0, 4.0, 5.0, 6.0]);
+        [0i16, 32767, 0, 0].iter().for_each(|v| b.extend(v.to_le_bytes()));
+        ints(&mut b, &[1, 1, 2]);
+        for (x, q) in [(1f32, [0i16, 0, 0, 32767]), (2.0, [32767, 0, 0, 0])] {
+            floats(&mut b, &[x, 0.0, 0.0]);
+            q.iter().for_each(|v| b.extend(v.to_le_bytes()));
+        }
+
+        let a = Animation::decode(&b, usize::MAX).expect("decodes");
+        assert_eq!((a.skeleton.as_str(), a.bones[2].as_str(), a.end, a.frames.len()), ("male01", "weapon_1", 0.05, 2));
+        assert_eq!(a.tracked, [(true, true), (true, true), (false, false)]);
+        assert_eq!(a.frames[0][0], ([1.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]));
+        assert_eq!(a.frames[1][0], ([2.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0]));
+        assert_eq!(a.frames[0][1], ([4.0, 5.0, 6.0], [0.0, 0.0, 0.0, 1.0]));
+        assert_eq!(a.frames[1][1], ([4.0, 5.0, 6.0], [1.0, 0.0, 0.0, 0.0]));
+        assert_eq!(a.frames[1][2], ([0.0; 3], [0.0, 0.0, 0.0, 1.0]));
     }
 
     #[test]

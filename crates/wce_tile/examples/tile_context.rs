@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use wce_tile::battle_map::context::Spot;
 use wce_tile::battle_map::tile_db::TileDatabase;
-use wce_tile::battle_map::{load_game_map, load_kit_map};
+use wce_tile::battle_map::{built_lf_heights, load_game_map, load_kit_map};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -27,7 +27,7 @@ fn main() {
             &db,
             &r("tile_map.index").expect("index"),
             &r("tile_map.tiles").expect("tiles"),
-            r("lf_height_map.dds").as_deref(),
+            built_lf_heights("lf_height_map", r),
         )
     } else {
         load_kit_map(&db, &raw.join("terrain/battles").join(map))

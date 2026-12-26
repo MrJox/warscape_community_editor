@@ -3,6 +3,8 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::mod_packs::read_lines;
+
 /// The facts about a game the editor needs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GameProfile {
@@ -28,7 +30,8 @@ pub struct GameProfile {
     /// what Launch in game starts (with the folder as its working directory; docs/re/game_command_line.md).
     pub exe: &'static str,
 
-    /// File of the launcher listing the enabled mods, under the game's folder: `mod "<name>.pack";` lines, first listed wins.
+    /// File of the launcher listing the enabled mods, under the game's folder: `mod "<name>.pack";` lines, first listed wins, after
+    /// an `add_working_directory "<folder>";` line for each mod outside the data folder (a Workshop item's folder).
     pub used_mods_file: &'static str,
 
     /// Which packs are the game's own.
@@ -63,7 +66,8 @@ pub struct GameProfile {
 /// How the game's own packs are found.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum VanillaPacks {
-    /// The packs of a manifest under the data folder (`<pack>\t<...>` lines), after DLC packs it doesn't list.
+    /// The packs of a manifest under the data folder (`<pack>\t<...>` lines), after DLC packs it doesn't list. The pack of the player's
+    /// language goes before the English one when the manifest doesn't list it (Three Kingdoms' lists English only).
     Manifest { file: &'static str, extra: &'static [&'static str] },
 
     /// A fixed list (the game's manifest is wrong).
@@ -86,9 +90,13 @@ pub struct GameFeatures {
     /// Lite building zones (`LiteBuildingZone`: the building list's `lite` flag, Attila's version 12).
     pub lite_buildings: bool,
 
-    /// The weather selection database (`warscape_asset_variation_db`), which picks a battle's environment file. Rome 2's engine has none
-    /// (no such name in its dll): its battles take the environment from the weather folders (`weather/<climate>/...`).
+    /// The weather selection database (`warscape_asset_variation_db`), which picks a battle's environment file, is there and read. Rome 2's
+    /// engine has none (no such name in its dll): its battles take the environment from the weather folders (`weather/<climate>/...`).
     pub variation_db: bool,
+
+    /// A renderer is made for this game. Off for one whose shaders it can't load yet: the viewport says so, and only tools that edit
+    /// without a scene are of use.
+    pub rendering: bool,
 }
 
 /// What Launch in game needs to know of a game (docs/re/game_command_line.md): the vanilla keys of its test battle's armies, and the
@@ -217,7 +225,14 @@ impl GameProfile {
         rpfm_schema: "schema_att.ron",
         campaign_battle_map: "terrain/battles/main_attila_map",
         default_environment: "weather/charlemagne/med_sp_land_day_dry.environment",
-        features: GameFeatures { kit_tiles: true, civilians: true, escalation: true, lite_buildings: true, variation_db: true },
+        features: GameFeatures {
+            kit_tiles: true,
+            civilians: true,
+            escalation: true,
+            lite_buildings: true,
+            variation_db: true,
+            rendering: true,
+        },
         unsupported_tools: &[],
         launch: LaunchFacts {
             defender_faction: "att_fact_western_roman_empire",
@@ -313,7 +328,14 @@ impl GameProfile {
         rpfm_schema: "schema_rom2.ron",
         campaign_battle_map: "terrain/battles/main_rome_map",
         default_environment: "weather/rome_med/land/day/dry/day_dry_01.environment",
-        features: GameFeatures { kit_tiles: false, civilians: false, escalation: false, lite_buildings: false, variation_db: false },
+        features: GameFeatures {
+            kit_tiles: false,
+            civilians: false,
+            escalation: false,
+            lite_buildings: false,
+            variation_db: false,
+            rendering: true,
+        },
         unsupported_tools: &[],
         // Rome against the Suebi (keys of the release's factions and main_units tables).
         launch: LaunchFacts {
@@ -361,7 +383,14 @@ impl GameProfile {
         rpfm_schema: "schema_tob.ron",
         campaign_battle_map: "terrain/battles/vik_attila_map",
         default_environment: "weather/vikings/at_sp_land_day_dry.environment",
-        features: GameFeatures { kit_tiles: true, civilians: true, escalation: true, lite_buildings: true, variation_db: true },
+        features: GameFeatures {
+            kit_tiles: true,
+            civilians: true,
+            escalation: true,
+            lite_buildings: true,
+            variation_db: true,
+            rendering: true,
+        },
         unsupported_tools: &[],
         // Wessex against East Engle (keys of the release's factions and main_units tables).
         launch: LaunchFacts {
@@ -412,9 +441,16 @@ impl GameProfile {
         campaign_battle_map: "terrain/battles/3k_main_map",
         default_environment: "weather/blue_01.environment",
         // `variation_db`: the packs have `warscape_asset_variation_db/`, version 3 of the format, which is not read yet.
-        features: GameFeatures { kit_tiles: false, civilians: false, escalation: false, lite_buildings: false, variation_db: false },
+        features: GameFeatures {
+            kit_tiles: false,
+            civilians: false,
+            escalation: false,
+            lite_buildings: false,
+            variation_db: false,
+            rendering: true,
+        },
         // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
-        unsupported_tools: &["unit", "weather", "vfx", "terrain", "audio", "tile", "prefab", "cinematic"],
+        unsupported_tools: &["unit", "weather", "terrain", "audio", "tile", "prefab", "cinematic"],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
         // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
         launch: LaunchFacts {
@@ -451,8 +487,54 @@ impl GameProfile {
         },
     };
 
+    /// Total War: WARHAMMER III: a later engine (PFH5 packs, 64-bit, other shaders). The Weather tool edits its environment files
+    /// (`<environment_file>`, docs/plans/warhammer_3.md) without drawing them; the others don't read its files yet.
+    pub const WARHAMMER_3: GameProfile = GameProfile {
+        key: "warhammer_3",
+        display_name: "Total War: WARHAMMER III",
+        steam_folder: "Total War WARHAMMER III",
+        steam_app_id: 1_142_710,
+        appdata_folder: "Warhammer3",
+        data_dir: "data",
+        exe: "Warhammer3.exe",
+        used_mods_file: "used_mods.txt",
+        // The manifest lists every pack of the release, all the languages' too.
+        vanilla: VanillaPacks::Manifest { file: "manifest.txt", extra: &[] },
+        rpfm_schema: "schema_wh3.ron",
+        // Only the hidden tools use it, and no map of this game is checked: none.
+        campaign_battle_map: "",
+        default_environment: "weather/default.environment",
+        // `variation_db`: the packs have `warscape_asset_variation_db/`, which the editor does not read yet (its version is not checked).
+        features: GameFeatures {
+            kit_tiles: false,
+            civilians: false,
+            escalation: false,
+            lite_buildings: false,
+            variation_db: false,
+            rendering: false,
+        },
+        // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
+        unsupported_tools: &["unit", "vfx", "terrain", "audio", "tile", "prefab", "cinematic", "ui"],
+        // The Empire against Bretonnia (keys of the release's factions, main_units and cultures_subcultures tables). The switches are off:
+        // not checked in this game's executable, and no tool that launches a battle is shown.
+        launch: LaunchFacts {
+            defender_faction: "wh_main_emp_empire",
+            defender_unit: "wh_main_emp_inf_spearmen_0",
+            attacker_faction: "wh_main_brt_bretonnia",
+            attacker_unit: "wh_main_brt_inf_men_at_arms",
+            subculture: "wh_main_sc_emp_empire",
+            alliance_indices: false,
+            tile_upgrades: false,
+            siege_extras: false,
+        },
+        graphics: &crate::graphics::WARHAMMER_3,
+        // Attila's, not checked for this game: only the hidden tools use them.
+        map: Self::ATTILA.map,
+    };
+
     /// Every supported game, the default first.
-    pub const ALL: [&'static GameProfile; 4] = [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA, &Self::THREE_KINGDOMS];
+    pub const ALL: [&'static GameProfile; 5] =
+        [&Self::ATTILA, &Self::ROME_2, &Self::THRONES_OF_BRITANNIA, &Self::THREE_KINGDOMS, &Self::WARHAMMER_3];
 
     /// False for a tool this game hides (`unsupported_tools`).
     pub fn supports_tool(&self, id: &str) -> bool {
@@ -485,6 +567,25 @@ impl GameProfile {
         (!has_exe).then(|| format!("{} is not {}'s folder (no {})", dir.display(), self.display_name, self.exe))
     }
 
+    /// The player's preferences of the game. On Linux the game runs under Proton: its `%APPDATA%` is in the prefix of the game's app (the
+    /// default Steam library), unless `$APPDATA` points elsewhere.
+    pub fn preferences_file(&self) -> Option<PathBuf> {
+        let appdata = std::env::var("APPDATA").ok();
+        let roaming = if cfg!(windows) {
+            PathBuf::from(appdata?)
+        } else {
+            match appdata {
+                Some(appdata) => PathBuf::from(appdata),
+                None => PathBuf::from(std::env::var("HOME").ok()?).join(format!(
+                    ".local/share/Steam/steamapps/compatdata/{}/pfx/drive_c/users/steamuser/AppData/Roaming",
+                    self.steam_app_id
+                )),
+            }
+        };
+
+        Some(roaming.join("The Creative Assembly").join(self.appdata_folder).join("scripts").join("preferences.script.txt"))
+    }
+
     /// The game of `$WCE_GAME_KEY` (a key, like `rome_2`), else Attila: the examples and gates use it to choose the game.
     pub fn from_env() -> &'static GameProfile {
         std::env::var("WCE_GAME_KEY").ok().and_then(|key| Self::by_key(key.trim())).unwrap_or(&Self::ATTILA)
@@ -498,11 +599,7 @@ impl GameProfile {
     /// * `game_dir` - Folder of the game.
     /// * `use_mods` - If the enabled mods are included.
     pub fn pack_order(&self, game_dir: &Path, use_mods: bool) -> PackOrder {
-        let mods: Vec<String> = if use_mods {
-            read_lines(&game_dir.join(self.used_mods_file)).iter().filter_map(|l| used_mod(l).map(str::to_owned)).collect()
-        } else {
-            vec![]
-        };
+        let mods = if use_mods { self.launcher_mods(game_dir) } else { vec![] };
         self.pack_order_with(game_dir, &mods)
     }
 
@@ -511,56 +608,50 @@ impl GameProfile {
         self.pack_order_with(game_dir, &[]).packs.into_iter().map(|p| p.name).collect()
     }
 
-    /// The `.pack` files of the data folder that are not part of the release: the mods one can choose from, by file name.
-    pub fn available_mod_packs(&self, game_dir: &Path) -> Vec<String> {
-        let release = self.release_pack_names(game_dir);
-        let mut v: Vec<String> = std::fs::read_dir(game_dir.join(self.data_dir))
-            .map(|d| d.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect())
-            .unwrap_or_default();
-        v.retain(|n| n.to_ascii_lowercase().ends_with(".pack") && !release.iter().any(|r| r.eq_ignore_ascii_case(n)));
-        v.sort_by_key(|n| n.to_ascii_lowercase());
-        v
-    }
-
-    /// Like `pack_order`, with the mods named by the caller (first listed wins) instead of the launcher's list. The vanilla packs follow
+    /// Like `pack_order`, with the mods named by the caller (first listed wins; each is taken from the first of [`Self::mod_sources`] that
+    /// has it) instead of the launcher's list. The vanilla packs follow
     /// the mods: the patch packs first (their header says so: they replace files of the release), then the rest; each group in the
     /// order of the manifest (after the DLC packs it doesn't list) or of the profile's list. Repeated packs (ignoring case) keep their
     /// first place.
     ///
     /// The engine's exact order between mods and between vanilla packs of one kind is not verified.
     pub fn pack_order_with(&self, game_dir: &Path, mods: &[String]) -> PackOrder {
-        let data = game_dir.join(self.data_dir);
-        let mut order = PackOrder::default();
-        let add = |name: &str, is_mod: bool, order: &mut PackOrder| {
-            let path = data.join(name);
-            if !path.exists() {
-                if is_mod {
-                    order.missing_mods.push(name.to_owned());
-                }
-                return;
-            }
+        self.pack_order_in(game_dir, mods, &self.text_language(game_dir))
+    }
 
-            if !order.packs.iter().any(|pack| pack.name.eq_ignore_ascii_case(name)) {
-                order.packs.push(PackRef { name: name.to_owned(), path, is_mod });
+    /// [`Self::pack_order_with`] in a given text language (see [`Self::text_language`]).
+    pub fn pack_order_in(&self, game_dir: &Path, mods: &[String], language: &str) -> PackOrder {
+        let data = game_dir.join(self.data_dir);
+        let (mods, missing_mods) = self.find_mods(game_dir, mods);
+        let packs = mods.into_iter().map(|m| PackRef { name: m.name, path: m.path, is_mod: true }).collect();
+        let mut order = PackOrder { packs, missing_mods };
+        let add = |name: &str, order: &mut PackOrder| {
+            let path = data.join(name);
+            if path.exists() && !order.packs.iter().any(|pack| pack.name.eq_ignore_ascii_case(name)) {
+                order.packs.push(PackRef { name: name.to_owned(), path, is_mod: false });
             }
         };
-
-        for name in mods {
-            add(name, true, &mut order);
-        }
 
         let mods_end = order.packs.len();
         match &self.vanilla {
             VanillaPacks::Manifest { file, extra } => {
                 for name in *extra {
-                    add(name, false, &mut order);
+                    add(name, &mut order);
                 }
 
-                for line in read_lines(&data.join(file)) {
-                    let name = line.split('\t').next().unwrap_or_default();
-                    if name.len() > 5 && name.to_ascii_lowercase().ends_with(".pack") && !name.contains('/') {
-                        add(name, false, &mut order);
+                let lines = read_lines(&data.join(file));
+                let listed = lines
+                    .iter()
+                    .map(|line| line.split('\t').next().unwrap_or_default())
+                    .filter(|name| name.len() > 5 && name.to_ascii_lowercase().ends_with(".pack") && !name.contains('/'))
+                    .collect::<Vec<_>>();
+                let own = format!("local_{language}.pack");
+                for name in &listed {
+                    if name.eq_ignore_ascii_case("local_en.pack") && !listed.iter().any(|n| n.eq_ignore_ascii_case(&own)) {
+                        add(&own, &mut order);
                     }
+
+                    add(name, &mut order);
                 }
             }
 
@@ -571,7 +662,7 @@ impl GameProfile {
                 let mut names = names.to_vec();
                 names.sort_by_key(|n| n.to_ascii_lowercase());
                 for name in names {
-                    add(name, false, &mut order);
+                    add(name, &mut order);
                 }
             }
         }
@@ -583,28 +674,10 @@ impl GameProfile {
 }
 
 /// The type of a pack from its header (the low bits of the u32 after the `PFHx` magic), if the file starts like a pack.
-fn pack_type(path: &Path) -> Option<u32> {
+pub fn pack_type(path: &Path) -> Option<u32> {
     use std::io::Read;
 
     let mut header = [0u8; 8];
     std::fs::File::open(path).ok()?.read_exact(&mut header).ok()?;
     header.starts_with(b"PFH").then(|| u32::from_le_bytes([header[4], header[5], header[6], header[7]]) & 0xF)
-}
-
-/// Lines of a text file, or none if it can't be read.
-fn read_lines(path: &Path) -> Vec<String> {
-    std::fs::read(path).map(|bytes| String::from_utf8_lossy(&bytes).lines().map(|line| line.to_owned()).collect()).unwrap_or_default()
-}
-
-/// The pack of a `mod "<name>";` line of the launcher, if the line is one.
-fn used_mod(line: &str) -> Option<&str> {
-    let rest = line.trim_start().strip_prefix("mod")?;
-    let rest = rest.trim_start();
-    if rest.len() == line.trim_start().len() - 3 {
-        return None;
-    }
-
-    let rest = rest.strip_prefix('"')?;
-    let (name, rest) = rest.split_once('"')?;
-    (!name.is_empty() && rest.trim_start().starts_with(';')).then_some(name)
 }

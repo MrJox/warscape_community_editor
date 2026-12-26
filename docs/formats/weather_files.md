@@ -13,6 +13,26 @@ CLOUD_ELEMENT` (near and far planes, about 60 cloud elements per file); `SUN_MES
 Value syntax: plain floats and bools, `rgb(r,g,b)`, `argb(a,r,g,b)`, `variance(a,b)`, `euler(a,b,c)`. The game writes 6-decimal floats and
 `'` quotes; an unedited file must save byte for byte.
 
+## Warhammer III's environments (`<environment_file>`)
+
+Warhammer III's 87 `.environment` files (the campaign's too: `weather/campaign/<map>/*.environment`), as surveyed 2026-12-25. Text XML,
+CRLF, tabs, 6-decimal floats, `"` quotes in 65 files and `'` in 22.
+
+- The root `environment_file` has a `serialise_version` (11 in 72 files, 9 in 14, 10 in one), `environment_prefab`, `post_processes`
+  and, in version 11, `time_of_day`. Its children are the components, each with a `serialise_version` of its own: `lighting`, `sunsky`,
+  `sun_mesh`, `fog`, `tone_mapping`, `post_processing`, `bloom`, `ssao`, `depth_of_field`, `weather`, `near_cloud_plane_mesh`,
+  `far_cloud_plane_mesh`, `terrain_environment_data`, `audio`, `material_overrides`. A file has those of its version (`bloom` and
+  `terrain_environment_data` from 11, `material_overrides` from 10). `legacy_fog` and `legacy_hdr` hold Attila's `FOG` and `HDR`
+  settings beside the new `fog` and `tone_mapping`; six files of version 9 have `hdr` instead.
+- A colour is a child element of its component: `<sun_colour r="1.000000" g="0.917647" b="0.847059"/>` (some with `a`).
+- `component_common accumulate` is in several components; what it does is not known.
+- Unlimited distances are written out in full (`3402823346297367662189621542912.000000`).
+- `material_overrides`: `override key` (a material) with `parameter name data`, the data being the bytes of a value.
+- `<lighting_file>` is the `.lighting` form (5 files, versions 1, 3 and 9): the same components without the sky and clouds.
+- `<environment_group_file>` (`.environment_group`, 167 files, battles): several environments by `time_of_day` in one file. The editor
+  does not open it; a weather definition's rename writes the names in it.
+- `weather_definitions.xml` is as Attila's, with an `audio` attribute on some definitions.
+
 ## Weather definitions (`weather/weather_definitions.xml`)
 
 One `WEATHER_DEFINITION_GROUP` of `WEATHER_DEFINITION` rows (name, `type`, `severity`, `vfx1` / `vfx2` precipitation, wind gusts,
@@ -67,6 +87,27 @@ UTF-16 LE with BOM, CRLF (one shipped file has an odd byte count and is carried 
 `emitters`, `behaviour_chains`, `effect_render_stacks`; `property`, `ranged_property` (curves), `modifier`, `texture_property`;
 `vfx_references` to library effects (e.g. `library_vfx_weather_snow`). Weather VFX: `att_bel_weather_*`, `weather_vfx_*`,
 `campaign_clouds_*`, `campaign_mountain_cloud`. The VFX tool (`wce_vfx_tool`, docs/plans/vfx_tool.md) edits these files.
+
+The curves of a property are its text: `<curve>|<curve>...`, a curve `<name>,<colour>;<key>;<key>...` in any order of the keys, a
+key `t,value`.
+
+**Three Kingdoms** (665 files): the same elements, one emitter list, chain list, stack list and reference list a file, other properties.
+What the text of its curves (7,606 texts, 24,708 curves, 39,962 keys) says more:
+
+- A key is `t,value` (7,096 keys), `t,value,in,out` (17,112) or `t,value,in,out,x,y,x,y` (15,754). `in` is how the curve arrives at the
+  key, `out` how it leaves it: the first key's `in` and the last one's `out` are nearly always `linear` (in 5,797 and 5,751 of 5,837
+  curves). The four numbers are the tangents at both sides, `-0.05,0.0,0.05,0.0` in all but a few. The game's reader
+  (`Three_Kingdoms.exe`, the curve reader its effect files go through) gives a key without them `linear`, `linear` and those same
+  tangents.
+- The interpolations are a table in the executable, 14 words: `linear`, `step`, `step_next`, `exp1` (base 1.41), `exp3` (base 3),
+  `log1`, `log3`, `sine` (fade in), `sine_recip` (fade out), `s`, `s_inv`, `bezier_q`, `bezier_c`, `spline`. How each runs is not
+  decoded.
+- After the last curve comes `:` and a list of the axes, in every text: `:x,1;0,1|y,0;2,3|z,0;4,5` is each axis' name and a flag, then
+  its curves by their place in the text (`x_min` 0, `x_max` 1). With flag 0 the two curves are the same in 9,247 of 9,265 pairs, with 1
+  they differ in 2,606 of 3,088; whether the game then reads one of them only is not known. One file has `x,0;0.75`.
+- 4,272 curves have their keys out of t order.
+- `<vfx>` has `spawn_on_terrain` and `ref_spawn_speed` too; a reference has `rot_x`, `rot_y`, `rot_z`, and `start_time_min` and
+  `start_time_max` in place of `start_time`; `render_params` has `receive_fog`, `enable_trail_mode` and `enable_simple_lighting`.
 
 ## Shaders (`data.pack/fxc/*.fxc`)
 

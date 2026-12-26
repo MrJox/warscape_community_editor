@@ -12,6 +12,7 @@
 //!   --capture <WxH> <file.png>   render the scene offscreen, no window involved, and exit
 //!   --fixed-step <seconds>  simulate that much time per rendered frame (implied by --shot / --capture / --script)
 //!   --live                  with --script: keep the live clock, the real mouse and background model loading (performance runs)
+//!   --window <WxH>          the window's size (default 1600x960): performance runs at the size the editor is used at
 //!   --background / --foreground   scripted and --shot / --capture runs never take the focus (a window that cannot be focused); an
 //!                           interactive run does. These flags (or WCE_FOREGROUND=1/0) override either default.
 //!   --<name> args...        any other flag runs the command `name args...` (the old weather_editor and Tile Studio flags)
@@ -60,6 +61,9 @@ struct Options {
 
     /// Scripts keep the live clock, the real mouse and background loading (performance runs).
     live: bool,
+
+    /// The window's size, when asked for.
+    window: Option<(i32, i32)>,
 
     /// None: the window takes focus only for an interactive run; --foreground / --background (or WCE_FOREGROUND=1 / 0) force it.
     foreground: Option<bool>,
@@ -147,6 +151,12 @@ fn parse_args(argv: &[String]) -> Options {
             "--fixed-step" if more => {
                 i += 1;
                 o.fixed_step = argv[i].parse().unwrap_or(0.0);
+            }
+
+            "--window" if more => {
+                i += 1;
+                let (w, h) = argv[i].split_once('x').map_or((0, 0), |(w, h)| (to_int(w), to_int(h)));
+                o.window = (w > 0 && h > 0).then_some((w, h));
             }
 
             "--live" => o.live = true,
@@ -266,12 +276,29 @@ unsafe fn output_window(window: *mut SDL_Window) -> HWND {
     window.cast()
 }
 
+/// DXGI's names (dxgi.h, dxgi1_5.h) for presenting without waiting for the monitor.
+const DXGI_FEATURE_PRESENT_ALLOW_TEARING: DXGI_FEATURE = 0;
+const DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING: u32 = 2048;
+const DXGI_PRESENT_ALLOW_TEARING: u32 = 512;
+
+/// Whether a window can present without waiting for the monitor. Without it a flip-model window is paced by the compositor whatever the
+/// sync interval: `vsync off` measured the refresh rate (a window hidden by others even less), not the cost of a frame.
+fn tearing_supported() -> bool {
+    let mut allowed = 0i32;
+    // SAFETY: DXGI calls on a factory this function owns; the feature's data is a BOOL.
+    unsafe {
+        CreateDXGIFactory1::<IDXGIFactory5>().is_ok_and(|factory| {
+            factory.CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, std::ptr::from_mut(&mut allowed).cast(), 4).is_ok()
+        }) && allowed != 0
+    }
+}
+
 /// The device and swap chain on the chosen adapter. None when D3D11 is not available.
 ///
 /// # Safety
 ///
 /// After `init_platform`; `window` is live.
-unsafe fn create_device(window: HWND) -> Option<(IDXGISwapChain, ID3D11Device, ID3D11DeviceContext)> {
+unsafe fn create_device(window: HWND, tearing: bool) -> Option<(IDXGISwapChain, ID3D11Device, ID3D11DeviceContext)> {
     let sd = DXGI_SWAP_CHAIN_DESC {
         BufferDesc: DXGI_MODE_DESC { Format: DXGI_FORMAT_R8G8B8A8_UNORM, ..Default::default() },
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
@@ -280,7 +307,7 @@ unsafe fn create_device(window: HWND) -> Option<(IDXGISwapChain, ID3D11Device, I
         OutputWindow: window,
         Windowed: true.into(),
         SwapEffect: DXGI_SWAP_EFFECT_FLIP_DISCARD,
-        Flags: 0,
+        Flags: if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { 0 },
     };
 
     // Needs the Windows "Graphics Tools" feature.
@@ -366,7 +393,7 @@ fn handle_event(
         ]
         .contains(&ty);
     if !blocked {
-        platform.process_event(imgui, e, !editor.scripted_input());
+        platform.process_event(imgui, e, !editor.scripted_mouse());
     }
 
     // SAFETY: the event type selects the union member read.
@@ -393,7 +420,7 @@ fn handle_event(
 unsafe fn run_editor(
     opt: &Options,
     window: *mut SDL_Window,
-    swap: &IDXGISwapChain,
+    (swap, tearing): (&IDXGISwapChain, bool),
     dev: &ID3D11Device,
     ctx: &ID3D11DeviceContext,
     imgui: &mut Context,
@@ -485,7 +512,9 @@ unsafe fn run_editor(
                 ctx.set_render_targets(&[None], None);
                 rtv = None;
                 ctx.Flush();
-                if let Err(error) = swap.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0).ok() {
+                if let Err(error) =
+                    swap.ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, if tearing { DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING } else { 0 }).ok()
+                {
                     log::error(format!("the window's buffers stay as they were: {error}"));
                 }
 
@@ -535,7 +564,11 @@ unsafe fn run_editor(
             }
 
             let cpu_end = Instant::now();
-            let presented = swap.Present(if batch || !editor.vsync { 0 } else { 1 }, 0);
+            let presented = if batch || !editor.vsync {
+                swap.Present(0, if tearing { DXGI_PRESENT_ALLOW_TEARING } else { 0 })
+            } else {
+                swap.Present(1, 0)
+            };
 
             // The device lost (a driver reset or crash, a GPU removed): nothing draws any more. Said, with the driver's reason, and the
             // unsaved documents saved if the user wants (they are in memory, not on the GPU), then the editor closes.
@@ -561,6 +594,7 @@ unsafe fn run_editor(
 
             let now = Instant::now();
             editor.perf.record(now.duration_since(last_frame).as_secs_f64() * 1e3, cpu_end.duration_since(frame_start).as_secs_f64() * 1e3);
+            wce_foundation::profile::end_frame(now.duration_since(last_frame).as_secs_f64() * 1e3);
             last_frame = now;
         }
     }
@@ -699,14 +733,16 @@ fn main() {
         let density = if scripted { SDL_WindowFlags(0) } else { SDL_WINDOW_HIGH_PIXEL_DENSITY };
         let wflags =
             SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | density | if take_focus { SDL_WindowFlags(0) } else { SDL_WINDOW_NOT_FOCUSABLE };
-        let window = SDL_CreateWindow(c"Warscape Community Editor".as_ptr(), 1600, 960, wflags);
+        let (width, height) = opt.window.unwrap_or((1600, 960));
+        let window = SDL_CreateWindow(c"Warscape Community Editor".as_ptr(), width, height, wflags);
         if window.is_null() {
             eprintln!("SDL_CreateWindow failed: {}", std::ffi::CStr::from_ptr(sdl3_sys::error::SDL_GetError()).to_string_lossy());
             SDL_Quit();
             std::process::exit(1);
         }
 
-        let Some((swap, dev, ctx)) = create_device(output_window(window)) else {
+        let tearing = tearing_supported();
+        let Some((swap, dev, ctx)) = create_device(output_window(window), tearing) else {
             SDL_ShowSimpleMessageBox(
                 SDL_MESSAGEBOX_ERROR,
                 c"Warscape Community Editor".as_ptr(),
@@ -726,7 +762,7 @@ fn main() {
         }
 
         let mut imgui = init_imgui();
-        let (code, restart) = run_editor(&opt, window, &swap, &dev, &ctx, &mut imgui, dpi);
+        let (code, restart) = run_editor(&opt, window, (&swap, tearing), &dev, &ctx, &mut imgui, dpi);
 
         // The C++ app's order: the context, then the swap chain and the device (they present to the window), then the window.
         drop(imgui);

@@ -92,6 +92,12 @@ pub fn sequence() -> u64 {
     state().sequence
 }
 
+/// Changes whenever the entries kept do (one added, or all cleared).
+pub fn stamp() -> (u64, usize) {
+    let state = state();
+    (state.sequence, state.entries.len())
+}
+
 /// Entries of a level currently kept.
 pub fn count(level: LogLevel) -> usize {
     state().entries.iter().filter(|entry| entry.level == level).count()

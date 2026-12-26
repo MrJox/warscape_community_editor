@@ -671,6 +671,10 @@ pub struct Tile {
     pub(crate) wall_preview: walls::WallPreview,
     pub(crate) hidden_signature: u64,
     pub(crate) lod_eye: Float3,
+
+    /// The marker types to make again as the camera moved, a few a frame, and the one to go on from.
+    pub(crate) lod_wanted: Vec<bool>,
+    pub(crate) lod_next: usize,
     pub(crate) grid: RefCell<PickGrid>,
     pub(crate) grid_dirty: std::cell::Cell<bool>,
     pub(crate) last_highlight: Option<Overlay>,
@@ -1166,6 +1170,8 @@ impl TileDocument {
             wall_preview: walls::WallPreview::default(),
             hidden_signature: 0,
             lod_eye: Float3::new(1e30, 1e30, 1e30),
+            lod_wanted: vec![],
+            lod_next: 0,
             grid: RefCell::default(),
             grid_dirty: std::cell::Cell::new(true),
             last_highlight: None,

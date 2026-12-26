@@ -28,7 +28,7 @@ use wce_terrain_editor::lf::{LfMirror, LfStrokeCommand};
 use wce_terrain_editor::{MapDocument, MapSource};
 use wce_tile::battle_map::context::{CELL, LfField, Spot};
 use wce_tile::battle_map::tile_db::TileDatabase;
-use wce_tile::battle_map::{kit_maps, l16_dds_heights};
+use wce_tile::battle_map::{built_lf_heights, kit_maps};
 use wce_tile_editor::terrain_bake::TerrainLook;
 use wce_tile_editor::tile_document::context::{ContextRequest, Streamer, TileProvider, cache};
 use wce_vfs::files::Files;
@@ -747,8 +747,7 @@ fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     let (mut placed, locations, source, model, sea, messages) = match packs_folder {
         Some(folder) => {
             let (mut placed, locations) = load_map(&i.name, i.game_dir, &i.raw, &db, i.files.as_deref())?;
-            let sea =
-                i.files.as_ref().and_then(|f| f.read(&format!("{folder}/lf_sea_height_map.dds")).ok()).and_then(|b| l16_dds_heights(&b));
+            let sea = i.files.as_ref().and_then(|f| built_lf_heights("lf_sea_height_map", |n| f.read(&format!("{folder}/{n}")).ok()));
             // A game without kit maps: the built files are the model (its LF the one shown: a saved copy's edits).
             let model = match &i.built {
                 Some(_) => {

@@ -705,6 +705,10 @@ fn read_fastbin_list(name: &str, part: Part, b: &[u8], tile: &mut Tile) -> std::
         let l = f.tree_list();
         root = Node::new("TREE_LIST_BIN");
         root.set("version", Value::Int(i64::from(*l.serialise_version())));
+        if *l.three_kingdoms() {
+            // Three Kingdoms' version 3 (scale as f32, then the rotation and freeform bytes)
+            root.set("three_kingdoms", Value::Bool(true));
+        }
         for t in l.tree_list() {
             let mut n = Node::new("type");
             n.set("key", Value::Str(t.key().clone()));
@@ -724,6 +728,12 @@ fn read_fastbin_list(name: &str, part: Part, b: &[u8], tile: &mut Tile) -> std::
         for t in l.grass_list() {
             let mut n = Node::new("type");
             n.set("key", Value::Str(t.key().clone()));
+            if *l.serialise_version() == 2 {
+                // Three Kingdoms: each type's version and three floats
+                n.set("entry_version", Value::Int(i64::from(*t.entry_version())));
+                n.set("params", Value::Floats(t.params().iter().map(|&v| f64::from(v)).collect()));
+            }
+
             n.set("position", Value::Floats(t.value().iter().flat_map(|x| [*x.x(), *x.y(), *x.z()]).map(f64::from).collect()));
             root.children.push(n);
         }
@@ -768,6 +778,7 @@ fn write_fastbin_list(doc: &Document) -> std::result::Result<Vec<u8>, String> {
 
         let mut l = TreeList::default();
         l.set_serialise_version(version);
+        l.set_three_kingdoms(root.get("three_kingdoms").and_then(Value::as_bool).unwrap_or(false));
         l.set_tree_list(types);
         let mut f = TreeListFile::default();
         f.set_tree_list(l);
@@ -791,6 +802,11 @@ fn write_fastbin_list(doc: &Document) -> std::result::Result<Vec<u8>, String> {
 
             let mut v = GrassItemVector::default();
             v.set_key(t.get("key").and_then(Value::as_str).unwrap_or_default().to_owned());
+            v.set_entry_version(t.get("entry_version").and_then(Value::as_int).unwrap_or(1) as u16);
+            if let Some(Value::Floats(p)) = t.get("params") {
+                v.set_params(std::array::from_fn(|i| p.get(i).copied().unwrap_or(0.0) as f32));
+            }
+
             v.set_value(items);
             types.push(v);
         }

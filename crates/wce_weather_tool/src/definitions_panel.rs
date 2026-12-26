@@ -44,7 +44,8 @@ pub fn files_naming(vfs: &Vfs, name: &str) -> Users {
     let needles = [name.as_bytes().to_vec(), encode_entities(name.as_bytes(), b'\''), encode_entities(name.as_bytes(), b'"')];
     let has = |bytes: &[u8]| needles.iter().any(|n| !n.is_empty() && bytes.windows(n.len()).any(|w| w == n.as_slice()));
     let mut out = Users::default();
-    for ext in [".environment", ".lighting"] {
+    // `.environment_group`: Warhammer III's, several environments in one file.
+    for ext in [".environment", ".environment_group", ".lighting"] {
         for path in vfs.list("", ext) {
             let bytes = match vfs.read(path) {
                 Ok(b) => b,
@@ -587,6 +588,11 @@ impl DefinitionsPanel {
             gui::text_colored(theme::modified(), &format!("{}  Edited, not saved", icons::PENCIL));
         } else {
             gui::text_disabled(&format!("{}  No changes", icons::CHECK));
+        }
+
+        // Its engine is another: the effects, ranges and defaults were read in Attila's.
+        if !e.game().features.rendering {
+            gui::text_disabled(&format!("The tooltips and ranges are Attila's: not checked in {}.", e.game().display_name));
         }
 
         if !self.message.is_empty() {

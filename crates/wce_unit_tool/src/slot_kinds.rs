@@ -38,8 +38,13 @@ pub const LOOKED_UP: [(&str, &str); 5] = [
     ("weapon_4", "the soldier's fourth weapon"),
 ];
 
-/// What the engine makes of a slot name, when it makes anything of it: a soldier's weapon or shield, a ship piece's damage state.
-pub fn meaning(name: &str) -> Option<String> {
+/// What the engine makes of a slot name, when it makes anything of it: a soldier's weapon or shield, a ship piece's damage state. `None`
+/// on Three Kingdoms: the names were read in Attila's code, and its definitions have no `shield` and six weapons.
+pub fn meaning(three_kingdoms: bool, name: &str) -> Option<String> {
+    if three_kingdoms {
+        return None;
+    }
+
     if let Some((_, what)) = LOOKED_UP.iter().find(|(n, _)| *n == name) {
         return Some(format!("The game looks this slot up by its name: {what} (what the battle does with it isn't traced)."));
     }
@@ -57,9 +62,10 @@ pub fn meaning(name: &str) -> Option<String> {
     ))
 }
 
-/// A name that is nearly one the engine looks up but isn't (`weapon_01`, `weapon_5`, `Shield`, `shield 1`): the one it is like.
-pub fn near_miss(name: &str) -> Option<&'static str> {
-    if LOOKED_UP.iter().any(|(n, _)| *n == name) {
+/// A name that is nearly one the engine looks up but isn't (`weapon_01`, `weapon_5`, `Shield`, `shield 1`): the one it is like. `None` on Three
+/// Kingdoms, as [`meaning`].
+pub fn near_miss(three_kingdoms: bool, name: &str) -> Option<&'static str> {
+    if three_kingdoms || LOOKED_UP.iter().any(|(n, _)| *n == name) {
         return None;
     }
 
@@ -164,9 +170,11 @@ mod tests {
 
     #[test]
     fn names_the_engine_knows_and_the_ones_nearly_them() {
-        assert!(meaning("weapon_2").is_some_and(|m| m.contains("second weapon")));
-        assert!(meaning("bow_01_dm2").is_some_and(|m| m.contains("damaged, state 2")));
-        assert!(meaning("night_lights_dm1").is_some() && meaning("helmets").is_none() && meaning("x_dmz").is_none());
+        assert!(meaning(false, "weapon_2").is_some_and(|m| m.contains("second weapon")));
+        assert!(meaning(false, "bow_01_dm2").is_some_and(|m| m.contains("damaged, state 2")));
+        assert!(meaning(false, "night_lights_dm1").is_some());
+        assert!(meaning(false, "helmets").is_none() && meaning(false, "x_dmz").is_none());
+        assert!(meaning(true, "weapon_2").is_none());
         for (name, like) in [
             ("weapon_01", Some("weapon_1")),
             ("weapon_5", Some("weapon_1")),
@@ -179,7 +187,8 @@ mod tests {
             ("shield1", Some("shield")),
             ("helmets", None),
         ] {
-            assert_eq!(near_miss(name), like, "{name}");
+            assert_eq!(near_miss(false, name), like, "{name}");
+            assert_eq!(near_miss(true, name), None, "{name}: Attila's names say nothing of Three Kingdoms'");
         }
     }
 

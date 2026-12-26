@@ -128,6 +128,9 @@ pub(crate) struct TreeList {
     /// (`follow_vegetation_inputs`).
     pub in_polygon: (u64, std::collections::HashMap<(u32, u32), bool>),
 
+    /// The climate the static trees' entities have the models of.
+    pub statics_climate: Option<String>,
+
     /// The generator's map the shown list was made from (its name's), kept while the generator's inputs stay the same: a change of the
     /// trees placed by hand makes the list again from it (`relist_trees`) instead of generating the trees again.
     pub generated: Option<(String, Arc<GeneratedTrees>)>,
@@ -441,10 +444,14 @@ impl Tile {
             }));
         }
 
+        wce_foundation::wce_prof!("trees.start_job");
         let seeds = vegetation::seeds(&scene).ok_or("tile.ted has no <Vegetation> seeds")?;
         // The tile's parts copied here; made into the generator's inputs on the job's thread.
         let source = vegetation::tile_input_source(&self.project)?;
-        let statics = vegetation::static_trees_for(&scene, source.exclusions());
+        let statics = {
+            wce_foundation::wce_prof!("trees.statics");
+            vegetation::static_trees_for(&scene, source.exclusions())
+        };
         Ok(Job::start(name.to_owned(), move || {
             let inputs = source.build()?;
             let start = std::time::Instant::now();
@@ -674,7 +681,14 @@ impl Tile {
 
         if !published {
             scene.remove_range(self.trees.entities.clone());
-            self.update_static_tree_models(scene);
+            // Their models go by the climate (publishing gives them the climate's of then).
+            let climate = self.vegetation_climate();
+            if self.trees.statics_climate.as_ref() != Some(&climate) {
+                self.update_static_tree_models(scene);
+                self.trees.statics_climate = Some(climate);
+            }
+        } else {
+            self.trees.statics_climate = Some(self.vegetation_climate());
         }
 
         let first = scene.next_id();
@@ -685,6 +699,7 @@ impl Tile {
 
     /// The static instances' model entities with the model of their key as the shown list's climate converts it.
     fn update_static_tree_models(&mut self, scene: &mut RenderScene) {
+        wce_foundation::wce_prof!("trees.static_models");
         for &e in &self.instances.clone() {
             if self.first_entity.get(e).is_none_or(|&f| f == 0)
                 || self.entity_count[e] != 1
@@ -705,6 +720,7 @@ impl Tile {
     /// Adds the list's trees that are not static instances (shown or hidden) to the layer; they can't be selected (they belong to the seeds,
     /// not to tile.ted).
     fn add_list_trees(&mut self, scene: &mut RenderScene, layer: LayerId) -> usize {
+        wce_foundation::wce_prof!("trees.add_list");
         let trees = self.tree_list();
         if trees.is_empty() {
             return 0;

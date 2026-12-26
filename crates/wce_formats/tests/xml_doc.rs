@@ -330,3 +330,41 @@ fn a_child_added_as_text_takes_its_siblings_line_layout() {
     assert!(d.with_child_text(1, b"<p/><q/>").is_err());
     assert!(d.with_child_text(1, b"text").is_err());
 }
+
+/// The index by name against a walk over the elements, for every name there is and one there isn't.
+fn assert_names_indexed(doc: &XmlDoc) {
+    for name in doc.elements().iter().map(|e| e.name.as_str()).chain(["nothing"]) {
+        let walked = (0..doc.elements().len()).filter(|&i| doc.elements()[i].name == name).collect::<Vec<_>>();
+        assert_eq!(doc.elements_named(name), walked, "{name}");
+    }
+}
+
+#[test]
+fn elements_by_name_follow_every_edit() {
+    let text = b"<r>\n\t<a n='1'>\n\t\t<b/>\n\t</a>\n\t<b n='2'/>\n\t<a n='3'/>\n</r>\n";
+    let mut doc = XmlDoc::parse(text.to_vec()).unwrap();
+    assert_names_indexed(&doc);
+    assert_eq!(doc.elements_named("a").len(), 2);
+
+    // A copy (an undo snapshot) keeps its own index.
+    let before = doc.clone();
+    let last = *doc.elements_named("a").last().unwrap();
+    doc.duplicate_element_inplace(last).unwrap();
+    assert_eq!(doc.elements_named("a").len(), 3);
+    assert_names_indexed(&doc);
+    assert_names_indexed(&before);
+
+    doc.remove_element_inplace(doc.elements_named("b")[0]).unwrap();
+    assert_names_indexed(&doc);
+
+    // A start tag rewritten under another name, undone and redone.
+    let at = doc.elements()[doc.elements_named("b")[0]].start_off + 1;
+    let splice = doc.splice(at, 1, b"c").unwrap();
+    assert_eq!((doc.elements_named("b").len(), doc.elements_named("c").len()), (0, 1));
+    assert_names_indexed(&doc);
+    doc.unapply_splice(&splice).unwrap();
+    assert_eq!((doc.elements_named("b").len(), doc.elements_named("c").len()), (1, 0));
+    assert_names_indexed(&doc);
+    doc.apply_splice(&splice).unwrap();
+    assert_names_indexed(&doc);
+}

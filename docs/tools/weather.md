@@ -10,7 +10,7 @@ exporting](../editor.md#saving-and-exporting)), re-reads it as the new baseline 
 the pack file in the edited spans only.
 
 The **Weather files** panel (`Tool::draw_files`; window id `Files`, so saved layouts keep it) is where a weather is chosen and opened:
-the kind of file (battle environments or lightings), a search, then for battle environments in a game with the weather selection
+the kind of file (environments or lightings), a search, then for environments in a game with the weather selection
 database a **Battle conditions** switch: on, the database's categories (map, season, precipitation, ...) as combo boxes and the list
 narrowed to the files the game picks for them, each as likely (`WeatherPicker::draw_conditions`; a warning when nothing matches or the
 game falls back to `default_map`; a candidate in no pack is listed in red). The list shows paths (mod files in blue, the packs in the
@@ -50,6 +50,16 @@ tool, its state in `InspectState`):
 - **Changes** lists every edited attribute (its path, the file's value and the new one) with a revert button, and the number of
   structural edits.
 
+**Warhammer III's format** (`<environment_file>`, `<lighting_file>`;
+[weather_files.md](../formats/weather_files.md#warhammer-iiis-environments-environment_file)) is edited in the same Inspector
+with sections of its own (`wce_weather::environment_file_sections`; `XmlFileDocument::is_component_format`). It shows only the settings
+the file holds: no dim row or add button, as what the game assumes for a missing one is not known. A colour is a child element and one
+row (`Kind::ColourElement`), which writes only the channels that changed. Every other attribute is under Other attributes with its
+component's name, but the `serialise_version`s and the material overrides. The renderer does not draw the format: such a file is not
+the scene's light (`WeatherTool::env_doc`), so the sun handle, Mix and compare leave it alone, and Warhammer III has no renderer at all
+(`GameFeatures::rendering`): the Viewport and Weather scene panels say so and the thumbnails are off. Plan and what is left:
+[plans/warhammer_3.md](../plans/warhammer_3.md).
+
 Structural edits are deferred to the end of the frame (they renumber the elements); `xml_op` makes any structural edit from a script,
 `weather_inspector_filter [text]` sets the filter.
 
@@ -77,11 +87,12 @@ the quit prompt lists them (`Tool::unsaved_work`) and autosave copies them (`Too
 the panel's kind is `weather_definitions`, as the file's copies were when it was a document). Type is a combo of the engine's
 `WT_NONE`, `WT_RAIN`, `WT_SNOW`, `WT_DUST`; VFX 1 and 2 are searchable combos of the `vfx/` effects (red: in no pack); numbers drag
 within the engine's range, a missing attribute dim at the engine's default and added when edited. Add, Duplicate, Move up / down and
-Delete are undoable. **Rename** (double-click the name, or right-click) opens a dialog that first looks for every `.environment` and
-`.lighting` naming the definition (`WEATHER@definition_name`, `WEATHER_DEFINITION_REF@definition_name`, exact; on a thread; a file open
-in a document is judged by its unsaved text). With none it is an undoable edit; with some, confirming saves the definitions file and
-writes each file into the project with only those attribute values changed (one refresh of the mounted files,
-`Editor::loose_changed_all`), or edits it in its document when it is open (unsaved). Not undoable: renaming back reverses it.
+Delete are undoable. **Rename** (double-click the name, or right-click) opens a dialog that first looks for every `.environment`,
+`.lighting` and (Warhammer III) `.environment_group` naming the definition (`WEATHER@definition_name`,
+`WEATHER_DEFINITION_REF@definition_name`, exact; on a thread; a file open in a document is judged by its unsaved text). With none it is
+an undoable edit; with some, confirming saves the definitions file and writes each file into the project with only those attribute
+values changed (one refresh of the mounted files, `Editor::loose_changed_all`), or edits it in its document when it is open (unsaved).
+Not undoable: renaming back reverses it.
 **Delete** warns with the files that use the definition. `none`, which the game takes when an environment names none, can be neither
 renamed nor deleted. The Inspector's `definition_name` (Wind and snow) is a combo of the panel's definitions; a name that is not one
 stays, offered last, with why (undefined, another case, or defined by the file itself in the old layout of `weather/lt_rome/`).

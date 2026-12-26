@@ -8,10 +8,10 @@ tools open. How the method was chosen and measured: [plans/lod_generation.md](..
 Right-click > *Generate LODs...*:
 
 - **Unit tool** (`wce_unit_tool/src/lods.rs`): the part under the cursor in the viewport (the parts worn with it are in the window's
-  list too); a row of the Structure panel; a picture of a slot's alternatives or of a model or definition field in the Inspector; a
-  definition in Unit files or a unit in Units, which also opens it. A mesh's Inspector has a button as well. Of a definition, a slot or
-  a reference the window lists every model below it. The soldiers always wear the model the window is on: its slots are pinned, and
-  where a referenced file has several alternatives the seed moves on to one that picks it.
+  list too); a row of the Structure panel; a picture of a slot's alternatives, of its wardrobe or of a model or definition field in the
+  Inspector; a definition in Unit files or a unit in Units, which also opens it. A mesh's Inspector has a button as well. Of a
+  definition, a slot or a reference the window lists every model below it. The soldiers always wear the model the window is on: its
+  slots are pinned, and where a referenced file has several alternatives the seed moves on to one that picks it.
 - **Tile tool**: the selected buildings and props, piece by piece.
 
 - **The table**: per LOD what the file has now (triangles, a copy of the LOD before, or none), a tick to make it, the triangles aimed

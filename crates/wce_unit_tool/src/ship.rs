@@ -601,7 +601,7 @@ fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4]) ->
 
     if p.what.skinned {
         out.push(Payload::SkinnedInstance(SkinnedInstance {
-            parts: vec![ShipModel::rest_part(p)],
+            parts: Arc::new(vec![ShipModel::rest_part(p)]),
             palette: rest.clone(),
             bones: rest.clone(),
             casts_shadow: true,
@@ -622,7 +622,7 @@ fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4]) ->
             offset: SKINNED_NO_OFFSET,
         };
         out.push(Payload::SkinnedInstance(SkinnedInstance {
-            parts: vec![part],
+            parts: Arc::new(vec![part]),
             palette: rest.clone(),
             bones: rest.clone(),
             casts_shadow: true,

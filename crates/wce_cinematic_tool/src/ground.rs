@@ -134,6 +134,11 @@ impl Ground {
         self.view.ground_known(f64::from(x) / UNIT, f64::from(z) / UNIT).map(|h| (f64::from(h) * UNIT) as f32)
     }
 
+    /// How many of its tiles are in memory: the heights change with them.
+    pub fn tiles_loaded(&self) -> usize {
+        self.view.tiles_loaded()
+    }
+
     /// The heights as a function of a point (metres), while the ground is shown.
     pub fn heights(&self) -> Option<impl Fn(f32, f32) -> f32 + '_> {
         self.shown().then_some(move |x: f32, z: f32| self.height(x, z))

@@ -277,7 +277,7 @@ destination); `[tools.<id>]` is a tool's own table, which the tool reads and wri
 `Editor::update_tool_settings`), so the shell knows nothing of it. The fields a tool declares as about the game's files
 (`Tool::game_settings_fields`: the Tile tool's recent and favourite tiles, weathers, Create lists, sea state and packs written; the UI
 tool's packs) live in `[games.<id>.tools.<id>]` instead, one set per game (a field written before they were per game is kept by each
-game once). A game folder that isn't that game's (no `Attila.exe` / `Rome2.exe`: the data folders look alike) is not mounted
+game once). A game folder that isn't that game's (no `Attila.exe`, `Rome2.exe`, ...: the data folders look alike) is not mounted
 (`GameProfile::folder_problem`); the first-run dialog then offers the folder found in the Steam libraries. Saves write a temporary file
 and rename it over the old one. A file that does not read is kept as `settings.toml.bad` and the defaults are used. An environment
 variable wins over the file and is never written back:
@@ -302,10 +302,10 @@ adds its page with `Tool::has_settings` / `draw_settings` (on the copy, its own 
 
 ### Games
 
-The supported games are `wce_foundation::game::GameProfile`s (`ATTILA`, `ROME_2`, `THRONES_OF_BRITANNIA`, `THREE_KINGDOMS`;
-docs/plans/rome2.md, docs/plans/three_kingdoms.md, docs/re/thrones_renderer.md): what the editor needs to know of each (Steam folder,
-preferences file, rpfm schema, campaign battle map,
-default environment, where its packs come from, whether its kit has the tiles). `game` in the settings names the current one
+The supported games are `wce_foundation::game::GameProfile`s (`ATTILA`, `ROME_2`, `THRONES_OF_BRITANNIA`, `THREE_KINGDOMS`,
+`WARHAMMER_3`; docs/plans/rome2.md, docs/plans/three_kingdoms.md, docs/plans/warhammer_3.md, docs/re/thrones_renderer.md): what the
+editor needs to know of each (Steam folder, preferences file, rpfm schema, campaign battle map, default environment, where its packs come
+from, whether its kit has the tiles). `game` in the settings names the current one
 (`Editor::game`). The toolbar's game list (at its right) and the Settings window's Game page switch it live (`Editor::switch_game`;
 command `game [key]`): the documents close (the unsaved-changes prompt asks first), each tool drops what was the old game's
 (`Tool::game_changed`), and the game's packs and the renderer are made again; a game not set up yet opens the first-run dialog, which
@@ -350,8 +350,12 @@ Commands `shortcut <id> [key 1 | -] [key 2 | -]`, test `assert_shortcut_clashes 
 When the game folder is not set or does not exist the editor starts without the game and shows the first-run dialog: it picks the game,
 fills in the Steam library's folder of it (registry `SteamPath` + `libraryfolders.vdf`), lets you browse, and **Save and continue**
 (command `setup`) writes the settings, mounts and starts the active tool; **Quit** leaves the editor. Its mod pack list (also the
-toolbar's game list > Mod packs... and the Settings window's Game page) has a search field, and drops the chosen packs that are no
-longer in the game's data folder (named above the list; saving the settings removes them).
+toolbar's game list > Mod packs... and the Settings window's Game page) has a search field and drops the chosen packs that are no
+longer found (named above the list; saving the settings removes them). It lists the packs of the data folder and the Steam Workshop's
+([vfs.md](vfs.md), "Where the mods are"; a Workshop pack with its item's number), the chosen ones first in their order: the first wins
+where two have the same file. Packs ticked later come after them, or, while the choice is in name order, at their name's place. A
+movie-type pack in the data folder says that the game loads it, ticked or not; the editor reads it only when ticked. **Use the
+launcher's list** ticks the mods enabled in the game's launcher (`used_mods.txt`), in its order, and no others.
 
 **Enable non-vanilla features** (Settings > Game, under the mod packs; `non_vanilla_features` of the game's table, off by default)
 turns on, for that game, the features the game does not support by itself and the selected mod packs must bring (twdll's hooks).
@@ -368,7 +372,7 @@ script runs are not capped (perf measurements stay the real cost of a frame).
 
 ```
 wce [--tool <id>] [--open <path> | --open-disk <file> | --tile <target>] [--cam yaw pitch dist [target_y]] [--cmd "<command>"]...
-    [--script <file>] [--frames N] [--shot <file.png>] [--capture WxH <file.png>] [--fixed-step <seconds>] [--live] [--background | --foreground]
+    [--script <file>] [--frames N] [--shot <file.png>] [--capture WxH <file.png>] [--fixed-step <seconds>] [--live] [--window <WxH>] [--background | --foreground]
 ```
 
 `--shot`, `--capture` and `--script` runs are unattended: their window is created non-activating, kept out of the taskbar and Alt-Tab

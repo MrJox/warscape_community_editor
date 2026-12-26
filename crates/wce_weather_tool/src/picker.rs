@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 
-use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationQuery};
+use rpfm_lib::files::asset_variation_db::{AssetVariationDb, VariationFlags, VariationQuery};
 use rpfm_lib::files::{Decodeable, Encodeable};
 use wce_editor::editor::Editor;
 use wce_editor::file_dialogs::{answer, ask_file};
@@ -24,8 +24,12 @@ pub const WINDOW: &str = "Weather database";
 const VDB_BIN: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
 const VDB_XML: &str = "warscape_asset_variation_db/warscape_asset_variation_db.xml";
 
-/// Why a game has no picker: it has no weather selection database.
+/// Why a game has no picker: it has no weather selection database, or the editor does not read it.
 pub fn no_database(game: &wce_vfs::GameProfile) -> String {
+    if !game.features.rendering {
+        return format!("The editor does not read {}'s weather selection database (warscape_asset_variation_db) yet.", game.display_name);
+    }
+
     format!(
         "{} has no weather selection database (warscape_asset_variation_db): its battles take the environment from the weather folders \
          (weather/<climate>/<season>/<land|sea>/<day|night>/<precipitation>/), as the Tile tool's Weather section does.",
@@ -40,7 +44,7 @@ const UNDO_STEPS: usize = 100;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
     pub filename: String,
-    pub flags: u32,
+    pub flags: VariationFlags,
     pub allowed_values: u32,
 }
 

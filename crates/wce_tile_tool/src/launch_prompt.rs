@@ -14,7 +14,7 @@ use wce_editor_core::document::Document;
 use wce_foundation::{activity, log};
 use wce_tile_editor::tile_document::TileDocument;
 use wce_tile_io::attila::workflow::Game;
-use wce_vfs::{GameProfile, Vfs};
+use wce_vfs::{GameProfile, ModPack, Vfs};
 
 use crate::launch::{self, Battle, BattleMap, BattleWeather, Delivery, LAUNCH_PACK, Running};
 use crate::settings::{LaunchDelivery, LaunchMap, LaunchSettings, SETTINGS_ID, TileSettings};
@@ -226,9 +226,9 @@ struct Plan {
     /// deployment divided by zero).
     custom_map: Option<(MapType, crate::pack_export::MapInputs, std::collections::BTreeSet<String>, String)>,
 
-    /// The editor's mounted files (the release, its mod packs, its loose folders), and its mod packs that are in `data\`.
+    /// The editor's mounted files (the release, its mod packs, its loose folders), and its mod packs that are on disk.
     vfs: Option<Arc<Vfs>>,
-    mods: Vec<String>,
+    mods: Vec<ModPack>,
 
     /// Where the launch pack goes for the game (`data\wce_launch.pack`; none in a dry run).
     copy_to: Option<PathBuf>,
@@ -240,7 +240,7 @@ struct Prepared {
 
     /// The launch pack in the staging folder (pack delivery).
     pack: Option<PathBuf>,
-    mods: Vec<String>,
+    mods: Vec<ModPack>,
     xml: PathBuf,
     folder: String,
 
@@ -405,7 +405,7 @@ fn prepare(mut plan: Plan, progress: &dyn Fn(Msg)) -> Result<Prepared, String> {
                 notes.push(format!("{pack} also has {path} (a pack's file wins over a loose one): the launch pack"));
                 loose = false;
             } else {
-                mods = needs.mods.iter().map(|(m, _)| m.clone()).filter(|m| plan.mods.iter().any(|x| x.eq_ignore_ascii_case(m))).collect();
+                mods = needs.mods.iter().filter_map(|(m, _)| plan.mods.iter().find(|x| x.name.eq_ignore_ascii_case(m)).cloned()).collect();
                 notes.push(format!("loose files with {} of the {} mod pack(s) chosen in the editor", mods.len(), plan.mods.len()));
             }
         }
@@ -759,7 +759,7 @@ impl TileTool {
             let wind = if tile_settings.sea_state.is_empty() { r.settings.sea_state.clone() } else { tile_settings.sea_state.clone() };
             r.sea_surface_of(&wind)
         });
-        let mods: Vec<String> = e.selected_mod_packs().into_iter().filter(|m| data.join(m).is_file()).collect();
+        let mods = e.found_mod_packs();
         let before = STEPS.map(|(k, _)| settings.step_seconds.get(k).copied());
 
         let viewed = variation.map(|v| vec![v]);

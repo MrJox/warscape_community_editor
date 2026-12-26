@@ -18,6 +18,7 @@ pub mod old_lists;
 pub mod png_file;
 pub mod rigid_model;
 pub mod text_encoding;
+pub mod three_kingdoms_tile_database;
 pub mod tile_climate;
 pub mod tile_entry;
 pub mod tile_index;
