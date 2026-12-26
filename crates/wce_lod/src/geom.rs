@@ -1,6 +1,7 @@
 //! Vectors, and a model's drawn meshes joined into one.
 
 use rpfm_lib::files::rigidmodel::materials::MaterialType;
+use rpfm_lib::files::rigidmodel::vertices::VertexFormat;
 use rpfm_lib::files::rigidmodel::{Lod, MeshBlock};
 
 pub(crate) type V3 = [f32; 3];
@@ -129,6 +130,14 @@ pub(crate) fn drawn(b: &MeshBlock) -> bool {
                 | M::TerrainBlend
                 | M::AlphaBlend
         )
+}
+
+/// Whether the model has bones: a gate, a wheel, a falling wall.
+pub(crate) fn moves(lod: &Lod) -> bool {
+    lod.mesh_blocks()
+        .iter()
+        .filter(|b| drawn(b))
+        .any(|b| matches!(b.material().vertex_format(), VertexFormat::Weighted | VertexFormat::Cinematic))
 }
 
 pub(crate) fn join(lod: &Lod) -> Mesh {

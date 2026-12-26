@@ -2,7 +2,7 @@
 //!
 //! Checked: the written file reads back the same, LOD 0 keeps its bytes, every vertex is one of LOD 0's, no LOD has more triangles than
 //! the one before, and a second run gives the same bytes. Printed per kind and LOD: triangles against the game's LOD, outline change and
-//! holes, and how many are within the limits.
+//! holes, how wrong it looks, and how many are within the limits.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
@@ -22,6 +22,7 @@ struct Sum {
     share_of_game: Vec<f32>,
     outline: f32,
     holes: f32,
+    look: f32,
     within: usize,
 }
 
@@ -32,6 +33,7 @@ struct Row {
     game: Option<usize>,
     outline: f32,
     holes: f32,
+    look: f32,
     within: bool,
 }
 
@@ -103,6 +105,7 @@ fn check(path: &str, bytes: &[u8]) -> Result<(Vec<Row>, f32), String> {
             game: have.get(r.level).filter(|l| !l.copy).map(|l| l.triangles),
             outline: r.difference.outline,
             holes: r.difference.holes,
+            look: r.look,
             within: r.within,
         })
         .collect();
@@ -134,6 +137,13 @@ fn main() {
             }
 
             Ok((rows, seconds)) => {
+                // Of a few models: each.
+                if results.len() <= 12 || rows.iter().any(|r| r.look > 30.0) {
+                    let all: Vec<_> =
+                        rows.iter().map(|r| format!("{} ({:.1} {:.1} {:.1})", r.triangles, r.outline, r.holes, r.look)).collect();
+                    println!("{path}: {} in {seconds:.1} s", all.join(", "));
+                }
+
                 if *seconds > slowest.0 {
                     slowest = (*seconds, path);
                 }
@@ -143,6 +153,7 @@ fn main() {
                     s.models += 1;
                     s.outline += r.outline;
                     s.holes += r.holes;
+                    s.look += r.look;
                     s.within += usize::from(r.within);
                     s.share_of_game.extend(r.game.filter(|g| *g > 0).map(|g| r.triangles as f32 / g as f32));
                 }
@@ -150,16 +161,17 @@ fn main() {
         }
     }
 
-    println!("kind, LOD: models, triangles / the game's (median), outline %, holes %, within the limits");
+    println!("kind, LOD: models, triangles / the game's (median), outline %, holes %, look %, within the limits");
     for ((kind, level), mut s) in sums {
         s.share_of_game.sort_by(f32::total_cmp);
         let ratio = s.share_of_game.get(s.share_of_game.len() / 2).map_or("-".to_owned(), |r| format!("{r:.2}"));
         let n = s.models as f32;
         println!(
-            "{kind:14} {level}: {:4} {ratio:>5} {:5.1} {:5.1} {:4.0}%",
+            "{kind:14} {level}: {:4} {ratio:>5} {:5.1} {:5.1} {:5.1} {:4.0}%",
             s.models,
             s.outline / n,
             s.holes / n,
+            s.look / n,
             100.0 * s.within as f32 / n
         );
     }

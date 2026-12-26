@@ -1,7 +1,8 @@
 //! The parts that need no game files; `examples/lod_check.rs` runs the whole over the game's models.
 
 use crate::geom::{Mesh, V3, Vert, cross, len, norm, sub};
-use crate::simplify::Simplifier;
+use crate::pictures::poses;
+use crate::simplify::{Far, Simplifier};
 use crate::view::Reference;
 use crate::{InnerFaces, Kind, Request, Settings, groups, without_inner_faces};
 
@@ -181,9 +182,127 @@ fn paths_give_kinds() {
 fn lods_with_the_same_faces_are_made_together() {
     let r = |level| Request { level, share: 0.5, distance: 100.0 };
     let all = [r(1), r(2), r(3)];
-    let sizes = |s: &Settings| groups(&all, s).iter().map(Vec::len).collect::<Vec<_>>();
-    assert_eq!(sizes(&Settings { kind: Kind::Clothes, ..Default::default() }), [1, 2]);
-    assert_eq!(sizes(&Settings { kind: Kind::Building, ..Default::default() }), [2, 1]);
-    assert_eq!(sizes(&Settings { inner_faces: InnerFaces::Keep, ..Default::default() }), [3]);
+    let sizes = |s: &Settings, moves| groups(&all, s, moves).iter().map(Vec::len).collect::<Vec<_>>();
+    assert_eq!(sizes(&Settings { kind: Kind::Clothes, ..Default::default() }, true), [1, 2]);
+    assert_eq!(sizes(&Settings { kind: Kind::Building, ..Default::default() }, false), [1, 2]);
+    assert_eq!(sizes(&Settings { kind: Kind::Building, ..Default::default() }, true), [1, 1, 1]);
+    assert_eq!(sizes(&Settings { inner_faces: InnerFaces::Keep, ..Default::default() }, false), [3]);
     assert_eq!(norm([0.0, 2.0, 0.0]), [0.0, 1.0, 0.0]);
+}
+
+/// A box with its own corners for each side.
+fn block(lo: V3, hi: V3, bone: u8, m: &mut Mesh) {
+    for axis in 0..3 {
+        for side in [0, 1] {
+            let base = m.v.len() as u32;
+            let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+            for (a, b) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                let mut p = [0.0; 3];
+                p[axis] = [lo, hi][side][axis];
+                p[u] = [lo, hi][a][u];
+                p[w] = [lo, hi][b][w];
+                let mut n = [0.0; 3];
+                n[axis] = side as f32 * 2.0 - 1.0;
+                m.v.push(Vert { bones: [bone, 0, 0, 0], ..vert(p, n, [a as f32, b as f32]) });
+            }
+
+            let (b, c) = if side == 1 { (1, 2) } else { (2, 1) };
+            m.t.push([base, base + b, base + c]);
+            m.t.push([base + 3, base + c, base + b]);
+        }
+    }
+}
+
+fn far(m: &Mesh, moves: bool) -> Far {
+    Far::new(Simplifier::new(m, &Reference::new(m)), m, &[], &poses(m, moves).expect("it does not bend"))
+}
+
+#[test]
+fn what_does_not_show_goes_first_and_leaves_the_pictures_as_they_were() {
+    let mut m = Mesh::default();
+    block([-1.0, 0.0, -1.0], [1.0, 2.0, 1.0], 0, &mut m);
+    for i in 0..10 {
+        let x = i as f32 * 0.15 - 0.7;
+        block([x, 0.5, -0.5], [x + 0.1, 1.5, 0.5], 0, &mut m);
+    }
+
+    // Twelve triangles of the house, two of them under it.
+    let mut f = far(&m, false);
+    f.run(10);
+    let lod = Mesh { v: m.v.clone(), t: f.triangles() };
+    assert_eq!(lod.t.len(), 10);
+    assert!(lod.t.iter().flatten().all(|i| *i < 24), "only the house is left");
+    let d = Reference::new(&m).compare_from_above(&lod);
+
+    // Level views see a sliver of its underside.
+    assert!(d.outline == 0.0 && d.holes < 1.5, "{d:?}");
+}
+
+#[test]
+fn the_faces_between_falling_pieces_stay() {
+    let mut m = Mesh::default();
+    block([-1.0, 0.0, -1.0], [0.0, 1.0, 1.0], 1, &mut m);
+    block([0.0, 0.0, -1.0], [1.0, 1.0, 1.0], 2, &mut m);
+
+    // Inside the first piece, where nobody ever looks: twelve triangles that cost nothing.
+    block([-0.8, 0.2, -0.5], [-0.2, 0.8, 0.5], 1, &mut m);
+    let between = |f: &Far| f.triangles().iter().filter(|t| t.iter().all(|i| m.v[*i as usize].p[0] == 0.0)).count();
+    let (mut still, mut falling) = (far(&m, false), far(&m, true));
+    assert_eq!(between(&falling), 4);
+    falling.run(24);
+    assert_eq!(between(&falling), 4, "they come to light when the pieces part");
+
+    // At rest they and the undersides are as good as gone.
+    still.run(16);
+    assert_eq!(between(&still), 0);
+}
+
+#[test]
+fn rubble_full_of_hard_edges_does_not_cost_the_wall_its_shape() {
+    let mut m = Mesh::default();
+    tube(1.0, true, &mut m);
+    let wall = m.v.len() as u32;
+
+    // One piece: every block shares edges with the next ones.
+    for i in 0..64 {
+        let (x, z) = ((i % 8) as f32 * 0.2 - 0.8, (i / 8) as f32 * 0.2 - 0.8);
+        let y = 2.0 + ((i % 8 + i / 8) % 2) as f32 * 0.2;
+        block([x, y, z], [x + 0.2, y + 0.2, z + 0.2], 0, &mut m);
+    }
+
+    let reference = Reference::new(&m);
+    let mut s = Simplifier::new(&m, &reference);
+    s.run(m.t.len() * 5 / 10);
+    let wall_left = Mesh { v: m.v.clone(), t: s.triangles().into_iter().filter(|t| t[0] < wall).collect() };
+    let mut alone = Mesh { v: m.v.clone(), t: m.t.clone() };
+    alone.t.retain(|t| t[0] < wall);
+    let d = Reference::new(&alone).compare(&wall_left);
+    assert!(d.outline < 4.0, "{d:?}");
+}
+
+#[test]
+fn a_roof_on_thin_columns_keeps_them_and_far_pictures_judge_what_is_missing() {
+    // A tower ten times as high as wide, whose columns are a hundredth of its height thick.
+    let mut m = Mesh::default();
+    block([-1.0, 0.0, -1.0], [1.0, 16.0, 1.0], 0, &mut m);
+    let columns = m.v.len() as u32;
+    for (x, z) in [(-0.9, -0.9), (0.7, -0.9), (-0.9, 0.7), (0.7, 0.7)] {
+        block([x, 16.0, z], [x + 0.2, 19.0, z + 0.2], 0, &mut m);
+    }
+
+    let roof = m.v.len() as u32;
+    block([-1.0, 19.0, -1.0], [1.0, 20.0, 1.0], 0, &mut m);
+    for i in 0..40 {
+        let y = i as f32 * 0.4;
+        block([1.0, y, -1.0], [1.02, y + 0.1, 1.0], 0, &mut m);
+    }
+
+    let mut f = far(&m, false);
+    assert!(f.judge(&m) < 1e-6);
+    f.run(90);
+    let t = f.triangles();
+    let left = t.iter().filter(|t| (columns..roof).contains(&t[0])).count();
+    assert!(left >= 16, "{left} triangles of the columns are left");
+    let bare = Mesh { v: m.v.clone(), t: t.iter().copied().filter(|t| !(columns..roof).contains(&t[0])).collect() };
+    assert!(f.judge(&bare) > f.judge(&Mesh { v: m.v.clone(), t }) + 0.01, "a floating roof looks wrong");
 }
