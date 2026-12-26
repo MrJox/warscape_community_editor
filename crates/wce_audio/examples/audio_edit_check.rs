@@ -2,12 +2,14 @@
 //! 1. every in-bank source points at its media (file offset and size) in the game as shipped;
 //! 2. replacing a media file with its own bytes changes no byte;
 //! 3. replacing it with a new sound keeps every source consistent, and the new media decodes; replacing it the way the game takes it
-//!    (`replace_audio`) redirects every source to a new loose file and touches no data bank;
+//!    (`replace_audio`) redirects every source to a new loose file and touches no data bank; on Three Kingdoms, a loose file replaced in
+//!    its place: the sources of its language alone are changed, and only in what they say of the file;
 //! 4. adding a variation to a random container (its media a new loose file), then removing it, gives the banks back byte for byte;
 //! 5. a property set on the container reads back.
 //!
 //!   audio_edit_check <game folder> [mod pack...]
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use wce_audio::decode::{Pcm, decode_wem};
@@ -19,8 +21,9 @@ use wce_audio_format::amb::Ambience;
 use wce_audio_format::bank::Bank;
 use wce_audio_format::event_data::EventData;
 use wce_audio_format::fnv;
-use wce_audio_format::hirc::{self, Object};
+use wce_audio_format::hirc::{self, Object, Source};
 use wce_audio_format::triggers::Triggers;
+use wce_vfs::files::Files;
 use wce_vfs::{Config, GameProfile, Vfs};
 
 /// In-bank sources whose offset or size does not match their media bank.
@@ -71,6 +74,137 @@ fn tone(seconds: f32) -> Pcm {
     let samples =
         (0..(rate as f32 * seconds) as usize).map(|n| 0.3 * (std::f32::consts::TAU * 523.0 * n as f32 / rate as f32).sin()).collect();
     Pcm { channels: 1, sample_rate: rate, samples }
+}
+
+/// A sound's or a music track's sources.
+fn sources(object: &mut Object) -> Vec<&mut Source> {
+    match object {
+        Object::Sound(s) => vec![&mut s.source],
+        Object::MusicTrack(t) => t.sources.iter_mut().collect(),
+        _ => vec![],
+    }
+}
+
+/// Three Kingdoms' loose files replaced in their place: a shared sound loaded whole, one prefetched, a music track, a voice whose ID
+/// two languages use, and a voice in every language.
+fn replaced_in_place(lib: &SoundLibrary, vfs: &Vfs, wem: &[u8]) -> bool {
+    // What uses a media ID: the kinds of the objects, the stream types, the languages (none: a shared sound).
+    #[derive(Default)]
+    struct Uses {
+        kinds: BTreeSet<u8>,
+        types: BTreeSet<u8>,
+        languages: BTreeSet<String>,
+        a_sound: u32,
+    }
+    let mut uses: std::collections::BTreeMap<u32, Uses> = std::collections::BTreeMap::new();
+    let mut sound_languages: std::collections::BTreeMap<u32, BTreeSet<String>> = std::collections::BTreeMap::new();
+    for (b, entry) in lib.banks.iter().enumerate() {
+        for (o, object) in entry.bank.objects().iter().zip(&entry.typed) {
+            let Some(mut object) = object.clone().filter(|_| matches!(o.kind, 2 | 11)) else { continue };
+            for s in sources(&mut object).into_iter().filter(|s| s.plugin_id == 0x40001) {
+                let language = if s.source_bits & 1 != 0 { lib.language_of(b).to_owned() } else { String::new() };
+                if o.kind == 2 && !language.is_empty() && lib.language_of(b) != lib.language {
+                    sound_languages.entry(o.id).or_default().insert(language.clone());
+                }
+                let u = uses.entry(s.source_id).or_default();
+                u.kinds.insert(o.kind);
+                u.types.insert(s.stream_type);
+                u.languages.insert(language);
+                if o.kind == 2 && lib.language_of(b) == lib.language {
+                    u.a_sound = o.id;
+                }
+            }
+        }
+    }
+    let loose = |id: u32| !lib.has_media(id) && vfs.exists(&lib.wem_path(id));
+    let shared = |u: &Uses| u.languages.iter().all(String::is_empty);
+    let pick = |want: &dyn Fn(u32, &Uses) -> bool| uses.iter().find(|(id, u)| u.a_sound != 0 && want(**id, u)).map(|(id, _)| *id);
+    let several = |u: &Uses| u.languages.len() > 1 && u.languages.contains(&lib.language) && u.types == BTreeSet::from([2]);
+    let cases = [
+        ("a sound loaded whole", pick(&|id, u| u.types == BTreeSet::from([0]) && shared(u) && loose(id)), false),
+        ("a prefetched sound", pick(&|id, u| u.types == BTreeSet::from([2]) && shared(u) && loose(id)), false),
+        (
+            "a music track",
+            uses.iter().find(|(id, u)| u.kinds.contains(&11) && u.types.contains(&2) && loose(**id)).map(|(id, _)| *id),
+            false,
+        ),
+        ("a voice's ID in two languages", pick(&|_, u| several(u)), false),
+        ("a voice in every language", pick(&|_, u| u.types == BTreeSet::from([2]) && sound_languages.contains_key(&u.a_sound)), true),
+    ];
+    let mut ok = true;
+    for (what, media, every_language) in cases {
+        let Some(media) = media else {
+            println!("3c. {what}: none found");
+            ok = false;
+            continue;
+        };
+        let mut edits = EditSet::default();
+        let replaced: BTreeSet<(String, u32)> = if every_language {
+            let replaced = edits.replace_sound(lib, vfs, uses[&media].a_sound, wem, true).expect("replace_sound");
+            replaced.into_iter().map(|r| (r.language.unwrap_or_default(), r.now)).collect()
+        } else {
+            assert_eq!(edits.replace_audio(lib, vfs, media, wem).expect("replace_audio"), media);
+            BTreeSet::from([(if shared(&uses[&media]) { String::new() } else { lib.language.clone() }, media)])
+        };
+        // The files: one per language, at the path the game looks at first.
+        let paths: BTreeSet<String> = replaced
+            .iter()
+            .map(|(language, id)| if language.is_empty() { lib.wem_path(*id) } else { format!("audio/wwise/{language}/{id}.wem") })
+            .collect();
+        let files_right = edits.loose.keys().cloned().collect::<BTreeSet<_>>() == paths
+            && edits.loose.values().all(|w| decode_wem(w).is_ok_and(|p| p.frames() == decode_wem(wem).map_or(0, |p| p.frames())));
+        // Every object of every bank, read back from the bytes written: those that play a replaced file say what the banks load of
+        // it, and nothing else of them changed; every other object is as it was.
+        let (mut users, mut wrong) = (0, 0);
+        for (b, entry) in lib.banks.iter().enumerate() {
+            let Some(edited) = edits.banks.get(&b) else {
+                wrong += entry
+                    .typed
+                    .iter()
+                    .flatten()
+                    .cloned()
+                    .filter_map(|mut o| {
+                        let plays = sources(&mut o).iter().any(|s| {
+                            let language = if s.source_bits & 1 != 0 { lib.language_of(b) } else { "" };
+                            s.stream_type != 1 && replaced.contains(&(language.to_owned(), s.source_id))
+                        });
+                        plays.then_some(())
+                    })
+                    .count();
+                continue;
+            };
+            let edited = Bank::read(&edited.write()).expect("the edited bank reads");
+            wrong += usize::from(edited.objects().len() != entry.bank.objects().len());
+            for (now, before) in edited.objects().iter().zip(entry.bank.objects()) {
+                let parse =
+                    |body: &[u8]| matches!(before.kind, 2 | 11).then(|| hirc::parse(entry.version, before.kind, body)?.ok()).flatten();
+                let mut expected = before.clone();
+                if let Some(mut object) = parse(&before.body) {
+                    let mut plays = false;
+                    for s in sources(&mut object) {
+                        let language = if s.source_bits & 1 != 0 { lib.language_of(b) } else { "" };
+                        if replaced.contains(&(language.to_owned(), s.source_id)) {
+                            (s.stream_type, s.in_memory_size) = if s.stream_type == 0 { (0, wem.len() as u32) } else { (1, 0) };
+                            plays = true;
+                        }
+                    }
+                    if plays {
+                        users += 1;
+                        expected.body = object.write();
+                    }
+                }
+                wrong += usize::from(*now != expected);
+            }
+        }
+        let banks: Vec<String> = edits.banks.keys().map(|b| lib.banks[*b].label()).collect();
+        println!(
+            "3c. {what}, #{media}: {} ({users} sources in {}); files right: {files_right}, objects wrong: {wrong}",
+            paths.into_iter().collect::<Vec<_>>().join(", "),
+            banks.join(", ")
+        );
+        ok &= files_right && wrong == 0 && users > 0 && (!every_language || replaced.len() > 1);
+    }
+    ok
 }
 
 fn same_as_game(lib: &SoundLibrary, edits: &EditSet) -> bool {
@@ -169,6 +303,10 @@ fn main() {
     let data_banks_touched = if lib.three_kingdoms() { 0 } else { data_banks_touched };
     if data_banks_touched != 0 || users_left != 0 || !loose_ok || !inconsistent(&lib, &edits).is_empty() {
         failures.push("replace_audio");
+    }
+
+    if lib.three_kingdoms() && !replaced_in_place(&lib, &vfs, &wem) {
+        failures.push("a loose file replaced in its place");
     }
 
     // 4. Add a variation, then remove it.

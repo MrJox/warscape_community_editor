@@ -208,7 +208,7 @@ pub struct GameSettings {
     pub assembly_kits: Vec<PathBuf>,
 
     /// The language whose sound banks and voice files the audio tools read and edit first, one of [`GameProfile::audio_languages`]; empty:
-    /// the first of them. See [`Settings::audio_language`].
+    /// the one the game speaks. See [`Settings::audio_language`].
     #[serde(skip_serializing_if = "String::is_empty")]
     pub audio_language: String,
 
@@ -696,11 +696,12 @@ impl Settings {
         self.games.get(&self.game).map_or(("", ""), |g| (g.art_repo.trim(), g.art_branch.trim()))
     }
 
-    /// A game's audio language, one of [`GameProfile::audio_languages`] (`None`: the game has none): `$WCE_AUDIO_LANGUAGE`, else the
-    /// game's setting; the first of them when neither names one.
+    /// The audio language chosen for a game, one of [`GameProfile::audio_languages`]: `$WCE_AUDIO_LANGUAGE`, else the game's setting.
+    /// `None` when neither names one: the language the game itself speaks, which its mounted packs tell
+    /// (`wce_audio::library::SoundLibrary::load`).
     pub fn audio_language(&self, game: &GameProfile) -> Option<&'static str> {
         let set = env_value("WCE_AUDIO_LANGUAGE").or_else(|| Some(self.games.get(game.key)?.audio_language.clone())).unwrap_or_default();
-        game.audio_languages.iter().find(|l| l.eq_ignore_ascii_case(set.trim())).or(game.audio_languages.first()).copied()
+        game.audio_languages.iter().find(|l| l.eq_ignore_ascii_case(set.trim())).copied()
     }
 
     /// The game folder: `$WCE_GAME`, else the file's.

@@ -46,6 +46,19 @@ fn main() {
         failures.push("music playlists");
     }
 
+    // Three Kingdoms' animations fire events through DB tags instead of the trigger table, and its voices belong to actors: neither
+    // recipe is there yet.
+    if lib.three_kingdoms() {
+        println!("2-4, 6. not on this game: sound_animation_triggers.csv, voices by culture");
+        let unit = unit_row(&vfs, "vo_battle_unit_wce_test");
+        println!("5. a unit's row rewritten: {unit:?}");
+        if unit.is_none() {
+            failures.push("unit row");
+        }
+        finish(&lib, failures);
+        return;
+    }
+
     // 2. A frame firing an existing event.
     let anim = vfs.list("animations/", ".snd.meta").into_iter().find(|p| p.contains("boar_charge.snd")).expect("boar_charge").to_owned();
     let frames_before = anim_sounds::frames(&Meta::decode(&vfs.read(&anim).unwrap()).unwrap()).len();
@@ -159,14 +172,7 @@ fn main() {
             })
     });
     let lines_ok = if attila_voices { attila_lines_ok } else { selection_ok };
-    let schema = wce_foundation::settings::rpfm_schema_path(vfs.profile()).and_then(|p| Schema::load(&p, None).ok());
-    let unit = schema.as_ref().and_then(|schema| {
-        let units = sound_db::table_rows(schema, &vfs, "land_units_tables");
-        let key = units.first()?.get("key")?.clone();
-        let bytes = sound_db::set_cell(schema, &vfs, None, "land_units_tables", "key", &key, "selection_vo", line_name).ok()?;
-        let rows = sound_db::rows_of(schema, "land_units_tables", &bytes);
-        (rows.len() == 1 && rows[0].get("selection_vo").map(String::as_str) == Some(line_name)).then_some(key)
-    });
+    let unit = unit_row(&vfs, line_name);
     if attila_voices {
         println!(
             "5. unit voices: {} cultures; barbarian_christian -> {:?}, {} foot actors; a new line under each: {lines_ok}; a unit's \
@@ -226,6 +232,21 @@ fn main() {
         failures.push("new voice culture");
     }
 
+    finish(&lib, failures);
+}
+
+/// A unit's selection line set in its `land_units` row, alone in the table written; the unit, when it reads back.
+fn unit_row(vfs: &Vfs, line_name: &str) -> Option<String> {
+    let schema = wce_foundation::settings::rpfm_schema_path(vfs.profile()).and_then(|p| Schema::load(&p, None).ok())?;
+    let units = sound_db::table_rows(&schema, vfs, "land_units_tables");
+    let key = units.first()?.get("key")?.clone();
+    let bytes = sound_db::set_cell(&schema, vfs, None, "land_units_tables", "key", &key, "selection_vo", line_name).ok()?;
+    let rows = sound_db::rows_of(&schema, "land_units_tables", &bytes);
+    (rows.len() == 1 && rows[0].get("selection_vo").map(String::as_str) == Some(line_name)).then_some(key)
+}
+
+/// The last step, on every game, and the result.
+fn finish(lib: &SoundLibrary, mut failures: Vec<&'static str>) {
     // 7. A music switch path set to another playlist.
     let mut edits = EditSet::default();
     let music = lib.banks.iter().flat_map(|b| b.typed.iter().flatten()).find_map(|t| match t {
@@ -245,8 +266,8 @@ fn main() {
         (Some((_, m, paths)), Some(id)) => {
             let (keys, _) = &paths[0];
             let other = paths.iter().map(|(_, v)| *v).find(|v| *v != paths[0].1).unwrap_or(paths[0].1);
-            edits.set_music_path(&lib, id, keys, other).is_ok()
-                && matches!(edits.object(&lib, id), Some(Object::MusicSwitch(n))
+            edits.set_music_path(lib, id, keys, other).is_ok()
+                && matches!(edits.object(lib, id), Some(Object::MusicSwitch(n))
                     if wce_audio_format::hirc::tree_leaf(m.arguments.len(), &n.nodes, keys).map(|i| n.nodes[i].value) == Some(other))
         }
         _ => false,

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
 use wce_audio::decode::{Pcm, decode_wem};
-use wce_audio::edit::EditSet;
+use wce_audio::edit::{EditSet, Replaced};
 use wce_audio::encode::{DEFAULT_QUALITY, QUALITIES, encode_wem};
 use wce_audio::export::{Format as ExportFormat, export_wem};
 use wce_audio::import::read_sound;
@@ -56,8 +56,8 @@ enum Request {
     Stop,
     /// Export what an object plays or a bank's sounds as files other programs play; the file or folder (`None`: ask).
     Export(ExportSource, ExportFormat, Option<PathBuf>),
-    /// Replace a media file's audio with a sound file the user picks.
-    Replace(u32),
+    /// Replace a sound's audio with a sound file the user picks: in one language, or in every one it has a voice in.
+    Replace(u32, bool),
     /// Add a sound file the user picks to a random/sequence container.
     AddVariation(u32),
     RemoveVariation(u32, u32),
@@ -99,7 +99,8 @@ enum Request {
 /// What an encoded import goes to.
 #[derive(Clone)]
 enum ImportTarget {
-    Replace(u32),
+    /// (a sound, in every language).
+    Replace(u32, bool),
     Add(u32),
     /// A playlist and the leaf item the new music goes after.
     AddMusic(u32, u32),
@@ -171,6 +172,7 @@ pub struct AudioTool {
     exporting: Option<Receiver<ExportResult>>,
     /// `audio_export`: "<ogg | wav> <object id | bank:name> <path>", an export made from a script.
     pending_export: Option<String>,
+    pending_replace: Option<String>,
     /// The game's references (built on a worker after the banks).
     references: Option<Arc<ReferenceIndex>>,
     references_loading: Option<Receiver<(ReferenceIndex, game_data::GameData)>>,
@@ -189,8 +191,8 @@ pub struct AudioTool {
     pending_seek: Option<f32>,
     /// Waveforms of the sounds shown (Audio Object, the trees), by media ID; the one being decoded; the ones shown last frame
     /// without a waveform yet, the first decoded next.
-    previews: HashMap<u32, Arc<player_view::Preview>>,
-    preview_loading: Option<(u32, Receiver<player_view::Preview>)>,
+    previews: HashMap<MediaRef, Arc<player_view::Preview>>,
+    preview_loading: Option<(MediaRef, Receiver<player_view::Preview>)>,
     preview_wanted: Vec<MediaRef>,
     /// The New event field, and the object a Delete waits to be confirmed for.
     new_event_name: String,
@@ -285,7 +287,7 @@ impl AudioTool {
         if let Some((media, rx)) = &self.preview_loading
             && let Ok(preview) = rx.try_recv()
         {
-            self.previews.insert(*media, Arc::new(preview));
+            self.previews.insert(media.clone(), Arc::new(preview));
             self.preview_loading = None;
         }
         self.start_preview();
@@ -310,11 +312,13 @@ impl AudioTool {
             self.encoding = None;
             match result {
                 Ok(wem) => match target {
-                    ImportTarget::Replace(media) => self.edit(e, &format!("replaced #{media} with {name}"), |edits, lib, files| {
-                        edits
-                            .replace_audio(lib, files, media, &wem)
-                            .map(|id| if id == media { String::new() } else { format!(" (now streamed as #{id})") })
-                    }),
+                    ImportTarget::Replace(sound, every_language) => {
+                        let object = self.library.as_ref().and_then(|lib| self.edits.object(lib, sound));
+                        let media = if let Some(Object::Sound(s)) = object { s.source.source_id } else { sound };
+                        self.edit(e, &format!("replaced #{media} with {name}"), |edits, lib, files| {
+                            Ok(replaced_note(&edits.replace_sound(lib, files, sound, &wem, every_language)?))
+                        })
+                    }
                     ImportTarget::Add(container) => self.edit(e, &format!("added {name}"), |edits, lib, _| {
                         edits.add_variation(lib, container, &wem).map(|id| format!(" as #{id}"))
                     }),
@@ -442,7 +446,7 @@ impl AudioTool {
                     self.pending_seek = Some(at);
                     self.start_decode(e, &media, &label);
                 }
-                Request::Replace(media) => self.import(e, ImportTarget::Replace(media)),
+                Request::Replace(sound, every_language) => self.import(e, ImportTarget::Replace(sound, every_language)),
                 Request::Export(source, format, to) => self.export(e, source, format, to),
                 Request::AddVariation(container) => self.import(e, ImportTarget::Add(container)),
                 Request::AddMusic(playlist, after) => self.import(e, ImportTarget::AddMusic(playlist, after)),
@@ -625,16 +629,12 @@ impl AudioTool {
     /// The bytes of a media file as edited (an unsaved replace or addition first).
     fn media_bytes(&self, media: &MediaRef) -> Option<Vec<u8>> {
         let (lib, files) = (self.library.as_ref()?, self.files.as_ref()?);
-        self.edited_media_bytes(media.id()).or_else(|| lib.media_bytes(media, files.as_ref()))
+        self.edited_media_bytes(media).or_else(|| lib.media_bytes(media, files.as_ref()))
     }
 
     /// A media file's bytes when an unsaved edit replaced or added it.
-    fn edited_media_bytes(&self, id: u32) -> Option<Vec<u8>> {
-        let lib = self.library.as_ref()?;
-        if let Some(bytes) = self.edits.loose.get(&lib.wem_path(id)) {
-            return Some(bytes.clone());
-        }
-        self.edits.banks.values().find_map(|b| b.media(id)).map(<[u8]>::to_vec)
+    fn edited_media_bytes(&self, media: &MediaRef) -> Option<Vec<u8>> {
+        self.edits.media(self.library.as_ref()?, media).map(<[u8]>::to_vec)
     }
 
     /// Exports the sounds of an object or a bank, as edited, on a worker: one sound to a file, several to a folder (named after
@@ -728,7 +728,7 @@ impl AudioTool {
             .into_iter()
             .zip(paths)
             .map(|((name, media), path)| {
-                let edited = self.edited_media_bytes(media.id());
+                let edited = self.edited_media_bytes(&media);
                 (path, name, media, edited)
             })
             .collect();
@@ -834,7 +834,7 @@ impl AudioTool {
                         if let Some(Object::Sound(s)) = typed {
                             let place = place_of(&lib, o.id);
                             let label = if place.is_empty() { label.clone() } else { format!("{place}  {label}") };
-                            l.sounds.push((label, o.id, lib.media_of(&s.source, files.as_ref())));
+                            l.sounds.push((label, o.id, lib.media_of(&s.source, lib.language_of(bank), files.as_ref())));
                         }
                     }
                     _ => {}
@@ -1281,7 +1281,8 @@ impl AudioTool {
                 if let Object::Sound(_) = object {
                     gui::text_disabled("Its waveform, levels and player: Inspector.");
                 }
-                edit_fields(id, object, requests);
+                let voices = if matches!(object, Object::Sound(_)) { self.edits.voice_languages(&lib, id) } else { vec![] };
+                edit_fields(id, object, &voices, requests);
                 if let Object::MusicSwitch(switch) = object {
                     music_switch_view(id, switch, &lib, &mut self.path_target, requests);
                 }
@@ -1698,17 +1699,47 @@ fn parse_export(text: &str, lib: &SoundLibrary) -> Option<(ExportSource, ExportF
     (!path.is_empty()).then(|| (source, format, PathBuf::from(path)))
 }
 
-/// The edits an object offers: replace a sound's audio, add a variation to a random container, its volume and pitch.
-fn edit_fields(id: u32, object: &Object, requests: &mut Vec<Request>) {
+/// `audio_replace`'s arguments: "<sound id> [every] <file>".
+fn parse_replace(text: &str) -> Option<(u32, bool, PathBuf)> {
+    let (id, rest) = text.split_once(' ')?;
+    let every = rest.trim_start().strip_prefix("every ");
+    let file = every.unwrap_or(rest).trim();
+    (!file.is_empty()).then_some((id.trim_start_matches('#').parse().ok()?, every.is_some(), PathBuf::from(file)))
+}
+
+/// The end of a replaced sound's message: the languages of its voices, the new ID of one that is streamed now.
+fn replaced_note(replaced: &[Replaced]) -> String {
+    let languages: Vec<&str> = replaced.iter().filter_map(|r| r.language.as_deref()).collect();
+    let voices = if languages.is_empty() { String::new() } else { format!(" for {}", languages.join(", ")) };
+    let moved: Vec<String> = replaced.iter().filter(|r| r.now != r.media).map(|r| format!("#{}", r.now)).collect();
+    if moved.is_empty() { voices } else { format!("{voices} (now streamed as {})", moved.join(", ")) }
+}
+
+/// The edits an object offers: replace a sound's audio (`voices`: the languages it has a voice of its own in), add a variation to a
+/// random container, its volume and pitch.
+fn edit_fields(id: u32, object: &Object, voices: &[String], requests: &mut Vec<Request>) {
     match object {
-        Object::Sound(s) => {
+        Object::Sound(_) => {
             if gui::button("Replace audio...") {
-                requests.push(Request::Replace(s.source.source_id));
+                requests.push(Request::Replace(id, false));
             }
             if gui::is_item_hovered() {
-                gui::set_tooltip(
-                    "Picks a WAV, Ogg Vorbis or WEM file and encodes it as the game's sounds are (Wwise Vorbis).\nEvery sound using this audio plays the new one.",
-                );
+                let language = voices.first().map_or(String::new(), |l| format!("\nA voice: only the {l} one is replaced."));
+                gui::set_tooltip(&format!(
+                    "Picks a WAV, Ogg Vorbis or WEM file and encodes it as the game's sounds are (Wwise Vorbis).\nEvery sound using this audio plays the new one.{language}"
+                ));
+            }
+            if voices.len() > 1 {
+                gui::same_line();
+                if gui::button("In every language...") {
+                    requests.push(Request::Replace(id, true));
+                }
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(&format!(
+                        "Replaces the voice of each language the game's files have with the same file: {}.",
+                        voices.join(", ")
+                    ));
+                }
             }
         }
         Object::RandomSequence(_) => {
@@ -2167,10 +2198,10 @@ impl Tool for AudioTool {
         let sound = self.selected.zip(self.library.clone()).and_then(|(id, lib)| {
             let edited = self.edits.object(&lib, id);
             let object = edited.as_ref().or_else(|| lib.object(id).and_then(|(_, _, typed)| typed));
-            if let Some(Object::Sound(s)) = object { Some(s.source.source_id) } else { None }
+            matches!(object, Some(Object::Sound(_))).then_some(id)
         });
         let Some(sound) = sound else { return Some(Err("Select the sound it replaces first, then drop it.".to_owned())) };
-        self.import_from(e, path.to_path_buf(), ImportTarget::Replace(sound));
+        self.import_from(e, path.to_path_buf(), ImportTarget::Replace(sound, false));
         Some(Ok(e.status_text().to_owned()))
     }
 
@@ -2193,7 +2224,7 @@ impl Tool for AudioTool {
 
     fn register_commands(&self, c: &mut CommandRegistry<Editor>) {
         type Slot = fn(&mut AudioTool) -> &mut Option<String>;
-        let commands: [(&str, &str, &str, Slot); 8] = [
+        let commands: [(&str, &str, &str, Slot); 9] = [
             ("audio_bank", "audio_bank <bank name>", "Shows a bank in Audio Bank", |t| &mut t.pending.0),
             ("audio_search", "audio_search <text>", "Searches every bank's names (Audio Search)", |t| &mut t.pending.1),
             ("audio_select", "audio_select <name | id>", "Selects a sound object (Audio Object) and shows its bank", |t| &mut t.pending.2),
@@ -2205,6 +2236,12 @@ impl Tool for AudioTool {
             ("audio_volume", "audio_volume <object id> <dB>", "Sets an object's volume (an edit of the Audio edits document)", |t| {
                 &mut t.pending_volume
             }),
+            (
+                "audio_replace",
+                "audio_replace <sound id> [every] <file>",
+                "Replaces a sound's audio with a WAV, Ogg or WEM file, a voice in the language shown or in every one",
+                |t| &mut t.pending_replace,
+            ),
             (
                 "audio_export",
                 "audio_export <ogg | wav> <object id | bank:name> <file or folder>",
@@ -2239,6 +2276,14 @@ impl Tool for AudioTool {
             ) {
                 (Some(id), Some(db)) => requests.push(Request::SetProperty(id, 0, Some(db))),
                 _ => e.status(&format!("audio_volume: \"{text}\" is not <object id> <dB>"), true),
+            }
+        }
+        if self.library.is_some()
+            && let Some(text) = self.pending_replace.take()
+        {
+            match parse_replace(&text) {
+                Some((sound, every_language, file)) => self.import_from(e, file, ImportTarget::Replace(sound, every_language)),
+                None => e.status(&format!("audio_replace: \"{text}\" is not <sound id> [every] <file>"), true),
             }
         }
         if let Some(lib) = self.library.clone()

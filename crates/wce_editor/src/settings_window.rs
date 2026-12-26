@@ -565,16 +565,18 @@ impl Editor {
             gui::separator_text("Audio");
             label("Audio language");
             let chosen = d.game_settings().audio_language;
-            let mut i = languages.iter().position(|l| l.eq_ignore_ascii_case(chosen.trim())).unwrap_or(0) as i32;
-            let labels: Vec<String> = languages.iter().map(|l| format!("{}{}", l[..1].to_uppercase(), &l[1..])).collect();
+            // The first entry, nothing chosen: the language the game speaks with the language pack it has.
+            let mut i = languages.iter().position(|l| l.eq_ignore_ascii_case(chosen.trim())).map_or(0, |i| i as i32 + 1);
+            let named = languages.iter().map(|l| format!("{}{}", l[..1].to_uppercase(), &l[1..]));
+            let labels: Vec<String> = std::iter::once("The game's".to_owned()).chain(named).collect();
             let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
             gui::set_next_item_width(200.0);
             if gui::combo("##audio_language", &mut i, &labels) {
-                d.game_mut().audio_language = languages.get(i.max(0) as usize).map_or(String::new(), |l| (*l).to_owned());
+                d.game_mut().audio_language = languages.get((i - 1) as usize).map_or(String::new(), |l| (*l).to_owned());
             }
             env_note("WCE_AUDIO_LANGUAGE");
             help(
-                "The language whose sound banks and voice lines the Audio and Cinematic tools play and edit (the game keeps one set per language). What both languages have alike (events, containers) is edited in both.",
+                "The language whose sound banks and voice lines the Audio and Cinematic tools play and edit (the game keeps one set per language). \"The game's\" is the one the installed game speaks, by its language pack. What the languages have alike (events, containers) is edited in all of them.",
             );
         }
 
@@ -984,9 +986,6 @@ mod tests {
         let mut before = Settings::default();
         before.game = "three_kingdoms".to_owned();
         let mut now = before.clone();
-        assert!(!reads_other_files(&before, &now));
-        // The default, chosen.
-        now.game_mut().audio_language = "english".to_owned();
         assert!(!reads_other_files(&before, &now));
         now.game_mut().audio_language = "chinese".to_owned();
         assert!(reads_other_files(&before, &now));

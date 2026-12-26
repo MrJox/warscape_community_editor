@@ -13,6 +13,7 @@ use crate::names::{NameSource, Names};
 
 /// One bank file of the game.
 pub struct BankEntry {
+    /// The path the game looks for the bank at first, where an edit of it is written ([`voice_path`] for a language pack's).
     pub path: String,
     /// The file name without `.bnk`.
     pub name: String,
@@ -46,7 +47,7 @@ fn bank_language(path: &str) -> Option<&str> {
 }
 
 /// Where a sound's media is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum MediaRef {
     /// Inside a bank's `DATA`.
     InBank { bank: usize, id: u32 },
@@ -87,7 +88,7 @@ pub struct SoundLibrary {
     pub failures: Vec<(String, String)>,
     /// The game's [`sound_folder`] (`None`: not loaded from a game, `audio/`).
     pub folder: Option<&'static str>,
-    /// The audio language whose banks and voices come first (`GameProfile::audio_languages`; empty: none).
+    /// The audio language whose banks and voices come first (empty: the game has none).
     pub language: String,
 }
 
@@ -99,6 +100,23 @@ pub fn sound_folder(files: &dyn Files) -> &'static str {
     if files.exists("audio/wwise/init.bnk") { "audio/wwise/" } else { "audio/" }
 }
 
+/// Where the game looks for a bank or a media file of a language first; then it takes the one directly in `audio/wwise/`.
+pub(crate) fn voice_path(language: &str, file: &str) -> String {
+    format!("audio/wwise/{language}/{file}")
+}
+
+/// The language the game speaks with the language pack among the files (`GameProfile::voice_packs`), else its first.
+fn spoken_language(files: &dyn Files, banks: &[String]) -> Option<&'static str> {
+    let game = files.game()?;
+    // The pack is told by any file of it that no mod has in its place: the game's texts, its voice banks.
+    let pack_language = |path: &str| {
+        let (_, pack) = files.source(path)?;
+        game.voice_packs.iter().find(|(name, _)| pack.eq_ignore_ascii_case(name)).map(|(_, language)| *language)
+    };
+    let mut probes = std::iter::once("text/localisation__.loc").chain(banks.iter().map(String::as_str));
+    if game.voice_packs.is_empty() { None } else { probes.find_map(pack_language) }.or(game.audio_languages.first().copied())
+}
+
 impl SoundLibrary {
     /// Reads every bank of the files (the game's packs and mods, the project's loose files) and the names, with the audio language
     /// of the settings (`Settings::audio_language`).
@@ -107,15 +125,28 @@ impl SoundLibrary {
         Self::load_in(files, language.unwrap_or_default())
     }
 
-    /// As [`Self::load`], the `language`'s banks first where the game keeps a bank per language.
+    /// As [`Self::load`], the `language`'s banks first where the game keeps a bank per language (empty: the language it speaks).
     pub fn load_in(files: &dyn Files, language: &str) -> Self {
+        let banks = files.list("", ".bnk");
+        let spoken = spoken_language(files, &banks).unwrap_or_default();
+        let language = if language.is_empty() { spoken } else { language };
         let mut lib =
             Self { names: Names::from_game(files), folder: Some(sound_folder(files)), language: language.to_owned(), ..Self::default() };
         // Three Kingdoms keeps a bank per language (`audio/wwise/english/`, `audio/wwise/chinese/`) holding the same objects: the
         // first copy is the one read and edited, so the chosen language's come before the other languages'.
-        let mut paths = files.list("", ".bnk");
-        paths.sort_by_key(|p| bank_language(p).is_some_and(|l| !l.eq_ignore_ascii_case(language)));
-        for path in paths {
+        // A language pack's own voice banks have the names of those in the languages' folders but lie beside the shared ones, so that
+        // every such pack's are at the same paths: the game's place for one language alone is that language's folder, where such a bank,
+        // written by a mod, comes before the pack's.
+        let in_a_folder = files.game().is_none_or(|g| g.voice_packs.is_empty() || g.audio_languages.contains(&spoken));
+        let in_the_folders = |file: &str| banks.iter().any(|b| bank_language(b).is_some() && b.ends_with(&format!("/{file}")));
+        let place = |path: &String| match path.strip_prefix("audio/wwise/").filter(|file| !in_a_folder && !file.contains('/')) {
+            Some(file) if in_the_folders(file) => voice_path(spoken, file),
+            _ => path.clone(),
+        };
+        let mut paths: Vec<(String, String)> = banks.iter().map(|p| (p.clone(), place(p))).collect();
+        paths.retain(|(path, place)| path == place || !banks.contains(place));
+        paths.sort_by_key(|(_, p)| bank_language(p).is_some_and(|l| !l.eq_ignore_ascii_case(language)));
+        for (path, place) in paths {
             let bytes = match files.read(&path) {
                 Ok(b) if !b.is_empty() => b,
                 Ok(_) => continue,
@@ -125,7 +156,7 @@ impl SoundLibrary {
                 }
             };
             match Bank::read(&bytes) {
-                Ok(bank) => lib.add_bank(path, bank),
+                Ok(bank) => lib.add_bank(place, bank),
                 Err(e) => lib.failures.push((path, e.to_string())),
             }
         }
@@ -288,8 +319,28 @@ impl SoundLibrary {
         format!("{}{id}.wem", self.folder.unwrap_or("audio/"))
     }
 
-    /// Where a sound source's media is.
-    pub fn media_of(&self, source: &Source, files: &dyn Files) -> MediaRef {
+    /// The language whose voices a bank's sources play: its own, a shared bank's the audio language.
+    pub fn language_of(&self, bank: usize) -> &str {
+        self.banks[bank].language().unwrap_or(&self.language)
+    }
+
+    /// The language whose voices an object's sources play: that of its bank (its first copy's).
+    pub fn language_at(&self, id: u32) -> &str {
+        self.object(id).map_or(self.language.as_str(), |(bank, _, _)| self.language_of(bank))
+    }
+
+    /// Where the game looks for a source's streamed (loose) media first, playing `language`: a voice (the source's language bit) in the
+    /// language's folder, any other sound beside the shared banks.
+    pub fn media_path(&self, language: &str, source: &Source) -> String {
+        if source.source_bits & 1 != 0 && !language.is_empty() {
+            voice_path(language, &format!("{}.wem", source.source_id))
+        } else {
+            self.wem_path(source.source_id)
+        }
+    }
+
+    /// Where a sound source's media is, for the game playing `language` ([`Self::language_of`] its bank).
+    pub fn media_of(&self, source: &Source, language: &str, files: &dyn Files) -> MediaRef {
         let id = source.source_id;
         if source.stream_type == 0
             && let Some(&bank) = self.media.get(&id).and_then(|v| v.first())
@@ -297,20 +348,13 @@ impl SoundLibrary {
             return MediaRef::InBank { bank, id };
         }
 
-        let path = self.wem_path(id);
-        if files.exists(&path) {
-            return MediaRef::Loose { path, id };
-        }
-        // Three Kingdoms' voices are in a folder per language: the chosen language's first.
+        // The game's two places, then, so that a line the language lacks can still be heard here, the other languages' folders.
+        let mut paths = vec![self.media_path(language, source), self.wem_path(id)];
         if self.three_kingdoms() {
-            let mut languages = GameProfile::THREE_KINGDOMS.audio_languages.to_vec();
-            languages.sort_by_key(|l| *l != self.language);
-            for language in languages {
-                let path = format!("audio/wwise/{language}/{id}.wem");
-                if files.exists(&path) {
-                    return MediaRef::Loose { path, id };
-                }
-            }
+            paths.extend(GameProfile::THREE_KINGDOMS.audio_languages.iter().map(|l| voice_path(l, &format!("{id}.wem"))));
+        }
+        if let Some(path) = paths.into_iter().find(|p| files.exists(p)) {
+            return MediaRef::Loose { path, id };
         }
 
         match self.media.get(&id).and_then(|v| v.first()) {
@@ -347,6 +391,7 @@ impl SoundLibrary {
             return PlayNode { id, kind: 0, label: format!("{} (not in any bank)", self.label(id, 0)), children: vec![], media: None };
         };
         let typed = owned.as_ref();
+        let language = self.language_at(id);
         let mut node = PlayNode { id, kind, label: self.label(id, kind), children: vec![], media: None };
         if stack.contains(&id) || stack.len() >= MAX_DEPTH {
             node.label.push_str(" (repeats)");
@@ -364,7 +409,7 @@ impl SoundLibrary {
                     node.children.push(child(a.target_id, stack));
                 }
             }
-            Some(Object::Sound(s)) => node.media = Some(self.media_of(&s.source, files)),
+            Some(Object::Sound(s)) => node.media = Some(self.media_of(&s.source, language, files)),
             Some(Object::Switch(s)) => {
                 for (value, nodes) in &s.assignments {
                     let mut group = PlayNode { id: *value, kind: 0, label: self.label(*value, 0), children: vec![], media: None };
@@ -382,7 +427,7 @@ impl SoundLibrary {
                         kind: 0,
                         label: format!("source #{}", s.source_id),
                         children: vec![],
-                        media: Some(self.media_of(s, files)),
+                        media: Some(self.media_of(s, language, files)),
                     })
                     .collect();
             }
@@ -482,7 +527,7 @@ pub(crate) mod tests {
                 plugin_params: None,
                 layout: hirc::Layout::V129,
             };
-            match lib.media_of(&source, &files) {
+            match lib.media_of(&source, &lib.language, &files) {
                 MediaRef::Loose { path, .. } => path,
                 other => panic!("{other:?}"),
             }
@@ -492,6 +537,56 @@ pub(crate) mod tests {
             assert_eq!(lib.banks.last().and_then(BankEntry::language), Some(other));
             assert_eq!(voice(&lib, 5), format!("audio/wwise/{chosen}/5.wem"));
             assert_eq!(voice(&lib, 6), "audio/wwise/english/6.wem");
+        }
+    }
+
+    /// Three Kingdoms' files with a language pack: every file directly in `audio/wwise/` but `init.bnk` is the pack's.
+    struct WithPack(crate::references::tests::Memory, &'static str);
+
+    impl Files for WithPack {
+        fn read(&self, path: &str) -> Result<Vec<u8>, String> {
+            self.0.read(path)
+        }
+
+        fn exists(&self, path: &str) -> bool {
+            self.0.exists(path)
+        }
+
+        fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
+            self.0.list(prefix, extension)
+        }
+
+        fn game(&self) -> Option<&GameProfile> {
+            Some(&GameProfile::THREE_KINGDOMS)
+        }
+
+        fn source(&self, path: &str) -> Option<(usize, String)> {
+            let packs = bank_language(path).is_none() && !path.ends_with("init.bnk");
+            Some((0, if packs { self.1 } else { "audio.pack" }.to_owned()))
+        }
+    }
+
+    #[test]
+    fn a_language_packs_voices_are_its_languages() {
+        let bank = || bank_v129(&[(4, 7, &[0])]).write();
+        let files = |pack, more: &[&'static str]| {
+            let mut files = vec!["audio/wwise/chinese/a.bnk", "audio/wwise/english/a.bnk", "audio/wwise/init.bnk", "audio/wwise/a.bnk"];
+            files.extend(more);
+            WithPack(crate::references::tests::Memory(files.into_iter().map(|p| (p, bank())).collect()), pack)
+        };
+        let paths = |lib: &SoundLibrary| lib.banks.iter().map(|b| b.path.clone()).collect::<Vec<_>>();
+        // An edit of the French bank must not be another language pack's too, whose own is at the same path.
+        let french = files("local_fr.pack", &[]);
+        let lib = SoundLibrary::load_in(&french, "");
+        let own = ["audio/wwise/init.bnk", "audio/wwise/french/a.bnk", "audio/wwise/chinese/a.bnk", "audio/wwise/english/a.bnk"];
+        assert_eq!((lib.language.as_str(), paths(&lib)), ("french", own.map(str::to_owned).to_vec()));
+        // Written, it is there once.
+        let lib = SoundLibrary::load_in(&files("local_fr.pack", &["audio/wwise/french/a.bnk"]), "");
+        assert_eq!(lib.banks.iter().filter(|b| b.language() == Some("french")).count(), 1);
+        // Another language can be chosen; the others' packs have no voices of their own.
+        assert_eq!(SoundLibrary::load_in(&french, "chinese").banks.iter().find_map(BankEntry::language), Some("chinese"));
+        for (pack, language) in [("local_zh.pack", "chinese"), ("local_en.pack", "english"), ("local_tr.pack", "english")] {
+            assert_eq!(SoundLibrary::load_in(&files(pack, &[]), "").language, language);
         }
     }
 

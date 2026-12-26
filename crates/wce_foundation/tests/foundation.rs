@@ -202,15 +202,15 @@ fn a_game_has_its_own_audio_language() {
     use wce_foundation::game::GameProfile;
     let mut s = Settings::default();
     let three_kingdoms = &GameProfile::THREE_KINGDOMS;
-    // The first of the game's when nothing, or a language it doesn't have, is set; another game's setting says nothing about it.
-    assert_eq!(s.audio_language(three_kingdoms), Some("english"));
+    // None, the one the game speaks, when nothing or a language it has no folder of is set; another game's setting says nothing about it.
+    assert_eq!(s.audio_language(three_kingdoms), None);
     s.game_mut().audio_language = "chinese".to_owned();
-    assert_eq!((s.audio_language(three_kingdoms), s.audio_language(&GameProfile::ATTILA)), (Some("english"), None));
+    assert_eq!((s.audio_language(three_kingdoms), s.audio_language(&GameProfile::ATTILA)), (None, None));
     s.game = "three_kingdoms".to_owned();
     s.game_mut().audio_language = " Chinese".to_owned();
     assert_eq!(s.audio_language(three_kingdoms), Some("chinese"));
     s.game_mut().audio_language = "latin".to_owned();
-    assert_eq!(s.audio_language(three_kingdoms), Some("english"));
+    assert_eq!(s.audio_language(three_kingdoms), None);
 }
 
 #[test]

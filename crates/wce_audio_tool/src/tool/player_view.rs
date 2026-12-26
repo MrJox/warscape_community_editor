@@ -325,7 +325,8 @@ impl AudioTool {
             return None;
         };
         let label = self.edits.names.get(&id).cloned().unwrap_or_else(|| lib.label(id, 2));
-        Some((lib.media_of(&s.source, files.as_ref()), label))
+        let language = self.edits.copy_language(&lib, id);
+        Some((lib.media_of(&s.source, language, files.as_ref()), label))
     }
 
     fn player_section(&mut self) {
@@ -403,11 +404,10 @@ impl AudioTool {
     /// A media file's preview, or None until it is read: asked for here (each frame it is shown), read on a worker one at a
     /// time, `first` before the others.
     pub(super) fn peaks_of(&mut self, media: &MediaRef, first: bool) -> Option<Arc<Preview>> {
-        let id = media.id();
-        if let Some(p) = self.previews.get(&id) {
+        if let Some(p) = self.previews.get(media) {
             return Some(p.clone());
         }
-        if self.preview_loading.as_ref().is_none_or(|(loading, _)| *loading != id) && !self.preview_wanted.iter().any(|m| m.id() == id) {
+        if self.preview_loading.as_ref().is_none_or(|(loading, _)| loading != media) && !self.preview_wanted.contains(media) {
             if first {
                 self.preview_wanted.insert(0, media.clone());
             } else {
@@ -428,7 +428,7 @@ impl AudioTool {
             std::thread::spawn(move || {
                 let _ = tx.send(read_preview(bytes));
             });
-            self.preview_loading = Some((media.id(), rx));
+            self.preview_loading = Some((media, rx));
         }
         self.preview_wanted.clear();
     }

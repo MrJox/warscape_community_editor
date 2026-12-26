@@ -251,8 +251,11 @@ fi
 if [ -n "${WCE_THREE_KINGDOMS:-}" ]; then
     run three_kingdoms_audio_formats ex_three_kingdoms wce_audio_format audio_formats_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_library ex_three_kingdoms wce_audio audio_library_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_decode ex_three_kingdoms wce_audio audio_decode_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_export ex_three_kingdoms wce_audio audio_export_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_edit ex_three_kingdoms wce_audio audio_edit_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_music ex_three_kingdoms wce_audio audio_music_check "$WCE_THREE_KINGDOMS"
+    run three_kingdoms_audio_recipes ex_three_kingdoms wce_audio audio_recipes_check "$WCE_THREE_KINGDOMS"
     run three_kingdoms_audio_links ex_three_kingdoms wce_audio audio_links_check "$WCE_THREE_KINGDOMS"
 fi
 
