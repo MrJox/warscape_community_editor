@@ -338,7 +338,7 @@ impl<M: 'static> History for CommandStack<M> {
     }
 
     fn modified(&self) -> bool {
-        if self.saved_valid { self.position != self.saved_position } else { self.position != 0 }
+        self.saved_position() != Some(self.position)
     }
 
     fn version(&self) -> u64 {
@@ -433,5 +433,20 @@ mod tests {
         assert_eq!(s.saved_position(), Some(1));
         s.clear();
         assert_eq!(s.saved_position(), Some(0));
+    }
+
+    #[test]
+    fn a_document_whose_saved_state_left_the_history_stays_modified() {
+        let mut s = CommandStack::new(0);
+        s.push(Box::new(Add(1)));
+        s.mark_saved();
+        assert!(s.undo());
+        assert!(s.modified(), "before the save");
+        s.push(Box::new(Add(8)));
+        assert!(s.undo());
+        assert_eq!((*s.model(), s.saved_position()), (0, None));
+        assert!(s.modified(), "as opened, but the file has the 1");
+        s.mark_saved();
+        assert!(!s.modified());
     }
 }
