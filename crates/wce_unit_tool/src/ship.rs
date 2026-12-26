@@ -54,7 +54,7 @@ pub(super) struct ShipState {
 
     /// The open file is a part of a ship (its sails): the ship's definition that references it, shown with it where it does.
     pub host: Option<String>,
-    model: Option<ShipModel>,
+    pub(super) model: Option<ShipModel>,
 
     /// What the model was made from.
     key: Option<u64>,

@@ -1,12 +1,13 @@
 //! Makes the lower levels of detail (LODs) of rigid models (`rigid_model_v2`), for the Unit and Tile tools' LODs window.
 //!
 //! [`levels`] says what a model has, [`generate`] makes the LODs asked for, each from LOD 0, and leaves the others as they are. A LOD goes
-//! down to its share of LOD 0's triangles ([`Kind::shares`]) and gets more when its outline changed or holes opened past the limits of
-//! [`Silhouette`]. The method and its measurements: docs/plans/lod_generation.md.
+//! down to its share of LOD 0's triangles ([`Kind::shares`]) and gets more when its outline changed, holes opened or its look went
+//! wrong past the limits of [`Silhouette`]. The method and its measurements: docs/plans/lod_generation.md.
 
 mod geom;
 mod inner;
 mod kind;
+mod pictures;
 mod simplify;
 #[cfg(test)]
 mod tests;
@@ -18,9 +19,9 @@ use rpfm_lib::files::rigidmodel::materials::MaterialType;
 use rpfm_lib::files::rigidmodel::{Lod, RigidModel};
 use rpfm_lib::files::{Encodeable, EncodeableExtraData};
 
-use geom::{Mesh, drawn, join};
+use geom::{Mesh, drawn, join, moves};
 pub use kind::Kind;
-use simplify::Simplifier;
+use simplify::{Far, Simplifier};
 pub use view::Difference;
 use view::Reference;
 
@@ -36,6 +37,17 @@ const LEAST: usize = 12;
 /// The most triangles the limits may add: this many times the target.
 const CEILING: f32 = 3.0;
 const STEP: f32 = 1.25;
+
+/// But this many a building's or a prop's LOD may always have: fewer save nothing.
+const FREE: f32 = 400.0;
+
+/// The first LOD far enough for the small pictures [`Far`] goes by, and that of what moves: from more sides, it takes longer.
+const FAR: usize = 2;
+const FAR_MOVING: usize = 3;
+
+/// A LOD made by its pictures starts from this many times its triangles.
+const START: usize = 2;
+const START_LEAST: usize = 400;
 
 /// Without its inner faces a model whose kind has no [`Kind::inner_limits`] may differ by this much, seen from anywhere (%).
 const SEALED: f32 = 0.5;
@@ -53,6 +65,16 @@ impl Silhouette {
     /// The largest outline change, and as many holes, at a LOD (%).
     pub fn limit(self, level: usize) -> f32 {
         let normal = [0.0, 2.0, 4.0, 8.0, 12.0][level.min(4)];
+        match self {
+            Silhouette::Strict => normal * 0.5,
+            Silhouette::Normal => normal,
+            Silhouette::Off => f32::MAX,
+        }
+    }
+
+    /// How wrong a LOD made by its pictures may look (%): of what stands still.
+    fn look_limit(self, level: usize) -> f32 {
+        let normal = [0.0, 0.5, 1.0, 2.0, 3.0][level.min(4)];
         match self {
             Silhouette::Strict => normal * 0.5,
             Silhouette::Normal => normal,
@@ -119,6 +141,12 @@ impl Settings {
         let from = if self.inner_faces_from == 0 { self.kind.inner_faces_from() } else { self.inner_faces_from };
         self.inner_faces != InnerFaces::Keep && level >= from
     }
+
+    /// Whether a LOD may be made by what it looks like from its distance ([`Far`]), without what doesn't show. `moves`: it is seen from all
+    /// sides ([`Kind::stands_still`] says no), or has bones.
+    fn by_pictures(&self, level: usize, moves: bool) -> bool {
+        level >= if moves { FAR_MOVING } else { FAR } && self.kind.by_pictures() && self.drops_inner_faces(level)
+    }
 }
 
 /// A LOD a model has.
@@ -139,7 +167,10 @@ pub struct Made {
     pub triangles: usize,
     pub difference: Difference,
 
-    /// The outline and holes are within the limits.
+    /// How wrong it looks from its distance, its shading and texture included (% of what is seen); 0 where that wasn't looked at.
+    pub look: f32,
+
+    /// The outline, the holes and the look are within the limits.
     pub within: bool,
 }
 
@@ -221,18 +252,22 @@ pub fn generate(m: &RigidModel, requests: &[Request], settings: &Settings) -> Re
         return Err("the model has no triangles".to_owned());
     }
 
+    let moves = moves(lod0) || !settings.kind.stands_still();
     let mut chosen: HashMap<usize, (Mesh, Made)> = HashMap::new();
-    for group in groups(&requests, settings) {
+    for group in groups(&requests, settings, moves) {
         // What these LODs are made from and measured against: LOD 0 without the meshes and the inner faces that go.
         let first = group[0].level;
         let mut base = full.clone();
         base.t.retain(|t| !matches!(rule(full.v[t[0] as usize].block), MeshRule::DropFrom(from) if first >= from));
-        if settings.drops_inner_faces(first) {
+        let poses = settings.by_pictures(first, moves).then(|| pictures::poses(&base, moves)).flatten();
+        let by_pictures = poses.is_some();
+        if settings.drops_inner_faces(first) && (!by_pictures || settings.inner_faces == InnerFaces::LiningsAndCaps) {
             base = without_inner_faces(base, settings.kind, settings.inner_faces == InnerFaces::LiningsAndCaps);
         }
 
         let kept: Vec<[u32; 3]> = base.t.iter().copied().filter(|t| rule(base.v[t[0] as usize].block) == MeshRule::Keep).collect();
         let reference = Reference::new(&base);
+        let compare = |m: &Mesh| if by_pictures && !moves { reference.compare_from_above(m) } else { reference.compare(m) };
         let mut moving = base.clone();
         moving.t.retain(|t| rule(base.v[t[0] as usize].block) != MeshRule::Keep);
 
@@ -240,25 +275,55 @@ pub fn generate(m: &RigidModel, requests: &[Request], settings: &Settings) -> Re
         let mut tries: Vec<(usize, usize)> = vec![];
         for r in &group {
             let target = target(r, &full);
+            let most = (target as f32 * CEILING).max(if by_pictures && settings.kind.stands() { FREE } else { 0.0 });
             let mut n = target as f32;
             loop {
                 tries.push(((n as usize).min(base.t.len()), r.level));
-                if n >= target as f32 * CEILING || n as usize >= base.t.len() || settings.silhouette == Silhouette::Off {
+                if n >= most || n as usize >= base.t.len() || settings.silhouette == Silhouette::Off {
                     break;
                 }
 
-                n = (n * STEP + 2.0).min(target as f32 * CEILING);
+                n = (n * STEP + 2.0).min(most);
             }
         }
 
         tries.sort_unstable_by(|a, b| b.cmp(a));
-        let mut simplifier = Simplifier::new(&moving, &reference);
-        let mut made: Vec<(usize, Mesh)> = vec![];
-        for (n, level) in tries {
-            simplifier.run(n.saturating_sub(kept.len()));
-            let mut t = simplifier.triangles();
+        let with_kept = |mut t: Vec<[u32; 3]>| {
             t.extend_from_slice(&kept);
-            made.push((level, Mesh { v: base.v.clone(), t }));
+            Mesh { v: base.v.clone(), t }
+        };
+        let mut simplifier = Simplifier::new(&moving, &reference);
+        let mut made: Vec<(usize, Mesh, f32)> = vec![];
+        if let Some(poses) = poses {
+            // At the target the plain way down may do better, where little has to go.
+            let mut plain = simplifier.clone();
+            let most = tries.first().map_or(0, |t| t.0.saturating_sub(kept.len()));
+            simplifier.run((most * START).max(START_LEAST));
+            let mut far = Far::new(simplifier, &base, &kept, &poses);
+            for (i, &(n, level)) in tries.iter().enumerate() {
+                far.run(n.saturating_sub(kept.len()));
+                let mut mesh = with_kept(far.triangles());
+                let mut look = 100.0 * far.wrong() as f32;
+                if tries[i + 1..].iter().all(|t| t.1 != level) {
+                    plain.run(n.saturating_sub(kept.len()));
+                    let other = with_kept(plain.triangles());
+                    let others = 100.0 * far.judge(&other) as f32;
+                    let worse = |m: &Mesh, look: f32| {
+                        let d = compare(m);
+                        d.outline + d.holes + look
+                    };
+                    if worse(&other, others) < worse(&mesh, look) {
+                        (mesh, look) = (other, others);
+                    }
+                }
+
+                made.push((level, mesh, look));
+            }
+        } else {
+            for (n, level) in tries {
+                simplifier.run(n.saturating_sub(kept.len()));
+                made.push((level, with_kept(simplifier.triangles()), 0.0));
+            }
         }
 
         for r in &group {
@@ -267,14 +332,15 @@ pub fn generate(m: &RigidModel, requests: &[Request], settings: &Settings) -> Re
             // Never more triangles than the LOD before has.
             let finer =
                 chosen.get(&(r.level - 1)).map_or_else(|| have.get(r.level - 1).map_or(usize::MAX, |l| l.triangles), |c| c.1.triangles);
-            for (i, (_, mesh)) in made.iter().rev().filter(|x| x.0 == r.level).enumerate() {
+            for (i, (_, mesh, look)) in made.iter().rev().filter(|x| x.0 == r.level).enumerate() {
                 if i > 0 && mesh.t.len() > finer {
                     break;
                 }
 
-                let difference = reference.compare(mesh);
-                let within = difference.outline <= limit && difference.holes <= limit;
-                let m = Made { level: r.level, target: target(r, &full), triangles: mesh.t.len(), difference, within };
+                let difference = compare(mesh);
+                let within =
+                    difference.outline <= limit && difference.holes <= limit && (moves || *look <= settings.silhouette.look_limit(r.level));
+                let m = Made { level: r.level, target: target(r, &full), triangles: mesh.t.len(), difference, look: *look, within };
                 chosen.insert(r.level, (mesh.clone(), m));
                 if within {
                     break;
@@ -346,10 +412,10 @@ fn target(r: &Request, full: &Mesh) -> usize {
 }
 
 /// The LODs made from the same faces of LOD 0, together.
-fn groups(requests: &[Request], settings: &Settings) -> Vec<Vec<Request>> {
+fn groups(requests: &[Request], settings: &Settings, moves: bool) -> Vec<Vec<Request>> {
     let state = |r: &Request| {
         let dropped = settings.meshes.iter().filter(|m| matches!(m, MeshRule::DropFrom(from) if r.level >= *from)).count();
-        (settings.drops_inner_faces(r.level), dropped)
+        (settings.drops_inner_faces(r.level), settings.by_pictures(r.level, moves), dropped)
     };
     requests.chunk_by(|a, b| state(a) == state(b)).map(<[Request]>::to_vec).collect()
 }

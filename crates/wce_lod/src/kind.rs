@@ -139,11 +139,23 @@ impl Kind {
         }
     }
 
+    /// It stands on the ground, and nobody sees it from below.
+    pub(crate) fn stands(self) -> bool {
+        matches!(self, Kind::Building | Kind::ShipPart | Kind::Siege | Kind::Artillery | Kind::Other)
+    }
+
+    /// It also stays where it is: no wheels that turn or ramps that open.
+    pub(crate) fn stands_still(self) -> bool {
+        self.stands() && !matches!(self, Kind::Siege | Kind::Artillery)
+    }
+
+    /// Whether the far LODs are made by what they look like from a distance. Not what bends or is worn: a face hidden at rest shows in motion.
+    pub(crate) fn by_pictures(self) -> bool {
+        self.stands() || matches!(self, Kind::Shield | Kind::Weapon | Kind::Accessory)
+    }
+
     /// The first LOD whose inner faces (caps, linings, rooms) go.
     pub fn inner_faces_from(self) -> usize {
-        match self {
-            Kind::Building | Kind::ShipPart | Kind::Siege | Kind::Artillery | Kind::Other => 3,
-            _ => 2,
-        }
+        2
     }
 }
