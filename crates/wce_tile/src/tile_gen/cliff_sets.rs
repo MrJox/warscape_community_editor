@@ -53,7 +53,17 @@ pub struct CliffSet {
 pub struct FacePiece {
     pub key: String,
     pub top: f64,
+    #[serde(default)]
+    pub foot: f64,
     pub face: (f64, f64),
+}
+
+impl FacePiece {
+    /// How high its face is, from its foot to its top's edge.
+    #[must_use]
+    pub fn height(&self) -> f64 {
+        self.top - self.foot
+    }
 }
 
 impl CliffSets {
@@ -88,10 +98,10 @@ impl CliffSets {
 }
 
 impl CliffSet {
-    /// The highest of its pieces' tops.
+    /// The highest of its pieces' faces.
     #[must_use]
     pub fn highest(&self) -> f64 {
-        self.faces.iter().map(|f| f.top).fold(0.0, f64::max)
+        self.faces.iter().map(FacePiece::height).fold(0.0, f64::max)
     }
 }
 
@@ -121,7 +131,7 @@ pub fn parse_with(vanilla: &str, extras: &[crate::user_files::Extra]) -> Result<
         }
 
         for f in s.faces.iter().chain(&s.bases) {
-            if f.key.trim().is_empty() || f.top <= 0.0 || f.face.1 < f.face.0 {
+            if f.key.trim().is_empty() || f.height() <= 0.0 || f.face.1 < f.face.0 {
                 return Err(format!("{FILE_NAME}: set {}: piece {:?} (top {}, face {:?})", s.name, f.key, f.top, f.face));
             }
         }

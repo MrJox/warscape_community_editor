@@ -85,17 +85,18 @@ the same tile.
   both ways along the line of that place's height (straight on where the ground is flat) until it has its drawn `length` or meets the
   edge band (`keep`, 40 m past it), the tile's water, roads or buildings (`clearance`, 20 m) or another cliff (`apart`, 60 m); the
   walked line is smoothed and cut where it bends more than 75 degrees from its middle's heading. Its high side is the side the ground
-  climbs to. The ground is cut into a step there: a `drop` (the game's units, from and to) that dies away over `taper` (0.25) of the
+  climbs to. The ground is cut into a step there: a `drop` (the game's units, from and to) that dies away over `taper` (0.15) of the
   length at each end, each end ramp at least 1.1 m long per unit of drop. `low` (0.2) of the drop is cut below the line, fading back
-  over `front` metres (60), and the rest is raised behind it, flat for `hold` metres (8), then back to the ground over `back` (70). The
-  face is `face` metres wide (6), wider for a drop higher than the set's tallest piece (`spread`, 0.5), and at least as wide as its
-  rows of pieces need. The step reads the line's drop as a smooth mean of its points' drops, so a bending line leaves no wall in
-  the ground.
+  over `front` metres (60), and the rest is raised behind it, flat for `hold` metres (8), then back to the ground over `back` (70).
+  Where the pieces cover the face, its ground is stairs: a riser for each row of pieces, steep but less than their rock faces (so it
+  stays behind them; at least 2 m wide, as the height map holds a metre a pixel), and a ledge `ledge` metres deep (2) under the row's
+  flat top. Where the drop is too low for a piece (towards the ends) the face is a plain slope `face` metres wide (6), blending into
+  the stairs. The step reads the line's drop as a smooth mean of its points' drops, so a bending line leaves no wall in the ground.
   - The pieces have no collision; the step's slope is what stops units.
   - The pieces go along the line as Thrones of Britannia lays them: `spacing` metres apart (7.5 to 8.5), overlapping, their faces to
-    the low side, turned up to `turn` degrees (20) and tilted by `tilt` (2 to 6). At each place the stage takes the lowest piece whose
-    top reaches the step, its top level with the high ground. A face higher than the tallest piece is built of up to 4 rows of them,
-    each with its foot at the foot of its band of the drop and its top level with the band's top.
+    the low side, turned up to `turn` degrees (8) and tilted by `tilt` (2 to 6). Each riser gets a row of them: the lowest piece whose
+    face reaches the riser, its face a little in front of the riser's foot and its flat top a little over the ledge behind it. Up to 4
+    rows, each about 80 % of the tallest piece's face; the rows are offset along the line so their seams don't line up.
   - Low mounds from the set's `bases` stand at the foot now and then (`bases`, a chance a place, 0.4), as do rock piles (`piles`,
     0.5). Rocks are sunk into the ground on the top and at the foot (`rocks`, 0.8), and a pillar stands in front of a cliff now and
     then (`pillars`, 0.3).

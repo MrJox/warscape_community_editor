@@ -16,15 +16,15 @@
 #   `water_fade` (metres, 60); `droplets` (water erosion, droplets a cell; 0: none); `talus` (degrees no slope stays steeper than;
 #   90: none); `share` (1).
 # - `cliffs`: escarpments cut into the ground along its contours (`runs`: how many, from and to; `length`: metres, from and to), each a
-#   step of a `drop` (the game's units, from and to; at most about 3.4 times the cliff set's tallest piece) dying away over `taper` (0
-#   to 0.5, 0.25) of its length at each end: `low` (0 to 1, 0.2) of it cut below the line, fading back over `front` metres (60), the
-#   rest raised behind it, flat for `hold` (8) then back over `back` (70), the face `face` metres wide (6; wider, by `spread` 0.5, for
-#   a face higher than the set's tallest piece, which is built of up to 4 rows of pieces). Dressed with the first cliff set the game's
-#   files have a face piece of (`cliffs.toml`; `sets` names the ones a profile takes): pieces `spacing` metres apart (from and to, 7.5
-#   to 8.5), turned up to `turn` degrees (20) and tilted by `tilt` (degrees, from and to, 2 to 6); low mounds at the foot (`bases`, a
-#   chance a place, 0.4), rock piles at the foot (`piles`, 0.5), sunk rocks on the top and at the foot (`rocks`, 0.8), a pillar now and
-#   then (`pillars`, a chance a cliff, 0.3). Off the edge band by `keep` (metres, 40), the tile's water, roads and buildings by
-#   `clearance` (20), other cliffs by `apart` (60).
+#   step of a `drop` (the game's units, from and to; at most 4 rows of the cliff set's pieces) dying away over `taper` (0 to 0.5, 0.15)
+#   of its length at each end: `low` (0 to 1, 0.2) of it cut below the line, fading back over `front` metres (60), the rest raised
+#   behind it, flat for `hold` (8) then back over `back` (70). Where the pieces cover it the face is stairs, a riser for each row of
+#   pieces (hidden behind their rock) and a ledge `ledge` metres deep (2) under the row's flat top; elsewhere (a low drop, the ends) a
+#   plain slope `face` metres wide (6). Dressed with the first cliff set the game's files have a face piece of (`cliffs.toml`; `sets`
+#   names the ones a profile takes): pieces `spacing` metres apart (from and to, 7.5 to 8.5), turned up to `turn` degrees (8) and
+#   tilted by `tilt` (degrees, from and to, 2 to 6); low mounds at the foot (`bases`, a chance a place, 0.4), rock piles at the foot
+#   (`piles`, 0.5), sunk rocks on the top and at the foot (`rocks`, 0.8), a pillar now and then (`pillars`, a chance a cliff, 0.3). Off
+#   the edge band by `keep` (metres, 40), the tile's water, roads and buildings by `clearance` (20), other cliffs by `apart` (60).
 # - `forests`: woods where the ground would grow them, as biome areas (editable afterwards): a field of the slope (`slopes`: steady
 #   sides), the height against the ground around (`tops`: hilltops and crests; `hollows`: valley floors), a warped noise (`noise`,
 #   patches of `patch` metres, 140) and a fraying one, cut so the drawn `cover` (a share of the tile, from and to) is wooded, off the

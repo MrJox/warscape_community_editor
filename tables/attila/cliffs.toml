@@ -8,10 +8,11 @@
 #
 # A set:
 # - `name`, and `needs`: what a tile made with it needs to show in game (said in the stage's summary; empty: the vanilla game).
-# - `faces`: the cliff pieces, steep faces of rock, each `{ key, top, face }`: `top` is how high its top stands over its origin, `face`
-#   where its rock face runs across it, from its foot to its top's edge (local z, its face towards -z; the game's units, as the
-#   model's: the editor shows half of them as metres). The stage takes, at each place along a cliff, the lowest piece whose top
-#   reaches the step's height (or its band of it, in rows up a face higher than the tallest piece). A set is taken only when the
+# - `faces`: the cliff pieces, steep faces of rock, each `{ key, top, foot, face }`: `top` is how high its top's edge stands over its
+#   origin (where the flat top behind the face starts, not the highest of its rocks), `foot` how low its face reaches (0 when left
+#   out), `face` where its rock face runs across it, from its foot to its top's edge (local z, its face towards -z; the game's units,
+#   as the model's: the editor shows half of them as metres). The stage takes, at each place along a cliff, the lowest piece whose
+#   face reaches the step's height (or its band of it, in rows up a face higher than the tallest piece). A set is taken only when the
 #   game's files have one of its faces.
 # - `bases`: low rock mounds (pieces as `faces`, their slopes gentle) laid at a face's foot, now and then; never a face themselves (a
 #   step's ground is steeper than they are and would bury them).
@@ -27,14 +28,14 @@
 name = "vik"
 needs = "TDD's packs"
 faces = [
-    { key = "vik_cliff_med_01", top = 22.0, face = [-8, 4] },
-    { key = "vik_cliff_med_02", top = 22.5, face = [-9, 2] },
-    { key = "vik_cliff_med_curve_01", top = 22.5, face = [-6, 14] },
-    { key = "vik_cliff_med_curve_02", top = 23.0, face = [-4, 10] },
-    { key = "vik_cliff_large_01", top = 33.5, face = [8, 22] },
-    { key = "vik_cliff_large_02", top = 32.5, face = [6, 24] },
-    { key = "vik_cliff_large_curve_01", top = 36.0, face = [-10, 12] },
-    { key = "vik_cliff_large_curve_02", top = 36.0, face = [-10, 10] },
+    { key = "vik_cliff_med_01", top = 22.0, foot = -8, face = [-8, 4] },
+    { key = "vik_cliff_med_02", top = 22.5, foot = -7, face = [-9, 2] },
+    { key = "vik_cliff_med_curve_01", top = 22.5, foot = -7, face = [-6, 14] },
+    { key = "vik_cliff_med_curve_02", top = 23.0, foot = -7, face = [-4, 10] },
+    { key = "vik_cliff_large_01", top = 33.5, foot = -10, face = [8, 22] },
+    { key = "vik_cliff_large_02", top = 32.5, foot = -4, face = [6, 24] },
+    { key = "vik_cliff_large_curve_01", top = 36.0, foot = -6, face = [-10, 12] },
+    { key = "vik_cliff_large_curve_02", top = 36.0, foot = -4, face = [-10, 10] },
 ]
 bases = [
     { key = "vik_cliff_base_01", top = 9.0, face = [-2, 10] },
@@ -53,9 +54,9 @@ rocks = [
 name = "vanilla"
 needs = ""
 faces = [
-    { key = "attila_cliff_01", top = 8.2, face = [-7, -4] },
-    { key = "attila_cliff_02", top = 8.2, face = [-7, -4] },
-    { key = "attila_cliff_03", top = 8.0, face = [-8, -4] },
+    { key = "attila_cliff_01", top = 6.5, foot = -4, face = [-7, -5] },
+    { key = "attila_cliff_02", top = 6.5, foot = -4, face = [-7, -5] },
+    { key = "attila_cliff_03", top = 6.5, foot = -4, face = [-9, -5.5] },
 ]
 pillars = []
 piles = ["attila_rock_01", "attila_rock_03", "attila_rock_04", "attila_rock_07"]
@@ -68,9 +69,9 @@ rocks = [
 name = "vanilla_mud"
 needs = ""
 faces = [
-    { key = "attila_cliff_mud_01", top = 7.9, face = [-6, -4] },
-    { key = "attila_cliff_mud_02", top = 8.3, face = [-6, -4] },
-    { key = "attila_cliff_mud_03", top = 8.2, face = [-6, -4] },
+    { key = "attila_cliff_mud_01", top = 6.5, foot = -4, face = [-6, -4.5] },
+    { key = "attila_cliff_mud_02", top = 6.5, foot = -4, face = [-6, -4.5] },
+    { key = "attila_cliff_mud_03", top = 6.5, foot = -4, face = [-6, -4.5] },
 ]
 pillars = []
 piles = ["attila_rock_02", "attila_rock_05", "attila_rock_06"]
