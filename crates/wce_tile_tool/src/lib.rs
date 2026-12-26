@@ -6,6 +6,7 @@
 pub mod actions;
 mod area_brush;
 pub mod areas_chip;
+mod batch_generate;
 mod battle_ui;
 mod biomes_panel;
 mod brush_slots;

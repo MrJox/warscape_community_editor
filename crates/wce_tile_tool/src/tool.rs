@@ -870,6 +870,8 @@ pub struct TileTool {
     pub(crate) area_brush: crate::area_brush::AreaBrushUi,
     pub(crate) biomes: crate::biomes_panel::BiomesUi,
     pub(crate) generate: crate::generate_panel::GenerateUi,
+    /// Tile > Generate variations... and its run (`batch_generate.rs`).
+    pub(crate) batch: crate::batch_generate::BatchUi,
 
     /// The biome presets (`create_panel::biome_presets`), read on first use.
     pub(crate) biome_presets: Option<Arc<Vec<wce_tile::biomes::Biome>>>,
@@ -1326,6 +1328,7 @@ impl Default for TileTool {
             area_brush: Default::default(),
             biomes: Default::default(),
             generate: Default::default(),
+            batch: Default::default(),
             snap_outlines: Default::default(),
             neighbour_ends_for: None,
             bridge_overlay: true,
@@ -6286,6 +6289,7 @@ impl Tool for TileTool {
         self.update_open_progress(e);
         self.follow_tile(e);
         self.update_launch(e);
+        self.update_batch(e);
         self.update_generate(e);
         self.scene_unit = crate::units::unit(e);
 
@@ -6597,6 +6601,7 @@ impl Tool for TileTool {
         self.draw_launch_progress(e);
         self.draw_quick_add(e);
         self.draw_open_progress(e);
+        self.draw_batch(e);
     }
 
     fn fixes(&self) -> Vec<std::sync::Arc<dyn wce_editor::fixes::Fix>> {
@@ -6636,6 +6641,17 @@ impl Tool for TileTool {
             gui::set_tooltip(
                 "A new look for the open tile by a seed (its ground, cliffs, woods and textures, from a profile), with its main settings, \
                  and Save as variation. Shown in the Inspector.",
+            );
+        }
+
+        if gui::menu_item(&format!("{}  Generate variations...", icons::LAYERS), None, false, !self.batch_running()) {
+            self.open_batch(e);
+        }
+
+        if gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip(
+                "New variations of every tile of chosen tile sets, each by a random seed with its tile set's profile, saved as the \
+                 tiles' next variations, with a review sheet per tile in the projects' tile_gen_review folder.",
             );
         }
 

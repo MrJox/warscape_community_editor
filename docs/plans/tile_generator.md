@@ -8,7 +8,8 @@ good"; the biomes' rock rate left for a later biomes review, "Open questions"). 
 ("looks good now"). Phase 5 (playability) dropped for now (user, 2026-12-26). Phase 6 (the Generate tile panel and Save as variation)
 done and reviewed by the user ("looks good", after the crash fix; "Phase 6 notes"). Phase 7 (roads on road sets) done and approved (the
 user moved on to the next step). Phase 8 (rivers on river sets) done; the user's first review (a rock face with no cliff pieces, the
-dark band by the Y tile's river) fixed ("Phase 8 notes"). Next step: the user's review of the fixes, then Phase 9 (batch). Scratch:
+dark band by the Y tile's river) fixed ("Phase 8 notes"), committed (cfc4773e). Phase 9 (batch) done ("Phase 9 notes"); next step: the
+user's review of the dialog (scripted shots don't show modals) and of a batch's sheets, then Phase 10. Scratch:
 `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
 the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's
 settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`:
@@ -502,6 +503,29 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 - Open: restored elements go at the end of their layer, not their old place (the bytes of tile.ted differ in order after Remove, the
   elements are the same). A start tile with no road gets a ford too. The rugged tiles' slopes now hold their talus (36 to 40
   degrees) outside the cliffs, a change to the look reviewed in Phase 4: to check with the user.
+
+## Phase 9 notes (2026-12-26)
+
+- With the user (grill): a **Generate variations...** dialog in the Tile tool (pick tile sets, a count; progress and cancel) and a
+  `tile_gen batch` command doing the same in `--script` runs. A batch covers whole tile sets, all their sizes; each entry a profile
+  covers gets N variations by its set's profile; 1x1 tiles and tiles no profile covers are skipped and listed. Seeds are random (from
+  the clock), kept in each variation's record. A batch run again adds variations (the next free names); earlier ones stay. The review:
+  in the projects folder, `tile_gen_review/<date-time>/`, one PNG sheet per tile (a top view and a low oblique view per variation,
+  labelled with its variation, profile and seed) and a text report (made, skipped and why); `tile_gen reject <tile> <variation>...` and
+  buttons in the dialog's results delete the variations not wanted (only generated ones, never vanilla or hand-made).
+- Built: `wce_tile::tile_gen::batch` (the plan, the sheet, `reject`), `wce_tile_tool/src/batch_generate.rs` (the dialog, the run as a
+  state machine in the tool's update, a step a frame: open, generate off the thread, save, wait for the models, trees and grass, shoot;
+  the next variation opens the tile again), the 5x7 label font moved from `wce_ui_model` to `wce_formats::pixel_font`.
+- Rejected variations are moved to `<projects>/backup/tile_gen_reject/`, not deleted (the entry as it was goes with them).
+- A kit entry lists variations the kit may not have (the Gaul sets' tiles have no folders in the vanilla kit; `plains_3x1`'s
+  `3x1_aa` has a height map that is not a PNG): each tile starts from its first variation with files, a tile with none is skipped, and
+  a tile that does not open is a failure in the report; the batch goes on.
+- The shots: the game's view (`render_offscreen`), the top view's eye just above the tile's highest ground (the game's fog grows with
+  the distance from the eye: from 6000 units up the tile was white), the low view at 0.7 of the tile's longer side, pitch 0.35. The
+  editor's view (tried) draws the overlays (areas, the tile's border).
+- Harness: `~/wce_re/scratch/tilegen/batch_run` (empty projects, the user_run settings), `b1.txt` (2 per tile of
+  `gaul_light_forest_rugged`, 71 s), `b3.txt` (reject: `aa` refused, `aj ai` taken back), `b4.txt` (`plains`: 1x1 skipped, `3x1`
+  failed, three made); the sheets in `projects/assembly_kit/tile_gen_review/`.
 
 ## Open questions
 
