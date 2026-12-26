@@ -5181,3 +5181,57 @@ fn a_generated_tile_lays_its_relief_as_its_own_layer_and_keeps_its_record() {
     d.save(&here).unwrap();
     assert!(!file.exists(), "taken away with the record");
 }
+
+/// A height patch owns a height layer made from it: drawn, it raises the ground inside its outline; a setting changed remakes it;
+/// deleted, its layer goes; undone, it comes back; Save for Assembly Kit keeps its heights and drops the element.
+#[test]
+fn a_height_patch_raises_the_ground_inside_it_and_its_layer_follows_it() {
+    let (_dir, mut d) = open();
+    let (ex, ez) = (d.project().extent_x() as f32, d.project().extent_z() as f32);
+    let (cx, cz, r) = (ex * 0.5, ez * 0.5, ex.min(ez) * 0.3);
+    let at = |d: &TileDocument, x: f32, z: f32| d.tile().terrain_height(x, z);
+    let (mid0, out0) = (at(&d, cx, cz), at(&d, cx + r * 1.5, cz));
+    let pts = (0..12)
+        .map(|k| {
+            let a = std::f32::consts::TAU * k as f32 / 12.0;
+            Float3::new(cx + r * a.cos(), 0.0, cz + r * a.sin())
+        })
+        .collect::<Vec<_>>();
+    let graph = d.tile().tscene().scene_graph().unwrap();
+    let attrs = BTreeMap::from([("patch_height".to_owned(), "12".to_owned()), ("patch_roughness".to_owned(), "0".to_owned())]);
+    let p = d.create_with(wce_tile::new_instances::HEIGHT_PATCH, graph, &Create::Line(pts.clone()), "", &attrs).unwrap();
+    d.refresh_terrain();
+    let mid = at(&d, cx, cz);
+    assert!((mid - mid0 - 12.0).abs() < 0.3, "{mid0} -> {mid}");
+    assert!((at(&d, cx + r * 1.5, cz) - out0).abs() < 1e-3, "outside as it was");
+    let owners = |d: &TileDocument| {
+        d.project()
+            .layers
+            .as_ref()
+            .and_then(|l| l.height.as_ref())
+            .map(|s| s.layers.iter().filter(|l| l.owner.starts_with("height_patch#")).map(|l| l.owner.clone()).collect::<Vec<_>>())
+            .unwrap_or_default()
+    };
+    assert_eq!(owners(&d).len(), 1);
+    assert!(owners(&d)[0].starts_with("height_patch#1#"), "{:?}", owners(&d));
+
+    // A basin instead: down.
+    assert!(d.set_attribute(p, "patch_shape", "basin"));
+    d.refresh_terrain();
+    assert!((at(&d, cx, cz) - mid0 + 12.0).abs() < 0.3);
+
+    // Kept by Save for Assembly Kit as the heights it makes.
+    let (ted, report) = wce_tile::project_files::to_ted(d.tile().tscene().save()).unwrap();
+    assert!(!String::from_utf8_lossy(&ted).contains("WceHeightPatch"));
+    assert!(report.polyfilled.iter().any(|l| l.contains("height patch")), "{report:?}");
+
+    // Deleted: its layer goes; undone: back.
+    assert!(d.remove_items(&[p]));
+    d.refresh_terrain();
+    assert!(owners(&d).is_empty());
+    assert!((at(&d, cx, cz) - mid0).abs() < 1e-3, "the ground as it was");
+    d.history_mut().undo();
+    d.refresh_terrain();
+    assert_eq!(owners(&d).len(), 1);
+    assert!((at(&d, cx, cz) - mid0 + 12.0).abs() < 0.3);
+}

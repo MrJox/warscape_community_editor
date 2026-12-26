@@ -22,8 +22,8 @@ published into the render scene, plus everything the document answers (index, ch
 - `tile_document/context/` — the open tile inside its battle map: neighbour templates, streamed chunks, the on-disk cache.
 - `tile_document/kit.rs` — where a tile is saved and how it reaches the Assembly Kit (`project_files`); `stage.rs` — prefab stage.
 - Features in the document: `walls.rs`, `kit_walls.rs`, `columns.rs`, `collapse.rs`, `roads.rs`, `river_*.rs`, `lakes.rs`,
-  `shores.rs`, `coast.rs`, `biomes.rs`, `texture_rules.rs`, `tile_gen.rs` (the tile generator's layers and record), `vegetation.rs`,
-  `grass.rs`, `siege.rs`, `sight.rs`, `tech.rs`, `cover.rs`.
+  `shores.rs`, `coast.rs`, `biomes.rs`, `texture_rules.rs`, `tile_gen.rs` (the tile generator's layers and record),
+  `height_patches.rs`, `vegetation.rs`, `grass.rs`, `siege.rs`, `sight.rs`, `tech.rs`, `cover.rs`.
 - `terrain_material.rs` — the ground for the game's terrain shaders; `terrain_bake.rs` — baked ground colour and debug views.
 - `radar.rs` — battle minimap generator; `climate_db.rs` — climates from the tile database; `building_effects.rs` — wall torches fix.
 

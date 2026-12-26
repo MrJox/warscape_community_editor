@@ -113,6 +113,15 @@ impl TileDocument {
                 new_polygon(kind, points, false).position(c).attr("road_id", t.next_road_id().to_string())
             }
 
+            (wce_tile::new_instances::HEIGHT_PATCH, Create::Line(pts)) => {
+                if pts.len() < 3 {
+                    return Err("draw at least 3 points".to_owned());
+                }
+
+                let (c, points) = line(pts)?;
+                new_polygon(kind, points, true).position(c).attr(wce_tile::new_instances::HEIGHT_PATCH_ID, t.next_patch_id().to_string())
+            }
+
             (super::super::BUILDING_SPLINE, Create::Line(pts)) => {
                 let (c, points) = line(pts)?;
                 new_polygon(kind, points, false).position(c)

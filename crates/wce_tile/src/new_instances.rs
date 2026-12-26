@@ -36,6 +36,16 @@ pub fn wall_procedural(value: Option<&str>) -> bool {
 /// The element of a procedural road (docs/plans/procedural_roads.md): as [`WALL_SPLINE`], TEd never sees it.
 pub const ROAD_SPLINE: &str = "WceRoadSpline";
 
+/// A height patch (docs/plans/tile_generator.md, P1; `height_patch`): a hill, plateau, ridge, escarpment or basin over a closed outline,
+/// owning a height layer. As [`WALL_SPLINE`], TEd never sees it: its heights reach the kit through the height map.
+pub const HEIGHT_PATCH: &str = "WceHeightPatch";
+
+/// A height patch's id: its height layer is its own by it. Given when it is made.
+pub const HEIGHT_PATCH_ID: &str = "patch_id";
+
+/// The tile generator's stage that made an element (docs/plans/tile_generator.md): a reroll of the stage takes it away.
+pub const GEN_STAGE: &str = "wce_gen_stage";
+
 /// A guide of a road piece (`road_pieces`): where a piece's road, edges, verges and joins are. In the pieces' prefabs only, never in TEd's.
 pub const ROAD_GUIDE: &str = "WceRoadGuide";
 
@@ -187,6 +197,33 @@ pub const EDITOR_TEMPLATES: &[InstanceTemplate] = &[
             ("road_fence_damage", "0"),
             ("road_detail_density", "0.5"),
             ("road_irregularity", "0.3"),
+        ],
+        wrappers: &["points"],
+        point_attrs: &[("position", "0,0,0")],
+    },
+    InstanceTemplate {
+        kind: HEIGHT_PATCH,
+        attrs: &[
+            ("flags", " OIF_VISIBLE|OIF_ACTIVE|OIF_DRAGGABLE"),
+            ("recenter_polygon", "0"),
+            ("lf_offset", "0"),
+            ("line_colour", "argb(1.0,0.75,0.55,0.25)"),
+            ("polygon_closed", "1"),
+            ("position", "vector(0,0,0)"),
+            ("selected_line_colour", "argb(1.0,0.0,0.0,1.0)"),
+            ("name", "Height patch"),
+            ("polygon_shape", "PS_POLYGON"),
+            ("area", "0"),
+            ("surface_mode", "MSM_LANDSCAPE"),
+            ("orientation", "euler(0,0,0)"),
+            (HEIGHT_PATCH_ID, "0"),
+            ("patch_shape", "dome"),
+            ("patch_height", "10"),
+            ("patch_rim", "smooth"),
+            ("patch_rim_width", "30"),
+            ("patch_facing", "0"),
+            ("patch_roughness", "0.3"),
+            ("patch_seed", "1"),
         ],
         wrappers: &["points"],
         point_attrs: &[("position", "0,0,0")],

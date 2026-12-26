@@ -43,9 +43,10 @@ nearest layer above it with an export type says (`LayerExportType_Normal`: the t
 The editor's own elements, kept in `tile.wce` only ([formats/tile_wce.md](formats/tile_wce.md); made in the Create panel, described in
 [tools/tile/README.md](tools/tile/README.md)): `WceRoadSpline` (procedural roads), `WceWallSpline` (procedural walls),
 `WceBuildingSpline` (buildings along a line), `WceRefHuman`, `WceRefUnit`, `WceRefShip` (references to measure the scale against),
-`WceMeasureLine` and `WceAngleFinder` (TEd's tape measure and angle finder, whose own elements never reach a file). The references and
-the measuring tools are dropped from what TEd and the game read; the roads, walls and building lines are written as the pieces they generate
-(`TileDocument::save_for_kit`, the game export likewise).
+`WceMeasureLine` and `WceAngleFinder` (TEd's tape measure and angle finder, whose own elements never reach a file), `WceHeightPatch`
+(a hill, plateau, ridge, escarpment or basin over a closed outline, [tools/tile/tile_generator.md](tools/tile/tile_generator.md)). The
+references and the measuring tools are dropped from what TEd and the game read; the roads, walls and building lines are written as the
+pieces they generate (`TileDocument::save_for_kit`, the game export likewise), a height patch as the heights it makes.
 
 Not instances (no position of their own): `SCENE_GRAPH` (the root layer; `exportable` on 430 of them), `point` / `points` (a polygon's or a
 spline's points), `children`, `camera`, and the modules (`Vegetation`, `Grass`, `Particle_Effects_VFX`).

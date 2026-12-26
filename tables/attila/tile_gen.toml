@@ -1,18 +1,25 @@
-# The tile generator's profiles (docs/plans/tile_generator.md): which tile sets each is for, how high the generated variations' relief
-# goes, and the stages in the order they run. A tile takes the first profile one of whose `tile_sets` patterns matches its tile set's
-# name (`*`: any run of letters), so the narrower patterns come first.
+# The tile generator's profiles (docs/plans/tile_generator.md, docs/tools/tile/tile_generator.md): which tile sets each is for, how
+# high the generated variations' relief goes, and the stages in the order they run. A tile takes the first profile one of whose
+# `tile_sets` patterns matches its tile set's name (`*`: any run of letters), so the narrower patterns come first.
 #
-# Files named `tile_gen_<anything>.toml` beside this one (with a `mod_key`, as the other tables' files over the vanilla one) go over it:
-# a profile of the same name replaces this one's, others are added after these.
+# Files named `tile_gen_<anything>.toml` beside this one (with a `mod_key`, as the other tables' files over the vanilla one) go over
+# it: a profile of the same name replaces this one's, others are added after these.
 #
-# `relief`: how far a generated variation's heights span, from and to, in the game's units (an entry's `scale`; the editor shows half of
-# them as metres). The vanilla plains span about 10, `middle_men_port_a` about 134; these stay under 100.
+# `relief`: how far a generated variation's heights span, from and to, in the game's units (an entry's `scale`; the editor shows half
+# of them as metres). The vanilla plains span about 10, `middle_men_port_a` about 134; these stay under 100.
 #
 # Stages (more come with the later phases):
-# - `relief`: rolling ground by the seed, flat at the tile's edges, its span drawn from the profile's `relief` range.
+# - `relief`: rolling ground by the seed, flat at the tile's edges and by its water, its span drawn from the profile's `relief`.
 #   `scale`: the largest hills' size (metres, from and to); `warp`: how much they bend and run together (0: none, about 0.5 a lot);
-#   `sharpness`: over 1 flattens the low ground and keeps the hills, under 1 rounds everything (from and to); `edge_fade`: how far in
-#   from the edges it fades to 0 (metres; the export holds the land edges at 0 to meet the neighbours).
+#   `sharpness`: over 1 flattens the low ground and keeps the hills, under 1 rounds everything (from and to); `edge_fade`: how far
+#   in from the edges it fades to 0 (metres; the land edges meet the neighbours at 0); `water_fade`: the same from the tile's water
+#   (metres, 60); `share`: the share of the drawn `relief` it spans (the features add the rest).
+# - `features`: height patches (WceHeightPatch elements, editable afterwards) placed off the edges, apart, and clear of the tile's
+#   water, roads and buildings. `count` (from and to); `radius` (metres on an 8x8 tile, smaller tiles in proportion; a ridge is
+#   longer and narrower); `height` (game units); `rim_width` (metres: narrower, steeper); `roughness` (0 to 1); `gap` (metres
+#   between their reaches, below 0 they may meet); `clearance` (metres from the tile's water, roads and buildings, 25); `shapes`
+#   (weights: dome, ridge, plateau, escarpment, basin); `rims` (weights for plateaus', escarpments' and basins' sides: smooth,
+#   steep, terraced; domes and ridges are smooth).
 
 [[profile]]
 name = "rugged"
@@ -26,6 +33,17 @@ scale = [160, 260]
 warp = [0.35, 0.6]
 sharpness = [0.8, 1.1]
 edge_fade = 64
+share = 0.5
+
+[[profile.stage]]
+kind = "features"
+count = [3, 5]
+radius = [70, 150]
+height = [20, 45]
+rim_width = [12, 30]
+roughness = [0.3, 0.6]
+shapes = { dome = 2, ridge = 3, plateau = 2, escarpment = 2 }
+rims = { steep = 3, terraced = 2, smooth = 1 }
 
 [[profile]]
 name = "rolling"
@@ -39,6 +57,16 @@ scale = [220, 360]
 warp = [0.25, 0.45]
 sharpness = [1.0, 1.3]
 edge_fade = 64
+share = 0.6
+
+[[profile.stage]]
+kind = "features"
+count = [2, 4]
+radius = [70, 150]
+height = [12, 30]
+rim_width = [20, 40]
+shapes = { dome = 4, ridge = 3, plateau = 1, escarpment = 1 }
+rims = { smooth = 2, steep = 1, terraced = 1 }
 
 [[profile]]
 name = "plains"
@@ -52,6 +80,16 @@ scale = [260, 420]
 warp = [0.15, 0.35]
 sharpness = [1.3, 1.8]
 edge_fade = 64
+share = 0.6
+
+[[profile.stage]]
+kind = "features"
+count = [1, 2]
+radius = [60, 130]
+height = [6, 14]
+rim_width = [25, 45]
+shapes = { dome = 4, ridge = 2, plateau = 1 }
+rims = { smooth = 3, terraced = 1 }
 
 [[profile]]
 name = "forest"
@@ -65,3 +103,13 @@ scale = [220, 360]
 warp = [0.2, 0.4]
 sharpness = [1.1, 1.4]
 edge_fade = 64
+share = 0.6
+
+[[profile.stage]]
+kind = "features"
+count = [1, 3]
+radius = [60, 130]
+height = [8, 20]
+rim_width = [20, 40]
+shapes = { dome = 3, ridge = 2, plateau = 1 }
+rims = { smooth = 2, steep = 1 }

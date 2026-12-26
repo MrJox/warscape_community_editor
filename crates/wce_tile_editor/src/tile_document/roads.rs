@@ -888,7 +888,8 @@ impl Tile {
 
     /// The roads as an export reads them: their terrain and their instances made, waiting for what is being made off the editor's thread.
     pub fn finish_road_jobs(&mut self) {
-        // The rivers' layers lie under the roads'.
+        // The height patches' and the rivers' layers lie under the roads'.
+        self.refresh_height_patches();
         self.finish_river_jobs();
         self.refresh_roads_with(true);
         if self.road_items_stale && self.road_prefabs.is_some() {

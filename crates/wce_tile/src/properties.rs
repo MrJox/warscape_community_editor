@@ -118,6 +118,13 @@ impl Prop {
             "bspline_yaw_jitter" => "Turn jitter",
             "bspline_side_jitter" => "Side jitter",
             "destruction_preview" => "Destruction (preview)",
+            "patch_shape" => "Shape",
+            "patch_height" => "Height (m)",
+            "patch_rim" => "Sides",
+            "patch_rim_width" => "Side width (m)",
+            "patch_facing" => "Face direction (deg)",
+            "patch_roughness" => "Roughness",
+            "patch_seed" => "Seed",
             crate::new_instances::SIGHT_EYE => "Eye height (m)",
             crate::new_instances::SIGHT_TARGET => "Men's height (m)",
             crate::new_instances::SIGHT_RANGE => "Range (m)",
@@ -398,6 +405,21 @@ const ROAD: &[Prop] = &[
     p("destruction_preview", Kind::Int(0, 3)),
 ];
 
+/// Not TEd's: a height patch (`height_patch`, docs/plans/tile_generator.md P1).
+const HEIGHT_PATCH: &[Prop] = &[
+    p("flags", Kind::Flags),
+    p("position", Kind::Position),
+    p("line_colour", Kind::Colour),
+    p("selected_line_colour", Kind::Colour),
+    p("patch_shape", Kind::Enum(en::HEIGHT_PATCH_SHAPE)),
+    p("patch_height", Kind::Slider(0.0, 80.0)),
+    p("patch_rim", Kind::Enum(en::HEIGHT_PATCH_RIM)),
+    p("patch_rim_width", Kind::Slider(1.0, 150.0)),
+    p("patch_facing", Kind::Slider(0.0, 360.0)),
+    p("patch_roughness", Kind::Slider(0.0, 1.0)),
+    p("patch_seed", Kind::Int(0, 9999)),
+];
+
 /// Not TEd's: a building spline (`building_spline`): buildings laid along a line. The list of buildings is edited below the grid.
 const BUILDING_SPLINE: &[Prop] = &[
     p("flags", Kind::Flags),
@@ -419,6 +441,27 @@ const BUILDING_SPLINE: &[Prop] = &[
     p("bspline_yaw_jitter", Kind::Slider(0.0, 45.0)),
     p("bspline_side_jitter", Kind::Slider(0.0, 5.0)),
 ];
+
+/// The tooltip of a height patch's (`WceHeightPatch`) Inspector row. `None` for a row without one.
+#[must_use]
+pub fn height_patch_tip(attr: &str) -> Option<&'static str> {
+    Some(match attr {
+        "patch_shape" => {
+            "Dome: a round hill; ridge: a hill along the outline's long middle; plateau: sides rising to a flat top; escarpment: a \
+             plateau steep on the side it faces and gentle behind; basin: a hollow"
+        }
+        "patch_height" => "How high it rises over the ground under it (a basin: how deep it goes), metres",
+        "patch_rim" => "How its sides fall: smooth, steep (straight, the height over the side width) or in three terraces",
+        "patch_rim_width" => {
+            "How wide its sides are (a plateau, an escarpment's face, a basin), metres: narrower is steeper; over 30 degrees units \
+             cannot climb"
+        }
+        "patch_facing" => "An escarpment: the way its steep face looks (0 east along x, 90 along z)",
+        "patch_roughness" => "How much its foot wanders inside the outline and its top is ruffled (0 to 1)",
+        "patch_seed" => "The roughness's pattern",
+        _ => return None,
+    })
+}
 
 /// The tooltip of a building spline's (`WceBuildingSpline`) Inspector row. `None` for a row without one.
 #[must_use]
@@ -509,6 +552,7 @@ pub fn schema(tag: &str) -> Option<&'static [Prop]> {
         "AI_HINT_POLYGON_INSTANCE" => AI_HINT,
         "WceWallSpline" => WALL,
         "WceRoadSpline" => ROAD,
+        "WceHeightPatch" => HEIGHT_PATCH,
         "WceBuildingSpline" => BUILDING_SPLINE,
         "WceRefHuman" | "WceRefUnit" | "WceRefShip" => REFERENCE,
         "WceMeasureLine" | "WceAngleFinder" => MEASURE,

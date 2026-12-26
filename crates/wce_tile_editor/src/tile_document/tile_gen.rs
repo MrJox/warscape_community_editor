@@ -4,6 +4,7 @@
 //! the record (the stages not rerolled come out the same). One undo entry each.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 
 use wce_editor_core::command::Command;
 use wce_editor_core::document::Document;
@@ -11,8 +12,10 @@ use wce_tile::terrain_layers::{Stack, TerrainLayers};
 use wce_tile::tile_gen::record::Record;
 use wce_tile::tile_gen::{self, Grid, OWNER};
 
+use wce_foundation::math::Float3;
+
 use super::layers::LayerType;
-use super::{TERRAIN, Tile, TileDocument};
+use super::{Create, TERRAIN, Tile, TileDocument};
 
 impl TileDocument {
     /// The open tile's generator record, None when it was not generated.
@@ -71,12 +74,17 @@ impl TileDocument {
     /// Takes the generator's layers and record off the tile (the tile as it was before it was generated, the user's edits since kept).
     /// One undo entry; false when the tile was not generated.
     pub fn remove_tile_gen(&mut self) -> bool {
-        if self.tile_gen_record().is_none() && !self.has_tile_gen_layers() {
+        if self.tile_gen_record().is_none() && !self.has_tile_gen_layers() && generated_elements(self.tile()).is_empty() {
             return false;
         }
 
         self.end_stroke();
         let before = self.history().position();
+        let generated = generated_elements(self.tile());
+        if !generated.is_empty() {
+            self.remove_items(&generated);
+        }
+
         self.change_stack("Remove generated tile", LayerType::Height, |p| {
             if let Some(s) = p.layers.as_mut().and_then(|l| l.height.as_mut()) {
                 s.layers.retain(|l| !l.owner.starts_with(OWNER));
@@ -89,6 +97,18 @@ impl TileDocument {
         }
 
         true
+    }
+
+    /// The scene layer the generator's elements go in ([`GENERATED_LAYER`]): the first of that name, else a new one under the root
+    /// (its own undo entry, joined into the generator's).
+    fn generated_layer(&mut self) -> Result<usize, String> {
+        let sc = self.tile().tscene();
+        if let Some(l) = sc.find_all("LayerInstance").into_iter().find(|&l| sc.name(l) == GENERATED_LAYER) {
+            return Ok(l);
+        }
+
+        let graph = sc.scene_graph();
+        self.add_layer(graph, GENERATED_LAYER)
     }
 
     fn has_tile_gen_layers(&self) -> bool {
@@ -108,7 +128,7 @@ impl TileDocument {
         self.end_stroke();
         let t = self.tile_mut();
         t.sync_terrain_layers();
-        let p = &mut t.project;
+        let p = &t.project;
         let (w, h) = p.height.as_ref().map(|f| (f.width(), f.height())).ok_or("the tile has no height map")?;
         let grid = Grid {
             w,
@@ -119,23 +139,51 @@ impl TileDocument {
             unit_scale: p.unit_scale,
         };
 
-        // The tile's heights as they would be without the generator.
+        // The tile's heights as they would be without the generator: its layers and those of the patches it made left out.
+        let generated = generated_elements(t);
+        let patch_ids = generated
+            .iter()
+            .filter_map(|&e| t.tscene().doc().get(e, wce_tile::new_instances::HEIGHT_PATCH_ID))
+            .map(|id| format!("{}{id}#", wce_tile::height_patch::OWNER))
+            .collect::<Vec<_>>();
+        let ours = |owner: &str| owner.starts_with(OWNER) || patch_ids.iter().any(|o| owner.starts_with(o.as_str()));
+        let p = &t.project;
         let base = match p.layers.as_ref().and_then(|l| l.height.as_ref()) {
-            Some(s) => s.composite(&|l| !l.owner.starts_with(OWNER)),
+            Some(s) => s.composite(&|l| !ours(&l.owner)),
             None => {
                 let f = p.height.as_ref().expect("checked above");
                 (0..h).flat_map(|y| (0..w).map(move |x| f.metres(x, y) as f32)).collect()
             }
         };
-        let outputs = tile_gen::run(profile, &grid, &base, &record)?;
+        let claims = tile_claims(t, &grid);
+        let held = {
+            use tile_gen::claims::Claim;
+            format!(
+                "the tile's water {:.1} %, roads {:.1} %, buildings {:.1} %",
+                100.0 * claims.share(Claim::Water),
+                100.0 * claims.share(Claim::Road),
+                100.0 * claims.share(Claim::Building)
+            )
+        };
+        let outputs = tile_gen::run(profile, &grid, &base, claims, &record)?;
 
         // The height stack first, so that the undo entry's state before has it.
+        let p = &mut self.tile_mut().project;
         let layers = p.layers.get_or_insert_with(TerrainLayers::default);
         let f = p.height.as_mut().expect("checked above");
         layers.height.get_or_insert_with(|| Stack::new(f));
         let ids = outputs.iter().map(|_| layers.new_id()).collect::<Vec<_>>();
 
         let before = self.history().position();
+
+        // The elements the generator made before go (their layers with them, at once: the base was read without them).
+        if !generated.is_empty() {
+            self.remove_items(&generated);
+            let t = self.tile_mut();
+            t.patches_stale = true;
+            t.refresh_height_patches();
+        }
+
         self.change_stack(name, LayerType::Height, |p| {
             let Some(s) = p.layers.as_mut().and_then(|l| l.height.as_mut()) else { return };
             s.layers.retain(|l| !l.owner.starts_with(OWNER));
@@ -152,16 +200,85 @@ impl TileDocument {
                 }
             }
         });
+        // The stages' elements, in the scene's Generated layer, each marked with its stage.
+        let mut made_elements = 0;
+        if outputs.iter().any(|o| !o.output.patches.is_empty()) {
+            let layer = self.generated_layer()?;
+            for o in &outputs {
+                for (k, patch) in o.output.patches.iter().enumerate() {
+                    let t = self.tile();
+                    let points = patch
+                        .outline
+                        .iter()
+                        .map(|q| Float3::new(q[0] as f32, t.terrain_height(q[0] as f32, q[1] as f32), q[1] as f32))
+                        .collect::<Vec<_>>();
+                    let mut attrs = patch.settings.attributes().into_iter().map(|(a, v)| (a.to_owned(), v)).collect::<BTreeMap<_, _>>();
+                    attrs.insert(wce_tile::new_instances::GEN_STAGE.to_owned(), o.id.clone());
+                    attrs.insert("name".to_owned(), format!("{} {}", patch.settings.shape.name(), k + 1));
+                    self.create_with(wce_tile::new_instances::HEIGHT_PATCH, layer, &Create::Line(points), "", &attrs)?;
+                    made_elements += 1;
+                }
+            }
+        }
+
         self.set_tile_gen_record(Some(record.clone()));
         let n = self.history().position() - before;
         if n > 1 {
             self.join_last(n, name);
         }
 
-        let mut made = vec![format!("profile {}, seed {}", record.profile, record.seed)];
+        if made_elements > 0 {
+            self.tile_mut().patches_stale = true;
+        }
+
+        let mut made = vec![format!("profile {}, seed {}", record.profile, record.seed), held];
         made.extend(outputs.iter().map(|o| o.output.summary.clone()).filter(|s| !s.is_empty()));
         Ok(made.join("; "))
     }
+}
+
+/// The scene layer the generator's elements go in.
+pub const GENERATED_LAYER: &str = "Generated";
+
+/// How far past a road's middle its claim reaches, without a width of its own (metres: a kit road spline's).
+const ROAD_HALF_M: f64 = 5.0;
+
+/// What the tile has already, claimed for the generator: its edge band, its water (where a river's, a lake's or the sea's surface is over
+/// the ground), its roads (procedural and the kit's road splines) and its buildings. The generator's own elements are left out.
+fn tile_claims(t: &Tile, grid: &Grid) -> tile_gen::claims::Claims {
+    use tile_gen::claims::{Claim, Claims};
+    let mut claims = Claims::new(grid.extent, tile_gen::EDGE_BAND_M);
+    let water = t.water_map();
+    claims.mark_where(Claim::Water, |p| {
+        water.level(p[0], p[1]).is_some_and(|l| l > f64::from(t.terrain_height(p[0] as f32, p[1] as f32)) + 0.05)
+    });
+
+    let doc = t.tscene().doc();
+    let mut roads = vec![];
+    for kind in [wce_tile::new_instances::ROAD_SPLINE, "SEGMENTED_SPLINE_INSTANCE"] {
+        for e in t.tscene().find_all(kind).into_iter().filter(|&e| doc.get(e, wce_tile::new_instances::GEN_STAGE).is_none()) {
+            let line = t.polygon_world_points(e).iter().map(|q| [f64::from(q.x), f64::from(q.z)]).collect::<Vec<_>>();
+            let half = doc.get(e, "road_width").and_then(|v| v.trim().parse::<f64>().ok()).map_or(ROAD_HALF_M, |w| w * 0.5 + 2.0);
+            roads.push((line, half));
+        }
+    }
+
+    if !roads.is_empty() {
+        claims.mark_where(Claim::Road, |p| roads.iter().any(|(l, half)| wce_tile::river_tile_gen::distance_to_line(p, l) < *half));
+    }
+
+    let buildings = t.real_buildings(true);
+    if !buildings.is_empty() {
+        claims.mark_where(Claim::Building, |p| buildings.iter().any(|b| (p[0] - b[0]).hypot(p[1] - b[1]) < b[2]));
+    }
+
+    claims
+}
+
+/// The elements the generator made (marked with their stage), outermost first.
+fn generated_elements(t: &Tile) -> Vec<usize> {
+    let doc = t.tscene().doc();
+    (0..doc.elements().len()).filter(|&e| doc.get(e, wce_tile::new_instances::GEN_STAGE).is_some()).collect()
 }
 
 /// A change of the tile's generator record.

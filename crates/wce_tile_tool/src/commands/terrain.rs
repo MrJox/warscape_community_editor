@@ -1228,6 +1228,78 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "height_patch",
+        "height_patch <shape> <height m> <x m> <z m> <x m> <z m> <x m> <z m>...",
+        "a height patch (dome, plateau, ridge, escarpment or basin; docs/tools/tile/tile_generator.md) over a closed outline through \
+         ground points, rising (a basin: sinking) that many metres; it owns a height layer made again as it changes",
+        |e, a| {
+            const USAGE: &str = "usage: height_patch <shape> <height m> <x> <z> <x> <z> <x> <z>...";
+            let (Some(shape), Some(height)) =
+                (a.first().and_then(|s| wce_tile::height_patch::Shape::named(s)), a.get(1).and_then(|v| number(v)))
+            else {
+                return fail(USAGE);
+            };
+            let pts = a[2..].chunks(2).filter_map(|p| Some((number(p.first()?)?, number(p.get(1)?)?))).collect::<Vec<_>>();
+            if pts.len() < 3 {
+                return fail("a height patch needs 3 points at least");
+            }
+
+            with_tile(e, |t, e| {
+                let Some(d) = document(e) else { return no_tile() };
+                let Some(into) = t.new_items_layer(d) else { return fail("no layer") };
+                let line = wce_tile_editor::tile_document::Create::Line(
+                    pts.iter().map(|&(x, z)| Float3::new(x, d.tile().terrain_height(x, z), z)).collect(),
+                );
+                let attrs = std::collections::BTreeMap::from([
+                    ("patch_shape".to_owned(), shape.name().to_owned()),
+                    ("patch_height".to_owned(), wce_tile::ted_scene::format_number(f64::from(height))),
+                ]);
+                d.create_with(wce_tile::new_instances::HEIGHT_PATCH, into, &line, "", &attrs)
+                    .map_or_else(fail, |elem| ok(format!("height patch {elem} ({})", shape.name())))
+            })
+        },
+    );
+
+    c.add(
+        "height_patch_set",
+        "height_patch_set <shape|height|rim|rim_width|facing|roughness|seed> <value>",
+        "set a setting of the selected height patch (one undo entry; its layer follows)",
+        |e, a| {
+            let (Some(attr), Some(value)) = (a.first(), a.get(1)) else {
+                return fail("usage: height_patch_set <shape|height|rim|rim_width|facing|roughness|seed> <value>");
+            };
+            let sel = primary(e);
+            let (Some(d), Some(p)) = (document(e), sel) else { return fail("select a height patch") };
+            if !d.tile().is_height_patch(p) {
+                return fail("select a height patch");
+            }
+
+            if d.set_attribute(p, &format!("patch_{attr}"), value) { ok("") } else { fail("unchanged") }
+        },
+    );
+
+    c.add(
+        "height_patches",
+        "height_patches",
+        "list the height patches' layers: their names and owners (finishing what is being made first)",
+        |e, _| {
+            let Some(d) = document(e) else { return no_tile() };
+            d.refresh_terrain();
+            let layers = d.project().layers.as_ref().and_then(|l| l.height.as_ref());
+            let rows = layers
+                .map(|s| {
+                    s.layers
+                        .iter()
+                        .filter(|l| wce_tile_editor::tile_document::height_patches::is_patch_owner(&l.owner))
+                        .map(|l| format!("{} [{}]", l.name, l.owner))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default();
+            ok(format!("{} height patch layer(s): {}", rows.len(), rows.join("; ")))
+        },
+    );
+
+    c.add(
         "area_brush",
         "area_brush <paint|points> | area_brush reshape <on|off> | area_brush <add|erase> <radius m> <x m> <z m> [<x m> <z m>]...",
         "the area brush: paint|points: closed shapes drawn are painted or clicked point by point; reshape: paint the selected \

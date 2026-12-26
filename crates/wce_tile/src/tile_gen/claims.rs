@@ -15,6 +15,9 @@ pub enum Claim {
 
     /// A height feature (a hill, a plateau...).
     Feature = 32,
+
+    /// A building's footprint (the tile's own).
+    Building = 64,
 }
 
 /// The raster: `cell` metres a side over the tile (x, z from its corner), each cell its claims.
@@ -94,6 +97,32 @@ impl Claims {
         marked
     }
 
+    /// How far each cell is from the nearest with any of a set of claims (metres; 8-way chamfer distances), infinite with none.
+    #[must_use]
+    pub fn distance_to(&self, claims: &[Claim]) -> Vec<f32> {
+        let mask = claims.iter().fold(0u8, |m, &c| m | c as u8);
+        let mut d = self.cells.iter().map(|&c| if c & mask != 0 { 0.0 } else { f32::INFINITY }).collect::<Vec<f32>>();
+        let (nx, nz) = (self.nx as isize, self.nz as isize);
+        let (a, b) = (self.cell as f32, self.cell as f32 * std::f32::consts::SQRT_2);
+        let pass = |d: &mut Vec<f32>, cells: &mut dyn Iterator<Item = (isize, isize)>, steps: [(isize, isize, f32); 4]| {
+            for (i, j) in cells {
+                let at = (j * nx + i) as usize;
+                for (di, dj, cost) in steps {
+                    let (u, v) = (i + di, j + dj);
+                    if u >= 0 && v >= 0 && u < nx && v < nz {
+                        let n = d[(v * nx + u) as usize] + cost;
+                        if n < d[at] {
+                            d[at] = n;
+                        }
+                    }
+                }
+            }
+        };
+        pass(&mut d, &mut (0..nz).flat_map(|j| (0..nx).map(move |i| (i, j))), [(-1, 0, a), (0, -1, a), (-1, -1, b), (1, -1, b)]);
+        pass(&mut d, &mut (0..nz).rev().flat_map(|j| (0..nx).rev().map(move |i| (i, j))), [(1, 0, a), (0, 1, a), (1, 1, b), (-1, 1, b)]);
+        d
+    }
+
     /// The share of the tile's cells with a claim (0 to 1).
     #[must_use]
     pub fn share(&self, claim: Claim) -> f64 {
@@ -119,5 +148,9 @@ mod tests {
         assert!(c.cell_at(-1.0, 3.0).is_none() && c.free_of(-1.0, 3.0, &[Claim::Edge]));
         c.mark(0, Claim::Water);
         assert!(c.has(0.5, 0.5, Claim::Water));
+        let d = c.distance_to(&[Claim::Water]);
+        assert_eq!(d[0], 0.0);
+        assert!((d[3] - 6.0).abs() < 1e-4 && (d[c.nx + 1] - 2.0 * std::f32::consts::SQRT_2).abs() < 1e-4);
+        assert!(c.distance_to(&[Claim::Road]).iter().all(|v| v.is_infinite()));
     }
 }

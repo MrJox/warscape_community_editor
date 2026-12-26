@@ -18,6 +18,7 @@ pub mod falloff;
 pub mod ground_type_field;
 pub mod ground_types;
 pub mod height_field;
+pub mod height_patch;
 pub mod instance_templates;
 pub mod layers;
 pub mod link_checks;
