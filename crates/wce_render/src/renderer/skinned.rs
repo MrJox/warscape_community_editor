@@ -324,6 +324,9 @@ pub(crate) struct SkinnedDraws {
     /// What the runs and the buffers were made of: the scene and its revisions, the view's place; none: to make again.
     made_of: Option<(usize, u64, u64, u64, [u32; 7])>,
 
+    /// The model shown at a LOD of choice when they were made.
+    shown_lod: Option<crate::draw_set::ShownLod>,
+
     /// The models they are of, by the cache's path.
     models: Vec<(String, Arc<GpuModel>)>,
 
@@ -479,6 +482,11 @@ impl Renderer {
         let (units, o) = (self.camera.units, self.camera.origin);
         let view = [eye.x, eye.y, eye.z, o.x, o.y, o.z, units].map(f32::to_bits);
         let made_of = (scene_id, scene.structure_revision(), scene.content_revision(), scene.pose_revision(), view);
+        if self.skinned.shown_lod != self.settings.shown_lod {
+            self.skinned.shown_lod.clone_from(&self.settings.shown_lod);
+            self.skinned.made_of = None;
+        }
+
         if !self.settings.deterministic && self.skinned.made_of == Some(made_of) && self.skinned_models_kept() {
             self.set_palette_size();
             return;
@@ -580,7 +588,13 @@ impl Renderer {
             (looks[k].path_rank, looks[k].rank) = (path_rank, rank);
         }
 
-        let lod_of = |model: &GpuModel, distance: f32| {
+        // By its distance, but for the model the LODs window shows at one LOD.
+        let shown_lod = self.settings.shown_lod.as_ref();
+        let lod_of = |path: &str, model: &GpuModel, distance: f32| {
+            if let Some(lod) = shown_lod.and_then(|s| s.of(path, model.lods.len() + 1)) {
+                return lod;
+            }
+
             (0..=model.lods.len())
                 .find(|&l| match l {
                     0 => model.distance == 0.0 || distance <= model.distance,
@@ -599,7 +613,7 @@ impl Renderer {
             for (_, s, distance) in &soldiers {
                 for part in s.parts.iter().filter(|p| p.bone.is_none()) {
                     let Some(Some(model)) = found.get(part.model.as_str()) else { continue };
-                    let lod = lod_of(model, *distance);
+                    let lod = lod_of(&part.model, model, *distance);
                     let meshes = if lod == 0 { &model.meshes } else { &model.lods[lod - 1].meshes };
                     for base in meshes.iter().filter(|m| is_skinned(m)).map(|m| m.palette_base as usize) {
                         line_of.entry((Arc::as_ptr(&s.palette) as usize, base)).or_insert_with(|| {
@@ -686,7 +700,7 @@ impl Renderer {
                     for (part, of) in s.parts.iter().zip(&kits[kit]) {
                         let Some(of) = *of else { continue };
                         let model = &looks[of].model;
-                        let lod = lod_of(model, distance);
+                        let lod = lod_of(&part.model, model, distance);
                         let meshes = if lod == 0 { &model.meshes } else { &model.lods[lod - 1].meshes };
                         let at = match index[of].iter().find(|(l, _)| *l == lod) {
                             Some(&(_, at)) => at,

@@ -75,6 +75,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/weather_vfx.rs`
 - `wce_render` — the renderer: game's own shaders on D3D11 fed from scene + environment; terrain, water, units, particles;
   `src/renderer/mod.rs`, `src/shader_lib.rs`, `src/model_cache.rs`
+- `wce_lod` — makes a rigid model's lower levels of detail: simplifier, silhouette limits, inner faces ([tools/lods.md](tools/lods.md));
+  `src/lib.rs`, `src/simplify.rs`, `src/view.rs`, `src/inner.rs`, `src/kind.rs`
 - `wce_imgui` — Dear ImGui backends: SDL3 platform port and D3D11 renderer for dear-imgui-rs; `src/platform.rs`, `src/renderer.rs`
 - `wce_video` — VP8 encode/decode (vendored libvpx), .ca_vp8 movies via rpfm_lib, I420/RGBA conversion; `src/vp8.rs`, `src/movie.rs`,
   `src/yuv.rs`

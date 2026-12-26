@@ -55,6 +55,16 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
+    c.add("tile_lods", "tile_lods", "the LODs window on the selected buildings' and props' models (then `lods ...`)", |e, _| {
+        let models = crate::actions::selected_models(e);
+        if models.is_empty() {
+            return fail("select a building or prop");
+        }
+
+        e.open_lods(&models);
+        ok(format!("{} models", models.len()))
+    });
+
     c.add(
         "tile_select_all",
         "tile_select_all <type> [key words]",

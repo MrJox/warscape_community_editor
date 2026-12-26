@@ -718,6 +718,23 @@ impl UnitTool {
                 if row.kind != Kind::Group && gui::menu_item(&format!("{} Add a tint", icons::PALETTE), None, false, true) {
                     actions.push(Action::Edit(Structural::AddTint, el));
                 }
+
+                if row.kind == Kind::Mesh {
+                    if gui::menu_item(&format!("{} Generate LODs...", icons::LAYERS), None, false, !row.file.is_empty()) {
+                        // The soldier wears it, or there would be nothing to look at.
+                        if let Some((k, slot)) = row.path.split_last() {
+                            actions.push(Action::Pin(slot.to_vec(), Some(SlotPin::Alternative(*k))));
+                        }
+
+                        actions.push(Action::Lods(row.file.clone()));
+                    }
+
+                    if gui::is_item_hovered_allow_disabled() {
+                        gui::set_tooltip(
+                            "The model's levels of detail: what it has, and new ones made from it. The preview shows this one.",
+                        );
+                    }
+                }
             }
 
             Kind::Slot => {
