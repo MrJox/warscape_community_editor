@@ -4,11 +4,13 @@ use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
+use wce_formats::cas2::Cas2File;
+
 use crate::look::{Asset, Batch, Refused};
 use crate::problem::Problem;
 use crate::publish::{all_or_none, output};
 use crate::settings::{Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
-use crate::{GamePacks, hash, names, ready, texture};
+use crate::{GamePacks, building, hash, names, ready, texture};
 
 /// Which import made each of the project's game files.
 #[derive(Clone, Debug, Default)]
@@ -67,8 +69,30 @@ impl Outcome {
 
 type Files = Vec<(String, Arc<[u8]>)>;
 
+/// A building's files, and what they need that isn't there.
+fn building(project: &Project, asset: &Asset, bytes: &[u8], packs: GamePacks<'_>) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+    let scene = Cas2File::parse(bytes).map_err(|e| vec![Problem::error(format!("it is damaged or cut short ({e}). Export it again."))])?;
+    let settings = asset.building.clone().unwrap_or_default();
+    let mut problems = settings.check();
+    let key = names::game_name(names::split(&asset.name).0);
+    let folder = names::below(&asset.folder.join(&asset.name), "architecture").map(|f| names::folder(&f)).filter(|f| !f.is_empty());
+    let in_game = packs(&format!("{}/{key}/{key}_tech.cs2.parsed", building::FOLDER)).is_some();
+    let made = building::make(&key, folder.as_deref(), &scene, &settings, in_game, &mut problems);
+    let there = |t: &String| packs(t).is_some() || loose_path(project, t).is_ok_and(|p| p.is_file());
+    let missing: Vec<&str> = made.textures.iter().filter(|t| !there(t)).map(|t| names::split(t).0).collect();
+    if !missing.is_empty() {
+        problems.push(Problem::warning(format!(
+            "neither the project nor the game has its texture(s) yet, import them too: {}",
+            missing.join(", ")
+        )));
+    }
+
+    if problems.iter().any(Problem::blocks) { Err(problems) } else { Ok((made.files, problems)) }
+}
+
 /// The game files of an asset from its sources' bytes.
-fn convert(asset: &Asset, sources: &Files, problems: &mut Vec<Problem>) -> Files {
+fn convert(project: &Project, asset: &Asset, sources: &Files, packs: GamePacks<'_>, problems: &mut Vec<Problem>) -> Files {
+    let below = |files: Files| -> Files { files.into_iter().map(|(n, b)| (names::join(&asset.target, &n), b)).collect() };
     let found = match (asset.kind, &asset.texture) {
         (Some(Kind::Texture), Some(settings)) => {
             let mut parts: Vec<Option<(&str, &[u8])>> = vec![None; settings.role.parts().len().max(1)];
@@ -79,7 +103,7 @@ fn convert(asset: &Asset, sources: &Files, problems: &mut Vec<Problem>) -> Files
             }
 
             let stem = if settings.role.parts().is_empty() { names::game_name(names::split(&asset.name).0) } else { asset.name.clone() };
-            texture::make(&parts, settings).map(|(dds, p)| (vec![(format!("{stem}.dds"), dds.into())], p))
+            texture::make(&parts, settings).map(|(dds, p)| (below(vec![(format!("{stem}.dds"), dds.into())]), p))
         }
 
         (Some(Kind::Ready), _) => {
@@ -87,15 +111,16 @@ fn convert(asset: &Asset, sources: &Files, problems: &mut Vec<Problem>) -> Files
             let (stem, ending) = names::split(name);
             let found = ready::check(&ending, bytes);
             let file = (format!("{}.{ending}", names::game_name(stem)), bytes.clone());
-            if found.iter().any(Problem::blocks) { Err(found) } else { Ok((vec![file], found)) }
+            if found.iter().any(Problem::blocks) { Err(found) } else { Ok((below(vec![file]), found)) }
         }
 
+        (Some(Kind::Building), _) => building(project, asset, &sources[0].1, packs),
         (Some(kind), _) => Err(vec![Problem::error(format!("{} can't be converted yet", kind.plural()))]),
         (None, _) => Err(vec![]),
     };
     let (files, found) = found.unwrap_or_else(|p| (vec![], p));
     problems.extend(found);
-    files.into_iter().map(|(name, bytes)| (names::join(&asset.target, &name), bytes)).collect()
+    files
 }
 
 /// Converts and checks an asset. Nothing is written; what keeps it from being is among its problems.
@@ -116,7 +141,7 @@ pub fn prepare(project: &Project, owners: &Owners, mut asset: Asset, packs: Game
         let mut problems = vec![];
 
         // Whatever a file holds, it can't take the editor down.
-        match catch_unwind(AssertUnwindSafe(|| convert(&asset, &out.sources, &mut problems))) {
+        match catch_unwind(AssertUnwindSafe(|| convert(project, &asset, &out.sources, packs, &mut problems))) {
             Ok(files) => out.outputs = files,
             Err(_) => problems.push(Problem::error("the importer failed on it: please report this, with the file")),
         }
@@ -224,6 +249,7 @@ impl Prepared {
             // Copied once, they stay the import's own.
             in_place: last.map_or(asset.in_place, |l| l.in_place && asset.in_place),
             texture: asset.texture,
+            building: asset.building.clone(),
             sources: entries(&self.sources),
             outputs: entries(&self.outputs),
             other: last.map(|l| l.other.clone()).unwrap_or_default(),

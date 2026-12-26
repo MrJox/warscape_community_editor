@@ -24,6 +24,7 @@ use wce_render::renderer::Renderer;
 use wce_scene::camera::Camera;
 use wce_scene::environment::{EnvironmentParams, read_environment};
 use wce_scene::render_scene::{DocumentId, EnvironmentSlot, RenderScene};
+use wce_vfs::files::LiveFiles;
 use wce_vfs::{Config, GameProfile, Vfs, normalize};
 
 use crate::panels::PanelState as PanelData;
@@ -112,6 +113,9 @@ pub struct Editor {
     pub(crate) ctx: ID3D11DeviceContext,
     settings: Settings,
     vfs: Option<Arc<Vfs>>,
+
+    /// `vfs` as the renderer reads it.
+    live_files: Option<Arc<LiveFiles>>,
     pub renderer: Option<Renderer>,
     pub scene: RenderScene,
     pub docs: DocumentManager,
@@ -281,6 +285,7 @@ impl Editor {
             ctx: ctx.clone(),
             settings,
             vfs: None,
+            live_files: None,
             renderer: None,
             scene: RenderScene::default(),
             docs: DocumentManager::default(),
@@ -1023,7 +1028,7 @@ impl Editor {
         v
     }
 
-    /// Mounts the files again (the project folder changed). The renderer keeps the files it was created with.
+    /// Mounts the files again (the project folder changed), and makes the renderer again on them.
     ///
     /// # Errors
     ///
@@ -1039,8 +1044,10 @@ impl Editor {
         // settings), else what a mod added or the projects folder changed would show only from the next start, and what they took away
         // would still be drawn.
         if let Some(old) = self.renderer.take() {
-            match Renderer::new(&self.dev, &self.ctx, vfs) {
+            let live = Arc::new(LiveFiles::new(vfs));
+            match Renderer::new(&self.dev, &self.ctx, live.clone()) {
                 Ok(mut r) => {
+                    self.live_files = Some(live);
                     r.settings = old.settings.clone();
                     self.renderer = Some(r);
                     self.renderer_generation += 1;
@@ -1075,10 +1082,12 @@ impl Editor {
 
         match mounted.and_then(|vfs| {
             let vfs = Arc::new(vfs);
-            let renderer = Renderer::new(&self.dev, &self.ctx, vfs.clone()).map_err(|e| e.0)?;
-            Ok((vfs, renderer))
+            let live = Arc::new(LiveFiles::new(vfs.clone()));
+            let renderer = Renderer::new(&self.dev, &self.ctx, live.clone()).map_err(|e| e.0)?;
+            Ok((vfs, live, renderer))
         }) {
-            Ok((vfs, renderer)) => {
+            Ok((vfs, live, renderer)) => {
+                self.live_files = Some(live);
                 self.first_run = false;
                 let mut msg = format!("Mounted {} packs, {} files.", vfs.packs().len(), vfs.files().len());
                 for m in vfs.missing_mods() {
@@ -1243,6 +1252,13 @@ impl Editor {
             let vfs = Arc::make_mut(vfs);
             for path in &paths {
                 vfs.refresh_loose(path);
+            }
+        }
+
+        if let (Some(live), Some(vfs)) = (&self.live_files, &self.vfs) {
+            live.set(vfs.clone());
+            if let Some(renderer) = self.renderer.as_mut() {
+                renderer.models().files_changed(&paths);
             }
         }
 

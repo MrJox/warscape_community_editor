@@ -10,7 +10,8 @@ same files: [re/bob_assets.md](re/bob_assets.md).
 |---|---|
 | `.tga` | `.dds`. The end of the name says what it is (`_diffuse`, `_normal`, `_gloss`, ...); `_gloss` and `_level`, and `_mask1` to `_mask3`, become one texture, and one of them brings the others from its folder or the project |
 | `.dds`, `.rigid_model_v2`, `.anim`, `.cs2.parsed` | the same file, checked |
-| `.cs2` | nothing yet: its kind (building, unit part, clip, ...) is told and its meshes are checked, then it is refused, as no kind has a converter |
+| `.cs2` of a building | its models, collapses, logic file, defence zones and database rows ([below](#buildings)) |
+| any other `.cs2` | nothing yet: its kind (unit part, clip, ...) is told and its meshes are checked, then it is refused, as only buildings have a converter |
 | anything else | refused, with what to do instead ("Export it as CS2 first.") |
 
 A `.cs2`'s kind comes from its contents where they tell (pieces with destruction states, bones, no mesh), else from its folder
@@ -29,11 +30,14 @@ A `.cs2`'s kind comes from its contents where they tell (pieces with destruction
 waits at its line, and the line fails when something was not imported (what could be, was). Quitting waits for it. The choices:
 
 - `for=building|unit|ship|decal|campaign`: what a texture is for, which is where it goes. Remembered for the next one on this machine.
+  Without it the folder tells, when the file is in a copy of the kit's `raw_data`.
 - `to=<folder>`: the game's folder, over `for`.
 - `role=colour|normal|...`, `max_size=<pixels>` (0: as large as the source): for textures.
 - `kind=<kind>`: for a `.cs2` that nothing tells the kind of.
 - `overwrite`: files that were edited, or that no import made, are written over.
 - `from=original|project` (reimport): which copy of the source, when both changed.
+- For buildings: `category`, `sound`, `hit_points`, `burns=yes|no`, `collision_3d=yes|no`, `joiner=yes|no`, `auxiliary=yes|no`,
+  `gun=<type>|none`, `fire_spacing=<metres>`, `fps=<number>`.
 
 ## Where the files are
 
@@ -74,7 +78,51 @@ file = "rigidmodels/buildings/textures/wall_diffuse.dds"
 hash = "b8-90a1d2a2f8f5b1c3"
 ```
 
+A building's file has a `[building]` table instead, with the settings below.
+
 A hash is the length and FNV-1a of the contents. Keys an editor doesn't know are kept; a file with a higher `version` is not touched.
+
+## Buildings
+
+`import wall.cs2` with the textures in the same command (or a folder with all of it) is enough: the building can be placed, launched
+in a battle and packed at once. Its key is the file's name. The objects of the scene are told by their names, those the 3ds Max scripts
+and the Blender add-on give them:
+
+| Name | What it is |
+|---|---|
+| `piece01_destruct01_lod01` | what is drawn: piece 1, intact (`destruct02` and on: damaged), nearest level of detail. `gate_closed_lod01`, `gate_open_lod01`: a gate's |
+| `piece01_destruct01_collision3d` | what can be hit, climbed and burnt; `collision3d_gate_closed`, `collision3d_gate_ajar`: a gate's |
+| `piece01_destruct01_hard`, `..._outline01_hard`, `..._gate_closed_hard` | lines around what soldiers can't walk through |
+| `piece01_destruct01_platform01`, `..._pipe_ladder01`, `..._soft_collision01` and the like | where they walk, what they climb, posts they walk around |
+| `EFline_piece01_destruct01_line01`, `DockingLine_...` | where they stand to shoot and where siege equipment docks, from the object's properties |
+| `building_piece01_destruct01_anim` | a part of a collapse or of a moving gate |
+| `region_zone01`, `flag` | a defence zone, the capture flag's place |
+
+The files, all in `loose/`: `rigidmodels/buildings/<key>/` with a model a piece and level (and one a clip, with its `.anim`),
+`<key>_tech.cs2.parsed` and, with zones, `<key>_zone_tech.xml`; `db/battlefield_buildings_tables/wce_building_<key>` and
+`db/models_building_tables/wce_building_<key>`, a row each. When the game has a building of that key, its `battlefield_buildings` row
+is kept (a note says so). A building below `architecture/global/` has its textures in `rigidmodels/buildings/textures/global/`.
+
+| Setting | `rules.bob`, `[Building]` | Usual |
+|---|---|---|
+| `category`: one of the game's `battlefield_building_categories` | `Category` | `generic` |
+| `sound`: what it sounds like when hit | `AudioMaterial` | `wood` |
+| `hit_points` | `HitPoints` | 500 |
+| `textures`: the game's folder | `TexturePath` | `rigidmodels/buildings/textures` |
+| `can_burn` | `CanBurn` | yes |
+| `fire_spacing`: metres between places that can burn | `IncendiaryRadius` | 9 |
+| `fps` of the collapses | `AnimationFPS` | 20 |
+| `collision_3d` | `Collision3D` | yes |
+| `joiner`, `auxiliary` | `Joiner`, `Auxiliary` | no |
+| `gun_type` | `GunType` | none |
+| `lod_distances` | `LODDistance1` to `5` | 100, 200, 400, 500, 1000 |
+
+**Errors**: a material without a diffuse texture, or none of the game's; no object that is a building's. **Warnings**: a texture
+neither the project nor the game has; a collision mesh turned inside out; platforms that look down (turned over); an outline that is
+open or has fewer than three points; more than one `hard` line; hard, outline and gate lines mixed in one piece (it gets no footprint,
+so soldiers walk through it); firing and docking lines without their properties; names that say nothing.
+
+Launch in game takes the imported buildings of the tile along: their files, the textures these name, and their rows.
 
 ## What is checked
 
@@ -90,7 +138,8 @@ they are staged beside their places and renamed; when a rename fails, those befo
 the last, so an import cut off by a crash shows as edited or changed and can be run again. A game file that an import no longer makes is
 deleted, unless it was edited.
 
-Models already on screen keep the texture they loaded: the new one is read when the document is opened again.
+The renderer reads the new files at once: what draws with a texture gets the new one in place, and an imported model is loaded again
+when it is next asked for. A model already placed in an open document may stay as it was until the document is opened again.
 
 ## Checks
 
@@ -98,4 +147,6 @@ Models already on screen keep the texture they loaded: the new one is read when 
 - `import_check` (an example, a gate on part of the campaign kit): imports a kit's textures into a throw-away project, compares where
   they go with BOB's own files, reimports and deletes them, and tells the kind of every `.cs2`. Over the kits, all 247 textures that BOB
   also made are where BOB put them.
+- `building_check` (an example, a gate when `WCE_BOB_BUILDINGS` names BOB's output): converts the kit's buildings and compares every
+  property with BOB's files; what differs and why: [re/bob_assets.md](re/bob_assets.md), "What is not as BOB has it".
 - `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`.

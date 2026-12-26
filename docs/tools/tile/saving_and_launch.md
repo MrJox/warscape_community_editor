@@ -67,7 +67,8 @@ weather file, the pack each is read from; the mod packs whose `models_building`,
 key the release's tables lack); the game's packs win over loose files (the release's too: `tiles.pack` has the tile database), so a
 pack that loads with a path the tile ships, a tile with procedural walls (their database rows) or no mounted files make that launch use
 the pack, with the reason in the log: in practice every tile. *Launch pack*: `data\wce_launch.pack` (a mod pack with a marker) named
-first, then every mod pack chosen in the editor. Files the tile uses from the editor's loose folders (an edited weather file) go along
+first, then every mod pack chosen in the editor. Files the tile uses from the editor's loose folders (an edited weather file,
+[imported](../../importing.md) buildings with their textures and database rows) go along
 either way. **The battle's setup** is a launch configuration (`wce_launch::config::LaunchConfig`, TOML;
 [plans/launch_in_game_rework.md](../../plans/launch_in_game_rework.md)): its battle type (the battle XML's `<type>`: every one the
 engine has, from `land_normal` to `naval_breakout`, each fought on one map type, `land`, `siege` or `naval`), the walls (`tile_upgrade`

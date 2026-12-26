@@ -564,6 +564,27 @@ impl TextureCache {
         }
     }
 
+    /// A texture's file changed: what draws with it gets the new one in place. True when it was missing before, or can't be read any more:
+    /// the models that need it have to be made again.
+    fn file_changed(&self, path: &str) -> bool {
+        let mut again = false;
+        for (kind, srgb) in [("s", true), ("l", false)] {
+            let key = format!("{path}|{kind}");
+            let mut cache = lock(&self.inner.cache);
+            let Some(slot) = cache.get(&key) else { continue };
+            let file = (self.inner.read)(path).ok().and_then(|bytes| load_dds(self.inner.dev.device(), &bytes, srgb).ok());
+            match (slot.get().cloned().flatten(), file) {
+                (Some(texture), Some(file)) => *texture.write().unwrap_or_else(|poisoned| poisoned.into_inner()) = file,
+                _ => {
+                    cache.remove(&key);
+                    again = true;
+                }
+            }
+        }
+
+        again
+    }
+
     pub fn set_streaming(&self, on: bool) {
         self.inner.streaming.store(on, Ordering::Relaxed);
     }
@@ -1648,6 +1669,25 @@ impl ModelCache {
             !(e.state == State::Ready && unused && e.touched.is_none_or(|t| now.duration_since(t) > idle))
         });
         before - models.len()
+    }
+
+    /// Files changed (normalized paths): their models are loaded again when next asked for, and their textures are drawn as they are now.
+    pub fn files_changed(&self, paths: &[String]) {
+        let mut all = false;
+        for path in paths.iter().filter(|p| p.ends_with(".dds")) {
+            all |= self.inner.textures.file_changed(path);
+        }
+
+        let mut models = lock(&self.inner.models);
+        let before = models.len();
+        // One being loaded now is left: it is counted and waited for.
+        models.retain(|path, entry| {
+            let changed = all || paths.contains(&wce_vfs::normalize(path));
+            !changed || !matches!(entry.state, State::Ready | State::Failed)
+        });
+        if models.len() != before {
+            self.inner.revision.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
     /// Re-ranks a queued load.

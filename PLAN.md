@@ -115,7 +115,8 @@ live in [docs/re/](docs/re/) and [docs/formats/](docs/formats/).
     `CollisionTriangle.padding` / `zero_4` `used` / `type`; `Destruct.uk_2` `hit_points_threshold`, `bounding_box` `extents`;
     `SoftCollisions.uk_1` `matrix_node_index`, `point_1` radius and height; `FileRef.uk_1` `matrix_node_index`; `EFLine.parent_index`
     `platform_id`; `action_vfx` / `action_vfx_attachments` `incendiary_points`, `action_vfx_triangles` / `bin_data_2` `influence_map`.
-    Also check `docking_points` / `docking_lines` (docs/plans/re_audit_followups.md).
+    Also check `docking_points` / `docking_lines` (docs/plans/re_audit_followups.md). `PipeType` refuses 12, 15, 16, 28, 29 and 31,
+    which buildings of the kit have: `wce_formats::building_logic` reads any.
   - `anim`: only the header is decoded; `wce_formats::anim` reads versions 4 and 5 whole, and the bones without a track take the skeleton's
     pose. Also `anim_meta`, the variant mesh parser and the fragments, if they should live there.
 - **After the final baseline, not before** (user 2026-11-07: accuracy to the game first, improvements on top of it once everything important renders properly):

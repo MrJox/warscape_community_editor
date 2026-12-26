@@ -11,9 +11,13 @@
 //! [`reimport()`] and [`delete`] work from the settings file (`<asset>.wce_import`) an import leaves beside its source: it lists what was
 //! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked.
 
+pub mod building;
+pub mod geometry;
 mod hash;
 pub mod import;
 pub mod look;
+pub mod material;
+pub mod model;
 pub mod names;
 pub mod problem;
 mod publish;
@@ -23,8 +27,10 @@ pub mod rules;
 pub mod scene;
 pub mod settings;
 pub mod texture;
+mod vertex_order;
 pub mod words;
 
+pub use building::BuildingSettings;
 pub use hash::hash;
 pub use import::{Outcome, Owners, Prepared, import, prepare};
 pub use look::{Asset, Batch, Choices, Refused, Source, look};

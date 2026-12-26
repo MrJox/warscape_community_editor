@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use wce_formats::cas2::Cas2File;
 use wce_formats::texture_convert::{TextureName, TextureRole};
 
+use crate::building::{self, BuildingSettings};
 use crate::names;
 use crate::problem::Problem;
 use crate::rules::Rules;
@@ -38,9 +39,51 @@ pub struct Choices {
     /// The largest size of a texture; 0: as large as the source.
     pub max_size: Option<u32>,
 
+    pub building: BuildingChoices,
+
     /// Files somebody else made, or edited since, are written over (and deleted).
     pub overwrite: bool,
     pub side: Option<Side>,
+}
+
+/// What somebody chose for a building.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BuildingChoices {
+    pub category: Option<String>,
+    pub sound: Option<String>,
+    pub hit_points: Option<i32>,
+    pub can_burn: Option<bool>,
+    pub collision_3d: Option<bool>,
+    pub joiner: Option<bool>,
+    pub auxiliary: Option<bool>,
+
+    /// Empty: none.
+    pub gun_type: Option<String>,
+    pub fire_spacing: Option<f32>,
+    pub fps: Option<f32>,
+}
+
+impl BuildingChoices {
+    fn put_in(&self, s: &mut BuildingSettings) {
+        fn put<T: Clone>(from: &Option<T>, to: &mut T) {
+            if let Some(v) = from {
+                to.clone_from(v);
+            }
+        }
+
+        put(&self.category, &mut s.category);
+        put(&self.sound, &mut s.sound);
+        put(&self.hit_points, &mut s.hit_points);
+        put(&self.can_burn, &mut s.can_burn);
+        put(&self.collision_3d, &mut s.collision_3d);
+        put(&self.joiner, &mut s.joiner);
+        put(&self.auxiliary, &mut s.auxiliary);
+        put(&self.fire_spacing, &mut s.fire_spacing);
+        put(&self.fps, &mut s.fps);
+        if let Some(gun) = &self.gun_type {
+            s.gun_type = Some(gun.clone()).filter(|g| !g.is_empty());
+        }
+    }
 }
 
 /// A source file of an asset.
@@ -71,6 +114,7 @@ pub struct Asset {
     /// The game's folder for the outputs.
     pub target: String,
     pub texture: Option<TextureSettings>,
+    pub building: Option<BuildingSettings>,
 
     /// The sources were in the project already.
     pub in_place: bool,
@@ -303,8 +347,9 @@ impl Look<'_> {
         let file_name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let asset = if grouped { name.output.clone() } else { file_name(&first) };
         let chosen = self.choices.target.as_deref().map(names::folder).or_else(|| self.choices.purpose.map(|p| p.textures().to_owned()));
-        let purpose = self.choices.purpose.or(self.project.machine().purpose).unwrap_or_default();
         let inner = names::below(&first, "raw_data");
+        let told = inner.as_deref().and_then(Purpose::of_folder);
+        let purpose = self.choices.purpose.or(told).or(self.project.machine().purpose).unwrap_or_default();
         let otherwise = || Purpose::sources_of(chosen.as_deref().unwrap_or_else(|| purpose.textures()));
         let Place { folder: kept, in_place, last, inner, mut problems } =
             self.place(&first, &asset, &self.project.raw_dir(), inner, otherwise);
@@ -356,10 +401,15 @@ impl Look<'_> {
             settings.options.max_size = (size > 0).then_some(size);
         }
 
-        let by_rules = rules.as_ref().and_then(|r| r.target(&first)).or(inner.as_deref().map(names::folder));
+        // The kits' folders are the game's, but for `art`, whose rules say where its textures go: the game looks for none there.
+        let mirrored = inner.as_deref().map(names::folder).filter(|f| !format!("{f}/").starts_with("art/"));
+        let by_rules = rules.as_ref().and_then(|r| r.target(&first)).or(mirrored);
         let target = chosen.or_else(|| last.as_ref().map(|l| l.target.clone())).or(by_rules).unwrap_or_else(|| {
-            let text = format!("kept with the textures of a {}, as nothing says what it is for (for=unit and so on)", purpose.id());
-            problems.push(Problem::note(text));
+            if told.is_none() {
+                let text = format!("kept with the textures of a {}, as nothing says what it is for (for=unit and so on)", purpose.id());
+                problems.push(Problem::note(text));
+            }
+
             purpose.textures().to_owned()
         });
 
@@ -370,6 +420,7 @@ impl Look<'_> {
             sources,
             target,
             texture: Some(settings),
+            building: None,
             in_place,
             purpose: self.choices.purpose,
             last,
@@ -382,12 +433,18 @@ impl Look<'_> {
     fn scene(&mut self, path: &Path, name: &str) {
         let mut problems = vec![];
         let mut kind = self.choices.kind;
+        let read = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| Cas2File::parse(&b).map_err(|e| e.to_string()));
+        let found = read.as_ref().ok().and_then(|scene| scene::kind(scene, path));
+        let folder = match kind.or(found) {
+            Some(Kind::Building) => "art/battle/land/models/architecture/imported",
+            _ => "imported",
+        };
         let inner = names::below(path, "raw_data");
-        let place = self.place(path, name, &self.project.raw_dir(), inner, || "imported".to_owned());
+        let place = self.place(path, name, &self.project.raw_dir(), inner, || folder.to_owned());
         problems.extend(place.problems);
-        match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| Cas2File::parse(&b).map_err(|e| e.to_string())) {
+        match read {
             Ok(scene) => {
-                kind = kind.or(place.last.as_ref().map(|l| l.kind)).or_else(|| scene::kind(&scene, path));
+                kind = kind.or(place.last.as_ref().map(|l| l.kind)).or(found);
                 problems.extend(scene::check(&scene));
                 if kind.is_none() {
                     let text = "nothing in it tells what it is. Choose: kind=building, prop, campaign_model, clip or skeleton";
@@ -400,13 +457,31 @@ impl Look<'_> {
 
         let rules = Rules::covering(path);
         let target = ["RigidModelV2", "Animation"].iter().find_map(|s| rules.section(s)?.target(path));
+        let mut target = self.choices.target.as_deref().map(names::folder).or(target).unwrap_or_default();
+        let mut building = None;
+        if kind == Some(Kind::Building) {
+            // The game looks for a building's files nowhere else.
+            let own = format!("{}/{}", building::FOLDER, names::game_name(names::split(name).0));
+            if self.choices.target.is_some() && target != own {
+                problems.push(Problem::error(format!("a building's files can only go in {own}: leave `to` out")));
+            }
+
+            target = own;
+            let by_rules = |p: &mut Vec<Problem>| rules.section("Building").map(|r| BuildingSettings::of_rules(&r, p));
+            let last = place.last.as_ref().and_then(|l| l.building.clone());
+            let mut settings = last.or_else(|| by_rules(&mut problems)).unwrap_or_default();
+            self.choices.building.put_in(&mut settings);
+            building = Some(settings);
+        }
+
         self.batch.assets.push(Asset {
             name: name.to_owned(),
             kind,
             folder: place.folder,
             sources: vec![Source { part: 0, name: name.to_owned(), from: path.to_path_buf() }],
-            target: self.choices.target.as_deref().map(names::folder).or(target).unwrap_or_default(),
+            target,
             texture: None,
+            building,
             in_place: place.in_place,
             purpose: None,
             last: place.last,
@@ -437,6 +512,7 @@ impl Look<'_> {
             sources: vec![Source { part: 0, name: name.to_owned(), from: path.to_path_buf() }],
             target,
             texture: None,
+            building: None,
             in_place: place.in_place,
             purpose: self.choices.purpose.filter(|_| dds),
             last: place.last,

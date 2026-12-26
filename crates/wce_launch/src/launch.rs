@@ -638,6 +638,45 @@ pub fn needs(
     out
 }
 
+/// The files of the buildings that are in the editor's loose folders (imported ones), which no pack gives the game: their own, what those
+/// name, and the table files with their rows.
+pub fn loose_buildings(vfs: &Vfs, buildings: &[String]) -> Vec<String> {
+    const TABLES: [&str; 2] = ["battlefield_buildings_tables", "models_building_tables"];
+    let loose = |path: &str| vfs.owner(path).is_some_and(|i| vfs.packs()[i].loose);
+    let mut out = BTreeSet::new();
+    let mut queue: Vec<String> = vec![];
+    let mut keys = vec![];
+    for key in buildings {
+        let own = vfs.list(&format!("rigidmodels/buildings/{}/", key.to_lowercase()), "");
+        let own: Vec<String> = own.into_iter().filter(|p| loose(p)).map(str::to_owned).collect();
+        if !own.is_empty() {
+            keys.push(key.to_lowercase());
+            queue.extend(own);
+        }
+    }
+
+    while let Some(path) = queue.pop() {
+        if !loose(&path) || !out.insert(path.clone()) {
+            continue;
+        }
+
+        if FOLLOW.iter().any(|x| path.ends_with(x))
+            && let Ok(bytes) = vfs.read(&path)
+        {
+            queue.extend(asset_paths(&bytes));
+        }
+    }
+
+    for path in TABLES.iter().flat_map(|t| vfs.list(&format!("db/{t}/"), "")).filter(|p| !keys.is_empty() && loose(p)) {
+        let has = |b: Vec<u8>| keys.iter().any(|k| contains(&b, k.as_bytes()));
+        if vfs.read(path).is_ok_and(has) {
+            out.insert(path.to_owned());
+        }
+    }
+
+    out.into_iter().collect()
+}
+
 /// A pack of the game's release (always loaded) that has a path the launch ships, as (pack, path): its file wins over the loose one (the
 /// release's tiles.pack has the tile database). Found without [`needs`]' scan.
 pub fn release_shadowing(vfs: &Vfs, shipped: &[(String, Vec<u8>)]) -> Option<(String, String)> {

@@ -2064,6 +2064,7 @@ dependencies = [
 name = "wce_import"
 version = "0.1.8"
 dependencies = [
+ "nalgebra",
  "rpfm_lib",
  "serde",
  "tempfile",

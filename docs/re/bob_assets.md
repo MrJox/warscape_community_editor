@@ -42,6 +42,79 @@ those made with `true`, and no other file appears. No kit DLL holds the string `
 - `generic_spangenhelm_elite` has some tangents of the right direction stored almost at zero length (0.055, 0.008, 0.008). Not
   explained.
 
+## Buildings
+
+66 buildings of the kit and 4 more of the battle kit, compared property by property (`building_check`, 2026-12-26). `Building` in the
+configuration, `[Building]` in `rules.bob`.
+
+**Models** (RMV2 version 6), one a piece and level, one mesh a material of each source mesh:
+
+- Positions are half floats from the mesh's pivot (the node's place), which the mesh header stores.
+- Directions are stored **z, y, x**, each `floor((v + 1) * 127.5)`: cut, not rounded.
+- Lighting `default_dry`. Levels of detail are drawn to 100, 200, 400, 500 and 1000 m.
+- The material's attribute `rigid_material` names the shader; none is `default`. Textures `t_albedo`, `t_normal`, `t_smoothness`
+  (gloss), `t_specular_colour` and the mask, and between the normal and the specular map:
+
+| Name | RMV2 material | Also stores |
+|---|---|---|
+| `default` | `DefaultMaterial` | |
+| `tiled_dirtmap` | `TiledDirtmap` | `t_dirtmap_uv2`, `t_alpha_mask`; how often UV 2 repeats |
+| `ship_ambientmap` | `StandardAmbient` | `t_ambient_occlusion_uv2` |
+| `terrain_blend` | `TerrainBlend` | no mask |
+| `decal` | `Decal` | |
+| `decal_dirtmap`, `dirtmap` | `DecalDirtmap`, `Dirtmap` | `t_decal_dirtmap`, `t_decal_dirtmask`; the repeats |
+| `unlit` | `Unlit` | the diffuse texture only |
+| `projected_decal` | `ProjectedDecalV3` | a box instead of a mesh: the plane's, as high as it is wide, and its textures' common path |
+
+**Logic file** (`<key>_tech.cs2.parsed`, version 13; the fields: [buildings.md](buildings.md),
+[platforms_and_bridges.md](platforms_and_bridges.md)):
+
+- An object's number in the file is its scene node's. Pieces come in the order of their first collision or line.
+- **Outlines and footprints**: one plain `hard` line counts, and only if it comes before the `outline..hard` ones; those are in the
+  order of their names, gates last. A single line is turned to go one way round, several keep their own. A level that mixes hard,
+  outline and gate lines gets no footprint. A line's points are every third the scene has (the others are its tangents).
+- **Platforms** are the triangles joined to flat, strictly convex polygons, each triangle in turn taking the first neighbour that fits.
+- **Boxes**: the building's is around everything that can be hit; a level's is around its **last** collision mesh and the soft
+  collisions after it.
+- **Firing lines**: start, end and direction are the properties `EFLine_Info`, `EFLine_Info_End` and `EFLine_Direction` (3ds Max's
+  axes: y and z change places). The logic file has the property `EFLine_Name` and the direction as it is; the row in `models_building`
+  has the object's name and the direction at length 1. Docking lines likewise.
+- **Fires**: points over the collision mesh about `IncendiaryRadius` apart, and the triangles nearest to each. A gate's level burns at
+  its closed or ajar gate.
+- Without a collision or gate anywhere there is no logic file; a building without any collision crashes BOB.
+
+**Zones** (`<key>_zone_tech.xml`): the corners are the properties `Region_pos1` and on, else the line's points; six significant digits.
+
+**Collapses and gates** (`building_..._anim`): a model whose parts each have a bone, and an `.anim` with `building` for a skeleton and
+the frame rule of [Clips](#clips).
+
+**Rows**: `battlefield_buildings` (version 19) and `models_building` (version 3), one table file a building. BOB writes no
+`battlefield_buildings` row when the database has the key.
+
+### What is not as BOB has it
+
+Everything else is the same on all of the 70: files' names, bounds, pivots, materials, textures, collision vertices, triangles and
+edges, pipes, soft collisions, firing and docking lines, extents, effects, zones, clip bones and places, both rows (to the last bit of
+a number read from text).
+
+| What | The same | Why |
+|---|---|---|
+| Files | 64 of 70 | BOB stops at `height_map_mesh` ("unrecognisable type") and leaves six ruins without a logic file; the importer makes it and sets the row's `height_map_mesh`, which vanilla's ruins have |
+| Clip turns | 20,647 of 20,694 | **deliberate**: between keys whose quaternions have opposite signs BOB turns the long way round |
+| Clips' last frame | 28 bones differ | **deliberate**: BOB takes it at the end of the timeline even when parts move on after it, so fallen parts hang in the air; here it is where the parts end |
+| Platforms | 113 of 156 levels, their order 111 | 37 levels have platforms that look down: BOB leaves their triangles apart, the importer turns them over and joins them. 6 differ by a polygon |
+| Collision neighbours | 170 of 172 | edges with three faces: any of the others may be the neighbour |
+| Outlines, footprints | 155 and 153 of 156 | one gateway (`gondor_fort_gateway_oil_e`): the same lines, some the other way round or in another order; why is open |
+| Vertices | 721 of 917 meshes, 326,938 for 331,452 | BOB keeps some vertices that agree to four decimals apart |
+| Triangles | 910 of 917 meshes | 1 to 4 without area |
+| Tangents | 662,981 of 670,239 | follow from the vertices kept apart, and textures without area |
+| Order | | 1.469 vertices computed a triangle with a cache of 16, BOB 1.505 |
+| Fires | 1028 points for 444 | BOB's are random and often far fewer than the radius asks for |
+
+In game (2026-12-26): `eastern_new_1` and `gondorean_marchingcamp_table`, imported under other names and launched on a new tile, were
+in the battle under their keys at full health; a battle script set the first on fire, which took it to 49 % in a minute, and destroyed
+the second, which went to 0 with its collapse; no crash. Read from the game by the script, not looked at on the screen.
+
 ## Clips
 
 Checked on every frame of 77 clips for the bones whose CS2 parent is a skeleton bone (worst difference 0.008 degrees), and on three

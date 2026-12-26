@@ -138,7 +138,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   Linux, process watch; `src/config.rs`, `src/presets.rs`, `src/launch.rs`, `src/proton.rs`, `tests/golden/` (the battle XML of each
   type)
 - `wce_import` — asset import without BOB, no UI: what a file is, `rules.bob`, settings files, checks, all-or-none writing, reimport and
-  delete; `src/look.rs`, `src/import.rs`, `src/reimport.rs`, `src/settings.rs`
+  delete; `src/look.rs`, `src/import.rs`, `src/reimport.rs`, `src/settings.rs`; CS2 to models `src/model.rs`, buildings `src/building/`
 - `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
   settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are
   `wce_editor::pickers`, its cards `wce_editor::unit_cards`
@@ -162,7 +162,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [battle_ai.md](re/battle_ai.md) (18 KB): Battle AI and the map (ATTILA)
 - [battle_maps.md](re/battle_maps.md) (44 KB): Battle maps
 - [bob.md](re/bob.md) (7 KB): BOB headless: Phase 0 spike results
-- [bob_assets.md](re/bob_assets.md) (9 KB): BOB on models, clips and textures: what it does to a CS2
+- [bob_assets.md](re/bob_assets.md) (16 KB): BOB on models, buildings, clips and textures: what it does to a CS2
 - [buildings.md](re/buildings.md) (47 KB): Buildings: pieces, animations, attachments and effects
 - [cloth.md](re/cloth.md) (44 KB): Ship sails and ropes: cloth and rope simulation
 - [environment_to_shader.md](re/environment_to_shader.md) (6 KB): Environment XML → shader constants

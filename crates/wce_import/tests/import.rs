@@ -158,6 +158,20 @@ fn a_kits_folders_and_rules_say_where_a_texture_goes() {
 }
 
 #[test]
+fn a_kits_folder_without_its_rules_still_tells_the_game_folder() {
+    let b = Bench::new();
+    for (folder, target) in [
+        ("art/battle/land/models/architecture/huts/textures", "rigidmodels/buildings/textures"),
+        ("art/campaign/prop", "rigidmodels/campaign/imported/textures"),
+        ("RigidModels/Decals", "rigidmodels/decals"),
+    ] {
+        let name = folder.replace('/', "_").to_lowercase();
+        let source = b.write(&format!("copy/raw_data/{folder}/{name}_diffuse.tga"), &tga(16, 16, RED));
+        assert_eq!(b.ok(&source).written, [format!("{target}/{name}_diffuse.dds")]);
+    }
+}
+
+#[test]
 fn the_parts_of_a_texture_find_each_other() {
     let b = Bench::new();
     b.write("work/a_mask1.tga", &tga(4, 4, [255; 4]));

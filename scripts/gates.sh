@@ -16,6 +16,7 @@
 #   WCE_THRONES  Thrones of Britannia's folder: its audio gates run too (skipped when not set)
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
 #   WCE_BOB_KIT  a scratch Assembly Kit BOB_Terrain ran in: the Heights & Normals and Tilemap gates compare with its outputs (skipped when not set)
+#   WCE_BOB_BUILDINGS  the working_data BOB made of assembly_kit's buildings (scripts/re/bob_oracle.py run --processor Building): the importer's are compared with it (skipped when not set)
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib.sh"
@@ -98,6 +99,10 @@ fi
 # The importer: textures of the campaign kit go where BOB put them, again and away; the kind of every .cs2 of the battle kit.
 if [ -d "$CKIT/working_data/rigidmodels/campaign" ]; then
     run import_check ex wce_import import_check "$CKIT/raw_data/art/campaign/prop" --into "$CKIT/working_data/rigidmodels" --kinds "$BKIT/raw_data"
+fi
+# The importer's buildings against BOB's, made of the same kit's sources (docs/re/bob_assets.md).
+if [ -n "${WCE_BOB_BUILDINGS:-}" ]; then
+    run building_check ex wce_import building_check "$GAME/assembly_kit/raw_data/art/battle/land/models/architecture" --bob "$WCE_BOB_BUILDINGS"
 fi
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
 run unit_formats      ex wce_assets unit_formats_check "$GAME"

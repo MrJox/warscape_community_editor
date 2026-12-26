@@ -5,8 +5,11 @@ BOB runs as a reference and its rules for tangents, vertices and clips are known
 done: `wce_formats::cas2` reads every chunk of the kits' 701 files. Phase 2 done: `wce_formats::texture_convert` makes every texture of
 the kits with an error no larger than BOB's (248 of 248); not looked at in the game yet. Phase 3 done: `wce_import` and the commands
 `import`, `reimport`, `delete_import` and `imports` ([importing.md](../importing.md)) handle textures and game-ready files; a `.cs2` is
-told and checked, then refused until its kind has a converter. Next: phase 4, buildings. Harness: `scripts/re/bob_oracle.py`, the
-examples `cas2_check`, `texture_check` and `import_check` (gates) and `scripts/import_check.sh`. Attila first.
+told and checked, then refused until its kind has a converter. Phase 4 done: buildings ([importing.md](../importing.md), "Buildings").
+The 70 compared match BOB but for the differences listed in [re/bob_assets.md](../re/bob_assets.md), "What is not as BOB has it"; two,
+launched from the editor's pack, were in a battle, burnt and collapsed. Next: phase 5, the dialog and drag and drop. Harness:
+`scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`, `import_check` and `building_check` (gates) and
+`scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -208,7 +211,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | 1 | Complete CS2 reader | **done** | all kit files read to the last byte |
 | 2 | Textures | **done** | error no worse than BOB's on the kit's pairs |
 | 3 | Import core: classification, settings, checks, staging, publishing | **done** | import, reimport and delete by script |
-| 4 | Buildings | 4 to 6 | the kit's buildings match BOB; one plays in game |
+| 4 | Buildings | **done** | the kit's buildings match BOB; one plays in game |
 | 5 | Dialog, Imported assets, drag and drop | 2 to 3 | a dropped building stands in the tile |
 | 6 | Project to mod pack, references followed, team rebuild | 1 to 1.5 | the pack works on a clean install |
 | | **First release** | **11 to 17** | |

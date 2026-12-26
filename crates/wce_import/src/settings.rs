@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use wce_formats::texture_convert::{TextureOptions, TextureRole};
 use wce_foundation::files::write_replacing;
 
+use crate::building::BuildingSettings;
 use crate::names;
 
 /// The end of a settings file's name.
@@ -142,6 +143,13 @@ impl Purpose {
         }
     }
 
+    /// What the textures in a folder of the kits' `raw_data` are for, where it tells.
+    pub fn of_folder(folder: &str) -> Option<Self> {
+        let folder = format!("{}/", folder.to_ascii_lowercase());
+        let folders = [("art/battle/land/models/", Self::Building), ("art/battle/naval/", Self::Ship), ("art/campaign/", Self::Campaign)];
+        folders.into_iter().find(|(f, _)| folder.starts_with(f)).map(|(_, purpose)| purpose)
+    }
+
     /// The folder of `raw_data` for the source of a texture that goes in a folder of the game: the same folder when it is none of these.
     pub fn sources_of(target: &str) -> String {
         Self::ALL.into_iter().find(|p| p.textures() == target).map_or_else(|| target.to_owned(), |p| p.sources().to_owned())
@@ -177,6 +185,8 @@ pub struct ImportFile {
     pub in_place: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub texture: Option<TextureSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub building: Option<BuildingSettings>,
     #[serde(default, rename = "source")]
     pub sources: Vec<Entry>,
     #[serde(default, rename = "output")]
@@ -369,6 +379,7 @@ mod tests {
             target: "rigidmodels/decals".to_owned(),
             in_place: false,
             texture: Some(TextureSettings { role: TextureRole::Colour, options: TextureRole::Colour.options() }),
+            building: None,
             sources: vec![Entry { file: "a_diffuse.tga".to_owned(), hash: "1-2".to_owned() }],
             outputs: vec![Entry { file: "rigidmodels/decals/a_diffuse.dds".to_owned(), hash: "3-4".to_owned() }],
             other: toml::Table::new(),
@@ -378,6 +389,8 @@ mod tests {
     #[test]
     fn a_settings_file_is_read_back_with_what_it_doesnt_know() {
         let mut file = sample();
+        assert_eq!(ImportFile::parse(&file.text()).unwrap(), file);
+        file.building = Some(BuildingSettings { can_burn: false, fire_spacing: 4.5, ..BuildingSettings::default() });
         assert_eq!(ImportFile::parse(&file.text()).unwrap(), file);
         file.other.insert("later".to_owned(), toml::Value::Integer(7));
         file.other.insert("table".to_owned(), toml::Value::Table([("x".to_owned(), toml::Value::Boolean(true))].into_iter().collect()));

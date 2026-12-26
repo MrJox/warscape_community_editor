@@ -2,18 +2,32 @@
 
 use wce_formats::texture_convert::TextureRole;
 
+use crate::building::CATEGORIES;
 use crate::look::{Choices, Side};
 use crate::settings::{Kind, Purpose};
 
 /// The words [`Choices::take`] knows, for a command's help.
-pub const USAGE: &str =
-    "[for=building|unit|ship|decal|campaign] [to=<game folder>] [role=colour|normal|...] [max_size=<pixels>] [kind=...] [overwrite]";
+pub const USAGE: &str = "[for=building|unit|ship|decal|campaign] [to=<game folder>] [role=colour|normal|...] [max_size=<pixels>] [kind=...] [overwrite]; for a \
+     building [category=generic|fort_wall|gate|...] [sound=stone|wood|...] [hit_points=<n>] [burns=yes|no] [collision_3d=yes|no] \
+     [joiner=yes|no] [auxiliary=yes|no] [gun=<gun type>] [fire_spacing=<metres>] [fps=<n>]";
 
 /// The value called `word`, or a message with the ones there are.
 fn one_of<T: Copy + serde::Serialize>(word: &str, all: &[T]) -> Result<T, String> {
     let name = |v: &T| toml::Value::try_from(v).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default();
     let found = all.iter().find(|v| name(v).eq_ignore_ascii_case(word)).copied();
     found.ok_or_else(|| format!("'{word}' is none of {}", all.iter().map(name).collect::<Vec<_>>().join(", ")))
+}
+
+fn number<T: std::str::FromStr>(value: &str) -> Result<T, String> {
+    value.parse().map_err(|_| format!("'{value}' is not a number for this"))
+}
+
+fn yes(value: &str) -> Result<bool, String> {
+    match value {
+        "yes" | "true" | "1" => Ok(true),
+        "no" | "false" | "0" => Ok(false),
+        _ => Err(format!("'{value}' is neither yes nor no")),
+    }
 }
 
 impl Choices {
@@ -35,6 +49,21 @@ impl Choices {
             "kind" => self.kind = Some(one_of(value, &Kind::ALL)?),
             "role" => self.role = Some(one_of(value, &TextureRole::ALL)?),
             "max_size" => self.max_size = Some(value.parse().map_err(|_| format!("'{value}' is not a number of pixels"))?),
+            "category" => {
+                let known = CATEGORIES.iter().find(|c| c.eq_ignore_ascii_case(value));
+                let known = known.ok_or_else(|| format!("'{value}' is none of {}", CATEGORIES.join(", ")))?;
+                self.building.category = Some((*known).to_owned());
+            }
+
+            "sound" => self.building.sound = Some(value.to_ascii_lowercase()),
+            "hit_points" => self.building.hit_points = Some(number(value)?),
+            "burns" => self.building.can_burn = Some(yes(value)?),
+            "collision_3d" => self.building.collision_3d = Some(yes(value)?),
+            "joiner" => self.building.joiner = Some(yes(value)?),
+            "auxiliary" => self.building.auxiliary = Some(yes(value)?),
+            "gun" => self.building.gun_type = Some(if value == "none" { String::new() } else { value.to_owned() }),
+            "fire_spacing" => self.building.fire_spacing = Some(number(value)?),
+            "fps" => self.building.fps = Some(number(value)?),
             "from" => {
                 self.side = Some(match value {
                     "original" => Side::Original,
