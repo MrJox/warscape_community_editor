@@ -8,6 +8,7 @@
 
 pub mod claims;
 pub mod features;
+pub mod forests;
 pub mod noise;
 pub mod profile;
 pub mod record;
@@ -24,7 +25,7 @@ pub const OWNER: &str = "tile_gen#";
 pub const EDGE_BAND_M: f64 = 64.0;
 
 /// The stages there are, by kind.
-pub static STAGES: &[&dyn Stage] = &[&relief::Relief, &features::Features];
+pub static STAGES: &[&dyn Stage] = &[&relief::Relief, &features::Features, &forests::Forests];
 
 /// A stage by kind.
 #[must_use]
@@ -83,6 +84,9 @@ pub struct Context<'a> {
     /// layers.
     pub heights: Vec<f32>,
     pub claims: Claims,
+
+    /// The height patches the earlier stages made.
+    pub patches: Vec<crate::height_patch::HeightPatch>,
 }
 
 impl Context<'_> {
@@ -118,11 +122,22 @@ pub struct Output {
     /// Height patches to make as elements (each owning its height layer; the stages after see their heights).
     pub patches: Vec<crate::height_patch::HeightPatch>,
 
+    /// Biome areas to make as elements (woods).
+    pub areas: Vec<WoodArea>,
+
     /// The cells it claimed.
     pub claims: Vec<(usize, Claim)>,
 
     /// What it made, for the user.
     pub summary: String,
+}
+
+/// A biome area a stage made: its closed outline (x, z on the tile), its biome's name and its seed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WoodArea {
+    pub outline: Vec<[f64; 2]>,
+    pub biome: String,
+    pub seed: u64,
 }
 
 /// A step of the generator.
@@ -157,7 +172,7 @@ pub fn run(profile: &Profile, grid: &Grid, base: &[f32], claims: Claims, record:
         return Err(format!("{} heights for a height map of {} x {}", base.len(), grid.w, grid.h));
     }
 
-    let mut cx = Context { grid, profile, heights: base.to_vec(), claims };
+    let mut cx = Context { grid, profile, heights: base.to_vec(), claims, patches: vec![] };
     let mut outs = vec![];
     for sc in &profile.stages {
         let stage = stage_named(&sc.kind).ok_or_else(|| format!("profile {}: no stage of kind {}", profile.name, sc.kind))?;
@@ -177,6 +192,8 @@ pub fn run(profile: &Profile, grid: &Grid, base: &[f32], claims: Claims, record:
         for &(cell, claim) in &output.claims {
             cx.claims.mark(cell, claim);
         }
+
+        cx.patches.extend(output.patches.iter().cloned());
 
         outs.push(StageOutput { id: sc.id().to_owned(), output });
     }

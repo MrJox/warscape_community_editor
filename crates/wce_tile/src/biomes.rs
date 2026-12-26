@@ -554,6 +554,7 @@ impl Biome {
             blocked_takes: false,
             off_ford_banks: false,
             clear_of,
+            slope: None,
         };
         let edge = self.edge.max(0.0);
         let layer = |name: &str, kind: Kind, g: Grid| Layer {

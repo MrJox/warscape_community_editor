@@ -87,9 +87,9 @@ built-in ones are made from `shores.toml`: *River shore*, *Lake shore*, *Lake be
 *Shingle beach*, *Marsh coast*. A river's or a lake's Shores section picks its *shore biome* (`wce_shore_biome`; missing: its kind's),
 its amount rows scaling the biome's layers by group. In the biomes window shore biomes are marked with waves; for one, *Give the
 selected water this shore* takes the place of Draw and Paint (a changed one becomes the tile's copy, in `biomes.wce`), and its Advanced
-view edits the layers (keys, amount group, density, zone from the edge, depth and height over the water, sizes, clumps, spacing; an
-edge layer's chance, offset and size) and the texture band, whose rules hold within that band of each water with it
-(`AreaMask::water`). Each water and each biome area is one part of `tile_document/generated.rs`: made again off the editor's thread
+view edits the layers (keys, amount group, density, zone from the edge, depth and height over the water, sizes, clumps, spacing,
+the ground's slope it lays on as a soft range in degrees, `slope` / `slope_fade`; an edge layer's chance, offset and size) and the
+texture band, whose rules hold within that band of each water with it (`AreaMask::water`). Each water and each biome area is one part of `tile_document/generated.rs`: made again off the editor's thread
 only when its own inputs change (its line, widths, fords, cliffs, settings and seed, the heights within 24 m, the buildings, bridges
 and roads near it, the table). `biomes window [simple | advanced] [preset]`.
 

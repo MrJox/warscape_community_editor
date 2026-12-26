@@ -82,6 +82,12 @@ impl Claims {
         }
     }
 
+    /// Whether a cell has a claim.
+    #[must_use]
+    pub fn cell_has(&self, cell: usize, claim: Claim) -> bool {
+        self.cells.get(cell).is_some_and(|&c| c & claim as u8 != 0)
+    }
+
     /// Marks every cell whose middle `inside` takes.
     pub fn mark_where(&mut self, claim: Claim, inside: impl Fn([f64; 2]) -> bool) -> Vec<usize> {
         let mut marked = vec![];

@@ -105,7 +105,7 @@ impl Stage for Features {
 }
 
 /// A name drawn by its weight.
-fn pick<'a>(rng: &mut Rng, weights: &'a [(String, f64)]) -> Option<&'a str> {
+pub(crate) fn pick<'a>(rng: &mut Rng, weights: &'a [(String, f64)]) -> Option<&'a str> {
     let total = weights.iter().map(|(_, w)| w.max(0.0)).sum::<f64>();
     if total <= 0.0 {
         return None;

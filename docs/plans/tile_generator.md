@@ -1,12 +1,13 @@
 # Tile generator: alternative battle tiles with features (plan, 2026-12-13)
 
 **Status (2026-12-26).** Branch `feature/tile-generator`, in the main checkout (the worktree removed for testing, user 2026-12-26;
-from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phase 1 done (framework
-and relief) and Phase 2 done (height patches and the features stage): "Phase 1 notes", "Phase 2 notes". Next step: Phase 3 (biome
-layer conditions and the forests stage). Scratch: `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's
-building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of
-`attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll
-of its features, `height_patches` after each, shots in `out/`).
+from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phases 1 (framework
+and relief), 2 (height patches and the features stage) and 3 (the slope condition on biome layers and the forests stage) done:
+"Phase 1 notes" to "Phase 3 notes". Next step: Phase 4 (the cliff biome and `cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
+(extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
+scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside
+it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll of its features; `gen3.txt` / `gen4.txt`: the forest profile seed 4 and
+rugged seed 9 with a reroll of its forests, top views; shots in `out/`).
 
 ## Goal
 
@@ -297,6 +298,23 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   makes the new ones in the `Generated` scene layer; all one undo entry.
 - The relief's `share` leaves part of the profile's range to the features (rugged 0.5, the others 0.6); the total is not fitted yet
   (the range stage, Phase 6, fits `min_height` / `scale` to whatever the tile spans).
+
+## Phase 3 notes
+
+- P2 is a slope condition only: a grid layer's `slope` (a `texture_rules::Range` in degrees, with `slope_fade`) weighs its chance,
+  the slope from the lay's ground by central differences 1 m either side. Off by default, so the built-in biomes and the shore hashes
+  are unchanged; the shore biome window's Advanced view has a Slope row. Height, hollow and distance-to-edge conditions were left
+  out: the edge distance is the layer's `edge` span already, and nothing needs the others yet (add them with the cliff biome if its
+  layers do). The standard biomes (trees, undergrowth, rocks) have no per-biome slope setting yet either.
+- The forests stage reads the earlier stages' patches (`Context::patches`) and returns `WoodArea`s (outline, biome, seed); the
+  editor makes them as biome areas (`adopt_biome` when the tile lacks the biome). One biome per tile, drawn from `biomes`.
+- A hill's wood is its outline spilled outwards (`spill`), so it starts at the foot; no wood on basins. Open-ground woods come from
+  `river_tile_gen::forest_areas` filtered by the claims (off water, roads, buildings by `clearance`; off the hills), taken in a random
+  order up to `free`. A wood that would overlap another or pass the `cap` is skipped.
+- The wood sizes started at 30 to 70 m (an 8x8's): on a 4x4 they were 20 m blobs; now 50 to 110 (forest profile 60 to 130).
+  First look (4x4 steppes): forest seed 4 one hill wood and two open woods, 9 % of the tile; rugged seed 9, 2 to 4 %.
+- Creating elements right after the generator's height layers change tripped the patched-index check (a building's snapped height
+  stale): `apply_tile_gen` marks the index invalid after the layers change, so it is rebuilt rather than patched.
 
 ## Open questions
 

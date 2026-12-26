@@ -85,6 +85,19 @@ add, height patches to make, and the places it claimed. The same seed and record
   - `clearance`: metres kept from the tile's water, roads and buildings.
   - `shapes`: weights by name, `{ dome = 3, ridge = 2 }`.
   - `rims`: weights for the sides of plateaus, escarpments and basins; domes and ridges are smooth.
+- **`forests`**: woods made as biome areas (`VegetationExclusionPolygonInstance` with `wce_biome`) in the `Generated` layer, marked
+  with their stage. Most go on the features' hills: a hill's wood is its outline spilled a little past it, so the wood starts at the
+  hill's foot and its edge band (smaller, sparser trees) lies there. Basins get none. Then a few woods on open ground, kept clear of
+  the tile's water, roads, buildings and the hills. Woods never overlap, and stop at the cap. One biome is drawn for all the tile's
+  woods; the tile's own copy of a biome of that name is used if it has one, else the built-in one is taken into the tile. Its
+  settings:
+  - `hills`: the chance a hill gets a wood, 0 to 1.
+  - `spill`: metres a hill's wood reaches past its foot.
+  - `free`: how many woods on open ground to try for.
+  - `radius`: an open-ground wood's radius, in metres for an 8x8 tile; smaller tiles take them in proportion.
+  - `cap`: the share of the tile woods may cover at most, 0 to 1.
+  - `clearance`: metres an open-ground wood keeps from the tile's water, roads and buildings (12).
+  - `biomes`: weights by biome name, `{ "Broadleaf wood" = 2, "Pine forest" = 1 }`.
 
 ## In the editor
 
