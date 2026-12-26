@@ -1,9 +1,10 @@
 # Tile generator and height patches
 
 (`wce_tile::tile_gen`, `wce_tile::height_patch`, `tile_document/tile_gen.rs`, `tile_document/height_patches.rs`;
-docs/plans/tile_generator.md.) The generator makes alternative variations of the vanilla land tiles from a seed: relief and height
-patches now, and in later phases woods on the hills, cliffs, rivers and roads. It works on the open tile, over the tile's own heights,
-and leaves them alone. What it makes goes in terrain layers it owns and in elements the user can edit afterwards.
+docs/plans/tile_generator.md.) The generator makes alternative variations of the vanilla land tiles from a seed: an eroded landform,
+woods where the ground would grow them and texture rules that follow the ground now, and in later phases cliffs, rivers and roads. It
+works on the open tile, over the tile's own heights, and leaves them alone. What it makes goes in terrain layers it owns, in elements
+the user can edit afterwards, and in texture rules named `Generated: ...`.
 
 ## Height patches
 
@@ -60,44 +61,42 @@ each place is for. Before the first stage, the editor claims:
 - its buildings.
 
 A stage also gets its own seed, drawn from the tile's seed, its id and how many times it was rerolled. It returns a height layer to
-add, height patches to make, and the places it claimed. The same seed and record always give the same tile.
+add, height patches and biome areas to make, texture rules, and the places it claimed. The same seed and record always give the
+same tile.
 
-- **`relief`**: rolling ground made of domain-warped fractal noise, faded to 0 over `edge_fade` metres from the edges (so the land
-  edges meet the neighbours) and over `water_fade` metres from the tile's water (60 by default, so banks stay level). Its settings are
-  each a range drawn by the seed, or one number:
-  - `scale`: the largest hills' size, in metres.
-  - `warp`: how much the hills bend and run together; 0 for none, about 0.5 for a lot.
-  - `sharpness`: over 1 flattens the low ground and keeps the hills; under 1 rounds everything.
-  - `below`: the share of the relief that lies under the edges' level, as hollows. The default is 0.2 to 0.3.
-  - `share`: the share of the profile's `relief` it spans; the features add the rest.
-
-  Its height is scaled until the tile's heights with it span `share` of a height drawn from the profile's `relief`. A tile whose own
-  ground already spans that much still gets relief spanning that share of the profile's lowest height.
-- **`features`**: height patches placed off the edge band, apart from each other, and clear of the tile's water, roads and buildings.
-  They are made as `WceHeightPatch` elements in the scene's `Generated` layer, each marked with its stage (`wce_gen_stage`), so they
-  can be moved and reshaped afterwards. Its settings:
-  - `count`: how many to try for.
-  - `radius`: in metres for an 8x8 tile; smaller tiles take them in proportion, a 4x4 half. A ridge is longer and narrower.
-  - `height`: in game units.
-  - `rim_width`: in metres.
-  - `roughness`: 0 to 1.
-  - `gap`: metres between their reaches; below 0 they may meet.
-  - `clearance`: metres kept from the tile's water, roads and buildings.
-  - `shapes`: weights by name, `{ dome = 3, ridge = 2 }`.
-  - `rims`: weights for the sides of plateaus, escarpments and basins; domes and ridges are smooth.
-- **`forests`**: woods made as biome areas (`VegetationExclusionPolygonInstance` with `wce_biome`) in the `Generated` layer, marked
-  with their stage. Most go on the features' hills: a hill's wood is its outline spilled a little past it, so the wood starts at the
-  hill's foot and its edge band (smaller, sparser trees) lies there. Basins get none. Then a few woods on open ground, kept clear of
-  the tile's water, roads, buildings and the hills. Woods never overlap, and stop at the cap. One biome is drawn for all the tile's
-  woods; the tile's own copy of a biome of that name is used if it has one, else the built-in one is taken into the tile. Its
-  settings:
-  - `hills`: the chance a hill gets a wood, 0 to 1.
-  - `spill`: metres a hill's wood reaches past its foot.
-  - `free`: how many woods on open ground to try for.
-  - `radius`: an open-ground wood's radius, in metres for an 8x8 tile; smaller tiles take them in proportion.
-  - `cap`: the share of the tile woods may cover at most, 0 to 1.
-  - `clearance`: metres an open-ground wood keeps from the tile's water, roads and buildings (12).
-  - `biomes`: weights by biome name, `{ "Broadleaf wood" = 2, "Pine forest" = 1 }`.
+- **`landform`**: the ground as one landscape. A field of domain-warped fractal noise mixed with ridged noise (crests and the valleys
+  between them) is faded into the tile's own ground over a wide edge band whose width a noise bends, so the land edges still meet the
+  neighbours without a straight rim, and over `water_fade` metres from the tile's water. It is scaled to a span drawn from the
+  profile's `relief`, then eroded: water droplets run downhill cutting gullies and laying soft feet, fans and floors, and a talus pass
+  lets ground steeper than `talus` slide. It is scaled again after the erosion, which wears the crests down. Its settings, each a range
+  drawn by the seed or one number:
+  - `scale`: the largest landforms, in metres.
+  - `warp`: how much they bend and run together.
+  - `ridges`: 0 to 1, the share of ridged noise.
+  - `sharpness`: over 1 opens the low ground and gathers the high ground into hills.
+  - `below`: the share under the edges' level, as hollows and valleys.
+  - `edge_band`: in metres; a fifth of the tile by default, at least 64. `edge_warp`: 0 to 1 (0.4), how much a noise bends it.
+  - `water_fade`: in metres (60).
+  - `droplets`: water erosion, droplets per cell of a 2 m grid; 0 for none.
+  - `talus`: the steepest slope loose ground holds, in degrees; 90 for no talus pass.
+  - `share`: the share of the drawn relief it spans (1).
+- **`forests`**: woods where the ground would grow them, made as biome areas (`VegetationExclusionPolygonInstance` with `wce_biome`)
+  in the `Generated` layer, marked with their stage. A forest field over the claims raster weighs steady slopes (`slopes`), the height
+  against the ground `around` a place (`tops` for hilltops and crests, `hollows` for valley floors), a warped noise in patches of
+  `patch` metres (`noise`) and a finer one that frays the edges. It is cut at the level that woods the drawn `cover`, off the tile's
+  water, roads and buildings by `clearance` and thinning out over `edge_keep` metres from the tile's edges. Pieces under `min_area`
+  square metres are dropped, the holes in the others filled, and each traced into a ragged outline. One biome is drawn for the tile
+  (`biomes`, weights by name); the tile's own copy of it is used if it has one, else the built-in one is taken in with an edge band of
+  `edge` metres (12) and `edge_density` (0.35) of the trees at the boundary.
+- **`textures`**: texture rules after the tile's own, named `Generated: ...`: rock on faces steeper than `rock_slope` degrees (mud,
+  as bare earth, where the tile set has no rock), and at 0 to 1 strength `scree` under it, `silt` down the gullies where water runs,
+  mud in `hollows` and drier grass on `crests`; a strength of 0 leaves the rule out. Generating again replaces them; the woods' floors
+  come with their biomes.
+- **`relief`** and **`features`**: the first generator's rolling noise and stamped height patches (domes, ridges, plateaus,
+  escarpments, basins as `WceHeightPatch` elements), no longer in the shipped profiles; a profile may still list them. `relief`:
+  `scale`, `warp`, `sharpness`, `below`, `edge_fade`, `water_fade`, `share`. `features`: `count`, `radius` (metres for an 8x8 tile,
+  smaller tiles in proportion), `height` (game units), `rim_width`, `roughness`, `gap`, `clearance`, `shapes` and `rims` (weights by
+  name).
 
 ## In the editor
 
@@ -109,7 +108,7 @@ composed map.
 - Generating again replaces the generator's layers and elements; a patch's edits are lost then.
 - `tile_gen reroll <stage>` gives one stage a new seed and makes everything again from the record. The stages not rerolled come out
   the same.
-- `tile_gen remove` takes the generator's layers, elements and record away, and keeps the user's own edits.
+- `tile_gen remove` takes the generator's layers, elements, texture rules and record away, and keeps the user's own edits.
 - `tile_gen profiles` lists the profiles.
 
 Each command is one undo entry.

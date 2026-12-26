@@ -114,7 +114,10 @@ mod tests {
     fn the_relief_spans_the_profiles_range_and_is_flat_at_the_edges() {
         let g = grid();
         for name in ["plains", "rolling", "rugged"] {
-            let profile = PROFILES.shipped().named(name).unwrap();
+            let mut profile = PROFILES.shipped().named(name).unwrap().clone();
+            profile.stages =
+                vec![super::super::profile::StageConfig { kind: "relief".to_owned(), id: String::new(), params: toml::Table::new() }];
+            let profile = &profile;
             for seed in 0..4 {
                 let base = vec![0.0f32; g.pixels()];
                 let out = run(profile, &g, &base, crate::tile_gen::tests::claims_of(&g), &Record::new(seed, name)).unwrap();

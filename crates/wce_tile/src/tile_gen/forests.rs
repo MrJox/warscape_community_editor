@@ -1,25 +1,26 @@
-//! The forests stage (docs/plans/tile_generator.md, Phase 3): woods as biome areas, most on the hills the stages before made (the area is
-//! the patch's outline, a little spilled past it, so the wood starts at the hill's foot and its edge band lies there), and a few free
-//! woods on open ground (`river_tile_gen::forest_areas`), all within a cap of the tile's area. They are made as biome area elements,
-//! so the user can move, reshape and rebiome them after.
+//! The forests stage (docs/plans/tile_generator.md, "Natural tiles rework"): woods where the ground would grow them, as biome areas.
 //!
-//! Settings: `hills` (the chance a hill gets a wood, 0 to 1), `spill` (metres a hill's wood reaches past its foot, a range), `free`
-//! (how many free woods, a range), `radius` (a free wood's radius in metres on an 8x8 tile, a smaller tile's in proportion), `cap` (the
-//! share of the tile woods may cover at most, 0 to 1), `clearance` (metres a free wood keeps from the tile's water, roads and
-//! buildings), `biomes` (weights by biome name: one is drawn for the tile's woods).
+//! A forest field over the tile's claims raster: how much a place suits a wood by its slope (`slopes`: steady sides, too steep to
+//! plough), its height against the ground around it (`tops`: hilltops and crests; `hollows`: valley floors and hollows), and a warped
+//! noise (`noise`, in patches about `patch` metres across) with a finer one that frays the edges. The field is cut at the level that
+//! leaves the drawn `cover` of the tile wooded, off the tile's water, roads and buildings (by `clearance`); pieces smaller than
+//! `min_area` are dropped, the holes in the rest filled, and each wood traced into a ragged outline. One biome is drawn for the tile's
+//! woods (`biomes`); `edge` and `edge_density` give a wood's edge band (sparser, smaller trees towards the boundary) when the biome is
+//! taken into the tile.
+//!
+//! Settings: `cover` (the share of the tile wooded, a range), `slopes`, `tops`, `hollows`, `noise` (weights), `patch` (metres),
+//! `around` (metres the ground around a place is averaged over for its height against it), `min_area` (square metres), `clearance`
+//! (metres), `edge_keep` (metres in from the tile's edges over which woods thin out, 48), `biomes` (weights by name), `edge` (metres),
+//! `edge_density` (0 to 1).
 
-use super::claims::{Claim, Claims};
-use super::noise::Rng;
+use std::collections::{BTreeMap, HashSet};
+
+use super::claims::Claim;
+use super::noise::{Rng, fbm};
 use super::profile::Params;
 use super::{Context, Output, Stage, WoodArea};
-use crate::height_patch::inside_distance;
-use crate::river_tile_gen::{ForestSettings, forest_areas};
 
 pub struct Forests;
-
-/// The tile size the sizes are for (metres: an 8x8 tile), and the smallest share of them a small tile takes.
-const FULL_SIZE_M: f64 = 1024.0;
-const MIN_SIZE: f64 = 0.35;
 
 impl Stage for Forests {
     fn kind(&self) -> &'static str {
@@ -34,119 +35,298 @@ impl Stage for Forests {
             return Ok(Output { summary: "forests: no biome".to_owned(), ..Output::default() });
         };
 
-        let cap = params.number("cap", 0.25).clamp(0.0, 1.0);
-        let total = (cx.claims.nx * cx.claims.nz).max(1) as f64;
-        let mut claims = cx.claims.clone();
-        let mut woods = Vec::<Vec<[f64; 2]>>::new();
-        let mut covered = 0usize;
-        // Takes a wood when it stays within the cap and off the woods taken; marks its cells.
-        let mut take = |outline: Vec<[f64; 2]>, claims: &mut Claims, woods: &mut Vec<Vec<[f64; 2]>>| -> bool {
-            let cells = cells_inside(claims, &outline);
-            if cells.is_empty() || cells.iter().any(|&c| claims.cell_has(c, Claim::Forest)) {
-                return false;
-            }
+        let cover = rng.range(params.range("cover", (0.05, 0.12))).clamp(0.0, 0.9);
+        let (w_slope, w_top, w_hollow, w_noise) =
+            (params.number("slopes", 1.0), params.number("tops", 0.6), params.number("hollows", 0.4), params.number("noise", 1.2));
+        let patch = params.number("patch", 140.0).max(10.0);
+        let around = params.number("around", 60.0).max(4.0);
+        let min_area = params.number("min_area", 1500.0).max(0.0);
+        let clearance = params.number("clearance", 12.0).max(0.0);
+        let edge_keep = params.number("edge_keep", 48.0).max(0.0);
+        let edge = (params.number("edge", 12.0) as f32, params.number("edge_density", 0.35) as f32);
+        let (noise_seed, fray_seed) = (rng.next_u64(), rng.next_u64());
 
-            if (covered + cells.len()) as f64 > cap * total {
-                return false;
-            }
+        let cl = &cx.claims;
+        let (nx, nz, cell) = (cl.nx, cl.nz, cl.cell);
+        // The ground at each cell's middle (metres), its slope (degrees), its height against the ground `around` it.
+        let ground = (0..nx * nz)
+            .map(|k| {
+                let c = cl.centre(k % nx, k / nx);
+                g.sample(&cx.heights, c[0], c[1]) / g.unit_scale
+            })
+            .collect::<Vec<_>>();
+        let at = |i: isize, j: isize| ground[(j.clamp(0, nz as isize - 1) as usize) * nx + i.clamp(0, nx as isize - 1) as usize];
+        let slope = (0..nx * nz)
+            .map(|k| {
+                let (i, j) = ((k % nx) as isize, (k / nx) as isize);
+                let gx = (at(i + 1, j) - at(i - 1, j)) / (2.0 * cell);
+                let gz = (at(i, j + 1) - at(i, j - 1)) / (2.0 * cell);
+                gx.hypot(gz).atan().to_degrees()
+            })
+            .collect::<Vec<_>>();
+        let mean = box_mean(&ground, nx, nz, (around / cell).round().max(1.0) as usize);
+        let rel = ground.iter().zip(&mean).map(|(h, m)| h - m).collect::<Vec<_>>();
+        let spread = (rel.iter().map(|r| r * r).sum::<f64>() / rel.len().max(1) as f64).sqrt().max(0.25);
 
-            covered += cells.len();
-            for &c in &cells {
-                claims.mark(c, Claim::Forest);
-            }
+        let taken = cl.distance_to(&[Claim::Water, Claim::Road, Claim::Building]);
+        let field = (0..nx * nz)
+            .map(|k| {
+                if f64::from(taken[k]) < clearance {
+                    return f64::NEG_INFINITY;
+                }
 
-            woods.push(outline);
-            true
-        };
+                let c = cl.centre(k % nx, k / nx);
+                // Steady sides suit a wood most: rising from about 5 degrees, falling off past 35.
+                let s = slope[k];
+                let sides = smooth((s - 4.0) / 8.0) * (1.0 - smooth((s - 30.0) / 15.0));
+                let r = rel[k] / spread;
+                let warp = fbm(noise_seed ^ 0x31, c[0], c[1], patch) * patch * 0.4;
+                let n = fbm(noise_seed, c[0] + warp, c[1] - warp, patch);
+                let fray = fbm(fray_seed, c[0], c[1], 18.0) * 0.25;
+                // Thinned out towards the tile's edges, so a wood is not cut off by them.
+                let d = c[0].min(c[1]).min(g.extent.0 - c[0]).min(g.extent.1 - c[1]);
+                let off_edge = if edge_keep > 0.0 { 2.0 * (1.0 - smooth(d / edge_keep)) } else { 0.0 };
+                w_slope * sides + w_top * r.clamp(0.0, 2.0) + w_hollow * (-r).clamp(0.0, 2.0) + w_noise * n + fray - off_edge
+            })
+            .collect::<Vec<_>>();
 
-        // The hills' woods first: a hill's outline is its foot.
-        let hills = params.number("hills", 0.7).clamp(0.0, 1.0);
-        let spill = params.range("spill", (0.0, 10.0));
-        let mut on_hills = 0;
-        for p in &cx.patches {
-            if p.settings.shape == crate::height_patch::Shape::Basin || rng.unit() >= hills {
+        // Cut at the level that woods the drawn cover.
+        let mut levels = field.iter().copied().filter(|v| v.is_finite()).collect::<Vec<_>>();
+        if levels.is_empty() || cover <= 0.0 {
+            return Ok(Output { summary: format!("forests: none ({biome})"), ..Output::default() });
+        }
+
+        levels.sort_by(f64::total_cmp);
+        let cut = levels[((1.0 - cover) * (levels.len() - 1) as f64).round() as usize];
+        let wooded = field.iter().map(|&v| v > cut).collect::<Vec<_>>();
+        let min_cells = ((min_area / (cell * cell)).ceil() as usize).max(4);
+        let mut woods = vec![];
+        let mut claims = vec![];
+        for comp in components(&wooded, nx, nz) {
+            if comp.len() < min_cells {
                 continue;
             }
 
-            let outline = spilled(&p.outline, rng.range(spill));
-            if take(outline, &mut claims, &mut woods) {
-                on_hills += 1;
-            }
+            let filled = fill_holes(&comp, nx);
+            let Some(outline) = trace(&filled, nx, cell) else { continue };
+            claims.extend(filled.iter().map(|&k| (k, Claim::Forest)));
+            woods.push(outline);
         }
 
-        // Then the free woods, clear of the water, roads, buildings and the hills.
-        let size = (g.extent.0.min(g.extent.1) / FULL_SIZE_M).clamp(MIN_SIZE, 1.0);
-        let free = rng.range(params.range("free", (0.0, 2.0))).round().max(0.0) as usize;
-        let radius = params.range("radius", (50.0, 110.0));
-        let clearance = params.number("clearance", 12.0).max(0.0);
-        let taken = cx.claims.distance_to(&[Claim::Water, Claim::Road, Claim::Building]);
-        let clear = |q: &[f64; 2]| claims.cell_at(q[0], q[1]).is_none_or(|i| f64::from(taken[i]) >= clearance);
-        let settings =
-            ForestSettings { spacing: 60.0 * size.max(0.5), threshold: -0.15, radius: (radius.0 * size, radius.1 * size), margin: 6.0 };
-        let mut candidates = forest_areas(rng.next_u64(), g.extent, &[], &settings)
+        let share = claims.len() as f64 / (nx * nz).max(1) as f64;
+        let summary =
+            format!("forests: {} wood(s) of {biome}, {:.0} % of the tile (drawn {:.0} %)", woods.len(), 100.0 * share, 100.0 * cover);
+        let areas = woods
             .into_iter()
-            .filter(|o| o.iter().all(clear) && o.iter().all(|q| !claims.has(q[0], q[1], Claim::Feature)))
-            .collect::<Vec<_>>();
-        let mut made_free = 0;
-        while made_free < free && !candidates.is_empty() {
-            let k = (rng.unit() * candidates.len() as f64) as usize;
-            let outline = candidates.swap_remove(k.min(candidates.len() - 1));
-            if take(outline, &mut claims, &mut woods) {
-                made_free += 1;
-            }
-        }
-
-        let claims = woods.iter().flat_map(|o| cells_inside(&claims, o)).map(|c| (c, Claim::Forest)).collect::<Vec<_>>();
-        let summary = format!(
-            "forests: {on_hills} on hills, {made_free} of {free} free, of {biome} ({:.0} % of the tile)",
-            100.0 * covered as f64 / total
-        );
-        let areas = woods.into_iter().map(|outline| WoodArea { outline, biome: biome.clone(), seed: rng.next_u64() % 10_000 }).collect();
+            .map(|outline| WoodArea { outline, biome: biome.clone(), seed: rng.next_u64() % 10_000, edge: Some(edge) })
+            .collect();
         Ok(Output { claims, areas, summary, ..Output::default() })
     }
 }
 
-/// The cells whose middles are inside an outline.
-fn cells_inside(claims: &Claims, outline: &[[f64; 2]]) -> Vec<usize> {
-    let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for q in outline {
-        lo = [lo[0].min(q[0]), lo[1].min(q[1])];
-        hi = [hi[0].max(q[0]), hi[1].max(q[1])];
-    }
+fn smooth(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
-    let mut out = vec![];
-    if lo[0] > hi[0] {
-        return out;
-    }
-
-    let range = |a: f64, b: f64, n: usize| {
-        let i0 = ((a / claims.cell).floor().max(0.0) as usize).min(n);
-        let i1 = ((b / claims.cell).ceil().max(0.0) as usize).min(n);
-        i0..i1
-    };
-    for j in range(lo[1], hi[1], claims.nz) {
-        for i in range(lo[0], hi[0], claims.nx) {
-            if inside_distance(claims.centre(i, j), outline, &|_| 1.0) > 0.0 {
-                out.push(j * claims.nx + i);
+/// The mean of a grid's values within `r` cells across and down of each (a box, edges clamped), by running sums.
+fn box_mean(v: &[f64], nx: usize, nz: usize, r: usize) -> Vec<f64> {
+    let pass = |v: &[f64], len: usize, count: usize, idx: &dyn Fn(usize, usize) -> usize| -> Vec<f64> {
+        let mut out = vec![0.0; v.len()];
+        for line in 0..count {
+            let get = |p: isize| v[idx(line, p.clamp(0, len as isize - 1) as usize)];
+            let mut sum = (-(r as isize)..=r as isize).map(get).sum::<f64>();
+            for p in 0..len {
+                out[idx(line, p)] = sum / (2 * r + 1) as f64;
+                sum += get(p as isize + r as isize + 1) - get(p as isize - r as isize);
             }
         }
+        out
+    };
+    let across = pass(v, nx, nz, &|line, p| line * nx + p);
+    pass(&across, nz, nx, &|line, p| p * nx + line)
+}
+
+/// The 4-connected pieces of the cells marked, each its cells.
+fn components(marked: &[bool], nx: usize, nz: usize) -> Vec<Vec<usize>> {
+    let mut seen = vec![false; marked.len()];
+    let mut out = vec![];
+    for start in 0..marked.len() {
+        if !marked[start] || seen[start] {
+            continue;
+        }
+
+        let mut comp = vec![];
+        let mut stack = vec![start];
+        seen[start] = true;
+        while let Some(k) = stack.pop() {
+            comp.push(k);
+            let (i, j) = (k % nx, k / nx);
+            let near = [(i > 0).then(|| k - 1), (i + 1 < nx).then(|| k + 1), (j > 0).then(|| k - nx), (j + 1 < nz).then(|| k + nx)];
+            for o in near.into_iter().flatten() {
+                if marked[o] && !seen[o] {
+                    seen[o] = true;
+                    stack.push(o);
+                }
+            }
+        }
+
+        out.push(comp);
     }
 
     out
 }
 
-/// An outline pushed out from its middle by `by` metres.
-fn spilled(outline: &[[f64; 2]], by: f64) -> Vec<[f64; 2]> {
-    let n = outline.len().max(1) as f64;
-    let c = outline.iter().fold([0.0, 0.0], |a, q| [a[0] + q[0] / n, a[1] + q[1] / n]);
-    outline
-        .iter()
-        .map(|q| {
-            let (dx, dz) = (q[0] - c[0], q[1] - c[1]);
-            let d = dx.hypot(dz);
-            if d < 1e-6 { *q } else { [q[0] + dx / d * by, q[1] + dz / d * by] }
-        })
-        .collect()
+/// A piece with its holes filled: every cell of its bounds the outside (4-connected from past the bounds) does not reach.
+fn fill_holes(comp: &[usize], nx: usize) -> Vec<usize> {
+    let (mut i0, mut i1, mut j0, mut j1) = (usize::MAX, 0, usize::MAX, 0);
+    for &k in comp {
+        let (i, j) = (k % nx, k / nx);
+        (i0, i1, j0, j1) = (i0.min(i), i1.max(i), j0.min(j), j1.max(j));
+    }
+
+    // A box one cell wider than the bounds each side, the piece in it.
+    let (bw, bh) = (i1 - i0 + 3, j1 - j0 + 3);
+    let mut inside = vec![false; bw * bh];
+    for &k in comp {
+        inside[(k / nx - j0 + 1) * bw + (k % nx - i0 + 1)] = true;
+    }
+
+    let mut outside = vec![false; bw * bh];
+    let mut stack = vec![0usize];
+    outside[0] = true;
+    while let Some(b) = stack.pop() {
+        let (i, j) = (b % bw, b / bw);
+        let near = [(i > 0).then(|| b - 1), (i + 1 < bw).then(|| b + 1), (j > 0).then(|| b - bw), (j + 1 < bh).then(|| b + bw)];
+        for o in near.into_iter().flatten() {
+            if !inside[o] && !outside[o] {
+                outside[o] = true;
+                stack.push(o);
+            }
+        }
+    }
+
+    (0..bw * bh).filter(|&b| !outside[b]).map(|b| (b / bw + j0 - 1) * nx + (b % bw + i0 - 1)).collect()
+}
+
+/// The outline of a piece without holes (x, z metres, cells `cell` across): its cells' outer sides followed round, smoothed (Chaikin)
+/// and simplified to points under a metre off it.
+fn trace(cells: &[usize], nx: usize, cell: f64) -> Option<Vec<[f64; 2]>> {
+    let set = cells.iter().copied().collect::<HashSet<_>>();
+    let inside = |i: isize, j: isize| i >= 0 && j >= 0 && (i as usize) < nx && set.contains(&(j as usize * nx + i as usize));
+    // Each outer side of a cell, from corner to corner, keeping the piece on the same hand all the way round.
+    let mut from: BTreeMap<(isize, isize), Vec<(isize, isize)>> = BTreeMap::new();
+    for &k in cells {
+        let (i, j) = ((k % nx) as isize, (k / nx) as isize);
+        if !inside(i, j - 1) {
+            from.entry((i + 1, j)).or_default().push((i, j));
+        }
+        if !inside(i, j + 1) {
+            from.entry((i, j + 1)).or_default().push((i + 1, j + 1));
+        }
+        if !inside(i - 1, j) {
+            from.entry((i, j)).or_default().push((i, j + 1));
+        }
+        if !inside(i + 1, j) {
+            from.entry((i + 1, j + 1)).or_default().push((i + 1, j));
+        }
+    }
+
+    // The longest loop: one, its holes filled, unless two of its cells only touch at a corner. Started from the first corner in order,
+    // so the same cells give the same outline.
+    let mut best: Vec<(isize, isize)> = vec![];
+    while let Some(start) = from.iter().find(|(_, v)| !v.is_empty()).map(|(k, _)| *k) {
+        let mut ring = vec![start];
+        let mut at = start;
+        let mut came = (0isize, 0isize);
+        while let Some(v) = from.get_mut(&at).filter(|v| !v.is_empty()) {
+            // Where two sides leave a corner, take the one turning the same way each time.
+            let k = v.iter().position(|&n| (n.0 - at.0) * came.1 - (n.1 - at.1) * came.0 < 0).unwrap_or(0);
+            let next = v.swap_remove(k);
+            came = (next.0 - at.0, next.1 - at.1);
+            at = next;
+            if at == start {
+                break;
+            }
+
+            ring.push(at);
+        }
+
+        if ring.len() > best.len() {
+            best = ring;
+        }
+    }
+
+    if best.len() < 4 {
+        return None;
+    }
+
+    let mut pts = best.iter().map(|&(i, j)| [i as f64 * cell, j as f64 * cell]).collect::<Vec<_>>();
+    for _ in 0..3 {
+        pts = chaikin(&pts);
+    }
+
+    let pts = simplify(&pts, 0.8);
+    (pts.len() >= 3).then_some(pts)
+}
+
+/// A closed outline cut at a quarter and three quarters of each side.
+fn chaikin(p: &[[f64; 2]]) -> Vec<[f64; 2]> {
+    let n = p.len();
+    let mut out = Vec::with_capacity(n * 2);
+    for k in 0..n {
+        let (a, b) = (p[k], p[(k + 1) % n]);
+        out.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+        out.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+
+    out
+}
+
+/// A closed outline's points kept where it strays more than `tol` metres from a straight line between the kept ones (Douglas-Peucker,
+/// split at the point farthest from the first).
+fn simplify(p: &[[f64; 2]], tol: f64) -> Vec<[f64; 2]> {
+    if p.len() < 4 {
+        return p.to_vec();
+    }
+
+    let far = (1..p.len()).max_by(|&a, &b| dist2(p[0], p[a]).total_cmp(&dist2(p[0], p[b]))).unwrap_or(1);
+    let closed = p.iter().copied().chain(std::iter::once(p[0])).collect::<Vec<_>>();
+    let mut keep = vec![false; closed.len()];
+    keep[0] = true;
+    keep[far] = true;
+    let mut stack = vec![(0, far), (far, p.len())];
+    while let Some((a, b)) = stack.pop() {
+        let (mut most, mut at) = (0.0, a);
+        for k in a + 1..b {
+            let d = off_line(closed[k], closed[a], closed[b]);
+            if d > most {
+                (most, at) = (d, k);
+            }
+        }
+
+        if most > tol {
+            keep[at] = true;
+            stack.push((a, at));
+            stack.push((at, b));
+        }
+    }
+
+    (0..p.len()).filter(|&k| keep[k]).map(|k| p[k]).collect()
+}
+
+fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
+    (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)
+}
+
+fn off_line(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let len = dx.hypot(dz);
+    if len < 1e-9 {
+        return dist2(p, a).sqrt();
+    }
+
+    ((p[0] - a[0]) * dz - (p[1] - a[1]) * dx).abs() / len
 }
 
 #[cfg(test)]
@@ -162,7 +342,7 @@ mod tests {
             name: "test".to_owned(),
             description: String::new(),
             tile_sets: vec![],
-            relief: (10.0, 20.0),
+            relief: (30.0, 40.0),
             stages: stages
                 .iter()
                 .map(|(kind, params)| StageConfig { kind: (*kind).to_owned(), id: String::new(), params: toml::from_str(params).unwrap() })
@@ -170,48 +350,51 @@ mod tests {
         }
     }
 
-    fn cells(g: &super::super::Grid) -> f64 {
-        let c = claims_of(g);
-        (c.nx * c.nz) as f64
+    fn area(o: &[[f64; 2]]) -> f64 {
+        (0..o.len())
+            .map(|k| {
+                let (a, b) = (o[k], o[(k + 1) % o.len()]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f64>()
+            .abs()
+            * 0.5
     }
 
     #[test]
-    fn woods_cover_the_hills_from_their_foot_and_keep_within_the_cap() {
-        let g = grid(8);
-        let hills = profile(&[("features", "count = 3\nshapes = { dome = 1 }"), ("forests", "hills = 1.0\nfree = 0\ncap = 1.0")]);
-        let capped = profile(&[("features", "count = 3\nshapes = { dome = 1 }"), ("forests", "hills = 1.0\nfree = 4\ncap = 0.03")]);
-        for seed in 1..6 {
-            let record = Record { seed, ..Record::default() };
-            let outs = run(&hills, &g, &vec![0.0; g.pixels()], claims_of(&g), &record).unwrap();
-            let (features, forests) = (&outs[0].output, &outs[1].output);
-            assert_eq!(forests.areas.len(), features.patches.len(), "seed {seed}: {}", forests.summary);
-            for patch in &features.patches {
-                let wood = forests.areas.iter().any(|a| patch.outline.iter().all(|q| inside_distance(*q, &a.outline, &|_| 1.0) >= -0.01));
-                assert!(wood, "seed {seed}: a hill's foot outside its wood");
-            }
-
-            assert!(forests.areas.iter().all(|a| a.biome == forests.areas[0].biome));
-            let outs = run(&capped, &g, &vec![0.0; g.pixels()], claims_of(&g), &record).unwrap();
-            let share = outs[1].output.claims.len() as f64 / cells(&g);
-            assert!(share <= 0.03 + 1e-9, "seed {seed}: {share}");
-        }
-    }
-
-    #[test]
-    fn free_woods_keep_clear_of_the_tiles_roads() {
-        let g = grid(8);
+    fn woods_cover_about_the_drawn_share_in_traced_pieces_off_the_roads() {
+        let g = grid(4);
         let mut claims = claims_of(&g);
-        claims.mark_where(Claim::Road, |q| (q[0] - 512.0).abs() < 6.0);
-        let p = profile(&[("forests", "free = 6\ncap = 0.5\nclearance = 12")]);
-        let mut made = 0;
-        for seed in 1..6 {
+        claims.mark_where(Claim::Road, |q| (q[0] - 256.0).abs() < 4.0);
+        let p = profile(&[("landform", "droplets = 0\ntalus = 90"), ("forests", "cover = 0.2\nclearance = 10")]);
+        for seed in 1..4 {
             let outs = run(&p, &g, &vec![0.0; g.pixels()], claims.clone(), &Record { seed, ..Record::default() }).unwrap();
-            for a in &outs[0].output.areas {
-                made += 1;
-                assert!(a.outline.iter().all(|q| (q[0] - 512.0).abs() >= 12.0), "seed {seed}: a wood on the road");
+            let f = &outs[1].output;
+            let share = f.claims.len() as f64 / (claims.nx * claims.nz) as f64;
+            assert!((0.12..0.3).contains(&share), "seed {seed}: {}", f.summary);
+            assert!(!f.areas.is_empty());
+            let drawn = f.areas.iter().map(|a| area(&a.outline)).sum::<f64>();
+            let cells = f.claims.len() as f64 * claims.cell * claims.cell;
+            assert!((drawn - cells).abs() < cells * 0.15, "seed {seed}: outlines {drawn} m² for {cells} m² of cells");
+            for a in &f.areas {
+                assert!(a.outline.len() >= 8, "seed {seed}: a wood of {} points", a.outline.len());
+                assert!(a.outline.iter().all(|q| (q[0] - 256.0).abs() >= 10.0 - 2.5), "seed {seed}: a wood on the road");
             }
         }
+    }
 
-        assert!(made > 0);
+    #[test]
+    fn a_traced_piece_follows_its_cells() {
+        // An L of cells, 2 m each, and a piece with a hole filled.
+        let nx = 20;
+        let cells = (0..nx * 20).filter(|k| (k % nx < 10 && k / nx < 4) || (k % nx < 4 && k / nx < 12)).collect::<Vec<_>>();
+        let o = trace(&cells, nx, 2.0).unwrap();
+        let cells_area = cells.len() as f64 * 4.0;
+        assert!((area(&o) - cells_area).abs() < cells_area * 0.15, "{} vs {cells_area}", area(&o));
+
+        let ring =
+            (0..nx * 20).filter(|k| (2..12).contains(&(k % nx)) && (2..12).contains(&(k / nx))).filter(|k| k % nx != 6 || k / nx != 6);
+        let filled = fill_holes(&ring.collect::<Vec<_>>(), nx);
+        assert_eq!(filled.len(), 100);
     }
 }
