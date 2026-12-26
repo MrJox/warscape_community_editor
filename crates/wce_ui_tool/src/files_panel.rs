@@ -1,4 +1,5 @@
-//! The UI Files panel: the UI files of the packs the tool opens (layouts, `.cml`, `.fc`), by folder, filtered; a double-click opens one.
+//! The UI Files panel: the UI files of the packs the tool opens (layouts, `.twui.xml`, `.cml`, `.fc`), by folder, filtered; a
+//! double-click opens one.
 
 use wce_editor::editor::Editor;
 use wce_editor::gui;
@@ -27,10 +28,10 @@ pub struct FilesPanel {
     scrolled_to: Option<String>,
 }
 
-/// A file the UI tool opens: a layout (no extension), `.cml` or `.fc`, under `ui/`.
+/// A file the UI tool opens, under `ui/`: a layout (no extension; `.twui.xml` in the later games), `.cml` or `.fc`.
 fn is_ui_file(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    path.starts_with("ui/") && (!name.contains('.') || name.ends_with(".cml") || name.ends_with(".fc"))
+    path.starts_with("ui/") && (!name.contains('.') || [".twui.xml", ".cml", ".fc"].iter().any(|x| name.ends_with(x)))
 }
 
 /// The folder right under `ui/` that holds a path, or `TOP`.
@@ -168,6 +169,8 @@ mod tests {
     fn ui_files_and_folders() {
         assert!(is_ui_file("ui/frontend ui/custom_battle"));
         assert!(is_ui_file("ui/common ui/fonts.cml"));
+        assert!(is_ui_file("ui/campaign ui/court_screen.twui.xml"));
+        assert!(!is_ui_file("ui/fontcategories.xml"));
         assert!(!is_ui_file("ui/skins/default/button.png"));
         assert!(!is_ui_file("db/units_tables/data"));
         assert_eq!(folder_of("ui/frontend ui/custom_battle"), "frontend ui");

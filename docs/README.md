@@ -130,7 +130,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_audio_tool` — Audio tool: sound banks as named trees, cross-bank search, playback; `src/tool.rs`, `src/tool/`, `src/player.rs`
 - `wce_cinematic_tool` — Cinematic tool: movie viewer, keyed scene editor with timeline, exports and launch; `src/tool.rs`,
   `src/timeline.rs`, `src/scene_doc.rs`
-- `wce_ui_tool` — UI tool: UI layouts as documents, visual canvas, raw XML pane, component fields; `src/tool.rs`, `src/document.rs`
+- `wce_ui_tool` — UI tool: UI layouts as documents, visual canvas, raw XML pane, component fields; `src/tool.rs`, `src/document.rs`,
+  `src/twui_document.rs`
 
 ### App, launch, CLI
 

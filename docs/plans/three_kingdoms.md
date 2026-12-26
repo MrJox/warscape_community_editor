@@ -26,7 +26,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 | Terrain and Prefab tools | hidden |
 | VFX tool | all 665 effects open, are edited (curves with their interpolations) and saved; the particles are not drawn, the handles and tooltips know Attila's names |
 | Tile tool | hidden |
-| UI tool | opens, draws and edits the 7 binary layouts ([ui_three_kingdoms.md](../formats/ui_three_kingdoms.md)), not yet the 611 `.twui.xml` |
+| UI tool | opens and edits the 611 `.twui.xml` layouts ([twui_xml.md](../formats/twui_xml.md)) and the 7 binary ones ([ui_three_kingdoms.md](../formats/ui_three_kingdoms.md)); not yet for `.twui.xml`: the canvas, the Export entries, UI XML and UI Fields |
 | Weather tool | hidden |
 | Audio tool | hidden; the sound banks and `event_data.dat` are read and written ([wwise_bank_three_kingdoms.md](../formats/wwise_bank_three_kingdoms.md)) |
 | Cinematic tool | hidden |

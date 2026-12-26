@@ -1,8 +1,8 @@
 # `.twui.xml` layouts (Three Kingdoms, Warhammer III)
 
 The text UI layouts of the later games: 611 in Three Kingdoms' packs (610 in `data.pack`, one in `data_ep.pack`; versions 129, 135 and
-136), 818 in Warhammer III's (version 142). Written by CA's UIEd. `wce_ui_model::twui` reads them over
-[`XmlDoc`](../../crates/wce_formats/src/xml_doc/mod.rs).
+136), 818 in Warhammer III's (version 142). Written by CA's UIEd. The editor reads them as a
+[`XmlDoc`](../../crates/wce_formats/src/xml_doc/mod.rs) (`wce_ui_model::twui`).
 
 ## Shape
 
@@ -36,7 +36,7 @@ The text UI layouts of the later games: 611 in Three Kingdoms' packs (610 in `da
 - The element name is the id in lower case, `_` for anything but a letter, a digit or `_`, and a `_` before a digit at the start
   (`3K_HUD_paragraph-TEST2`: `<_3k_hud_paragraph_test2>`). So are the components of all 611 layouts but one
   (`gain__per_turn_effect_entry`, `<gain_per_turn_effect_entry>`).
-- The game's components are nested up to 23 deep. `twui::check_depth` refuses a file nested deeper than 128.
+- The game's components are nested up to 23 deep. The editor refuses a file nested deeper than 128 (`twui::MAX_DEPTH`).
 - In attribute values UIEd writes `&`, `<`, `>` and `"` as entities and control characters as numeric references (`&#10;`: a line
   break; 137 of them and 5 `&#31;` in 41 of the 611).
 - UIEd's text: CRLF, tabs; an element with one attribute on one line, with more the name alone and each attribute on a line of its own

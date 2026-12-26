@@ -32,10 +32,10 @@ go through the same code; a version that fails reports its offset.
 `UI` in the tool switcher (Ctrl+6 in the default build, where Weather, VFX, Prefab, Tile and Terrain come first; Ctrl+4 in a release
 build). The tool has no 3D viewport. Panels:
 
-* **UI Files**: the files of the packs the tool opens (layouts, `.cml`, `.fc` under `ui/`), all of them or one folder (the combo), filtered by
-  the words of the search box. A double-click opens one, in place of the open layout (asking first when it has unsaved changes). The open
-  layout is highlighted and scrolled into view; `(project)` marks a layout saved in the project (that copy opens), `(mod)` one a mod pack
-  wins; the tooltip lists the packs that have it.
+* **UI Files**: the files of the packs the tool opens (layouts, `.twui.xml`, `.cml`, `.fc` under `ui/`), all of them or one folder (the
+  combo), filtered by the words of the search box. A double-click opens one, in place of the open layout (asking first when it has unsaved
+  changes). The open layout is highlighted and scrolled into view; `(project)` marks a layout saved in the project (that copy opens),
+  `(mod)` one a mod pack wins; the tooltip lists the packs that have it.
 * **UI Canvas**: the layout drawn from its default states: pictures from the game's packs (mod packs over vanilla; a picture that is not found is a
   magenta outline), text with the editor's font. Click selects the topmost component under the cursor, drag moves, the eight handles resize, the
   wheel zooms, middle mouse or Space+drag pans, arrows nudge (Shift: 10), Delete deletes, Ctrl+D duplicates. Outlines / Pictures / Text toggles.
@@ -115,6 +115,19 @@ The *UI Layers* tab (next to Assets) is the layout's tree with the buttons for c
 
 The same operations are in the UI menu, on the keyboard (Del, Ctrl+D) and for scripts and agents (`ui_add`, `ui_dup`, `ui_delete`, `ui_move_to <component> <target> before|after|inside`,
 `ui_rename`).
+
+## `.twui.xml` layouts (Three Kingdoms)
+
+Three Kingdoms' text layouts ([twui_xml.md](formats/twui_xml.md)) open the same way (UI Files, Assets, `ui_open`), as a document of their
+own (`TwuiDocument`): every edit is a span of the text, one undo step, and Save writes the file with only those spans changed.
+
+* **UI Canvas** does not draw them yet.
+* **UI Layers** has the same buttons, drag and drop and renaming as for the binary layouts; the **Inspector** edits the attributes of the
+  selected component, its states and images.
+* The keyboard (Del, Ctrl+D, the arrows), UI XML, UI Fields, UI Related, Export's entries for one layout and the reload of a file
+  changed on disk know only the binary layouts.
+
+Scripted use: `twui_select`, `twui_edit`, `twui_rename`, `twui_set`, `twui_save`, `twui_assert_children`, `twui_assert_whole`.
 
 ## Properties, in the game's words
 

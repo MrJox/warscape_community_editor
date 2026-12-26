@@ -14,7 +14,8 @@ use wce_editor::gui::{self, Vec2, col32, v2};
 use wce_editor::theme;
 use wce_editor::tool::Tool;
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
-use wce_editor_core::document::Document;
+use wce_editor_core::document::{Document, SaveTarget};
+use wce_editor_core::document_manager::DocumentManager;
 use wce_foundation::log;
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_ui_model::DrawItem;
@@ -28,6 +29,7 @@ use wce_ui_model::{Entry, EntryKind, UiModel};
 
 use crate::document::{Source, UiDocument, index_of, item_of};
 use crate::files_panel::FilesPanel;
+use crate::twui_document::TwuiDocument;
 
 #[derive(Clone, Copy, Debug)]
 struct View {
@@ -118,6 +120,8 @@ pub struct UiTool {
     rel_models: HashMap<String, Option<Rc<UiModel>>>,
     rel_layers: Option<(String, Rc<Layers>)>,
     files: FilesPanel,
+    /// A `.twui.xml` component being renamed in the Layers panel.
+    twui_rename: crate::twui_panel::Rename,
 }
 
 /// A layout's draw list, its components, which of them show and their rectangles, for a version of it shown with these options.
@@ -170,6 +174,15 @@ fn rgba(c: [u8; 4]) -> u32 {
 /// The UI tool's document (the layout it edits).
 fn active_doc(e: &Editor) -> Option<DocumentId> {
     e.docs.of_tool("ui").filter(|&i| e.docs.find_as::<UiDocument>(i).is_some())
+}
+
+/// What a panel of the binary layouts says without one.
+fn none_open(e: &Editor) -> &'static str {
+    if crate::twui_panel::twui_doc_id(e).is_some() {
+        "Not for .twui.xml layouts: select a component\nin UI Layers and edit it in the Inspector."
+    } else {
+        "No UI layout is open."
+    }
 }
 
 fn selected(e: &Editor, doc: DocumentId) -> Option<usize> {
@@ -654,7 +667,10 @@ Only the preview: the file is not changed.");
     /// The UI Files panel; a double-click opens the file in this tool (replacing the open layout, asking first when it has changes).
     fn files_panel(&mut self, e: &mut Editor) {
         wce_foundation::wce_prof!("ui.files");
-        let open_doc = active_doc(e).and_then(|id| ui_doc_ref(e, id)).map(|d| d.source.vfs_path.clone());
+        let open_doc = match crate::twui_panel::twui_doc_id(e) {
+            Some(id) => e.docs.find_as::<TwuiDocument>(id).map(|d| d.source().vfs_path.clone()),
+            None => active_doc(e).and_then(|id| ui_doc_ref(e, id)).map(|d| d.source.vfs_path.clone()),
+        };
         let mut files = std::mem::take(&mut self.files);
         let picked = files.draw(e, open_doc.as_deref().filter(|p| !p.is_empty()));
         self.files = files;
@@ -675,7 +691,7 @@ Only the preview: the file is not changed.");
         }
 
         let Some(id) = active_doc(e) else {
-            gui::text_disabled("No UI layout is open.");
+            gui::text_disabled(none_open(e));
             gui::end();
             return;
         };
@@ -799,9 +815,15 @@ linked by the component name '{}'",
             return;
         }
 
+        if crate::twui_panel::twui_doc_id(e).is_some() {
+            gui::text_disabled(none_open(e));
+            gui::end();
+            return;
+        }
+
         let Some(id) = active_doc(e) else {
             gui::text_disabled(
-                "Open a UI layout: double-click one in Assets (files under ui/ without an extension), or use the command ui_open <path>.",
+                "Open a UI layout: double-click one in Assets (files under ui/ without an extension, or *.twui.xml), or use the command ui_open <path>.",
             );
             gui::end();
             return;
@@ -1286,7 +1308,7 @@ linked by the component name '{}'",
         }
 
         let Some(id) = active_doc(e) else {
-            gui::text_disabled("No UI layout is open.");
+            gui::text_disabled(none_open(e));
             gui::end();
             return;
         };
@@ -1415,7 +1437,7 @@ linked by the component name '{}'",
         }
 
         let Some(id) = active_doc(e) else {
-            gui::text_disabled("No UI layout is open.");
+            gui::text_disabled(none_open(e));
             gui::end();
             return;
         };
@@ -1618,15 +1640,7 @@ linked by the component name '{}'",
             return Err("the pack file must end in .pack".into());
         }
 
-        let ids: Vec<DocumentId> = e.docs.order().iter().copied().filter(|&i| ui_doc_ref(e, i).is_some()).collect();
-        for id in ids {
-            let Some(d) = ui_doc(e, id) else { continue };
-            if d.modified() && !d.source.vfs_path.is_empty() {
-                let to = project.join(&d.source.vfs_path);
-                d.save(&wce_editor_core::document::SaveTarget { path: to })?;
-            }
-        }
-
+        save_into_project(&mut e.docs, &project)?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         collect_files(&project, &project, &mut files)?;
         if files.is_empty() {
@@ -1856,6 +1870,12 @@ linked by the component name '{}'",
         wce_foundation::wce_prof!("ui.layers");
         gui::set_next_window_size(v2(300.0, 480.0), gui::COND_FIRST_USE_EVER);
         if !gui::begin("UI Layers", None, 0) {
+            gui::end();
+            return;
+        }
+
+        if let Some(id) = crate::twui_panel::twui_doc_id(e) {
+            crate::twui_panel::layers(&mut self.twui_rename, e, id);
             gui::end();
             return;
         }
@@ -2171,6 +2191,24 @@ fn prop_control(p: &Prop) -> Option<PropEdit> {
     }
 }
 
+/// Saves the layouts of the packs that have unsaved changes, of both kinds, into the project folder.
+fn save_into_project(docs: &mut DocumentManager, project: &std::path::Path) -> Result<(), String> {
+    for id in docs.order().to_vec() {
+        let binary = docs.find_as::<UiDocument>(id).map(|d| &d.source);
+        let Some(source) = binary.or_else(|| docs.find_as::<TwuiDocument>(id).map(TwuiDocument::source)) else { continue };
+        if source.vfs_path.is_empty() {
+            continue;
+        }
+
+        let path = project.join(&source.vfs_path);
+        if let Some(d) = docs.find_mut(id).filter(|d| d.modified()) {
+            d.save(&SaveTarget { path })?;
+        }
+    }
+
+    Ok(())
+}
+
 /// Every file under `dir` as (path relative to `root`, lower case with `/`, bytes); hidden files and packs are left out.
 fn collect_files(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), String> {
     for ent in std::fs::read_dir(dir).map_err(|er| format!("cannot read {}: {er}", dir.display()))? {
@@ -2401,7 +2439,7 @@ impl Tool for UiTool {
 
     /// Layouts have no extension in the packs.
     fn opens(&self) -> Vec<String> {
-        vec![String::new(), ".cml".into(), ".fc".into(), ".uixml".into()]
+        vec![String::new(), ".cml".into(), ".fc".into(), ".uixml".into(), ".twui.xml".into()]
     }
 
     fn shows_viewport(&self) -> bool {
@@ -2522,6 +2560,7 @@ impl Tool for UiTool {
 
     fn register_commands(&self, c: &mut CommandRegistry<Editor>) {
         crate::commands::register(c);
+        crate::commands::register_twui(c);
     }
 
     fn open(&mut self, e: &mut Editor, path: &str, from_packs: bool) -> Result<Box<dyn Document>, String> {
@@ -2536,6 +2575,12 @@ impl Tool for UiTool {
             let bytes = std::fs::read(path).map_err(|e| format!("cannot read {path}: {e}"))?;
             (Source { vfs_path: String::new(), disk: PathBuf::from(path), label: "loose".to_owned() }, bytes)
         };
+
+        if wce_ui_model::twui::looks_like_twui(&bytes) {
+            let doc = TwuiDocument::new(source, bytes, e.loose_dir())?;
+            log::info(format!("UI layout {path}: .twui.xml version {}", doc.version().map_or_else(|| "?".to_owned(), |v| v.to_string())));
+            return Ok(Box::new(doc));
+        }
 
         let model = if wce_ui_format::looks_like_ui(&bytes) {
             UiModel::from_bytes(&bytes)?
@@ -2558,7 +2603,12 @@ impl Tool for UiTool {
         let file = copy.join(&meta.inner);
         let bytes = std::fs::read(&file).map_err(|err| format!("{}: {err}", file.display()))?;
         let mut doc = self.open(e, &meta.open, meta.from_packs)?;
-        doc.as_any_mut().downcast_mut::<UiDocument>().ok_or("not a UI layout")?.restore_from(&bytes)?;
+        let any = doc.as_any_mut();
+        match any.downcast_mut::<TwuiDocument>() {
+            Some(layout) => layout.restore_from(bytes)?,
+            None => any.downcast_mut::<UiDocument>().ok_or("not a UI layout")?.restore_from(&bytes)?,
+        }
+
         Ok(Some(doc))
     }
 
@@ -2729,5 +2779,28 @@ impl UiTool {
 
     pub(crate) fn entries_of(e: &Editor, id: DocumentId) -> Vec<Entry> {
         ui_doc_ref(e, id).map(|d| d.entries().as_ref().clone()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use wce_scene::render_scene::RenderScene;
+
+    use super::*;
+
+    #[test]
+    fn an_export_saves_a_text_layout_first() {
+        let dir = std::env::temp_dir().join(format!("wce_ui_export_{}", std::process::id()));
+        let source = Source { vfs_path: "ui/x.twui.xml".to_owned(), ..Default::default() };
+        let file = "<layout>\n<hierarchy>\n<root this=\"R\"/>\n</hierarchy>\n<components>\n<root this=\"R\"/>\n</components>\n</layout>\n";
+        let mut d = TwuiDocument::new(source, file.as_bytes().to_vec(), dir.clone()).expect("a layout");
+        d.add_child("R", "new").expect("added");
+        let edited = d.bytes();
+        let mut docs = DocumentManager::default();
+        let id = docs.add(&mut RenderScene::default(), Box::new(d), "ui").expect("opened");
+        save_into_project(&mut docs, &dir).expect("saved");
+        assert_eq!(std::fs::read(dir.join("ui/x.twui.xml")).expect("written"), edited);
+        assert!(docs.find(id).is_some_and(|d| !d.modified()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

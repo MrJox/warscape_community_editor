@@ -838,3 +838,125 @@ pub fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 }
+
+/// The `.twui.xml` layout's commands (Three Kingdoms, Warhammer III): selection by component id or GUID, the structure edits, saving,
+/// and the checks of the scripted gate.
+pub fn register_twui(c: &mut CommandRegistry<Editor>) {
+    use crate::twui_document::TwuiDocument;
+    use crate::twui_panel::{run, select_guid, selected_guid, twui_doc_id};
+
+    /// A component by its id (the first one) or GUID.
+    fn find(e: &Editor, token: &str) -> Result<(DocumentId, String), String> {
+        let id = twui_doc_id(e).ok_or("no .twui.xml layout is open")?;
+        let d = e.docs.find_as::<TwuiDocument>(id).ok_or("no .twui.xml layout is open")?;
+        let ix = d.index();
+        if ix.nodes.contains_key(token) {
+            return Ok((id, token.to_owned()));
+        }
+
+        let mut hits: Vec<(usize, String)> = ix
+            .comps
+            .iter()
+            .filter(|&(g, &c)| ix.nodes.contains_key(g) && d.xml().get(c, "id").as_deref() == Some(token))
+            .map(|(g, &c)| (c, g.clone()))
+            .collect();
+        hits.sort();
+        hits.into_iter().next().map(|(_, g)| (id, g)).ok_or_else(|| format!("no component '{token}'"))
+    }
+
+    c.add("twui_select", "twui_select <id|guid>", "Selects a component of the open .twui.xml layout", |e, a| {
+        let Some(t) = a.first() else { return fail("usage: twui_select <id|guid>") };
+        match find(e, t) {
+            Ok((id, g)) => {
+                select_guid(e, id, &g);
+                ok(format!("selected {g}"))
+            }
+
+            Err(m) => fail(m),
+        }
+    });
+
+    c.add(
+        "twui_edit",
+        "twui_edit <add|dup|del|up|down|in|out> [new id]",
+        "A structure edit on the selected component (add: a child named the new id)",
+        |e, a| {
+            let Some(what) = a.first() else { return fail("usage: twui_edit <add|dup|del|up|down|in|out> [new id]") };
+            let Some(id) = twui_doc_id(e) else { return fail("no .twui.xml layout is open") };
+            let name = a.get(1).map_or("new_component", String::as_str);
+            match run(e, id, what, name) {
+                Ok(()) => ok(format!("{what}: selected {}", selected_guid(e, id).unwrap_or_default())),
+                Err(m) => fail(m),
+            }
+        },
+    );
+
+    c.add("twui_rename", "twui_rename <new id>", "Renames the selected component (its id and its elements)", |e, a| {
+        let Some(name) = a.first() else { return fail("usage: twui_rename <new id>") };
+        let Some(id) = twui_doc_id(e) else { return fail("no .twui.xml layout is open") };
+        let Some(g) = selected_guid(e, id) else { return fail("nothing selected") };
+        match e.docs.find_as_mut::<TwuiDocument>(id).map(|d| d.rename(&g, name)) {
+            Some(Ok(_)) => ok(format!("renamed to {name}")),
+            Some(Err(m)) => fail(m),
+            None => fail("no .twui.xml layout is open"),
+        }
+    });
+
+    c.add("twui_set", "twui_set <attribute> <value>", "Sets an attribute of the selected component (one undo step)", |e, a| {
+        let (Some(attr), Some(value)) = (a.first(), a.get(1)) else { return fail("usage: twui_set <attribute> <value>") };
+        let Some(id) = twui_doc_id(e) else { return fail("no .twui.xml layout is open") };
+        let Some(g) = selected_guid(e, id) else { return fail("nothing selected") };
+        let Some(d) = e.docs.find_as_mut::<TwuiDocument>(id) else { return fail("no .twui.xml layout is open") };
+        let c = match wce_ui_model::twui::component_of(&d.index(), &g) {
+            Ok(c) => c,
+            Err(m) => return fail(m),
+        };
+        let Some(at) = d.xml().find_attr(c, attr) else { return fail(format!("the component has no {attr}")) };
+        d.set_attr(c, at, value, 0);
+        ok(format!("{attr} = {value}"))
+    });
+
+    c.add("twui_save", "twui_save <file>", "Writes the open .twui.xml layout, as it is now, to a file", |e, a| {
+        let Some(p) = a.first() else { return fail("usage: twui_save <file>") };
+        let Some(id) = twui_doc_id(e) else { return fail("no .twui.xml layout is open") };
+        match e.docs.find_as::<TwuiDocument>(id).map(|d| std::fs::write(p, d.bytes())) {
+            Some(Ok(())) => ok(format!("wrote {p}")),
+            Some(Err(m)) => fail(m.to_string()),
+            None => fail("no .twui.xml layout is open"),
+        }
+    });
+
+    c.add(
+        "twui_assert_children",
+        "twui_assert_children <id|guid> <child id,child id,...|->",
+        "test: a component's children, by element name",
+        |e, a| {
+            let (Some(t), Some(want)) = (a.first(), a.get(1)) else { return fail("usage: twui_assert_children <id|guid> <names|->") };
+            let (id, g) = match find(e, t) {
+                Ok(x) => x,
+                Err(m) => return fail(m),
+            };
+
+            let Some(tree) = e.docs.find_as::<TwuiDocument>(id).and_then(|d| d.tree()) else { return fail("no hierarchy") };
+            fn find_node<'a>(n: &'a wce_ui_model::twui::TreeNode, g: &str) -> Option<&'a wce_ui_model::twui::TreeNode> {
+                if n.guid == g { Some(n) } else { n.children.iter().find_map(|c| find_node(c, g)) }
+            }
+
+            let have =
+                find_node(&tree, &g).map(|n| n.children.iter().map(|c| c.name.clone()).collect::<Vec<_>>().join(",")).unwrap_or_default();
+            let want = if want == "-" { String::new() } else { want.clone() };
+            if have == want { ok("") } else { fail(format!("children of {t}: {have} (expected {want})")) }
+        },
+    );
+
+    c.add(
+        "twui_assert_whole",
+        "twui_assert_whole",
+        "test: no hierarchy node without its component, no component without its node or of another name",
+        |e, _| {
+            let Some(id) = twui_doc_id(e) else { return fail("no .twui.xml layout is open") };
+            let p = e.docs.find_as::<TwuiDocument>(id).map(|d| wce_ui_model::twui::problems(d.xml())).unwrap_or_default();
+            if p.is_empty() { ok("") } else { fail(p.join("; ")) }
+        },
+    );
+}
