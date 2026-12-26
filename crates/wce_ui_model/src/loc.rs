@@ -9,6 +9,9 @@ use rpfm_lib::files::loc::Loc;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use wce_vfs::Vfs;
 
+/// Loc key prefix of a layout's localised state text.
+pub const UIED_TEXT: &str = "uied_component_texts_localised_string_";
+
 /// Loc key prefix of a `{{tr:key}}` replacement.
 pub const TEXT_REPLACEMENT: &str = "ui_text_replacements_localised_text_";
 

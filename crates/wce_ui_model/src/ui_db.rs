@@ -1,4 +1,4 @@
-//! What a preview of a `.twui.xml` layout needs of the game's DB to evaluate its contexts as a player would see them: the factions
+//! What the `.twui.xml` preview reads from the game's DB to evaluate the layouts' contexts as a player would see them: the factions
 //! (their names, subcultures and cultures), each campaign's playable factions, the court offices' titles.
 
 use std::collections::HashMap;

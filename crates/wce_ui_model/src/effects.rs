@@ -6,6 +6,20 @@ use std::rc::Rc;
 
 use crate::cco::Val;
 
+/// The loc key prefix of a record property, by context object type: a `ContextTextLabel` bound to one of these records shows the
+/// `text/db` string `<prefix><record key>`.
+pub const RECORD_LOC: &[(&str, &[(&str, &str)])] = &[
+    ("CcoEffectBundle", &[("Name", "effect_bundles_localised_title_"), ("Description", "effect_bundles_localised_description_")]),
+    ("CcoCampaignPooledResource", &[("Name", "pooled_resources_display_name_")]),
+    ("CcoEquippedSetCeo", &[("Title", "ceo_equipped_set_bonuses_title_"), ("Description", "ceo_equipped_set_bonuses_description_")]),
+    ("CcoEffect", &[("LocalisedDescriptionWithoutScope", "effects_description_"), ("Description", "effects_description_")]),
+];
+
+/// The record properties of a context object type and their loc prefixes.
+pub fn record_loc(object_id: &str) -> Option<&'static [(&'static str, &'static str)]> {
+    RECORD_LOC.iter().find(|(o, _)| *o == object_id).map(|(_, p)| *p)
+}
+
 /// The loc prefixes the effect records read.
 const TEXT_PREFIXES: &[&str] = &[
     "effect_bundles_localised_title_",
