@@ -286,6 +286,11 @@ pub struct TileProject {
     pub texture_rules: Option<crate::texture_rules::RuleSet>,
     pub texture_rules_dirty: bool,
 
+    /// The tile generator's record (`tile_gen::record`), when the tile was generated; its layers are in `layers` (owned
+    /// `tile_gen#<stage>`). `tile_gen_dirty`: changed since it was saved.
+    pub tile_gen: Option<crate::tile_gen::record::Record>,
+    pub tile_gen_dirty: bool,
+
     /// The biomes the tile's areas use (`biomes`, their own file); `biomes_dirty`: changed since saved.
     pub biomes: Vec<crate::biomes::Biome>,
 
@@ -537,6 +542,8 @@ impl TileProject {
             view: None,
             texture_rules: None,
             texture_rules_dirty: false,
+            tile_gen: None,
+            tile_gen_dirty: false,
             biomes: vec![],
             coast: None,
             biomes_dirty: false,
@@ -556,6 +563,15 @@ impl TileProject {
                 std::fs::read(&rules_file)
                     .map_err(|error| format!("{}: {error}", rules_file.display()))
                     .and_then(|b| crate::texture_rules::parse(&b).map_err(|e| format!("{}: {e}", rules_file.display())))?,
+            );
+        }
+
+        let record_file = project.dir.join(crate::tile_gen::record::FILE);
+        if record_file.exists() {
+            project.tile_gen = Some(
+                std::fs::read(&record_file)
+                    .map_err(|error| format!("{}: {error}", record_file.display()))
+                    .and_then(|b| crate::tile_gen::record::parse(&b).map_err(|e| format!("{}: {e}", record_file.display())))?,
             );
         }
 
@@ -1031,6 +1047,25 @@ impl TileProject {
 
         self.texture_rules_dirty = false;
 
+        // The tile generator's record, as the rules.
+        let record_file = out_dir.join(crate::tile_gen::record::FILE);
+        match &self.tile_gen {
+            Some(record) if self.tile_gen_dirty || elsewhere => {
+                wce_foundation::files::write_replacing(&record_file, crate::tile_gen::record::text(record))
+                    .map_err(|_| format!("could not write {}", record_file.display()))?;
+                wrote = true;
+            }
+
+            None if self.tile_gen_dirty && record_file.exists() => {
+                std::fs::remove_file(&record_file).map_err(|_| format!("could not remove {}", record_file.display()))?;
+                wrote = true;
+            }
+
+            _ => {}
+        }
+
+        self.tile_gen_dirty = false;
+
         // The biomes, as the rules.
         let biomes_file = out_dir.join(crate::biomes::FILE);
         let has_biomes = !self.biomes.is_empty() || self.coast.is_some();
@@ -1322,6 +1357,7 @@ impl TileProject {
                 || name == WCE_FILE
                 || name == crate::terrain_layers::FILE
                 || name == crate::texture_rules::FILE
+                || name == crate::tile_gen::record::FILE
                 || name == crate::biomes::FILE
                 || name == "height_map_0.png"
                 || (name == "blend_map.tif" && self.blend.is_some())
@@ -1538,6 +1574,7 @@ impl TileProject {
                     || name == WCE_FILE
                     || name == crate::terrain_layers::FILE
                     || name == crate::texture_rules::FILE
+                    || name == crate::tile_gen::record::FILE
                     || name == crate::biomes::FILE
                     || name == "height_map_0.png"
                     || (name == "blend_map.tif" && self.blend.is_some())

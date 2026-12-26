@@ -46,6 +46,7 @@ history work on them.
 - [vegetation.md](vegetation.md): the vegetation brush, vegetation sets, procedural trees, grass.
 - [rivers.md](rivers.md): splines (rivers, roads), Bake, water, river links, river beds, water checks, profile, widths, generated river
   tiles, joining, crossings, cliff banks.
+- [tile_generator.md](tile_generator.md): the tile generator: profiles, stages (relief), `tile_gen`, rerolls, its record.
 - [shores.md](shores.md): a river's shore by its points, rapids, lakes, shores, shore biomes, lake shores and cliffs, sea coast,
   waterfalls.
 - [prefabs.md](prefabs.md): prefabs: the library, references, copies into references, overrides.

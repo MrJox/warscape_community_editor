@@ -171,8 +171,9 @@ stray packs.
 
 (`wce_tile::user_files`, user 2026-11-16: buildings added without a rebuild; distributed with the app): `walls.toml` (the wall bases:
 their families' numbers and each base's pieces, `wce_walls::profile`), `bridges.toml` (the road bridges' bases, `wce_walls::bridge`),
-`road_fences.toml` (the dirt road types' fences and joiners, `wce_tile::road_fences`) and `road_types.toml` (the dirt road types: name,
-width, lanes, `wce_tile::road_dirt::styles`), one set per game (user 2026-11-16: a game's buildings are not another's; `tables/attila`,
+`road_fences.toml` (the dirt road types' fences and joiners, `wce_tile::road_fences`), `road_types.toml` (the dirt road types: name,
+width, lanes, `wce_tile::road_dirt::styles`), `shores.toml` and `tile_gen.toml` (the tile generator's profiles, Attila only so far,
+[tile_generator.md](tile_generator.md)), one set per game (user 2026-11-16: a game's buildings are not another's; `tables/attila`,
 `tables/rome_2`, `tables/thrones_of_britannia`, read for the game the settings select; each game's lists only what its packs have,
 checked by `wce_walls` example `tables_check` against the game's own files: Rome II has no dirt road type, its packs have none of the
 decals), in the repo's `tables/`, packaged as the release's `tables/` folder (`.github/workflows/release.yml`) and read from the app's

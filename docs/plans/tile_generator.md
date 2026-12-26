@@ -2,10 +2,11 @@
 
 **Status (2026-12-26).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Phase 0
 done: (a), (b) and (d) from the data; (c) the test tile seen in the editor and in game (summer and winter: good, user); findings in
-"Phase 0 findings". Next step: Phase 1. Scratch: `~/wce_re/scratch/tilegen`
-(extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
-scripts, `paint_blend.py`, `build_pack_files.py`). Harness: to be set in Phase 1 (a scratch
-copy of `attila_steppes_plains`' 4x4 and 8x8 entries in the projects, `tile_gen` script runs with fixed seeds, shots).
+"Phase 0 findings". Phase 1 done (framework and relief; "Phase 1 notes"). Next step: Phase 2 (height patches). Scratch:
+`~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`:
+the pack's sources and scripts, `paint_blend.py`, `build_pack_files.py`). Harness: `gen_run/` there (a scratch copy of
+`attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside it; `gen.txt`: `tile_gen 7`, a reroll and `tile_gen 7
+rugged`, shots in `out/`).
 
 ## Goal
 
@@ -134,7 +135,8 @@ Each is a feature in its own right, useful by hand as well as to the generator; 
 
 - **Pure core in `wce_tile::tile_gen`** (no editor, no undo): the noise helpers moved out of `river_tile_gen` into `tile_gen::noise`;
   `Profile`, `Stage`, `Context`, `Plan`.
-- **Profiles** are TOML in `tables/<game>/tile_gen/` (shipped) with user files over them by name (as `shores_*.toml`): which tile sets
+- **Profiles** are TOML in `tables/<game>/tile_gen.toml` (shipped) with `tile_gen_*.toml` over it by profile name (as `shores_*.toml`;
+  one file of profiles rather than a folder, so the tables' reader serves it as it is): which tile sets
   they cover (by name patterns: `*_plains*`, `*_rolling*`, `*rugged*`, `*forest*`, regional words for the look), the relief range, the
   stages in order with their parameters (counts and size ranges of patches, forest share, cliff chance, road ranges), the biome presets
   and cliff set, the caps. A new tile set is a new profile or pattern; a new biome is a preset the profile names.
@@ -255,6 +257,22 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
 8. **Rivers on river sets** (P5): `river`, `river_shallow`, `river_crossing`, `river_ford`; `river_tile_gen` becomes a profile.
 9. **Batch**: headless, N variations per set from a list of seeds into the projects, with a contact sheet of shots for review.
 10. **Fields** (if P9 holds): the mixed group, and a fields stage.
+
+## Phase 1 notes (2026-12-26)
+
+- `wce_tile::tile_gen`: `noise` (moved out of `river_tile_gen` unchanged, plus `warped_fbm` and a splitmix `Rng`; the river tile
+  tests pass as they were), `profile` (the registry; `Params` reads numbers and ranges), `claims` (2 m cells, a bit set each, the edge
+  band claimed), `record` (`tile_gen.wce`: seed, profile, rerolls per stage; a stage's seed is FNV(stage id, rerolls, seed)
+  through splitmix), `relief`, and `run` (the stages in order over the base heights; each output's height added for the next).
+- A run always makes every stage again from the record (no partial reruns): the stages are deterministic, so those not rerolled come
+  out the same, and "the stages after it that read its output" needs no bookkeeping. Revisit if a stage gets slow.
+- The relief scales itself so that the tile's heights **with** it span the drawn height (a bisection on the scale), and at least
+  spans the profile's lowest height on its own (a tile already that steep still gets relief). On the 4x4 steppes plains, seed 7:
+  plains 15 units, rugged 61.
+- The editor's apply: the base is the height stack's composite without `tile_gen#` layers (or the field); the layers are replaced in
+  one `change_stack` and the record set by its own command, joined into one undo entry. The `Generated` scene layer comes with the
+  first stage that makes elements (Phase 2).
+- Profile matching reads the entry's `tile_set` (the project folder is a variation's, `<set>/<size>/<variation>`).
 
 ## Open questions
 

@@ -21,6 +21,7 @@ on it. No UI, no GPU, no undo stack (that is `wce_tile_editor`); data from packs
 - `roads.rs`, `road_*.rs` — procedural roads (terrain effect, pieces, layout, route, fences, dirt).
 - `river_bed.rs`, `river_files.rs`, `river_tile_gen.rs`, `shores.rs`, `coast.rs` — rivers, river_spline xml, shores, sea coast.
 - `biomes.rs`, `texture_rules.rs`, `scatter.rs`, `placing.rs`, `vegetation_sets.rs` — generated detail.
+- `tile_gen/` — the tile generator: profiles (`tables/<game>/tile_gen.toml`), stages, claims, the record, the shared noise.
 - `vegetation/` — BOB's procedural vegetation port (trees, grass, static cover, MSVC sort); `battle_map/` — BOB's tile-map fill.
 - `variations/` — one project for all variations of a tile (combine, merge, materialize, edit).
 - `terrain_layers.rs` — composed height/blend/ground layers (`terrain_layers.wcl`).

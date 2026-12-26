@@ -76,6 +76,7 @@ pub mod sight;
 pub mod stage;
 mod tech;
 pub mod texture_rules;
+pub mod tile_gen;
 mod vegetation;
 mod view;
 mod walls;
