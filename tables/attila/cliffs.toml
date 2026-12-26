@@ -1,0 +1,77 @@
+# The tile generator's cliff sets (docs/plans/tile_generator.md, docs/tools/tile/tile_generator.md, "cliffs"): the pieces its cliffs
+# stage lays along an escarpment. The stage takes the first set whose face pieces the game's files have (the building list of the
+# Assembly Kits and of the packs loaded), of those a profile names (`sets`) or else of all; when the list has none of them (no kit),
+# the first that needs nothing.
+#
+# Files named `cliffs_<anything>.toml` beside this one (with a `mod_key`, as the other tables' files over the vanilla one) go over
+# it: a set of the same name replaces this one's, others come first.
+#
+# A set:
+# - `name`, and `needs`: what a tile made with it needs to show in game (said in the stage's summary; empty: the vanilla game).
+# - `faces`: the cliff pieces, steep faces of rock, each `{ key, top, face }`: `top` is how high its top stands over its origin, `face`
+#   where its rock face runs across it, from its foot to its top's edge (local z, its face towards -z; the game's units, as the
+#   model's: the editor shows half of them as metres). The stage takes, at each place along a cliff, the lowest piece whose top
+#   reaches the step's height (or its band of it, in rows up a face higher than the tallest piece). A set is taken only when the
+#   game's files have one of its faces.
+# - `bases`: low rock mounds (pieces as `faces`, their slopes gentle) laid at a face's foot, now and then; never a face themselves (a
+#   step's ground is steeper than they are and would bury them).
+# TDD 1.2 ships only the vik set's bases, piles and sunk rocks (its faces and pillars were in 1.1), so with it the vanilla set is
+# taken.
+#
+# - `pillars`: free-standing stacks, now and then in front of a face. `piles`: rock piles at a face's foot. `rocks`: rocks sunk into
+#   the ground on a cliff's top and at its foot. Any of them may be empty.
+#
+# Measured from the pieces' models (LOD 0, the pivot added; docs/plans/tile_generator.md, "Phase 0 findings").
+
+[[set]]
+name = "vik"
+needs = "TDD's packs"
+faces = [
+    { key = "vik_cliff_med_01", top = 22.0, face = [-8, 4] },
+    { key = "vik_cliff_med_02", top = 22.5, face = [-9, 2] },
+    { key = "vik_cliff_med_curve_01", top = 22.5, face = [-6, 14] },
+    { key = "vik_cliff_med_curve_02", top = 23.0, face = [-4, 10] },
+    { key = "vik_cliff_large_01", top = 33.5, face = [8, 22] },
+    { key = "vik_cliff_large_02", top = 32.5, face = [6, 24] },
+    { key = "vik_cliff_large_curve_01", top = 36.0, face = [-10, 12] },
+    { key = "vik_cliff_large_curve_02", top = 36.0, face = [-10, 10] },
+]
+bases = [
+    { key = "vik_cliff_base_01", top = 9.0, face = [-2, 10] },
+    { key = "vik_cliff_base_02", top = 10.0, face = [-4, 12] },
+    { key = "vik_cliff_bottom_01", top = 15.0, face = [-6, 18] },
+]
+pillars = ["vik_cliff_large_pillar_01", "vik_cliff_large_pillar_02", "vik_cliffs_med_pillar_01", "vik_cliffs_med_pillar_02"]
+piles = ["vik_cliff_rock_pile_01", "vik_cliff_rock_pile_02", "vik_cliffs_rock_pile_small_01", "vik_cliffs_rock_pile_small_02"]
+rocks = [
+    "vik_embedded_rocks_01", "vik_embedded_rocks_02", "vik_embedded_rocks_03", "vik_embedded_rocks_04", "vik_embedded_rocks_05",
+    "vik_embedded_rocks_06", "vik_embedded_rocks_07", "vik_embedded_rocks_08", "vik_embedded_rocks_09", "vik_embedded_rocks_10",
+    "vik_embedded_rocks_11",
+]
+
+[[set]]
+name = "vanilla"
+needs = ""
+faces = [
+    { key = "attila_cliff_01", top = 8.2, face = [-7, -4] },
+    { key = "attila_cliff_02", top = 8.2, face = [-7, -4] },
+    { key = "attila_cliff_03", top = 8.0, face = [-8, -4] },
+]
+pillars = []
+piles = ["attila_rock_01", "attila_rock_03", "attila_rock_04", "attila_rock_07"]
+rocks = [
+    "attila_rock_med_01", "attila_rock_med_02", "attila_rock_med_03", "attila_rock_med_04", "attila_rock_med_05", "attila_rock_med_06",
+    "attila_rock_med_07",
+]
+
+[[set]]
+name = "vanilla_mud"
+needs = ""
+faces = [
+    { key = "attila_cliff_mud_01", top = 7.9, face = [-6, -4] },
+    { key = "attila_cliff_mud_02", top = 8.3, face = [-6, -4] },
+    { key = "attila_cliff_mud_03", top = 8.2, face = [-6, -4] },
+]
+pillars = []
+piles = ["attila_rock_02", "attila_rock_05", "attila_rock_06"]
+rocks = ["attila_rock_small_01", "attila_rock_small_03", "attila_rock_small_04", "attila_rock_small_07"]

@@ -2,14 +2,13 @@
 
 **Status (2026-12-26).** Branch `feature/tile-generator`, in the main checkout (the worktree removed for testing, user 2026-12-26;
 from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phases 1 (framework
-and relief), 2 (height patches and the features stage) and 3 (the slope condition on biome layers and the forests stage) done:
-"Phase 1 notes" to "Phase 3 notes". The natural tiles rework's first pass reviewed by the user ("looks way
-better now"; the biomes' rock rate left for a later biomes review, "Open questions"); its second pass (clearings, stronger gentle
-profiles) done, to review. Next step: Phase 4 (the cliff biome and `cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
-(extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
-scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside
-it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll of its features; `gen3.txt` / `gen4.txt`: the forest profile seed 4 and
-rugged seed 9 with a reroll of its forests, top views; shots in `out/`).
+and relief), 2 (height patches and the features stage), 3 (the slope condition on biome layers and the forests stage) and 4 (the
+cliffs stage and `cliffs.toml`) done: "Phase 1 notes" to "Phase 4 notes". The natural tiles rework reviewed by the user ("they
+finally look good"; the biomes' rock rate left for a later biomes review, "Open questions"). Phase 4 to review with the user. Next
+step: Phase 5 (playability). Scratch: `~/wce_re/scratch/tilegen` (extracted models, `bounds.txt`, Thrones' and TDD's building lists,
+`ana.py`, `entries.py`; `agri_test/`: the pack's sources and scripts). Harness: `gen_run/` there (a scratch copy of
+`attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside it, with TDD 1.2's packs; `gen2.txt` to `gen4.txt`: the
+earlier phases' runs; `cliffs.txt`, `face.txt`, `mid.txt`: rugged seeds 3 and 9 with cliffs; shots in `out/`, `c_*` for cliffs).
 
 ## Goal
 
@@ -370,6 +369,27 @@ the others' output unchanged), a scripted run on the harness tiles with shots, a
   First look (4x4 steppes): forest seed 4 one hill wood and two open woods, 9 % of the tile; rugged seed 9, 2 to 4 %.
 - Creating elements right after the generator's height layers change tripped the patched-index check (a building's snapped height
   stale): `apply_tile_gen` marks the index invalid after the layers change, so it is rebuilt rather than patched.
+
+## Phase 4 notes (2026-12-26)
+
+- With the user: cut escarpments (along noise-picked contours of the ground so far, whatever its slope there), mostly on rugged tiles
+  (1 to 3; rolling and forest 0 to 1; plains none), the vik set first and the vanilla one as the fallback, a face higher than the
+  pieces built of stacked rows of them.
+- TDD 1.2 (`tdd_pack1_main_v1.2.0_rev.2` to `tdd_pack7_movie_v1.2.0_rev.2`) no longer ships the vik faces, curves and pillars that
+  1.1 had: only `vik_cliff_base_01/02`, the rock piles and the embedded rocks. So the set is picked per piece: a set is taken only if
+  the game's files have one of its faces, then filtered to the pieces they have (`CliffSets::pick`); with TDD 1.2 that is `vanilla`.
+  The vik faces stay in `cliffs.toml` for packs that have them. The vik bases are 30 to 37 degree mounds, gentler than the step, so
+  they are `bases` (dressing at the foot), not faces.
+- The vanilla faces are about 4 m high (8 units); a drop of 24 to 36 units is built of 2 to 4 rows, each standing for its band of the
+  drop up the face, offset along the line so their joints don't line up. The face widens to fit the rows (each its pieces' depth and
+  a 1 m ledge), which gives terraced rock shelves.
+- The step's ground must have no seams: the drop at a place is a blend of the line's samples near it (not the nearest one's, which
+  jumped where a curling line's nearest part switched to its end and left bare vertical walls), with zero-drop points continuing past
+  each end, and the side measured across the line's interpolated normal. The line is smoothed and trimmed where it bends more than 75
+  degrees from its middle's heading; each end ramp is at least 1.1 m a unit of drop. A test walks rugged seeds for walls off the face.
+- The pieces are `BUILDING_INSTANCE`s, freeform, tagged with the stage (`GEN_STAGE`) like the other stages' elements, so a reroll or
+  a remove takes them; `Context::known` tells a stage which models the game has. Woods keep off the cliffs' claims.
+- Not done: trees on the cliffs' tops (left for the biomes review with the rock rate).
 
 ## Open questions
 

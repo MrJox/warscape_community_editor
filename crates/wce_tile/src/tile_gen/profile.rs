@@ -160,6 +160,16 @@ impl Params<'_> {
 }
 
 impl Params<'_> {
+    /// Names: a list of strings (one string reads as a list of it), else none.
+    #[must_use]
+    pub fn names(&self, key: &str) -> Vec<String> {
+        match self.0.get(key) {
+            Some(toml::Value::Array(a)) => a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect(),
+            Some(toml::Value::String(s)) => vec![s.clone()],
+            _ => vec![],
+        }
+    }
+
     /// Weights by name: a table `{ name = weight, ... }` (in the names' order), else the defaults.
     #[must_use]
     pub fn weights(&self, key: &str, default: &[(&str, f64)]) -> Vec<(String, f64)> {

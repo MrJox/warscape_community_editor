@@ -52,6 +52,15 @@ pub fn turned(text: &[u8], yaw: f32) -> Vec<u8> {
     sc.save()
 }
 
+/// An element's text with its root turned to `rotation` in the world (it stands at the origin of a layer that is not turned).
+pub fn rotated(text: &[u8], rotation: &Double3x3) -> Vec<u8> {
+    let Ok(mut sc) = TedScene::parse_any(text.to_vec()) else { return text.to_vec() };
+    let els = sc.doc().elements();
+    let Some(root) = (0..els.len()).find(|&e| els[e].parent.is_none()) else { return text.to_vec() };
+    wce_tile::world_transform::set_world_rotation(&mut sc, root, rotation);
+    sc.save()
+}
+
 /// The rotation that takes the up axis (+y) to `normal` (the shortest one: about the axis up x normal).
 pub fn tilt_to(normal: Double3) -> Double3x3 {
     let len = (normal.x * normal.x + normal.y * normal.y + normal.z * normal.z).sqrt();

@@ -259,7 +259,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [terrain_save_export.md](plans/terrain_save_export.md) (12 KB): Reliable Terrain Save and Export
 - [three_kingdoms.md](plans/three_kingdoms.md) (2 KB): Three Kingdoms support
 - [tile_editor_tools.md](plans/tile_editor_tools.md) (8 KB): Tile editor tools
-- [tile_generator.md](plans/tile_generator.md) (36 KB): Tile generator: alternative battle tiles with features (plan)
+- [tile_generator.md](plans/tile_generator.md) (40 KB): Tile generator: alternative battle tiles with features (plan)
 - [tile_roundtrip.md](plans/tile_roundtrip.md) (6 KB): Tile round trip: a game-neutral tile model with per-game readers and writers
 - [tile_ted_parity.md](plans/tile_ted_parity.md) (14 KB): Tile tool: TEd feature parity
 - [tile_variations.md](plans/tile_variations.md) (31 KB): One project for all of a tile's variations

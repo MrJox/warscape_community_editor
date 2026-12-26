@@ -191,8 +191,8 @@ mod tests {
         let rough = profile("droplets = 0\ntalus = 90");
         let worn = profile("droplets = 1\ntalus = 35");
         let record = Record { seed: 5, ..Record::default() };
-        let a = run(&rough, &g, &base, claims_of(&g), &record).unwrap();
-        let b = run(&worn, &g, &base, claims_of(&g), &record).unwrap();
+        let a = run(&rough, &g, &base, claims_of(&g), &record, &|_| false).unwrap();
+        let b = run(&worn, &g, &base, claims_of(&g), &record, &|_| false).unwrap();
         let (ha, hb) = (a[0].output.height.as_ref().unwrap(), b[0].output.height.as_ref().unwrap());
         let span = super::span_on_tile(&g, |i| f64::from(ha[i]));
         assert!((40.0 - 1e-6..=60.0 + 1e-6).contains(&span), "{span}");

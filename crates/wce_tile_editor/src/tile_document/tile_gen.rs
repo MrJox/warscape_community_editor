@@ -177,7 +177,17 @@ impl TileDocument {
                 100.0 * claims.share(Claim::Building)
             )
         };
-        let outputs = tile_gen::run(profile, &grid, &base, claims, &record)?;
+        // The building keys the game's files have (the kits' and the packs' building lists, or the model in the packs or loose
+        // folders): which cliff set there is.
+        let db = t.building_db();
+        let files = t.files.clone();
+        let known = |key: &str| {
+            db.category(key).is_some()
+                || files
+                    .as_ref()
+                    .is_some_and(|f| f.exists(&format!("{}{key}_piece01_destruct01.rigid_model_v2", wce_walls::building::folder(key))))
+        };
+        let outputs = tile_gen::run(profile, &grid, &base, claims, &record, &known)?;
 
         // The height stack first, so that the undo entry's state before has it.
         let p = &mut self.tile_mut().project;
@@ -291,6 +301,23 @@ impl TileDocument {
             }
         }
 
+        // The buildings (cliff pieces, rocks): standing free where the stage put them, turned as it turned them.
+        if outputs.iter().any(|o| !o.output.buildings.is_empty()) {
+            let layer = self.generated_layer()?;
+            for o in &outputs {
+                for b in &o.output.buildings {
+                    let mut d = super::draft::Draft::new("BUILDING_INSTANCE", &b.key);
+                    d.attrs.insert("surface_mode".to_owned(), "MSM_FREEFORM".to_owned());
+                    d.attrs.insert(wce_tile::new_instances::GEN_STAGE.to_owned(), o.id.clone());
+                    let text = self.draft_text(&d).ok_or_else(|| format!("{}: no building text for {}", o.id, b.key))?;
+                    let text = super::draft::rotated(&text, &b.rotation);
+                    let at = Float3::new(b.position[0] as f32, b.position[1] as f32, b.position[2] as f32);
+                    self.place_text(&format!("Add {}", b.key), &text, layer, at, None, false)?;
+                    made_elements += 1;
+                }
+            }
+        }
+
         // The texture rules: the tile's own kept, the generator's earlier ones replaced.
         let generated_rules = outputs.iter().flat_map(|o| o.output.rules.iter().cloned()).collect::<Vec<_>>();
         self.replace_generated_rules(generated_rules);
@@ -341,7 +368,7 @@ fn tile_claims(t: &Tile, grid: &Grid) -> tile_gen::claims::Claims {
         claims.mark_where(Claim::Road, |p| roads.iter().any(|(l, half)| wce_tile::river_tile_gen::distance_to_line(p, l) < *half));
     }
 
-    let buildings = t.real_buildings(true);
+    let buildings = t.real_buildings_where(true, &|e| doc.get(e, wce_tile::new_instances::GEN_STAGE).is_none());
     if !buildings.is_empty() {
         claims.mark_where(Claim::Building, |p| buildings.iter().any(|b| (p[0] - b[0]).hypot(p[1] - b[1]) < b[2]));
     }

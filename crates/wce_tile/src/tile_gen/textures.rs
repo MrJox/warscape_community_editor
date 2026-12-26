@@ -134,7 +134,7 @@ mod tests {
                 params: toml::from_str("rock_slope = 28\ncrests = 0").unwrap(),
             }],
         };
-        let outs = run(&p, &g, &vec![0.0; g.pixels()], claims_of(&g), &Record::new(3, "test")).unwrap();
+        let outs = run(&p, &g, &vec![0.0; g.pixels()], claims_of(&g), &Record::new(3, "test"), &|_| false).unwrap();
         let rules = &outs[0].output.rules;
         assert_eq!(rules.len(), 4);
         assert!(rules.iter().all(|r| r.name.starts_with(PREFIX)));
