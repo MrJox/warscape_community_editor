@@ -45,7 +45,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_formats` — editor's own formats: lossless XmlDoc, PNG/DDS, anims, rigid models, tile entry/index, formats rpfm_lib lacks;
   textures from TGA (`src/texture_convert.rs`, `src/dxt_encode.rs`); `src/xml_doc/`, `src/tile_entry.rs`, `src/rigid_model.rs`
 - `wce_vfs` — the game's file system: packs in priority order plus loose overlay folders, mod packs, Steam detection; `src/lib.rs`,
-  `src/files.rs`, `src/mod_pack.rs`
+  `src/files.rs`, `src/mod_pack.rs`, `src/uses.rs` (what files name, followed)
 - `wce_d3d11` — generated D3D11/DXGI/D3DCompiler bindings; Windows native, DXVK-native + vkd3d-utils on Linux; `src/bindings.rs`,
   `src/safe.rs`, `build.rs`
 - `wce_d3d11_bindgen` — regenerates `wce_d3d11/src/bindings.rs` (`cargo run -p wce_d3d11_bindgen`; the API list is in `src/main.rs`);
@@ -138,7 +138,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   Linux, process watch; `src/config.rs`, `src/presets.rs`, `src/launch.rs`, `src/proton.rs`, `tests/golden/` (the battle XML of each
   type)
 - `wce_import` — asset import without BOB, no UI: what a file is, `rules.bob`, settings files, checks, all-or-none writing, reimport,
-  delete, undo; `src/look.rs`, `src/import.rs`, `src/reimport.rs`, `src/settings.rs`; CS2 to models `src/model.rs`, buildings
+  delete, undo, a team's imports rebuilt; the project as a mod pack (`src/pack.rs`); `src/look.rs`, `src/import.rs`, `src/reimport.rs`,
+  `src/settings.rs`; CS2 to models `src/model.rs`, buildings
   `src/building/`
 - `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
   settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are

@@ -10,7 +10,7 @@ use wce_formats::cas2::Cas2File;
 use crate::look::{Asset, Batch, Refused};
 use crate::problem::{Answer, Problem};
 use crate::publish::{all_or_none, output};
-use crate::settings::{Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
+use crate::settings::{Built, Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
 use crate::{GamePacks, building, hash, names, ready, texture};
 
 /// Which import made each of the project's game files.
@@ -47,6 +47,9 @@ pub struct Prepared {
     /// The last import's files that this one doesn't make.
     pub gone: Vec<String>,
     sources: Vec<(String, Arc<[u8]>)>,
+
+    /// Files a rebuild made that aren't written, as those there were edited.
+    left: Vec<(String, Arc<[u8]>)>,
 }
 
 /// A file an import wrote or deleted.
@@ -71,9 +74,10 @@ pub struct Outcome {
     pub deleted: Vec<String>,
     pub problems: Vec<Problem>,
 
-    /// For [`undo`]: the files it changed, and where this machine had the sources from before.
+    /// For [`undo`]: the files it changed, and what this machine remembered of the asset before.
     pub(crate) changes: Vec<Change>,
     pub(crate) originals: Option<BTreeMap<String, Original>>,
+    pub(crate) built: Option<Built>,
 }
 
 impl Outcome {
@@ -94,7 +98,7 @@ fn building(project: &Project, asset: &Asset, bytes: &[u8], packs: GamePacks<'_>
     let in_game = packs(&format!("{}/{key}/{key}_tech.cs2.parsed", building::FOLDER)).is_some();
     let made = building::make(&key, folder.as_deref(), &scene, &settings, in_game, &mut problems);
     let there = |t: &String| packs(t).is_some() || loose_path(project, t).is_ok_and(|p| p.is_file());
-    let missing: Vec<&str> = made.textures.iter().filter(|t| !there(t)).map(|t| names::split(t).0).collect();
+    let missing: Vec<&str> = made.textures.iter().filter(|t| !there(t) && !wce_vfs::uses::stand_in(t)).map(|t| names::split(t).0).collect();
     if !missing.is_empty() {
         problems.push(Problem::warning(format!(
             "neither the project nor the game has its texture(s) yet, import them too: {}",
@@ -140,13 +144,17 @@ fn convert(project: &Project, asset: &Asset, sources: &Files, packs: GamePacks<'
 
 /// Converts and checks an asset. Nothing is written; what keeps it from being is among its problems.
 pub fn prepare(project: &Project, owners: &Owners, mut asset: Asset, packs: GamePacks<'_>) -> Prepared {
-    let mut out = Prepared { outputs: vec![], gone: vec![], sources: vec![], asset: asset.clone() };
+    let mut out = Prepared { outputs: vec![], gone: vec![], sources: vec![], left: vec![], asset: asset.clone() };
     if asset.blocked() {
         return out;
     }
 
     for s in &asset.sources {
         match std::fs::read(&s.from) {
+            Ok(bytes) if bytes.starts_with(b"version https://git-lfs") => asset.problems.push(Problem::error(format!(
+                "`{}` is not downloaded yet: Git LFS only left its address. Install Git LFS and update the art resources again",
+                s.name
+            ))),
             Ok(bytes) => out.sources.push((s.name.clone(), bytes.into())),
             Err(e) => asset.problems.push(Problem::error(format!("{}: {e}", s.from.display()))),
         }
@@ -177,6 +185,8 @@ pub fn prepare(project: &Project, owners: &Owners, mut asset: Asset, packs: Game
 fn check_places(project: &Project, owners: &Owners, asset: &Asset, out: &mut Prepared, packs: GamePacks<'_>) -> Vec<Problem> {
     let mut problems = vec![];
     let me = project.asset_name(&asset.settings_path());
+    let built = project.machine().built.remove(&me).unwrap_or_default();
+    let mut left = vec![];
     let recorded = |list: fn(&ImportFile) -> &Vec<Entry>, file: &str| {
         asset.last.as_ref().and_then(|l| list(l).iter().find(|e| e.file.eq_ignore_ascii_case(file))).map(|e| e.hash.clone())
     };
@@ -201,8 +211,14 @@ fn check_places(project: &Project, owners: &Owners, asset: &Asset, out: &mut Pre
         } else if let Ok(now) = std::fs::read(&path)
             && now[..] != bytes[..]
         {
-            match recorded(|l| &l.outputs, name) {
-                Some(h) if h == hash(&now) => {}
+            let now = hash(&now);
+            match recorded(|l| &l.outputs, name).or_else(|| built.files.get(name).cloned()) {
+                Some(h) if h == now || built.files.get(name) == Some(&now) => {}
+                _ if asset.rebuild => {
+                    problems.push(Problem::warning(format!("`{name}` was edited here: it is left as it is")));
+                    left.push(name.clone());
+                }
+
                 Some(_) => problems.push(ask(format!("`{name}` was edited after it was imported"))),
                 None => problems.push(ask(format!("the project has another `{name}`, which wasn't imported"))),
             }
@@ -228,19 +244,25 @@ fn check_places(project: &Project, owners: &Owners, asset: &Asset, out: &mut Pre
         }
     }
 
-    // What the last import made and this one doesn't.
-    for old in asset.last.iter().flat_map(|l| &l.outputs) {
-        if out.outputs.iter().any(|(n, _)| *n == old.file) || owners.0.get(&old.file).is_some_and(|o| *o != me) {
+    // What the last import made, here or elsewhere, and this one doesn't.
+    let mut old: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
+    built.files.iter().for_each(|(f, h)| old.entry(f).or_default().push(h));
+    asset.last.iter().flat_map(|l| &l.outputs).for_each(|o| old.entry(&o.file).or_default().push(&o.hash));
+    for (file, hashes) in old {
+        if out.outputs.iter().any(|(n, _)| n == file) || owners.0.get(file).is_some_and(|o| *o != me) {
             continue;
         }
 
-        let Ok(path) = loose_path(project, &old.file) else { continue };
+        let Ok(path) = loose_path(project, file) else { continue };
         match std::fs::read(path) {
-            Ok(now) if hash(&now) == old.hash || asset.overwrite => out.gone.push(old.file.clone()),
-            Ok(_) => problems.push(Problem::warning(format!("`{}` isn't made any more, but was edited: it is left there", old.file))),
+            Ok(now) if hashes.contains(&&hash(&now)) || asset.overwrite => out.gone.push(file.clone()),
+            Ok(_) => problems.push(Problem::warning(format!("`{file}` isn't made any more, but was edited: it is left there"))),
             Err(_) => {}
         }
     }
+
+    let (left, outputs) = std::mem::take(&mut out.outputs).into_iter().partition(|(n, _)| left.contains(n));
+    (out.left, out.outputs) = (left, outputs);
 
     problems
 }
@@ -285,7 +307,11 @@ impl Prepared {
             }
         }
 
-        writes.push(output(asset.settings_path(), Some(file.text().into_bytes().into()), 2));
+        // What the team shares is not changed by making the game files of it.
+        if !asset.rebuild {
+            writes.push(output(asset.settings_path(), Some(file.text().into_bytes().into()), 2));
+        }
+
         if !outcome.imported() {
             return outcome;
         }
@@ -312,7 +338,9 @@ impl Prepared {
         owners.set(&name, &file.outputs);
         outcome.written = self.outputs.iter().map(|(n, _)| n.clone()).collect();
         outcome.deleted.clone_from(&self.gone);
+        let made = self.outputs.iter().chain(&self.left).map(|(n, b)| (n.clone(), hash(b))).collect();
         let remembered = project.remember(|m| {
+            outcome.built = m.built.insert(name.clone(), Built { recipe: file.recipe(), files: made });
             m.purpose = asset.purpose.or(m.purpose);
             outcome.originals = m.originals.remove(&name);
             let mut known = outcome.originals.clone().unwrap_or_default();
@@ -367,6 +395,10 @@ pub fn undo(project: &Project, outcomes: &[Outcome]) -> Result<Vec<String>, Stri
             match &o.originals {
                 Some(before) => m.originals.insert(o.asset.clone(), before.clone()),
                 None => m.originals.remove(&o.asset),
+            };
+            match &o.built {
+                Some(before) => m.built.insert(o.asset.clone(), before.clone()),
+                None => m.built.remove(&o.asset),
             };
         }
     })?;

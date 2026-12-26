@@ -285,6 +285,10 @@ impl Editor {
                     self.art.publish = PublishWindow::default();
                 }
 
+                if changed_files {
+                    self.imports_came();
+                }
+
                 let behind = self.art_info().map_or(0, |i| i.behind);
                 if job.op == Op::Check && self.art.quiet && behind > 0 {
                     log::info(format!("Art resources: {behind} new commit(s) from the team"));

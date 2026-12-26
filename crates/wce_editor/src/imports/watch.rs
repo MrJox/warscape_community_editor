@@ -7,10 +7,10 @@ use std::thread::JoinHandle;
 use std::time::SystemTime;
 
 use wce_import::settings::{Machine, loose_path};
-use wce_import::{ImportFile, Project, State, state};
+use wce_import::{ImportFile, Project, State, leftovers, rebuild, state};
 
 use super::notice::{Action, Notice};
-use super::{Ask, By, plural};
+use super::{Ask, By, Found, Order, plural};
 use crate::editor::Editor;
 
 /// Seconds between two looks.
@@ -46,7 +46,7 @@ pub(super) struct Watch {
 
     /// The projects folder they are of.
     root: PathBuf,
-    worker: Option<JoinHandle<Vec<Arc<Item>>>>,
+    worker: Option<JoinHandle<Looked>>,
 
     /// The editor changed the imports since the last look; and while the one under way ran.
     dirty: bool,
@@ -57,13 +57,28 @@ pub(super) struct Watch {
     /// The changes the user was told of, by the asset's name.
     told: BTreeMap<String, Stamps>,
 
+    /// How often [`Watch::changed`] was called.
+    pub changes: usize,
+
     /// Not to be told of at the next look: the user undid their import.
     quiet: BTreeSet<String>,
+
+    /// The deleted imports the user was told have game files left.
+    told_left: BTreeSet<String>,
+}
+
+/// What a look found.
+struct Looked {
+    items: Vec<Arc<Item>>,
+
+    /// `wce_import::leftovers`; none when the project wasn't searched.
+    left: BTreeMap<String, Vec<String>>,
 }
 
 impl Watch {
     /// The editor imported or deleted something.
     pub fn changed(&mut self) {
+        self.changes += 1;
         self.dirty = true;
         self.outdated = self.worker.is_some();
     }
@@ -95,7 +110,7 @@ fn stamps(project: &Project, machine: &Machine, name: &str, settings: &Path, fil
 }
 
 /// Looks at the imports known, or searches the project for all of them. `now`: what changed is read at once, not when it is still for a while.
-fn look(project: &Project, known: &[Arc<Item>], search: bool, now: bool) -> Vec<Arc<Item>> {
+fn look(project: &Project, known: &[Arc<Item>], search: bool, now: bool) -> Looked {
     let machine = project.machine();
     let paths: Vec<(PathBuf, Option<Arc<ImportFile>>)> = if search {
         project.imports().into_iter().map(|(p, f)| (p, f.ok().map(Arc::new))).collect()
@@ -125,7 +140,8 @@ fn look(project: &Project, known: &[Arc<Item>], search: bool, now: bool) -> Vec<
         let stamps = stamps(project, &machine, &name, &settings, file.as_deref());
         Arc::new(Item { state: state(project, &settings), name, settings, file, stamps, moving: None })
     };
-    paths.into_iter().map(look_at).collect()
+    let items = paths.into_iter().map(look_at).collect();
+    Looked { items, left: if search { leftovers(project) } else { BTreeMap::new() } }
 }
 
 impl Editor {
@@ -137,7 +153,9 @@ impl Editor {
 
         let root = self.projects_dir();
         let now = self.clock.time();
-        let working = self.imports.job.is_some();
+
+        // A half-done update of the art folder has sources without their settings.
+        let working = self.imports.job.is_some() || self.art.writing().is_some();
         let project = self.import_project();
         let w = &mut self.imports.watch;
         if w.root != root {
@@ -148,10 +166,12 @@ impl Editor {
             let found = w.worker.take().and_then(|j| j.join().ok());
             w.next = now + EVERY;
             if !std::mem::take(&mut w.outdated)
-                && let Some(items) = found
+                && let Some(found) = found
             {
-                w.items = items;
+                w.items = found.items;
                 w.looks += 1;
+                self.rebuild_outdated();
+                self.tell_of_leftovers(&found.left);
                 self.tell_of_changes();
             }
 
@@ -163,6 +183,50 @@ impl Editor {
             let (known, dirty) = (w.items.clone(), std::mem::take(&mut w.dirty));
             w.worker = Some(std::thread::spawn(move || look(&project, &known, search, dirty)));
         }
+    }
+
+    /// Makes the game files of imports whose sources and settings came from a teammate, once for each change. There is nothing to ask: they
+    /// say all, and a file edited here is left.
+    fn rebuild_outdated(&mut self) {
+        let w = &mut self.imports.watch;
+        let mut found = vec![];
+        for i in w.items.iter().filter(|i| i.moving.is_none() && i.state.to_rebuild()) {
+            if w.told.get(&i.name) != Some(&i.stamps) {
+                w.told.insert(i.name.clone(), i.stamps.clone());
+                if !w.quiet.contains(&i.name) {
+                    found.push(i.settings.clone());
+                }
+            }
+        }
+
+        if !found.is_empty() {
+            let find = move |project: &Project| {
+                let mut all = Found::default();
+                found.iter().for_each(|s| all.add(rebuild(project, s), s));
+                all
+            };
+            self.order_import(Order { find: Box::new(find), ask: Ask::Never, by: By::Rebuild });
+        }
+    }
+
+    /// Offers to delete the game files of imports that are not in the project any more.
+    fn tell_of_leftovers(&mut self, left: &BTreeMap<String, Vec<String>>) {
+        let told = &mut self.imports.watch.told_left;
+        let new: Vec<(&String, &Vec<String>)> = left.iter().filter(|(name, _)| told.insert((*name).clone())).collect();
+        let Some((first, _)) = new.first() else { return };
+        let files: Vec<&str> = new.iter().flat_map(|(_, f)| f.iter().map(String::as_str)).collect();
+        let whose = match new.len() {
+            1 => first.rsplit('/').next().unwrap_or_default().to_owned(),
+            many => format!("{many} imports"),
+        };
+        let text = format!(
+            "{whose} is not in the project any more: {} still there",
+            if files.len() == 1 { "its game file is" } else { "its game files are" }
+        );
+        let text = if new.len() > 1 { text.replace(" is not", " are not").replace(": its ", ": their ") } else { text };
+        let said = vec![(wce_import::Level::Note, files.join(", "))];
+        let names = new.iter().map(|(name, _)| (*name).clone()).collect();
+        self.notify(Notice::new(text, said, vec![Action::Remove(names)]).lasting(30.0));
     }
 
     /// Offers to import sources again that changed, once for each change; or does it, as the settings say.

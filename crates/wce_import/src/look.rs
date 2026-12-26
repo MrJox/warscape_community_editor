@@ -128,6 +128,9 @@ pub struct Asset {
 
     /// The project's copies of the sources are written over, whatever became of them.
     pub(crate) overwrite_sources: bool,
+
+    /// Only the game files are made, from the project's own sources, and none that was edited is touched ([`crate::rebuild`]).
+    pub(crate) rebuild: bool,
     pub problems: Vec<Problem>,
 }
 
@@ -338,7 +341,7 @@ impl Look<'_> {
         } else if let Some(settings) = self.imported_from(first, asset) {
             settings.parent().unwrap_or(root).to_path_buf()
         } else {
-            root.join(inner.clone().unwrap_or_else(otherwise))
+            root.join(inner.as_deref().map_or_else(otherwise, crate::settings::in_art))
         };
         let last = load(&settings_path(&kept, asset));
         Place { folder: kept, in_place, last, inner, problems }
@@ -361,7 +364,7 @@ impl Look<'_> {
         let file_name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let asset = if grouped { name.output.clone() } else { file_name(&first) };
         let chosen = self.choices.target.as_deref().map(names::folder).or_else(|| self.choices.purpose.map(|p| p.textures().to_owned()));
-        let inner = names::below(&first, "raw_data");
+        let inner = names::below(&first, "raw_data").map(|f| crate::settings::in_kit(&f).to_owned());
         let told = inner.as_deref().and_then(Purpose::of_folder);
         let purpose = self.choices.purpose.or(told).or(self.project.machine().purpose).unwrap_or_default();
         let otherwise = || Purpose::sources_of(chosen.as_deref().unwrap_or_else(|| purpose.textures()));
@@ -439,6 +442,7 @@ impl Look<'_> {
             last,
             overwrite: self.choices.overwrite,
             overwrite_sources: self.choices.overwrite,
+            rebuild: false,
             problems,
         });
     }
@@ -450,7 +454,7 @@ impl Look<'_> {
         let found = read.as_ref().ok().and_then(|scene| scene::kind(scene, path));
         let folder = match kind.or(found) {
             Some(Kind::Building) => "art/battle/land/models/architecture/imported",
-            _ => "imported",
+            _ => "art/imported",
         };
         let inner = names::below(path, "raw_data");
         let place = self.place(path, name, &self.project.raw_dir(), inner, || folder.to_owned());
@@ -499,6 +503,7 @@ impl Look<'_> {
             last: place.last,
             overwrite: self.choices.overwrite,
             overwrite_sources: self.choices.overwrite,
+            rebuild: false,
             problems,
         });
     }
@@ -509,8 +514,10 @@ impl Look<'_> {
         let by_purpose = self.choices.purpose.filter(|_| dds).map(|p| p.textures().to_owned());
         let wanted = chosen.or(by_purpose);
         let by_folder = ready::target(path);
-        let guess = || wanted.clone().or_else(|| by_folder.clone()).unwrap_or_default();
-        let place = self.place(path, name, &self.project.ready_dir(), None, guess);
+        let guess = || format!("art/ready/{}", wanted.as_ref().or(by_folder.as_ref()).cloned().unwrap_or_default());
+        let by_hand = self.project.ready_dir();
+        let root = if path.starts_with(&by_hand) { by_hand } else { self.project.raw_dir() };
+        let place = self.place(path, name, &root, None, guess);
         let mut problems = place.problems;
         let target = wanted.or_else(|| place.last.as_ref().map(|l| l.target.clone())).or(by_folder).unwrap_or_else(|| {
             problems.push(Problem::question(Answer::Target, "nothing says which folder of the game it goes in"));
@@ -529,6 +536,7 @@ impl Look<'_> {
             last: place.last,
             overwrite: self.choices.overwrite,
             overwrite_sources: self.choices.overwrite,
+            rebuild: false,
             problems,
         });
     }

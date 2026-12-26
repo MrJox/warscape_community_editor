@@ -5,7 +5,10 @@ use std::path::{Path, PathBuf};
 use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::texture_convert::TextureRole;
 use wce_import::look::Side;
-use wce_import::{Batch, Choices, Kind, Level, Outcome, Project, Purpose, delete, find, import, look, reimport, state, undo};
+use wce_import::{
+    Batch, Choices, Kind, Level, Outcome, Project, Purpose, delete, delete_leftovers, find, import, leftovers, look, rebuild, reimport,
+    state, undo,
+};
 
 struct Bench {
     dir: tempfile::TempDir,
@@ -147,7 +150,7 @@ fn a_kits_folders_and_rules_say_where_a_texture_goes() {
     assert_eq!(out.written, ["variantmeshes/_made/man/tex/helmet_diffuse.dds"]);
     let dds = std::fs::read(b.loose(&out.written[0])).unwrap();
     assert_eq!((&dds[84..88], dds[16]), (&b"DXT5"[..], 4));
-    assert!(b.raw("VariantMeshes/Man/tex/helmet_diffuse.tga.wce_import").is_file(), "the kit's layout is kept");
+    assert!(b.raw("art/imported/VariantMeshes/Man/tex/helmet_diffuse.tga.wce_import").is_file(), "the kit's layout is kept");
 
     // The settings file has it all: the kit is not needed again.
     std::fs::remove_dir_all(b.dir.path().join("kit")).unwrap();
@@ -451,4 +454,140 @@ fn what_was_edited_after_an_import_is_not_taken_back() {
     std::fs::write(b.loose(WALL), b"mine").unwrap();
     assert!(undo(&b.project, &[out]).unwrap_err().contains("changed after"));
     assert!(find(&b.project, WALL).is_ok(), "nothing else went");
+}
+
+/// Another member of the team, with the `raw_data` of `b` and none of its game files.
+fn teammate(b: &Bench) -> Bench {
+    let mate = Bench::new();
+    pull(b, &mate);
+    mate
+}
+
+/// Gives `to` the sources and settings of `from`, as an update of the team's repository does.
+fn pull(from: &Bench, to: &Bench) {
+    let _ = std::fs::remove_dir_all(to.project.raw_dir());
+    for file in from.files().iter().filter(|f| f.contains("raw_data")) {
+        to.write(&format!("project/{file}"), &std::fs::read(from.dir.path().join("project").join(file)).unwrap());
+    }
+}
+
+impl Bench {
+    fn rebuild(&self, word: &str) -> Outcome {
+        self.run(rebuild(&self.project, &find(&self.project, word).unwrap())).remove(0)
+    }
+
+    fn to_rebuild(&self, word: &str) -> bool {
+        state(&self.project, &find(&self.project, word).unwrap()).to_rebuild()
+    }
+}
+
+#[test]
+fn a_teammates_import_is_rebuilt_without_changing_what_is_shared() {
+    let b = Bench::new();
+    let source = b.write("work/wall_diffuse.tga", &tga(8, 8, RED));
+    b.ok(&source);
+    let mate = teammate(&b);
+    let shared = |x: &Bench| std::fs::read(x.raw(WALLS).join("wall_diffuse.tga.wce_import")).unwrap();
+    assert!(mate.to_rebuild(WALL), "{}", mate.state(WALL));
+    let out = mate.rebuild(WALL);
+    assert!(out.imported() && out.written == [WALL], "{out:?}");
+    assert_eq!((mate.pixel(WALL), mate.state(WALL).as_str()), ([255, 0, 0, 255], "up to date"));
+    assert_eq!(shared(&mate), shared(&b));
+
+    // The artist changes it: the teammate's file is an older build, not one edited by hand.
+    std::fs::write(&source, tga(8, 8, BLUE)).unwrap();
+    assert!(b.again(WALL, &Choices::default()).imported());
+    pull(&b, &mate);
+    assert_eq!(mate.state(WALL), format!("game file older than the import: {WALL}"));
+    assert!(mate.to_rebuild(WALL) && mate.rebuild(WALL).imported());
+    assert_eq!((mate.pixel(WALL), mate.state(WALL).as_str()), ([0, 0, 255, 255], "up to date"));
+    assert!(!mate.to_rebuild(WALL));
+}
+
+#[test]
+fn a_rebuild_leaves_what_was_edited() {
+    let b = Bench::new();
+    let source = b.write("work/wall_diffuse.tga", &tga(8, 8, RED));
+    b.ok(&source);
+    let mate = teammate(&b);
+    mate.rebuild(WALL);
+    std::fs::write(mate.loose(WALL), b"mine").unwrap();
+    assert!(!mate.to_rebuild(WALL), "nothing is to be made");
+    let out = mate.rebuild(WALL);
+    assert!(out.imported() && has(&out, Level::Warning, "edited here"), "{out:?}");
+    assert_eq!(std::fs::read(mate.loose(WALL)).unwrap(), b"mine");
+    assert_eq!(mate.state(WALL), format!("game file edited: {WALL}"));
+
+    // A newer one of the team's: said once, and the edited file stays.
+    std::fs::write(&source, tga(8, 8, BLUE)).unwrap();
+    assert!(b.again(WALL, &Choices::default()).imported());
+    pull(&b, &mate);
+    assert!(mate.to_rebuild(WALL));
+    assert!(has(&mate.rebuild(WALL), Level::Warning, "edited here"));
+    assert_eq!(std::fs::read(mate.loose(WALL)).unwrap(), b"mine");
+    assert!(!mate.to_rebuild(WALL));
+}
+
+#[test]
+fn files_made_differently_elsewhere_are_not_edits() {
+    let b = Bench::new();
+    let source = b.write("work/wall_diffuse.tga", &tga(8, 8, RED));
+    b.ok(&source);
+
+    // Another version of the editor made other bytes of the same source and settings.
+    let settings = b.raw(WALLS).join("wall_diffuse.tga.wce_import");
+    let text = std::fs::read_to_string(&settings).unwrap();
+    let at = text.rfind("hash = \"").unwrap() + 8;
+    std::fs::write(&settings, format!("{}1-2\"\n", &text[..at])).unwrap();
+    assert_eq!(b.state(WALL), "up to date");
+    let mate = teammate(&b);
+    assert!(mate.rebuild(WALL).imported());
+    assert_eq!(mate.state(WALL), "up to date");
+}
+
+#[test]
+fn what_a_deleted_import_made_elsewhere_is_told_of() {
+    let b = Bench::new();
+    let source = b.write("work/wall_diffuse.tga", &tga(8, 8, RED));
+    b.ok(&source);
+    let mate = teammate(&b);
+    mate.rebuild(WALL);
+    assert!(leftovers(&mate.project).is_empty());
+    delete(&b.project, &find(&b.project, WALL).unwrap(), false);
+    b.write("project/assembly_kit/raw_data/art/other.txt", b"");
+    pull(&b, &mate);
+    let left = leftovers(&mate.project);
+    assert_eq!(left.values().flatten().collect::<Vec<_>>(), [WALL]);
+    let names: Vec<String> = left.into_keys().collect();
+    assert_eq!(delete_leftovers(&mate.project, &names).deleted, [WALL]);
+    assert!(!mate.loose(WALL).exists() && leftovers(&mate.project).is_empty());
+}
+
+#[test]
+fn a_source_git_lfs_did_not_bring_says_so() {
+    let b = Bench::new();
+    b.ok(&b.write("work/wall_diffuse.tga", &tga(8, 8, RED)));
+    let mate = teammate(&b);
+    std::fs::write(mate.raw(WALLS).join("wall_diffuse.tga"), b"version https://git-lfs.github.com/spec/v1\noid sha256:0\nsize 9\n")
+        .unwrap();
+    let out = mate.rebuild(WALL);
+    assert!(has(&out, Level::Error, "Git LFS"), "{out:?}");
+}
+
+#[test]
+fn every_source_is_kept_where_the_team_shares_it() {
+    let b = Bench::new();
+    let texture = b.write("work/helmet_diffuse.tga", &tga(8, 8, RED));
+    for purpose in Purpose::ALL {
+        let b = Bench::new();
+        let out = b.import(&[&texture], &Choices { purpose: Some(purpose), ..Choices::default() }).remove(0);
+        assert!(out.imported() && out.asset.starts_with("raw_data/art/"), "{purpose:?}: {}", out.asset);
+    }
+
+    let kit = b.write("kit/raw_data/VariantMeshes/x/axe_diffuse.tga", &tga(8, 8, RED));
+    let out = b.ok(&kit);
+    assert_eq!(out.asset, "raw_data/art/imported/VariantMeshes/x/axe_diffuse.tga");
+    assert_eq!(out.written, ["variantmeshes/x/axe_diffuse.dds"], "it goes where the kit's folder says");
+    let ready = b.write("work/variantmeshes/y/axe.dds", &std::fs::read(b.loose("variantmeshes/x/axe_diffuse.dds")).unwrap());
+    assert_eq!(b.ok(&ready).asset, "raw_data/art/ready/variantmeshes/y/axe.dds");
 }

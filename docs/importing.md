@@ -35,7 +35,8 @@ there.
 
 **View > Imported assets** (`panel.rs`) lists what the project has, with pictures and whether it is up to date. A double click or
 **Place** has the tool place a building with the next clicks; the right-click menu has Reimport, Settings..., Show the source and
-Delete (with an Undo in its notice).
+Delete (with an Undo in its notice). **Used by** names the project's tiles, prefabs and files that use it (`users.rs`,
+`wce_import::pack::used_by`; the tools say what theirs use, `Tool::project_uses`), and Delete asks first when something does.
 
 **Changes on disk** (`watch.rs`): the sources, where they were copied from, and the game files are looked at every 2 seconds on a
 thread. A change is taken up when the file is the same at two looks, so that one still being written isn't read. The editor then offers
@@ -43,6 +44,34 @@ thread. A change is taken up when the file is the same at two looks, so that one
 
 A tool takes part through `Tool::import_use`, `use_import`, `drop_hint` and `take_dropped`; `Tool::game_files_changed` tells every tool
 which loose files are new, and an open tile reads its buildings again.
+
+**The project of somebody else** (`watch.rs`, `wce_import::rebuild`): the sources and settings files are shared, the game files are
+not. When the project gets an import this machine has not made (an update of the art repository, a shared zip, a copied folder), or a
+newer one, its game files are made at once, with a notice. Only files the editor made here itself are replaced (`imports.toml` has
+their hashes); one that was edited by hand stays, and the notice names it. When an import is gone but its game files are still here, a
+notice offers to delete them. An address that Git LFS left in place of a source is refused as such.
+
+## The project as a mod pack
+
+**File > Export > Project to mod pack...** (`wce_editor/src/project_pack.rs` over `wce_import::pack`), in every tool: the project's
+imports, its other files in `loose/`, and its tiles, each with a tick. New things are in; the tiles are not until they are ticked. The
+ticks and the pack's path are remembered per game.
+
+- What is used goes along, ticked or not: references are followed from tiles to buildings to models to textures (`wce_vfs::uses`), and
+  a building's table rows go with it.
+- What only another mod pack has is not copied: the window names the pack, as players need it too. What nothing has is named; the pack
+  is written all the same.
+- The window also names imports that are not up to date (with **Reimport**), files that take the place of the game's own, empty files
+  (left out: one would remove the game's file), and effects and shaders, which the game doesn't read from a mod pack
+  ([re/game_command_line.md](re/game_command_line.md)).
+- A tile is compiled as its own To mod pack does it. One that is in no tile map is asked what kind of battle its custom map is for, or
+  none.
+- The pack is written new and read back, only once everything is compiled. The game's own packs are refused; another pack that was not
+  written from here is replaced only when the user ticks that.
+
+The Tile and the Unit tools' own To mod pack add what theirs use of the project in the same way (`Editor::pack_along`). **Share
+project...** and **Share prefab...** put the sources and settings files of the imports they use into the zip; the one who gets it has
+the game files made.
 
 ## Commands
 
@@ -52,6 +81,11 @@ which loose files are new, and an open tile reads its buildings again.
 | `reimport <asset>...\|changed\|all [choices]` | imports again with the settings of the last time; `changed`: what `imports` doesn't call up to date or edited |
 | `delete_import <asset> [overwrite]` | deletes the game files, the project's copies of the sources and the settings file |
 | `imports` | lists what was imported and how it stands: up to date, source changed, game file missing or edited |
+
+| `project_pack list` | what the project has for a mod pack, `[x]` when ticked |
+| `project_pack tick\|untick <name>\|all`, `project_pack answer <tile> land\|siege\|naval\|none` | the ticks; the kind of a tile's custom map |
+| `project_pack check` | what the pack would have, take along and lack; the tiles, which are not compiled for it, are left out |
+| `project_pack write <pack> [overwrite]` | writes it; `open` and `close` show and hide the window |
 
 `<asset>` is a name `imports` lists or the end of one, a game file it made, or its source's path. The work goes on a thread; a script
 waits at its line, and the line fails when something was not imported (what could be, was). Quitting waits for it. The choices:
@@ -74,7 +108,7 @@ For scripts that check the interface: `import_files <files>` (as the menu), `dro
 
 | | Folder of the project |
 |---|---|
-| Sources | `assembly_kit/raw_data/...`: the same folder as in the kit they are from, else one for what they are for. Those of files that are only copied: `assembly_kit/working_data/...` |
+| Sources | `assembly_kit/raw_data/art/...`, which the art repository shares: the same folder as in the kit they are from (`art/imported/...` for one outside `art`), else one for what they are for. Those of files that are only copied: `art/ready/...` |
 | Settings | `<asset>.wce_import` beside the source |
 | Game files | `loose/...`, which is read before every pack. Names are made lower case, with `_` for a space |
 
@@ -181,4 +215,5 @@ building's new model. A procedural wall built from an imported building keeps th
 - `building_check` (an example, a gate when `WCE_BOB_BUILDINGS` names BOB's output): converts the kit's buildings and compares every
   property with BOB's files; what differs and why: [re/bob_assets.md](re/bob_assets.md), "What is not as BOB has it".
 - `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`, then the menu, the dialog, the notices and the
-  offer to reimport; with `WCE_BUILDING_CS2` (a building's `.cs2`) also a drop on a tile.
+  offer to reimport; with `WCE_BUILDING_CS2` (a building's `.cs2`) also a drop on a tile, the project as a mod pack, and a shared zip whose
+  game files are made.

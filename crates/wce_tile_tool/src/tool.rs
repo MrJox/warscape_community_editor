@@ -281,7 +281,33 @@ fn variation_parts(made: Vec<wce_tile_editor::tile_document::kit::VariationExpor
         .collect()
 }
 
+/// The parts of a tile's export ([`TileTool::export_parts`]).
+///
+/// # Errors
+///
+/// A variation is not written, or a scene does not read.
+fn parts_of(radar: &crate::minimap_panel::ExportRadar, d: &mut TileDocument, only: &[String]) -> Result<Vec<ExportPart>, String> {
+    if d.project().is_combined() {
+        let made = d.materialize_variations_with(only, false, &mut |tile, dir| {
+            radar.put(tile, dir);
+            Ok(())
+        })?;
+        return variation_parts(made);
+    }
+
+    let text = d.text_for_export(false)?;
+    let generated = d.tile().has_generated_buildings();
+    let dir = d.project().dir.clone();
+    radar.put(d.tile_mut(), &dir);
+    Ok(vec![(dir, text, d.tile_mut().kit_walls_for_export(), generated)])
+}
+
 impl ExportInputs {
+    /// The scenes compiled, as tile.wce text.
+    pub(crate) fn scenes(&self) -> impl Iterator<Item = &[u8]> {
+        self.parts.iter().map(|p| p.1.as_slice())
+    }
+
     /// Whether the tile has procedural walls (exported with their pieces and database rows into a pack).
     pub fn has_walls(&self) -> bool {
         self.walls.is_some()
@@ -406,8 +432,9 @@ impl ExportInputs {
             } else {
                 // Compiled first, written only with its terrain.
                 let (scene, _) = wce_tile::project_files::to_ted_for_compile(text, self.building_scale)?;
-                let (folder, files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
+                let (folder, mut files, notes) = wce_tile_io::attila::workflow::exported_pack_files(&game, &dir, Some(scene), &|_| None)?;
                 no_terrain(&folder, &notes.notes)?;
+                wce_tile_io::attila::workflow::keep_pack_entries(&game, pack, &folder, &mut files)?;
                 wce_vfs::mod_pack::write_files(&game.profile, pack, &[&folder], &files)?;
                 (folder, notes.notes)
             };
@@ -2185,19 +2212,34 @@ impl TileTool {
     pub(crate) fn export_parts(&mut self, e: &mut Editor, id: DocumentId, only: &[String]) -> Result<Vec<ExportPart>, String> {
         let radar = crate::minimap_panel::ExportRadar::of(e);
         let d = e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?;
-        if d.project().is_combined() {
-            let made = d.materialize_variations_with(only, false, &mut |tile, dir| {
-                radar.put(tile, dir);
-                Ok(())
-            })?;
-            return variation_parts(made);
+        parts_of(&radar, d, only)
+    }
+
+    /// [`TileTool::export_inputs`] of a tile that is not open: a document made of its project for this alone.
+    ///
+    /// # Errors
+    ///
+    /// As [`TileTool::export_inputs`].
+    pub(crate) fn export_inputs_of(&mut self, e: &mut Editor, d: &mut TileDocument) -> Result<ExportInputs, String> {
+        d.tile_mut().finish_road_jobs();
+        if let Some(problem) = d.project().height_map_size_problem() {
+            return Err(format!("the terrain can't be compiled (stage B): {problem}; the Tile panel's Set the density fixes the entry"));
         }
 
-        let text = d.text_for_export(false)?;
-        let generated = d.tile().has_generated_buildings();
-        let dir = d.project().dir.clone();
-        radar.put(d.tile_mut(), &dir);
-        Ok(vec![(dir, text, d.tile_mut().kit_walls_for_export(), generated)])
+        let parts = parts_of(&crate::minimap_panel::ExportRadar::of(e), d, &[])?;
+        self.inputs_with(e, parts)
+    }
+
+    /// The inputs of an export of these parts.
+    fn inputs_with(&mut self, e: &mut Editor, parts: Vec<ExportPart>) -> Result<ExportInputs, String> {
+        let files = e.vfs().cloned().ok_or("the game's packs are not mounted (setup <game folder>)")?;
+        let kits = kit_raws(e);
+        let game = self.exported_game.clone().filter(|g| Arc::ptr_eq(&g.files, &files) && g.made_for(&kits));
+        let generated = parts.iter().any(|p| p.3);
+        let walls = if generated { Some((e.files().ok_or("no game files are mounted")?, walls_schema_path(e)?)) } else { None };
+        let pending = if game.is_none() { self.game_preload.take() } else { None };
+        let building_scale = e.settings().non_vanilla_features();
+        Ok(ExportInputs { files, kits, game, pending, parts, walls, building_scale })
     }
 
     /// What an export needs from the editor, taken on the main thread (the tile saved first if it is modified) so that the compile can run
@@ -2207,9 +2249,7 @@ impl TileTool {
     ///
     /// No tile or game folder, the project can't be saved, or a tile with procedural walls has no game files or schema.
     pub(crate) fn export_inputs(&mut self, e: &mut Editor, only: Option<&[String]>) -> Result<ExportInputs, String> {
-        let files = e.vfs().cloned().ok_or("the game's packs are not mounted (setup <game folder>)")?;
-        let kits = kit_raws(e);
-        let game = self.exported_game.clone().filter(|g| Arc::ptr_eq(&g.files, &files) && g.made_for(&kits));
+        e.vfs().ok_or("the game's packs are not mounted (setup <game folder>)")?;
         let id = document_id(e).ok_or("no tile is open")?;
         // The roads being made finished first: what they change is in the maps the save writes and the compile reads.
         e.docs.find_as_mut::<TileDocument>(id).ok_or("no tile is open")?.tile_mut().finish_road_jobs();
@@ -2224,11 +2264,7 @@ impl TileTool {
 
         // The scene as the editor holds it (the prefab references with their contents), as TEd's; each with its radar.
         let parts = self.export_parts(e, id, only.unwrap_or_default())?;
-        let generated = parts.iter().any(|p| p.3);
-        let walls = if generated { Some((e.files().ok_or("no game files are mounted")?, walls_schema_path(e)?)) } else { None };
-        let pending = if game.is_none() { self.game_preload.take() } else { None };
-        let building_scale = e.settings().non_vanilla_features();
-        Ok(ExportInputs { files, kits, game, pending, parts, walls, building_scale })
+        self.inputs_with(e, parts)
     }
 
     /// Saves the open tile, then writes it as an exported tile (stages A, B and C) with the tile database's files into a mod pack
@@ -2285,7 +2321,9 @@ impl TileTool {
         }
 
         let map_inputs = if export.map == Some(true) { Some(self.map_inputs(e)?) } else { None };
-        Ok(crate::pack_export::PackJob { inputs, export: export.clone(), gone: gone.to_vec(), map_inputs })
+        let tile = document(e).map(|d| wce_editor_core::document::Document::title(d)).unwrap_or_default();
+        let uses = crate::project_items::used_by(e, &inputs)?.into_iter().map(|p| (p, tile.clone())).collect();
+        Ok(crate::pack_export::PackJob { inputs, export: export.clone(), gone: gone.to_vec(), map_inputs, uses, along: e.pack_along() })
     }
 
     /// Keeps the open tile's map type (`pack_exports`' `map_type`), shared by To mod pack and Launch in game: what one is given, the
@@ -7433,6 +7471,32 @@ impl Tool for TileTool {
         self.check_on_open(&mut doc);
         e.pending_focus = Some("Tile".to_owned());
         Ok(Some(Box::new(doc)))
+    }
+
+    fn pack_items(&mut self, e: &mut Editor) -> Vec<wce_editor::tool::PackItem> {
+        self.project_tiles(e)
+    }
+
+    fn project_uses(&mut self, e: &mut Editor) -> Option<wce_editor::tool::ProjectUses> {
+        crate::project_items::uses_of_scenes(e)
+    }
+
+    fn draw_pack_item(&mut self, e: &mut Editor, id: &str) -> Option<String> {
+        self.draw_project_tile(e, id)
+    }
+
+    fn answer_pack_item(&mut self, e: &mut Editor, id: &str, answer: &str) -> Result<(), String> {
+        Self::answer_project_tile(e, id, answer)
+    }
+
+    fn pack_item_job(&mut self, e: &mut Editor, id: &str) -> Result<wce_editor::tool::PackItemJob, String> {
+        self.project_tile_job(e, id)
+    }
+
+    fn pack_item_done(&mut self, _e: &mut Editor, kept: Box<dyn Any + Send>) {
+        if let Ok(game) = kept.downcast::<Arc<wce_tile_io::attila::workflow::Game>>() {
+            self.exported_game = Some(*game);
+        }
     }
 
     fn as_any_mut(&mut self) -> &mut dyn Any {

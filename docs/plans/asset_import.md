@@ -9,9 +9,12 @@ told and checked, then refused until its kind has a converter. Phase 4 done: bui
 The 70 compared match BOB but for the differences listed in [re/bob_assets.md](../re/bob_assets.md), "What is not as BOB has it"; two,
 launched from the editor's pack, were in a battle, burnt and collapsed. Phase 5 done: File > Import..., drag and drop, the dialog, the
 Imported assets panel and the watch on changed sources ([importing.md](../importing.md), "In the editor"). Checked by script; a drag
-with a real mouse from the file manager is still to be tried by a person. Next: phase 6, the project to a mod pack. Harness:
-`scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`, `import_check` and `building_check` (gates) and
-`scripts/import_check.sh`. Attila first.
+with a real mouse from the file manager is still to be tried by a person. Phase 6 done: Project to mod pack, references followed in
+every pack export and in Share project, "Used by", and the game files of a team's imports made on arrival
+([importing.md](../importing.md), "The project as a mod pack"). A pack with an imported building, its textures and a custom battle map
+played in the game, started with that pack only (besides the movie packs of the data folder, which always load). Next: phase 7, unit
+parts and weapons. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`, `import_check` and `building_check`
+(gates) and `scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -27,7 +30,7 @@ scene.
   export), **19 to 30.5 h for everything BOB does with assets.** Reviews and in-game checks by a person come on top.
 - **`.meta` and `.snd.meta` are not BOB outputs.** BOB run with `IgnoreMetadata` off writes the same clips and no such file, and no kit
   DLL holds a `.snd.meta` string. There is nothing to convert; they need a small authoring step of their own (see "Events").
-- **Sharing needs work too.** The Tile and Unit tools' pack exports would leave imported assets out; the UI tool's packs the whole
+- **Sharing needed work too**, done in phase 6: the Tile and Unit tools' pack exports left imported assets out, the UI tool's packed the whole
   project folder, unchecked.
 
 ## What was measured (2026-12-25)
@@ -125,7 +128,7 @@ A drop never fails because of the tool: what the tool cannot use is imported and
 ### Imported assets
 
 A panel available from every tool: pictures, filter by kind, state (up to date, source changed, broken), and per asset **Place / Use**,
-**Reimport**, **Settings...**, **Show source**, **Used by** (to do, with phase 6's following of references), **Delete**. When a source
+**Reimport**, **Settings...**, **Show source**, **Used by**, **Delete**. When a source
 changes on disk (a new export from Blender) the editor offers to reimport; an option does it at once, which gives a live Blender to
 editor loop.
 
@@ -148,55 +151,11 @@ editor loop.
 
 ### Sharing
 
-- **With players**: **File > Export > Project to mod pack...** in every tool, for the whole project or ticked assets, that follows
-  references (tile to building to model to texture; unit to definition to part to skeleton) and lists what is missing. Today the UI
-  tool's *Project as a mod pack...* writes every file of `loose/` into a pack, imports included, but without a choice or a check, and
-  without compiled tiles; it is the starting point. The Tile tool's *To mod pack* writes the tile and its generated walls only, and the
-  Unit tool's the definitions and its rows: both must follow references into `loose/`, or a shared tile arrives without its imported
-  buildings. **This is required for the feature to be useful, not an extra.**
-- **With the team**: the art repository covers `raw_data/art` only. Unit parts (`raw_data/VariantMeshes`) and clips
-  (`raw_data/animations`) are outside it, so either the repository's root moves up or imports go below `art/`. After an update,
-  **Rebuild changed imports** makes the game-ready files again; they need no sharing.
-- **Share project...** (the zip) names lacking assets today; it can carry imported ones.
-
-## Wrong input
-
-Everything is checked before a file is published; a failed import leaves the earlier version in place.
-
-| Level | Examples |
-|---|---|
-| **Fixed, and noted** | triangles without area; weights that don't add up to 1 or name more bones than the format holds (the smallest dropped); names with capitals or spaces; missing LODs; a skin part without masks (the kit's black mask, as CA does); no level map |
-| **Warning** | gap in the LOD chain; one or two of three tint masks (BOB drops the colouring silently); texture not found; very heavy model or texture; clip with movement in channels that will be dropped; **the name replaces a game file** |
-| **Error, asset not published** | truncated CS2; no UVs or no material; a building level without a collision mesh (crashes BOB); a platform that is too steep, an outline that isn't closed; a bone missing or more than 2 cm from the skeleton (BOB's own rule); no skeleton chosen; more than 65,535 vertices in a model made from a mesh (16-bit indices; the CS2 itself has three for each triangle, and CA's go over it); texture sides not a multiple of 4; a rope without its spline, an uneven cloth grid; a DB key already used |
-
-- Messages name the object as the artist knows it, say what to do, and select it in the preview: "`piece02_destruct01` has no collision
-  mesh. Add one in Blender, or import without damage level 2."
-- After writing, the importer reads its own output back with the editor's normal readers and draws it once: what the editor can't show
-  is never published.
-- Every reader takes damaged input without a panic (`wce_formats/tests/malformed.rs` has the pattern).
-
-**Imported is not yet used in game.** A building works once its rows exist and a tile places it. A unit part needs a variant mesh
-definition. A new clip needs an entry in an animation fragment, and the editor only reads those today; replacing a game clip works
-without one. The result says which step is open, with a button where the editor can do it.
-
-## Events (`.meta`, `.snd.meta`)
-
-These say when a clip plays a sound, bends a hand or hits. The editor reads and writes `.meta` already, and the Audio tool edits
-animation sounds on a timeline. On a clip's import: replacing a game clip keeps its events, scaled to the new length; a new clip offers
-**Copy events from...**, with clips of the same skeleton and a similar name first; then the timeline for changes. Nothing
-comes from the CS2: BOB's `IgnoreMetadata` rule changes nothing in its output.
-
-## How to build it
-
-- **`wce_import`** (headless; done for textures and ready files, a kind's converter goes in `import.rs`'s `convert`): CS2 to game
-  files, per kind; classification; settings; checks; staging and publishing. No UI, no GPU: usable from tests, a command line and the
-  editor.
-- **`wce_formats`**: the complete CS2 reader (`cas2.rs`, done). Lights, helpers and instances of a mesh are in no kit file, so their
-  layout is unproven: they come through unread in `Cas2File::other`, and the importer has to report them ("collapse the instance in 3ds
-  Max"), never drop them. Textures too (`texture_convert.rs`, `dxt_encode.rs`, done): roles and settings by a
-  file's name; what a folder's `rules.bob` changes (format, largest size, target path) is for the import core to pass in.
-- **`wce_editor`** (`src/imports/`, done): dialog, panel, notices, watch and drop handling; a tool says what it does with an asset.
-- **Building files**: the RMV2, `.cs2.parsed` and row code of `wce_walls` moves down to a shared place rather than being written twice.
+- **With players**: **File > Export > Project to mod pack...** in every tool; the Tile and Unit tools' own exports take along what they
+  use. What another mod has is named, not copied. The tiles are ticked by hand.
+- **With the team**: the art repository covers `raw_data/art`, where the sources and settings files go. After an update the editor
+  makes the game files at once, with a notice; those edited by hand stay.
+- **Share project...** (the zip) carries the imports the tile uses.
 - **Tests**: a gate that runs BOB on a scratch kit over the corpus once, keeps the outputs outside the repository, and compares. A
   person checks one asset per kind in the game.
 - **Licences**: the Blender add-on is GPLv3, as this repository is, and its two committers are MrJox and victimized_pc: its code can be
@@ -215,7 +174,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | 3 | Import core: classification, settings, checks, staging, publishing | **done** | import, reimport and delete by script |
 | 4 | Buildings | **done** | the kit's buildings match BOB; one plays in game |
 | 5 | Dialog, Imported assets, drag and drop | **done** | a dropped building stands in the tile |
-| 6 | Project to mod pack, references followed, team rebuild | 1 to 1.5 | the pack works on a clean install |
+| 6 | Project to mod pack, references followed, team rebuild | **done** | the pack works on a clean install |
 | | **First release** | **11 to 17** | |
 | 7 | Unit parts, weapons | 2 to 3 | worn by a unit in game |
 | 8 | Skeletons and clips, fragment entries | 1 to 1.5 | `.anim` files match BOB's |
@@ -242,6 +201,6 @@ Driving BOB instead of phases 1, 2, 4, 7, 8 and 10 would save roughly half, but 
 | 2 | Buildings or units first? | Buildings: the Tile tool is in releases and can place them at once; the Unit tool isn't |
 | 3 | Copy sources into the project, or leave them where they are? | Copy, and watch the original |
 | 4 | Import without a dialog when all is clear? | Settled: yes, with a notice; a setting for "always ask" |
-| 5 | Team sharing outside `raw_data/art` | Move the repository's root up to `raw_data`, with a migration |
+| 5 | Team sharing outside `raw_data/art` | Settled: every import's sources go under `raw_data/art`; the repository stays as it is |
 | 6 | DXT encoder | Settled: our own, no worse than BOB's on every kit texture |
 | 7 | FBX and glTF | Later: the importer's core takes a neutral scene, so they can be added in front |

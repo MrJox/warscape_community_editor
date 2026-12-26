@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
+use wce_vfs::uses::{asset_paths, followed};
 use wce_vfs::{LaunchFacts, Vfs, normalize};
 
 use crate::TileWeather;
@@ -493,37 +494,6 @@ pub struct Needs {
     pub followed: usize,
 }
 
-/// The extensions of files whose bytes are searched for more asset paths (models, technical files, definitions); textures are not.
-const FOLLOW: [&str; 7] = [".rigid_model_v2", ".cs2.parsed", ".variantmeshdefinition", ".xml", ".wsmodel", ".bmd", ".environment"];
-
-/// Asset paths in a file's bytes: runs of path characters (UTF-8, or UTF-16 LE) with a `/` or `\` and an extension, normalized.
-pub fn asset_paths(bytes: &[u8]) -> BTreeSet<String> {
-    let path_char = |c: u8| c.is_ascii_alphanumeric() || b"_-./\\ ".contains(&c);
-    let mut found = BTreeSet::new();
-    let mut take = |run: &[u8]| {
-        let s = String::from_utf8_lossy(run);
-        let s = s.trim().trim_start_matches(['/', '\\']);
-        if s.len() >= 6 && (s.contains('/') || s.contains('\\')) && s.rsplit(['/', '\\']).next().is_some_and(|name| name.contains('.')) {
-            found.insert(normalize(s));
-        }
-    };
-
-    for run in bytes.split(|&c| !path_char(c)) {
-        take(run);
-    }
-
-    // UTF-16 LE: every other byte zero.
-    for start in 0..2 {
-        let narrow: Vec<u8> =
-            bytes[start..].chunks(2).map(|c| if c.len() == 2 && c[1] == 0 && path_char(c[0]) { c[0] } else { 0 }).collect();
-        for run in narrow.split(|&c| c == 0) {
-            take(run);
-        }
-    }
-
-    found
-}
-
 /// The mod packs a launch's loose files need, read from the editor's mounted files (`vfs`: the release, the mod packs chosen in the
 /// editor and its loose folders): the files of the buildings (`rigidmodels/buildings/<key>/`), every asset path in the shipped files and,
 /// in turn, in the models, technical files and definitions those name (`prefixes`: whole folders more, like the climate's ground
@@ -561,7 +531,7 @@ pub fn needs(
     }
 
     let mut seen = HashSet::new();
-    let followed = wce_foundation::activity::start("Dependencies: following models and definitions to their textures");
+    let following = wce_foundation::activity::start("Dependencies: following models and definitions to their textures");
     while let Some(path) = queue.pop() {
         if shipped_paths.contains(&path) || !seen.insert(path.clone()) {
             continue;
@@ -575,7 +545,7 @@ pub fn needs(
             why.entry(owner).or_insert_with(|| path.clone());
         }
 
-        if FOLLOW.iter().any(|x| path.ends_with(x))
+        if followed(&path)
             && let Ok(bytes) = vfs.read(&path)
         {
             out.followed += 1;
@@ -583,7 +553,7 @@ pub fn needs(
         }
     }
 
-    drop(followed);
+    drop(following);
 
     // The database rows: a mod pack's table files that hold a key the release's tables lack (a mod's own building or unit; a key of the
     // release is found in a mod's copy of a whole table too, which it does not need), as its strings are stored: UTF-8 or UTF-16 LE.
@@ -660,7 +630,7 @@ pub fn loose_buildings(vfs: &Vfs, buildings: &[String]) -> Vec<String> {
             continue;
         }
 
-        if FOLLOW.iter().any(|x| path.ends_with(x))
+        if followed(&path)
             && let Ok(bytes) = vfs.read(&path)
         {
             queue.extend(asset_paths(&bytes));
@@ -1149,18 +1119,6 @@ mod tests {
     fn command_line_of_loose_files_under_proton() {
         let c = command_line(&Delivery::Loose(PathBuf::from("/home/u/out/launch/a1/game/")), &[]);
         assert!(c.contains("add_working_directory \"Z:/home/u/out/launch/a1/game/\";"));
-    }
-
-    #[test]
-    fn asset_paths_in_bytes() {
-        let mut b = b"\x05\x00rigidmodels/buildings/rock_flat/rock_flat_piece01.rigid_model_v2\x00junk/noext\x00".to_vec();
-        // A UTF-16 string as CA's formats store it: its length first.
-        b.extend([22, 0]);
-        b.extend("Terrain\\Textures\\a.dds".encode_utf16().flat_map(u16::to_le_bytes));
-        let found = asset_paths(&b);
-        assert!(found.contains("rigidmodels/buildings/rock_flat/rock_flat_piece01.rigid_model_v2"));
-        assert!(found.contains("terrain/textures/a.dds"));
-        assert!(!found.iter().any(|p| p.contains("noext")));
     }
 
     #[test]

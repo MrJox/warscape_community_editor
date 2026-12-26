@@ -47,7 +47,7 @@ build). The tool has no 3D viewport. Panels:
 
 Everything is one model with one undo stack, so the canvas, the XML and the fields cannot disagree. The Edit menu: add child, duplicate,
 delete, paint order, move into the previous sibling / out of the parent (the place on screen is kept); File > New skin.... File > Export:
-the layout into a mod pack, the project as a mod pack, XML.
+the layout into a mod pack, XML, the project to a mod pack (every tool's: [importing.md](importing.md)).
 
 Saving: File > Save writes the binary layout as a loose file into the project's loose folder at its in-pack path, or in place for
 a file opened from disk. `File > Export > Layout into a mod pack...` writes it into a `.pack` (created if missing). The game's own packs are never written.
@@ -141,7 +141,7 @@ the skin has one, else from the default skin.
   the pack's own priority decides).
 * **Layouts**: Ctrl+S saves a layout into the project's loose folder under its game path (`<projects>/loose/<its path>`); that version opens next time. A layout file that changes on disk
   reloads by itself (as an undo step) unless you have unsaved changes in it; the status line says so then.
-* **Export**: *File > Export > Project as a mod pack...* saves layouts with unsaved changes into the loose folder, then writes every file of it (all your skins and layouts)
+* **Export**: *File > Export > Project to mod pack...* saves what is open, then writes what you leave ticked (all your skins and layouts at first)
   into a new `.pack` to share. The game's own packs are never written.
 
 ## Which packs are read

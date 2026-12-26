@@ -136,9 +136,9 @@ impl Purpose {
     fn sources(self) -> &'static str {
         match self {
             Self::Building => "art/battle/land/models/architecture/imported/textures",
-            Self::Unit => "VariantMeshes/VariantModels/imported/tex",
+            Self::Unit => "art/units/imported/textures",
             Self::Ship => "art/battle/naval/textures",
-            Self::Decal => "rigidmodels/decals",
+            Self::Decal => "art/decals/imported/textures",
             Self::Campaign => "art/campaign/imported/textures",
         }
     }
@@ -146,14 +146,34 @@ impl Purpose {
     /// What the textures in a folder of the kits' `raw_data` are for, where it tells.
     pub fn of_folder(folder: &str) -> Option<Self> {
         let folder = format!("{}/", folder.to_ascii_lowercase());
-        let folders = [("art/battle/land/models/", Self::Building), ("art/battle/naval/", Self::Ship), ("art/campaign/", Self::Campaign)];
+        let folders = [
+            ("art/battle/land/models/", Self::Building),
+            ("art/battle/naval/", Self::Ship),
+            ("art/campaign/", Self::Campaign),
+            ("art/units/imported/", Self::Unit),
+            ("art/decals/imported/", Self::Decal),
+        ];
         folders.into_iter().find(|(f, _)| folder.starts_with(f)).map(|(_, purpose)| purpose)
     }
 
-    /// The folder of `raw_data` for the source of a texture that goes in a folder of the game: the same folder when it is none of these.
+    /// The folder of `raw_data` for the source of a texture that goes in a folder of the game.
     pub fn sources_of(target: &str) -> String {
-        Self::ALL.into_iter().find(|p| p.textures() == target).map_or_else(|| target.to_owned(), |p| p.sources().to_owned())
+        Self::ALL.into_iter().find(|p| p.textures() == target).map_or_else(|| in_art(target), |p| p.sources().to_owned())
     }
+}
+
+/// Where in `art` what a kit has elsewhere in `raw_data` is kept.
+const FROM_ELSEWHERE: &str = "art/imported/";
+
+/// The folder of a project's `raw_data` for a source that a kit has in `folder`: always one in `art`, which is what a team shares.
+pub fn in_art(folder: &str) -> String {
+    let first = folder.split('/').next().unwrap_or_default();
+    if first.eq_ignore_ascii_case("art") { folder.to_owned() } else { format!("{FROM_ELSEWHERE}{folder}").trim_end_matches('/').to_owned() }
+}
+
+/// The folder a kit has a source in, by the one a project has it in ([`in_art`]).
+pub fn in_kit(folder: &str) -> &str {
+    folder.get(..FROM_ELSEWHERE.len()).filter(|f| f.eq_ignore_ascii_case(FROM_ELSEWHERE)).map_or(folder, |f| &folder[f.len()..])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -228,6 +248,11 @@ impl ImportFile {
             .map_err(|e| format!("{}: {e}", path.display()))
     }
 
+    /// The [`crate::hash()`] of all that decides what the game files are: the sources and the settings.
+    pub fn recipe(&self) -> String {
+        crate::hash(Self { outputs: vec![], in_place: false, ..self.clone() }.text().as_bytes())
+    }
+
     /// The file's text.
     ///
     /// # Panics
@@ -261,7 +286,7 @@ impl Project {
         self.root.join("assembly_kit").join("raw_data")
     }
 
-    /// The sources of what is copied, in the kit's layout too.
+    /// Where a kit has what is copied; a project may have sources there that were put there by hand.
     pub fn ready_dir(&self) -> PathBuf {
         self.root.join("assembly_kit").join("working_data")
     }
@@ -269,11 +294,6 @@ impl Project {
     /// Where the game's files go: read before every pack.
     pub fn loose_dir(&self) -> PathBuf {
         self.root.join("loose")
-    }
-
-    /// The folder a kind's sources are kept in.
-    pub fn sources_dir(&self, kind: Kind) -> PathBuf {
-        if kind == Kind::Ready { self.ready_dir() } else { self.raw_dir() }
     }
 
     /// The settings files of everything imported, sorted, each with its contents or why they can't be read.
@@ -298,6 +318,11 @@ impl Project {
         let inner = settings.strip_prefix(self.root.join("assembly_kit")).unwrap_or(settings);
         let name = inner.to_string_lossy().replace('\\', "/");
         name.strip_suffix(ENDING).unwrap_or(&name).to_owned()
+    }
+
+    /// The settings file of the asset of a name.
+    pub fn settings_of(&self, name: &str) -> PathBuf {
+        self.root.join("assembly_kit").join(format!("{name}{ENDING}"))
     }
 
     fn key(&self) -> String {
@@ -343,6 +368,20 @@ pub struct Machine {
     /// Where each asset's ([`Project::asset_name`]) sources were copied from, by their names in the project.
     #[serde(default)]
     pub originals: BTreeMap<String, BTreeMap<String, Original>>,
+
+    /// The game files each asset was made into on this machine. The settings file has those of whoever imported it last.
+    #[serde(default)]
+    pub built: BTreeMap<String, Built>,
+}
+
+/// The game files made from an asset.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Built {
+    /// [`ImportFile::recipe`] of what they were made from.
+    pub recipe: String,
+
+    /// The [`crate::hash()`] of each, by its path in the game.
+    pub files: BTreeMap<String, String>,
 }
 
 /// The file a source was copied from.

@@ -91,6 +91,32 @@ pub fn default_layout(dockspace: gui::ImGuiID, title: &str) {
     gui::dock_builder_dock_window(title, right);
 }
 
+/// Something of the project a tool compiles into a mod pack ([`Tool::pack_items`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackItem {
+    /// It in the settings and for the tool: a path in the projects folder, the same on every machine.
+    pub id: String,
+    pub name: String,
+
+    /// Its tooltip.
+    pub about: String,
+}
+
+/// Puts an item into the pack given (made if missing; what other items put there stays), telling what it is doing.
+/// The work of [`Tool::project_uses`].
+pub type ProjectUses = Box<dyn FnOnce() -> Vec<(String, String)> + Send>;
+
+pub type PackItemJob = Box<dyn FnOnce(&std::path::Path, &dyn Fn(String)) -> Result<PackedItem, String> + Send>;
+
+/// What an item was packed with.
+pub struct PackedItem {
+    /// The game files it places, by their paths: they are followed as those are that its files name.
+    pub uses: Vec<String>,
+
+    /// For [`Tool::pack_item_done`].
+    pub kept: Box<dyn std::any::Any + Send>,
+}
+
 pub trait Tool: Any {
     /// "weather", "tile", ...
     fn id(&self) -> &str;
@@ -218,6 +244,50 @@ pub trait Tool: Any {
     fn share_menu(&mut self, editor: &mut Editor) -> bool {
         let _ = editor;
         false
+    }
+
+    /// What the tool has in the projects folder that goes into a mod pack only once it is compiled (File > Export > Project to mod pack);
+    /// the files of the project's loose folder are taken as they are, by the editor.
+    fn pack_items(&mut self, editor: &mut Editor) -> Vec<PackItem> {
+        let _ = editor;
+        vec![]
+    }
+
+    /// Work for a thread that finds the game files that the tool's things in the projects folder use: each path with the thing's name.
+    fn project_uses(&mut self, editor: &mut Editor) -> Option<ProjectUses> {
+        let _ = editor;
+        None
+    }
+
+    /// Widgets for what the tool has to be told to pack an item, on what is left of its line. Returns why it can't be packed yet.
+    fn draw_pack_item(&mut self, editor: &mut Editor, id: &str) -> Option<String> {
+        let _ = (editor, id);
+        None
+    }
+
+    /// Tells the tool what it would ask for an item (a script's answer to [`Tool::draw_pack_item`]).
+    ///
+    /// # Errors
+    ///
+    /// The tool asks nothing, or takes no such answer.
+    fn answer_pack_item(&mut self, editor: &mut Editor, id: &str, answer: &str) -> Result<(), String> {
+        let _ = (editor, id);
+        Err(format!("nothing takes '{answer}'"))
+    }
+
+    /// The work that puts an item into a pack, made here and run on a thread.
+    ///
+    /// # Errors
+    ///
+    /// The item can't be packed.
+    fn pack_item_job(&mut self, editor: &mut Editor, id: &str) -> Result<PackItemJob, String> {
+        let _ = editor;
+        Err(format!("{id} can't be packed"))
+    }
+
+    /// Takes back what a job of [`Tool::pack_item_job`] read and the next one needs too.
+    fn pack_item_done(&mut self, editor: &mut Editor, kept: Box<dyn std::any::Any + Send>) {
+        let _ = (editor, kept);
     }
 
     /// Items of File > Export: what the tool writes for the game or for TEd (a kit, a mod pack, an exported tile...), each asking for its

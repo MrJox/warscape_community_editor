@@ -9,6 +9,7 @@ mod dialog;
 mod drop;
 mod notice;
 mod panel;
+mod users;
 mod watch;
 
 use std::collections::VecDeque;
@@ -21,13 +22,14 @@ use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
 use wce_foundation::math::Float3;
 use wce_import::{
-    Asset, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, delete, find, list, look, prepare, reimport, undo,
+    Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, delete, delete_leftovers, find, list, look, prepare,
+    reimport, undo,
 };
 use wce_scene::render_scene::DocumentId;
 
 use crate::editor::Editor;
 use crate::tool::ImportedAsset;
-use notice::{Action, Notice};
+pub(crate) use notice::{Action, Notice, marked_text, sentence};
 
 #[derive(Default)]
 pub(crate) struct Imports {
@@ -40,6 +42,7 @@ pub(crate) struct Imports {
     watch: watch::Watch,
     panel: panel::Panel,
     drops: drop::Drops,
+    users: users::Users,
 
     /// The dock the Log is in this frame (0: it is not shown): where the panel goes in a layout that has no place for it.
     pub(crate) dock: crate::gui::ImGuiID,
@@ -117,6 +120,12 @@ impl Found {
         self.rows.extend(batch.assets.into_iter().map(|a| Row::new(Origin::Settings(settings.to_path_buf()), choices, a)));
         self.refused.extend(batch.refused);
     }
+
+    /// Adds an asset looked at by its settings file.
+    fn add(&mut self, batch: Batch, settings: &Path) {
+        self.rows.extend(batch.assets.into_iter().map(|a| Row::new(Origin::Settings(settings.to_path_buf()), &Choices::default(), a)));
+        self.refused.extend(batch.refused);
+    }
 }
 
 /// When the dialog opens.
@@ -150,6 +159,9 @@ enum By {
 
     /// Files that changed on disk, with nobody there to answer a dialog.
     Watch,
+
+    /// Game files to make of what came from a teammate.
+    Rebuild,
 
     /// A command: it is said in the status bar and the log. The script line that waits for it.
     Command(Option<(String, Vec<String>)>),
@@ -201,7 +213,7 @@ impl Imports {
     }
 }
 
-fn plural(n: usize, one: &str) -> String {
+pub(crate) fn plural(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
@@ -277,7 +289,10 @@ fn warnings<'a>(outcomes: impl ExactSizeIterator<Item = &'a Outcome>) -> Vec<Str
 
 /// Finds what was asked for and imports it, unless the dialog has to open first.
 fn work(project: &Project, packs: wce_import::GamePacks<'_>, find: impl FnOnce(&Project) -> Found, ask: Ask, progress: &Progress) -> Done {
-    let found = find(project);
+    let mut found = find(project);
+
+    // The textures first: a building says which of its own are nowhere.
+    found.rows.sort_by_key(|r| r.asset.kind == Some(Kind::Building));
     let unclear = || found.rows.iter().any(Row::blocked);
     if !found.rows.is_empty() && (ask == Ask::Always || ask == Ask::IfNeeded && unclear()) {
         return Done { rows: found.rows.into_iter().map(|r| (r, None)).collect(), refused: found.refused, asks: true };
@@ -316,7 +331,7 @@ fn imported_asset(settings: &Path, kind: Kind, target: &str) -> ImportedAsset {
 }
 
 impl Editor {
-    fn import_project(&self) -> Project {
+    pub(crate) fn import_project(&self) -> Project {
         Project::new(self.projects_dir(), self.settings_ref().paths().config_dir())
     }
 
@@ -468,11 +483,13 @@ impl Editor {
 
         self.take_drops();
         self.watch_imports();
+        self.poll_delete();
     }
 
     /// Says how an import that a user asked for ended, and puts a dropped building where it was dropped.
     fn import_done(&mut self, done: Done, by: By) {
         let alone = matches!(by, By::Watch);
+        let rebuilt = matches!(by, By::Rebuild);
         let at = if let By::Drop(at) = by { Some(at) } else { None };
         if done.asks {
             let rows = done.rows.into_iter().map(|(r, _)| r).collect();
@@ -516,6 +533,9 @@ impl Editor {
             };
             if alone && !ended.is_empty() {
                 text = format!("{text} again: the source changed");
+            } else if rebuilt && !ended.is_empty() {
+                let what = if let [(a, ..)] = &ended[..] { a.name.clone() } else { plural(ended.len(), "asset") };
+                text = format!("Made the game files of {what} from the project's sources");
             }
 
             if stopped > 0 {
@@ -529,7 +549,7 @@ impl Editor {
             }));
 
             let mut actions = vec![];
-            if !ended.is_empty() {
+            if !ended.is_empty() && !rebuilt {
                 if placed.is_none()
                     && let Some(asset) = one
                 {
@@ -544,10 +564,14 @@ impl Editor {
         }
 
         if !failed.is_empty() {
-            if alone {
+            if alone || rebuilt {
                 let settings = failed.iter().map(|r| r.asset.settings_path()).collect();
                 let why = failed.iter().flat_map(Row::problems).find(|p| p.blocks()).map_or(String::new(), |p| p.text.clone());
-                let text = format!("{} could not be imported again", plural(failed.len(), "changed file"));
+                let text = if rebuilt {
+                    format!("The game files of {} could not be made", plural(failed.len(), "asset"))
+                } else {
+                    format!("{} could not be imported again", plural(failed.len(), "changed file"))
+                };
                 self.notify(Notice::new(text, vec![(Level::Error, why)], vec![Action::Settings(settings)]));
             } else {
                 self.open_import_dialog(failed, vec![], at);
@@ -602,12 +626,37 @@ impl Editor {
         }
     }
 
+    /// Deletes the game files left of imports that are gone.
+    fn remove_leftovers(&mut self, names: &[String]) {
+        let out = delete_leftovers(&self.import_project(), names);
+        self.loose_changed_all(&out.deleted);
+        self.imports.watch.changed();
+        let said = out.problems.iter().map(|p| (p.level, p.text.clone())).collect();
+        self.notify(Notice::new(format!("Deleted {}", plural(out.deleted.len(), "game file")), said, vec![]));
+    }
+
+    /// Imports again what is not up to date in a pack to be written.
+    pub(crate) fn reimport_for_pack(&mut self, settings: PathBuf) {
+        self.import_again(vec![settings], Ask::Never, By::User);
+    }
+
+    /// The art folder is as the team has it now: what was imported there is looked at anew.
+    pub fn imports_came(&mut self) {
+        self.imports.watch.changed();
+        self.imports.users.changed();
+    }
+
+    /// Grows whenever the project's imports change.
+    pub(crate) fn imports_count(&self) -> usize {
+        self.imports.watch.changes
+    }
+
     /// Deletes what was imported.
     fn delete_imports(&mut self, settings: &[PathBuf]) {
         let project = self.import_project();
         let (done, failed): (Vec<Outcome>, Vec<Outcome>) = settings.iter().map(|s| delete(&project, s, false)).partition(Outcome::imported);
         self.loose_changed_all(&touched(&done));
-        self.imports.watch.changed();
+        self.imports_came();
         let name = |o: &Outcome| o.asset.rsplit('/').next().unwrap_or_default().to_owned();
         let said = failed.iter().chain(&done).flat_map(|o| o.problems.iter().map(move |p| (p.level, format!("{}: {}", name(o), p.text))));
         let said = said.collect();
@@ -624,6 +673,7 @@ impl Editor {
     /// The dialog, the notices and what shows while files are dragged over the window.
     pub(crate) fn draw_imports(&mut self) {
         self.draw_import_dialog();
+        self.draw_delete_question();
         self.draw_import_notices();
         self.draw_drop_overlay();
     }
@@ -690,15 +740,18 @@ pub(crate) fn register(c: &mut CommandRegistry<Editor>) {
             }
 
             let project = e.import_project();
-            let outcome = match find(&project, name) {
-                Ok(settings) => delete(&project, &settings, choices.overwrite),
+            let settings = match find(&project, name) {
+                Ok(settings) => settings,
                 Err(why) => return CommandResult::fail(why),
             };
+            let used = e.users_of(std::slice::from_ref(&settings));
+            let outcome = delete(&project, &settings, choices.overwrite);
             e.loose_changed_all(&touched([&outcome]));
             e.imports.watch.changed();
             let mut said = outcome.problems.iter().map(ToString::to_string).collect::<Vec<_>>();
             if outcome.imported() {
                 said.insert(0, format!("{} deleted, with {} game file(s)", outcome.asset, outcome.deleted.len()));
+                said.extend(used.iter().map(|(_, by)| format!("it was used by {by}")));
                 CommandResult::success(said.join("; "))
             } else {
                 CommandResult::fail(said.join("; "))
@@ -785,7 +838,7 @@ fn register_ui(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "import_notice",
-        "import_notice [undo | settings | use | reimport | close]",
+        "import_notice [undo | settings | use | reimport | remove | close]",
         "script: a button of the newest import notice; without one, what it says",
         |e, a| {
             let Some(n) = e.imports.notices.len().checked_sub(1) else { return CommandResult::fail("no notice") };

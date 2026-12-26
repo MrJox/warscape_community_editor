@@ -145,6 +145,39 @@ S
     says fifth "Imported and placed wce_house.cs2"
     says fifth "nothing was imported"
     says fifth "wce_house.cs2: up to date"
+    rm -rf "${OUT:?}/projects/assembly_kit" "${OUT:?}/projects/loose" "$OUT/project.pack" "$OUT/shared.zip"
+
+    # The project as a mod pack: the tile alone ticked, its building goes along. Then its zip in an empty project, which makes the files.
+    run sixth <<S
+tool tile
+new_tile wce_import_check 4 4
+cam_look 275 18 275 256 6 256
+frames 60
+drop 500 350 "$WORK/wce_house.cs2"
+import_wait
+frames 5
+save
+project_pack untick all
+project_pack tick wce_import_check
+project_pack answer wce_import_check none
+project_pack write "$TO/project.pack" overwrite
+share_project "$TO/shared.zip"
+quit
+S
+    says sixth "Wrote project.pack"
+    says sixth "Taken along, as they are used: wce_house.cs2"
+    grep -qa "models_building_tables" "$OUT/project.pack" || fail "the pack lacks the building's rows"
+    rm -rf "${OUT:?}/projects/assembly_kit" "${OUT:?}/projects/loose"
+    run seventh <<S
+tool tile
+import_shared "$TO/shared.zip"
+frames 600
+import_wait
+imports
+quit
+S
+    says seventh "Made the game files of wce_house.cs2"
+    says seventh "wce_house.cs2: up to date"
     rm -rf "${OUT:?}/projects/assembly_kit" "${OUT:?}/projects/loose"
 fi
 

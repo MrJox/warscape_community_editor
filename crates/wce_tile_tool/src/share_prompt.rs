@@ -125,7 +125,8 @@ impl TileTool {
         let name = location.rsplit('/').next().unwrap_or("tile").to_owned();
         let lib = self.prefab_library(e);
         let projects = projects_raw(e);
-        let share = share::collect(&raw_root, &entry_file, &location, &variation, &projects, &lib, e.game().key)?;
+        let mut share = share::collect(&raw_root, &entry_file, &location, &variation, &projects, &lib, e.game().key)?;
+        carry_imports(e, &mut share, &name)?;
         self.write_share(e, &share, &name, out)
     }
 
@@ -133,7 +134,8 @@ impl TileTool {
     pub(crate) fn share_prefab(&mut self, e: &mut Editor, key: &str, out: Option<&Path>) -> Result<String, String> {
         let lib = self.prefab_library(e);
         let projects = projects_raw(e);
-        let share = share::collect_prefab(key, &projects, &lib, e.game().key)?;
+        let mut share = share::collect_prefab(key, &projects, &lib, e.game().key)?;
+        carry_imports(e, &mut share, key)?;
         self.write_share(e, &share, key, out)
     }
 
@@ -212,7 +214,8 @@ impl TileTool {
     pub(crate) fn plan_shared(&mut self, e: &mut Editor, zip: &Path, kind: ShareKind) -> Result<ImportPlan, String> {
         let lib = self.prefab_library(e);
         let raw = projects_raw(e);
-        let files = e.files().map(GameFiles);
+        let made = share::texts_in_zip(zip, wce_editor::IMPORT_ENDING)?.iter().flat_map(|t| wce_editor::files_of_import(t)).collect();
+        let files = e.files().map(|files| WithImports { files: GameFiles(files), made });
         let plan = share::plan_import(zip, &raw, &lib, files.as_ref().map(|f| f as &dyn share::AssetFiles), e.game().key)?;
         let got = plan.manifest.kind;
         if got != kind {
@@ -253,6 +256,7 @@ impl TileTool {
     fn finish_import(&mut self, e: &mut Editor, zip: &Path, plan: &ImportPlan) -> Result<String, String> {
         let raw = projects_raw(e);
         let report = share::import(zip, &raw, plan, true)?;
+        e.imports_came();
 
         // Every library reads the prefabs again (one of them lent out, this tool's Prefab tool, does it when it opens what came in).
         self.rescan_prefabs(e);
@@ -491,7 +495,7 @@ impl TileTool {
 }
 
 /// The game's mounted files, as an import's asset check reads them.
-struct GameFiles(std::sync::Arc<dyn wce_vfs::files::Files>);
+pub(crate) struct GameFiles(pub(crate) std::sync::Arc<dyn wce_vfs::files::Files>);
 
 impl share::AssetFiles for GameFiles {
     fn exists(&self, path: &str) -> bool {
@@ -501,6 +505,46 @@ impl share::AssetFiles for GameFiles {
     fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
         self.0.list(prefix, extension)
     }
+}
+
+/// The game's files with those that the imports in a zip will make.
+struct WithImports {
+    files: GameFiles,
+    made: Vec<String>,
+}
+
+impl share::AssetFiles for WithImports {
+    fn exists(&self, path: &str) -> bool {
+        self.files.exists(path) || self.made.contains(&wce_vfs::normalize(path))
+    }
+
+    fn list(&self, prefix: &str, extension: &str) -> Vec<String> {
+        let mut out = self.files.list(prefix, extension);
+        out.extend(self.made.iter().filter(|p| p.starts_with(prefix) && p.ends_with(extension)).cloned());
+        out
+    }
+}
+
+/// Adds the imports that a share's scenes place, as they are in the project: the one who gets it makes their game files from them.
+fn carry_imports(e: &mut Editor, share: &mut Share, name: &str) -> Result<(), String> {
+    let mut refs = std::collections::BTreeSet::new();
+    for (rel, disk) in share.files.iter().filter(|(rel, _)| share::is_scene(rel)) {
+        refs.extend(share::asset_references(std::fs::read(disk).map_err(|err| format!("{rel}: {err}"))?));
+    }
+
+    let Some(files) = e.files() else { return Ok(()) };
+    let uses = share::asset_files(&refs, &GameFiles(files)).into_iter().map(|p| (p, name.to_owned())).collect();
+    let raw = projects_raw(e);
+    for path in e.import_sources(uses) {
+        let rel = path.strip_prefix(&raw).map(|p| p.to_string_lossy().replace('\\', "/"));
+        if let Ok(rel) = rel
+            && !share.files.iter().any(|(r, _)| *r == rel)
+        {
+            share.files.push((rel, path));
+        }
+    }
+
+    Ok(())
 }
 
 /// Where the share dialogs start: the projects folder.

@@ -242,6 +242,7 @@ pub struct Editor {
     pub(crate) changelog: crate::changelog::Changelog,
     pub(crate) art: crate::art_repo::ArtRepo,
     pub(crate) imports: crate::imports::Imports,
+    pub(crate) project_pack: crate::project_pack::ProjectPack,
 
     /// Files of the loose folders that changed and the tools were not told of yet ([`Editor::tell_changed_files`]).
     changed_files: Vec<String>,
@@ -366,6 +367,7 @@ impl Editor {
             changelog: Default::default(),
             art: Default::default(),
             imports: Default::default(),
+            project_pack: Default::default(),
             changed_files: vec![],
             files_version: 0,
             quit_waiting: false,
@@ -384,6 +386,7 @@ impl Editor {
         e.apply_camera_settings();
         crate::commands::register_builtin(&mut e.commands);
         crate::imports::register(&mut e.commands);
+        crate::project_pack::register(&mut e.commands);
         e
     }
 
@@ -1860,6 +1863,7 @@ impl Editor {
         w.extend(self.updates.writing().map(str::to_owned));
         w.extend(self.art.writing().map(str::to_owned));
         w.extend(self.imports.writing().map(str::to_owned));
+        w.extend(self.project_pack.writing().map(str::to_owned));
         w.extend(self.fix_writing());
         w.extend(self.tools.iter().flatten().filter_map(|t| t.writing()));
         w
@@ -2181,6 +2185,7 @@ impl Editor {
         self.poll_file_dialog();
         self.draw_file_dialog_overlay();
         self.poll_import();
+        self.poll_project_pack();
 
         self.follow_saves();
         if !self.first_run {
@@ -2326,6 +2331,7 @@ impl Editor {
         self.draw_prompt();
         self.draw_changed_save_prompt();
         self.draw_imports();
+        self.draw_project_pack();
     }
 
     /// When what the Inspector shows changes (the selection, the active tool's part of it: a mode, what it places, a brush's settings) to
@@ -2779,9 +2785,19 @@ impl Editor {
             gui::separator();
 
             if gui::begin_menu(&format!("{}  Export", icons::PACKAGE)) {
-                let drew = self.with_tool_at(self.active_tool, |t, e| t.export_menu(e)).unwrap_or(false);
-                if !drew {
-                    gui::menu_item("Nothing to export in this tool", None, false, false);
+                if self.with_tool_at(self.active_tool, |t, e| t.export_menu(e)).unwrap_or(false) {
+                    gui::separator();
+                }
+
+                let blocked = self.import_blocked();
+                if gui::menu_item(&format!("{}  Project to mod pack...", icons::PACKAGE), None, false, blocked.is_none()) {
+                    self.open_project_pack();
+                }
+
+                if gui::is_item_hovered_allow_disabled() {
+                    gui::set_tooltip(blocked.as_deref().unwrap_or(
+                        "All that the project has for the game in one mod pack to give to players: what you imported and changed, the tiles you tick, and what they use.",
+                    ));
                 }
 
                 gui::end_menu();

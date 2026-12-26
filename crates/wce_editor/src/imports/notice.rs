@@ -24,19 +24,25 @@ const LONGEST: usize = 170;
 const MOST: usize = 4;
 
 /// An import that can be taken back.
-pub(super) struct Taken {
+pub(crate) struct Taken {
     pub outcomes: Vec<Outcome>,
 
     /// The document its building was placed in, and that one's version then.
     pub placed: Option<(DocumentId, u64)>,
 }
 
-pub(super) enum Action {
+pub(crate) enum Action {
     /// The active tool uses it (places it).
     Use(ImportedAsset),
     Reimport(Vec<PathBuf>),
     Settings(Vec<PathBuf>),
     Undo(Box<Taken>),
+
+    /// Deletes the game files of these assets, which are gone themselves.
+    Remove(Vec<String>),
+
+    /// A file to show in its folder.
+    Folder(PathBuf),
 
     /// Another tool is the one for this.
     Tool(&'static str),
@@ -50,12 +56,14 @@ impl Action {
             Self::Reimport(_) => "reimport",
             Self::Settings(_) => "settings",
             Self::Undo(_) => "undo",
+            Self::Remove(_) => "remove",
+            Self::Folder(_) => "folder",
             Self::Tool(_) => "tool",
         }
     }
 }
 
-pub(super) struct Notice {
+pub(crate) struct Notice {
     text: String,
     said: Vec<(Level, String)>,
     pub actions: Vec<Action>,
@@ -100,7 +108,7 @@ pub(super) fn mark(level: Level) -> (&'static str, [f32; 4]) {
 }
 
 /// Text with a coloured icon before it, wrapped in what is left of the line.
-pub(super) fn marked_text(level: Level, text: &str) {
+pub(crate) fn marked_text(level: Level, text: &str) {
     let (icon, colour) = mark(level);
     gui::text_colored(colour, icon);
     gui::same_line();
@@ -110,7 +118,7 @@ pub(super) fn marked_text(level: Level, text: &str) {
 }
 
 /// What follows a name in the log, as a sentence of its own.
-pub(super) fn sentence(text: &str) -> String {
+pub(crate) fn sentence(text: &str) -> String {
     let mut chars = text.chars();
     chars.next().map_or(String::new(), |c| c.to_uppercase().chain(chars).collect())
 }
@@ -135,7 +143,7 @@ fn begin_card(id: &str, corner: gui::Vec2) {
 
 impl Editor {
     /// Shows a notice; it is in the log too.
-    pub(super) fn notify(&mut self, notice: Notice) {
+    pub(crate) fn notify(&mut self, notice: Notice) {
         wce_foundation::log::info(notice.describe());
         self.imports.notices.push(notice);
         let over = self.imports.notices.len().saturating_sub(MOST);
@@ -231,6 +239,10 @@ impl Editor {
                         (format!("{}  Settings...", icons::SETTINGS), "What it was imported with: change it and import it again.")
                     }
                     Action::Undo(_) => (format!("{}  Undo", icons::UNDO_2), "The project's files as they were before."),
+                    Action::Remove(_) => {
+                        (format!("{}  Delete them", icons::TRASH_2), "Somebody deleted the import; the game still reads its files here.")
+                    }
+                    Action::Folder(_) => (format!("{}  Show in folder", icons::FOLDER_OPEN), ""),
                     Action::Tool(_) => ("Open the Audio tool".to_owned(), ""),
                 };
                 if !std::mem::take(&mut first) {
@@ -278,6 +290,8 @@ impl Editor {
             Action::Reimport(settings) => self.import_again(settings, Ask::IfNeeded, By::User),
             Action::Settings(settings) => self.import_again(settings, Ask::Always, By::User),
             Action::Undo(taken) => self.undo_import(&taken),
+            Action::Remove(names) => self.remove_leftovers(&names),
+            Action::Folder(file) => super::panel::show_file(&file),
             Action::Tool(id) => {
                 self.set_tool(id);
             }

@@ -9,7 +9,8 @@
 //! 3. [`Prepared::publish`]: writes the asset's sources, game files and settings file, all of them or none.
 //!
 //! [`reimport()`] and [`delete`] work from the settings file (`<asset>.wce_import`) an import leaves beside its source: it lists what was
-//! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked. [`undo`] takes back what was just imported.
+//! made, with hashes, so that a file edited by hand is never overwritten or deleted unasked. [`rebuild`] makes the game files again from
+//! sources and settings that came from a teammate. [`undo`] takes back what was just imported. [`pack`] puts all that the project has for the game into a mod pack.
 
 pub mod building;
 pub mod geometry;
@@ -19,6 +20,7 @@ pub mod look;
 pub mod material;
 pub mod model;
 pub mod names;
+pub mod pack;
 pub mod problem;
 mod publish;
 pub mod ready;
@@ -35,7 +37,7 @@ pub use hash::hash;
 pub use import::{Outcome, Owners, Prepared, import, prepare, undo};
 pub use look::{Asset, Batch, Choices, Refused, Source, look};
 pub use problem::{Answer, Level, Problem};
-pub use reimport::{State, delete, find, list, reimport, state};
+pub use reimport::{State, delete, delete_leftovers, find, leftovers, list, rebuild, reimport, state};
 pub use settings::{ImportFile, Kind, Machine, Project, Purpose, TextureSettings};
 
 /// The pack of the game or of a mod that has a file, by the path the game reads it at (loose files don't count): importing over it

@@ -1,6 +1,6 @@
 //! What was imported before: finding it, telling if it is up to date, importing it again, deleting it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -62,9 +62,13 @@ pub struct State {
     /// Sources that are nowhere.
     pub lost: Vec<String>,
 
-    /// Game files that are gone, and those edited since.
+    /// Game files that are not there, those edited since, and those this machine made before somebody else imported the asset anew.
     pub missing: Vec<String>,
     pub edited: Vec<String>,
+    pub outdated: Vec<String>,
+
+    /// Somebody else imported it anew since this machine made its files, of which some were edited.
+    pub newer: bool,
 }
 
 impl State {
@@ -74,7 +78,13 @@ impl State {
 
     /// If importing it again would do something: a file edited by hand is no reason to.
     pub fn stale(&self) -> bool {
-        !self.changed.is_empty() || !self.changed_originals.is_empty() || !self.missing.is_empty()
+        !self.changed.is_empty() || !self.changed_originals.is_empty() || !self.missing.is_empty() || !self.outdated.is_empty()
+    }
+
+    /// If only the game files are not what the project's sources and settings make: [`rebuild`] makes them, with nothing to decide.
+    pub fn to_rebuild(&self) -> bool {
+        let sources = self.changed.is_empty() && self.changed_originals.is_empty() && self.lost.is_empty();
+        self.broken.is_none() && sources && (self.newer || !self.missing.is_empty() || !self.outdated.is_empty())
     }
 }
 
@@ -90,6 +100,7 @@ impl fmt::Display for State {
             ("source changed in the project", &self.changed),
             ("source lost", &self.lost),
             ("game file missing", &self.missing),
+            ("game file older than the import", &self.outdated),
             ("game file edited", &self.edited),
         ] {
             if !files.is_empty() {
@@ -116,7 +127,9 @@ pub fn state(project: &Project, settings: &Path) -> State {
 
 fn state_of(project: &Project, settings: &Path, file: &ImportFile) -> State {
     let mut out = State::default();
-    let originals = project.machine().originals.remove(&project.asset_name(settings)).unwrap_or_default();
+    let (name, mut machine) = (project.asset_name(settings), project.machine());
+    let originals = machine.originals.remove(&name).unwrap_or_default();
+    let built = machine.built.remove(&name).unwrap_or_default();
     for s in &file.sources {
         let ours = hash_of(&settings.with_file_name(&s.file));
         let original = originals.get(&s.file);
@@ -135,11 +148,28 @@ fn state_of(project: &Project, settings: &Path, file: &ImportFile) -> State {
         }
     }
 
-    for o in &file.outputs {
-        match loose_path(project, &o.file).ok().and_then(|p| hash_of(&p)) {
-            None => out.missing.push(o.file.clone()),
-            Some(h) if h != o.hash => out.edited.push(o.file.clone()),
-            Some(_) => {}
+    // Made here from the same sources and settings, the files are right even if they differ from the ones made elsewhere (by another
+    // version of the editor, on another system).
+    let current = built.recipe == file.recipe();
+    let theirs: BTreeMap<&String, &String> = file.outputs.iter().map(|o| (&o.file, &o.hash)).collect();
+    let expected: Vec<&String> = if current { built.files.keys().collect() } else { theirs.keys().copied().collect() };
+    for f in expected {
+        let now = loose_path(project, f).ok().and_then(|p| hash_of(&p));
+        let made_here = now.is_some() && now.as_ref() == built.files.get(f);
+        match now {
+            None => out.missing.push(f.clone()),
+            Some(h) if theirs.get(f) == Some(&&h) || current && made_here => {}
+            Some(_) if made_here => out.outdated.push(f.clone()),
+            Some(_) => out.edited.push(f.clone()),
+        }
+    }
+
+    out.newer = !current && !built.recipe.is_empty() && !out.edited.is_empty();
+
+    // Files of before that aren't made any more.
+    for (f, h) in built.files.iter().filter(|(f, _)| !current && !theirs.contains_key(f)) {
+        if loose_path(project, f).ok().and_then(|p| hash_of(&p)).as_ref() == Some(h) {
+            out.outdated.push(f.clone());
         }
     }
 
@@ -191,6 +221,57 @@ pub fn reimport(project: &Project, settings: &Path, choices: &Choices) -> Batch 
     batch
 }
 
+/// Looks at an import for [`crate::import()`] to make its game files anew from the project's own sources and settings, as after an update
+/// from the team ([`State::to_rebuild`]). The settings file stays as it is, and so does a game file that was edited here.
+pub fn rebuild(project: &Project, settings: &Path) -> Batch {
+    let choices = Choices { side: Some(Side::Project), ..Choices::default() };
+    let mut batch = reimport(project, settings, &choices);
+    for a in &mut batch.assets {
+        a.rebuild = true;
+    }
+
+    batch
+}
+
+/// The game files this machine made of imports that are not in the project any more (somebody deleted them), by the asset's name.
+pub fn leftovers(project: &Project) -> BTreeMap<String, Vec<String>> {
+    if !project.raw_dir().is_dir() {
+        return BTreeMap::new();
+    }
+
+    let owned: BTreeSet<String> =
+        project.imports().into_iter().filter_map(|(_, f)| f.ok()).flat_map(|f| f.outputs).map(|o| o.file).collect();
+    let mut out = BTreeMap::new();
+    for (name, built) in project.machine().built.into_iter().filter(|(name, _)| !project.settings_of(name).exists()) {
+        let same = |f: &String, h: &String| loose_path(project, f).ok().and_then(|p| hash_of(&p)).as_ref() == Some(h);
+        let files: Vec<String> = built.files.iter().filter(|(f, h)| !owned.contains(*f) && same(f, h)).map(|(f, _)| f.clone()).collect();
+        if !files.is_empty() {
+            out.insert(name, files);
+        }
+    }
+
+    out
+}
+
+/// Deletes [`leftovers`] of these assets.
+pub fn delete_leftovers(project: &Project, assets: &[String]) -> Outcome {
+    let mut out = Outcome { asset: assets.join(", "), ..Outcome::default() };
+    let files: Vec<String> = leftovers(project).into_iter().filter(|(name, _)| assets.contains(name)).flat_map(|(_, f)| f).collect();
+    let writes = files.iter().filter_map(|f| loose_path(project, f).ok()).map(|p| output(p, None, 1)).collect();
+    match all_or_none(writes, project) {
+        Ok(_) => {
+            out.deleted = files;
+            if let Err(e) = project.remember(|m| m.built.retain(|name, _| !assets.contains(name))) {
+                out.problems.push(Problem::warning(e));
+            }
+        }
+
+        Err(e) => out.problems.push(Problem::error(format!("nothing was deleted: {e}"))),
+    }
+
+    out
+}
+
 /// Deletes an import: its game files, its copies of the sources and its settings file. What was edited since stays, and so do sources that
 /// were in the project before, unless `overwrite`: then only the latter do.
 pub fn delete(project: &Project, settings: &Path, overwrite: bool) -> Outcome {
@@ -204,9 +285,10 @@ pub fn delete(project: &Project, settings: &Path, overwrite: bool) -> Outcome {
         }
     };
     out.kind = Some(file.kind);
+    let built = project.machine().built.remove(&name).unwrap_or_default();
     let mut writes = vec![output(settings.to_path_buf(), None, 2)];
     let mut take = |path: PathBuf, e: &Entry| match hash_of(&path) {
-        Some(h) if h == e.hash || overwrite => {
+        Some(h) if h == e.hash || built.files.get(&e.file) == Some(&h) || overwrite => {
             writes.push(output(path, None, 1));
             true
         }
@@ -218,7 +300,9 @@ pub fn delete(project: &Project, settings: &Path, overwrite: bool) -> Outcome {
 
         None => false,
     };
-    for o in &file.outputs {
+    let made_here = built.files.iter().map(|(file, hash)| Entry { file: file.clone(), hash: hash.clone() });
+    let made_here: Vec<Entry> = made_here.filter(|b| !file.outputs.iter().any(|o| o.file == b.file)).collect();
+    for o in file.outputs.iter().chain(&made_here) {
         if loose_path(project, &o.file).is_ok_and(|path| take(path, o)) {
             out.deleted.push(o.file.clone());
         }
@@ -239,12 +323,12 @@ pub fn delete(project: &Project, settings: &Path, overwrite: bool) -> Outcome {
         }
     }
 
-    let mut originals = None;
-    if let Err(e) = project.remember(|m| originals = m.originals.remove(&name)) {
+    let (mut originals, mut built) = (None, None);
+    if let Err(e) = project.remember(|m| (originals, built) = (m.originals.remove(&name), m.built.remove(&name))) {
         out.problems.push(Problem::warning(e));
     }
 
-    out.originals = originals;
+    (out.originals, out.built) = (originals, built);
 
     out
 }

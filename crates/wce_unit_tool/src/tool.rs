@@ -2531,7 +2531,7 @@ impl Tool for UnitTool {
                     "wce_units.pack",
                     &[("Mod pack".to_owned(), "*.pack".to_owned()), ("All files".to_owned(), "*.*".to_owned())],
                     |e, path| match export_pack(e, &path) {
-                        Ok(n) => e.status(&format!("wrote {n} files into {}", path.display()), false),
+                        Ok((n, more)) => e.status(&format!("wrote {n} files into {}{more}", path.display()), false),
                         Err(error) => e.status(&error, true),
                     },
                 );
@@ -2540,8 +2540,8 @@ impl Tool for UnitTool {
 
         if gui::is_item_hovered() {
             gui::set_tooltip(
-                "Into a mod pack (a new one, or added to one): the project's definitions (its loose variantmeshes folder) and the \
-                 DB rows of the Unit tool.",
+                "Into a mod pack (a new one, or added to one): the project's definitions (its loose variantmeshes folder), the \
+                 DB rows of the Unit tool, and what these use of the project's own files.",
             );
         }
 
@@ -2571,15 +2571,21 @@ impl Tool for UnitTool {
     }
 }
 
-/// File > Export > To mod pack: the project's files of the tool into the pack (made, or added to). Returns how many.
-fn export_pack(e: &Editor, path: &std::path::Path) -> Result<usize, String> {
+/// File > Export > To mod pack: the project's files of the tool into the pack (made, or added to), with those of the project's that they
+/// use. Returns how many the tool's are, and what there is to say of the others.
+fn export_pack(e: &Editor, path: &std::path::Path) -> Result<(usize, String), String> {
     let files = project_files(&e.loose_dir());
     if files.is_empty() {
         return Err("the project has no definitions or DB rows of the Unit tool to export".to_owned());
     }
 
     wce_vfs::mod_pack::write_files(e.game(), path, &[], &files).map_err(|error| format!("{}: {error}", path.display()))?;
-    Ok(files.len())
+    let count = files.len();
+    let said = match e.pack_along() {
+        Some(along) => along.add(path, files, vec![])?,
+        None => vec![],
+    };
+    Ok((count, said.iter().map(|line| format!("; {line}")).collect()))
 }
 
 /// What File > Export > To mod pack takes from the project's loose folder: its definitions (`variantmeshes/**.variantmeshdefinition`)
@@ -2934,7 +2940,7 @@ fn register(c: &mut CommandRegistry<Editor>) {
     c.add("unit_export", "unit_export <pack>", "File > Export > To mod pack, into this pack", |e, a| {
         let Some(path) = a.first() else { return fail("usage: unit_export <pack>") };
         match export_pack(e, std::path::Path::new(path)) {
-            Ok(n) => ok(format!("{n} files")),
+            Ok((n, more)) => ok(format!("{n} files{more}")),
             Err(error) => fail(error),
         }
     });

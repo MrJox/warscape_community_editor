@@ -95,6 +95,8 @@ fn state_words(state: &State) -> (&'static str, [f32; 4], String) {
         ("Changed", theme::warning(), format!("{} changed since it was imported: reimport it.", list(&files)))
     } else if !state.missing.is_empty() {
         ("Incomplete", theme::warning(), format!("Game files are gone, reimport it: {}", list(&state.missing)))
+    } else if !state.outdated.is_empty() {
+        ("Outdated", theme::warning(), format!("Game files are older than the import, reimport it: {}", list(&state.outdated)))
     } else if !state.edited.is_empty() {
         ("Edited", theme::dim(), format!("Game files were edited after the import: {}", list(&state.edited)))
     } else {
@@ -309,6 +311,21 @@ impl Panel {
         }
 
         gui::table_next_column();
+        if let Some(by) = e.imports.users.of(&item.name)
+            && let Some(first) = by.first()
+        {
+            lower(down);
+            let more = if by.len() > 1 { format!(" +{}", by.len() - 1) } else { String::new() };
+            // A tile by its set's name, a prefab or a model by its own: the tooltip has the whole.
+            let short = first.strip_prefix("battle/").or_else(|| first.strip_prefix("campaign/")).unwrap_or(first);
+            let short = if short == first { first.rsplit('/').next().unwrap_or(first) } else { short.rsplit('/').nth(1).unwrap_or(short) };
+            gui::text_colored(theme::dim(), &format!("{short}{more}"));
+            if gui::is_item_hovered() {
+                gui::set_tooltip(&by.iter().take(20).cloned().collect::<Vec<_>>().join("\n"));
+            }
+        }
+
+        gui::table_next_column();
         lower((PICTURE - gui::frame_height()) * 0.5);
         if let Some(word) = uses {
             if gui::small_button(&format!("{word}##use")) {
@@ -335,7 +352,7 @@ impl Panel {
 }
 
 /// Shows a file in the system's file manager.
-fn show_file(path: &std::path::Path) {
+pub(super) fn show_file(path: &std::path::Path) {
     if let Some(folder) = path.parent() {
         crate::settings_window::open_folder(folder);
     }
@@ -362,6 +379,7 @@ pub(crate) fn draw(e: &mut Editor) {
         return;
     }
 
+    e.look_for_users();
     let mut p = std::mem::take(&mut e.imports.panel);
     let items = e.imports.watch.items.clone();
     p.draw_filters(e, &items);
@@ -371,11 +389,12 @@ pub(crate) fn draw(e: &mut Editor) {
         gui::text_disabled("Nothing is imported yet. Drop models (CS2) or textures (TGA) on the window.");
     } else if shown.is_empty() {
         gui::text_disabled("None of them fits the filter.");
-    } else if gui::begin_table("##imported", 4, gui::TABLE_SCROLL_Y | gui::TABLE_ROW_BG | gui::TABLE_RESIZABLE, gui::v2(0.0, 0.0)) {
+    } else if gui::begin_table("##imported", 5, gui::TABLE_SCROLL_Y | gui::TABLE_ROW_BG | gui::TABLE_RESIZABLE, gui::v2(0.0, 0.0)) {
         gui::table_setup_scroll_freeze(0, 1);
         gui::table_setup_column("Name", gui::COLUMN_WIDTH_STRETCH, 1.0);
         gui::table_setup_column("Kind", gui::COLUMN_WIDTH_FIXED, 90.0);
         gui::table_setup_column("State", gui::COLUMN_WIDTH_FIXED, 90.0);
+        gui::table_setup_column("Used by", gui::COLUMN_WIDTH_FIXED, 150.0);
         gui::table_setup_column("", gui::COLUMN_WIDTH_FIXED, 130.0);
         gui::table_headers_row();
         gui::clipped(shown.len(), |k| {
@@ -411,7 +430,7 @@ pub(crate) fn draw(e: &mut Editor) {
         (Asked::Use, None) => {}
         (Asked::Reimport, _) => e.import_again(these, Ask::IfNeeded, By::User),
         (Asked::Settings, _) => e.import_again(these, Ask::Always, By::User),
-        (Asked::Delete, _) => e.delete_imports(&these),
+        (Asked::Delete, _) => e.ask_delete(these),
         (Asked::Show, _) => {
             let project = e.import_project();
             let originals = project.machine().originals.remove(&item.name).unwrap_or_default();

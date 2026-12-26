@@ -51,12 +51,15 @@ scratch folder, then its files (the tile's folder, the tile database's: Attila's
 `_settings.xml` when a texture group was added) into the pack, created if missing; the pack's files below the tile's folder go first.
 A game whose kit has no tiles (Rome 2) saves only so. An extracted tile is read without its extracted mark, as it was fingerprinted.
 
+A pack's tile database takes the place of the game's whole, so an export into a pack that has tiles already keeps their entries
+(`keep_pack_entries`: those of its `tile_database.bin` that the game's lacks or has otherwise, and those it has as XML).
+
 A tile in no tile map of the mounted packs (`wce_tile_tool::tile_maps`: every built battle map of the packs but custom battle maps, by
 the tile names they place; any variation of the tile counts) gets a custom battle map with it, unless the dialog's checkbox says otherwise
 (`wce_tile_tool::pack_export`): the form seen loading and playing in game ([re/custom_battle_maps.md](../re/custom_battle_maps.md)),
 
-- the tile's entry file as XML in `terrain/tiles/battle/_ak_bf_tile_database/tiles/` and no `tile_database.bin` (the pack's earlier one
-  is taken out: the database changes of tiles exported with it are lost in that pack);
+- the tile's entry file as XML in `terrain/tiles/battle/_ak_bf_tile_database/tiles/` and no `tile_database.bin`, unless the pack has
+  other tiles with entries in it: then it stays, with this tile's entry too;
 - per exported variation `terrain/battles/<key>/` (a combined project's others `<key>_<variation>`): `map_info.xml` (the name, the type
   `land`, `siege` or `naval`, which the user chooses: none by default, and no map is exported until one is (user 2026-12-11: a
   settlement exported as `land` crashed the game's AI); kept per tile and shared with Launch in game (`pack_exports`' `map_type`;
@@ -69,7 +72,7 @@ the tile names they place; any variation of the tile counts) gets a custom battl
   maps an earlier export of the tile wrote under another key.
 
 Seen in game (2026-12-05): dragonstone_help exported so, a land map, loads and plays; a `siege` map loads; the sea shows in the battle,
-not in the setup screen's preview. **Naval maps are untested** (the dialog warns). Not tried: a map without a sea (its sea LF at 0). A pack keeping a `tile_database.bin` beside the entry also loads (a test pack; the export takes it out all the same).
+not in the setup screen's preview. **Naval maps are untested** (the dialog warns). Not tried: a map without a sea (its sea LF at 0). A pack keeping a `tile_database.bin` beside the entry also loads (a test pack).
 `custom_map_check` compares a map with TEd's of the same tile.
 
 ## Checks
