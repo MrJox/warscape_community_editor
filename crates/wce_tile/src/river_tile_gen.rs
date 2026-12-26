@@ -22,51 +22,9 @@ impl Default for ReliefSettings {
     }
 }
 
-/// A number from -1 to 1 of a seed and a grid corner.
-pub(crate) fn corner(seed: u64, i: i64, j: i64) -> f64 {
-    let mut z = seed ^ (i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ (j as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^= z >> 31;
-    (z >> 11) as f64 / (1u64 << 52) as f64 - 1.0
-}
-
-/// Smooth value noise, -1 to 1, of cells `size` across.
-fn value_noise(seed: u64, x: f64, z: f64, size: f64) -> f64 {
-    let (u, v) = (x / size, z / size);
-    let (i, j) = (u.floor() as i64, v.floor() as i64);
-    let (fu, fv) = (u - u.floor(), v - v.floor());
-    let s = |t: f64| t * t * (3.0 - 2.0 * t);
-    let (su, sv) = (s(fu), s(fv));
-    let a = corner(seed, i, j) + (corner(seed, i + 1, j) - corner(seed, i, j)) * su;
-    let b = corner(seed, i, j + 1) + (corner(seed, i + 1, j + 1) - corner(seed, i, j + 1)) * su;
-    a + (b - a) * sv
-}
-
-/// Fractal noise: four octaves, each half the size and half the weight of the last; about -1 to 1.
-#[must_use]
-pub fn fbm(seed: u64, x: f64, z: f64, size: f64) -> f64 {
-    let (mut sum, mut weight, mut total, mut s) = (0.0, 1.0, 0.0, size);
-    for k in 0..4u64 {
-        sum += value_noise(seed.wrapping_add(k.wrapping_mul(0x51_7cc1_b727_220a)), x, z, s) * weight;
-        total += weight;
-        weight *= 0.5;
-        s *= 0.5;
-    }
-
-    sum / total
-}
-
-/// How much of the relief stands at a place: 0 at the edges, 1 from `fade` in, smoothly.
-fn edge_weight(x: f64, z: f64, extent: (f64, f64), fade: f64) -> f64 {
-    if fade <= 0.0 {
-        return 1.0;
-    }
-
-    let d = x.min(z).min(extent.0 - x).min(extent.1 - z).max(0.0);
-    let t = (d / fade).min(1.0);
-    t * t * (3.0 - 2.0 * t)
-}
+use crate::tile_gen::edge_weight;
+pub(crate) use crate::tile_gen::noise::corner;
+pub use crate::tile_gen::noise::fbm;
 
 /// The relief's height at a place (metres about 0): rolling ground by the seed, faded to 0 at the tile's edges.
 #[must_use]

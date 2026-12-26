@@ -581,6 +581,44 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "tile_gen",
+        "tile_gen <seed> [profile] | tile_gen reroll <stage> | tile_gen remove | tile_gen profiles",
+        "generate the open tile by a seed with a profile of the tile generator (none named: the first for its tile set), its layers over \
+         the tile's own; reroll one stage of a generated tile (the others kept); remove the generated layers; list the profiles (one \
+         undo entry each; docs/plans/tile_generator.md)",
+        |e, a| {
+            const USAGE: &str = "usage: tile_gen <seed> [profile] | tile_gen reroll <stage> | tile_gen remove | tile_gen profiles";
+            if a.first().map(String::as_str) == Some("profiles") {
+                let all = wce_tile::tile_gen::profile::profiles();
+                return ok(all
+                    .profiles
+                    .iter()
+                    .map(|p| format!("{} ({:?} units; {})", p.name, p.relief, p.tile_sets.join(" ")))
+                    .collect::<Vec<_>>()
+                    .join("; "));
+            }
+
+            let Some(d) = document(e) else { return no_tile() };
+            let result = match a.first().map(String::as_str) {
+                Some("reroll") => match a.get(1) {
+                    Some(stage) => d.reroll_tile_stage(stage),
+                    None => return fail(USAGE),
+                },
+                Some("remove") => return if d.remove_tile_gen() { ok("") } else { fail("the tile was not generated") },
+                Some(v) => match v.parse::<u64>() {
+                    Ok(seed) => d.generate_tile(seed, a.get(1).map(String::as_str)),
+                    Err(_) => return fail(USAGE),
+                },
+                None => return fail(USAGE),
+            };
+            match result {
+                Ok(made) => ok(made),
+                Err(why) => fail(why),
+            }
+        },
+    );
+
+    c.add(
         "river_width",
         "river_width <point> <metres>",
         "set the selected river's point width to that much water as drawn (a width handle's drag; one undo entry)",
