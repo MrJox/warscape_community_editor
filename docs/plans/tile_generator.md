@@ -1,8 +1,8 @@
 # Tile generator: alternative battle tiles with features (plan, 2026-12-13)
 
-**Status (2026-12-13).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Phase 0:
-(a), (b) and (d) done from the data; (c): the test pack and tile made and seen in the editor, the battle left to the user (below,
-"(c)"); findings in "Phase 0 findings". Next step: the user's test battle, then Phase 1. Scratch: `~/wce_re/scratch/tilegen`
+**Status (2026-12-26).** Branch `feature/tile-generator` (worktree `.claude/worktrees/tile-generator`, from master 3a4ae6ee). Phase 0
+done: (a), (b) and (d) from the data; (c) the test tile seen in the editor and in game (summer and winter: good, user); findings in
+"Phase 0 findings". Next step: Phase 1. Scratch: `~/wce_re/scratch/tilegen`
 (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
 scripts, `paint_blend.py`, `build_pack_files.py`). Harness: to be set in Phase 1 (a scratch
 copy of `attila_steppes_plains`' 4x4 and 8x8 entries in the projects, `tile_gen` script runs with fixed seeds, shots).
@@ -224,8 +224,8 @@ docs/formats/tile_ted.md; `rmv_dump --profile` gives the shape across z), height
   on grass 0 edge shows a faint dark band; the database's `default` climate lists no `grass` either (its scale comes from elsewhere,
   likely `RENDER_PARAMS` `blend_pixel_scale` 9, as Rome 2's; grass's is 9 too). Found: **the 3D grass is listed per group and
   variation** (`grass grass_agri/0: no model, not drawn`), so the new group has no grass blades until the climates' grass lists get
-  entries for it (copied from grass's for v0, v1 and agri's for v2, v3). Left (the user): the pack ticked among the editor's mod packs,
-  the tile launched (Tile > Launch in game) in summer and in winter, and a farm tile launched beside it for `agri`'s look.
+  entries for it (copied from grass's for v0, v1 and agri's for v2, v3). In game (the user, launched from the editor in summer and in
+  winter, with a farm tile beside it): every launch looked good. So P9 holds; Phase 10 can rely on the group.
 
 **(d) Building scale** (docs/plans/building_scale.md): twdll's scale covers drawing, collision, paths, platforms and the camera; LOD,
 impostors and shadows were not traced. The cliff pieces have no collision or platforms, so for them a scale is a matter of looks
