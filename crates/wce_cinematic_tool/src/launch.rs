@@ -59,7 +59,7 @@ pub fn prepare(e: &mut Editor, files: Vec<(String, Vec<u8>)>, dry_run: bool, ign
         std::fs::create_dir_all(p).map_err(|err| format!("{}: {err}", p.display()))?;
     }
     launch::write_launch_pack(&pack, profile.key, files, &xml)?;
-    let mods: Vec<String> = e.selected_mod_packs().into_iter().filter(|m| data.join(m).is_file()).collect();
+    let mods = e.found_mod_packs();
     // From the battle's own XML: its start script is named relative to its folder.
     let command = launch::command_line(&Delivery::Pack, &mods).replace(BATTLE_XML, &xml_path);
     Ok(Prepared { command, pack, xml_path })
@@ -94,8 +94,11 @@ mod tests {
         let (path, xml) = super::battle_xml_path(&files).unwrap();
         assert_eq!(path, "script/x/x_battle.xml");
         assert_eq!(xml, "<battle/>");
-        let c = wce_launch::launch::command_line(&wce_launch::launch::Delivery::Pack, &["my_mod.pack".into()])
-            .replace(wce_launch::launch::BATTLE_XML, &path);
+        let c = wce_launch::launch::command_line(
+            &wce_launch::launch::Delivery::Pack,
+            &[wce_vfs::ModPack::new("my_mod.pack", wce_vfs::ModSource::Data("data".into()))],
+        )
+        .replace(wce_launch::launch::BATTLE_XML, &path);
         assert!(c.contains("game_startup_mode battle script/x/x_battle.xml;"), "{c}");
         assert!(c.starts_with("mod \"wce_launch.pack\"; mod \"my_mod.pack\";"), "{c}");
     }

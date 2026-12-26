@@ -15,6 +15,7 @@ use fill::{MapImages, TileMapFill};
 use tile_db::TileDatabase;
 use tile_list::{TileList, TileListPlacement};
 use tile_map::TileMap;
+use wce_formats::compressed_map::CompressedMap;
 use wce_formats::image_containers::TiffFile;
 use wce_formats::png_file::PngFile;
 
@@ -233,7 +234,25 @@ pub fn l16_dds_heights(b: &[u8]) -> Option<context::LfField> {
     Some(context::LfField::new(w, h, data.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect()))
 }
 
-/// A shipped map (the campaign's `terrain/battles/main_attila_map`): its `tile_map.index` / `.tiles` and `lf_height_map.dds`.
+/// A built map's low-frequency heights (`lf_height_map`, or the sea's `lf_sea_height_map`) out of its files, which `read` gives by their
+/// names: the `.dds`, or the `.compressed_map` where there is one. Some of Three Kingdoms' maps have both, with the same samples stretched
+/// over all 16 bits; the heights they stand for are in the second one's header alone (docs/re/battle_maps.md, "Three Kingdoms' small battle
+/// maps").
+pub fn built_lf_heights(name: &str, read: impl Fn(&str) -> Option<Vec<u8>>) -> Option<context::LfField> {
+    let ranged = read(&format!("{name}.compressed_map")).and_then(|b| compressed_map_heights(&b));
+    ranged.or_else(|| l16_dds_heights(&read(&format!("{name}.dds"))?))
+}
+
+/// An LF `.compressed_map`, its range a fraction of 1, as samples of 65535 = 1.
+fn compressed_map_heights(b: &[u8]) -> Option<context::LfField> {
+    let map = CompressedMap::parse(b).ok()?;
+    let [_, lowest, _, _, highest, _] = map.header;
+    let values = map.pixels().ok()?.into_iter().map(|p| (lowest * 65535.0 + (highest - lowest) * f32::from(p)).round() as u16).collect();
+    Some(context::LfField::new(map.width, map.height, values))
+}
+
+/// A shipped map (the campaign's `terrain/battles/main_attila_map`): its `tile_map.index` / `.tiles` and its heights
+/// ([`built_lf_heights`]).
 ///
 /// # Errors
 ///
@@ -243,8 +262,40 @@ pub fn load_game_map(
     db: &TileDatabase,
     index: &[u8],
     tiles: &[u8],
-    lf_dds: Option<&[u8]>,
+    lf: Option<context::LfField>,
 ) -> Result<context::PlacedMap, String> {
     let map = TileMap::parse(index, tiles)?;
-    Ok(context::PlacedMap::from_tile_map(name, &map, db, lf_dds.and_then(l16_dds_heights)))
+    Ok(context::PlacedMap::from_tile_map(name, &map, db, lf))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stretched_heights_get_the_range_of_the_compressed_map() {
+        let samples = (0..32).map(|i| if i < 16 { 0 } else { u16::MAX }).collect::<Vec<_>>();
+        let compressed = CompressedMap::from_pixels(16, 2, (16, 16), [0.0, 0.125, 0.0, 0.0, 0.75, 0.0], &samples).write();
+        let mut dds = b"DDS ".to_vec();
+        dds.resize(128, 0);
+        dds[12..20].copy_from_slice(&[2, 0, 0, 0, 16, 0, 0, 0]);
+        dds.extend(samples.iter().flat_map(|v| v.to_le_bytes()));
+
+        let heights = |compressed: Option<&[u8]>| {
+            let lf = built_lf_heights("lf_height_map", |file| match file {
+                "lf_height_map.dds" => Some(dds.clone()),
+                "lf_height_map.compressed_map" => compressed.map(<[u8]>::to_vec),
+                _ => None,
+            });
+            let lf = lf.unwrap();
+            let values = lf.values.read();
+            (lf.w, lf.h, values[0], values[31])
+        };
+        assert_eq!(heights(Some(&compressed)), (16, 2, 8192, 49151));
+
+        // The other games' maps, and those that have the DDS alone (or a file that does not read).
+        assert_eq!(heights(None), (16, 2, 0, u16::MAX));
+        assert_eq!(heights(Some(b"FASTBIN0")), (16, 2, 0, u16::MAX));
+        assert!(built_lf_heights("lf_sea_height_map", |_| None).is_none());
+    }
 }

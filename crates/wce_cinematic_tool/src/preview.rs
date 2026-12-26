@@ -7,11 +7,13 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, channel};
 
+use rayon::prelude::*;
 use rpfm_lib::schema::Schema;
-use wce_cinematic::eval::SceneFrame;
+use wce_cinematic::eval::{SceneFrame, UnitState};
 use wce_cinematic::scene::{CommandKind, Project, SceneUnit};
 use wce_editor::editor::Editor;
 use wce_foundation::math::{Float3, Float4x4, rotation_y, translation};
+use wce_foundation::wce_prof;
 use wce_render::unit_animation::SequenceClip;
 use wce_render::unit_animation::{UnitInstance, UnitModel, Who};
 use wce_render::unit_catalog::{CommandGroup, UnitCatalog, formation, ranks_for_width};
@@ -149,6 +151,47 @@ struct Group {
     /// What the sections before did to them ([`Harm::hits`]).
     hits: f32,
     places: Vec<[f32; 2]>,
+}
+
+/// A pose some of a unit's men are in at once: the soldier, his times and what was done to him.
+struct PoseOf {
+    models: Arc<Vec<UnitModel>>,
+    variation: usize,
+    t: f32,
+    mount_t: Option<f32>,
+    harm: Harm,
+}
+
+/// All the men's places and poses come from ([`Preview::show_men`]).
+#[derive(PartialEq)]
+struct MenShown {
+    doc: DocumentId,
+
+    /// The document's (the units themselves, their armies).
+    version: u64,
+    t: f64,
+
+    /// Gore, burning, the units' tables and the packs there.
+    switches: [bool; 4],
+    units: Vec<UnitState>,
+    game_units: f32,
+
+    /// The ground under each unit, with a ground.
+    heights: Option<Vec<f32>>,
+    tiles: usize,
+    models: usize,
+}
+
+/// A man in one of the frame's poses.
+struct Man {
+    /// Into the poses.
+    pose: usize,
+    world: Float4x4,
+
+    /// Whose effects his are ([`ManEffect`]): the unit, his place in it, when what he plays started.
+    unit: u32,
+    place: [u32; 2],
+    start: f64,
 }
 
 /// Where a command group's men stand about the unit's middle (metres, front towards +z): side by side, the first in the middle,
@@ -363,6 +406,10 @@ pub struct Preview {
     layer: Option<(DocumentId, LayerId)>,
     ground: Option<(EntityId, u32)>,
     men: Vec<EntityId>,
+    /// What the men were last posed from, and the scene's revisions after (none: to pose again).
+    men_shown: Option<(MenShown, (u64, u64))>,
+    /// How many of the ground's tiles are in memory (the caller's): the men stand on them.
+    pub ground_tiles: usize,
     /// The VFX instances shown: (effect, where, scale) and their emitters.
     vfx: Vec<((String, [i32; 4], u32), EntityId)>,
     /// The emitters of the men's own effects: their blood, their fires.
@@ -393,6 +440,7 @@ impl Preview {
         }
         self.ground = None;
         self.men.clear();
+        self.men_shown = None;
         self.vfx.clear();
         self.men_vfx.clear();
         self.lit = None;
@@ -642,9 +690,106 @@ impl Preview {
             self.lit = Some(lit);
         }
 
+        self.show_men(e, doc, layer, project, frame, ground);
+
+        // VFX instances alive at the playhead: an emitter each, made when one starts (particles live on from there; scrubbing back
+        // does not rewind them), moved when only its place changes.
+        let shown: Vec<&wce_cinematic::eval::VfxState> = frame.vfx.iter().filter(|v| !v.vfx.is_empty()).collect();
+        let wanted_vfx: Vec<(String, [i32; 4], u32)> = shown
+            .iter()
+            .map(|v| {
+                let at = [v.position[0], v.position[1], v.position[2], v.rotation_y].map(|x| (x * 100.0).round() as i32);
+                (v.vfx.clone(), at, (v.scale * 1000.0).round() as u32)
+            })
+            .collect();
+        if self.vfx.iter().map(|(k, _)| k).ne(wanted_vfx.iter()) || self.vfx.iter().any(|(_, id)| e.scene.find(*id).is_none()) {
+            for (_, id) in self.vfx.drain(..) {
+                e.scene.remove(id);
+            }
+            for (k, v) in wanted_vfx.into_iter().zip(&shown) {
+                let lift = ground.map_or(0.0, |h| h(v.position[0], v.position[2]));
+                let world = translation(Float3::new(v.position[0] / units, (v.position[1] + lift) / units, v.position[2] / units))
+                    * rotation_y(v.rotation_y);
+                let payload = Payload::VfxEmitter(VfxEmitter { effect: v.vfx.clone(), scale: v.scale / units, mesh: None, started: false });
+                let id = e.scene.add(layer, world, payload, SourceRef { doc, item: 2 });
+                self.vfx.push((k, id));
+            }
+        }
+
+        // Following the keys, the viewport keeps the keyed view as given until the user flies it.
+        e.viewport.view_held = !self.free_camera && frame.camera.is_some();
+        if !self.free_camera
+            && let Some(c) = &frame.camera
+        {
+            // Held over the ground by the game's limits: the camera moves up, its rotation stays (it no longer tilts to keep a point
+            // in sight).
+            let mut c = c.clone();
+            if self.game_limits
+                && let Some(h) = ground
+            {
+                let lift = limited_height(c.position, h) - c.position[1];
+                c.position[1] += lift;
+                c.target[1] += lift;
+            }
+            // Set when the keyed view changes (the playhead moved, a key was edited, another camera): in between the viewport is the
+            // user's to fly, the piloted camera's view until it is keyed (K) or the playhead moves.
+            if self.applied.as_ref() != Some(&c) {
+                // A cut (another camera, or a jump no keyed move makes in a frame): the renderer drops what it carried over from the
+                // last view (the exposure's adaptation, the shadows' depth range), which flickered for a few frames.
+                let cut = self.applied.as_ref().is_some_and(|a| {
+                    self.applied_from != frame.live_camera || {
+                        let d = [0, 1, 2].map(|i| a.position[i] - c.position[i]);
+                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > CUT_DISTANCE
+                    }
+                });
+                if cut && let Some(r) = e.renderer.as_mut() {
+                    r.cut_view();
+                }
+                let cam = camera_of(&c, units);
+                e.viewport.controller().set_camera(&cam);
+                e.viewport.controller().lens_mut().fov_y = cam.fov_y;
+                self.applied = Some(c);
+                self.applied_from = frame.live_camera;
+            }
+        } else {
+            self.applied = None;
+        }
+    }
+
+    /// The units' men and what they bleed and burn, unless they are shown so already.
+    fn show_men(
+        &mut self,
+        e: &mut Editor,
+        doc: DocumentId,
+        layer: LayerId,
+        project: &Project,
+        frame: &SceneFrame,
+        ground: Option<&dyn Fn(f32, f32) -> f32>,
+    ) {
+        let units = e.scene.game_units.max(1e-3);
+        let version = e.docs.find(doc).map_or(0, |d| d.history().version());
+        let shown = MenShown {
+            doc,
+            version,
+            t: frame.t,
+            switches: [frame.gore, frame.burning, self.catalog.is_some(), e.vfs().is_some()],
+            units: frame.units.clone(),
+            game_units: units,
+            heights: ground.map(|h| frame.units.iter().map(|s| h(s.position[0], s.position[1])).collect()),
+            tiles: self.ground_tiles,
+            models: self.models.len() + self.failed.len(),
+        };
+        // A scripted run poses them every frame. The scene's revisions: the ground put on, a man removed.
+        let scene = |e: &Editor| (e.scene.structure_revision(), e.scene.content_revision());
+        if !e.clock.fixed_step() && self.loading.is_none() && self.men_shown.as_ref().is_some_and(|(s, at)| *s == shown && *at == scene(e))
+        {
+            return;
+        }
+
         // The men: each unit's formation at its place and facing, each man a soldier of the unit's slot, posed at the slot's time, its
         // command group before or behind it; or one character in its place.
-        let mut figures: Vec<(Float4x4, UnitInstance)> = vec![];
+        let mut poses: Vec<PoseOf> = vec![];
+        let mut men: Vec<Man> = vec![];
         let mut wanted: Option<(ModelKey, u64)> = None;
         let mut effects: Vec<(ManEffect, Float4x4, FigureEffect)> = vec![];
         if let Some(catalog) = self.catalog.clone() {
@@ -772,7 +917,7 @@ impl Preview {
                     let alone = at.len() == 1;
                     let harm = Harm { gore: frame.gore, blood: s.blood, hits, burn: s.burn, ..Harm::default() };
                     // The men in step share a pose.
-                    let mut poses: HashMap<(usize, usize), (Vec<UnitInstance>, Vec<FigureEffect>)> = HashMap::new();
+                    let mut pose_of: HashMap<(usize, usize), usize> = HashMap::new();
                     for (k, [x, z]) in at.into_iter().enumerate() {
                         // Each man one of the soldiers and a little out of step, by his place (a man alone: the first, in time).
                         let h = man_hash(u.seed.wrapping_add(g as u32 * 7919), k);
@@ -780,38 +925,58 @@ impl Preview {
                         let offset = if alone { 0 } else { ((h >> 32) % offsets.len() as u64) as usize };
                         let t = if is_run { (anim_t - offsets[offset]).max(0.0) } else { anim_t + offsets[offset] };
                         let mt = mount_t.map(|m| (m - RUN_OFFSETS[offset]).max(0.0));
-                        let (pose, own_effects) = poses.entry((variation, offset)).or_insert_with(|| {
-                            let m = &models[variation];
-                            let mut fx = if frame.gore || frame.burning { m.effects(t, mt, s.burn > 0.0) } else { vec![] };
-                            fx.retain(|f| if f.blood { frame.gore } else { frame.burning });
-                            (m.instances_hurt(t, mt, true, &harm), fx)
+                        let pose = *pose_of.entry((variation, offset)).or_insert_with(|| {
+                            poses.push(PoseOf { models: models.clone(), variation, t, mount_t: mt, harm });
+                            poses.len() - 1
                         });
                         let mut man = place * translation(Float3::new(x / units, 0.0, z / units)) * rotation_y(s.figure_turn);
                         if let Some(h) = ground {
                             man.m[1][3] = h(man.m[0][3] * units, man.m[2][3] * units) / units;
                         }
-                        for f in pose.iter() {
-                            let mut world = man;
-                            let scale = f.scale / units;
-                            for row in 0..3 {
-                                for col in 0..3 {
-                                    world.m[row][col] *= scale;
-                                }
-                            }
-                            figures.push((world * f.local, f.clone()));
-                        }
-                        for f in own_effects.iter() {
-                            let mut local = f.local;
-                            for row in local.m.iter_mut().take(3) {
-                                row[3] /= units;
-                            }
-                            let started = f.fades.then_some(start.to_bits());
-                            effects.push(((u.id, [x.to_bits(), z.to_bits()], started, f.id), man * local, f.clone()));
-                        }
+                        men.push(Man { pose, world: man, unit: u.id, place: [x.to_bits(), z.to_bits()], start });
                     }
                 }
             }
         }
+
+        // The poses on the pool: a few hundred with twenty cohorts.
+        let posed: Vec<(Vec<UnitInstance>, Vec<FigureEffect>)> = {
+            wce_prof!("cine.poses");
+            poses
+                .par_iter()
+                .map(|p| {
+                    let m = &p.models[p.variation];
+                    let mut fx = if frame.gore || frame.burning { m.effects(p.t, p.mount_t, p.harm.burn > 0.0) } else { vec![] };
+                    fx.retain(|f| if f.blood { frame.gore } else { frame.burning });
+                    (m.instances_hurt(p.t, p.mount_t, true, &p.harm), fx)
+                })
+                .collect()
+        };
+
+        wce_prof!("cine.men");
+        let mut figures: Vec<(Float4x4, &UnitInstance)> = Vec::with_capacity(men.len());
+        for man in &men {
+            let (pose, own_effects) = &posed[man.pose];
+            for f in pose {
+                let mut world = man.world;
+                let scale = f.scale / units;
+                for row in 0..3 {
+                    for col in 0..3 {
+                        world.m[row][col] *= scale;
+                    }
+                }
+                figures.push((world * f.local, f));
+            }
+            for f in own_effects {
+                let mut local = f.local;
+                for row in local.m.iter_mut().take(3) {
+                    row[3] /= units;
+                }
+                let started = f.fades.then_some(man.start.to_bits());
+                effects.push(((man.unit, man.place, started, f.id), man.world * local, f.clone()));
+            }
+        }
+        let waiting = wanted.is_some();
         if self.loading.is_none()
             && let Some((key, seed)) = wanted
         {
@@ -831,7 +996,7 @@ impl Preview {
                 .collect();
         }
         for (&id, (world, f)) in self.men.iter().zip(figures) {
-            e.scene.update_pose(id, world, f.instance);
+            e.scene.update_pose(id, world, f.instance.clone());
         }
 
         // The men's blood and fires: an emitter each while it plays, going with its bone.
@@ -854,68 +1019,8 @@ impl Preview {
             }
         }
 
-        // VFX instances alive at the playhead: an emitter each, made when one starts (particles live on from there; scrubbing back
-        // does not rewind them), moved when only its place changes.
-        let shown: Vec<&wce_cinematic::eval::VfxState> = frame.vfx.iter().filter(|v| !v.vfx.is_empty()).collect();
-        let wanted_vfx: Vec<(String, [i32; 4], u32)> = shown
-            .iter()
-            .map(|v| {
-                let at = [v.position[0], v.position[1], v.position[2], v.rotation_y].map(|x| (x * 100.0).round() as i32);
-                (v.vfx.clone(), at, (v.scale * 1000.0).round() as u32)
-            })
-            .collect();
-        if self.vfx.iter().map(|(k, _)| k).ne(wanted_vfx.iter()) || self.vfx.iter().any(|(_, id)| e.scene.find(*id).is_none()) {
-            for (_, id) in self.vfx.drain(..) {
-                e.scene.remove(id);
-            }
-            for (k, v) in wanted_vfx.into_iter().zip(&shown) {
-                let lift = ground.map_or(0.0, |h| h(v.position[0], v.position[2]));
-                let world = translation(Float3::new(v.position[0] / units, (v.position[1] + lift) / units, v.position[2] / units))
-                    * rotation_y(v.rotation_y);
-                let payload = Payload::VfxEmitter(VfxEmitter { effect: v.vfx.clone(), scale: v.scale / units, mesh: None, started: false });
-                let id = e.scene.add(layer, world, payload, SourceRef { doc, item: 2 });
-                self.vfx.push((k, id));
-            }
-        }
-
-        // Following the keys, the viewport keeps the keyed view as given until the user flies it.
-        e.viewport.view_held = !self.free_camera && frame.camera.is_some();
-        if !self.free_camera
-            && let Some(c) = &frame.camera
-        {
-            // Held over the ground by the game's limits: the camera moves up, its rotation stays (it no longer tilts to keep a point
-            // in sight).
-            let mut c = c.clone();
-            if self.game_limits
-                && let Some(h) = ground
-            {
-                let lift = limited_height(c.position, h) - c.position[1];
-                c.position[1] += lift;
-                c.target[1] += lift;
-            }
-            // Set when the keyed view changes (the playhead moved, a key was edited, another camera): in between the viewport is the
-            // user's to fly, the piloted camera's view until it is keyed (K) or the playhead moves.
-            if self.applied.as_ref() != Some(&c) {
-                // A cut (another camera, or a jump no keyed move makes in a frame): the renderer drops what it carried over from the
-                // last view (the exposure's adaptation, the shadows' depth range), which flickered for a few frames.
-                let cut = self.applied.as_ref().is_some_and(|a| {
-                    self.applied_from != frame.live_camera || {
-                        let d = [0, 1, 2].map(|i| a.position[i] - c.position[i]);
-                        (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt() > CUT_DISTANCE
-                    }
-                });
-                if cut && let Some(r) = e.renderer.as_mut() {
-                    r.cut_view();
-                }
-                let cam = camera_of(&c, units);
-                e.viewport.controller().set_camera(&cam);
-                e.viewport.controller().lens_mut().fov_y = cam.fov_y;
-                self.applied = Some(c);
-                self.applied_from = frame.live_camera;
-            }
-        } else {
-            self.applied = None;
-        }
+        // Not while more is to come: another model to ask for.
+        self.men_shown = (self.loading.is_none() && !waiting).then(|| (shown, scene(e)));
     }
 
     /// The viewport no longer shows the keyed view it was given (flown since): a piloted camera's unkeyed change.

@@ -46,3 +46,16 @@ pub fn all_tools() -> Vec<Box<dyn Tool>> {
 fn placeholders() -> Vec<Box<dyn Tool>> {
     vec![]
 }
+
+#[cfg(test)]
+mod tests {
+    use wce_foundation::game::GameProfile;
+
+    #[test]
+    fn a_game_without_a_renderer_shows_only_the_weather_tool() {
+        for game in GameProfile::ALL.iter().filter(|g| !g.features.rendering) {
+            let shown = super::all_tools().iter().map(|t| t.id().to_owned()).filter(|id| game.supports_tool(id)).collect::<Vec<_>>();
+            assert!(shown.iter().all(|id| id == "weather"), "{} shows {shown:?}: the others need a scene", game.key);
+        }
+    }
+}

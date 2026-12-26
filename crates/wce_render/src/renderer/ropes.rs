@@ -6,9 +6,9 @@
 
 use wce_d3d11::*;
 use wce_foundation::math::Float3;
-use wce_scene::render_scene::{Payload, RenderScene};
+use wce_scene::render_scene::{KindIndex, Payload, RenderScene};
 
-use super::{KindIndex, Renderer, dynamic_buffer, element};
+use super::{Renderer, dynamic_buffer, element};
 use crate::model_cache::{ROPE_STRIDE, rope_geometry};
 use crate::shader_lib::bind_srv;
 

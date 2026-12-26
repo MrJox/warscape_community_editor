@@ -212,7 +212,7 @@ impl Tile {
             return self.idx.type_names.iter().any(|t| t == WALL_SPLINE);
         }
 
-        self.tscene().doc().elements().iter().any(|e| e.name == WALL_SPLINE)
+        !self.tscene().doc().elements_named(WALL_SPLINE).is_empty()
     }
 
     /// The x extent a wall attaches to on a building: its joints, else its logic file's box (`wce_walls::logic::joint_extent_x` on

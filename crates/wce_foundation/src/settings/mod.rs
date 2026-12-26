@@ -194,7 +194,7 @@ pub struct GameSettings {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dir: Option<PathBuf>,
 
-    /// Mod pack file names in the data folder, read on top of the game's release packs.
+    /// Mod pack file names (in the data folder or a Workshop item's), read on top of the game's release packs; the first wins.
     pub mod_packs: Vec<String>,
 
     /// Features the game does not support by itself and the mods must bring (twdll's hooks: buildings' own scale), on. Off: the editor

@@ -55,7 +55,7 @@ pub struct DrawItem {
 }
 
 /// Which parts of the layout to draw, and in which state.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DrawOptions {
     /// Draw components the layout hides when it loads.
     pub show_hidden: bool,

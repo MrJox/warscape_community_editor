@@ -20,7 +20,7 @@ fn main() {
     }
 
     let game = game.expect("--game <folder>");
-    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::ATTILA)).expect("mount");
+    let vfs = wce_vfs::Vfs::mount(&wce_vfs::Config::new(game, wce_vfs::GameProfile::from_env().clone())).expect("mount");
     let mut files = Vec::new();
     for path in vfs.files().keys() {
         let Ok(data) = vfs.read(path) else { continue };
@@ -115,7 +115,7 @@ fn main() {
         }
 
         // back to the converter's XML, from the text a person would be editing
-        match Dom::parse(&shown).map_err(|e| e).and_then(|d| named::to_raw(&d)) {
+        match Dom::parse(&shown).and_then(|d| named::to_raw(&d)) {
             Ok(back) => {
                 let back = back.to_xml();
                 if back != raw {

@@ -24,7 +24,8 @@ Round trip: an untouched file converts to XML and back to the same bytes. Gate: 
 --game <game folder>` checks the tree printing the same text, the entries, and the edit operations on every layout.
 
 Games: the converter has the layout logic of every version etwng reads (Empire to Three Kingdoms, 025 and up), but only Attila's versions
-(and the `.cml` 002) could be checked here. Other games' files go through the same code; a version that fails reports its offset.
+(and the `.cml` 002) and Three Kingdoms' ([ui_three_kingdoms.md](formats/ui_three_kingdoms.md)) could be checked here. Other games' files
+go through the same code; a version that fails reports its offset.
 
 ## The tool
 
@@ -147,9 +148,10 @@ the skin has one, else from the default skin.
 ## Which packs are read
 
 Only the game's release packs (the extra packs and those in `manifest.txt`) and the mod packs you choose: at first start, or later in
-*the toolbar's game list > Mod packs...*. The launcher's list of enabled mods is not used any more. The choice is the game's `mod_packs` in the settings
-(`WCE_MOD_PACKS` for the command line). Advanced: the game's `overlay_folders` in the settings (or `WCE_OVERLAY`) adds more read-only loose folders; scripts use
-`ui_new_skin <name>`, `ui_project <folder>` and `ui_export <pack>`.
+*the toolbar's game list > Mod packs...*. The launcher's list of enabled mods is read only when you press *Use the launcher's list* there.
+The choice is the game's `mod_packs` in the settings (`WCE_MOD_PACKS` for the command line). Advanced: the game's `overlay_folders` in
+the settings (or `WCE_OVERLAY`) adds more read-only loose folders; scripts use `ui_new_skin <name>`, `ui_project
+<folder>` and `ui_export <pack>`.
 
 Where the names come from: `TWUI::Component`, `ComponentState` and `ComponentImageMetrics` (members and enums in `Attila.h`) and the loaders in the
 decompiled executable. Values were checked against all 225 layouts (`props_check`). Corrections to the converter's guesses:

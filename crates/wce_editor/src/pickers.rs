@@ -93,9 +93,21 @@ impl Filters {
 /// A combo of `items` (the game's lists: `wce_game_lists`) showing `shown` while closed; open, a filter on top narrows it (names and
 /// keys). The item picked, if any.
 pub fn item_picker(filters: &mut Filters, id: &str, shown: &str, items: &[Item], width: f32) -> Option<String> {
+    item_picker_of(filters, id, shown, || items.into(), width)
+}
+
+/// [`item_picker`] of a list put together only while it is open.
+pub fn item_picker_of<'a>(
+    filters: &mut Filters,
+    id: &str,
+    shown: &str,
+    items: impl FnOnce() -> std::borrow::Cow<'a, [Item]>,
+    width: f32,
+) -> Option<String> {
     let mut picked = None;
     gui::set_next_item_width(width);
     if gui::begin_combo(&format!("##{id}"), shown) {
+        let items = items();
         let filter = filters.get_mut(id);
         if gui::is_window_appearing() {
             gui::set_keyboard_focus_here(0);

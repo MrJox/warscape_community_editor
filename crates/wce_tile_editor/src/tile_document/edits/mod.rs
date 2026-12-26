@@ -1673,6 +1673,13 @@ pub(crate) fn point_instance(kind: &str, at: Double3, key: &str, unit: f64) -> R
             NewInstance::new(kind).position(at).attr("key", key).attr("scale", vector(Double3::new(v(x), v(y), -v(z))))
         }
 
+        // A model at its own size and by its own name: the type's defaults are the water plane's.
+        "SIMPLE_MESH_INSTANCE" if !key.is_empty() && !key.to_lowercase().contains("water_plane") => {
+            let file = key.rsplit(['/', '\\']).next().unwrap_or(key);
+            let name = file.split('.').next().unwrap_or(file);
+            NewInstance::new(kind).position(at).attr("key", key).attr("name", name).attr("scale", "vector(1,1,1)")
+        }
+
         "ProjectedDecalInstance" | "VEGETATION_INSTANCE" | "SIMPLE_MESH_INSTANCE" => {
             let n = NewInstance::new(kind).position(at);
             if key.is_empty() { n } else { n.attr("key", key) }

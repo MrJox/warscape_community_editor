@@ -7,8 +7,14 @@ use wce_formats::variant_mesh::{Alternative, NodePath, VariantMesh, VariantMeshF
 use wce_render::unit_assembly::{Reader, attachment_points};
 use wce_vfs::normalize;
 
-/// The weapon bones a slot can name (`weapon_01` is `bn_weapon_01`).
-pub const WEAPON_POINTS: [&str; 5] = ["weapon_01", "weapon_02", "weapon_03", "weapon_04", "weapon_05"];
+/// The weapon bones a slot can name: `weapon_01` is `bn_weapon_01`; Three Kingdoms has six, and their names are the bones' own.
+pub fn weapon_points(three_kingdoms: bool) -> &'static [&'static str] {
+    if three_kingdoms {
+        &["weapon_1", "weapon_2", "weapon_3", "weapon_4", "weapon_5", "weapon_6"]
+    } else {
+        &["weapon_01", "weapon_02", "weapon_03", "weapon_04", "weapon_05"]
+    }
+}
 
 /// One thing wrong, at a node.
 #[derive(Clone, Debug, PartialEq)]
@@ -23,6 +29,7 @@ struct Checker<'a> {
     own: String,
     points: HashMap<String, Vec<String>>,
     out: Vec<Problem>,
+    three_kingdoms: bool,
 }
 
 impl Checker<'_> {
@@ -90,7 +97,7 @@ impl Checker<'_> {
         for (i, slot) in mesh.slots.iter().enumerate() {
             let mut at = path.clone();
             at.push(i);
-            if let Some(like) = crate::slot_kinds::near_miss(&slot.name) {
+            if let Some(like) = crate::slot_kinds::near_miss(self.three_kingdoms, &slot.name) {
                 self.add(&at, format!("slot '{}': nearly '{like}', which the game looks up by name; this name it won't find", slot.name));
             }
 
@@ -102,10 +109,12 @@ impl Checker<'_> {
 
             if let Some(point) = slot.attach_point.as_deref().map(str::trim).filter(|p| !p.is_empty() && !p.contains(',')) {
                 if point.starts_with("weapon_") {
-                    if !WEAPON_POINTS.contains(&point) {
-                        self.add(&at, format!("attach_point {point}: the weapon bones are weapon_01 to weapon_05"));
+                    let points = weapon_points(self.three_kingdoms);
+                    if !points.contains(&point) {
+                        self.add(&at, format!("attach_point {point}: the weapon bones are {} to {}", points[0], points[points.len() - 1]));
                     }
-                } else {
+                } else if !self.three_kingdoms {
+                    // Three Kingdoms hangs slots from any bone of the skeleton, which isn't looked up yet.
                     match parent {
                         Some(model) if !self.points(&normalize(model)).iter().any(|p| p == point) => {
                             self.add(&at, format!("attach_point {point}: {model} has no such point"))
@@ -167,8 +176,8 @@ impl Checker<'_> {
 }
 
 /// The problems of a definition; `own` is its path in the packs (for references that come back to it).
-pub fn check(read: &Reader, exists: &dyn Fn(&str) -> bool, file: &VariantMeshFile, own: &str) -> Vec<Problem> {
-    let mut c = Checker { read, exists, own: normalize(own), points: HashMap::new(), out: vec![] };
+pub fn check(three_kingdoms: bool, read: &Reader, exists: &dyn Fn(&str) -> bool, file: &VariantMeshFile, own: &str) -> Vec<Problem> {
+    let mut c = Checker { read, exists, own: normalize(own), points: HashMap::new(), out: vec![], three_kingdoms };
     c.mesh(file, &file.root, &vec![], None);
     c.out
 }
@@ -202,8 +211,26 @@ mod tests {
         let read = |p: &str| files.get(p).cloned();
         let exists = |p: &str| files.contains_key(p);
         let found: Vec<(Vec<usize>, String)> =
-            check(&read, &exists, &file, "self.variantmeshdefinition").into_iter().map(|p| (p.path, p.text)).collect();
+            check(false, &read, &exists, &file, "self.variantmeshdefinition").into_iter().map(|p| (p.path, p.text)).collect();
         let at = |path: &[usize]| found.iter().filter(|(p, _)| p == path).count();
         assert_eq!((at(&[0]), at(&[0, 0]), at(&[0, 1]), at(&[1]), at(&[1, 0])), (1, 1, 1, 1, 1), "{found:#?}");
+    }
+
+    #[test]
+    fn weapon_points_and_slot_names_are_the_games() {
+        let file = VariantMeshFile::parse(
+            br#"<VARIANT_MESH>
+                <SLOT name="weapon_1" attach_point="weapon_1"/><SLOT name="weapon_6" attach_point="weapon_6"/>
+                <SLOT name="a" attach_point="weapon_01"/><SLOT name="b" attach_point="weapon_7"/>
+                <SLOT name="c" attach_point="head_01"/>
+            </VARIANT_MESH>"#
+                .to_vec(),
+        )
+        .expect("parses");
+        let found = |three_kingdoms: bool| -> Vec<usize> {
+            check(three_kingdoms, &|_| None, &|_| false, &file, "").into_iter().map(|p| p.path[0]).collect()
+        };
+        assert_eq!(found(true), [2, 3], "Three Kingdoms: weapon_1 to weapon_6, and any other bone");
+        assert_eq!(found(false), [0, 1, 1, 3, 4], "Attila: weapon_01 to weapon_05, no slot weapon_6, and a model's own points");
     }
 }

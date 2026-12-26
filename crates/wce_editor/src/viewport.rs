@@ -923,6 +923,15 @@ fn draw_compass(origin: gui::Vec2, size: gui::Vec2, cam: &Camera, north: [f32; 2
     dl.pop_clip_rect();
 }
 
+/// Why there is no renderer, for the viewport and the panels that work on the scene.
+pub fn no_renderer(e: &Editor) -> String {
+    if e.game().features.rendering {
+        "The renderer is not available (the game packs are not mounted).".to_owned()
+    } else {
+        format!("The viewport does not draw {} yet: files are edited in the Inspector.", e.game().display_name)
+    }
+}
+
 /// The "Viewport" window.
 pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     e.viewport.hovered = false;
@@ -949,7 +958,9 @@ pub fn draw(e: &mut Editor, textures: &mut D3D11Renderer) {
     let density = gui::io().DisplayFramebufferScale.x.max(1e-3);
     let (pw, ph) = ((size.x * density) as u32, (size.y * density) as u32);
     if e.renderer.is_none() {
-        gui::text_disabled("The renderer is not available (the game packs are not mounted).");
+        gui::push_text_wrap_pos(0.0);
+        gui::text_disabled(&no_renderer(e));
+        gui::pop_text_wrap_pos();
         gui::end();
         return;
     }

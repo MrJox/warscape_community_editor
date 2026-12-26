@@ -7,6 +7,7 @@
 
 use std::sync::Arc;
 
+use rayon::prelude::*;
 use wce_formats::png_file::PngFile;
 
 use crate::brush_image::BrushImage;
@@ -146,7 +147,7 @@ impl HeightField {
 
     /// The samples as 16-bit values of the range (min_height, scale), rounded to nearest and clamped.
     pub fn quantized(&self, min_height: f64, scale: f64) -> Vec<u16> {
-        self.v.iter().map(|&o| quantize(self.base + f64::from(o), min_height, scale)).collect()
+        self.v.par_iter().with_min_len(1 << 14).map(|&o| quantize(self.base + f64::from(o), min_height, scale)).collect()
     }
 
     /// Replaces the pixels of `base` (header, chunk layout stay) with the samples in the field's range and returns a PNG that `write`
@@ -216,7 +217,11 @@ impl HeightField {
     /// (a flat map: `FLAT_SCALE`). While the lowest and highest samples are within half a step of the field's range, that range is kept, so
     /// that a map that was not edited is saved with the numbers it was read with, bytes and entry unchanged.
     pub fn fit_range(&self) -> (f64, f64) {
-        let (lo, hi) = self.v.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &o| (lo.min(o), hi.max(o)));
+        let (lo, hi) = self
+            .v
+            .par_chunks(1 << 14)
+            .map(|c| c.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &o| (lo.min(o), hi.max(o))))
+            .reduce(|| (f32::INFINITY, f32::NEG_INFINITY), |a, b| (a.0.min(b.0), a.1.max(b.1)));
         if self.v.is_empty() {
             return (self.min, self.scale);
         }

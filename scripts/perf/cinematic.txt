@@ -1,0 +1,61 @@
+# Performance scenario: run with scripts/perf/run.sh cinematic  (a scene of twenty cohorts, 3 240 men, still and playing; opened in the
+# projects folder of the settings: point WCE_PROJECTS and WCE_SETTINGS_DIR at scratch folders)
+tool cinematic
+# With vsync, so that the frames waited for the ground take seconds.
+vsync on
+layout reset
+frames 2
+scene_new WCE Perf
+frames 300
+scene_ground tile terrain/tiles/battle/plains/8x8/8x8_aa
+frames 1000
+create_pick unit att_rom_cohors
+create_click -120 -300
+create_click -60 -300
+create_click 0 -300
+create_click 60 -300
+create_click 120 -300
+create_click -120 -340
+create_click -60 -340
+create_click 0 -340
+create_click 60 -340
+create_click 120 -340
+create_click -120 -380
+create_click -60 -380
+create_click 0 -380
+create_click 60 -380
+create_click 120 -380
+create_click -120 -420
+create_click -60 -420
+create_click 0 -420
+create_click 60 -420
+create_click 120 -420
+create_pick none
+wait_loaded 40
+vsync off
+frames 100
+cam 0.8 0.5 220
+frames 30
+echo still
+perf reset
+frames 200
+perf full
+echo playing
+scene_play 1
+perf reset
+frames 200
+perf full
+scene_play 0
+echo close
+cam 0.8 0.25 45
+wait_loaded 20
+frames 60
+perf reset
+frames 200
+perf full
+echo close, playing
+scene_play 1
+perf reset
+frames 200
+perf full
+quit

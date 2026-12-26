@@ -240,7 +240,12 @@ impl TileDocument {
         use wce_tile::road_pieces::{PART_ROLE_ATTR, PartRole};
         let t = self.tile();
         let sc = t.tscene();
-        let Some(stage) = self.stage_group().filter(|_| sc.type_of(e) == "UserInstanceGroup") else { return };
+        // Only in a prefab stage: looking for its group reads every group of the tile (a millisecond a frame on a city).
+        if self.stage.is_none() || sc.type_of(e) != "UserInstanceGroup" {
+            return;
+        }
+
+        let Some(stage) = self.stage_group() else { return };
 
         // The piece itself: how often it is picked against the other variants of its piece.
         if stage == e {

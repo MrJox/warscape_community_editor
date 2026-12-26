@@ -132,7 +132,7 @@ impl GameData {
     pub fn load(game: &GameProfile, game_dir: &Path, schema: Option<&Path>) -> Result<Self, String> {
         let mut config = Config::new(game_dir, game.clone());
         config.use_mods = false;
-        config.mod_packs = Some(game.available_mod_packs(game_dir));
+        config.mod_packs = Some(game.data_mod_packs(game_dir));
         let vfs = Vfs::mount(&config).map_err(|e| e.to_string())?;
         Self::from_vfs(&vfs, schema)
     }

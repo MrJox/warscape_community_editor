@@ -5,6 +5,7 @@ mod document;
 mod problems;
 pub mod slot_kinds;
 mod tool;
+pub mod wardrobe;
 
 pub use document::VmdDocument;
 pub use tool::{UNIT_TOOL_ID, UnitTool};

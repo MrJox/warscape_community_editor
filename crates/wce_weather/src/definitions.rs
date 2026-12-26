@@ -14,9 +14,10 @@ pub const ELEMENT: &str = "WEATHER_DEFINITION";
 /// The definition the game falls back to when an environment names none: never renamed or deleted.
 pub const NONE: &str = "none";
 
-/// The elements of an environment or lighting file that name a definition, in `definition_name`. The engine reads only `WEATHER`'s;
-/// `WEATHER_DEFINITION_REF` is an older element it has no class for (docs/re/particles.md), renamed too so the files stay consistent.
-const REFERRING: [&str; 2] = ["WEATHER", "WEATHER_DEFINITION_REF"];
+/// The elements of an environment or lighting file that name a definition, in `definition_name`. The engine reads only `WEATHER`'s
+/// (`weather` in an `<environment_file>`); `WEATHER_DEFINITION_REF` is an older element it has no class for (docs/re/particles.md), renamed
+/// too so the files stay consistent.
+const REFERRING: [&str; 3] = ["WEATHER", "weather", "WEATHER_DEFINITION_REF"];
 
 /// How a column is edited.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -340,6 +341,15 @@ mod tests {
             ENV.replace("\"rain heavy\"", "\"downpour\"").replace("definition_name='rain heavy'", "definition_name='downpour'")
         );
         assert_eq!(rename_references(&mut x, "nothing", "x"), 0);
+    }
+
+    #[test]
+    fn an_environment_file_names_definitions() {
+        let text = "<environment_file serialise_version=\"11\">\r\n\t<weather definition_name=\"dry breezy\" />\r\n</environment_file>";
+        let mut x = doc(text);
+        assert_eq!(named(&x), ["dry breezy"]);
+        assert_eq!(rename_references(&mut x, "dry breezy", "calm"), 1);
+        assert_eq!(x.save(), text.replace("dry breezy", "calm").as_bytes());
     }
 
     #[test]

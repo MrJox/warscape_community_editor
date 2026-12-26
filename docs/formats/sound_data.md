@@ -19,6 +19,18 @@ Attila: 1,864 events, 32 + 37 groups, 171 dialogue events, 393 parameters, 98 tr
 (`sound_rome2.pack`) events. Every string hashes (FNV-1, lower case) to an ID the banks use, so the file is a names source. The same
 layout reads exactly in all three files; TheAssetEditor's variant with min/max floats per parameter fits neither game.
 
+### Three Kingdoms' `audio/wwise/event_data.dat`
+
+The same first four sections, but each event has a u32 after its value: 1 for 38,531 of the 38,636 events, 0 for 105 (such as
+`Play_hbc_lady_zhurong_ai_land_aggressive_01`); its meaning is not known. Then:
+
+5. Game parameters: [n] (name, f32 min, f32 max).
+6. Names: [n] (57: the environments' reverb buses, `Battle_Reverb_Forest_FL`...).
+7. Per language: [n] (language, [n] (event, f32 volume)); nine languages, about 8,030 events in six of them and 94 in the others.
+   The file may end before this section (`None` in `ThreeKingdoms::language_volumes`), which is not the same as a count of 0.
+
+It has no dialogue trees. The game's file is written back byte for byte (`audio_formats_check`).
+
 ## `.snd.meta` and `audio/sound_animation_triggers.csv`
 
 A `.snd.meta` sits next to an animation (`animations/.../<clip>.snd.meta`, 2,924 in Attila's `data.pack`) and has the `.meta`

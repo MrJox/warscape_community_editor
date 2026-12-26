@@ -1411,7 +1411,7 @@ impl TedScene {
     /// All instances (depth first) of a given element name, e.g. "BUILDING_INSTANCE"; of a combined scene, the viewed variation's
     /// ([`Self::in_variation`]).
     pub fn find_all(&self, kind: &str) -> Vec<usize> {
-        (0..self.doc.elements().len()).filter(|&i| self.doc.elements()[i].name == kind && self.in_variation(i)).collect()
+        self.doc.elements_named(kind).iter().copied().filter(|&i| self.in_variation(i)).collect()
     }
 
     /// Layer path "Logic/Go Zones" of an element.

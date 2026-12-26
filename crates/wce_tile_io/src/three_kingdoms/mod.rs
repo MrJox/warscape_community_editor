@@ -1,0 +1,3 @@
+//! Total War: THREE KINGDOMS: what its tiles do differently from Attila's (docs/formats/three_kingdoms_tile_database.md).
+
+pub use wce_formats::three_kingdoms_tile_database as tile_database;

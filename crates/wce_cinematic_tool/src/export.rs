@@ -213,6 +213,9 @@ impl MovieJob {
         if out.format == Format::Mp4 && ffmpeg.is_none() {
             return Err("MP4 needs ffmpeg: download it or pick it in the export window".into());
         }
+        if out.pack() {
+            wce_vfs::mod_pack::refuse_workshop(&path)?;
+        }
         // A movie pack's movie (and its sound event) is named after the battle and the clip; files after the file picked.
         let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned()).filter(|s| !s.is_empty());
         let name = format!("{}_{}", sanitize_key(&project.battle.key), sanitize_key(&c.name));
@@ -377,6 +380,7 @@ impl MovieJob {
                 e.viewport.controller().set_camera(&camera_of(c, units));
             }
             ground.follow(e);
+            preview.ground_tiles = ground.tiles_loaded();
             let heights = ground.heights();
             preview.update(e, self.doc, &self.project, &frame, heights.as_ref().map(|h| h as &dyn Fn(f32, f32) -> f32));
             if preview.busy() {

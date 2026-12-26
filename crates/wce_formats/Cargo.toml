@@ -13,6 +13,7 @@ rayon = "1"
 serde = { version = "1", features = ["derive"] }
 # Its rigid models, read through `rigid_model::decode` (the material types it refuses).
 rpfm_lib.workspace = true
+serde_json = "1"
 thiserror = "2"
 
 [dev-dependencies]

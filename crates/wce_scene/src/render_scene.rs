@@ -183,7 +183,8 @@ pub const SKINNED_NO_OFFSET: [f32; 12] = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0
 /// A skinned model (a unit): meshes sharing one bone palette, through the game's weighted shaders. The entity's matrix places it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SkinnedInstance {
-    pub parts: Vec<SkinnedPart>,
+    /// Shared by the men who look the same: a pose a frame for thousands of them copies no path.
+    pub parts: std::sync::Arc<Vec<SkinnedPart>>,
 
     /// Per bone the three rows of its skinning matrix (pose * inverse bind). Instances sharing the same `Arc` share one palette on the GPU.
     pub palette: std::sync::Arc<Vec<[f32; 12]>>,
@@ -1224,6 +1225,89 @@ pub enum StructureChange {
     Other,
 }
 
+/// The ids of the scene's entities of the kinds that are looked for every frame, each list in the scene's order. It follows the scene's
+/// structure log: a scene with a map context has over a million entities, and a walk over them (one per kind, or one per change) cost
+/// milliseconds.
+#[derive(Debug, Default)]
+pub struct KindIndex {
+    scene: usize,
+    cursor: u64,
+    next: EntityId,
+    pub water: Vec<EntityId>,
+    pub lights: Vec<EntityId>,
+    pub terrain: Vec<EntityId>,
+    pub ropes: Vec<EntityId>,
+    pub overlays: Vec<EntityId>,
+}
+
+impl KindIndex {
+    /// Brings the lists up to date (the same index for the same scene from frame to frame).
+    pub fn refresh(&mut self, scene: &RenderScene) {
+        let log = scene.structure_since(&mut self.cursor).filter(|_| self.scene == scene.uid());
+        match log.filter(|l| l.iter().all(|c| !matches!(c, StructureChange::Other))) {
+            Some(log) => {
+                for c in log {
+                    match c {
+                        StructureChange::Removed(r) => self.drop_range(&r),
+                        // One still to be added below is added as it is now.
+                        StructureChange::Payload(id) if id < self.next => {
+                            self.drop_range(&(id..id + 1));
+                            if let Some(list) = scene.find(id).and_then(|e| self.list_of(&e.payload)) {
+                                let at = list.partition_point(|&x| x < id);
+                                list.insert(at, id);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+
+            None => {
+                self.scene = scene.uid();
+                self.next = 0;
+                self.lists().into_iter().for_each(Vec::clear);
+            }
+        }
+
+        // The entities added since: their ids follow, and the scene keeps them in id order.
+        let all = scene.entities();
+        for e in &all[all.partition_point(|e| e.id < self.next)..] {
+            if let Some(list) = self.list_of(&e.payload) {
+                list.push(e.id);
+            }
+        }
+
+        self.next = scene.next_id();
+    }
+
+    /// The entities of a list that still exist, in the scene's order.
+    pub fn entities<'s>(ids: &[EntityId], scene: &'s RenderScene) -> Vec<&'s Entity> {
+        ids.iter().filter_map(|&id| scene.find(id)).collect()
+    }
+
+    fn lists(&mut self) -> [&mut Vec<EntityId>; 5] {
+        [&mut self.water, &mut self.lights, &mut self.terrain, &mut self.ropes, &mut self.overlays]
+    }
+
+    fn list_of(&mut self, payload: &Payload) -> Option<&mut Vec<EntityId>> {
+        match payload {
+            Payload::Water(_) => Some(&mut self.water),
+            Payload::PointLight(_) => Some(&mut self.lights),
+            Payload::Terrain(_) => Some(&mut self.terrain),
+            Payload::Ropes(_) => Some(&mut self.ropes),
+            Payload::Overlay(_) => Some(&mut self.overlays),
+            _ => None,
+        }
+    }
+
+    fn drop_range(&mut self, r: &std::ops::Range<EntityId>) {
+        for list in self.lists() {
+            let (a, b) = (list.partition_point(|&x| x < r.start), list.partition_point(|&x| x < r.end));
+            list.drain(a..b.max(a));
+        }
+    }
+}
+
 /// A scene's identity for the caches made from it (the renderer's draw lists, terrain, decals ...): unique in the process, a clone gets
 /// its own. Its address is not one: a scene made where another was dropped (a thumbnail job's) had the same, and with the same revisions
 /// it was taken for the old one.
@@ -1281,6 +1365,8 @@ pub struct RenderScene {
     next_layer: LayerId,
     next_entity: EntityId,
     revision: u64,
+    content: u64,
+    poses: u64,
     structure: u64,
     terrain_rev: u64,
     overlay_rev: u64,
@@ -1543,6 +1629,8 @@ impl Default for RenderScene {
             next_layer: 1,
             next_entity: 1,
             revision: 1,
+            content: 1,
+            poses: 1,
             structure: 1,
             terrain_rev: 1,
             overlay_rev: 1,
@@ -1638,6 +1726,7 @@ impl RenderScene {
 
         // Not logged: an entity added has an id past the last one a consumer saw.
         self.revision += 1;
+        self.content += 1;
         self.structure += 1;
         self.overlay_rev += 1;
         id
@@ -1660,6 +1749,8 @@ impl RenderScene {
         self.revision += 1;
         if overlay {
             self.log_overlay(id);
+        } else {
+            self.content += 1;
         }
 
         // Nobody is following: forget the old entries.
@@ -1675,6 +1766,7 @@ impl RenderScene {
     /// a new revision, which what follows it (the sea bed, the terrain list, the baked shadows, the placed effects) would go over the scene
     /// for. Not for what those depend on: terrains, effects.
     pub fn update_world_quiet(&mut self, id: EntityId, world: Float4x4) {
+        self.poses += 1;
         let Some(e) = self.find_mut(id) else { return };
         e.world = world;
         if self.moved_log.len() > MOVED_LOG_LIMIT {
@@ -1728,6 +1820,7 @@ impl RenderScene {
     /// frame, and what follows `revision` (the sea bed, the terrain's list, the baked shadows) goes over the scene when it does and shows
     /// no soldier. The first pose of another kind of entity goes through [`Self::update_payload`], which lists it.
     pub fn update_pose(&mut self, id: EntityId, world: Float4x4, instance: SkinnedInstance) {
+        self.poses += 1;
         let Some(e) = self.find_mut(id) else { return };
         e.world = world;
         if matches!(e.payload, Payload::SkinnedInstance(_)) {
@@ -1769,6 +1862,7 @@ impl RenderScene {
             self.log_overlay(id);
         } else if terrain_only {
             self.revision += 1;
+            self.content += 1;
             self.terrain_rev += 1;
         } else {
             self.log_structure(StructureChange::Payload(id));
@@ -1792,6 +1886,7 @@ impl RenderScene {
 
     fn log_structure(&mut self, change: StructureChange) {
         self.revision += 1;
+        self.content += 1;
         self.structure += 1;
         self.overlay_rev += 1;
 
@@ -1886,14 +1981,28 @@ impl RenderScene {
         }
 
         sorted.sort_by_key(|r| r.start);
-        let before = self.entities.len();
-        self.entities.retain(|e| {
-            let at = sorted.partition_point(|r| r.start <= e.id);
-            at == 0 || !sorted[at - 1].contains(&e.id)
-        });
+        // From the first that goes on: the entities before it stay where they are (a building's columns are placed again, at the end, at
+        // each step of its drag; walking a city's 100 000 entities for them was a millisecond).
+        let first = self.entities.partition_point(|e| e.id < sorted[0].start);
+        let mut to = first;
+        for from in first..self.entities.len() {
+            let id = self.entities[from].id;
+            let at = sorted.partition_point(|r| r.start <= id);
+            if at > 0 && sorted[at - 1].contains(&id) {
+                self.index[id as usize] = NONE;
+                continue;
+            }
 
-        if self.entities.len() != before {
-            self.reindex();
+            if to != from {
+                self.entities.swap(to, from);
+                self.index[id as usize] = to as u32;
+            }
+
+            to += 1;
+        }
+
+        if to != self.entities.len() {
+            self.entities.truncate(to);
             for r in sorted {
                 self.log_structure(StructureChange::Removed(r));
             }
@@ -1968,6 +2077,18 @@ impl RenderScene {
     /// Changes with everything.
     pub fn revision(&self) -> u64 {
         self.revision
+    }
+
+    /// Changes with everything but what an overlay shows or where it is (an outline, a handle, the markers near the camera): for what is
+    /// made of the scene's own content (its decals, effects, sea bed), which goes over every entity when this moves on.
+    pub fn content_revision(&self) -> u64 {
+        self.content
+    }
+
+    /// Changes with what is set every frame while it animates ([`Self::update_pose`], [`Self::update_world_quiet`]), which moves nothing else
+    /// on: for what is made of the soldiers' poses.
+    pub fn pose_revision(&self) -> u64 {
+        self.poses
     }
 
     /// Changes only when entities, layers, visibility or a payload change (not for a moved entity), so a consumer that keeps derived

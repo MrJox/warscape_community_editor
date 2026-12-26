@@ -193,6 +193,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 
 ## File formats (`formats/`)
 
+- [anim_three_kingdoms.md](formats/anim_three_kingdoms.md) (2 KB): Three Kingdoms' unit animations
 - [campaign_borders.md](formats/campaign_borders.md) (13 KB): Campaign borders and trade routes (Attila, Rome 2)
 - [campaign_shroud.md](formats/campaign_shroud.md) (4 KB): Campaign shroud (Attila)
 - [compressed_map.md](formats/compressed_map.md) (2 KB): `.compressed_map` (Three Kingdoms)
@@ -201,7 +202,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [map_files.md](formats/map_files.md) (4 KB): Map files: the Terrain tool's model and formats
 - [models_naval.md](formats/models_naval.md) (14 KB): `models_naval` (ship logic table)
 - [rome2_tiles.md](formats/rome2_tiles.md) (14 KB): Rome 2's tiles
-- [sound_data.md](formats/sound_data.md) (3 KB): The game's other sound data
+- [sound_data.md](formats/sound_data.md) (4 KB): The game's other sound data
+- [three_kingdoms_tile_database.md](formats/three_kingdoms_tile_database.md) (3 KB): Three Kingdoms' tile database
 - [tile_binary.md](formats/tile_binary.md) (15 KB): Exported (binary) tiles
 - [tile_compile.md](formats/tile_compile.md) (53 KB): Compiling a TEd project into an exported tile
 - [tile_database.md](formats/tile_database.md) (6 KB): tile_database.bin (FASTBIN0)
@@ -210,9 +212,11 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [tile_ted.md](formats/tile_ted.md) (36 KB): tile.ted (scene graph of a tile)
 - [tile_wce.md](formats/tile_wce.md) (7 KB): tile.wce and terrain_layers.wcl (the editor's tile project)
 - [tile_workflow.md](formats/tile_workflow.md) (5 KB): Opening and saving exported tiles in the editor
+- [ui_three_kingdoms.md](formats/ui_three_kingdoms.md) (3 KB): Three Kingdoms' UI layouts
 - [weather_files.md](formats/weather_files.md) (6 KB): Weather, lighting, VFX and shader files
 - [wem.md](formats/wem.md) (5 KB): Wwise sound files (`.wem`)
 - [wwise_bank.md](formats/wwise_bank.md) (6 KB): Wwise sound banks (`.bnk`)
+- [wwise_bank_three_kingdoms.md](formats/wwise_bank_three_kingdoms.md) (4 KB): Three Kingdoms' sound banks (bank version 129)
 
 ## Plans and status (`plans/`)
 
@@ -228,6 +232,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [campaign_tilemap_rome2.md](plans/campaign_tilemap_rome2.md) (35 KB): Rome 2's campaign tilemap rendering: plan
 - [cinematic.md](plans/cinematic.md) (52 KB): Cinematic: scenes, movies and historical battles
 - [crate_split.md](plans/crate_split.md) (8 KB): Splitting the big tile crates
+- [editor_frame_rates.md](plans/editor_frame_rates.md) (2 KB): Every editor at 144 fps
 - [editor_todo.md](plans/editor_todo.md) (6 KB): Editor: to do later
 - [ground_coverage.md](plans/ground_coverage.md) (5 KB): Experimental: automatic ground coverage (shelved)
 - [kit_walls.md](plans/kit_walls.md) (11 KB): Tile editor: walls of kit pieces
@@ -261,6 +266,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - [ux_todo.md](plans/ux_todo.md) (2 KB): UX pass: to do later
 - [vegetation_remaining.md](plans/vegetation_remaining.md) (1 KB): Vegetation: what's left
 - [vfx_tool.md](plans/vfx_tool.md) (4 KB): The VFX tool
+- [warhammer_3.md](plans/warhammer_3.md) (3 KB): Warhammer III support
 - [weather.md](plans/weather.md) (3 KB): Weather tool: plan
 - [weather_current_state.md](plans/weather_current_state.md) (2 KB): Weather and particle engine: what is still approximate
 - [weather_definitions_panel.md](plans/weather_definitions_panel.md) (4 KB): Weather definitions panel: plan

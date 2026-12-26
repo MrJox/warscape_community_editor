@@ -11,6 +11,7 @@
 //!
 //! Format notes: docs/formats/wwise_bank.md.
 
+use crate::hirc::Layout;
 use crate::io::{Put, Reader};
 use crate::{FormatError, Result};
 
@@ -89,6 +90,23 @@ pub fn kind_name(kind: u8) -> &'static str {
         19 => "Effect",
         20 => "Auxiliary Bus",
         _ => "Unknown",
+    }
+}
+
+/// What a hierarchy object's kind is in a bank of this layout: Wwise renumbered the kinds after 15 by version 129 (Three Kingdoms).
+pub fn kind_name_in(layout: Option<Layout>, kind: u8) -> &'static str {
+    if layout != Some(Layout::V129) {
+        return kind_name(kind);
+    }
+    match kind {
+        16 => "Effect ShareSet",
+        17 => "Effect",
+        18 => "Auxiliary Bus",
+        19 => "LFO Modulator",
+        20 => "Envelope Modulator",
+        21 => "Audio Device",
+        22 => "Time Modulator",
+        _ => kind_name(kind),
     }
 }
 

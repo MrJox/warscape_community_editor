@@ -192,25 +192,31 @@ fn chunk_indices(cells: u32) -> Vec<u32> {
 /// vertex between two of the neighbour's is moved onto the first of them (its triangles there collapse): the edge is then the
 /// neighbour's segments exactly. A vertex left between them, even on their line, was a T-junction, and its pixels a dashed crack the
 /// sea bed showed through (Rome 2's capture A: a white line over the sea west of Neapolis).
-fn chunk_vertices(job: &ChunkJob, out: &mut [f32], height: &(dyn Fn(f32, f32) -> f32 + Sync)) {
+fn chunk_vertices(job: &ChunkJob, out: &mut [f32], surfaces: &[(&SeaSurface, FrameAt)]) {
     let cells = job.cells;
-    let at = |i: u32, j: u32| (job.x0 + i as f32 * job.sx, job.z0 + j as f32 * job.sz);
+    let side = cells as usize + 1;
     let snap = |on: bool, k: u32, r: u32| {
         let r = r.min(cells);
         (on && r > 1 && !k.is_multiple_of(r)).then(|| k - k % r)
     };
 
-    for j in 0..=cells {
-        for i in 0..=cells {
+    // The surfaces' heights at the chunk's grid points: a vertex moved along an edge stands on another of them.
+    let xs = (0..=cells).map(|i| job.x0 + i as f32 * job.sx).collect::<Vec<_>>();
+    let zs = (0..=cells).map(|j| job.z0 + j as f32 * job.sz).collect::<Vec<_>>();
+    let mut heights = vec![0.0f32; side * side];
+    for (surface, at) in surfaces {
+        surface.add_heights(*at, &xs, &zs, &mut heights);
+    }
+
+    for (j, row) in (0..=cells).zip(out.chunks_exact_mut(side * 9)) {
+        for (i, v) in (0..=cells).zip(row.chunks_exact_mut(9)) {
             let (si, sj) = snap(i == 0, j, job.edges[0])
                 .or_else(|| snap(i == cells, j, job.edges[1]))
                 .map(|j| (i, j))
                 .or_else(|| snap(j == 0, i, job.edges[2]).or_else(|| snap(j == cells, i, job.edges[3])).map(|i| (i, j)))
                 .unwrap_or((i, j));
-            let (x, z) = at(si, sj);
-            let h = height(x, z);
-            let v = ((j * (cells + 1) + i) * 9) as usize;
-            out[v..v + 9].copy_from_slice(&[x, job.y + h, z, 1.0, x, job.y, z, 1.0, 0.0]);
+            let (x, z, h) = (xs[si as usize], zs[sj as usize], heights[sj as usize * side + si as usize]);
+            v.copy_from_slice(&[x, job.y + h, z, 1.0, x, job.y, z, 1.0, 0.0]);
         }
     }
 }
@@ -219,6 +225,7 @@ fn chunk_vertices(job: &ChunkJob, out: &mut [f32], height: &(dyn Fn(f32, f32) ->
 /// is the same ground: a paint stroke publishes the terrain again every dab with the heights it had (rebuilding the sea bed each time cost
 /// a millisecond a frame).
 struct SeaBedGround {
+    id: EntityId,
     heights: Arc<Vec<f32>>,
     lf: Option<Arc<LfMap>>,
     shape: [u32; 21],
@@ -232,7 +239,7 @@ impl SeaBedGround {
         }
 
         (shape[19], shape[20]) = (t.nx as u32, t.nz as u32);
-        Self { heights: t.heights.clone(), lf: t.lf.clone(), shape }
+        Self { id: e.id, heights: t.heights.clone(), lf: t.lf.clone(), shape }
     }
 
     fn same(&self, o: &Self) -> bool {
@@ -243,20 +250,80 @@ impl SeaBedGround {
 
         lf && Arc::ptr_eq(&self.heights, &o.heights) && self.shape == o.shape
     }
+
+    /// The samples a side.
+    fn samples(&self) -> [usize; 2] {
+        [self.shape[19] as usize, self.shape[20] as usize]
+    }
+
+    /// The scene bounds (x and z, the lowest then the highest) of the samples `i`, `j` (first and last).
+    fn bounds(&self, i: [usize; 2], j: [usize; 2]) -> ([f32; 2], [f32; 2]) {
+        let v = |k: usize| f32::from_bits(self.shape[k]);
+        let (x, z) = (i.map(|i| v(16) + i as f32 * v(18)), j.map(|j| v(17) + j as f32 * v(18)));
+        let (mut a, mut b) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for (x, z) in [(x[0], z[0]), (x[1], z[0]), (x[0], z[1]), (x[1], z[1])] {
+            let (wx, wz) = (v(0) * x + v(2) * z + v(3), v(8) * x + v(10) * z + v(11));
+            (a[0], a[1], b[0], b[1]) = (a[0].min(wx), a[1].min(wz), b[0].max(wx), b[1].max(wz));
+        }
+
+        (a, b)
+    }
+
+    /// The samples (x0, z0, x1, z1, all included) whose heights differ from `o`'s (`Some(None)`: none); `None` when it differs in more
+    /// than its heights.
+    fn changed(&self, o: &Self) -> Option<Option<[usize; 4]>> {
+        if self.same(o) {
+            return Some(None);
+        }
+
+        let same_heights = Self { id: self.id, heights: o.heights.clone(), lf: self.lf.clone(), shape: self.shape };
+        let nx = self.shape[19] as usize;
+        if !same_heights.same(o) || self.heights.len() != o.heights.len() || nx == 0 {
+            return None;
+        }
+
+        let rows = self.heights.par_chunks(nx).zip(o.heights.par_chunks(nx)).enumerate();
+        Some(
+            rows.filter_map(|(z, (a, b))| {
+                let differs = |(p, q): (&f32, &f32)| p.to_bits() != q.to_bits();
+                let first = a.iter().zip(b).position(differs)?;
+                let last = a.iter().zip(b).rposition(differs)?;
+                Some([first, z, last, z])
+            })
+            .reduce_with(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]),
+        )
+    }
 }
 
 /// A wind's sea: the table row, the surfaces, their textures and the whitecaps.
 struct SeaAssets {
     row: SeaRow,
-    sea: SeaSurface,
-    swell: SeaSurface,
+    sea: Arc<SeaSurface>,
+    swell: Arc<SeaSurface>,
     sea_tex: (ID3D11Texture2D, ID3D11ShaderResourceView),
     swell_tex: (ID3D11Texture2D, ID3D11ShaderResourceView),
     whitecaps: Option<ID3D11ShaderResourceView>,
 
-    /// The frame pairs the textures hold (written again when the time moves on), and the texels' buffer.
+    /// The frame pairs the textures hold (written again when the time moves on), the ones `texels` are of, and the texels (sea, swell).
     uploaded: Option<(FrameAt, FrameAt)>,
-    texels: Vec<u16>,
+    made: Option<(FrameAt, FrameAt)>,
+    texels: [Vec<u16>; 2],
+}
+
+/// The surfaces' texels at a time, to make on any thread.
+pub(crate) struct SeaTexels {
+    sea: Arc<SeaSurface>,
+    swell: Arc<SeaSurface>,
+    at: (FrameAt, FrameAt),
+    texels: [Vec<u16>; 2],
+}
+
+impl SeaTexels {
+    pub(crate) fn fill(&mut self) {
+        let [sea, swell] = &mut self.texels;
+        self.sea.angle_texels_into(self.at.0, sea);
+        self.swell.angle_texels_into(self.at.1, swell);
+    }
 }
 
 #[derive(Default)]
@@ -279,13 +346,13 @@ pub(crate) struct OceanGpu {
     winds: Option<Vec<String>>,
     sea_bed: Option<ID3D11ShaderResourceView>,
 
-    /// What the sea bed was built from: the scene's address, its terrains and the render origin, and the terrains' ground.
-    sea_bed_key: (usize, u64, u32, u32),
-    sea_bed_ground: Vec<SeaBedGround>,
+    /// Its texture and texels: a brush stroke makes again those over the heights it changed.
+    sea_bed_tex: Option<ID3D11Texture2D>,
+    sea_bed_texels: Vec<f32>,
 
-    /// The scene's terrain entities (a hash of their ids) as of a structure revision: a streamed map context adds and drops terrains
-    /// without touching the terrain revision.
-    sea_bed_terrains: (u64, u64),
+    /// What the sea bed was built from: the scene's address and the sea's origin, and the terrains' ground, in the scene's order.
+    sea_bed_key: (usize, u32, u32, u32),
+    sea_bed_ground: Vec<SeaBedGround>,
 
     /// The scene (address, revision) and the sea's origin the sea bed was last checked for: unchanged, nothing is looked at.
     sea_bed_quick: (usize, u64, u32, u32, u32),
@@ -435,7 +502,36 @@ impl Renderer {
         };
         let whitecaps =
             if row.foam_enabled { whitecap_array(&self.dev, sea.n as u32, &sea.foam_slices(row.foam_decay_rate)) } else { None };
-        self.water.ocean.sea = Some(SeaAssets { row, sea, swell, sea_tex, swell_tex, whitecaps, uploaded: None, texels: vec![] });
+        self.water.ocean.sea = Some(SeaAssets {
+            row,
+            sea: Arc::new(sea),
+            swell: Arc::new(swell),
+            sea_tex,
+            swell_tex,
+            whitecaps,
+            uploaded: None,
+            made: None,
+            texels: [vec![], vec![]],
+        });
+    }
+
+    /// The surfaces' texels of this frame to make beside the shadow pass's culls (`keep_sea_texels` takes them back): none while no sea is
+    /// drawn, or when its textures hold them already.
+    pub(crate) fn sea_texels(&mut self) -> Option<SeaTexels> {
+        let t = self.clock.last_time.max(0.0);
+        let o = &mut self.water.ocean;
+        let s = o.sea.as_mut().filter(|_| !o.planes.is_empty())?;
+        let at = (s.sea.frame_at(t), s.swell.frame_at(t));
+        (s.uploaded != Some(at) && s.made != Some(at)).then(|| {
+            s.made = None;
+            SeaTexels { sea: s.sea.clone(), swell: s.swell.clone(), at, texels: std::mem::take(&mut s.texels) }
+        })
+    }
+
+    pub(crate) fn keep_sea_texels(&mut self, made: Option<SeaTexels>) {
+        if let (Some(m), Some(s)) = (made, &mut self.water.ocean.sea) {
+            (s.made, s.texels) = (Some(m.at), m.texels);
+        }
     }
 
     /// The origin of the sea's positions (scene units): the battle's centre, as the game's world origin, where its shaders put the sea bed
@@ -455,7 +551,7 @@ impl Renderer {
 
         // Nothing in the scene changed and the sea is where it was: the texture stands, without going over every entity (a map view has
         // 300 000 of them: 1 to 2 ms a frame).
-        let quick = (scene.uid(), scene.revision(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
+        let quick = (scene.uid(), scene.content_revision(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
         if self.water.ocean.sea_bed.is_some() && self.water.ocean.sea_bed_quick == quick {
             return;
         }
@@ -475,31 +571,22 @@ impl Renderer {
             hi[0] >= o.x - half && lo[0] <= o.x + half && hi[1] >= o.z - half && lo[1] <= o.z + half
         };
 
-        let terrains = || {
-            scene
-                .entities()
-                .iter()
-                .filter(|e| scene.drawable(e))
-                .filter_map(|e| match &e.payload {
-                    // A custom-mesh tile's own terrain is not its ground (its heights draw nothing; its floor is a terrain of its own).
-                    Payload::Terrain(t) if t.custom.is_none() => Some((e, t)),
-                    _ => None,
-                })
-                .filter(|(e, t)| over(e, t))
-        };
-
-        // Which they are, as of a structure revision (a streamed map context adds and drops terrains without touching the terrain revision).
-        if self.water.ocean.sea_bed_terrains.0 != scene.structure_revision() {
-            let ids = terrains().fold(0xCBF2_9CE4_8422_2325u64, |h, (e, _)| (h ^ u64::from(e.id)).wrapping_mul(0x0100_0000_01B3));
-            self.water.ocean.sea_bed_terrains = (scene.structure_revision(), ids);
-        }
-
-        let key = (scene.uid(), self.water.ocean.sea_bed_terrains.1, o.x.to_bits(), o.y.to_bits() ^ o.z.to_bits().rotate_left(16));
-        let terrains = terrains().collect::<Vec<_>>();
+        let terrains = KindIndex::entities(&self.kinds.terrain, scene)
+            .into_iter()
+            .filter(|e| scene.drawable(e))
+            .filter_map(|e| match &e.payload {
+                // A custom-mesh tile's own terrain is not its ground (its heights draw nothing; its floor is a terrain of its own).
+                Payload::Terrain(t) if t.custom.is_none() => Some((e, t)),
+                _ => None,
+            })
+            .filter(|(e, t)| over(e, t))
+            .collect::<Vec<_>>();
+        let key = (scene.uid(), o.x.to_bits(), o.y.to_bits(), o.z.to_bits());
         let ground = terrains.iter().map(|(e, t)| SeaBedGround::of(e, t)).collect::<Vec<_>>();
-        let same_ground = ground.len() == self.water.ocean.sea_bed_ground.len()
-            && ground.iter().zip(&self.water.ocean.sea_bed_ground).all(|(a, b)| a.same(b));
+        let before = std::mem::take(&mut self.water.ocean.sea_bed_ground);
+        let same_ground = ground.len() == before.len() && ground.iter().zip(&before).all(|(a, b)| a.id == b.id && a.same(b));
         if self.water.ocean.sea_bed.is_some() && self.water.ocean.sea_bed_key == key && same_ground {
+            self.water.ocean.sea_bed_ground = before;
             return;
         }
 
@@ -512,25 +599,28 @@ impl Renderer {
         // list): a map view has hundreds over the texture, and testing each at each texel took 200 to 300 ms whenever its chunks changed.
         let side = n / SEA_BED_GRID;
         let mut grid: Vec<Vec<usize>> = vec![vec![]; SEA_BED_GRID * SEA_BED_GRID];
-        for (k, (e, t)) in terrains.iter().enumerate() {
-            let m = &e.world.m;
-            let (x1, z1) = (t.origin_x + (t.nx - 1) as f32 * t.step, t.origin_z + (t.nz - 1) as f32 * t.step);
-            let (mut a, mut b) = ([f32::MAX; 2], [f32::MIN; 2]);
-            for (x, z) in [(t.origin_x, t.origin_z), (x1, t.origin_z), (t.origin_x, z1), (x1, z1)] {
-                let (wx, wz) = (m[0][0] * x + m[0][2] * z + m[0][3], m[2][0] * x + m[2][2] * z + m[2][3]);
-                (a[0], a[1], b[0], b[1]) = (a[0].min(wx), a[1].min(wz), b[0].max(wx), b[1].max(wz));
-            }
+        // The texels (first and last, x then z) that the samples `i`, `j` (first and last) of a terrain may reach.
+        let texels_of = |g: &SeaBedGround, i: [usize; 2], j: [usize; 2]| {
+            let (a, b) = g.bounds(i, j);
 
             // Texel columns and rows whose centres the bounds may hold (a texel's margin either side for rounding), as squares.
             let cell = |v: f32, origin: f32| (((v - origin) * u + SEA_BED_HALF) / texel).floor();
             let span = |a: f32, b: f32, origin: f32| {
                 let (c0, c1) = (cell(a, origin) - 1.0, cell(b, origin) + 1.0);
-                (c1 >= 0.0 && c0 < n as f32).then(|| ((c0.max(0.0) as usize) / side, (c1.min(n as f32 - 1.0) as usize) / side))
+                (c1 >= 0.0 && c0 < n as f32).then(|| (c0.max(0.0) as usize, c1.min(n as f32 - 1.0) as usize))
             };
 
-            let (Some((i0, i1)), Some((j0, j1))) = (span(a[0], b[0], o.x), span(a[1], b[1], o.z)) else { continue };
-            for j in j0..=j1 {
-                for i in i0..=i1 {
+            Some((span(a[0], b[0], o.x)?, span(a[1], b[1], o.z)?))
+        };
+
+        let all_of = |g: &SeaBedGround| {
+            let [nx, nz] = g.samples();
+            texels_of(g, [0, nx - 1], [0, nz - 1])
+        };
+        for (k, g) in ground.iter().enumerate() {
+            let Some(((i0, i1), (j0, j1))) = all_of(g) else { continue };
+            for j in j0 / side..=j1 / side {
+                for i in i0 / side..=i1 / side {
                     grid[j * SEA_BED_GRID + i].push(k);
                 }
             }
@@ -550,25 +640,101 @@ impl Renderer {
             })
             .collect();
 
-        let mut data = vec![0.0f32; n * n];
+        // What differs from the last time: the texels over the heights a brush stroke's step changed (the whole again was 4 ms), and over
+        // the terrains that came, went or were replaced (a streamed map's chunks: 10 ms of a frame as the camera moved).
+        let kept = self.water.ocean.sea_bed.is_some()
+            && self.water.ocean.sea_bed_tex.is_some()
+            && self.water.ocean.sea_bed_texels.len() == n * n
+            && self.water.ocean.sea_bed_key == key;
+        let mut rects: Vec<((usize, usize), (usize, usize))> = vec![((0, n - 1), (0, n - 1))];
+        if kept {
+            rects.clear();
+            let mut old = before.iter().peekable();
+            for g in &ground {
+                while let Some(gone) = old.next_if(|b| b.id < g.id) {
+                    rects.extend(all_of(gone));
+                }
+
+                match old.next_if(|b| b.id == g.id) {
+                    None => rects.extend(all_of(g)),
+                    Some(b) => match g.changed(b) {
+                        Some(None) => {}
+                        // A sample is read a cell to each side of it.
+                        Some(Some([x0, z0, x1, z1])) => {
+                            let [nx, nz] = g.samples();
+                            let (i, j) = ([x0.saturating_sub(1), (x1 + 1).min(nx - 1)], [z0.saturating_sub(1), (z1 + 1).min(nz - 1)]);
+                            rects.extend(texels_of(g, i, j));
+                        }
+                        None => rects.extend(all_of(b).into_iter().chain(all_of(g))),
+                    },
+                }
+            }
+
+            rects.extend(old.filter_map(all_of));
+        }
+
+        let mut data = std::mem::take(&mut self.water.ocean.sea_bed_texels);
+        data.resize(n * n, 0.0);
         data.par_chunks_mut(n).enumerate().for_each(|(j, row)| {
+            // The row's columns to make, each once.
+            let mut spans: Vec<(usize, usize)> = rects.iter().filter(|(_, (j0, j1))| (*j0..=*j1).contains(&j)).map(|r| r.0).collect();
+            if spans.is_empty() {
+                return;
+            }
+
+            spans.sort_unstable();
             let z = -SEA_BED_HALF + (j as f32 + 0.5) * texel;
             let reads: Vec<_> = lfs.iter().map(|l| l.values.read()).collect();
-            for (i, out) in row.iter_mut().enumerate() {
-                let x = -SEA_BED_HALF + (i as f32 + 0.5) * texel;
-                let near = &grid[(j / side) * SEA_BED_GRID + i / side];
-                let h = near
-                    .iter()
-                    .find_map(|&k| {
-                        let (e, t) = terrains[k];
-                        t.ground_in(&e.world, x / u + o.x, z / u + o.z, lf_of[k].map(|l| &reads[l]))
-                    })
-                    .map_or(lo, |h| (h - o.y) * u);
-                *out = ((h - lo) / range).clamp(0.0, 1.0);
+            let mut next = 0;
+            for (i0, i1) in spans {
+                for i in next.max(i0)..=i1 {
+                    let x = -SEA_BED_HALF + (i as f32 + 0.5) * texel;
+                    let near = &grid[(j / side) * SEA_BED_GRID + i / side];
+                    let h = near
+                        .iter()
+                        .find_map(|&k| {
+                            let (e, t) = terrains[k];
+                            t.ground_in(&e.world, x / u + o.x, z / u + o.z, lf_of[k].map(|l| &reads[l]))
+                        })
+                        .map_or(lo, |h| (h - o.y) * u);
+                    row[i] = ((h - lo) / range).clamp(0.0, 1.0);
+                }
+
+                next = next.max(i1 + 1);
             }
         });
 
-        self.water.ocean.sea_bed = immutable_srv(&self.dev, SEA_BED_SIZE, SEA_BED_SIZE, DXGI_FORMAT_R32_FLOAT, &f32_bytes(&data));
+        if let (true, Some(tex)) = (kept, &self.water.ocean.sea_bed_tex) {
+            // Each piece, or the whole at once when they come to more.
+            let texels = |r: &((usize, usize), (usize, usize))| (r.0.1 + 1 - r.0.0) * (r.1.1 + 1 - r.1.0);
+            if rects.iter().map(texels).sum::<usize>() >= n * n {
+                rects = vec![((0, n - 1), (0, n - 1))];
+            }
+
+            for &((i0, i1), (j0, j1)) in &rects {
+                let at = D3D11_BOX { left: i0 as u32, top: j0 as u32, front: 0, right: i1 as u32 + 1, bottom: j1 as u32 + 1, back: 1 };
+                let from = bytemuck::cast_slice(&data[j0 * n + i0..=j1 * n + i1]);
+                let _ = self.ctx.update_subresource(tex, 0, Some(&at), from, SEA_BED_SIZE * 4, 0);
+            }
+        } else {
+            let td = D3D11_TEXTURE2D_DESC {
+                Width: SEA_BED_SIZE,
+                Height: SEA_BED_SIZE,
+                MipLevels: 1,
+                ArraySize: 1,
+                Format: DXGI_FORMAT_R32_FLOAT,
+                SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT,
+                BindFlags: D3D11_BIND_SHADER_RESOURCE as u32,
+                CPUAccessFlags: 0,
+                MiscFlags: 0,
+            };
+            let tex = self.dev.create_texture_2d(&td, Some(&[InitData::new(bytemuck::cast_slice(&data), SEA_BED_SIZE * 4)])).ok();
+            self.water.ocean.sea_bed = tex.as_ref().and_then(|t| self.dev.create_shader_resource_view(t, None).ok());
+            self.water.ocean.sea_bed_tex = tex;
+        }
+
+        self.water.ocean.sea_bed_texels = data;
         self.water.ocean.sea_bed_key = key;
         self.water.ocean.sea_bed_ground = ground;
     }
@@ -755,10 +921,14 @@ impl Renderer {
         {
             wce_prof!("render.ocean_surfaces");
             s.uploaded = Some((sea_at, swell_at));
-            s.sea.angle_texels_into(sea_at, &mut s.texels);
-            write_rows(&self.ctx, &s.sea_tex.0, &s.texels, s.sea.n * 2);
-            s.swell.angle_texels_into(swell_at, &mut s.texels);
-            write_rows(&self.ctx, &s.swell_tex.0, &s.texels, s.swell.n * 2);
+            if s.made != s.uploaded {
+                s.made = s.uploaded;
+                s.sea.angle_texels_into(sea_at, &mut s.texels[0]);
+                s.swell.angle_texels_into(swell_at, &mut s.texels[1]);
+            }
+
+            write_rows(&self.ctx, &s.sea_tex.0, &s.texels[0], s.sea.n * 2);
+            write_rows(&self.ctx, &s.swell_tex.0, &s.texels[1], s.swell.n * 2);
         }
 
         // The chunks in view, their levels by distance, and their vertices displaced by the surfaces' heights.
@@ -803,7 +973,7 @@ impl Renderer {
 
         // The surfaces only (the textures beside them are not shared across threads). The campaign water reads the rest positions
         // alone: its chunks are not displaced (sampling the surfaces for nothing was a millisecond a frame).
-        let sea = self.water.ocean.sea.as_ref().map(|s| (&s.sea, &s.swell)).zip(at).filter(|_| campaign.is_none());
+        let sea = self.water.ocean.sea.as_ref().map(|s| (&*s.sea, &*s.swell)).zip(at).filter(|_| campaign.is_none());
 
         // Flat chunks laid out as last frame are in the buffer already (a still camera over a campaign map).
         let same = sea.is_none() && self.water.ocean.flat_jobs.as_ref() == Some(&jobs) && self.water.ocean.vb.is_some();
@@ -820,9 +990,7 @@ impl Renderer {
             && let Ok(mut map) = self.ctx.map(vb, 0, D3D11_MAP_WRITE_DISCARD, 0)
         {
             wce_prof!("render.ocean_chunks");
-            let height = |x: f32, z: f32| {
-                sea.map_or(0.0, |((sea, swell), (sea_at, swell_at))| sea.height_at(sea_at, x, z) + swell.height_at(swell_at, x, z))
-            };
+            let surfaces = sea.map_or(vec![], |((sea, swell), (sea_at, swell_at))| vec![(sea, sea_at), (swell, swell_at)]);
 
             // Straight into the mapped buffer (a vector of a few megabytes made, zeroed and copied each frame was 0.4 ms), on the threads.
             let fill = |verts: &mut [f32]| {
@@ -834,7 +1002,7 @@ impl Renderer {
                     rest = tail;
                 }
 
-                parts.into_par_iter().for_each(|(job, out)| chunk_vertices(job, out, &height));
+                parts.into_par_iter().for_each(|(job, out)| chunk_vertices(job, out, &surfaces));
             };
 
             match map.get_mut(..floats * 4).and_then(|b| bytemuck::try_cast_slice_mut::<u8, f32>(b).ok()) {

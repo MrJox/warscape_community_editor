@@ -11,6 +11,7 @@ pub mod id_hash;
 pub mod jobs;
 pub mod log;
 pub mod math;
+pub mod mod_packs;
 pub mod operation;
 pub mod profile;
 pub mod publication;
