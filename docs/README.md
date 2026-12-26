@@ -49,8 +49,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/safe.rs`, `build.rs`
 - `wce_d3d11_bindgen` — regenerates `wce_d3d11/src/bindings.rs` (`cargo run -p wce_d3d11_bindgen`; the API list is in `src/main.rs`);
   a crate of its own so it builds while the bindings don't
-- `wce_updater` — self-updater (GitHub releases), rpfm schema download, art-resources git repo sync, changelog; `src/lib.rs`,
-  `src/schemas.rs`, `src/art.rs`
+- `wce_updater` — self-updater (GitHub releases), rpfm schema download, art-resources git repo sync, changelog, the Blender add-on's
+  install; `src/lib.rs`, `src/schemas.rs`, `src/art.rs`, `src/blender.rs`
 
 ### Game file formats and game-neutral models
 

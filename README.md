@@ -59,6 +59,7 @@ files, add variations, and edit the music playlists and the units' voice lines.
 - Undo and redo for every edit, and autosave with recovery after a crash.
 - Works with the mods you have installed.
 - Updates itself (Help > Update Manager).
+- Installs the Total War add-on for Blender, to make models of your own (Settings > Folders).
 - Teams can share their models, prefabs and vegetation through a git repository (needs git installed).
 
 ## Installing

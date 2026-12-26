@@ -116,7 +116,7 @@ pub fn restart_command(exe: &Path) -> std::process::Command {
 }
 
 /// Opens a web page in the system's browser.
-fn open_url(url: &str) {
+pub(crate) fn open_url(url: &str) {
     let opener = if cfg!(windows) {
         "explorer"
     } else if cfg!(target_os = "macos") {
@@ -224,6 +224,7 @@ impl Editor {
             return;
         }
 
+        self.blender_at_start();
         if self.settings_ref().updates.check_on_start {
             self.check_for_updates(false);
             self.art_at_start();

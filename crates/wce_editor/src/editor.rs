@@ -235,6 +235,7 @@ pub struct Editor {
     pub(crate) settings_window: crate::settings_window::SettingsWindow,
     pub(crate) updates: crate::updates::Updates,
     pub(crate) changelog: crate::changelog::Changelog,
+    pub(crate) blender: crate::blender_addon::BlenderAddon,
     pub(crate) art: crate::art_repo::ArtRepo,
 
     /// Quit was asked while something was being written (`writes_in_progress`): it goes on once that is done.
@@ -351,6 +352,7 @@ impl Editor {
             settings_window: Default::default(),
             updates: Default::default(),
             changelog: Default::default(),
+            blender: Default::default(),
             art: Default::default(),
             quit_waiting: false,
             remember_tool: false,
@@ -1804,6 +1806,7 @@ impl Editor {
         let mut w = vec![];
         w.extend(self.updates.writing().map(str::to_owned));
         w.extend(self.art.writing().map(str::to_owned));
+        w.extend(self.blender.writing().map(str::to_owned));
         w.extend(self.fix_writing());
         w.extend(self.tools.iter().flatten().filter_map(|t| t.writing()));
         w
@@ -2197,6 +2200,8 @@ impl Editor {
         if !self.updates.is_open() {
             self.draw_changelog();
         }
+
+        self.draw_blender_addon();
 
         self.draw_art_publish();
         if self.quit_waiting && self.writes_in_progress().is_empty() {

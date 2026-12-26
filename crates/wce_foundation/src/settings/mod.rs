@@ -360,6 +360,18 @@ impl Default for UpdateSettings {
     }
 }
 
+/// Blender, for the Total War add-on (Settings > Folders).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BlenderSettings {
+    /// A Blender the user picked, besides those found.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub program: Option<PathBuf>,
+
+    /// The notice that the add-on can be installed was shown: once is enough.
+    pub notice_seen: bool,
+}
+
 /// Autosave (docs/plans/autosave.md): copies of the modified documents in `<projects>/autosave/`, never over their files.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -427,6 +439,7 @@ pub struct Settings {
     pub cameras: BTreeMap<String, CameraSettings>,
     pub updates: UpdateSettings,
     pub autosave: AutosaveSettings,
+    pub blender: BlenderSettings,
 
     /// The keyboard shortcuts the user changed: an action's id and its two keys (`Ctrl+Shift+Z`, empty: none); the others have their
     /// defaults (`wce_editor::shortcuts`).
@@ -528,6 +541,7 @@ impl Default for Settings {
             cameras: BTreeMap::new(),
             updates: UpdateSettings::default(),
             autosave: AutosaveSettings::default(),
+            blender: BlenderSettings::default(),
             shortcuts: BTreeMap::new(),
             games: BTreeMap::new(),
             tools: BTreeMap::new(),

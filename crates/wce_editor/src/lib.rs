@@ -3,6 +3,7 @@
 
 pub mod art_repo;
 pub mod autosave;
+pub mod blender_addon;
 pub mod camera_world;
 pub mod changelog;
 pub mod chips;
