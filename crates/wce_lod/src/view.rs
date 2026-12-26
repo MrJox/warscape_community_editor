@@ -123,6 +123,11 @@ impl Reference {
         self.compare_from(m, [0, 1, 4, 5].into_iter())
     }
 
+    /// As [`Reference::compare`], but for the views from below: what stands on the ground is never seen so.
+    pub fn compare_from_above(&self, m: &Mesh) -> Difference {
+        self.compare_from(m, (0..self.eyes.len()).filter(|k| self.eyes[*k].forward[1] < 0.2))
+    }
+
     fn compare_from(&self, m: &Mesh, eyes: impl Iterator<Item = usize>) -> Difference {
         let (mut shown, mut changed, mut inner, mut open) = (0usize, 0usize, 0usize, 0usize);
         for k in eyes {

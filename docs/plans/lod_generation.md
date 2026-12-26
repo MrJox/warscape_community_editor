@@ -1,8 +1,9 @@
 # LOD generation for rigid models
 
-**Status** (2026-12-26, branch `feature/lod-generation`): the first version is built and checked in the editor (steps 1 to 4 but for
-the check in the game). What it does now: [tools/lods.md](../tools/lods.md). Next: a person's look in the game, then steps 5 to 8.
-Harness: `lod_check` (example of `wce_lod`). Attila (RMV2 version 6) first.
+**Status** (2026-12-26, branch `feature/lod-generation`): steps 1 to 3 and 5 are done and checked in the editor; step 4 lacks a
+person's look in the game. What it does now: [tools/lods.md](../tools/lods.md). Next: that look, a look at units, then steps 6 to 8.
+Harness:
+`lod_check` (example of `wce_lod`). Attila (RMV2 version 6) first.
 
 Goal: make the lower LODs of any `.rigid_model_v2` in the editor, at least as good as the ones Creative Assembly shipped, keeping
 textures, shading, bone weights and **the original silhouette**, with no side of a surface lost, with few settings.
@@ -97,7 +98,7 @@ picture. *Holes*: pixels inside it where nothing, or only something far behind, 
 - Making parts that shape the outline dearer to drop helps little alone (outline 2.5 to 2.1 % at LOD 1, 8.7 to 8.2 % at LOD 2). Never
   dropping parts is worse from LOD 2 on: the triangles then lack elsewhere.
 - The limits cost too much for layered fur and hair (a mantle: 915 triangles instead of 142) and for building LOD 4 (six times and
-  more). So they need a triangle ceiling, and those cases the shell method (step 5).
+  more). So they need a triangle ceiling, and those cases a method of their own ("Far LODs").
 - Not tried: moving kept vertices to hold the outline, as CA's LODs seem to do. It would cost the exact normals, UVs and weights.
 
 ## Generators compared
@@ -121,7 +122,7 @@ in %. Only LODs where every tool gave a result are averaged (196, 180 and 138).
   and 17 % of LOD 3; the prototype in 1 % or less. MeshLab overshoots in 21 % and 50 %, so its row is flattered.
 - With the silhouette limits (triangles at most tripled) both come to about 1.8 at LOD 2 and 4.0 at LOD 3.
 - CA wins at LOD 3 on helmets and on some buildings: by hand, unseen inner faces go first and overlapping parts become one. No
-  simplifier tried does that. It is what the shell method (step 5) is for.
+  simplifier tried does that. Going by pictures (step 5, "Far LODs") does the first.
 - CA's score is held down on purpose-made changes too (hidden insides removed, other textures), so "beats CA" means nearer to LOD 0.
 - Settings used: meshoptimizer with normals 0.5 and UVs 1.0, moved vertices, parts dropped only when needed, permissive when the target
   is missed; MeshLab with boundary and normal preservation; Blender's collapse at defaults. Blender and MeshLab keep no normals or bone
@@ -151,7 +152,7 @@ on exported models; the editor would not contain it.
 5. Stop at the triangle target, then check deviation, outline and holes (back faces culled) and add triangles until they are within the
    limits or the ceiling is reached. The result says which limit decided, and warns when one is not met.
 6. Each LOD from LOD 0, never from the previous file LOD. LOD 0 is never touched.
-7. Far LODs of buildings, ships and siege gear: later a "shell" (outer hull only, inside faces dropped).
+7. Far LODs of rigid things go by their pictures ("Far LODs").
 
 ## Faces the game's LODs leave out
 
@@ -168,6 +169,49 @@ Area CA's LOD 3 leaves out, by the openness of the smooth patch it belongs to:
   CA drops them in 14 to 39 % of cases on clothes, hence a choice of its own, off by default.
 - Buildings, ships and siege gear show no such break: an early rule took outer walls of a ruined fort. Only what no view sees goes
   there.
+
+## Far LODs
+
+Why the first version missed its limits there: a quarter to a third of a building's triangles show from nowhere, many models are a
+hundred loose parts with a budget of 200 triangles, and quadrics know neither. A shell (hull) of new vertices was not tried: it would
+need textures of its own. Instead the last steps are chosen by what they change in small pictures. 93 vanilla models, share within the
+limits, and triangles against the target (mean):
+
+| | LOD 3 before | LOD 3 by pictures | LOD 4 before | LOD 4 by pictures |
+|---|---|---|---|---|
+| Buildings (57) | 65 %, 1.9 | 98 %, 1.4 | 42 %, 2.4 | 82 %, 1.7 |
+| Siege vehicles (16) | 56 %, 2.3 | 100 %, 1.4 | | |
+| Ship parts (20) | 100 %, 1.0 | 100 %, 1.0 | 100 %, 1.3 | 95 %, 1.1 |
+
+- With the 96 triangles always allowed, LOD 4 is within its limits for 95 % of 106 other buildings, with twice CA's triangles; CA's own
+  are within them for 38 % of the 16 measured.
+- Outline and depth alone put the wrong bit of an atlas on far walls and shaded gables wrongly: shading and texture place had to count.
+- Pictures of 96 pixels instead of 64 gained nothing in outline and holes (they do in the look: below).
+- LOD 2 by pictures was worse for weapons (60 instead of 100 % within): 64 pixels are too few from 200 m. At LOD 3 weapons went from 55
+  to 85 % and accessories from 54 to 88 %.
+- A tower lost its base to the rubble on its top, also in the first version: seams could only be crossed when nothing else was left,
+  and rubble is all seams. They may now be crossed from a cost of 1e-5 on; no kind got worse.
+
+### Second round, after a look at three of TDD's buildings
+
+`gondor_tower_medium_1`, `gondorean_reskin_new_3` and `dome_of_stars`, judged by a person in the editor: LOD 4 and sometimes
+LOD 3 looked odd although their outline and holes were within the limits.
+
+| Seen | Cause | Now |
+|---|---|---|
+| A tower's roofs float at LOD 4: the columns went | The picture was framed by the model's ball: a tower was 13 pixels wide, a column less than one | The model fills the picture, 96 pixels |
+| A wall with pilasters crumples at LOD 4 | Nothing asked for more triangles when only the shading was wrong | A limit on the look: 1 / 2 / 3 % at LOD 2 / 3 / 4 |
+| Bright patches of sills on walls | A normal turned by 90 degrees counted half | It counts whole |
+| A dome has bites at LOD 2, and LOD 3 looked better | LOD 2 went by quadrics | Buildings, props and ship parts go by pictures from LOD 2 |
+
+- It costs triangles: LOD 4 has about six times CA's (median of 71 vanilla buildings, most of them small: 50 to 550 triangles), LOD 3
+  2.5 times, LOD 2 1.5 times. Milder limits (1.5 / 3 / 5 %) and 256 free triangles saved little and the wall crumpled again.
+- Within all limits, the look included: 70 / 68 / 42 % at LOD 2 / 3 / 4; the rest stops at three times the target. Outline changes and
+  holes are 1.3 % on average at LOD 4.
+- The look limit is not for what is carried or turns: a shield's LOD 3 would have needed four times CA's triangles.
+- Siege gear counts as moving (wheels, ramps): seen from all round.
+- Time: 1 to 5 s a building, 9 s for a large siege tower. Three things made ruins slow (37 s): scoring by drawing everything again,
+  pricing large parts whole, and pricing anew around hidden faces.
 
 ## Traps
 
@@ -187,8 +231,8 @@ Area CA's LOD 3 leaves out, by the openness of the smooth patch it belongs to:
 | 1 | Compare generators and choose | done 2026-12-26 |
 | 2 | Core crate `wce_lod`: simplifier, types, limits, inner faces, tests | done 2026-12-26; `lod_check` 0 failures |
 | 3 | The LODs window in the Unit and Tile tools, preview, commands, revert | done 2026-12-26 |
-| 4 | Check in the editor, then in game by a person | editor done 2026-12-26 (a tunic, a fort wall); game: open |
-| 5 | Shell LODs for buildings and siege gear | open: LOD 4 meets its limit for about half the buildings, with 2 to 3 times CA's triangles |
+| 4 | Check in the editor, then in game by a person | editor done 2026-12-26, buildings by a person too (their LOD 3 and 4 were improved after it); units by a person and game: open |
+| 5 | Far LODs of buildings and siege gear | done 2026-12-26, by pictures instead of a shell; second round the same day |
 | 6 | Batch over a folder or pack, with a list of models without real LODs | open |
 | 7 | Trees: thin out and enlarge leaf cards; billboards kept, not made | open |
 | 8 | Other games: Warhammer's versions 7 and 8 have more vertex and material kinds | open |
@@ -198,6 +242,6 @@ Area CA's LOD 3 leaves out, by the openness of the smooth patch it belongs to:
 | Question | Answer (2026-12-26) |
 |---|---|
 | Method | The prototype with limits; no new library |
-| Inner faces | As CA: units from LOD 2, all else from LOD 3; changeable |
+| Inner faces | As CA: units from LOD 2, all else from LOD 3; changeable. Since the second round LOD 2 of buildings also leaves out what no view shows |
 | Where first | Unit parts, and buildings and props in the Tile tool |
 | Existing LODs | Only missing or fake ones by default; the artist ticks which to make and sees which exist |

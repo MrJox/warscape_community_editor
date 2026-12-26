@@ -188,6 +188,11 @@ impl Editor {
         self.choose_lods_model(0);
     }
 
+    /// The model the LODs window is on, while it is open: a tool shows it.
+    pub fn lods_model(&self) -> Option<&str> {
+        self.lods.path().filter(|_| self.lods.open).map(String::as_str)
+    }
+
     fn choose_lods_model(&mut self, i: usize) {
         self.lods.current = i;
         self.lods.shown = None;
@@ -530,7 +535,8 @@ impl LodsWindow {
                 if gui::is_item_hovered() {
                     let d = m.difference;
                     let what = if m.within { "Made" } else { "Made, but past the silhouette's limit: look at it" };
-                    gui::set_tooltip(&format!("{what}. Outline changed {:.1}%, holes {:.1}%.", d.outline, d.holes));
+                    let look = if m.look > 0.0 { format!(", looks {:.1}% off from its distance", m.look) } else { String::new() };
+                    gui::set_tooltip(&format!("{what}. Outline changed {:.1}%, holes {:.1}%{look}.", d.outline, d.holes));
                 }
             }
         }
@@ -542,9 +548,15 @@ impl LodsWindow {
         let r = styled::row("Detail", "More or fewer triangles in every LOD made.");
         gui::set_next_item_width(r.width);
         gui::slider_float("##lods_detail", &mut self.detail, *DETAIL.start(), *DETAIL.end(), "%.2fx");
-        let r = styled::row("Silhouette", "How closely the outline is kept: a LOD that changes it too much gets more triangles.");
-        let tips =
-            ["Half the usual change allowed.", "2, 4, 8, 12% change allowed at LOD 1, 2, 3, 4.", "The triangle count alone decides."];
+        let r = styled::row(
+            "Silhouette",
+            "How closely the outline and the look are kept: a LOD that changes them too much gets more triangles.",
+        );
+        let tips = [
+            "Half the usual change allowed.",
+            "2, 4, 8, 12% change of the outline allowed at LOD 1, 2, 3, 4; the look of far ones may be 1 to 3% off.",
+            "The triangle count alone decides.",
+        ];
         if let Some(i) =
             styled::segmented_tips("lods_outline", &["Strict", "Normal", "Off"], &tips, Some(self.silhouette as usize), r.width)
         {

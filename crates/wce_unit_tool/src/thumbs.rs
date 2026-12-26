@@ -45,6 +45,15 @@ pub(super) enum Thing {
     Alternative(NodePath),
 }
 
+/// What was done to a cell of a grid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Picked {
+    Click(usize),
+
+    /// "Generate LODs..." of its right-click menu.
+    Lods(usize),
+}
+
 /// The kind of files a browse button lists.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Browse {
@@ -400,8 +409,8 @@ impl UnitTool {
         (clicked, hovered)
     }
 
-    /// A grid of cells, drawn through a clipper by lines: the index clicked.
-    pub(super) fn grid(&mut self, e: &mut Editor, items: &[(Thing, String, bool)], uid: &str) -> Option<usize> {
+    /// A grid of cells, drawn through a clipper by lines: the one clicked, or whose menu was used (models and what is made of them have one).
+    pub(super) fn grid(&mut self, e: &mut Editor, items: &[(Thing, String, bool)], uid: &str) -> Option<Picked> {
         let spacing = gui::item_spacing().x;
         let across = (((gui::content_region_avail().x + spacing) / (CELL + spacing)) as usize).max(1);
         let lines = items.len().div_ceil(across);
@@ -414,7 +423,11 @@ impl UnitTool {
 
                 let (thing, label, selected) = &items[i];
                 if self.cell(e, thing, label, *selected, &format!("{uid}{i}")).0 {
-                    picked = Some(i);
+                    picked = Some(Picked::Click(i));
+                }
+
+                if !matches!(thing, Thing::Texture(_)) && super::lods::item_menu(&format!("{uid}{i}")) {
+                    picked = Some(Picked::Lods(i));
                 }
             }
         });
@@ -482,8 +495,14 @@ impl UnitTool {
                 if self.pics.browse_grid {
                     let cells: Vec<(Thing, String, bool)> =
                         shown.iter().map(|p| (kind.thing(p), file_name(p).to_owned(), p.eq_ignore_ascii_case(current))).collect();
-                    if let Some(i) = self.grid(e, &cells, id) {
-                        picked = Some(shown[i].clone());
+                    match self.grid(e, &cells, id) {
+                        Some(Picked::Click(i)) => picked = Some(shown[i].clone()),
+                        Some(Picked::Lods(i)) => {
+                            let models = Self::models_of(e, &cells[i].0);
+                            e.open_lods(&models);
+                        }
+
+                        None => {}
                     }
                 } else {
                     gui::clipped(shown.len(), |k| {

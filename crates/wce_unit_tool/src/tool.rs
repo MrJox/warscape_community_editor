@@ -36,6 +36,8 @@ use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, S
 use wce_vfs::files::Files;
 use wce_vfs::normalize;
 
+#[path = "lods.rs"]
+mod lods;
 #[path = "ship.rs"]
 mod ship;
 #[path = "structure.rs"]
@@ -143,8 +145,9 @@ enum Action {
     Open(String),
     OpenUnit(String, String),
 
-    /// The LODs window on a model.
-    Lods(String),
+    /// The LODs window on a node's models, or on these.
+    LodsOf(NodePath),
+    Lods(Vec<String>),
 }
 
 pub struct UnitTool {
@@ -256,6 +259,9 @@ pub struct UnitTool {
     /// The open definition as a ship, when it is one.
     ship: ship::ShipState,
 
+    /// The viewport's right-click menu.
+    part_menu: lods::PartMenu,
+
     /// What each slot name takes, read from the game's definitions on a thread.
     kinds: Option<Arc<SlotKinds>>,
     kinds_rx: Option<Receiver<SlotKinds>>,
@@ -328,6 +334,7 @@ impl Default for UnitTool {
             dragging_file: None,
             pics: thumbs::ThumbState::new(),
             ship: ship::ShipState::default(),
+            part_menu: lods::PartMenu::default(),
             kinds: None,
             kinds_rx: None,
             file_filter: String::new(),
@@ -1131,7 +1138,12 @@ impl UnitTool {
                     }
                 }
 
-                Action::Lods(path) => e.open_lods(&[path]),
+                Action::LodsOf(path) => {
+                    let models = Self::models_of_node(e, &path);
+                    e.open_lods(&models);
+                }
+
+                Action::Lods(models) => e.open_lods(&models),
                 Action::Open(path) => {
                     if let Err(error) = e.open_path_from(self, &path, true, true) {
                         e.status(&error, true);
@@ -1220,8 +1232,16 @@ impl UnitTool {
                         (thumbs::Thing::Definition(p.clone()), name.to_owned(), open.as_deref() == Some(p.as_str()))
                     })
                     .collect();
-                if let Some(k) = self.grid(e, &cells, "files") {
-                    actions.push(Action::Open(shown[k].clone()));
+                match self.grid(e, &cells, "files") {
+                    Some(thumbs::Picked::Click(k)) => actions.push(Action::Open(shown[k].clone())),
+
+                    // Opened too, or there would be nothing to look at.
+                    Some(thumbs::Picked::Lods(k)) => {
+                        actions.push(Action::Open(shown[k].clone()));
+                        actions.push(Action::Lods(Self::models_of(e, &cells[k].0)));
+                    }
+
+                    None => {}
                 }
             }
 
@@ -1238,6 +1258,11 @@ impl UnitTool {
                 let text = if ours { format!("{label}  (project)") } else { label.to_owned() };
                 if gui::selectable(&text, open.as_deref() == Some(p.as_str()), 0) {
                     actions.push(Action::Open(p.clone()));
+                }
+
+                if lods::item_menu(&format!("file{k}")) {
+                    actions.push(Action::Open(p.clone()));
+                    actions.push(Action::Lods(Self::models_of_definition(e, p)));
                 }
 
                 if gui::begin_drag_drop_source() {
@@ -1291,8 +1316,17 @@ impl UnitTool {
                         (thumbs::Thing::Definition(variant_path(&u.variant)), label, u.unit == self.unit && u.faction == self.faction)
                     })
                     .collect();
-                if let Some(k) = self.grid(e, &cells, "units") {
-                    actions.push(Action::OpenUnit(rows[k].unit.clone(), rows[k].faction.clone()));
+                match self.grid(e, &cells, "units") {
+                    Some(thumbs::Picked::Click(k)) => {
+                        actions.push(Action::OpenUnit(rows[k].unit.clone(), rows[k].faction.clone()));
+                    }
+
+                    Some(thumbs::Picked::Lods(k)) => {
+                        actions.push(Action::OpenUnit(rows[k].unit.clone(), rows[k].faction.clone()));
+                        actions.push(Action::Lods(Self::models_of(e, &cells[k].0)));
+                    }
+
+                    None => {}
                 }
             }
 
@@ -1314,6 +1348,11 @@ impl UnitTool {
                 let current = u.unit == self.unit && u.faction == self.faction;
                 if gui::selectable(&format!("{}##row{k}", u.unit), current, gui::SELECTABLE_SPAN_ALL_COLUMNS) {
                     actions.push(Action::OpenUnit(u.unit.clone(), u.faction.clone()));
+                }
+
+                if lods::item_menu(&format!("unit{k}")) {
+                    actions.push(Action::OpenUnit(u.unit.clone(), u.faction.clone()));
+                    actions.push(Action::Lods(Self::models_of_definition(e, &variant_path(&u.variant))));
                 }
 
                 gui::table_next_column();
@@ -1902,6 +1941,11 @@ impl UnitTool {
             gui::set_tooltip(&value);
         }
 
+        if kind != thumbs::Browse::Texture && !value.trim().is_empty() && lods::item_menu(&format!("{name}{elem}")) {
+            let models = Self::models_of(e, &thing);
+            e.open_lods(&models);
+        }
+
         gui::same_line();
         gui::begin_group();
         gui::text_colored(theme::dim(), name);
@@ -1956,6 +2000,12 @@ impl UnitTool {
         };
         gui::separator_text(if path.is_empty() { "The file's root" } else { "Mesh" });
         self.path_field(e, elem, "model", "The part's model (RMV2).", &listings.0, thumbs::Browse::Model, slot);
+        if let Some(model) = mesh.model.as_deref().filter(|m| !m.trim().is_empty())
+            && lods::button()
+        {
+            e.open_lods(&[model.to_owned()]);
+        }
+
         self.path_field(
             e,
             elem,
@@ -2084,7 +2134,7 @@ impl UnitTool {
                     .enumerate()
                     .map(|(k, t)| (thumbs::Thing::Texture(t.clone()), file_name(t).to_owned(), pinned == Some(k)))
                     .collect();
-                if let Some(k) = self.grid(e, &cells, "decal") {
+                if let Some(thumbs::Picked::Click(k)) = self.grid(e, &cells, "decal") {
                     if pinned == Some(k) {
                         self.pins.decals.remove(path);
                     } else {
@@ -2237,12 +2287,22 @@ impl UnitTool {
                 (thumbs::Thing::Alternative(at), alternative_label(a), pin == Some(SlotPin::Alternative(k)))
             })
             .collect();
-        if let Some(k) = self.grid(e, &cells, "alternative") {
-            if pin == Some(SlotPin::Alternative(k)) {
+        match self.grid(e, &cells, "alternative") {
+            Some(thumbs::Picked::Click(k)) if pin == Some(SlotPin::Alternative(k)) => {
                 self.pins.slots.remove(path);
-            } else {
+            }
+
+            Some(thumbs::Picked::Click(k)) => {
                 self.pins.slots.insert(path.clone(), SlotPin::Alternative(k));
             }
+
+            Some(thumbs::Picked::Lods(k)) => {
+                self.pins.slots.insert(path.clone(), SlotPin::Alternative(k));
+                let models = Self::models_of(e, &cells[k].0);
+                e.open_lods(&models);
+            }
+
+            None => {}
         }
     }
 
@@ -2356,8 +2416,12 @@ impl Tool for UnitTool {
         true
     }
 
-    /// A click picks the part under the cursor (its node selected in the tree and outlined), or nothing.
+    /// A click picks the part under the cursor (its node selected in the tree and outlined), or nothing; a right click opens its menu.
     fn viewport_input(&mut self, e: &mut Editor, event: &wce_editor::tool::ViewportEvent) -> bool {
+        if event.kind == wce_editor::tool::ViewportEventKind::ContextMenu && document(e).is_some() {
+            return self.part_clicked(e, event);
+        }
+
         if event.kind != wce_editor::tool::ViewportEventKind::Click || event.button != 0 || document(e).is_none() {
             return false;
         }
@@ -2468,6 +2532,8 @@ impl Tool for UnitTool {
             self.pose(e);
         }
 
+        self.wear_lods_model(e);
+
         self.update_thumbs(e);
     }
 
@@ -2516,6 +2582,7 @@ impl Tool for UnitTool {
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
         if document(e).is_some() {
             self.draw_weather_chips(e, origin, size);
+            self.draw_part_menu(e);
         }
     }
 
@@ -2801,10 +2868,10 @@ fn register(c: &mut CommandRegistry<Editor>) {
 
     c.add(
         "unit_click_part",
-        "unit_click_part <path>",
+        "unit_click_part <path> [right]",
         "click with the scripted mouse where the first soldier shows a node's parts (the middle of their triangles that face the camera)",
         |e, a| {
-            let Some(path) = a.first().and_then(|p| parse_path(p)) else { return fail("usage: unit_click_part <path>") };
+            let Some(path) = a.first().and_then(|p| parse_path(p)) else { return fail("usage: unit_click_part <path> [right]") };
             let at = e.with_tool::<UnitTool, _>(|t, e| {
                 let posed = std::mem::take(&mut t.posed);
                 let mut sum = (Float3::new(0.0, 0.0, 0.0), 0.0f32);
@@ -2825,10 +2892,18 @@ fn register(c: &mut CommandRegistry<Editor>) {
             });
             let Some(Some(p)) = at else { return fail("the first soldier shows no part of that node") };
             let Some((x, y)) = e.viewport.project(p) else { return fail("not in view") };
-            let r = CommandRegistry::run_args(e, "mouse", &["click".to_owned(), format!("{x:.1}"), format!("{y:.1}")]);
+            let button = a.get(1).cloned().unwrap_or_else(|| "left".to_owned());
+            let r = CommandRegistry::run_args(e, "mouse", &["click".to_owned(), format!("{x:.1}"), format!("{y:.1}"), button]);
             if r.ok { CommandResult { message: format!("clicked {x:.0} {y:.0}"), ..r } } else { r }
         },
     );
+
+    c.add("unit_lods", "unit_lods <path>", "Generate LODs... of a node's right-click menu", |e, a| {
+        let Some(path) = a.first().and_then(|p| parse_path(p)) else { return fail("usage: unit_lods <path>") };
+        let models = UnitTool::models_of_node(e, &path);
+        e.open_lods(&models);
+        if models.is_empty() { fail("no model there") } else { ok(models.join("\n")) }
+    });
 
     c.add("unit_grid", "unit_grid <files|units> <on|off>", "the Unit files or Units panel as pictures or a list", |e, a| {
         let on = a.get(1).is_some_and(|v| v == "on");

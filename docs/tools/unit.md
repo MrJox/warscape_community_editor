@@ -26,7 +26,7 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   probability, tints, decal); at the right edge a warning for its problems (dimmed on a closed node with problems below) and what the
   preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks). A filter (slots,
   models, files), a toolbar (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand /
-  Collapse all below; a mesh's *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
+  Collapse all below; *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
   in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Unit files
   onto a slot (a reference to it). A double-click on a reference opens it. The counts and the problems are at the bottom. The
   **Inspector** edits the selected node: a mesh's model, decals and imposter (with a filtered list of the packs' files), its colour
@@ -59,17 +59,18 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   name field lists the names the game uses (most used first) and says what the engine makes of one; a name that is nearly one of the
   soldiers' (`weapon_01`, `weapon_5`, `Shield`, `shield 1`) is a warning there and in Problems.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
-  of range, attach points nothing has, references that come back to the file. A click selects the node.
-  Below them, the previewed unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers'
-  table, then the mount's), each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable,
-  hand poses the table hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over
-  these, so a weapon held wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every
-  unit's table.
+  of range, attach points nothing has, references that come back to the file. A click selects the node. Below them, the previewed
+  unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers' table, then the mount's),
+  each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable, hand poses the table
+  hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over these, so a weapon held
+  wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every unit's table.
 - **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
   the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), its own colours
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
+- **LODs** (`lods.rs`): *Generate LODs...* in the right-click menu of a part in the viewport, of a picture and of a row, and in a
+  mesh's Inspector ([lods.md](lods.md)).
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
 - Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
-  `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the
-  soldiers), `unit_summary`.
+  `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready`
+  (waits for the soldiers), `unit_summary`.

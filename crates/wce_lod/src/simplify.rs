@@ -2,13 +2,16 @@
 //!
 //! A vertex only ever moves onto another one that exists, so every vertex kept has its exact position, normal, tangent, uvs, bones and
 //! weights. Seams (uv, hard edges, material borders) and open borders collapse along themselves; seams are crossed, at a price, only when
-//! nothing else is left. Loose parts go when losing them costs less than the next collapse.
+//! all else has become dear. Loose parts go when losing them costs less than the next collapse.
+
+mod far;
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 use crate::geom::{Mesh, Vert, dot};
 use crate::view::Reference;
+pub(crate) use far::Far;
 
 type D3 = [f64; 3];
 
@@ -20,6 +23,9 @@ const ATTRIBUTES: f64 = 0.01;
 
 /// How firmly open borders stay where they are; seams a tenth of it.
 const BORDER: f64 = 10.0;
+
+/// From this cost on seams may be crossed: before that they aren't, but a smooth wall is not to pay for rubble that is all hard edges.
+const DEAR: f64 = 1e-5;
 
 /// The price of a loose part: its area squared times this, and the share of the outline it alone covers, squared, times that.
 const PART_AREA: f64 = 0.05;
@@ -105,11 +111,13 @@ fn skin_difference(a: &Vert, b: &Vert) -> f64 {
         .sum()
 }
 
+#[derive(Clone)]
 struct Part {
     price: f64,
     t: Vec<u32>,
 }
 
+#[derive(Clone)]
 pub(crate) struct Simplifier {
     v: Vec<Vert>,
     t: Vec<[u32; 3]>,
@@ -132,6 +140,9 @@ pub(crate) struct Simplifier {
     /// Seams may be crossed.
     loose: bool,
 
+    /// Borders may move and sheets may join: whoever sets it judges the result.
+    free: bool,
+
     /// The connected parts, the cheapest to lose last.
     parts: Vec<Part>,
 }
@@ -153,6 +164,7 @@ impl Simplifier {
             heap: BinaryHeap::new(),
             version: vec![0; p.len()],
             loose: false,
+            free: false,
             parts: vec![],
             v: m.v.clone(),
             t: m.t.clone(),
@@ -255,48 +267,54 @@ impl Simplifier {
         }
     }
 
-    fn find_parts(&mut self, m: &Mesh, reference: &Reference) {
-        const NONE: u32 = u32::MAX;
-        let mut part = vec![NONE; self.t.len()];
-        let mut areas = vec![];
+    /// The connected parts' living triangles, and each triangle's part.
+    fn connected(&self) -> (Vec<Vec<u32>>, Vec<Option<u32>>) {
+        let (mut parts, mut part) = (vec![], vec![None; self.t.len()]);
         for first in 0..self.t.len() {
-            if !self.alive[first] || part[first] != NONE {
+            if !self.alive[first] || part[first].is_some() {
                 continue;
             }
 
-            let id = areas.len() as u32;
-            let (mut stack, mut area) = (vec![first as u32], 0.0);
+            let id = Some(parts.len() as u32);
+            let (mut all, mut next) = (vec![first as u32], 0);
             part[first] = id;
-            while let Some(t) = stack.pop() {
-                let c = self.classes(t as usize);
-                let q = c.map(|x| self.p[x as usize]);
-                let n = cx(d3(q[1], q[0]), d3(q[2], q[0]));
-                area += 0.5 * dd(n, n).sqrt();
-                for x in c {
-                    for &u in &self.around[x as usize] {
-                        if part[u as usize] == NONE {
+            while next < all.len() {
+                for x in self.classes(all[next] as usize) {
+                    for u in self.living(x) {
+                        if part[u as usize].is_none() {
                             part[u as usize] = id;
-                            stack.push(u);
+                            all.push(u);
                         }
                     }
                 }
+
+                next += 1;
             }
 
-            areas.push(area);
+            parts.push(all);
         }
+
+        (parts, part)
+    }
+
+    fn find_parts(&mut self, m: &Mesh, reference: &Reference) {
+        let (parts, part) = self.connected();
+        let area = |t: &u32| {
+            let q = self.classes(*t as usize).map(|x| self.p[x as usize]);
+            let n = cx(d3(q[1], q[0]), d3(q[2], q[0]));
+            0.5 * dd(n, n).sqrt()
+        };
+        let areas: Vec<f64> = parts.iter().map(|t| t.iter().map(area).sum()).collect();
 
         // Triangles without area count for no part, but are rasterised (as nothing): any id does.
-        let ids: Vec<u32> = part.iter().map(|p| if *p == NONE { 0 } else { *p }).collect();
-        let alone = if areas.len() > 1 { reference.alone(m, &ids, areas.len()) } else { vec![0.0; areas.len()] };
-        self.parts = areas
-            .iter()
+        let ids: Vec<u32> = part.iter().map(|p| p.unwrap_or(0)).collect();
+        let alone = if parts.len() > 1 { reference.alone(m, &ids, parts.len()) } else { vec![0.0; parts.len()] };
+        self.parts = parts
+            .into_iter()
+            .zip(areas)
             .zip(alone)
-            .map(|(area, share)| Part { price: area * area * PART_AREA + share * share * PART_OUTLINE, t: vec![] })
+            .map(|((t, area), share)| Part { price: area * area * PART_AREA + share * share * PART_OUTLINE, t })
             .collect();
-        for (t, p) in part.into_iter().enumerate().filter(|(_, p)| *p != NONE) {
-            self.parts[p as usize].t.push(t as u32);
-        }
-
         self.parts.sort_by(|a, b| b.price.total_cmp(&a.price));
     }
 
@@ -363,7 +381,7 @@ impl Simplifier {
         // On an open border: only along it.
         ring.sort_unstable();
         let mut border = ring.chunk_by(|x, y| x == y).filter(|r| r.len() == 1).map(|r| r[0]).peekable();
-        if border.peek().is_some() && !border.any(|c| c == b) {
+        if !self.free && border.peek().is_some() && !border.any(|c| c == b) {
             return None;
         }
 
@@ -396,7 +414,7 @@ impl Simplifier {
 
         // The two share no neighbours but their common triangles' third corners (four triangles on an edge, a sheet's two sides, are fine).
         let (na, nb) = (self.neighbours(a), self.neighbours(b));
-        if na.iter().filter(|x| nb.binary_search(x).is_ok()).count() != third.len() {
+        if !self.free && na.iter().filter(|x| nb.binary_search(x).is_ok()).count() != third.len() {
             return None;
         }
 
@@ -469,9 +487,13 @@ impl Simplifier {
 
     fn drop_part(&mut self) {
         for t in self.parts.pop().map(|p| p.t).unwrap_or_default() {
-            if std::mem::take(&mut self.alive[t as usize]) {
-                self.live -= 1;
-            }
+            self.kill(t);
+        }
+    }
+
+    fn kill(&mut self, t: u32) {
+        if std::mem::take(&mut self.alive[t as usize]) {
+            self.live -= 1;
         }
     }
 
@@ -479,18 +501,23 @@ impl Simplifier {
     /// what one call would have.
     pub fn run(&mut self, target: usize) {
         while self.live > target {
-            let Some(Reverse((_, a, b, va, vb))) = self.heap.pop() else {
-                if !self.loose {
-                    self.loose = true;
-                    for c in 0..self.p.len() as u32 {
-                        self.push_from(c);
-                    }
-                } else if self.parts.len() > 1 {
-                    self.drop_part();
-                } else {
+            let next = self.heap.pop();
+            if !self.loose && next.is_none_or(|x| f64::from_bits(x.0.0) > DEAR) {
+                self.heap.extend(next);
+                self.loose = true;
+                for c in 0..self.p.len() as u32 {
+                    self.push_from(c);
+                }
+
+                continue;
+            }
+
+            let Some(Reverse((_, a, b, va, vb))) = next else {
+                if self.parts.len() < 2 {
                     return;
                 }
 
+                self.drop_part();
                 continue;
             };
 
