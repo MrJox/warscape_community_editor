@@ -1,7 +1,8 @@
 //! The landform stage (docs/plans/tile_generator.md, "Natural tiles rework"): the tile's ground as one landscape, not bumps on a plain.
 //!
 //! 1. A field of domain-warped fractal noise mixed with ridged noise (`ridges`: crests and the valleys between them), shaped by
-//!    `sharpness` (over 1: open low ground, the high ground gathered into hills) with a share (`below`) under the edges' level.
+//!    `sharpness` (over 1: open low ground, the high ground gathered into hills), the edges' level put so that a share of the
+//!    ground inside the band (`below`) lies under it: the middle neither rises from the edges all round nor sinks from them.
 //! 2. Faded to the tile's own ground over a wide edge band whose width a noise bends (`edge_band`, `edge_warp`), so the land edges
 //!    still meet the neighbours but no straight rim shows; and over `water_fade` from the tile's water.
 //! 3. Scaled until the tile spans a height drawn from the profile's `relief` (as the relief stage).
@@ -9,7 +10,7 @@
 //!    under `talus` degrees. Both fade out over the edge band and by the water, as the field does.
 //!
 //! Settings (a range drawn by the seed, or one number): `scale` (the largest landforms, metres), `warp`, `ridges` (0 to 1), `sharpness`,
-//! `below`, `edge_band` (metres; default a fifth of the tile, at least 64), `edge_warp` (0 to 1), `water_fade` (metres, 60),
+//! `below`, `edge_band` (metres; default 0.15 of the tile, at least 64), `edge_warp` (0 to 1), `water_fade` (metres, 60),
 //! `droplets` (a cell; 0: no water erosion), `talus` (degrees; 90: none), `share` (of the drawn relief, 1).
 
 use rayon::prelude::*;
@@ -40,8 +41,8 @@ impl Stage for Landform {
         let warp = rng.range(params.range("warp", (0.3, 0.5))).max(0.0);
         let ridges = rng.range(params.range("ridges", (0.2, 0.4))).clamp(0.0, 1.0);
         let sharpness = rng.range(params.range("sharpness", (1.0, 1.3))).clamp(0.2, 5.0);
-        let below = rng.range(params.range("below", (0.25, 0.35))).clamp(0.0, 1.0);
-        let band = params.number("edge_band", (g.extent.0.min(g.extent.1) * 0.2).max(super::EDGE_BAND_M)).max(1.0);
+        let below = rng.range(params.range("below", (0.4, 0.5))).clamp(0.0, 1.0);
+        let band = params.number("edge_band", (g.extent.0.min(g.extent.1) * 0.15).max(super::EDGE_BAND_M)).max(1.0);
         let edge_warp = params.number("edge_warp", 0.4).clamp(0.0, 1.0);
         let water_fade = params.number("water_fade", 60.0).max(0.0);
         let droplets = rng.range(params.range("droplets", (1.0, 1.0))).max(0.0);
@@ -89,11 +90,18 @@ impl Stage for Landform {
                     let rolling = (fbm_octaves(field_seed, wx, wz, size, OCTAVES, 0.5) * 0.5 + 0.5).clamp(0.0, 1.0);
                     let crests = ridged(field_seed ^ 0x21, wx, wz, size * 1.2, OCTAVES);
                     let t = rolling * (1.0 - ridges) + crests * ridges;
-                    ((t.powf(sharpness) - below) * wt, wt)
+                    (t.powf(sharpness), wt)
                 })
             })
             .collect::<Vec<(f64, f64)>>();
-        let shape = fields.iter().map(|f| f.0).collect::<Vec<_>>();
+        // The edges' level: `below` of the ground inside the band under it.
+        let mut inside = fields.iter().filter(|f| f.1 >= 0.999).map(|f| f.0).collect::<Vec<_>>();
+        if inside.is_empty() {
+            inside = fields.iter().filter(|f| f.1 > 0.0).map(|f| f.0).collect();
+        }
+        inside.sort_by(f64::total_cmp);
+        let level = inside.get(((inside.len().max(1) - 1) as f64 * below).round() as usize).copied().unwrap_or(0.0);
+        let shape = fields.iter().map(|f| (f.0 - level) * f.1).collect::<Vec<_>>();
         let weight = fields.iter().map(|f| f.1).collect::<Vec<_>>();
 
         let span_with = |k: f64| span_on_tile(g, |i| f64::from(cx.heights[i]) + k * shape[i]);
@@ -109,23 +117,31 @@ impl Stage for Landform {
         }
         let k = (0.5 * (lo + hi)).max(cx.profile.relief.0 * share / own);
 
-        // Eroded in cells (a cell's height over its width), the tile's own ground with it.
+        // Eroded with the tile's own ground. The droplets' settings are for ground spanning about 1 over a map of a few hundred cells
+        // (in cells, a hollow's drop grew its capacity and the droplets dug it deeper without end), so they see the heights over the
+        // span; the talus pass sees them in cells (a cell's height over its width: its slope).
         let cell = g.mpp.0.max(1e-6);
         let to_cells = 1.0 / (g.unit_scale.max(1e-6) * cell);
-        let before = (0..w * d).map(|i| (f64::from(cx.heights[i]) + k * shape[i]) * to_cells).collect::<Vec<_>>();
-        let mut after = before.clone();
+        let to_unit = 1.0 / span_with(k).max(1e-6);
+        let ground = (0..w * d).map(|i| f64::from(cx.heights[i]) + k * shape[i]).collect::<Vec<_>>();
+        let mut after = ground.iter().map(|v| v * to_unit).collect::<Vec<_>>();
         if droplets > 0.0 {
             // Fewer droplets on a fine grid would leave it unworn; the counts are per cell of a 2 m grid's.
             let per_cell = droplets * (cell / 2.0).powi(2).clamp(0.25, 4.0);
-            hydraulic(&mut after, w, d, &weight, &Hydraulic { droplets: per_cell, ..Hydraulic::default() }, erosion_seed);
+            // Faded faster than the landform: where runoff leaves the worn ground for the band, the droplets could cut but no longer
+            // lay down there.
+            let wear = weight.iter().map(|w| w * w).collect::<Vec<_>>();
+            hydraulic(&mut after, w, d, &wear, &Hydraulic { droplets: per_cell, ..Hydraulic::default() }, erosion_seed);
         }
 
+        let mut after = after.iter().map(|v| v / to_unit * to_cells).collect::<Vec<_>>();
         if talus < 90.0 {
             thermal(&mut after, w, d, &weight, talus.to_radians().tan(), 30);
         }
 
-        // Erosion wears the crests down: scaled again so the tile spans the drawn height (or the profile's lowest at least).
-        let worn = (0..w * d).map(|i| k * shape[i] + (after[i] - before[i]) / to_cells).collect::<Vec<_>>();
+        // What the erosion changed, faded once more over the band; then scaled again so the tile spans the drawn height (erosion wears
+        // the crests down), or the profile's lowest at least.
+        let worn = (0..w * d).map(|i| k * shape[i] + (after[i] / to_cells - ground[i]) * weight[i]).collect::<Vec<_>>();
         let span_by = |m: f64| span_on_tile(g, |i| f64::from(cx.heights[i]) + m * worn[i]);
         let goal = target.max(cx.profile.relief.0 * share);
         let (mut lo, mut hi) = (0.0, 4.0);

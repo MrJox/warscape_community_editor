@@ -37,12 +37,34 @@ pub(crate) struct BiomeAreasSeen {
     areas: Vec<(BiomeArea, u64)>,
 }
 
-/// What the contents keep off (world metres): the real buildings (x, z, radius) and the roads' pixels on the blend map (from its corner;
-/// `ppm` pixels a metre, `border` metres from its corner to the tile's origin).
+/// What the contents keep off (world metres): the real buildings (x, z, radius), the roads' pixels on the blend map (from its corner;
+/// `ppm` pixels a metre, `border` metres from its corner to the tile's origin) and the clearings (the plain vegetation exclusion
+/// polygons, no biome's: a biome area's contents give way inside them, as the game's own vegetation does).
 #[derive(Clone, Default)]
 pub(super) struct KeepOff {
     buildings: Vec<[f64; 3]>,
     roads: Option<(wce_tile::texture_rules::Distances, (f64, f64), f64)>,
+    clearings: Vec<Clearing>,
+}
+
+/// A clearing's outline (world metres, x and z) and its bounds.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Clearing {
+    pub(super) points: Vec<(f32, f32)>,
+    pub(super) bounds: [f32; 4],
+}
+
+impl Clearing {
+    fn new(points: Vec<(f32, f32)>) -> Self {
+        let bounds =
+            points.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, &(x, z)| [b[0].min(x), b[1].min(z), b[2].max(x), b[3].max(z)]);
+        Self { points, bounds }
+    }
+
+    fn holds(&self, x: f32, z: f32) -> bool {
+        let b = self.bounds;
+        x >= b[0] && z >= b[1] && x <= b[2] && z <= b[3] && wce_tile::scatter::inside(&self.points, x, z)
+    }
 }
 
 impl KeepOff {
@@ -50,7 +72,7 @@ impl KeepOff {
         let near_building =
             self.buildings.iter().any(|&[bx, bz, r]| (f64::from(x) - bx).hypot(f64::from(z) - bz) < r + f64::from(KEEP_OFF_BUILDING));
         let on_road = self.roads.as_ref().is_some_and(|(d, _, border)| d.at(f64::from(x) + border, f64::from(z) + border) < KEEP_OFF_ROAD);
-        near_building || on_road
+        near_building || on_road || self.clearings.iter().any(|c| c.holds(x, z))
     }
 }
 
@@ -64,6 +86,18 @@ pub struct BiomeArea {
 }
 
 impl Tile {
+    /// The clearings biome areas keep off: the plain vegetation exclusion polygons (no `wce_biome`) of three points or more.
+    pub(super) fn clearings(&self) -> Vec<Clearing> {
+        let sc = self.tscene();
+        sc.find_all(AREA_TYPE)
+            .into_iter()
+            .filter(|&e| sc.get(e, BIOME_ATTR).is_none_or(|b| b.is_empty()))
+            .map(|e| self.polygon_world_points(e).into_iter().map(|p| (p.x, p.z)).collect::<Vec<_>>())
+            .filter(|p| p.len() >= 3)
+            .map(Clearing::new)
+            .collect()
+    }
+
     /// The tile's biome areas, in the scene's order (hidden ones too: their contents go with their visibility, the caller's to say).
     #[must_use]
     pub fn biome_areas(&self) -> Vec<BiomeArea> {
@@ -134,7 +168,8 @@ impl Tile {
     }
 
     /// Each area's signature: what its contents are made from, its own only (an edit elsewhere leaves it): its points, biome and seed,
-    /// the biome, the heights under it, the real buildings whose keep-off reaches it, the roads' layers, the sets given (`biome_sets`).
+    /// the biome, the heights under it, the real buildings whose keep-off reaches it, the clearings over it, the roads' layers, the sets
+    /// given (`biome_sets`).
     fn area_signatures(&self, areas: &[BiomeArea]) -> Vec<u64> {
         let fnv = |h: &mut u64, bytes: &[u8]| {
             for &b in bytes {
@@ -152,6 +187,7 @@ impl Tile {
         }
 
         let buildings = if areas.is_empty() { vec![] } else { self.real_buildings(true) };
+        let clearings = if areas.is_empty() { vec![] } else { self.clearings() };
         let p = &self.project;
         let (mx, mz, border) = (p.mpp_x(), p.mpp_z(), p.border_m());
         areas
@@ -183,6 +219,16 @@ impl Tile {
                         (z1 + border) / mz + 2.0,
                     );
                     fnv(&mut h, &region.to_le_bytes());
+                }
+
+                for c in &clearings {
+                    let b = c.bounds;
+                    if f64::from(b[0]) <= x1 && f64::from(b[2]) >= x0 && f64::from(b[1]) <= z1 && f64::from(b[3]) >= z0 {
+                        for &(x, z) in &c.points {
+                            fnv(&mut h, &x.to_le_bytes());
+                            fnv(&mut h, &z.to_le_bytes());
+                        }
+                    }
                 }
 
                 let keep = f64::from(KEEP_OFF_BUILDING);
@@ -278,9 +324,9 @@ impl Tile {
         })
     }
 
-    /// What generated contents keep off: the real buildings and the roads' texture.
+    /// What biome areas' contents keep off: the real buildings, the roads' texture and the clearings.
     pub(super) fn keep_off(&self) -> KeepOff {
-        self.keep_off_with(true)
+        KeepOff { clearings: self.clearings(), ..self.keep_off_with(true) }
     }
 
     /// [`Self::keep_off`], the bridges' circles left out if not `bridges` (the shores keep off their footprints instead, `shores.rs`).
@@ -295,7 +341,7 @@ impl Tile {
                 (0..bh).flat_map(|y| (0..bw).map(move |x| (x, y))).map(|(x, y)| stack.owned_at("road:", x, y, empty)).collect::<Vec<_>>();
             mask.iter().any(|&m| m).then(|| (wce_tile::texture_rules::Distances::from_mask(bw, bh, ppm, &mask), ppm, border))
         });
-        KeepOff { buildings: self.real_buildings(bridges), roads }
+        KeepOff { buildings: self.real_buildings(bridges), roads, clearings: vec![] }
     }
 
     /// The areas' contents in the viewport: those of the areas made again (or renumbered) only, the others' entities stay.

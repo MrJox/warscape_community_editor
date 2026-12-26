@@ -272,6 +272,21 @@ impl TileDocument {
                     .collect::<BTreeMap<_, _>>();
                     self.create_with(AREA_TYPE, layer, &Create::Line(points), "", &attrs)?;
                     made_elements += 1;
+
+                    // Its clearings: plain exclusion polygons, which its contents keep off.
+                    for (c, clearing) in area.clearings.iter().enumerate() {
+                        let t = self.tile();
+                        let points = clearing
+                            .iter()
+                            .map(|q| Float3::new(q[0] as f32, t.terrain_height(q[0] as f32, q[1] as f32), q[1] as f32))
+                            .collect::<Vec<_>>();
+                        let attrs = [(wce_tile::new_instances::GEN_STAGE, o.id.clone()), ("name", format!("Clearing {}.{}", k + 1, c + 1))]
+                            .into_iter()
+                            .map(|(a, v)| (a.to_owned(), v))
+                            .collect::<BTreeMap<_, _>>();
+                        self.create_with(AREA_TYPE, layer, &Create::Line(points), "", &attrs)?;
+                        made_elements += 1;
+                    }
                 }
             }
         }

@@ -157,6 +157,8 @@ pub struct Output {
 #[derive(Clone, Debug, PartialEq)]
 pub struct WoodArea {
     pub outline: Vec<[f64; 2]>,
+    /// Clearings inside it (closed outlines), made as plain vegetation exclusion polygons, which its contents keep off.
+    pub clearings: Vec<Vec<[f64; 2]>>,
     pub biome: String,
     pub seed: u64,
     pub edge: Option<(f32, f32)>,

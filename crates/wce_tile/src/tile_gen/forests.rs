@@ -4,14 +4,17 @@
 //! plough), its height against the ground around it (`tops`: hilltops and crests; `hollows`: valley floors and hollows), and a warped
 //! noise (`noise`, in patches about `patch` metres across) with a finer one that frays the edges. The field is cut at the level that
 //! leaves the drawn `cover` of the tile wooded, off the tile's water, roads and buildings (by `clearance`); pieces smaller than
-//! `min_area` are dropped, the holes in the rest filled, and each wood traced into a ragged outline. One biome is drawn for the tile's
+//! `min_area` are dropped, and each wood traced into a ragged outline. A hole in a wood of `min_clearing` square metres or more is a
+//! clearing (a plain vegetation exclusion polygon, which the wood's contents keep off), a smaller one is filled; `glades` opens more
+//! of them in the bigger woods (a noise of patches about `glade_size` metres across lowers the field). One biome is drawn for the tile's
 //! woods (`biomes`); `edge` and `edge_density` give a wood's edge band (sparser, smaller trees towards the boundary) when the biome is
 //! taken into the tile.
 //!
 //! Settings: `cover` (the share of the tile wooded, a range), `slopes`, `tops`, `hollows`, `noise` (weights), `patch` (metres),
 //! `around` (metres the ground around a place is averaged over for its height against it), `min_area` (square metres), `clearance`
-//! (metres), `edge_keep` (metres in from the tile's edges over which woods thin out, 48), `biomes` (weights by name), `edge` (metres),
-//! `edge_density` (0 to 1).
+//! (metres), `edge_keep` (metres in from the tile's edges over which woods thin out, 48; slopes and hollows count from twice as far
+//! in), `min_clearing` (square metres, 300), `glades` (0 to 1, 0.4), `glade_size` (metres, 45), `biomes` (weights by name), `edge`
+//! (metres), `edge_density` (0 to 1).
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -44,7 +47,10 @@ impl Stage for Forests {
         let clearance = params.number("clearance", 12.0).max(0.0);
         let edge_keep = params.number("edge_keep", 48.0).max(0.0);
         let edge = (params.number("edge", 12.0) as f32, params.number("edge_density", 0.35) as f32);
-        let (noise_seed, fray_seed) = (rng.next_u64(), rng.next_u64());
+        let min_clearing = params.number("min_clearing", 300.0).max(0.0);
+        let glades = params.number("glades", 0.4).clamp(0.0, 1.0);
+        let glade_size = params.number("glade_size", 45.0).max(4.0);
+        let (noise_seed, fray_seed, glade_seed) = (rng.next_u64(), rng.next_u64(), rng.next_u64());
 
         let cl = &cx.claims;
         let (nx, nz, cell) = (cl.nx, cl.nz, cl.cell);
@@ -86,7 +92,14 @@ impl Stage for Forests {
                 // Thinned out towards the tile's edges, so a wood is not cut off by them.
                 let d = c[0].min(c[1]).min(g.extent.0 - c[0]).min(g.extent.1 - c[1]);
                 let off_edge = if edge_keep > 0.0 { 2.0 * (1.0 - smooth(d / edge_keep)) } else { 0.0 };
-                w_slope * sides + w_top * r.clamp(0.0, 2.0) + w_hollow * (-r).clamp(0.0, 2.0) + w_noise * n + fray - off_edge
+                // The band the landform fades out over: its slopes and its lowness against the middle are the fade's, not the ground's;
+                // counted there, the woods ring the tile.
+                let inner = if edge_keep > 0.0 { smooth((d - edge_keep) / edge_keep) } else { 1.0 };
+                // Glades: where their noise is high, the field dips, opening holes in the woods round them.
+                let glade = if glades > 0.0 { 3.0 * glades * (fbm(glade_seed, c[0], c[1], glade_size) - 0.3).max(0.0) } else { 0.0 };
+                w_slope * inner * sides + w_top * r.clamp(0.0, 2.0) + w_hollow * inner * (-r).clamp(0.0, 2.0) + w_noise * n + fray
+                    - off_edge
+                    - glade
             })
             .collect::<Vec<_>>();
 
@@ -100,8 +113,10 @@ impl Stage for Forests {
         let cut = levels[((1.0 - cover) * (levels.len() - 1) as f64).round() as usize];
         let wooded = field.iter().map(|&v| v > cut).collect::<Vec<_>>();
         let min_cells = ((min_area / (cell * cell)).ceil() as usize).max(4);
+        let clearing_cells = ((min_clearing / (cell * cell)).ceil() as usize).max(4);
         let mut woods = vec![];
         let mut claims = vec![];
+        let mut hole = vec![false; nx * nz];
         for comp in components(&wooded, nx, nz) {
             if comp.len() < min_cells {
                 continue;
@@ -109,16 +124,50 @@ impl Stage for Forests {
 
             let filled = fill_holes(&comp, nx);
             let Some(outline) = trace(&filled, nx, cell) else { continue };
-            claims.extend(filled.iter().map(|&k| (k, Claim::Forest)));
-            woods.push(outline);
+
+            // Its holes: the big ones clearings, the small ones wood.
+            let own = comp.iter().copied().collect::<HashSet<_>>();
+            let holes = filled.iter().copied().filter(|k| !own.contains(k)).collect::<Vec<_>>();
+            for &k in &holes {
+                hole[k] = true;
+            }
+
+            let mut clearings = vec![];
+            let mut open = HashSet::new();
+            for h in components(&hole, nx, nz) {
+                if h.len() >= clearing_cells
+                    && let Some(o) = trace(&h, nx, cell)
+                {
+                    open.extend(h.iter().copied());
+                    clearings.push(o);
+                }
+            }
+
+            for &k in &holes {
+                hole[k] = false;
+            }
+
+            claims.extend(filled.iter().filter(|k| !open.contains(k)).map(|&k| (k, Claim::Forest)));
+            woods.push((outline, clearings));
         }
 
         let share = claims.len() as f64 / (nx * nz).max(1) as f64;
-        let summary =
-            format!("forests: {} wood(s) of {biome}, {:.0} % of the tile (drawn {:.0} %)", woods.len(), 100.0 * share, 100.0 * cover);
+        let glade_count = woods.iter().map(|w| w.1.len()).sum::<usize>();
+        let summary = format!(
+            "forests: {} wood(s) of {biome} with {glade_count} clearing(s), {:.0} % of the tile (drawn {:.0} %)",
+            woods.len(),
+            100.0 * share,
+            100.0 * cover
+        );
         let areas = woods
             .into_iter()
-            .map(|outline| WoodArea { outline, biome: biome.clone(), seed: rng.next_u64() % 10_000, edge: Some(edge) })
+            .map(|(outline, clearings)| WoodArea {
+                outline,
+                clearings,
+                biome: biome.clone(),
+                seed: rng.next_u64() % 10_000,
+                edge: Some(edge),
+            })
             .collect();
         Ok(Output { claims, areas, summary, ..Output::default() })
     }
@@ -381,6 +430,35 @@ mod tests {
                 assert!(a.outline.iter().all(|q| (q[0] - 256.0).abs() >= 10.0 - 2.5), "seed {seed}: a wood on the road");
             }
         }
+    }
+
+    #[test]
+    fn big_woods_get_clearings_inside_them_that_are_not_claimed_wood() {
+        let g = grid(4);
+        let claims = claims_of(&g);
+        let p = profile(&[("landform", "droplets = 0\ntalus = 90"), ("forests", "cover = 0.45\nglades = 1\nmin_clearing = 200")]);
+        let mut seen = 0;
+        for seed in 1..5 {
+            let outs = run(&p, &g, &vec![0.0; g.pixels()], claims.clone(), &Record { seed, ..Record::default() }).unwrap();
+            let f = &outs[1].output;
+            let wood = f.claims.iter().map(|c| c.0).collect::<HashSet<_>>();
+            for a in &f.areas {
+                for c in &a.clearings {
+                    seen += 1;
+                    assert!(area(c) >= 150.0, "seed {seed}: a clearing of {} m²", area(c));
+                    // Inside its wood, and its middle not claimed wood.
+                    assert!(c.iter().all(|q| crate::height_patch::inside_distance(*q, &a.outline, &|_| 1.0) > -2.5), "seed {seed}");
+                    let n = c.len() as f64;
+                    let mid = c.iter().fold([0.0, 0.0], |m, q| [m[0] + q[0] / n, m[1] + q[1] / n]);
+                    if crate::height_patch::inside_distance(mid, c, &|_| 1.0) > 2.0 {
+                        let cell = claims.cell_at(mid[0], mid[1]).unwrap();
+                        assert!(!wood.contains(&cell), "seed {seed}: a clearing's middle claimed wood");
+                    }
+                }
+            }
+        }
+
+        assert!(seen > 0, "no clearings");
     }
 
     #[test]

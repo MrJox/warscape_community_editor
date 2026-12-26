@@ -74,8 +74,9 @@ same tile.
   - `warp`: how much they bend and run together.
   - `ridges`: 0 to 1, the share of ridged noise.
   - `sharpness`: over 1 opens the low ground and gathers the high ground into hills.
-  - `below`: the share under the edges' level, as hollows and valleys.
-  - `edge_band`: in metres; a fifth of the tile by default, at least 64. `edge_warp`: 0 to 1 (0.4), how much a noise bends it.
+  - `below`: the share of the ground inside the edge band that lies under the edges' level, as hollows and valleys; the edges sit
+    among the heights, so the middle neither rises from them all round nor sinks.
+  - `edge_band`: in metres; 0.15 of the tile by default, at least 64. `edge_warp`: 0 to 1 (0.4), how much a noise bends it.
   - `water_fade`: in metres (60).
   - `droplets`: water erosion, droplets per cell of a 2 m grid; 0 for none.
   - `talus`: the steepest slope loose ground holds, in degrees; 90 for no talus pass.
@@ -85,7 +86,11 @@ same tile.
   against the ground `around` a place (`tops` for hilltops and crests, `hollows` for valley floors), a warped noise in patches of
   `patch` metres (`noise`) and a finer one that frays the edges. It is cut at the level that woods the drawn `cover`, off the tile's
   water, roads and buildings by `clearance` and thinning out over `edge_keep` metres from the tile's edges. Pieces under `min_area`
-  square metres are dropped, the holes in the others filled, and each traced into a ragged outline. One biome is drawn for the tile
+  square metres are dropped, and each traced into a ragged outline. A hole of `min_clearing` square metres (300) or more is a
+  clearing, made as a plain vegetation exclusion polygon (`Clearing <wood>.<n>`, also in the `Generated` layer); smaller holes are
+  filled. `glades` (0 to 1, 0.4) opens more clearings in the bigger woods, in patches about `glade_size` metres across (45). Slopes
+  and hollows count only from twice `edge_keep` in: the band the landform fades over is low and sloped against the middle, and
+  counted there the woods ring the tile. One biome is drawn for the tile
   (`biomes`, weights by name); the tile's own copy of it is used if it has one, else the built-in one is taken in with an edge band of
   `edge` metres (12) and `edge_density` (0.35) of the trees at the boundary.
 - **`textures`**: texture rules after the tile's own, named `Generated: ...`: rock on faces steeper than `rock_slope` degrees (mud,

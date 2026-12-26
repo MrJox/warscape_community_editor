@@ -7,7 +7,8 @@ area drawn at once, its points clicked or painted with the area brush below), a 
 `biome_brush`, `biomes_wait`; [plans/auto_detail.md](../../plans/auto_detail.md), C): a biome is trees, undergrowth and rocks (a set or
 keys each), their densities, an edge band (smaller, sparser trees and denser undergrowth towards the boundary) and texture rules. An
 area of one is a vegetation exclusion polygon with `wce_biome` and `wce_biome_seed` (TEd and BOB get the plain polygon, so the game's
-procedural trees give way there); its contents are made live off the editor's thread, drawn locked (each area's again only when its own
+procedural trees give way there); a plain vegetation exclusion polygon (no biome) inside an area is a clearing: the area's contents
+give way inside it too; its contents are made live off the editor's thread, drawn locked (each area's again only when its own
 inputs change: its points, biome and seed, the heights under it, the buildings near it, the roads, the sets; an edit elsewhere leaves
 its contents and entities as they are), and written by the exports in a layer `WCE biomes`; its texture rules go into the texture
 rules' layer, inside the area only. The tile keeps the biomes its areas use in `biomes.wce` beside `tile.wce`; presets are files in the
