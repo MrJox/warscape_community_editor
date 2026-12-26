@@ -344,9 +344,9 @@ impl Editor {
 
         let shown = self.lods.shown.filter(|_| self.lods.open).zip(self.lods.path().cloned()).map(|(lod, model)| ShownLod { model, lod });
         if let Some(r) = self.renderer()
-            && r.settings.shown_lod != shown
+            && r.settings.lods.one != shown
         {
-            r.settings.shown_lod = shown;
+            r.settings.lods.one = shown;
         }
     }
 }

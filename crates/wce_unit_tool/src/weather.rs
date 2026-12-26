@@ -1,7 +1,7 @@
 //! The stage's weather, set as the Tile tool sets a tile's: chips at the top left of the viewport, beside the compass. Climate and season
 //! (they pick the ground's grass too), precipitation, time of day and climate change filter the weather files of the packs' variation
 //! database; the cloud lists the files they let through (searchable, with the campaign and snow attrition filters) and a click lights the
-//! stage with one; the pencil opens it in the Weather tool. A filter that the file lighting the stage no longer passes gives way to the
+//! stage with one ("every weather" lists all of the packs', sieges', naval and campaign ones too); the pencil opens it in the Weather tool. A filter that the file lighting the stage no longer passes gives way to the
 //! first dry one without snow that does. The filters and the file are the tool's settings (`[tools.unit] weather`, `weather_query`).
 
 use std::collections::BTreeMap;
@@ -14,7 +14,7 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, theme};
 use wce_vfs::normalize;
 
-use super::{UNIT_TOOL_ID, UnitSettings, UnitTool};
+use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, file_name};
 
 /// The game's variation database in the packs.
 const PACKS_DB: &str = "warscape_asset_variation_db/warscape_asset_variation_db.bin";
@@ -170,6 +170,7 @@ impl UnitTool {
         let (c, v) = (category.to_owned(), value.clone());
         e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| {
             s.weather_query.insert(c, v);
+            s.all_weathers = false;
         });
         self.settings = e.tool_settings(UNIT_TOOL_ID);
         if self.weather.env.is_none() {
@@ -212,9 +213,10 @@ impl UnitTool {
     }
 
     /// The chips over the viewport, at its top left beside the compass (under it when the image is too narrow for both), as the Tile tool's.
-    pub(super) fn draw_weather_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
+    /// Returns where they end below; `None` when the image is too narrow for them.
+    pub(super) fn draw_weather_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) -> Option<f32> {
         if size.x < 200.0 {
-            return;
+            return None;
         }
 
         self.weather_db(e);
@@ -230,6 +232,27 @@ impl UnitTool {
         let (lo, hi) = gui::item_rect();
         self.weather.width = hi.x - lo.x;
         gui::pop_style_color(1);
+        Some(hi.y)
+    }
+
+    /// How wide one chip is: the viewport's mode strip, at the left under these, is as wide.
+    pub(super) fn chip_width(&self) -> f32 {
+        self.weather.width / (CHIPS.len() + 2) as f32
+    }
+
+    /// The files the cloud chip lists: those the filters let through, or every one.
+    pub(super) fn listed_weathers(&mut self, e: &Editor) -> Vec<String> {
+        self.weather_db(e);
+        if self.weather.env.is_none() || self.settings.all_weathers {
+            self.listings(e).weathers.clone()
+        } else {
+            self.files_of(&self.weather_query())
+        }
+    }
+
+    pub(super) fn list_all_weathers(&mut self, e: &mut Editor, on: bool) {
+        self.settings.all_weathers = on;
+        e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.all_weathers = on);
     }
 
     fn weather_chips(&mut self, e: &mut Editor) {
@@ -273,10 +296,12 @@ impl UnitTool {
             }
         }
 
-        let file = if self.settings.weather.is_empty() { None } else { Some(self.settings.weather.clone()) };
+        let own = !self.settings.weather.is_empty();
+        let file = if own { self.settings.weather.clone() } else { e.game().default_environment.to_owned() };
         let tip = format!(
-            "Lit by {}\nClick: the files the filters let through (search, campaign, snow attrition); a click lights the stage with one",
-            file.as_deref().unwrap_or("the game's default light")
+            "Lit by {}\nClick: the files the filters let through, or every weather (search, campaign, snow attrition); a click lights \
+             the stage with one",
+            if own { file.as_str() } else { "the game's default light" }
         );
         if chip(false, icons::CLOUD_SUN, "unitweatherfile", &tip) {
             gui::open_popup("unitchipweatherfile");
@@ -290,14 +315,19 @@ impl UnitTool {
             wce_editor::chips::end_chip_popup();
         }
 
-        if let Some(f) = &file {
-            gui::same_line_touching();
-            if chip(false, icons::PENCIL, "uniteditweather", "Edit it in the Weather tool") {
-                match e.open_path(f, true, true) {
-                    Ok(m) => e.status(&m, false),
-                    Err(m) => e.status(&m, true),
-                }
+        gui::same_line_touching();
+        let there = e.vfs().is_some_and(|v| v.owner(&file).is_some());
+        gui::begin_disabled(!there);
+        if chip(false, icons::PENCIL, "uniteditweather", &format!("Edit {} in the Weather tool", file_name(&file))) {
+            match e.open_path(&file, true, true) {
+                Ok(m) => e.status(&m, false),
+                Err(m) => e.status(&m, true),
             }
+        }
+
+        gui::end_disabled();
+        if !there && gui::is_item_hovered_allow_disabled() {
+            gui::set_tooltip("The file that lights the stage isn't in the game's packs or the project: pick another weather to edit it");
         }
 
         if let Some((category, value)) = changed {
@@ -360,8 +390,19 @@ impl UnitTool {
             256,
             0,
         );
+        if self.weather.env.is_some() {
+            let mut all = self.settings.all_weathers;
+            if gui::checkbox("Every weather, whatever the filters", &mut all) {
+                self.list_all_weathers(e, all);
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("Sieges', naval battles' and the campaigns' too, not only land battles'. Setting a filter turns it off.");
+            }
+        }
+
         let words: Vec<String> = self.weather.search.to_lowercase().split_whitespace().map(str::to_owned).collect();
-        let all = if self.weather.env.is_some() { self.files_of(&self.weather_query()) } else { self.listings(e).weathers.clone() };
+        let all = self.listed_weathers(e);
         let files: Vec<String> = all.into_iter().filter(|f| words.iter().all(|w| f.to_lowercase().contains(w))).collect();
         gui::text_disabled(&format!("{} files; click one to light the stage with it", files.len()));
         gui::begin_child("unitenvlist", gui::v2(560.0, 260.0), gui::CHILD_BORDERS, 0);

@@ -324,8 +324,8 @@ pub(crate) struct SkinnedDraws {
     /// What the runs and the buffers were made of: the scene and its revisions, the view's place; none: to make again.
     made_of: Option<(usize, u64, u64, u64, [u32; 7])>,
 
-    /// The model shown at a LOD of choice when they were made.
-    shown_lod: Option<crate::draw_set::ShownLod>,
+    /// The LODs of choice when they were made.
+    lods: crate::draw_set::LodChoice,
 
     /// The models they are of, by the cache's path.
     models: Vec<(String, Arc<GpuModel>)>,
@@ -482,8 +482,8 @@ impl Renderer {
         let (units, o) = (self.camera.units, self.camera.origin);
         let view = [eye.x, eye.y, eye.z, o.x, o.y, o.z, units].map(f32::to_bits);
         let made_of = (scene_id, scene.structure_revision(), scene.content_revision(), scene.pose_revision(), view);
-        if self.skinned.shown_lod != self.settings.shown_lod {
-            self.skinned.shown_lod.clone_from(&self.settings.shown_lod);
+        if self.skinned.lods != self.settings.lods {
+            self.skinned.lods.clone_from(&self.settings.lods);
             self.skinned.made_of = None;
         }
 
@@ -588,10 +588,10 @@ impl Renderer {
             (looks[k].path_rank, looks[k].rank) = (path_rank, rank);
         }
 
-        // By its distance, but for the model the LODs window shows at one LOD.
-        let shown_lod = self.settings.shown_lod.as_ref();
+        // By its distance, but for the models shown at a LOD of choice.
+        let choice = &self.settings.lods;
         let lod_of = |path: &str, model: &GpuModel, distance: f32| {
-            if let Some(lod) = shown_lod.and_then(|s| s.of(path, model.lods.len() + 1)) {
+            if let Some(lod) = choice.of(path, model.lods.len() + 1) {
                 return lod;
             }
 
