@@ -3100,6 +3100,32 @@ fn a_biome_area_is_filled_and_exported_with_its_contents() {
     assert_eq!(d.tile().biome_item_counts(), (0, 0));
 }
 
+/// A plain vegetation exclusion polygon inside a biome area is a clearing: its contents give way there; taken away, they come back.
+#[test]
+fn a_biome_areas_contents_keep_off_a_clearing_inside_it() {
+    use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR, builtin};
+
+    let (_dir, mut d) = open();
+    let layer = d.tile().tscene().find_all("LayerInstance")[0];
+    let pine = builtin().into_iter().find(|b| b.name == "Pine forest").unwrap();
+    d.adopt_biome(&pine);
+    let attrs = BTreeMap::from([(BIOME_ATTR.to_owned(), pine.name.clone()), (SEED_ATTR.to_owned(), "5".to_owned())]);
+    let square =
+        |a: f32, b: f32| Create::Line(vec![Float3::new(a, 0.0, a), Float3::new(b, 0.0, a), Float3::new(b, 0.0, b), Float3::new(a, 0.0, b)]);
+    d.create_with(AREA_TYPE, layer, &square(2.0, 60.0), "", &attrs).unwrap();
+    d.finish_biomes();
+    let (trees, rocks) = d.tile().biome_item_counts();
+    assert!(trees > 20);
+
+    let clearing = d.create_with(AREA_TYPE, layer, &square(12.0, 50.0), "", &BTreeMap::new()).unwrap();
+    d.finish_biomes();
+    let (open_trees, _) = d.tile().biome_item_counts();
+    assert!((open_trees as f64) < trees as f64 * 0.7, "{trees} -> {open_trees}");
+    assert!(d.remove(clearing));
+    d.finish_biomes();
+    assert_eq!(d.tile().biome_item_counts(), (trees, rocks));
+}
+
 #[test]
 fn an_edit_away_from_a_biome_area_leaves_its_contents() {
     use wce_tile::biomes::{AREA_TYPE, BIOME_ATTR, SEED_ATTR, builtin};

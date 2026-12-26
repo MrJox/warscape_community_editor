@@ -5,8 +5,10 @@
 //!   it down where they slow or the ground rises: gullies down the sides, soft feet, fans and flat floors in the hollows.
 //! - [`thermal`]: ground steeper than a talus angle slides to its lower neighbours, so no slope stays steeper than loose ground holds.
 //!
-//! The heights are in cells (a cell's height over its width: a slope of 1 is 45 degrees). A weight per cell (0 to 1) scales what each
-//! does there: 0 leaves the cell as it was (the tile's edges, its water). Deterministic: the same seed gives the same ground.
+//! [`hydraulic`]'s settings are for ground spanning about 1 over a grid of a few hundred cells: deeper ground (heights in cells, say)
+//! lets a hollow's drop grow the droplets' capacity until they dig it without end. [`thermal`] takes the heights in cells (a cell's
+//! height over its width: a slope of 1 is 45 degrees). A weight per cell (0 to 1) scales what each does there: 0 leaves the cell as
+//! it was (the tile's edges, its water). Deterministic: the same seed gives the same ground.
 
 use super::noise::Rng;
 

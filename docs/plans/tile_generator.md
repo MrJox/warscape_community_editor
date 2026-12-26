@@ -4,8 +4,8 @@
 from master 3a4ae6ee). Phase 0 done (findings in "Phase 0 findings"; the grass and fields test good in game). Phases 1 (framework
 and relief), 2 (height patches and the features stage) and 3 (the slope condition on biome layers and the forests stage) done:
 "Phase 1 notes" to "Phase 3 notes". The natural tiles rework's first pass reviewed by the user ("looks way
-better now"; the biomes' rock rate left for a later biomes review, "Open questions"). Next step: Phase 4 (the cliff biome and
-`cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
+better now"; the biomes' rock rate left for a later biomes review, "Open questions"); its second pass (clearings, stronger gentle
+profiles) done, to review. Next step: Phase 4 (the cliff biome and `cliffs.toml`). Scratch: `~/wce_re/scratch/tilegen`
 (extracted models, `bounds.txt`, Thrones' and TDD's building lists, `ana.py`, `entries.py`; `agri_test/`: the pack's sources and
 scripts). Harness: `gen_run/` there (a scratch copy of `attila_steppes_plains`' 4x4 in its `projects`, the run's settings beside
 it; `gen2.txt`: plains seed 7, rugged seed 3 and a reroll of its features; `gen3.txt` / `gen4.txt`: the forest profile seed 4 and
@@ -273,8 +273,23 @@ First pass (2026-12-26), shots on the steppes 4x4 (`gen_run/land.txt`, `woods.tx
   and read as snow on the slopes.
 - The shipped profiles are landform, forests, textures; relief and features stay as kinds. The features' patches as a hand tool:
   their softer feet and less regular shapes not done yet.
-- Not done yet: clearings (biome areas have no holes: exclusion polygons the biome keeps off), keeping woods off deployment zones,
-  and the user's review of the four profiles.
+- Not done in the first pass: clearings; keeping woods off deployment zones (not wanted: the user, 2026-12-26, woods on them are
+  intended); softer hand patches (not wanted: the generator draws nothing by hand).
+
+Second pass (2026-12-26, the user: clearings, and the gentle profiles too subtle; `gen_run/subtle.txt`, `s_*` in `out/`):
+
+- Clearings: a wood's holes of `min_clearing` (300 m²) or more become plain vegetation exclusion polygons; `glades` lowers the
+  field in noise patches so the bigger woods get some. Biome areas' contents now keep off any plain exclusion polygon inside them
+  (`KeepOff::clearings`, in the areas' signatures), which a user's hand-drawn one also gets.
+- Relief: plains 30 to 50, rolling 50 to 80, forest 40 to 70, rugged 70 to 120 game units; smaller landforms (a 4x4 gets several
+  rises, not one swell); the edge band 0.15 of the tile. Seen: plains 24 m, rolling 29, forest 29, rugged 38 on the steppes 4x4.
+- The woods ringed the forest profile's tile, its middle one big clearing: the landform rose from the edges all round (a fixed
+  `below` under a noise whose middle sat higher) and the forest field took the band's rise for slopes and its lowness for hollows.
+  Fixed both ways: `below` is now the share of the ground inside the band under the edges' level (a quantile), and slopes and
+  hollows count only from twice `edge_keep` in.
+- The droplet erosion dug pits without end: its settings are for heights of about 1 over the map, and in cells a hollow's drop grew
+  the capacity. The droplets now see the heights over the landform's span; the talus pass still in cells. Its change is faded by the
+  band's weight once more, the droplets' by its square.
 
 ## Phases
 

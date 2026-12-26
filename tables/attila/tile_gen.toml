@@ -6,66 +6,42 @@
 # it: a profile of the same name replaces this one's, others are added after these.
 #
 # `relief`: how far a generated variation's heights span, from and to, in the game's units (an entry's `scale`; the editor shows half
-# of them as metres). The vanilla plains span about 10, `middle_men_port_a` about 134; these stay under 100.
+# of them as metres). The vanilla plains span about 10, `middle_men_port_a` about 134; these stay under 134.
 #
 # Stages (more come with the later phases):
 # - `landform`: the ground as one landscape: warped noise with a ridged share, faded into the tile's own ground over a noise-bent
 #   edge band and by its water, scaled to a span drawn from `relief`, then eroded by water droplets and a talus pass. `scale`: the
-#   largest landforms (metres); `warp`; `ridges` (0 to 1: crests and valleys); `sharpness`; `below` (the share under the edges'
-#   level); `edge_band` (metres, a fifth of the tile by default); `edge_warp` (0 to 1, 0.4); `water_fade` (metres, 60);
-#   `droplets` (water erosion, droplets a cell; 0: none); `talus` (degrees no slope stays steeper than; 90: none); `share` (1).
-# - `textures`: texture rules (named "Generated: ...", after the tile's own) that follow the ground: rock on faces steeper than
-#   `rock_slope` (degrees, 32; mud where the tile set has no rock), and at 0 to 1 strength: `scree` under it, `silt` down the
-#   gullies, mud in `hollows`, drier grass on `crests` (0 leaves a rule out).
-# The `relief` and `features` stages below are the first generator's (bumps and stamped height patches), kept for hand use.
-# - `relief`: rolling ground by the seed, flat at the tile's edges and by its water, its span drawn from the profile's `relief`.
-#   `scale`: the largest hills' size (metres, from and to); `warp`: how much they bend and run together (0: none, about 0.5 a lot);
-#   `sharpness`: over 1 flattens the low ground and keeps the hills, under 1 rounds everything (from and to); `edge_fade`: how far
-#   in from the edges it fades to 0 (metres; the land edges meet the neighbours at 0); `water_fade`: the same from the tile's water
-#   (metres, 60); `share`: the share of the drawn `relief` it spans (the features add the rest).
-# - `features`: height patches (WceHeightPatch elements, editable afterwards) placed off the edges, apart, and clear of the tile's
-#   water, roads and buildings. `count` (from and to); `radius` (metres on an 8x8 tile, smaller tiles in proportion; a ridge is
-#   longer and narrower); `height` (game units); `rim_width` (metres: narrower, steeper); `roughness` (0 to 1); `gap` (metres
-#   between their reaches, below 0 they may meet); `clearance` (metres from the tile's water, roads and buildings, 25); `shapes`
-#   (weights: dome, ridge, plateau, escarpment, basin); `rims` (weights for plateaus', escarpments' and basins' sides: smooth,
-#   steep, terraced; domes and ridges are smooth).
+#   largest landforms (metres); `warp`; `ridges` (0 to 1: crests and valleys); `sharpness`; `below` (the share of the ground inside
+#   the edge band under the edges' level); `edge_band` (metres, 0.15 of the tile by default); `edge_warp` (0 to 1, 0.4);
+#   `water_fade` (metres, 60); `droplets` (water erosion, droplets a cell; 0: none); `talus` (degrees no slope stays steeper than;
+#   90: none); `share` (1).
 # - `forests`: woods where the ground would grow them, as biome areas (editable afterwards): a field of the slope (`slopes`: steady
 #   sides), the height against the ground around (`tops`: hilltops and crests; `hollows`: valley floors), a warped noise (`noise`,
 #   patches of `patch` metres, 140) and a fraying one, cut so the drawn `cover` (a share of the tile, from and to) is wooded, off the
-#   tile's water, roads and buildings by `clearance` (metres, 12), thinning out over `edge_keep` (metres, 48) from the tile's edges;
-#   pieces under `min_area` (square metres, 1500) dropped. `around`
-#   (metres the ground is averaged over, 60); `biomes` (weights by name: one for the tile); `edge` (metres, 12) and `edge_density`
-#   (0.35): the edge band of sparser, smaller trees the biome takes when the tile takes it in.
-# The `relief` and `features` stages below are the first generator's (bumps and stamped height patches), kept for hand use.
-# - `relief`: rolling ground by the seed, flat at the tile's edges and by its water, its span drawn from the profile's `relief`.
-#   `scale`: the largest hills' size (metres, from and to); `warp`: how much they bend and run together (0: none, about 0.5 a lot);
-#   `sharpness`: over 1 flattens the low ground and keeps the hills, under 1 rounds everything (from and to); `edge_fade`: how far
-#   in from the edges it fades to 0 (metres; the land edges meet the neighbours at 0); `water_fade`: the same from the tile's water
-#   (metres, 60); `share`: the share of the drawn `relief` it spans (the features add the rest).
-# - `features`: height patches (WceHeightPatch elements, editable afterwards) placed off the edges, apart, and clear of the tile's
-#   water, roads and buildings. `count` (from and to); `radius` (metres on an 8x8 tile, smaller tiles in proportion; a ridge is
-#   longer and narrower); `height` (game units); `rim_width` (metres: narrower, steeper); `roughness` (0 to 1); `gap` (metres
-#   between their reaches, below 0 they may meet); `clearance` (metres from the tile's water, roads and buildings, 25); `shapes`
-#   (weights: dome, ridge, plateau, escarpment, basin); `rims` (weights for plateaus', escarpments' and basins' sides: smooth,
-#   steep, terraced; domes and ridges are smooth).
-# - `forests`: woods as biome areas (editable afterwards), most on the features' hills (the area is the hill's outline, so the wood
-#   starts at its foot), a few on open ground, within a cap. `hills` (the chance a hill gets a wood, 0 to 1); `spill` (metres a
-#   hill's wood reaches past its foot, from and to); `free` (how many woods on open ground, from and to); `radius` (an open wood's,
-#   metres on an 8x8 tile, from and to); `cap` (the share of the tile woods may cover at most, 0 to 1); `clearance` (metres an open
-#   wood keeps from the tile's water, roads and buildings, 12); `biomes` (weights by biome name: one is drawn for the tile).
+#   tile's water, roads and buildings by `clearance` (metres, 12), thinning out over `edge_keep` (metres, 48) from the tile's edges
+#   (slopes and hollows count from twice as far in); pieces under `min_area` (square metres, 1500) dropped. Holes of `min_clearing`
+#   (square metres, 300) or more are clearings (plain exclusion polygons the wood's contents keep off); `glades` (0 to 1, 0.4) opens
+#   more of them, in patches of `glade_size` metres (45). `around` (metres the ground is averaged over, 60); `biomes` (weights by
+#   name: one for the tile); `edge` (metres, 12) and `edge_density` (0.35): the edge band of sparser, smaller trees the biome takes
+#   when the tile takes it in.
+# - `textures`: texture rules (named "Generated: ...", after the tile's own) that follow the ground: rock on faces steeper than
+#   `rock_slope` (degrees, 32; mud where the tile set has no rock), and at 0 to 1 strength: `scree` under it, `silt` down the
+#   gullies, mud in `hollows`, drier grass on `crests` (0 leaves a rule out).
+# - `relief` and `features`: the first generator's rolling noise and stamped height patches, not in these profiles (their settings:
+#   docs/tools/tile/tile_generator.md).
 
 [[profile]]
 name = "rugged"
 description = "Rugged hills: high, broken ground"
 tile_sets = ["*rugged*", "*mountain*"]
-relief = [50, 100]
+relief = [70, 120]
 
 [[profile.stage]]
 kind = "landform"
-scale = [200, 350]
+scale = [180, 320]
 warp = [0.35, 0.55]
 ridges = [0.45, 0.7]
-sharpness = [0.9, 1.1]
+sharpness = [0.85, 1.0]
 below = [0.2, 0.3]
 droplets = [1.2, 1.8]
 talus = [36, 40]
@@ -90,15 +66,15 @@ crests = 0.6
 name = "rolling"
 description = "Rolling hills"
 tile_sets = ["*rolling*", "*hills*"]
-relief = [25, 60]
+relief = [50, 80]
 
 [[profile.stage]]
 kind = "landform"
-scale = [300, 500]
+scale = [200, 380]
 warp = [0.3, 0.5]
 ridges = [0.15, 0.35]
-sharpness = [1.0, 1.2]
-below = [0.25, 0.35]
+sharpness = [0.9, 1.1]
+below = [0.35, 0.45]
 droplets = [0.8, 1.2]
 talus = [28, 32]
 
@@ -122,15 +98,15 @@ crests = 0.5
 name = "plains"
 description = "Plains: low, open ground with a few rises"
 tile_sets = ["*plains*", "*steppe*", "*farm*", "*desert*"]
-relief = [10, 30]
+relief = [30, 50]
 
 [[profile.stage]]
 kind = "landform"
-scale = [400, 700]
+scale = [250, 450]
 warp = [0.25, 0.45]
 ridges = [0.0, 0.15]
-sharpness = [1.2, 1.6]
-below = [0.3, 0.4]
+sharpness = [1.0, 1.3]
+below = [0.4, 0.5]
 droplets = [0.5, 0.8]
 talus = [22, 26]
 
@@ -155,15 +131,15 @@ crests = 0.4
 name = "forest"
 description = "Forests: gentle ground"
 tile_sets = ["*forest*", "*wood*"]
-relief = [15, 40]
+relief = [40, 70]
 
 [[profile.stage]]
 kind = "landform"
-scale = [300, 500]
+scale = [220, 400]
 warp = [0.3, 0.5]
 ridges = [0.1, 0.3]
-sharpness = [1.0, 1.3]
-below = [0.25, 0.35]
+sharpness = [0.9, 1.2]
+below = [0.35, 0.45]
 droplets = [0.8, 1.2]
 talus = [28, 32]
 

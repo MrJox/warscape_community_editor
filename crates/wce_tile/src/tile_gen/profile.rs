@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(p.for_tile_set("terrain_rugged_hills").map(|p| p.name.as_str()), Some("rugged"));
         assert_eq!(p.for_tile_set("gaul_rolling_hills").map(|p| p.name.as_str()), Some("rolling"));
         for profile in &p.profiles {
-            assert!(profile.relief.1 <= 100.0, "{}: under middle_men_port_a's range", profile.name);
+            assert!(profile.relief.1 < 134.0, "{}: under middle_men_port_a's span", profile.name);
         }
     }
 
