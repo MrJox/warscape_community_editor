@@ -32,6 +32,7 @@ struct Script {
     /// (field suffix, value) the next pass reports as edited.
     set_float: Vec<(&'static str, f32)>,
     set_trio: Vec<(&'static str, [f32; 3])>,
+    set_colour: Vec<(&'static str, [f32; 3])>,
     toggle: Vec<&'static str>,
 
     /// (field suffix, index) the next pass reports as picked in a combo box.
@@ -124,9 +125,15 @@ impl Inspector for Script {
         false
     }
 
-    fn edit_color3(&mut self, field: &str, _: &str, _: &mut [f32; 3]) -> bool {
+    fn edit_color3(&mut self, field: &str, _: &str, v: &mut [f32; 3]) -> bool {
         self.row(field);
-        false
+        let hit = self.set_colour.iter().find(|(s, _)| field.ends_with(s)).map(|(_, x)| *x);
+        self.ended = hit.is_some();
+        if let Some(x) = hit {
+            *v = x;
+        }
+
+        hit.is_some()
     }
 
     fn edit_color4(&mut self, field: &str, _: &str, _: &mut [f32; 4]) -> bool {
@@ -625,4 +632,118 @@ fn a_sun_texture_the_game_cannot_find_is_marked() {
 
     assert!(note("sundisk1").is_some_and(|n| n.ends_with("; add .dds.")), "{:?}", note("sundisk1"));
     assert_eq!(note("sundisk1.dds"), None);
+}
+
+/// An `<environment_file>` (Warhammer III's format), made for these tests: its components, a setting no section lists, a
+/// colour with an alpha.
+const COMPONENTS: &str = "<environment_file serialise_version=\"11\" environment_prefab=\"\" time_of_day=\"12.000000\">\r\n\
+  \t<lighting serialise_version=\"15\" sun_colour_scale=\"1000.000000\" sun_direction_azimuth=\"90.000000\" \
+  sun_direction_elevation=\"45.000000\" sss_blur_amount=\"0\" sea_bed_light_scatter_red=\"0.100000\" \
+  sea_bed_light_scatter_green=\"0.200000\" sea_bed_light_scatter_blue=\"0.300000\">\r\n\
+  \t\t<sun_colour r=\"1.000000\" g=\"0.500000\" b=\"0.250000\" />\r\n\
+  \t\t<deep_water_colour r=\"0.100000\" g=\"none\" b=\"0.300000\" />\r\n\
+  \t\t<component_common serialise_version=\"1\" accumulate=\"true\" />\r\n\
+  \t</lighting>\r\n\
+  \t<fog serialise_version=\"8\" enabled=\"true\" density=\"2.000000\" from_a_later_version=\"0.5\">\r\n\
+  \t\t<colour r=\"0.300000\" g=\"0.300000\" b=\"0.300000\" />\r\n\
+  \t</fog>\r\n\
+  \t<legacy_fog serialise_version=\"2\">\r\n\
+  \t\t<volume_fog_colour r=\"0.100000\" g=\"0.200000\" b=\"0.300000\" a=\"1.000000\" />\r\n\
+  \t</legacy_fog>\r\n\
+  \t<material_overrides>\r\n\
+  \t\t<override key=\"a.xml.material\"><value serialise_version=\"1\"><parameters>\
+  <parameter serialise_version=\"1\" name=\"colour\" data=\"4,0,0,0,0\" /></parameters></value></override>\r\n\
+  \t</material_overrides>\r\n\
+</environment_file>\r\n";
+
+fn components() -> XmlFileDocument {
+    XmlFileDocument::new(Source::default(), COMPONENTS.as_bytes().to_vec(), PathBuf::new()).expect("parses")
+}
+
+#[test]
+fn an_environment_file_shows_what_it_holds() {
+    let mut d = components();
+    let mut s = Script::default();
+    d.inspect_environment(&mut s);
+    assert_eq!(s.sections, ["Sun", "Fog", "Water", "Other attributes"]);
+
+    // No row for what the file lacks: neither a dim default (the game's are not known) nor a missing element.
+    assert!(s.dims.is_empty() && !s.rows.iter().any(|r| r == "missing"), "{:?}", s.rows);
+    assert!(s.notes.iter().any(|n| n.contains("viewport does not draw this format")));
+
+    // Every row has a tooltip, and no two share an id.
+    assert!(s.hints.iter().all(|h| !h.is_empty()));
+    let mut ids = s.rows.clone();
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids.len(), s.rows.len());
+
+    // Every attribute is in reach but the versions, the material overrides' bytes and the colours' channels (one row a colour).
+    for other in ["environment_prefab", "time_of_day", "sss_blur_amount", "from_a_later_version", "accumulate", ".a"] {
+        assert!(s.rows.iter().any(|r| r.starts_with("other.") && r.ends_with(other)), "{other} in {:?}", s.rows);
+    }
+
+    assert!(!s.rows.iter().any(|r| r.ends_with("serialise_version") || r.contains("parameter") || r.contains("override")));
+    assert!(s.rows.iter().any(|r| r.starts_with("lighting#") && r.ends_with(".sun_colour")));
+    assert!(!s.rows.iter().any(|r| r.starts_with("other.sun_colour")));
+
+    // The filter finds what the rows show: a setting the file lacks leaves no empty section, and a nested one is found by its component.
+    let filtered = |d: &mut XmlFileDocument, text: &str| {
+        let mut s = Script::default();
+        let mut state = InspectState { filter: text.to_owned(), ..Default::default() };
+        d.inspect_environment_with(&mut s, &[], &mut state, &mut |_, _| {});
+        (s.sections, s.rows.iter().filter(|r| r.starts_with("other.")).count())
+    };
+    assert_eq!(filtered(&mut d, "sun_flare").0, Vec::<String>::new());
+    assert_eq!(filtered(&mut d, "lighting/component_common"), (vec!["Other attributes".to_owned()], 1));
+
+    // A colour whose channel is no number is shown as such, not edited.
+    assert!(s.texts.iter().any(|(r, v)| r.ends_with(".deep_water_colour") && v.starts_with("not a colour")));
+    assert!(!d.modified());
+    assert_eq!(saved(&d), COMPONENTS);
+}
+
+#[test]
+fn an_environment_file_edit_changes_only_its_own_bytes() {
+    let mut d = components();
+    let mut s = Script { set_float: vec![("sun_direction_elevation", 18.0)], ..Default::default() };
+    d.inspect_environment(&mut s);
+    assert_eq!(saved(&d), COMPONENTS.replace("elevation=\"45.000000\"", "elevation=\"18.000000\""));
+
+    // A colour: only the channels that changed, one undo entry, and Revert takes it back.
+    let mut d = components();
+    let edit = |g, b| Script { set_colour: vec![("sun_colour", [1.0, g, b])], ..Default::default() };
+    d.inspect_environment(&mut edit(0.75, 0.125));
+    let sun = COMPONENTS.replace("g=\"0.500000\" b=\"0.250000\"", "g=\"0.750000\" b=\"0.125000\"");
+    assert_eq!(saved(&d), sun);
+    assert_eq!(d.history().size(), 1);
+    assert!(d.history_mut().undo());
+    assert_eq!(saved(&d), COMPONENTS);
+
+    // Reading a colour back as it is writes nothing.
+    d.inspect_environment(&mut edit(0.5, 0.25));
+    assert!(!d.modified());
+    d.inspect_environment(&mut edit(0.75, 0.25));
+    d.inspect_environment(&mut Script { press: vec!["sun_colour.revert"], ..Default::default() });
+    assert_eq!(saved(&d), COMPONENTS);
+
+    // The three channels in three attributes, and an attribute no section lists.
+    let mut s = Script { set_trio: vec![("sea_bed_light_scatter", [0.1, 0.2, 0.4])], ..Default::default() };
+    d.inspect_environment(&mut s);
+    let mut s = Script { set_float: vec![("sss_blur_amount", 2.0)], ..Default::default() };
+    d.inspect_environment(&mut s);
+    let both = COMPONENTS.replace("blue=\"0.300000\"", "blue=\"0.400000\"").replace("amount=\"0\"", "amount=\"2\"");
+    assert_eq!(saved(&d), both);
+}
+
+#[test]
+fn an_environment_file_has_no_attila_settings() {
+    // What moves the sun or mixes two files writes Attila's settings: refused here, and nothing is added to the file.
+    let mut d = components();
+    assert!(d.is_component_format() && !document().is_component_format());
+    let lighting = COMPONENTS.replace("environment_file", "lighting_file").into_bytes();
+    assert!(XmlFileDocument::new(Source::default(), lighting, PathBuf::new()).unwrap().is_component_format());
+    assert!(d.edit_setting("LIGHTING", "sun_direction_azimuth", 0, |f| f[0] = 1.0).is_err());
+    d.write_numbers_of(&Default::default());
+    assert_eq!(saved(&d), COMPONENTS);
 }

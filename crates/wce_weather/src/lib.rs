@@ -2,6 +2,7 @@
 //! weather_definitions.xml, vfx/*.xml) as documents, and what the game asks the weather selection database for.
 
 pub mod definitions;
+mod environment_file_sections;
 pub mod environment_sections;
 pub mod sample_map;
 pub mod sample_map_document;

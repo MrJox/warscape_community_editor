@@ -6,7 +6,7 @@
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, styled};
 use wce_formats::xml_doc::XmlDoc;
-use wce_scene::environment::{EnvironmentParams, blend_environments, read_environment};
+use wce_scene::environment::{EnvironmentParams, blend_environments, is_component_format, read_environment};
 use wce_scene::render_scene::DocumentId;
 use wce_vfs::normalize;
 use wce_weather::xml_file_document::{Source, XmlFileDocument};
@@ -36,7 +36,7 @@ pub(crate) struct Mix {
 }
 
 impl Mix {
-    /// The other file's parameters, read when it changes.
+    /// The other file's parameters, read when it changes; none for a format the renderer does not draw.
     fn other_params(&mut self, e: &Editor) -> Option<EnvironmentParams> {
         if self.other.is_empty() {
             return None;
@@ -44,7 +44,8 @@ impl Mix {
 
         if self.other_params.as_ref().is_none_or(|(p, _)| *p != self.other) {
             let bytes = e.vfs()?.read(&self.other).ok()?;
-            let params = read_environment(&XmlDoc::parse(bytes).ok()?);
+            let doc = XmlDoc::parse(bytes).ok().filter(|d| !is_component_format(d))?;
+            let params = read_environment(&doc);
             self.other_params = Some((self.other.clone(), params));
         }
 

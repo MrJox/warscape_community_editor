@@ -279,6 +279,12 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// True for an `<environment_file>` or a `<lighting_file>`: Warhammer III's .environment and .lighting files. [`read_environment`] does not
+/// read them: their elements are others, and their values are in other units.
+pub fn is_component_format(doc: &XmlDoc) -> bool {
+    doc.roots().first().is_some_and(|&root| matches!(doc.elements()[root].name.as_str(), "environment_file" | "lighting_file"))
+}
+
 /// Reads the environment parameters of a .environment / .lighting document.
 /// The sun textures Attila's engine has: it loads these two at start-up (fn 0x19106e0) and never the file a `sun_texture` names.
 pub const SUN_TEXTURES: [&str; 2] = ["rigidmodels/skybox/sundisk1.dds", "rigidmodels/skybox/moondisk1.dds"];

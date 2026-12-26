@@ -9,7 +9,7 @@ use wce_editor::editor::Editor;
 use wce_editor::{gui, styled, theme};
 use wce_formats::xml_doc::XmlDoc;
 use wce_scene::camera::Camera;
-use wce_scene::environment::read_environment;
+use wce_scene::environment::{is_component_format, read_environment};
 
 /// How many files the thumbnails show at most (the panel's search and battle conditions narrow them).
 pub(crate) const MAX: usize = 60;
@@ -63,9 +63,8 @@ impl Gallery {
             return;
         };
 
-        let Some(env) = e.vfs().and_then(|v| v.read(&file).ok()).and_then(|b| XmlDoc::parse(b).ok()).map(|d| read_environment(&d)) else {
-            return;
-        };
+        let doc = e.vfs().and_then(|v| v.read(&file).ok()).and_then(|b| XmlDoc::parse(b).ok());
+        let Some(env) = doc.filter(|d| !is_component_format(d)).map(|d| read_environment(&d)) else { return };
 
         let density = gui::io().DisplayFramebufferScale.x.max(1.0);
         let px = ((THUMB.0 * density) as u32, (THUMB.1 * density) as u32);

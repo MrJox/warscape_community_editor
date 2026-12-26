@@ -343,6 +343,9 @@ pub const ATTILA: GraphicsCatalogue =
 pub const THRONES_OF_BRITANNIA: GraphicsCatalogue =
     GraphicsCatalogue { options: THRONES_OPTIONS, presets: THRONES_PRESETS, texture_quality_by_memory: TEXTURE_BY_MEMORY };
 
+/// Warhammer III's: none read from the game yet, as no tool that draws is shown for it (docs/plans/warhammer_3.md).
+pub const WARHAMMER_3: GraphicsCatalogue = GraphicsCatalogue { options: &[], presets: &[], texture_quality_by_memory: TEXTURE_BY_MEMORY };
+
 /// A Rome 2 preset (fn 0x1144c3b0; docs/re/graphics_options.md): anti-aliasing, filtering, the level of the quality options, the
 /// shadows' level, SSAO, distortion, cloud shadows, god rays, the texture quality; depth of field, grain and the vignette off.
 #[allow(clippy::too_many_arguments)]
