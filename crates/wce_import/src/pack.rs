@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use wce_vfs::uses::{asset_paths, followed, uses};
+use wce_vfs::uses::{ANIMATION_TABLES, asset_paths, followed, table_words, uses};
 use wce_vfs::{GameProfile, Vfs, mod_pack, normalize};
 
 use crate::settings::{ImportFile, Kind, Project, loose_path};
@@ -100,6 +100,7 @@ pub fn items(project: &Project) -> Vec<Item> {
         let group = match file.kind {
             Kind::Building => Group::Buildings,
             Kind::UnitPart | Kind::Prop => Group::Parts,
+            Kind::Clip | Kind::Skeleton => Group::Units,
             Kind::Texture => Group::Textures,
             _ => Group::Ready,
         };
@@ -190,6 +191,7 @@ pub fn check(project: &Project, vfs: &Vfs, all: &[Item], ticked: &BTreeSet<Strin
         let found = uses(vfs, &all_files, &made.uses, without);
         let mut more: Vec<(usize, String)> = found.own.iter().filter_map(|(p, by)| Some((*by_file.get(p)?, by.clone()))).collect();
         more.extend(rows_of(project, all, &found.own));
+        more.extend(animations_of(project, all, &chosen, made));
         let before = chosen.len();
         for (i, by) in more {
             if chosen.insert(i) {
@@ -268,7 +270,7 @@ pub fn used_by(project: &Project, named: &[(String, String)]) -> BTreeMap<String
     for user in &all {
         for path in user.files.iter().filter(|p| followed(p) && !p.ends_with(".dds")) {
             let bytes = loose_path(project, path).ok().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
-            for used in asset_paths(&bytes).iter().filter_map(|p| by_file.get(p)).filter(|i| i.id != user.id) {
+            for used in asset_paths(path, &bytes).iter().filter_map(|p| by_file.get(p)).filter(|i| i.id != user.id) {
                 out.entry(used.id.clone()).or_default().insert(user.name.clone());
             }
         }
@@ -317,6 +319,40 @@ fn rows_of(project: &Project, all: &[Item], files: &BTreeMap<String, String>) ->
         if let Some(key) = keys.iter().find(|k| has(&bytes, k.as_bytes())) {
             out.push((i, format!("rigidmodels/buildings/{key}")));
         }
+    }
+
+    out
+}
+
+/// The items that go with the units' own animation tables: a table with the rows that name it, and the rows with the tables they name.
+fn animations_of(project: &Project, all: &[Item], chosen: &BTreeSet<usize>, made: &Made) -> Vec<(usize, String)> {
+    let bytes = |path: &String| loose_path(project, path).ok().and_then(|p| std::fs::read(p).ok()).unwrap_or_default();
+    let tables = all.iter().enumerate().filter(|(_, i)| i.import.is_none() && i.id.starts_with(ANIMATION_TABLES));
+    let tables: Vec<(usize, Vec<String>)> = tables.map(|(i, item)| (i, table_words(&bytes(&item.id), "animation_table"))).collect();
+    if tables.is_empty() {
+        return vec![];
+    }
+
+    // A name in a row has its length before it.
+    let names = |rows: &[u8], name: &String| {
+        let mut whole = u16::try_from(name.len()).unwrap_or_default().to_le_bytes().to_vec();
+        whole.extend(name.as_bytes());
+        has(rows, &whole)
+    };
+    let mut out = vec![];
+    for (i, item) in all.iter().enumerate().filter(|(_, i)| i.import.is_none() && i.id.starts_with("db/")) {
+        let rows = bytes(&item.id);
+        for (table, _) in tables.iter().filter(|(_, own)| own.iter().any(|n| names(&rows, n))) {
+            if chosen.contains(table) {
+                out.push((i, all[*table].id.clone()));
+            } else if chosen.contains(&i) {
+                out.push((*table, item.id.clone()));
+            }
+        }
+    }
+
+    for (path, rows) in made.files.iter().filter(|(p, _)| p.starts_with("db/")) {
+        out.extend(tables.iter().filter(|(_, own)| own.iter().any(|n| names(rows, n))).map(|(table, _)| (*table, path.clone())));
     }
 
     out

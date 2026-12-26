@@ -17,6 +17,7 @@
 #   WCE_ROME2_DB  Rome 2's tile database in the kit's format (the Terrain tool's packs tree: <cache>/neighbours/rome_2_*/raw_data/terrain/tiles/battle/_tile_database)
 #   WCE_BOB_KIT  a scratch Assembly Kit BOB_Terrain ran in: the Heights & Normals and Tilemap gates compare with its outputs (skipped when not set)
 #   WCE_BOB_BUILDINGS  the working_data BOB made of assembly_kit's buildings (scripts/re/bob_oracle.py run --processor Building): the importer's are compared with it (skipped when not set)
+#   WCE_BOB_PARTS, WCE_BOB_CLIPS  the same of --processor Cs2: unit parts, and animations and skeletons, whose sources WCE_BOB_CLIPS_RAW has
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 . "$ROOT/scripts/lib.sh"
@@ -107,6 +108,10 @@ fi
 # The importer's unit parts and weapons against BOB's (working_data of `bob_oracle.py run --processor Cs2`).
 if [ -n "${WCE_BOB_PARTS:-}" ]; then
     run part_check ex wce_import part_check "$GAME/assembly_kit/raw_data/VariantMeshes" --bob "$WCE_BOB_PARTS" --skeletons "$WCE_BOB_PARTS"
+fi
+# The importer's animations and skeletons against BOB's: WCE_BOB_CLIPS is its working_data, WCE_BOB_CLIPS_RAW the raw_data it had.
+if [ -n "${WCE_BOB_CLIPS:-}" ] && [ -n "${WCE_BOB_CLIPS_RAW:-}" ]; then
+    run clip_check ex wce_import clip_check "$WCE_BOB_CLIPS_RAW" --bob "$WCE_BOB_CLIPS"
 fi
 run vfx_check_rain    ex wce_assets vfx_check "rain heavy"
 run unit_formats      ex wce_assets unit_formats_check "$GAME"

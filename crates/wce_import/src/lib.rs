@@ -5,7 +5,7 @@
 //!
 //! 1. [`look()`]: files and folders become [`Asset`]s, each with its kind, its companion files, the settings it would be imported with
 //!    ([`settings`] has the order they are taken in) and what is wrong so far.
-//! 2. [`prepare`]: converts and checks one asset. Nothing is written.
+//! 2. [`import::prepare`]: converts and checks one asset. Nothing is written.
 //! 3. [`Prepared::publish`]: writes the asset's sources, game files and settings file, all of them or none.
 //!
 //! [`reimport()`] and [`delete`] work from the settings file (`<asset>.wce_import`) an import leaves beside its source: it lists what was
@@ -14,13 +14,16 @@
 //! [`textures()`] looks at what an imported building or unit part still needs, where its file says it is. [`pack`] puts all that the
 //! project has for the game into a mod pack.
 
+pub mod bone_table;
 pub mod building;
+pub mod clip;
 pub mod geometry;
 mod hash;
 pub mod import;
 pub mod look;
 pub mod material;
 pub mod model;
+mod motion;
 pub mod names;
 pub mod pack;
 pub mod part;
@@ -28,6 +31,7 @@ pub mod problem;
 mod publish;
 pub mod ready;
 pub mod reimport;
+pub mod rig;
 pub mod rules;
 pub mod scene;
 pub mod settings;
@@ -38,8 +42,9 @@ pub mod wanted;
 pub mod words;
 
 pub use building::BuildingSettings;
+pub use clip::ClipSettings;
 pub use hash::hash;
-pub use import::{Outcome, Owners, Prepared, import, prepare, undo};
+pub use import::{Outcome, Owners, Prepared, import, import_one, undo};
 pub use look::{Asset, Batch, Choices, Refused, Source, look};
 pub use part::PartSettings;
 pub use problem::{Answer, Level, Problem};

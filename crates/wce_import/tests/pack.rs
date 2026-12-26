@@ -173,3 +173,32 @@ fn what_uses_an_import() {
     assert_eq!(found.keys().collect::<Vec<_>>(), [&name]);
     assert_eq!(found[&name].iter().collect::<Vec<_>>(), ["a tile", "house/house.rigid_model_v2"]);
 }
+
+#[test]
+fn a_units_own_animations_go_together() {
+    let b = Bench::new();
+    let row = |name: &str| format!("\0\0unit{}\0{name}\0", char::from(name.len() as u8));
+    b.loose("db/land_units_tables/!own", &row("wce_unit"));
+    b.loose("db/factions_tables/!own", &row("wce_unit_of_others"));
+    b.loose(
+        "animations/animation_tables/wce_unit.txt",
+        "animation_table wce_unit\r\n{\r\n\tfragment\t\twce_unit_a\r\n\tfragment\t\tb\r\n}\r\n",
+    );
+    b.loose("animations/animation_fragments/wce_unit_a.txt", "STAND\t\tfilename = \"animations/imported/mine.anim\"\t\tx = on, \r\n");
+    b.loose("animations/imported/mine.anim", "clip");
+    b.loose("animations/imported/other.anim", "clip");
+    let all = [
+        "animations/animation_fragments/wce_unit_a.txt",
+        "animations/animation_tables/wce_unit.txt",
+        "animations/imported/mine.anim",
+        "db/land_units_tables/!own",
+    ];
+    for ticked in [all[1], all[3]] {
+        let found = b.check(&[ticked], &Made::default());
+        assert_eq!(found.files.keys().collect::<Vec<_>>(), all.iter().collect::<Vec<_>>(), "from {ticked}");
+    }
+
+    let rows = Made { files: vec![("db/land_units_tables/x".to_owned(), row("wce_unit").into_bytes())], uses: vec![] };
+    let found = b.check(&[], &rows);
+    assert!(all[..3].iter().all(|f| found.files.contains_key(*f)), "{found:?}");
+}

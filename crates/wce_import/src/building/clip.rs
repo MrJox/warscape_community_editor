@@ -5,48 +5,14 @@
 //! signs it turns a part the long way round, which shows as a flicker; here every part turns the short way.
 
 use wce_formats::anim::RawAnim;
-use wce_formats::cas2::{Cas2File, Track};
+use wce_formats::cas2::Cas2File;
 
 use super::parts::Item;
+use crate::motion;
 use crate::problem::Problem;
 
 /// The skeleton's name in the model and the clip.
 pub const SKELETON: &str = "building";
-
-/// The keys around a time, and how far it is between them.
-fn between<T>(track: &Track<T>, t: f32) -> Option<(&T, &T, f32)> {
-    let last = track.keys.len().min(track.values.len()).checked_sub(1)?;
-    let next = track.keys[..=last].partition_point(|&k| k <= t);
-    if next == 0 {
-        return Some((&track.values[0], &track.values[0], 0.0));
-    }
-
-    if next > last {
-        return Some((&track.values[last], &track.values[last], 0.0));
-    }
-
-    let (a, b) = (track.keys[next - 1], track.keys[next]);
-    Some((&track.values[next - 1], &track.values[next], if b > a { (t - a) / (b - a) } else { 0.0 }))
-}
-
-fn turned(a: [f32; 4], b: [f32; 4], f: f32) -> [f32; 4] {
-    let mut cos: f32 = a.iter().zip(&b).map(|(x, y)| x * y).sum();
-    let mut b = b;
-
-    // The short way round.
-    if cos < 0.0 {
-        b = b.map(|v| -v);
-        cos = -cos;
-    }
-
-    let (p, q) = if cos > 0.9999 {
-        (1.0 - f, f)
-    } else {
-        let angle = cos.min(1.0).acos();
-        (((1.0 - f) * angle).sin() / angle.sin(), (f * angle).sin() / angle.sin())
-    };
-    std::array::from_fn(|i| a[i] * p + b[i] * q)
-}
 
 /// The clip of some parts, at a number of frames a second.
 pub fn clip(scene: &Cas2File, parts: &[Item<'_>], fps: f32, problems: &mut Vec<Problem>) -> RawAnim {
@@ -78,27 +44,11 @@ pub fn clip(scene: &Cas2File, parts: &[Item<'_>], fps: f32, problems: &mut Vec<P
     for frame in 0..frames {
         let t = frame as f32 * step;
         for (bone, node) in nodes.iter().enumerate() {
-            let place = node.position.as_ref().and_then(|p| between(p, t));
-            let place = place.map_or([0.0; 3], |(a, b, f)| std::array::from_fn(|i| a[i] + (b[i] - a[i]) * f));
-            let turn = node.rotation.as_ref().and_then(|r| between(r, t)).map_or([0.0, 0.0, 0.0, 1.0], |(a, b, f)| turned(*a, *b, f));
-            out.set_local(frame, bone, (place, turn));
+            let (place, turn) = motion::at(node, t);
+            out.translations[frame][bone] = place;
+            out.rotations[frame][bone] = motion::packed(turn);
         }
     }
 
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn between_keys_and_past_the_ends() {
-        let track = Track { keys: vec![1.0, 2.0, 4.0], values: vec![10.0, 20.0, 40.0], ..Track::default() };
-        let at = |t: f32| between(&track, t).map(|(a, b, f)| a + (b - a) * f);
-        assert_eq!([0.0, 1.0, 1.5, 3.0, 4.0, 9.0].map(at), [10.0, 10.0, 15.0, 30.0, 40.0, 40.0].map(Some));
-        assert_eq!(between(&Track::<f32>::default(), 1.0), None);
-        let half = turned([0.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0], 0.5);
-        assert!((half[1] - 0.5f32.sqrt()).abs() < 1e-6 && (half[3] - 0.5f32.sqrt()).abs() < 1e-6);
-    }
 }

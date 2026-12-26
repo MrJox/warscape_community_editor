@@ -175,6 +175,39 @@ impl Animation {
     }
 }
 
+/// What a version 5 file has of its bones, read without its frames.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Tracks {
+    pub table_version: u32,
+
+    /// Per bone, if it moves and if it turns.
+    pub bones: Vec<(bool, bool)>,
+}
+
+impl Tracks {
+    /// The skeleton's name and what the clip has; `None` for anything but a version 5 file.
+    pub fn read(bytes: &[u8]) -> Option<(String, Self)> {
+        let mut r = Reader(ByteReader::new(bytes));
+        if r.u32().ok()? != 5 {
+            return None;
+        }
+
+        let table_version = r.u32().ok()?;
+        r.u32().ok()?;
+        let skeleton = r.string(false)?;
+        r.u32().ok()?;
+        let n = r.u32().ok()? as usize;
+        for _ in 0..n {
+            r.string(false)?;
+            r.i32().ok()?;
+        }
+
+        let mut tracks = || (0..n).map(|_| r.i32().ok().map(|t| t >= 0)).collect::<Option<Vec<bool>>>();
+        let (moves, turns) = (tracks()?, tracks()?);
+        Some((skeleton, Self { table_version, bones: moves.into_iter().zip(turns).collect() }))
+    }
+}
+
 /// A version 5 `.anim` as stored, to be changed and written back ([`RawAnim::encode`] gives a file back byte for byte): the header, the
 /// bones, the track tables and each frame's translations and rotations (x y z w, i16 over 32767), and whatever follows the frames.
 #[derive(Clone, Debug, PartialEq)]

@@ -620,3 +620,19 @@ fn a_texture_a_building_needs_goes_where_it_looks() {
     let (_, batch) = textures(&b.project, &all[1..]).remove(0);
     assert!(batch.assets[0].problems.iter().any(|p| p.blocks() && p.text.contains("imported already")), "{:?}", batch.assets[0].problems);
 }
+
+#[test]
+fn a_bone_table_stands_for_its_skeleton() {
+    let b = Bench::new();
+    let table = b.write("work/beast.bone_table", b"version = 1\n");
+    let alone = look(&b.project, std::slice::from_ref(&table), &Choices::default());
+    assert!(alone.assets.is_empty() && alone.refused[0].why.contains("beast.cs2"), "{:?}", alone.refused);
+
+    // Beside it: the skeleton is what is looked at (here a damaged one), once.
+    let scene = b.write("work/beast.CS2", b"none");
+    for given in [vec![table.clone()], vec![table, scene]] {
+        let found = look(&b.project, &given, &Choices::default());
+        let named: Vec<_> = found.assets.iter().map(|a| a.name.to_lowercase()).collect();
+        assert_eq!((named, found.refused), (vec!["beast.cs2".to_owned()], vec![]));
+    }
+}

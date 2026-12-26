@@ -13,6 +13,7 @@ use wce_formats::texture_convert::{TextureOptions, TextureRole};
 use wce_foundation::files::write_replacing;
 
 use crate::building::BuildingSettings;
+use crate::clip::ClipSettings;
 use crate::names;
 use crate::part::PartSettings;
 use crate::skeleton::Skeletons;
@@ -214,6 +215,8 @@ pub struct ImportFile {
     /// Of a unit part, a weapon or a prop.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<PartSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clip: Option<ClipSettings>,
     #[serde(default, rename = "source")]
     pub sources: Vec<Entry>,
     #[serde(default, rename = "output")]
@@ -423,7 +426,22 @@ pub fn settings_path(folder: &Path, asset: &str) -> PathBuf {
 ///
 /// The path has a name that Windows can't store, or leads out of the folder.
 pub fn loose_path(project: &Project, game: &str) -> Result<PathBuf, String> {
-    wce_foundation::publication::resource_path(&project.loose_dir(), &names::folder(game))
+    let path = wce_foundation::publication::resource_path(&project.loose_dir(), &names::folder(game))?;
+
+    // A file put there by hand may have capitals, which only some systems overlook.
+    if cfg!(windows) || path.exists() {
+        return Ok(path);
+    }
+
+    let game = names::folder(game);
+    Ok(spelled(&project.loose_dir(), &game.split('/').collect::<Vec<_>>()).unwrap_or(path))
+}
+
+/// The file of a path below a folder, whatever its case.
+fn spelled(dir: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let Some((first, rest)) = parts.split_first() else { return dir.exists().then(|| dir.to_path_buf()) };
+    let entries = std::fs::read_dir(dir).ok()?.flatten();
+    entries.filter(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(first)).find_map(|e| spelled(&e.path(), rest))
 }
 
 #[cfg(test)]
@@ -439,6 +457,7 @@ mod tests {
             texture: Some(TextureSettings { role: TextureRole::Colour, options: TextureRole::Colour.options() }),
             building: None,
             part: None,
+            clip: None,
             sources: vec![Entry { file: "a_diffuse.tga".to_owned(), hash: "1-2".to_owned() }],
             outputs: vec![Entry { file: "rigidmodels/decals/a_diffuse.dds".to_owned(), hash: "3-4".to_owned() }],
             other: toml::Table::new(),

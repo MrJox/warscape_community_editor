@@ -83,11 +83,12 @@ impl UnitTool {
     pub(super) fn wear_place(&mut self, e: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
         let tree = document(e).filter(|_| !self.ship.on)?.tree();
         let there = self.slot_there(e, ray);
+        let skeleton = self.skeleton();
         let Some((path, Node::Slot(slot))) = there.and_then(|p| Some((p.clone(), tree.node(&p)?))) else {
-            return Some(DropPlace::default());
+            return Some(DropPlace { skeleton, ..DropPlace::default() });
         };
         let folder = self.kinds.clone().unwrap_or_default().home(slot).unwrap_or_default();
-        Some(DropPlace { id: Some(format!("{TOLD}{}", id_of(&path, slot))), folder })
+        Some(DropPlace { id: Some(format!("{TOLD}{}", id_of(&path, slot))), folder, skeleton })
     }
 
     /// The unit's slots, the likeliest for a model first: those that the game has such models in, the selected one, the ones that hang from
@@ -178,6 +179,7 @@ impl UnitTool {
 
     /// Files of the loose folders changed: the models, pictures and lists made of them are made again.
     pub(super) fn forget_files(&mut self, e: &mut Editor, paths: &[String]) {
+        self.forget_clips(e, paths);
         let ours: Vec<&String> = paths.iter().filter(|p| p.starts_with("variantmeshes/")).collect();
         if ours.is_empty() {
             return;

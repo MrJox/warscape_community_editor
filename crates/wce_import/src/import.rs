@@ -7,12 +7,14 @@ use std::sync::Arc;
 
 use wce_formats::cas2::Cas2File;
 
+use crate::bone_table::BoneTable;
 use crate::look::{Asset, Batch, Refused};
 use crate::problem::{Answer, Problem};
 use crate::publish::{all_or_none, output};
 use crate::settings::{Built, Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
+use crate::skeleton::{Skeletons, TABLE};
 use crate::wanted::{self, Wanted};
-use crate::{GamePacks, building, hash, names, part, ready, texture};
+use crate::{GamePacks, building, clip, hash, names, part, ready, rig, texture};
 
 /// Which import made each of the project's game files.
 #[derive(Clone, Debug, Default)]
@@ -96,7 +98,7 @@ impl Outcome {
     }
 }
 
-type Files = Vec<(String, Arc<[u8]>)>;
+pub(crate) type Files = Vec<(String, Arc<[u8]>)>;
 
 /// A building's files, and the textures they need.
 fn building(
@@ -149,6 +151,45 @@ fn part(
     }
 }
 
+/// An animation's file.
+fn animation(project: &Project, asset: &Asset, bytes: &[u8]) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+    let scene = Cas2File::parse(bytes).map_err(|e| vec![Problem::error(format!("it is damaged or cut short ({e}). Export it again."))])?;
+    let settings = asset.clip.clone().unwrap_or_default();
+    let found = project.skeletons().for_clips(&settings.skeleton);
+    let skeleton = found.ok_or_else(|| vec![Problem::question(Answer::Skeleton, "choose the skeleton it was made on")])?;
+    let mut problems = vec![];
+    let made = clip::make(&scene, &skeleton, &settings, &mut problems);
+    let name = format!("{}.anim", names::game_name(names::split(&asset.name).0));
+    match made {
+        Some(anim) if !problems.iter().any(Problem::blocks) => Ok((vec![(name, anim.encode().into())], problems)),
+        _ => Err(problems),
+    }
+}
+
+/// A skeleton's files.
+pub(crate) fn skeleton(asset: &Asset, sources: &Files) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+    let bytes = &sources[0].1;
+    let scene = Cas2File::parse(bytes).map_err(|e| vec![Problem::error(format!("it is damaged or cut short ({e}). Export it again."))])?;
+    let table = match sources.get(1) {
+        Some((name, bytes)) => {
+            let read = BoneTable::parse(&String::from_utf8_lossy(bytes));
+            Some(read.map_err(|e| vec![Problem::error(format!("{name}: {e}"))])?)
+        }
+
+        None => None,
+    };
+    let name = names::game_name(names::split(&asset.name).0);
+    let mut problems = vec![];
+    match rig::make(&name, &scene, table, &mut problems) {
+        Some(made) => {
+            let files = vec![(format!("{name}.anim"), made.anim), (format!("{name}.bone_inv_trans_mats"), made.inverse)];
+            Ok((files, problems))
+        }
+
+        None => Err(problems),
+    }
+}
+
 /// The game files of an asset from its sources' bytes.
 fn convert(
     project: &Project,
@@ -182,6 +223,8 @@ fn convert(
 
         (Some(Kind::Building), _) => building(project, asset, &sources[0].1, packs, needs),
         (Some(Kind::UnitPart | Kind::Prop), _) => part(project, asset, &sources[0].1, packs, needs).map(|(f, p)| (below(f), p)),
+        (Some(Kind::Clip), _) => animation(project, asset, &sources[0].1).map(|(f, p)| (below(f), p)),
+        (Some(Kind::Skeleton), _) => skeleton(asset, sources).map(|(f, p)| (below(f), p)),
         (Some(kind), _) => Err(vec![Problem::error(format!("{} can't be converted yet", kind.plural()))]),
         (None, _) => Err(vec![]),
     };
@@ -338,6 +381,7 @@ impl Prepared {
             texture: asset.texture,
             building: asset.building.clone(),
             part: asset.part.clone(),
+            clip: asset.clip.clone(),
             sources: entries(&self.sources),
             outputs: entries(&self.outputs),
             other: last.map(|l| l.other.clone()).unwrap_or_default(),
@@ -459,6 +503,29 @@ pub fn undo(project: &Project, outcomes: &[Outcome]) -> Result<Vec<String>, Stri
     Ok(outcomes.iter().flat_map(|o| o.written.iter().chain(&o.deleted)).cloned().collect())
 }
 
+/// These skeletons with one made of its sources.
+pub(crate) fn with_skeleton(known: &Skeletons, files: &Files, sources: &Files) -> Option<Skeletons> {
+    let (path, anim) = files.first()?;
+    let name = names::split(path.rsplit('/').next().unwrap_or_default()).0;
+    let table = sources.iter().find(|s| s.0.to_ascii_lowercase().ends_with(TABLE));
+    let table = table.and_then(|(_, t)| BoneTable::parse(&String::from_utf8_lossy(t)).ok());
+    Some(known.and(name, anim, table.as_ref()))
+}
+
+/// Imports one asset. A skeleton is there, in the project, for the animations that come after it.
+pub fn import_one(project: &mut Project, owners: &mut Owners, asset: Asset, packs: GamePacks<'_>) -> Outcome {
+    let prepared = prepare(project, owners, asset, packs);
+    let made = (prepared.asset.kind == Some(Kind::Skeleton)).then(|| (prepared.outputs.clone(), prepared.sources.clone()));
+    let outcome = prepared.publish(project, owners);
+    if let Some((files, sources)) = made.filter(|_| outcome.imported())
+        && let Some(skeletons) = with_skeleton(project.skeletons(), &files, &sources)
+    {
+        *project = project.clone().with_skeletons(Arc::new(skeletons));
+    }
+
+    outcome
+}
+
 /// Imports the assets of a batch one after the other (each uses every core), and tells `progress` how many are done and which is next:
 /// false stops there. An asset that can't be imported keeps none of the others back.
 pub fn import(
@@ -468,6 +535,8 @@ pub fn import(
     mut progress: impl FnMut(usize, usize, &str) -> bool,
 ) -> (Vec<Outcome>, Vec<Refused>) {
     let mut owners = Owners::of(project);
+
+    let mut project = project.clone();
     let all = batch.assets.len();
     let mut out = vec![];
     for (i, asset) in batch.assets.into_iter().enumerate() {
@@ -475,7 +544,7 @@ pub fn import(
             break;
         }
 
-        out.push(prepare(project, &owners, asset, packs).publish(project, &mut owners));
+        out.push(import_one(&mut project, &mut owners, asset, packs));
     }
 
     (out, batch.refused)

@@ -22,8 +22,8 @@ use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
 use wce_import::skeleton::{self, Skeletons};
 use wce_import::{
-    Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, Wanted, delete, delete_leftovers, find, list, look,
-    names, prepare, reimport, undo,
+    Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, Wanted, delete, delete_leftovers, find, import_one,
+    list, look, names, reimport, undo,
 };
 use wce_scene::render_scene::DocumentId;
 
@@ -50,6 +50,7 @@ pub(crate) struct Imports {
 
     /// Something imported whose place the user chooses from a list, which opens in this frame.
     placing: Option<(ImportedAsset, Vec<(String, String)>, bool)>,
+    place_filter: String,
 
     /// The dock the Log is in this frame (0: it is not shown): where the panel goes in a layout that has no place for it.
     pub(crate) dock: crate::gui::ImGuiID,
@@ -164,6 +165,9 @@ struct DropAt {
 
     /// The game's folder of the models that belong there ([`crate::tool::DropPlace`]); None: the tool can't tell yet.
     near: Option<String>,
+
+    /// The skeleton of what is there.
+    skeleton: Option<String>,
 }
 
 /// Who asked for an import, which says how its end is told.
@@ -346,8 +350,12 @@ fn work(
 ) -> Done {
     let mut found = find(project);
 
-    // The textures first: a model says which of its own are nowhere.
-    found.rows.sort_by_key(|r| matches!(r.asset.kind, Some(Kind::Building | Kind::UnitPart | Kind::Prop)));
+    // The skeletons first, for what moves on them; the textures before the models: one says which of its own are nowhere.
+    found.rows.sort_by_key(|r| match r.asset.kind {
+        Some(Kind::Skeleton) => 0,
+        Some(Kind::Building | Kind::UnitPart | Kind::Prop) => 2,
+        _ => 1,
+    });
     let unclear = || found.rows.iter().any(Row::blocked);
     if !found.rows.is_empty() && (ask == Ask::Always || ask == Ask::IfNeeded && unclear()) {
         return Done { rows: found.rows.into_iter().map(|r| (r, None)).collect(), refused: found.refused, asks: true };
@@ -375,6 +383,7 @@ fn import_all(
     progress: &Progress,
 ) -> Vec<(Row, Option<Outcome>)> {
     let all = found.len();
+    let mut project = project.clone();
     let mut rows = vec![];
     for (i, mut row) in found.into_iter().enumerate() {
         if progress.stop.load(Ordering::Relaxed) {
@@ -385,7 +394,7 @@ fn import_all(
         log::info(format!("importing {} of {all}: {}", i + 1, row.asset.name));
         *progress.at.lock().unwrap_or_else(PoisonError::into_inner) = (i, all, row.asset.name.clone());
         let known = row.asset.problems.len();
-        let outcome = prepare(project, owners, row.asset.clone(), packs).publish(project, owners);
+        let outcome = import_one(&mut project, owners, row.asset.clone(), packs);
         if !outcome.imported() {
             row.tried = outcome.problems.get(known..).unwrap_or_default().to_vec();
         }
@@ -416,13 +425,21 @@ fn imported_asset(settings: &Path, kind: Kind, target: &str) -> ImportedAsset {
         _ => None,
     };
     let skinned = matches!(kind, Kind::UnitPart | Kind::Prop).then_some(kind == Kind::UnitPart);
-    ImportedAsset { name, building, model, skinned }
+    let clip = match kind {
+        Kind::Clip => Some(format!("{target}/{}.anim", names::game_name(stem))),
+        Kind::Ready if ending == "anim" && !target.starts_with(skeleton::FOLDER) => {
+            Some(format!("{target}/{}.anim", names::game_name(stem)))
+        }
+        _ => None,
+    };
+    ImportedAsset { name, building, model, skinned, clip }
 }
 
-/// The model of an import with one, when it was imported.
+/// The model or animation of an import with one, when it was imported.
 fn one_model(done: &Done) -> Option<ImportedAsset> {
     let asset = |r: &Row| imported_asset(&r.asset.settings_path(), r.asset.kind.unwrap_or(Kind::Ready), &r.asset.target);
-    let mut models = done.rows.iter().map(|(r, o)| (asset(r), o)).filter(|(a, _)| a.building.is_some() || a.model.is_some());
+    let mut models =
+        done.rows.iter().map(|(r, o)| (asset(r), o)).filter(|(a, _)| a.building.is_some() || a.model.is_some() || a.clip.is_some());
     let ((asset, outcome), None) = (models.next()?, models.next()) else { return None };
     outcome.as_ref().is_some_and(Outcome::imported).then_some(asset)
 }
@@ -483,10 +500,32 @@ impl Editor {
         let mount = self.renderer_generation;
         let known = self.imports.skeletons.as_ref().filter(|(of, _)| *of == mount).map(|(_, s)| s.clone());
         let skeletons = known.unwrap_or_else(|| {
-            Arc::new(Skeletons::new(move || {
+            let (mounted, own) = (vfs.clone(), project.clone());
+            let read = move || {
                 let name = |p: &str| names::split(p.rsplit('/').next().unwrap_or_default()).0.to_owned();
-                vfs.list(skeleton::FOLDER, ".anim").iter().filter_map(|p| Some((name(p), vfs.read(p).ok()?))).collect()
-            }))
+                let mut all: Vec<(String, Vec<u8>)> =
+                    vfs.list(skeleton::FOLDER, ".anim").iter().filter_map(|p| Some((name(p), vfs.read(p).ok()?))).collect();
+
+                // The bone tables of the project's own, which no game file has.
+                for (settings, file) in
+                    own.imports().into_iter().filter_map(|(s, f)| Some((s, f.ok()?))).filter(|(_, f)| f.kind == Kind::Skeleton)
+                {
+                    for source in file.sources.iter().filter(|s| s.file.to_ascii_lowercase().ends_with(skeleton::TABLE)) {
+                        let bytes = std::fs::read(settings.with_file_name(&source.file));
+                        all.extend(bytes.ok().map(|b| (source.file.to_ascii_lowercase(), b)));
+                    }
+                }
+
+                all
+            };
+            let clips = move |show: &mut dyn FnMut(&[u8])| {
+                for path in mounted.list("animations/", ".anim").into_iter().filter(|p| !p.starts_with(skeleton::FOLDER)) {
+                    if let Ok(bytes) = mounted.read(path) {
+                        show(&bytes);
+                    }
+                }
+            };
+            Arc::new(Skeletons::new(read).with_clips(clips))
         });
         self.imports.skeletons = Some((mount, skeletons.clone()));
         project.with_skeletons(skeletons)
@@ -550,6 +589,7 @@ impl Editor {
         let ask = self.import_ask();
         let mut choices = Choices::default();
         choices.part.near = at.as_ref().and_then(|at| at.near.clone());
+        choices.clip.near = at.as_ref().and_then(|at| at.skeleton.clone());
         let find = move |project: &Project| Found::files(project, &files, &choices);
         self.order_import(Order { find: Box::new(find), ask, by: at.map_or(By::User, By::Drop) });
     }
@@ -745,6 +785,7 @@ impl Editor {
 
         let mut said = vec![];
         let worn = one.as_ref().is_some_and(|a| a.model.is_some());
+        let plays = one.as_ref().is_some_and(|a| a.clip.is_some());
         let placed = placed
             .and_then(|p| p.map_err(|why| said.push((if worn { Level::Question } else { Level::Warning }, notice::sentence(&why)))).ok());
 
@@ -752,9 +793,11 @@ impl Editor {
             let mut text = match (&ended[..], placed.is_some()) {
                 ([], _) => "Nothing was imported".to_owned(),
                 ([(a, ..)], true) if worn => format!("Imported {}, and the unit wears it", a.name),
+                ([(a, ..)], true) if plays => format!("Imported {}, and the unit plays it", a.name),
                 ([(a, ..)], true) => format!("Imported and placed {}", a.name),
                 ([(a, ..)], false) => format!("Imported {}", a.name),
                 (many, true) if worn => format!("Imported {}, and the unit wears the model", plural(many.len(), "asset")),
+                (many, true) if plays => format!("Imported {}, and the unit plays the animation", plural(many.len(), "asset")),
                 (many, true) => format!("Imported {}, and placed the building", plural(many.len(), "asset")),
                 (many, false) => format!("Imported {}", plural(many.len(), "asset")),
             };
@@ -790,7 +833,7 @@ impl Editor {
 
             let mut actions = vec![];
             if !ended.is_empty() && !rebuilt {
-                if placed.is_none()
+                if (placed.is_none() || plays)
                     && let Some(asset) = one
                 {
                     actions.push(Action::Use(asset));
@@ -852,6 +895,7 @@ impl Editor {
     /// A button that uses something imported was pressed: the user is asked for its place, when the tool has several.
     fn use_or_ask(&mut self, asset: ImportedAsset) {
         let places = self.with_active_tool(|t, e| t.import_places(e, &asset)).unwrap_or_default();
+        self.imports.place_filter.clear();
         if places.is_empty() {
             let said = self.use_import(&asset, &UseAt::Click);
             let failed = said.is_err();
@@ -871,6 +915,7 @@ impl Editor {
     /// The list of places for something imported.
     fn draw_places(&mut self) {
         const LIST: &str = "##import_places";
+        const MOST: usize = 14;
         let Some((asset, places, opens)) = self.imports.placing.take() else { return };
         if opens {
             gui::open_popup(LIST);
@@ -880,9 +925,31 @@ impl Editor {
             return;
         }
 
-        gui::text_disabled(&format!("{} goes in", asset.name));
+        gui::text_disabled(&format!("{} {}", asset.name, if asset.clip.is_some() { "plays for" } else { "goes in" }));
         gui::separator();
-        let picked = places.iter().find(|(id, name)| gui::selectable(&format!("{name}##{id}"), false, 0)).map(|p| p.0.clone());
+
+        // The likeliest are in sight; the others are found by their names.
+        let long = places.len() > MOST;
+        let filter = &mut self.imports.place_filter;
+        if long {
+            if gui::is_window_appearing() {
+                gui::set_keyboard_focus_here(0);
+            }
+
+            gui::input_text("##import_place_filter", Some("filter"), filter, 128, 0);
+            gui::begin_child("##import_place_list", gui::v2(0.0, gui::text_line_height_with_spacing() * MOST as f32), 0, 0);
+        }
+
+        let words: Vec<String> = filter.split_whitespace().map(str::to_lowercase).collect();
+        let mut shown = places.iter().filter(|(_, name)| crate::pickers::matches(name, &words));
+        let picked = shown.find(|(id, name)| gui::selectable(&format!("{name}##{id}"), false, 0)).map(|p| p.0.clone());
+        if long {
+            gui::end_child();
+            if picked.is_some() {
+                gui::close_current_popup();
+            }
+        }
+
         gui::end_popup();
         match picked {
             Some(id) => self.place_at(&asset, id),
@@ -972,7 +1039,7 @@ pub(crate) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
         "import",
         &format!("import <file or folder>... {}", wce_import::words::USAGE),
-        "convert buildings, unit parts, weapons and textures, and copy files the game reads as they are, into the project; a script waits for it",
+        "convert buildings, unit parts, weapons, animations, skeletons and textures, and copy files the game reads as they are, into the project; a script waits for it",
         |e, a| match Choices::of(a) {
             Err(why) => CommandResult::fail(why),
             Ok((_, paths)) if paths.is_empty() => CommandResult::fail("usage: import <file or folder>..."),

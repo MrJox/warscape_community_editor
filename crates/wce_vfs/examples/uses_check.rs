@@ -39,7 +39,7 @@ fn main() {
 
             let Ok(bytes) = vfs.read(path) else { continue };
             files += 1;
-            for p in asset_paths(&bytes) {
+            for p in asset_paths(path, &bytes) {
                 let e = found.entry((ending(path), ending(&p))).or_default();
                 e.0 += 1;
                 if vfs.owner(&p).is_none() {

@@ -16,8 +16,8 @@ use serde::{Deserialize, Serialize};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
 use wce_editor::pickers::{pick_button, search_combo};
-use wce_editor::theme;
 use wce_editor::tool::{DropPlace, ImportedAsset, ProjectUses, Tool, UseAt};
+use wce_editor::{icons, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_editor_core::document::Document;
 use wce_editor_core::inspector::Inspector;
@@ -36,6 +36,8 @@ use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, S
 use wce_vfs::files::Files;
 use wce_vfs::normalize;
 
+#[path = "clips.rs"]
+mod clips;
 #[path = "ship.rs"]
 mod ship;
 #[path = "structure.rs"]
@@ -47,7 +49,7 @@ mod wear;
 #[path = "weather.rs"]
 mod weather;
 
-use crate::db::{LooksTables, Row, project_path};
+use crate::db::{LooksTables, Row, TABLES, project_path};
 use crate::document::{Source, Structural, VmdDocument};
 use crate::problems::{Problem, WEAPON_POINTS, check};
 use crate::slot_kinds::{Field, SlotKinds};
@@ -1474,9 +1476,24 @@ impl UnitTool {
 
         gui::separator_text("Animation");
         let slots: Vec<String> = self.models.first().map(|m| m.slots().into_iter().map(str::to_owned).collect()).unwrap_or_default();
-        let shown = if self.slot.is_empty() { "STAND".to_owned() } else { self.slot.clone() };
+        let shown = match self.slot.strip_prefix(clips::FILE) {
+            Some(file) => file_name(file).to_owned(),
+            None if self.slot.is_empty() => "STAND".to_owned(),
+            None => self.slot.clone(),
+        };
         if let Some(s) = self.combo("Plays", "The animation slot the soldiers loop, from their animation table.", &shown, &slots) {
             self.slot = s;
+        }
+
+        if self.has_own_clips() {
+            if gui::button(&format!("{}  Put back the game's", icons::UNDO_2)) {
+                let said = self.drop_own_clips(e);
+                e.status(said.as_ref().unwrap_or_else(|why| why), said.is_err());
+            }
+
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The unit has animations of its own in the project. This gives it the game's again; imported clips stay.");
+            }
         }
 
         gui::checkbox("Play", &mut self.playing);
@@ -1786,7 +1803,7 @@ impl UnitTool {
         let (Some(vfs), Some(schema)) = (e.vfs().cloned(), self.schema.clone()) else {
             return Err("the unit tables aren't read yet".to_owned());
         };
-        self.looks = Some(LooksTables::load(&vfs, &schema, &e.loose_dir())?);
+        self.looks = Some(LooksTables::load(&vfs, &schema, &e.loose_dir(), &TABLES)?);
         Ok(())
     }
 
@@ -2431,20 +2448,31 @@ impl Tool for UnitTool {
 
     fn import_use(&self, e: &Editor, asset: &ImportedAsset) -> Option<&'static str> {
         let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
-        (open && asset.model.is_some()).then_some("Wear")
+        match asset {
+            _ if !open => None,
+            ImportedAsset { model: Some(_), .. } => Some("Wear"),
+            ImportedAsset { clip: Some(_), .. } => Some("Use for..."),
+            _ => None,
+        }
     }
 
     fn import_places(&mut self, e: &mut Editor, asset: &ImportedAsset) -> Vec<(String, String)> {
-        self.wear_places(e, asset)
+        match &asset.clip {
+            Some(clip) => self.clip_places(clip),
+            None => self.wear_places(e, asset),
+        }
     }
 
     fn use_import(&mut self, e: &mut Editor, asset: &ImportedAsset, at: &UseAt) -> Result<String, String> {
-        self.wear(e, asset, at)
+        match &asset.clip {
+            Some(clip) => self.use_clip(e, clip, at),
+            None => self.wear(e, asset, at),
+        }
     }
 
     fn drop_hint(&self, e: &Editor) -> Option<&'static str> {
         let open = e.docs.of_tool(UNIT_TOOL_ID).is_some() && !self.ship.on;
-        open.then_some("A part or weapon joins the models of the slot under the cursor")
+        open.then_some("A part or weapon joins the models of the slot under the cursor; an animation is played")
     }
 
     fn drop_place(&mut self, e: &mut Editor, ray: (Float3, Float3)) -> Option<DropPlace> {
@@ -2656,7 +2684,7 @@ fn project_files(loose: &std::path::Path) -> Vec<(String, Vec<u8>)> {
         }
     }
 
-    for table in crate::db::TABLES {
+    for table in TABLES.into_iter().chain(crate::db::ANIMATION_TABLES) {
         let path = project_path(table);
         if let Ok(bytes) = std::fs::read(loose.join(&path)) {
             out.push((path, bytes));
@@ -2849,6 +2877,24 @@ fn register(c: &mut CommandRegistry<Editor>) {
             ok("")
         })
     });
+
+    c.add(
+        "unit_clip",
+        "unit_clip <clip> [slot] | revert",
+        "the unit plays a clip (its path in the game), for one of its actions if given; revert: the game's animations again",
+        |e, a| {
+            let (first, slot) = (a.first().cloned().unwrap_or_default(), a.get(1).cloned());
+            with_unit(e, |t, e| {
+                let said = match (first.as_str(), slot) {
+                    ("", _) => Err("usage: unit_clip <clip> [slot] | revert".to_owned()),
+                    ("revert", _) => t.drop_own_clips(e),
+                    (clip, Some(slot)) => t.give_clip(e, clip, &slot),
+                    (clip, None) => t.use_clip(e, clip, &UseAt::Click),
+                };
+                said.map_or_else(fail, ok)
+            })
+        },
+    );
 
     c.add(
         "unit_click_part",

@@ -81,6 +81,9 @@ pub struct ImportedAsset {
 
     /// If that one moves with bones, or hangs from one whole; None: it was not looked at.
     pub skinned: Option<bool>,
+
+    /// The path in the game of an animation.
+    pub clip: Option<String>,
 }
 
 /// Where a tool is to use something imported.
@@ -104,6 +107,9 @@ pub struct DropPlace {
 
     /// The game's folder of the models that belong there; empty when nothing tells.
     pub folder: String,
+
+    /// The skeleton of what is there, for an animation that fits several; empty when nothing tells.
+    pub skeleton: String,
 }
 
 /// The standard layout every tool starts from: inspector right, assets / log / history below, the viewport in the middle; a tool's main

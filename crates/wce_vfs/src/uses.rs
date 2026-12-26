@@ -9,13 +9,30 @@ const FOLLOWED: [&str; 7] = [".rigid_model_v2", ".cs2.parsed", ".variantmeshdefi
 
 /// If a file (its path normalized) may name others.
 pub fn followed(path: &str) -> bool {
-    FOLLOWED.iter().any(|x| path.ends_with(x))
+    // Of battle animations: the tables, their fragments, and what clips hold and are mixed with.
+    let animation = path.starts_with("animations/") && (path.ends_with(".txt") || path.ends_with(".meta"));
+    animation || FOLLOWED.iter().any(|x| path.ends_with(x))
 }
 
-/// Asset paths in a file's bytes: runs of path characters (UTF-8, or UTF-16 LE) with a `/` or `\` and an extension, normalized.
-pub fn asset_paths(bytes: &[u8]) -> BTreeSet<String> {
+/// The folder of the battle animation tables.
+pub const ANIMATION_TABLES: &str = "animations/animation_tables/";
+
+/// The words after each `key` of an animation table file: its tables' names (`animation_table`), their fragments (`fragment`).
+pub fn table_words(text: &[u8], key: &str) -> Vec<String> {
+    let text = String::from_utf8_lossy(text);
+    let words: Vec<&str> = text.split_whitespace().collect();
+    words.windows(2).filter(|w| w[0] == key).map(|w| w[1].to_owned()).collect()
+}
+
+/// Asset paths in a file's bytes: runs of path characters (UTF-8, or UTF-16 LE) with a `/` or `\` and an extension, normalized; and those
+/// an animation table names by their names alone.
+pub fn asset_paths(path: &str, bytes: &[u8]) -> BTreeSet<String> {
     let path_char = |c: u8| c.is_ascii_alphanumeric() || b"_-./\\ ".contains(&c);
     let mut found = BTreeSet::new();
+    if path.starts_with(ANIMATION_TABLES) {
+        found.extend(table_words(bytes, "fragment").iter().map(|f| normalize(&format!("animations/animation_fragments/{f}.txt"))));
+    }
+
     let mut take = |run: &[u8]| {
         let s = String::from_utf8_lossy(run);
         let s = s.trim().trim_start_matches(['/', '\\']);
@@ -85,7 +102,7 @@ pub fn uses(vfs: &Vfs, files: &[(&str, &[u8])], named: &[(String, String)], with
     let mut queue: VecDeque<(String, String, bool)> = named.iter().map(|(p, by)| (p.clone(), by.clone(), true)).collect();
     for (path, bytes) in files {
         if !path.ends_with(".dds") {
-            queue.extend(asset_paths(bytes).into_iter().map(|p| (p, (*path).to_owned(), true)));
+            queue.extend(asset_paths(path, bytes).into_iter().map(|p| (p, (*path).to_owned(), true)));
         }
     }
 
@@ -116,7 +133,7 @@ pub fn uses(vfs: &Vfs, files: &[(&str, &[u8])], named: &[(String, String)], with
         if followed(&path)
             && let Ok(bytes) = vfs.read_from(from, &path)
         {
-            queue.extend(asset_paths(&bytes).into_iter().map(|p| (p, path.clone(), first.loose)));
+            queue.extend(asset_paths(&path, &bytes).into_iter().map(|p| (p, path.clone(), first.loose)));
         }
     }
 
@@ -133,10 +150,23 @@ mod tests {
         // A UTF-16 string as CA's formats store it: its length first.
         b.extend([22, 0]);
         b.extend("Terrain\\Textures\\a.dds".encode_utf16().flat_map(u16::to_le_bytes));
-        let found = asset_paths(&b);
+        let found = asset_paths("", &b);
         assert!(found.contains("rigidmodels/buildings/rock_flat/rock_flat_piece01.rigid_model_v2"));
         assert!(found.contains("terrain/textures/a.dds"));
         assert!(!found.iter().any(|p| p.contains("noext")));
+    }
+
+    #[test]
+    fn an_animation_table_names_its_fragments() {
+        let text =
+            b"version 1\r\nanimation_table own\r\n{\r\n\t\tskeleton_type\t\ts\r\n\t\tfragment\t\tOwn_a\r\n\t\tfragment\t\tb\r\n}\r\n";
+        let table = "animations/animation_tables/own_animation_tables.txt";
+        let found: Vec<String> = asset_paths(table, text).into_iter().collect();
+        assert_eq!(found, ["animations/animation_fragments/b.txt", "animations/animation_fragments/own_a.txt"]);
+        assert_eq!(table_words(text, "animation_table"), ["own"]);
+        assert!(followed(table) && followed("animations/a/b.meta") && !followed("animations/a/b.anim") && !followed("text/a.txt"));
+        let line = b"STAND\t\tfilename = \"animations/a/b.anim\"\t\tmetadata = \"\"\t\tx = on, ";
+        assert_eq!(asset_paths("animations/animation_fragments/b.txt", line).into_iter().collect::<Vec<_>>(), ["animations/a/b.anim"]);
     }
 
     #[test]
@@ -145,6 +175,6 @@ mod tests {
         assert!((65..=90).contains(&path.len()));
         let mut b = vec![path.len() as u8, 0];
         b.extend(path.encode_utf16().flat_map(u16::to_le_bytes));
-        assert_eq!(asset_paths(&b).into_iter().collect::<Vec<_>>(), [path]);
+        assert_eq!(asset_paths("", &b).into_iter().collect::<Vec<_>>(), [path]);
     }
 }

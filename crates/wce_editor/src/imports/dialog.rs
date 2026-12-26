@@ -8,6 +8,7 @@ use std::thread::JoinHandle;
 use wce_formats::texture_convert::TextureRole;
 use wce_game_lists::{BuildingLists, readable};
 use wce_import::building::CATEGORIES;
+use wce_import::clip::{Carry, ClipSettings};
 use wce_import::look::Side;
 use wce_import::part;
 use wce_import::{Answer, Choices, Kind, Level, Project, Purpose, Refused};
@@ -385,14 +386,14 @@ impl Dialog {
             };
             gui::set_next_item_width(r.width);
             if gui::begin_combo("##kind", shown) {
-                for k in [Kind::Building, Kind::UnitPart, Kind::Prop] {
+                for k in [Kind::Building, Kind::UnitPart, Kind::Prop, Kind::Clip, Kind::Skeleton] {
                     if gui::selectable(kind_name(k), kind == Some(Some(k)), 0) {
                         asked = choose_and_look(move |c| c.kind = Some(k));
                     }
                 }
 
                 gui::begin_disabled(true);
-                for k in [Kind::Clip, Kind::Skeleton, Kind::Vegetation, Kind::Ship, Kind::CampaignModel] {
+                for k in [Kind::Vegetation, Kind::Ship, Kind::CampaignModel] {
                     gui::selectable(&format!("{} (not yet)", kind_name(k)), kind == Some(Some(k)), 0);
                 }
 
@@ -413,6 +414,11 @@ impl Dialog {
             Some(Kind::UnitPart | Kind::Prop) => {
                 drop(rows);
                 self.draw_part(&selected, e)
+            }
+
+            Some(Kind::Clip) => {
+                drop(rows);
+                self.draw_clip(&selected, e)
             }
 
             Some(Kind::Ready) => self.draw_ready(&selected, e),
@@ -536,9 +542,16 @@ impl Dialog {
             return asked;
         }
 
+        let tip = "Whose animations move it. The ones that have all of its bones come first; rome_man_game is the men of battles.";
+        self.draw_skeleton(selected, tip, e).or(asked)
+    }
+
+    /// The row with a part's or an animation's skeleton.
+    fn draw_skeleton(&mut self, selected: &[usize], tip: &str, e: &mut Editor) -> Option<Asked> {
         // Those that fit the first, then the others: what they lack is said once one is chosen.
-        let settings = selected.iter().filter_map(|&i| self.rows[i].asset.part.as_ref());
-        let current = common(settings.map(|p| p.skeleton.as_str()));
+        let of = |a: &wce_import::Asset| a.part.as_ref().map(|p| p.skeleton.clone()).or_else(|| Some(a.clip.as_ref()?.skeleton.clone()));
+        let all: Vec<String> = selected.iter().filter_map(|&i| of(&self.rows[i].asset)).collect();
+        let current = common(all.iter().map(String::as_str));
         let shown = match current {
             Some("") => "Choose...",
             Some(s) => s,
@@ -548,16 +561,63 @@ impl Dialog {
         let project = e.importer();
         let others: Vec<String> = project.skeletons().all().iter().map(|s| s.name.clone()).filter(|n| !names.contains(n)).collect();
         names.extend(others);
-        let r = styled::row(
-            "Skeleton",
-            "Whose animations move it. The ones that have all of its bones come first; rome_man_game is the men of battles.",
-        );
+        let r = styled::row("Skeleton", tip);
         gui::set_next_item_width(r.width);
-        if let Some(picked) = pickers::search_combo("##skeleton", "", self.filters.get_mut("skeleton"), shown, &names) {
-            asked = choose_and_look(move |x| x.part.skeleton = Some(picked.clone()));
+        let picked = pickers::search_combo("##skeleton", "", self.filters.get_mut("skeleton"), shown, &names)?;
+        choose_and_look(move |x| x.part.skeleton = Some(picked.clone()))
+    }
+
+    /// The settings of animations.
+    fn draw_clip(&mut self, selected: &[usize], e: &mut Editor) -> Option<Asked> {
+        let tip = "The one it was animated on. The ones whose bones it has come first; rome_man_game is the men of battles.";
+        let mut asked = self.draw_skeleton(selected, tip, e);
+        let all: Vec<_> = selected.iter().filter_map(|&i| self.rows[i].asset.clip.clone()).collect();
+        let first = all.first()?.clone();
+        if !gui::collapsing_header("Advanced", 0) {
+            return asked;
         }
 
-        asked
+        let r =
+            styled::row("Frames a second", "How finely it is stored; the game's own have 20. It plays at the speed it was animated at.");
+        gui::set_next_item_width(r.width);
+        let mut fps = first.fps;
+        if gui::drag_float("##clip_fps", &mut fps, 0.1, 1.0, 120.0, "%.0f fps") {
+            asked = choose(move |x| x.clip.fps = Some(fps));
+        }
+
+        let name = |c: Carry| match c {
+            Carry::Still => "Left to the game",
+            Carry::Turn => "Turns",
+            Carry::Move => "Turns and moves",
+        };
+        type Put = fn(&mut wce_import::look::ClipChoices, Carry);
+        let rows: [(&str, &str, &str, fn(&ClipSettings) -> Carry, Put); 3] = [
+            (
+                "body",
+                "Body",
+                "Moving bones too is for clips that stretch or shift them, as some of creatures.",
+                |c| c.body,
+                |x, c| x.body = Some(c),
+            ),
+            ("face", "Face", "Battle clips leave the face alone.", |c| c.face, |x, c| x.face = Some(c)),
+            (
+                "hands",
+                "Hands",
+                "Battle clips leave the fingers to the hand poses of the unit's animations.",
+                |c| c.hands,
+                |x, c| x.hands = Some(c),
+            ),
+        ];
+        for (id, label, tip, get, put) in rows {
+            let r = styled::row(label, tip);
+            let current = common(all.iter().map(get));
+            let options: Vec<(Carry, &str)> = Carry::ALL.into_iter().skip(usize::from(id == "body")).map(|c| (c, name(c))).collect();
+            if let Some(picked) = pick(id, "", r.width, current.map_or(SEVERAL, name), current, &options) {
+                asked = choose(move |x| put(&mut x.clip, picked));
+            }
+        }
+
+        self.draw_folder(selected, "anim", e).or(asked)
     }
 
     /// The row that says what textures are used by, which is where they go.

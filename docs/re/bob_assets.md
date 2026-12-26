@@ -162,12 +162,41 @@ frames of each clip file for all bones: 17,571 rotations within 0.002 degrees, 6
 
 - **Frames**: `2 * round(span * fps / 2) + 1`, halves rounded up, so always an odd number; `span` is the timeline's end minus its
   start. Compute it with a small tolerance: 1.2666667 s at 15 fps is meant to be exactly 9.5.
-- **Times**: frame `i` is taken at `start + i * span / (frames - 1)`. The file still says `fps`, so a clip whose length is no multiple
-  of two frames plays slightly faster or slower than authored. Between keys: slerp for rotations, linear for translations.
+- **Times**: frame `i` is taken at `start + span * (i / (frames - 1))`, in double precision, then rounded to single. The file still says
+  `fps`, so a clip whose length is no multiple of two frames plays slightly faster or slower than authored.
+- **Between keys** `a` and `b`, `a` the last one strictly before the time: linear for translations. Rotations go the short way: with a
+  dot product of 0.99 or more a straight blend, whose length is not put right, else a slerp (angle and sines in double precision, the
+  two factors in single).
+- **Stored rotations**: each part times 32767.5, rounded half to even, cut to the range of 16 bits; not made of length 1 first.
 - **Bones**: a track is the bone's transform relative to its parent **in the skeleton**. CS2 nodes that are no bones (`ref_hips` and
-  the like) are folded into the bone below them.
+  the like) are folded into the bone below them, from the bone upwards, in single precision.
+- **What is stored**, by the type of the bone in the `.bone_table`: `BT_ROOT` and `BT_FLOATING` turn and move, `BT_CORE` turns,
+  `BT_FACE` and the hands have nothing; the seven keys of `rules.bob` add to that.
 - **Top bones** are also turned by the scene root's rotation, the quaternion (x, y, z, w) at bytes 64 to 79 of the root's metadata:
   half a turn about Y in the clips looked at.
+
+`clip_check` (2026-12-26) converts the 84 clips and skeleton files with these rules: 77 are BOB's byte for byte, 4 but for the last bit
+of one to three values in single precision, and the 3 files of inverse places are within 0.01 mm. The skeleton was found without being
+told for all 78 clips.
+
+## Skeletons
+
+- A skeleton's `.anim` has two identical frames of the pose at the timeline's start, 20 fps, an end of 0.1 s, every bone turning and
+  moving. The bones are those of its `.bone_table` (`name, type, order` lines, `version =` and `cinematic =` above them), sorted by
+  order, depth and name; a floating bone has no parent.
+- `.bone_inv_trans_mats`: 1, the number of bones, then for each the inverse of its place in the model, 12 floats. BOB inverts a general
+  matrix, so its last bits differ from an inverse made from the turn and the place.
+
+### What is not as BOB has it: skeletons
+
+- Without a `.bone_table` BOB writes an empty file and no error; here every node is a bone, with a warning (**deliberate**).
+
+### Seen in the game
+
+A unit of vanilla legionaries with a table, a fragment and two clips of its own, named by its `land_units` row, fought a battle to the
+end (2026-12-26): 160 of 160 men, the clips in the game's memory. The game reads all animation tables when it starts, also those no unit
+names. A project row in `db/land_units_tables/!wce_unit_tool` wins over the game's: with 7 for its ammunition instead of 2, the men had 7.
+How the clips look was not checked on the screen.
 
 ## Textures
 

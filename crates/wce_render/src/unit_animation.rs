@@ -189,6 +189,18 @@ impl AnimationSet {
         self.slots = slots;
     }
 
+    /// The slots whose clips are of the whole body: no hand poses, no layers over another clip.
+    pub fn actions(&self) -> impl Iterator<Item = (&str, &[FragmentEntry])> {
+        let whole = |(slot, lines): &(&String, &Vec<FragmentEntry>)| !HAND_POSES.contains(&slot.as_str()) && !lines.iter().any(is_layer);
+        self.slots.iter().filter(whole).map(|(slot, lines)| (slot.as_str(), lines.as_slice()))
+    }
+
+    /// The fragment a slot's clips are of, with the weapon in hand.
+    pub fn fragment_of(&self, slot: &str) -> Option<&str> {
+        let shown = self.slots.get(slot)?;
+        self.fragments.iter().rev().find(|(_, own)| own.get(slot) == Some(shown)).map(|(name, _)| name.as_str())
+    }
+
     /// The weapon in hand is a missile weapon.
     pub fn missile(&self) -> bool {
         self.weapon.is_some_and(|w| self.weapons[w].missile)
@@ -1419,7 +1431,8 @@ impl UnitModel {
     pub fn play(&mut self, read: &Reader, slot: &str) -> bool {
         let mut rng = Rng(self.seed ^ 0x5851_F42D_4C95_7F2D);
         let slots = self.man.schedule(slot, &mut rng);
-        if !self.man.set.slots.contains_key(slot) || !self.man.play(read, &slots, &[], &mut rng) {
+        let there = slot.starts_with(FILE_SLOT) || self.man.set.slots.contains_key(slot);
+        if !there || !self.man.play(read, &slots, &[], &mut rng) {
             return false;
         }
 

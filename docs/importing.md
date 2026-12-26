@@ -12,7 +12,8 @@ commands are in `wce_editor/src/imports/`). Total War: Attila only. What is plan
 | `.dds`, `.rigid_model_v2`, `.anim`, `.cs2.parsed` | the same file, checked |
 | `.cs2` of a building | its models, collapses, logic file, defence zones and database rows ([below](#buildings)) |
 | `.cs2` of a unit part (skinned: a body, a helmet, clothes) or of a weapon, shield or crest (rigid) | its model ([below](#unit-parts-and-weapons)) |
-| any other `.cs2` | nothing yet: its kind (clip, skeleton, ...) is told and its meshes are checked, then it is refused, as it has no converter |
+| `.cs2` of an animation or a skeleton (a skeleton with its `.bone_table` beside it) | its `.anim`, a skeleton's `.bone_inv_trans_mats` too ([below](#animations-and-skeletons)) |
+| any other `.cs2` | nothing yet: its kind (a ship, vegetation, ...) is told and its meshes are checked, then it is refused, as it has no converter |
 | anything else | refused, with what to do instead ("Export it as CS2 first.") |
 
 A `.cs2`'s kind comes from its contents where they tell (pieces with destruction states, bones, no mesh), else from its folder
@@ -43,7 +44,7 @@ that are ready; the others stay in the dialog.
 **A drop** (`drop.rs`) says while the files hover what happens with them. One building dropped on the 3D view of the Tile or Prefab
 tool stands on the ground there, selected, as one undo step; undoing the import takes it away too, as long as the document was not
 edited since. Several buildings are only imported. In the Unit tool one part dropped on the soldier is worn by it
-([below](#unit-parts-and-weapons)). A sound replaces the one selected in the Audio tool; elsewhere the notice leads
+([below](#unit-parts-and-weapons)), and one animation is played by it ([below](#animations-and-skeletons)). A sound replaces the one selected in the Audio tool; elsewhere the notice leads
 there.
 
 **View > Imported assets** (`panel.rs`) lists what the project has, with pictures and whether it is up to date. A double click or
@@ -108,7 +109,8 @@ waits at its line, and the line fails when something was not imported (what coul
 - `to=<folder>`: the game's folder, over `for`.
 - `role=colour|normal|...`, `max_size=<pixels>` (0: as large as the source): for textures.
 - `kind=<kind>`: for a `.cs2` that nothing tells the kind of.
-- `skeleton=<name>`: for a unit part.
+- `skeleton=<name>`: for a unit part or an animation.
+- For animations: `fps=<number>`, `body=turn|move`, `face=still|turn|move`, `hands=still|turn|move`.
 - `overwrite`: files that were edited, or that no import made, are written over.
 - `from=original|project` (reimport): which copy of the source, when both changed.
 - For buildings: `category`, `sound`, `hit_points`, `burns=yes|no`, `collision_3d=yes|no`, `joiner=yes|no`, `auxiliary=yes|no`,
@@ -158,7 +160,8 @@ file = "rigidmodels/buildings/textures/wall_diffuse.dds"
 hash = "b8-90a1d2a2f8f5b1c3"
 ```
 
-A building's file has a `[building]` table instead, a unit part's or a weapon's a `[part]` table, with the settings below.
+A building's file has a `[building]` table instead, a unit part's or a weapon's a `[part]` table, an animation's a `[clip]` table, with
+the settings below.
 
 A hash is the length and FNV-1a of the contents. Keys an editor doesn't know are kept; a file with a higher `version` is not touched.
 
@@ -244,6 +247,50 @@ keeps models of that folder in other slots (a shield dropped on a helmet), or no
 notice's **Wear** lists the slots, the likeliest first. The definition is saved by the user. Nothing in a slot is replaced: to have
 every man wear it, delete the slot's other models.
 
+## Animations and skeletons
+
+**An animation** (`wce_import::clip`) is a `.cs2` without a mesh in which something moves. It becomes one `.anim`; its folder is the
+choice, that of the last import, its place in a kit (`rules.bob`'s `TargetPath`, else the source's own folder below `animations`), else
+`animations/imported`.
+
+**Its skeleton** is the game's or the project's with the bones the scene has, told apart by how long the bones are. It is asked only when
+bones are missing, or several are as near. Skeletons that come in the same import are made first and count too.
+
+What it has of each bone depends on what the bone is for, which the skeleton's `.bone_table` says (the project's or the kit's); without
+one, what most of the game's own clips on that skeleton have:
+
+| Setting | `rules.bob`, `[Animation]` | Usual |
+|---|---|---|
+| `skeleton` | `AnimationType` | the best match |
+| `fps` | `FPS` | 20 |
+| `body`: bones of the body turn, or turn and move | `CoreTranslations` | turn |
+| `face`, `hands`: left to the game, turn, or turn and move | `FaceTranslations`, `FaceRotations`, `LeftHand...`, `RightHand...` | left to the game |
+
+The root and places for weapons always turn and move.
+
+**A skeleton** (`wce_import::rig`) is told by its folder (`animations/skeletons`) or a `.bone_table` of its name beside it, and goes to
+`animations/skeletons`. The bone table is kept with the source; given by itself, it brings its skeleton. Without one, every node is a
+bone, with a warning.
+
+**Questions**: a skeleton nobody has. **Errors**: half of the skeleton's bones missing; more than 20,000 frames (a time range
+left at the scene's); a bone table that names what the scene lacks. **Warnings**: some bones missing; bones of the body more than
+3 cm from where the skeleton has them, which the clip leaves out (`body=move` keeps it); scaled bones; nothing that moves. A note says
+when faces or hands are animated but left out.
+
+**In the Unit tool** (`wce_unit_tool/src/clips.rs`): an animation dropped on the soldier plays at once, if it is for the soldier's
+skeleton; one for the mount's or another is imported only, and the notice says why. The notice's **Use for...** lists the unit's
+actions, the likeliest first by the names, with a filter. The action then plays this clip only, for this unit only (and those with
+the same `land_units` row, which it names):
+
+- The unit gets a table of its own, `animations/animation_tables/wce_<unit>_animation_tables.txt`, a copy of the one it had, and copies
+  of the fragments that have the action, `animations/animation_fragments/wce_<unit>_<fragment>.txt`; every other line stays as it was.
+- Its `land_units` row, in the project's `db/land_units_tables/!wce_unit_tool`, names that table.
+- The old clip's sounds and events stay when the two are about as long; else they are left out, and it says so.
+- **Put back the game's** (Preview panel) removes the unit's table, fragments and row; the clip stays imported.
+
+A mod pack of the unit takes all of it along, and so does the project as a mod pack: a unit's row, its table, the fragments and the
+clips bring each other.
+
 ## What is checked
 
 A problem is a note (decided or put right), a warning (imported all the same), a question (not imported until a choice answers it) or an
@@ -271,6 +318,8 @@ imported building's new model. A procedural wall built from an imported building
   property with BOB's files; what differs and why: [re/bob_assets.md](re/bob_assets.md), "What is not as BOB has it".
 - `part_check` (an example, a gate when `WCE_BOB_PARTS` names BOB's `working_data`): the same for unit parts, weapons and shields; what
   differs and why: [re/bob_assets.md](re/bob_assets.md), "Unit parts".
+- `clip_check` (an example, a gate when `WCE_BOB_CLIPS` names BOB's `working_data` and `WCE_BOB_CLIPS_RAW` what it was made of): the same
+  for animations and skeletons, byte for byte: [re/bob_assets.md](re/bob_assets.md), "Clips".
 - `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`, then the menu, the dialog, the notices and the
   offer to reimport; with `WCE_BUILDING_CS2` (a building's `.cs2`) also a drop on a tile, the project as a mod pack, and a shared zip whose
   game files are made; with `WCE_PART_CS2` (a helmet's) a drop on a soldier, its undo, and the unit's definition as a mod pack.

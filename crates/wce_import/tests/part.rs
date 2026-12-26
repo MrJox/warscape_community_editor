@@ -5,6 +5,7 @@ use std::io::Cursor;
 use rpfm_lib::files::Decodeable;
 use rpfm_lib::files::rigidmodel::RigidModel;
 use wce_formats::cas2::{Cas2File, Cas2Material, Cas2Mesh, Cas2Node, Cas2Object, Cas2Shader, Cas2Skin, Cas2Skinned, Cas2Surface, Track};
+use wce_import::bone_table::Bone;
 use wce_import::part::{self, Made, PartSettings};
 use wce_import::skeleton::Skeleton;
 use wce_import::{Level, Problem};
@@ -15,7 +16,17 @@ const FOLDER: &str = "variantmeshes/_variantmodels/man/helmets/tex";
 fn skeleton(bones: &[&str]) -> Skeleton {
     let place = |i: usize| [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, i as f64 + 1.0, 0.0, 1.0]];
     let bones: Vec<String> = bones.iter().map(|&b| b.to_owned()).collect();
-    Skeleton { name: "man".to_owned(), places: (0..bones.len()).map(place).collect(), bones, most: 2 }
+    Skeleton {
+        name: "man".to_owned(),
+        places: (0..bones.len()).map(place).collect(),
+        names: bones.clone(),
+        parents: (-1..bones.len() as i32 - 1).collect(),
+        pose: vec![([0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]); bones.len()],
+        kinds: vec![Bone::Core; bones.len()],
+        table_version: 0,
+        bones,
+        most: 2,
+    }
 }
 
 /// A square of 2 m that looks at +z, its middle at `x`.

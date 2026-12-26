@@ -525,8 +525,8 @@ pub fn needs(
 
     {
         let _a = wce_foundation::activity::start(format!("Dependencies: asset paths in the {} shipped files", shipped.len()));
-        for (_, bytes) in shipped {
-            queue.extend(asset_paths(bytes));
+        for (path, bytes) in shipped {
+            queue.extend(asset_paths(path, bytes));
         }
     }
 
@@ -549,7 +549,7 @@ pub fn needs(
             && let Ok(bytes) = vfs.read(&path)
         {
             out.followed += 1;
-            queue.extend(asset_paths(&bytes));
+            queue.extend(asset_paths(&path, &bytes));
         }
     }
 
@@ -633,7 +633,7 @@ pub fn loose_buildings(vfs: &Vfs, buildings: &[String]) -> Vec<String> {
         if followed(&path)
             && let Ok(bytes) = vfs.read(&path)
         {
-            queue.extend(asset_paths(&bytes));
+            queue.extend(asset_paths(&path, &bytes));
         }
     }
 

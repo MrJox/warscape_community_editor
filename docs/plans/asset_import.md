@@ -17,8 +17,11 @@ building's missing textures are imported from the paths its CS2 has, in the back
 editor"). Phase 7 done: unit parts, weapons, shields and crests
 ([importing.md](../importing.md), "Unit parts and weapons"), dropped on a soldier in the Unit tool and worn; the kit's match BOB but
 for the differences in [re/bob_assets.md](../re/bob_assets.md), "Unit parts". A legionary's unit wore three of them in a battle; not
-looked at on the screen. Next: phase 8, skeletons and clips. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`,
-`texture_check`, `import_check`, `building_check` and `part_check` (gates) and `scripts/import_check.sh`. Attila first.
+looked at on the screen. Phase 8 done: skeletons and clips ([importing.md](../importing.md), "Animations and skeletons"): 77 of 84 files
+are BOB's byte for byte, the others but for rounding; a clip dropped on a soldier plays, and can take the place of one of its unit's
+actions, with the unit's own table and fragments. A unit with two of them fought a battle; not looked at on the screen. Clips of mounts
+can't be shown on them or given to them yet. Next: phase 9, events. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`,
+`texture_check`, `import_check`, `building_check`, `part_check` and `clip_check` (gates) and `scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -57,8 +60,8 @@ differ.
 |---|---|---|---|
 | Building `.cs2` | RMV2 per piece, damage level and gate state; collapse `.anim`; `_tech.cs2.parsed`; `battlefield_buildings` and `models_building` rows | writers and row handling exist (`wce_walls`) | **large** |
 | Unit part, weapon, shield `.cs2` | RMV2 with bone weights, LODs, attachment points | done: `wce_import::part` | medium |
-| Skeleton `.cs2` + `.bone_table` | `.anim`, `.bone_inv_trans_mats` | `.anim` writer exists | small |
-| Clip `.cs2` | `.anim` | `.anim` writer exists | small |
+| Skeleton `.cs2` + `.bone_table` | `.anim`, `.bone_inv_trans_mats` | done: `wce_import::rig` | small |
+| Clip `.cs2` | `.anim` | done: `wce_import::clip` | small |
 | `.tga` textures | `.dds`: DXT1/3/5, swizzled normals, gloss + level and mask 1-3 combined | done: `texture_convert`, `dxt_encode` | medium |
 | Siege vehicles, deployables | as buildings, plus wheel, ramp and lever clips and their own tables | known from compiled files; hardly any source samples | medium |
 | Ships | RMV2 with cloth, ropes, lights, bow wave; `models_naval` rows | `models_naval` reader and writer exist | medium |
@@ -181,7 +184,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | 6 | Project to mod pack, references followed, team rebuild | **done** | the pack works on a clean install |
 | | **First release** | **11 to 17** | |
 | 7 | Unit parts, weapons | **done** | worn by a unit in game |
-| 8 | Skeletons and clips, fragment entries | 1 to 1.5 | `.anim` files match BOB's |
+| 8 | Skeletons and clips, fragment entries | **done** | `.anim` files match BOB's |
 | 9 | Events | 1 to 2 | a new clip has its sounds |
 | 10 | Vehicles, ships, vegetation, campaign and tile meshes | 4 to 7 | per kind, as phase 4 |
 | | **Everything** | **19 to 30.5** | |

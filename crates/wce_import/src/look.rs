@@ -7,12 +7,14 @@ use wce_formats::cas2::Cas2File;
 use wce_formats::texture_convert::{TextureName, TextureRole};
 
 use crate::building::{self, BuildingSettings};
+use crate::clip::{self, Carry, ClipSettings};
 use crate::names;
 use crate::part::{self, PartSettings};
 use crate::problem::{Answer, Problem};
 use crate::rules::Rules;
 use crate::settings::{ImportFile, Kind, Original, Project, Purpose, TextureSettings, settings_path};
-use crate::{ready, scene, texture};
+use crate::skeleton::Skeletons;
+use crate::{ready, scene, skeleton, texture};
 
 /// The most assets one import takes: more is a drive or a kit dropped by mistake.
 const MOST: usize = 5000;
@@ -42,6 +44,7 @@ pub struct Choices {
 
     pub building: BuildingChoices,
     pub part: PartChoices,
+    pub clip: ClipChoices,
 
     /// Files somebody else made, or edited since, are written over (and deleted).
     pub overwrite: bool,
@@ -63,6 +66,27 @@ pub struct BuildingChoices {
     pub gun_type: Option<String>,
     pub fire_spacing: Option<f32>,
     pub fps: Option<f32>,
+}
+
+/// What somebody chose for an animation, or showed by dropping it. Its skeleton is among the [`PartChoices`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClipChoices {
+    pub fps: Option<f32>,
+    pub body: Option<Carry>,
+    pub face: Option<Carry>,
+    pub hands: Option<Carry>,
+
+    /// The skeleton of the unit it was dropped on: its own, when the clip fits it.
+    pub near: Option<String>,
+}
+
+impl ClipChoices {
+    fn put_in(&self, s: &mut ClipSettings) {
+        s.fps = self.fps.unwrap_or(s.fps);
+        s.body = self.body.unwrap_or(s.body);
+        s.face = self.face.unwrap_or(s.face);
+        s.hands = self.hands.unwrap_or(s.hands);
+    }
 }
 
 /// What somebody chose for a unit's part, or showed by dropping it.
@@ -128,6 +152,7 @@ pub struct Asset {
     pub texture: Option<TextureSettings>,
     pub building: Option<BuildingSettings>,
     pub part: Option<PartSettings>,
+    pub clip: Option<ClipSettings>,
 
     /// The skeletons that have all the bones it moves with, the likeliest first.
     pub fits: Vec<String>,
@@ -163,6 +188,13 @@ impl Asset {
 
         if let (Some(p), Some(skeleton)) = (&mut self.part, &choices.part.skeleton) {
             p.skeleton.clone_from(skeleton);
+        }
+
+        if let Some(c) = &mut self.clip {
+            choices.clip.put_in(c);
+            if let Some(skeleton) = &choices.part.skeleton {
+                c.skeleton.clone_from(skeleton);
+            }
         }
 
         if let (Some(t), Some(size)) = (&mut self.texture, choices.max_size) {
@@ -208,6 +240,9 @@ enum Type {
     Texture,
     Scene,
     Ready,
+
+    /// Of the skeleton beside it, which takes it along.
+    BoneTable,
     Advice(&'static str),
     Unknown,
 }
@@ -220,6 +255,7 @@ fn type_of(name: &str) -> Type {
         e if ready::ENDINGS.contains(&e) => Type::Ready,
         "max" | "fbx" | "blend" | "obj" | "dae" | "gltf" | "glb" | "3ds" | "ma" | "mb" => Type::Advice("Export it as CS2 first."),
         "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "psd" | "xcf" | "kra" => Type::Advice("Save it as TGA first."),
+        "bone_table" => Type::BoneTable,
         "wav" | "ogg" | "wem" | "mp3" | "flac" => Type::Advice("Sounds are replaced in the Audio tool."),
         _ => Type::Unknown,
     }
@@ -325,6 +361,16 @@ impl Look<'_> {
 
             Type::Scene => self.scene(path, &name),
             Type::Ready => self.ready(path, &name),
+            Type::BoneTable => {
+                let skeleton = format!("{}.cs2", names::split(&name).0);
+                match path.parent().and_then(|p| self.find(p, &skeleton)) {
+                    // Given by itself, it stands for its skeleton, which comes once however often it is named.
+                    Some(scene) if given => self.scene(&scene, &skeleton),
+                    Some(_) => {}
+                    None => self.refuse(path, format!("It goes with a skeleton: put it beside {skeleton} and import that.")),
+                }
+            }
+
             Type::Advice(advice) => self.refuse(path, advice),
             Type::Unknown if given => {
                 let ending = names::split(&name).1;
@@ -458,6 +504,7 @@ impl Look<'_> {
             texture: Some(settings),
             building: None,
             part: None,
+            clip: None,
             fits: vec![],
             in_place,
             purpose: self.choices.purpose,
@@ -479,6 +526,8 @@ impl Look<'_> {
         let folder = match kind.or(found) {
             Some(Kind::Building) => "art/battle/land/models/architecture/imported",
             Some(Kind::UnitPart | Kind::Prop) => "art/units/imported",
+            Some(Kind::Clip) => "art/imported/animations/imported",
+            Some(Kind::Skeleton) => "art/imported/animations/skeletons",
             _ => "art/imported",
         };
         let inner = names::below(path, "raw_data");
@@ -523,6 +572,38 @@ impl Look<'_> {
             part = Some(settings);
         }
 
+        let mut clip = None;
+        if let (Some(Kind::Clip), Ok(scene)) = (kind, &read) {
+            let rules = rules.section("Animation");
+            let own = |f: &String| f.starts_with("animations/") && !f.starts_with(skeleton::FOLDER);
+            let by_kit = place.inner.as_deref().map(|i| names::folder(crate::settings::in_kit(i))).filter(own);
+            let chosen = self.choices.target.is_some().then(|| target.clone());
+            let last = place.last.as_ref().map(|l| l.target.clone());
+            let by_folder = || rules.as_ref().and_then(|r| r.target(path)).or(by_kit);
+            target = chosen.or(last).or_else(by_folder).unwrap_or_else(|| clip::IMPORTED.to_owned());
+            let last = place.last.as_ref().and_then(|l| l.clip.clone());
+            let mut settings = last.unwrap_or_else(|| rules.as_ref().map(ClipSettings::of_rules).unwrap_or_default());
+            self.choices.clip.put_in(&mut settings);
+            fits = self.clip_skeleton(self.project.skeletons(), scene, &mut settings, &mut problems);
+            clip = Some(settings);
+        }
+
+        // The game looks for skeletons nowhere else, by their names. The bone table comes along.
+        let mut sources = vec![Source { part: 0, name: name.to_owned(), from: path.to_path_buf() }];
+        if kind == Some(Kind::Skeleton) {
+            if self.choices.target.is_some() && target != skeleton::FOLDER {
+                problems.push(Problem::error(format!("a skeleton can only go in {}: leave `to` out", skeleton::FOLDER)));
+            }
+
+            skeleton::FOLDER.clone_into(&mut target);
+            let table = format!("{}{}", names::split(name).0, skeleton::TABLE);
+            let beside = path.parent().and_then(|p| self.find(p, &table)).or_else(|| self.find(&place.folder, &table));
+            if let Some(from) = beside {
+                let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                sources.push(Source { part: 1, name, from });
+            }
+        }
+
         if kind == Some(Kind::Building) {
             // The game looks for a building's files nowhere else.
             let own = format!("{}/{}", building::FOLDER, names::game_name(names::split(name).0));
@@ -542,11 +623,12 @@ impl Look<'_> {
             name: name.to_owned(),
             kind,
             folder: place.folder,
-            sources: vec![Source { part: 0, name: name.to_owned(), from: path.to_path_buf() }],
+            sources,
             target,
             texture: None,
             building,
             part,
+            clip,
             fits,
             in_place: place.in_place,
             purpose: None,
@@ -596,6 +678,88 @@ impl Look<'_> {
         fits
     }
 
+    /// Finds the skeleton of an animation where nothing names it. Returns all that fit.
+    fn clip_skeleton(&self, known: &Skeletons, scene: &Cas2File, settings: &mut ClipSettings, problems: &mut Vec<Problem>) -> Vec<String> {
+        let (fits, sure) = known.of_clip(scene);
+        let fits: Vec<String> = fits.iter().map(|s| s.name.clone()).collect();
+        if let Some(chosen) = &self.choices.part.skeleton {
+            settings.skeleton.clone_from(chosen);
+        }
+
+        let near = self.choices.clip.near.as_ref().and_then(|n| fits.iter().find(|f| f.eq_ignore_ascii_case(n)));
+        if !settings.skeleton.is_empty() {
+        } else if let Some(near) = near {
+            settings.skeleton.clone_from(near);
+        } else {
+            match fits.first() {
+                Some(best) if sure => settings.skeleton.clone_from(best),
+                Some(best) => {
+                    let text = format!("its bones are close to those of {best}, but not the same: choose the skeleton it was made on");
+                    problems.push(Problem::question(Answer::Skeleton, text));
+                }
+
+                None => problems.push(Problem::question(
+                    Answer::Skeleton,
+                    "no skeleton of the game has its bones: import its skeleton first, enable the mod that has it, or choose the one it \
+                     was meant for to see which bones are missing",
+                )),
+            }
+        }
+
+        fits
+    }
+
+    /// Skeletons come first, and the animations that come with them know them. Asks for those that are nowhere.
+    fn check_skeletons(&mut self) {
+        let is = |a: &Asset| a.kind == Some(Kind::Skeleton);
+        let read = |a: &Asset| -> crate::import::Files {
+            a.sources.iter().filter_map(|s| Some((s.name.clone(), std::fs::read(&s.from).ok()?.into()))).collect()
+        };
+        self.batch.assets.sort_by_key(|a| !is(a));
+        let mut known: Option<Skeletons> = None;
+        if self.batch.assets.iter().any(|a| a.clip.is_some()) {
+            for a in self.batch.assets.iter().filter(|a| is(a)) {
+                let sources = read(a);
+                let made = (!sources.is_empty()).then(|| crate::import::skeleton(a, &sources).ok()).flatten();
+                let before = known.as_ref().unwrap_or_else(|| self.project.skeletons());
+                known = made.and_then(|(files, _)| crate::import::with_skeleton(before, &files, &sources)).or(known);
+            }
+        }
+
+        // The game has none of the animation's bones, or one that is only close: the new one may be its own.
+        if let Some(known) = known {
+            let mut assets = std::mem::take(&mut self.batch.assets);
+            for a in &mut assets {
+                let Some(clip) = a.clip.as_mut().filter(|c| c.skeleton.is_empty()) else { continue };
+                let Some(scene) = std::fs::read(&a.sources[0].from).ok().and_then(|b| Cas2File::parse(&b).ok()) else { continue };
+                a.problems.retain(|p| p.answer != Some(Answer::Skeleton));
+                a.fits = self.clip_skeleton(&known, &scene, clip, &mut a.problems);
+            }
+
+            self.batch.assets = assets;
+        }
+
+        let mut coming: Vec<String> =
+            self.batch.assets.iter().filter(|a| is(a)).map(|a| names::split(&a.name).0.to_ascii_lowercase()).collect();
+        let lost = |a: &Asset| a.clip.as_ref().is_some_and(|c| self.project.skeletons().find(&c.skeleton).is_none());
+        if self.batch.assets.iter().any(lost) {
+            // A teammate's, whose game files are still to be made here.
+            let theirs = self.project.imports().into_iter().filter_map(|(_, f)| f.ok()).filter(|f| f.kind == Kind::Skeleton);
+            coming.extend(theirs.filter_map(|f| Some(names::split(&f.sources.first()?.file).0.to_ascii_lowercase())));
+        }
+
+        for a in &mut self.batch.assets {
+            let Some(clip) = &a.clip else { continue };
+            if !clip.skeleton.is_empty() && !coming.contains(&clip.skeleton) && self.project.skeletons().find(&clip.skeleton).is_none() {
+                let text = format!(
+                    "there is no skeleton called {}: import it first, enable the mod that has it, or choose another",
+                    clip.skeleton
+                );
+                a.problems.push(Problem::question(Answer::Skeleton, text));
+            }
+        }
+    }
+
     fn ready(&mut self, path: &Path, name: &str) {
         let chosen = self.choices.target.as_deref().map(names::folder);
         let dds = names::split(name).1 == "dds";
@@ -620,6 +784,7 @@ impl Look<'_> {
             texture: None,
             building: None,
             part: None,
+            clip: None,
             fits: vec![],
             in_place: place.in_place,
             purpose: self.choices.purpose.filter(|_| dds),
@@ -635,6 +800,8 @@ impl Look<'_> {
         for ((folder, _), (name, files)) in std::mem::take(&mut self.textures) {
             self.texture(&folder, name, &files);
         }
+
+        self.check_skeletons();
 
         // Two files of the same name, from two folders, would be one asset. The same path given twice is no clash.
         let mut seen: HashMap<String, PathBuf> = HashMap::new();

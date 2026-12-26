@@ -61,6 +61,10 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   on the soldier joins the choices of the slot under the cursor, or of the selected one, and is pinned, so that the soldier wears it.
   The same from the import notice and from View > Imported assets (**Wear**), which list the slots when none is told. A reimport shows
   at once.
+- **Imported animations** (`clips.rs`; [importing.md](../importing.md), "Animations and skeletons"): an animation's `.cs2` dropped on
+  the soldier plays at once; **Use for...** gives it to one of the unit's actions, for this unit only (its own animation table,
+  fragments and `land_units` row), and **Put back the game's** in the Preview panel removes them. "Plays" shows the clip's file while an
+  imported one plays.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
   of range, attach points nothing has, references that come back to the file. A click selects the node.
   Below them, the previewed unit's animation data that doesn't load (`wce_render::unit_animation_check`, on a thread; the soldiers'
@@ -73,6 +77,6 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_isolate`,
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_clip`, `unit_isolate`,
   `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the
   soldiers), `unit_summary`.

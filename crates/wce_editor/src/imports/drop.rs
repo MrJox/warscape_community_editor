@@ -91,8 +91,9 @@ impl Editor {
         let at = ray.filter(|_| places).map(|ray| {
             let place = self.with_active_tool(|t, e| t.drop_place(e, ray)).flatten();
             let near = place.as_ref().map(|p| p.folder.clone());
+            let skeleton = place.as_ref().map(|p| p.skeleton.clone()).filter(|s| !s.is_empty());
             let at = place.and_then(|p| p.id).map_or(UseAt::Ray(ray.0, ray.1), UseAt::Place);
-            DropAt { tool: self.active_tool_id().to_owned(), doc, at, near }
+            DropAt { tool: self.active_tool_id().to_owned(), doc, at, near, skeleton }
         });
         self.import_files(files, at);
     }
