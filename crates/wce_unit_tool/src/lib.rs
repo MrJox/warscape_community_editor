@@ -4,6 +4,7 @@ pub mod db;
 mod document;
 mod problems;
 pub mod slot_kinds;
+mod speaker;
 mod tool;
 pub mod wardrobe;
 

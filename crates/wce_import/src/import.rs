@@ -5,6 +5,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use wce_formats::anim_meta::Meta;
 use wce_formats::cas2::Cas2File;
 
 use crate::bone_table::BoneTable;
@@ -14,7 +15,7 @@ use crate::publish::{all_or_none, output};
 use crate::settings::{Built, Entry, ImportFile, Kind, Original, Project, VERSION, loose_path};
 use crate::skeleton::{Skeletons, TABLE};
 use crate::wanted::{self, Wanted};
-use crate::{GamePacks, building, clip, hash, names, part, ready, rig, texture};
+use crate::{GamePacks, building, clip, events, hash, names, part, ready, rig, texture};
 
 /// Which import made each of the project's game files.
 #[derive(Clone, Debug, Default)]
@@ -152,7 +153,8 @@ fn part(
 }
 
 /// An animation's file.
-fn animation(project: &Project, asset: &Asset, bytes: &[u8]) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+fn animation(project: &Project, asset: &Asset, sources: &Files) -> Result<(Files, Vec<Problem>), Vec<Problem>> {
+    let bytes = &sources[0].1;
     let scene = Cas2File::parse(bytes).map_err(|e| vec![Problem::error(format!("it is damaged or cut short ({e}). Export it again."))])?;
     let settings = asset.clip.clone().unwrap_or_default();
     let found = project.skeletons().for_clips(&settings.skeleton);
@@ -161,9 +163,35 @@ fn animation(project: &Project, asset: &Asset, bytes: &[u8]) -> Result<(Files, V
     let made = clip::make(&scene, &skeleton, &settings, &mut problems);
     let name = format!("{}.anim", names::game_name(names::split(&asset.name).0));
     match made {
-        Some(anim) if !problems.iter().any(Problem::blocks) => Ok((vec![(name, anim.encode().into())], problems)),
+        Some(anim) if !problems.iter().any(Problem::blocks) => {
+            let mut files = vec![(name, anim.encode().into())];
+            match with_events(&mut files, sources) {
+                Ok(()) => Ok((files, problems)),
+                Err(e) => {
+                    problems.push(e);
+                    Err(problems)
+                }
+            }
+        }
+
         _ => Err(problems),
     }
+}
+
+/// Adds the files of a clip's events, the sources after its own, to its file: they are the game's as they are.
+fn with_events(files: &mut Files, sources: &Files) -> Result<(), Problem> {
+    let stem = names::split(&files[0].0).0.to_owned();
+    for (name, bytes) in sources.iter().skip(1) {
+        let Some(k) = events::which(name) else { continue };
+        if Meta::decode(bytes).is_none() {
+            let text = format!("`{name}`, its sounds or events, is damaged. Get it again, or take it away from beside the animation.");
+            return Err(Problem::error(text));
+        }
+
+        files.push((format!("{stem}{}", events::ENDINGS[k]), bytes.clone()));
+    }
+
+    Ok(())
 }
 
 /// A skeleton's files.
@@ -216,14 +244,15 @@ fn convert(
         (Some(Kind::Ready), _) => {
             let (name, bytes) = &sources[0];
             let (stem, ending) = names::split(name);
-            let found = ready::check(&ending, bytes);
-            let file = (format!("{}.{ending}", names::game_name(stem)), bytes.clone());
-            if found.iter().any(Problem::blocks) { Err(found) } else { Ok((below(vec![file]), found)) }
+            let mut found = ready::check(&ending, bytes);
+            let mut files = vec![(format!("{}.{ending}", names::game_name(stem)), bytes.clone())];
+            found.extend(with_events(&mut files, sources).err());
+            if found.iter().any(Problem::blocks) { Err(found) } else { Ok((below(files), found)) }
         }
 
         (Some(Kind::Building), _) => building(project, asset, &sources[0].1, packs, needs),
         (Some(Kind::UnitPart | Kind::Prop), _) => part(project, asset, &sources[0].1, packs, needs).map(|(f, p)| (below(f), p)),
-        (Some(Kind::Clip), _) => animation(project, asset, &sources[0].1).map(|(f, p)| (below(f), p)),
+        (Some(Kind::Clip), _) => animation(project, asset, sources).map(|(f, p)| (below(f), p)),
         (Some(Kind::Skeleton), _) => skeleton(asset, sources).map(|(f, p)| (below(f), p)),
         (Some(kind), _) => Err(vec![Problem::error(format!("{} can't be converted yet", kind.plural()))]),
         (None, _) => Err(vec![]),

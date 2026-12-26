@@ -14,14 +14,17 @@ every pack export and in Share project, "Used by", and the game files of a team'
 ([importing.md](../importing.md), "The project as a mod pack"). A pack with an imported building, its textures and a custom battle map
 played in the game, started with that pack only (besides the movie packs of the data folder, which always load). Then added: a
 building's missing textures are imported from the paths its CS2 has, in the background ([importing.md](../importing.md), "In the
-editor"). Phase 7 done: unit parts, weapons, shields and crests
-([importing.md](../importing.md), "Unit parts and weapons"), dropped on a soldier in the Unit tool and worn; the kit's match BOB but
-for the differences in [re/bob_assets.md](../re/bob_assets.md), "Unit parts". A legionary's unit wore three of them in a battle; not
-looked at on the screen. Phase 8 done: skeletons and clips ([importing.md](../importing.md), "Animations and skeletons"): 77 of 84 files
-are BOB's byte for byte, the others but for rounding; a clip dropped on a soldier plays, and can take the place of one of its unit's
-actions, with the unit's own table and fragments. A unit with two of them fought a battle; not looked at on the screen. Clips of mounts
-can't be shown on them or given to them yet. Next: phase 9, events. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`,
-`texture_check`, `import_check`, `building_check`, `part_check` and `clip_check` (gates) and `scripts/import_check.sh`. Attila first.
+editor"). Phase 7 done: unit parts, weapons, shields and crests ([importing.md](../importing.md), "Unit parts and weapons"), dropped on
+a soldier in the Unit tool and worn; the kit's match BOB but for the differences in [re/bob_assets.md](../re/bob_assets.md), "Unit
+parts". A legionary's unit wore three of them in a battle; not looked at on the screen. Phase 8 done: skeletons and clips
+([importing.md](../importing.md), "Animations and skeletons"): 77 of 84 files are BOB's byte for byte, the others but for rounding; a
+clip dropped on a soldier plays, and can take the place of one of its unit's actions, with the unit's own table and fragments. A unit
+with two of them fought a battle; not looked at on the screen. Clips of mounts can't be shown on them or given to them yet. Phase 9
+done: the events of a clip ([importing.md](../importing.md), "Events of an animation"): an artist's own come along, else the old clip's
+are fitted, with the footsteps where the feet land; a timeline in the Unit tool edits and plays them. The game was seen to read the
+events of two imported clips at the times set in the editor; nobody has listened to them in it yet. Next: phase 10, vehicles, ships,
+vegetation, campaign and tile meshes. Harness: `scripts/re/bob_oracle.py`, the examples `cas2_check`, `texture_check`, `import_check`,
+`building_check`, `part_check`, `clip_check` and `events_check` (gates) and `scripts/import_check.sh`. Attila first.
 
 Goal: drop a `.cs2` (or `.tga`, or a folder of them) on the editor and get game-ready files, with BOB, `rules.bob` and the Assembly Kit
 out of the user's sight. Importing works without any document open; where the active tool can use the result, it also goes into the
@@ -36,7 +39,8 @@ scene.
 - **Effort (Claude's working time): about 11 to 17 h for a first release** (textures, buildings, import dialog, drag and drop, pack
   export), **19 to 30.5 h for everything BOB does with assets.** Reviews and in-game checks by a person come on top.
 - **`.meta` and `.snd.meta` are not BOB outputs.** BOB run with `IgnoreMetadata` off writes the same clips and no such file, and no kit
-  DLL holds a `.snd.meta` string. There is nothing to convert; they need a small authoring step of their own (see "Events").
+  DLL holds a `.snd.meta` string. There is nothing to convert; they have a small authoring step of their own (phase 9;
+  [importing.md](../importing.md), "Events of an animation").
 - **Sharing needed work too**, done in phase 6: the Tile and Unit tools' pack exports left imported assets out, the UI tool's packed the whole
   project folder, unchecked.
 
@@ -185,7 +189,7 @@ time and finding out what BOB does. The ranges are estimates, widest where sourc
 | | **First release** | **11 to 17** | |
 | 7 | Unit parts, weapons | **done** | worn by a unit in game |
 | 8 | Skeletons and clips, fragment entries | **done** | `.anim` files match BOB's |
-| 9 | Events | 1 to 2 | a new clip has its sounds |
+| 9 | Events | **done** | a new clip has its sounds |
 | 10 | Vehicles, ships, vegetation, campaign and tile meshes | 4 to 7 | per kind, as phase 4 |
 | | **Everything** | **19 to 30.5** | |
 

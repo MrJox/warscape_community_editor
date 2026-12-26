@@ -33,9 +33,13 @@ It has no dialogue trees. The game's file is written back byte for byte (`audio_
 
 ## `.snd.meta` and `audio/sound_animation_triggers.csv`
 
-A `.snd.meta` sits next to an animation (`animations/.../<clip>.snd.meta`, 2,924 in Attila's `data.pack`) and has the `.meta`
-layout (`wce_formats::anim_meta`): u32 version 2, u32 count, entries (u16-length kind, u32 version, f32 start, f32 end, u16-length
-tag, fields). Its entries are `SOUND_TRIGGER` (two u32: the trigger, then 0 in the files seen) at the frame the sound fires.
+A `.snd.meta` sits next to an animation (`animations/.../<clip>.snd.meta`, 2,924 in Attila's `data.pack`) and has the `.meta` layout
+(`wce_formats::anim_meta`): u32 version 2, u32 count, entries (u16-length kind, u32 version, f32 start, f32 end, u16-length tag,
+fields). Its entries are `SOUND_TRIGGER` (two u32: the trigger and the bone it comes from, 0 in the files seen) at the frame the sound
+fires, `SOUND_IMPACT` (what hits, what it lands on), `SOUND_ATTACK_TYPE` and `SOUND_DEFEND_TYPE` (one of the two, and how long it
+blends in and out). Sounds are also in 1,415 `.meta` files, mostly where the clip's `.snd.meta` has none. Both files hold the same
+kinds of entry; what the 27 kinds and their fields are is in `wce_formats::anim_events`. An entry whose start and end are 0 is there
+all through the clip, if it is of a kind that lasts.
 
 The trigger is a 0-based data-row index into `sound_animation_triggers.csv` (`bird_cycle.snd.meta`'s 84 is `50_Bird_Wing_Flaps`; a
 boar's 92 to 94 are footsteps). The row names the events it fires (`sound_event_name_battle`, `..._battle_end`,

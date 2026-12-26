@@ -17,6 +17,7 @@
 pub mod bone_table;
 pub mod building;
 pub mod clip;
+pub mod events;
 pub mod geometry;
 mod hash;
 pub mod import;

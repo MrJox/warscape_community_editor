@@ -13,6 +13,7 @@ commands are in `wce_editor/src/imports/`). Total War: Attila only. What is plan
 | `.cs2` of a building | its models, collapses, logic file, defence zones and database rows ([below](#buildings)) |
 | `.cs2` of a unit part (skinned: a body, a helmet, clothes) or of a weapon, shield or crest (rigid) | its model ([below](#unit-parts-and-weapons)) |
 | `.cs2` of an animation or a skeleton (a skeleton with its `.bone_table` beside it) | its `.anim`, a skeleton's `.bone_inv_trans_mats` too ([below](#animations-and-skeletons)) |
+| `.meta`, `.snd.meta` beside an animation's `.cs2` or `.anim` | the animation's events and sounds, kept as they are ([below](#events-of-an-animation)) |
 | any other `.cs2` | nothing yet: its kind (a ship, vegetation, ...) is told and its meshes are checked, then it is refused, as it has no converter |
 | anything else | refused, with what to do instead ("Export it as CS2 first.") |
 
@@ -285,11 +286,28 @@ the same `land_units` row, which it names):
 - The unit gets a table of its own, `animations/animation_tables/wce_<unit>_animation_tables.txt`, a copy of the one it had, and copies
   of the fragments that have the action, `animations/animation_fragments/wce_<unit>_<fragment>.txt`; every other line stays as it was.
 - Its `land_units` row, in the project's `db/land_units_tables/!wce_unit_tool`, names that table.
-- The old clip's sounds and events stay when the two are about as long; else they are left out, and it says so.
+- The clip has the old one's sounds and events, fitted to it, unless it came with its own ([below](#events-of-an-animation)).
 - **Put back the game's** (Preview panel) removes the unit's table, fragments and row; the clip stays imported.
 
 A mod pack of the unit takes all of it along, and so does the project as a mod pack: a unit's row, its table, the fragments and the
 clips bring each other.
+
+## Events of an animation
+
+What happens during a clip is in two files beside it, which the line of a fragment names: `<clip>.meta` (how the hands are held, when a
+blow lands, effects, props, animations laid over it) and `<clip>.snd.meta` (its sounds). BOB makes neither. `wce_import::events` does:
+
+- **An artist's own**: files of the scene's name beside the `.cs2` (`walk.cs2`, `walk.meta`, `walk.snd.meta`) come along with it, byte
+  for byte, and are watched as it is. A damaged one is an error.
+- **Fitted**: a clip given to an action in the Unit tool, without any of its own, gets those of the clip it replaces. All move to the
+  same share of the new clip. The footsteps go where its feet land (`steps`: a foot or a toe that comes to rest near the ground), with
+  the game's walking or running sounds, whichever the old clip had. When no foot lands, the old footsteps stay at their share.
+- **Edited**: on the timeline of the Unit tool ([tools/unit.md](tools/unit.md), "Animation events"). `events::keep` writes the game's
+  files and the ones beside the source, so a team gets them, and importing the `.cs2` again leaves them as they are.
+
+Against the game's own clips (`events_check`: each fitted to itself): of the footsteps of walks and runs 80 % are found, of the others
+73 %; four in five of those found are the game's, 94 to 95 % of them the right foot. The other events are not changed in any of the
+3,414 clips. Clips of creatures without the feet of a man or a horse keep the old footsteps.
 
 ## What is checked
 
@@ -320,6 +338,8 @@ imported building's new model. A procedural wall built from an imported building
   differs and why: [re/bob_assets.md](re/bob_assets.md), "Unit parts".
 - `clip_check` (an example, a gate when `WCE_BOB_CLIPS` names BOB's `working_data` and `WCE_BOB_CLIPS_RAW` what it was made of): the same
   for animations and skeletons, byte for byte: [re/bob_assets.md](re/bob_assets.md), "Clips".
+- `events_check` (an example, a gate): the events of each of the game's clips fitted to the clip itself: how many of its footsteps are
+  found, how many of those found it has, and that nothing else changes.
 - `scripts/import_check.sh` (a render gate, `import_tool_check`): the commands in `wce`, then the menu, the dialog, the notices and the
   offer to reimport; with `WCE_BUILDING_CS2` (a building's `.cs2`) also a drop on a tile, the project as a mod pack, and a shared zip whose
   game files are made; with `WCE_PART_CS2` (a helmet's) a drop on a soldier, its undo, and the unit's definition as a mod pack.

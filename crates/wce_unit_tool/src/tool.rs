@@ -44,6 +44,8 @@ mod ship;
 mod structure;
 #[path = "thumbs.rs"]
 mod thumbs;
+#[path = "timeline.rs"]
+mod timeline;
 #[path = "wear.rs"]
 mod wear;
 #[path = "weather.rs"]
@@ -269,6 +271,9 @@ pub struct UnitTool {
     /// The wardrobe shows parts of this kind only (`None`: all).
     wardrobe_kind: Option<Kind>,
 
+    /// The Animation events panel.
+    timeline: timeline::Timeline,
+
     // The filters of the lists and pickers.
     file_filter: String,
     unit_filter: String,
@@ -278,6 +283,7 @@ pub struct UnitTool {
 impl Default for UnitTool {
     fn default() -> Self {
         Self {
+            timeline: timeline::Timeline::default(),
             settings: UnitSettings::default(),
             catalog: None,
             catalog_rx: None,
@@ -1877,7 +1883,9 @@ impl UnitTool {
 
     fn draw_problems(&mut self) -> Vec<Action> {
         let mut actions = vec![];
-        if !gui::begin("Problems", None, 0) {
+        let open = gui::begin("Problems", None, 0);
+        self.timeline.dock = gui::window_dock_id();
+        if !open {
             gui::end();
             return actions;
         }
@@ -2539,13 +2547,14 @@ impl Tool for UnitTool {
         let (left_bottom, left_top) = gui::dock_builder_split(left, gui::DIR_DOWN, 0.45);
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.3);
         let (right_bottom, right_top) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.4);
-        let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
+        let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.28);
         gui::dock_builder_dock_window("Viewport", center);
         gui::dock_builder_dock_window("Structure", left_top);
         gui::dock_builder_dock_window("Unit files", left_bottom);
         gui::dock_builder_dock_window("Units", left_bottom);
         gui::dock_builder_dock_window("Inspector", right_top);
         gui::dock_builder_dock_window("Preview", right_bottom);
+        gui::dock_builder_dock_window(timeline::TITLE, bottom);
         gui::dock_builder_dock_window("Problems", bottom);
         gui::dock_builder_dock_window("Assets", bottom);
         gui::dock_builder_dock_window("Log", bottom);
@@ -2600,6 +2609,7 @@ impl Tool for UnitTool {
 
     fn deactivated(&mut self, e: &mut Editor) {
         self.show_others(e);
+        self.hush(e);
         // The outlines' selection is the tool's own (its masks, a ship's parts): the next tool starts without it; it comes back with the
         // tool.
         if self.doc != 0 && e.selection.items().iter().any(|r| r.doc == self.doc) {
@@ -2706,6 +2716,7 @@ impl Tool for UnitTool {
             self.update_ship(e);
         } else {
             self.dress(e);
+            self.update_timeline(e);
             self.pose(e);
         }
 
@@ -2718,6 +2729,7 @@ impl Tool for UnitTool {
         actions.extend(self.draw_units(e));
         actions.extend(self.draw_preview(e));
         actions.extend(self.draw_problems());
+        self.draw_timeline(e);
         self.apply(e, actions);
     }
 
@@ -3109,6 +3121,16 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 };
                 said.map_or_else(fail, ok)
             })
+        },
+    );
+
+    c.add(
+        "unit_event",
+        "unit_event list | add <kind> <time> | move <n> <start> [end] | set <n> <field> <value> | remove <n> | steps | like <action> | sounds",
+        "the events of the clip the first soldier plays: what is there, a change, footsteps where the feet land, those of an action; what is heard",
+        |e, a| {
+            let args = a.to_vec();
+            with_unit(e, |t, e| t.event_command(e, &args).map_or_else(fail, ok))
         },
     );
 

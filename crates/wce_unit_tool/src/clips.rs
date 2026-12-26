@@ -8,7 +8,8 @@ use std::path::Path;
 use wce_editor::editor::Editor;
 use wce_editor::tool::UseAt;
 use wce_formats::anim::{Animation, Tracks};
-use wce_formats::anim_tables::{FragmentEntry, table_text, with_clip};
+use wce_formats::anim_tables::{FragmentEntry, table_text, with_clip, with_events};
+use wce_import::events;
 pub(super) use wce_render::unit_animation::FILE_SLOT as FILE;
 use wce_render::unit_catalog::UnitCatalog;
 
@@ -21,9 +22,17 @@ const ACTION: &str = "action ";
 const TABLE_FOLDER: &str = "animations/animation_tables";
 const FRAGMENTS: &str = "animations/animation_fragments";
 
+/// How the names of the units' own tables and fragments begin.
+pub(super) const OWN: &str = "wce_";
+
 /// The name of a unit's own table, by its `land_units` key.
 fn own_table(land: &str) -> String {
-    format!("wce_{}", land.to_lowercase())
+    format!("{OWN}{}", land.to_lowercase())
+}
+
+/// A path as a table names it, as the files are listed.
+pub(super) fn file_path(path: &str) -> String {
+    wce_vfs::normalize(path).trim_start_matches('/').to_owned()
 }
 
 fn table_path(own: &str) -> String {
@@ -67,11 +76,6 @@ fn unlikely(clip: &str, action: &str, lines: &[FragmentEntry], rides: bool) -> i
     let (name, number) = action.rsplit_once('_').and_then(|(n, k)| Some((n, k.parse::<u32>().ok()?))).unwrap_or((action, 0));
     let same = lines.iter().any(|l| stem(&l.filename) == clip);
     (!same, own.is_some() != rides, extra, std::cmp::Reverse(hits), usual, name.to_owned(), number)
-}
-
-/// If the sounds and events of a clip fit another: both take about as long.
-fn as_long(old: f32, new: f32) -> bool {
-    (old - new).abs() <= (old * 0.1).max(0.1)
 }
 
 fn write(loose: &Path, path: &str, text: &str) -> Result<(), String> {
@@ -163,20 +167,32 @@ impl UnitTool {
         let read = |p: &str| vfs.read(p).ok();
         let bytes = read(&fragment_path(&fragment)).ok_or_else(|| format!("{} isn't there", fragment_path(&fragment)))?;
         let text = String::from_utf8(bytes).map_err(|_| format!("{fragment} is no plain text"))?;
-        let length = |p: &str| Some(Animation::decode(&read(&wce_vfs::normalize(p))?, usize::MAX)?.duration());
-        let mut note = String::new();
+        let beside = events::paths(clip);
+        let own_events = beside.iter().any(|p| vfs.owner(p).is_some());
+        let (mut note, mut made) = (String::new(), None);
         let new = with_clip(&text, action, |old| {
-            let (was, is) = (length(&old.filename), length(clip).unwrap_or_default());
-            let told = !old.metadata.is_empty() || !old.metadata_sound.is_empty();
-            if !told || was.is_some_and(|was| as_long(was, is)) {
-                return [clip.to_owned(), old.metadata.clone(), old.metadata_sound.clone()];
-            }
+            let here = if own_events {
+                note = ", with its own sounds and events".to_owned();
+                [0, 1].map(|k| vfs.owner(&beside[k]).is_some())
+            } else {
+                let files = self.events_like(e, clip, [&old.filename, &old.metadata, &old.metadata_sound]).unwrap_or_default();
+                let here = [0, 1].map(|k| files[k].is_some());
+                if here != [false; 2] {
+                    note = ", with the sounds and events of the old one".to_owned();
+                    made = Some(files);
+                }
 
-            let was = was.map_or_else(|| "it can't be read".to_owned(), |was| format!("it takes {was:.1} s, this one {is:.1} s"));
-            note = format!(". The sounds and events of the old one are left out: {was}");
-            [clip.to_owned(), String::new(), String::new()]
+                here
+            };
+            let name = |k: usize| if here[k] { beside[k].clone() } else { String::new() };
+            [clip.to_owned(), name(0), name(1)]
         });
         let new = new.ok_or_else(|| format!("{fragment} has no clip for {action}"))?;
+        if let Some(files) = made {
+            let [meta, sounds] = beside.clone();
+            e.keep_events(&[clip.to_owned(), meta, sounds], &files)?;
+        }
+
         let mine = format!("{own}_");
         let copy = if fragment.starts_with(&mine) { fragment.clone() } else { format!("{mine}{fragment}") };
         table.fragments.iter_mut().filter(|f| **f == fragment).for_each(|f| f.clone_from(&copy));
@@ -200,6 +216,51 @@ impl UnitTool {
         }
 
         Ok(format!("{} plays {} for {} now{note}", self.unit, file_name(clip), label(action)))
+    }
+
+    /// The events of an animation (its files: the clip, its events, its sounds) made to fit a clip of this unit's soldiers.
+    pub(super) fn events_like(&mut self, e: &Editor, clip: &str, old: [&str; 3]) -> Option<events::EventFiles> {
+        let vfs = e.vfs()?.clone();
+        let read = |p: &str| vfs.read(&file_path(p)).ok();
+        let new = self.on_their_skeleton(e, clip)?;
+        let sounds = self.timeline.sounds(e)?;
+        let model = self.models.first()?;
+        let files = [1, 2].map(|k| Some(old[k]).filter(|p| !p.is_empty()).and_then(read).map(Into::into));
+        // Of a clip that can't be read the length isn't known: the times stay.
+        let length = read(old[0]).and_then(|b| Animation::decode(&b, usize::MAX)).map_or_else(|| new.duration(), |a| a.duration());
+        Some(events::encode(&events::fit(&events::decode(&files), length, &new, &model.man.rig.skeleton, &sounds.footsteps)))
+    }
+
+    /// A clip as the soldiers play it.
+    pub(super) fn on_their_skeleton(&self, e: &Editor, clip: &str) -> Option<Animation> {
+        let mut anim = Animation::decode(&e.vfs()?.read(clip).ok()?, usize::MAX)?;
+        anim.on_skeleton(&self.models.first()?.man.rig.skeleton);
+        Some(anim)
+    }
+
+    /// Has the project's own fragments name the files a clip's events are in.
+    pub(super) fn name_events(&mut self, e: &mut Editor, clip: &str, files: &[String; 2]) -> Result<(), String> {
+        let loose = e.loose_dir();
+        let mut changed = vec![];
+        for file in std::fs::read_dir(loose.join(FRAGMENTS)).into_iter().flatten().flatten() {
+            let name = file.file_name().to_string_lossy().to_lowercase();
+            if !name.starts_with(OWN) || !name.ends_with(".txt") {
+                continue;
+            }
+
+            let path = format!("{FRAGMENTS}/{name}");
+            let text = std::fs::read_to_string(file.path()).map_err(|why| format!("{path}: {why}"))?;
+            if let Some(new) = with_events(&text, clip, files) {
+                write(&loose, &path, &new)?;
+                changed.push(path);
+            }
+        }
+
+        if !changed.is_empty() {
+            self.reload_tables(e, &changed);
+        }
+
+        Ok(())
     }
 
     /// Gives the unit the game's animations back: the project's row and files for it go; the clips stay.
@@ -233,6 +294,7 @@ impl UnitTool {
 
     /// Clips and what names them changed: the soldiers are made again.
     pub(super) fn forget_clips(&mut self, e: &Editor, paths: &[String]) {
+        self.timeline.forget_files(paths);
         if paths.iter().any(|p| p.starts_with("animations/")) {
             self.models_for = None;
             self.failed.clear();
@@ -277,10 +339,5 @@ mod tests {
         let lines = [FragmentEntry { filename: "animations/a/New.anim".to_owned(), ..FragmentEntry::default() }];
         assert!(unlikely("b/new.anim", "ATTACK_1", &lines, false) < unlikely("b/new.anim", "STAND", &[], false));
         assert_eq!((label("WALK_1"), label("RIDER_STAND")), ("Walk 1".to_owned(), "Rider stand".to_owned()));
-    }
-
-    #[test]
-    fn sounds_are_kept_for_clips_as_long() {
-        assert!(as_long(2.0, 2.15) && as_long(0.5, 0.58) && !as_long(2.0, 2.5) && !as_long(1.0, 0.5));
     }
 }

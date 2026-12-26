@@ -187,6 +187,31 @@ pub fn with_clip(text: &str, slot: &str, new: impl FnOnce(&FragmentEntry) -> [St
     Some(out)
 }
 
+/// A fragment's text where the lines of a clip name these files of its events (`metadata`, `metadata_sound`); all else stays as it is.
+/// `None` when they do already, or no line has the clip.
+pub fn with_events(text: &str, clip: &str, files: &[String; 2]) -> Option<String> {
+    let same = |a: &str| a.replace('\\', "/").trim_start_matches('/').eq_ignore_ascii_case(clip);
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let own =
+            line.trim().split_once(char::is_whitespace).and_then(|(slot, rest)| fragment_line(slot, rest)).filter(|e| same(&e.filename));
+        let Some(own) = own.filter(|e| e.metadata != files[0] || e.metadata_sound != files[1]) else {
+            out += line;
+            continue;
+        };
+
+        // The flags are what follows the last quoted value.
+        let (head, flags) = line.rsplit_once('"').unwrap_or((line, ""));
+        let head = &head[..head.find("filename").unwrap_or(0)];
+        let [metadata, sounds] = files;
+        out += &format!("{head}filename = \"{}\"\t\tmetadata = \"{metadata}\"\t\tmetadata_sound = \"{sounds}\"{flags}", own.filename);
+        changed = true;
+    }
+
+    changed.then_some(out)
+}
+
 /// The string `key` of a JSON object; empty when it has none.
 fn string(v: &Value, key: &str) -> String {
     v.get(key).and_then(Value::as_str).unwrap_or_default().to_owned()
@@ -261,7 +286,9 @@ pub fn table_text(table: &AnimationTable) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_fragment, parse_fragment_three_kingdoms, parse_table_three_kingdoms, parse_tables, table_text, with_clip};
+    use super::{
+        parse_fragment, parse_fragment_three_kingdoms, parse_table_three_kingdoms, parse_tables, table_text, with_clip, with_events,
+    };
 
     #[test]
     fn a_clip_takes_the_place_of_a_slots_others() {
@@ -276,6 +303,23 @@ mod tests {
         let others = |t: &str| t.split_inclusive('\n').filter(|l| !l.starts_with("STAND\t")).map(str::to_owned).collect::<Vec<_>>();
         assert_eq!(others(text), others(&new), "the other lines are as they were");
         assert!(with_clip(text, "RUN_1", |_| Default::default()).is_none());
+    }
+
+    #[test]
+    fn the_lines_of_a_clip_name_its_events() {
+        let text = "version 1\r\nWALK_1\t\tfilename = \"\\Animations\\w.anim\"\t\tx = on, \r\nRUN_1\t\tfilename = \"r.anim\"\t\tmetadata = \"r.meta\"\t\t\r\nWALK_2 filename = \"animations/w.anim\" metadata = \"old\" metadata_sound = \"\" y = 1, \r\n";
+        let files = ["animations/w.meta", "animations/w.snd.meta"].map(str::to_owned);
+        let new = with_events(text, "animations/w.anim", &files).expect("two lines have it");
+        let (old, f) = (parse_fragment(text).expect("parses"), parse_fragment(&new).expect("parses"));
+        for k in [0, 2] {
+            let e = &f.entries[k];
+            assert_eq!([&e.metadata, &e.metadata_sound], [&files[0], &files[1]]);
+            assert_eq!((&e.slot, &e.filename, &e.flags), (&old.entries[k].slot, &old.entries[k].filename, &old.entries[k].flags));
+        }
+
+        assert!(new.contains(text.split_inclusive('\n').nth(2).expect("a line")), "the other line is as it was");
+        assert_eq!(with_events(&new, "animations/w.anim", &files), None, "they do already");
+        assert_eq!(with_events(text, "animations/x.anim", &files), None);
     }
 
     #[test]

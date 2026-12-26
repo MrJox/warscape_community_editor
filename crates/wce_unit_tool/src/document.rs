@@ -249,6 +249,11 @@ impl VmdDocument {
         }
     }
 
+    /// Does something that is no change of the file, so that it can be undone among those that are.
+    pub fn push(&mut self, command: Box<dyn Command<XmlDoc>>) {
+        self.history.push(command);
+    }
+
     fn push_snapshot(&mut self, name: String, next: XmlDoc) {
         let before = Arc::new(self.xml().clone());
         self.history.push(Box::new(SnapshotCommand { name, before, after: Arc::new(next) }));

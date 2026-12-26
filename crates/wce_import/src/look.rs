@@ -14,7 +14,7 @@ use crate::problem::{Answer, Problem};
 use crate::rules::Rules;
 use crate::settings::{ImportFile, Kind, Original, Project, Purpose, TextureSettings, settings_path};
 use crate::skeleton::Skeletons;
-use crate::{ready, scene, skeleton, texture};
+use crate::{events, ready, scene, skeleton, texture};
 
 /// The most assets one import takes: more is a drive or a kit dropped by mistake.
 const MOST: usize = 5000;
@@ -243,6 +243,9 @@ enum Type {
 
     /// Of the skeleton beside it, which takes it along.
     BoneTable,
+
+    /// Of the clip beside it, which takes it along.
+    Events,
     Advice(&'static str),
     Unknown,
 }
@@ -256,6 +259,7 @@ fn type_of(name: &str) -> Type {
         "max" | "fbx" | "blend" | "obj" | "dae" | "gltf" | "glb" | "3ds" | "ma" | "mb" => Type::Advice("Export it as CS2 first."),
         "png" | "jpg" | "jpeg" | "bmp" | "tif" | "tiff" | "psd" | "xcf" | "kra" => Type::Advice("Save it as TGA first."),
         "bone_table" => Type::BoneTable,
+        "meta" => Type::Events,
         "wav" | "ogg" | "wem" | "mp3" | "flac" => Type::Advice("Sounds are replaced in the Audio tool."),
         _ => Type::Unknown,
     }
@@ -321,7 +325,7 @@ impl Look<'_> {
     fn folder(&mut self, dir: &Path) {
         let mut found = vec![];
         let whole = walk(dir, &mut |p| {
-            if !matches!(type_of(&p.to_string_lossy()), Type::Unknown) {
+            if !matches!(type_of(&p.to_string_lossy()), Type::Unknown | Type::Events) {
                 found.push(p.to_path_buf());
             }
 
@@ -371,6 +375,18 @@ impl Look<'_> {
                 }
             }
 
+            Type::Events if !given => {}
+            Type::Events => {
+                let (folder, stem) = (path.parent().unwrap_or(path).to_path_buf(), events::stem(&name).to_owned());
+                let clip = [".cs2", ".anim"].iter().find_map(|e| self.find(&folder, &format!("{stem}{e}")));
+                match clip {
+                    // It stands for its clip, which comes once.
+                    Some(clip) if self.batch.assets.iter().any(|a| a.sources.first().is_some_and(|s| s.from == clip)) => {}
+                    Some(clip) => self.file(&clip, true),
+                    None => self.refuse(path, format!("It goes with an animation: put it beside {stem}.cs2 and import that.")),
+                }
+            }
+
             Type::Advice(advice) => self.refuse(path, advice),
             Type::Unknown if given => {
                 let ending = names::split(&name).1;
@@ -389,6 +405,34 @@ impl Look<'_> {
             files.map(|e| e.file_name().to_string_lossy().into_owned()).map(|n| (n.to_ascii_lowercase(), n)).collect()
         });
         names.get(&name.to_ascii_lowercase()).map(|n| folder.join(n))
+    }
+
+    /// The files of a clip's events, as sources after the clip itself: those beside it, or else the project's own. The project's also stay
+    /// when the ones beside it are what they were at the last import: they may have been edited since.
+    fn events(&mut self, clip: &Path, kept: &Path, last: bool) -> Vec<Source> {
+        let name = clip.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let asset = self.project.asset_name(&settings_path(kept, &name));
+        let known = if last { self.project.machine().originals.remove(&asset).unwrap_or_default() } else { BTreeMap::new() };
+        let mut out = vec![];
+        for (k, ending) in events::ENDINGS.iter().enumerate() {
+            let own = format!("{}{ending}", names::split(&name).0);
+            let ours = self.find(kept, &own);
+            let beside = clip.parent().and_then(|p| self.find(p, &own));
+            let seen = |p: &PathBuf| {
+                let name = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                known.get(&name).is_some_and(|o| std::fs::read(p).is_ok_and(|b| crate::hash(&b) == o.seen))
+            };
+            let from = match (beside, ours) {
+                (Some(b), Some(o)) => Some(if self.choices.side == Some(Side::Project) || seen(&b) { o } else { b }),
+                (b, o) => b.or(o),
+            };
+            if let Some(from) = from {
+                let name = from.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                out.push(Source { part: k + 1, name, from });
+            }
+        }
+
+        out
     }
 
     /// Where the sources of an asset are kept; `otherwise` is the folder for one that no folder of a kit and no last import places.
@@ -604,6 +648,11 @@ impl Look<'_> {
             }
         }
 
+        if kind == Some(Kind::Clip) {
+            let own = self.events(path, &place.folder, place.last.is_some());
+            sources.extend(own);
+        }
+
         if kind == Some(Kind::Building) {
             // The game looks for a building's files nowhere else.
             let own = format!("{}/{}", building::FOLDER, names::game_name(names::split(name).0));
@@ -775,11 +824,16 @@ impl Look<'_> {
             problems.push(Problem::question(Answer::Target, "nothing says which folder of the game it goes in"));
             String::new()
         });
+        let mut sources = vec![Source { part: 0, name: name.to_owned(), from: path.to_path_buf() }];
+        if names::split(name).1 == "anim" {
+            sources.extend(self.events(path, &place.folder, place.last.is_some()));
+        }
+
         self.batch.assets.push(Asset {
             name: name.to_owned(),
             kind: Some(Kind::Ready),
             folder: place.folder,
-            sources: vec![Source { part: 0, name: name.to_owned(), from: path.to_path_buf() }],
+            sources,
             target,
             texture: None,
             building: None,

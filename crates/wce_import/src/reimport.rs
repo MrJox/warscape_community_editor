@@ -192,7 +192,10 @@ pub fn reimport(project: &Project, settings: &Path, choices: &Choices) -> Batch 
     let originals = project.machine().originals.remove(&project.asset_name(settings)).unwrap_or_default();
 
     // The project's copy also changed when somebody else imported another file, and the project came from them.
-    let apart = |s: &Entry| state.changed.contains(&s.file) || originals.get(&s.file).is_some_and(|o| o.seen != s.hash);
+    // A clip's events are edited here: they stay when only the clip itself changed where it came from ([`crate::events`]).
+    let edited_here = |s: &Entry| crate::events::of_clip(file.kind, &s.file) && !state.changed_originals.contains(&s.file);
+    let changed = |s: &Entry| state.changed.contains(&s.file) || originals.get(&s.file).is_some_and(|o| o.seen != s.hash);
+    let apart = |s: &Entry| changed(s) && !edited_here(s);
     let both = !state.changed_originals.is_empty() && file.sources.iter().any(apart);
     let side = choices.side.unwrap_or(if state.changed_originals.is_empty() { Side::Project } else { Side::Original });
     let ours = |s: &Entry| Some(settings.with_file_name(&s.file)).filter(|p| p.is_file());

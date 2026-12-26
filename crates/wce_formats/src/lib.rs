@@ -1,6 +1,7 @@
 //! The editor's own file formats: the ones it edits in place without re-serialising them (XML), and the ones rpfm_lib doesn't cover.
 
 pub mod anim;
+pub mod anim_events;
 pub mod anim_meta;
 pub mod anim_tables;
 pub mod building_lines;

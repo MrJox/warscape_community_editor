@@ -109,6 +109,9 @@ fi
 if [ -n "${WCE_BOB_PARTS:-}" ]; then
     run part_check ex wce_import part_check "$GAME/assembly_kit/raw_data/VariantMeshes" --bob "$WCE_BOB_PARTS" --skeletons "$WCE_BOB_PARTS"
 fi
+# The events of the game's clips fitted to themselves: footsteps found, and nothing else changed.
+run events_check      ex wce_import events_check "$GAME" --least 70
+
 # The importer's animations and skeletons against BOB's: WCE_BOB_CLIPS is its working_data, WCE_BOB_CLIPS_RAW the raw_data it had.
 if [ -n "${WCE_BOB_CLIPS:-}" ] && [ -n "${WCE_BOB_CLIPS_RAW:-}" ]; then
     run clip_check ex wce_import clip_check "$WCE_BOB_CLIPS_RAW" --bob "$WCE_BOB_CLIPS"

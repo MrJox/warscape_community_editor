@@ -107,7 +107,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
 - `wce_weather` — weather tool without window: sample map, .environment/.lighting/weather_definitions/vfx XML documents, variation
   rules; `src/sample_map.rs`, `src/xml_file_document.rs`
 - `wce_audio` — headless audio: WEM decode/encode, sound names, bank library, event resolution; `src/library.rs`, `src/decode.rs`,
-  `src/names.rs`
+  `src/names.rs`, events mixed to one sound `src/mix.rs`
 - `wce_cinematic` — cinematic headless layer: movies with audio/subtitles, keyed scene model, evaluation, movie and battle export;
   `src/scene.rs`, `src/eval.rs`, `src/movie_export.rs`
 - `wce_ui_model` — editable UI layout model: round-tripping XML tree, entries with rects, edit ops, draw list; `src/model.rs`,
@@ -123,8 +123,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/tool.rs`, `src/commands.rs`
 - `wce_vfx_tool` — VFX tool: vfx/*.xml edited visually, played on the sample map, curves, viewport handles; `src/tool.rs`,
   `src/model.rs`, `src/ops.rs`
-- `wce_unit_tool` — Unit tool: variant mesh definitions as documents, unit rendered wearing them, unit-look DB rows; `src/tool.rs`,
-  `src/document.rs`, `src/db.rs`
+- `wce_unit_tool` — Unit tool: variant mesh definitions as documents, unit rendered wearing them, unit-look DB rows, the events
+  of its animations on a timeline; `src/tool.rs`, `src/document.rs`, `src/db.rs`, `src/timeline.rs`
 - `wce_audio_tool` — Audio tool: sound banks as named trees, cross-bank search, playback; `src/tool.rs`, `src/tool/`, `src/player.rs`
 - `wce_cinematic_tool` — Cinematic tool: movie viewer, keyed scene editor with timeline, exports and launch; `src/tool.rs`,
   `src/timeline.rs`, `src/scene_doc.rs`
@@ -139,9 +139,8 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   type)
 - `wce_import` — asset import without BOB, no UI: what a file is, `rules.bob`, settings files, checks, all-or-none writing, reimport,
   delete, undo, a team's imports rebuilt; the project as a mod pack (`src/pack.rs`); `src/look.rs`, `src/import.rs`, `src/reimport.rs`,
-  `src/settings.rs`; CS2 to models `src/model.rs`, buildings
-  `src/building/`, unit parts and weapons `src/part.rs`, their skeletons `src/skeleton.rs`; animations `src/clip.rs`, skeletons
-  `src/rig.rs`
+  `src/settings.rs`; CS2 to models `src/model.rs`, buildings `src/building/`, unit parts and weapons `src/part.rs`, their skeletons
+  `src/skeleton.rs`; animations `src/clip.rs`, their events `src/events.rs`, skeletons `src/rig.rs`
 - `wce_game_lists` — the game's data the tools choose from: units, factions, cards, generals, assault equipment, wall artillery, a
   settlement tile's walls (`tile_upgrades.xml` groups, escalations); `src/lib.rs`, `src/tile_upgrades.rs`; its pickers are
   `wce_editor::pickers`, its cards `wce_editor::unit_cards`

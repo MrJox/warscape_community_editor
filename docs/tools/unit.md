@@ -78,6 +78,16 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_clip`, `unit_isolate`,
-  `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the
-  soldiers), `unit_summary`.
+- **Animation events** (`timeline.rs`, `speaker.rs`; a panel below the 3D view): the clip the first soldier plays, on a timeline, with
+  a lane for each group of events: sounds, hands and face, weapons, hits and shots, effects and props, other animations. A mark is
+  dragged to its moment (to the clip's frames; Shift: freely), and the soldier is shown at it; one that lasts has ends to drag. A click
+  on the lanes moves the playhead, a right click adds or removes, Del removes. The selected event's values are at the side, with
+  pickers for sounds, bones, effects, models and clips. **Footsteps** puts them where the feet land; **Events of...** takes those of
+  one of the unit's actions, fitted ([importing.md](../importing.md), "Events of an animation").
+  - A change is kept when the mouse lets go, in the project beside the clip; Ctrl+Z undoes it, although the definition isn't changed.
+    The game's own clip says "The game's": every unit that plays it has the change; a button beside it puts the game's events back.
+  - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
+    armour that are the banks' defaults, louder than in the game. The game's banks are read when it is first turned on.
+- Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_event`,
+  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_weather`, `unit_grid`, `unit_takes`, `unit_db`, `unit_export`,
+  `unit_ready` (waits for the soldiers), `unit_summary`.

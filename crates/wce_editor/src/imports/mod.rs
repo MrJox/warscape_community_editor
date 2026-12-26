@@ -20,6 +20,7 @@ use std::thread::JoinHandle;
 
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
+use wce_import::events::{EventFiles, keep};
 use wce_import::skeleton::{self, Skeletons};
 use wce_import::{
     Asset, Batch, Choices, Kind, Level, Outcome, Owners, Problem, Project, Refused, Wanted, delete, delete_leftovers, find, import_one,
@@ -991,6 +992,46 @@ impl Editor {
     /// Imports again what is not up to date in a pack to be written.
     pub(crate) fn reimport_for_pack(&mut self, settings: PathBuf) {
         self.import_again(vec![settings], Ask::Never, By::User);
+    }
+
+    /// Keeps the events of a clip in the project, in the files the game reads them from (`paths`: the clip's, those of its events). An
+    /// import's stay beside its source too. Those of the game's own clips are copies in the project, which go when they are the game's
+    /// again.
+    ///
+    /// # Errors
+    ///
+    /// A file can't be written.
+    pub fn keep_events(&mut self, paths: &[String; 3], files: &EventFiles) -> Result<(), String> {
+        let changed = if let Some(done) = keep(&self.import_project(), &paths[0], files)? {
+            self.imports.watch.changed();
+            done.written.into_iter().chain(done.deleted).collect()
+        } else {
+            let loose = self.loose_dir();
+            let mut changed = vec![];
+            for (path, bytes) in paths[1..].iter().zip(files).filter(|(p, _)| !p.is_empty()) {
+                let theirs = self.vfs().and_then(|v| {
+                    let pack = v.owners(path).iter().copied().find(|&p| !v.packs()[p].path.is_dir())?;
+                    v.read_from(pack, path).ok()
+                });
+                let file = loose.join(path);
+                let failed = |e: std::io::Error| format!("{}: {e}", file.display());
+                match bytes.as_ref().filter(|b| theirs.as_ref().is_none_or(|t| t[..] != b[..])) {
+                    Some(b) => {
+                        std::fs::create_dir_all(file.parent().unwrap_or(&loose)).map_err(failed)?;
+                        wce_foundation::files::write_replacing(&file, b).map_err(failed)?;
+                    }
+
+                    None if file.exists() => std::fs::remove_file(&file).map_err(failed)?,
+                    None => continue,
+                }
+
+                changed.push(path.clone());
+            }
+
+            changed
+        };
+        self.loose_changed_all(&changed);
+        Ok(())
     }
 
     /// The art folder is as the team has it now: what was imported there is looked at anew.
