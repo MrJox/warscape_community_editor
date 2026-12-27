@@ -123,7 +123,7 @@ One line per crate, by layer: what it owns, then its key files (relative to `cra
   `src/tool.rs`, `src/commands/`, `src/prefab_tool.rs`
 - `wce_terrain_tool` — Terrain tool (Terry replacement): battle/campaign maps as documents, streamed with game terrain shaders, cell
   paint, a campaign's armies, settlements, props and trees; `src/tool.rs`, `src/map_panel.rs`, `src/armies.rs`, `src/settlements.rs`,
-  `src/terry_ui.rs`, `src/trees.rs`
+  `src/scene_panel.rs`, `src/create_panel.rs`, `src/outline.rs`, `src/trees.rs`
 - `wce_weather_tool` — Weather/Lighting tool: environment files as documents, live preview with cross-fades, variation DB editor;
   `src/tool.rs`, `src/commands.rs`
 - `wce_vfx_tool` — VFX tool: vfx/*.xml edited visually, played on the sample map, curves, viewport handles; `src/tool.rs`,

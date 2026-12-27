@@ -20,40 +20,49 @@ two that paint. Esc stops what is being placed, then goes back to the first page
 - **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
   A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how
   many of its cells would stay empty: painting any of it takes all of it away.
-- **Entities** (a battle map's first page): the `.terry` project's; on a campaign map, its props and effects, and its trees, below.
-- **View:** season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how far things are drawn, and what
-  the map has. It edits nothing.
+- **View** (a battle map's first page): season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how
+  far things are drawn, and what the map has; also which of the `.terry`'s marks are drawn and what their names say. It edits nothing.
 - **Export:** *Check the map*, *Export built files...* (also File > Export > Built files..., `terrain_export`) and *Launch in game*
-  (`terrain_launch`, as the Tile tool's).
+  (`terrain_launch`, as the Tile tool's); for a battle map, *Generate battle catchment areas*.
 
 `terrain_page` shows a page from a script.
 
 The mouse is the Tile tool's on every page: the left button selects and works, the right one turns the camera, the middle one moves it.
 
-## Props, effects and trees of a campaign map
+## The Scene and Create panels
 
-The Entities page of a campaign map has two parts. The gizmo moves, turns and scales what is selected, a drag being one undo step;
-Ctrl+D duplicates it, Delete takes it away, and the Inspector has its values. A click on the map selects whatever is under it and shows
-the part it is in. A left drag that starts on nothing, or one after B, draws a box that selects what the part shown holds (Shift adds,
-Ctrl takes away); one that starts on a prop or a tree moves it. On the other pages neither can be clicked.
+They are the Tile tool's, drawn by the same code (`wce_editor::scene_tree` the rows, `wce_editor::create_list` the list, its rail,
+search, favourites and grid; [tile/scene_panel.md](tile/scene_panel.md) and [tile/placement.md](tile/placement.md) say how they work).
+They hold what has a place of its own on the map: a battle map's `.terry` project, and a campaign map's landmarks (gates, beacons,
+statues, wonders), effects, lighting volumes and trees. A kit map's are its `.terry`'s and its tree list's; a pack map's props are read
+out of `prop_marker.markers` (`built::markers`). Armies, settlements and factions are on the Campaign page.
 
-- **Props and effects** (`terry_ui.rs`): the map's landmarks (gates, beacons, statues, wonders), its effects and its lighting volumes.
-  A kit map's are its `.terry`'s; a pack map's are read out of `prop_marker.markers` (`built::markers`). *Select*, or a new prop (its
-  model out of the packs', turned at random if wanted), effect or lighting volume with a click on the ground. "To the ground" puts the
-  selected ones on the ground as drawn. The list goes by name. The marks of those without a model are drawn within 200 cells.
-- **Trees** (`trees.rs`): the map's tree list, whose items are clumps. *Select* one or more with clicks; *Plant* one; *Paint* with a
-  brush of the kinds chosen, spaced as asked and never in the sea; *Thin* or *Clear* under the brush. A tree turns by sixths of a
-  circle and has no size of its own: another size is another model. The Inspector has its model, its turn, its seasons and whether
-  farmland clears it.
+- **Scene** (`scene_panel.rs`; what it lists is `outline.rs`): by kind, then by the folders of the model's path, trees by their model.
+  Click, Ctrl and Shift select, a double click frames, F2 renames, the funnel filters by type. The eye and the arrow hide and lock
+  **for this session only**: a map's files have no such flags, and what is hidden is still exported. A row is made only when it is
+  seen, and an edit updates the rows it touched, not the list (`Outline::follow`).
+- **Create** (`create_panel.rs`): Vegetation, Models, Effects and Lighting on a campaign map, Gameplay on a battle map. Entries that
+  the map already has are green. A "forest: ..." entry is a whole forest's mix. The thing being placed is drawn under the mouse as it
+  will stand; clicks place it, R / Shift+R turn it, Esc stops, and the Inspector has its settings meanwhile. A model that is on the map
+  starts at its size there. Space over the map opens the search at the mouse. *Place more like it* is in a thing's right-click menu.
+- **Trees with the brush:** a chip chooses between one tree a click and the brush, which paints the kinds chosen (Ctrl+click in the
+  list adds one), spaced as asked and never in the sea; Ctrl+drag clears under it, and the Inspector has its radius, spacing and
+  *Thin*.
 
-An effect moved takes what it has in the air along (`Particles::carry`), the bursts it started too: a cloud lives for 40 s, and the next
-bursts come up to a minute later.
+On the map, on every page but Heights and Tiles (theirs is the left button): a click selects whatever is under it, tree or prop, a drag
+that starts on one moves it, a drag that starts on nothing (or one after B) draws a box; Shift adds, Ctrl takes away. Trees and props
+are selected, moved, duplicated (Ctrl+D) and deleted together (`picked.rs`), a gesture being one undo step. A tree turns by sixths of a
+circle and has no size of its own: another size is another model. "To the ground" puts the selected ones on the ground as drawn.
+
+An effect moved takes what it has in the air along (`Particles::carry`), the bursts it started too: a cloud lives for 40 s, and the
+next bursts come up to a minute later. One deleted stops, and what it has in the air lives out its time.
 
 Moved things keep their height over the ground, and trees follow the land when its heights are edited. The trees are the game's until
 the first edit, then the project's: `working_data/campaign_maps/<map>/display/trees/trees.campaign_tree_list`. Export writes the props'
 and the trees' files when they are edited (the trees' also when the land is).
 
-A settlement's own buildings are not props: they come with its tiles and its start. Commands: `terrain_terry` and `terrain_trees`.
+A settlement's own buildings are not props: they come with its tiles and its start. Commands:
+`terrain_scene`, `terrain_make`, `terrain_terry` and `terrain_trees`.
 
 ## Armies, navies and agents
 

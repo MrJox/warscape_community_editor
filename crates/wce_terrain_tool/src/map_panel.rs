@@ -233,8 +233,10 @@ impl MapPanel {
         self.layer = k;
     }
 
-    pub fn draw(&mut self, e: &mut Editor, doc: DocumentId, view: &MapView) {
+    /// The panel; the dock it is in.
+    pub fn draw(&mut self, e: &mut Editor, doc: DocumentId, view: &MapView) -> gui::ImGuiID {
         let open = gui::begin("Map", None, 0);
+        let dock = gui::window_dock_id();
         let hovered = open && self.draw_body(e, doc, view);
         gui::end();
 
@@ -246,6 +248,7 @@ impl MapPanel {
             gui::own_mouse_wheel(None);
             self.wheel_owned = false;
         }
+        dock
     }
 
     /// True when the cursor is over the map.

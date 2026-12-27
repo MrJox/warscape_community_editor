@@ -12,6 +12,7 @@
 
 use std::sync::Arc;
 
+use wce_editor::create_list::{self, Category, CreateList, Item, folder_order};
 use wce_editor::editor::Editor;
 use wce_editor::{gui, icons, theme};
 use wce_editor_core::document::Document;
@@ -27,7 +28,7 @@ use crate::styled;
 use crate::tool::{SetInUse, TileTool, document, primary};
 
 /// The categories, in the panel's order.
-pub const CATEGORIES: [&str; 12] = [
+const NAMES: [&str; 12] = [
     "Buildings",
     "Vegetation",
     "Decals",
@@ -43,7 +44,7 @@ pub const CATEGORIES: [&str; 12] = [
 ];
 
 /// The categories' icons, for the rail.
-const CATEGORY_ICONS: [&str; CATEGORIES.len()] = [
+const CATEGORY_ICONS: [&str; NAMES.len()] = [
     icons::HOUSE,
     icons::TREE_PINE,
     icons::IMAGE,
@@ -58,17 +59,21 @@ const CATEGORY_ICONS: [&str; CATEGORIES.len()] = [
     icons::USER,
 ];
 
-/// The rail's width.
-/// A colour of the style, as the draw list takes it.
-pub(crate) fn style_u32(idx: i32) -> u32 {
-    let c = gui::style_color(idx);
-    theme::u32([c.x, c.y, c.z, c.w])
+/// The prefabs' place among them.
+const PREFABS: usize = 6;
+
+/// The rail's categories; the prefabs' says where they are kept when there are none.
+fn categories() -> [Category; NAMES.len()] {
+    std::array::from_fn(|c| Category {
+        name: NAMES[c],
+        icon: CATEGORY_ICONS[c],
+        empty: (c == PREFABS).then_some((
+            "No prefabs",
+            "TEd keeps prefabs in <Assembly Kit>/raw_data/art/prefabs; new ones are saved in the projects folder's \
+             assembly_kit/raw_data/art/prefabs.",
+        )),
+    })
 }
-
-/// The side of a picture in the grid view (pixels; the thumbnails are 128).
-const GRID_PICTURE: f32 = 96.0;
-
-const RAIL_WIDTH: f32 = 40.0;
 
 /// The folder of the buildings no table has a category for.
 const NO_CATEGORY: &str = "no category";
@@ -227,8 +232,42 @@ impl Entry {
         }
     }
 
-    /// Its id in the favourites and the recent entries.
-    pub fn id(&self) -> String {
+    /// The key it places.
+    fn place_key(&self) -> Option<&str> {
+        match &self.make {
+            Make::Place { key, .. } => Some(key),
+            _ => None,
+        }
+    }
+}
+
+impl Item for Entry {
+    fn category(&self) -> usize {
+        self.category
+    }
+
+    fn label(&self) -> &str {
+        &self.label
+    }
+
+    fn folder(&self) -> &str {
+        &self.folder
+    }
+
+    fn search(&self) -> &str {
+        &self.search
+    }
+
+    /// A prefab of the projects folder.
+    fn marked(&self) -> bool {
+        self.project
+    }
+
+    fn pictured(&self) -> bool {
+        TileTool::has_thumbnail(self)
+    }
+
+    fn id(&self) -> String {
         match &self.make {
             Make::Place { kind, key } => format!("{kind}|{key}"),
             Make::Draw { kind } => format!("{kind}|"),
@@ -259,11 +298,6 @@ pub(crate) const PROJECT_PREFAB_ICON: &str = icons::LINK_2;
 pub(crate) const PROJECT_PREFAB_TIP: &str =
     "A prefab of the projects folder (the editor's .wce): the prefabs placed in it stay references, and edits of it are saved there.";
 
-/// The order of an entry in its category: its folder's parts, each before the entries (folders first), then the entry.
-pub(crate) fn folder_order(folder: &str) -> Vec<(u8, String)> {
-    folder.split('/').filter(|p| !p.is_empty()).map(|p| (0, p.to_lowercase())).chain([(1, String::new())]).collect()
-}
-
 impl Entry {
     /// An entry that places a key of a kind (a key picker's cell, for its thumbnail).
     pub(crate) fn placing(kind: &str, key: &str) -> Self {
@@ -276,126 +310,22 @@ impl Entry {
             search: String::new(),
         }
     }
-
-    /// The key it places.
-    fn place_key(&self) -> Option<&str> {
-        match &self.make {
-            Make::Place { key, .. } => Some(key),
-            _ => None,
-        }
-    }
-}
-
-/// The rows of a category shown by folder: each run of rows in the same folder, and how many rows each folder holds (its sub-folders' too).
-#[derive(Clone, Debug, Default)]
-pub(crate) struct FolderRows {
-    runs: Vec<(String, Vec<usize>)>,
-    counts: std::collections::HashMap<String, usize>,
-}
-
-impl FolderRows {
-    /// The rows (an index and its folder each, in `folder_order`), by folder.
-    pub(crate) fn of<'a>(rows: impl IntoIterator<Item = (usize, &'a str)>) -> Self {
-        let mut f = Self::default();
-        for (i, folder) in rows {
-            match f.runs.last_mut() {
-                Some((last, run)) if last == folder => run.push(i),
-                _ => f.runs.push((folder.to_owned(), vec![i])),
-            }
-
-            let parts = folder.split('/').filter(|p| !p.is_empty()).collect::<Vec<_>>();
-            for n in 1..=parts.len() {
-                *f.counts.entry(parts[..n].join("/")).or_default() += 1;
-            }
-        }
-
-        f
-    }
-}
-
-/// Rows in their folders: a tree node per folder (`id`: what their ids start with; open while a filter is typed), `rows` drawing each run of
-/// rows.
-pub(crate) fn folder_tree(id: &str, folders: &FolderRows, filtering: bool, mut rows: impl FnMut(&[usize])) {
-    // The folders open now (their nodes pushed), and the folder whose node is closed (what is below it is not drawn).
-    let mut open: Vec<&str> = vec![];
-    let mut closed: Option<Vec<&str>> = None;
-    for (folder, run) in &folders.runs {
-        let parts = folder.split('/').filter(|p| !p.is_empty()).collect::<Vec<_>>();
-        if let Some(shut) = &closed {
-            if parts.starts_with(shut) {
-                continue;
-            }
-
-            closed = None;
-        }
-
-        let common = open.iter().zip(&parts).take_while(|(a, b)| a == b).count();
-        while open.len() > common {
-            gui::tree_pop();
-            open.pop();
-        }
-
-        while open.len() < parts.len() {
-            let path = parts[..=open.len()].join("/");
-            if filtering {
-                gui::set_next_item_open(true, gui::COND_ALWAYS);
-            }
-
-            let count = folders.counts.get(&path).copied().unwrap_or_default();
-            let label = format!("{}  {} ({count})", icons::FOLDER, parts[open.len()]);
-            if !gui::tree_node_ex_id(&format!("{id}/{path}"), gui::TREE_SPAN_AVAIL_WIDTH, &label) {
-                closed = Some(parts[..=open.len()].to_vec());
-                break;
-            }
-
-            open.push(parts[open.len()]);
-        }
-
-        if closed.is_none() {
-            rows(run);
-        }
-    }
-
-    for _ in open {
-        gui::tree_pop();
-    }
 }
 
 /// What the entries were made for: the tile and the prefab library's version.
 type EntriesStamp = (DocumentId, u64, u64, u64);
 
-/// What the Create panel shows: the entries (made again for another tile or another prefab library), its filter, the rows it let through,
-/// the favourites and recent entries (the settings' lists, read once), and the Space popup's filter.
+/// What the Create panel shows: the entries (made again for another tile or another prefab library, `version` with them), the list, the
+/// favourites and recent entries (the settings' lists, read once), and what is made next.
 #[derive(Default)]
 pub struct CreateUi {
     entries: Option<(EntriesStamp, Arc<Vec<Entry>>)>,
+    version: u64,
+    list: CreateList,
 
-    /// The entries' indices by their ids, made with them (a favourite or a recent one looked for through all of them, each id formatted
-    /// again, cost 15 ms a frame with a mod's thousands of buildings: user 2026-11-08).
-    entry_ids: Arc<std::collections::HashMap<String, usize>>,
-    filter: String,
-
-    /// The type of item the list shows (the rail, `CATEGORIES`); none: only the favourites and the recent ones.
-    category: Option<usize>,
-    shown: Vec<Vec<usize>>,
-    folders: Vec<FolderRows>,
-    shown_for: String,
+    /// The grid view (`TileSettings::create_grid`) was read.
+    grid_read: bool,
     marks: Option<(Vec<String>, Vec<String>)>,
-    quick_filter: String,
-    quick_open: bool,
-
-    /// The Space popup's highlighted row (Up / Down move it while typing; Enter takes it).
-    quick_row: usize,
-
-    /// The search (the panel's, the popup's) gets the keyboard back on the next frame: Ctrl + Enter added a tree to the new set.
-    filter_refocus: bool,
-    quick_refocus: bool,
-
-    /// The grid view (`TileSettings::create_grid`, read on first use), the entries it drew last frame (their thumbnails are asked for after
-    /// the list: drawing it, the panel cannot), and the thumbnails it has.
-    grid: Option<bool>,
-    grid_seen: std::cell::RefCell<Vec<usize>>,
-    grid_images: std::collections::HashMap<String, wce_editor::images::ImageRef>,
 
     /// The sticky drafts of each type (its values and turn), and the prefab's turn.
     pub drafts: std::collections::HashMap<String, Draft>,
@@ -406,14 +336,6 @@ pub struct CreateUi {
 
     /// What the type being drawn goes into (a holder, `wce_tile::parents`), taken from the selection when it started.
     pub holder: Option<usize>,
-}
-
-fn words(filter: &str) -> Vec<String> {
-    filter.to_lowercase().split_whitespace().map(str::to_owned).collect()
-}
-
-fn passes(e: &Entry, words: &[String]) -> bool {
-    words.iter().all(|w| e.search.contains(w))
 }
 
 /// The turn of Alt + mouse while placing, in degrees per pixel the mouse goes left or right.
@@ -569,10 +491,9 @@ impl TileTool {
 
         // By category, then folder (stable: the order within a folder stays the catalogue's).
         out.sort_by_cached_key(|en| (en.category, folder_order(&en.folder)));
-        self.create.entry_ids = Arc::new(out.iter().enumerate().map(|(i, en)| (en.id(), i)).collect());
         let entries = Arc::new(out);
         self.create.entries = Some((stamp, entries.clone()));
-        self.create.shown_for = "\u{1}".to_owned();
+        self.create.version += 1;
         entries
     }
 
@@ -796,7 +717,7 @@ impl TileTool {
     /// The Create panel's entry of an id (`Entry::id`), if it has one.
     pub(crate) fn create_entry(&mut self, e: &mut Editor, id: &str) -> Option<Entry> {
         let entries = self.create_entries(e);
-        self.create.entry_ids.get(id).and_then(|&i| entries.get(i).cloned())
+        self.create.list.find(&entries, self.create.version, id).and_then(|i| entries.get(i).cloned())
     }
 
     /// Starts making an entry: placing it, or drawing it.
@@ -819,9 +740,7 @@ impl TileTool {
         if !shape && !matches!(&en.make, Make::VegSet { name } if name.is_empty()) {
             let (favourites, mut recent) = self.create_marks(e);
             let id = en.id();
-            recent.retain(|r| *r != id);
-            recent.insert(0, id);
-            recent.truncate(RECENT_KEEP);
+            create_list::made(&mut recent, id, RECENT_KEEP);
             self.set_create_marks(e, favourites, recent);
         }
 
@@ -1484,27 +1403,6 @@ impl TileTool {
         true
     }
 
-    /// The rows of the entries that pass the filter, per category (made again when the filter or the entries change).
-    fn filter_entries(&mut self, entries: &Arc<Vec<Entry>>) {
-        let stamp = format!("{}|{:p}", self.create.filter, Arc::as_ptr(entries));
-        if stamp == self.create.shown_for {
-            return;
-        }
-
-        let words = words(&self.create.filter);
-        self.create.shown = vec![vec![]; CATEGORIES.len()];
-        for (i, en) in entries.iter().enumerate() {
-            if passes(en, &words) {
-                self.create.shown[en.category].push(i);
-            }
-        }
-
-        self.create.folders =
-            self.create.shown.iter().map(|rows| FolderRows::of(rows.iter().map(|&i| (i, entries[i].folder.as_str())))).collect();
-
-        self.create.shown_for = stamp;
-    }
-
     /// The models an entry places, for its thumbnail: a building, a tree, a model or a prefab (nothing for the others).
     fn thumbnail_parts(&mut self, e: &mut Editor, en: &Entry) -> Vec<(wce_foundation::math::Float4x4, wce_scene::render_scene::Payload)> {
         let text = match &en.make {
@@ -1559,7 +1457,7 @@ impl TileTool {
 
     /// Lets the biomes' pictures go from the Create panel, for them to be made again (a biome saved).
     pub(crate) fn forget_biome_thumbnails(&mut self) {
-        self.create.grid_images.retain(|k, _| !k.starts_with("biome|"));
+        self.create.list.pictures.retain(|k, _| !k.starts_with("biome|"));
     }
 
     /// The id an entry's thumbnail is kept by: its own, a biome's with its values (an edited biome gets a new picture).
@@ -1643,158 +1541,21 @@ impl TileTool {
         gui::end_tooltip();
     }
 
-    /// A cell of the grid: the entry's picture (its icon until there is one) over its name, lit while it is made, starred in a corner. A right
-    /// click stars or unstars it. Returns (clicked, star clicked, hovered).
-    fn create_cell(&self, i: usize, en: &Entry, favourite: bool, uid: &str) -> (bool, bool, bool) {
-        let on = self.making.as_deref() == Some(en.label.as_str());
-        let (side, line) = (GRID_PICTURE, gui::text_line_height_with_spacing());
-        let at = gui::cursor_screen_pos();
-        let clicked = gui::selectable_sized(&format!("##cell{uid}"), on, 0, gui::v2(side, side + line));
-
-        let hovered = gui::is_item_hovered();
-        let star = hovered && gui::is_item_clicked_with(1);
-        self.create.grid_seen.borrow_mut().push(i);
-        let dl = gui::window_draw_list();
-        let (pmin, pmax) = (gui::v2(at.x + 2.0, at.y + 2.0), gui::v2(at.x + side - 2.0, at.y + side - 2.0));
-        match self.create.grid_images.get(&en.id()) {
-            Some(img) => dl.image(img.id, pmin, pmax, gui::v2(0.0, 0.0), gui::v2(1.0, 1.0), 0xFFFF_FFFF),
-            // No model to picture (a line, a polygon, a marker): its icon over its name, wrapped in the picture.
-            None if !Self::has_thumbnail(en) => {
-                dl.rect_filled(pmin, pmax, style_u32(gui::COL_FRAME_BG), 4.0);
-                let lines = wrap_name(&en.label, side - 12.0, 4);
-                let (icon, lh) = (gui::calc_text_size(en.icon()), gui::text_line_height());
-                let block = icon.y + 4.0 + lh * lines.len() as f32;
-                let mut y = at.y + (side - block) * 0.5;
-                dl.text(gui::v2(at.x + (side - icon.x) * 0.5, y), style_u32(gui::COL_TEXT_DISABLED), en.icon());
-                y += icon.y + 4.0;
-                for l in &lines {
-                    let w = gui::calc_text_size(l).x;
-                    dl.text(gui::v2(at.x + (side - w) * 0.5, y), style_u32(gui::COL_TEXT), l);
-                    y += lh;
-                }
-            }
-
-            None => {
-                dl.rect_filled(pmin, pmax, style_u32(gui::COL_FRAME_BG), 4.0);
-                let size = gui::calc_text_size(en.icon());
-                dl.text(gui::v2(at.x + (side - size.x) * 0.5, at.y + (side - size.y) * 0.5), style_u32(gui::COL_TEXT_DISABLED), en.icon());
-            }
-        }
-
-        // The name, cut to the cell.
-        let mut name = en.label.clone();
-        while name.chars().count() > 3 && gui::calc_text_size(&name).x > side - 4.0 {
-            name.pop();
-            name.pop();
-            name.push('…');
-        }
-
-        let colour = if en.project { theme::palette().success } else { theme::text() };
-        dl.text(gui::v2(at.x + 2.0, at.y + side), theme::u32(colour), &name);
-        if favourite {
-            let h = theme::palette().highlight;
-            // On a dark disc: over the pictures' pale skies it did not show.
-            let size = gui::calc_text_size(icons::STAR);
-            let c = gui::v2(at.x + side - 4.0 - size.x * 0.5, at.y + 4.0 + size.y * 0.5);
-            let disc = theme::pill_background();
-            dl.circle_filled(c, size.x.max(size.y) * 0.5 + 3.0, theme::u32([disc[0], disc[1], disc[2], 0.85]));
-            dl.text(gui::v2(c.x - size.x * 0.5, c.y - size.y * 0.5), theme::u32(h), icons::STAR);
-        }
-
-        (clicked, star, hovered)
-    }
-
-    /// Rows as cells, as many to a line as the panel fits.
-    fn create_cells(
-        &self,
-        rows: &[usize],
-        entries: &[Entry],
-        favourites: &[String],
-        uid: &str,
-        mut take: impl FnMut(usize, (bool, bool, bool)),
-    ) {
-        let spacing = gui::item_spacing().x;
-        let across = (((gui::content_region_avail().x + spacing) / (GRID_PICTURE + spacing)) as usize).max(1);
-        let lines = rows.len().div_ceil(across);
-        gui::clipped(lines, |l| {
-            for (k, &i) in rows[l * across..((l + 1) * across).min(rows.len())].iter().enumerate() {
-                if k > 0 {
-                    gui::same_line();
-                }
-
-                let en = &entries[i];
-                take(i, self.create_cell(i, en, favourites.contains(&en.id()), &format!("{uid}{i}")));
-            }
-        });
-    }
-
     /// Shows the Create panel as a grid of pictures or a list, and keeps that.
     pub fn set_create_grid(&mut self, e: &mut Editor, on: bool) {
-        self.create.grid = Some(on);
+        (self.create.list.grid, self.create.grid_read) = (on, true);
         e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.create_grid = on);
     }
 
-    /// Asks for the thumbnails of the cells drawn: those in view get theirs.
-    fn grid_thumbnails(&mut self, e: &mut Editor, entries: &[Entry]) {
-        let seen = std::mem::take(&mut *self.create.grid_seen.borrow_mut());
-        for i in seen {
-            let en = &entries[i];
-            if !Self::has_thumbnail(en) || self.create.grid_images.contains_key(&en.id()) {
-                continue;
-            }
-
-            if let Some(img) = self.thumbnail(e, en, false) {
-                self.create.grid_images.insert(en.id(), img);
-            }
-        }
-    }
-
-    /// A row of the list: the entry, lit while it is made, its star at the right. Returns (clicked, star clicked, hovered).
-    fn create_row(&self, en: &Entry, favourite: bool, uid: &str) -> (bool, bool, bool) {
-        let on = self.making.as_deref() == Some(en.label.as_str());
-        let width = (gui::content_region_avail().x - gui::frame_height_with_spacing()).max(10.0);
-        if en.project {
-            let c = theme::palette().success;
-            gui::push_style_color(gui::COL_TEXT, gui::v4(c[0], c[1], c[2], c[3]));
-        }
-
-        let clicked = gui::selectable_sized(&format!("{}  {}##{uid}", en.icon(), en.label), on, 0, gui::v2(width, 0.0));
-        if en.project {
-            gui::pop_style_color(1);
-        }
-
-        let hovered = gui::is_item_hovered();
-        gui::same_line();
-        gui::push_style_color(gui::COL_BUTTON, gui::v4(0.0, 0.0, 0.0, 0.0));
-        let colour = if favourite {
-            let h = theme::palette().highlight;
-            gui::v4(h[0], h[1], h[2], h[3])
-        } else {
-            gui::style_color(gui::COL_TEXT_DISABLED)
-        };
-        gui::push_style_color(gui::COL_TEXT, colour);
-        let star = gui::small_button(&format!("{}##star{uid}", icons::STAR));
-        if gui::is_item_hovered() {
-            gui::set_tooltip(if favourite { "Takes it out of the favourites." } else { "Adds it to the favourites." });
-        }
-
-        gui::pop_style_color(2);
-        (clicked, star, hovered)
-    }
-
-    /// Sets the Create panel's search (a script).
     /// Chooses the type of item the Create panel lists, by its name (none: only the favourites and the recent ones).
     ///
     /// # Errors
     ///
     /// No such type.
     pub fn set_create_category(&mut self, name: Option<&str>) -> Result<(), String> {
-        self.create.category = match name {
+        self.create.list.category = match name {
             Some(name) => Some(
-                CATEGORIES
-                    .iter()
-                    .position(|c| c.eq_ignore_ascii_case(name))
-                    .ok_or_else(|| format!("no type '{name}': {}", CATEGORIES.join(", ")))?,
+                NAMES.iter().position(|c| c.eq_ignore_ascii_case(name)).ok_or_else(|| format!("no type '{name}': {}", NAMES.join(", ")))?,
             ),
             None => None,
         };
@@ -1802,46 +1563,9 @@ impl TileTool {
         Ok(())
     }
 
-    /// The rail: an icon per type of item (its name and count in the tooltip). One chooses what the list shows, again goes back to none.
-    fn draw_category_rail(&mut self, filtering: bool) {
-        for (c, title) in CATEGORIES.iter().enumerate() {
-            let on = self.create.category == Some(c);
-            let found = self.create.shown.get(c).map_or(0, Vec::len);
-            let dim = filtering && found == 0 && !on;
-            if dim {
-                gui::push_style_color(gui::COL_TEXT, gui::style_color(gui::COL_TEXT_DISABLED));
-            }
-
-            if on {
-                gui::push_style_color(gui::COL_BUTTON, gui::style_color(gui::COL_BUTTON_ACTIVE));
-            }
-
-            if gui::button_sized(&format!("{}##createtype{c}", CATEGORY_ICONS[c]), gui::v2(-1.0, 0.0)) {
-                self.create.category = (!on).then_some(c);
-            }
-
-            if on {
-                gui::pop_style_color(1);
-            }
-
-            if dim {
-                gui::pop_style_color(1);
-            }
-
-            if gui::is_item_hovered() {
-                let what = if filtering { "found" } else { "in all" };
-                let then = match (on, filtering) {
-                    (true, _) => "\nClick: every type again",
-                    (false, true) => "\nClick: the search in this type only",
-                    (false, false) => "",
-                };
-                gui::set_tooltip(&format!("{title} ({found} {what}){then}"));
-            }
-        }
-    }
-
+    /// Sets the Create panel's search (a script).
     pub fn set_create_filter(&mut self, words: &str) {
-        words.clone_into(&mut self.create.filter);
+        words.clone_into(&mut self.create.list.filter);
     }
 
     /// The Create panel.
@@ -1878,309 +1602,62 @@ impl TileTool {
             }
         }
 
-        gui::set_next_item_width(-1.0);
-        if std::mem::take(&mut self.create.filter_refocus) {
-            gui::set_keyboard_focus_here(0);
-        }
-
-        let enter = gui::input_text(
-            "##createfilter",
-            Some(&format!("{}  Search…", icons::SEARCH)),
-            &mut self.create.filter,
-            128,
-            gui::INPUT_ENTER_RETURNS_TRUE,
-        );
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Searches every type: Enter places the first found (Space in the viewport opens a quick add).\n\
-                 Ctrl + click or Ctrl + Enter on a tree adds it to a new set.",
-            );
-        }
-
         let entries = self.create_entries(e);
-        self.filter_entries(&entries);
-
-        // Enter takes the first entry found (Ctrl + Enter on a tree: into the new set, and the search keeps the keyboard).
-        let first = (enter && !self.create.filter.trim().is_empty())
-            .then(|| {
-                let only = self.create.category;
-                self.create
-                    .shown
-                    .iter()
-                    .enumerate()
-                    .filter(|(c, _)| only.is_none_or(|o| o == *c))
-                    .find_map(|(_, rows)| rows.first().copied())
-            })
-            .flatten();
-        if let Some(i) = first {
-            self.create.filter_refocus = gui::io().KeyCtrl && self.set_entries_of(e, &entries[i]).is_some();
+        let (mut favourites, recent) = self.create_marks(e);
+        if !std::mem::replace(&mut self.create.grid_read, true) {
+            self.create.list.grid = e.tool_settings::<TileSettings>(SETTINGS_ID).create_grid;
         }
-
-        let words = words(&self.create.filter);
-        let (favourites, recent) = self.create_marks(e);
-        let ids = self.create.entry_ids.clone();
-        let by_id = |id: &str| ids.get(id).copied();
-
-        // A search looks through everything; otherwise the list is the chosen type's.
-        let filtering = !words.is_empty();
-        // The rail's type narrows a search too (it went unused while one was typed: the rail seemed dead).
-        let only = self.create.category;
-
-        // The view (a list, or a grid of pictures) and the thumbnails, on one row of frame-high controls.
-        let grid = *self.create.grid.get_or_insert_with(|| e.tool_settings::<TileSettings>(SETTINGS_ID).create_grid);
-        let h = gui::frame_height();
-        let view_w = 2.0 * h + 3.0;
-        if let Some(i) = styled::segmented_tips(
-            "createview",
-            &[icons::LIST_TREE, icons::LAYOUT_GRID],
-            &["A list", "Pictures: each entry with its thumbnail, made as it comes into view"],
-            Some(usize::from(grid)),
-            view_w,
-        ) && (i == 1) != grid
-        {
-            let on = i == 1;
-            self.create.grid = Some(on);
-            e.update_tool_settings(SETTINGS_ID, |s: &mut TileSettings| s.create_grid = on);
-        }
-
-        // Thumbnails of the list (made in the background, kept in the cache folder).
-        gui::same_line();
-        let (row_x, rest) = (gui::cursor_pos_x(), gui::content_region_avail().x);
-        if self.thumbs.busy() {
-            let cancel = gui::button_width(&format!("{} Cancel", icons::X));
-            gui::align_text_to_frame_padding();
-            gui::text_disabled(&format!("{}  Thumbnails: {} of {}", icons::IMAGE, self.thumbs.made, self.thumbs.asked));
-            gui::same_line();
-            gui::same_line_at(gui::cursor_pos_x().max(row_x + rest - cancel));
-            if styled::wide_button(
-                &format!("{} Cancel##thumbs", icons::X),
-                cancel,
-                true,
-                "Stops making the thumbnails; the ones made are kept.",
-            ) {
-                self.thumbs.cancel();
-            }
-        } else if styled::wide_button(
-            &format!("{}  Make thumbnails##thumbs", icons::IMAGE),
-            rest,
-            true,
+        let grid = self.create.list.grid;
+        let busy = self.thumbs.busy().then_some(create_list::Making { made: self.thumbs.made, asked: self.thumbs.asked });
+        let label = self.making.clone().filter(|_| self.placing.is_some() || self.drawing);
+        let footer = label.map(|label| create_list::Footer {
+            label,
+            drawing: self.drawing,
+            hint: if self.drawing {
+                format!("{} points: {}", self.draw_pts.len(), self.finish_hint(e))
+            } else {
+                "Click the terrain to place; R / Shift+R turn it".to_owned()
+            },
+        });
+        let tips = (
+            "Searches every type: Enter places the first found (Space in the viewport opens a quick add).\n\
+             Ctrl + click or Ctrl + Enter on a tree adds it to a new set.",
             "Renders a picture of every building, tree, model and prefab the list shows (filter it first: there are thousands), kept in \
              the cache folder. Hover an entry to see its picture; one hovered without a picture is made then.",
-        ) {
-            let rows = self
-                .create
-                .shown
-                .iter()
-                .flatten()
-                .copied()
-                .filter(|&i| Self::has_thumbnail(&entries[i]) && only.is_none_or(|c| entries[i].category == c))
-                .collect::<Vec<_>>();
-            for i in rows {
-                self.thumbnail(e, &entries[i], false);
-            }
-        }
-
-        let mut start = first;
-        let mut star = None;
-        let mut hovered = None;
-
-        // What is being made goes under the list, which gives up the room at its end: what was clicked stays under the mouse.
-        let making = self.making.is_some() && (self.placing.is_some() || self.drawing);
-        let footer = if making { 2.0 * gui::text_line_height_with_spacing() + gui::frame_height_with_spacing() + 8.0 } else { 0.0 };
-        if gui::begin_child("createrail", gui::v2(RAIL_WIDTH, -footer), 0, gui::WINDOW_NO_SCROLLBAR) {
-            self.draw_category_rail(filtering);
-        }
-
-        gui::end_child();
-        gui::same_line_touching();
-        if gui::begin_child("createlist", gui::v2(0.0, -footer), 0, 0) {
-            wce_foundation::wce_prof!("tile.panel.create.list");
-            // Favourites and recent entries (filtered alike), then the categories (open while a filter is typed).
-            for (title, icon, ids) in [("Favourites", icons::STAR, &favourites), ("Recent", icons::HISTORY, &recent)] {
-                let rows = ids
-                    .iter()
-                    .filter_map(|id| by_id(id))
-                    .filter(|&i| passes(&entries[i], &words) && only.is_none_or(|c| entries[i].category == c))
-                    .collect::<Vec<_>>();
-                if rows.is_empty() {
-                    continue;
-                }
-
-                if grid
-                    && gui::tree_node_ex_id(
-                        &format!("create_{title}"),
-                        gui::TREE_DEFAULT_OPEN | gui::TREE_SPAN_AVAIL_WIDTH,
-                        &format!("{icon}  {title} ({})", rows.len()),
-                    )
-                {
-                    self.create_cells(&rows, &entries, &favourites, title, |i, (c, s, h)| {
-                        if c {
-                            start = Some(i);
-                        }
-
-                        if h {
-                            hovered = Some(i);
-                        }
-
-                        if s {
-                            star = Some(i);
-                        }
-                    });
-
-                    gui::tree_pop();
-                } else if !grid
-                    && gui::tree_node_ex_id(
-                        &format!("create_{title}"),
-                        gui::TREE_DEFAULT_OPEN | gui::TREE_SPAN_AVAIL_WIDTH,
-                        &format!("{icon}  {title} ({})", rows.len()),
-                    )
-                {
-                    for i in rows {
-                        let en = &entries[i];
-                        let (c, s, h) = self.create_row(en, favourites.contains(&en.id()), &format!("{title}{i}"));
-                        if c {
-                            start = Some(i);
-                        }
-
-                        if h {
-                            hovered = Some(i);
-                        }
-
-                        if s {
-                            star = Some(i);
-                        }
-                    }
-
-                    gui::tree_pop();
-                }
-            }
-
-            if !filtering && only.is_none() && favourites.is_empty() && recent.is_empty() {
-                gui::text_disabled("Choose a type of item on the left, or search.");
-            }
-
-            for (c, title) in CATEGORIES.iter().enumerate() {
-                if only.is_some_and(|o| o != c) || (!filtering && only.is_none()) {
-                    continue;
-                }
-
-                let rows = self.create.shown.get(c).cloned().unwrap_or_default();
-                if rows.is_empty() && !(c == 6 && !filtering) {
-                    continue;
-                }
-
-                // Only a search has several types to tell apart.
-                if filtering {
-                    gui::set_next_item_open(true, gui::COND_ALWAYS);
-                    if !gui::tree_node_ex_id(&format!("create_cat{c}"), gui::TREE_SPAN_AVAIL_WIDTH, &format!("{title} ({})", rows.len())) {
-                        continue;
-                    }
-                }
-
-                if c == 6 && rows.is_empty() {
-                    gui::text_disabled("No prefabs");
-                    if gui::is_item_hovered() {
-                        gui::set_tooltip(
-                            "TEd keeps prefabs in <Assembly Kit>/raw_data/art/prefabs; new ones are saved in the projects folder's \
-                             assembly_kit/raw_data/art/prefabs.",
-                        );
-                    }
-                }
-
-                let folders = self.create.folders.get(c).cloned().unwrap_or_default();
-                let t = &*self;
-                folder_tree(&format!("create_cat{c}"), &folders, filtering, |rows| {
-                    if grid {
-                        t.create_cells(rows, &entries, &favourites, "", |i, (cl, s, h)| {
-                            if cl {
-                                start = Some(i);
-                            }
-
-                            if h {
-                                hovered = Some(i);
-                            }
-
-                            if s {
-                                star = Some(i);
-                            }
-                        });
-
-                        return;
-                    }
-
-                    gui::clipped(rows.len(), |r| {
-                        let i = rows[r];
-                        let en = &entries[i];
-                        let (cl, s, h) = t.create_row(en, favourites.contains(&en.id()), &i.to_string());
-                        if cl {
-                            start = Some(i);
-                        }
-
-                        if h {
-                            hovered = Some(i);
-                        }
-
-                        if s {
-                            star = Some(i);
-                        }
-                    });
-                });
-
-                if filtering {
-                    gui::tree_pop();
-                }
-            }
-        }
-
-        if grid {
-            self.grid_thumbnails(e, &entries);
-            if let Some(i) = hovered
-                && gui::begin_tooltip()
-            {
-                gui::text(&entries[i].label);
-                gui::text_disabled(if favourites.contains(&entries[i].id()) { "Right click: unstar" } else { "Right click: star" });
-                gui::end_tooltip();
-            }
-        } else if let Some(i) = hovered {
+        );
+        let marks = create_list::Marks { favourites: &favourites, recent: &recent };
+        let (version, making) = (self.create.version, self.making.clone());
+        let asked = self.create.list.draw(&entries, version, &categories(), marks, making.as_deref(), footer, busy, tips);
+        if let Some(i) = asked.hovered.filter(|_| !grid) {
             self.thumbnail_tooltip(e, &entries[i]);
-        }
-
-        gui::end_child();
-        if let Some(label) = self.making.clone().filter(|_| self.placing.is_some() || self.drawing) {
-            gui::text_colored(
-                theme::palette().highlight,
-                &format!("{}  {label}", if self.drawing { icons::SQUARE_PEN } else { icons::MOUSE_POINTER_2 }),
-            );
-            if self.drawing {
-                gui::text_disabled(&format!("{} points: {}", self.draw_pts.len(), self.finish_hint(e)));
-            } else {
-                gui::text_disabled("Click the terrain to place; R / Shift+R turn it");
-            }
-
-            let tip =
-                if self.drawing { "Stops drawing; points not finished are dropped." } else { "Stops placing; what was placed stays." };
-            if styled::wide_button(&format!("{}  Stop (Esc)", icons::SQUARE), gui::content_region_avail().x, true, tip) {
-                self.stop_making();
-            }
         }
         gui::end();
 
-        if let Some(i) = star {
-            let (mut favourites, recent) = self.create_marks(e);
-            let id = entries[i].id();
-            match favourites.iter().position(|f| *f == id) {
-                Some(k) => {
-                    favourites.remove(k);
-                }
-
-                None => favourites.push(id),
+        if let Some(on) = asked.grid {
+            self.set_create_grid(e, on);
+        }
+        if asked.cancel {
+            self.thumbs.cancel();
+        }
+        for i in asked.picture {
+            self.thumbnail(e, &entries[i], false);
+        }
+        for i in asked.seen {
+            if let Some(img) = self.thumbnail(e, &entries[i], false) {
+                self.create.list.pictures.insert(entries[i].id(), img);
             }
-
+        }
+        if asked.stop {
+            self.stop_making();
+        }
+        if let Some(i) = asked.star {
+            create_list::star(&mut favourites, entries[i].id());
             self.set_create_marks(e, favourites, recent);
         }
-
-        if let Some(i) = start {
-            self.make_or_add(e, &entries[i], self.create.filter_refocus);
+        if let Some(i) = asked.start {
+            // Ctrl + Enter on a tree: into the new set, and the search keeps the keyboard.
+            self.create.list.refocus = asked.entered && gui::io().KeyCtrl && self.set_entries_of(e, &entries[i]).is_some();
+            self.make_or_add(e, &entries[i], self.create.list.refocus);
         }
     }
 
@@ -2211,105 +1688,21 @@ impl TileTool {
 
     /// Asks for the Space popup (it opens on the next frame, at the mouse).
     pub fn request_quick_add(&mut self) {
-        self.create.quick_open = true;
-        self.create.quick_filter.clear();
-        self.create.quick_row = 0;
+        self.create.list.request_quick_add();
     }
 
-    /// The Space popup: the same search, the first rows; Enter takes the first.
+    /// The Space popup (`CreateList::draw_quick_add`): it stays open while trees are added to the new set (Ctrl + click), to add more.
     pub(crate) fn draw_quick_add(&mut self, e: &mut Editor) {
-        if std::mem::take(&mut self.create.quick_open) {
-            gui::open_popup("quick_add");
-        }
-
-        // No keyboard navigation in it: Up / Down are the list's, and the search keeps the keyboard.
-        if !gui::begin_popup_flags("quick_add", gui::WINDOW_NO_NAV_INPUTS) {
+        if !self.create.list.quick_shown() {
             return;
         }
-
-        if gui::is_window_appearing() || std::mem::take(&mut self.create.quick_refocus) {
-            gui::set_keyboard_focus_here(0);
-        }
-
-        gui::set_next_item_width(380.0);
-        let before = self.create.quick_filter.clone();
-        let enter = gui::input_text(
-            "##quickfilter",
-            Some(&format!("{}  Add… (all words must match)", icons::SEARCH)),
-            &mut self.create.quick_filter,
-            128,
-            gui::INPUT_ENTER_RETURNS_TRUE,
-        );
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Up / Down choose an entry; Enter starts making it.");
-        }
-
-        if self.create.quick_filter != before {
-            self.create.quick_row = 0;
-        }
-
         let entries = self.create_entries(e);
-        let words = words(&self.create.quick_filter);
         let (_, recent) = self.create_marks(e);
-
-        // With no words: the recent entries; else every match.
-        let rows = if words.is_empty() {
-            recent.iter().filter_map(|id| self.create.entry_ids.get(id).copied()).collect::<Vec<_>>()
-        } else {
-            entries.iter().enumerate().filter(|(_, en)| passes(en, &words)).map(|(i, _)| i).collect()
-        };
-
-        gui::text_disabled(&if words.is_empty() { "recent".to_owned() } else { format!("{} found", rows.len()) });
-        let moved = if gui::is_key_pressed(gui::KEY_DOWN_ARROW, true) {
-            self.create.quick_row = (self.create.quick_row + 1).min(rows.len().saturating_sub(1));
-            true
-        } else if gui::is_key_pressed(gui::KEY_UP_ARROW, true) {
-            self.create.quick_row = self.create.quick_row.saturating_sub(1);
-            true
-        } else {
-            false
-        };
-
-        let row = self.create.quick_row.min(rows.len().saturating_sub(1));
-        let mut start = enter.then(|| rows.get(row).copied()).flatten();
-        if gui::begin_child("quickrows", gui::v2(380.0, 300.0), 0, gui::WINDOW_NO_NAV) {
-            // The highlighted row in view (the list draws only the rows on screen, so it is scrolled to by its height).
-            if moved {
-                let line = gui::text_line_height_with_spacing();
-                let (top, height) = (row as f32 * line, gui::window_height());
-                if top < gui::scroll_y() {
-                    gui::set_scroll_y(top);
-                } else if top + line > gui::scroll_y() + height {
-                    gui::set_scroll_y(top + line - height);
-                }
-            }
-
-            gui::clipped(rows.len(), |r| {
-                let en = &entries[rows[r]];
-                if gui::selectable(&format!("{}  {}   ##q{}", en.icon(), en.label, rows[r]), r == row, gui::SELECTABLE_NO_AUTO_CLOSE) {
-                    start = Some(rows[r]);
-                }
-
-                gui::same_line();
-                if en.folder.is_empty() {
-                    gui::text_disabled(CATEGORIES[en.category]);
-                } else {
-                    gui::text_disabled(&format!("{} / {}", CATEGORIES[en.category], en.folder));
-                }
-            });
-        }
-
-        gui::end_child();
-
-        // It stays open while trees are added to the new set (Ctrl + click), to add more.
-        let adding = start.is_some_and(|i| gui::io().KeyCtrl && self.set_entries_of(e, &entries[i]).is_some());
-        self.create.quick_refocus = adding && enter;
-        if (start.is_some() && !adding) || gui::is_key_pressed(gui::KEY_ESCAPE, false) {
-            gui::close_current_popup();
-        }
-
-        gui::end_popup();
-        if let Some(i) = start {
+        let (mut list, version) = (std::mem::take(&mut self.create.list), self.create.version);
+        let adds = |en: &Entry| gui::io().KeyCtrl && self.set_entries_of(e, en).is_some();
+        let taken = list.draw_quick_add(&entries, version, &categories(), &recent, adds);
+        self.create.list = list;
+        if let Some((i, adding)) = taken {
             self.make_or_add(e, &entries[i], adding);
         }
     }
@@ -2458,35 +1851,4 @@ pub(crate) fn shape_items(d: &wce_tile_editor::tile_document::TileDocument, elem
             ShapeItem { label, holder, kind, role: Some(r.name), full }
         })
         .collect()
-}
-
-/// A name broken into lines of at most `width` pixels at its spaces (a word longer than a line is cut), `max` lines at most, the last one
-/// ending in `…` when the name goes on.
-fn wrap_name(name: &str, width: f32, max: usize) -> Vec<String> {
-    let fits = |t: &str| gui::calc_text_size(t).x <= width;
-    let cut = |t: &str| {
-        let mut t = t.to_owned();
-        while t.chars().count() > 1 && !fits(&format!("{t}…")) {
-            t.pop();
-        }
-
-        format!("{t}…")
-    };
-
-    let mut lines: Vec<String> = vec![];
-    for w in name.split_whitespace() {
-        let joined = lines.last().map(|l| format!("{l} {w}"));
-        match joined {
-            Some(j) if fits(&j) => *lines.last_mut().expect("a line") = j,
-            _ if lines.len() == max => {
-                let last = lines.pop().unwrap_or_default();
-                lines.push(cut(&format!("{last} {w}")));
-                return lines;
-            }
-
-            _ => lines.push(if fits(w) { w.to_owned() } else { cut(w) }),
-        }
-    }
-
-    lines
 }

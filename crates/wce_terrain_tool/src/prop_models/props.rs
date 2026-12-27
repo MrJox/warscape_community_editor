@@ -266,6 +266,7 @@ impl Props {
             ids.extend(near.into_iter().filter(|key| !same || !drawn(key)));
             self.seen = Some(seen);
         }
+        ids.extend(&v.outline.touched);
         if ids.is_empty() {
             return;
         }
@@ -274,7 +275,7 @@ impl Props {
         // 2's L1: the palms of the props under the clouds, which the game draws nothing of).
         let wanted = |key: u64| {
             let near = k.near.is_near(key, at, r) || k.large.is_near(key, at, LARGE_PROP_REACH);
-            let prop = k.list.get(&key).filter(|p| near && p.seasons & v.filters.season != 0)?;
+            let prop = k.list.get(&key).filter(|p| near && v.outline.shows(key) && p.seasons & v.filters.season != 0)?;
             v.explored(prop.at[0], prop.at[2]).then_some(prop)
         };
         let moves = |prop: &Prop| self.models.moves.get(&prop.model).copied().unwrap_or(false);
@@ -289,7 +290,12 @@ impl Props {
         }
         self.standing.follow(scene, layer, v.doc, ids, |key| {
             let p = wanted(key).filter(|p| !moves(p))?;
-            Some(Stand { world: v.world(p.at, &p.matrix), payload: mesh(p.model.clone(), None), item: p.item })
+            Some(Stand {
+                world: v.world(p.at, &p.matrix),
+                payload: mesh(p.model.clone(), None),
+                item: p.item,
+                locked: v.outline.locks(key),
+            })
         });
     }
 

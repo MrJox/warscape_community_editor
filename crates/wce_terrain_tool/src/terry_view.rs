@@ -5,8 +5,10 @@
 //! campaign maps a prop, a VFX and an environment volume (a click each, as the kit's are); and delete and duplicate of the selected
 //! entities. Each is one step on the map's history.
 
+use crate::outline::Outline;
 use crate::rows;
 use crate::squares::Squares;
+use crate::trees::Chance;
 use std::collections::HashMap;
 
 use wce_editor::editor::Editor;
@@ -112,16 +114,8 @@ pub enum Mode {
     NewEnvironmentVolume,
 }
 
-/// The modes of a battle map's and of a campaign map's `.terry`, with their labels.
-const BATTLE_MODES: [(Mode, &str); 4] = [
-    (Mode::Select, "select (the gizmo moves)"),
-    (Mode::NewBca, "new battle catchment area"),
-    (Mode::NewDeploymentZone, "new deployment zone"),
-    (Mode::EditPoints, "edit the selected polyline's points"),
-];
-
 /// What a campaign creation makes: the prop's model and scale, the VFX's effect, the environment volume's lighting and radii (`.terry`
-/// units). Empty ones take the map's most used when the section is drawn.
+/// units).
 #[derive(Clone, Debug, Default)]
 pub struct NewCampaignEntity {
     pub model: String,
@@ -130,14 +124,12 @@ pub struct NewCampaignEntity {
     pub lighting: String,
     pub radii: [f32; 2],
 
-    /// Each new prop turned by chance about its upright.
+    /// The next prop's turn about its upright (degrees), and whether chance gives each its own.
+    pub turn: f64,
     pub any_turn: bool,
 }
 
 pub struct TerryView {
-    /// A click picks the marks of a campaign map (the Entities page's); a battle map's always.
-    pub pickable: bool,
-
     /// Which kinds are drawn: battle catchment areas, their catchment regions, deployment zones' regions, the others.
     pub show: [bool; 4],
 
@@ -165,15 +157,15 @@ pub struct TerryView {
 
     /// The campaign creations' settings.
     pub new: NewCampaignEntity,
+    pub chance: Chance,
 
-    /// The Entities page of a campaign map (`terry_ui`).
-    pub(crate) ui: crate::terry_ui::UiState,
+    /// Where the mouse is while something is made (metres on the map).
+    pub hover: Option<[f64; 2]>,
 }
 
 impl Default for TerryView {
     fn default() -> Self {
         Self {
-            pickable: false,
             show: [true, true, true, true],
             radius_m: 40_000.0,
             season: 0,
@@ -186,7 +178,8 @@ impl Default for TerryView {
             built: None,
             draft: 0,
             new: NewCampaignEntity { scale: 0.3, radii: [100.0, 150.0], any_turn: true, ..Default::default() },
-            ui: Default::default(),
+            chance: Chance::default(),
+            hover: None,
         }
     }
 }
@@ -238,6 +231,17 @@ fn on_ground(frame: &Frame, pts: &[[f64; 2]], closed: bool, tf: TerryFrame, colo
     }
 }
 
+/// A circle's points.
+fn ring(at: [f64; 2], r: f64) -> Vec<[f64; 2]> {
+    let of = |k: i32| (f64::from(k) / 48.0 * std::f64::consts::TAU).sin_cos();
+    (0..48).map(of).map(|(s, c)| [at[0] + r * c, at[1] + r * s]).collect()
+}
+
+/// The place on the cell grid a battle catchment area made at a point takes.
+fn on_grid(at: [f64; 2]) -> [f64; 2] {
+    at.map(|v| (v / TERRY_CELL).round() * TERRY_CELL)
+}
+
 /// An entity's overlay, or none (a kind not shown, nothing to draw).
 fn overlay(d: &MapDocument, frame: &Frame, id: u64, show: [bool; 4], season: usize) -> Option<Overlay> {
     let p = d.project()?;
@@ -266,13 +270,7 @@ fn overlay(d: &MapDocument, frame: &Frame, id: u64, show: [bool; 4], season: usi
         for attr in ["inner_radius", "outer_radius"] {
             let r: f64 = p.doc.get(c, attr).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
             if r > 0.0 {
-                let ring: Vec<[f64; 2]> = (0..48)
-                    .map(|k| {
-                        let a = f64::from(k) / 48.0 * std::f64::consts::TAU;
-                        [w[0] + r * a.cos(), w[2] + r * a.sin()]
-                    })
-                    .collect();
-                on_ground(frame, &ring, true, d.terry_frame, colour, &mut lines);
+                on_ground(frame, &ring([w[0], w[2]], r), true, d.terry_frame, colour, &mut lines);
             }
         }
     }
@@ -308,7 +306,7 @@ impl TerryView {
 
     /// The marks of the entities near the camera: those the scene's edits touched, those the camera brings and leaves behind; all of them
     /// when what is shown changes.
-    pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<std::sync::Arc<Frame>>) {
+    pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<std::sync::Arc<Frame>>, outline: &Outline) {
         let Some(frame) = frame else { return self.clear(e) };
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return self.clear(e) };
         let Some(p) = d.project() else { return self.clear(e) };
@@ -321,7 +319,7 @@ impl TerryView {
         let radius = if d.terry_frame.y_from_lf { MARKED_CELLS * d.terry_frame.cell as f32 } else { self.radius_m };
         let r = f64::from(radius);
 
-        let mut ids: Vec<u64> = vec![];
+        let mut ids: Vec<u64> = outline.touched.clone();
         let revision = d.terry_revision.now();
         if self.places.as_ref().is_none_or(|k| k.doc != doc || k.revision != revision) {
             let place = |id: u64| p.entity(id).map(|_| p.world_position(id)).map(|w| [w[0], w[2]]);
@@ -347,10 +345,6 @@ impl TerryView {
             self.shown.clear();
             (self.draft, self.built) = (0, None);
         }
-        let locked = d.terry_frame.y_from_lf && !self.pickable;
-        if let Some(l) = e.scene.layer_mut(self.layer) {
-            l.locked = locked;
-        }
 
         let filters = (self.show, self.season, radius);
         let of = self.built.filter(|b| b.0 == filters);
@@ -364,7 +358,14 @@ impl TerryView {
             }
             let near: std::collections::HashSet<u64> = ids.iter().copied().filter(|&id| places.is_near(id, at, r)).collect();
             let (show, season) = (self.show, self.season);
-            self.follow(&mut e.scene, doc, ids, |id| near.contains(&id).then(|| overlay(d, &frame, id, show, season)).flatten());
+            let looked_at = ids.clone();
+            let wanted = |id: &u64| near.contains(id) && outline.shows(*id);
+            self.follow(&mut e.scene, doc, ids, |id| wanted(&id).then(|| overlay(d, &frame, id, show, season)).flatten());
+            for id in looked_at {
+                if let Some(x) = self.shown.get(&id).and_then(|ent| e.scene.find_mut(*ent)) {
+                    x.locked = outline.locks(id);
+                }
+            }
         }
         self.built = Some((filters, at));
 
@@ -377,7 +378,7 @@ impl TerryView {
         });
 
         let selected = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect::<Vec<_>>();
-        let draft = draft.or_else(|| {
+        let draft = draft.or_else(|| self.reach_under_mouse(&frame, d.terry_frame)).or_else(|| {
             if self.mode != Mode::EditPoints {
                 return None;
             }
@@ -415,6 +416,26 @@ impl TerryView {
         }
     }
 
+    /// What a click would take in on the ground, for what has no model to show: a battle catchment area, a lighting area.
+    fn reach_under_mouse(&self, frame: &Frame, tf: TerryFrame) -> Option<Overlay> {
+        let [x, z] = self.hover?;
+        let colour = overlay_colour(1.0, 1.0, 0.3, 1.0);
+        let mut lines = vec![];
+        match self.mode {
+            Mode::NewBca => {
+                let ([x, z], r) = (on_grid([x, z]), 1024.0);
+                on_ground(frame, &[[x - r, z - r], [x + r, z - r], [x + r, z + r], [x - r, z + r]], true, tf, colour, &mut lines);
+            }
+            Mode::NewEnvironmentVolume => {
+                for r in self.new.radii.map(f64::from).into_iter().filter(|r| *r > 0.0) {
+                    on_ground(frame, &ring([x, z], r), true, tf, colour, &mut lines);
+                }
+            }
+            _ => return None,
+        }
+        Some(Overlay { lines, depth_test: false, pickable: false, ..Default::default() })
+    }
+
     /// Nothing drawn (no kit map shown).
     pub fn clear(&mut self, e: &mut Editor) {
         if self.layer != 0 {
@@ -433,8 +454,9 @@ impl TerryView {
             Mode::EditPoints => Some(self.edit_point(e, doc, at).unwrap_or_else(|err| err)),
             Mode::NewBca => Some(new_bca(e, doc, at).unwrap_or_else(|err| err)),
             Mode::NewProp => Some({
-                let turn = if self.new.any_turn { self.ui.chance() * 360.0 } else { 0.0 };
-                new_prop(e, doc, at, y, &self.new.model, self.new.scale, turn).unwrap_or_else(|err| err)
+                let made = new_prop(e, doc, at, y, &self.new.model, self.new.scale, self.new.turn);
+                self.any_turn();
+                made.unwrap_or_else(|err| err)
             }),
             Mode::NewVfx => Some(new_vfx(e, doc, at, y, &self.new.vfx).unwrap_or_else(|err| err)),
             Mode::NewEnvironmentVolume => {
@@ -453,86 +475,31 @@ impl TerryView {
         }
     }
 
+    /// Another turn for the next prop, when chance gives them.
+    pub fn any_turn(&mut self) {
+        if self.new.any_turn {
+            self.new.turn = (self.chance.next() * 360.0).round();
+        }
+    }
+
     /// The deployment zone drawn so far made: a zone with one additive region whose polyline the points are.
     pub fn finish_zone(&mut self, e: &mut Editor, doc: DocumentId) -> String {
         let pts = std::mem::take(&mut self.points);
         new_zone(e, doc, &pts).unwrap_or_else(|err| err)
     }
 
-    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
-        let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
-        let Some(p) = d.project() else {
-            gui::text_disabled(if d.model().is_some_and(|m| m.built) {
-                "This map has no battle locations (Rome 2's campaign battle maps, main_*, have them)."
-            } else {
-                "Open a kit map with a .terry project to edit its entities."
-            });
-            self.mode = Mode::Select;
+    /// The View page's rows of the marks. `campaign`: of a campaign map.
+    pub fn draw_marks(&mut self, campaign: bool) {
+        gui::separator_text("Marks");
+        if campaign {
+            rows::switch("Shown", "A mark on the ground for each model, effect and lighting area near the camera", &mut self.show[3]);
+            let mut k = self.season as i32;
+            let seasons = ["every season", SEASONS[0], SEASONS[1], SEASONS[2], SEASONS[3]];
+            if rows::choice("Marks of", "The marks of what stands in the season; the models are the view's season's", &mut k, &seasons) {
+                self.season = k.clamp(0, 4) as usize;
+            }
             return;
-        };
-
-        if d.terry_frame.y_from_lf {
-            return self.draw_campaign(e, doc);
         }
-
-        gui::text_disabled(&format!("{} entities; {} drawn near the camera", p.entities.len(), self.shown.len()));
-        let modes = &BATTLE_MODES;
-        if !modes.iter().any(|m| m.0 == self.mode) {
-            self.mode = Mode::Select;
-        }
-
-        let mut m = modes.iter().position(|x| x.0 == self.mode).unwrap_or(0) as i32;
-        let labels: Vec<&str> = modes.iter().map(|x| x.1).collect();
-        if rows::choice("A click", "What the left button does on the ground", &mut m, &labels) {
-            self.mode = modes[m.clamp(0, 3) as usize].0;
-            self.points.clear();
-            self.picked = None;
-        }
-
-        if self.mode == Mode::EditPoints {
-            gui::text_disabled("click a point, then where it goes; Shift+click a side: a point there; Ctrl+click a point: removed");
-        }
-
-        if self.mode == Mode::NewDeploymentZone {
-            gui::text_disabled(&format!("{} points", self.points.len()));
-            if gui::button("Finish the zone") {
-                let msg = self.finish_zone(e, doc);
-                e.status(&msg, false);
-            }
-
-            gui::same_line();
-            if gui::button("Cancel") {
-                self.points.clear();
-            }
-        }
-
-        let selected: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
-        gui::begin_disabled(selected.is_empty());
-        if gui::button("Delete selected") {
-            let m = delete(e, doc, &selected).unwrap_or_else(|err| err);
-            e.selection.clear();
-            e.status(&m, false);
-        }
-
-        gui::same_line();
-        if gui::button("Duplicate selected") {
-            let m = duplicate(e, doc, &selected).map_or_else(|err| err, |c| format!("{} copies, a cell to the east", c.len()));
-            e.status(&m, false);
-        }
-
-        gui::end_disabled();
-        if gui::button("Generate battle catchment areas") {
-            let m = generate_bcas(e, doc).unwrap_or_else(|err| err);
-            e.status(&m, false);
-        }
-
-        if gui::is_item_hovered() {
-            gui::set_tooltip(
-                "Terry's generator: the procedural BCAs replaced by those bca_generation_spec.xml makes from the map's tiles, with their deployment zones",
-            );
-        }
-
-        gui::separator_text("Shown");
         for (k, name) in ["Battle catchment areas", "Catchment regions", "Deployment zones", "Others"].iter().enumerate() {
             rows::switch(name, "Their marks on the ground", &mut self.show[k]);
         }
@@ -563,7 +530,7 @@ pub fn new_bca(e: &mut Editor, doc: DocumentId, at: [f64; 2]) -> Result<String, 
         return Err("battle catchment areas are a battle map's (a campaign map's .terry has props, VFX and environment volumes)".to_owned());
     }
 
-    let (x, z) = ((at[0] / TERRY_CELL).round() * TERRY_CELL, (at[1] / TERRY_CELL).round() * TERRY_CELL);
+    let [x, z] = on_grid(at);
     let y = d.lf_metres_at(x, z);
     let (id, cid) = (p.next_id(), p.next_id() + 1);
     let n = |v: f64| wce_terrain::terry::number_text(v);

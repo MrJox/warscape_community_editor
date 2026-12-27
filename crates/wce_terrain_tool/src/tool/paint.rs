@@ -490,7 +490,7 @@ impl TerrainTool {
                 let frame = self.view.frame()?;
                 return crate::big_tiles::outlines(&self.big_tiles, &frame, &|x, z| self.view.ground_at(x, z));
             }
-            if self.trees_shown() && self.trees.brush() {
+            if self.trees.brush() {
                 let ((p, _), frame) = (self.cursor?, self.view.frame()?);
                 let (cx, cy) = frame.cell_of(f64::from(p.x), f64::from(p.z));
                 let at = |k: i32| {

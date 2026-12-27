@@ -317,8 +317,8 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 (Some("delete"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::delete(e, doc, &[id])),
                 (Some("duplicate"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::duplicate(e, doc, &[id]).map(|c| format!("copied: {c:x?}"))),
                 (Some("look"), 2) => hex(&a[1]).filter(|&id| e.docs.find_as::<MapDocument>(doc).and_then(|d| d.project()?.entity(id)).is_some()).ok_or_else(|| "no such entity".to_owned()).map(|id| {
-                    crate::terry_ui::select(e, doc, &[id]);
-                    t.terry.ui.look_at = Some(id);
+                    crate::picked::select(e, doc, &[id]);
+                    t.look_at = Some(id);
                     "selected, the camera on it".to_owned()
                 }),
                 (Some("ground"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| {

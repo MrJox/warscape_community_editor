@@ -56,6 +56,12 @@ use paint::{LF_OPS, LfPaint, LfPick, Painting};
 #[path = "lf_region.rs"]
 mod lf_region;
 
+#[path = "scene_panel.rs"]
+mod scene_panel;
+
+#[path = "create_panel.rs"]
+mod create_panel;
+
 #[cfg(test)]
 #[path = "lf_region_tests.rs"]
 mod lf_region_tests;
@@ -117,6 +123,21 @@ pub struct TerrainTool {
 
     /// The `.terry` scene drawn and its creation modes.
     terry: crate::terry_view::TerryView,
+
+    /// What the map has, as the Scene panel lists it, the panel, and the Create panel.
+    outline: crate::outline::Outline,
+    scene: scene_panel::ScenePanel,
+    create: create_panel::CreateUi,
+
+    /// What the picked ones were asked to do that needs the view: to stand on the ground; the camera at one.
+    put_down: bool,
+    look_at: Option<u64>,
+
+    /// What was picked as of the last frame, of the scene and of the campaign's start (`follow_selection`).
+    was_picked: (Option<SourceRef>, Option<u64>),
+
+    /// The dock of the Map panel, where the Scene and Create panels go the first time.
+    left_dock: gui::ImGuiID,
     trees: crate::trees::Trees,
     box_select: wce_editor::box_select::BoxSelect,
     layout: crate::layout_view::LayoutView,
@@ -213,6 +234,13 @@ impl Default for TerrainTool {
             big_tiles_of: None,
             explicit: Default::default(),
             terry: Default::default(),
+            outline: Default::default(),
+            scene: Default::default(),
+            create: Default::default(),
+            put_down: false,
+            look_at: None,
+            was_picked: (None, None),
+            left_dock: 0,
             trees: Default::default(),
             box_select: Default::default(),
             layout: Default::default(),
@@ -520,39 +548,46 @@ impl TerrainTool {
         e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye: target + Float3::new(0.0, 400.0, -300.0), target, ..cam });
     }
 
-    /// The Entities page shows the trees.
-    fn trees_shown(&self) -> bool {
-        self.page == Page::Entities && self.trees.on
+    /// The left button selects: no page's brush has it.
+    fn selects(&self) -> bool {
+        !matches!(self.page, Page::Heights | Page::Tiles)
     }
 
-    /// The part of the Entities page that something clicked on the map is in: the trees' for a tree, else the props'.
-    fn show_part_of(&mut self, hit: SourceRef) {
-        if hit.doc != self.shown || hit.item == 0 || self.claims_entities() {
-            return;
+    /// One thing of the scene or one of the start's is selected, never both: the one picked last.
+    fn follow_selection(&mut self, e: &mut Editor) {
+        let now = (e.selection.items().first().copied(), self.start_picked());
+        if now.1.is_some() && now.1 != self.was_picked.1 {
+            e.selection.clear();
+        } else if now.0.is_some() && now.0 != self.was_picked.0 {
+            (self.armies.selected, self.settlements.selected, self.factions.selected) = (None, None, None);
         }
-        let tree = item_tree(hit.item).is_some();
-        if tree && !self.trees.on {
-            self.trees.act = crate::trees::Act::Select;
-        }
-        self.trees.on = tree;
+        self.was_picked = (e.selection.items().first().copied(), self.start_picked());
     }
 
-    /// A click on the Entities page places or paints something.
-    fn claims_entities(&self) -> bool {
-        self.terry.claims_left_button() || self.trees_shown() && self.trees.claims()
+    /// The army, agent, settlement or faction selected, as a number.
+    fn start_picked(&self) -> Option<u64> {
+        use std::hash::{Hash, Hasher};
+        let id = self.armies.selected.as_ref().or(self.settlements.selected.as_ref()).or(self.factions.selected.as_ref())?;
+        let mut h = std::hash::DefaultHasher::new();
+        id.hash(&mut h);
+        Some(h.finish())
     }
 
-    /// Selects what a box took in, of what the Entities page shows: trees, or props, effects and the rest.
+    /// Selects what a box took in: trees, props, effects and the rest.
     fn select_boxed(&mut self, e: &mut Editor, area: wce_editor::box_select::Area) {
-        let (doc, trees) = (self.shown, self.trees.on);
+        let doc = self.shown;
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         // An entity may have several things in the scene.
         let mut seen = std::collections::HashSet::new();
         let inside: Vec<SourceRef> = (e.scene.entities().iter())
-            .filter(|x| x.source.doc == doc && x.source.item != 0 && item_tree(x.source.item).is_some() == trees && e.scene.pickable(x))
+            .filter(|x| x.source.doc == doc && ![0, u64::MAX].contains(&x.source.item) && e.scene.pickable(x))
             .filter(|x| seen.insert(x.source.item))
             .filter(|x| {
-                let m = if trees { Some(x.world) } else { wce_editor_core::document::Document::item_transform(d, x.source) };
+                let m = if item_tree(x.source.item).is_some() {
+                    Some(x.world)
+                } else {
+                    wce_editor_core::document::Document::item_transform(d, x.source)
+                };
                 let at = m.and_then(|m| e.viewport.project(Float3::new(m.m[0][3], m.m[1][3], m.m[2][3])));
                 at.is_some_and(|at| area.contains(at))
             })
@@ -571,10 +606,10 @@ impl TerrainTool {
         t.y_from_lf.then(|| f64::from(self.view.ground_at(fx, fz)) * t.unit)
     }
 
-    /// What the Entities page asked for that needs the view: the picked ones on its ground, the camera at one.
+    /// What was asked for that needs the view: the picked ones on its ground, the camera at one.
     fn follow_scene(&mut self, e: &mut Editor) {
         let view = &self.view;
-        if std::mem::take(&mut self.trees.put_down) | std::mem::take(&mut self.terry.ui.put_down) {
+        if std::mem::take(&mut self.put_down) {
             let items: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == self.shown).map(|s| s.item).collect();
             let done = e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| d.put_down(&items, &|x, z| view.ground_at(x, z)));
             if let Some(done) = done {
@@ -585,9 +620,9 @@ impl TerrainTool {
         if let Some(moved) =
             e.docs.find_as_mut::<MapDocument>(self.shown).map(|d| std::mem::take(&mut d.moved_trees)).filter(|m| !m.is_empty())
         {
-            crate::terry_ui::select(e, self.shown, &moved);
+            crate::picked::select(e, self.shown, &moved);
         }
-        let Some(item) = self.terry.ui.look_at.take() else { return };
+        let Some(item) = self.look_at.take() else { return };
         let item = wce_scene::render_scene::SourceRef { doc: self.shown, item };
         let Some(m) = e.docs.find(self.shown).and_then(|d| d.item_transform(item)) else { return };
         let target = Float3::new(m.m[0][3], m.m[1][3], m.m[2][3]);
@@ -595,6 +630,45 @@ impl TerrainTool {
         let cam = e.viewport.camera();
         let eye = target + Float3::new(0.0, 16.0 * cell, -20.0 * cell);
         e.viewport.controller().set_camera(&wce_scene::camera::Camera { eye, target, ..cam });
+    }
+
+    /// The left button while trees are planted or painted.
+    fn trees_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
+        let at = self.cursor.map(|(p, _)| (f64::from(p.x), f64::from(p.z)));
+        let (frame, view) = (self.view.frame(), &self.view);
+        let ground = |x: f64, z: f64| view.ground_at(x, z);
+        let land = frame.as_deref().zip(self.props.trees(self.shown));
+        let land = land.map(|(frame, trees)| crate::trees::Land { frame, trees, ground: &ground });
+        let (taken, said) = self.trees.input(e, self.shown, ev, at, land);
+        if let Some(said) = said {
+            crate::armies::Armies::say(e, said);
+        }
+        taken
+    }
+
+    /// The left button while something of the `.terry`'s is made, or a line's points are edited.
+    fn terry_input(&mut self, e: &mut Editor, ev: &wce_editor::tool::ViewportEvent) -> bool {
+        use wce_editor::tool::ViewportEventKind as K;
+        if ev.kind != K::Press {
+            return matches!(ev.kind, K::Drag | K::Release);
+        }
+        if let Some((p, _)) = self.cursor
+            && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
+        {
+            let (x, z) = d.terry_frame.from_frame(f64::from(p.x), f64::from(p.z));
+            let (at, y) = ([x, z], self.scene_height(d, x, z));
+            if let Some(m) = self.terry.click(e, self.shown, at, y) {
+                e.status(&m, false);
+            }
+        }
+        true
+    }
+
+    /// The next window goes beside the Map panel the first time it is shown.
+    pub(crate) fn dock_left(&self) {
+        if self.left_dock != 0 {
+            gui::set_next_window_dock_id(self.left_dock, gui::COND_FIRST_USE_EVER);
+        }
     }
 
     /// The hex of the campaign map under the cursor.
@@ -714,6 +788,10 @@ impl Tool for TerrainTool {
         "Terrain"
     }
 
+    fn game_settings_fields(&self) -> &'static [&'static str] {
+        create_panel::GAME_FIELDS
+    }
+
     fn icon(&self) -> &str {
         icons::MOUNTAIN
     }
@@ -721,6 +799,10 @@ impl Tool for TerrainTool {
     fn draw_panels(&mut self, e: &mut Editor) {
         self.handle_keys(e);
         self.draw_map_panel(e);
+        self.dock_left();
+        self.draw_scene_panel(e);
+        self.draw_create_panel(e);
+        self.draw_quick_add(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
         self.map_panel.outline = self.cells.dragging;
         self.map_panel.marks = e
@@ -728,7 +810,7 @@ impl Tool for TerrainTool {
             .find_as::<MapDocument>(self.shown)
             .map(|d| [self.explicit.marks(d), self.placements.marks(d)].concat())
             .unwrap_or_default();
-        self.map_panel.draw(e, self.shown, &self.view);
+        self.left_dock = self.map_panel.draw(e, self.shown, &self.view);
 
         // A `.terry` creation click in the Map panel (the cell's centre).
         if self.terry.claims_left_button()
@@ -792,7 +874,10 @@ impl Tool for TerrainTool {
         let (right, center) = gui::dock_builder_split(center, gui::DIR_RIGHT, 0.25);
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
         gui::dock_builder_dock_window("Viewport", center);
-        gui::dock_builder_dock_window("Map", left);
+        let (map, left) = gui::dock_builder_split(left, gui::DIR_DOWN, 0.35);
+        gui::dock_builder_dock_window("Map", map);
+        gui::dock_builder_dock_window("Create", left);
+        gui::dock_builder_dock_window("Scene", left);
         // One over the other: a figure is picked with its page's list in sight.
         let (below, right) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.5);
         gui::dock_builder_dock_window("Terrain", right);
@@ -813,12 +898,28 @@ impl Tool for TerrainTool {
                 return true;
             }
         }
-        if ev.kind == K::Click && ev.button == 0 && self.page == Page::Entities {
-            self.show_part_of(ev.hit_source);
-        }
         self.cursor = self.pick_at(e, ev.x, ev.y);
+        // What is being made has the button first.
+        if self.trees.claims() || self.trees.painting() {
+            return self.trees_input(e, ev);
+        }
+        if self.terry.claims_left_button() && ev.button == 0 {
+            return self.terry_input(e, ev);
+        }
         if self.cells.on && ev.button == 0 {
             return self.cell_input(e, ev.kind);
+        }
+
+        let thing = Some(ev.hit_source).filter(|s| self.selects() && s.doc == self.shown && ![0, u64::MAX].contains(&s.item));
+        if ev.kind == K::ContextMenu {
+            let figure = || e.viewport.ray(ev.x, ev.y).is_some_and(|r| self.figures.pick(r).is_some());
+            if let Some(thing) = thing.filter(|_| !figure()) {
+                if !e.selection.contains(thing) {
+                    e.selection.set(thing);
+                }
+                self.scene.menu_opens = true;
+                return true;
+            }
         }
 
         if self.armies.on {
@@ -829,6 +930,10 @@ impl Tool for TerrainTool {
                 self.settlements.selected = None;
                 e.pending_focus = Some("Inspector".to_owned());
             }
+            // A thing of the scene stands there: the editor selects it.
+            if thing.is_some() && ev.kind == K::Click && ev.button == 0 && !taken {
+                return false;
+            }
             let there = || hex.zip(self.figures.places()).and_then(|(hex, p)| crate::settlements::at(&p, hex));
             match ev.kind {
                 // No figure was there.
@@ -836,8 +941,10 @@ impl Tool for TerrainTool {
                     self.settlements.selected = there();
                     if self.settlements.selected.is_some() {
                         e.pending_focus = Some("Inspector".to_owned());
-                        return true;
+                    } else if !ev.ctrl && !ev.shift {
+                        e.selection.clear();
                     }
+                    return true;
                 }
                 K::ContextMenu if taken => {
                     let region = there();
@@ -858,38 +965,6 @@ impl Tool for TerrainTool {
                 None => {}
             }
             return taken;
-        }
-
-        if self.trees_shown() && self.trees.claims() {
-            let at = self.cursor.map(|(p, _)| (f64::from(p.x), f64::from(p.z)));
-            let (frame, view) = (self.view.frame(), &self.view);
-            let ground = |x: f64, z: f64| view.ground_at(x, z);
-            let land = frame.as_deref().zip(self.props.trees(self.shown));
-            let land = land.map(|(frame, trees)| crate::trees::Land { frame, trees, ground: &ground });
-            let (taken, said) = self.trees.input(e, self.shown, ev, at, land);
-            if let Some(said) = said {
-                crate::armies::Armies::say(e, said);
-            }
-            return taken;
-        }
-
-        // A `.terry` creation click on the ground.
-        if self.terry.claims_left_button() && ev.button == 0 {
-            if ev.kind == wce_editor::tool::ViewportEventKind::Press {
-                if let Some((p, _)) = self.cursor
-                    && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
-                {
-                    let (x, z) = d.terry_frame.from_frame(f64::from(p.x), f64::from(p.z));
-                    let (at, y) = ([x, z], self.scene_height(d, x, z));
-                    if let Some(m) = self.terry.click(e, self.shown, at, y) {
-                        e.status(&m, false);
-                    }
-                }
-
-                return true;
-            }
-
-            return matches!(ev.kind, wce_editor::tool::ViewportEventKind::Drag | wce_editor::tool::ViewportEventKind::Release);
         }
 
         if self.placements.claims() {
@@ -992,6 +1067,7 @@ impl Tool for TerrainTool {
 
     fn viewport_overlay(&mut self, e: &mut Editor, origin: gui::Vec2, _: gui::Vec2) {
         self.box_select.draw(origin);
+        self.draw_selection_menu(e);
         if self.armies.on {
             let places = self.figures.places();
             self.armies.draw_context_menu(e, self.shown, places.as_deref());
@@ -1020,6 +1096,9 @@ impl Tool for TerrainTool {
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
+        if self.inspect_making(e) {
+            return true;
+        }
         let places = self.figures.places();
         if self.armies.inspect(e, self.shown, places.as_deref()) {
             return true;
@@ -1042,21 +1121,17 @@ impl Tool for TerrainTool {
     }
 
     fn inspector_subject(&mut self, _: &Editor) -> Option<u64> {
-        use std::hash::{Hash, Hasher};
         // Whatever the page: going back to the figures' is no new selection, which would bring the Inspector over the page.
-        let id = self.armies.selected.as_ref().or(self.settlements.selected.as_ref()).or(self.factions.selected.as_ref())?;
-        let mut h = std::hash::DefaultHasher::new();
-        id.hash(&mut h);
-        Some(h.finish())
+        self.start_picked()
     }
 
-    /// The camera has the right button; what a drag may select is on the Entities page.
+    /// The camera has the right button.
     fn left_drag_selects(&self, _: &Editor) -> bool {
         true
     }
 
     fn box_drag(&mut self, e: &mut Editor, from: (i32, i32), to: (i32, i32), done: bool) {
-        if self.page != Page::Entities {
+        if !self.selects() {
             return;
         }
         if let Some(area) = self.box_select.drag(from, to, done) {
@@ -1070,7 +1145,7 @@ impl Tool for TerrainTool {
             || self.cells.on
             || self.explicit.placing
             || self.terry.claims_left_button()
-            || self.trees_shown() && self.trees.claims()
+            || self.trees.claims()
             || self.placements.claims()
             || self.armies.on && self.armies.claims()
     }
@@ -1078,6 +1153,11 @@ impl Tool for TerrainTool {
     fn update(&mut self, e: &mut Editor) {
         self.poll(e);
         self.follow_page(e);
+        self.follow_selection(e);
+        // The start's figures are placed instead.
+        if self.armies.placing && self.making().is_some() {
+            self.stop_making(e);
+        }
         self.read_game_start(e);
         if !e.viewport.dragging()
             && let Some(said) = self.armies.gizmo_let_go(e, self.shown, &mut self.figures)
@@ -1151,8 +1231,11 @@ impl Tool for TerrainTool {
         let frame = self.view.frame().filter(|_| self.shown != 0);
         {
             wce_foundation::wce_prof!("terrain_tool.terry");
-            self.terry.pickable = self.page == Page::Entities;
-            self.terry.update(e, self.shown, frame.clone());
+            if let Some(d) = e.docs.find_as::<MapDocument>(self.shown) {
+                self.outline.follow(self.shown, d);
+            }
+            self.follow_making(e);
+            self.terry.update(e, self.shown, frame.clone(), &self.outline);
         }
 
         {
@@ -1208,9 +1291,10 @@ impl Tool for TerrainTool {
         let view = &self.view;
         self.props.sight = self.lines.sight.clone();
         self.props.follow_land(e, self.shown, false);
-        self.props.pickable = self.page == Page::Entities;
-        self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
-        self.props.pose_animated(e, self.shown);
+        self.props.update(e, self.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded(), &self.outline);
+        self.props.pose_animated(e, self.shown, &self.outline);
+        self.outline.touched.clear();
+        self.outline.touched_trees.clear();
         wce_foundation::wce_prof!("terrain_tool.figures");
         // The player: the faction the lines are for (the panel's pick, else the map's default).
         self.figures.player = self.lines.shown.as_ref().filter(|(d, f)| *d == self.shown && !f.is_empty()).map(|(_, f)| f.clone());

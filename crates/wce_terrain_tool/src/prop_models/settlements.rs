@@ -251,7 +251,7 @@ impl Cityscape {
             world.m[0] = [cos * k, 0.0, sin * k, fx as f32];
             world.m[1] = [0.0, k, 0.0, y];
             world.m[2] = [-sin * k, 0.0, cos * k, fz as f32];
-            Some(Stand { world, payload: mesh(p.model.clone(), p.colours), item: u64::MAX })
+            Some(Stand { world, payload: mesh(p.model.clone(), p.colours), item: u64::MAX, locked: false })
         });
     }
 

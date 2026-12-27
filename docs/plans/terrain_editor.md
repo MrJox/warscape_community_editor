@@ -46,7 +46,7 @@ history to the view. Save writes the authoring files (the kit layout, or a built
 | Model (no GPU, no UI) | `wce_terrain`: `map` (`MapModel`, `Item<T>`: origin bytes and edit state; carried opaque files), `paged`, `pyramid`, `lf_edit`, `lf_patch`, `lf_region`, `cells`, `cell_edit`, `explicit`, `terry`, `bca`, `deployment`, `locations`, `campaign_props`, `campaign_start`, `table_xml`; `wce_formats` | the game-neutral map, its edits and undo records, the BCA generator, the deployment and blm builders |
 | Files and builders | `wce_terrain_io`: `attila` (kit maps; `build`, `heights`, `normals`, and the campaign start's `cities`, `roads`, `start`, `tables`, `characters`, `borders`, `shroud` ...), `built` (maps in their built form; `built::scene`) | readers and writers per game and form, minimal edits, the built files |
 | Document, history | `wce_terrain_editor`: `document` (`MapDocument`, `TerryFrame`), `lf`, `cells`, `terry`, `lf_region`, `start`, `save_validation`; `wce_editor_core::{command, document}` | commands, undo / redo, saved state, the LF mirror, the Save destination |
-| Tool, UI, jobs | `wce_terrain_tool`: `tool`, `map_panel`, `cell_paint`, `explicit_tiles`, `placements`, `refill`, `terry_view`, `prop_models`, `squares`, `validate`, `export`, `launch`, `lf_region`, `lighting`, `skybox`, `start_figures` | panels, worker refill and export, picking, overlays, checks |
+| Tool, UI, jobs | `wce_terrain_tool`: `tool`, `map_panel`, `cell_paint`, `explicit_tiles`, `placements`, `refill`, `terry_view`, `outline`, `picked`, `scene_panel`, `create_panel`, `prop_models`, `squares`, `validate`, `export`, `launch`, `lf_region`, `lighting`, `skybox`, `start_figures` | panels, worker refill and export, picking, overlays, checks |
 | View, stream, render | `wce_map_view` (`MapView`, `Rings`, `maps`), `wce_tile_editor::tile_document::context::{Frame, stream, template, cache}`, `wce_render::renderer::terrain` | map coordinates, cached tile templates, chunk streaming, the LF's dirty regions, the game's shaders |
 
 The built files' readers (`tile_map`, `tile_list`, `locations`) stayed in `wce_tile::battle_map` (the tile tool uses them) instead of
@@ -141,7 +141,7 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
 - **The LF ranges of a pack map's placements**: the shipped ones are up to 0.04 wider than BOB's formula gives over the shipped LF
   (over 99 % of a campaign's differ), so an LF edit moves them by what it changes under them (`move_lf_ranges`), as Phase 1's derived
   files; a new placement gets the formula's.
-- **Entities**: the `.terry` scene picked in the viewport (no tree since the Outliner went, `outliner_removal.md`), filters by kind, the
+- **Entities**: the `.terry` scene picked in the viewport or in the Scene panel (the Tile tool's, `terrain_finish.md`, 6d), the
   Inspector on one or several entities (the shared attributes, one history step), the gizmo (`ECTileAlignment` on the cell grid, a root
   `ECLandscapeAbove` on the LF), a polyline's points edited (Shift+click adds, Ctrl+click removes); creation of BCAs with their catchment
   region, deployment zones (in pairs, under a BCA), and on campaign maps props, VFX and environment volumes; delete, duplicate.

@@ -1,23 +1,23 @@
-//! The Entities page's trees: what the left button does to a campaign map's forests (picking single trees, planting, the brush that
-//! paints, thins out and clears them) and the page's panel. The trees themselves are the document's (`wce_terrain_editor::forest`).
+//! The trees being made: what the left button does to a campaign map's forests once a tree is chosen in the Create panel (planting one, the
+//! brush that paints, thins out and clears them) and the settings of that. The trees themselves are the document's
+//! (`wce_terrain_editor::forest`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 use wce_editor::editor::Editor;
-use wce_editor::pickers::matches;
 use wce_editor::tool::{ViewportEvent, ViewportEventKind};
 use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::{DocumentId, SourceRef};
 use wce_terrain::forest::{EVERY_SEASON, Forest, TURNS, Tree, TreeId, model_key};
 use wce_terrain_editor::MapDocument;
-use wce_terrain_editor::forest::{item_tree, model_name, tree_item};
+use wce_terrain_editor::forest::{model_name, tree_item};
 use wce_tile_editor::tile_document::context::Frame;
 
 use crate::prop_models::CampaignTrees;
 use crate::rows;
 
 /// Where the game keeps the models of its campaign trees, as its tree lists write it.
-const VEGETATION: &str = "RigidModels/campaign/vegetation/";
+pub const VEGETATION: &str = "RigidModels/campaign/vegetation/";
 
 /// The spacing that plants as many trees as the game's own dense woods have: a fifth of one a cell, half of
 /// them within 1.6 cells of another (Attila's map and TDD's).
@@ -28,9 +28,6 @@ const TRIES: f32 = 4.0;
 
 /// The most places one dab tries.
 const MOST_TRIES: usize = 20_000;
-
-/// The list's height, pixels.
-const LIST_HEIGHT: f32 = 240.0;
 
 /// Numbers by chance: the same ones each time the editor is started.
 pub struct Chance(u64);
@@ -66,9 +63,8 @@ pub enum Act {
     Clear,
 }
 
-const ACTS: [(Act, &str, &str); 5] = [
-    (Act::Select, "Select", "A click picks a tree, the gizmo moves and turns the picked ones"),
-    (Act::Plant, "Plant", "A click plants one tree of the kinds chosen"),
+/// The brush's.
+const BRUSHES: [(Act, &str, &str); 3] = [
     (Act::Paint, "Paint", "The brush plants a forest of the kinds chosen, at the spacing set, between the trees that are there"),
     (Act::Thin, "Thin out", "The brush takes away the trees nearer to another than the spacing"),
     (Act::Clear, "Clear", "The brush takes away every tree"),
@@ -78,6 +74,8 @@ const ACTS: [(Act, &str, &str); 5] = [
 struct Stroke {
     key: u64,
 
+    act: Act,
+
     /// The last dab, in cells.
     last: Option<(f64, f64)>,
 
@@ -86,9 +84,10 @@ struct Stroke {
 }
 
 pub struct Trees {
-    /// The Entities page shows the trees, not the props.
-    pub on: bool,
     pub act: Act,
+
+    /// Trees are painted, not planted one by one.
+    pub by_brush: bool,
 
     /// The brush's radius and the trees' spacing, in cells.
     pub radius: f32,
@@ -105,20 +104,19 @@ pub struct Trees {
     stroke: Option<Stroke>,
     strokes: u64,
     chance: Chance,
-    filter: String,
+
+    /// The tree a click plants next.
+    next: Option<(String, u8)>,
 
     /// The game's tree models, by the packs they were listed from.
     game: Option<(u64, Vec<String>)>,
-
-    /// Trees of the selection to be put on the ground.
-    pub put_down: bool,
 }
 
 impl Default for Trees {
     fn default() -> Self {
         Self {
-            on: false,
             act: Act::Select,
+            by_brush: false,
             radius: 8.0,
             spacing: SPACING,
             models: BTreeSet::new(),
@@ -128,9 +126,8 @@ impl Default for Trees {
             stroke: None,
             strokes: 0,
             chance: Chance::default(),
-            filter: String::new(),
+            next: None,
             game: None,
-            put_down: false,
         }
     }
 }
@@ -171,11 +168,11 @@ fn listed(model: &str) -> String {
 
 impl Trees {
     pub fn brush(&self) -> bool {
-        self.on && matches!(self.act, Act::Paint | Act::Thin | Act::Clear)
+        matches!(self.act, Act::Paint | Act::Thin | Act::Clear)
     }
 
     pub fn claims(&self) -> bool {
-        self.on && self.act != Act::Select
+        self.act != Act::Select
     }
 
     pub fn painting(&self) -> bool {
@@ -202,7 +199,7 @@ impl Trees {
                 if self.act == Act::Plant {
                     return (true, Some(self.plant(e, doc, &land, cell).map(|id| format!("planted a {}", describe(e, doc, id)))));
                 }
-                self.begin();
+                self.begin(if ev.ctrl { Act::Clear } else { self.act });
                 (true, self.dab_to(e, doc, &land, cell).err().map(Err))
             }
             K::Drag => {
@@ -217,9 +214,10 @@ impl Trees {
         }
     }
 
-    pub fn begin(&mut self) {
+    /// A stroke of the brush that does `act`.
+    pub fn begin(&mut self, act: Act) {
         self.strokes += 1;
-        self.stroke = Some(Stroke { key: 0x7ee5 << 40 | self.strokes, last: None, planted: HashMap::new() });
+        self.stroke = Some(Stroke { key: 0x7ee5 << 40 | self.strokes, act, last: None, planted: HashMap::new() });
     }
 
     pub fn end(&mut self, e: &mut Editor, doc: DocumentId) {
@@ -256,7 +254,7 @@ impl Trees {
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
         let forest = d.forest().ok_or("this map has no trees that can be edited")?.clone();
         let r = self.radius;
-        if self.act == Act::Paint {
+        if stroke.act == Act::Paint {
             let models = self.planted_models()?;
             let mut new = vec![];
             for c in dabs {
@@ -283,7 +281,7 @@ impl Trees {
             let ids = land.trees.near(cx, cy, r).filter(|id| chosen.get(id.kind as usize) == Some(&true));
             // Those another stroke of this frame took away already are not in the forest any more.
             let ids: Vec<TreeId> = ids.filter(|id| forest.tree(*id).is_some()).collect();
-            if self.act == Act::Clear {
+            if stroke.act == Act::Clear {
                 gone.extend(ids);
                 continue;
             }
@@ -296,7 +294,7 @@ impl Trees {
                 }
             }
         }
-        let name = if self.act == Act::Clear { "clear trees" } else { "thin out trees" };
+        let name = if stroke.act == Act::Clear { "clear trees" } else { "thin out trees" };
         d.edit_forest(name, stroke.key, |f| {
             gone.iter().for_each(|id| {
                 f.delete(*id);
@@ -328,7 +326,7 @@ impl Trees {
             return Err("choose a season the trees stand in".to_owned());
         }
         let models: Vec<String> = self.models.iter().map(|m| listed(m)).collect();
-        if models.is_empty() { Err("choose the kinds of tree to plant in the Terrain panel".to_owned()) } else { Ok(models) }
+        if models.is_empty() { Err("choose the kinds of tree to plant in the Create panel".to_owned()) } else { Ok(models) }
     }
 
     /// Plants one tree at a cell.
@@ -337,14 +335,16 @@ impl Trees {
     ///
     /// No kind chosen, a place no tree can stand at, or a map with no trees to edit.
     pub fn plant(&mut self, e: &mut Editor, doc: DocumentId, land: &Land, cell: (f64, f64)) -> Result<TreeId, String> {
-        let models = self.planted_models()?;
-        let model = models[self.chance.below(models.len())].clone();
-        let new = self.new_tree();
+        self.planted_models()?;
+        let (model, turn) = self.next().ok_or("choose the kinds of tree to plant in the Create panel")?;
+        let (model, new) = (listed(&model), Tree { turn, ..self.new_tree() });
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
         let forest = d.forest().ok_or("this map has no trees that can be edited")?.clone();
         let t =
             land.tree(d, &forest, (cell.0 as f32, cell.1 as f32), &new).ok_or("no tree can stand there: it is water, or off the map")?;
-        d.edit_forest("plant a tree", 0, |f| f.add(&model, t))
+        let planted = d.edit_forest("plant a tree", 0, |f| f.add(&model, t))?;
+        self.next = None;
+        Ok(planted)
     }
 
     /// The game's tree models and the forest's own.
@@ -360,158 +360,94 @@ impl Trees {
         all.into_iter().collect()
     }
 
-    /// The page. `selected`: the trees picked.
-    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
-        let Some(forest) = e.docs.find_as::<MapDocument>(doc).and_then(|d| d.forest()).cloned() else {
-            gui::text_wrapped("This map has no trees that can be edited.");
-            self.act = Act::Select;
-            return;
-        };
-        let width = gui::content_region_avail().x;
-        // Two rows: five names are too many for one.
-        for (row, acts) in [&ACTS[..2], &ACTS[2..]].into_iter().enumerate() {
-            let (names, tips): (Vec<&str>, Vec<&str>) = acts.iter().map(|a| (a.1, a.2)).unzip();
-            let at = acts.iter().position(|a| a.0 == self.act);
-            if let Some(i) = styled::segmented_tips(&format!("tree_acts{row}"), &names, &tips, at, width) {
-                self.act = acts[i].0;
-            }
+    /// Whether trees are planted one by one, or by the brush.
+    pub fn set_brush(&mut self, on: bool) {
+        self.by_brush = on;
+        if self.claims() {
+            self.act = if on { Act::Paint } else { Act::Plant };
         }
-        let plants = matches!(self.act, Act::Plant | Act::Paint);
+    }
+
+    /// Plants trees of these models from now on.
+    pub fn start(&mut self, models: impl IntoIterator<Item = String>) {
+        self.models = models.into_iter().collect();
+        self.act = if self.by_brush { Act::Paint } else { Act::Plant };
+    }
+
+    /// The tree a click plants next: its model and turn, by chance.
+    pub fn next(&mut self) -> Option<(String, u8)> {
+        if self.next.as_ref().is_none_or(|(m, _)| !self.models.contains(m)) {
+            let k = self.chance.below(self.models.len());
+            let turn = self.chance.below(usize::from(TURNS)) as u8;
+            self.next = self.models.iter().nth(k).map(|m| (m.clone(), turn));
+        }
+        self.next.clone()
+    }
+
+    /// Turns the next tree by sixths.
+    pub fn turn_next(&mut self, by: i32) {
+        if let Some((_, turn)) = &mut self.next {
+            *turn = (i32::from(*turn) + by).rem_euclid(i32::from(TURNS)) as u8;
+        }
+    }
+
+    /// What is planted and how, in the Inspector while it is. Whether a setting that is kept changed.
+    pub fn draw_settings(&mut self) -> bool {
+        let width = gui::content_region_avail().x;
+        let was = (self.by_brush, self.radius, self.spacing);
+        let ways = ["One by one", "Brush"];
+        let tips = ["A click plants one tree", "A drag plants a wood of them; Ctrl + drag takes trees away"];
+        if let Some(i) = styled::segmented_tips("tree_ways", &ways, &tips, Some(usize::from(self.by_brush)), width) {
+            self.set_brush(i == 1);
+        }
         if self.brush() {
+            let (names, tips): (Vec<&str>, Vec<&str>) = BRUSHES.iter().map(|a| (a.1, a.2)).unzip();
+            let at = BRUSHES.iter().position(|a| a.0 == self.act);
+            if let Some(i) = styled::segmented_tips("tree_acts", &names, &tips, at, width) {
+                self.act = BRUSHES[i].0;
+            }
             rows::float("Radius", "The brush's, in map cells", &mut self.radius, 0.5, 64.0, "%.1f cells");
         }
         if matches!(self.act, Act::Paint | Act::Thin) {
-            rows::float(
-                "Spacing",
-                "The least distance between two trees, in map cells (1.7 is as dense as the game's woods)",
-                &mut self.spacing,
-                0.4,
-                16.0,
-                "%.1f cells",
-            );
+            let tip = "The least distance between two trees, in map cells (1.7 is as dense as the game's woods)";
+            rows::float("Spacing", tip, &mut self.spacing, 0.4, 16.0, "%.1f cells");
         }
         if matches!(self.act, Act::Thin | Act::Clear) {
             rows::switch("The chosen kinds only", "Off: whatever its kind", &mut self.chosen_only);
         }
 
-        let selected = selected_trees(e, doc);
-        if self.act == Act::Select {
-            self.draw_selected(e, doc, &forest, &selected);
-        }
-
-        gui::separator_text(if plants { "Kinds planted" } else { "Kinds" });
-        self.draw_kinds(e, &forest);
-        if plants {
-            rows::switch(
-                "Farmland clears them",
-                "They go where a region's farmland spreads, as the game's light woods do",
-                &mut self.removable,
-            );
-            let quarter = (width - 3.0 * gui::item_spacing().x) / 4.0;
+        if matches!(self.act, Act::Plant | Act::Paint) {
+            let tip = "They go where a region's farmland spreads, as the game's light woods do";
+            rows::switch("Farmland clears them", tip, &mut self.removable);
+            let half = (width - gui::item_spacing().x) / 2.0;
             for (k, name) in crate::terry_view::SEASONS.iter().enumerate() {
-                if k > 0 {
+                if k % 2 == 1 {
                     gui::same_line();
                 }
-                if styled::toggle_chip(&format!("tree_{name}"), name, self.seasons & 1 << k != 0, quarter, "Whether they stand in it") {
+                if styled::toggle_chip(&format!("tree_{name}"), name, self.seasons & 1 << k != 0, half, "Whether they stand in it") {
                     self.seasons ^= 1 << k;
                 }
             }
         }
-        gui::text_disabled(&format!("{} trees on the map", forest.standing()));
-    }
 
-    fn draw_selected(&mut self, e: &mut Editor, doc: DocumentId, forest: &Forest, selected: &[TreeId]) {
-        let any = selected.iter().any(|id| forest.tree(*id).is_some());
-        if !any {
-            gui::text_wrapped("Click a tree on the map to select it, Shift+click for more. The Inspector has what it is.");
-            return;
+        gui::separator_text("Kinds");
+        let mut gone = None;
+        for m in &self.models {
+            if gui::small_button(&format!("{}##{m}", icons::X)) {
+                gone = Some(m.clone());
+            }
+            if gui::is_item_hovered() {
+                gui::set_tooltip("No longer this kind");
+            }
+            gui::same_line();
+            gui::text(&model_name(m));
         }
-        gui::text_disabled(&match selected.len() {
-            1 => "1 tree selected".to_owned(),
-            n => format!("{n} trees selected"),
-        });
-        let half = (gui::content_region_avail().x - gui::item_spacing().x) / 2.0;
-        self.put_down |= styled::wide_button(
-            &format!("{}  To the ground", icons::ARROW_DOWN_TO_LINE),
-            half,
-            true,
-            "Stands them on the ground under them",
-        );
-        gui::same_line();
-        let one = self.models.iter().next().filter(|_| self.models.len() == 1).cloned();
-        let tip = "Makes them of the kind chosen in the list below (one)";
-        if styled::wide_button("Make them that kind", half, one.is_some(), tip)
-            && let Some(m) = one
-            && let Some(d) = e.docs.find_as_mut::<MapDocument>(doc)
-            && let Err(err) = d.set_tree_models(selected, &listed(&m))
-        {
-            e.status(&err, true);
+        if let Some(m) = gone.filter(|_| self.models.len() > 1) {
+            self.models.remove(&m);
         }
-        if styled::wide_button(&format!("{}  Duplicate", icons::COPY), half, true, "Copies of them, a cell to the east") {
-            let said = crate::terry_ui::duplicate_selected(e, doc);
-            crate::armies::Armies::say(e, said);
-        }
-        gui::same_line();
-        if styled::wide_button(&format!("{}  Delete", icons::TRASH_2), half, true, "Takes them away") {
-            let said = crate::terry_ui::delete_selected(e, doc);
-            crate::armies::Armies::say(e, said);
-        }
+        gui::text_wrapped("Ctrl + click a tree in the Create panel to add its kind, or take it off.");
+        was != (self.by_brush, self.radius, self.spacing)
     }
-
-    /// The models by their folder, which is a forest's kind: a click on it chooses or leaves them all.
-    fn draw_kinds(&mut self, e: &Editor, forest: &Forest) {
-        gui::set_next_item_width(-1.0);
-        gui::input_text("##tree_filter", Some("type to search"), &mut self.filter, 128, 0);
-        let words: Vec<String> = self.filter.split_whitespace().map(str::to_lowercase).collect();
-        let mut standing: HashMap<String, usize> = HashMap::new();
-        for k in &forest.kinds {
-            *standing.entry(k.model()).or_default() += k.trees.len();
-        }
-        let mut folders: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        for m in self.known_models(e, forest) {
-            if matches(&model_name(&m), &words) {
-                let name = model_name(&m);
-                let folder = name.split_once(" / ").map_or(name.as_str(), |n| n.0).to_owned();
-                folders.entry(folder).or_default().push(m);
-            }
-        }
-        if gui::begin_child("tree_kinds", gui::v2(0.0, LIST_HEIGHT), 1, 0) {
-            if folders.is_empty() {
-                gui::text_disabled("Nothing matches");
-            }
-            for (folder, models) in &folders {
-                let all = models.iter().all(|m| self.models.contains(m));
-                if gui::selectable(&format!("{}  {folder}##folder", icons::TREES), all, 0) {
-                    for m in models {
-                        if all {
-                            self.models.remove(m)
-                        } else {
-                            self.models.insert(m.clone())
-                        };
-                    }
-                }
-                for m in models {
-                    let on = self.models.contains(m);
-                    let name = model_name(m);
-                    let name = name.split_once(" / ").map_or(name.as_str(), |n| n.1);
-                    let used = if standing.contains_key(m) { "" } else { "  (none on the map)" };
-                    if gui::selectable(&format!("        {name}{used}##{m}"), on, 0) {
-                        if on {
-                            self.models.remove(m)
-                        } else {
-                            self.models.insert(m.clone())
-                        };
-                    }
-                }
-            }
-        }
-        gui::end_child();
-    }
-}
-
-/// The trees picked in a document.
-pub fn selected_trees(e: &Editor, doc: DocumentId) -> Vec<TreeId> {
-    e.selection.items().iter().filter(|s| s.doc == doc).filter_map(|s| item_tree(s.item)).collect()
 }
 
 fn describe(e: &Editor, doc: DocumentId, id: TreeId) -> String {

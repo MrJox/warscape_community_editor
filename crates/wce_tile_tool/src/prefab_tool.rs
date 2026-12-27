@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use wce_editor::create_list::{FolderRows, folder_order, folder_tree};
 use wce_editor::editor::Editor;
 use wce_editor::tool::{ImportedAsset, Tool, UseAt, ViewportEvent};
 use wce_editor::{gui, icons, theme};
@@ -26,7 +27,7 @@ use wce_tile::share::ShareKind;
 use wce_tile_editor::terrain_bake::TerrainLook;
 use wce_tile_editor::tile_document::{TileDocument, item_of};
 
-use crate::create_panel::{FolderRows, PROJECT_PREFAB_ICON, PROJECT_PREFAB_TIP, folder_order, folder_tree};
+use crate::create_panel::{PROJECT_PREFAB_ICON, PROJECT_PREFAB_TIP};
 use crate::settings::{SETTINGS_ID, TileSettings};
 use crate::tool::{Profile, TILE_TOOL_ID, TileTool};
 use crate::{styled, units};
@@ -1523,12 +1524,12 @@ fn prefab_cell(p: &prefabs::PrefabEntry, ours: bool, on: bool, img: Option<wce_e
     match img {
         Some(img) => dl.image(img.id, lo, hi, gui::v2(0.0, 0.0), gui::v2(1.0, 1.0), 0xFFFF_FFFF),
         None => {
-            dl.rect_filled(lo, hi, crate::create_panel::style_u32(gui::COL_FRAME_BG), 4.0);
+            dl.rect_filled(lo, hi, wce_editor::create_list::style_u32(gui::COL_FRAME_BG), 4.0);
             let icon = if ours { PROJECT_PREFAB_ICON } else { icons::COMPONENT };
             let size = gui::calc_text_size(icon);
             dl.text(
                 gui::v2(at.x + (GRID_SIDE - size.x) * 0.5, at.y + (GRID_SIDE - size.y) * 0.5),
-                crate::create_panel::style_u32(gui::COL_TEXT_DISABLED),
+                wce_editor::create_list::style_u32(gui::COL_TEXT_DISABLED),
                 icon,
             );
         }

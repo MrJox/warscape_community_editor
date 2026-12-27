@@ -11,20 +11,16 @@ pub(crate) enum Page {
     Heights,
     Tiles,
 
-    /// The `.terry` project's.
-    #[default]
-    Entities,
-
     /// What is drawn, and what the map has. It edits nothing.
+    #[default]
     View,
     Export,
 }
 
-const PAGES: [(Page, &str, &str, &str); 6] = [
+const PAGES: [(Page, &str, &str, &str); 5] = [
     (Page::Campaign, icons::SWORDS, "Campaign", "How the campaign starts: its armies, navies, agents and settlements"),
     (Page::Heights, icons::MOUNTAIN, "Heights", "The brush on the land's and the sea bed's heights"),
     (Page::Tiles, icons::GRID_3X3, "Tiles", "The map's tiles: painted by kind, or placed one by one"),
-    (Page::Entities, icons::BOX, "Entities", "Props, effects and trees; battle areas and the rest of the map's Terry project"),
     (Page::View, icons::EYE, "View", "Season, weather, borders, how far things are drawn"),
     (Page::Export, icons::UPLOAD, "Export", "Check the map, build its files, launch it in the game"),
 ];
@@ -47,7 +43,7 @@ impl TerrainTool {
 
     /// The page a map opens at, and Esc goes back to: what is picked there turns nothing under the mouse into a stroke.
     fn home(&self, e: &Editor) -> Page {
-        if self.campaign_shown(e) { Page::Campaign } else { Page::Entities }
+        if self.campaign_shown(e) { Page::Campaign } else { Page::View }
     }
 
     pub(crate) fn go_home(&mut self, e: &Editor) {
@@ -62,7 +58,17 @@ impl TerrainTool {
         self.armies.on = matches!(page, Page::Campaign | Page::View | Page::Export);
         self.paint.on = page == Page::Heights;
         self.terry.mode = crate::terry_view::Mode::Select;
+        self.trees.act = crate::trees::Act::Select;
         self.set_tiles_by(self.tiles_by);
+    }
+
+    /// Off the pages whose brush has the left button, and nothing of the start's being placed.
+    pub(crate) fn leave_brush(&mut self, e: &Editor) {
+        if self.selects() {
+            self.armies.stop();
+        } else {
+            self.go_home(e);
+        }
     }
 
     fn set_tiles_by(&mut self, by: TilesBy) {
@@ -87,7 +93,7 @@ impl TerrainTool {
         self.armies.placing
             || self.explicit.placing
             || self.terry.claims_left_button()
-            || self.trees_shown() && self.trees.claims()
+            || self.trees.claims()
             || matches!(self.page, Page::Heights | Page::Tiles) && self.shown != 0
     }
 
@@ -98,15 +104,13 @@ impl TerrainTool {
             self.figures.moved = None;
         } else if self.explicit.placing {
             self.explicit.placing = false;
-        } else if self.trees_shown() && self.trees.claims() {
-            self.trees.end(e, self.shown);
-            self.trees.act = crate::trees::Act::Select;
-        } else if self.terry.claims_left_button() {
-            self.terry.mode = crate::terry_view::Mode::Select;
+        } else if self.trees.claims() || self.terry.claims_left_button() {
+            self.stop_making(e);
         } else if self.in_mode() {
             self.go_home(e);
         } else {
             (self.armies.selected, self.settlements.selected, self.factions.selected) = (None, None, None);
+            e.selection.clear();
         }
     }
 
@@ -121,15 +125,26 @@ impl TerrainTool {
             }
             self.cancel(e);
         }
-        if self.page == Page::Entities && pressed("terrain.box_select", false) && !self.claims_left_button(e) {
+        if self.making().is_some() {
+            if pressed("terrain.turn_placing", false) {
+                self.turn_making(1);
+            }
+            if pressed("terrain.turn_placing_back", false) {
+                self.turn_making(-1);
+            }
+        }
+        if e.viewport.hovered && !gui::is_mouse_down(1) && pressed("terrain.quick_add", false) {
+            self.create.list.request_quick_add();
+        }
+        if self.selects() && pressed("terrain.box_select", false) && !self.claims_left_button(e) {
             self.box_select.arm();
             e.status("box select: drag a rectangle (Shift adds, Ctrl takes away; Esc cancels)", false);
         }
-        if self.page == Page::Entities && !e.selection.is_empty() {
+        if self.selects() && !e.selection.is_empty() {
             let said = if pressed("terrain.delete", false) {
-                crate::terry_ui::delete_selected(e, self.shown)
+                crate::picked::delete_selected(e, self.shown)
             } else if pressed("terrain.duplicate", false) {
-                crate::terry_ui::duplicate_selected(e, self.shown)
+                crate::picked::duplicate_selected(e, self.shown)
             } else {
                 return;
             };
@@ -169,6 +184,18 @@ impl TerrainTool {
                     self.set_page(*page);
                     e.pending_focus = Some("Terrain".to_owned());
                 }
+            }
+        }
+        // Trees: one a click, or the brush.
+        if self.trees.claims() {
+            wce_editor::chips::chip_separator();
+            let brush = self.trees.brush();
+            let one = wce_editor::chips::chip(!brush, icons::TREE_PINE, "vegsingle", "One tree a click");
+            let tip = "Brush: paints trees (Ctrl + drag takes them away); its settings are in the Inspector";
+            let many = wce_editor::chips::chip(brush, icons::BRUSH, "vegbrush", tip);
+            if one || many {
+                self.trees.set_brush(many);
+                self.keep_settings(e);
             }
         }
         self.in_mode()
@@ -222,9 +249,9 @@ impl TerrainTool {
             }
             Page::Heights => self.draw_heights(e),
             Page::Tiles => self.draw_tiles(e),
-            Page::Entities => self.draw_entities(e),
             Page::View => self.draw_view(e),
             Page::Export => {
+                self.draw_battle_areas(e);
                 self.draw_validation(e);
                 self.draw_export(e);
             }
@@ -251,26 +278,18 @@ impl TerrainTool {
         }
     }
 
-    fn draw_entities(&mut self, e: &mut Editor) {
-        let has_trees = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.forest().is_some());
-        if has_trees {
-            const TIPS: [&str; 2] = [
-                "Models, effects and areas with a lighting of their own\nA click on one on the map comes here",
-                "The map's forests\nA click on a tree on the map comes here",
-            ];
-            let width = gui::content_region_avail().x;
-            let names = ["Props and effects", "Trees"];
-            if let Some(i) = styled::segmented_tips("entities_of", &names, &TIPS, Some(usize::from(self.trees.on)), width) {
-                self.trees.on = i == 1;
-                self.terry.mode = crate::terry_view::Mode::Select;
-                e.selection.clear();
-            }
+    /// A battle map's battle catchment areas made from its tiles.
+    fn draw_battle_areas(&mut self, e: &mut Editor) {
+        let battle = |d: &&MapDocument| d.project().is_some() && !d.terry_frame.y_from_lf;
+        if e.docs.find_as::<MapDocument>(self.shown).filter(battle).is_none() {
+            return;
         }
-        self.trees.on &= has_trees;
-        if self.trees.on {
-            self.trees.draw_section(e, self.shown);
-        } else {
-            self.terry.draw_section(e, self.shown);
+        gui::separator_text("Battle areas");
+        let tip = "Terry's generator: the procedural battle catchment areas replaced by those bca_generation_spec.xml makes from the map's \
+                   tiles, with their deployment zones";
+        if styled::wide_button("Generate battle catchment areas", gui::content_region_avail().x, true, tip) {
+            let said = crate::terry_view::generate_bcas(e, self.shown);
+            crate::armies::Armies::say(e, said);
         }
     }
 
@@ -338,6 +357,11 @@ impl TerrainTool {
         self.draw_roads_control(e);
         self.layout.draw_controls(e, self.shown);
 
+        if let Some(campaign) = e.docs.find_as::<MapDocument>(self.shown).filter(|d| d.project().is_some()).map(|d| d.terry_frame.y_from_lf)
+        {
+            self.terry.draw_marks(campaign);
+        }
+
         gui::separator_text("Drawn around the camera, in map cells");
         let mut rings = false;
         for (id, label, tip, value, most) in [
@@ -379,8 +403,12 @@ pub(super) const SHORTCUTS: &[wce_editor::shortcuts::Action] = {
     }
     &[
         a("terrain.cancel", "Cancel: stop placing, or leave the brush", &["Escape"]),
-        a("terrain.box_select", "Box select what the Entities page shows (a drag that starts on nothing does too)", &["B"]),
+        a("terrain.box_select", "Box select (a drag that starts on nothing does too)", &["B"]),
         a("terrain.delete", "Delete what is selected: an army or agent, props, trees", &["Delete"]),
+        a("terrain.rename", "Rename (Scene panel)", &["F2"]),
+        a("terrain.quick_add", "Quick add: search what can be made", &["Space"]),
+        a("terrain.turn_placing", "Turn what is placed", &["R"]),
+        a("terrain.turn_placing_back", "Turn what is placed back", &["Shift+R"]),
         a("terrain.duplicate", "Duplicate what is selected: an army or agent, props, trees", &["Ctrl+D"]),
     ]
 };
