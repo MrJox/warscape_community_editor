@@ -59,6 +59,10 @@ fn view_from<'a>(shown: impl Iterator<Item = &'a Payload>) -> [f32; 3] {
 const SUN_TURN: f32 = 35.0;
 const SUN_LEAST_ELEVATION: f32 = 35.0;
 
+/// A campaign's light lets the exposure take as white what is darker than the ground under this sun: beside a dark tree the ground came
+/// out white. Its least white point, times this, is about what a model with something bright on it gets by itself (27 to 31 for its 10).
+const CAMPAIGN_WHITE: f32 = 2.8;
+
 /// Goes into a thumbnail's file name: the ones made under another light, or without the ground, are not taken for these.
 const LOOK: &str = "sun_behind_grey_ground_higher_view";
 
@@ -299,6 +303,9 @@ impl Thumbnails {
             let mut env = e.scene.environment.active.clone().unwrap_or_default();
             env.sun_azimuth = view[0].atan2(view[2]).to_degrees() + SUN_TURN;
             env.sun_elevation = env.sun_elevation.max(SUN_LEAST_ELEVATION);
+            if e.scene.campaign {
+                env.min_white_point = (env.min_white_point * CAMPAIGN_WHITE).min(env.absolute_white_point);
+            }
             scene.environment.active = Some(env);
             scene.game_units = e.scene.game_units;
             let layer = scene.add_layer(0, "thumbnail");
@@ -388,7 +395,8 @@ impl Thumbnails {
         {
             let s = r.draw_stats();
             log::info(format!(
-                "thumbnail {}: skinned runs {}, phase camera {:?}, bounds {:?}, {} entities, draw calls {}, triangles {}",
+                "thumbnail {}: skinned runs {}, phase camera {:?}, bounds {:?}, {} entities, draw calls {}, triangles {}, \
+                 white point {:.2} (at least {:.2})",
                 job.id,
                 r.skinned_runs(),
                 match &job.phase {
@@ -398,7 +406,9 @@ impl Thumbnails {
                 job.bounds,
                 job.scene.entities().len(),
                 s.draw_calls,
-                s.triangles
+                s.triangles,
+                r.luma_white(),
+                job.scene.environment.active.as_ref().map_or(0.0, |env| env.min_white_point)
             ));
         }
 

@@ -535,7 +535,7 @@ impl TerrainTool {
             _ if at.is_none() || self.trees.brush() => None,
             _ if self.trees.claims() => self.trees.next().map(|(model, turn)| {
                 let turn = f64::from(turn) * 360.0 / f64::from(wce_terrain::forest::TURNS);
-                (mesh(model, None), turn, crate::prop_models::TREE_SIZE / e.scene.game_units.max(1e-9))
+                (mesh(model, None), turn, tree_size(e))
             }),
             Mode::NewProp => Some((mesh(key(&self.terry.new.model), None), self.terry.new.turn, self.terry.new.scale * k)),
             Mode::NewVfx => {
@@ -564,10 +564,14 @@ impl TerrainTool {
             *thumbs = Thumbnails::default();
             thumbs.dir = dir;
         }
-        let id = format!("campaign|{}", en.id());
+        let id = picture_id(en);
         let img = thumbs.get(e, &id);
         if img.is_none() && !thumbs.known(&id) {
-            thumbs.request(&id, vec![(Float4x4::IDENTITY, mesh(key(model), None))], first);
+            // As large as the trees' shader draws it, whatever its matrix says: the camera goes by the matrix.
+            let size = if matches!(en.make, Make::Tree(_)) { tree_size(e) } else { 1.0 };
+            let mut world = Float4x4::IDENTITY;
+            (0..3).for_each(|i| world.m[i][i] = size);
+            thumbs.request(&id, vec![(world, mesh(key(model), None))], first);
         }
         img
     }
@@ -580,7 +584,7 @@ impl TerrainTool {
         match img {
             _ if !en.pictured() => {}
             Some(img) => gui::image(img.id, gui::v2(img.w as f32, img.h as f32)),
-            None if self.create.thumbs.failed(&format!("campaign|{}", en.id())) => gui::text_disabled("no model to show"),
+            None if self.create.thumbs.failed(&picture_id(en)) => gui::text_disabled("no model to show"),
             None => gui::text_disabled("making the thumbnail..."),
         }
         if en.there {
@@ -674,4 +678,14 @@ impl TerrainTool {
             self.start_making(e, &entries[i], stays);
         }
     }
+}
+
+/// The scene's units a unit of a tree's model.
+fn tree_size(e: &Editor) -> f32 {
+    crate::prop_models::TREE_SIZE / e.scene.game_units.max(1e-9)
+}
+
+/// The id an entry's thumbnail is kept by (`campaign|` before: trees out of the picture, white grounds).
+fn picture_id(en: &Entry) -> String {
+    format!("campaign_map|{}", en.id())
 }
