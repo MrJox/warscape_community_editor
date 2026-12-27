@@ -12,6 +12,7 @@ use wce_terrain::campaign_characters::{Place, TableCharacter};
 use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::estates::{Builder, Estates};
+use wce_terrain_io::attila::lands::Lands;
 use wce_terrain_io::attila::places::Places;
 use wce_terrain_io::attila::start::CampaignSource;
 
@@ -48,7 +49,11 @@ pub struct Settlements {
 
     table: Option<((DocumentId, u64), Arc<Table>)>,
     pub estates: Arc<Estates>,
-    reading: Option<Worker<Option<Estates>>>,
+
+    /// The game's provinces and names, and as the map's tables have them.
+    pub(crate) game_lands: Arc<Lands>,
+    pub(crate) lands: Option<((DocumentId, u64), Arc<Lands>)>,
+    reading: Option<Worker<Option<(Estates, Lands)>>>,
     mount: Option<u64>,
     pub filters: Filters,
     pub ui: crate::settlements_ui::UiState,
@@ -85,15 +90,18 @@ impl Settlements {
         {
             self.mount = Some(files.mount_id());
             let (game, dir) = (e.game(), e.settings_ref().game_dir());
-            self.reading =
-                Some(Worker::spawn("campaign buildings", move || Some(Estates::read(&CampaignSource::open(files, game, dir).ok()?))));
+            self.reading = Some(Worker::spawn("campaign buildings", move || {
+                let source = CampaignSource::open(files, game, dir).ok()?;
+                Some((Estates::read(&source), Lands::read(&source)))
+            }));
         }
         while let Some(w) = &self.reading {
             match w.poll() {
                 Poll::Running if wait => std::thread::sleep(std::time::Duration::from_millis(20)),
                 Poll::Running => return,
-                Poll::Done(estates) => {
-                    self.estates = Arc::new(estates.unwrap_or_default());
+                Poll::Done(read) => {
+                    let (estates, lands) = read.unwrap_or_default();
+                    (self.estates, self.game_lands, self.lands) = (Arc::new(estates), Arc::new(lands), None);
                     self.reading = None;
                 }
                 Poll::Failed => self.reading = None,
@@ -105,7 +113,7 @@ impl Settlements {
         self.reading.is_some()
     }
 
-    fn known(&mut self, e: &Editor, doc: DocumentId, region: &str) -> Result<(Arc<Table>, TableSettlement), String> {
+    pub(crate) fn known(&mut self, e: &Editor, doc: DocumentId, region: &str) -> Result<(Arc<Table>, TableSettlement), String> {
         let table = self.table(e, doc).ok_or("the campaign's start is not read")?;
         let s = table.of(region).cloned().ok_or_else(|| format!("{region} has no settlement in the start"))?;
         Ok((table, s))
@@ -164,7 +172,7 @@ impl Settlements {
     ) -> Result<String, String> {
         let (table, s) = self.known(e, doc, region)?;
         let rebuilt = if s.owner == faction { vec![] } else { self.rebuilt(&table, shown, &s, faction)? };
-        let name = self.estates.region(region);
+        let name = self.lands(e, doc).region(region);
         let cell = places.settlement_cell(region);
         let mut out = 0;
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
@@ -190,7 +198,7 @@ impl Settlements {
     }
 
     pub fn make_capital(&mut self, e: &mut Editor, doc: DocumentId, region: &str) -> Result<String, String> {
-        let name = self.estates.region(region);
+        let name = self.lands(e, doc).region(region);
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
         d.edit_start("a faction's capital", |t| t.make_capital(region))?;
         Ok(format!("{name} is its faction's capital"))
@@ -225,7 +233,7 @@ impl Settlements {
         let name = if building.is_empty() { "nothing".to_owned() } else { self.estates.name(building) };
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
         d.edit_start(&format!("build {name}"), |t| t.set_building(region, slot, building))?;
-        Ok(format!("{name} in {}", self.estates.region(region)))
+        Ok(format!("{name} in {}", self.lands(e, doc).region(region)))
     }
 
     /// The buildings of a settlement its owner can't have; none of nobody's.
@@ -259,7 +267,7 @@ impl Settlements {
         let n = changes.len();
         let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
         d.edit_start("its owner's buildings", |t| changes.iter().try_for_each(|(slot, key)| t.set_building(region, *slot, key)))?;
-        Ok(format!("{n} buildings of {} are its owner's own now", estates.region(region)))
+        Ok(format!("{n} buildings of {} are its owner's own now", self.lands(e, doc).region(region)))
     }
 
     pub fn set_number(&mut self, e: &mut Editor, doc: DocumentId, region: &str, number: Number, value: i32) -> Result<String, String> {
@@ -315,9 +323,16 @@ impl Settlements {
         places: Option<&Places>,
     ) -> Vec<(bool, String, Option<Cell>)> {
         let (Some(table), Some(shown)) = (self.table(e, doc), shown) else { return vec![] };
+        let lands = self.lands(e, doc);
         let mut out = vec![];
+        if lands.is_read() {
+            let objectives = e.docs.find_as::<MapDocument>(doc).and_then(|d| Some(&d.start_tables()?.victory_objectives));
+            let found = self.check_provinces(&table, &lands, objectives.map_or(&[], Vec::as_slice));
+            let cell = |region: Option<String>| places.zip(region).and_then(|(p, r)| p.settlement_cell(&r));
+            out.extend(found.into_iter().map(|(text, region)| (false, text, cell(region))));
+        }
         for s in &table.all {
-            let (name, cell) = (self.estates.region(&s.region), places.and_then(|p| p.settlement_cell(&s.region)));
+            let (name, cell) = (lands.region(&s.region), places.and_then(|p| p.settlement_cell(&s.region)));
             if !s.owner.is_empty() && !shown.factions.contains_key(&s.owner) {
                 out.push((true, format!("{name}: its owner is not in the start"), cell));
             }

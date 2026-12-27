@@ -12,10 +12,11 @@ use wce_vfs::db::{Row, loc_texts};
 use super::start::CampaignSource;
 
 const BUILDING: &str = "building_culture_variants_name_";
-const REGION: &str = "regions_onscreen_";
-const PROVINCE: &str = "provinces_onscreen_";
 const RELIGION: &str = "religions_onscreen_";
 const RESOURCE: &str = "resources_onscreen_text_";
+
+/// The building instances (`building_levels.building_instance_key`) of a province's main town.
+const MAJOR: [&str; 2] = ["att_city_major", "vik_settlement"];
 
 /// A building level.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,6 +28,9 @@ pub struct Building {
 
     /// What a settlement or a port nobody has is left as.
     pub ruin: bool,
+
+    /// A province's main town's.
+    pub major: bool,
 }
 
 /// Whose chains a set has: empty for any.
@@ -61,9 +65,6 @@ pub struct Estates {
     culture: HashMap<String, String>,
     subculture: HashMap<String, String>,
     names: HashMap<String, String>,
-    regions: HashMap<String, String>,
-    provinces: HashMap<String, String>,
-    province_of: HashMap<String, String>,
     pub religions: Vec<(String, String)>,
     resources: HashMap<String, String>,
 }
@@ -93,12 +94,13 @@ impl Estates {
                 let level = text(r, "level").parse().unwrap_or(0);
                 let superchain = superchain.get(&chain).cloned().unwrap_or_default();
                 let ruin = level == 0 && matches!(text(r, "destruction_terminator").as_str(), "1" | "true");
-                Building { key: text(r, "level_name"), superchain, chain, level, ruin }
+                let major = MAJOR.contains(&text(r, "building_instance_key").as_str());
+                Building { key: text(r, "level_name"), superchain, chain, level, ruin, major }
             })
             .collect();
         buildings.sort_by(|a, b| a.chain.cmp(&b.chain).then(a.level.cmp(&b.level)).then_with(|| a.key.cmp(&b.key)));
 
-        let mut texts = loc_texts(source.files.as_ref(), &[BUILDING, REGION, PROVINCE, RELIGION, RESOURCE]);
+        let mut texts = loc_texts(source.files.as_ref(), &[BUILDING, RELIGION, RESOURCE]);
         let mut of = |prefix: &str| texts.remove(prefix).unwrap_or_default();
         let (building_texts, religion_texts) = (of(BUILDING), of(RELIGION));
 
@@ -138,9 +140,6 @@ impl Estates {
             culture: pairs("cultures_subcultures_tables", "subculture", "culture").into_iter().collect(),
             subculture: pairs("factions_tables", "key", "subculture").into_iter().collect(),
             names,
-            regions: of(REGION),
-            provinces: of(PROVINCE),
-            province_of: pairs("region_to_province_junctions_tables", "region", "province").into_iter().collect(),
             religions: source
                 .rows("religions_tables")
                 .iter()
@@ -233,6 +232,12 @@ impl Estates {
         self.building(key).is_some_and(|b| b.ruin)
     }
 
+    /// Whether a main building is a province's main town's.
+    #[must_use]
+    pub fn is_major(&self, key: &str) -> bool {
+        self.building(key).is_some_and(|b| b.major)
+    }
+
     #[must_use]
     pub fn subculture_of(&self, faction: &str) -> &str {
         self.subculture.get(faction).map_or("", String::as_str)
@@ -257,18 +262,6 @@ impl Estates {
     }
 
     #[must_use]
-    pub fn region(&self, key: &str) -> String {
-        self.regions.get(key).filter(|t| !t.is_empty()).cloned().unwrap_or_else(|| key.to_owned())
-    }
-
-    /// A region's province: its key and name.
-    #[must_use]
-    pub fn province(&self, region: &str) -> Option<(&str, &str)> {
-        let key = self.province_of.get(region)?;
-        Some((key, self.provinces.get(key).filter(|t| !t.is_empty()).unwrap_or(key)))
-    }
-
-    #[must_use]
     pub fn religion(&self, key: &str) -> String {
         self.religions.iter().find(|(k, _)| k == key).map_or(key, |(_, n)| n).to_owned()
     }
@@ -290,6 +283,7 @@ mod tests {
             superchain: superchain.to_owned(),
             level,
             ruin: level == 0,
+            major: false,
         };
         let buildings = vec![
             b("all", "city", 0),

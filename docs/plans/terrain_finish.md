@@ -12,8 +12,10 @@ map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the 
 sees: made again beside Caras Gorgryth, to be looked at). Phase 3's code is done (steps 1 to 4): both `main_attila` and TDD go
 startpos, tables, files, startpos with the same tables and the same view (`startpos_check`); and an unedited start of each loads and
 works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
-end). Phase 5, settlements, is under way: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, not in game
-yet. **Next: its step 3, the map's source** (TDD's CAIME or a `map.hex` of it would help). TDD's start had crashed the load: four
+end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
+(taken out of step 6), not in game yet. **Its steps 3 to 6 wait for CAIME's authors** ("CAIME" below: their permission was asked on
+2026-12-27). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks (done), names and provinces (done),
+**next: the factions at the start** (Phase 6). TDD's start had crashed the load: four
 armies without a home had a history whose place name had an empty key and no text after it, which the game always reads after an empty
 key. The first `main_attila` one had crashed on an array item without children. rpfm's generator now refuses to write either
 (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which no mod follows (now from
@@ -198,7 +200,14 @@ day, with these answers:
 - Deleting gives the land to the neighbour of the same province with the longest shared border, which can be changed before confirming.
 - Provinces have 1 to 4 regions, and new ones can be made.
 - The port and the building slots are placed on their own, each draggable afterwards.
-- TDD has CAIME (CA's tool, which writes `map.hex`): to be connected to, or its data read, for step 3. It is not on this machine.
+- TDD has CAIME, which writes `map.hex`: to be connected to, or its data read, for step 3.
+
+**CAIME** (<https://github.com/TW-Campaign-Map-Modding-Team/CampaignMapToolkit>; the Total War campaign map modding team's, not CA's):
+C# for Windows, with a command line. It makes from `map.hex` most of what step 3 lists; its `map_data.esf` of Attila's map is CA's byte
+for byte, its pathfinding equal in the parts tried, its trade routes the same roads in other bytes; `hlp_data.esf` it leaves to the
+game. Its licence is non-commercial and copyleft, which the editor's GPL can't take in: none of its code is copied or translated
+unless its authors allow it in writing (then linked in `THIRD_PARTY.md`). Asked for: the code under `CAIME/Classes` for maps
+(`MapHex`, the exporters, importers and validators) and the notes on the formats. `map.hex` itself, read and written, needs none of it.
 
 Found (2026-12-27; `main_attila_map`, `cha_attila_map`, `bel_attila_map`, `rom_third_age_map`):
 
@@ -221,19 +230,25 @@ Steps, each ending with something that works:
    on impassable ground (`docs/tools/terrain.md`).
 2. **What the start's tables hold** (done), for the settlements there are: owner, buildings (from the chains the owner may build),
    capital, growth, public order, fertility, wealth, slaves, religion, resources (`docs/tools/terrain.md`). No map file changes.
-   Names and provinces are texts and db tables, not the start's: they go with step 6, whose export carries those. Population is left
-   out: it is the same everywhere and never shown.
+   Population is left out: it is the same everywhere and never shown. **Names and provinces** (done): texts and db tables, kept with
+   the start's tables and exported as db files and a `.loc` (`docs/tools/terrain.md`). To see in game: that the texts win over the
+   game's and a mod's, by the file's name (`!!`), and a province made.
 3. **The map's source**: `map_data.esf` extracted to the project as hex layers (region, ground, climate, attrition, roads, rivers) and
    a settlements file (slots, zones, port), and built back. Gate: with nothing changed, the same data on the four maps. Then the files
    that follow from it: `pathfinding.ppd`, `hlp_data.esf`, `borders.pbd` (the fit is ported), `trade_routes.ptd`, the lookup images.
 4. **Moving** a settlement within its region, and its slots; the port on a coast. In game: the first map built by the editor.
 5. **Region borders**: a brush that gives hexes to a region.
 6. **Creating** (a region, its rows in `regions`, `campaign_map_regions`, `campaign_map_settlements`, `region_to_province_junctions`,
-   the start's tables, the names), **renaming**, changing a region's **province**, and **deleting** (all of these, and what still
-   points at it: armies in it, victory conditions, missions). Export then carries db tables and texts too.
+   the start's tables, the names) and **deleting** (all of these, and what still points at it: armies in it, victory conditions,
+   missions).
 
 Least certain: `hlp_data.esf` (its nodes' placing) and the exact edge costs of `pathfinding.ppd`. If the first can't be reproduced, the
 game's command makes it, as CA did. Scripts naming a deleted region can't be repaired, only listed.
+
+### 6. Factions at the start
+
+Asked for by the user on 2026-12-27: treasury, diplomacy (wars, alliances, trade), the technologies they start with, family trees and
+traits. The start's tables have them all.
 
 ### 7. Release
 

@@ -27,9 +27,11 @@ use rpfm_startpos::generator::{
 use rpfm_startpos::layout::StartposLayout;
 use rpfm_startpos::tables::StartposTables;
 
+use wce_terrain::campaign_provinces::{LAND_TABLES, TEXTS};
 use wce_terrain::campaign_start::{CampaignTables, OBJECTIVES};
 use wce_terrain::table_xml::TableXml;
 
+use super::lands;
 use super::start::{CampaignSource, CampaignStart};
 use super::table_db::{from_db, newest_definition, to_db};
 
@@ -82,6 +84,10 @@ impl<'a> StartFiles<'a> {
             }
         }
 
+        if let Some((own, _)) = &own {
+            texts.extend(own.renamed());
+        }
+
         Ok(Self { source, own, scripts, texts })
     }
 }
@@ -127,6 +133,9 @@ impl StartposFiles for StartFiles<'_> {
 
         if fragments.is_empty() {
             fragments.extend(self.empty(table));
+        }
+        if let Some((own, _)) = &self.own {
+            lands::change(table, own, &mut fragments).map_err(|e| RLibError::StartposInvalidValue(table.to_owned(), String::new(), e))?;
         }
         Ok(fragments)
     }
@@ -237,7 +246,8 @@ pub fn open_tables(
 /// The tables of a campaign's folder; none when it has no factions.
 pub fn read_folder(schema: &Schema, folder: &Path, campaign: &str) -> Result<Option<CampaignTables>, String> {
     let mut out = CampaignTables { campaign: campaign.to_owned(), ..Default::default() };
-    for name in table_names(schema) {
+    let lands = LAND_TABLES.into_iter().chain([TEXTS]).map(str::to_owned);
+    for name in table_names(schema).into_iter().chain(lands) {
         if let Some(bytes) = read_file(&folder.join(format!("{name}.xml")))? {
             out.tables.insert(name.clone(), TableXml::parse(&name, bytes)?);
         }
@@ -328,13 +338,14 @@ pub fn from_extracted(source: &CampaignSource, extracted: &ExtractedTables) -> R
     })
 }
 
-/// The tables as the game's, by their name there (`start_pos_factions_tables`).
+/// The start's own tables as the game's, by their name there (`start_pos_factions_tables`).
 ///
 /// # Errors
 ///
 /// The schema lacks a table, or a value doesn't fit its column.
 pub fn dbs(tables: &CampaignTables, schema: &Schema) -> Result<HashMap<String, DB>, String> {
-    tables.tables.values().map(|t| to_db(t, schema).map(|db| (db.table_name().to_owned(), db))).collect()
+    let own = tables.tables.values().filter(|t| t.name().starts_with("start_pos_"));
+    own.map(|t| to_db(t, schema).map(|db| (db.table_name().to_owned(), db))).collect()
 }
 
 /// A file's bytes; none when there is none.

@@ -63,7 +63,7 @@ pub(crate) fn make_start(
     let t = std::time::Instant::now();
     let startpos = Startpos::read(source, start, cache)?.generate(source, tables)?;
     log::info(format!("terrain: the start of {} made of its tables ({:.1} s)", tables.campaign, t.elapsed().as_secs_f64()));
-    Ok(CampaignStart { campaign: start.campaign.clone(), startpos, modded: start.modded })
+    Ok(CampaignStart { campaign: start.campaign.clone(), startpos, modded: start.modded, moved: tables.moved_regions() })
 }
 
 /// The start of a map whose tables the project has, or its autosave copy; none when it has none. `game`: they are the

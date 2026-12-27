@@ -9,8 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use wce_editor_core::command::Command;
 use wce_foundation::files::write_replacing;
 use wce_terrain::MapModel;
+use wce_terrain::campaign_provinces::JUNCTIONS;
 use wce_terrain::campaign_settlements::SETTLEMENT_TABLES;
-use wce_terrain::campaign_start::CampaignTables;
+use wce_terrain::campaign_start::{CampaignTables, OBJECTIVES};
 use wce_terrain::table_xml::TableXml;
 use wce_terrain_io::attila::start::CampaignStart;
 
@@ -28,7 +29,7 @@ pub struct StartState {
     /// The startpos made of the tables, for the view's readers; none: the game's.
     pub made: Option<Arc<CampaignStart>>,
 
-    /// The settlements' tables `made` is of (the game's own when it is none).
+    /// The settlements' tables `made` is of, with the regions' provinces (the game's own when it is none).
     made_of: Vec<Option<TableXml>>,
 
     /// The files as last read or saved: another program's changes to them are asked about.
@@ -184,10 +185,21 @@ impl MapDocument {
                 return Ok(Some(format!("{} changed on disk. Overwrite it with this document's?", folder.join(name).display())));
             }
         }
+        for (name, was) in self.gone_files(tables) {
+            if read(&folder.join(name))?.is_some_and(|now| now != *was) {
+                return Ok(Some(format!("{} changed on disk. Delete it, as this document has?", folder.join(name).display())));
+            }
+        }
         Ok(None)
     }
 
-    /// Writes the files of the tables that differ from the folder's.
+    /// The files read or saved of tables the campaign has no more (a province made and taken away again).
+    fn gone_files(&self, tables: &CampaignTables) -> Vec<(&String, &Vec<u8>)> {
+        let has = |file: &str| file == OBJECTIVES || file.strip_suffix(".xml").is_some_and(|n| tables.tables.contains_key(n));
+        self.start.files.iter().filter(|(name, _)| !has(name)).collect()
+    }
+
+    /// Writes the files of the tables that differ from the folder's, and deletes those of the tables gone.
     pub(crate) fn save_start(&mut self, overwrite: bool) -> Result<usize, String> {
         if !overwrite && let Some(why) = self.start_changed()? {
             return Err(why);
@@ -195,6 +207,7 @@ impl MapDocument {
 
         let Some((folder, tables)) = self.start_folder() else { return Ok(0) };
         let files = tables.files();
+        let gone: Vec<String> = self.gone_files(tables).into_iter().map(|(n, _)| n.clone()).collect();
         std::fs::create_dir_all(&folder).map_err(|e| format!("{}: {e}", folder.display()))?;
         let mut written = 0;
         for (name, bytes) in files {
@@ -204,6 +217,16 @@ impl MapDocument {
                 written += 1;
             }
             self.start.files.insert(name, bytes);
+        }
+
+        for name in gone {
+            let path = folder.join(&name);
+            match std::fs::remove_file(&path) {
+                Ok(()) => written += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("{}: {e}", path.display())),
+            }
+            self.start.files.remove(&name);
         }
 
         self.start.unsaved = false;
@@ -223,7 +246,7 @@ impl MapDocument {
 }
 
 fn settlement_tables(tables: &CampaignTables) -> Vec<Option<TableXml>> {
-    SETTLEMENT_TABLES.iter().map(|n| tables.tables.get(*n).cloned()).collect()
+    SETTLEMENT_TABLES.iter().chain([&JUNCTIONS]).map(|n| tables.tables.get(*n).cloned()).collect()
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -295,7 +318,7 @@ mod tests {
     #[test]
     fn a_start_is_saved_once_and_another_programs_change_is_asked_about() {
         let raw = std::env::temp_dir().join(format!("wce_start_save_{}", std::process::id()));
-        let made = Arc::new(CampaignStart { campaign: "test".to_owned(), startpos: vec![], modded: false });
+        let made = Arc::new(CampaignStart { campaign: "test".to_owned(), startpos: vec![], modded: false, moved: Default::default() });
         let mut d = document(&raw);
         assert!(!d.modified());
         d.take_start(tables("7"), Some(made), Taken::Keep);
@@ -328,7 +351,12 @@ mod tests {
         assert!(d.modified() && d.own_start().is_some());
         assert_eq!(d.save_start(false), Ok(2));
 
-        // Undone after it was saved, the files go back with it.
+        // Undone after it was saved, the files go back with it, and those of a table it has no more go.
+        d.edit_start("rename", |t| Ok(t.rename("regions_onscreen_a", Some("A")))).unwrap();
+        assert_eq!(d.save_start(false), Ok(1));
+        d.history_mut().undo();
+        assert_eq!((d.save_start(false), d.save_start(false)), (Ok(1), Ok(0)));
+        assert!(!raw.join("EmpireDesignData/campaigns/test/wce_texts.xml").exists());
         d.history_mut().undo();
         assert_eq!(d.save_start(false), Ok(1));
         let _ = std::fs::remove_dir_all(&raw);

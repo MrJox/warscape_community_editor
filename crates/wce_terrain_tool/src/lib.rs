@@ -14,6 +14,7 @@ mod map_panel;
 mod picker;
 mod placements;
 mod prop_models;
+mod provinces;
 mod refill;
 mod rows;
 mod settlements;
