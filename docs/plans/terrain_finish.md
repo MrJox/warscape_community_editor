@@ -10,7 +10,10 @@ after an LF edit, kit and pack maps (`campaign_heights_check`). Phase 2 under wa
 map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the map" tells of tiles that disagree with the armies' map
 (`attila::movement`). Phase 2 is done but for the look in game. Phase 3's code is done
 (steps 1 to 4): both `main_attila` and TDD go startpos, tables, files, startpos with the same tables and the same view
-(`startpos_check`); **next, step 5, with the user: an unedited start of each loaded in game, before Phase 4.** The rpfm side is the
+(`startpos_check`); **next, step 5, with the user: an unedited start of each loaded in game, before Phase 4.** The first `main_attila` one crashed the
+load: an array item without children (an equipment bonus Attila's startposes have no layout for), at which the game stops reading. Fixed
+in rpfm, with two more found on the way: the scripts' saved values were lost, and record names past the 512th were written as others.
+`startpos_check` fails on all three now; to be tried in game again. The rpfm side is the
 branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with
 the user: that merge, step 5, Phase 1's look in game, and a painted area on both maps. Harness: `~/wce_re/scratch/terrain_finish/`
 (`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`),
