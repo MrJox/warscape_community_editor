@@ -8,14 +8,17 @@ unattended on a battle and the campaign map afterwards; that found, and fixed, a
 an edited LF (its leftover 256 x 256 `normal.dds`). Phase 1 done but for the look in game: normals, trees, camera and coarse heights
 after an LF edit, kit and pack maps (`campaign_heights_check`). Phase 2 under way: the local refill (`terrain_editor.md`, "After a tile
 map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the map" tells of tiles that disagree with the armies' map
-(`attila::movement`). Phase 2 is done but for the look in game. Phase 3's code is done
-(steps 1 to 4): both `main_attila` and TDD go startpos, tables, files, startpos with the same tables and the same view
-(`startpos_check`); **next, step 5, with the user: an unedited start of each loaded in game, before Phase 4.** `main_attila`'s loads
-and works. TDD's crashed the load and is fixed, to be tried again: four armies without a home had a history whose place name had an
-empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array
-item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition
-sets came from the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for
-hordes. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with
+(`attila::movement`). Phase 2 is done but for the look in game. Phase 3's code is done (steps 1 to 4): both `main_attila` and TDD go
+startpos, tables, files, startpos with the same tables and the same view (`startpos_check`); **next, step 5, with the user: an unedited
+start of each loaded in game, before Phase 4.** `main_attila`'s loads and works. TDD's crashed the load and is fixed, to be tried
+again: four armies without a home had a history whose place name had an empty key and no text after it, which the game always reads
+after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's generator now refuses to write
+either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which no mod follows
+(now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes. The generator was then
+checked against the game's code (the symbolised Linux build): the start date and its season, starting effect bundles, building health,
+legion names, trade income and tributes, and eight columns that did nothing when edited (GDP, population, wealth, ...) are now written
+as the game does; starting prestige isn't, and the build warns of it. TDD's pack under test was made before that. The rpfm side is the
+branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with
 the user: that merge, step 5, Phase 1's look in game, and a painted area on both maps. Harness: `~/wce_re/scratch/terrain_finish/`
 (`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`),
 `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
