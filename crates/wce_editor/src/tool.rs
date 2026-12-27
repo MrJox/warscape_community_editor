@@ -601,6 +601,12 @@ pub trait Tool: Any {
         let _ = draft;
     }
 
+    /// The other programs the tool works with (ffmpeg), each a section of the Settings window's Integrations page. What is picked there is
+    /// kept at once, not with the window's OK.
+    fn draw_integrations(&mut self, editor: &mut Editor) {
+        let _ = editor;
+    }
+
     /// The settings window applied new settings: take up what changed.
     fn settings_applied(&mut self, editor: &mut Editor) {
         let _ = editor;

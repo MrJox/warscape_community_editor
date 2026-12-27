@@ -14,6 +14,9 @@ Right-click > *Generate LODs...*:
   slots are pinned, and where a referenced file has several alternatives the seed moves on to one that picks it.
 - **Tile tool**: the selected buildings and props, piece by piece.
 
+While it is open it goes on to whatever part, building or prop is selected next (`Editor::follow_lods`), and to a definition that is
+opened; with nothing selected it stays where it is.
+
 - **The table**: per LOD what the file has now (triangles, a copy of the LOD before, or none), a tick to make it, the triangles aimed
   at and the distance up to which it shows. Missing LODs and copies are ticked. LOD 0 never changes, nor do the LODs that are not
   ticked.

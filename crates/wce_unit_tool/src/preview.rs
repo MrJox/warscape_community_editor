@@ -446,6 +446,10 @@ impl UnitTool {
     fn preview_selection(&mut self) {
         gui::separator();
         gui::checkbox("Only the selected part", &mut self.isolate);
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Hides everything on the men but what is selected in the Structure panel, to see it by itself.");
+        }
+
         gui::checkbox("Always wear the selected part", &mut self.show_selection);
         if gui::is_item_hovered() {
             gui::set_tooltip("Every man wears what is selected in the Structure panel, instead of one of its alternatives.");

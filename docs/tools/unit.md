@@ -14,8 +14,10 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   - *Characters*: personalities, uniforms, and the definitions in `variantmeshdefinitions/` that nothing names (scripts and the game's
     code may). The trolls, ents and Sauron, which TDD rides as mounts, are here too.
   - *Fauna*: the mounts, and what nothing names that is made for an animal's skeleton: one named `fauna_...`, with a tail, or without
-    hands (`wce_render::unit_animation::is_animal`).
-  - *Ships*: what the ships' rows name with their parts, and the files of the ships' folder.
+    hands (`wce_render::unit_animation::is_animal`). Models that name no skeleton (TDD's wargs) have that of the mounts that wear them,
+    here and in the viewport (`UnitCatalog::mount_table`).
+  - *Ships*: what the ships' rows name with their parts, the files of the ships' folder, and what nothing names that has a model of
+    that folder (a culture's copies, the campaign map's ships).
   - *All*: every definition file.
 
   They are shown as pictures of the models, as the game's unit cards (units only; one without a card shows its model) or as a list; the
@@ -63,11 +65,12 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
 - **Structure** (`structure.rs`, laid out as the Tile tool's Scene panel): one row per node, an arrow, its icon (the root, a slot, a
   mesh, a group of slots, a reference), its name (a model's or a file's without the folder) and its details dimmed (attach point,
   probability, tints, decal); at the right edge a warning for its problems (dimmed on a closed node with problems below) and what the
-  preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks). A filter (slots,
-  models, files), a toolbar (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand /
-  Collapse all below; *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
-  in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Units
-  onto a slot (a reference to it). The counts and the problems are at the bottom. The
+  preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks); a reference has the
+  folder that opens its file in the eyes' column, its target left of that. A filter (slots, models, files), a toolbar
+  (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand / Collapse all below;
+  *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts in it), the arrow keys,
+  Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Units onto a slot (a reference to
+  it). The counts and the problems are at the bottom.
 - **A slot's settings** (`slot_bar.rs`; under the tree, for the selected slot or the one the selected node is in): its name; what its part
   *hangs from*, a list that is searched or typed into: the body, the weapon bones that the animations move, the points of the model above
   the slot (a name that none of them has can be used, with a warning beside it); how often it is *filled*, in percent (`probability`; no
@@ -158,8 +161,8 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   the game has: a **unit card** (64 x 152), a **porthole** (180 x 240) or a **unit portrait** (64 x 152, or that of the picture it
   replaces). Its camera and sun are its own, remembered for each kind; the ambient light is that of the stage's weather. Drag turns,
   right drag moves, the wheel comes nearer; the sliders do the same, and *Frame* puts him as the game's pictures have him, or all of him
-  in it. *Armed* takes his weapons and shield away; *Look ahead* finds the moment of the animation at which his head is straight, which
-  a portrait starts with.
+  in it. *Armed* takes his weapons and shield away; *Shuffle* puts another man there (the preview's next seed; what is pinned stays);
+  *Look ahead* finds the moment of the animation at which his head is straight, which a portrait starts with.
   - **Use for the unit** writes the card into the project over the unit's own (`ui/units/icons/`); when other units share that one, a new
     one of the unit's name, which its `unit_variants` row then names.
   - **Use as portrait** writes the picture the game's `portrait_settings.bin` names for the open definition (a picker when it names
@@ -187,7 +190,8 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   - **Use for...** gives an animation that is played by itself, the game's too, to one of the unit's actions, with its events. It is in
     the *Animation* chip's list as well. Events made for one the game has none for are heard in the game only then.
   - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
-    armour that are the banks' defaults, louder than in the game. The game's banks are read when it is first turned on.
+    armour that are the banks' defaults, louder than in the game. It is on until it is turned off, which is remembered; the game's
+    banks are read the first time there is something to hear.
 - Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_event`,
   `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_view`, `unit_card`, `unit_list`,
   `unit_new`, `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.

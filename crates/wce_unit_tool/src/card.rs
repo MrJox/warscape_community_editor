@@ -297,6 +297,9 @@ pub(super) struct CardMaker {
     window_at: Option<gui::Vec2>,
     frame: Option<Frame>,
 
+    /// Whose head was where when last drawn: the unit, the definition of none, the seed.
+    head: Option<(String, String, u64, Float3)>,
+
     /// The portraits the game has of the open definition, and the one that is made; whose they are.
     known: Vec<Known>,
     picked: usize,
@@ -338,6 +341,7 @@ impl CardMaker {
             view,
             window_at: None,
             frame,
+            head: None,
             known: vec![],
             picked: 0,
             known_for: None,
@@ -652,6 +656,7 @@ impl UnitTool {
         }
 
         let Some(mut maker) = self.card_maker.take() else { return };
+        self.keep_head(&mut maker);
         if let Some(model) = self.models.first()
             && maker.renderer(e)
         {
@@ -690,6 +695,22 @@ impl UnitTool {
         }
 
         self.card_maker = Some(maker);
+    }
+
+    /// Another man of the same unit stands otherwise at the same moment: his head comes where the last one's was in the picture.
+    fn keep_head(&mut self, maker: &mut CardMaker) {
+        let Some((unit, file, seed)) = self.models_for.as_ref().map(|w| (w.unit.clone(), w.file.clone(), w.seed)) else { return };
+        let was = maker.head.take().filter(|(u, f, s, _)| *u == unit && *f == file && *s != seed && maker.frame.is_none());
+        if was.is_some() && maker.kind != Kind::Card {
+            self.look_ahead();
+        }
+
+        let Some((_, head)) = self.head() else { return };
+        if let Some((.., before)) = was {
+            maker.view.look_at(maker.view.target() + (head - before));
+        }
+
+        maker.head = Some((unit, file, seed, head));
     }
 
     /// The portraits the game has of the open definition; another definition's man is looked at in the face too.
@@ -1017,6 +1038,15 @@ impl UnitTool {
             gui::set_tooltip("With weapons and shield; the game's portraits have none.");
         }
 
+        gui::same_line();
+        if gui::small_button(&format!("{}  Shuffle", icons::SHUFFLE)) {
+            self.shuffle();
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("Another man: other heads, helmets, clothes and colours the unit can have. What is pinned stays.");
+        }
+
         if maker.kind != Kind::Card {
             gui::same_line();
             if gui::small_button("Look ahead") {
@@ -1222,7 +1252,7 @@ fn squares(dl: &gui::DrawList, lo: gui::Vec2, hi: gui::Vec2) {
 pub(super) fn commands(c: &mut CommandRegistry<Editor>) {
     c.add(
         "unit_card",
-        "unit_card [card | porthole | portrait | close | frame <game|all> | view <turn> <tilt> [<distance> <x> <y> <z> <fov>] | armed <on|off> | sun <direction> <height> | \
+        "unit_card [card | porthole | portrait | close | frame <game|all> | view <turn> <tilt> [<distance> <x> <y> <z> <fov>] | armed <on|off> | shuffle | sun <direction> <height> | \
          use | write <file>]",
         "the maker of unit cards and portraits: its camera and sun; use: puts the picture in the project; write: into a PNG file (a \
          portrait's masks beside it); prints what it shows",
@@ -1238,7 +1268,17 @@ pub(super) fn commands(c: &mut CommandRegistry<Editor>) {
                         return ok(t.card_state());
                     }
 
+                    ["shuffle"] if t.card_maker.is_some() => {
+                        t.shuffle();
+                        return ok(t.card_state());
+                    }
+
                     _ => {}
+                }
+
+                // Other men are on their way: the picture isn't theirs yet.
+                if matches!(words.first(), Some(&("use" | "write"))) && t.models_for.as_ref() != Some(&t.wanted()) {
+                    return CommandResult { repeat: true, ..ok("") };
                 }
 
                 let sun: Vec<f32> = words.iter().filter_map(|w| w.parse().ok()).collect();
@@ -1276,7 +1316,7 @@ pub(super) fn commands(c: &mut CommandRegistry<Editor>) {
                         }
                     }
 
-                    _ => return fail("usage: unit_card [card | porthole | portrait | close | frame | view | sun | use | write] ..."),
+                    _ => return fail("usage: unit_card [card | porthole | portrait | close | frame | view | armed | shuffle | sun | use | write] ..."),
                 }
 
                 ok(t.card_state())

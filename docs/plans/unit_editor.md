@@ -30,7 +30,9 @@ animation, LOD, sun and ground in *Preview*, the camera's views, the Wardrobe as
 swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea, with their sails, ropes and
 oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton (`rome_man` with the face for cinematic
 characters), the animals and mounts in the scope *Fauna*; men stand as far apart as `unit_spacings` has them; the men on a Mûmakil's
-howdah stand on it.
+howdah stand on it. Animals whose models name no skeleton (wargs) take that of the mounts that wear them, and the copies of ships and
+the campaign map's are in *Ships*. The LODs window follows the selection; the card window can shuffle the man; the timeline is heard
+until it is turned off.
 
 ## What it builds on
 

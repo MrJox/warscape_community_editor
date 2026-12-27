@@ -6336,6 +6336,7 @@ impl Tool for TileTool {
 
         // The neighbours' rivers for the check pass at a save.
         self.feed_neighbour_ends(e, id);
+        crate::actions::follow_with_lods(e);
 
         // A new tile: frame it, and light it with its weather.
         if self.camera_set_for != id {

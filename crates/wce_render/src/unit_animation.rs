@@ -1531,12 +1531,16 @@ impl UnitModel {
 
     /// Stands the definition `path`, which no unit wears, in the man's place on the skeleton it is made for: a boar isn't a soldier. The
     /// character's own animation table when a `battle_personalities` row has the definition, else the table of the skeleton its models
-    /// name that most units use; one without a table that goes on after the bones of one that has (`rome_man`) plays that one's clips;
+    /// name that most units use (when they name none, the table of the mounts with the same model); one without a table that goes on after the bones of one that has (`rome_man`) plays that one's clips;
     /// another stands as it is bound. False, and nothing changed, when the man's own skeleton is the one, or it doesn't load.
     pub fn stand_as(&mut self, read: &Reader, catalog: &UnitCatalog, path: &str) -> bool {
         let Some(parts) = assemble(read, path, self.seed) else { return false };
-        let Some(skeleton) = skeleton_of(read, &parts) else { return false };
         let own = catalog.personalities.values().filter(|p| variant_path(&p.variant) == path).map(|p| &p.animation).min();
+        let named = skeleton_of(read, &parts);
+        let bodies = || parts.parts.iter().filter(|p| p.attach == Attach::None);
+        let mounts = if named.is_none() { bodies().find_map(|p| catalog.mount_table(read, &p.model)) } else { None };
+        let own = mounts.or(own);
+        let Some(skeleton) = named.or_else(|| Some(catalog.tables.get(mounts?)?.skeleton.clone())) else { return false };
         if own.is_none() && self.man.rig.carries(read, &skeleton) {
             return false;
         }

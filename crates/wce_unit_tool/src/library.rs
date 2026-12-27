@@ -100,15 +100,15 @@ fn within<'a>(links: &'a Links, path: &'a str) -> HashSet<&'a str> {
     seen
 }
 
-/// The skeleton the first model of a definition that names one is made for, its own models before those of what it references.
-fn first_skeleton(links: &Links, path: &str, skeleton: &dyn Fn(&str) -> Option<String>) -> Option<String> {
+/// The first of a definition's models of which something is found, its own models before those of what it references.
+fn first_of<T>(links: &Links, path: &str, find: &dyn Fn(&str) -> Option<T>) -> Option<T> {
     let mut seen = HashSet::new();
     let mut pending = std::collections::VecDeque::from([path]);
     while let Some(named) = pending.pop_front().filter(|_| seen.len() < 64) {
         if seen.insert(named)
             && let Some(named) = links.get(named)
         {
-            if let Some(found) = named.models.iter().find_map(|m| skeleton(m)) {
+            if let Some(found) = named.models.iter().find_map(|m| find(m)) {
                 return Some(found);
             }
 
@@ -278,17 +278,34 @@ impl Library {
         let mut animals: HashMap<String, bool> = HashMap::new();
         let mut is_animal = |skeleton: String| *animals.entry(skeleton).or_insert_with_key(|s| animal(s));
         let mut beasts: HashSet<String> = HashSet::new();
+        let mut mounted: HashMap<&str, &str> = HashMap::new();
         for m in catalog.mounts.values() {
             let path = normalize(&variant_path(&m.variant));
-            let table = catalog.tables.get(&m.animation).map(|t| t.skeleton.clone());
-            if table.or_else(|| first_skeleton(&links, &path, skeleton)).is_some_and(&mut is_animal) {
+            let table = catalog.tables.get(&m.animation).map(|t| t.skeleton.as_str());
+            if let Some(table) = table {
+                let models = within(&links, &path).into_iter().filter_map(|p| links.get(p)).flat_map(|n| &n.models);
+                mounted.extend(models.map(|m| (m.as_str(), table)));
+            }
+
+            if table.map(str::to_owned).or_else(|| first_of(&links, &path, skeleton)).is_some_and(&mut is_animal) {
                 beasts.insert(path);
             }
         }
 
+        let mut hulls: HashSet<String> = HashSet::new();
         let unnamed = |p: &&String| p.starts_with(DEFINITIONS) && !own.contains(p.as_str()) && !referenced.contains(p.as_str());
         for path in links.keys().filter(unnamed).filter(|p| !mounts.contains(*p) && !people.contains(*p) && !ships.contains(p.as_str())) {
-            if first_skeleton(&links, path, skeleton).is_some_and(&mut is_animal) {
+            // A copy of a ship the tables don't have, a ship of the campaign map: made of ships' models.
+            let of_ships = |n: &Named| n.models.iter().chain(&n.definitions).any(|p| p.starts_with(SHIPS));
+            if within(&links, path).into_iter().filter_map(|p| links.get(p)).any(of_ships) {
+                hulls.insert(path.clone());
+                continue;
+            }
+
+            // Some of a mod's animals name no skeleton in their files: they have that of the mounts with the same model.
+            let made_for = first_of(&links, path, skeleton);
+            let made_for = made_for.or_else(|| first_of(&links, path, &|m| mounted.get(m).map(|s| (*s).to_owned())));
+            if made_for.is_some_and(&mut is_animal) {
                 beasts.insert(path.clone());
             }
         }
@@ -296,7 +313,7 @@ impl Library {
         let scope = |path: &str| {
             if own.contains(path) {
                 Scope::Units
-            } else if ships.contains(path) || path.starts_with(SHIPS) {
+            } else if ships.contains(path) || hulls.contains(path) || path.starts_with(SHIPS) {
                 Scope::Ships
             } else if beasts.contains(path) {
                 Scope::Fauna
@@ -412,8 +429,10 @@ mod tests {
             (own("spears"), named(&["variantmeshes/helmet.variantmeshdefinition"], &[])),
             (own("riders"), named(&["variantmeshes/helmet.variantmeshdefinition"], &[])),
             (own("troll"), named(&[], &[])),
-            (own("horse"), named(&["variantmeshes/saddle.variantmeshdefinition"], &[])),
+            (own("horse"), named(&["variantmeshes/saddle.variantmeshdefinition"], &["variantmeshes/warg.rigid_model_v2"])),
             (own("a_general"), named(&[], &[])),
+            (own("warg"), named(&[], &["variantmeshes/warg.rigid_model_v2"])),
+            (own("trireme"), named(&[], &["variantmeshes/shield.rigid_model_v2", &format!("{SHIPS}hull.rigid_model_v2")])),
             (own("fauna_boar"), named(&[], &["variantmeshes/boar.rigid_model_v2"])),
             ("variantmeshes/helmet.variantmeshdefinition".into(), named(&[], &["variantmeshes/helmet.rigid_model_v2"])),
             ("variantmeshes/saddle.variantmeshdefinition".into(), named(&[], &[])),
@@ -450,9 +469,9 @@ mod tests {
         let of = |s: Scope| l.listed(s, &[], false).map(|e| (e.file().to_owned(), e.worn_by)).collect::<Vec<_>>();
         assert_eq!(of(Scope::Parts), [("helmet".to_owned(), 3), ("saddle".to_owned(), 1)]);
         assert_eq!(of(Scope::Characters), [("a_general".to_owned(), 0), ("troll".to_owned(), 0)]);
-        assert_eq!(of(Scope::Fauna), [("fauna_boar".to_owned(), 0), ("horse".to_owned(), 1)]);
-        assert_eq!(of(Scope::Ships), [("sail".to_owned(), 0)]);
-        assert_eq!(of(Scope::All).len(), 9);
+        assert_eq!(of(Scope::Fauna), [("fauna_boar".to_owned(), 0), ("horse".to_owned(), 1), ("warg".to_owned(), 0)]);
+        assert_eq!(of(Scope::Ships), [("sail".to_owned(), 0), ("trireme".to_owned(), 0)]);
+        assert_eq!(of(Scope::All).len(), 11);
         let saddle = l.definition("variantmeshes/saddle.variantmeshdefinition").unwrap();
         assert_eq!(saddle.wearer, Some(Wearer { unit: "riders".into(), faction: String::new(), mount: true }));
     }

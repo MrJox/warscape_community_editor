@@ -2,11 +2,13 @@
 //! while one is active), and what can be done to the selection, in the viewport's right-click menu and in the Edit menu.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 use wce_editor::editor::Editor;
 use wce_editor::file_dialogs;
 use wce_editor::{gui, icons, theme};
+use wce_editor_core::document::Document;
 use wce_editor_core::inspector::Inspector;
 use wce_scene::render_scene::SourceRef;
 use wce_tile::blend_field::PaintMode;
@@ -1008,6 +1010,14 @@ impl TileTool {
             self.request_delete(e);
         }
     }
+}
+
+/// The open LODs window goes on to the buildings and props selected.
+pub(crate) fn follow_with_lods(e: &mut Editor) {
+    let Some((id, version)) = document(e).map(|d| (d.id(), d.history().version())) else { return };
+    let mut h = DefaultHasher::new();
+    (id, selected(e)).hash(&mut h);
+    e.follow_lods(h.finish(), version, selected_models);
 }
 
 /// The models of the selected buildings and props, piece by piece.

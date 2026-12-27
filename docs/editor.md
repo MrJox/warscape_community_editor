@@ -299,17 +299,20 @@ variable wins over the file and is never written back:
 | Tile: the projects in the kit's layout (tests) | `WCE_TILE_WORKSPACE` |
 
 **File > Settings...** (command `settings open [page] | close | apply`, `settings_window.rs`) edits every setting on pages (General,
-Game, Appearance, Shortcuts, one per tool with settings, Folders) on a copy of the settings: OK and Apply put it in place, write the
-file and pass on what changed (the frame cap at once; other mod packs or loose folders remount the packs; a new game folder is used
+Game, Appearance, Shortcuts, one per tool with settings, Integrations, Folders) on a copy of the settings: OK and Apply put it in
+place, write the file and pass on what changed (the frame cap at once; other mod packs or loose folders remount the packs; a new game folder is used
 from the next start; another game switches to it, below); Cancel drops it. A field an environment variable overrides says so. A tool
 adds its page with `Tool::has_settings` / `draw_settings` (on the copy, its own table) and hears of applied settings in
 `settings_applied`.
 
+**Integrations** has the other programs the editor works with: Blender with its add-on (below) and FFmpeg (found, downloaded or picked;
+the same as in the Cinematic tool's video export). A tool adds its own with `Tool::draw_integrations`. These act at once.
+
 ### The Blender add-on
 
 The Total War add-on for Blender ([blender-cs2-toolkit](https://github.com/MrJox/blender-cs2-toolkit): models, skeletons and clips
-exported as CS2) can be installed from the editor (`blender_addon.rs`; the work in `wce_updater::blender`). **Settings > Folders**,
-*Blender*, has a row per Blender found with its add-on's version, and *Install add-on...* or *Update...*; *Pick...* adds one that was
+exported as CS2) can be installed from the editor (`blender_addon.rs`; the work in `wce_updater::blender`). **Settings >
+Integrations**, *Blender*, has a row per Blender found with its add-on's version, and *Install add-on...* or *Update...*; *Pick...* adds one that was
 not found (`[blender] program`). These act at once, not with the window's OK. A dialog asks first, then shows the outcome. An
 interactive start with a Blender 4.2 or newer and no add-on in any shows a **notice** in the window's corner, once
 (`[blender] notice_seen`; not on the first run). Command: `blender_addon status | notice | ask | install`.

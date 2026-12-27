@@ -11,15 +11,16 @@
 //! `ship_dbs.model`). A ship's logic is `models_naval`, which rpfm doesn't read
 //! (`wce_formats::models_naval`); its oars `models_oars`; its weapons `naval_weapons` -> `models_entity_weapons`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use rpfm_lib::files::db::DB;
 use rpfm_lib::files::{Decodeable, DecodeableExtraData};
 use rpfm_lib::schema::Schema;
 use wce_formats::anim_tables::{AnimationTable, parse_tables};
 use wce_formats::models_naval::{self, ShipLogic};
+use wce_formats::variant_mesh::{Alternative, VariantMesh, VariantMeshFile};
 use wce_vfs::files::Files as _;
 use wce_vfs::{Vfs, normalize};
 
@@ -210,6 +211,48 @@ pub struct UnitCatalog {
 
     /// The generals' battle variants (`agent_uniforms.battle_filename`), each once, sorted.
     pub uniforms: Vec<String>,
+
+    /// By model, the animation table of a mount that wears it ([`Self::mount_table`]).
+    mounted: OnceLock<HashMap<String, String>>,
+}
+
+impl UnitCatalog {
+    /// The animation table of the mounts that wear a model: some name no skeleton in their file (a mod's wargs), only the table does. The
+    /// mounts' definitions are read the first time.
+    pub fn mount_table(&self, read: &dyn Fn(&str) -> Option<Vec<u8>>, model: &str) -> Option<&String> {
+        let mounted = self.mounted.get_or_init(|| {
+            let mut mounts: Vec<_> = self.mounts.iter().filter(|(_, m)| self.tables.contains_key(&m.animation)).collect();
+            mounts.sort_by_key(|(key, _)| *key);
+            let mut out = HashMap::new();
+            for (_, m) in mounts {
+                let (mut seen, mut pending) = (HashSet::new(), vec![normalize(&variant_path(&m.variant))]);
+                while let Some(path) = pending.pop() {
+                    if seen.insert(path.clone())
+                        && let Some(file) = read(&path).and_then(|b| VariantMeshFile::parse(b).ok())
+                    {
+                        worn_models(&file.root, &mut |model| _ = out.entry(model).or_insert_with(|| m.animation.clone()), &mut pending);
+                    }
+                }
+            }
+
+            out
+        });
+        mounted.get(&normalize(model))
+    }
+}
+
+/// The models a definition names, and the files it references.
+fn worn_models(mesh: &VariantMesh, model: &mut impl FnMut(String), files: &mut Vec<String>) {
+    if let Some(m) = mesh.model.as_deref().filter(|m| !m.trim().is_empty()) {
+        model(normalize(m));
+    }
+
+    for a in mesh.slots.iter().flat_map(|s| &s.alternatives) {
+        match a {
+            Alternative::Mesh(m) => worn_models(m, model, files),
+            Alternative::Reference { definition, .. } => files.push(normalize(definition)),
+        }
+    }
 }
 
 /// The rows of a table, every file of it, the columns as text, in `columns`' order. A key that comes twice keeps the first: the packs are read

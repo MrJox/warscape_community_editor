@@ -11,10 +11,11 @@ use wce_editor::theme;
 use wce_formats::variant_mesh::{Alternative, Node, NodePath, VariantMesh, VariantMeshFile};
 use wce_render::skinned_geometry::ray_triangle;
 use wce_render::unit_assembly::{SlotPin, assemble_with};
+use wce_scene::render_scene::DocumentId;
 use wce_vfs::normalize;
 
 use super::thumbs::Thing;
-use super::{UnitTool, document, file_name};
+use super::{UnitTool, document, file_name, hash_of};
 
 const TIP: &str = "The levels of detail of the model: what it has, and new ones made from it.";
 
@@ -158,6 +159,9 @@ pub(super) struct PartMenu {
 
     /// The model of the LODs window the soldiers were last dressed for.
     shown: Option<String>,
+
+    /// The definition the LODs window last looked at.
+    doc: DocumentId,
 }
 
 impl UnitTool {
@@ -252,6 +256,22 @@ impl UnitTool {
         }
 
         gui::end_popup();
+    }
+
+    /// The open LODs window goes on to the part selected, what is worn of it first; to all of a definition opened with nothing selected.
+    pub(super) fn follow_with_lods(&mut self, e: &mut Editor) {
+        let Some(version) = document(e).map(|d| d.version()) else { return };
+        let opened = self.part_menu.doc != self.doc;
+        let node = self.selected.clone().or_else(|| opened.then(Vec::new));
+        self.part_menu.doc = self.doc;
+        e.follow_lods(hash_of(&(self.doc, &self.selected)), version, |e| {
+            let mut models = node.map(|n| Self::models_of_node(e, &n)).unwrap_or_default();
+            let men = self.posed.iter().flat_map(|p| p.instance.parts.iter().map(|q| &q.model));
+            let ship = self.ship.model.iter().filter(|_| self.ship.on).flat_map(|m| m.parts.iter().map(|p| &p.model));
+            let worn: HashSet<String> = men.chain(ship).map(|m| normalize(m)).collect();
+            models.sort_by_key(|m| !worn.contains(m));
+            models
+        });
     }
 
     /// The soldiers wear the model the LODs window is on, once each time it is on another: there would be nothing to look at.

@@ -134,6 +134,9 @@ struct UnitSettings {
     /// A change of an animation's events is for all that use the same files, not for the previewed unit only.
     events_for_all: bool,
 
+    /// The timeline's sounds aren't played.
+    silent: bool,
+
     /// The stage has no ground, or no sea under a ship.
     no_ground: bool,
 
@@ -2226,6 +2229,7 @@ impl Tool for UnitTool {
         self.update_card(e);
         self.come_close(e);
 
+        self.follow_with_lods(e);
         self.wear_lods_model(e);
         self.update_lod(e);
 

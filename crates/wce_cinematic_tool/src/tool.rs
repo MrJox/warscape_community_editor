@@ -1179,6 +1179,10 @@ impl Tool for CinematicTool {
         "cinematic"
     }
 
+    fn draw_integrations(&mut self, e: &mut Editor) {
+        self.video.ffmpeg.settings(e);
+    }
+
     /// The viewport's lens goes back to the game camera's: a keyed focal length is this tool's own.
     fn deactivated(&mut self, e: &mut Editor) {
         let fov = e.game().map.campaign_fov_mrad as f32 / 1000.0;

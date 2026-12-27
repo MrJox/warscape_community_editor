@@ -18,6 +18,7 @@ pub(crate) enum Page {
     Game,
     Appearance,
     Shortcuts,
+    Integrations,
     Folders,
 
     /// A tool's page, by its index.
@@ -197,13 +198,14 @@ impl Editor {
         self.mod_checks_reset();
     }
 
-    /// Shows a page of the open window: general, game, appearance, folders or a tool's id. False when there is no such page.
+    /// Shows a page of the open window: general, game, appearance, shortcuts, integrations, folders or a tool's id. False when there is no such page.
     pub fn show_settings_page(&mut self, name: &str) -> bool {
         let page = match name {
             "general" => Page::General,
             "game" => Page::Game,
             "appearance" => Page::Appearance,
             "shortcuts" => Page::Shortcuts,
+            "integrations" => Page::Integrations,
             "folders" => Page::Folders,
             id => match self.tool_ids().iter().position(|t| t == id) {
                 Some(i) if self.tool_supported(i) && self.with_tool_at(i, |t, _| t.has_settings()).unwrap_or(false) => Page::Tool(i),
@@ -396,6 +398,7 @@ impl Editor {
             }
         }
 
+        pages.push((Page::Integrations, format!("{}  Integrations", icons::LINK_2)));
         pages.push((Page::Folders, format!("{}  Folders", icons::FOLDER)));
         for (page, title) in pages {
             if gui::selectable(&title, self.settings_window.page == page, 0) {
@@ -415,6 +418,7 @@ impl Editor {
             Page::Game => self.draw_game_page(),
             Page::Appearance => self.draw_appearance_page(),
             Page::Shortcuts => self.draw_shortcuts_page(),
+            Page::Integrations => self.draw_integrations_page(),
             Page::Folders => self.draw_folders_page(),
             Page::Tool(i) => {
                 self.with_tool_at(i, |t, e| {
@@ -945,6 +949,13 @@ impl Editor {
         env_note("WCE_SETTINGS_DIR");
         env_note("WCE_CACHE_DIR");
         help("The caches (map context terrain, tile index) are rebuilt when deleted.");
+    }
+
+    /// Other programs the editor works with. What is done here is done at once, not with the window's OK.
+    fn draw_integrations_page(&mut self) {
         self.draw_blender_settings();
+        for i in 0..self.tool_count() {
+            self.with_tool_at(i, |t, e| t.draw_integrations(e));
+        }
     }
 }

@@ -660,9 +660,10 @@ impl UnitTool {
                 dl.pop_clip_rect();
             }
 
-            // A reference's file.
-            if row.kind == Kind::Reference && !row.file.trim().is_empty() {
-                let ox = p0.x + avail - 3.0 * ICON_WIDTH;
+            // A reference's file, in the column of the slots' eyes.
+            let opens = row.kind == Kind::Reference && !row.file.trim().is_empty();
+            if opens {
+                let ox = p0.x + avail - ICON_WIDTH;
                 gui::set_cursor_screen_pos(v2(ox, p0.y));
                 let open = gui::invisible_button("##openfile", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT);
                 let lit = if gui::is_item_hovered() { theme::u32(theme::palette().highlight) } else { faded(theme::text(), 0.35) };
@@ -698,8 +699,9 @@ impl UnitTool {
                 None => {}
             }
 
-            // What the preview shows: a slot's eye (the seed's, or nothing), an alternative's target (shown whatever the seed says).
-            let sx = p0.x + avail - ICON_WIDTH;
+            // What the preview shows: a slot's eye (the seed's, or nothing), an alternative's target (shown whatever the seed says),
+            // left of the file that a reference opens.
+            let sx = p0.x + avail - if opens { 3.0 } else { 1.0 } * ICON_WIDTH;
             gui::set_cursor_screen_pos(v2(sx, p0.y));
             let pressed = gui::invisible_button("##shown", v2(ICON_WIDTH, row_h), gui::BUTTON_LEFT);
             let c = v2(sx + ICON_WIDTH * 0.5, cy);

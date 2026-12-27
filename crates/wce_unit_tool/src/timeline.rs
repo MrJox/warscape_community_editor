@@ -664,6 +664,7 @@ impl UnitTool {
         }
 
         self.show_clip(e);
+        self.timeline.speaker.on = !self.settings.silent;
         if e.scripted_input() || !self.timeline.speaker.on {
             return;
         }
@@ -1038,15 +1039,18 @@ impl UnitTool {
         gui::same_line();
         let speaker = &self.timeline.speaker;
         let tip = match (speaker.on, speaker.busy()) {
-            (false, _) => "Hear the sounds; the first time the game's are read, which takes a while".to_owned(),
+            (false, _) => "Hear the sounds".to_owned(),
             (_, true) => "The sounds are being read...".to_owned(),
             _ if !speaker.missing.is_empty() => format!("Heard, but for what the game plays nothing for: {}", speaker.missing.join(", ")),
             _ => "The sounds are heard, as on the usual ground and in the usual armour".to_owned(),
         };
         let icon = if speaker.on { icons::VOLUME_2 } else { icons::VOLUME_X };
         if styled::toggle_button("tl_sound", icon, speaker.on, side, &tip) {
-            self.timeline.speaker.on = !speaker.on;
-            if !self.timeline.speaker.on {
+            let silent = speaker.on;
+            self.timeline.speaker.on = !silent;
+            self.settings.silent = silent;
+            e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.silent = silent);
+            if silent {
                 self.hush(e);
             }
         }

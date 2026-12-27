@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use wce_cinematic::scene::{Clip, Project, sanitize_key};
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, v2};
-use wce_editor::{icons, theme};
+use wce_editor::{icons, settings_window, theme};
 use wce_updater::Progress;
 
 use crate::export::Output;
@@ -144,7 +144,7 @@ impl Ffmpeg {
         match result {
             Ok(p) => {
                 self.set(e, Some(p.clone()));
-                e.status(&format!("Cinematic: ffmpeg downloaded to {}", p.display()), false);
+                e.status(&format!("FFmpeg downloaded to {}", p.display()), false);
             }
             Err(err) => self.error = Some(err),
         }
@@ -162,11 +162,18 @@ impl Ffmpeg {
         self.download = Some((progress, rx));
     }
 
-    /// ffmpeg's rows: where it is and its codecs, or the download and the picker.
-    fn ui(&mut self, e: &mut Editor) {
+    /// The section of Settings > Integrations.
+    pub fn settings(&mut self, e: &mut Editor) {
+        self.path(e);
+        gui::separator_text("FFmpeg");
+        self.ui(e, settings_window::label);
+    }
+
+    /// ffmpeg's rows: where it is and its codecs, or the download and the picker. `row` draws a row's label as the window's others are.
+    fn ui(&mut self, e: &mut Editor, row: fn(&str)) {
         self.poll(e);
         let found = self.found.clone().flatten();
-        gui::row("ffmpeg");
+        row("FFmpeg");
         if let Some((progress, _)) = &self.download {
             let mb = |b: u64| b as f64 / 1_048_576.0;
             let (done, total) = (progress.done.load(Ordering::Relaxed), progress.total.load(Ordering::Relaxed));
@@ -242,7 +249,7 @@ impl Ffmpeg {
             }
         }
         if let Some(err) = &self.error {
-            gui::row("");
+            row("");
             gui::text_colored(theme::error(), &format!("{}  {err}", icons::TRIANGLE_ALERT));
         }
     }
@@ -302,7 +309,7 @@ impl VideoExport {
             let mut out = o.out().clone();
             match out.format {
                 Format::Mp4 => {
-                    self.ffmpeg.ui(e);
+                    self.ffmpeg.ui(e, gui::row);
                     gui::row("Codec");
                     gui::set_next_item_width(-1.0);
                     if gui::begin_combo("##vcodec", out.codec.label()) {
