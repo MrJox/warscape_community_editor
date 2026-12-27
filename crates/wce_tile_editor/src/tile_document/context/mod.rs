@@ -1521,6 +1521,14 @@ impl Frame {
             _ => (&t.coarse, &t.material_low, t.coarse_rim),
         };
 
+        // The ground ring draws nothing that is seen in a cut. Like water, the cuts are drawn as they are: moved into the frame here and
+        // lifted.
+        let lifted = |p: Float3| {
+            let p = frame.transform_point(p);
+            Float3::new(p.x, p.y + self.lift(f64::from(p.x), f64::from(p.z)), p.z)
+        };
+        let cuts = t.cuts.iter().filter(|_| lod != Lod::Ground).map(|cut| cut.map(lifted)).collect();
+
         let terrain = Terrain {
             nx: grid.nx,
             nz: grid.nz,
@@ -1534,6 +1542,7 @@ impl Frame {
             lf: self.lf.clone(),
             legacy: false,
             custom: t.custom.clone(),
+            cuts: Arc::new(cuts),
             ..Default::default()
         };
 

@@ -75,9 +75,11 @@ the other chips': View, Water depth, Water, Vegetation, Checks) also has the *Bl
 the plain tiled texture is used (no blend map, no database entry, no textures), and which game shaders did not load; the chip is lit
 while the blend is off too. *Disable leaf culling*, under Vegetation, is there only when a loaded mod's leaf shaders leave out the
 leaves near the camera (The Dawnless Days' do, docs/re/vegetation.md): on, the editor draws them (`RenderSettings::near_leaves`; off by
-default, kept in the settings, `tile_near_leaves [on|off]`). (The Tile panel's *Ground* section that held these is gone.) Changing climate or season rebuilds the
-texture arrays. Commands: `tile_terrain blended|flat [climate] [season]`, `tile_ground_view colour|groups|ground|protection|water`,
-`tile_auto_nogo [on|off]`; test `assert_ground blended|flat [textures n] [climate]`.
+default, kept in the settings, `tile_near_leaves [on|off]`). (The Tile panel's *Ground* section that held these is gone.) The *sea at 0 m* is over every tile, as in
+TEd, but over a Three Kingdoms tile only when it has the sea (`Tile::has_sea`, "Minimap" below): the others' low ground is dry, or has
+water of its own. Changing climate or season rebuilds the texture arrays. Commands: `tile_terrain blended|flat [climate] [season]`,
+`tile_ground_view colour|groups|ground|protection|water`, `tile_auto_nogo [on|off]`; test `assert_ground blended|flat [textures n]
+[climate]`.
 
 ## Minimap
 

@@ -198,15 +198,21 @@ pub fn bmd_parts(src: &Source, path: &str, base: &Matrix, depth: usize, out: &mu
         building_parts(src, key, &mul(base, &transform_matrix(t)), depth + 1, out);
     }
 
-    // Prefab instances (`prefabs/<key>.bmd`).
+    for (file, at) in prefab_instances(&tree, shown) {
+        bmd_parts(src, &file, &mul(base, &at), depth + 1, out);
+    }
+}
+
+/// The files of the prefab instances a tree places (`prefabs/<key>.bmd`), those that are `shown`, and where each stands.
+fn prefab_instances(tree: &BmdNode, shown: impl Fn(&BmdNode) -> bool) -> Vec<(String, Matrix)> {
     let mut instances = vec![];
     tree.descendants("PREFAB_INSTANCE", &mut instances);
-    for p in instances.into_iter().filter(|p| shown(p)) {
-        let (Some(key), Some(t)) = (p.attribute("key").and_then(BmdValue::as_str), p.child("transform")) else { continue };
-        let key = key.replace('\\', "/").to_lowercase();
+    let of = |p: &BmdNode| {
+        let key = p.attribute("key").and_then(BmdValue::as_str)?.replace('\\', "/").to_lowercase();
         let file = if key.ends_with(".bmd") { key } else { format!("prefabs/{key}.bmd") };
-        bmd_parts(src, &file, &mul(base, &transform_matrix(t)), depth + 1, out);
-    }
+        Some((file, transform_matrix(p.child("transform")?)))
+    };
+    instances.into_iter().filter(|p| shown(p)).filter_map(of).collect()
 }
 
 /// The models of building `key` at `base`: its pieces' intact models, or what its pieces' BMDs place.
@@ -240,9 +246,137 @@ pub fn building_parts(src: &Source, key: &str, base: &Matrix, depth: usize, out:
     }
 }
 
+/// A triangle the game leaves the ground out under: its corners.
+pub type GroundCut = [[f32; 3]; 3];
+
+/// A mesh with a material of its own, which is no model: the game's are flat.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Surface {
+    /// Its `.xml.material`, as the packs have paths.
+    pub material: String,
+    pub points: Vec<[f32; 3]>,
+
+    /// A triangle list.
+    pub indices: Vec<u32>,
+}
+
+/// What a version 35 BMD does to the ground it stands on, in its own frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Ground {
+    /// Where it cuts the ground open (`TERRAIN_STENCIL_TRIANGLE_LIST`). What stands under the level of the ground is seen there: a
+    /// city's canals, a rice field, a strip mine.
+    pub cuts: Vec<GroundCut>,
+
+    /// The surfaces it lays there or on low ground (`CUSTOM_MATERIAL_MESH_LIST`): the water of farms, marshes and salt pans, the dark in
+    /// a mine's pits.
+    pub surfaces: Vec<Surface>,
+}
+
+impl Ground {
+    /// What a tree has itself that shows in the variant.
+    pub fn own(tree: &BmdNode, variant: &[String]) -> Self {
+        let table = tag_table(tree);
+        let shown = |tag: &str| {
+            let mut found = vec![];
+            tree.descendants(tag, &mut found);
+            found.retain(|n| shows(n, &table, variant));
+            found
+        };
+        let point = |n: &BmdNode| ["x", "y", "z"].map(|axis| attr_f32(n, axis));
+        let cut = |n: &BmdNode| Some([point(n.child("position_0")?), point(n.child("position_1")?), point(n.child("position_2")?)]);
+        let surface = |n: &BmdNode| {
+            let material = n.attribute("material").and_then(BmdValue::as_str)?.replace('\\', "/").to_lowercase();
+            let points = n.child("vertices")?.children().iter().map(point).collect::<Vec<_>>();
+            let index = |i: &BmdNode| i.text().as_ref().and_then(BmdValue::as_u64).and_then(|i| u32::try_from(i).ok());
+            let indices = n.child("indices")?.children().iter().map(index).collect::<Option<Vec<_>>>()?;
+            indices.iter().all(|&i| (i as usize) < points.len()).then_some(Surface { material, points, indices })
+        };
+        Self {
+            cuts: shown("TERRAIN_STENCIL_TRIANGLE").into_iter().filter_map(cut).collect(),
+            surfaces: shown("CUSTOM_MATERIAL_MESH").into_iter().filter_map(surface).collect(),
+        }
+    }
+
+    /// What a file has and the prefabs it places have. `tree_of`: a file's tree ([`bmd_tree`]).
+    pub fn of(tree_of: &dyn Fn(&str) -> Option<BmdNode>, path: &str, variant: &[String]) -> Self {
+        let mut out = Self::default();
+        out.add(tree_of, path, variant, &IDENTITY, 0);
+        out
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.cuts.is_empty() && self.surfaces.is_empty()
+    }
+
+    fn add(&mut self, tree_of: &dyn Fn(&str) -> Option<BmdNode>, path: &str, variant: &[String], base: &Matrix, depth: usize) {
+        let Some(tree) = tree_of(path).filter(|_| depth <= 8) else { return };
+        let placed = |p: [f32; 3]| std::array::from_fn(|r| base[r][0] * p[0] + base[r][1] * p[1] + base[r][2] * p[2] + base[r][3]);
+        let own = Self::own(&tree, variant);
+        self.cuts.extend(own.cuts.into_iter().map(|cut| cut.map(placed)));
+        self.surfaces.extend(own.surfaces.into_iter().map(|s| Surface { points: s.points.into_iter().map(placed).collect(), ..s }));
+        let table = tag_table(&tree);
+        for (file, at) in prefab_instances(&tree, |n| shows(n, &table, variant)) {
+            self.add(tree_of, &file, variant, &mul(base, &at), depth + 1);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An element with number attributes.
+    fn node(tag: &str, attributes: &[(&str, f32)], children: Vec<BmdNode>) -> BmdNode {
+        let mut n = BmdNode::default();
+        *n.tag_mut() = tag.to_owned();
+        n.attributes_mut().extend(attributes.iter().map(|(k, v)| ((*k).to_owned(), BmdValue::F32(*v))));
+        *n.children_mut() = children;
+        n
+    }
+
+    #[test]
+    fn the_ground_is_cut_by_a_prefab_and_by_those_in_it() {
+        let point = |name: &str, p: [f32; 3]| node(name, &[("x", p[0]), ("y", p[1]), ("z", p[2])], vec![]);
+        let cut = |[a, b, c]: GroundCut| {
+            node("TERRAIN_STENCIL_TRIANGLE", &[], vec![point("position_0", a), point("position_1", b), point("position_2", c)])
+        };
+        let water = |points: &[[f32; 3]], indices: &[u16]| {
+            let index = |i: &u16| {
+                let mut n = node("index", &[], vec![]);
+                *n.text_mut() = Some(BmdValue::U16(*i));
+                n
+            };
+            let vertices = points.iter().map(|p| point("vertex", *p)).collect();
+            let lists = vec![node("vertices", &[], vertices), node("indices", &[], indices.iter().map(index).collect())];
+            let mut mesh = node("CUSTOM_MATERIAL_MESH", &[], lists);
+            mesh.attributes_mut().push(("material".to_owned(), BmdValue::Str("Materials\\Water.xml.material".to_owned())));
+            mesh
+        };
+        let list = |cuts: Vec<BmdNode>| node("TERRAIN_STENCIL_TRIANGLE_LIST", &[], vec![node("TERRAIN_STENCIL_TRIANGLES", &[], cuts)]);
+        // a quarter turn that takes x to z, then ten up and a hundred along x
+        let turned = [("m02", 1.0), ("m11", 1.0), ("m20", -1.0), ("m30", 100.0), ("m31", 10.0)];
+        let mut instance = node("PREFAB_INSTANCE", &[], vec![node("transform", &turned, vec![])]);
+        instance.attributes_mut().push(("key".to_owned(), BmdValue::Str("Canal\\Straight".to_owned())));
+        let own = [[0.0, 0.1, 0.0], [4.0, 0.1, 0.0], [0.0, 0.1, 4.0]];
+        let inner = [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 0.0, 6.0]];
+        let lower = inner.map(|[x, y, z]| [x, y - 1.0, z]);
+        let tree_of = |path: &str| match path {
+            "prefabs/district.bmd" => {
+                Some(node("BMD", &[], vec![list(vec![cut(own)]), node("PREFAB_INSTANCES", &[], vec![instance.clone()])]))
+            }
+            // the second mesh names a point it hasn't: left out
+            "prefabs/canal/straight.bmd" => {
+                Some(node("BMD", &[], vec![list(vec![cut(inner)]), water(&lower, &[0, 1, 2]), water(&lower, &[0, 1, 3])]))
+            }
+            _ => None,
+        };
+        let ground = Ground::of(&tree_of, "prefabs/district.bmd", &[]);
+        let turned = [[100.0, 10.0, 0.0], [100.0, 10.0, 2.0], [94.0, 10.0, 2.0]];
+        assert_eq!(ground.cuts, [own, turned]);
+        let points = turned.map(|[x, y, z]| [x, y - 1.0, z]).to_vec();
+        assert_eq!(ground.surfaces, [Surface { material: "materials/water.xml.material".to_owned(), points, indices: vec![0, 1, 2] }]);
+        assert!(Ground::of(&tree_of, "prefabs/none.bmd", &[]).is_empty());
+    }
 
     #[test]
     fn own_values_replace_the_variants_of_their_categories() {

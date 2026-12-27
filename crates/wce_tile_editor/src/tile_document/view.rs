@@ -870,7 +870,8 @@ impl Tile {
     /// since). Adding it to the ground under every sample lifted the water of osgiliath minor's second river over the ford it starts on.
     /// The sea plane: TEd draws the sea at 0 m over every tile, whatever its tile set, as context (it is not in the file); so does this, over
     /// the bordered tile, unless the map context is shown (it draws the sea over the whole area, at 0 m relative to the open tile's place).
-    /// The depth test cuts it where the ground is higher.
+    /// The depth test cuts it where the ground is higher. Three Kingdoms' fields, marshes and mines lie lower than the sea, dry or with water
+    /// of their own: there it is only over a tile that has it (`has_sea`).
     fn rebuild_water(&mut self, scene: &mut RenderScene, layer: LayerId) {
         for &e in &self.water_entities {
             scene.remove(e);
@@ -878,6 +879,7 @@ impl Tile {
 
         self.water_entities.clear();
         self.water_dirty = false;
+        self.water_sea = self.has_sea();
         self.water_note.clear();
         if !self.display.show_water && !self.display.show_sea {
             self.water_note = "water hidden".to_owned();
@@ -990,7 +992,8 @@ impl Tile {
         // over the lake, at the lake's own height: -6.9 m on lakes/10x10/aa), drawn as models.
         // It reaches the horizon as the game's does (its mesh's rings go out to 28.8 km around the camera, docs/re/water.md): cut at the
         // tile's border, the sea ended in a straight edge short of the horizon, the sky showing under it.
-        let sea = self.display.show_sea && !self.clip_to_tile;
+        let has_sea = self.water_sea || !crate::tk_ground::is_three_kingdoms(&self.project.dir);
+        let sea = self.display.show_sea && !self.clip_to_tile && has_sea;
         if sea {
             let r = (SEA_REACH_M / self.unit()) as f32;
             let (cx, cz) = (self.extent_x() as f32 * 0.5, self.extent_z() as f32 * 0.5);
@@ -1346,6 +1349,7 @@ impl Tile {
         let mut t = t;
         self.terrain_version += 1;
         t.version = self.terrain_version;
+        t.cuts = self.ground_cuts.shown.clone();
         if first {
             self.terrain_entity = scene.add(self.layer, world, Payload::Terrain(t), self.source(TERRAIN));
         } else {
@@ -1762,6 +1766,7 @@ impl Tile {
 
         // Cleared with the layer; rebuilt by the next update_view.
         self.water_entities.clear();
+        self.ground_cuts_layer_cleared();
         self.reset_columns();
         self.reset_tech();
         self.reset_collapses();
@@ -2212,8 +2217,12 @@ impl Tile {
             wce_prof!("tile.view.update_building_splines");
             self.update_building_splines(scene);
         }
+        {
+            wce_prof!("tile.view.update_ground_cuts");
+            self.update_ground_cuts(scene);
+        }
         let layer = self.layer;
-        if self.water_dirty && !self.stroke_open {
+        if (self.water_dirty || self.water_sea != self.has_sea()) && !self.stroke_open {
             self.rebuild_water(scene, layer);
         }
 

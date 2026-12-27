@@ -207,6 +207,9 @@ pub struct Template {
     /// A custom-mesh tile's mesh (the cliffs), drawn instead of its heights' patches.
     pub custom: Option<Arc<wce_scene::render_scene::CustomTerrainMesh>>,
 
+    /// Where a Three Kingdoms tile's ground is cut open (`Terrain::cuts`), in the tile's frame.
+    pub cuts: Arc<Vec<[Float3; 3]>>,
+
     /// A custom-mesh tile's floor on a campaign map (`custom_floor`): a grid over its cells and each point's state: covered by the mesh
     /// (in x, z: `FLOOR_COVERED`), else bare on the cliff's land side (1) or sea side (0); the map context raises the land side's
     /// (`Frame::place`).
@@ -866,21 +869,17 @@ pub fn load_template_with(
 
     // The material with its border (at most what the height map has), its normal map from the heights over it, its alpha map, its box.
     let border = project.border_m();
-    let material = scratch
-        .find(t.terrain_entity)
-        .and_then(|e| match &e.payload {
-            Payload::Terrain(tr) => tr.material.clone(),
-            _ => None,
-        })
-        .map(|m| {
-            let alpha = files
-                .as_deref()
-                .zip(project.entry.as_ref())
-                .and_then(|(f, e)| game_alpha(e, (project.info.cells_x.max(1), project.info.cells_y.max(1)), f));
-            let mut m = context_material(&m, (-border, -border, ex + border, ez + border), (ex, ez), &own, &height, alpha);
-            carried_normal(&mut m, &project.own_dir().join(TERRAIN_CARRIED_DIR).join("normal.dds"), (ex, ez));
-            Arc::new(m)
-        });
+    let ground = scratch.find(t.terrain_entity).and_then(|e| if let Payload::Terrain(ground) = &e.payload { Some(ground) } else { None });
+    let cuts = ground.map(|g| g.cuts.clone()).unwrap_or_default();
+    let material = ground.and_then(|g| g.material.clone()).map(|m| {
+        let alpha = files
+            .as_deref()
+            .zip(project.entry.as_ref())
+            .and_then(|(f, e)| game_alpha(e, (project.info.cells_x.max(1), project.info.cells_y.max(1)), f));
+        let mut m = context_material(&m, (-border, -border, ex + border, ez + border), (ex, ez), &own, &height, alpha);
+        carried_normal(&mut m, &project.own_dir().join(TERRAIN_CARRIED_DIR).join("normal.dds"), (ex, ez));
+        Arc::new(m)
+    });
 
     let mut entities: Vec<(Float4x4, Payload)> = scratch
         .entities()
@@ -895,7 +894,8 @@ pub fn load_template_with(
     // The mid ring's first.
     entities.sort_by_key(|(_, p)| !is_mid(p));
     let mid = entities.iter().take_while(|(_, p)| is_mid(p)).count();
-    let mut tpl = Template { extent: (ex, ez), own, material, entities, mid, load_s: t0.elapsed().as_secs_f64(), ..Default::default() };
+    let load_s = t0.elapsed().as_secs_f64();
+    let mut tpl = Template { extent: (ex, ez), own, material, cuts, entities, mid, load_s, ..Default::default() };
     tpl.finish();
     Ok(tpl)
 }

@@ -48,6 +48,7 @@ pub use jobs::running as jobs_running;
 /// Work off the editor's thread that `tile_wait_jobs` waits for.
 pub use jobs::{Job, Poll as JobPoll};
 mod grass;
+mod ground_cuts;
 pub mod kit;
 mod kit_walls;
 pub mod layers;
@@ -915,6 +916,9 @@ pub struct Tile {
     pub(crate) links_dirty: bool,
 
     pub(crate) water_dirty: bool,
+
+    /// Whether the tile had the sea (`has_sea`) when its water was last made: made again when that changes.
+    pub(crate) water_sea: bool,
     pub(crate) water_version: u64,
     pub(crate) water_note: String,
 
@@ -946,6 +950,9 @@ pub struct Tile {
     /// it has others.
     pub(crate) carried_heights: Option<CarriedHeights>,
     pub(crate) edited_ground: carried_ground::EditedGround,
+
+    /// Where its ground is cut open, and the water that stands there.
+    pub(crate) ground_cuts: ground_cuts::GroundCuts,
 
     /// The raw_data folders whose tables count after the tile's own kit's: the projects' kit layout, then the Assembly Kits
     /// (`TileDocument::set_building_tables`).
@@ -1324,6 +1331,7 @@ impl TileDocument {
             links_entity: 0,
             links_dirty: true,
             water_dirty: true,
+            water_sea: false,
             water_version: 0,
             water_note: String::new(),
             look: TerrainLook::default(),
@@ -1339,6 +1347,7 @@ impl TileDocument {
             opened_blend_maps: BTreeMap::new(),
             carried_heights: None,
             edited_ground: Default::default(),
+            ground_cuts: Default::default(),
             building_db: OnceCell::new(),
             building_tables: vec![],
             tile_sets: OnceCell::new(),

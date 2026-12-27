@@ -77,14 +77,16 @@ The BMDs hold much that the scene does not show (lights, sounds, no-go lines, th
 scene's edits into the carried files (`three_kingdoms::objects`). Each object of the scene names its node (`wce_bmd_ref`, one of
 another file `wce_district_ref`), and the project carries where each stood (`decompiled_objects/objects.txt`).
 
-- A building or prop: its transform and its model are written, its node removed when it is gone. The building links name buildings and
-  prefab instances by their numbers; they are counted again after a removal, a link to a removed one is -1.
+- A building or prop: its transform and its model are written, its node removed when it is gone, or when its layer is not exported
+  (*Don't Export*; not so for the layers of the tile's other object files, below). The building links name buildings and prefab
+  instances by their numbers; they are counted again after a removal, a link to a removed one is -1.
 - What the scene has on the landscape is written `BHM_TERRAIN` with height 0, the rest `BHM_ABSOLUTE` at its height.
 - An added one, or a copy, is written to `bmd_data.bin` without tags (it shows in every variant). The scene shows none of a record's
   other settings, so it has those of nearly all of the game's: a building is whole (`starting_damage_unary` 0; 1 is a ruin), a decal
   lies on the ground alone, once over its box. A copied prop or decal of that file has its original's. `is_prop_in_outfield`
   (buildings) and `allow_in_outfield` (props) are as the file's first object of the kind has them: nearly all files have them on all
-  their objects or on none.
+  their objects or on none. 96 of the packs' 862 battle tiles have only `bmd_nogo_data.bin`: there nothing added is written, and the
+  export says so.
 - A prefab instance is a group with the prefab's name, its objects in it (those of prefabs inside it too). It is written when it moved
   or turned whole, and removed when all its objects are gone. Edited in part it stays as it was and the export says so: only the
   prefab's file has its lights, sounds, trees and other variants. One on the ground stays on it, or gets a height of its own where it
@@ -92,6 +94,8 @@ another file `wce_district_ref`), and the project carries where each stood (`dec
 - A building slot's objects, which the game places from the settlement's buildings, are shown only (a group a slot).
 - What else the editor can add or change (trees, lights, effects, zones, AI hints and so on) is not written, and the export's note
   names it. For the trees the project carries where they stood (`decompiled_objects/trees.txt`).
+- So it is with a building's `properties` (`on_fire`, `starting_damage_unary`, `indestructible`, `ai_breachable` and the others): the
+  decompile shows TEd's defaults for every building, the export keeps what the file has.
 
 ## Rivers
 
@@ -122,6 +126,20 @@ export keeps the original river files and reports that the edits were omitted.
 
 A campaign tile's river model (under `terrain/tiles/campaign`) is drawn, not decompiled: its scale is not known.
 
+## Cuts in the ground and flat surfaces
+
+Two BMD lists describe the ground. Both are passed to the scene and preserved unchanged on export.
+
+- `TERRAIN_STENCIL_TRIANGLE_LIST`: triangles (`position_0` to `position_2`) under which the ground is not drawn, as over a city's
+  canals and in the rice fields. Four tiles have some of their own (the two strip mines, a Han city, a test tile); 29 prefabs have
+  some, and 19 tiles place one of these.
+- `CUSTOM_MATERIAL_MESH_LIST`: flat meshes (`vertices`, `indices`) with an `.xml.material` each. They are the water of farms, marshes,
+  salt pans and rice fields, and the dark in the pits of the strip mines. 36 tiles have some of their own (187 of the 265 are
+  `resource_han_salt_a`'s), and 15 prefabs one.
+
+Those of a prefab go with its group: when it is moved, hidden or deleted, so are they. A copy of the group, which is exported as single
+objects, has none.
+
 ## A tile's other object files
 
 `bmd_data.bin` names them in its `LAYER_INSTANCE_LIST` (`bmd_data.<layer>.bin` beside it), each with tags:
@@ -132,7 +150,8 @@ A campaign tile's river model (under `terrain/tiles/campaign`) is drawn, not dec
   its objects in place of the battle's variant (`wce_own_tags` on its buildings).
 
 The decompile shows the districts in one layer and each `override` file in one of its name. These layers are not exported, as their
-objects are written back into their own files; the viewport's Game view shows them all the same.
+objects are written back into their own files (the Scene tree says which, `entity_types::own_file` in `wce_tile_tool`); the viewport's
+Game view shows them all the same.
 
 ## Settlements
 
