@@ -109,6 +109,21 @@ pub fn select_dock_tab(name: &str) {
     })
 }
 
+/// Whether the focused window is another tab of the dock that the window named is in: bringing that one to the front would take the panel in
+/// use away.
+pub fn shares_dock_with_focus(name: &str) -> bool {
+    let n = cs(name);
+    call!({
+        let w = sys::igFindWindowByName(n.as_ptr());
+        let nav = (*sys::igGetCurrentContext()).NavWindow;
+        if w.is_null() || (*w).DockNode.is_null() || nav.is_null() || (*nav).RootWindow.is_null() {
+            return false;
+        }
+
+        (*nav).RootWindow != w && (*(*nav).RootWindow).DockNode == (*w).DockNode
+    })
+}
+
 /// Brings the next window to the front (a docked one: its tab is selected).
 pub fn set_next_window_focus() {
     call!(sys::igSetNextWindowFocus())

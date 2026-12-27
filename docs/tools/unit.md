@@ -3,32 +3,55 @@
 Edits a unit's looks: its **variant mesh definitions** (VMDs), worn by a unit of the DB in the viewport
 ([plans/unit_editor.md](../plans/unit_editor.md); the rendering is [plans/units.md](../plans/units.md)'s). The document is one
 `.variantmeshdefinition` (`VmdDocument`, the lossless `XmlDoc` as in the Weather tool: value edits change their span, structural edits
-are snapshots, one undo entry per drag or typing), opened from **Unit files** (every definition under `variantmeshes/`), from **Units**
-(a `unit_variants` row: its definition, worn by its unit and faction) or File > Open. Save writes `loose/<its path in the packs>`. A
+are snapshots, one undo entry per drag or typing), opened from the **Units** panel or File > Open, or made with File > New definition.
+Save writes `loose/<its path in the packs>`. A
 file that isn't XML (TDD has 11) opens as the game most likely reads it, with a warning, and Save writes that repaired text.
 
-- **Preview as** (Preview panel): the unit and faction wearing the file give the skeleton, animations, mount, size and colours;
-  remembered per file (`[games.<id>.tools.unit] preview`), else a unit that wears it (searched on a thread for a part's file), else the
-  game's default. The unit's own definition (or its mount's) is replaced by the document; a part's file (a helmet's, a shield's) is
-  worn where the unit's definitions reference it, at any depth (`Pins::focus`), and alone when they never do. The panel says which.
-- **Soldiers**: the seed (the editor's generator, not the game's), up to 16 side by side, the animation slot looped, play / pause and
-  the time, own colours. **The stage's weather** (`weather.rs`) is set as a tile's: chips at the top left of the viewport, beside the
-  compass (climate, season, precipitation, time of day, climate change; the cloud lists the files they let through, with the campaign
-  and snow attrition filters, or every `.environment` of the packs, and a click lights the stage with one; the pencil opens the file
-  that lights the stage in the Weather tool, the game's default light too, and a save there shows on the stage), on the packs'
-  variation database (campaign `default_map` until one is picked, always a land battle); a filter the file no longer passes gives way
-  to the first dry one without snow that does. Climate and season pick the ground's grass too
-  (`terrain/textures/battle/<climate>/grass/0_<season>_diffuse.dds`, else the climate's summer, else the default climate's). **Pins**
-  force what a slot shows (the seed's, nothing, or an alternative), a mesh's tint and its `.texture_array` decal; by default the slots
-  above the selected node show it (*Show the selection*), and *Isolate* draws only its parts. A pin changes only its node: each node
-  draws from a generator of its own.
+- **Units** (`panel.rs`; its lists are made by `library.rs` from the unit tables and from what every definition names, on a thread):
+  everything there is to open, in five scopes:
+  - *Units*: a unit once for each definition it wears, by its name on the screen. One whose definition no pack has is marked.
+  - *Parts*: what other definitions are put together from.
+  - *Characters*: personalities, uniforms, mounts, and the definitions in `variantmeshdefinitions/` that nothing names (scripts and the
+    game's code may).
+  - *Ships*: what the ships' rows name with their parts, and the files of the ships' folder.
+  - *All*: every definition file.
+
+  They are shown as pictures of the models, as the game's unit cards (units only; one without a card shows its model) or as a list; the
+  scope and the view are remembered. The filter takes a unit's name, key, factions and file; a scope with no match offers those of All.
+  The disk button keeps the project's own. A picture tells how many units wear the definition, since a change shows on all of them; the
+  tooltip has the model and the card side by side. A click opens it, worn by that unit; it can be dragged onto a slot; the right-click
+  menu opens it as another of its factions, starts a new definition from it, or generates LODs.
+- **New definition** (`new_definition.rs`; File > New definition..., the + in Units, *New from this...*): empty, or a copy of another
+  one, written into the project's loose folder and opened. A name that exists is refused. No unit wears it until its row says so (*Wear
+  the open file*, below) or another definition references it.
+- **Whom it is shown on** (`preview.rs`, the *Preview* chip): the unit and faction wearing the file give the skeleton, animations,
+  mount, size and colours; remembered per file (`[games.<id>.tools.unit] preview`), else a unit that wears it (searched on a thread for
+  a part's file), else the game's default. The unit's own definition (or its mount's) is replaced by the document; a part's file (a
+  helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`), and alone when they never do,
+  which is said under the chips.
+- **Men** (the same chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are seen and
+  keeps its direction. The button beside it puts other men there (the next seeds, of the editor's generator, not the game's).
+- **Close up** (`come_close`; `Viewport::set_close_up`): the game's battle camera cuts what is nearer than 1 m. In this tool the near
+  plane comes as near as 5 cm while the eye is by the men or the ship, and goes back to the game's a few metres off, so that far depth
+  keeps its precision; the orbit camera goes to 15 cm of its target.
+- **The stage's weather** (`weather.rs`) is set as a tile's: chips at the top left of the viewport (climate, season, precipitation,
+  time of day, climate change; the cloud lists the files they let through, with the campaign and snow attrition filters, or every
+  `.environment` of the packs, and a click lights the stage with one; the pencil opens the file that lights the stage in the Weather
+  tool, the game's default light too, and a save there shows on the stage), on the packs' variation database (campaign `default_map`
+  until one is picked, always a land battle); a filter the file no longer passes gives way to the first dry one without snow that does.
+  Climate and season pick the ground's grass too (`terrain/textures/battle/<climate>/grass/0_<season>_diffuse.dds`, else the climate's
+  summer, else the default climate's).
+- **Pins** force what a slot shows (the seed's, nothing, or an alternative), a mesh's tint and its `.texture_array` decal; by default
+  the slots above the selected node show it (*Always wear the selected part*), and *Only the selected part* draws only its parts. Both
+  are in the *Preview* chip, with a button to let go of the pins. A pin changes only its node: each node draws from a generator of its
+  own.
 - **Structure** (`structure.rs`, laid out as the Tile tool's Scene panel): one row per node, an arrow, its icon (the root, a slot, a
   mesh, a group of slots, a reference), its name (a model's or a file's without the folder) and its details dimmed (attach point,
   probability, tints, decal); at the right edge a warning for its problems (dimmed on a closed node with problems below) and what the
   preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks). A filter (slots,
   models, files), a toolbar (+ Slot, + Mesh, + Reference, Duplicate, Move up, Move down, Delete), a context menu per row (with Expand /
   Collapse all below; *Generate LODs...*: [lods.md](lods.md)), rename in place for a slot (F2, double-click; a new slot starts
-  in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Unit files
+  in it), the arrow keys, Delete, Ctrl+D, and drag and drop: a node among its siblings (one undo entry), a definition from Units
   onto a slot (a reference to it). A double-click on a reference opens it. The counts and the problems are at the bottom. The
   **Inspector** edits the selected node: a mesh's model, decals and imposter (with a filtered list of the packs' files), its colour
   mask, tints; a slot's name, attach point (the weapon bones and the points of the model above), probability; a reference's file;
@@ -38,9 +61,12 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   their triangles, made again each frame). A part from another file selects its reference.
 - **Pictures** (`thumbs.rs`, on the editor's thumbnail renderer, `wce_editor::thumbnails`, which the Create panel uses too): a slot's
   alternatives in the Inspector are pictures (a click shows one, a second lets the seed pick), as are a texture array's decals; each
-  file field shows a picture of what it names and a browse button (a grid of pictures or a list, filtered); Unit files and Units show
-  pictures with their grid toggle. Parts are rendered alone in the previewed unit's standing pose and colours, from the front; textures
-  are a small mip decoded on the CPU. Kept in the cache folder, named by what they show. A field's browser lists only what its node's
+  file field shows a picture of what it names and a browse button (a grid of pictures or a list, filtered). Parts are
+  rendered alone in the previewed unit's standing pose and colours, from the front; textures are a small mip decoded on the CPU. Those
+  of the Units panel (`figures.rs`, put together on a thread) do not depend on what is previewed: a unit stands as in the game, mounted
+  and in its own colours, any other definition is on a unit that wears it (else the game's default), a ship is at rest. Kept in the
+  cache folder, named by what they show, the project's own files among all that a definition is put together from included, so an edit
+  of a part makes the pictures of all that wear it again. A field's browser lists only what its node's
   slot takes (`slot_kinds.rs`: per slot name, the folders that hold at least 3 % of what the game's definitions put in slots of that
   name, and the slot's own alternatives' folders; models and definitions apart from decals): a `helmets` slot's model lists helmets.
   *Only what '<slot>' takes* lifts it; a slot name the game never uses, without alternatives, lists everything. `unit_takes <slot
@@ -49,7 +75,7 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
 - **A ship's definition** (`ship.rs`: one a `unit_variants_ships` row names, or whose root has `_dm1` slots) is drawn as the ship, not
   worn by a soldier: assembled as the game assembles a ship (its pieces intact, a part on every point of a list), with the oars and
   weapons of its naval unit's logic (the row's; with none naming the file, the unit whose ship's definition is named most like it;
-  chosen in the Preview panel), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails at rest by the
+  chosen in the *Preview* chip), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails at rest by the
   skinned path, its ropes as the file has them, lifted onto its keel and framed. A click picks the nearest part from the parts'
   triangles at rest (the renderer picks only rigid meshes); the selection outlines the rigid parts by their entities and the sails and
   skinned parts by a mask of their triangles. In ship mode the pictures show parts at rest, as the ship draws them (a sail on a
@@ -66,7 +92,7 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   at once.
 - **Imported animations** (`clips.rs`; [importing.md](../importing.md), "Animations and skeletons"): an animation's `.cs2` dropped on
   the soldier plays at once; **Use for...** gives it to one of the unit's actions, for this unit only (its own animation table,
-  fragments and `land_units` row), and **Put back the game's** in the Preview panel removes them, and the events made for the unit only
+  fragments and `land_units` row), and **Put back the game's** in the *Animation* chip removes them, and the events made for the unit only
   (it asks first). "Plays" shows the clip's file while an
   imported one plays.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
@@ -75,12 +101,13 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   each with the slots it is wrong for: tables, fragments, skeletons, clips and metadata missing or unreadable, hand poses the table
   hasn't, a clip made for a skeleton that isn't there, the files of props and splices. The preview passes over these, so a weapon held
   wrong is looked for here first. The example `unit_animation_problems` (`wce_render`) reports them for every unit's table.
-- **The unit's looks (DB)** (Preview panel): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
+- **Looks of <the unit>** (in the Inspector, with the root or nothing selected; closed until it is opened): the previewed unit's `unit_variants` row for its faction (the definition it wears, *Wear
   the open file*, *Its own copy...* of its definition under a new name, its height scale and variation), its own colours
   (`unit_variants_colours`), and Revert. Saved at once (not undoable) as the project's own table files,
   `loose/db/<table>_tables/!wce_unit_tool`; they sort before the game's, so they are read first.
-- **The viewport's chips** (`view.rs`; under the weather's, from the left). None of them changes a file of the game's; what isn't as
-  the game would show it is said under them:
+- **The viewport's chips** (`view.rs`; at the top right, left of snapping and the camera, as the Tile tool's). None of them changes a
+  file of the game's; what isn't as the game would show it is said under them:
+  - *Preview*: whom the definition is shown on, how many men, and what is shown of the selection (above).
   - *Animation*: play or hold, the time, and a searchable list of the unit's actions and of every clip in `animations/` made for the
     soldiers' skeleton (the clips' headers are read on a thread when the list is first opened).
   - *Skeleton*: the soldiers' skeletons over them as they are posed, with their names: his own, his mount's, and that of what he holds
@@ -110,5 +137,5 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
     armour that are the banks' defaults, louder than in the game. The game's banks are read when it is first turned on.
 - Script commands: `unit_preview`, `unit_seed`, `unit_select`, `unit_pin`, `unit_set`, `unit_edit`, `unit_play`, `unit_event`,
-  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_view`, `unit_grid`,
+  `unit_clip`, `unit_isolate`, `unit_reorder`, `unit_click_part`, `unit_lods`, `unit_weather`, `unit_view`, `unit_list`, `unit_new`,
   `unit_takes`, `unit_db`, `unit_export`, `unit_ready` (waits for the soldiers), `unit_summary`.

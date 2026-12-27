@@ -192,6 +192,7 @@ impl UnitTool {
             }
         }
 
+        self.relink(e, &ours);
         self.pics.files_changed();
         self.listings = None;
         self.problems_for = None;

@@ -1,4 +1,4 @@
-//! How the viewport shows the unit, set by the chips under the weather's (docs/tools/unit.md, "The viewport's chips"): what the soldiers
+//! How the viewport shows the unit, set by the chips at its top right (docs/tools/unit.md, "The viewport's chips"): what the soldiers
 //! play (an action of theirs, or any clip made for their skeleton), their skeletons drawn over them, one LOD for every part whatever the
 //! distance, and the sun moved for a look at the unit. None of it is written to a file of the game's: the skeleton and the LOD are the
 //! tool's settings (`[tools.unit] skeleton`, `lod`), the sun is the weather's again when the editor starts.
@@ -50,6 +50,9 @@ type ClipsOf = HashMap<String, Vec<String>>;
 
 #[derive(Default)]
 pub(super) struct View {
+    /// The chips' pill, as last drawn.
+    width: f32,
+
     /// The sun as moved here (azimuth, elevation, degrees); `None`: the weather's.
     sun: Option<(f32, f32)>,
 
@@ -110,17 +113,20 @@ fn thousands(n: u64) -> String {
 }
 
 impl UnitTool {
-    /// The chips under the weather's (`top`: where those end), and what they add over the picture.
-    pub(super) fn draw_view_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2, top: f32) {
+    /// The tool's chips at the top right, left of the viewport's snapping and camera, and what they add over the picture.
+    pub(super) fn draw_view_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
         if self.settings.skeleton && !self.ship.on {
             self.draw_skeletons(e, origin, size);
         }
 
-        // Beside the viewport's mode strip.
-        let left = origin.x + 8.0 + self.chip_width() + 6.0;
-        gui::set_cursor_screen_pos(gui::v2(left, top + 6.0));
+        // The viewport moves the whole row under the compass when it does not fit beside it.
+        e.viewport.tool_chips_width = self.view.width;
+        let left = origin.x + size.x - e.viewport.chips_width - 12.0 - self.view.width;
+        gui::set_cursor_screen_pos(gui::v2(left, origin.y + e.viewport.chips_top));
         gui::push_style_color(gui::COL_CHILD_BG, theme::v4(theme::pill_background()));
         if gui::begin_pill("##unitviewchips") {
+            self.preview_chip(e);
+            gui::same_line_touching();
             self.animation_chip(e);
             gui::same_line_touching();
             self.skeleton_chip(e);
@@ -131,24 +137,26 @@ impl UnitTool {
         }
 
         gui::end_child();
-        let (_, hi) = gui::item_rect();
+        let (lo, hi) = gui::item_rect();
+        self.view.width = hi.x - lo.x;
         gui::pop_style_color(1);
 
         // What isn't as the game would show it is said under them.
-        let mut said = vec![];
+        let mut said = self.preview_notes();
         if let Some(lod) = self.settings.lod {
             let many = self.triangles_at(lod).map_or(String::new(), |n| format!(", {} triangles a soldier", thousands(n)));
-            said.push(format!("LOD {lod}{many}"));
+            said.push((format!("LOD {lod}{many}"), theme::modified()));
         }
 
         if let Some((azimuth, elevation)) = self.view.sun {
-            said.push(format!("sun {azimuth:.0}\u{b0}, {elevation:.0}\u{b0} high"));
+            said.push((format!("sun {azimuth:.0}\u{b0}, {elevation:.0}\u{b0} high"), theme::modified()));
         }
 
         let dl = gui::window_draw_list();
-        for (k, line) in said.iter().enumerate() {
-            let at = gui::v2(left + 6.0, hi.y + 8.0 + k as f32 * (gui::text_line_height() + 6.0));
-            note(&dl, at, theme::u32(theme::modified()), line);
+        for (k, (line, colour)) in said.iter().enumerate() {
+            let right = origin.x + size.x - gui::calc_text_width(line) - 14.0;
+            let at = gui::v2(right.min(left + 6.0), hi.y + 8.0 + k as f32 * (gui::text_line_height() + 6.0));
+            note(&dl, at, theme::u32(*colour), line);
         }
     }
 
@@ -190,6 +198,7 @@ impl UnitTool {
         }
 
         self.use_for(e, "unitchipuse");
+        self.put_back(e);
         self.animation_list(e);
         end_chip_popup();
     }
@@ -253,12 +262,48 @@ impl UnitTool {
         }
     }
 
-    /// What the soldiers play, as the Preview panel and the chip name it.
+    /// What the soldiers play, as the chip names it.
     pub(super) fn shown_animation(&self) -> String {
         match self.slot.strip_prefix(clips::FILE) {
             Some(file) => file_name(file).to_owned(),
             None if self.slot.is_empty() => "STAND".to_owned(),
             None => self.slot.clone(),
+        }
+    }
+
+    /// The game's animations given back to a unit that has its own in the project.
+    fn put_back(&mut self, e: &mut Editor) {
+        const CONFIRM: &str = "put_back_animations";
+        if !self.has_own_clips() {
+            return;
+        }
+
+        let mut put_back = false;
+        if gui::button(&format!("{}  Put back the game's", icons::UNDO_2)) {
+            put_back = self.own_event_files(e).is_empty();
+            if !put_back {
+                gui::open_popup(CONFIRM);
+            }
+        }
+
+        if gui::is_item_hovered() {
+            gui::set_tooltip("The unit has animations of its own in the project. This gives it the game's again; imported clips stay.");
+        }
+
+        if gui::begin_popup(CONFIRM) {
+            let count = self.own_event_files(e).len();
+            gui::text(&format!("The events made for this unit only are deleted: {count} file{}.", if count == 1 { "" } else { "s" }));
+            if gui::button("Delete them and put back the game's") {
+                put_back = true;
+                gui::close_current_popup();
+            }
+
+            gui::end_popup();
+        }
+
+        if put_back {
+            let said = self.put_back_games(e);
+            e.status(said.as_ref().unwrap_or_else(|why| why), said.is_err());
         }
     }
 
@@ -351,7 +396,7 @@ impl UnitTool {
         let mut names: Vec<(gui::Vec2, u32, String)> = vec![];
         let mut furthest = f32::NEG_INFINITY;
         for (k, model) in self.models.iter().enumerate() {
-            let x = self.place_of(k, units);
+            let place = self.place_of(k, units);
             let mut theirs = vec![];
             for (j, (mount, posed)) in model.skeletons(self.time).into_iter().enumerate() {
                 // The man's, what he holds, the mount's.
@@ -366,7 +411,7 @@ impl UnitTool {
                     .points
                     .iter()
                     .map(|p| {
-                        let (px, py) = e.viewport.project(Float3::new(x + p.x / units, p.y / units, p.z / units))?;
+                        let (px, py) = e.viewport.project(place + Float3::new(p.x, p.y, p.z) * (1.0 / units))?;
                         Some(gui::v2(origin.x + px / density, origin.y + py / density))
                     })
                     .collect();

@@ -35,6 +35,9 @@ pub struct UnitEntry {
     pub variant: String,
     pub height_scale: f32,
     pub height_variation: f32,
+
+    /// `unit_card`: its picture, `ui/units/icons/<card>.png` (`placeholder`, or empty: none).
+    pub card: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -268,12 +271,19 @@ impl UnitCatalog {
     /// Returns what could not be read: a table, or a column the schema doesn't have.
     pub fn load(vfs: &Vfs, schema: &Schema) -> Result<Self, String> {
         let mut c = Self::default();
-        for r in rows_with(vfs, schema, "unit_variants", &["unit", "faction", "variant", "height_scale", "height_variation"], &["name"])? {
+        for r in rows_with(
+            vfs,
+            schema,
+            "unit_variants",
+            &["unit", "faction", "variant", "height_scale", "height_variation"],
+            &["name", "unit_card"],
+        )? {
             let number = |s: &String| s.trim().parse().unwrap_or(0.0);
             c.entries.push(UnitEntry {
                 height_scale: number(&r[3]),
                 height_variation: number(&r[4]),
                 name: r[5].clone(),
+                card: r[6].clone(),
                 unit: r[0].clone(),
                 faction: r[1].clone(),
                 variant: r[2].clone(),

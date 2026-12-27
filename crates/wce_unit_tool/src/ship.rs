@@ -17,15 +17,16 @@ use wce_render::cloth_sim::FLAG_CLIP_DISTANCE;
 use wce_render::model_cache::State;
 use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::{ShipModel, ShipPart, part_meshes};
-use wce_render::skinned_geometry::ray_triangle;
-use wce_render::unit_assembly::{AssembledPart, Pins, assemble_ship_with};
-use wce_render::unit_catalog::{colour_group, variant_path};
+use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
+use wce_render::unit_assembly::{AssembledPart, Pins, Reader, assemble_ship_with};
+use wce_render::unit_catalog::variant_path;
 use wce_scene::render_scene::{
     DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MODEL_SKINNED_SUFFIX, MeshInstance, Overlay, Payload,
     SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart, SourceRef,
 };
 use wce_vfs::normalize;
 
+use super::figures::{Shown, Span};
 use super::{UnitTool, document, hash_of};
 
 /// A ship part's entities have item `SHIP_ITEM + its index` (the ground and soldiers are 0, the outline's mask 1).
@@ -62,6 +63,9 @@ pub(super) struct ShipState {
 
     /// How far the ship is lifted to stand on its keel (scene units), found once its models are in.
     lift: Option<f32>,
+
+    /// What it spans where it stands, found with the lift.
+    pub(super) span: Option<(Float3, Float3)>,
     framed: bool,
     rest: Option<Arc<Vec<[f32; 12]>>>,
 
@@ -263,16 +267,21 @@ impl UnitTool {
         };
 
         let units = e.scene.game_units.max(1e-3);
-        if self.ship.lift.is_none() {
-            self.ship.lift = self.keel(e, units);
+        if self.ship.lift.is_none()
+            && let Some((lo, hi)) = self.ship_bounds(e, units)
+        {
+            // Its keel on the stage: its origin is its waterline.
+            let up = Float3::new(0.0, (-lo.y).max(0.0), 0.0);
+            self.ship.lift = Some(up.y);
+            self.ship.span = Some((lo + up, hi + up));
         }
 
         let place = self.ship_place(e);
         if self.ship.entities.is_empty()
             && let Some(model) = &self.ship.model
         {
-            let rest = self.ship.rest.get_or_insert_with(|| Arc::new(vec![SKINNED_NO_OFFSET; SAIL_BONES])).clone();
-            let colours = self.colours.map_or(model.faction_colours, colour_group);
+            let rest = self.ship.rest.get_or_insert_with(at_rest).clone();
+            let colours = model.faction_colours;
             for (k, p) in model.parts.iter().enumerate() {
                 let world = place * ShipModel::part_at(p, 0.0, false);
                 let source = SourceRef { doc: id, item: SHIP_ITEM + k as u64 };
@@ -345,7 +354,7 @@ impl UnitTool {
     /// The faction colours the ship is drawn with, once it is made.
     pub(super) fn ship_colours(&self) -> Option<[[f32; 3]; 4]> {
         let model = self.ship.model.as_ref()?;
-        Some(self.colours.map_or(model.faction_colours, colour_group))
+        Some(model.faction_colours)
     }
 
     /// Where the ship stands: lifted onto its keel, in scene units.
@@ -361,7 +370,7 @@ impl UnitTool {
         }
 
         let Some(g) = self.geometry_of(e, &p.model) else { return vec![] };
-        let rest = self.ship.rest.get_or_insert_with(|| Arc::new(vec![SKINNED_NO_OFFSET; SAIL_BONES])).clone();
+        let rest = self.ship.rest.get_or_insert_with(at_rest).clone();
         let world = self.ship_place(e) * ShipModel::part_at(&p, 0.0, false);
         g.triangles(&ShipModel::rest_part(&p), &world, &rest, &rest)
     }
@@ -463,11 +472,6 @@ impl UnitTool {
         (lo.x <= hi.x).then_some((lo, hi))
     }
 
-    /// How far to lift the ship so its keel is on the stage (its origin is its waterline).
-    fn keel(&self, e: &mut Editor, units: f32) -> Option<f32> {
-        self.ship_bounds(e, units).map(|(lo, _)| (-lo.y).max(0.0))
-    }
-
     fn ship_radius(&self, e: &mut Editor, units: f32) -> Option<f32> {
         self.ship_bounds(e, units).map(|(lo, hi)| {
             let d = hi - lo;
@@ -481,6 +485,7 @@ impl UnitTool {
         self.ship.unit = unit;
         self.ship.guessed = false;
         self.ship.lift = None;
+        self.ship.span = None;
         self.ship.framed = false;
     }
 
@@ -527,48 +532,12 @@ impl UnitTool {
         }
     }
 
-    /// What a picture of parts of a ship shows (the thumbnails, in ship mode): each part as the ship draws it, at rest, and their bounds
-    /// (scene units).
-    pub(super) fn ship_picture(
-        &mut self,
-        e: &Editor,
-        parts: &[AssembledPart],
-        colours: [[f32; 3]; 4],
-    ) -> (Vec<(Float4x4, Payload)>, Option<(Float3, Float3)>) {
+    /// What a picture of parts of a ship shows (the thumbnails, in ship mode).
+    pub(super) fn ship_picture(&mut self, e: &Editor, parts: &[AssembledPart], colours: [[f32; 3]; 4]) -> Shown {
         let Some(vfs) = e.vfs().cloned() else { return (vec![], None) };
-        let read = |p: &str| vfs.read(p).ok();
-        let rest = self.ship.rest.get_or_insert_with(|| Arc::new(vec![SKINNED_NO_OFFSET; SAIL_BONES])).clone();
-        let world = scaling(1.0 / e.scene.game_units.max(1e-3));
-        let mut out = vec![];
-        let mut lo = Float3::new(f32::MAX, f32::MAX, f32::MAX);
-        let mut hi = Float3::new(f32::MIN, f32::MIN, f32::MIN);
-        for a in parts {
-            let p = ShipPart {
-                model: a.model.clone(),
-                node: None,
-                local: Float4x4::IDENTITY,
-                masks: a.masks,
-                decal_diffuse: a.decal_diffuse.clone(),
-                decal_normal: a.decal_normal.clone(),
-                tint: a.tint,
-                what: part_meshes(&read, &a.model),
-                row: None,
-                row_offset: 0.0,
-                cloth: None,
-            };
-            if let Some(g) = self.geometry_of(e, &p.model) {
-                for t in g.triangles(&ShipModel::rest_part(&p), &world, &rest, &rest) {
-                    for q in t {
-                        lo = Float3::new(lo.x.min(q.x), lo.y.min(q.y), lo.z.min(q.z));
-                        hi = Float3::new(hi.x.max(q.x), hi.y.max(q.y), hi.z.max(q.z));
-                    }
-                }
-            }
-
-            out.extend(payloads(&p, &rest, colours).into_iter().map(|payload| (world, payload)));
-        }
-
-        (out, (lo.x <= hi.x).then_some((lo, hi)))
+        let rest = self.ship.rest.get_or_insert_with(at_rest).clone();
+        let units = e.scene.game_units.max(1e-3);
+        picture(&|p| vfs.read(p).ok(), &mut |m| self.geometry_of(e, m), units, parts, &rest, colours)
     }
 
     /// The model of a ship's part of a node, for the status line.
@@ -583,6 +552,44 @@ impl UnitTool {
 }
 
 /// What a ship part puts in the scene: its solid meshes, its ropes as the file has them, its sails at rest.
+/// The palette of a ship's skinned parts at rest.
+pub(super) fn at_rest() -> Arc<Vec<[f32; 12]>> {
+    Arc::new(vec![SKINNED_NO_OFFSET; SAIL_BONES])
+}
+
+/// Parts of a ship, each as the ship draws it, at rest, and their bounds (scene units).
+pub(super) fn picture(
+    read: &Reader,
+    geometry: &mut dyn FnMut(&str) -> Option<Arc<PartGeometry>>,
+    units: f32,
+    parts: &[AssembledPart],
+    rest: &Arc<Vec<[f32; 12]>>,
+    colours: [[f32; 3]; 4],
+) -> Shown {
+    let world = scaling(1.0 / units);
+    let mut out = vec![];
+    let mut span = Span::default();
+    for a in parts {
+        let p = ShipPart {
+            model: a.model.clone(),
+            node: None,
+            local: Float4x4::IDENTITY,
+            masks: a.masks,
+            decal_diffuse: a.decal_diffuse.clone(),
+            decal_normal: a.decal_normal.clone(),
+            tint: a.tint,
+            what: part_meshes(read, &a.model),
+            row: None,
+            row_offset: 0.0,
+            cloth: None,
+        };
+        span.add(geometry(&p.model).as_deref(), &ShipModel::rest_part(&p), &world, rest, rest);
+        out.extend(payloads(&p, rest, colours).into_iter().map(|payload| (world, payload)));
+    }
+
+    (out, span.bounds())
+}
+
 fn payloads(p: &ShipPart, rest: &Arc<Vec<[f32; 12]>>, colours: [[f32; 3]; 4]) -> Vec<Payload> {
     let mut out = vec![];
     if p.what.solid {

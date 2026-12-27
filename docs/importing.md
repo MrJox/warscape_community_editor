@@ -289,7 +289,7 @@ the same `land_units` row, which it names):
 - Its `land_units` row, in the project's `db/land_units_tables/!wce_unit_tool`, names that table.
 - The clip has the old one's sounds and events, fitted to it, unless it has its own ([below](#events-of-an-animation)).
 - One of the game's clips can be given too (**Use for...** on the timeline and in the viewport's *Animation* chip).
-- **Put back the game's** (Preview panel) removes the unit's table, fragments and row; the clip stays imported.
+- **Put back the game's** (the viewport's *Animation* chip) removes the unit's table, fragments and row; the clip stays imported.
 
 A mod pack of the unit takes all of it along, and so does the project as a mod pack: a unit's row, its table, the fragments and the
 clips bring each other.

@@ -248,9 +248,10 @@ the files. A layout that was never loaded (a switch before the first frame) is n
 
 When what the Inspector shows changes to something (the selection, or the active tool's part of it: `Tool::inspector_subject`, the Tile
 tool's mode, brush settings, flip panel, what it places; the Weather tool's environment file) and the Inspector is a tab behind another
-in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`): without taking the keyboard's focus, unless the
-focus is in another tab of that same dock (a dock keeps its focused window's tab in front), where the Inspector is focused. Only on a
-change: a tab picked over it stays in front while nothing it shows changes; a tool switch only takes the new tool's as the start.
+in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`), without taking the keyboard's focus. Not while the
+focus is in another tab of that same dock (`gui::shares_dock_with_focus`): a click in a Structure or Scene panel docked with the
+Inspector leaves that panel in front. Only on a change: a tab picked over it stays in front while nothing it shows changes; a tool switch
+only takes the new tool's as the start.
 
 A plain interactive start opens the tool the last interactive session was in (`last_tool` in the settings, kept on every switch,
 `Editor::restore_last_tool`). `--tool <id>` starts in that tool instead and leaves `last_tool` alone, and so does any scripted run

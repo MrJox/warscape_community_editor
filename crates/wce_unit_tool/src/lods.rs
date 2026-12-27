@@ -175,7 +175,8 @@ impl UnitTool {
             Thing::Model(p) => vec![normalize(p)],
             Thing::Texture(_) => vec![],
             Thing::Alternative(path) => Self::models_of_node(e, path),
-            Thing::Definition(p) => Self::models_of_definition(e, p),
+            Thing::Definition(p) | Thing::Shown(p) => Self::models_of_definition(e, p),
+            Thing::Unit { .. } => vec![],
         }
     }
 

@@ -17,6 +17,12 @@ found in `empire.retail.dll` (`ImposterSceneNode`, `render_imposters`).
 2026-12-27, branch `feature/events-any-clip`: the events of any animation, done: for one unit or for all that use the same files, made
 where the game has none, and *Use for...* on the game's clips too. Not tried in a battle yet.
 
+2026-12-27, branch `feature/unit-panel`: one **Units** panel in place of Units and Unit files (scopes, model pictures, unit cards, a
+list; `library.rs`, `figures.rs`, `panel.rs`), File > New definition, the viewport's chips moved to the top right, and the Preview panel
+folded into a chip there ("The unit's looks (DB)" went to the Inspector). Later, perhaps: an overview of the `.meta` files the project
+changed. Rome 2's and Thrones' unit cards are not checked: their packs aren't on this machine. The near plane
+comes close to the men, so that nothing is cut in a close-up.
+
 ## What it builds on
 
 - `wce_formats::variant_mesh` (`VariantMeshFile`: a tree over a lossless `XmlDoc`; attributes outside the tree and unknown children stay
@@ -59,7 +65,7 @@ where the game has none, and *Use for...* on the game's clips too. Not tried in 
 ### Panels
 
 - **Units:** search over `unit_variants` (unit, faction, variant), open a unit's VMD. Mods included (as the catalog reads them).
-- **Files** (built as Unit files): the VMDs in the VFS, by folder, with their owner (pack, mod, project). The model and texture fields
+- **Files** (built as Unit files; one panel with Units since 2026-12-27): the VMDs in the VFS, by folder, with their owner (pack, mod, project). The model and texture fields
   pick through `wce_editor::pickers` (`pick_button`, `search_combo`).
 - **Structure:** the tree. Meshes show their model's file name, slots their name, attach point and probability, references their target
   (expandable, read-only, with Open). Context menu and buttons: add slot, add mesh, add reference, duplicate, delete, move up / down. Drag to
@@ -99,7 +105,7 @@ where the game has none, and *Use for...* on the game's clips too. Not tried in 
 - **Storage:** the edited rows as rpfm DB files in the project, `<projects>/loose/db/<table>_tables/!wce_unit_tool`, encoded by rpfm. The
   loose folder is mounted first, so the catalog and the preview see them, and they ship as they are. The `!` sorts the file before the
   game's: the catalog keeps a key's first row, and so does the game by modders' practice (**ASSUMPTION**, not checked in the game yet).
-- **Editing:** the Preview panel's "The unit's looks (DB)" section: the previewed unit's row for its faction (the VMD it wears, Wear the
+- **Editing:** the "Looks of <the unit>" section (the Inspector's; the Preview panel's until 2026-12-27): the previewed unit's row for its faction (the VMD it wears, Wear the
   open file, Its own copy..., height scale and variation), its own colours, Revert. Built differently from the first draft: the edits are
   saved at once and are not in the undo history (Revert takes the project's rows of the unit away), and a faction without a row of its
   own edits the row it falls back to (no new rows per faction yet).

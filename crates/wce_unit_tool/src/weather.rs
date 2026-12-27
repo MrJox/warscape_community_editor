@@ -214,9 +214,9 @@ impl UnitTool {
 
     /// The chips over the viewport, at its top left beside the compass (under it when the image is too narrow for both), as the Tile tool's.
     /// Returns where they end below; `None` when the image is too narrow for them.
-    pub(super) fn draw_weather_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) -> Option<f32> {
+    pub(super) fn draw_weather_chips(&mut self, e: &mut Editor, origin: gui::Vec2, size: gui::Vec2) {
         if size.x < 200.0 {
-            return None;
+            return;
         }
 
         self.weather_db(e);
@@ -232,12 +232,6 @@ impl UnitTool {
         let (lo, hi) = gui::item_rect();
         self.weather.width = hi.x - lo.x;
         gui::pop_style_color(1);
-        Some(hi.y)
-    }
-
-    /// How wide one chip is: the viewport's mode strip, at the left under these, is as wide.
-    pub(super) fn chip_width(&self) -> f32 {
-        self.weather.width / (CHIPS.len() + 2) as f32
     }
 
     /// The files the cloud chip lists: those the filters let through, or every one.

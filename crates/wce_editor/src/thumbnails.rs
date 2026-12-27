@@ -227,6 +227,11 @@ impl Thumbnails {
         self.asked = 0;
     }
 
+    /// How many are queued, the one being made not among them.
+    pub fn waiting(&self) -> usize {
+        self.queue.len()
+    }
+
     pub fn busy(&self) -> bool {
         self.job.is_some() || !self.queue.is_empty()
     }

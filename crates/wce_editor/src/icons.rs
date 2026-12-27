@@ -134,3 +134,5 @@ pub const BRUSH: &str = "\u{e1d3}";
 pub const TREES: &str = "\u{e2f5}";
 pub const DOWNLOAD: &str = "\u{e0b2}";
 pub const LINK_2: &str = "\u{e103}";
+pub const ID_CARD: &str = "\u{e617}";
+pub const SHUFFLE: &str = "\u{e15e}";

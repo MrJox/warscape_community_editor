@@ -2,7 +2,7 @@
 //! node's icon, its name, then its details dimmed), at the right edge a column for its problems and one for what the preview shows of it.
 //! The tree is flattened to the rows that are open and drawn through a list clipper. Selection by click or the arrow keys, rename in place
 //! (a slot: F2 or a double-click), a context menu per row, Delete, Ctrl+D, and drag and drop: a node among its siblings, a definition from
-//! Unit files onto a slot (a reference to it). Open rows are remembered by their path.
+//! the Units panel onto a slot (a reference to it). Open rows are remembered by their path.
 
 use std::collections::{HashMap, HashSet};
 
@@ -22,7 +22,7 @@ const ICON_WIDTH: f32 = 22.0;
 /// The icon columns at the right edge: problems, and what the preview shows.
 const ICON_COLUMNS: f32 = 2.0;
 
-/// The drag and drop payloads: a node of the tree, a definition of Unit files.
+/// The drag and drop payloads: a node of the tree, a definition of the Units panel.
 pub(super) const NODE_PAYLOAD: &str = "VMD_NODE";
 pub(super) const FILE_PAYLOAD: &str = "VMD_FILE";
 
@@ -277,7 +277,7 @@ impl UnitTool {
 
         let Some(d) = document(e) else {
             gui::text_disabled("No definition open.");
-            gui::text_wrapped("Open one from Unit files, from Units (a unit's own) or with File > Open.");
+            gui::text_wrapped("Open one from Units, or make one with File > New definition.");
             gui::end();
             return actions;
         };
@@ -341,7 +341,7 @@ impl UnitTool {
             &mut first,
             &format!("{} Reference", icons::PLUS),
             on_slot,
-            "Another definition as an alternative of the selected slot (or drag one from Unit files onto the slot).",
+            "Another definition as an alternative of the selected slot (or drag one from Units onto the slot).",
         ) && let Some(t) = elem
         {
             actions.push(Action::Edit(Structural::AddReference(String::new()), t));

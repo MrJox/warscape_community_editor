@@ -2,6 +2,7 @@
 
 pub mod db;
 mod document;
+mod library;
 mod problems;
 pub mod slot_kinds;
 mod speaker;

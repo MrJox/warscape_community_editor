@@ -2395,7 +2395,8 @@ impl Editor {
 
     /// When what the Inspector shows changes (the selection, the active tool's part of it: a mode, what it places, a brush's settings) to
     /// something, its tab is selected in its dock, so that the change is seen; the keyboard stays where it was. Only on a change: a tab the
-    /// user picked over it stays picked while they work in it. A tool's switch only takes the new tool's as the start.
+    /// user picked over it stays picked while they work in it, and so does the panel the change was made in when it is a tab of the same
+    /// dock (the Unit tool's Structure beside the Inspector). A tool's switch only takes the new tool's as the start.
     fn raise_inspector(&mut self) {
         use std::hash::{Hash, Hasher};
         let tool = self.with_active_tool(|t, e| t.inspector_subject(e)).flatten();
@@ -2405,7 +2406,8 @@ impl Editor {
         let now = (self.active_tool, h.finish());
         let before = self.inspector_shown.replace(now);
         let shows = !self.selection.is_empty() || tool.is_some();
-        if self.panels.inspector && shows && before.is_some_and(|(t, k)| t == now.0 && k != now.1) {
+        let changed = before.is_some_and(|(t, k)| t == now.0 && k != now.1);
+        if self.panels.inspector && shows && changed && !gui::shares_dock_with_focus("Inspector") {
             gui::select_dock_tab("Inspector");
         }
     }

@@ -18,11 +18,13 @@ use wce_editor::{icons, theme};
 use wce_formats::variant_mesh::NodePath;
 use wce_foundation::math::{Float3, scaling};
 use wce_render::unit_assembly::{AssembledPart, Attach, Pins, SlotPin, assemble, assemble_ship, assemble_with, decals};
-use wce_render::unit_catalog::colour_group;
+use wce_render::unit_catalog::{UnitCatalog, variant_path};
 use wce_scene::render_scene::{Payload, SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart};
 use wce_vfs::normalize;
 
-use super::{UnitTool, document, file_name};
+use super::figures::{Figure, Figures};
+use super::{UnitTool, default_unit, document, file_name};
+use crate::library::{Entry, Library, Scope, Wearer};
 
 /// A cell's picture, pixels.
 pub(super) const CELL: f32 = 96.0;
@@ -33,11 +35,23 @@ const REQUESTS_A_FRAME: u32 = 2;
 /// Textures decoded in a frame at most.
 const TEXTURES_A_FRAME: u32 = 4;
 
+/// The Units panel's pictures waiting for the renderer at most.
+const WAITING: usize = 3;
+
 /// What a picture shows.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) enum Thing {
     Model(String),
     Definition(String),
+
+    /// A unit as it stands in the game, its mount too (the Units panel's).
+    Unit {
+        unit: String,
+        faction: String,
+    },
+
+    /// A definition on a unit that wears it, whatever is previewed (the Units panel's).
+    Shown(String),
 
     /// A texture, or the first of a `.texture_array` (the name without its extension, as decals name them).
     Texture(String),
@@ -91,18 +105,20 @@ pub(super) struct ThumbState {
     requests: u32,
     textures: u32,
 
-    /// The browse popups and the Unit files and Units panels show pictures (else lists).
+    /// The Units panel's pictures: put together on a thread, and their ids (they are not free to tell) until a file changes.
+    figures: Figures,
+    figure_ids: HashMap<Thing, String>,
+
+    /// The browse popups show pictures (else lists).
     pub browse_grid: bool,
 
     /// The browse popups list only what the node's slot takes.
     pub restrict: bool,
-    pub files_grid: bool,
-    pub units_grid: bool,
     filters: HashMap<String, String>,
 }
 
 impl ThumbState {
-    /// The browse popups start as grids of pictures; the panels as lists.
+    /// The browse popups start as grids of pictures.
     pub fn new() -> Self {
         Self { browse_grid: true, restrict: true, ..Self::default() }
     }
@@ -110,9 +126,16 @@ impl ThumbState {
     /// Files of the loose folders changed.
     pub fn files_changed(&mut self) {
         self.stamps.clear();
+        self.units_changed();
         self.alternatives.clear();
         self.no_texture.clear();
         self.images.clear();
+    }
+
+    /// The units, or who wears what, are others now. The thread goes too: it has the files and the tables as they were.
+    pub fn units_changed(&mut self) {
+        self.figure_ids.clear();
+        self.figures = Figures::default();
     }
 
     /// What tells a file of the project from what it was before; nothing for the game's.
@@ -153,7 +176,7 @@ fn hash_of(text: &str) -> u64 {
 }
 
 /// A name cut to fit a width, with an ellipsis.
-fn fit(name: &str, width: f32) -> String {
+pub(super) fn fit(name: &str, width: f32) -> String {
     let mut n = name.to_owned();
     while n.chars().count() > 3 && gui::calc_text_size(&n).x > width {
         n.pop();
@@ -167,7 +190,7 @@ fn fit(name: &str, width: f32) -> String {
 impl UnitTool {
     /// Pictures are being made.
     pub(super) fn pics_busy(&self) -> bool {
-        self.pics.thumbs.busy()
+        self.pics.thumbs.busy() || self.pics.figures.busy()
     }
 
     /// Per frame: the renderer's work, and the cache folder of the game.
@@ -177,6 +200,10 @@ impl UnitTool {
             self.pics.thumbs = Thumbnails::default();
             self.pics.thumbs.dir = dir;
             self.pics.images.clear();
+        }
+
+        while let Some((id, (parts, bounds))) = self.pics.figures.made() {
+            self.pics.thumbs.request_framed(&id, parts, bounds, false);
         }
 
         self.pics.requests = 0;
@@ -200,7 +227,7 @@ impl UnitTool {
             .into_iter()
             .find(|i| i.mount == self.dressed_mount && i.sources.iter().any(Option::is_some))?;
         let own = if self.dressed_mount { model.mount_colours } else { model.faction_colours };
-        let colours = self.colours.map_or(own, colour_group);
+        let colours = own;
         let key = format!("front|{}|{:?}", figure.rig.skeleton.skeleton, colours.map(|c| c.map(|v| (v * 255.0).round() as u8)));
         Some(Kit { key, palette: body.instance.palette, bones: body.instance.bones, colours })
     }
@@ -281,14 +308,19 @@ impl UnitTool {
 
     /// A thing's picture when it is ready; asked for when it isn't (`first`: before the others).
     pub(super) fn picture(&mut self, e: &mut Editor, thing: &Thing, first: bool) -> Option<ImageRef> {
-        if let Thing::Texture(name) = thing {
-            return self.texture_picture(e, name);
+        match thing {
+            Thing::Texture(name) => return self.texture_picture(e, name),
+            Thing::Unit { .. } | Thing::Shown(_) => return self.figure_picture(e, thing),
+            _ => {}
         }
 
         let kit = self.kit()?;
         let id = match thing {
             Thing::Model(p) => format!("unit|model|{}|{p}{}", kit.key, self.pics.stamp(e, p)),
-            Thing::Definition(p) => format!("unit|definition|{}|{p}{}", kit.key, self.pics.stamp(e, p)),
+            Thing::Definition(p) => {
+                let stamp = self.definition_stamp(e, p);
+                format!("unit|definition|{}|{p}{stamp}", kit.key)
+            }
             Thing::Alternative(path) => {
                 let version = document(e).map(|d| d.version())?;
                 match self.pics.alternatives.get(path) {
@@ -316,7 +348,7 @@ impl UnitTool {
                 }
             }
 
-            Thing::Texture(_) => return None,
+            Thing::Texture(_) | Thing::Unit { .. } | Thing::Shown(_) => return None,
         };
 
         if let Some(img) = self.pics.images.get(&id) {
@@ -354,6 +386,89 @@ impl UnitTool {
         }
 
         None
+    }
+
+    /// What tells a definition from what it was before: the project's own files among all it is put together from.
+    fn definition_stamp(&mut self, e: &Editor, path: &str) -> String {
+        match self.library.clone() {
+            Some(library) => library.project_files_of(path).into_iter().map(|p| format!("|{p}{}", self.pics.stamp(e, p))).collect(),
+            None => self.pics.stamp(e, path),
+        }
+    }
+
+    /// The Units panel's pictures: the same whatever is open. Those in view are asked for a few at a time, so that scrolling on doesn't wait
+    /// for what was passed.
+    fn figure_picture(&mut self, e: &mut Editor, thing: &Thing) -> Option<ImageRef> {
+        let (catalog, library) = (self.catalog.clone()?, self.library.clone()?);
+        let id = match self.pics.figure_ids.get(thing) {
+            Some(id) => id.clone(),
+            None => {
+                let id = self.figure_id(e, &catalog, &library, thing)?;
+                self.pics.figure_ids.insert(thing.clone(), id.clone());
+                id
+            }
+        };
+        if let Some(img) = self.pics.images.get(&id) {
+            return Some(*img);
+        }
+
+        if let Some(img) = self.pics.thumbs.get(e, &id) {
+            self.pics.images.insert(id, img);
+            return Some(img);
+        }
+
+        let room = self.pics.figures.has_room() && self.pics.thumbs.waiting() < WAITING;
+        if room && !self.pics.figures.asked(&id) && !self.pics.thumbs.known(&id) {
+            let figure = match thing {
+                Thing::Unit { unit, faction } => Figure::Unit { unit: unit.clone(), faction: faction.clone() },
+                Thing::Shown(path) => match library.definition(path) {
+                    Some(d) if d.scope == Scope::Ships => Figure::Ship { path: path.clone() },
+                    d => Figure::Definition { path: path.clone(), on: self.wearer_of(e, d) },
+                },
+                _ => return None,
+            };
+            let vfs = e.vfs().cloned()?;
+            self.pics.figures.ask(&vfs, &catalog, e.scene.game_units, &id, figure);
+        }
+
+        None
+    }
+
+    /// A unit that wears a definition, else the game's default.
+    fn wearer_of(&self, e: &Editor, d: Option<&Entry>) -> Wearer {
+        d.and_then(|d| d.wearer.clone()).unwrap_or_else(|| {
+            let (unit, faction) = default_unit(e.game().key);
+            Wearer { unit: unit.to_owned(), faction: faction.to_owned(), mount: false }
+        })
+    }
+
+    /// A picture's name: all that it shows.
+    fn figure_id(&mut self, e: &Editor, catalog: &UnitCatalog, library: &Library, thing: &Thing) -> Option<String> {
+        let mut path_stamp = |p: &str| self.definition_stamp(e, p);
+        match thing {
+            Thing::Unit { unit, faction } => {
+                let entry = catalog.entry(unit, faction)?;
+                let land = catalog.land_units.get(unit);
+                let mount = land.and_then(|l| catalog.mounts.get(&l.mount));
+                let mut shown = format!("{entry:?}|{:?}|{mount:?}", land.map(|l| &l.man_animation));
+                shown.push_str(&format!("|{:?}|{:?}", catalog.colours_of(entry, faction), catalog.colours.get(faction)));
+                shown.push_str(&path_stamp(&normalize(&variant_path(&entry.variant))));
+                if let Some(m) = mount {
+                    shown.push_str(&path_stamp(&normalize(&variant_path(&m.variant))));
+                }
+
+                Some(format!("unit|figure|{unit}|{faction}|{:016x}", hash_of(&shown)))
+            }
+
+            Thing::Shown(path) => {
+                let stamp = path_stamp(path);
+                let on = self.wearer_of(e, library.definition(path));
+                let colours = catalog.entry(&on.unit, &on.faction).and_then(|u| catalog.colours_of(u, &on.faction));
+                Some(format!("unit|shown|{path}|{:016x}", hash_of(&format!("{on:?}|{colours:?}|{stamp}"))))
+            }
+
+            _ => None,
+        }
     }
 
     /// A texture's picture: a mip of 128 pixels or less, decoded here.
@@ -413,7 +528,7 @@ impl UnitTool {
                 dl.rect_filled(pmin, pmax, theme::u32(theme::mix(theme::palette_background(), theme::text(), 0.07)), 4.0);
                 let icon = match thing {
                     Thing::Model(_) => icons::BOX,
-                    Thing::Definition(_) => icons::USER,
+                    Thing::Definition(_) | Thing::Unit { .. } | Thing::Shown(_) => icons::USER,
                     Thing::Texture(_) => icons::IMAGE,
                     Thing::Alternative(_) => icons::LAYERS,
                 };
