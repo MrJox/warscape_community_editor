@@ -4,6 +4,7 @@
 pub mod bca;
 pub mod campaign_characters;
 pub mod campaign_props;
+pub mod campaign_settlements;
 pub mod campaign_start;
 pub mod cell_edit;
 pub mod cells;

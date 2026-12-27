@@ -12,19 +12,20 @@ map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the 
 sees: made again beside Caras Gorgryth, to be looked at). Phase 3's code is done (steps 1 to 4): both `main_attila` and TDD go
 startpos, tables, files, startpos with the same tables and the same view (`startpos_check`); and an unedited start of each loads and
 works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
-end). Phase 5, settlements, is under way: step 1 (controls) done. **Next: its step 2, what the start's tables hold of the
-settlements.** TDD's had crashed the load: four armies without a home had a history whose place name had an empty key and no text after
-it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's
-generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's
-name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes.
-The generator was then checked against the game's code (the symbolised Linux build): the start date and its season, starting effect
-bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when edited (GDP, population,
-wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before
-that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`):
-`Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch.
-Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on
-both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted
-`map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+end). Phase 5, settlements, is under way: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, not in game
+yet. **Next: its step 3, the map's source** (TDD's CAIME or a `map.hex` of it would help). TDD's start had crashed the load: four
+armies without a home had a history whose place name had an empty key and no text after it, which the game always reads after an empty
+key. The first `main_attila` one had crashed on an array item without children. rpfm's generator now refuses to write either
+(`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which no mod follows (now from
+`character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes. The generator was then checked
+against the game's code (the symbolised Linux build): the start date and its season, starting effect bundles, building health, legion
+names, trade income and tributes, and eight columns that did nothing when edited (GDP, population, wealth, ...) are now written as the
+game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before that, and its pack made again after
+it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on
+rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/`
+(`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`),
+`~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
+notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -218,16 +219,18 @@ Steps, each ending with something that works:
 
 1. **Controls** (done): the panel in pages, the start read when the map opens, a gizmo and a right-click menu for the figures, nobody
    on impassable ground (`docs/tools/terrain.md`).
-2. **What the start's tables hold**, for the settlements there are: owner, buildings (from the chains the owner may build), capital,
-   population, public order, religion, resources, names, province. No map file changes.
+2. **What the start's tables hold** (done), for the settlements there are: owner, buildings (from the chains the owner may build),
+   capital, growth, public order, fertility, wealth, slaves, religion, resources (`docs/tools/terrain.md`). No map file changes.
+   Names and provinces are texts and db tables, not the start's: they go with step 6, whose export carries those. Population is left
+   out: it is the same everywhere and never shown.
 3. **The map's source**: `map_data.esf` extracted to the project as hex layers (region, ground, climate, attrition, roads, rivers) and
    a settlements file (slots, zones, port), and built back. Gate: with nothing changed, the same data on the four maps. Then the files
    that follow from it: `pathfinding.ppd`, `hlp_data.esf`, `borders.pbd` (the fit is ported), `trade_routes.ptd`, the lookup images.
 4. **Moving** a settlement within its region, and its slots; the port on a coast. In game: the first map built by the editor.
 5. **Region borders**: a brush that gives hexes to a region.
 6. **Creating** (a region, its rows in `regions`, `campaign_map_regions`, `campaign_map_settlements`, `region_to_province_junctions`,
-   the start's tables, the names) and **deleting** (all of these, and what still points at it: armies in it, victory conditions,
-   missions). Export then carries db tables and texts too.
+   the start's tables, the names), **renaming**, changing a region's **province**, and **deleting** (all of these, and what still
+   points at it: armies in it, victory conditions, missions). Export then carries db tables and texts too.
 
 Least certain: `hlp_data.esf` (its nodes' placing) and the exact edge costs of `pathfinding.ppd`. If the first can't be reproduced, the
 game's command makes it, as CA did. Scripts naming a deleted region can't be repaired, only listed.

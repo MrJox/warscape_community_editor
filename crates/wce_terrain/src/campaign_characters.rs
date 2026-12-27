@@ -133,28 +133,28 @@ pub struct NewCharacter {
 const NAME_COLUMNS: [&str; 4] = ["Name", "Surname", "clan_name", "other_name"];
 
 /// A db flag, as the kit (`1`) or the tables read out of a startpos (`true`) write it.
-fn truth(v: &str) -> bool {
+pub(crate) fn truth(v: &str) -> bool {
     v == "1" || v.eq_ignore_ascii_case("true")
 }
 
-fn text(t: &TableXml, row: usize, column: &str) -> String {
+pub(crate) fn text(t: &TableXml, row: usize, column: &str) -> String {
     t.get(row, column).unwrap_or_default()
 }
 
-fn number(t: &TableXml, row: usize, column: &str) -> u32 {
+pub(crate) fn number(t: &TableXml, row: usize, column: &str) -> u32 {
     text(t, row, column).parse().unwrap_or(0)
 }
 
 impl CampaignTables {
-    fn table_mut(&mut self, name: &str) -> &mut TableXml {
+    pub(crate) fn table_mut(&mut self, name: &str) -> &mut TableXml {
         self.tables.entry(name.to_owned()).or_insert_with(|| TableXml::new(name))
     }
 
-    fn rows<'a>(&'a self, name: &str) -> impl Iterator<Item = (&'a TableXml, usize)> + 'a {
+    pub(crate) fn rows<'a>(&'a self, name: &str) -> impl Iterator<Item = (&'a TableXml, usize)> + 'a {
         self.tables.get(name).into_iter().flat_map(|t| (0..t.len()).map(move |i| (t, i)))
     }
 
-    fn row_of(&self, table: &str, column: &str, id: &str) -> Option<usize> {
+    pub(crate) fn row_of(&self, table: &str, column: &str, id: &str) -> Option<usize> {
         self.rows(table).find(|(t, i)| t.get(*i, column).as_deref() == Some(id)).map(|(_, i)| i)
     }
 
@@ -247,7 +247,7 @@ impl CampaignTables {
     }
 
     /// A row id no row of a table has.
-    fn new_id(&self, table: &str, column: &str) -> String {
+    pub(crate) fn new_id(&self, table: &str, column: &str) -> String {
         let used: std::collections::HashSet<i64> = self.rows(table).filter_map(|(t, i)| t.get(i, column)?.parse().ok()).collect();
         let top = used.iter().copied().max().map_or(NEW_IDS, |m| (m + 1).max(NEW_IDS));
         let id = if top <= i64::from(i32::MAX) { top } else { (NEW_IDS..).find(|i| !used.contains(i)).unwrap_or(NEW_IDS) };
@@ -262,7 +262,7 @@ impl CampaignTables {
     }
 
     /// Drops the rows of `table` whose `column` is `id`.
-    fn drop_rows(&mut self, table: &str, column: &str, id: &str) {
+    pub(crate) fn drop_rows(&mut self, table: &str, column: &str, id: &str) {
         if let Some(t) = self.tables.get_mut(table) {
             t.retain(|t, i| t.get(i, column).as_deref() != Some(id));
         }

@@ -46,6 +46,13 @@ pub(super) struct StartRead {
     roads: Option<Arc<CampaignRoads>>,
 }
 
+/// The startpos made again of a document's tables, and those.
+pub(super) struct Remade {
+    id: DocumentId,
+    start: CampaignStart,
+    tables: CampaignTables,
+}
+
 /// The startpos of `tables`, as `start`'s.
 pub(crate) fn make_start(
     source: &CampaignSource,
@@ -145,6 +152,69 @@ impl TerrainTool {
         })
     }
 
+    /// The view follows the settlements' tables: a second after their last edit, the startpos is made of them again on a worker, and its
+    /// settlements and borders are read from it. The figures follow every edit by themselves.
+    pub(super) fn follow_settlements(&mut self, e: &mut Editor) {
+        const QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+        if let Some(w) = &self.remake {
+            let made = match w.poll() {
+                Poll::Running => return,
+                Poll::Done(made) => made,
+                Poll::Failed => Err("its making stopped".to_owned()),
+            };
+            self.remake = None;
+            match made {
+                Ok(r) => {
+                    let Some(d) = e.docs.find_as_mut::<MapDocument>(r.id) else { return };
+                    d.put_made(Arc::new(r.start), &r.tables);
+                    if r.id == self.shown {
+                        self.props.follow_start();
+                        let name = e.docs.find_as::<MapDocument>(r.id).map(|d| map_kind(&d.name).1.to_owned()).unwrap_or_default();
+                        let faction = self.lines.faction.clone();
+                        self.lines.start(e, r.id, &name, faction);
+                    }
+                }
+                Err(err) => e.status(&format!("Terrain: no startpos can be made of the start: {err}"), true),
+            }
+            return;
+        }
+
+        let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };
+        let now = (self.shown, d.start_revision());
+        if self.remake_seen != now {
+            self.remake_seen = now;
+            self.remake_from = d.view_is_behind().then(std::time::Instant::now);
+        }
+        if self.remake_from.is_none_or(|t| t.elapsed() < QUIET) || self.worker.is_some() {
+            return;
+        }
+        self.remake_from = None;
+        let (Some(tables), Some(files)) = (d.start_tables().cloned(), e.files()) else { return };
+        let (id, name) = (self.shown, map_kind(&d.name).1.to_owned());
+        let (game, dir, cache) = (e.game(), e.settings_ref().game_dir(), layouts_dir(e));
+        self.remake = Some(Worker::spawn("campaign start again", move || {
+            let source = CampaignSource::open(files, game, dir)?;
+            let start = make_start(&source, &source.start(&name)?, &tables, &cache)?;
+            Ok(Remade { id, start, tables })
+        }));
+    }
+
+    /// Waits until the view follows the settlements' last edits (scripts).
+    pub(super) fn settle_settlements(&mut self, e: &mut Editor, max: std::time::Duration) -> Result<String, String> {
+        let t0 = std::time::Instant::now();
+        loop {
+            self.follow_settlements(e);
+            let behind = e.docs.find_as::<MapDocument>(self.shown).is_some_and(MapDocument::view_is_behind);
+            if self.remake.is_none() && !(behind && self.remake_from.is_some()) {
+                return if behind { Err("the view does not follow the settlements".to_owned()) } else { Ok(String::new()) };
+            }
+            if t0.elapsed() > max {
+                return Err("the startpos is still being made".to_owned());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// The start read for a document: into it, and the view's readers again.
     pub(super) fn take_start(&mut self, e: &mut Editor, id: DocumentId, read: Result<Option<Box<StartRead>>, String>) {
         // The game's start changes nothing of what is shown.
@@ -172,6 +242,7 @@ impl TerrainTool {
         self.props.forget_start();
         self.figures.forget_start();
         self.armies.stop();
+        self.settlements.selected = None;
         if let Some(name) = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned()) {
             let faction = self.lines.faction.clone();
             self.lines.start(e, id, &name, faction);

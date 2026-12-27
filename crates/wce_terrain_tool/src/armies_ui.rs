@@ -12,21 +12,24 @@ use wce_terrain_io::attila::places::Places;
 use wce_terrain_io::attila::roster::{FAMILY_NAME, FORENAME};
 
 use crate::armies::{Armies, Lists, New, Shown, What};
+use crate::settlements::Settlements;
 
 /// A unit card's size, pixels.
 const CARD_W: f32 = 48.0;
 const CARD_H: f32 = 104.0;
 
 /// The list's height, pixels.
-const LIST_HEIGHT: f32 = 220.0;
+pub const LIST_HEIGHT: f32 = 220.0;
 
 const UNITS_POPUP: &str = "##campaign_units";
 const NEW_GENERAL: &str = "A new general";
-const ANY: &str = "Every faction";
+pub const ANY: &str = "Every faction";
 
 /// What the panels keep between frames.
 #[derive(Default)]
 pub struct UiState {
+    /// The page lists the settlements, not the characters.
+    pub settlements: bool,
     list_filter: String,
     list_faction: String,
     unit_filter: String,
@@ -77,7 +80,7 @@ fn about(c: &TableCharacter) -> String {
 }
 
 /// The factions of the start as a list to choose from, by their ids.
-fn faction_items(shown: &Shown, lists: &Lists) -> Vec<Item> {
+pub fn faction_items(shown: &Shown, lists: &Lists) -> Vec<Item> {
     let mut items: Vec<Item> =
         shown.factions.iter().map(|(id, key)| Item { key: id.clone(), name: format!("{}  {key}", lists.game.faction_name(key)) }).collect();
     items.sort_by_key(|i| i.name.to_lowercase());
@@ -85,7 +88,7 @@ fn faction_items(shown: &Shown, lists: &Lists) -> Vec<Item> {
 }
 
 /// A picker of `items` whose keys are ids no one reads: the names alone are shown. The key picked.
-fn picker(
+pub fn picker(
     filters: &mut wce_editor::pickers::Filters,
     id: &str,
     shown: &str,
@@ -126,7 +129,7 @@ impl Armies {
     }
 
     /// The Terrain panel's page of the start. `busy`: something is being read.
-    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId, busy: bool) {
+    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId, settlements: &mut Settlements, busy: bool) {
         let Some(shown) = self.shown(e, doc) else {
             if !busy {
                 gui::text_wrapped("This campaign's start could not be read: the Log tells why.");
@@ -138,7 +141,17 @@ impl Armies {
             gui::text_disabled("Reading the game's units and names...");
         }
 
-        gui::text_wrapped("Click a figure on the map to select it, drag it to move it; right-click the map for more.");
+        gui::text_wrapped(
+            "Click a figure or a settlement on the map to select it; drag a figure to move it; right-click the map for more.",
+        );
+        const LISTS: [&str; 2] = ["Armies and agents", "Settlements"];
+        if let Some(i) = styled::segmented("campaign_lists", &LISTS, Some(usize::from(self.ui.settlements)), gui::content_region_avail().x)
+        {
+            self.ui.settlements = i == 1;
+        }
+        if self.ui.settlements {
+            return settlements.draw_list(e, doc, &shown, &self.lists.clone());
+        }
         self.new_rows(&shown);
         self.list(&shown);
     }
@@ -285,6 +298,18 @@ impl Armies {
                     said = Some(self.delete(e, doc, &c.id));
                 }
                 return said;
+            }
+
+            if let Some(s) = menu.settlement.as_ref().and_then(|r| shown.settlements.values().find(|(region, _)| region == r)) {
+                let enabled = !s.1.is_empty() && !menu.capital;
+                if gui::menu_item(&format!("{}  Make it the capital", icons::STAR), None, false, enabled) {
+                    let region = s.0.clone();
+                    said = Some(
+                        Self::edit(e, doc, "a faction's capital", |t| t.make_capital(&region))
+                            .map(|()| format!("{region} is its faction's capital")),
+                    );
+                }
+                gui::separator();
             }
 
             // Of the faction the land is of; at sea, of the panel's.

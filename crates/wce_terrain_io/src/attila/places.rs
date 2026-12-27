@@ -20,6 +20,9 @@ pub struct Places {
     /// The settlements' cells: their region's key, and the main one's by region.
     slots: HashMap<Cell, String>,
     main: HashMap<String, Cell>,
+
+    /// Whether a region's settlement has a port, and how many slots besides it and the main one.
+    counts: HashMap<String, (bool, usize)>,
 }
 
 /// What stands where in the start's tables, to check places against.
@@ -62,7 +65,17 @@ impl Places {
     #[must_use]
     pub fn new(movement: Arc<Movement>, cities: &Cities) -> Self {
         let cell = |s: &super::cities::CitySlot| (u32::from(s.cell.0), u32::from(s.cell.1));
+        let mut counts: HashMap<String, (bool, usize)> = HashMap::new();
+        for s in &cities.slots {
+            let n = counts.entry(s.region.clone()).or_default();
+            match s.kind.as_str() {
+                "port" => n.0 = true,
+                "secondary" => n.1 += 1,
+                _ => {}
+            }
+        }
         Self {
+            counts,
             movement,
             slots: cities.slots.iter().map(|s| (cell(s), s.region.clone())).collect(),
             main: cities.slots.iter().filter(|s| s.index == 0).map(|s| (s.region.clone(), cell(s))).collect(),
@@ -78,6 +91,17 @@ impl Places {
     #[must_use]
     pub fn settlement_cell(&self, region: &str) -> Option<Cell> {
         self.main.get(region).copied()
+    }
+
+    /// The settlements' slots: their cells, and the regions they are of.
+    pub fn slots(&self) -> impl Iterator<Item = (Cell, &str)> {
+        self.slots.iter().map(|(c, r)| (*c, r.as_str()))
+    }
+
+    /// Whether a region's settlement has a port on the map, and how many slots besides it and the main one.
+    #[must_use]
+    pub fn slot_counts(&self, region: &str) -> (bool, usize) {
+        self.counts.get(region).copied().unwrap_or_default()
     }
 
     /// The region a cell of land is of.
@@ -181,6 +205,7 @@ mod tests {
             movement: Arc::new(Movement::of(hex, vec![Some(false), Some(true)])),
             slots: [((4, 4), "land".to_owned())].into(),
             main: [("land".to_owned(), (4, 4))].into(),
+            counts: HashMap::new(),
         };
         let settlements = [("20".to_owned(), ("land".to_owned(), "1".to_owned()))].into();
         let there = [

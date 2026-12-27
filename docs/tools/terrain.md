@@ -14,7 +14,7 @@ kit layout (`assembly_kit/raw_data/terrain/battles`, `.../campaigns`), a built m
 The page is also what the left button does over the map (`tool/pages.rs`): there is no other switch. The mode strip has a chip for the
 two that paint. Esc stops what is being placed, then goes back to the first page.
 
-- **Campaign** (campaign maps, their first page): the start's armies, navies and agents, below.
+- **Campaign** (campaign maps, their first page): the start's armies, navies, agents and settlements, below.
 - **Heights:** the brush on the land's or the sea bed's LF, the tiles' height patches (`lf_mask.tif`), and a part of the land as a
   16-bit PNG.
 - **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
@@ -48,4 +48,29 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 - **Disband** takes the force away and the general off the map; **Delete** the character with it. A faction's leader can't be deleted
   or given to another faction.
 - **Command:** `terrain_army` (its usage lists the forms), for scripts.
+
+## Settlements
+
+The Campaign page too (its second list), over the same tables. The settlements there are can be edited; their place, borders, names and
+province can't yet (`docs/plans/terrain_finish.md`, Phase 5).
+
+- **On the map:** click a settlement, or one of its slots, to select it; its slots' hexes are marked. A figure there is picked first.
+  Right click has "Make it the capital".
+- **Owner:** a faction or nobody. Those of the old owner's who start in it start on the nearest free hexes instead. If it was a
+  capital, another settlement of the old owner's becomes it. Nobody's settlement is in ruins: its main building and port become the
+  campaign's ruins and the rest go, as in every abandoned settlement of the game's and TDD's starts. Given to a faction, ruins become
+  the first town (and port) of that faction's people.
+- **Public order, growth, fertility, wealth, slaves.** The game adds the first three up over a province, for each owner. Population
+  isn't offered: the tables have it, the same everywhere, and the game shows none of it.
+- **Buildings:** the main one, the port if the map has it, and as many slots as the map has. A slot takes a building when its
+  template allows the building's superchain and its owner has the chain (`attila::estates`; every starting building of `main_attila`
+  follows it). Those its owner can't have, after a change of owner, are in the warning colour; "Make them its owner's" puts the
+  owner's own of the same kind and level in their place, or nothing where it has none.
+- **Slots for, Port for:** the slots' template, which is what makes a gold or iron region. Buildings it no longer takes go.
+- **Religion:** shares in percent; the game scales them to 100.
+- **The view** follows a second after the last edit: the startpos is made again in the background, and its buildings and borders are
+  drawn from it. The roads at the start change when the map is opened again.
+- **Check the map** tells of buildings an owner can't have or the map has no slot for, owned ruins, abandoned towns, regions without a
+  religion, and factions left with no settlement and no army.
+- **Command:** `terrain_settlement` (its usage lists the forms), for scripts.
 
