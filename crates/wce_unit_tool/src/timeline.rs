@@ -1,4 +1,4 @@
-//! The Animation events panel: what happens during the clip the first soldier plays, on a timeline: sounds, how the hands are held, blows,
+//! The Animation panel: what the soldiers play, and what happens during the clip the first soldier plays, on a timeline: sounds, how the hands are held, blows,
 //! effects. A mark is dragged to its moment, and the soldier shown at it; a right click adds and removes; the selected one's values are at
 //! the side. What is changed is kept when the mouse lets go: in the project, for the unit alone or for all that use the same files
 //! ([`super::own_events`]).
@@ -27,7 +27,10 @@ use super::own_events::{Others, UNITS, UsesReader, Whose, both, new_files};
 use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, document, file_name};
 use crate::speaker::{Score, Speaker};
 
-pub(super) const TITLE: &str = "Animation events";
+pub(super) const TITLE: &str = "Animation";
+
+/// The width of the button with what is played.
+const ANIMATION: f32 = 170.0;
 
 const NO_FILE: &str = "the animation names no file for this: change its events for this unit only";
 
@@ -876,29 +879,28 @@ impl UnitTool {
                     format!("A change is for this unit only: it gets events of its own.\n{who}"),
                     format!("A change is for all that use the same events.\n{who}"),
                 ];
-                gui::same_line();
-                let width = gui::calc_text_size("This unit").x * 2.0 + gui::frame_height() * 1.6;
+                let r = styled::row("Changes for", "Who gets what is changed on this timeline.");
                 let now = usize::from(self.settings.events_for_all);
                 let tips = [tips[0].as_str(), tips[1].as_str()];
-                if let Some(k) = styled::segmented_tips("tl_for", &["This unit", "All"], &tips, Some(now), width) {
+                if let Some(k) = styled::segmented_tips("tl_for", &["This unit", "All that use it"], &tips, Some(now), r.width) {
                     self.set_events_for_all(e, k == 1);
                 }
 
                 return;
             }
 
-            Whose::Shared => (theme::warning(), "The game's", format!("A change is for all that use the same events.\n{who}")),
+            Whose::Shared => (theme::warning(), "all that use it", format!("A change is for all that use the same events.\n{who}")),
             // Nothing plays events the game doesn't have, until the animation is used for an action.
             Whose::Clip if shown.named.iter().all(|p| p.is_empty() || !packed(e, p)) => return,
             Whose::Clip => (
                 theme::warning(),
-                "The game's",
+                "all that use it",
                 "A change is for every unit that plays this animation with the events beside it".to_owned(),
             ),
 
-            Whose::Unit | Whose::Unnamed => (theme::dim(), "This unit's", "A change is for this unit only".to_owned()),
+            Whose::Unit | Whose::Unnamed => (theme::dim(), "this unit", "A change is for this unit only".to_owned()),
         };
-        gui::same_line();
+        styled::row("Changes for", &said.2);
         gui::align_text_to_frame_padding();
         gui::text_colored(said.0, said.1);
         if gui::is_item_hovered() {
@@ -922,8 +924,15 @@ impl UnitTool {
             return;
         }
 
-        if self.ship.on || self.timeline.shown.is_none() {
-            gui::text_colored(theme::dim(), if self.ship.on { "A ship plays no animation." } else { "No animation is played." });
+        if self.ship.on || self.doc == 0 || self.timeline.shown.is_none() {
+            if self.ship.on {
+                gui::text_colored(theme::dim(), "A ship plays no animation.");
+            } else if self.doc == 0 || self.models.is_empty() {
+                gui::text_colored(theme::dim(), "No animation is played.");
+            } else {
+                self.pick_animation(e, ANIMATION);
+            }
+
             gui::end();
             return;
         }
@@ -949,6 +958,7 @@ impl UnitTool {
         gui::end_child();
         gui::same_line();
         if gui::begin_child("##values", v2(0.0, 0.0), 0, 0) {
+            self.draw_whose(e);
             self.draw_values(e, sounds.as_deref());
         }
 
@@ -970,7 +980,7 @@ impl UnitTool {
         gui::end();
     }
 
-    /// The buttons over the lanes.
+    /// The buttons over the lanes: what is played, and what goes on it.
     fn draw_tools(&mut self, e: &mut Editor) -> Result<(), String> {
         let mut said = Ok(());
         if gui::button(&format!("{}##tl_play", if self.playing { icons::PAUSE } else { icons::PLAY })) {
@@ -982,33 +992,38 @@ impl UnitTool {
         }
 
         gui::same_line();
+        self.pick_animation(e, ANIMATION);
+        gui::same_line();
         let model = self.models.first();
         let inside = model.and_then(|m| m.playing(self.time)).map_or(0.0, |(_, t)| t);
         let segments: Vec<String> = model.map_or_else(Vec::new, |m| {
             m.man.segments.iter().map(|s| file_name(&s.clip.files[0]).trim_end_matches(".anim").to_owned()).collect()
         });
-        gui::set_next_item_width(if self.slot.starts_with(FILE) { 140.0 } else { 200.0 });
-        if gui::begin_combo("##tl_clip", segments.get(self.timeline.segment).map_or("", String::as_str)) {
-            for (k, name) in segments.iter().enumerate() {
-                if gui::selectable(&format!("{name}##{k}"), k == self.timeline.segment, 0)
-                    && let Some(m) = self.models.first()
-                {
-                    self.time = m.time_of(k, 0.0);
-                    self.timeline.segment = k;
-                    self.timeline.hold = None;
+        // An action may have several takes, played one after the other.
+        if !self.slot.starts_with(FILE) {
+            gui::set_next_item_width(150.0);
+            if gui::begin_combo("##tl_clip", segments.get(self.timeline.segment).map_or("", String::as_str)) {
+                for (k, name) in segments.iter().enumerate() {
+                    if gui::selectable(&format!("{name}##{k}"), k == self.timeline.segment, 0)
+                        && let Some(m) = self.models.first()
+                    {
+                        self.time = m.time_of(k, 0.0);
+                        self.timeline.segment = k;
+                        self.timeline.hold = None;
+                    }
                 }
+
+                gui::end_combo();
             }
 
-            gui::end_combo();
+            if gui::is_item_hovered() {
+                gui::set_tooltip("The take on the timeline: those the soldier plays for this action, one after the other");
+            }
+
+            gui::same_line();
         }
 
-        if gui::is_item_hovered() {
-            gui::set_tooltip("The animation on the timeline: those the soldier plays one after the other");
-        }
-
-        gui::same_line();
         self.use_for(e, "tl_use");
-        self.draw_whose(e);
         gui::same_line();
         let side = gui::frame_height() * 1.4;
         let names = self.timeline.shown.as_ref().and_then(|s| s.games.clone().flatten());

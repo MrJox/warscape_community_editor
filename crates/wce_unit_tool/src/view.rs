@@ -21,6 +21,7 @@ use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, clips, file_name};
 const SUN_DRAG: &str = "unit.sun_drag";
 pub(super) const BACK: &str = "unit.back";
 const FORWARD: &str = "unit.forward";
+pub(super) const ISOLATE: &str = "unit.isolate";
 
 /// The Unit tool's keys (Settings > Shortcuts).
 pub(super) const SHORTCUTS: &[Action] = &[
@@ -46,6 +47,14 @@ pub(super) const SHORTCUTS: &[Action] = &[
         group: "Units",
         label: "Into the definition last gone back from",
         defaults: &["MouseX2", "Alt+RightArrow"],
+        held: false,
+    },
+    Action {
+        id: ISOLATE,
+        scope: Scope::Tool(UNIT_TOOL_ID),
+        group: "Units",
+        label: "Show only the selected part, or all of them again",
+        defaults: &["I"],
         held: false,
     },
 ];
@@ -168,6 +177,11 @@ impl UnitTool {
 
         // What isn't as the game would show it is said under them.
         let mut said = self.preview_notes();
+        if self.isolate {
+            let key = shortcuts::label(ISOLATE).map_or(String::new(), |k| format!(" ({k}: all of it)"));
+            said.push((format!("only the selected part{key}"), theme::modified()));
+        }
+
         if let Some(lod) = self.settings.lod {
             let many = self.triangles_at(lod).map_or(String::new(), |n| format!(", {} triangles a soldier", thousands(n)));
             said.push((format!("LOD {lod}{many}"), theme::modified()));
@@ -187,26 +201,21 @@ impl UnitTool {
 
     // ---- what they play
 
-    /// What they play, in the Preview chip's popup: a button with its name that lists the others. The timeline plays and holds it.
-    pub(super) fn preview_animation(&mut self, e: &mut Editor) {
+    /// What they play, on the timeline: a button with its name that lists the others.
+    pub(super) fn pick_animation(&mut self, e: &mut Editor, width: f32) {
         const POPUP: &str = "unitanimations";
-        if self.models.is_empty() {
-            return;
-        }
-
-        let r = styled::row("Animation", "What they play: an action of the unit, or any animation made for its skeleton.");
         let shown = self.shown_animation();
-        if styled::wide_button(&format!("{}##unitanimation", super::thumbs::fit(&shown, r.width - 16.0)), r.width, true, &shown) {
+        let tip = format!("{shown}\nWhat they play: an action of the unit, or any animation made for its skeleton.");
+        let name = super::thumbs::fit_middle(&shown, width - gui::button_width(icons::CHEVRON_DOWN) - 8.0);
+        if styled::wide_button(&format!("{name}  {}##unitanimation", icons::CHEVRON_DOWN), width, !self.models.is_empty(), &tip) {
             gui::open_popup(POPUP);
         }
 
         if gui::begin_popup(POPUP) {
             self.animation_list(e);
+            self.put_back(e);
             gui::end_popup();
         }
-
-        self.use_for(e, "unitchipuse");
-        self.put_back(e);
     }
 
     /// Play or hold, and the moment shown.
@@ -610,6 +619,8 @@ impl UnitTool {
             self.trail.len().checked_sub(1).map(super::Action::Back)
         } else if pressed(FORWARD) && !self.ahead.is_empty() {
             Some(super::Action::Forward)
+        } else if pressed(ISOLATE) {
+            self.selected.clone().map(super::Action::Isolate)
         } else {
             None
         };

@@ -59,11 +59,16 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   Climate and season pick the ground's grass too (`terrain/textures/battle/<climate>/grass/0_<season>_diffuse.dds`, else the climate's
   summer, else the default climate's).
 - **Pins** force what a slot shows (the seed's, nothing, or an alternative), a mesh's tint and its `.texture_array` decal; by default
-  the slots above the selected node show it (*Always wear the selected part*), and *Only the selected part* draws only its parts. Both
-  are in the *Preview* chip, with a button to let go of the pins. A pin changes only its node: each node draws from a generator of its
-  own.
-- **Structure** (`structure.rs`, laid out as the Tile tool's Scene panel): one row per node, an arrow, its icon (the root, a slot, a
-  mesh, a group of slots, a reference), its name (a model's or a file's without the folder) and its details dimmed (attach point,
+  the slots above the selected node show it (*Always wear the selected part*, in the *Preview* chip, with a button to let go of the
+  pins). A pin changes only its node: each node draws from a generator of its own.
+- **Only the selected part** (`isolate`): **I** or *Show only this* (the menus of a part and of a row, the button beside the
+  Structure's filter) draws the selected node's parts alone, whichever node is selected next, until it is pressed again or nothing is
+  selected; a line under the chips says so. **F** or *Look at it* puts the camera on them (`Tool::focus`), on all that stands there
+  with nothing selected.
+- **Structure** (`structure.rs`, laid out as the Tile tool's Scene panel): above the tree the unit that wears the file and its faction,
+  and the file. With nothing open it has the nine definitions opened last (`[tools.unit] recent`; not those opened from within another)
+  and the project's own, as pictures. One row per node, an arrow, its icon (the root, a slot, a mesh, a group of slots, a reference),
+  its name (a model's or a file's without the folder; a long one is cut in the middle) and its details dimmed (attach point,
   probability, tints, decal); at the right edge a warning for its problems (dimmed on a closed node with problems below) and what the
   preview shows (a slot's eye: the seed's pick or nothing; an alternative's target: shown whatever the seed picks); a reference has the
   folder that opens its file in the eyes' column, its target left of that. A filter (slots, models, files), a toolbar
@@ -80,10 +85,13 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   data; a reference's file; attributes the panel doesn't know as text. **Tints** are swatches: a click has the soldiers wear one and edits
   it below (colour, *Varies by*: `random_range`, percent of its brightness either way, with the darkest and lightest shown), *Any* lets
   the seed pick again; + adds one like the last or the chosen, and copy and paste take all of them to another mesh. **Meta data** is a
-  word for the game; its files have only `female`, on groups of women's parts.
+  word for the game; its files have only `female`, on groups of women's parts. For a slot it has nothing to show, unless the slot has
+  attributes the tool doesn't know: it then leaves its place to the Wardrobe (`Tool::needs_inspector`).
 - **The viewport**: a click selects the part under the cursor (a ray against the soldiers' parts as posed that frame, on the CPU:
   `wce_render::skinned_geometry`); the selected node's parts are outlined as a selected building is (a `selection_mask` overlay of
-  their triangles, made again each frame). A part from another file selects its reference.
+  their triangles, made again each frame). A part from another file selects its reference. A right click on a part has *Show only
+  this*, *Look at it*, *Hide* (and *Show the hidden*), *Open its definition*, *Generate LODs...* and *Delete*. There is no gizmo, so no
+  mode strip and no snapping chip (`Tool::uses_gizmo`).
 - **Pictures** (`thumbs.rs`, on the editor's thumbnail renderer, `wce_editor::thumbnails`, which the Create panel uses too): a slot's
   wardrobe is pictures, as are a texture array's decals (a click shows one, a second lets the seed pick); each
   file field shows a picture of what it names and a browse button (a grid of pictures or a list, filtered). Parts are
@@ -127,8 +135,8 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   at once.
 - **Imported animations** (`clips.rs`; [importing.md](../importing.md), "Animations and skeletons"): an animation's `.cs2` dropped on
   the soldier plays at once; **Use for...** gives it to one of the unit's actions, for this unit only (its own animation table,
-  fragments and `land_units` row), and **Put back the game's** in the *Preview* chip removes them, and the events made for the unit only
-  (it asks first). "Plays" shows the clip's file while an
+  fragments and `land_units` row), and **Put back the game's** in the timeline's list of animations removes them, and the events made
+  for the unit only (it asks first). "Plays" shows the clip's file while an
   imported one plays.
 - **Problems**: files the packs don't have (models, decals and the textures of their arrays, references), masks and probabilities out
   of range, attach points nothing has, references that come back to the file. A click selects the node. Below them, the previewed
@@ -175,20 +183,23 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   mesh's Inspector ([lods.md](lods.md)).
 - With nothing open the stage's ground is there already, under the stage's weather; another tool gets its own view back.
 - While the tool is active the other tools' layers are hidden (`Tool::deactivated` shows them again).
-- **Animation events** (`timeline.rs`, `speaker.rs`; a panel below the 3D view): the clip the first soldier plays, on a timeline, with
-  a lane for each group of events: sounds, hands and face, weapons, hits and shots, effects and props, other animations. A mark is
-  dragged to its moment (to the clip's frames; Shift: freely), and the soldier is shown at it; one that lasts has ends to drag. A click
-  on the lanes moves the playhead, a right click adds or removes, Del removes. The selected event's values are at the side, with
-  pickers for sounds, bones, effects, models and clips. **Footsteps** puts them where the feet land; **Events of...** takes those of
-  one of the unit's actions, fitted ([importing.md](../importing.md), "Events of an animation").
+- **Animation** (`timeline.rs`, `speaker.rs`; a panel below the 3D view): what the soldiers play is picked at its left, one of the
+  unit's actions or any animation made for its skeleton; beside it the take, as an action may have several, played one after the other.
+  The clip the first soldier plays is on a timeline, with a lane for each group of events: sounds, hands and face, weapons, hits and
+  shots, effects and props, other animations. A mark is dragged to its moment (to the clip's frames; Shift: freely), and the soldier is
+  shown at it; one that lasts has ends to drag. A click on the lanes moves the playhead, a right click adds or removes, Del removes.
+  The selected event's values are at the side, with pickers for sounds, bones, effects, models and clips. **Footsteps** puts them where
+  the feet land; **Events of...** takes those of one of the unit's actions, fitted ([importing.md](../importing.md), "Events of an
+  animation").
   - A change is kept when the mouse lets go, in the project; Ctrl+Z undoes it, although the definition isn't changed. A button puts the
     game's events back.
-  - For whom it is (`own_events.rs`): the game's animations share these files, so where others use them **This unit** (the usual choice)
-    or **All** is picked, and the tooltip tells who the others are. *This unit* copies them to `animations/units/wce_<unit>/`, named by
-    the unit's own table and fragments ([importing.md](../importing.md), "Animations and skeletons"). So does a first event of an action
-    that has none. Undone, or put back, nothing of it stays. An imported clip's are beside it, and beside its source.
-  - **Use for...** gives an animation that is played by itself, the game's too, to one of the unit's actions, with its events. It is in
-    the *Animation* chip's list as well. Events made for one the game has none for are heard in the game only then.
+  - For whom it is (`own_events.rs`): the game's animations share these files, so where others use them *Changes for* has **This unit**
+    (the usual choice) and **All that use it**, and the tooltip tells who the others are. *This unit* copies them to
+    `animations/units/wce_<unit>/`, named by the unit's own table and fragments ([importing.md](../importing.md), "Animations and
+    skeletons"). So does a first event of an action that has none. Undone, or put back, nothing of it stays. An imported clip's are
+    beside it, and beside its source.
+  - **Use for...** gives an animation that is played by itself, the game's too, to one of the unit's actions, with its events. Events
+    made for one the game has none for are heard in the game only then.
   - The speaker button plays the sounds with the soldier (`wce_audio::mix`): other variations each round, on the ground and in the
     armour that are the banks' defaults, louder than in the game. It is on until it is turned off, which is remembered; the game's
     banks are read the first time there is something to hear.

@@ -4,9 +4,9 @@ A tool for editing a unit's looks: its **variant mesh definitions** (VMDs), show
 Then the DB rows that decide which VMD a unit wears. It replaced the `unit` placeholder in `wce_app::tools`. It builds on the unit
 rendering in [units.md](units.md); that plan's decision "Unit tool viewer: dev-only" is replaced by the decisions below.
 
-State (2026-11-22): planned 2026-11-14, decisions taken with the user (the list at the end); steps 1 to 7 built 2026-11-14 .. 15, in
-master (feature `unit`, in the default features; kept out of the `release` set 2026-11-21, "not ready for production"). What is left
-is under "Left". How it works for a user: [tools/unit.md](../tools/unit.md).
+State (2026-12-27): planned 2026-11-14, decisions taken with the user (the list at the end); steps 1 to 7 built 2026-11-14 .. 15, in
+master (feature `unit`, in the default features, and in the `release` set since 2026-12-27). What is left is under "Left". How it works
+for a user: [tools/unit.md](../tools/unit.md).
 
 2026-12-26, branch `feature/unit-viewport` (on `feature/asset-import` and `feature/lod-generation`): the viewport's chips, done: the
 skeletons with their names, one LOD for everything, the preview's sun, any animation of the skeleton, every weather. Not started: the
@@ -32,7 +32,9 @@ oars in motion. What no unit wears (animals, horses, characters) stands on its o
 characters), the animals and mounts in the scope *Fauna*; men stand as far apart as `unit_spacings` has them; the men on a Mûmakil's
 howdah stand on it. Animals whose models name no skeleton (wargs) take that of the mounts that wear them, and the copies of ships and
 the campaign map's are in *Ships*. The LODs window follows the selection; the card window can shuffle the man; the timeline is heard
-until it is turned off.
+until it is turned off. Last, a pass over how it is to use: only the selected part and the camera on it by a key or a menu, what is
+played picked on the timeline, the unit's name above the tree, the definitions opened last on the start screen, and the Wardrobe in the
+Inspector's place for a slot. With it the tool went into the `release` set.
 
 ## What it builds on
 
@@ -176,7 +178,7 @@ name hold in the game, by kind and words, most worn first; a click tries one on 
 - **Preview:** seed as the game, plus per-slot pins and a grid of seeds.
 - **DB:** visual links first (`unit_variants`, `variants`, `mounts`, colours), as phase 2. Stats later, if ever.
 - **Release:** a release tool behind its own Cargo feature `unit`, in the default features once usable, replacing the placeholder.
-  Kept out of the `release` set 2026-11-21 (not ready for production).
+  In the `release` set since 2026-12-27.
 
 ## Open questions
 

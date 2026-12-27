@@ -14,7 +14,7 @@ path = "src/main.rs"
 [features]
 default = ["weather", "prefab", "tile", "terrain", "ui", "audio", "cinematic", "unit", "vfx"]
 # The editors stable enough to ship.
-release = ["weather", "prefab", "tile", "ui", "audio", "cinematic"]
+release = ["weather", "prefab", "tile", "ui", "audio", "cinematic", "unit"]
 weather = ["dep:wce_weather_tool"]
 tile = ["dep:wce_tile_tool"]
 # The Prefab tool (docs/plans/prefab_tool.md): a Tile tool on a stage of its own.
@@ -26,7 +26,7 @@ audio = ["dep:wce_audio_tool"]
 cinematic = ["dep:wce_cinematic_tool"]
 # The Terrain tool (docs/plans/terrain_editor.md): battle maps shown whole, streamed around the camera. Not in releases yet.
 terrain = ["dep:wce_terrain_tool"]
-# The Unit tool (docs/plans/unit_editor.md): variant mesh definitions worn by a unit. Not in releases yet.
+# The Unit tool (docs/plans/unit_editor.md): variant mesh definitions worn by a unit.
 unit = ["dep:wce_unit_tool"]
 # The VFX tool (docs/plans/vfx_tool.md): vfx/*.xml edited visually. Not in releases yet.
 vfx = ["dep:wce_vfx_tool"]

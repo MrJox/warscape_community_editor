@@ -135,6 +135,9 @@ pub struct Editor {
     /// A window to bring to the front on the next frame (`window_focus`, for scripts).
     pub pending_focus: Option<String>,
 
+    /// The Inspector has nothing to show and leaves its place to the panel docked by it (`Tool::needs_inspector`).
+    inspector_away: bool,
+
     /// What the Inspector showed last frame (the active tool's index and its key, see `raise_inspector`).
     inspector_shown: Option<(usize, u64)>,
     pub clock: Clock,
@@ -308,6 +311,7 @@ impl Editor {
             script_lines: vec![],
             viewport: Viewport::default(),
             pending_focus: None,
+            inspector_away: false,
             inspector_shown: None,
             clock: Clock::live(),
             tools: vec![],
@@ -2412,8 +2416,17 @@ impl Editor {
         }
     }
 
+    /// The camera on what is selected: the active tool's own selection, else the editor's.
     pub fn focus_selection(&mut self) {
-        crate::viewport::focus_selection(self);
+        if self.tool_can_focus() {
+            self.with_active_tool(|t, e| t.focus(e));
+        } else {
+            crate::viewport::focus_selection(self);
+        }
+    }
+
+    fn tool_can_focus(&mut self) -> bool {
+        self.with_active_tool(|t, _| t.can_focus()).unwrap_or(false)
     }
 
     fn draw_panels(&mut self, textures: &mut D3D11Renderer) {
@@ -2429,7 +2442,10 @@ impl Editor {
             crate::viewport::draw(self, textures);
         }
 
-        if self.panels.inspector {
+        // One among the tabs of a dock stays: it would come back in front of the tab in use.
+        let needed = self.with_active_tool(|t, e| t.needs_inspector(e)).unwrap_or(true);
+        self.inspector_away = !needed && (self.inspector_away || gui::alone_in_dock("Inspector"));
+        if self.panels.inspector && !self.inspector_away {
             wce_prof!("panel.inspector");
             crate::panels::inspector(self);
         }
@@ -2948,12 +2964,8 @@ impl Editor {
             gui::menu_item_toggle("History", &mut self.panels.history);
             gui::menu_item_toggle("Imported assets", &mut self.panels.imports);
             gui::separator();
-            if gui::menu_item(
-                &format!("{}  Focus selection", icons::FOCUS),
-                crate::shortcuts::label("focus").as_deref(),
-                false,
-                !self.selection.is_empty(),
-            ) {
+            let any = !self.selection.is_empty() || self.tool_can_focus();
+            if gui::menu_item(&format!("{}  Focus selection", icons::FOCUS), crate::shortcuts::label("focus").as_deref(), false, any) {
                 self.focus_selection();
             }
 

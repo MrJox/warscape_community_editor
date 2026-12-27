@@ -373,6 +373,16 @@ impl UnitTool {
         self.names.factions.get(key).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| key.to_owned())
     }
 
+    /// Who is shown in the open definition, for reading: the unit and its faction, or the ship. None: nobody wears it.
+    pub(super) fn wearer(&self) -> Option<(String, String)> {
+        if self.ship.on {
+            return self.ship.unit.as_ref().filter(|_| !self.ship.guessed).map(|u| (self.unit_name(u), String::new()));
+        }
+
+        let known = !self.unit.is_empty() && !self.worn_how.is_empty() && !self.worn_how.starts_with("alone");
+        known.then(|| (self.unit_name(&self.unit), self.faction_name(&self.faction)))
+    }
+
     pub(super) fn unit_name(&self, key: &str) -> String {
         self.names.units.get(key).filter(|n| !n.trim().is_empty()).cloned().unwrap_or_else(|| key.to_owned())
     }

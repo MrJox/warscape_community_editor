@@ -180,6 +180,22 @@ pub(super) fn fit(name: &str, width: f32) -> String {
     n
 }
 
+/// [`fit`], cut in the middle: files that belong together differ at their ends.
+pub(super) fn fit_middle(name: &str, width: f32) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    let cut = |keep: usize| {
+        let tail = keep / 2;
+        let ends = [&chars[..keep - tail], &chars[chars.len() - tail..]];
+        format!("{}\u{2026}{}", ends[0].iter().collect::<String>(), ends[1].iter().collect::<String>())
+    };
+    if gui::calc_text_size(name).x <= width {
+        return name.to_owned();
+    }
+
+    let keep = (3..chars.len()).rev().find(|k| gui::calc_text_size(&cut(*k)).x <= width);
+    keep.map_or_else(|| fit(name, width), cut)
+}
+
 impl UnitTool {
     /// Pictures are being made.
     pub(super) fn pics_busy(&self) -> bool {
@@ -512,7 +528,9 @@ impl UnitTool {
             dl.rect(pmin, pmax, theme::u32(theme::palette().highlight), 4.0, 2.0);
         }
 
-        dl.text(v2(at.x + 2.0, at.y + CELL), theme::u32(theme::text()), &fit(label, CELL - 4.0));
+        // A file's ending and how many wear it are only in the tooltip.
+        let name = label.split_once('.').or_else(|| label.rsplit_once(" (")).map_or(label, |(name, _)| name);
+        dl.text(v2(at.x + 2.0, at.y + CELL), theme::u32(theme::text()), &fit_middle(name, CELL - 4.0));
         if hovered {
             gui::set_tooltip(label);
         }

@@ -304,7 +304,7 @@ blow lands, effects, props, animations laid over it) and `<clip>.snd.meta` (its 
 - **Fitted**: a clip given to an action in the Unit tool, without any of its own, gets those of the clip it replaces. All move to the
   same share of the new clip. The footsteps go where its feet land (`steps`: a foot or a toe that comes to rest near the ground), with
   the game's walking or running sounds, whichever the old clip had. When no foot lands, the old footsteps stay at their share.
-- **Edited**: on the timeline of the Unit tool ([tools/unit.md](tools/unit.md), "Animation events"). `events::keep` writes the game's
+- **Edited**: on the timeline of the Unit tool ([tools/unit.md](tools/unit.md), "Animation"). `events::keep` writes the game's
   files and the ones beside the source, so a team gets them, and importing the `.cs2` again leaves them as they are. Those of the
   game's clips are kept for one unit only, in `animations/units/wce_<unit>/`, or for all that use them, as copies in the game's places.
 

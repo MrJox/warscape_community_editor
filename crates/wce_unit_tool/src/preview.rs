@@ -22,7 +22,7 @@ pub(super) const WIDTH: f32 = 380.0;
 const GAP: f32 = 1.1;
 
 /// How far the camera is from one man, metres, at the default field of view: a man or a rider, up to this high or long.
-pub(super) const ONE_MAN: f32 = 4.5;
+pub(super) const ONE_MAN: f32 = 2.9;
 const MAN_SIZE: f32 = 2.4;
 
 /// What a man and what he holds or rides reach around the spot he stands on, metres: to a side, and up.
@@ -192,15 +192,14 @@ impl UnitTool {
             format!("{}, {}", self.unit_name(&self.unit), self.faction_name(&self.faction))
         };
         let how = if self.worn_how.is_empty() || self.ship.on { String::new() } else { format!("\nThe file: {}", self.worn_how) };
-        let changed =
-            self.isolate || self.men > 1 || self.pinned() > 0 || self.hide_mount || self.hide_rider || self.settings.fov.is_some();
+        let changed = self.men > 1 || self.pinned() > 0 || self.hide_mount || self.hide_rider || self.settings.fov.is_some();
         let changed = changed
             || self.settings.lod.is_some()
             || self.settings.no_ground
             || self.sun_moved()
             || (self.ship.on && self.view.wind.is_some());
         let changed = changed || (self.settings.skeleton && !self.ship.on);
-        let tip = format!("Shown on {whom}{how}\nClick: animation, men, skeleton, field of view, LOD, sun, ground");
+        let tip = format!("Shown on {whom}{how}\nClick: men, skeleton, field of view, LOD, sun, ground");
         if chip(changed, icons::USERS, "unitpreview", &tip) {
             gui::open_popup("unitchippreview");
         }
@@ -214,7 +213,6 @@ impl UnitTool {
         if self.ship.on {
             self.preview_ship(e);
         } else {
-            self.preview_animation(e);
             self.preview_men();
             self.preview_mount();
             self.preview_skeleton(e);
@@ -445,11 +443,6 @@ impl UnitTool {
 
     fn preview_selection(&mut self) {
         gui::separator();
-        gui::checkbox("Only the selected part", &mut self.isolate);
-        if gui::is_item_hovered() {
-            gui::set_tooltip("Hides everything on the men but what is selected in the Structure panel, to see it by itself.");
-        }
-
         gui::checkbox("Always wear the selected part", &mut self.show_selection);
         if gui::is_item_hovered() {
             gui::set_tooltip("Every man wears what is selected in the Structure panel, instead of one of its alternatives.");

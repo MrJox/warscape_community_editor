@@ -88,6 +88,9 @@ use crate::wardrobe::{Kind, Wardrobe};
 /// The Unit tool's id: the owner of its documents, its settings' table.
 pub const UNIT_TOOL_ID: &str = "unit";
 
+/// How many of the definitions opened last are kept.
+const MOST_RECENT: usize = 9;
+
 /// The camera in front of the soldiers (they face +z), a little to their right.
 fn aim(e: &mut Editor) {
     let units = e.scene.game_units.max(1e-3);
@@ -154,6 +157,9 @@ struct UnitSettings {
 
     /// Per definition (its path in the packs), the unit and faction it was last previewed as.
     preview: BTreeMap<String, (String, String)>,
+
+    /// The definitions opened last, the latest first; not those opened from within another.
+    recent: Vec<String>,
 
     /// What the Units panel lists, and how.
     units_scope: Scope,
@@ -257,6 +263,12 @@ enum Action {
     /// The LODs window on a node's models, or on these.
     LodsOf(NodePath),
     Lods(Vec<String>),
+
+    /// Only this node's parts shown, or all of them again when it is the one shown.
+    Isolate(NodePath),
+
+    /// The camera on a node's parts.
+    Frame(NodePath),
 }
 
 /// A definition the open one was reached through, and what was selected there.
@@ -341,8 +353,14 @@ pub struct UnitTool {
     /// Pin the slots above the selected node to it.
     show_selection: bool,
 
-    /// Only the selected node's parts.
+    /// Only the selected node's parts, as long as one is selected.
     isolate: bool,
+
+    /// Frames left to put the camera on the selected part; 0: not asked for.
+    framing: u32,
+
+    /// What was picked in a menu of the viewport, done with the panels'.
+    queued: Vec<Action>,
 
     /// The mount isn't drawn, though they ride.
     hide_mount: bool,
@@ -510,6 +528,8 @@ impl Default for UnitTool {
             pins: Pins::default(),
             show_selection: true,
             isolate: false,
+            framing: 0,
+            queued: vec![],
             hide_mount: false,
             hide_rider: false,
             card_maker: None,
@@ -1129,6 +1149,7 @@ impl UnitTool {
         }
 
         self.colours = colours::Colours::default();
+        self.remember(e, &path);
 
         // What another one played may be of another skeleton.
         self.slot.clear();
@@ -1149,6 +1170,19 @@ impl UnitTool {
         }
 
         false
+    }
+
+    fn remember(&mut self, e: &mut Editor, path: &str) {
+        if path.is_empty() || self.settings.recent.first().is_some_and(|p| p == path) {
+            return;
+        }
+
+        e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| {
+            s.recent.retain(|p| p != path);
+            s.recent.insert(0, path.to_owned());
+            s.recent.truncate(MOST_RECENT);
+        });
+        self.settings = e.tool_settings(UNIT_TOOL_ID);
     }
 
     /// The first unit that wears the file (or rides it), else the game's default while a unit that wears it below its own definition is
@@ -1597,6 +1631,16 @@ impl UnitTool {
                 }
 
                 Action::Lods(models) => e.open_lods(&models),
+                Action::Isolate(path) => {
+                    self.isolate = !self.isolated(&path);
+                    self.selected = Some(path);
+                }
+
+                Action::Frame(path) => {
+                    self.selected = Some(path);
+                    self.frame_selected();
+                }
+
                 Action::Open(path) => {
                     self.entering = None;
                     if let Err(error) = e.open_path_from(self, &path, true, true) {
@@ -2078,6 +2122,25 @@ impl Tool for UnitTool {
         register(commands);
     }
 
+    fn uses_gizmo(&self) -> bool {
+        false
+    }
+
+    fn can_focus(&self) -> bool {
+        self.doc != 0
+    }
+
+    fn focus(&mut self, _: &mut Editor) {
+        self.frame_selected();
+    }
+
+    /// A slot's settings are under the tree and its parts in the Wardrobe.
+    fn needs_inspector(&self, e: &mut Editor) -> bool {
+        let slot = self.selected.as_ref().filter(|p| p.len() % 2 == 1);
+        let Some((path, d)) = slot.zip(document(e)) else { return true };
+        d.tree().node(path).is_none_or(|n| inspector::slot_has_more(d, n.element()))
+    }
+
     fn shortcuts(&self) -> &'static [wce_editor::shortcuts::Action] {
         view::SHORTCUTS
     }
@@ -2213,6 +2276,7 @@ impl Tool for UnitTool {
             self.load_models(e, wanted);
         }
 
+        self.isolate &= self.selected.is_some();
         self.update_colours(e);
         if self.ship.on {
             // The soldiers are loaded all the same (their pose and colours make the pictures), not shown.
@@ -2226,6 +2290,7 @@ impl Tool for UnitTool {
             self.pose(e);
         }
 
+        self.frame_asked(e);
         self.update_card(e);
         self.come_close(e);
 
@@ -2237,7 +2302,8 @@ impl Tool for UnitTool {
     }
 
     fn draw_panels(&mut self, e: &mut Editor) {
-        let mut actions = self.draw_structure(e);
+        let mut actions = std::mem::take(&mut self.queued);
+        actions.extend(self.draw_structure(e));
         actions.extend(self.draw_units(e));
         actions.extend(self.way_keys());
         self.draw_wardrobe_panel(e);

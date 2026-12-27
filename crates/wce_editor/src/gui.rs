@@ -109,6 +109,20 @@ pub fn select_dock_tab(name: &str) {
     })
 }
 
+/// Whether the window named is docked, with no other tab in its dock.
+pub fn alone_in_dock(name: &str) -> bool {
+    let n = cs(name);
+    call!({
+        let w = sys::igFindWindowByName(n.as_ptr());
+        if w.is_null() || (*w).DockNode.is_null() {
+            return false;
+        }
+
+        let all = &(*sys::igGetCurrentContext()).Windows;
+        (0..all.Size as usize).filter(|&k| (**all.Data.add(k)).DockNode == (*w).DockNode).count() == 1
+    })
+}
+
 /// Whether the focused window is another tab of the dock that the window named is in: bringing that one to the front would take the panel in
 /// use away.
 pub fn shares_dock_with_focus(name: &str) -> bool {
@@ -1465,6 +1479,7 @@ pub const CHILD_AUTO_RESIZE: i32 =
     sys::ImGuiChildFlags_AutoResizeX | sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;
 pub const SELECTABLE_LINE: i32 =
     sys::ImGuiSelectableFlags_SpanAllColumns | sys::ImGuiSelectableFlags_AllowDoubleClick | sys::ImGuiSelectableFlags_AllowOverlap;
+pub const COL_HEADER: i32 = sys::ImGuiCol_Header;
 pub const COL_CHILD_BG: i32 = sys::ImGuiCol_ChildBg;
 pub const COL_SLIDER_GRAB: i32 = sys::ImGuiCol_SliderGrab;
 pub const CHILD_AUTO_RESIZE_Y: i32 = sys::ImGuiChildFlags_AutoResizeY | sys::ImGuiChildFlags_AlwaysUseWindowPadding;

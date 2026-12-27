@@ -19,6 +19,9 @@ const FILL: f32 = 0.92;
 /// The least that is framed, metres: a buckle isn't looked at from inside.
 const LEAST: f32 = 0.08;
 
+/// How many frames a part that was just picked may take to be worn.
+const FRAMES_TO_DRESS: u32 = 10;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
     Whole,
@@ -210,6 +213,26 @@ impl UnitTool {
         e.viewport.controller().set_orbit(yaw, pitch, away / units, target);
         self.looked = Some((part, target));
         true
+    }
+
+    /// Asks for the camera on the selected part; with none, on all that stands there. What was just picked is put on first.
+    pub(super) fn frame_selected(&mut self) {
+        self.framing = FRAMES_TO_DRESS;
+    }
+
+    /// Per frame, once they are dressed and posed: what [`Self::frame_selected`] asked for.
+    pub(super) fn frame_asked(&mut self, e: &mut Editor) {
+        if self.framing == 0 {
+            return;
+        }
+
+        self.framing -= 1;
+        let part = if self.selected.as_ref().is_some_and(|p| !p.is_empty()) { Part::Selected } else { Part::Whole };
+        if self.look_at(e, part) {
+            self.framing = 0;
+        } else if self.framing == 0 {
+            e.status("the selected part isn't shown now", true);
+        }
     }
 
     /// The camera on what it looks at, from a side.

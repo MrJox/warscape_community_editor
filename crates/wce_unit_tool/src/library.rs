@@ -358,6 +358,11 @@ impl Library {
         self.project.contains(path)
     }
 
+    /// The first unit that has the definition as its own.
+    pub fn unit_in(&self, path: &str) -> Option<&Entry> {
+        self.units.iter().find(|e| e.path == path)
+    }
+
     pub fn definition(&self, path: &str) -> Option<&Entry> {
         self.definitions.binary_search_by(|e| e.path.as_str().cmp(path)).ok().map(|k| &self.definitions[k])
     }

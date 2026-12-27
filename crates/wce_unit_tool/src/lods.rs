@@ -6,8 +6,7 @@ use std::collections::{HashMap, HashSet};
 
 use wce_editor::editor::Editor;
 use wce_editor::gui;
-use wce_editor::icons;
-use wce_editor::theme;
+use wce_editor::{icons, shortcuts, theme};
 use wce_formats::variant_mesh::{Alternative, Node, NodePath, VariantMesh, VariantMeshFile};
 use wce_render::skinned_geometry::ray_triangle;
 use wce_render::unit_assembly::{SlotPin, assemble_with};
@@ -15,7 +14,9 @@ use wce_scene::render_scene::DocumentId;
 use wce_vfs::normalize;
 
 use super::thumbs::Thing;
-use super::{UnitTool, document, file_name, hash_of};
+use super::view::ISOLATE;
+use super::{Action, UnitTool, document, file_name, hash_of};
+use crate::document::Structural;
 
 const TIP: &str = "The levels of detail of the model: what it has, and new ones made from it.";
 
@@ -151,9 +152,10 @@ fn with_first(first: String, others: Vec<String>) -> Vec<String> {
     all
 }
 
-/// The right-click menu of the viewport: the model under the cursor, then the others worn with it.
+/// The right-click menu of the viewport: the node under the cursor (the open definition's), its model, then the others worn with it.
 #[derive(Default)]
 pub(super) struct PartMenu {
+    node: Option<NodePath>,
     models: Vec<String>,
     open: bool,
 
@@ -229,8 +231,10 @@ impl UnitTool {
     pub(super) fn part_clicked(&mut self, e: &Editor, event: &wce_editor::tool::ViewportEvent) -> bool {
         let Some((node, models)) = self.models_at(e, event) else { return false };
         if node.is_some() {
-            self.selected = node;
+            self.selected.clone_from(&node);
         }
+
+        self.part_menu.node = node;
 
         self.part_menu.models = models;
         self.part_menu.open = true;
@@ -251,11 +255,66 @@ impl UnitTool {
         }
 
         gui::separator();
+        let node = self.part_menu.node.clone();
+        let tree = document(e).map(|d| d.tree());
+        let there = node.and_then(|path| Some((tree.as_ref()?.node(&path)?, path)));
+        if let Some((node, path)) = &there {
+            self.view_items(path);
+            let slot = if path.len() % 2 == 1 { &path[..] } else { &path[..path.len().saturating_sub(1)] };
+            if let Some(Node::Slot(s)) = tree.as_ref().and_then(|t| t.node(slot)) {
+                if gui::menu_item(&format!("{} Hide", icons::EYE_OFF), None, false, true) {
+                    self.queued.push(Action::Pin(slot.to_vec(), Some(SlotPin::Off)));
+                }
+
+                if gui::is_item_hovered() {
+                    gui::set_tooltip(&format!("The slot {} shows nothing here; the file stays as it is.", s.name));
+                }
+            }
+
+            if let Node::Reference { definition, .. } = node
+                && gui::menu_item(&format!("{} Open its definition", icons::FOLDER_OPEN), None, false, true)
+            {
+                self.queued.push(Action::Enter(normalize(definition)));
+            }
+        }
+
+        let hidden = self.pins.slots.values().filter(|p| **p == SlotPin::Off).count();
+        if hidden > 0 && gui::menu_item(&format!("{} Show the {hidden} hidden", icons::EYE), None, false, true) {
+            self.pins.slots.retain(|_, p| *p != SlotPin::Off);
+        }
+
+        gui::separator();
         if menu_item(!self.part_menu.models.is_empty()) {
             e.open_lods(&self.part_menu.models);
         }
 
+        if let Some((node, path)) = &there
+            && !path.is_empty()
+        {
+            gui::separator();
+            if gui::menu_item(&format!("{} Delete", icons::TRASH_2), None, false, true) {
+                self.queued.push(Action::Edit(Structural::Remove, node.element()));
+            }
+        }
+
         gui::end_popup();
+    }
+
+    /// Whether only the parts of this node are shown.
+    pub(super) fn isolated(&self, path: &NodePath) -> bool {
+        self.isolate && self.selected.as_ref() == Some(path)
+    }
+
+    /// What a node's menus do with the view of it.
+    pub(super) fn view_items(&mut self, path: &NodePath) {
+        let key = |id: &str| shortcuts::label(id);
+        if gui::menu_item(&format!("{} Show only this", icons::SCAN_EYE), key(ISOLATE).as_deref(), self.isolated(path), true) {
+            self.queued.push(Action::Isolate(path.clone()));
+        }
+
+        if gui::menu_item(&format!("{} Look at it", icons::FOCUS), key("focus").as_deref(), false, true) {
+            self.queued.push(Action::Frame(path.clone()));
+        }
     }
 
     /// The open LODs window goes on to the part selected, what is worn of it first; to all of a definition opened with nothing selected.

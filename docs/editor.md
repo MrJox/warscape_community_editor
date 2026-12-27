@@ -98,10 +98,11 @@ tool's by its project.json; else by the path `Editor::open_path` opened it from,
 packs; disabled for a document opened from no file, as the Audio tool's edits); Export; the Tile tool's Share / Import shared project,
 the Prefab tool's Share / Import shared prefab; Close document, Close all; Settings...; Quit. **Edit**: Undo, Redo, Select none, the
 tool's (`Tool::edit_menu`: the Tile tool's selection menu, the UI tool's layout edits). **View**: the panels (Commands among them),
-Focus selection, Grid, Compass, Coordinates, Fog, Gizmo size, the tool's (`Tool::view_menu`: the Weather tool's Weather database and
-Weather definitions), Save layout, Reset layout. **Tile** (the Tile tool's only): Tile database..., Resize tile..., Import height map... (a
-picture's brightness as the heights, its top edge the tile's north as Gaea and World Machine draw theirs; *Gaea / World Machine height
-map (top = north)*, on by default; off for a tile's own map, whose rows run from the south edge; `import_heights <picture> <black>
+Focus selection (F; `Tool::focus` where the tool has its own, the Unit tool's), Grid, Compass, Coordinates, Fog, Gizmo size, the tool's
+(`Tool::view_menu`: the Weather tool's Weather database and Weather definitions), Save layout, Reset layout. **Tile** (the Tile tool's
+only): Tile database..., Resize tile..., Import height map... (a picture's brightness as the heights, its top edge the tile's north as
+Gaea and World Machine draw theirs; *Gaea / World Machine height map (top = north)*, on by default; off for a tile's own map, whose
+rows run from the south edge; `import_heights <picture> <black>
 <white> [add] [stored]`), Variations (Combine..., Separate, Tidy, Show), Launch in game (a combined project's: which variation),
 Screenshot, Generate Siege AI, then its display toggles. **Cinematic** (the Cinematic tool's only): Launch in game. **Help**: the
 version, Update Manager, Changelog (`changelog.rs`: the repository's `CHANGELOG.md` built in, its versions' sections drawn as headings
@@ -135,7 +136,8 @@ own along the viewport's edge, `gui::begin_bottom_bar`, so no docked panel cover
 opens the Log), the active document (amber with unsaved changes) and the frame rate at the right. What the left mouse does in the
 viewport is its **mode strip** (`chips::draw_mode_strip`, a vertical pill on the image's left edge, not in the game view): Select,
 Move, Rotate, Scale (1 to 4), Global / Local (L), then the tool's modes (`Tool::viewport_modes`; a gizmo button calls
-`Tool::leave_mode`): the Tile and Prefab tools' Sculpt and Paint.
+`Tool::leave_mode`): the Tile and Prefab tools' Sculpt and Paint. A tool whose things aren't moved has neither the strip nor the
+snapping chip (`Tool::uses_gizmo`: the Unit tool).
 
 ## Saving and exporting
 
@@ -248,10 +250,12 @@ the files. A layout that was never loaded (a switch before the first frame) is n
 
 When what the Inspector shows changes to something (the selection, or the active tool's part of it: `Tool::inspector_subject`, the Tile
 tool's mode, brush settings, flip panel, what it places; the Weather tool's environment file) and the Inspector is a tab behind another
-in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`), without taking the keyboard's focus. Not while the
-focus is in another tab of that same dock (`gui::shares_dock_with_focus`): a click in a Structure or Scene panel docked with the
-Inspector leaves that panel in front. Only on a change: a tab picked over it stays in front while nothing it shows changes; a tool switch
-only takes the new tool's as the start.
+in its dock, its tab is selected (`Editor::raise_inspector`, `gui::select_dock_tab`), without taking the keyboard's focus. Not while
+the focus is in another tab of that same dock (`gui::shares_dock_with_focus`): a click in a Structure or Scene panel docked with the
+Inspector leaves that panel in front. Only on a change: a tab picked over it stays in front while nothing it shows changes; a tool
+switch only takes the new tool's as the start. While the Inspector has nothing to show for what is selected (`Tool::needs_inspector`: a
+slot of the Unit tool), it leaves its place to the panel beside it, and comes back without taking the focus; not where it is alone in
+its dock.
 
 A plain interactive start opens the tool the last interactive session was in (`last_tool` in the settings, kept on every switch,
 `Editor::restore_last_tool`). `--tool <id>` starts in that tool instead and leaves `last_tool` alone, and so does any scripted run

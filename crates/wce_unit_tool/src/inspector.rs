@@ -8,7 +8,15 @@ use wce_render::unit_assembly::decals;
 use wce_vfs::normalize;
 
 use super::{UnitTool, document, file_name, gesture, lods, number, other_attributes, thumbs};
-use crate::document::Structural;
+use crate::document::{Structural, VmdDocument};
+
+/// The attributes of a slot that its settings under the tree have.
+const OF_SLOTS: [&str; 4] = ["name", "attach_point", "probability", "use_different_attach_point_parts"];
+
+/// Whether a slot has attributes that only the Inspector shows.
+pub(super) fn slot_has_more(d: &VmdDocument, elem: usize) -> bool {
+    d.xml().elements()[elem].attrs.iter().any(|a| !OF_SLOTS.contains(&a.name.as_str()))
+}
 
 /// The only word the game's files have in a `META_DATA`.
 const FEMALE: &str = "female";
@@ -326,7 +334,7 @@ impl UnitTool {
         let Some(d) = document(e) else { return };
         let Some(elem) = d.tree().node(path).map(|n| n.element()) else { return };
         gui::text_colored(theme::dim(), "Its settings are under the tree, its parts in the Wardrobe.");
-        other_attributes(d, elem, &["name", "attach_point", "probability", "use_different_attach_point_parts"]);
+        other_attributes(d, elem, &OF_SLOTS);
     }
 
     /// A reference's file; the file to open when that is asked for.

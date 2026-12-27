@@ -55,6 +55,16 @@ or into a mod pack.
 Browse the game's sounds with their names: search them, see what plays when, and listen to them. Replace sounds with your own WAV or Ogg
 files, add variations, and edit the music playlists and the units' voice lines.
 
+### Unit editor
+
+Edit how the game's soldiers, animals and ships look, on the units themselves as they move:
+
+- Browse every unit with its picture, and open what it wears.
+- Swap, add and remove parts from a wardrobe of all the game's own, and change their tints and decals.
+- Put sounds, effects and footsteps on an animation's timeline, for one unit or for all that use it.
+- Generate a model's levels of detail.
+- Make unit cards and portraits from the 3D view.
+
 ### For every editor
 
 - Undo and redo for every edit, and autosave with recovery after a crash.

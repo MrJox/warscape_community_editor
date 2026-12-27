@@ -1063,7 +1063,7 @@ pub fn register_builtin(c: &mut CommandRegistry<Editor>) {
     });
 
     c.add("focus", "focus", "frame the selection in the viewport", |e, _| {
-        viewport::focus_selection(e);
+        e.focus_selection();
         ok("")
     });
 

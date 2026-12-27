@@ -8,14 +8,16 @@ use std::collections::{HashMap, HashSet};
 
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, DrawList, Vec2, v2};
-use wce_editor::{icons, shortcuts, theme};
+use wce_editor::{icons, shortcuts, styled, theme};
 use wce_editor_core::document::Document as _;
 use wce_formats::variant_mesh::{Alternative, NodePath, VariantMesh, VariantMeshFile};
 use wce_render::unit_assembly::SlotPin;
 use wce_vfs::normalize;
 
+use super::thumbs::{Picked, Thing, fit_middle};
 use super::{Action, UnitTool, document, file_name};
 use crate::document::Structural;
+use crate::library::Scope;
 
 const ICON_WIDTH: f32 = 22.0;
 
@@ -282,8 +284,7 @@ impl UnitTool {
         }
 
         let Some(d) = document(e) else {
-            gui::text_disabled("No definition open.");
-            gui::text_wrapped("Open one from Units, or make one with File > New definition.");
+            self.draw_start(e, &mut actions);
             gui::end();
             return actions;
         };
@@ -296,12 +297,22 @@ impl UnitTool {
 
         self.tree.snapshot = Some(tree.clone());
 
-        // ---- the file, and the way to it
+        // ---- who wears it, the file, and the way to it
+        if let Some((unit, faction)) = self.wearer() {
+            gui::text(&unit);
+            gui::same_line();
+            gui::text_disabled(&faction);
+        }
+
         self.draw_way(&mut actions);
         gui::align_text_to_frame_padding();
         gui::text_colored(theme::palette().highlight, icons::FILE);
         gui::same_line();
         gui::text(&title);
+        if gui::is_item_hovered() {
+            gui::set_tooltip(&format!("{}\n{source}", self.preview_path));
+        }
+
         if modified {
             gui::same_line();
             gui::text_colored(theme::modified(), "*");
@@ -378,8 +389,9 @@ impl UnitTool {
             actions.push(Action::Edit(Structural::Remove, t));
         }
 
-        // ---- the filter
-        gui::set_next_item_width(-1.0);
+        // ---- the filter, and only what is selected
+        let side = gui::frame_height();
+        gui::set_next_item_width(-side - gui::item_spacing().x);
         gui::input_text(
             "##structure_filter",
             Some(&format!("{} Filter: slots, models, files", icons::SEARCH)),
@@ -387,6 +399,16 @@ impl UnitTool {
             128,
             0,
         );
+        gui::same_line();
+        gui::begin_disabled(sel.is_none());
+        let key = shortcuts::label(super::view::ISOLATE).map_or(String::new(), |k| format!(" ({k})"));
+        let tip = format!("Show only the selected part{key}: the rest is hidden until it is clicked again.");
+        if styled::toggle_button("structure_isolate", icons::SCAN_EYE, self.isolate, side, &tip) {
+            self.isolate = !self.isolate;
+        }
+
+        gui::end_disabled();
+
         let words: Vec<String> = self.tree.filter.split_whitespace().map(str::to_lowercase).collect();
 
         // A selection made elsewhere: open the rows above it, scroll to it.
@@ -444,6 +466,53 @@ impl UnitTool {
         actions
     }
 
+    /// With nothing open: what was open last, and the project's own.
+    fn draw_start(&mut self, e: &mut Editor, actions: &mut Vec<Action>) {
+        let there = |p: &String| e.vfs().is_some_and(|v| v.owner(p).is_some());
+        let recent: Vec<String> = self.settings.recent.iter().filter(|p| there(p)).cloned().collect();
+        let library = self.library.clone();
+        let ours: Vec<String> = library
+            .iter()
+            .flat_map(|l| l.listed(Scope::All, &[], true))
+            .map(|entry| entry.path.clone())
+            .filter(|p| !recent.contains(p))
+            .collect();
+        if recent.is_empty() && ours.is_empty() {
+            gui::text_disabled("No definition open.");
+            gui::text_wrapped("Open one from Units, or make one with File > New definition.");
+            return;
+        }
+
+        if gui::begin_child("##structure_start", v2(0.0, 0.0), 0, 0) {
+            for (title, paths) in [("Opened last", recent), ("In the project", ours)] {
+                if paths.is_empty() {
+                    continue;
+                }
+
+                gui::separator_text(title);
+                let cells: Vec<(Thing, String, bool)> = paths
+                    .iter()
+                    .map(|p| {
+                        let unit = library.as_ref().and_then(|l| l.unit_in(p)).map(|entry| entry.name.clone());
+                        let name = unit.unwrap_or_else(|| strip_ci(file_name(p), ".variantmeshdefinition").to_owned());
+                        (Thing::Shown(p.clone()), name, false)
+                    })
+                    .collect();
+                match self.grid(e, &cells, title) {
+                    Some(Picked::Click(k)) => actions.push(Action::Open(paths[k].clone())),
+                    Some(Picked::Lods(k)) => {
+                        actions.push(Action::Open(paths[k].clone()));
+                        actions.push(Action::Lods(Self::models_of_definition(e, &paths[k])));
+                    }
+
+                    None => {}
+                }
+            }
+        }
+
+        gui::end_child();
+    }
+
     /// The definitions the open one was reached through: a click goes back to one.
     fn draw_way(&self, actions: &mut Vec<Action>) {
         let edge = gui::cursor_screen_pos().x + gui::content_region_avail().x;
@@ -495,6 +564,16 @@ impl UnitTool {
             let avail = gui::content_region_avail().x;
             let text_w = avail - ICON_COLUMNS * ICON_WIDTH;
             let is_sel = self.selected.as_ref() == Some(&row.path);
+            let over = {
+                let m = gui::mouse_pos();
+                gui::is_window_hovered_with_children() && m.x >= p0.x && m.x < p0.x + avail && m.y >= p0.y && m.y < p0.y + row_h
+            };
+            if is_sel {
+                // As far as the icons.
+                let (a, b) = (v2(p0.x + text_w + gui::item_spacing().x * 0.5, p0.y), v2(p0.x + avail, p0.y + row_h));
+                let c = gui::style_color(gui::COL_HEADER);
+                dl.rect_filled(a, b, theme::u32([c.x, c.y, c.z, c.w]), 0.0);
+            }
 
             // The row: selection, double-click, context menu, drag source and drop target. Its highlight made as tall as the row.
             let spacing = gui::item_spacing().y;
@@ -606,8 +685,20 @@ impl UnitTool {
                 }
             }
 
-            // The icon, the name and the details.
+            // The icon, the name and the details, as far as the first icon the row has now.
             let own_problems = problems.get(&row.path);
+            let troubled = own_problems.is_some() || (below.contains(&row.path) && !words_open(&self.tree, &row.path));
+            let opens = row.kind == Kind::Reference && !row.file.trim().is_empty();
+            let targeted = matches!(row.kind, Kind::Mesh | Kind::Group | Kind::Reference)
+                && row.path.split_last().is_some_and(|(k, slot)| over || self.pins.slots.get(slot) == Some(&SlotPin::Alternative(*k)));
+            let taken = match row.kind {
+                _ if opens && targeted => 3.0,
+                _ if troubled => 2.0,
+                Kind::Slot => 1.0,
+                _ if opens || targeted => 1.0,
+                _ => 0.0,
+            };
+            let name_w = avail - taken * ICON_WIDTH;
             let text_col = if own_problems.is_some() { theme::u32(theme::warning()) } else { theme::u32(theme::text()) };
             let icon_col = match row.kind {
                 Kind::Root => theme::u32(theme::palette().highlight),
@@ -643,10 +734,11 @@ impl UnitTool {
                     *t = text;
                 }
             } else {
-                dl.push_clip_rect(v2(tx, p0.y), v2(p0.x + text_w - 2.0, p0.y + row_h));
+                dl.push_clip_rect(v2(tx, p0.y), v2(p0.x + name_w - 2.0, p0.y + row_h));
                 let ty = p0.y + (row_h - gui::text_line_height()) * 0.5;
-                dl.text(v2(tx, ty), text_col, &row.label);
-                let mut w = gui::calc_text_size(&row.label).x;
+                let label = fit_middle(&row.label, p0.x + name_w - 4.0 - tx);
+                dl.text(v2(tx, ty), text_col, &label);
+                let mut w = gui::calc_text_size(&label).x;
                 if row.kind == Kind::Slot && row.kids > 1 {
                     let n = format!("  {}", row.kids);
                     dl.text(v2(tx + w, ty), faded(theme::dim(), 0.2), &n);
@@ -661,7 +753,6 @@ impl UnitTool {
             }
 
             // A reference's file, in the column of the slots' eyes.
-            let opens = row.kind == Kind::Reference && !row.file.trim().is_empty();
             if opens {
                 let ox = p0.x + avail - ICON_WIDTH;
                 gui::set_cursor_screen_pos(v2(ox, p0.y));
@@ -815,6 +906,7 @@ impl UnitTool {
         }
 
         gui::separator();
+        self.view_items(&row.path);
         if super::lods::menu_item(row.kind != Kind::Mesh || !row.file.is_empty()) {
             // The alternative clicked, not another one of the same model.
             if row.kind != Kind::Slot
@@ -916,6 +1008,10 @@ impl UnitTool {
         if pressed(gui::KEY_F2) && row.kind == Kind::Slot {
             self.tree.rename = Some((row.path.clone(), row.label.clone()));
             self.tree.rename_focus = true;
+        }
+
+        if shortcuts::pressed_here("focus", false, false) {
+            actions.push(Action::Frame(row.path.clone()));
         }
 
         if row.kind != Kind::Root && tree.node(&row.path).is_some() {
