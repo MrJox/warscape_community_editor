@@ -1492,9 +1492,9 @@ impl Renderer {
             for &b in &vis.active {
                 let m = set.batch_mesh(b);
 
-                // A rope's vertex isn't the f16 position the pick layout reads (and is a line a click would hardly find); a campaign tree
-                // clump's is placed by its own vertex shader (scaled and turned there), and no clump is an item to pick.
-                if matches!(m.kind, crate::model_cache::MeshKind::Rope | crate::model_cache::MeshKind::CampaignVegetation) {
+                // A rope's vertex isn't the f16 position the pick layout reads (and is a line a click would hardly find). A campaign tree
+                // clump is where its entity's matrix puts it, as its own vertex shader does.
+                if m.kind == crate::model_cache::MeshKind::Rope {
                     continue;
                 }
 

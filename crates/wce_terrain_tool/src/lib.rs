@@ -24,8 +24,10 @@ mod settlements;
 mod settlements_ui;
 mod skybox;
 mod start_figures;
+mod terry_ui;
 mod terry_view;
 mod tool;
+mod trees;
 mod validate;
 
 pub use tool::TerrainTool;

@@ -3,6 +3,7 @@
 //! locations. What the map looks like is not published by the document: the Terrain tool streams it around the camera on its own layer
 //! (`wce_map_view::MapView`).
 
+use crate::forest::{item_tree, tree_item, trees_of};
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use wce_editor_core::command::{CommandStack, History};
 use wce_editor_core::document::{Document, DocumentCore, SaveTarget};
 use wce_scene::render_scene::{LayerId, RenderScene};
 use wce_terrain::MapModel;
+use wce_terrain::forest::TreeId;
 use wce_tile::battle_map::context::PlacedMap;
 use wce_tile::battle_map::locations::BattleLocations;
 use wce_tile::battle_map::tile_db::TileDatabase;
@@ -95,6 +97,15 @@ pub struct MapDocument {
     /// A campaign's start as its tables make it (`crate::start`).
     pub start: crate::start::StartState,
 
+    /// A campaign map's trees, beside those of its model (`crate::forest`).
+    pub(crate) forest: crate::forest::ForestState,
+
+    /// How far the land has been moved under them since they were read, as far as it is known (made on a worker).
+    pub forest_lift: Option<Arc<wce_terrain_io::attila::campaign_heights::TreeLift>>,
+
+    /// The items of trees that took the place of the selected ones (another model): the tool selects them.
+    pub moved_trees: Vec<u64>,
+
     /// Opened from an autosave copy (the folder it reads its files from: `Editor`'s session keeps it until the session ends): modified
     /// until saved into `save_dir`.
     pub restored_from: Option<PathBuf>,
@@ -170,8 +181,36 @@ impl TerryFrame {
     }
 }
 
-/// A gizmo gesture on `.terry` entities: its id, the items' positions when it started, the move so far (metres).
-type Gesture = (u64, std::collections::HashMap<u64, [f64; 3]>, [f64; 3]);
+/// A gizmo gesture on `.terry` entities: the items as they were when it started, and the move so far, in the `.terry`'s units and as the
+/// view's matrix.
+#[derive(Clone)]
+struct Gesture {
+    id: u64,
+    starts: std::collections::HashMap<u64, GestureStart>,
+    trees: Vec<(TreeId, wce_terrain::forest::Tree)>,
+    moved: [f64; 3],
+    delta: wce_foundation::math::Float4x4,
+}
+
+/// How far a gizmo's matrix is from no turn at all, past what its own rounding is.
+const TURNED: f32 = 1e-4;
+
+/// An entity's `ECTransform` when a gesture started.
+#[derive(Clone)]
+struct GestureStart {
+    /// Its position and its rotation as they were written.
+    texts: [String; 2],
+    position: [f64; 3],
+    scale: [f64; 3],
+
+    /// Its marker's matrix (`campaign::matrix`).
+    matrix: [f32; 16],
+}
+
+/// Three numbers of an `ECTransform`.
+fn texts(v: [f64; 3]) -> String {
+    v.map(wce_terrain::terry::number_text).join(" ")
+}
 
 /// Cells a side of the map's grid in `.terry` metres (docs/re/terry.md).
 pub const TERRY_CELL: f64 = 256.0;
@@ -242,6 +281,9 @@ impl MapDocument {
             movement: None,
             roads_at_start: true,
             start: Default::default(),
+            forest: Default::default(),
+            forest_lift: None,
+            moved_trees: vec![],
             restored_from: None,
         }
     }
@@ -284,6 +326,7 @@ impl MapDocument {
         }
 
         self.autosave_start(dir)?;
+        self.autosave_forest(dir)?;
         std::fs::create_dir_all(&map).map_err(|e| format!("{}: {e}", map.display()))?;
         std::fs::write(dir.join(AUTOSAVE_REFS), refs).map_err(|e| format!("{}: {e}", dir.join(AUTOSAVE_REFS).display()))
     }
@@ -365,7 +408,6 @@ impl MapDocument {
     /// A `.terry` edit onto the history (applied by pushing it, or already done: `TerrySpliceCommand::done`).
     pub fn push_terry(&mut self, cmd: Box<dyn wce_editor_core::command::Command<Option<MapModel>>>) {
         self.history.push(cmd);
-        self.terry_revision.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// An entity's position in the view's frame (scene units).
@@ -375,9 +417,7 @@ impl MapDocument {
         let w = p.world_position(id);
         let t = self.terry_frame;
         let (x, z) = t.to_frame(w[0], w[2]);
-        // A campaign map's entities on its LF (its metres over 0.2: `wce_tile::tile_project::height_unit`); a battle map's `.terry` y.
-        let y = if t.y_from_lf { self.lf_metres_at(w[0], w[2]) / 0.2 } else { w[1] / t.unit.max(1e-9) };
-        Some(wce_foundation::math::Float3::new(x as f32, y as f32, z as f32))
+        Some(wce_foundation::math::Float3::new(x as f32, (w[1] / t.unit.max(1e-9)) as f32, z as f32))
     }
 
     /// The LF height (metres) under a `.terry` point (metres from the map's centre).
@@ -386,16 +426,16 @@ impl MapDocument {
         self.placed.lf_metres(cx, cy)
     }
 
-    /// The `.terry` y of a new entity standing at a point: a battle map's the LF's metres; a campaign map's as the kit's props have
-    /// theirs, 0.0025 an LF metre (the lowest on their ground rise 0.0022 a metre: not the drawn terrain's scale, which is 5 times that;
-    /// the game stands `ECLandscapeAbove` props on the ground). ASSUMPTION.
+    /// The `.terry` y of a new entity standing on the LF at a point: a battle map's the LF's metres; a campaign map's as its props and
+    /// trees have theirs, 5 / 128 of a cell an LF metre (the medians of `main_attila_map`'s 14 329 props and 123 029 trees over
+    /// their ground agree within 4 %), the drawn ground's own scale.
     pub fn terry_y_at(&self, x: f64, z: f64) -> f64 {
         let m = self.lf_metres_at(x, z);
         if !self.terry_frame.y_from_lf {
             return m;
         }
 
-        m * self.terry_frame.unit
+        m / 0.2 * self.terry_frame.unit
     }
 
     /// A cell layer of the model to paint on (its index in `MapModel::layers`; the file is marked edited); the finished stroke goes on the
@@ -432,6 +472,16 @@ impl MapDocument {
     /// A finished stroke onto the history (it is in the field already: applying it again changes nothing).
     pub fn push_stroke(&mut self, cmd: crate::lf::LfStrokeCommand) {
         self.push_command(Box::new(cmd));
+    }
+
+    /// An edit of the trees onto the history: one of a gesture's goes in the step before.
+    pub(crate) fn push_forest(&mut self, cmd: Box<dyn wce_editor_core::command::Command<Option<MapModel>>>) {
+        use wce_editor_core::command::History;
+        let alone = cmd.merge_key() == 0;
+        self.history.push(cmd);
+        if alone {
+            self.history.break_merge();
+        }
     }
 
     pub(crate) fn push_command(&mut self, cmd: Box<dyn wce_editor_core::command::Command<Option<MapModel>>>) {
@@ -576,7 +626,7 @@ impl Document for MapDocument {
         let dir = if target.path.as_os_str().is_empty() { self.save_dir.as_ref().ok_or("no save destination")? } else { &target.path };
         let changed = self.io_changes.lock().map_err(|e| e.to_string())?.reason(dir)?;
         if changed.is_none() && self.is_save_dir(dir)? {
-            return self.start_changed();
+            return Ok(self.start_changed()?.or(self.forest_changed()?));
         }
         Ok(changed)
     }
@@ -599,6 +649,9 @@ impl Document for MapDocument {
     }
 
     fn describe(&self, item: wce_scene::render_scene::SourceRef) -> String {
+        if let Some(id) = item_tree(item.item) {
+            return self.describe_tree(id);
+        }
         let Some(p) = self.project() else { return String::new() };
         p.entity(item.item).map_or_else(String::new, |e| format!("{} ({})", e.name, p.kind(e).name()))
     }
@@ -608,6 +661,10 @@ impl Document for MapDocument {
     /// sets it on all of them, one step on the history. Three-number attributes (positions, rotations) are shown, not edited.
     fn inspect_many(&mut self, items: &[wce_scene::render_scene::SourceRef], ins: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
         use crate::terry::{TerryAttrCommand, TerryAttrsCommand};
+        if let Some(trees) = trees_of(items) {
+            self.inspect_trees(&trees, ins);
+            return true;
+        }
         let Some(p) = self.project() else { return false };
         let ents: Vec<wce_terrain::terry::TerryEntity> = items.iter().filter_map(|s| p.entity(s.item).cloned()).collect();
         if ents.len() < 2 {
@@ -709,6 +766,9 @@ impl Document for MapDocument {
 
     fn inspect(&mut self, item: wce_scene::render_scene::SourceRef, ins: &mut dyn wce_editor_core::inspector::Inspector) {
         use crate::terry::TerryAttrCommand;
+        if let Some(id) = item_tree(item.item) {
+            return self.inspect_trees(&[id], ins);
+        }
         let Some(p) = self.project() else { return };
         let Some(e) = p.entity(item.item).cloned() else { return };
         let revision = self.terry_revision.clone();
@@ -809,33 +869,53 @@ impl Document for MapDocument {
     }
 
     fn item_transform(&self, item: wce_scene::render_scene::SourceRef) -> Option<wce_foundation::math::Float4x4> {
+        if let Some(id) = item_tree(item.item) {
+            return self.tree_transform(id);
+        }
         let p = self.frame_position(item.item)?;
         let mut m = wce_foundation::math::Float4x4::IDENTITY;
+        if self.terry_frame.y_from_lf
+            && let Some(s) = self.gesture_start(item.item)
+        {
+            // Its own axes, for the gizmo: not its size.
+            for c in 0..3 {
+                let a = &s.matrix[c * 4..c * 4 + 3];
+                let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt();
+                if n > 0.0 {
+                    (m.m[0][c], m.m[1][c], m.m[2][c]) = (a[0] / n, a[1] / n, a[2] / n);
+                }
+            }
+        }
         (m.m[0][3], m.m[1][3], m.m[2][3]) = (p.x, p.y, p.z);
         Some(m)
     }
 
-    /// Moves entities by the gizmo's delta: an `ECTileAlignment` one snapped to the cell grid (256 m), a root `ECLandscapeAbove` one put on
-    /// the LF; one undo step a gesture.
+    /// Moves entities by the gizmo's delta: an `ECTileAlignment` one snapped to the cell grid (256 m), a battle map's root
+    /// `ECLandscapeAbove` one put on the LF; a campaign map's rises and falls with the ground it is moved over, and turns too. One undo
+    /// step a gesture.
     fn transform_items(&mut self, items: &[wce_scene::render_scene::SourceRef], delta: &wce_foundation::math::Float4x4, gesture: u64) {
-        use crate::terry::TerryAttrCommand;
         let u = self.terry_frame.unit;
         let d = [f64::from(delta.m[0][3]) * u, f64::from(delta.m[1][3]) * u, f64::from(delta.m[2][3]) * u / self.terry_frame.z_stretch];
-        if self.gesture.as_ref().is_none_or(|g| g.0 != gesture) {
-            let starts = self
-                .project()
-                .map(|p| items.iter().filter_map(|i| Some((i.item, p.local_position(p.entity(i.item)?)?))).collect())
-                .unwrap_or_default();
-            self.gesture = Some((gesture, starts, [0.0; 3]));
-        }
-
+        self.begin_gesture(items, gesture);
         let Some(g) = self.gesture.as_mut() else { return };
-        g.2 = [g.2[0] + d[0], g.2[1] + d[1], g.2[2] + d[2]];
-        let (acc, starts) = (g.2, g.1.clone());
+        g.moved = [g.moved[0] + d[0], g.moved[1] + d[1], g.moved[2] + d[2]];
+        g.delta = *delta * g.delta;
+        let g = g.clone();
+        if !g.trees.is_empty() {
+            self.transform_trees(&g.trees, &g.delta, gesture);
+        }
+        let turned = g.delta.m.iter().take(3).enumerate().any(|(i, r)| (0..3).any(|j| (r[j] - f32::from(u8::from(i == j))).abs() > TURNED));
         let Some(p) = self.project() else { return };
-        let mut cmds = vec![];
-        for (id, start) in starts {
+        let (acc, campaign) = (g.moved, self.terry_frame.y_from_lf);
+        let mut sets = vec![];
+        for (&id, start) in &g.starts {
             let Some(e) = p.entity(id) else { continue };
+            if campaign && turned {
+                sets.extend(self.turned(id, start, &g.delta, g.starts.len() == 1));
+                continue;
+            }
+            let was = &start.texts;
+            let start = start.position;
             let parent = p.transform_parent_of(id).map_or([0.0; 3], |q| p.world_position(q));
             let mut l = [start[0] + acc[0], start[1] + acc[1], start[2] + acc[2]];
             if p.component(e, "ECTileAlignment").is_some() {
@@ -844,29 +924,48 @@ impl Document for MapDocument {
                 }
             }
 
-            if p.component(e, "ECLandscapeAbove").is_some() && p.transform_parent_of(id).is_none() {
+            if campaign {
+                l[1] += self.terry_y_at(l[0], l[2]) - self.terry_y_at(start[0], start[2]);
+            } else if p.component(e, "ECLandscapeAbove").is_some() && p.transform_parent_of(id).is_none() {
                 l[1] = self.lf_metres_at(l[0], l[2]);
             }
 
-            let Some(t) = p.component(e, "ECTransform") else { continue };
-            let before = p.doc.get(t, "position").unwrap_or_default();
-            let after = l.iter().map(|&v| wce_terrain::terry::number_text(v)).collect::<Vec<_>>().join(" ");
-            if after != before {
-                cmds.push(TerryAttrCommand {
-                    id,
-                    component: "ECTransform".to_owned(),
-                    attr: "position".to_owned(),
-                    before,
-                    after,
-                    key: gesture ^ id.rotate_left(17) | 1,
-                    revision: self.terry_revision.clone(),
-                });
+            sets.push((id, "position", if l == start { was[0].clone() } else { texts(l) }));
+            if campaign {
+                // Both of them in every step of a gesture, or its steps would not be one.
+                sets.push((id, "rotation", was[1].clone()));
             }
         }
 
-        for c in cmds {
-            self.push_terry(Box::new(c));
+        self.set_transforms(sets, gesture);
+    }
+
+    /// Scales a campaign map's entities each on its own place, along its own axes.
+    fn scale_items(
+        &mut self,
+        items: &[wce_scene::render_scene::SourceRef],
+        factor: [f32; 3],
+        _delta: &wce_foundation::math::Float4x4,
+        gesture: u64,
+    ) {
+        if !self.terry_frame.y_from_lf {
+            return;
         }
+        self.begin_gesture(items, gesture);
+        let Some(g) = &self.gesture else { return };
+        let scaled = |s: &GestureStart| [0, 1, 2].map(|i| (s.scale[i] * f64::from(factor[i]) * 1e6).round() / 1e6);
+        let sets = g.starts.iter().map(|(&id, s)| (id, "scale", texts(scaled(s)))).collect();
+        self.set_transforms(sets, gesture);
+    }
+
+    /// Copies of the entities where they are.
+    fn duplicate_items(&mut self, items: &[wce_scene::render_scene::SourceRef]) -> Vec<wce_scene::render_scene::SourceRef> {
+        let doc = items.first().map_or(0, |i| i.doc);
+        let copies = match trees_of(items) {
+            Some(trees) => self.copy_trees(&trees, 0.0).unwrap_or_default().into_iter().map(tree_item).collect(),
+            None => self.copy_entities(&items.iter().map(|i| i.item).collect::<Vec<_>>(), 0.0).unwrap_or_default(),
+        };
+        copies.into_iter().map(|item| wce_scene::render_scene::SourceRef { doc, item }).collect()
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -891,6 +990,161 @@ mod tests {
         assert!((cx - 1058.7).abs() < 0.1 && (cy - 732.5).abs() < 0.1, "{cx} {cy}");
         // Without bounds: 0.32 a cell.
         assert!((TerryFrame::campaign(2032, 1441, None).cell - 0.32).abs() < 1e-12);
+    }
+}
+
+/// Entities under the gizmo.
+impl MapDocument {
+    fn gesture_start(&self, id: u64) -> Option<GestureStart> {
+        let p = self.project()?;
+        let e = p.entity(id)?;
+        let scale = p.component(e, "ECTransform").and_then(|c| p.doc.get(c, "scale")).unwrap_or_default();
+        let s: Vec<f64> = scale.split_whitespace().filter_map(|t| t.parse().ok()).collect();
+        let text = |attr: &str| p.component(e, "ECTransform").and_then(|c| p.doc.get(c, attr)).unwrap_or_default();
+        Some(GestureStart {
+            texts: ["position", "rotation"].map(text),
+            position: p.local_position(e)?,
+            scale: if let [x, y, z] = s[..] { [x, y, z] } else { [1.0; 3] },
+            matrix: wce_terrain_io::attila::campaign::matrix(p, e),
+        })
+    }
+
+    fn begin_gesture(&mut self, items: &[wce_scene::render_scene::SourceRef], id: u64) {
+        if self.gesture.as_ref().is_some_and(|g| g.id == id) {
+            return;
+        }
+        let starts = items.iter().filter_map(|i| Some((i.item, self.gesture_start(i.item)?))).collect();
+        let trees = self
+            .forest()
+            .map_or_else(Vec::new, |f| items.iter().filter_map(|i| item_tree(i.item)).filter_map(|id| Some((id, *f.tree(id)?))).collect());
+        self.gesture = Some(Gesture { id, starts, trees, moved: [0.0; 3], delta: wce_foundation::math::Float4x4::IDENTITY });
+    }
+
+    /// The turn a gesture gives an entity, and the place when others turn with it: its new attributes.
+    fn turned(&self, id: u64, s: &GestureStart, delta: &wce_foundation::math::Float4x4, alone: bool) -> [(u64, &'static str, String); 2] {
+        let (t, d) = (self.terry_frame, &delta.m);
+        let mut m = s.matrix;
+        for c in 0..3 {
+            let a = [s.matrix[c * 4], s.matrix[c * 4 + 1], s.matrix[c * 4 + 2]];
+            for r in 0..3 {
+                m[c * 4 + r] = d[r][0] * a[0] + d[r][1] * a[1] + d[r][2] * a[2];
+            }
+        }
+        let rotation = (id, "rotation", texts(wce_terrain_io::built::turn_and_scale(&m).0));
+        // One turned about itself stays exactly where it is.
+        if alone {
+            return [(id, "position", s.texts[0].clone()), rotation];
+        }
+        let (x, z) = t.to_frame(s.position[0], s.position[2]);
+        let from = [x, s.position[1] / t.unit, z];
+        let to: [f64; 3] = std::array::from_fn(|r| (0..3).map(|c| f64::from(d[r][c]) * from[c]).sum::<f64>() + f64::from(d[r][3]));
+        let (x, z) = t.from_frame(to[0], to[2]);
+        let ground = self.terry_y_at(x, z) - self.terry_y_at(s.position[0], s.position[2]);
+        [(id, "position", texts([x, to[1] * t.unit + ground, z])), rotation]
+    }
+
+    /// Sets attributes of entities' `ECTransform`, as steps of a gesture.
+    fn set_transforms(&mut self, sets: Vec<(u64, &'static str, String)>, gesture: u64) {
+        let Some(p) = self.project() else { return };
+        let mut edits = vec![];
+        for (id, attr, after) in sets {
+            let before = p.entity(id).and_then(|e| p.component(e, "ECTransform")).and_then(|c| p.doc.get(c, attr));
+            let Some(before) = before else { continue };
+            edits.push(crate::terry::TerryAttrCommand {
+                id,
+                component: "ECTransform".to_owned(),
+                attr: attr.to_owned(),
+                before,
+                after,
+                key: 0,
+                revision: self.terry_revision.clone(),
+            });
+        }
+        if edits.iter().any(|e| e.before != e.after) {
+            edits.sort_by(|a, b| (a.id, &a.attr).cmp(&(b.id, &b.attr)));
+            self.push_terry(Box::new(crate::terry::TerryAttrsCommand { edits, key: gesture | 1 << 63 }));
+        }
+    }
+
+    /// Stands the scene's entities on the ground of the view (a campaign map's: they have no parents). How many.
+    pub(crate) fn stand_entities(&mut self, ids: &[u64], ground: &dyn Fn(f64, f64) -> f32) -> usize {
+        let t = self.terry_frame;
+        let sets: Vec<_> = ids
+            .iter()
+            .filter_map(|&id| {
+                let [x, _, z] = self.gesture_start(id)?.position;
+                let (fx, fz) = t.to_frame(x, z);
+                Some((id, "position", texts([x, f64::from(ground(fx, fz)) * t.unit, z])))
+            })
+            .collect();
+        let n = sets.len();
+        self.set_transforms(sets, 0);
+        wce_editor_core::document::Document::history_mut(self).break_merge();
+        n
+    }
+
+    /// Copies entities with their descendants (new ids, the references among them renamed), `east` further east: one step on the history.
+    /// The copies' ids.
+    ///
+    /// # Errors
+    ///
+    /// The map has no scene, or a copy can't be put in it.
+    pub fn copy_entities(&mut self, ids: &[u64], east: f64) -> Result<Vec<u64>, String> {
+        let p = self.project().ok_or("this map has no .terry project")?;
+        let roots: Vec<u64> = ids.iter().copied().filter(|&id| p.parent_of(id).is_none_or(|q| !ids.contains(&q))).collect();
+        let (mut next, mut copies) = (p.next_id(), vec![]);
+        let mut xml = String::new();
+        for &root in &roots {
+            let texts = p.entity_text(root);
+            let map: std::collections::HashMap<u64, u64> = texts
+                .iter()
+                .map(|(old, _)| {
+                    next += 1;
+                    (*old, next - 1)
+                })
+                .collect();
+
+            copies.extend(map.get(&root));
+            for (old, text) in texts {
+                let mut t = text;
+                for (a, b) in &map {
+                    t = t.replace(&format!("id=\"{a:x}\""), &format!("id=\"{b:x}\""));
+                }
+
+                // A cell to the east: each copied entity placed on its own (the root, a BCA's zones' regions: no transform parent in the copy).
+                if p.transform_parent_of(old).is_none_or(|q| !map.contains_key(&q))
+                    && let Some(pos) = p.entity(old).and_then(|x| p.local_position(x))
+                {
+                    let n = |v: f64| wce_terrain::terry::number_text(v);
+                    t = t.replacen(
+                        &format!("position=\"{} {} {}\"", n(pos[0]), n(pos[1]), n(pos[2])),
+                        &format!("position=\"{} {} {}\"", n(pos[0] + east), n(pos[1]), n(pos[2])),
+                        1,
+                    );
+                }
+
+                // The text's own lines lose the indent of the scene's entities (insert_entities puts it back).
+                let lines: Vec<&str> = t.lines().collect();
+                let indent =
+                    lines.iter().skip(1).filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
+                for (k, l) in lines.iter().enumerate() {
+                    let l = l.trim_end_matches('\r');
+                    xml += if k == 0 { l } else { l.get(indent..).unwrap_or(l.trim_start()) };
+                    xml.push('\n');
+                }
+            }
+        }
+
+        let xml = xml.trim_end().to_owned();
+        let splices = self.project_mut().ok_or("no scene")?.insert_entities(&xml).map_err(|e| e.to_string())?;
+        let revision = self.terry_revision.clone();
+        self.push_terry(Box::new(crate::terry::TerrySpliceCommand {
+            name: "duplicate entities".to_owned(),
+            splices,
+            done: true,
+            revision,
+        }));
+        Ok(copies)
     }
 }
 
@@ -973,6 +1227,7 @@ impl MapDocument {
         let owned = self.is_save_dir(&dir)?;
         // The start's tables have a folder of their own: a copy of the map elsewhere goes without them.
         let start = if owned { self.save_start(overwrite)? } else { 0 };
+        let trees = owned && self.save_forest(overwrite)?;
         // Preflight rejection leaves active/history/dirty state untouched. A successful save publishes a completed stroke only.
         self.normal_source_bytes.lock().map_err(|e| e.to_string())?.extend(normal_sources);
         let model = self.model().ok_or("no map model")?;
@@ -1038,6 +1293,11 @@ impl MapDocument {
             Some(campaign) if owned => message += &format!("; the start of {campaign}: {start} files written"),
             Some(_) => message += "; without the campaign's start (it is the project's)",
             None => {}
+        }
+        if trees {
+            message += "; its trees written";
+        } else if !owned && self.own_forest().is_some() {
+            message += "; without the map's trees (they are the project's)";
         }
         self.message = Some(message);
         Ok(())

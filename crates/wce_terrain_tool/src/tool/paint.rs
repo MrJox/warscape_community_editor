@@ -203,6 +203,9 @@ impl TerrainTool {
         for (m, land) in [(self.mirror.clone(), true), (self.sea_mirror.clone(), false)] {
             let Some(m) = m else { continue };
             let Some(rect) = m.take_touched() else { continue };
+            if land {
+                self.props.land_moved();
+            }
             if land && let Some(pick) = self.pick.as_mut() {
                 let v = m.view_rect(rect);
                 let values = pick.lf.values.read();
@@ -473,6 +476,21 @@ impl TerrainTool {
             if !self.big_tiles.is_empty() {
                 let frame = self.view.frame()?;
                 return crate::big_tiles::outlines(&self.big_tiles, &frame, &|x, z| self.view.ground_at(x, z));
+            }
+            if self.trees_shown() && self.trees.brush() {
+                let ((p, _), frame) = (self.cursor?, self.view.frame()?);
+                let (cx, cy) = frame.cell_of(f64::from(p.x), f64::from(p.z));
+                let at = |k: i32| {
+                    let (s, c) = (f64::from(k) / 64.0 * std::f64::consts::TAU).sin_cos();
+                    let r = f64::from(self.trees.radius);
+                    let (x, z) = frame.from_map.apply(cx + c * r, cy + s * r);
+                    wce_scene::render_scene::OverlayVertex {
+                        p: Float3::new(x as f32, self.view.ground_at(x, z) + 0.5, z as f32),
+                        rgba: 0xFF40_D0FF,
+                    }
+                };
+                let lines = (0..64).flat_map(|k| [at(k), at(k + 1)]).collect();
+                return Some(wce_scene::render_scene::Overlay { lines, depth_test: false, ..Default::default() });
             }
             if !self.paint.on {
                 return None;

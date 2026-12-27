@@ -15,19 +15,20 @@ works in game (step 5). Phase 4's code is done and checked unattended on both ma
 end). Phase 5, settlements: steps 1 (controls) and 2 (what the start's tables hold of the settlements) done, and names and provinces
 (taken out of step 6), not in game yet. **Its steps 3 to 6 wait for CAIME's authors** ("CAIME" below: their permission was asked on
 2026-12-27). Meanwhile, asked for by the user: the cell brush tells of the big tiles it breaks, names and provinces, and the factions
-at the start (Phase 6), all done and checked unattended on both maps, not in game yet. **Next: the in-game tests, together, with the
-user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history whose place name had an empty key and
-no text after it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without
-children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from
-the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless
-factions for hordes. The generator was then checked against the game's code (the symbolised Linux build): the start date and its
-season, starting effect bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when
-edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start
-was tried in game before that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree
-(`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at
-TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`;
-`sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit;
-TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+at the start (Phase 6), and the props and trees (Phase 6b), all done and checked unattended on both maps, not in game yet. **Next: the
+in-game tests, together, with the user**, then Phase 7. TDD's start had crashed the load: four armies without a home had a history
+whose place name had an empty key and no text after it, which the game always reads after an empty key. The first `main_attila` one had
+crashed on an array item without children. rpfm's generator now refuses to write either (`check_readable`), for Attila. Also fixed: the
+armies' tradition sets came from the subculture's name, which no mod follows (now from `character_skill_node_sets`), spies had a
+bodyguard, and the AI took landless factions for hordes. The generator was then checked against the game's code (the symbolised Linux
+build): the start date and its season, starting effect bundles, building health, legion names, trade income and tributes, and eight
+columns that did nothing when edited (GDP, population, wealth, ...) are now written as the game does; starting prestige isn't, and the
+build warns of it. TDD's start was tried in game before that, and its pack made again after it. The rpfm side is the branch
+`startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on rpfm's `develop`. To do with the
+user: that merge, and a look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests
+against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/`
+(`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is
+`~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -255,6 +256,19 @@ and in the tool `factions.rs`, `factions_ui.rs`, `kin.rs`; what they do is in [t
 both maps by script: edits and refusals, undo, save and open again (Attila), and the exported `startpos.esf` read back: treasury,
 religion, stances on both sides, a new vassal in its master's wars, technologies and the new relatives are in it. To see in game: a new
 relative in the family tree, and a new vassal.
+
+### 6b. Props and trees
+
+Asked for by the user on 2026-12-27 (the Black Gate, Gondor's beacons, the forests). What it does is in
+[terrain.md](../tools/terrain.md), "Props, effects and trees of a campaign map". Two more source files: the scene of a pack map's
+`prop_marker.markers` as entities and back (`built::markers`), and the tree list (`wce_terrain::forest`, a list byte for byte when
+unedited).
+
+- A tree keeps the height of the land its list was made for (`ForestState::land`); the difference with the land as it is now
+  (`TreeLift`) is added when it is drawn and when it is written.
+- A prop's or tree's y is the LF's metres x 5/128 x the world's units a cell, plus the relief of the tile under it.
+- Checked by script on both maps: move, turn, scale, copy, delete, paint, thin, clear, undo, save and open again, and the export.
+- TDD's `beacons_of_gondor.lua` goes by units and regions, never by the beacons' props: they can be moved.
 
 ### 7. Release
 

@@ -55,7 +55,7 @@ pub(in crate::built) fn load(m: &MapModel) -> Result<Option<(TerryProject, Arc<B
 
 pub(in crate::built) fn authority(m: &MapModel) -> Result<Option<&BuiltSceneSource>> {
     let Some(source) = m.built_scene.as_deref() else {
-        if m.project.as_ref().is_some_and(|p| p.path == super::super::SCENE || p.edited()) {
+        if m.campaign_markers.is_none() && m.project.as_ref().is_some_and(|p| p.path == super::super::SCENE || p.edited()) {
             return Err(file_error("locations.blm", "the edited scene has no captured native authority; reopen the map"));
         }
         return Ok(None);

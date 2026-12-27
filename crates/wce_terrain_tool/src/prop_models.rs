@@ -16,7 +16,7 @@
 //! map showed autumn's and winter's trees among its own). ASSUMPTIONS: the second byte is the turn in sixths (its six values equally
 //! common); the first byte (1 on 5582) is not read.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
@@ -24,28 +24,85 @@ use wce_foundation::math::Float4x4;
 use wce_scene::render_scene::{
     DEFAULT_INSTANCE_PARAMS, DocumentId, EntityId, FactionColours, LayerId, MeshInstance, Payload, SourceRef, VfxEmitter,
 };
-use wce_terrain::terry::EntityKind;
+use wce_terrain::LfRole;
+use wce_terrain::forest::{Forest, Tree, TreeId};
+use wce_terrain::paged::PagedU16;
+use wce_terrain::terry::{EntityKind, TerryEntity, TerryProject};
 use wce_terrain_editor::MapDocument;
+use wce_terrain_editor::forest::tree_item;
+use wce_terrain_io::attila::campaign_heights::TreeLift;
 use wce_terrain_io::attila::start::CampaignSource;
 use wce_tile_editor::tile_document::context::Frame;
 
-/// A campaign's tree list (`trees.campaign_tree_list`).
+/// A campaign's forest as the view looks for its trees: by square of the map.
 pub struct CampaignTrees {
-    pub models: Vec<String>,
+    pub forest: Arc<Forest>,
 
-    /// (model, cell x, cell y (down), turn in sixths, the file's y).
-    pub trees: Vec<(u16, f32, f32, u8, f32)>,
+    /// The models' paths, as the forest's list has them.
+    models: Vec<String>,
 
-    /// Per tree: its list position (x east, z north, the campaign world's units: the hex map's frame), when the list marks it
-    /// removable (the record's first byte, `m_can_be_removed`): farmland hides it (`CampaignTrees::hidden_by`).
-    pub removable: Vec<Option<(f32, f32)>>,
+    /// The map's size in cells.
+    size: (f32, f32),
 
     /// Cells a unit of the list (its models' too: the game's vertex shader puts a model's vertices at the list's position plus 0.4 times
     /// theirs, `rigidcampaignvegetation.hlsl`; the 0.4 is the model cache's), across.
     pub cells_per_unit: f32,
 
-    /// The trees' indices by square of BUCKET cells (x, y).
-    buckets: std::collections::HashMap<(i32, i32), Vec<u32>>,
+    /// The standing trees by square of BUCKET cells (x, y).
+    buckets: HashMap<(i32, i32), Vec<TreeId>>,
+}
+
+/// A scene's props as they were read at a revision of it.
+struct PropList {
+    doc: DocumentId,
+    revision: u64,
+    list: Vec<Prop>,
+
+    /// Where a prop is in the list, by its entity; none are kept when a prop hangs from another entity, which moves it.
+    at: Option<HashMap<u64, usize>>,
+}
+
+impl PropList {
+    fn read(doc: DocumentId, revision: u64, p: &TerryProject) -> Self {
+        let list: Vec<Prop> = p.entities.iter().filter_map(|x| prop_of(p, x)).collect();
+        let alone = p.entities.iter().all(|x| p.transform_parent_of(x.id).is_none());
+        let at = alone.then(|| list.iter().enumerate().map(|(i, x)| (x.key, i)).collect());
+        Self { doc, revision, list, at }
+    }
+
+    /// Follows the scene to a revision when nothing but its props moved since: those.
+    fn follow(&mut self, doc: DocumentId, d: &MapDocument, p: &TerryProject) -> Option<HashSet<u64>> {
+        let at = self.at.as_ref().filter(|_| self.doc == doc)?;
+        let moved = d.terry_revision.moved_since(self.revision)?;
+        if !moved.iter().all(|id| at.contains_key(id)) {
+            return None;
+        }
+        for id in &moved {
+            self.list[at[id]] = prop_of(p, p.entity(*id)?)?;
+        }
+        self.revision = d.terry_revision.now();
+        Some(moved)
+    }
+}
+
+fn prop_of(p: &TerryProject, x: &TerryEntity) -> Option<Prop> {
+    match p.kind(x) {
+        EntityKind::Prop(model) if !model.is_empty() => Some(Prop {
+            key: x.id,
+            at: p.world_position(x.id),
+            model: model.to_lowercase().replace('\\', "/"),
+            matrix: wce_terrain_io::attila::campaign::matrix(p, x),
+            item: x.id,
+            seasons: wce_terrain_io::attila::campaign::seasons(p, x),
+        }),
+        _ => None,
+    }
+}
+
+/// How far the land has moved under the trees: being found, or in the document.
+enum Lifting {
+    Asked(Arc<std::sync::OnceLock<Option<Arc<TreeLift>>>>),
+    Known,
 }
 
 /// The side of a tree bucket (cells).
@@ -61,23 +118,75 @@ const AQUEDUCT_KEY: u64 = 1 << 61;
 const SPRAWL_KEY: u64 = 1 << 60;
 
 impl CampaignTrees {
-    /// The indices of the trees within `r` cells of a cell.
-    fn near(&self, cx: f32, cy: f32, r: f32) -> impl Iterator<Item = u32> + '_ {
-        let (b0, b1) = (((cx - r) / BUCKET).floor() as i32, ((cx + r) / BUCKET).floor() as i32);
-        let (c0, c1) = (((cy - r) / BUCKET).floor() as i32, ((cy + r) / BUCKET).floor() as i32);
-        (c0..=c1).flat_map(move |by| (b0..=b1).map(move |bx| (bx, by))).filter_map(|b| self.buckets.get(&b)).flatten().copied().filter(
-            move |&i| {
-                let t = &self.trees[i as usize];
-                (t.1 - cx).hypot(t.2 - cy) <= r
-            },
-        )
+    /// The trees of a forest on a map `w` x `h` cells.
+    pub fn new(forest: Arc<Forest>, w: u32, h: u32) -> Self {
+        let none = Forest { bounds: forest.bounds, kinds: vec![] };
+        let cells_per_unit = w as f32 / (forest.bounds[2] - forest.bounds[0]);
+        let mut trees =
+            Self { forest: Arc::new(none), models: vec![], size: (w as f32, h as f32), cells_per_unit, buckets: HashMap::new() };
+        trees.follow(forest);
+        trees
     }
 
-    /// The indices of the trees within `r` cells of `at` and further than `r` from `not` (a disc's that its neighbour leaves out: what a
-    /// move of the disc brings in, or with the two swapped what it leaves). The buckets wholly inside the other disc are not looked into.
-    fn near_not(&self, at: (f32, f32), not: (f32, f32), r: f32) -> impl Iterator<Item = u32> + '_ {
-        let (b0, b1) = (((at.0 - r) / BUCKET).floor() as i32, ((at.0 + r) / BUCKET).floor() as i32);
-        let (c0, c1) = (((at.1 - r) / BUCKET).floor() as i32, ((at.1 + r) / BUCKET).floor() as i32);
+    /// Takes in the forest after an edit: the trees that are not as they were.
+    pub fn follow(&mut self, forest: Arc<Forest>) -> Vec<TreeId> {
+        let was = std::mem::replace(&mut self.forest, forest);
+        let now = self.forest.clone();
+        let mut changed = vec![];
+        for kind in 0..was.kinds.len().max(now.kinds.len()) {
+            let of = |f: &Forest| f.kinds.get(kind).map(|k| k.trees.clone()).unwrap_or_default();
+            let (a, b) = (of(&was), of(&now));
+            if Arc::ptr_eq(&a, &b) {
+                continue;
+            }
+            for tree in 0..a.len().max(b.len()) {
+                let standing = |l: &[Tree]| l.get(tree).copied().filter(|t| !t.gone);
+                let (old, new) = (standing(&a), standing(&b));
+                if old == new {
+                    continue;
+                }
+                let id = TreeId { kind: kind as u32, tree: tree as u32 };
+                changed.push(id);
+                if let Some(t) = old
+                    && let Some(b) = self.buckets.get_mut(&bucket(self.cell(t.at)))
+                {
+                    b.retain(|x| *x != id);
+                }
+                if let Some(t) = new {
+                    self.buckets.entry(bucket(self.cell(t.at))).or_default().push(id);
+                }
+            }
+        }
+        if self.models.len() != now.kinds.len() {
+            self.models = now.kinds.iter().map(|k| k.model()).collect();
+        }
+        changed
+    }
+
+    /// A place of the list as the map's cell (x right, y down).
+    pub fn cell(&self, at: [f32; 3]) -> (f32, f32) {
+        let (u, v) = self.forest.across_down(at);
+        ((u * f64::from(self.size.0)) as f32, (v * f64::from(self.size.1)) as f32)
+    }
+
+    fn cell_of(&self, id: TreeId) -> (f32, f32) {
+        self.forest.tree(id).map_or((f32::NAN, f32::NAN), |t| self.cell(t.at))
+    }
+
+    /// The trees within `r` cells of a cell.
+    pub fn near(&self, cx: f32, cy: f32, r: f32) -> impl Iterator<Item = TreeId> + '_ {
+        let ((b0, c0), (b1, c1)) = (bucket((cx - r, cy - r)), bucket((cx + r, cy + r)));
+        let ids = (c0..=c1).flat_map(move |by| (b0..=b1).map(move |bx| (bx, by))).filter_map(|b| self.buckets.get(&b)).flatten().copied();
+        ids.filter(move |&id| {
+            let t = self.cell_of(id);
+            (t.0 - cx).hypot(t.1 - cy) <= r
+        })
+    }
+
+    /// The trees within `r` cells of `at` and further than `r` from `not` (a disc's that its neighbour leaves out: what a move of the disc
+    /// brings in, or with the two swapped what it leaves). The buckets wholly inside the other disc are not looked into.
+    fn near_not(&self, at: (f32, f32), not: (f32, f32), r: f32) -> impl Iterator<Item = TreeId> + '_ {
+        let ((b0, c0), (b1, c1)) = (bucket((at.0 - r, at.1 - r)), bucket((at.0 + r, at.1 + r)));
         let inside = move |x: f32, y: f32| (x - not.0).hypot(y - not.1) <= r;
         (c0..=c1)
             .flat_map(move |by| (b0..=b1).map(move |bx| (bx, by)))
@@ -88,63 +197,30 @@ impl CampaignTrees {
             .filter_map(|b| self.buckets.get(&b))
             .flatten()
             .copied()
-            .filter(move |&i| {
-                let t = &self.trees[i as usize];
-                (t.1 - at.0).hypot(t.2 - at.1) <= r && !inside(t.1, t.2)
+            .filter(move |&id| {
+                let t = self.cell_of(id);
+                (t.0 - at.0).hypot(t.1 - at.1) <= r && !inside(t.0, t.1)
             })
     }
 
-    /// The trees of a file on a map `w` x `h` cells that show in a season (`season_bit`: spring 1, summer 2, autumn 4, winter 8); none
-    /// for a file that does not read.
-    pub fn parse(b: &[u8], w: u32, h: u32, season_bit: u32) -> Option<Self> {
-        let u32_at = |o: usize| b.get(o..o + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
-        let f32_at = |o: usize| u32_at(o).map(f32::from_bits);
-        let (x1, z1) = (f32_at(12)?, f32_at(16)?);
-        if u32_at(0)? != 3 || x1 <= 0.0 || z1 <= 0.0 {
-            return None;
-        }
-
-        let (mut models, mut trees, mut removable, mut at) = (vec![], vec![], vec![], 24);
-        for m in 0..u32_at(20)? {
-            let n = usize::from(u16::from_le_bytes([*b.get(at)?, *b.get(at + 1)?]));
-            models.push(String::from_utf8_lossy(b.get(at + 2..at + 2 + n)?).to_lowercase().replace('\\', "/"));
-            at += 2 + n;
-            let count = u32_at(at)? as usize;
-            at += 4;
-            for k in 0..count {
-                let o = at + 15 * k;
-                if u32::from(*b.get(o + 14)?) & season_bit == 0 {
-                    continue;
-                }
-
-                let (x, z) = (f32_at(o)?, f32_at(o + 8)?);
-                trees.push((m as u16, x / x1 * w as f32, (1.0 - z / z1) * h as f32, *b.get(o + 13)?, f32_at(o + 4)?));
-                removable.push((*b.get(o + 12)? != 0).then_some((x, z)));
-            }
-
-            at += 15 * count;
-        }
-
-        let mut buckets: std::collections::HashMap<(i32, i32), Vec<u32>> = std::collections::HashMap::new();
-        for (i, t) in trees.iter().enumerate() {
-            buckets.entry(((t.1 / BUCKET).floor() as i32, (t.2 / BUCKET).floor() as i32)).or_default().push(i as u32);
-        }
-
-        Some(Self { models, trees, removable, cells_per_unit: w as f32 / x1, buckets })
-    }
-
-    /// Whether farmland hides tree `i`: a removable tree on a farmed hex cell (`CAMPAIGN_TREE_DISPLAY::update_all_trees_hidden_state`:
+    /// Whether farmland hides a tree: a removable one on a farmed hex cell (`CAMPAIGN_TREE_DISPLAY::update_all_trees_hidden_state`:
     /// each farmland area's explored cells, `toggle_tree`: the removable trees whose position is in the cell).
-    fn hidden_by(&self, i: u32, farms: &Farms) -> bool {
-        self.removable[i as usize]
-            .is_some_and(|(x, z)| farms.roads.hex.grid.cell_at(f64::from(x), f64::from(z)).is_some_and(|c| farms.cells.contains(&c)))
+    fn hidden_by(&self, id: TreeId, farms: &Farms) -> bool {
+        self.forest
+            .tree(id)
+            .filter(|t| t.removable != 0)
+            .is_some_and(|t| farms.roads.hex.grid.cell_at(f64::from(t.at[0]), f64::from(t.at[2])).is_some_and(|c| farms.cells.contains(&c)))
     }
+}
+
+fn bucket(cell: (f32, f32)) -> (i32, i32) {
+    ((cell.0 / BUCKET).floor() as i32, (cell.1 / BUCKET).floor() as i32)
 }
 
 /// The farmland drawn at a campaign's start (`MapDocument::view_roads` with `roads_at_start`): its hex cells.
 struct Farms {
     roads: Arc<wce_terrain_io::attila::roads::CampaignRoads>,
-    cells: std::collections::HashSet<(u32, u32)>,
+    cells: HashSet<(u32, u32)>,
 }
 
 /// What the drawn models are of: document, `.terry` revision, the cell the camera's target was in.
@@ -399,7 +475,7 @@ pub struct PropModels {
 
     /// The trees drawn by their index in the list, and the disc they were drawn for (centre cell, radius in cells): a move adds and
     /// removes those of the two discs' difference (looking at every tree of the disc each rebuild was most of its time).
-    trees_drawn: wce_foundation::id_hash::IdMap<u32, EntityId>,
+    trees_drawn: wce_foundation::id_hash::IdMap<u64, EntityId>,
     tree_disc: Option<(f32, f32, f32)>,
     pub count: usize,
 
@@ -407,13 +483,25 @@ pub struct PropModels {
     /// `.terry` changes: walking its 14 644 entities for their world positions at every camera step cost up to 100 ms. A map without a
     /// `.terry` (Rome 2's built campaign maps) has the packs' `prop_marker.markers` (the same frame and transforms: what BOB makes of a
     /// `.terry`); its props are not pickable.
-    props: Option<(DocumentId, u64, Vec<Prop>)>,
+    props: Option<PropList>,
+
+    /// How often the scene changed otherwise than by props moving.
+    scene_changes: u64,
 
     /// The props list's models' sizes (its document and `.terry` revision), which pick the large props gathered past `radius_cells`.
     sizes: Option<(DocumentId, u64, ModelSizes)>,
 
     /// The shown campaign's trees (its document and the season they were read for; none: no list).
-    trees: Option<(DocumentId, u32, Option<Arc<CampaignTrees>>)>,
+    trees: Option<(DocumentId, u64, Option<CampaignTrees>)>,
+
+    /// The trees are what a click picks (the Entities page's trees), not the props; as those drawn are.
+    pub pick_trees: bool,
+    picked_trees: bool,
+
+    /// The land's move under the trees, being made on a worker; the season and snow those drawn are of, and the document's land they stand on.
+    lift: Option<(DocumentId, Lifting)>,
+    land_moved: bool,
+    trees_of: (u64, usize),
 
     /// The shown campaign's settlements at its start (`wce_terrain_io::attila::cities`), read on a thread (the startpos and the db
     /// tables take seconds): none until they are, or when they can't be.
@@ -475,9 +563,15 @@ impl Default for PropModels {
             built_ground: None,
             trees_drawn: Default::default(),
             tree_disc: None,
+            pick_trees: false,
+            picked_trees: false,
+            lift: None,
+            land_moved: false,
+            trees_of: (0, 0),
             built: None,
             count: 0,
             props: None,
+            scene_changes: 0,
             sizes: None,
             trees: None,
             tree_count: 0,
@@ -559,6 +653,45 @@ impl PropModels {
 
     /// `ground`: the drawn ground at a frame point (the LF and the tiles' own heights, `MapView::ground_at`), which the props, trees and
     /// buildings stand on; `loaded`: the view's tiles in memory, which build the models again as more come (each brings its ground).
+    /// The land's heights were edited: the trees follow.
+    pub fn land_moved(&mut self) {
+        self.land_moved = true;
+    }
+
+    /// Finds, on a worker, how far the land of the document has moved since its trees were read. `wait`: until it is known.
+    pub fn follow_land(&mut self, e: &mut Editor, doc: DocumentId, wait: bool) {
+        let Some(d) = e.docs.find_as_mut::<MapDocument>(doc) else { return };
+        loop {
+            if self.lift.as_ref().is_none_or(|(id, _)| *id != doc) || self.land_moved && matches!(self.lift, Some((_, Lifting::Known))) {
+                self.land_moved = false;
+                let land = d.lf_field(LfRole::Land).map(|f| PagedU16::from_grid(f.grid().clone()));
+                let Some(((file, land), built)) = d.forest_file().zip(land).zip(d.model().map(|m| m.built)) else {
+                    self.lift = Some((doc, Lifting::Known));
+                    return;
+                };
+                let cell = Arc::new(std::sync::OnceLock::new());
+                let out = cell.clone();
+                std::thread::spawn(move || {
+                    let _ = out.set(file.lift(&land, built).map(Arc::new));
+                });
+                self.lift = Some((doc, Lifting::Asked(cell)));
+            }
+            let Some((_, state @ Lifting::Asked(_))) = &mut self.lift else { return };
+            let Lifting::Asked(cell) = &*state else { return };
+            let known = if wait { Some(cell.wait()) } else { cell.get() };
+            let Some(known) = known.cloned() else { return };
+            d.forest_lift = known;
+            *state = Lifting::Known;
+            if !self.land_moved {
+                return;
+            }
+        }
+    }
+
+    pub fn trees(&self, doc: DocumentId) -> Option<&CampaignTrees> {
+        self.trees.as_ref().filter(|(id, ..)| *id == doc)?.2.as_ref()
+    }
+
     pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<Arc<Frame>>, ground: &dyn Fn(f64, f64) -> f32, loaded: usize) {
         let Some(frame) = frame.filter(|_| self.on) else { return self.clear(e) };
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return self.clear(e) };
@@ -592,7 +725,26 @@ impl PropModels {
             s.mask.hash(&mut h);
             h.finish() & 0xffff
         });
-        let full = (d.terry_revision.load(std::sync::atomic::Ordering::Relaxed) * 16 + u64::from(self.season_bit & 15)) * 65_536 + mask_key;
+        // The scene: its props that moved alone are drawn again, anything else draws every model again.
+        let terry_rev = d.terry_revision.now();
+        let mut moved = HashSet::new();
+        if self.props.as_ref().is_none_or(|l| l.doc != doc || l.revision != terry_rev) {
+            wce_foundation::wce_prof!("props.index");
+            match p.and_then(|p| self.props.as_mut()?.follow(doc, d, p)) {
+                Some(ids) => moved = ids,
+                None => {
+                    let of_file = || {
+                        let (_, name) = crate::tool::map_kind(&d.name);
+                        let bytes = e.files().and_then(|f| f.read(&format!("terrain/campaigns/{name}/prop_marker.markers")).ok());
+                        PropList { doc, revision: terry_rev, list: bytes.map_or_else(Vec::new, |b| marker_props(&b)), at: None }
+                    };
+                    self.props = Some(p.map_or_else(of_file, |p| PropList::read(doc, terry_rev, p)));
+                    self.scene_changes += 1;
+                }
+            }
+        }
+
+        let full = (self.scene_changes * 16 + u64::from(self.season_bit & 15)) * 65_536 + mask_key;
         // The settlements' buildings again as tiles come (in steps: each brings the ground they stand on).
         // The props' model sizes arriving too (the large props far from the target).
         let sizes_ready = self.sizes.as_ref().is_some_and(|(id, _, s)| *id == doc && s.get().is_some());
@@ -614,8 +766,13 @@ impl PropModels {
             self.built = None;
         }
 
+        // The trees edited, on land that was, or picked now.
+        let trees_stale = self.trees.as_ref().is_some_and(|(id, rev, _)| *id != doc || *rev != d.forest_revision())
+            || self.trees_of.1 != d.forest_lift.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize)
+            || self.picked_trees != self.pick_trees;
+
         let key = (doc, revision, ((tx / quarter).floor() as i64, (tz / quarter).floor() as i64));
-        if self.built == Some(key) {
+        if self.built == Some(key) && !trees_stale && moved.is_empty() {
             return;
         }
 
@@ -626,52 +783,31 @@ impl PropModels {
 
         let cities = self.cities.as_ref().and_then(|(_, c)| c.get().cloned().flatten());
 
-        if self.trees.as_ref().is_none_or(|(id, season, _)| *id != doc || *season != self.season_bit) {
-            wce_foundation::wce_prof!("props.tree_list");
-            let (_, name) = crate::tool::map_kind(&d.name);
-            let list = e
-                .files()
-                .and_then(|f| f.read(&format!("campaign_maps/{name}/display/trees/trees.campaign_tree_list")).ok())
-                .and_then(|b| CampaignTrees::parse(&b, frame.map.width, frame.map.height, self.season_bit))
-                .map(Arc::new);
-            self.trees = Some((doc, self.season_bit, list));
-        }
-
-        if self.props.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != key.1) {
-            wce_foundation::wce_prof!("props.index");
-            let list = match p {
-                Some(p) => p
-                    .entities
-                    .iter()
-                    .filter_map(|x| match p.kind(x) {
-                        EntityKind::Prop(model) if !model.is_empty() => Some(Prop {
-                            key: x.id,
-                            at: p.world_position(x.id),
-                            model: model.to_lowercase().replace('\\', "/"),
-                            matrix: wce_terrain_io::attila::campaign::matrix(p, x),
-                            item: x.id,
-                            seasons: wce_terrain_io::attila::campaign::seasons(p, x),
-                        }),
-                        _ => None,
-                    })
-                    .collect(),
-                None => {
-                    let (_, name) = crate::tool::map_kind(&d.name);
-                    e.files()
-                        .and_then(|f| f.read(&format!("terrain/campaigns/{name}/prop_marker.markers")).ok())
-                        .map_or_else(Vec::new, |b| marker_props(&b))
+        // The forest: the document's (its edits followed tree by tree), or the game's of a map that is only looked at.
+        let forest_rev = d.forest_revision();
+        let mut trees_changed = vec![];
+        match &mut self.trees {
+            Some((id, rev, trees)) if *id == doc => {
+                if *rev != forest_rev
+                    && let Some((trees, forest)) = trees.as_mut().zip(d.forest())
+                {
+                    trees_changed = trees.follow(forest.clone());
                 }
-            };
-
-            self.props = Some((doc, key.1, list));
+                *rev = forest_rev;
+            }
+            _ => {
+                wce_foundation::wce_prof!("props.tree_list");
+                let (_, name) = crate::tool::map_kind(&d.name);
+                let path = wce_terrain_io::attila::campaign_heights::tree_list(name);
+                let game = || Forest::parse(&e.files()?.read(&path).ok()?).ok().map(Arc::new);
+                let forest = d.forest().cloned().or_else(game);
+                self.trees = Some((doc, forest_rev, forest.map(|f| CampaignTrees::new(f, frame.map.width, frame.map.height))));
+            }
         }
 
-        // By the `.terry`'s revision alone: the props list's own key changes as tiles come and as the sizes arrive.
-        let terry_rev = d.terry_revision.load(std::sync::atomic::Ordering::Relaxed);
-        if self.sizes.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != terry_rev) {
+        if self.sizes.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != self.scene_changes) {
             let cell: ModelSizes = Arc::new(std::sync::OnceLock::new());
-            let mut models: Vec<String> =
-                self.props.as_ref().map_or_else(Vec::new, |(_, _, l)| l.iter().map(|p| p.model.clone()).collect());
+            let mut models: Vec<String> = self.props.as_ref().map_or_else(Vec::new, |l| l.list.iter().map(|p| p.model.clone()).collect());
             models.sort_unstable();
             models.dedup();
             let (files, out) = (e.files(), cell.clone());
@@ -681,12 +817,11 @@ impl PropModels {
                 });
                 let _ = out.set(sizes);
             });
-            self.sizes = Some((doc, terry_rev, cell));
+            self.sizes = Some((doc, self.scene_changes, cell));
         }
 
         // The placed effects: the `.terry`'s `ECVFX` as BOB exports them (`campaign::particle_markers`), else the packs' file.
-        let terry_rev = d.terry_revision.load(std::sync::atomic::Ordering::Relaxed);
-        if self.effects.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != terry_rev) {
+        if self.effects.as_ref().is_none_or(|(id, rev, _)| *id != doc || *rev != self.scene_changes) {
             let (_, name) = crate::tool::map_kind(&d.name);
             let bytes = match p {
                 Some(p) => wce_terrain_io::attila::campaign::particle_markers(p).ok(),
@@ -716,7 +851,7 @@ impl PropModels {
                 }
             }
 
-            self.effects = Some((doc, terry_rev, list));
+            self.effects = Some((doc, self.scene_changes, list));
         }
 
         wce_foundation::wce_prof!("props.build");
@@ -729,7 +864,7 @@ impl PropModels {
         let ground_again = self.built_ground != Some(ground_rev);
         let mut animated: Vec<(u64, Float4x4, String)> = vec![];
         let files = e.files();
-        let props = self.props.as_ref().map_or(&[][..], |(_, _, l)| l.as_slice());
+        let props = self.props.as_ref().map_or(&[][..], |l| l.list.as_slice());
         // With the fog of war on, none where the faction has not explored (Rome 2's L1: the palms of the props under the clouds,
         // which the game draws nothing of).
         let sight = self.sight.clone();
@@ -830,11 +965,17 @@ impl PropModels {
         // of the old one outside the new go; all again for a `.terry` edit or another radius.
         let trees_scope = wce_foundation::profile::Scope::new(TREES_SLOT.get_or_init(|| wce_foundation::profile::slot("props.trees")));
         self.heights.clear();
-        let mut trees_new: Vec<(u32, Float4x4, Payload)> = vec![];
-        let mut trees_gone: Vec<u32> = vec![];
+        let mut trees_new: Vec<(TreeId, Float4x4, Payload)> = vec![];
+        let mut trees_gone: Vec<TreeId> = vec![];
         // Another fog (or none): every tree again.
         let sight_key = self.sight.as_ref().map(|s| Arc::as_ptr(s) as usize);
-        let mut trees_all = again || sight_key != self.trees_sight;
+        // A scene's edit leaves them where they are.
+        let trees_of = (u64::from(self.season_bit) << 32 | mask_key, d.forest_lift.as_ref().map_or(0, |l| Arc::as_ptr(l) as usize));
+        let mut trees_all = self.built.is_none_or(|b| b.0 != doc)
+            || sight_key != self.trees_sight
+            || self.trees_of != trees_of
+            || self.picked_trees != self.pick_trees;
+        self.trees_of = trees_of;
         self.trees_sight = sight_key;
         // Another farmland (or none): every tree again.
         let roads = d.view_roads.clone().filter(|_| d.roads_at_start);
@@ -859,8 +1000,13 @@ impl PropModels {
             // at it; `RIGID_MESH_CAMPAIGN_VEGETATION_V5::set_instance_batch_changes`): filed under its `#snow` model.
             let snow_grid = self.snow.as_ref().and_then(|s| s.1.as_ref());
             let (mw, mh) = (f64::from(frame.map.width.max(1)), f64::from(frame.map.height.max(1)));
-            let tree = |i: u32| {
-                let (m, x, y, turn, file_y) = trees.trees[i as usize];
+            let season = self.season_bit;
+            let stands = |id: &TreeId| trees.forest.tree(*id).is_some_and(|t| u32::from(t.seasons) & season != 0);
+            let tree = |id: TreeId| {
+                let t = trees.forest.tree(id).copied().unwrap_or(Tree { at: [0.0; 3], removable: 0, turn: 0, seasons: 0, gone: true });
+                let (turn, (x, y)) = (t.turn, trees.cell(t.at));
+                // The land as it is now, where it was edited.
+                let file_y = t.at[1] + d.lift_at(&trees.forest, t.at) as f32;
                 let snowy = snow_grid.is_some_and(|g| snow_zone(g.at_fraction(f64::from(x) / mw, f64::from(y) / mh)));
                 let (fx, fz) = frame.from_map.apply(f64::from(x), f64::from(y));
                 let (s, c) = (f32::from(turn) * std::f32::consts::FRAC_PI_3).sin_cos();
@@ -870,7 +1016,7 @@ impl PropModels {
                 world.m[1] = [0.0, size, 0.0, file_y * unit];
                 world.m[2] = [-s * size, 0.0, c * size, fz as f32];
                 let p16 = DEFAULT_INSTANCE_PARAMS;
-                let model = &trees.models[usize::from(m)];
+                let model = &trees.models[id.kind as usize];
                 let mesh = MeshInstance {
                     model: if snowy { format!("{model}{}", wce_scene::render_scene::MODEL_SNOW_SUFFIX) } else { model.clone() },
                     casts_shadow: true,
@@ -883,27 +1029,31 @@ impl PropModels {
                     faction_colours: None,
                     cloth: None,
                 };
-                (i, world, Payload::MeshInstance(mesh))
+                (id, world, Payload::MeshInstance(mesh))
             };
 
             // Where the faction has explored (the game's world: the `.terry`'s with z stretched, from the south-west corner).
             // Not under the farmland drawn.
             let sight = self.sight.as_deref();
             let farms = self.farms.as_ref();
-            let explored = |i: &u32| {
+            let explored = |i: &TreeId| {
                 let seen = sight.is_none_or(|s| {
-                    let (_, x, y, _, _) = trees.trees[*i as usize];
+                    let (x, y) = trees.cell_of(*i);
                     let (fx, fz) = frame.from_map.apply(f64::from(x), f64::from(y));
                     let (gx, gz) = tf.from_frame(fx, fz);
                     s.explored(gx, gz * tf.z_stretch)
                 });
-                seen && farms.is_none_or(|f| !trees.hidden_by(*i, f))
+                stands(i) && seen && farms.is_none_or(|f| !trees.hidden_by(*i, f))
             };
             match self.tree_disc.filter(|d| !trees_all && d.2 == reach) {
                 Some((ox, oy, _)) if (ox, oy) == (cx, cy) => {}
                 Some((ox, oy, _)) => {
                     trees_new.extend(
-                        trees.near_not((cx, cy), (ox, oy), reach).filter(|i| !self.trees_drawn.contains_key(i)).filter(explored).map(tree),
+                        trees
+                            .near_not((cx, cy), (ox, oy), reach)
+                            .filter(|i| !self.trees_drawn.contains_key(&tree_item(*i)))
+                            .filter(explored)
+                            .map(tree),
                     );
                     trees_gone.extend(trees.near_not((ox, oy), (cx, cy), reach));
                 }
@@ -913,10 +1063,22 @@ impl PropModels {
                 }
             }
 
+            // The edited ones again: those of the disc before are taken away, those of the new one drawn as they are now.
+            if !trees_all {
+                let new: HashSet<TreeId> = trees_new.iter().map(|t| t.0).collect();
+                let there = |id: &TreeId| {
+                    let t = trees.cell_of(*id);
+                    (t.0 - cx).hypot(t.1 - cy) <= reach
+                };
+                trees_new.extend(trees_changed.iter().copied().filter(|i| there(i) && !new.contains(i)).filter(explored).map(tree));
+                trees_gone.extend(trees_changed);
+            }
+
             self.tree_disc = Some((cx, cy, reach));
             // The diagnostic's sample: those near the target (the LF read under all of them was a third of a rebuild).
             for i in trees.near(cx, cy, rc) {
-                let (_, x, y, _, file_y) = trees.trees[i as usize];
+                let Some(t) = trees.forest.tree(i) else { continue };
+                let ((x, y), file_y) = (trees.cell(t.at), t.at[1]);
                 let (fx, fz) = frame.from_map.apply(f64::from(x), f64::from(y));
                 self.heights.push((file_y, frame.lift(fx, fz) / unit));
             }
@@ -1076,9 +1238,10 @@ impl PropModels {
         }
 
         for i in trees_gone {
-            gone.extend(self.trees_drawn.remove(&i).map(|ent| ent..ent + 1));
+            gone.extend(self.trees_drawn.remove(&tree_item(i)).map(|ent| ent..ent + 1));
         }
 
+        gone.extend(moved.iter().filter_map(|id| self.drawn.remove(id)).map(|ent| ent..ent + 1));
         let keep: wce_foundation::id_hash::IdSet<u64> = out.iter().map(|o| o.0).collect();
         self.drawn.retain(|k, ent| {
             let stay = keep.contains(k);
@@ -1097,8 +1260,8 @@ impl PropModels {
             // The props (not the settlements' pieces nor the effects) on their own layer.
             let layer = if k & (CITY_KEY | EFFECT_KEY) == 0 { self.prop_layer } else { self.layer };
             let ent = e.scene.add(layer, world, payload, SourceRef { doc, item });
-            // The trees can't be picked (nothing of the document's to select).
-            if item == u64::MAX
+            // The settlements can't be picked (nothing of the document's to select).
+            if (item == u64::MAX || self.pick_trees)
                 && let Some(en) = e.scene.find_mut(ent)
             {
                 en.locked = true;
@@ -1107,14 +1270,27 @@ impl PropModels {
             self.drawn.insert(k, ent);
         }
 
-        // The trees can't be picked (nothing of the document's to select).
-        for (i, world, payload) in trees_new {
-            let ent = e.scene.add(self.layer, world, payload, SourceRef { doc, item: u64::MAX });
-            if let Some(en) = e.scene.find_mut(ent) {
+        // The trees are picked on their own page, and the props on theirs.
+        for (id, world, payload) in trees_new {
+            let item = tree_item(id);
+            let ent = e.scene.add(self.layer, world, payload, SourceRef { doc, item });
+            if !self.pick_trees
+                && let Some(en) = e.scene.find_mut(ent)
+            {
                 en.locked = true;
             }
 
-            self.trees_drawn.insert(i, ent);
+            self.trees_drawn.insert(item, ent);
+        }
+        if self.picked_trees != self.pick_trees {
+            for (k, ent) in &self.drawn {
+                if k & (CITY_KEY | EFFECT_KEY) == 0
+                    && let Some(en) = e.scene.find_mut(*ent)
+                {
+                    en.locked = self.pick_trees;
+                }
+            }
+            self.picked_trees = self.pick_trees;
         }
 
         self.tree_count = self.trees_drawn.len();
@@ -1132,7 +1308,7 @@ impl PropModels {
         }
         let files = e.files();
         let read = |p: &str| files.as_ref().and_then(|f| f.read(p).ok()).map(|b| b.to_vec());
-        let keep: std::collections::HashSet<u64> = self.animated.iter().map(|a| a.0).collect();
+        let keep: HashSet<u64> = self.animated.iter().map(|a| a.0).collect();
         let gone: Vec<std::ops::Range<EntityId>> =
             self.animated_drawn.iter().filter(|(k, _)| !keep.contains(k)).map(|(_, &ent)| ent..ent + 1).collect();
         self.animated_drawn.retain(|k, _| keep.contains(k));

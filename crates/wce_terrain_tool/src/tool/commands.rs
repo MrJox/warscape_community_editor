@@ -9,6 +9,7 @@ mod factions;
 mod probe;
 mod settlements;
 mod show;
+mod trees;
 
 /// The tool made active, for a command.
 pub(super) fn with_terrain(e: &mut Editor, f: impl FnOnce(&mut TerrainTool, &mut Editor) -> CommandResult) -> CommandResult {
@@ -17,6 +18,7 @@ pub(super) fn with_terrain(e: &mut Editor, f: impl FnOnce(&mut TerrainTool, &mut
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     show::register(c);
+    trees::register(c);
     probe::register(c);
     edit::register(c);
     campaign::register(c);

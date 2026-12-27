@@ -144,12 +144,6 @@ const BATTLE_MODES: [(Mode, &str); 4] = [
     (Mode::NewDeploymentZone, "new deployment zone"),
     (Mode::EditPoints, "edit the selected polyline's points"),
 ];
-const CAMPAIGN_MODES: [(Mode, &str); 4] = [
-    (Mode::Select, "select (the gizmo moves)"),
-    (Mode::NewProp, "new prop"),
-    (Mode::NewVfx, "new VFX"),
-    (Mode::NewEnvironmentVolume, "new environment volume"),
-];
 
 /// What a campaign creation makes: the prop's model and scale, the VFX's effect, the environment volume's lighting and radii (`.terry`
 /// units). Empty ones take the map's most used when the section is drawn.
@@ -160,6 +154,9 @@ pub struct NewCampaignEntity {
     pub vfx: String,
     pub lighting: String,
     pub radii: [f32; 2],
+
+    /// Each new prop turned by chance about its upright.
+    pub any_turn: bool,
 }
 
 pub struct TerryView {
@@ -188,6 +185,9 @@ pub struct TerryView {
 
     /// The campaign creations' settings.
     pub new: NewCampaignEntity,
+
+    /// The Entities page of a campaign map (`terry_ui`).
+    pub(crate) ui: crate::terry_ui::UiState,
 }
 
 impl Default for TerryView {
@@ -203,10 +203,14 @@ impl Default for TerryView {
             shown: HashMap::new(),
             built: None,
             draft: 0,
-            new: NewCampaignEntity { scale: 0.3, radii: [100.0, 150.0], ..Default::default() },
+            new: NewCampaignEntity { scale: 0.3, radii: [100.0, 150.0], any_turn: true, ..Default::default() },
+            ui: Default::default(),
         }
     }
 }
+
+/// How far from the camera's target a campaign map's entities are marked (cells).
+const MARKED_CELLS: f32 = 200.0;
 
 /// A kind's filter slot and colour.
 fn style(p: &TerryProject, id: u64, kind: &EntityKind) -> (usize, [f32; 4]) {
@@ -317,17 +321,19 @@ impl TerryView {
             let (x, z) = d.terry_frame.from_frame(f64::from(cam.target.x), f64::from(cam.target.z));
             [x, z]
         };
-        let revision = d.terry_revision.load(std::sync::atomic::Ordering::Relaxed);
+        // A campaign map has thousands: those of its near ground.
+        let radius = if d.terry_frame.y_from_lf { MARKED_CELLS * d.terry_frame.cell as f32 } else { self.radius_m };
+        let revision = d.terry_revision.now();
         let fresh = self.built.is_some_and(|(bd, br, bs, brad, bc)| {
             bd == doc
                 && br == revision
                 && bs == (self.show, self.season)
-                && brad == self.radius_m
-                && (bc[0] - at[0]).hypot(bc[1] - at[1]) < f64::from(self.radius_m) / 4.0
+                && brad == radius
+                && (bc[0] - at[0]).hypot(bc[1] - at[1]) < f64::from(radius) / 4.0
         });
 
         if !fresh {
-            let r = f64::from(self.radius_m);
+            let r = f64::from(radius);
             let wanted: Vec<u64> = p
                 .entities
                 .iter()
@@ -353,7 +359,7 @@ impl TerryView {
                 self.shown.insert(id, ent);
             }
 
-            self.built = Some((doc, revision, (self.show, self.season), self.radius_m, at));
+            self.built = Some((doc, revision, (self.show, self.season), radius, at));
         }
 
         // The deployment zone being drawn, or the edited polyline's points.
@@ -413,16 +419,20 @@ impl TerryView {
         self.shown.clear();
     }
 
-    /// A click on the map at `at` (metres from the map's centre) in a creation mode. What happened, for the status line.
-    pub fn click(&mut self, e: &mut Editor, doc: DocumentId, at: [f64; 2]) -> Option<String> {
+    /// A click on the map at `at` (metres from the map's centre; `y` the drawn ground's there) in a creation mode. What happened, for the
+    /// status line.
+    pub fn click(&mut self, e: &mut Editor, doc: DocumentId, at: [f64; 2], y: Option<f64>) -> Option<String> {
         match self.mode {
             Mode::Select => None,
             Mode::EditPoints => Some(self.edit_point(e, doc, at).unwrap_or_else(|err| err)),
             Mode::NewBca => Some(new_bca(e, doc, at).unwrap_or_else(|err| err)),
-            Mode::NewProp => Some(new_prop(e, doc, at, &self.new.model, self.new.scale).unwrap_or_else(|err| err)),
-            Mode::NewVfx => Some(new_vfx(e, doc, at, &self.new.vfx).unwrap_or_else(|err| err)),
+            Mode::NewProp => Some({
+                let turn = if self.new.any_turn { self.ui.chance() * 360.0 } else { 0.0 };
+                new_prop(e, doc, at, y, &self.new.model, self.new.scale, turn).unwrap_or_else(|err| err)
+            }),
+            Mode::NewVfx => Some(new_vfx(e, doc, at, y, &self.new.vfx).unwrap_or_else(|err| err)),
             Mode::NewEnvironmentVolume => {
-                Some(new_environment_volume(e, doc, at, &self.new.lighting, self.new.radii).unwrap_or_else(|err| err))
+                Some(new_environment_volume(e, doc, at, y, &self.new.lighting, self.new.radii).unwrap_or_else(|err| err))
             }
             Mode::NewDeploymentZone => {
                 // Next to the first point: the zone closed and made.
@@ -455,9 +465,12 @@ impl TerryView {
             return;
         };
 
+        if d.terry_frame.y_from_lf {
+            return self.draw_campaign(e, doc);
+        }
+
         gui::text_disabled(&format!("{} entities; {} drawn near the camera", p.entities.len(), self.shown.len()));
-        let campaign = d.terry_frame.y_from_lf;
-        let modes = if campaign { &CAMPAIGN_MODES } else { &BATTLE_MODES };
+        let modes = &BATTLE_MODES;
         if !modes.iter().any(|m| m.0 == self.mode) {
             self.mode = Mode::Select;
         }
@@ -468,21 +481,6 @@ impl TerryView {
             self.mode = modes[m.clamp(0, 3) as usize].0;
             self.points.clear();
             self.picked = None;
-        }
-
-        if campaign {
-            let mut k = self.season as i32;
-            if rows::choice(
-                "Season",
-                "Terry's: the entities whose season mask leaves the season out are hidden",
-                &mut k,
-                &["every season", "spring", "summer", "autumn", "winter"],
-            ) {
-                self.season = k.clamp(0, 4) as usize;
-            }
-
-            let selected: Vec<u64> = e.selection.items().iter().filter(|s| s.doc == doc).map(|s| s.item).collect();
-            self.new_entity_settings(p, &selected);
         }
 
         if self.mode == Mode::EditPoints {
@@ -512,7 +510,7 @@ impl TerryView {
 
         gui::same_line();
         if gui::button("Duplicate selected") {
-            let m = duplicate(e, doc, &selected).unwrap_or_else(|err| err);
+            let m = duplicate(e, doc, &selected).map_or_else(|err| err, |c| format!("{} copies, a cell to the east", c.len()));
             e.status(&m, false);
         }
 
@@ -537,84 +535,6 @@ impl TerryView {
 
     pub fn claims_left_button(&self) -> bool {
         self.mode != Mode::Select
-    }
-
-    /// The settings of the campaign creation mode chosen: a text field each, a list of the map's values (most used first), "From the
-    /// selected".
-    fn new_entity_settings(&mut self, p: &TerryProject, selected: &[u64]) {
-        let used = |f: &dyn Fn(&EntityKind) -> Option<String>| -> Vec<String> {
-            let mut c: HashMap<String, usize> = HashMap::new();
-            for x in &p.entities {
-                if let Some(v) = f(&p.kind(x)) {
-                    *c.entry(v).or_default() += 1;
-                }
-            }
-
-            let mut v: Vec<(String, usize)> = c.into_iter().collect();
-            v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-            v.into_iter().map(|x| x.0).collect()
-        };
-
-        let pick = |label: &str, value: &mut String, list: &[String]| {
-            if value.is_empty()
-                && let Some(first) = list.first()
-            {
-                value.clone_from(first);
-            }
-
-            gui::input_text(label, None, value, 512, 0);
-            let mut k = list.iter().position(|v| v == value).map_or(-1, |k| k as i32);
-            let names: Vec<&str> = list.iter().map(String::as_str).collect();
-            if gui::combo(&format!("used in the map##{label}"), &mut k, &names)
-                && let Some(v) = list.get(k.max(0) as usize)
-            {
-                value.clone_from(v);
-            }
-        };
-
-        let first_selected = selected.iter().find_map(|&id| p.entity(id));
-        match self.mode {
-            Mode::NewProp => {
-                pick("model", &mut self.new.model, &used(&|k| if let EntityKind::Prop(m) = k { Some(m.clone()) } else { None }));
-                gui::drag_float("scale", &mut self.new.scale, 0.01, 0.01, 100.0, "%.3f");
-                if let Some(x) = first_selected
-                    && let EntityKind::Prop(m) = p.kind(x)
-                    && gui::button("From the selected")
-                {
-                    self.new.model = m;
-                    let s: Vec<f32> = p
-                        .component(x, "ECTransform")
-                        .and_then(|c| p.doc.get(c, "scale"))
-                        .map(|v| v.split_whitespace().filter_map(|t| t.parse().ok()).collect())
-                        .unwrap_or_default();
-                    self.new.scale = s.first().copied().unwrap_or(1.0);
-                }
-
-                gui::text_disabled("a click: the prop there, every season; its y from the LF (ASSUMPTION: the kit's follow the tiles)");
-            }
-
-            Mode::NewVfx => {
-                pick("effect", &mut self.new.vfx, &used(&|k| if let EntityKind::Vfx(v) = k { Some(v.clone()) } else { None }));
-                if let Some(x) = first_selected
-                    && let EntityKind::Vfx(v) = p.kind(x)
-                    && gui::button("From the selected")
-                {
-                    self.new.vfx = v;
-                }
-            }
-
-            Mode::NewEnvironmentVolume => {
-                pick(
-                    "lighting",
-                    &mut self.new.lighting,
-                    &used(&|k| if let EntityKind::EnvironmentVolume(l) = k { Some(l.clone()) } else { None }),
-                );
-                gui::drag_float2("inner, outer radius", &mut self.new.radii, 1.0, "%.1f");
-                gui::text_disabled("an outer radius of 0 is the map's global lighting");
-            }
-
-            _ => {}
-        }
     }
 }
 
@@ -664,7 +584,7 @@ pub fn new_bca(e: &mut Editor, doc: DocumentId, at: [f64; 2]) -> Result<String, 
     Ok(format!("{name} at {}, {} (land_normal; its type in the Inspector)", n(x), n(z)))
 }
 
-/// One campaign entity (the kit's components, in its order) at `at`, named `name`: one step on the history.
+/// One campaign entity (the kit's components, in its order) at `at`, `y` high (none: on the LF), named `name`: one step on the history.
 fn new_campaign_entity(
     e: &mut Editor,
     doc: DocumentId,
@@ -697,28 +617,41 @@ fn xml_attr(v: &str) -> String {
     v.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
-/// A campaign prop: `ECMesh` of `model`, the transform (no turn, `scale` on every axis), on the landscape, every season, visible
+/// A campaign prop: `ECMesh` of `model`, the transform (`turn` degrees about its upright, `scale` on every axis), on the landscape, every season, visible
 /// everywhere but its destruction zone flags as the kit's defaults; named after the model's file.
-pub fn new_prop(e: &mut Editor, doc: DocumentId, at: [f64; 2], model: &str, scale: f32) -> Result<String, String> {
+///
+/// # Errors
+///
+/// No model, or a map that takes no props.
+pub fn new_prop(
+    e: &mut Editor,
+    doc: DocumentId,
+    at: [f64; 2],
+    y: Option<f64>,
+    model: &str,
+    scale: f32,
+    turn: f64,
+) -> Result<String, String> {
     if model.trim().is_empty() {
         return Err("a prop needs a model (RigidModels/campaign/...rigid_model_v2)".to_owned());
     }
 
     let s = wce_terrain::terry::number_text(f64::from(scale));
+    let turn = wce_terrain::terry::number_text((turn * 100.0).round() / 100.0);
     let name = model.rsplit(['/', '\\']).next().unwrap_or(model).trim_end_matches(".rigid_model_v2").to_owned();
     let c = format!(
         "{{i}}{{i}}<ECMesh model_path=\"{}\" opacity=\"1\" glow_amount=\"0\" active=\"true\" burn=\"false\" burn_amount=\"0\"/>\n\
-{{i}}{{i}}<ECTransform rotation=\"0 0 0\" scale=\"{s} {s} {s}\" active=\"true\" position=\"{{pos}}\"/>\n{{i}}{{i}}<ECLandscapeAbove active=\"true\"/>\n\
+{{i}}{{i}}<ECTransform rotation=\"0 {turn} 0\" scale=\"{s} {s} {s}\" active=\"true\" position=\"{{pos}}\"/>\n{{i}}{{i}}<ECLandscapeAbove active=\"true\"/>\n\
 {{i}}{{i}}<ECPropMesh visible_outside_snow_zone=\"true\" active=\"true\" visible_inside_destruction_zone=\"true\" visible_inside_snow_zone=\"true\" visible_outside_destruction_zone=\"true\"/>\n\
 {{i}}{{i}}<ECSeasonMask autumn=\"true\" winter=\"true\" active=\"true\" spring=\"true\" summer=\"true\"/>\n",
         xml_attr(model.trim())
     );
 
-    new_campaign_entity(e, doc, at, None, &name, "new prop", &c)
+    new_campaign_entity(e, doc, at, y, &name, "new prop", &c)
 }
 
 /// A campaign VFX: `ECVFX` of `vfx` (autoplay, visible everywhere, scale 1), the transform, every season; named after the effect.
-pub fn new_vfx(e: &mut Editor, doc: DocumentId, at: [f64; 2], vfx: &str) -> Result<String, String> {
+pub fn new_vfx(e: &mut Editor, doc: DocumentId, at: [f64; 2], y: Option<f64>, vfx: &str) -> Result<String, String> {
     let vfx = vfx.trim();
     if vfx.is_empty() {
         return Err("a VFX needs an effect".to_owned());
@@ -731,11 +664,18 @@ pub fn new_vfx(e: &mut Editor, doc: DocumentId, at: [f64; 2], vfx: &str) -> Resu
         v = xml_attr(vfx)
     );
 
-    new_campaign_entity(e, doc, at, None, vfx, "new VFX", &c)
+    new_campaign_entity(e, doc, at, y, vfx, "new VFX", &c)
 }
 
 /// A campaign environment volume: the transform, then `ECEnvironmentVolume` (lighting, radii: `[inner, outer]`); named `EV <n>`.
-pub fn new_environment_volume(e: &mut Editor, doc: DocumentId, at: [f64; 2], lighting: &str, radii: [f32; 2]) -> Result<String, String> {
+pub fn new_environment_volume(
+    e: &mut Editor,
+    doc: DocumentId,
+    at: [f64; 2],
+    y: Option<f64>,
+    lighting: &str,
+    radii: [f32; 2],
+) -> Result<String, String> {
     if lighting.trim().is_empty() {
         return Err("an environment volume needs a lighting file".to_owned());
     }
@@ -750,7 +690,7 @@ pub fn new_environment_volume(e: &mut Editor, doc: DocumentId, at: [f64; 2], lig
         n(radii[0])
     );
 
-    new_campaign_entity(e, doc, at, None, &format!("EV {}", count + 1), "new environment volume", &c)
+    new_campaign_entity(e, doc, at, y, &format!("EV {}", count + 1), "new environment volume", &c)
 }
 
 /// A deployment zone of one additive region through `pts` (metres on the map; three at least). Zones come in pairs, the two alliances'
@@ -906,55 +846,11 @@ pub fn delete(e: &mut Editor, doc: DocumentId, ids: &[u64]) -> Result<String, St
     Ok(format!("{} entities deleted (with their children)", ids.len()))
 }
 
-/// Copies entities (with their descendants: new ids, the references among them renamed) a cell to the east.
-pub fn duplicate(e: &mut Editor, doc: DocumentId, ids: &[u64]) -> Result<String, String> {
-    let d = e.docs.find_as::<MapDocument>(doc).ok_or("no map shown")?;
-    let p = d.project().ok_or("this map has no .terry project")?;
-    let roots: Vec<u64> = ids.iter().copied().filter(|&id| p.parent_of(id).is_none_or(|q| !ids.contains(&q))).collect();
-    let mut next = p.next_id();
-    let mut xml = String::new();
-    for &root in &roots {
-        let texts = p.entity_text(root);
-        let map: HashMap<u64, u64> = texts
-            .iter()
-            .map(|(old, _)| {
-                next += 1;
-                (*old, next - 1)
-            })
-            .collect();
-
-        for (old, text) in texts {
-            let mut t = text;
-            for (a, b) in &map {
-                t = t.replace(&format!("id=\"{a:x}\""), &format!("id=\"{b:x}\""));
-            }
-
-            // A cell to the east: each copied entity placed on its own (the root, a BCA's zones' regions: no transform parent in the copy).
-            if p.transform_parent_of(old).is_none_or(|q| !map.contains_key(&q))
-                && let Some(pos) = p.entity(old).and_then(|x| p.local_position(x))
-            {
-                let n = |v: f64| wce_terrain::terry::number_text(v);
-                t = t.replacen(
-                    &format!("position=\"{} {} {}\"", n(pos[0]), n(pos[1]), n(pos[2])),
-                    &format!("position=\"{} {} {}\"", n(pos[0] + TERRY_CELL), n(pos[1]), n(pos[2])),
-                    1,
-                );
-            }
-
-            // The text's own lines lose the indent of the scene's entities (insert_entities puts it back).
-            let lines: Vec<&str> = t.lines().collect();
-            let indent = lines.iter().skip(1).filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start().len()).min().unwrap_or(0);
-            for (k, l) in lines.iter().enumerate() {
-                let l = l.trim_end_matches('\r');
-                xml += if k == 0 { l } else { l.get(indent..).unwrap_or(l.trim_start()) };
-                xml.push('\n');
-            }
-        }
-    }
-
-    let xml = xml.trim_end().to_owned();
-    structural(e, doc, "duplicate entities", |p| p.insert_entities(&xml).map_err(|err| err.to_string()))?;
-    Ok(format!("{} entities duplicated a cell to the east", roots.len()))
+/// Copies entities (with their descendants) a cell to the east.
+pub fn duplicate(e: &mut Editor, doc: DocumentId, ids: &[u64]) -> Result<Vec<u64>, String> {
+    let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
+    let cell = d.terry_frame.cell;
+    d.copy_entities(ids, cell)
 }
 
 /// The battle field of a placed map as the generator takes it: its placements as tile database indices (in the map's order: the battle
