@@ -28,8 +28,9 @@ game yet. Left there: naming a new character's portrait in `portrait_settings.bi
 Then, on the same branch, done and seen in the editor: the *Colours* chip (units of any faction had fallen to white without a faction),
 animation, LOD, sun and ground in *Preview*, the camera's views, the Wardrobe as a panel, a slot's settings under the tree, tints as
 swatches, meta data edited, a definition opened from within another and back, and ships afloat on the sea, with their sails, ropes and
-oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton, the animals and mounts in the scope
-*Fauna*; men stand as far apart as `unit_spacings` has them; the men on a Mûmakil's howdah stand on it.
+oars in motion. What no unit wears (animals, horses, characters) stands on its own skeleton (`rome_man` with the face for cinematic
+characters), the animals and mounts in the scope *Fauna*; men stand as far apart as `unit_spacings` has them; the men on a Mûmakil's
+howdah stand on it.
 
 ## What it builds on
 

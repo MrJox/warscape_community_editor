@@ -1493,7 +1493,7 @@ impl Editor {
         for k in &mut self.test_keys {
             k.1 -= 1;
             if k.1 == 0 {
-                gui::add_key_event(k.0, false);
+                crate::shortcuts::send(k.0, false);
             }
         }
 

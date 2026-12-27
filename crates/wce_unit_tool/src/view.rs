@@ -63,6 +63,9 @@ const USUAL_LODS: usize = 5;
 /// The width of the animations' list.
 const LIST_WIDTH: f32 = 460.0;
 
+/// Where the game has clips: `animations_cinematic/` has more of `rome_man`'s.
+const CLIP_FOLDERS: [&str; 2] = ["animations/", "animations_cinematic/"];
+
 /// The packs' clips by the skeleton they are made for (in lower case), each list sorted.
 type ClipsOf = HashMap<String, Vec<String>>;
 
@@ -80,6 +83,9 @@ pub(super) struct View {
     /// The packs' clips: read on a thread when first asked for.
     clips: Option<ClipsOf>,
     clips_rx: Option<Receiver<ClipsOf>>,
+
+    /// The skeletons whose clips the soldiers' skeleton plays, itself first; whose they are.
+    plays: (String, Vec<String>),
     search: String,
 
     /// What the soldiers wear, LOD by LOD, as the LOD chip's popup and the caption tell it: the triangles of one soldier.
@@ -238,9 +244,8 @@ impl UnitTool {
         let skeleton = self.skeleton();
         let actions: Vec<String> =
             self.models.first().map(|m| m.slots().into_iter().filter(|s| passes(s)).map(str::to_owned).collect()).unwrap_or_default();
-        let none = vec![];
-        let all = self.view.clips.as_ref().map_or(&none, |c| c.get(&skeleton.to_lowercase()).unwrap_or(&none));
-        let files: Vec<&String> = all.iter().filter(|p| passes(p)).collect();
+        let files: Vec<&String> = self.their_clips().filter(|p| passes(p)).collect();
+        let made_for = if self.view.plays.1.len() > 1 { self.view.plays.1.join(", ") } else { skeleton.clone() };
         let reading = self.view.clips.is_none();
         let playing = if self.slot.is_empty() { "STAND" } else { self.slot.as_str() };
         let mut pick = None;
@@ -250,7 +255,7 @@ impl UnitTool {
             if reading {
                 format!("reading which animations are made for {skeleton}...")
             } else {
-                format!("{} animations made for {skeleton}", files.len())
+                format!("{} animations made for {made_for}", files.len())
             },
         ];
         let first_file = actions.len() + 2;
@@ -342,15 +347,30 @@ impl UnitTool {
         }
 
         let Some(vfs) = e.vfs().cloned() else { return };
-        if self.view.clips.is_some() {
+        if let Some(clips) = &self.view.clips {
+            let own = self.skeleton().to_lowercase();
+            if let Some(model) = self.models.first()
+                && self.view.plays.0 != own
+            {
+                let read = |p: &str| vfs.read(p).ok();
+                let others = clips.keys().filter(|s| **s != own && model.man.rig.carries(&read, s));
+                self.view.plays = (own.clone(), std::iter::once(own.clone()).chain(others.cloned()).collect());
+            }
+
             return;
         }
 
         let (tx, rx) = channel();
         self.view.clips_rx = Some(rx);
         std::thread::spawn(move || {
-            let _ = tx.send(clips_of(&vfs, vfs.list("animations/", ".anim")));
+            let _ = tx.send(clips_of(&vfs, CLIP_FOLDERS.iter().flat_map(|f| vfs.list(f, ".anim"))));
         });
+    }
+
+    /// The clips the soldiers can play: those of their skeleton, then those of the ones it goes on after.
+    fn their_clips(&self) -> impl Iterator<Item = &String> {
+        let clips = self.view.clips.as_ref();
+        self.view.plays.1.iter().filter_map(move |s| clips?.get(s)).flatten()
     }
 
     /// Clips that changed (one imported, one removed): their places in the lists.
@@ -359,7 +379,8 @@ impl UnitTool {
             self.environment = None;
         }
 
-        let changed: Vec<String> = paths.iter().filter(|p| p.starts_with("animations/") && p.ends_with(".anim")).cloned().collect();
+        let changed: Vec<String> =
+            paths.iter().filter(|p| CLIP_FOLDERS.iter().any(|f| p.starts_with(f)) && p.ends_with(".anim")).cloned().collect();
         if changed.is_empty() {
             return;
         }
@@ -380,8 +401,8 @@ impl UnitTool {
     /// How many clips are made for the soldiers' skeleton; `None` while they are read.
     pub(super) fn clip_count(&mut self, e: &Editor) -> Option<usize> {
         self.read_clips(e);
-        let clips = self.view.clips.as_ref()?;
-        Some(clips.get(&self.skeleton().to_lowercase()).map_or(0, Vec::len))
+        self.view.clips.as_ref()?;
+        Some(self.their_clips().count())
     }
 
     // ---- the skeleton
@@ -576,17 +597,27 @@ impl UnitTool {
         }
     }
 
-    /// Back and forward between definitions, wherever the mouse is; not while something is typed, dragged or picked from a list.
+    /// Back and forward between definitions, wherever the mouse is. The keys not while something is typed or a popup is open; the mouse's
+    /// buttons then too (what is open closes, as with any click beside it), but not in a drag or under a dialog.
     pub(super) fn way_keys(&self) -> Option<super::Action> {
-        if gui::is_any_item_active() || gui::is_any_popup_open() {
-            None
-        } else if shortcuts::pressed(BACK, false) {
+        let keys = !gui::is_any_item_active() && !gui::is_any_popup_open();
+        let mouse = !gui::is_any_modal_open() && !(0..3).any(gui::is_mouse_down);
+        let pressed = |id: &str| {
+            let by_key = shortcuts::pressed_here(id, false, false);
+            if by_key { keys } else { shortcuts::pressed_here(id, false, mouse) }
+        };
+        let action = if pressed(BACK) {
             self.trail.len().checked_sub(1).map(super::Action::Back)
-        } else if shortcuts::pressed(FORWARD, false) && !self.ahead.is_empty() {
+        } else if pressed(FORWARD) && !self.ahead.is_empty() {
             Some(super::Action::Forward)
         } else {
             None
+        };
+        if action.is_some() {
+            gui::close_popups();
         }
+
+        action
     }
 
     pub(super) fn sun_moved(&self) -> bool {

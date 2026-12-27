@@ -1189,6 +1189,17 @@ pub fn is_any_popup_open() -> bool {
     call!(sys::igIsPopupOpen_Str(std::ptr::null(), sys::ImGuiPopupFlags_AnyPopup))
 }
 
+pub fn is_any_modal_open() -> bool {
+    !call!(sys::igGetTopMostPopupModal()).is_null()
+}
+
+/// Closes every open popup.
+pub fn close_popups() {
+    if is_any_popup_open() {
+        call!(sys::igClosePopupToLevel(0, true));
+    }
+}
+
 // ---- item state
 
 /// Hovered, also when the item is disabled (to explain why).

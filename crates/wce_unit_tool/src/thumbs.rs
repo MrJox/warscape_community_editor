@@ -434,7 +434,7 @@ impl UnitTool {
                 let look = match library.definition(path) {
                     Some(d) if d.scope == Scope::Ships => "abeam",
                     Some(d) if d.wearer.is_some() => "shown",
-                    _ => "alone",
+                    _ => "by itself",
                 };
                 Some(format!("unit|{look}|{path}|{:016x}", hash_of(&format!("{on:?}|{colours:?}|{stamp}"))))
             }

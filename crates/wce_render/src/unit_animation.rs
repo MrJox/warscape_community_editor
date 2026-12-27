@@ -590,14 +590,14 @@ impl Rig {
         Some(Self { skeleton, binds, hands, regions })
     }
 
-    /// Whether models made for the skeleton `name` move with this one: it is this one, or one begins with the other's bones (`rome_man`
-    /// is the soldiers' `rome_man_game` and a face's bones after it: units wear its parts).
+    /// Whether models and clips made for the skeleton `name` move with this one: it is this one, or this one begins with its bones
+    /// (`rome_man`, the cinematics' and the campaign's, is the soldiers' `rome_man_game` and a face's bones after it).
     pub fn carries(&self, read: &Reader, name: &str) -> bool {
         let own = &self.skeleton.bones;
         name.eq_ignore_ascii_case(&self.skeleton.skeleton)
             || read(&format!("animations/skeletons/{name}.anim"))
                 .and_then(|b| Animation::decode(&b, 1))
-                .is_some_and(|other| own.starts_with(&other.bones) || other.bones.starts_with(own))
+                .is_some_and(|other| own.starts_with(&other.bones))
     }
 
     pub fn bone(&self, name: &str) -> Option<u32> {
@@ -959,7 +959,8 @@ impl Figure {
         self.carry = entry.and_then(|e| self.layer(read, &e)).map(Arc::new);
     }
 
-    /// A segment of a slot; `length` 0: the clip's. A clip's own skeleton wins over the table's: a mod's rider is on one of its own.
+    /// A segment of a slot; `length` 0: the clip's. A clip's own skeleton wins over the table's (a mod's rider is on one of its own), unless
+    /// the table's goes on after its bones: a cinematic character keeps his face in a soldier's clip.
     fn segment(&mut self, read: &Reader, slot: &str, rng: &mut Rng, length: f32) -> Option<Segment> {
         // An animation file of the packs (a matched combat's clip): its metadata beside it, as the fragments name them.
         let entry = match slot.strip_prefix(FILE_SLOT) {
@@ -993,7 +994,9 @@ impl Figure {
         };
         let mut clip = self.rig.clip(read, &entry)?;
         let own = clip.anim.skeleton.clone();
+        let on_the_tables = self.rig.skeleton.skeleton.eq_ignore_ascii_case(&self.set.skeleton);
         if own != self.rig.skeleton.skeleton
+            && !(on_the_tables && self.rig.carries(read, &own))
             && let Some(other) = Rig::of_skeleton(read, &self.set, &own)
         {
             self.rig = other;
@@ -1438,7 +1441,8 @@ pub struct UnitModel {
     pub alone: bool,
 }
 
-/// The skeleton a definition's models are made for: the one most of their files name (a static model names none).
+/// The skeleton a definition's models are made for: the one most of their files name (a static model names none), or one that goes on after
+/// its bones when another file names it (a `rome_man` head on `rome_man_game` clothes: all of them move with the head's).
 pub fn skeleton_of(read: &Reader, parts: &AssembledUnit) -> Option<String> {
     let mut named: BTreeMap<String, usize> = BTreeMap::new();
     for p in parts.parts.iter().filter(|p| p.attach == Attach::None) {
@@ -1447,7 +1451,14 @@ pub fn skeleton_of(read: &Reader, parts: &AssembledUnit) -> Option<String> {
         }
     }
 
-    named.into_iter().max_by_key(|(_, n)| *n).map(|(name, _)| name)
+    let most = named.iter().max_by_key(|(_, n)| **n).map(|(name, _)| name.clone())?;
+    let bones = |name: &str| Some(Animation::decode(&read(&format!("animations/skeletons/{name}.anim"))?, 1)?.bones);
+    let longer = |own: &Vec<String>| {
+        let others = named.keys().filter(|n| **n != most).filter_map(|n| Some((n, bones(n)?)));
+        others.filter(|(_, b)| b.len() > own.len() && b.starts_with(own)).max_by_key(|(_, b)| b.len()).map(|(n, _)| n.clone())
+    };
+    let longer = if named.len() > 1 { bones(&most).as_ref().and_then(longer) } else { None };
+    Some(longer.unwrap_or(most))
 }
 
 /// Whether a skeleton is an animal's: the game names it so (`fauna_bird_flock`), it has a tail, or no hands and
@@ -1520,8 +1531,8 @@ impl UnitModel {
 
     /// Stands the definition `path`, which no unit wears, in the man's place on the skeleton it is made for: a boar isn't a soldier. The
     /// character's own animation table when a `battle_personalities` row has the definition, else the table of the skeleton its models
-    /// name that most units use; a skeleton without a table stands as it is bound. False, and nothing changed, when the man's own
-    /// skeleton is the one, or it doesn't load.
+    /// name that most units use; one without a table that goes on after the bones of one that has (`rome_man`) plays that one's clips;
+    /// another stands as it is bound. False, and nothing changed, when the man's own skeleton is the one, or it doesn't load.
     pub fn stand_as(&mut self, read: &Reader, catalog: &UnitCatalog, path: &str) -> bool {
         let Some(parts) = assemble(read, path, self.seed) else { return false };
         let Some(skeleton) = skeleton_of(read, &parts) else { return false };
@@ -1530,8 +1541,17 @@ impl UnitModel {
             return false;
         }
 
-        let mut tables: Vec<&String> =
-            catalog.tables.iter().filter(|(_, t)| t.skeleton.eq_ignore_ascii_case(&skeleton)).map(|(k, _)| k).collect();
+        let made_for = |name: &str| -> Vec<&String> {
+            catalog.tables.iter().filter(|(_, t)| t.skeleton.eq_ignore_ascii_case(name)).map(|(k, _)| k).collect()
+        };
+        let mut tables = made_for(&skeleton);
+        if tables.is_empty()
+            && let Some(bare) = Rig::of_skeleton(read, &AnimationSet::default(), &skeleton)
+        {
+            let others: std::collections::BTreeSet<String> = catalog.tables.values().map(|t| t.skeleton.to_lowercase()).collect();
+            tables = others.iter().filter(|s| bare.carries(read, s)).flat_map(|s| made_for(s)).collect();
+        }
+
         let users = |table: &String| {
             catalog.land_units.values().filter(|l| l.man_animation == *table).count()
                 + catalog.mounts.values().filter(|m| m.animation == *table).count()
@@ -1542,7 +1562,8 @@ impl UnitModel {
         let was = (std::mem::take(&mut self.man), self.mount.take(), self.scale);
         self.scale = 1.0;
         for table in tables {
-            let set = AnimationSet::load(read, &catalog.tables[table]);
+            let mut set = AnimationSet::load(read, &catalog.tables[table]);
+            set.skeleton.clone_from(&skeleton);
             let Some(rig) = Rig::load(read, &set) else { continue };
             self.man = Figure::new(parts.clone(), rig, set);
             self.arm(read);

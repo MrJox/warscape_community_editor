@@ -366,14 +366,15 @@ and grabbing keys; the UI tool's delete, duplicate and nudges). Code reads `shor
 `shortcuts::label(id)`. A chord matches when its key is pressed and Ctrl, Shift and Alt are exactly its own; a held action ignores
 Shift unless its chord has it, and a modifier key bound alone (the camera's *faster*, Left / Right Shift) matches whatever else is
 held. A key may be a mouse button too, the middle, Back or Forward one (`MouseMiddle`, `MouseX1`, `MouseX2`; not the left and right
-buttons, which pick and turn the camera): it counts when clicked, released within 4 pixels of where it went down (a middle drag still
-pans), and a viewport's action reads it over the viewport only (`shortcuts::pressed_here`). Variants are actions of their own (*Turn
-back*, *Paste in place*). Dialog keys (Esc cancels, Enter confirms) and text editing are not actions. **Settings > Shortcuts** lists
-them by group with a filter: a click on a key reads the next key pressed with its modifiers (no action fires meanwhile; a click again
-stops), the cross clears it, the arrow puts the defaults back, *Reset all*. Two actions whose keys are read at the same time (the same
-scope; the editor's with any; the viewport's with a tool's) may not share a key: such keys are red, the tooltip names the other action,
-and OK / Apply wait until it is changed. `[shortcuts]` in settings.toml keeps only the changed actions (`undo = ["Ctrl+K", ""]`).
-Commands `shortcut <id> [key 1 | -] [key 2 | -]`, test `assert_shortcut_clashes <n>`.
+buttons, which pick and turn the camera): Back and Forward count when they go down, the middle one when clicked, released within 4
+pixels of where it went down (a middle drag still pans), and a viewport's action reads it over the viewport only
+(`shortcuts::pressed_here`). Variants are actions of their own (*Turn back*, *Paste in place*). Dialog keys (Esc cancels, Enter
+confirms) and text editing are not actions. **Settings > Shortcuts** lists them by group with a filter: a click on a key reads the next
+key pressed with its modifiers (no action fires meanwhile; a click again stops), the cross clears it, the arrow puts the defaults back,
+*Reset all*. Two actions whose keys are read at the same time (the same scope; the editor's with any; the viewport's with a tool's) may
+not share a key: such keys are red, the tooltip names the other action, and OK / Apply wait until it is changed. `[shortcuts]` in
+settings.toml keeps only the changed actions (`undo = ["Ctrl+K", ""]`). Commands `shortcut <id> [key 1 | -] [key 2 | -]`, test
+`assert_shortcut_clashes <n>`.
 
 When the game folder is not set or does not exist the editor starts without the game and shows the first-run dialog: it picks the game,
 fills in the Steam library's folder of it (registry `SteamPath` + `libraryfolders.vdf`), lets you browse, and **Save and continue**

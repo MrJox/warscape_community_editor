@@ -32,14 +32,16 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   document; a part's file (a helmet's, a shield's) is worn where the unit's definitions reference it, at any depth (`Pins::focus`),
   else where the definition it was opened from does, and alone when neither does, which is said under the chips. One made for another
   skeleton than the soldier's (a boar, a horse, a character of `battle_personalities`) then stands on its own (`UnitModel::stand_as`):
-  the character's animation table, else the table most units use of the skeleton its models name, else the skeleton as it is bound; the
-  example `unworn_skeletons_check` (`wce_render`) goes over them all. The faction is the one last picked in the *Colours* chip (the
-  game's default at first) unless the file has its own: most `unit_variants` rows are any faction's and have no colours to show.
+  the character's animation table, else the table most units use of the skeleton its models name, else the skeleton as it is bound. One
+  with a part made for `rome_man` (the cinematics' and the campaign's: `rome_man_game` and a face's 55 bones after it) stands on that,
+  with a soldier's actions, as no table has it; the list of animations then has the clips of both skeletons. The example
+  `unworn_skeletons_check` (`wce_render`) goes over them all. The faction is the one last picked in the *Colours* chip (the game's
+  default at first) unless the file has its own: most `unit_variants` rows are any faction's and have no colours to show.
 - **A definition in another** (`UnitTool::enter`): the folder at the right of a reference's row, a double-click on it, or *Open it* in
   the Inspector opens the file on the same soldiers, seen as they were. The way to it stands above the tree; a click on a part of it
   goes back there, with what was selected. The mouse's side buttons go back to the outer definition and into the inner one again
-  (Alt+Left and Alt+Right too; Settings > Shortcuts), wherever the mouse is. A definition picked in Units is under none: nothing leads
-  back from it.
+  (Alt+Left and Alt+Right too; Settings > Shortcuts), wherever the mouse is and whatever menu is open (it closes). A definition picked
+  in Units is under none: nothing leads back from it.
 - **Men** (the *Preview* chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are
   seen and keeps its direction. They stand as far apart as the unit does in close formation (`unit_spacings`), what no unit wears by
   its size; the camera is farther from what is bigger than a rider. The button beside it puts other men there (the next seeds, of the
