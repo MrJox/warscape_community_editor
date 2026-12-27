@@ -9,7 +9,7 @@ use wce_editor::pickers::Filters;
 use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_characters::{Place, TableCharacter};
-use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
+use wce_terrain::campaign_settlements::{Number, SETTLEMENT_TABLES, Slot, TableSettlement};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_io::attila::estates::{Builder, Estates};
 use wce_terrain_io::attila::lands::Lands;
@@ -70,9 +70,10 @@ impl Settlements {
     /// The settlements of a map's tables; none when its start is not read.
     pub fn table(&mut self, e: &Editor, doc: DocumentId) -> Option<Arc<Table>> {
         let d = e.docs.find_as::<MapDocument>(doc)?;
-        let key = (doc, d.start_revision());
+        let key = (doc, d.start_revision_of(&SETTLEMENT_TABLES));
         let tables = d.start_tables()?;
         if self.table.as_ref().is_none_or(|(k, _)| *k != key) {
+            wce_foundation::wce_prof!("start.settlements");
             let all = tables.table_settlements();
             let mut templates: HashMap<String, HashSet<String>> = HashMap::new();
             for (kind, template) in all.iter().flat_map(|s| &s.templates) {

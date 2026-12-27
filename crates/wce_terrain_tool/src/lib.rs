@@ -23,6 +23,7 @@ mod rows;
 mod settlements;
 mod settlements_ui;
 mod skybox;
+mod squares;
 mod start_figures;
 mod terry_ui;
 mod terry_view;

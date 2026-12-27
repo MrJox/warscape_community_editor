@@ -1,13 +1,16 @@
 //! A campaign map's layout guide in the 3D view (Terry's `CampaignLayoutDrawer`, docs/re/terry.md): the cells of `layout_map.png` whose
 //! colour `layout_map_legend.xml` lists (Terry places a guide model on each) outlined on the ground in their colour, within a radius of
-//! the camera's target, drawn again when the layer changes or the camera moves on. The layer itself is painted in the Map panel.
+//! the camera's target, square by square: the camera brings and takes squares, an edit of the layer or of the land under it draws the
+//! squares it touched again. The layer itself is painted in the Map panel.
 //! DEVIATION: outlines, not Terry's guide models (101 251 cells of `main_attila_map` hold the purple one).
+
+use std::collections::HashMap;
 
 use crate::rows;
 use wce_editor::editor::Editor;
 use wce_editor::gui;
 use wce_foundation::math::Float4x4;
-use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, Payload, SourceRef, overlay_colour};
+use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, OverlayVertex, Payload, SourceRef, overlay_colour};
 use wce_terrain::LayerRole;
 use wce_terrain_editor::MapDocument;
 use wce_tile_editor::tile_document::context::Frame;
@@ -30,8 +33,11 @@ pub fn parse_legend(text: &str) -> Legend {
     out
 }
 
-/// What the drawn outlines are of: document, its history version, the centre cell, the radius in cells.
-type Built = (DocumentId, u64, (i64, i64), u32);
+/// The side of a square (cells).
+const SQUARE: i64 = 16;
+
+/// A square's outlines (none: it has no guide cell) and its guide cells.
+type Square = (Option<EntityId>, usize);
 
 pub struct LayoutView {
     pub on: bool,
@@ -40,14 +46,17 @@ pub struct LayoutView {
     pub radius_cells: u32,
     legend: Option<Legend>,
     layer: LayerId,
-    drawn: EntityId,
-    built: Option<Built>,
+    doc: DocumentId,
+    squares: HashMap<(i64, i64), Square>,
+
+    /// The cells changed since (x0, y0, x1, y1; end exclusive).
+    changed: Vec<[i64; 4]>,
     pub cells_drawn: usize,
 }
 
 impl Default for LayoutView {
     fn default() -> Self {
-        Self { on: true, radius_cells: 96, legend: None, layer: 0, drawn: 0, built: None, cells_drawn: 0 }
+        Self { on: true, radius_cells: 96, legend: None, layer: 0, doc: 0, squares: HashMap::new(), changed: vec![], cells_drawn: 0 }
     }
 }
 
@@ -66,24 +75,55 @@ impl LayoutView {
         })
     }
 
+    /// The layer or the land changed on these cells.
+    pub fn cells_changed(&mut self, cells: [i32; 4]) {
+        if !self.squares.is_empty() {
+            self.changed.push(cells.map(i64::from));
+        }
+    }
+
     pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<std::sync::Arc<Frame>>) {
         let Some(frame) = frame.filter(|_| self.on) else { return self.clear(e) };
-        let legend = self.legend(e).clone();
+        if self.doc != doc || self.layer != 0 && e.scene.layer(self.layer).is_none() {
+            self.clear(e);
+            self.doc = doc;
+        }
+        if self.legend(e).is_empty() {
+            return;
+        }
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return self.clear(e) };
         let Some(layout) = d.model().and_then(|m| m.layer(&LayerRole::Layout)).map(|l| l.get()) else { return self.clear(e) };
         let tf = d.terry_frame;
         let (w, h) = (layout.width(), layout.height());
-        let cam = e.viewport.camera();
-        let (tx, tz) = tf.from_frame(f64::from(cam.target.x), f64::from(cam.target.z));
+        let target = e.viewport.camera().target;
+        let (tx, tz) = tf.from_frame(f64::from(target.x), f64::from(target.z));
         let (cx, cy) = tf.cell_of(tx, tz, w, h);
-        let centre = ((cx / 16.0).floor() as i64 * 16, (cy / 16.0).floor() as i64 * 16);
-        let version = wce_editor_core::document::Document::history(d).version();
-        let key = (doc, version, centre, self.radius_cells);
-        if self.built == Some(key) {
+        let square = |c: i64| c.div_euclid(SQUARE);
+        let r = i64::from(self.radius_cells);
+        let around = |c: f64, size: u32| {
+            let c = square(c.floor() as i64) * SQUARE;
+            square((c - r).max(0))..square((c + r).min(i64::from(size)) + SQUARE - 1)
+        };
+        let (across, down) = (around(cx, w), around(cy, h));
+        let near = |s: &(i64, i64)| across.contains(&s.0) && down.contains(&s.1);
+        let mut gone: Vec<EntityId> = self.squares.extract_if(|s, _| !near(s)).filter_map(|(_, s)| s.0).collect();
+        // A cell's outline has its neighbours' colours.
+        for [x0, y0, x1, y1] in self.changed.drain(..) {
+            for y in square(y0 - 1)..=square(y1) {
+                for x in square(x0 - 1)..=square(x1) {
+                    gone.extend(self.squares.remove(&(x, y)).and_then(|s| s.0));
+                }
+            }
+        }
+        e.scene.remove_ids(&gone);
+        let missing: Vec<(i64, i64)> =
+            down.clone().flat_map(|y| across.clone().map(move |x| (x, y))).filter(|s| !self.squares.contains_key(s)).collect();
+        if missing.is_empty() && gone.is_empty() {
             return;
         }
 
         // The legend's colour of a cell (its index), none for the others and outside the map.
+        let legend = self.legend.as_deref().unwrap_or_default();
         let wanted = |x: i64, y: i64| -> Option<usize> {
             if x < 0 || y < 0 || x >= i64::from(w) || y >= i64::from(h) {
                 return None;
@@ -92,18 +132,14 @@ impl LayoutView {
             let c = layout.colour(x as u32, y as u32);
             legend.iter().position(|(rgb, _)| rgb[..] == c[..3])
         };
-
-        let r = i64::from(self.radius_cells);
-        let mut lines = vec![];
-        let mut cells = 0;
         let corner = |x: i64, y: i64| {
             let (px, pz) = tf.of_cell(x as f64, y as f64, w, h);
             let (fx, fz) = tf.to_frame(px, pz);
             wce_foundation::math::Float3::new(fx as f32, frame.lift(fx, fz) + 1.5, fz as f32)
         };
-
-        for y in (centre.1 - r).max(0)..(centre.1 + r).min(i64::from(h)) {
-            for x in (centre.0 - r).max(0)..(centre.0 + r).min(i64::from(w)) {
+        let outlines = |(sx, sy): (i64, i64)| {
+            let (mut lines, mut cells) = (vec![], 0);
+            for (x, y) in (0..SQUARE * SQUARE).map(|i| (sx * SQUARE + i % SQUARE, sy * SQUARE + i / SQUARE)) {
                 let Some(k) = wanted(x, y) else { continue };
                 cells += 1;
                 let c = legend[k].0;
@@ -116,30 +152,26 @@ impl LayoutView {
                     (x + 1, y, (x + 1, y), (x + 1, y + 1)),
                 ] {
                     if wanted(nx, ny) != Some(k) {
-                        lines.push(wce_scene::render_scene::OverlayVertex { p: corner(a.0, a.1), rgba: colour });
-                        lines.push(wce_scene::render_scene::OverlayVertex { p: corner(b.0, b.1), rgba: colour });
+                        lines.push(OverlayVertex { p: corner(a.0, a.1), rgba: colour });
+                        lines.push(OverlayVertex { p: corner(b.0, b.1), rgba: colour });
                     }
                 }
             }
-        }
+            (lines, cells)
+        };
+        let drawn: Vec<_> = missing.into_iter().map(|s| (s, outlines(s))).collect();
 
-        if self.layer == 0 || e.scene.layer(self.layer).is_none() {
+        if self.layer == 0 {
             self.layer = e.scene.add_layer(doc, "layout guide");
-            self.drawn = 0;
         }
-
-        if self.drawn != 0 {
-            e.scene.remove(self.drawn);
-            self.drawn = 0;
+        for (s, (lines, cells)) in drawn {
+            let id = (!lines.is_empty()).then(|| {
+                let o = Overlay { lines, depth_test: false, pickable: false, ..Default::default() };
+                e.scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), SourceRef { doc, item: u64::MAX })
+            });
+            self.squares.insert(s, (id, cells));
         }
-
-        if !lines.is_empty() {
-            let o = Overlay { lines, depth_test: false, pickable: false, ..Default::default() };
-            self.drawn = e.scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), SourceRef { doc, item: u64::MAX });
-        }
-
-        self.cells_drawn = cells;
-        self.built = Some(key);
+        self.cells_drawn = self.squares.values().map(|s| s.1).sum();
     }
 
     pub fn clear(&mut self, e: &mut Editor) {
@@ -147,7 +179,9 @@ impl LayoutView {
             e.scene.remove_layer(self.layer);
         }
 
-        (self.layer, self.drawn, self.built, self.cells_drawn) = (0, 0, None, 0);
+        (self.layer, self.cells_drawn) = (0, 0);
+        self.squares.clear();
+        self.changed.clear();
     }
 
     /// The section's lines (in the Terry entities section of a campaign map).

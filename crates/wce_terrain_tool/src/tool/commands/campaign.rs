@@ -163,31 +163,27 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
         },
     );
 
-    c.add("terrain_props", "terrain_props [on|off] [radius cells]", "the Terrain tool: a campaign's prop models and trees near the camera: set, then how many it drew", |e, a| {
-        with_terrain(e, |t, _| {
-            for v in a {
-                match v.as_str() {
-                    "on" => t.props.on = true,
-                    "off" => t.props.on = false,
-                    n => {
-                        if let Ok(r) = n.parse() {
-                            t.props.radius_cells = r;
+    c.add(
+        "terrain_props",
+        "terrain_props [on|off] [radius cells]",
+        "the Terrain tool: a campaign's prop models and trees near the camera: set, then how many it drew",
+        |e, a| {
+            with_terrain(e, |t, e| {
+                for v in a {
+                    match v.as_str() {
+                        "on" => t.props.on = true,
+                        "off" => t.props.on = false,
+                        n => {
+                            if let Ok(r) = n.parse() {
+                                t.props.radius_cells = r;
+                            }
                         }
                     }
                 }
-            }
 
-            // The trees' own heights against the ground they are stood on (the list's units): their median and spread.
-            let mut d: Vec<f32> = t.props.heights.iter().map(|(y, g)| g - y).collect();
-            d.sort_by(f32::total_cmp);
-            let q = |f: f32| d.get(((d.len() as f32 * f) as usize).min(d.len().saturating_sub(1))).copied().unwrap_or(0.0);
-            let mut r: Vec<f32> = t.props.heights.iter().filter(|(y, _)| y.abs() > 0.05).map(|(y, g)| g / y).collect();
-            r.sort_by(f32::total_cmp);
-            let rq = |f: f32| r.get(((r.len() as f32 * f) as usize).min(r.len().saturating_sub(1))).copied().unwrap_or(0.0);
-            CommandResult::success(format!(
-                "prop models {}: {} props ({} moving), {} trees (to 240 world units around the target), {} settlement buildings within {} cells, {} placed effects {:?} (the nearest: {:?}) (as of the last frame); ground - tree y (list units) 10/50/90 %: {:.3} {:.3} {:.3}; ground / tree y: {:.3} {:.3} {:.3}",
-                if t.props.on { "on" } else { "off" }, t.props.count, t.props.animated_count, t.props.tree_count, t.props.city_count, t.props.radius_cells, t.props.effect_count, t.props.effect_names, t.props.effect_near, q(0.1), q(0.5), q(0.9), rq(0.1), rq(0.5), rq(0.9)
-            ))
-        })
-    });
+                let Some(frame) = t.view.frame() else { return CommandResult::fail("no map shown") };
+                CommandResult::success(t.props.report(e, &frame))
+            })
+        },
+    );
 }

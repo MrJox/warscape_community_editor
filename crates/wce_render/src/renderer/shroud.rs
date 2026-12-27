@@ -33,6 +33,9 @@ const SHROUD_CLOUD: &str = "terrain/textures/common/shroud_cloud.dds";
 /// The low-res height map's samples a side at most (the game's is one a cell: 2032 x 1441 on Attila's map).
 const LOW_RES_MAX: i32 = 2048;
 
+/// The low-res height map's texture and its view.
+type LowRes = (ID3D11Texture2D, Option<ID3D11ShaderResourceView>);
+
 /// The plane's GPU resources: the grid, the low-res height map (for an LF's id), the depth state.
 #[derive(Default)]
 pub(crate) struct ShroudGpu {
@@ -41,7 +44,7 @@ pub(crate) struct ShroudGpu {
     index_count: u32,
 
     /// (LF id, its revision, the texture, samples a side, LF samples a texel).
-    low_res: Option<(u64, u64, Option<ID3D11ShaderResourceView>, [i32; 2], i32)>,
+    low_res: Option<(u64, u64, Option<LowRes>, [i32; 2], i32)>,
     ds: Option<ID3D11DepthStencilState>,
 
     /// The fog of war on the GPU (its `ShroudMap::id`, the texture), and whether this frame draws one.
@@ -235,19 +238,19 @@ impl Renderer {
             .ok();
     }
 
-    /// The LF's low-res height map: every k-th sample (k the fewest that keep it within `LOW_RES_MAX`), row 0 the north edge; made again
-    /// when the LF's samples change.
+    /// The LF's low-res height map: every k-th sample (k the fewest that keep it within `LOW_RES_MAX`), row 0 the north edge; an edit of the
+    /// LF's samples changes the texels that read them.
     pub(crate) fn shroud_low_res(&mut self, lf: &LfMap) -> Option<(Option<ID3D11ShaderResourceView>, [i32; 2], i32)> {
-        let revision = lf.values.revision();
-        if let Some((id, rev, srv, dims, k)) = &self.shroud.low_res
-            && *id == lf.id
+        let known = self.shroud.low_res.take_if(|l| l.0 != lf.id).is_none().then_some(self.shroud.low_res.as_ref()).flatten();
+        let (changed, revision) = lf.values.changed_since(known.map_or(0, |l| l.1));
+        if let Some((_, rev, tex, dims, k)) = known
             && *rev == revision
         {
-            return Some((srv.clone(), *dims, *k));
+            return Some((tex.as_ref().and_then(|t| t.1.clone()), *dims, *k));
         }
 
-        let k = (lf.nx.max(lf.nz) + LOW_RES_MAX - 1) / LOW_RES_MAX;
-        let (w, h) = (lf.nx / k.max(1), lf.nz / k.max(1));
+        let k = ((lf.nx.max(lf.nz) + LOW_RES_MAX - 1) / LOW_RES_MAX).max(1);
+        let (w, h) = (lf.nx / k, lf.nz / k);
         if w < 2 || h < 2 {
             return None;
         }
@@ -257,14 +260,25 @@ impl Renderer {
             return None;
         }
 
-        let mut tex = vec![0u16; (w * h) as usize];
-        for (r, row) in tex.chunks_mut(w as usize).enumerate() {
-            let j = ((h - 1 - r as i32) * k).min(lf.nz - 1);
-            for (c, v) in row.iter_mut().enumerate() {
-                *v = values[(j * lf.nx + (c as i32 * k).min(lf.nx - 1)) as usize];
+        let texels = |[x0, y0, x1, y1]: [i32; 4]| -> Vec<u16> {
+            let row = |r: i32| ((h - 1 - r) * k).min(lf.nz - 1) * lf.nx;
+            (y0..y1).flat_map(|r| (x0..x1).map(move |c| (row(r) + (c * k).min(lf.nx - 1)) as usize)).map(|i| values[i]).collect()
+        };
+        if let (Some(rect), Some((_, rev, Some((tex, srv)), ..))) = (changed, self.shroud.low_res.as_mut()) {
+            // The texels whose sample is in the rectangle; its rows go up, theirs down.
+            let within = |a: i32, b: i32, n: i32| ((a + k - 1).div_euclid(k).clamp(0, n), (b + k - 1).div_euclid(k).clamp(0, n));
+            let ((x0, x1), (j0, j1)) = (within(rect[0], rect[2], w), within(rect[1], rect[3], h));
+            let (y0, y1) = (h - j1, h - j0);
+            if x0 < x1 && y0 < y1 {
+                let data = texels([x0, y0, x1, y1]);
+                let b = D3D11_BOX { left: x0 as u32, top: y0 as u32, front: 0, right: x1 as u32, bottom: y1 as u32, back: 1 };
+                let _ = self.ctx.update_subresource(tex, 0, Some(&b), bytemuck::cast_slice(&data), ((x1 - x0) * 2) as u32, 0);
             }
+            *rev = revision;
+            return Some((srv.clone(), [w, h], k));
         }
 
+        let tex = texels([0, 0, w, h]);
         drop(values);
         let td = D3D11_TEXTURE2D_DESC {
             Width: w as u32,
@@ -273,14 +287,16 @@ impl Renderer {
             ArraySize: 1,
             Format: DXGI_FORMAT_R16_UNORM,
             SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-            Usage: D3D11_USAGE_IMMUTABLE,
+            Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_SHADER_RESOURCE as u32,
             CPUAccessFlags: 0,
             MiscFlags: 0,
         };
         let sd = [InitData::new(bytemuck::cast_slice(&tex), (w * 2) as u32)];
-        let srv = self.dev.create_texture_2d(&td, Some(&sd)).ok().and_then(|t| self.dev.create_shader_resource_view(&t, None).ok());
-        self.shroud.low_res = Some((lf.id, revision, srv.clone(), [w, h], k));
+        let tex = self.dev.create_texture_2d(&td, Some(&sd)).ok();
+        let tex = tex.map(|t| (t.clone(), self.dev.create_shader_resource_view(&t, None).ok()));
+        let srv = tex.as_ref().and_then(|t| t.1.clone());
+        self.shroud.low_res = Some((lf.id, revision, tex, [w, h], k));
         Some((srv, [w, h], k))
     }
 }

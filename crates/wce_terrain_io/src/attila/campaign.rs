@@ -160,22 +160,27 @@ pub fn prop_markers(p: &TerryProject) -> Result<Vec<u8>, String> {
 /// A record does not fit the layout (not expected).
 pub fn particle_markers(p: &TerryProject) -> Result<Vec<u8>, String> {
     let mut records = vec![];
-    for e in &p.entities {
-        let EntityKind::Vfx(vfx) = p.kind(e) else { continue };
-        let scale: f32 = p.component(e, "ECVFX").and_then(|c| p.doc.get(c, "scale")).and_then(|v| v.trim().parse().ok()).unwrap_or(1.0);
-        let mut f: Vec<(&str, Value)> = vec![
-            ("transform", Value::Matrix(matrix(p, e))),
-            ("unknown_64", Value::Bytes(vec![0; 6])),
-            ("autoplay", Value::U8(flag(p, e, "ECVFX", "autoplay"))),
-            ("use_in_outfield", Value::U8(0)),
-        ];
-        f.extend(visibility(p, e, "ECVFX"));
-        f.push(("scale", Value::F32(scale)));
-        f.push(("seasons", Value::U32(seasons(p, e))));
+    for (vfx, f) in p.entities.iter().filter_map(|e| particle_fields(p, e)) {
         records.push((vfx, record_from_fields("PARTICLE_EMITTER_MARKER", 9, &f).map_err(|err| err.0)?));
     }
 
     Ok(markers("PARTICLE_EMITTER_MARKER", PARTICLE_CLASS, records))
+}
+
+/// A placed effect's name and the fields of its record; none: the entity is no `ECVFX`.
+pub fn particle_fields(p: &TerryProject, e: &TerryEntity) -> Option<(String, Vec<(&'static str, Value)>)> {
+    let EntityKind::Vfx(vfx) = p.kind(e) else { return None };
+    let scale: f32 = p.component(e, "ECVFX").and_then(|c| p.doc.get(c, "scale")).and_then(|v| v.trim().parse().ok()).unwrap_or(1.0);
+    let mut f: Vec<(&'static str, Value)> = vec![
+        ("transform", Value::Matrix(matrix(p, e))),
+        ("unknown_64", Value::Bytes(vec![0; 6])),
+        ("autoplay", Value::U8(flag(p, e, "ECVFX", "autoplay"))),
+        ("use_in_outfield", Value::U8(0)),
+    ];
+    f.extend(visibility(p, e, "ECVFX"));
+    f.push(("scale", Value::F32(scale)));
+    f.push(("seasons", Value::U32(seasons(p, e))));
+    Some((vfx, f))
 }
 
 /// The built name of a map folder's snow mask art (`snow_mask/snow_mask_wi.tga` -> `snow_mask_wi.dds`), none for other files.

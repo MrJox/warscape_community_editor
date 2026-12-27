@@ -12,7 +12,7 @@
 //!
 //! Structural edits (an entity added or removed) are text splices of the document ([`XmlSplice`]): small, exact undo records.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use wce_formats::xml_doc::{XmlDoc, XmlError, XmlSplice};
 
@@ -39,6 +39,10 @@ pub struct TerryProject {
     by_id: HashMap<u64, usize>,
     parents: HashMap<u64, u64>,
     transform_parents: HashMap<u64, u64>,
+    transform_children: HashMap<u64, Vec<u64>>,
+
+    /// [`Self::take_touched`].
+    touched: Vec<u64>,
 }
 
 /// What an entity is, by its components (Terry's creation modes make these).
@@ -113,54 +117,128 @@ impl TerryProject {
     }
 
     fn index(&mut self) {
-        self.entities.clear();
-        self.by_id.clear();
+        self.entities = self.scene_elements().into_iter().map(|e| self.read_entity(e)).collect();
+        self.number();
+        (self.parents, self.transform_parents, self.transform_children) = Default::default();
+        for i in 0..self.entities.len() {
+            self.link(i);
+        }
+    }
+
+    /// The scene's `<entity>` elements, in the file's order.
+    fn scene_elements(&self) -> Vec<usize> {
         let elems = self.doc.elements();
-        let Some(scene) = self.doc.roots().iter().flat_map(|&r| elems[r].children.iter().copied()).find(|&e| elems[e].name == "scene")
-        else {
-            return;
-        };
-        for &e in &elems[scene].children {
-            if elems[e].name != "entity" {
+        let scene = self.doc.roots().iter().flat_map(|&r| elems[r].children.iter().copied()).find(|&e| elems[e].name == "scene");
+        scene.map_or_else(Vec::new, |s| elems[s].children.iter().copied().filter(|&e| elems[e].name == "entity").collect())
+    }
+
+    /// An element's `id`.
+    fn id_of(&self, elem: usize) -> Option<u64> {
+        let a = self.doc.find_attr(elem, "id")?;
+        u64::from_str_radix(std::str::from_utf8(self.doc.attr_raw(elem, a)).ok()?, 16).ok()
+    }
+
+    fn read_entity(&self, elem: usize) -> TerryEntity {
+        let elems = self.doc.elements();
+        let name = self.doc.get(elem, "name").unwrap_or_default();
+        let mut ent = TerryEntity { elem, id: self.id_of(elem).unwrap_or(0), name, ..Default::default() };
+        for &c in &elems[elem].children {
+            match elems[c].name.as_str() {
+                "components" => ent.components = elems[c].children.iter().map(|&k| (elems[k].name.clone(), k)).collect(),
+                "children" => ent.children = elems[c].children.iter().filter_map(|&k| self.id_of(k)).collect(),
+                _ => {}
+            }
+        }
+        ent
+    }
+
+    fn number(&mut self) {
+        self.by_id = self.entities.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+    }
+
+    /// Notes whose parent an entity is.
+    fn link(&mut self, i: usize) {
+        let e = &self.entities[i];
+        self.parents.extend(e.children.iter().map(|&c| (c, e.id)));
+        let Some(t) = self.component(e, "ECTransform") else { return };
+        let elems = self.doc.elements();
+        let kids = elems[t].children.iter().filter(|&&c| elems[c].name == "children").flat_map(|&c| elems[c].children.iter());
+        let kids: Vec<u64> = kids.filter_map(|&k| self.id_of(k)).collect();
+        if !kids.is_empty() {
+            self.transform_parents.extend(kids.iter().map(|&k| (k, e.id)));
+            self.transform_children.insert(e.id, kids);
+        }
+    }
+
+    /// Follows an edit of the document that added, took away or changed the entities `touched` and left every other as it was: those are
+    /// read, the rest only follow their elements' new numbers. A scene of thousands is not read again for one entity.
+    fn follow(&mut self, touched: &[u64]) {
+        let set: HashSet<u64> = touched.iter().copied().collect();
+        let mut old = std::mem::take(&mut self.entities).into_iter().filter(|e| !set.contains(&e.id));
+        let mut new = Vec::with_capacity(old.size_hint().1.unwrap_or(0) + touched.len());
+        for elem in self.scene_elements() {
+            let id = self.id_of(elem).unwrap_or(0);
+            if set.contains(&id) {
+                new.push(self.read_entity(elem));
                 continue;
             }
 
-            let id = self.doc.get(e, "id").and_then(|v| u64::from_str_radix(&v, 16).ok()).unwrap_or(0);
-            let mut ent = TerryEntity { elem: e, id, name: self.doc.get(e, "name").unwrap_or_default(), ..Default::default() };
-            for &c in &elems[e].children {
-                match elems[c].name.as_str() {
-                    "components" => ent.components = elems[c].children.iter().map(|&k| (elems[k].name.clone(), k)).collect(),
-                    "children" => {
-                        ent.children = elems[c]
-                            .children
-                            .iter()
-                            .filter_map(|&k| self.doc.get(k, "id").and_then(|v| u64::from_str_radix(&v, 16).ok()))
-                            .collect();
-                    }
-
-                    _ => {}
+            let Some(mut e) = old.next().filter(|e| e.id == id) else { return self.index() };
+            if e.elem != elem {
+                for (_, c) in &mut e.components {
+                    *c = *c + elem - e.elem;
                 }
+                e.elem = elem;
             }
-
-            self.by_id.insert(id, self.entities.len());
-            self.entities.push(ent);
+            new.push(e);
+        }
+        if old.next().is_some() {
+            return self.index();
         }
 
-        self.parents = self.entities.iter().flat_map(|e| e.children.iter().map(move |&c| (c, e.id))).collect();
-        let elems = self.doc.elements();
-        let mut tp = HashMap::new();
-        for e in &self.entities {
-            let Some(t) = self.component(e, "ECTransform") else { continue };
-            for &c in elems[t].children.iter().filter(|&&c| elems[c].name == "children") {
-                for &k in &elems[c].children {
-                    if let Some(id) = self.doc.get(k, "id").and_then(|v| u64::from_str_radix(&v, 16).ok()) {
-                        tp.insert(id, e.id);
-                    }
-                }
+        self.entities = new;
+        self.number();
+        for map in [&mut self.parents, &mut self.transform_parents] {
+            map.retain(|_, parent| !set.contains(parent));
+        }
+        for id in &set {
+            self.transform_children.remove(id);
+        }
+        for id in &set {
+            if let Some(&i) = self.by_id.get(id) {
+                self.link(i);
             }
         }
+    }
 
-        self.transform_parents = tp;
+    /// Whether what is kept of the entities is what the document has (for tests).
+    pub fn check(&self) -> bool {
+        let mut fresh = self.clone();
+        fresh.index();
+        fresh.entities == self.entities
+            && fresh.by_id == self.by_id
+            && fresh.parents == self.parents
+            && fresh.transform_parents == self.transform_parents
+            && fresh.transform_children == self.transform_children
+    }
+
+    /// The entities the edits since the last call added, took away or changed (`insert_entities`, `remove_entities`, ...): what a
+    /// [`Self::redo`] or [`Self::undo`] of their splices needs to know.
+    pub fn take_touched(&mut self) -> Vec<u64> {
+        std::mem::take(&mut self.touched)
+    }
+
+    /// Entities with all that hangs from them, as their children or as what their `ECTransform` moves.
+    pub fn with_descendants(&self, ids: impl IntoIterator<Item = u64>) -> HashSet<u64> {
+        let mut out = HashSet::new();
+        let mut todo: Vec<u64> = ids.into_iter().collect();
+        while let Some(id) = todo.pop() {
+            if out.insert(id) {
+                todo.extend(self.entity(id).into_iter().flat_map(|e| e.children.iter()));
+                todo.extend(self.transform_children.get(&id).into_iter().flatten());
+            }
+        }
+        out
     }
 
     /// The entity an entity's position is relative to (its parent's `ECTransform` lists it).
@@ -168,9 +246,19 @@ impl TerryProject {
         self.transform_parents.get(&id).copied()
     }
 
-    /// Reads the entities again (after an edit of the document that changes names or the tree).
-    pub fn reindex(&mut self) {
-        self.index();
+    /// Sets an attribute of the `<entity>` element itself (its name).
+    pub fn set_entity_attr(&mut self, id: u64, attr: &str, value: &str) {
+        let Some(&i) = self.by_id.get(&id) else { return };
+        self.doc.set(self.entities[i].elem, attr, value);
+        match attr {
+            "name" => value.clone_into(&mut self.entities[i].name),
+            _ => self.index(),
+        }
+    }
+
+    /// Where an entity is among the scene's.
+    pub fn place_of(&self, id: u64) -> Option<usize> {
+        self.by_id.get(&id).copied()
     }
 
     pub fn save(&self) -> Vec<u8> {
@@ -299,7 +387,8 @@ impl TerryProject {
         }
 
         let out = self.doc.journal_since(mark);
-        self.index();
+        self.follow(&[parent, child]);
+        self.touched.extend([parent, child]);
         Ok(out)
     }
 
@@ -317,7 +406,9 @@ impl TerryProject {
             |e| {
                 let off = self.doc.elements()[e.elem].start_off;
                 let ls = t[..off].iter().rposition(|&c| c == b'\n').map_or(0, |p| p + 1);
-                String::from_utf8_lossy(&t[ls..off]).into_owned()
+                // What is before it on its line may be other elements.
+                let blank = t[ls..off].iter().take_while(|c| c.is_ascii_whitespace()).count();
+                String::from_utf8_lossy(&t[ls..ls + blank]).into_owned()
             },
         );
 
@@ -369,12 +460,17 @@ impl TerryProject {
         } else {
             let t = self.doc.original_text();
             let close = el.end_off - "</scene>".len();
+            // Before the end tag's line; before the tag itself where that line has more on it.
             let ls = t[..close].iter().rposition(|&c| c == b'\n').map_or(close, |p| p + 1);
-            self.doc.splice(ls, 0, body.as_bytes())?;
+            let own_line = t[ls..close].iter().all(u8::is_ascii_whitespace);
+            self.doc.splice(if own_line { ls } else { close }, 0, body.as_bytes())?;
         }
 
         let out = self.doc.journal_since(mark);
-        self.index();
+        // The new ones are the last: those past the ones there were.
+        let new: Vec<u64> = self.scene_elements().iter().skip(self.entities.len()).filter_map(|&e| self.id_of(e)).collect();
+        self.follow(&new);
+        self.touched.extend(new);
         Ok(out)
     }
 
@@ -414,7 +510,8 @@ impl TerryProject {
         let mark = self.doc.journal_mark();
         self.doc.splice(pos, len, text.as_bytes())?;
         let out = self.doc.journal_since(mark);
-        self.index();
+        self.follow(&[id]);
+        self.touched.push(id);
         Ok(out)
     }
 
@@ -460,13 +557,23 @@ impl TerryProject {
             false
         };
 
+        // The entities that list one of them change too.
+        let parents: Vec<u64> = gone
+            .iter()
+            .flat_map(|id| [self.parents.get(id), self.transform_parents.get(id)])
+            .flatten()
+            .copied()
+            .filter(|p| !gone.contains(p))
+            .collect();
         let top: Vec<usize> = doomed.iter().copied().filter(|&k| !inside(k)).collect();
         for &k in top.iter().rev() {
             self.doc.remove_element_inplace(k)?;
         }
 
+        gone.extend(parents);
         let out = self.doc.journal_since(mark);
-        self.index();
+        self.follow(&gone);
+        self.touched.extend(gone);
         Ok(out)
     }
 
@@ -484,22 +591,22 @@ impl TerryProject {
         out
     }
 
-    /// Applies recorded splices again (redo), then reads the entities again.
-    pub fn redo(&mut self, splices: &[XmlSplice]) {
+    /// Applies recorded splices again (redo); `touched`: the entities they touch ([`Self::take_touched`]).
+    pub fn redo(&mut self, splices: &[XmlSplice], touched: &[u64]) {
         for s in splices {
             let _ = self.doc.apply_splice(s);
         }
 
-        self.index();
+        self.follow(touched);
     }
 
-    /// Takes recorded splices back (undo), then reads the entities again.
-    pub fn undo(&mut self, splices: &[XmlSplice]) {
+    /// Takes recorded splices back (undo), as [`Self::redo`].
+    pub fn undo(&mut self, splices: &[XmlSplice], touched: &[u64]) {
         for s in splices.iter().rev() {
             let _ = self.doc.unapply_splice(s);
         }
 
-        self.index();
+        self.follow(touched);
     }
 
     /// The element of an entity's component.
@@ -585,10 +692,29 @@ mod edit_tests {
         assert_eq!(p.entities.len(), 1);
         assert_eq!(p.world_position(0x10), [256.0, 0.0, -512.0]);
         assert_eq!(p.kind(&p.entities[0]), EntityKind::Bca("land_normal".to_owned()));
-        p.undo(&s);
+        assert!(p.check());
+        let touched = p.take_touched();
+        p.undo(&s, &touched);
+        assert!(p.check());
         assert_eq!(p.save(), EMPTY.as_bytes());
         assert!(p.entities.is_empty());
-        p.redo(&s);
+        p.redo(&s, &touched);
+        assert!(p.check());
+        assert_eq!(String::from_utf8(p.save()).expect("utf8"), text);
+    }
+
+    /// A file without a line for each element: the new entity goes in the scene, before its end tag.
+    #[test]
+    fn insert_into_a_scene_on_one_line() {
+        let mut p = TerryProject::parse(EMPTY.as_bytes().to_vec()).expect("xml");
+        p.insert_entities(&bca(0x10)).expect("inserted");
+        let text: String = String::from_utf8(p.save()).expect("utf8").lines().map(str::trim).collect();
+        let mut p = TerryProject::parse(text.clone().into_bytes()).expect("xml");
+        let s = p.insert_entities(&bca(0x11)).expect("inserted");
+        assert_eq!(p.entities.iter().map(|e| e.id).collect::<Vec<_>>(), [0x10, 0x11]);
+        assert!(p.check());
+        let touched = p.take_touched();
+        p.undo(&s, &touched);
         assert_eq!(String::from_utf8(p.save()).expect("utf8"), text);
     }
 
@@ -609,7 +735,10 @@ mod edit_tests {
             ),
             "{text}"
         );
-        p.undo(&s);
+        assert!(p.check());
+        let touched = p.take_touched();
+        p.undo(&s, &touched);
+        assert!(p.check());
         assert_eq!(p.save(), old.as_bytes());
     }
 
@@ -622,8 +751,12 @@ mod edit_tests {
         let s2 = p.remove_entities(&[0x1_4053_2c30_2f8f_d6]).expect("removed");
         assert_eq!(p.entities.len(), 1);
         assert!(!String::from_utf8_lossy(&p.save()).contains("140532c302f8fd7"), "the child and every reference go");
-        p.undo(&s2);
-        p.undo(&s);
+        assert!(p.check());
+        let touched = p.take_touched();
+        p.undo(&s2, &touched);
+        assert!(p.check());
+        p.undo(&s, &touched);
+        assert!(p.check());
         assert_eq!(p.save(), before);
         assert_eq!(p.entities.len(), 2);
     }
@@ -639,7 +772,10 @@ mod edit_tests {
         assert_eq!(p.transform_parent_of(0x77), None, "a zone is no transform child");
         assert_eq!(p.transform_parent_of(0x1_4053_2c30_2f8f_d7), Some(0x1_4053_2c30_2f8f_d6));
         assert_eq!(p.world_position(0x77), [0.0; 3]);
-        p.undo(&s);
+        assert!(p.check());
+        let touched = p.take_touched();
+        p.undo(&s, &touched);
+        assert!(p.check());
         assert_eq!(p.save(), before);
     }
 
@@ -665,7 +801,46 @@ mod edit_tests {
         assert_eq!(p.polyline(&e), Some((vec![[0.0, 0.0], [120.5, 0.0], [120.5, -60.0], [0.0, -60.0]], true)));
         let text = String::from_utf8(p.save()).expect("utf-8");
         assert!(text.contains("                        <point x=\"120.5\" y=\"-60\"/>\n                        <point x=\"0\" y=\"-60\"/>\n                    </polyline>"));
-        p.undo(&s);
+        assert!(p.check());
+        let touched = p.take_touched();
+        p.undo(&s, &touched);
+        assert!(p.check());
         assert_eq!(p.save(), before);
+    }
+
+    /// Every edit, its undo and its redo leaves what a fresh read of the file gives, wherever in the scene it is.
+    #[test]
+    fn what_is_kept_follows_every_edit() {
+        let mut p = TerryProject::parse(super::tests_text().as_bytes().to_vec()).expect("xml");
+        for id in [0x30, 0x31, 0x32] {
+            p.insert_entities(&bca(id)).expect("inserted");
+        }
+        p.take_touched();
+        let start = p.save();
+        type Edit = fn(&mut TerryProject) -> Vec<XmlSplice>;
+        let edits: [Edit; 4] = [
+            |p| p.remove_entities(&[0x31]).expect("the middle one"),
+            |p| p.remove_entities(&[0x1_4053_2c30_2f8f_d7]).expect("a child, whose parent stays"),
+            |p| p.add_child(0x30, 0x32).expect("a child"),
+            |p| p.insert_entities(&bca(0x40)).expect("one more"),
+        ];
+        let mut done = vec![];
+        for edit in edits {
+            let splices = edit(&mut p);
+            assert!(p.check());
+            done.push((splices, p.take_touched()));
+        }
+        let end = p.save();
+        assert!(p.with_descendants([0x30]).contains(&0x32));
+        for (splices, touched) in done.iter().rev() {
+            p.undo(splices, touched);
+            assert!(p.check());
+        }
+        assert_eq!(p.save(), start);
+        for (splices, touched) in &done {
+            p.redo(splices, touched);
+            assert!(p.check());
+        }
+        assert_eq!(p.save(), end);
     }
 }

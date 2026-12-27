@@ -221,6 +221,11 @@ What changed:
 
 `scripts/perf/run.sh cinematic` is the army; `--window <WxH>` sets the window's size, and `perf full` names the slowest frame's scopes.
 
+## Edits in the Terrain tool (2026-12-27)
+
+An edit updates only what it touched, as in the Tile tool: how, the rule for new code and the numbers are in
+[terrain_finish.md](plans/terrain_finish.md), "6c".
+
 ## Export pass (2026-10-28)
 
 Target set by the user: Save as exported tile / Launch in game (stages A, B and C, `attila::workflow::save_exported`) drastically faster,

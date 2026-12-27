@@ -12,7 +12,9 @@ use wce_foundation::math::{Float3, Float4x4};
 use wce_foundation::worker::{Poll, Worker};
 use wce_game_lists::GameLists;
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, OverlayVertex, Payload, SourceRef};
-use wce_terrain::campaign_characters::{ForceKind, GENERAL, MAX_UNITS, NewCharacter, Place, TableCharacter};
+use wce_terrain::campaign_characters::{
+    CHARACTER_TABLES, FACTIONS, ForceKind, GENERAL, MAX_UNITS, NewCharacter, OWNER_TABLES, Place, TableCharacter,
+};
 use wce_terrain::campaign_families::Family;
 use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_editor::MapDocument;
@@ -44,19 +46,34 @@ pub struct Lists {
 
 /// The characters of the tables, as the panels and the map ask for them.
 pub struct Shown {
-    pub characters: Vec<TableCharacter>,
+    pub characters: Arc<Vec<TableCharacter>>,
 
     /// The factions' keys by their ids, and the settlements' regions and owners.
-    pub factions: HashMap<String, String>,
-    pub settlements: HashMap<String, (String, String)>,
-    pub standing: Standing,
+    pub factions: Arc<HashMap<String, String>>,
+    pub settlements: Arc<HashMap<String, (String, String)>>,
+    pub standing: Arc<Standing>,
+
+    /// The states of the characters', factions' and settlements' tables they are of.
+    of: [u64; 3],
 }
 
 impl Shown {
-    fn new(t: &CampaignTables) -> Self {
-        let (characters, settlements) = (t.characters(), t.settlements());
-        let standing = Standing::new(&characters, &settlements);
-        Self { characters, factions: t.factions().into_iter().collect(), settlements, standing }
+    /// As the tables have them now; what was read before (`was`) is kept where its tables did not change.
+    fn read(t: &CampaignTables, of: [u64; 3], was: Option<&Self>) -> Self {
+        let kept = |k: usize| was.filter(|w| w.of[k] == of[k]);
+        let factions = kept(1).map_or_else(|| Arc::new(t.factions().into_iter().collect()), |w| w.factions.clone());
+        let settlements = kept(2).map_or_else(|| Arc::new(t.settlements()), |w| w.settlements.clone());
+        // The characters' tables have the settlements' among them.
+        let (characters, standing) = kept(0).map_or_else(
+            || {
+                wce_foundation::wce_prof!("start.characters");
+                let characters = t.characters();
+                let standing = Standing::new(&characters, &settlements);
+                (Arc::new(characters), Arc::new(standing))
+            },
+            |w| (w.characters.clone(), w.standing.clone()),
+        );
+        Self { characters, factions, settlements, standing, of }
     }
 
     pub fn character(&self, id: &str) -> Option<&TableCharacter> {
@@ -160,7 +177,7 @@ pub struct Armies {
     /// A character to bring the camera to.
     pub look_at_character: Option<String>,
 
-    shown: Option<((DocumentId, u64), Arc<Shown>)>,
+    shown: Option<(DocumentId, Arc<Shown>)>,
     pub lists: Arc<Lists>,
     reading: Option<Worker<Option<Lists>>>,
     mount: Option<u64>,
@@ -180,10 +197,12 @@ impl Armies {
     /// The characters of a map's tables; none when its start is not edited as tables.
     pub fn shown(&mut self, e: &Editor, doc: DocumentId) -> Option<Arc<Shown>> {
         let d = e.docs.find_as::<MapDocument>(doc)?;
-        let key = (doc, d.start_revision());
+        let of = [&CHARACTER_TABLES[..], &[FACTIONS], &OWNER_TABLES].map(|t| d.start_revision_of(t));
         let tables = d.start_tables()?;
-        if self.shown.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.shown = Some((key, Arc::new(Shown::new(tables))));
+        let was = self.shown.as_ref().filter(|(k, _)| *k == doc).map(|(_, s)| s);
+        if was.is_none_or(|s| s.of != of) {
+            let shown = Shown::read(tables, of, was.map(AsRef::as_ref));
+            self.shown = Some((doc, Arc::new(shown)));
         }
         self.shown.as_ref().map(|(_, s)| s.clone())
     }

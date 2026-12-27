@@ -4,7 +4,7 @@
 //! of its rows, so a read and a write are byte-identical, and an edit changes that value's text alone. The kit's own columns that the
 //! game's table does not have (a faction's `description`) stay.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use wce_formats::xml_doc::{XmlDoc, decode_entities};
 
@@ -13,8 +13,39 @@ use wce_formats::xml_doc::{XmlDoc, decode_entities};
 pub struct TableXml {
     name: String,
     head: String,
-    rows: Vec<Arc<str>>,
+    rows: Vec<Arc<Row>>,
     tail: String,
+}
+
+/// A row's text, and where its columns are in it, looked for once: the tables that share the row share that too, so that after an edit only
+/// the rows it changed are read again.
+#[derive(Clone, Debug)]
+struct Row {
+    text: Arc<str>,
+    columns: OnceLock<Vec<Column>>,
+}
+
+/// The spans of a column's name and of its value.
+type Column = ((u32, u32), (u32, u32));
+
+impl PartialEq for Row {
+    fn eq(&self, o: &Self) -> bool {
+        self.text == o.text
+    }
+}
+
+impl Eq for Row {}
+
+impl Row {
+    fn new(text: Arc<str>) -> Arc<Self> {
+        Arc::new(Self { text, columns: OnceLock::new() })
+    }
+
+    /// The span of a column's value (its name's case aside). A column without one (`<a/>`) has none.
+    fn value_span(&self, column: &str) -> Option<(usize, usize)> {
+        let named = |c: &&Column| self.text[c.0.0 as usize..c.0.1 as usize].eq_ignore_ascii_case(column);
+        self.columns.get_or_init(|| columns(&self.text)).iter().find(named).map(|c| (c.1.0 as usize, c.1.1 as usize))
+    }
 }
 
 const HEAD: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\r\n<dataroot>\r\n";
@@ -47,9 +78,10 @@ impl TableXml {
 
         let end = doc.elements()[last].end_off + shift;
         let end = end + text[end..].len() - text[end..].trim_start().len();
-        let rows: Vec<Arc<str>> = starts.iter().zip(starts.iter().skip(1).chain([&end])).map(|(&a, &b)| Arc::from(&text[a..b])).collect();
+        let ends = starts.iter().skip(1).chain([&end]);
+        let rows: Vec<Arc<Row>> = starts.iter().zip(ends).map(|(&a, &b)| Row::new(Arc::from(&text[a..b]))).collect();
         let table = Self { name: name.to_owned(), head: text[..first].to_owned(), rows, tail: text[end..].to_owned() };
-        match table.rows.iter().find(|r| !r.trim_end().ends_with(&format!("</{name}>"))) {
+        match table.rows.iter().map(|r| &r.text).find(|r| !r.trim_end().ends_with(&format!("</{name}>"))) {
             Some(row) => Err(error(&format!("not a row: {}", row.chars().take(80).collect::<String>()))),
             None => Ok(table),
         }
@@ -59,7 +91,7 @@ impl TableXml {
     #[must_use]
     pub fn save(&self) -> Vec<u8> {
         let mut out = self.head.clone();
-        self.rows.iter().for_each(|r| out.push_str(r));
+        self.rows.iter().for_each(|r| out.push_str(&r.text));
         out.push_str(&self.tail);
         out.into_bytes()
     }
@@ -82,25 +114,27 @@ impl TableXml {
     /// The value of a row's column (its name's case aside); none when the row does not have it.
     #[must_use]
     pub fn get(&self, row: usize, column: &str) -> Option<String> {
-        let (a, b) = value_span(self.rows.get(row)?, column)?;
-        Some(String::from_utf8_lossy(&decode_entities(&self.rows[row].as_bytes()[a..b])).into_owned())
+        let row = self.rows.get(row)?;
+        let (a, b) = row.value_span(column)?;
+        Some(String::from_utf8_lossy(&decode_entities(&row.text.as_bytes()[a..b])).into_owned())
     }
 
     /// Changes a row's value, or adds the column to it.
     pub fn set(&mut self, row: usize, column: &str, value: &str) {
-        let Some(text) = self.rows.get(row) else { return };
+        let Some(was) = self.rows.get(row) else { return };
+        let text = &was.text;
         if self.get(row, column).as_deref() == Some(value) {
             return;
         }
 
         let value = escape(value);
-        let new = if let Some((a, b)) = value_span(text, column) {
+        let new = if let Some((a, b)) = was.value_span(column) {
             format!("{}{value}{}", &text[..a], &text[b..])
         } else {
             let end = text.rfind("</").unwrap_or(text.len());
             format!("{}<{column}>{value}</{column}>{}{}", &text[..end], self.newline(), &text[end..])
         };
-        self.rows[row] = new.into();
+        self.rows[row] = Row::new(new.into());
     }
 
     /// Adds a row at the end.
@@ -121,17 +155,17 @@ impl TableXml {
         if self.rows.is_empty() && !self.head.ends_with('\n') {
             self.head.push_str(nl);
         }
-        self.rows.push(text.into());
+        self.rows.push(Row::new(text.into()));
     }
 
     /// Takes a row out: its text, for [`Self::insert_text`] to put back.
     pub fn remove(&mut self, row: usize) -> Arc<str> {
-        self.rows.remove(row)
+        self.rows.remove(row).text.clone()
     }
 
     /// Puts back a row taken out.
     pub fn insert_text(&mut self, row: usize, text: Arc<str>) {
-        self.rows.insert(row.min(self.rows.len()), text);
+        self.rows.insert(row.min(self.rows.len()), Row::new(text));
     }
 
     /// Keeps the rows `keep` is true for.
@@ -164,10 +198,10 @@ fn tag_end(text: &str, at: usize) -> Option<usize> {
     None
 }
 
-/// The span of a column's value in a row's text. A column without one (`<a/>`) has none.
-fn value_span(row: &str, column: &str) -> Option<(usize, usize)> {
-    let mut at = tag_end(row, 0)?;
-    loop {
+/// The columns with a value in a row's text, in its order.
+fn columns(row: &str) -> Vec<Column> {
+    let mut out = vec![];
+    let mut next = |at: usize| {
         let start = at + row[at..].find('<')?;
         let end = tag_end(row, start)?;
         let tag = &row[start + 1..end - 1];
@@ -177,16 +211,19 @@ fn value_span(row: &str, column: &str) -> Option<(usize, usize)> {
 
         let name = tag.split(|c: char| c.is_whitespace() || c == '/').next()?;
         if tag.ends_with('/') {
-            at = end;
-            continue;
+            return Some(end);
         }
 
         let close = end + row[end..].find(&format!("</{name}>"))?;
-        if name.eq_ignore_ascii_case(column) {
-            return Some((end, close));
-        }
-        at = close + name.len() + 3;
+        let name_at = start as u32 + 1;
+        out.push(((name_at, name_at + name.len() as u32), (end as u32, close as u32)));
+        Some(close + name.len() + 3)
+    };
+    let mut at = tag_end(row, 0);
+    while let Some(a) = at {
+        at = next(a);
     }
+    out
 }
 
 #[cfg(test)]

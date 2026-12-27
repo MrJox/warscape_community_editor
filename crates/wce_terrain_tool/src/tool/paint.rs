@@ -203,9 +203,6 @@ impl TerrainTool {
         for (m, land) in [(self.mirror.clone(), true), (self.sea_mirror.clone(), false)] {
             let Some(m) = m else { continue };
             let Some(rect) = m.take_touched() else { continue };
-            if land {
-                self.props.land_moved();
-            }
             if land && let Some(pick) = self.pick.as_mut() {
                 let v = m.view_rect(rect);
                 let values = pick.lf.values.read();
@@ -221,6 +218,11 @@ impl TerrainTool {
                 (f64::from(rect[2]) / sx).ceil() as i32 + 1,
                 (f64::from(rect[3]) / sy).ceil() as i32 + 1,
             ];
+
+            if land {
+                self.props.land_moved(cells);
+                self.layout.cells_changed(cells);
+            }
 
             if let Some(s) = self.view.streamer.as_mut() {
                 s.rebuild(cells);
@@ -338,6 +340,7 @@ impl TerrainTool {
 
     /// What the cell edits (strokes, undo, redo) changed: the Map panel's picture (and its copy on the ground once no stroke is painted).
     pub(super) fn follow_cell_edits(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("terrain_tool.follow_cells");
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };
         let touched = d.cells.take();
         let fill_reads = |k: usize| {
@@ -349,7 +352,11 @@ impl TerrainTool {
         };
         self.refill_wanted |= touched.iter().any(|(k, _)| fill_reads(*k));
         let drape = !self.cells.painting();
+        let layout = d.model().and_then(|m| m.layers.iter().position(|(r, _)| *r == wce_terrain::LayerRole::Layout));
         for (k, rect) in touched {
+            if Some(k) == layout {
+                self.layout.cells_changed(rect.map(|c| c as i32));
+            }
             self.map_panel.cells_changed(e, self.shown, k, rect, drape);
         }
 
@@ -391,6 +398,7 @@ impl TerrainTool {
 
     /// A fill done: the map's placements replaced, the chunks whose placements changed built again.
     pub(super) fn follow_refill(&mut self, e: &mut Editor) {
+        wce_foundation::wce_prof!("terrain_tool.follow_refill");
         let done = match self.refill.poll() {
             None => return,
             Some(Ok(done)) => done,
@@ -408,6 +416,11 @@ impl TerrainTool {
             d.kit_fill.clone_from(&done.fill);
             if let Some(s) = self.view.streamer.as_mut() {
                 s.swap_frame(done.frame.clone(), &done.changed);
+            }
+            // A tile reaches past the chunk it starts in: a chunk more on each side.
+            let side = wce_tile_editor::tile_document::context::CHUNK;
+            for (x, y) in done.changed.iter().map(|k| (k.0 * side, k.1 * side)) {
+                self.props.tiles_changed([x - side, y - side, x + 2 * side, y + 2 * side]);
             }
 
             self.map_panel.placements_changed();

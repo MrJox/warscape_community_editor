@@ -117,7 +117,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 let frame = t.view.frame();
                 let view = &t.view;
                 t.props.sight = t.lines.sight.clone();
-                t.props.update(e, t.shown, frame.clone(), &|x, z| view.ground_at(x, z), view.tiles_loaded());
+                t.props.update(e, t.shown, frame.clone(), &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
                 if !t.props.wait_cities(max) {
                     late.push("the settlements");
                 }
@@ -132,7 +132,7 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                 if !t.figures.wait(max) {
                     late.push("the start's figures");
                 }
-                t.props.update(e, t.shown, frame, &|x, z| view.ground_at(x, z), view.tiles_loaded());
+                t.props.update(e, t.shown, frame, &|x, z| view.ground_so_far(x, z), view.tiles_loaded());
             }
             let late = if late.is_empty() { String::new() } else { format!("; still reading {}", late.join(" and ")) };
             let failed = t.view.streamer.as_ref().map(|s| s.failed()).unwrap_or_default();

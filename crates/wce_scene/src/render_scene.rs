@@ -614,6 +614,16 @@ pub struct LfSamples {
     store: LfStore,
     revision: std::sync::atomic::AtomicU64,
     dirty: std::sync::Mutex<Option<[i32; 4]>>,
+
+    /// What each of the last edits changed, the newest last.
+    log: std::sync::Mutex<std::collections::VecDeque<[i32; 4]>>,
+}
+
+/// How many edits the samples remember: more than come between two frames.
+const LF_LOG_LIMIT: usize = 256;
+
+fn joined(a: [i32; 4], b: [i32; 4]) -> [i32; 4] {
+    [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]
 }
 
 #[derive(Debug)]
@@ -624,7 +634,12 @@ enum LfStore {
 
 impl Default for LfSamples {
     fn default() -> Self {
-        Self { store: LfStore::Own(std::sync::RwLock::default()), revision: Default::default(), dirty: Default::default() }
+        Self {
+            store: LfStore::Own(std::sync::RwLock::default()),
+            revision: Default::default(),
+            dirty: Default::default(),
+            log: Default::default(),
+        }
     }
 }
 
@@ -715,13 +730,27 @@ impl LfSamples {
     /// Samples changed by their owner (i0, j0, i1, j1, end exclusive; the map's rows): the revision moves on, the renderer updates them.
     pub fn touched(&self, rect: [i32; 4]) {
         let mut d = self.dirty.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        *d = Some(d.map_or(rect, |o| [o[0].min(rect[0]), o[1].min(rect[1]), o[2].max(rect[2]), o[3].max(rect[3])]));
+        *d = Some(d.map_or(rect, |o| joined(o, rect)));
+        let mut log = self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if log.len() == LF_LOG_LIMIT {
+            log.pop_front();
+        }
+        log.push_back(rect);
         self.revision.fetch_add(1, std::sync::atomic::Ordering::Release);
     }
 
     /// Moves on with every edit (0: never edited).
     pub fn revision(&self) -> u64 {
         self.revision.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The rectangle of the samples changed since a revision (i0, j0, i1, j1, end exclusive; empty: none), and the revision they are at now;
+    /// no rectangle: it is not remembered, any may have.
+    pub fn changed_since(&self, revision: u64) -> (Option<[i32; 4]>, u64) {
+        let log = self.log.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = self.revision();
+        let edits = now.checked_sub(revision).and_then(|n| usize::try_from(n).ok()).filter(|n| *n <= log.len());
+        (edits.map(|n| log.iter().rev().take(n).copied().reduce(joined).unwrap_or_default()), now)
     }
 
     /// The samples changed since the last call (i0, j0, i1, j1, end exclusive).
@@ -818,6 +847,18 @@ impl LfMap {
 
         let h = |v: u16| f32::from(v) / 65535.0 * self.scale - self.offset;
         (h(lo), h(hi))
+    }
+
+    /// The ground whose heights read the samples `rect` (i0, j0, i1, j1, end exclusive): x0, z0, x1, z1 (without end past the map's edge,
+    /// where the edge's samples go on; nothing for no samples).
+    pub fn reach(&self, [i0, j0, i1, j1]: [i32; 4]) -> [f32; 4] {
+        if i0 >= i1 || j0 >= j1 {
+            return [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+        }
+
+        let lo = |i: i32, at: f32, step: f32| if i <= 0 { f32::MIN } else { at + (i - 1) as f32 * step };
+        let hi = |i: i32, n: i32, at: f32, step: f32| if i >= n { f32::MAX } else { at + i as f32 * step };
+        [lo(i0, self.x0, self.step), lo(j0, self.z0, self.dz()), hi(i1, self.nx, self.x0, self.step), hi(j1, self.nz, self.z0, self.dz())]
     }
 
     /// The normal map's size in texels (`normal_k` samples a side of one).

@@ -13,6 +13,7 @@ use wce_editor::editor::Editor;
 use wce_foundation::math::{Float3, Float4x4, dot, length, rotation_y, translation};
 use wce_render::campaign_character::{Afloat, CampaignCatalog, CampaignFigure, Wanted};
 use wce_scene::render_scene::{DEFAULT_INSTANCE_PARAMS, DocumentId, EntityId, LayerId, MeshInstance, Payload, SourceRef};
+use wce_terrain::campaign_characters::{CHARACTER_TABLES, FACTIONS};
 use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_editor::document::MapDocument;
 use wce_terrain_io::attila::characters::{self, Drawn, StartCharacter, StartCharacters, StartForce};
@@ -87,6 +88,13 @@ struct Loaded {
     notes: Vec<String>,
 }
 
+/// A drawn banner's model.
+struct Banner {
+    id: EntityId,
+    model: String,
+    colours: [[f32; 3]; 4],
+}
+
 /// The start's figures of the shown campaign map.
 pub struct StartFigures {
     pub on: bool,
@@ -118,7 +126,7 @@ pub struct StartFigures {
     entities: Vec<EntityId>,
 
     /// The banners' pieces drawn, by character and piece.
-    banners: HashMap<(u32, usize), EntityId>,
+    banners: HashMap<(u32, usize), Banner>,
 
     /// Figures drawn, and the start's figures in all.
     pub count: usize,
@@ -173,7 +181,7 @@ struct Key {
     winter: bool,
     player: Option<String>,
 
-    /// The state of the start's tables (`MapDocument::start_revision`).
+    /// The state of the tables the characters are read from.
     revision: u64,
 }
 
@@ -429,7 +437,8 @@ impl StartFigures {
         if kind != wce_terrain::MapKind::Campaign {
             return self.clear(e);
         }
-        let (name, revision) = (name.to_owned(), d.start_revision());
+        let revision = d.start_revision_of(&CHARACTER_TABLES).max(d.start_revision_of(&[FACTIONS]));
+        let name = name.to_owned();
         let key = Key { doc, winter, player: self.player.clone(), revision };
         if self.base.as_ref().is_none_or(|(of, _)| *of != doc) {
             self.clear(e);
@@ -447,8 +456,10 @@ impl StartFigures {
         if let Some(l) = self.read.as_ref().and_then(|(_, c)| c.get().cloned())
             && self.loaded.as_ref().map(Arc::as_ptr) != l.as_ref().map(Arc::as_ptr)
         {
-            // A character's banner may be another now.
-            self.clear(e);
+            // What is drawn of those that are as they were stays.
+            if l.is_none() {
+                self.clear(e);
+            }
             (self.loaded, self.moved) = (l, None);
         }
         let Some(loaded) = self.loaded.clone() else { return };
@@ -542,11 +553,12 @@ impl StartFigures {
             self.entities.clear();
             self.banners.clear();
         }
-        if self.entities.len() != placed.len() || self.entities.iter().any(|&id| e.scene.find(id).is_none()) {
-            let gone: Vec<std::ops::Range<EntityId>> = self.entities.drain(..).map(|id| id..id + 1).collect();
-            e.scene.remove_ranges(&gone);
-            self.entities = placed
-                .iter()
+        // As many as there are poses: an entity takes whichever comes to it, each frame.
+        self.entities.retain(|&id| e.scene.find(id).is_some());
+        if self.entities.len() != placed.len() {
+            let gone = self.entities.split_off(placed.len().min(self.entities.len()));
+            e.scene.remove_ids(&gone);
+            let more = (self.entities.len()..placed.len())
                 .map(|_| {
                     let id = e.scene.add(
                         self.layer,
@@ -560,21 +572,21 @@ impl StartFigures {
                     }
                     id
                 })
-                .collect();
+                .collect::<Vec<_>>();
+            self.entities.extend(more);
         }
         for (&entity, (world, instance)) in self.entities.iter().zip(placed) {
             e.scene.update_pose(entity, world, instance);
         }
 
         // The banners: added as they come near, moved with the ground under them (it rises as tiles load), gone as they leave.
-        let keep: std::collections::HashSet<(u32, usize)> = banners.iter().map(|b| b.0).collect();
-        let gone: Vec<std::ops::Range<EntityId>> =
-            self.banners.iter().filter(|(k, _)| !keep.contains(k)).map(|(_, &id)| id..id + 1).collect();
-        self.banners.retain(|k, _| keep.contains(k));
-        e.scene.remove_ranges(&gone);
+        let keep: HashMap<(u32, usize), (&str, [[f32; 3]; 4])> = banners.iter().map(|b| (b.0, (b.2, b.3))).collect();
+        let stays = |k: &(u32, usize), b: &Banner| keep.get(k).is_some_and(|k| *k == (b.model.as_str(), b.colours));
+        let gone: Vec<EntityId> = self.banners.extract_if(|k, b| !stays(k, b)).map(|(_, b)| b.id).collect();
+        e.scene.remove_ids(&gone);
         for (key, world, model, colours) in banners {
             match self.banners.get(&key) {
-                Some(&id) => {
+                Some(&Banner { id, .. }) => {
                     if e.scene.find(id).is_some_and(|en| en.world != world) {
                         e.scene.update_world_quiet(id, world);
                     }
@@ -597,7 +609,7 @@ impl StartFigures {
                     if let Some(en) = e.scene.find_mut(id) {
                         en.locked = true;
                     }
-                    self.banners.insert(key, id);
+                    self.banners.insert(key, Banner { id, model: model.to_owned(), colours });
                 }
             }
         }

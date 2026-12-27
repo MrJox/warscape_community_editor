@@ -10,6 +10,10 @@ use crate::campaign_start::CampaignTables;
 
 const FAMILY: &str = "start_pos_family_relationships";
 const TRAITS: &str = "start_pos_character_traits";
+
+/// The tables a character's family and traits are read from, with its own ([`crate::campaign_characters::CHARACTER_TABLES`]).
+pub const KIN_TABLES: [&str; 2] = [FAMILY, TRAITS];
+
 const CHILD: &str = "child";
 const SPOUSE: &str = "spouse";
 

@@ -6,6 +6,7 @@
 //! entities. Each is one step on the map's history.
 
 use crate::rows;
+use crate::squares::Squares;
 use std::collections::HashMap;
 
 use wce_editor::editor::Editor;
@@ -15,11 +16,17 @@ use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, OverlayVer
 use wce_terrain::terry::{EntityKind, TerryProject};
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::document::{TERRY_CELL, TerryFrame};
-use wce_terrain_editor::terry::TerrySpliceCommand;
 use wce_tile_editor::tile_document::context::Frame;
 
-/// What the drawn set is of: document, `.terry` revision, filters (kinds, season), radius, the point it is centred on.
-type Built = (DocumentId, u64, ([bool; 4], usize), f32, [f64; 2]);
+/// What decides for all the entities whether they are drawn: the kinds and the season, the radius.
+type Filters = ([bool; 4], usize, f32);
+
+/// The entities of a scene by where they are, as of a revision of it.
+struct Places {
+    doc: DocumentId,
+    revision: u64,
+    at: Squares,
+}
 
 #[cfg(test)]
 mod removal_tests {
@@ -28,7 +35,7 @@ mod removal_tests {
     use wce_scene::render_scene::StructureChange;
 
     #[test]
-    fn batch_removes_only_shown_overlays_and_keeps_source_selection() {
+    fn only_the_entities_looked_at_change() {
         let mut scene = RenderScene::default();
         let mut view = TerryView::default();
         view.layer = scene.add_layer(7, "terry entities");
@@ -55,58 +62,26 @@ mod removal_tests {
         scene.structure_since(&mut cursor);
         let mut selection = Selection::default();
         selection.set(source);
-        view.remove_shown(&mut scene);
-        assert!(view.shown.is_empty());
-        assert_eq!(scene.entities(), retained);
+        // Of the six, one goes, one is drawn anew where it is, one comes; the others are not looked at.
+        let drawn = Overlay { depth_test: true, ..Default::default() };
+        let kept: Vec<_> = (2..6).map(|i| scene.find(view.shown[&(source.item + i)]).unwrap().clone()).collect();
+        let (first, second) = (view.shown[&source.item], view.shown[&(source.item + 1)]);
+        view.follow(&mut scene, 7, vec![source.item + 1, source.item, 300], |id| (id != source.item).then(|| drawn.clone()));
+        assert_eq!(view.shown.len(), 6);
+        assert!(scene.find(first).is_none());
+        assert_eq!(scene.find(second).unwrap().payload, Payload::Overlay(drawn.clone()));
+        assert_eq!(scene.find(view.shown[&300]).unwrap().source.item, 300);
+        assert!(retained.iter().chain(&kept).all(|x| scene.find(x.id) == Some(x)));
         assert_eq!(scene.layers(), layers);
         assert_eq!(scene.terrain_revision(), terrain_revision);
         let changes = scene.structure_since(&mut cursor).unwrap();
-        assert_eq!(changes.len(), 6);
-        assert!(changes.iter().all(|c| matches!(c, StructureChange::Removed(_))));
-        view.remove_shown(&mut scene);
-        assert!(scene.structure_since(&mut cursor).unwrap().is_empty());
-        assert_eq!(scene.entities(), retained);
-        let rebuilt = scene.add(view.layer, Float4x4::IDENTITY, Payload::Overlay(Overlay::default()), source);
+        assert_eq!(changes.iter().filter(|c| matches!(c, StructureChange::Removed(_))).count(), 1);
+        // Undone: the one that went is there again, and is what is selected.
+        view.follow(&mut scene, 7, vec![source.item], |_| Some(drawn.clone()));
+        let again = view.shown[&source.item];
         assert_eq!(selection.items(), &[source]);
-        assert_eq!(selection.entities(&scene), vec![rebuilt]);
-        assert!(scene.pickable(scene.find(rebuilt).unwrap()));
-        assert_eq!(scene.find(rebuilt).unwrap().source, source);
-    }
-
-    #[test]
-    #[ignore = "explicit campaign-scale performance comparison"]
-    fn campaign_overlay_removal_timing() {
-        let count = 14_644;
-        for filler in [0, 60_000] {
-            for batch in [false, true] {
-                let mut times = vec![];
-                for _ in 0..3 {
-                    let mut scene = RenderScene::default();
-                    let mut view = TerryView::default();
-                    view.layer = scene.add_layer(1, "benchmark");
-                    for i in 0..filler {
-                        scene.add(view.layer, Float4x4::IDENTITY, Payload::Overlay(Overlay::default()), SourceRef { doc: 2, item: i });
-                    }
-                    for i in 0..count {
-                        let id =
-                            scene.add(view.layer, Float4x4::IDENTITY, Payload::Overlay(Overlay::default()), SourceRef { doc: 1, item: i });
-                        view.shown.insert(i, id);
-                    }
-                    let start = std::time::Instant::now();
-                    if batch {
-                        view.remove_shown(&mut scene);
-                    } else {
-                        for (_, id) in view.shown.drain() {
-                            scene.remove(id);
-                        }
-                    }
-                    times.push(start.elapsed().as_secs_f64() * 1000.);
-                    assert_eq!(scene.entities().len(), filler as usize);
-                }
-                times.sort_by(f64::total_cmp);
-                println!("overlays={count} unrelated={filler} batch={batch} median_ms={:.3} samples_ms={times:?}", times[1]);
-            }
-        }
+        assert_eq!(selection.entities(&scene), vec![again]);
+        assert!(scene.pickable(scene.find(again).unwrap()));
     }
 }
 
@@ -179,8 +154,10 @@ pub struct TerryView {
     layer: LayerId,
     shown: HashMap<u64, EntityId>,
 
-    /// What the drawn set is of: document, `.terry` revision, filters, the point it is centred on (metres).
-    built: Option<Built>,
+    places: Option<Places>,
+
+    /// What the drawn set is of: the filters, the point it is centred on (metres).
+    built: Option<(Filters, [f64; 2])>,
     draft: EntityId,
 
     /// The campaign creations' settings.
@@ -201,6 +178,7 @@ impl Default for TerryView {
             picked: None,
             layer: 0,
             shown: HashMap::new(),
+            places: None,
             built: None,
             draft: 0,
             new: NewCampaignEntity { scale: 0.3, radii: [100.0, 150.0], any_turn: true, ..Default::default() },
@@ -306,61 +284,81 @@ fn overlay(d: &MapDocument, frame: &Frame, id: u64, show: [bool; 4], season: usi
 }
 
 impl TerryView {
-    fn remove_shown(&mut self, scene: &mut RenderScene) {
-        let ids: Vec<_> = self.shown.drain().map(|(_, ent)| ent).collect();
-        scene.remove_ids(&ids);
+    /// Looks at some of the entities again: the mark of each comes, goes or is drawn as `overlay` has it. The others are not touched.
+    fn follow(&mut self, scene: &mut RenderScene, doc: DocumentId, mut ids: Vec<u64>, overlay: impl Fn(u64) -> Option<Overlay>) {
+        ids.sort_unstable();
+        ids.dedup();
+        let mut gone = vec![];
+        for id in ids {
+            match (overlay(id), self.shown.get(&id)) {
+                (Some(o), Some(&ent)) => scene.update_payload(ent, Payload::Overlay(o)),
+                (Some(o), None) => {
+                    let ent = scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), SourceRef { doc, item: id });
+                    self.shown.insert(id, ent);
+                }
+                (None, _) => gone.extend(self.shown.remove(&id)),
+            }
+        }
+        scene.remove_ids(&gone);
     }
 
-    /// The entities near the camera drawn again when the scene, the filters or the camera's place changed enough.
+    /// The marks of the entities near the camera: those the scene's edits touched, those the camera brings and leaves behind; all of them
+    /// when what is shown changes.
     pub fn update(&mut self, e: &mut Editor, doc: DocumentId, frame: Option<std::sync::Arc<Frame>>) {
         let Some(frame) = frame else { return self.clear(e) };
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return self.clear(e) };
         let Some(p) = d.project() else { return self.clear(e) };
         let cam = e.viewport.camera();
-        let at = {
+        let target = {
             let (x, z) = d.terry_frame.from_frame(f64::from(cam.target.x), f64::from(cam.target.z));
             [x, z]
         };
         // A campaign map has thousands: those of its near ground.
         let radius = if d.terry_frame.y_from_lf { MARKED_CELLS * d.terry_frame.cell as f32 } else { self.radius_m };
+        let r = f64::from(radius);
+
+        let mut ids: Vec<u64> = vec![];
         let revision = d.terry_revision.now();
-        let fresh = self.built.is_some_and(|(bd, br, bs, brad, bc)| {
-            bd == doc
-                && br == revision
-                && bs == (self.show, self.season)
-                && brad == radius
-                && (bc[0] - at[0]).hypot(bc[1] - at[1]) < f64::from(radius) / 4.0
-        });
-
-        if !fresh {
-            let r = f64::from(radius);
-            let wanted: Vec<u64> = p
-                .entities
-                .iter()
-                .map(|x| x.id)
-                .filter(|&id| {
-                    let w = p.world_position(id);
-                    (w[0] - at[0]).hypot(w[2] - at[1]) <= r
-                })
-                .collect();
-
-            let overlays: Vec<(u64, Overlay)> =
-                wanted.into_iter().filter_map(|id| Some((id, overlay(d, &frame, id, self.show, self.season)?))).collect();
-            if self.layer == 0 || e.scene.layer(self.layer).is_none() {
-                self.layer = e.scene.add_layer(doc, "terry entities");
-                self.shown.clear();
-                self.draft = 0;
+        if self.places.as_ref().is_none_or(|k| k.doc != doc || k.revision != revision) {
+            let place = |id: u64| p.entity(id).map(|_| p.world_position(id)).map(|w| [w[0], w[2]]);
+            let changes = self.places.as_mut().filter(|k| k.doc == doc).and_then(|k| Some((d.scene_since(k.revision)?, k)));
+            if let Some((changes, known)) = changes {
+                known.revision = revision;
+                for id in changes.all() {
+                    match place(id) {
+                        Some(at) => known.at.put(id, at),
+                        None => known.at.take(id),
+                    }
+                }
+                ids.extend(changes.all());
             } else {
-                self.remove_shown(&mut e.scene);
+                let mut at = Squares::new(r / 8.0);
+                p.entities.iter().for_each(|x| at.put(x.id, place(x.id).unwrap_or_default()));
+                self.places = Some(Places { doc, revision, at });
+                self.built = None;
             }
-
-            for (id, o) in overlays {
-                let ent = e.scene.add(self.layer, Float4x4::IDENTITY, Payload::Overlay(o), SourceRef { doc, item: id });
-                self.shown.insert(id, ent);
-            }
-
-            self.built = Some((doc, revision, (self.show, self.season), radius, at));
         }
+        if self.layer == 0 || e.scene.layer(self.layer).is_none() {
+            self.layer = e.scene.add_layer(doc, "terry entities");
+            self.shown.clear();
+            (self.draft, self.built) = (0, None);
+        }
+
+        let filters = (self.show, self.season, radius);
+        let of = self.built.filter(|b| b.0 == filters);
+        // They stay about the point they were drawn for until the camera is a quarter of the radius off it.
+        let at = of.map(|b| b.1).filter(|c| (c[0] - target[0]).hypot(c[1] - target[1]) < r / 4.0).unwrap_or(target);
+        if let Some(places) = self.places.as_ref().map(|k| &k.at) {
+            if of.is_none_or(|b| b.1 != at) {
+                let stays = |id: &u64| of.is_some() && self.shown.contains_key(id) && places.is_near(*id, at, r);
+                ids.extend(places.near(at, r).into_iter().filter(|id| !stays(id)));
+                ids.extend(self.shown.keys().copied().filter(|id| !stays(id)));
+            }
+            let near: std::collections::HashSet<u64> = ids.iter().copied().filter(|&id| places.is_near(id, at, r)).collect();
+            let (show, season) = (self.show, self.season);
+            self.follow(&mut e.scene, doc, ids, |id| near.contains(&id).then(|| overlay(d, &frame, id, show, season)).flatten());
+        }
+        self.built = Some((filters, at));
 
         // The deployment zone being drawn, or the edited polyline's points.
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
@@ -545,12 +543,7 @@ fn structural(
     name: &str,
     f: impl FnOnce(&mut TerryProject) -> Result<Vec<wce_formats::xml_doc::XmlSplice>, String>,
 ) -> Result<(), String> {
-    let d = e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?;
-    let p = d.project_mut().ok_or("this map has no .terry project")?;
-    let splices = f(p)?;
-    let revision = d.terry_revision.clone();
-    d.push_terry(Box::new(TerrySpliceCommand { name: name.to_owned(), splices, done: true, revision }));
-    Ok(())
+    e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.edit_scene(name, f)
 }
 
 /// A battle catchment area at the cell under `at`: a 2048 m rectangle on the cell grid on the LF, with a 2304 m `Catchment Region`, as

@@ -5,8 +5,8 @@ use wce_editor::editor::Editor;
 use wce_editor::pickers::Item;
 use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::DocumentId;
-use wce_terrain::campaign_characters::{GENERAL, NewCharacter, TableCharacter};
-use wce_terrain::campaign_families::{Birth, Family, GROWN_UP, Relative};
+use wce_terrain::campaign_characters::{CHARACTER_TABLES, GENERAL, NewCharacter, TableCharacter};
+use wce_terrain::campaign_families::{Birth, Family, GROWN_UP, KIN_TABLES, Relative};
 use wce_terrain_editor::MapDocument;
 
 use crate::armies::{Armies, Cell, Shown};
@@ -171,7 +171,8 @@ impl Armies {
         }
 
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
-        let key = (doc, d.start_revision(), c.id.clone());
+        let revision = d.start_revision_of(&KIN_TABLES).max(d.start_revision_of(&CHARACTER_TABLES));
+        let key = (doc, revision, c.id.clone());
         let page = match &self.kin {
             Some((k, page)) if *k == key => page.clone(),
             _ => {
@@ -304,7 +305,7 @@ impl Armies {
     pub(crate) fn check_kin(&self, e: &Editor, doc: DocumentId, shown: &Shown) -> Vec<(bool, String, Option<Cell>)> {
         let Some(tables) = e.docs.find_as::<MapDocument>(doc).and_then(MapDocument::start_tables) else { return vec![] };
         let mut out = vec![];
-        for c in &shown.characters {
+        for c in shown.characters.iter() {
             let young = c.kind == GENERAL && c.age < GROWN_UP;
             let family = if young { tables.family(&c.id, &shown.characters) } else { Family::default() };
             for p in [&family.father, &family.mother].into_iter().flatten() {
