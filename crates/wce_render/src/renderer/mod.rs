@@ -565,6 +565,17 @@ const GAME_VIEW_DISTANCE: f32 = 13_000.0;
 /// A campaign map's far plane (its world's units; RenderDoc, camp_attila 2026-11-16).
 const CAMPAIGN_FAR: f32 = 500.0;
 
+/// The camera a scene is drawn from, which a click must look through too. A campaign map's far plane is the game's, 500 of its world's
+/// units (RenderDoc, camp_attila: near 1, far 500), whatever the view streams to: the skybox stands 460 units round the camera.
+fn seen_camera(scene: &RenderScene, mut camera: Camera) -> Camera {
+    if scene.campaign {
+        let units = if scene.game_units > 0.0 { scene.game_units } else { 1.0 };
+        camera.zfar = camera.zfar.max(CAMPAIGN_FAR / units);
+    }
+
+    camera
+}
+
 /// The engine's default white cube (resources +0x654, made in fn 0x11736040): `s_sky` on the campaign map.
 const WHITE_CUBE: &str = "commontextures/default_white_cubemap.dds";
 
@@ -1907,12 +1918,7 @@ impl Renderer {
         self.camera.z_stretch = if scene.z_stretch > 0.0 { scene.z_stretch } else { 1.0 };
         self.camera.campaign = scene.campaign;
         wce_prof!("render.total");
-        let mut cam = view_params.camera;
-        // A campaign map's far plane: the game's, 500 of its world's units (RenderDoc, camp_attila: near 1, far 500), whatever the view
-        // streams to: the skybox stands 460 units round the camera.
-        if scene.campaign {
-            cam.zfar = cam.zfar.max(CAMPAIGN_FAR / self.camera.units);
-        }
+        let mut cam = seen_camera(scene, view_params.camera);
 
         let time_s = view_params.time_s;
         let (out_w, out_h) = (target.width(), target.height());

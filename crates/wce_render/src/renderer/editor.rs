@@ -964,6 +964,7 @@ impl Renderer {
             distance: self.camera.distance,
             lod_scale: self.settings.lod_scale,
             quality: self.lod_quality(),
+            campaign_trees: self.campaign_trees(),
             ..Default::default()
         };
         let draws = std::mem::take(&mut self.draw_lists.draws);
@@ -1185,6 +1186,7 @@ impl Renderer {
             distance: self.camera.distance,
             lod_scale: self.settings.lod_scale,
             quality: self.lod_quality(),
+            campaign_trees: self.campaign_trees(),
             ..Default::default()
         };
         let (draws, terrain_draws) = (std::mem::take(&mut self.draw_lists.draws), std::mem::take(&mut self.draw_lists.terrain_draws));
@@ -1346,6 +1348,7 @@ impl Renderer {
             return 0;
         }
 
+        let params = &ViewParams { camera: super::seen_camera(scene, params.camera), ..*params };
         self.build_draws(scene, params.camera.eye);
         let vp_m = Self::view_projection(&params.camera, w, h);
 
@@ -1453,6 +1456,8 @@ impl Renderer {
                 self.settings.min_pixels * 2.0 * (params.camera.fov_y * 0.5).tan() / h as f32
             },
             quality: self.lod_quality(),
+            // The trees of a campaign map are drawn further than what the rest goes by: those seen are those picked.
+            campaign_trees: if top { None } else { self.campaign_trees() },
             ..Default::default()
         };
 
@@ -1535,6 +1540,7 @@ impl Renderer {
             return None;
         }
 
+        let params = &ViewParams { camera: super::seen_camera(scene, params.camera), ..*params };
         self.build_draws(scene, params.camera.eye);
         let vp_m = Self::view_projection(&params.camera, w, h);
         if !self.id_pass(scene, params, &vp_m, (w, h), skip, false) {
