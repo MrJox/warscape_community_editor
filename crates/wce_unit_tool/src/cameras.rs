@@ -136,7 +136,7 @@ fn drop_down<T: Copy + PartialEq>(label: &str, tip: &str, choices: &[(T, &str, &
 
 impl UnitTool {
     /// The yaw, pitch and distance of the camera, and what it looks at.
-    fn orbit_of(e: &Editor) -> (f32, f32, f32, Float3) {
+    pub(super) fn orbit_of(e: &Editor) -> (f32, f32, f32, Float3) {
         let camera = e.viewport.camera();
         let d = camera.eye - camera.target;
         let away = d.x.hypot(d.y).hypot(d.z).max(1e-3);

@@ -377,6 +377,9 @@ pub struct UnitTool {
     /// The Colours chip's.
     colours: colours::Colours,
 
+    /// The camera when the field of view's slider was taken.
+    lens_from: Option<preview::Lens>,
+
     /// The name of a camera view to save, the saved one last gone to, and what the camera was last put on, with where that was.
     view_name: String,
     view_picked: String,
@@ -503,6 +506,7 @@ impl Default for UnitTool {
             trail: vec![],
             entering: None,
             colours: colours::Colours::default(),
+            lens_from: None,
             view_name: String::new(),
             view_picked: String::new(),
             looked: None,

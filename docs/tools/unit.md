@@ -126,7 +126,8 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
     **skeleton** of each over him as he is posed, with its name, his mount's, and that of what he holds when it has a clip of its own (a
     bow), the cursor on a joint naming the bone; the **mount** shown
     or hidden while the animation is a rider's (one on foot shows none); the **field of view** (10° to 120°; 60°, the Assembly Kit's
-    Variant Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md)); the **LOD** (`RenderSettings::lods`, its
+    Variant Editor's, until it is changed; [re/variant_editor.md](../re/variant_editor.md);
+    the orbit camera moves with it, so that the man keeps his size and only the perspective widens or narrows); the **LOD** (`RenderSettings::lods`, its
     `all`: everything at one whatever the distance, a part with fewer at its last; the list has one soldier's triangles at each, and the
     LODs window's *Show* goes before it for its own model); the **sun**'s direction and height, for the preview only, as **Ctrl+L** held
     over the viewport with the mouse moved (`unit.sun_drag`): it stays when another weather is picked, until it is put back or the editor

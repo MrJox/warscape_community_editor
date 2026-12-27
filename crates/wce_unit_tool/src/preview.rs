@@ -5,6 +5,7 @@ use wce_editor::chips::{begin_chip_popup, chip, end_chip_popup};
 use wce_editor::editor::Editor;
 use wce_editor::pickers::{Item, item_picker_of};
 use wce_editor::{gui, icons, styled, theme};
+use wce_editor_core::camera_controller::CameraMode;
 use wce_foundation::math::Float3;
 use wce_render::unit_animation::UnitModel;
 use wce_render::unit_assembly::Pins;
@@ -50,6 +51,24 @@ fn distance_to(p: Float3, (lo, hi): (Float3, Float3)) -> f32 {
 /// How many times as far the camera is for as much in the picture as at the default field of view.
 pub(super) fn farther(fov_y: f32) -> f32 {
     (FOV.to_radians() * 0.5).tan() / (fov_y * 0.5).tan().max(1e-3)
+}
+
+/// The orbit camera as a change of the field of view found it.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Lens {
+    /// Degrees.
+    fov: f32,
+    yaw: f32,
+    pitch: f32,
+    away: f32,
+    target: Float3,
+}
+
+impl Lens {
+    /// How far the camera is at another field of view for what it looks at to keep its size.
+    fn away_at(&self, fov: f32) -> f32 {
+        self.away * farther(fov.to_radians()) / farther(self.fov.to_radians())
+    }
 }
 
 /// The men side by side in a rank: a few in one, more in ranks behind.
@@ -204,13 +223,20 @@ impl UnitTool {
 
     /// The preview's field of view, in place of the battle camera's.
     fn preview_lens(&mut self, e: &mut Editor) {
-        let tip = "The camera's vertical field of view. The Assembly Kit's Variant Editor starts at 60\u{b0}, the game's battle camera has 65\u{b0}.";
+        let tip = "How wide the camera sees: what it looks at keeps its size, what is around it widens or narrows. The Assembly Kit's Variant Editor starts at 60\u{b0}, the game's battle camera has 65\u{b0}.";
         let r = styled::row("Field of view", tip);
         let reset = gui::button_width(icons::UNDO_2);
         gui::set_next_item_width(r.width - reset - gui::item_spacing().x);
         let mut fov = self.fov();
-        if gui::slider_float("##preview_fov", &mut fov, FOVS.0, FOVS.1, "%.0f\u{b0}") {
+        let from = self.lens_now(e);
+        let moved = gui::slider_float("##preview_fov", &mut fov, FOVS.0, FOVS.1, "%.0f\u{b0}");
+        if gui::is_item_activated() {
+            self.lens_from = Some(from);
+        }
+
+        if moved {
             self.settings.fov = Some(fov.round());
+            self.widen(e, self.lens_from.unwrap_or(from));
         }
 
         let done = gui::is_item_deactivated_after_edit();
@@ -232,8 +258,28 @@ impl UnitTool {
     /// `None`: the Variant Editor's.
     pub(super) fn set_fov(&mut self, e: &mut Editor, fov: Option<f32>) {
         let fov = fov.filter(|f| *f != FOV);
+        let from = self.lens_now(e);
         e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.fov = fov);
         self.settings = e.tool_settings(UNIT_TOOL_ID);
+        if self.fov() != from.fov {
+            self.widen(e, from);
+        }
+    }
+
+    fn lens_now(&self, e: &Editor) -> Lens {
+        let (yaw, pitch, away, target) = Self::orbit_of(e);
+        Lens { fov: self.fov(), yaw, pitch, away, target }
+    }
+
+    /// The field of view put on the camera. An orbit camera goes nearer or farther with it, so that what it looks at keeps its size and only
+    /// the perspective changes: from where it stands, a narrower lens would be a zoom. The other cameras look at nothing in particular and
+    /// stay where they are.
+    fn widen(&mut self, e: &mut Editor, from: Lens) {
+        let fov = self.fov();
+        e.viewport.set_fov(Some(fov.to_radians()));
+        if e.viewport.mode() == CameraMode::Orbit {
+            e.viewport.controller().set_orbit(from.yaw, from.pitch, from.away_at(fov), from.target);
+        }
     }
 
     /// Whether a figure of a soldier is drawn: a mount only under a man who rides it in what he plays, and not when it is hidden. The
@@ -307,6 +353,17 @@ impl UnitTool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_looked_at_keeps_its_size_at_any_field_of_view() {
+        let from = Lens { fov: 60.0, yaw: 0.0, pitch: 0.0, away: 2.0, target: Float3::new(0.0, 0.0, 0.0) };
+        let shown = |fov: f32| from.away_at(fov) * (fov.to_radians() * 0.5).tan();
+        for fov in [FOVS.0, 35.0, 60.0, 90.0, FOVS.1] {
+            assert!((shown(fov) - shown(60.0)).abs() < 1e-4, "{fov}");
+        }
+
+        assert_eq!(from.away_at(60.0), 2.0);
+    }
 
     #[test]
     fn a_few_men_stand_in_one_rank_and_many_in_ranks_apart() {
