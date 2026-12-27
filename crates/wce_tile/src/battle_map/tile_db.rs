@@ -26,7 +26,7 @@ pub(super) fn colour_eq(c: [f32; 3], p: [u8; 3]) -> bool {
     c[0] == f32::from(p[0]) && c[1] == f32::from(p[1]) && c[2] == f32::from(p[2])
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct TileSet {
     pub name: String,
     pub colour: [f32; 3],
@@ -74,7 +74,7 @@ pub struct LinkTarget {
     pub y: i32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Tile {
     /// `terrain\tiles\battle\<set>\<size>`, as the XML writes it.
     pub location: String,

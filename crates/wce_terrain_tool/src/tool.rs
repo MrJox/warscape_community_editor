@@ -108,6 +108,10 @@ pub struct TerrainTool {
 
     /// The cell layers' painting; the fill run again after an edit of the layers it reads (and one wanted once the stroke ends).
     cells: crate::cell_paint::CellPaint,
+
+    /// The tiles the cell brush would leave holes of, and what they were looked for with (`follow_big_tiles`).
+    big_tiles: Vec<crate::big_tiles::Broken>,
+    big_tiles_of: Option<paint::BigTilesKey>,
     explicit: crate::explicit_tiles::ExplicitPanel,
 
     /// The `.terry` scene drawn and its creation modes.
@@ -201,6 +205,8 @@ impl Default for TerrainTool {
             paint: LfPaint::default(),
             lf_region: Default::default(),
             cells: crate::cell_paint::CellPaint::default(),
+            big_tiles: vec![],
+            big_tiles_of: None,
             explicit: Default::default(),
             terry: Default::default(),
             layout: Default::default(),
@@ -992,6 +998,7 @@ impl Tool for TerrainTool {
         }
 
         self.map_panel.apply_drape(e, self.shown, &self.view);
+        self.follow_big_tiles(e);
         self.update_ring(e);
         self.follow_lf_edits(e);
         self.follow_cell_edits(e);

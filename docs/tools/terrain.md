@@ -18,6 +18,8 @@ two that paint. Esc stops what is being placed, then goes back to the first page
 - **Heights:** the brush on the land's or the sea bed's LF, the tiles' height patches (`lf_mask.tif`), and a part of the land as a
   16-bit PNG.
 - **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
+  A brush or rectangle over a part of a tile that has no smaller ones of its set (a mountain) outlines the whole tile and says how
+  many of its cells would stay empty: painting any of it takes all of it away.
 - **Entities** (a battle map's first page): the `.terry` project's.
 - **View:** season, weather, the borders' faction, fog of war, roads at the start, the layout guide, how far things are drawn, and what
   the map has. It edits nothing.

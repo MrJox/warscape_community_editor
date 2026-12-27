@@ -201,6 +201,27 @@ impl CellPaint {
         true
     }
 
+    /// The cells (their box, end exclusive) the button would paint at `at`, or does now; none for the fill and the picker.
+    pub fn reach(&self, at: (i64, i64)) -> Option<[i64; 4]> {
+        match self.mode {
+            0 => {
+                let r = i64::from(self.radius.max(0));
+                Some([at.0 - r, at.1 - r, at.0 + r + 1, at.1 + r + 1])
+            }
+            1 => Some(self.dragging.map_or([at.0, at.1, at.0 + 1, at.1 + 1], |[x0, y0, x1, y1]| [x0, y0, x1 + 1, y1 + 1])),
+            _ => None,
+        }
+    }
+
+    /// Whether the button at `at` paints a cell of its `reach`.
+    pub fn paints(&self, at: (i64, i64), cell: (i64, i64)) -> bool {
+        let Some([x0, y0, x1, y1]) = self.reach(at) else { return false };
+        if cell.0 < x0 || cell.1 < y0 || cell.0 >= x1 || cell.1 >= y1 {
+            return false;
+        }
+        self.mode != 0 || !self.round || wce_terrain::cell_edit::in_round_brush(self.radius.max(0) as u32, cell.0 - at.0, cell.1 - at.1)
+    }
+
     /// The button held over cell `at`: the brush along the way from the last cell, the rectangle's corner.
     pub fn drag(&mut self, e: &mut Editor, at: (i64, i64)) {
         let Some(p) = self.painting.as_mut() else { return };

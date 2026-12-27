@@ -83,6 +83,13 @@ impl CellRecord {
     }
 }
 
+/// Whether a round brush of `radius` cells paints the cell this far from its middle.
+#[must_use]
+pub fn in_round_brush(radius: u32, dx: i64, dy: i64) -> bool {
+    let r = i64::from(radius);
+    dx * dx + dy * dy <= r * r + r
+}
+
 impl CellStroke {
     /// Sets a cell to a palette index, keeping its chunk as it was first. Whether it changed.
     pub fn set(&mut self, l: &mut CellLayer, x: u32, y: u32, i: u16) -> bool {
@@ -119,10 +126,7 @@ impl CellStroke {
     /// The brush at cell (cx, cy): `radius` cells (0: the cell alone), round or square. The cells it changed.
     pub fn brush(&mut self, l: &mut CellLayer, cx: i64, cy: i64, radius: u32, round: bool, colour: Rgba) -> Option<[u32; 4]> {
         let r = i64::from(radius);
-        let r2 = (r * r) as f64 + r as f64;
-        self.paint_where(l, [cx - r, cy - r, cx + r + 1, cy + r + 1], colour, |x, y| {
-            !round || ((x - cx) * (x - cx) + (y - cy) * (y - cy)) as f64 <= r2
-        })
+        self.paint_where(l, [cx - r, cy - r, cx + r + 1, cy + r + 1], colour, |x, y| !round || in_round_brush(radius, x - cx, y - cy))
     }
 
     /// A rectangle of cells (x0, y0, x1, y1; end exclusive). The cells it changed.
