@@ -40,7 +40,9 @@ protection map, which no file of the tile holds. So an edit changes the tile's f
   Delaunay's triangles, and merged as above, the vertices the mesh had kept. The ground beside the edit may move by 5 cm in the
   triangles the edit reaches. The skirts' vertices move with the ground.
 - **`hf_height_map`**: moved by the difference of the mesh before and after; every other sample keeps its value while the range holds.
-- **`normal.dds`**: made from the heights before and after; the blocks that differ replace the file's.
+- **`normal.dds`**: made from the heights before and after; the blocks that differ replace the file's. The game lights the ground by
+  this map, and it has more than the heights tell (they are the merged mesh's), so the editor's view too makes it again only where the
+  heights were changed (`tile_document/carried_ground.rs`).
 - **The no-go outlines** of `bmd_nogo_data.bin`: made from the heights before and after. An outline the edit makes is added, one it
   takes away or changes goes or is replaced. The file need not have all that the heights give (small_walled has none round its palace's
   plateau): what it leaves out stays out.

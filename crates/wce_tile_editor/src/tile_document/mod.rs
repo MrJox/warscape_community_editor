@@ -23,6 +23,7 @@ pub mod brush;
 pub mod building_splines;
 mod capture_links;
 pub mod capture_types;
+mod carried_ground;
 pub mod checks;
 pub mod coast;
 mod collapse;
@@ -112,6 +113,7 @@ use crate::terrain_bake::{BakedColour, TerrainLook};
 
 pub use self::bridges::{BridgeEdge, BridgeProblem, BridgeReport, WallPair};
 pub use self::building_splines::BUILDING_SPLINE;
+pub use self::carried_ground::CarriedHeights;
 
 /// Not a type of the scene: what the Create panel draws a lake with (an outline that becomes a water plane, `lakes.rs`).
 pub const LAKE: &str = "WceLake";
@@ -940,6 +942,11 @@ pub struct Tile {
     /// Those blend maps' files as the tile was opened with them, by name, from their first save on (`Tile::painted_blend_maps`).
     pub(crate) opened_blend_maps: BTreeMap<&'static str, Vec<u8>>,
 
+    /// How the heights a Three Kingdoms tile came with are read (`TileDocument::set_carried_heights`), and what its ground is lit by where
+    /// it has others.
+    pub(crate) carried_heights: Option<CarriedHeights>,
+    pub(crate) edited_ground: carried_ground::EditedGround,
+
     /// The raw_data folders whose tables count after the tile's own kit's: the projects' kit layout, then the Assembly Kits
     /// (`TileDocument::set_building_tables`).
     pub(crate) building_tables: Vec<std::path::PathBuf>,
@@ -1330,6 +1337,8 @@ impl TileDocument {
             pack_models: None,
             blend_encoder: None,
             opened_blend_maps: BTreeMap::new(),
+            carried_heights: None,
+            edited_ground: Default::default(),
             building_db: OnceCell::new(),
             building_tables: vec![],
             tile_sets: OnceCell::new(),

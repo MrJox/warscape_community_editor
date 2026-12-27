@@ -6,6 +6,7 @@
 
 use std::path::{Path, PathBuf};
 
+use wce_formats::dds_decode::Rgba8Image;
 use wce_formats::png_file::PngFile;
 use wce_formats::tile_entry::TileEntry;
 use wce_formats::tile_index::TileIndex;
@@ -14,7 +15,7 @@ use wce_foundation::wce_prof;
 use crate::blend_field::{BlendField, three_kingdoms_slot};
 use crate::ground_type_field::GroundTypeField;
 use crate::height_field::HeightField;
-use crate::project_files::{TED_FILE, TedReport, WCE_FILE, mark_wce_text, strip_prefab_contents_with};
+use crate::project_files::{TED_FILE, TedReport, WCE_FILE, is_three_kingdoms, mark_wce_text, strip_prefab_contents_with};
 use crate::ted_scene::TedScene;
 use crate::world_transform::world_transform;
 
@@ -1156,7 +1157,7 @@ impl TileProject {
     ///
     /// # Errors
     ///
-    /// The tile has no blend_map.tif, or it does not read.
+    /// The tile has no blend maps, or they do not read.
     pub fn load_blend(&mut self) -> Result<&mut BlendField> {
         if self.blend.is_none()
             && let Some(stack) = self.layers.as_ref().and_then(|l| l.blend.as_ref()).filter(|_| self.is_combined())
@@ -1170,7 +1171,7 @@ impl TileProject {
         // A decompiled Three Kingdoms tile: its ground is `decompiled_terrain/blend0.dds` + `blend1.dds` (the weights of its eight
         // textures), no blend_map.tif. The brush's field from them: each texture in its `three_kingdoms_slot`.
         if self.blend.is_none()
-            && !self.dir.join("blend_map.tif").exists()
+            && self.three_kingdoms_ground()
             && let Some(field) = three_kingdoms_blend(&self.dir)?
         {
             self.blend = Some(field);
@@ -1179,7 +1180,9 @@ impl TileProject {
         if self.blend.is_none() {
             let path = self.dir.join("blend_map.tif");
             if !path.exists() {
-                return Err("no blend_map.tif".to_owned());
+                let one_texture = is_three_kingdoms(&self.dir);
+                let why = if one_texture { "the tile has no blend maps: its ground is one texture" } else { "no blend_map.tif" };
+                return Err(why.to_owned());
             }
 
             self.blend = Some(BlendField::read(&path)?);
@@ -1398,10 +1401,7 @@ impl TileProject {
             return Ok(n);
         }
 
-        let terrain = self.dir.join("decompiled_terrain");
-        let three_kingdoms = ["blend0.dds", "hf_height_map.compressed_map"].iter().any(|n| terrain.join(n).is_file())
-            || self.dir.join("decompiled_objects").is_dir();
-        if three_kingdoms {
+        if is_three_kingdoms(&self.dir) {
             for dir in carried_folders(out_dir) {
                 std::fs::remove_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
             }
@@ -1893,32 +1893,47 @@ impl FinalHeights {
     }
 }
 
-/// A decompiled Three Kingdoms tile's ground as a blend field (see [`TileProject::load_blend`]), or `None` when the folder has no
-/// `decompiled_terrain/blend0.dds`. Without a `blend1.dds` (a tile of four textures) the other four weigh nothing.
+/// The blend maps of a decompiled Three Kingdoms tile's ground (`decompiled_terrain/blend0.dds`, `blend1.dds`), the weights of its eight
+/// textures: r g b a of the first map, then of the second. Without a `blend1.dds` (a tile of four textures) the other four weigh nothing;
+/// without a `blend0.dds` the first texture is everywhere (one pixel). None for another game's tile.
 ///
 /// # Errors
 ///
 /// The files do not decode, or their sizes differ.
-pub fn three_kingdoms_blend(dir: &Path) -> Result<Option<BlendField>> {
-    let carried = dir.join("decompiled_terrain");
-    let (p0, p1) = (carried.join("blend0.dds"), carried.join("blend1.dds"));
-    if !p0.is_file() {
+pub fn three_kingdoms_blend_images(dir: &Path) -> Result<Option<[Rgba8Image; 2]>> {
+    if !is_three_kingdoms(dir) {
         return Ok(None);
     }
 
-    let read = |p: &Path| -> Result<wce_formats::dds_decode::Rgba8Image> {
-        let bytes = std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()))?;
-        wce_formats::dds_decode::dds_decode_mip(&bytes, 0).map_err(|e| format!("{}: {e}", p.display()))
+    let read = |name: &str| -> Result<Option<Rgba8Image>> {
+        let path = dir.join("decompiled_terrain").join(name);
+        if !path.is_file() {
+            return Ok(None);
+        }
+
+        let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        wce_formats::dds_decode::dds_decode_mip(&bytes, 0).map(Some).map_err(|e| format!("{}: {e}", path.display()))
     };
-    let b0 = read(&p0)?;
-    let n = (b0.w * b0.h) as usize;
-    let b1 = if p1.is_file() { read(&p1)? } else { wce_formats::dds_decode::Rgba8Image { w: b0.w, h: b0.h, px: vec![0; n * 4] } };
+    let Some(b0) = read("blend0.dds")? else {
+        return Ok(Some([255, 0].map(|first| Rgba8Image { w: 1, h: 1, px: vec![first, 0, 0, 0] })));
+    };
+    let b1 = read("blend1.dds")?.unwrap_or_else(|| Rgba8Image { w: b0.w, h: b0.h, px: vec![0; b0.px.len()] });
     if (b0.w, b0.h) != (b1.w, b1.h) {
         return Err(format!("blend0 is {} x {}, blend1 {} x {}", b0.w, b0.h, b1.w, b1.h));
     }
 
+    Ok(Some([b0, b1]))
+}
+
+/// [`three_kingdoms_blend_images`] as a blend field, each texture in its `three_kingdoms_slot` (see [`TileProject::load_blend`]).
+///
+/// # Errors
+///
+/// As [`three_kingdoms_blend_images`].
+pub fn three_kingdoms_blend(dir: &Path) -> Result<Option<BlendField>> {
+    let Some([b0, b1]) = three_kingdoms_blend_images(dir)? else { return Ok(None) };
     let mut bytes = wce_formats::image_containers::TiffFile::ted_header(b0.w, b0.h);
-    for i in 0..n {
+    for i in 0..(b0.w * b0.h) as usize {
         let mut w = [0u16; 16];
         for t in 0..8 {
             let v = if t < 4 { b0.px[i * 4 + t] } else { b1.px[i * 4 + t - 4] };
@@ -2054,6 +2069,23 @@ mod tests {
 
         p.save(&dir.join("..").join(dir.file_name().unwrap()), false, false).unwrap();
         assert_eq!(std::fs::read(dir.join("decompiled_terrain/blend0.dds")).unwrap(), b"ours", "its own folder by another path");
+    }
+
+    #[test]
+    fn a_three_kingdoms_tile_without_blend_maps_is_its_first_texture() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (_, dir, _) = edited_tile(&tmp.path().join("assembly_kit/raw_data"), 30.0);
+        let _ = std::fs::remove_file(dir.join("blend_map.tif"));
+        let why = || super::TileProject::open(&dir).unwrap().load_blend().err().unwrap();
+        assert!(super::three_kingdoms_blend(&dir).unwrap().is_none(), "another game's tile");
+        assert_eq!(why(), "no blend_map.tif");
+
+        std::fs::create_dir(dir.join("decompiled_terrain")).unwrap();
+        std::fs::write(dir.join("decompiled_terrain/hf_height_map.compressed_map"), "").unwrap();
+        let ground = super::three_kingdoms_blend(&dir).unwrap().unwrap();
+        assert_eq!((ground.width(), ground.height()), (1, 1));
+        assert!(ground.pixel(0, 0).iter().enumerate().all(|(slot, w)| *w == if slot == 0 { 65535 } else { 0 }));
+        assert_eq!(why(), "the tile has no blend maps: its ground is one texture");
     }
 
     #[test]

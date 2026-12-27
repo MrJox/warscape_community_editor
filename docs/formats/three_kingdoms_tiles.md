@@ -42,7 +42,11 @@ All files of a tile share one frame, x east and z north while the tile is not tu
 
 The database entry names up to eight textures, `red0` to `alpha0` and `red1` to `alpha1`, each a single one: there are no variations as
 in Attila's four groups. `blend0.dds` weighs the first four and `blend1.dds` the others; 59 of the 706 battle tiles with a `blend0.dds`
-have no second map. Without a `blend0.dds` the game keeps the first texture only.
+have no second map. Without a `blend0.dds` the game keeps the first texture only (52 of its database's 789 battle tiles, the sea's and
+the default ones among them): the editor shows their ground so, and has nothing there to paint.
+
+A tile's ground reaches over its border and fades into its neighbours' there by `terrain/textures/battle/alpha/<w>x<h>.dds`, as
+Attila's does (docs/re/battle_maps.md, "Tile seams"); 120 of the 789 tiles name a map of their own.
 
 The editor's blend map has 16 channels (a texture group times 4 plus its variation). A tile's first four textures are the groups' first
 variations there, the others their second ones (`blend_field::three_kingdoms_slot`). The paint brush offers the textures the tile has;

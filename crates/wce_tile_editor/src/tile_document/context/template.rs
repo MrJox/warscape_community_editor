@@ -279,7 +279,7 @@ fn quarter(img: &TerrainImage) -> TerrainImage {
 /// The weight of a tile over its material's rectangle: 1 over the tile (0 .. ex, 0 .. ez), 0 over its border, on texels of ALPHA_TEXEL whose
 /// edges fall on the tile's: sampled bilinearly, it fades from 1 to 0 over a texel across the tile's edge, as the neighbour's rises from 0 to
 /// 1 (the resolve divides by the weights' sum; the blend shader discards below 1 / 11).
-fn alpha_map(m: &TerrainMaterial, ex: f64, ez: f64) -> TerrainImage {
+pub(crate) fn alpha_map(m: &TerrainMaterial, ex: f64, ez: f64) -> TerrainImage {
     let (w, h) = (((m.x1 - m.x0) / ALPHA_TEXEL).round().max(1.0) as u32, ((m.z1 - m.z0) / ALPHA_TEXEL).round().max(1.0) as u32);
     let (sx, sz) = ((m.x1 - m.x0) / f64::from(w), (m.z1 - m.z0) / f64::from(h));
     let mut px = vec![0u8; (w * h * 4) as usize];

@@ -7662,6 +7662,7 @@ impl TileTool {
         }
 
         doc.set_blend_encoder(wce_tile_io::three_kingdoms::dxt5::dds_dxt5_edited);
+        doc.set_carried_heights(wce_tile_io::three_kingdoms::terrain_edit::carried_heights);
         doc.set_projects_root(Some(projects));
         doc.set_colour_kit(self.battle_database_roots(e));
         let look = TerrainLook { climate: e.game().map.tile_climate.to_owned(), ..Default::default() };
@@ -7684,7 +7685,8 @@ pub(crate) fn kit_raws(e: &Editor) -> Vec<PathBuf> {
 }
 
 impl TileTool {
-    /// The buildings' categories and model folders in the mounted packs, read once for them (none without rpfm's schema: the Assembly Kits' tables alone).
+    /// The buildings' categories and model folders in the mounted packs, read once for them (none without rpfm's schema: the Assembly Kits'
+    /// tables alone).
     fn pack_building_categories(&mut self, e: &Editor) -> Option<[PackCategories; 2]> {
         let vfs = e.vfs()?.clone();
         if let Some((mounted, categories)) = &self.pack_categories

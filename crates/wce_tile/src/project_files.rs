@@ -580,6 +580,13 @@ pub const ON_GROUND_ATTR: &str = "wce_on_ground";
 pub const TK_OBJECTS_DIR: &str = "decompiled_objects";
 pub const TK_VARIANT_FILE: &str = "variant.txt";
 
+/// Whether a project folder is a decompiled Three Kingdoms tile's: it carries that game's blend maps, its heights or its objects. 52 of the
+/// tiles in its battle database have no blend maps (the sea's and the default ones among them).
+pub fn is_three_kingdoms(dir: &std::path::Path) -> bool {
+    let terrain = dir.join("decompiled_terrain");
+    ["blend0.dds", "hf_height_map.compressed_map"].iter().any(|name| terrain.join(name).is_file()) || dir.join(TK_OBJECTS_DIR).is_dir()
+}
+
 /// The variant a decompiled project was extracted in ([`TK_VARIANT_FILE`]), none when it has no record: the composite buildings show the
 /// pieces of its building level.
 pub fn three_kingdoms_variant(dir: &std::path::Path) -> Option<Vec<String>> {

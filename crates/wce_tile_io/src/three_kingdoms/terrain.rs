@@ -460,20 +460,13 @@ pub fn kit_heights(project: &[f32], w: usize, h: usize) -> Vec<f32> {
 /// The tile's `normal.dds`: the Sobel of the whole bordered height map (edges clamped), normalise(gx / 8, gy / 8, 1 / normal_strength),
 /// B, G, R, A = 0, (ny + 1) · 127.5, 255, (nx + 1) · 127.5 truncated, DXT5 as BOB compresses it.
 pub fn normal_texture(heights: &[f32], w: usize, h: usize, normal_strength: f32) -> Vec<u8> {
-    let z = 1.0 / normal_strength;
     let at = |x: isize, y: isize| heights[y.clamp(0, h as isize - 1) as usize * w + x.clamp(0, w as isize - 1) as usize];
     let mut bgra = vec![0u8; w * h * 4];
     for y in 0..h as isize {
         for x in 0..w as isize {
-            let gx =
-                (at(x - 1, y - 1) - at(x + 1, y - 1) + 2.0 * (at(x - 1, y) - at(x + 1, y)) + (at(x - 1, y + 1) - at(x + 1, y + 1))) / 8.0;
-            let gy =
-                (at(x - 1, y - 1) - at(x - 1, y + 1) + 2.0 * (at(x, y - 1) - at(x, y + 1)) + (at(x + 1, y - 1) - at(x + 1, y + 1))) / 8.0;
-            let inv = 1.0 / (gx * gx + gy * gy + z * z).sqrt();
+            let [g, a] = wce_tile::height_field::three_kingdoms_normal(|dx, dy| at(x + dx, y + dy), normal_strength);
             let o = (y as usize * w + x as usize) * 4;
-            bgra[o + 1] = ((gy * inv + 1.0) * 127.5) as i32 as u8;
-            bgra[o + 2] = 255;
-            bgra[o + 3] = ((gx * inv + 1.0) * 127.5) as i32 as u8;
+            bgra[o + 1..o + 4].copy_from_slice(&[g, 255, a]);
         }
     }
     dds_dxt5(&bgra, w, h)

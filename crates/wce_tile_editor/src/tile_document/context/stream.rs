@@ -13,6 +13,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 
 use wce_formats::dds_decode::{dds_decode_mip, dds_info};
+use wce_foundation::game::GameProfile;
 use wce_foundation::math::Float4x4;
 use wce_scene::render_scene::Payload;
 use wce_vfs::files::Files;
@@ -721,8 +722,11 @@ pub struct Streamer {
 
 impl Streamer {
     /// The frame of the request (slow on the campaign map: run it away from the UI thread) and the workers.
-    pub fn new(rq: ContextRequest, files: Option<Arc<dyn Files>>) -> Self {
+    pub fn new(mut rq: ContextRequest, files: Option<Arc<dyn Files>>) -> Self {
         let started = std::time::Instant::now();
+        // Three Kingdoms' renderer has no pass for baked materials: a baked tile lost its fade into its neighbours, and a block was drawn
+        // with one tile's blend maps.
+        rq.bake_ground &= files.as_ref().and_then(|f| f.game()).is_none_or(|g| g.key != GameProfile::THREE_KINGDOMS.key);
         wce_foundation::log::info(format!("map context: tiles in memory up to {} MB", template_budget() >> 20));
         let cores = std::thread::available_parallelism().map_or(4, |n| n.get());
         // All the cores but two (the UI and the renderer's): opening a tile is parallel inside, and the far bake's tiles open side by

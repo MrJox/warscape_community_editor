@@ -201,7 +201,7 @@ fn empty_marker_batch() -> Payload {
 }
 
 /// The folder of a decompiled project its tile's packed terrain is carried in (`wce_tile_io::attila::stage_b::CARRIED_DIR`).
-const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
+pub(super) const TERRAIN_CARRIED_DIR: &str = "decompiled_terrain";
 
 impl Tile {
     pub(crate) fn source(&self, item: u64) -> SourceRef {
@@ -629,6 +629,8 @@ impl Tile {
                 (m.x0 + b).abs() < 1e-6 && (m.z0 + b).abs() < 1e-6 && (m.x1 - ex - b).abs() < 1e-6 && (m.z1 - ez - b).abs() < 1e-6;
             match self.clip_alpha.clone().flatten().filter(|_| bordered) {
                 Some(alpha) => m.alpha = alpha,
+                // Its own blend maps are drawn whole: faded out at the edges, as a neighbour's.
+                None if m.three_kingdoms.is_some() => m.alpha = super::context::template::alpha_map(&m, ex, ez),
                 None => crop_material(&mut m, 0.0, 0.0, ex, ez),
             }
 
@@ -687,6 +689,7 @@ impl Tile {
         }
 
         m.normal_id = self.normal_id;
+        self.light_edited_ground(&mut m);
         Some(Arc::new(m))
     }
 

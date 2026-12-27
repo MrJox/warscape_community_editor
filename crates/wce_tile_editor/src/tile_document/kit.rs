@@ -91,6 +91,11 @@ impl TileDocument {
         self.tile_mut().blend_encoder = Some(encoder);
     }
 
+    /// The reader of the heights a Three Kingdoms tile came with; without one its ground keeps the game's shading where they are edited.
+    pub fn set_carried_heights(&mut self, read: super::CarriedHeights) {
+        self.tile_mut().carried_heights = Some(read);
+    }
+
     /// The buildings' categories in the game's packs (`wce_tile_io::attila::game_data::building_categories_in_packs`): the last source
     /// of the table, after the kits.
     pub fn set_pack_categories(&mut self, categories: std::sync::Arc<std::collections::HashMap<String, String>>) {

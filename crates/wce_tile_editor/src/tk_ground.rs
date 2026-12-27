@@ -1,7 +1,8 @@
 //! Three Kingdoms' ground as the game's terrain shaders take it: a decompiled 3K tile has no `blend_map.tif` but
 //! `decompiled_terrain/blend0.dds` and `blend1.dds` (DXT5), the weights of its variation's eight textures (r g b a of blend0, then of
 //! blend1). They become the [`TerrainMaterial`] of Attila's pipeline: texture `i` is its `three_kingdoms_slot` (group i % 4, variation
-//! i / 4), reduced to the blend and index maps as BOB's 16 weights are (`blend_field::reduce_pixel`); a slot's file is
+//! i / 4), reduced to the blend and index maps as BOB's 16 weights are (`blend_field::reduce_pixel`); a tile without the maps has the first
+//! texture everywhere (`three_kingdoms_blend_images`). A slot's file is
 //! `terrain/textures/<kind>/<climate prefix>_<texture>[_<season>]_base_colour.dds`. The eight names are the variation's in the packs' 3K
 //! database (the decompiled entry's TEXTURE_GROUP keeps the first four).
 
@@ -9,11 +10,12 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use wce_formats::dds_decode::dds_decode_mip;
 use wce_formats::three_kingdoms_tile_database::ThreeKingdomsTileDatabase;
 use wce_formats::tile_entry::TileTextureGroup;
 use wce_scene::render_scene::{TerrainImage, TerrainMaterial, TkArray};
 use wce_tile::blend_field::{reduce_pixel, three_kingdoms_slot};
+pub use wce_tile::project_files::is_three_kingdoms;
+use wce_tile::tile_project::three_kingdoms_blend_images;
 use wce_vfs::files::Files;
 
 use crate::terrain_bake::TerrainLook;
@@ -97,12 +99,6 @@ fn nanman_name(name: &str) -> &str {
     }
 }
 
-/// Whether a tile folder is a decompiled 3K tile's: its ground is `blend0.dds`, with `blend1.dds` when it has more than four textures (59 of
-/// the packs' 706 battle tiles with a `blend0.dds` have it alone, `plains_grass_infield_small/1x1_a` among them).
-pub fn is_three_kingdoms(dir: &Path) -> bool {
-    dir.join("decompiled_terrain").join("blend0.dds").is_file()
-}
-
 /// The eight textures of the variation at `location`, from the packs' database, the first four as the tile's entry has them now, where
 /// they can be changed. None for a tile the packs don't have.
 fn names(location: &str, db: &Database, entry: &TileTextureGroup) -> Option<[String; 8]> {
@@ -182,22 +178,7 @@ fn texture(files: &dyn Files, kind: &str, look: &TerrainLook, name: &str, suffix
 ///
 /// The blend maps do not read, or none of its textures is found.
 pub fn material(rq: &MaterialRequest, files: &dyn Files) -> Result<(TerrainMaterial, String), String> {
-    let dir = rq.folder.join("decompiled_terrain");
-    let read = |n: &str| -> Result<_, String> {
-        let bytes = std::fs::read(dir.join(n)).map_err(|e| format!("{n}: {e}"))?;
-        dds_decode_mip(&bytes, 0).map_err(|e| format!("{n}: {e}"))
-    };
-    let b0 = read("blend0.dds")?;
-    // No `blend1.dds`: textures 5 - 8 weigh nothing.
-    let b1 = if dir.join("blend1.dds").is_file() {
-        read("blend1.dds")?
-    } else {
-        wce_formats::dds_decode::Rgba8Image { w: b0.w, h: b0.h, px: vec![0; b0.px.len()] }
-    };
-    if (b0.w, b0.h) != (b1.w, b1.h) {
-        return Err(format!("blend0 is {} x {}, blend1 {} x {}", b0.w, b0.h, b1.w, b1.h));
-    }
-
+    let [b0, b1] = three_kingdoms_blend_images(&rq.folder)?.ok_or("not a decompiled Three Kingdoms tile")?;
     let (location, kind) = location_of(&rq.folder).ok_or("the tile's folder is not under terrain/tiles/<kind>")?;
     let db = database(files, &kind)?;
     let textures = names(&location, &db, &rq.groups).ok_or_else(|| format!("{location}: not in the packs' 3K {kind} tile database"))?;
@@ -478,10 +459,18 @@ mod tests {
         let mut files = Packs::with_textures(&[]);
         files.files.insert("terrain/textures/battle/gen_mud0_base_colour.dds".to_owned(), dds(0x07e0));
         let groups = TileTextureGroup { red: "mud0".to_owned(), ..Default::default() };
-        let request = BakeRequest { folder, groups, w_m: 8.0, h_m: 8.0, look: look("temperate"), ..Default::default() };
-        let baked = bake_terrain_colour(&request, None, &ClimateList::default(), &files).unwrap();
-        assert_eq!((baked.layers, baked.missing), (1, 0), "{}", baked.report);
-        assert!(baked.rgba.chunks(4).all(|p| p == [0, 255, 0, 255]), "the mud's green");
+        let request = BakeRequest { folder: folder.clone(), groups, w_m: 8.0, h_m: 8.0, look: look("temperate"), ..Default::default() };
+        let is_mud = || {
+            let baked = bake_terrain_colour(&request, None, &ClimateList::default(), &files).unwrap();
+            assert_eq!((baked.layers, baked.missing), (1, 0), "{}", baked.report);
+            assert!(baked.rgba.chunks(4).all(|p| p == [0, 255, 0, 255]), "the mud's green");
+        };
+        is_mud();
+
+        // a tile without blend maps, as the sea's: its first texture everywhere
+        std::fs::remove_file(folder.join("decompiled_terrain/blend0.dds")).unwrap();
+        std::fs::write(folder.join("decompiled_terrain/hf_height_map.compressed_map"), "").unwrap();
+        is_mud();
     }
 
     #[test]

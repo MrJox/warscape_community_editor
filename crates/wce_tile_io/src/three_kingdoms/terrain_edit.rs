@@ -430,6 +430,12 @@ impl HeightMap {
     }
 }
 
+/// The heights a tile came with, for the editor's view (`TileDocument::set_carried_heights`): samples a row, rows, metres.
+pub fn carried_heights(read: &dyn Fn(&str) -> Option<Vec<u8>>) -> Option<(usize, usize, Vec<f32>)> {
+    let map = HeightMap::of(read).ok()?;
+    Some((map.size.0, map.size.1, map.metres()))
+}
+
 /// A CHMF region's samples without those past the map's size: BOB fills up to whole blocks of 16 in half of the game's.
 pub fn cropped(px: &[u16], (w, h): (u32, u32), (width, height): (u32, u32)) -> Option<Vec<u16>> {
     let fits = width > 0 && height > 0 && width <= w && height <= h;

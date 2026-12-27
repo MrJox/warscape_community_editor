@@ -30,7 +30,9 @@ use std::sync::{Arc, Mutex};
 use rayon::prelude::*;
 use wce_foundation::math::{Float3, Float4x4};
 use wce_scene::lf_derive::LfDerive;
-use wce_scene::render_scene::{LfMap, LfSamples, Payload, RenderScene, Terrain, TerrainImage, TerrainMaterial, Water, WaterVertex};
+use wce_scene::render_scene::{
+    LfMap, LfSamples, Payload, RenderScene, Terrain, TerrainImage, TerrainMaterial, TkGround, Water, WaterVertex,
+};
 use wce_tile::battle_map::context::{Affine2, CELL, LfField, Lift, MapObject, MapPlacement, PlacedMap, PositionType, SEA_LF_HEIGHT, Spot};
 
 use super::{MATERIAL_IDS, NORMAL_IDS, next_id};
@@ -125,8 +127,8 @@ pub struct ContextRequest {
     /// tool's ground). Off in the editing views, where it is the open tile's alone.
     pub grass: bool,
 
-    /// The ground ring's material is baked (`Template::bake_far`), and blocks draw the far ground (both games' renderers have a pass
-    /// for baked materials).
+    /// The ground ring's material is baked (`Template::bake_far`), and blocks draw the far ground (Attila's and Rome 2's renderers have a
+    /// pass for baked materials; Three Kingdoms' has none, and does without: `Streamer::new`).
     pub bake_ground: bool,
 
     /// The material the LF ground's plain one is made from (the open tile's; else the first neighbour's), and its tile's texture groups
@@ -607,6 +609,10 @@ fn plain_material(base: &TerrainMaterial, id: u64, normal_id: u64) -> TerrainMat
     m.index = average(&base.index);
     m.normal = TerrainImage { w: 1, h: 1, rgba: Some(Arc::new(vec![255, 127, 0, 127])) };
     m.alpha = TerrainImage::default();
+    m.three_kingdoms = base.three_kingdoms.as_deref().map(|g| {
+        let (blend0, blend1) = (average(&g.blend0), average(&g.blend1));
+        Arc::new(TkGround { blend0, blend1, normal_dds: None, overlay_dds: None, ..g.clone() })
+    });
     (m.y0, m.y1) = (-BOX_BELOW, BOX_ABOVE);
     m.id = id;
     m.normal_id = normal_id;
@@ -2372,5 +2378,31 @@ mod index_tests {
         assert_eq!(made.by_chunk, new.by_chunk);
         assert_eq!(made.extent, new.extent);
         assert!(made.reach >= new.reach);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_three_kingdoms_ground_is_one_colour() {
+        let image = |px: &[[u8; 4]]| TerrainImage { w: px.len() as u32, h: 1, rgba: Some(Arc::new(px.concat())) };
+        let ground = TkGround {
+            blend0: image(&[[200, 0, 0, 0], [0, 100, 0, 0]]),
+            blend1: image(&[[0, 0, 0, 0], [0, 0, 0, 50]]),
+            slices: [3; 8],
+            params: [4; 8],
+            normal_dds: Some(Default::default()),
+            overlay_dds: Some(Default::default()),
+            detail_colour: String::new(),
+            detail_normal: String::new(),
+            array: Default::default(),
+        };
+        let m = plain_material(&TerrainMaterial { three_kingdoms: Some(Arc::new(ground)), ..Default::default() }, 5, 6);
+        let g = m.three_kingdoms.unwrap();
+        assert_eq!((&g.blend0, &g.blend1), (&image(&[[100, 50, 0, 0]]), &image(&[[0, 0, 0, 25]])));
+        assert!(g.normal_dds.is_none() && g.overlay_dds.is_none(), "nor the tile's own shading and tint");
+        assert_eq!((g.slices, g.params), ([3; 8], [4; 8]));
     }
 }
