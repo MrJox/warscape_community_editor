@@ -195,6 +195,28 @@ pub fn read(name: &str, kind: MapKind, files: &MapFiles) -> Result<MapModel> {
     Ok(m)
 }
 
+/// A kit map's placements when they are no longer BOB's fill of its images (docs/plans/terrain_finish.md, Phase 2): a `terrain.tile_list`
+/// beside `tile_map.png`, carried like any file of the folder; empty when the map went back to BOB's. BOB and TEd don't read it.
+pub const PLACEMENTS: &str = "wce_placements.tile_list";
+
+/// The placements a kit map's folder keeps ([`PLACEMENTS`]); none for BOB's fill, or a list that is not one of this map's size.
+pub fn kept_placements(m: &MapModel) -> Option<wce_tile::battle_map::tile_list::TileList> {
+    let (_, blob) = m.carried.iter().find(|(k, _)| k.eq_ignore_ascii_case(PLACEMENTS))?;
+    let bytes = blob.bytes().ok().filter(|b| !b.is_empty())?;
+    let list = wce_tile::battle_map::tile_list::TileList::parse(&bytes).ok()?;
+    let tiles = m.layer(&LayerRole::TileMap)?.get();
+    (list.version == 11 && list.battle_size == [tiles.width(), tiles.height()]).then_some(list)
+}
+
+/// Sets the placements a kit map's folder keeps: `list`, or none (BOB's fill).
+pub fn keep_placements(m: &mut MapModel, list: Option<&wce_tile::battle_map::tile_list::TileList>) {
+    let key = m.carried.keys().find(|k| k.eq_ignore_ascii_case(PLACEMENTS)).cloned();
+    let bytes = list.map(|l| l.write()).unwrap_or_default();
+    if list.is_some() || key.is_some() {
+        m.carried.insert(key.unwrap_or_else(|| PLACEMENTS.to_owned()), bytes_blob(bytes));
+    }
+}
+
 fn write_layer(item: &Item<CellLayer>) -> Result<Vec<u8>> {
     let l = item.get();
     let mut p = item

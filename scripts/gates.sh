@@ -172,6 +172,9 @@ run campaign_check ex wce_terrain_io campaign_check "$GAME" main_attila_map
 if [ -n "${WCE_CAMPAIGN_MODS:-}" ] && [ -n "${WCE_CAMPAIGN_MOD_MAP:-}" ]; then
     run campaign_check_mod env WCE_MODS="$WCE_CAMPAIGN_MODS" bash -c "$(declare -f ex); ROOT='$ROOT'; ex wce_terrain_io campaign_check '$GAME' '$WCE_CAMPAIGN_MOD_MAP'"
 fi
+# The local fill after an edit of a kit map's cells: nothing without one, else the tiles at the edit alone
+run tile_repair ex wce_tile tile_repair_check "$GAME/assembly_kit/raw_data/terrain" battles/settlement_eastern_city_a_medium
+run tile_repair_campaign ex wce_tile tile_repair_check "$GAME/assembly_kit/raw_data/terrain" campaigns/main_attila_map 4
 # What follows an edit of a campaign map's heights (its normals, trees, camera heights and coarse files), over the game's maps
 run campaign_heights ex wce_terrain_io campaign_heights_check "$GAME" main_attila_map
 run campaign_heights_cha ex wce_terrain_io campaign_heights_check "$GAME" cha_attila_map

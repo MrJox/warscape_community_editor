@@ -6,10 +6,10 @@ worker), `wce_foundation::worker` (an export, fill, read or view that dies no lo
 Proton folder shared with the Tile tool, one byte reader / DDS / TIFF decoder, `picker` and `tool.rs` split by job. The tool was run
 unattended on a battle and the campaign map afterwards; that found, and fixed, an export that panicked on every kit settlement map with
 an edited LF (its leftover 256 x 256 `normal.dds`). Phase 1 done but for the look in game: normals, trees, camera and coarse heights
-after an LF edit, kit and pack maps (`campaign_heights_check`). Next: that check, then Phase 2. Harness:
-`~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`), `~/wce_re/scratch/terrain_plan/`
-(`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is
-`~/startpos_research/NOTES.md`.
+after an LF edit, kit and pack maps (`campaign_heights_check`). Phase 2 under way: the local refill is done (`terrain_editor.md`,
+"After a tile map edit"); next, the pack maps. To do with the user: Phase 1's look in game. Harness: `~/wce_re/scratch/terrain_finish/`
+(`check.sh`: both maps' digests against `base/`; `heights.sh`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's
+extracted `map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -57,7 +57,8 @@ tool edits those, and **export** compiles them again.
 
 - Kit maps are painted and refilled as BOB does it, so one painted cell reshuffles every placement after it (terrain_editor.md,
   decision 3). For "this tile here" that is the wrong tool: a local refill is needed.
-- Pack maps (TDD) have the Placements section only. An edited campaign export in this form is unchecked.
+- Pack maps (TDD): the Placements section shows but refuses a version 11 list, Attila's, so their tiles can't be edited at all. An
+  edited campaign export in this form is unchecked.
 - Tiles are looks only. Land or sea, roads and rivers for movement come from `map_data.esf` and `pathfinding.ppd`.
 
 ### Startpos
@@ -131,9 +132,10 @@ Each ends in a state that can be merged. "In game" steps are the user's, on a pr
 
 ### 2. Tiles, finished
 
-1. **Local refill** for kit maps: the cells painted (and the tiles crossing them) are filled again, the rest keep their placement.
-   BOB's full fill stays as a command and as the oracle's path.
-2. Pack maps: a rectangle or brush over the placement table, not one tile at a time.
+1. **Local refill** for kit maps (done, `tile_repair_check`): the cells painted (and the tiles crossing them) are filled again, the
+   rest keep their placement. BOB's full fill stays as a command and as the oracle's path.
+2. Pack maps (Attila's lists): the cells' tile sets and climates derived from the placements as they ship, painted and refilled as a
+   kit map's.
 3. A check that marks painted tiles disagreeing with the movement map (sea tiles on land cells, roads without a road).
 4. In game: a changed area on both maps.
 

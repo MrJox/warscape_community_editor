@@ -5,6 +5,8 @@
 //! Not ported yet: resource tiles (no kit map has their input) and custom geometry (no kit tile has it). Shared geometry and
 //! `also_place_tile_set` are the campaign database's (docs/re/battle_maps.md).
 
+pub mod local;
+
 use super::tile_db::{LinkTest, SET_BIT, TileDatabase, VARIATION_BIT};
 
 /// The rotations (BATTLE_TILE_ROTATION): 0, 90, 180 and 270 degrees.
@@ -497,6 +499,12 @@ impl<'a> TileMapFill<'a> {
     }
 
     fn scan_for_tiles(&mut self, scan: u8) {
+        let (w, h) = (self.w, self.h);
+        self.scan_cells(scan, (0..h).flat_map(|y| (0..w).map(move |x| (x, y))));
+    }
+
+    /// `scan_for_tiles` over these cells (BOB's: every cell, row by row).
+    fn scan_cells(&mut self, scan: u8, cells: impl Iterator<Item = (u32, u32)>) {
         let mut candidates = self.candidates(scan);
         if candidates.is_empty() {
             return;
@@ -511,46 +519,48 @@ impl<'a> TileMapFill<'a> {
         }
 
         let shared = matches!(scan, 1 | 2);
-        for y in 0..self.h {
-            for x in 0..self.w {
-                if !(matches!(scan, 7 | 4 | 6) || !self.taken(x, y, false)) {
-                    continue;
+        for (x, y) in cells {
+            if !(matches!(scan, 7 | 4 | 6) || !self.taken(x, y, false)) {
+                continue;
+            }
+
+            // Resource tiles: not ported (no settlement map has a resource map).
+            if scan == 8 {
+                continue;
+            }
+
+            let mut climate = self.climates[self.cell(x, y)];
+            for &t in &candidates {
+                if !shared {
+                    let Some(s) = self.db.tiles[t].set else { continue };
+                    let a = self.areas[s];
+                    let (xi, yi) = (x as i32, y as i32);
+                    if xi < a[0] || a[2] < xi || yi < a[1] || a[3] < yi {
+                        continue;
+                    }
                 }
 
-                // Resource tiles: not ported (no settlement map has a resource map).
-                if scan == 8 {
-                    continue;
-                }
-
-                let mut climate = self.climates[self.cell(x, y)];
-                for &t in &candidates {
+                if let Some((variation, rotation)) = self.test_final_tile_position(t, x, y, shared, scan == 8, &mut climate, scan == 9) {
+                    self.place_tile(x, y, t, variation, rotation, climate, shared);
                     if !shared {
-                        let Some(s) = self.db.tiles[t].set else { continue };
-                        let a = self.areas[s];
-                        let (xi, yi) = (x as i32, y as i32);
-                        if xi < a[0] || a[2] < xi || yi < a[1] || a[3] < yi {
-                            continue;
-                        }
+                        self.add_tile_to_link_map(x, y, t, rotation);
                     }
 
-                    if let Some((variation, rotation)) = self.test_final_tile_position(t, x, y, shared, scan == 8, &mut climate, scan == 9)
-                    {
-                        self.place_tile(x, y, t, variation, rotation, climate, shared);
-                        if !shared {
-                            self.add_tile_to_link_map(x, y, t, rotation);
-                        }
-
-                        if scan != 4 && scan != 6 {
-                            break;
-                        }
+                    if scan != 4 && scan != 6 {
+                        break;
                     }
-                }
-
-                if scan == 0 && !self.taken(x, y, false) && self.ids[self.cell(x, y)] != 0 {
-                    self.messages.push(format!("Failed to find tile for point {x}x{y}"));
                 }
             }
+
+            if scan == 0 && !self.taken(x, y, false) && self.ids[self.cell(x, y)] != 0 {
+                self.messages.push(self.no_tile(x, y));
+            }
         }
+    }
+
+    /// BOB's message for a cell no tile fits.
+    fn no_tile(&self, x: u32, y: u32) -> String {
+        format!("Failed to find tile for point {x}x{y}")
     }
 
     /// `test_final_tile_position` (0x10280b30): whether the tile fits with its origin at (x, y), in which rotation and variation.
@@ -757,6 +767,12 @@ impl<'a> TileMapFill<'a> {
             }
         };
 
+        self.place_index(x, y, t, index, rotation, climate, geometry);
+    }
+
+    /// Lays a tile's cells (`index`: its variation's in `placed`, from 1); its origin cell, unless it lies off the map.
+    #[allow(clippy::too_many_arguments)]
+    fn place_index(&mut self, x: u32, y: u32, t: usize, index: i32, rotation: u16, climate: u32, geometry: bool) -> Option<usize> {
         let tile = &self.db.tiles[t];
         let (tw, th) = (tile.width, tile.height);
         let layer = usize::from(geometry);
@@ -821,6 +837,8 @@ impl<'a> TileMapFill<'a> {
                 }
             }
         }
+
+        first
     }
 
     /// `add_tile_to_link_map` (0x10282740).

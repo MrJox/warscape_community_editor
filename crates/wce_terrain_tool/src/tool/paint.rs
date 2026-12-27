@@ -353,10 +353,33 @@ impl TerrainTool {
             && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
         {
             self.refill_wanted = false;
-            if self.refill.request(d, self.shown, frame) {
-                e.status("Terrain: filling the map with tiles again (BOB's fill)...", false);
+            if self.refill.request(d, self.shown, frame, false) {
+                e.status("Terrain: choosing the tiles at the edit...", false);
             }
         }
+    }
+
+    /// The whole kit map filled again as BOB fills it (`terrain_refill_bob`, the Cells section's button): every tile chosen again, the
+    /// map's own placements dropped.
+    pub(crate) fn refill_whole(&mut self, e: &mut Editor) -> Result<String, String> {
+        if self.refill.busy() {
+            return Err("the tiles are being chosen again already".to_owned());
+        }
+
+        let d = e.docs.find_as::<MapDocument>(self.shown).ok_or("no map shown")?;
+        if d.kit_fill.is_none() {
+            return Err("only a kit map (made of a tile map image) has BOB's fill".to_owned());
+        }
+
+        let frame = self.view.frame().ok_or("the map's view is not made yet")?;
+        self.refill_wanted = false;
+        if !self.refill.request(d, self.shown, frame, true) {
+            return Err("the map has no tile map to fill".to_owned());
+        }
+
+        let m = "Terrain: filling the whole map with tiles as BOB does (a campaign map: about half a minute)...".to_owned();
+        e.status(&m, false);
+        Ok(m)
     }
 
     /// A fill done: the map's placements replaced, the chunks whose placements changed built again.
@@ -375,6 +398,7 @@ impl TerrainTool {
         {
             d.placed = done.map.clone();
             d.fill_messages.clone_from(&done.messages);
+            d.kit_fill.clone_from(&done.fill);
             if let Some(s) = self.view.streamer.as_mut() {
                 s.swap_frame(done.frame.clone(), &done.changed);
             }
@@ -397,7 +421,7 @@ impl TerrainTool {
             && let Some(d) = e.docs.find_as::<MapDocument>(self.shown)
         {
             self.refill.again = false;
-            self.refill.request(d, self.shown, frame);
+            self.refill.request(d, self.shown, frame, false);
         }
     }
 

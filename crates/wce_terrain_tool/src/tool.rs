@@ -412,7 +412,12 @@ impl TerrainTool {
         self.draw_paint_section(e);
         self.draw_lf_region_section(e);
         let cells_was = self.cells.on;
-        self.cells.draw_section(e, self.shown);
+        if self.cells.draw_section(e, self.shown)
+            && let Err(err) = self.refill_whole(e)
+        {
+            e.status(&format!("Terrain: {err}"), true);
+        }
+
         let placing_was = self.explicit.placing;
         self.explicit.draw_section(e, self.shown);
         let placements_was = self.placements.claims();

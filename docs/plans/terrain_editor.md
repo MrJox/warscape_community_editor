@@ -121,10 +121,16 @@ a campaign tile one 256-cell patch, flat patches sharing a vertex buffer). Later
   database (sets, tiles, variations, climates); painted in the Map panel or on the 3D view's ground. **Explicit tiles**: listed, placed
   (tile or variation, a quarter turn, the fit shown: the map's edge and the other explicit tiles; BOB tests none), turned, removed;
   `explicit_tiles.txt` kept ending as the kit's (BOB fails on an empty last line, docs/re/bob.md).
-- **After a tile map edit** (`refill`): the fill runs again on a worker (`place_images`), and the chunks whose placements differ (and those
-  their tiles reach into) are built again with a frame over the new placements (`Frame::with_map`); the others stay. Decision 3: BOB's fill
-  draws from one random sequence over the whole map in row order, so one painted cell changes every placement after it (on the campaign
-  battle map all 38 920 chunks are built again). The fill there: 18 s (BOB: 13 minutes), byte for byte BOB's tile map and tile list.
+- **After a tile map edit** (`refill`): the shown placements are repaired on a worker (`wce_tile`'s `battle_map::fill::local`): those the
+  images still allow stay, the others and the linked tiles (roads, rivers, coasts) beside them go, and BOB's scans fill the hole from a
+  random sequence seeded by the place; a hole with cells nothing fits is tried twice more, a ring wider. The chunks whose placements
+  differ (and those their tiles reach into) are built again with a frame over the new placements (`Frame::with_map`). An undo gives the
+  placements shown with those images back. BOB's own fill draws from one sequence over the whole map in row order, so one painted cell
+  changes every placement after it: that is a button ("Fill the whole map again", `terrain_refill_bob`) and what a map opens with until
+  its first edit (18 s on the campaign battle map, BOB 13 minutes; byte for byte BOB's tile map and tile list).
+- **A map's own placements** are kept in its folder as `wce_placements.tile_list` (`attila::PLACEMENTS`), written by Save once an edit
+  made them other than BOB's, empty when the map went back to BOB's; opening and Export repair them against the images, so a tile map
+  changed outside the editor only costs the tiles at the change. BOB run on the project ignores the file and fills the whole map.
 - **Entities**: the `.terry` scene picked in the viewport (no tree since the Outliner went, `outliner_removal.md`), filters by kind, the
   Inspector on one or several entities (the shared attributes, one history step), the gizmo (`ECTileAlignment` on the cell grid, a root
   `ECLandscapeAbove` on the LF), a polyline's points edited (Shift+click adds, Ctrl+click removes); creation of BCAs with their catchment

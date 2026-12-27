@@ -377,6 +377,18 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     );
 
     c.add(
+        "terrain_refill_bob",
+        "terrain_refill_bob",
+        "the Terrain tool: fills the whole kit map with tiles as BOB does (an edit chooses only the tiles at it); terrain_refill_wait for it",
+        |e, _| {
+            with_terrain(e, |t, e| match t.refill_whole(e) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            })
+        },
+    );
+
+    c.add(
         "terrain_refill_wait",
         "terrain_refill_wait [seconds]",
         "the Terrain tool: waits for the fill run again after a cell edit (scripts)",

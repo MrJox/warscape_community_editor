@@ -97,16 +97,17 @@ impl CellPaint {
     }
 
     /// The section in the Terrain panel.
-    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
+    /// Whether BOB's fill of the whole map was asked for.
+    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) -> bool {
         if !gui::collapsing_header("Cell layers", 0) {
-            return;
+            return false;
         }
 
-        let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
+        let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return false };
         let Some(m) = d.model() else {
             gui::text_disabled("Open a kit map (not one of the game's packs) to paint its cells.");
             self.on = false;
-            return;
+            return false;
         };
 
         if m.built {
@@ -114,13 +115,13 @@ impl CellPaint {
                 "A map of a game without kit maps (Rome 2) is edited in its built form: its tiles in the Placements section, its LF with the LF brush.",
             );
             self.on = false;
-            return;
+            return false;
         }
 
         let names: Vec<String> = m.layers.iter().map(|(r, item)| format!("{} - {}", role_name(r), item.path)).collect();
         if names.is_empty() {
             gui::text_disabled("This map has no cell layers.");
-            return;
+            return false;
         }
 
         self.layer = self.layer.min(names.len() - 1);
@@ -162,6 +163,17 @@ impl CellPaint {
         {
             self.colour = entries[i].1;
         }
+
+        let own = d.kit_fill.as_ref().is_some_and(|f| f.local);
+        gui::text_disabled(if own { "tiles: this map's own (edited a place at a time)" } else { "tiles: BOB's fill of the images" });
+        let asked = gui::button("Fill the whole map again");
+        if gui::is_item_hovered() {
+            gui::set_tooltip(
+                "An edit chooses again only the tiles at it. This chooses every tile of the map again, as the Assembly Kit's BOB would from the images: the whole map changes, the ones chosen here before are dropped",
+            );
+        }
+
+        asked
     }
 
     /// The left button pressed on cell `at` of the shown map. Whether a gesture started (the tool owns it until release).

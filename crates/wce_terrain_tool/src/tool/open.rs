@@ -13,6 +13,7 @@ pub(super) struct Loaded {
 
     /// BOB's messages of the fill (a kit map).
     pub(super) messages: Vec<String>,
+    pub(super) fill: Option<wce_terrain_editor::document::KitFill>,
 
     /// A campaign's roads at its start (none for a battle map, or when its files can't be read).
     pub(super) roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
@@ -28,6 +29,7 @@ impl Loaded {
     pub(super) fn document(self) -> Box<MapDocument> {
         let mut d = MapDocument::new(self.name, self.source, self.model, self.placed, self.locations, self.db);
         d.fill_messages = self.messages;
+        d.kit_fill = self.fill;
         d.view_roads = self.roads;
         d.restored_from = self.restored_from;
         d.terry_frame = if map_kind(&d.name).0 == MapKind::Campaign {
@@ -281,6 +283,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
         _ => i.db.clone(),
     };
 
+    let mut fill = None;
     let (mut placed, locations, source, model, sea, messages) = match packs_folder {
         Some(folder) => {
             let (mut placed, locations) = load_map(&i.name, i.game_dir, &i.raw, &db, i.files.as_deref())?;
@@ -315,7 +318,8 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
             let model = wce_terrain_io::attila::read(map_kind(&i.name).1, map_kind(&i.name).0, &files).map_err(|e| e.to_string())?;
             log::info(format!("terrain open {}: model read, {}", i.name, wce_foundation::heap::note()));
             let inputs = crate::refill::FillInputs::of(&model).ok_or_else(|| format!("{}: no tile_map.png", dir.display()))?;
-            let (placed, messages, cached) = inputs.fill_cached(&db, &i.name);
+            let (placed, messages, cached, shown) = inputs.fill_cached(&db, &i.name);
+            fill = shown;
             log::info(format!(
                 "terrain open {}: filled{}, {}",
                 i.name,
@@ -361,7 +365,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     }
 
     let restored_from = i.restored_from.clone();
-    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, roads, restored_from, world })
+    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, fill, roads, restored_from, world })
 }
 
 impl TerrainTool {
