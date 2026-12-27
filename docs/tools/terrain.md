@@ -14,7 +14,7 @@ kit layout (`assembly_kit/raw_data/terrain/battles`, `.../campaigns`), a built m
 The page is also what the left button does over the map (`tool/pages.rs`): there is no other switch. The mode strip has a chip for the
 two that paint. Esc stops what is being placed, then goes back to the first page.
 
-- **Campaign** (campaign maps, their first page): the start's armies, navies, agents and settlements, below.
+- **Campaign** (campaign maps, their first page): the start's armies, navies, agents, settlements and factions, below.
 - **Heights:** the brush on the land's or the sea bed's LF, the tiles' height patches (`lf_mask.tif`), and a part of the land as a
   16-bit PNG.
 - **Tiles:** *Paint* the cell layers, *Place* explicit tiles, or a built map's *Placements*, as the map has them.
@@ -47,6 +47,11 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
   starts, the general's own unit, and the units: add, replace, copy, remove, the percentage of its men it starts with. Up to 20 units
   with the general's. Units the faction can't recruit are listed on request and allowed ("Check the map" tells of them). The game
   orders the units.
+- **Age, family and traits** (`kin.rs`), of agents too but for the family. A general's father, mother, wife or husband and children
+  are others of the faction, or new ones made there (son, daughter, spouse), who start off the map. One father, one mother and one
+  spouse, all of one faction. A child joins as the parents' own, adopted or a bastard. Nobody is a parent of someone older. A faction's
+  first ruler under 16 with an adopted child crashes the game: "Check the map" gives an error. A trait is given at one of its levels
+  and takes the place of its other levels and of those it excludes; only those the kind of character can have are listed.
 - **Disband** takes the force away and the general off the map; **Delete** the character with it. A faction's leader can't be deleted
   or given to another faction.
 - **Command:** `terrain_army` (its usage lists the forms), for scripts.
@@ -72,8 +77,8 @@ yet (`docs/plans/terrain_finish.md`, Phase 5).
 - **Religion:** shares in percent; the game scales them to 100.
 - **Names:** the settlement's, its region's and its province's; a region called as its settlement is renamed with it. Empty gives the
   game's own back. A name is one for every language. Only names change: the keys everything refers to stay.
-- **Province:** another one of the campaign's, or a new one (`+`), called as the settlement until it is renamed. A province takes 1 to 4
-  regions. A new one gets the mercenaries and seasons of the one the region was in, and goes when its last region leaves. Its main
+- **Province:** another one of the campaign's, or a new one (`+`), called as the settlement until it is renamed. A province takes 1 to
+  4 regions. A new one gets the mercenaries and seasons of the one the region was in, and goes when its last region leaves. Its main
   town is the settlement whose main building is a provincial capital's; "Check the map" tells of a changed province with none or
   several, and of one left empty that a victory condition asks for.
 - **Where names and provinces are kept:** beside the start's tables, only what differs from the game: `region_to_province_junctions`,
@@ -85,4 +90,20 @@ yet (`docs/plans/terrain_finish.md`, Phase 5).
 - **Check the map** tells of buildings an owner can't have or the map has no slot for, owned ruins, abandoned towns, regions without a
   religion, and factions left with no settlement and no army.
 - **Command:** `terrain_settlement` (its usage lists the forms), for scripts.
+
+## Factions
+
+The Campaign page's third list, over the same tables: those the campaign starts with. One picked shows in the Inspector.
+
+- **Treasury and religion** at the start.
+- **Relations:** with each other faction it has one with: at war, neutral, military or defensive allies, vassal or master, client or
+  protector; and trade, a non-aggression pact and military access. One relation a pair: it shows, and is edited, from both sides. A
+  pair without one is neutral, and strangers unless their lands touch. The game makes the rest when it is exported: a vassal joins its
+  master's wars and has no pacts or access of its own, and trade needs a route between the capitals ("Check the map" tells of the
+  former).
+- **Technologies** it starts with, of its own tree (`attila::lore`): adding one adds those it needs, and removing one removes those
+  that need it. The game leaves out those of other trees.
+- **Characters:** all of the faction's, the dead and those off the map too. A click opens one in the Inspector.
+- Starting prestige isn't offered: the generator doesn't write it.
+- **Commands:** `terrain_start_faction` and, for ages, families and traits, `terrain_kin` (their usage lists the forms), for scripts.
 

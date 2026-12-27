@@ -124,6 +124,7 @@ pub struct TerrainTool {
     figures: crate::start_figures::StartFigures,
     armies: crate::armies::Armies,
     settlements: crate::settlements::Settlements,
+    factions: crate::factions::Factions,
 
     /// The startpos being made again of tables whose settlements changed, and when they last did (`follow_settlements`).
     remake: Option<Worker<Result<campaign_start::Remade, String>>>,
@@ -215,6 +216,7 @@ impl Default for TerrainTool {
             figures: Default::default(),
             armies: Default::default(),
             settlements: Default::default(),
+            factions: Default::default(),
             remake: None,
             remake_seen: (0, 0),
             remake_from: None,
@@ -489,6 +491,7 @@ impl TerrainTool {
         let found = [
             self.armies.check(e, self.shown, places.as_deref()),
             self.settlements.check(e, self.shown, shown.as_deref(), places.as_deref()),
+            self.factions.check(e, self.shown, shown.as_deref(), &self.armies.lists.clone()),
         ];
         for (error, text, hex) in found.into_iter().flatten() {
             let cell = hex.zip(self.view.frame()).zip(places.as_ref()).map(|((hex, f), p)| {
@@ -915,13 +918,25 @@ impl Tool for TerrainTool {
         }
         let Some(shown) = self.armies.shown(e, self.shown).filter(|_| self.armies.on) else { return false };
         self.armies.poll_lists(e, false);
-        self.settlements.inspect(e, self.shown, &shown, &self.armies.lists.clone(), places.as_deref())
+        if self.settlements.inspect(e, self.shown, &shown, &self.armies.lists.clone(), places.as_deref()) {
+            return true;
+        }
+        // The religions are among the settlements' lists.
+        self.settlements.poll_estates(e, false);
+        let estates = self.settlements.estates.clone();
+        match self.factions.inspect(e, self.shown, &shown, &self.armies, &estates) {
+            Some(person) => {
+                self.armies.selected = person;
+                true
+            }
+            None => false,
+        }
     }
 
     fn inspector_subject(&mut self, _: &Editor) -> Option<u64> {
         use std::hash::{Hash, Hasher};
         // Whatever the page: going back to the figures' is no new selection, which would bring the Inspector over the page.
-        let id = self.armies.selected.as_ref().or(self.settlements.selected.as_ref())?;
+        let id = self.armies.selected.as_ref().or(self.settlements.selected.as_ref()).or(self.factions.selected.as_ref())?;
         let mut h = std::hash::DefaultHasher::new();
         id.hash(&mut h);
         Some(h.finish())

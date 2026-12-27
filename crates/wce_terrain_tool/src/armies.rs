@@ -13,8 +13,10 @@ use wce_foundation::worker::{Poll, Worker};
 use wce_game_lists::GameLists;
 use wce_scene::render_scene::{DocumentId, EntityId, LayerId, Overlay, OverlayVertex, Payload, SourceRef};
 use wce_terrain::campaign_characters::{ForceKind, GENERAL, MAX_UNITS, NewCharacter, Place, TableCharacter};
+use wce_terrain::campaign_families::Family;
 use wce_terrain::campaign_start::CampaignTables;
 use wce_terrain_editor::MapDocument;
+use wce_terrain_io::attila::lore::Lore;
 use wce_terrain_io::attila::places::{Places, Standing};
 use wce_terrain_io::attila::roster::Roster;
 use wce_terrain_io::attila::start::CampaignSource;
@@ -37,6 +39,7 @@ const DOES_NOT_FIT: u32 = 0xFF32_3CF0;
 pub struct Lists {
     pub roster: Roster,
     pub game: GameLists,
+    pub lore: Lore,
 }
 
 /// The characters of the tables, as the panels and the map ask for them.
@@ -165,8 +168,11 @@ pub struct Armies {
     pub filters: Filters,
     pub ui: crate::armies_ui::UiState,
 
+    /// A character's family and traits, of a state of the tables.
+    pub(crate) kin: Option<((DocumentId, u64, String), Arc<(Family, Vec<String>)>)>,
+
     /// Moves with every name drawn.
-    draws: u64,
+    pub(crate) draws: u64,
     marks: (LayerId, EntityId),
 }
 
@@ -193,7 +199,7 @@ impl Armies {
             self.reading = Some(Worker::spawn("campaign lists", move || {
                 let game_lists = GameLists::load(files.as_ref());
                 let source = CampaignSource::open(files, game, dir).ok()?;
-                Some(Lists { roster: Roster::read(&source), game: game_lists })
+                Some(Lists { roster: Roster::read(&source), lore: Lore::read(&source), game: game_lists })
             }));
         }
 
@@ -280,7 +286,7 @@ impl Armies {
         e.docs.find_as_mut::<MapDocument>(doc).ok_or("no map shown")?.edit_start(name, f)
     }
 
-    fn known(&mut self, e: &Editor, doc: DocumentId, id: &str) -> Result<(Arc<Shown>, TableCharacter), String> {
+    pub(crate) fn known(&mut self, e: &Editor, doc: DocumentId, id: &str) -> Result<(Arc<Shown>, TableCharacter), String> {
         let shown = self.shown(e, doc).ok_or("the campaign's start is not edited as tables")?;
         let c = shown.character(id).cloned().ok_or_else(|| format!("no character {id} in the start"))?;
         Ok((shown, c))
@@ -339,7 +345,7 @@ impl Armies {
         let character = NewCharacter {
             faction: new.faction.clone(),
             kind: if let What::Agent(k) = &new.what { k.clone() } else { GENERAL.to_owned() },
-            names: [lists.roster.draw_forename(faction, seed), String::new(), String::new(), String::new()],
+            names: [lists.roster.draw_forename(faction, true, seed), String::new(), String::new(), String::new()],
             age: 25 + (seed % 20) as u32,
             party: if force.is_some() { facts.party.clone() } else { String::new() },
             ..Default::default()
@@ -422,7 +428,7 @@ impl Armies {
         let mut names = c.names.clone();
         names[which] = match name {
             Some(n) => n.to_owned(),
-            None => self.lists.roster.draw_forename(shown.faction(&c), self.draws.wrapping_add(id.parse().unwrap_or(0))),
+            None => self.lists.roster.draw_forename(shown.faction(&c), c.male, self.draws.wrapping_add(id.parse().unwrap_or(0))),
         };
         Self::edit(e, doc, "a character's name", |t| t.rename_character(id, &names))?;
         Ok(format!("renamed {}", self.lists.roster.full_name(&names)))
@@ -472,7 +478,7 @@ impl Armies {
         let new = NewCharacter {
             faction: c.faction.clone(),
             kind: c.kind.clone(),
-            names: [self.lists.roster.draw_forename(&faction, self.draws), String::new(), String::new(), String::new()],
+            names: [self.lists.roster.draw_forename(&faction, true, self.draws), String::new(), String::new(), String::new()],
             age: c.age.max(16),
             party: if c.force.is_some() { facts.party.clone() } else { String::new() },
             ..Default::default()
@@ -666,6 +672,7 @@ impl Armies {
                 }
             }
         }
+        out.extend(self.check_kin(e, doc, &shown));
         out
     }
 }

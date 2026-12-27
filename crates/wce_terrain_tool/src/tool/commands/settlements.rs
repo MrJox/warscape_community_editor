@@ -88,7 +88,7 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             known(region)?;
             t.set_page(Page::Campaign);
             (t.settlements.selected, t.armies.selected) = (Some(region.to_owned()), None);
-            t.armies.ui.settlements = true;
+            t.armies.ui.list = crate::armies_ui::Listed::Settlements;
             Ok(format!("{region} selected"))
         }
         ["look", region] => {

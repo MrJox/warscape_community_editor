@@ -5,6 +5,7 @@ use super::*;
 mod armies;
 mod campaign;
 mod edit;
+mod factions;
 mod probe;
 mod settlements;
 mod show;
@@ -21,4 +22,5 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     campaign::register(c);
     armies::register(c);
     settlements::register(c);
+    factions::register(c);
 }
