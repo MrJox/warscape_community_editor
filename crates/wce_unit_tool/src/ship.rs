@@ -19,7 +19,7 @@ use wce_render::ship_flags::FlagCloth;
 use wce_render::ship_model::{ShipModel, ShipPart, part_meshes};
 use wce_render::skinned_geometry::{PartGeometry, ray_triangle};
 use wce_render::unit_assembly::{AssembledPart, Pins, Reader, assemble_ship_with};
-use wce_render::unit_catalog::variant_path;
+use wce_render::unit_catalog::{UnitCatalog, variant_path};
 use wce_scene::render_scene::{
     DocumentId, EntityId, FactionColours, LayerId, MODEL_ROPES_SUFFIX, MODEL_SKINNED_SUFFIX, MeshInstance, Overlay, Payload,
     SKINNED_NO_OFFSET, SkinnedInstance, SkinnedPart, SourceRef,
@@ -46,6 +46,9 @@ const SAIL_BONES: usize = 4096;
 pub(super) struct ShipState {
     /// The open definition is a ship's.
     pub on: bool,
+
+    /// A whole ship is shown, on the sea: not a part of one that no ship references.
+    pub afloat: bool,
 
     /// Its naval unit (a `main_units` key), for its logic: oars, weapons. None: the pieces alone.
     pub unit: Option<String>,
@@ -81,8 +84,8 @@ pub(super) struct ShipState {
 }
 
 /// Whether a definition is a ship's: a `unit_variants_ships` row names it, or its slots are pieces with damage states (`_dm1`).
-pub(super) fn is_ship(tool: &UnitTool, path: &str, tree: &VariantMeshFile) -> bool {
-    tool.catalog.as_ref().is_some_and(|c| c.ships.iter().any(|s| variant_path(&s.variant) == path))
+pub(super) fn is_ship(catalog: Option<&UnitCatalog>, path: &str, tree: &VariantMeshFile) -> bool {
+    catalog.is_some_and(|c| c.ships.iter().any(|s| variant_path(&s.variant) == path))
         || tree.root.slots.iter().any(|s| s.name.to_lowercase().ends_with("_dm1"))
 }
 
@@ -142,7 +145,8 @@ impl UnitTool {
         self.clear_ship(e);
         let Some(tree) = document(e).map(|d| d.tree()) else { return };
         // A part of a ship (its sails): shown on a ship whose definition references it.
-        let host = (!is_ship(self, path, &tree))
+        let whole = is_ship(self.catalog.as_deref(), path, &tree);
+        let host = (!whole)
             .then(|| {
                 let (vfs, c) = (e.vfs()?, self.catalog.as_ref()?);
                 let read = |p: &str| vfs.read(p).ok();
@@ -154,7 +158,8 @@ impl UnitTool {
                 from.or_else(|| found.into_iter().next())
             })
             .flatten();
-        let on = is_ship(self, path, &tree) || host.is_some() || in_ships_folder(path);
+        let afloat = whole || host.is_some();
+        let on = afloat || in_ships_folder(path);
         // The naval unit whose ship it is; else the one whose ship's definition is named most like it (a culture's copy of a base file:
         // `att_shp_dromon_melee_heavy_er` for `att_shp_dromon_melee_heavy`).
         let name = path.rsplit('/').next().unwrap_or_default().trim_end_matches(".variantmeshdefinition").to_lowercase();
@@ -186,7 +191,7 @@ impl UnitTool {
             }
             None => (None, false),
         };
-        self.ship = ShipState { on, unit, guessed, host, checked, ..ShipState::default() };
+        self.ship = ShipState { on, afloat, unit, guessed, host, checked, ..ShipState::default() };
     }
 
     pub(super) fn clear_ship(&mut self, e: &mut Editor) {

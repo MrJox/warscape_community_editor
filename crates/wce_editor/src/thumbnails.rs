@@ -42,9 +42,16 @@ const VIEW_FROM: [f32; 3] = [0.75, 1.05, -1.0];
 /// A unit's parts (skinned) are seen from in front of the figure (it faces +z), a little to its side and above.
 const UNIT_VIEW_FROM: [f32; 3] = [0.55, 0.45, 1.0];
 
-/// Where the camera looks from for a job: skinned parts or the rest.
-fn view_from(skinned: bool) -> [f32; 3] {
-    if skinned { UNIT_VIEW_FROM } else { VIEW_FROM }
+/// A ship on its sea is seen from its side, before it and low: from its bow the sails hide the hull.
+const SHIP_VIEW_FROM: [f32; 3] = [1.0, 0.35, 0.6];
+
+/// Where the camera looks from for a job: a ship, skinned parts or the rest.
+fn view_from<'a>(shown: impl Iterator<Item = &'a Payload>) -> [f32; 3] {
+    shown.fold(VIEW_FROM, |view, p| match p {
+        Payload::Water(_) => SHIP_VIEW_FROM,
+        Payload::SkinnedInstance(_) if view != SHIP_VIEW_FROM => UNIT_VIEW_FROM,
+        _ => view,
+    })
 }
 
 /// The sun is put behind the camera, this far round to its side (degrees), and at least this high: under the weather's own sun a model
@@ -119,15 +126,19 @@ pub struct Thumbnails {
     /// The cache folder for the game the parts came from.
     pub dir: PathBuf,
 
+    /// Drawn without the sun's shadows, on the ground and on what is shown. Set before anything is asked for: such a thumbnail has a file
+    /// of its own.
+    pub no_shadows: bool,
+
     /// Made, and asked for, since the queue was last empty (the panel's progress).
     pub made: usize,
     pub asked: usize,
 }
 
 /// A file name for an entry id: its letters, with a hash so that ids that differ only in other characters stay apart.
-fn file_name(id: &str) -> String {
+fn file_name(id: &str, no_shadows: bool) -> String {
     let clean: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '.' { c } else { '_' }).take(80).collect();
-    format!("{clean}_{:016x}.png", fnv(format!("{LOOK}|{id}").as_bytes()))
+    format!("{clean}_{:016x}.png", fnv(format!("{LOOK}{}|{id}", if no_shadows { "_no_shadows" } else { "" }).as_bytes()))
 }
 
 fn fnv(bytes: &[u8]) -> u64 {
@@ -147,6 +158,10 @@ fn image_key(id: &str) -> String {
 }
 
 impl Thumbnails {
+    fn path_of(&self, id: &str) -> PathBuf {
+        self.dir.join(file_name(id, self.no_shadows))
+    }
+
     /// The thumbnail of an entry when it is on the GPU; reads its file the first time (shown from the next frame).
     pub fn get(&mut self, e: &mut Editor, id: &str) -> Option<ImageRef> {
         let key = image_key(id);
@@ -155,7 +170,7 @@ impl Thumbnails {
         }
 
         if self.looked.insert(id.to_owned())
-            && let Ok(bytes) = std::fs::read(self.dir.join(file_name(id)))
+            && let Ok(bytes) = std::fs::read(self.path_of(id))
             && let Ok(png) = PngFile::parse(&bytes)
             && png.bit_depth == 8
             && png.color_type == 6
@@ -171,17 +186,17 @@ impl Thumbnails {
         self.failed.contains(id)
             || self.job.as_ref().is_some_and(|j| j.id == id)
             || self.queue.iter().any(|(q, ..)| q == id)
-            || self.dir.join(file_name(id)).exists()
+            || self.path_of(id).exists()
     }
 
     /// The entry's file, when it was made.
     pub fn file(&self, id: &str) -> Option<PathBuf> {
-        Some(self.dir.join(file_name(id))).filter(|p| p.exists())
+        Some(self.path_of(id)).filter(|p| p.exists())
     }
 
     /// What it shows changed: its picture is made again when it is asked for.
     pub fn forget(&mut self, e: &mut Editor, id: &str) {
-        let _ = std::fs::remove_file(self.dir.join(file_name(id)));
+        let _ = std::fs::remove_file(self.path_of(id));
         e.images.forget(&image_key(id));
         self.failed.remove(id);
         self.looked.remove(id);
@@ -262,6 +277,7 @@ impl Thumbnails {
                 Ok(mut r) => {
                     r.settings.apply_graphics_options(&e.graphics_options());
                     r.settings.deterministic = true;
+                    r.settings.shadows &= !self.no_shadows;
                     self.renderer = Some(r);
                 }
 
@@ -279,7 +295,7 @@ impl Thumbnails {
         if self.job.is_none() {
             let Some((id, parts, bounds)) = self.queue.pop_front() else { return };
             let mut scene = RenderScene::default();
-            let view = view_from(parts.iter().any(|(_, p)| matches!(p, Payload::SkinnedInstance(_))));
+            let view = view_from(parts.iter().map(|(_, p)| p));
             let mut env = e.scene.environment.active.clone().unwrap_or_default();
             env.sun_azimuth = view[0].atan2(view[2]).to_degrees() + SUN_TURN;
             env.sun_elevation = env.sun_elevation.max(SUN_LEAST_ELEVATION);
@@ -404,7 +420,7 @@ impl Thumbnails {
         };
         match png.write() {
             Ok(bytes) => {
-                let path = self.dir.join(file_name(&job.id));
+                let path = self.dir.join(file_name(&job.id, self.no_shadows));
                 if let Err(err) = std::fs::create_dir_all(&self.dir).and_then(|()| std::fs::write(&path, bytes)) {
                     log::warn(format!("thumbnails: {}: {err}", path.display()));
                 }
@@ -564,7 +580,7 @@ fn frame(r: &mut Renderer, job: &Job) -> Option<(Camera, Float3, f32)> {
     let centre = (lo + hi) * 0.5;
     let radius = length((hi - lo) * 0.5).max(0.25);
     let cam = Camera::default();
-    let view = view_from(!job.skinned.is_empty());
+    let view = view_from(job.scene.entities().iter().map(|en| &en.payload));
     // Decals alone (flat on the ground): seen from higher, nearly from above.
     let flat = job.scene.entities().iter().all(|en| matches!(en.payload, Payload::Decal(_) | Payload::Terrain(_)));
     let view = if flat { [view[0] * 0.35, view[1].abs().max(0.5), view[2] * 0.35] } else { view };

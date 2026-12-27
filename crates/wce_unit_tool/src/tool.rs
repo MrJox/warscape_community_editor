@@ -233,6 +233,9 @@ enum Action {
     /// Back to the definition of this place in the path the open one was reached by.
     Back(usize),
 
+    /// Into the one last gone back from.
+    Forward,
+
     /// The LODs window on a node's models, or on these.
     LodsOf(NodePath),
     Lods(Vec<String>),
@@ -245,10 +248,23 @@ struct Crumb {
     selected: Option<NodePath>,
 }
 
+/// Where to from the open definition.
+enum Way<'a> {
+    /// Into one it references.
+    In(&'a str),
+
+    /// Back to one it was reached through: its place in the trail.
+    Back(usize),
+
+    /// Into the one last gone back from, again.
+    Forward,
+}
+
 /// A definition being opened from within another, or gone back to: worn by the unit that stands there.
 struct Entering {
     path: String,
     trail: Vec<Crumb>,
+    ahead: Vec<Crumb>,
     select: Option<NodePath>,
 }
 
@@ -373,6 +389,9 @@ pub struct UnitTool {
     /// The definitions the open one was reached through, the unit's own first; and the one being opened from there.
     trail: Vec<Crumb>,
     entering: Option<Entering>,
+
+    /// Those gone back from, the next one to go forward to first.
+    ahead: Vec<Crumb>,
 
     /// The Colours chip's.
     colours: colours::Colours,
@@ -505,6 +524,7 @@ impl Default for UnitTool {
             pending_preview: None,
             trail: vec![],
             entering: None,
+            ahead: vec![],
             colours: colours::Colours::default(),
             lens_from: None,
             view_name: String::new(),
@@ -862,7 +882,14 @@ impl UnitTool {
     fn update_stage(&mut self, e: &mut Editor, id: DocumentId) {
         let stage = match (self.settings.no_ground, self.ship.on) {
             (true, _) => Stage::Nothing,
-            (false, true) => Stage::Sea,
+            // A ship's part alone has no waterline, nor stands on anything.
+            (false, true) => {
+                if self.ship.afloat {
+                    Stage::Sea
+                } else {
+                    Stage::Nothing
+                }
+            }
             (false, false) => Stage::Ground(self.ground_texture(e)),
         };
         if self.stage.as_ref().is_some_and(|(d, s)| *d == id && *s == stage) {
@@ -890,27 +917,16 @@ impl UnitTool {
         e.update_tool_settings::<UnitSettings>(UNIT_TOOL_ID, |s| s.no_ground = !on);
     }
 
-    /// Opens a definition the open one references (or goes back to one, `back`: its place in the trail), worn by the same unit.
-    fn enter(&mut self, e: &mut Editor, path: &str, back: Option<usize>) {
-        let here = document(e).map(|d| d.source().vfs_path.clone()).unwrap_or_default();
-        if here == path {
-            return;
-        }
-
-        let mut trail = self.trail.clone();
-        let mut select = None;
-        match back {
-            Some(k) => {
-                select = trail.get(k).and_then(|c| c.selected.clone());
-                trail.truncate(k);
-            }
-            None if here.is_empty() => trail.clear(),
-            None => trail.push(Crumb { path: here, selected: self.selected.clone() }),
-        }
+    /// Opens a definition the open one references, or goes back to one it was reached through or forward again, worn by the same unit.
+    fn enter(&mut self, e: &mut Editor, way: &Way) {
+        let here = document(e).map(|d| d.source().vfs_path.clone()).filter(|p| !p.is_empty());
+        let here = here.map(|path| Crumb { path, selected: self.selected.clone() });
+        let (mut trail, mut ahead) = (self.trail.clone(), self.ahead.clone());
+        let Some(Crumb { path, selected: select }) = step(&mut trail, &mut ahead, here, way) else { return };
 
         // It may open later, once the unsaved changes are asked about.
-        self.entering = Some(Entering { path: path.to_owned(), trail, select });
-        if let Err(error) = e.open_path_from(self, path, true, true) {
+        self.entering = Some(Entering { path: path.clone(), trail, ahead, select });
+        if let Err(error) = e.open_path_from(self, &path, true, true) {
             e.status(&error, true);
             self.entering = None;
         }
@@ -1036,11 +1052,13 @@ impl UnitTool {
         self.preview_path.clone_from(&path);
         self.wearer_rx = None;
         self.trail.clear();
+        self.ahead.clear();
         if let Some(entering) = self.entering.take()
             && entering.path == path
             && !self.unit.is_empty()
         {
             self.trail = entering.trail;
+            self.ahead = entering.ahead;
             self.selected = entering.select;
             self.pending_preview = None;
             self.default_pending = false;
@@ -1514,12 +1532,9 @@ impl UnitTool {
                 }
 
                 Action::Lods(models) => e.open_lods(&models),
-                Action::Open(path) => self.enter(e, &path, None),
-                Action::Back(k) => {
-                    if let Some(path) = self.trail.get(k).map(|c| c.path.clone()) {
-                        self.enter(e, &path, Some(k));
-                    }
-                }
+                Action::Open(path) => self.enter(e, &Way::In(&path)),
+                Action::Back(k) => self.enter(e, &Way::Back(k)),
+                Action::Forward => self.enter(e, &Way::Forward),
 
                 Action::OpenUnit(unit, faction) => {
                     let Some(c) = self.catalog.clone() else { continue };
@@ -1987,6 +2002,39 @@ impl UnitTool {
     }
 }
 
+/// A step from the definition `here`: the trail and those ahead as they are after it, and what to open with what was selected in it.
+/// `None`: there is nothing that way.
+fn step(trail: &mut Vec<Crumb>, ahead: &mut Vec<Crumb>, here: Option<Crumb>, way: &Way) -> Option<Crumb> {
+    match way {
+        Way::In(path) if here.as_ref().is_some_and(|h| h.path == *path) => None,
+        Way::In(path) => {
+            ahead.clear();
+            match here {
+                Some(here) => trail.push(here),
+                None => trail.clear(),
+            }
+
+            Some(Crumb { path: (*path).to_owned(), selected: None })
+        }
+
+        Way::Back(k) => {
+            let to = trail.get(*k)?.clone();
+            let mut left = trail.split_off(*k);
+            left.remove(0);
+            left.extend(here);
+            left.append(ahead);
+            *ahead = left;
+            Some(to)
+        }
+
+        Way::Forward => {
+            let to = (!ahead.is_empty()).then(|| ahead.remove(0))?;
+            trail.extend(here);
+            Some(to)
+        }
+    }
+}
+
 /// The file a tried part is: its model, or the definition it references.
 fn tried_file(a: &Alternative) -> &str {
     match a {
@@ -2270,6 +2318,7 @@ impl Tool for UnitTool {
     fn draw_panels(&mut self, e: &mut Editor) {
         let mut actions = self.draw_structure(e);
         actions.extend(self.draw_units(e));
+        actions.extend(self.way_keys());
         self.draw_wardrobe_panel(e);
         self.draw_new_definition(e);
         self.draw_card_maker(e);
@@ -2306,7 +2355,7 @@ impl Tool for UnitTool {
             Some(1) => Self::inspect_slot(e, &path),
             Some(2) => {
                 if let Some(file) = self.inspect_reference(e, &path) {
-                    self.enter(e, &file, None);
+                    self.enter(e, &Way::In(&file));
                 }
             }
 
@@ -2566,8 +2615,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
     });
     c.add(
         "unit_open",
-        "unit_open <path of a reference | back [place]>",
-        "a reference opened on the same unit, or back; prints the way",
+        "unit_open <path of a reference | back [place] | forward>",
+        "a reference opened on the same unit, back from one, or into it again",
         |e, a| {
             let what = a.first().cloned().unwrap_or_default();
             let place = a.get(1).and_then(|p| p.parse().ok());
@@ -2575,6 +2624,8 @@ fn register(c: &mut CommandRegistry<Editor>) {
                 if what == "back" {
                     let k = place.unwrap_or(t.trail.len().saturating_sub(1));
                     t.apply(e, vec![Action::Back(k)]);
+                } else if what == "forward" {
+                    t.apply(e, vec![Action::Forward]);
                 } else {
                     let tree = document(e).map(VmdDocument::tree);
                     let file = match tree.as_ref().zip(parse_path(&what)).and_then(|(tree, p)| tree.node(&p)) {
@@ -3007,4 +3058,31 @@ fn register(c: &mut CommandRegistry<Editor>) {
             ))
         })
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn back_and_forward_lead_through_the_definitions_as_a_browsers() {
+        let at = |p: &str| Crumb { path: p.to_owned(), selected: Some(vec![p.len()]) };
+        let paths = |c: &[Crumb]| c.iter().map(|c| c.path.clone()).collect::<Vec<_>>().join(" ");
+        let (mut trail, mut ahead) = (vec![], vec![]);
+        let mut go = |here: &str, way: Way| {
+            let to = step(&mut trail, &mut ahead, Some(at(here)), &way).map(|c| (c.path, c.selected.is_some()));
+            (to, paths(&trail), paths(&ahead))
+        };
+        let of =
+            |to: Option<(&str, bool)>, trail: &str, ahead: &str| (to.map(|(p, s)| (p.to_owned(), s)), trail.to_owned(), ahead.to_owned());
+        assert_eq!(go("a", Way::In("a")), of(None, "", ""));
+        assert_eq!(go("a", Way::In("bb")), of(Some(("bb", false)), "a", ""));
+        assert_eq!(go("bb", Way::In("ccc")), of(Some(("ccc", false)), "a bb", ""));
+        assert_eq!(go("ccc", Way::Back(0)), of(Some(("a", true)), "", "bb ccc"));
+        assert_eq!(go("a", Way::Forward), of(Some(("bb", true)), "a", "ccc"));
+        assert_eq!(go("bb", Way::Back(0)), of(Some(("a", true)), "", "bb ccc"));
+        assert_eq!(go("a", Way::Back(0)), of(None, "", "bb ccc"));
+        assert_eq!(go("a", Way::In("d")), of(Some(("d", false)), "a", ""));
+        assert_eq!(go("d", Way::Forward), of(None, "a", ""));
+    }
 }

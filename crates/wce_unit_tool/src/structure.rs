@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use wce_editor::editor::Editor;
 use wce_editor::gui::{self, DrawList, Vec2, v2};
-use wce_editor::{icons, theme};
+use wce_editor::{icons, shortcuts, theme};
 use wce_editor_core::document::Document as _;
 use wce_formats::variant_mesh::{Alternative, NodePath, VariantMesh, VariantMeshFile};
 use wce_render::unit_assembly::SlotPin;
@@ -462,7 +462,8 @@ impl UnitTool {
             }
 
             if gui::is_item_hovered() {
-                gui::set_tooltip(&format!("Back to {}", crumb.path));
+                let key = shortcuts::label(super::view::BACK).filter(|_| k + 1 == self.trail.len());
+                gui::set_tooltip(&format!("Back to {}{}", crumb.path, key.map_or(String::new(), |k| format!("  ({k})"))));
             }
         }
     }
@@ -882,7 +883,7 @@ impl UnitTool {
         }
 
         let at = self.selected.as_ref().and_then(|s| rows.iter().position(|r| r.path == *s));
-        let pressed = |k| gui::is_key_pressed(k, true);
+        let pressed = |k| !gui::io().KeyAlt && gui::is_key_pressed(k, true);
         if pressed(gui::KEY_DOWN_ARROW) {
             let next = at.map_or(0, |i| (i + 1).min(rows.len().saturating_sub(1)));
             if let Some(r) = rows.get(next) {

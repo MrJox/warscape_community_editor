@@ -32,7 +32,8 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   (the game's default at first) unless the file has its own: most `unit_variants` rows are any faction's and have no colours to show.
 - **A definition in another** (`UnitTool::enter`): the folder at the right of a reference's row, a double-click on it, or *Open it* in the
   Inspector opens the file on the same soldiers, seen as they were. The way to it stands above the tree; a click on a part of it goes
-  back there, with what was selected.
+  back there, with what was selected. The mouse's side buttons go back and forward as a browser's do (Alt+Left and Alt+Right too; Settings
+  > Shortcuts), wherever the mouse is.
 - **Men** (the *Preview* chip): 1 to 16, in one rank up to five and in ranks behind it from six on; the camera moves so that all are seen and
   keeps its direction. The button beside it puts other men there (the next seeds, of the editor's generator, not the game's).
 - **Close up** (`come_close`; `Viewport::set_close_up`): the game's battle camera cuts what is nearer than 1 m. In this tool the near
@@ -75,8 +76,9 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   file field shows a picture of what it names and a browse button (a grid of pictures or a list, filtered). Parts are
   rendered alone in the previewed unit's standing pose and colours, from the front; textures are a small mip decoded on the CPU. Those
   of the Units panel (`figures.rs`, put together on a thread) do not depend on what is previewed: a unit stands as in the game, mounted
-  and in its own colours, any other definition is on a unit that wears it (else the game's default), a ship is at rest. Kept in the
-  cache folder, named by what they show, the project's own files among all that a definition is put together from included, so an edit
+  and in its own colours, any other definition is on a unit that wears it (else the game's default), a ship is at rest, seen from its side. Kept in the
+  cache folder, without the sun's shadows, named by what they show, the project's own files among all that a definition is put together
+  from included, so an edit
   of a part makes the pictures of all that wear it again. A field's browser lists only what its node's
   slot takes (`slot_kinds.rs`: per slot name, the folders that hold at least 3 % of what the game's definitions put in slots of that
   name, and the slot's own alternatives' folders; models and definitions apart from decals): a `helmets` slot's model lists helmets.
@@ -91,7 +93,8 @@ file that isn't XML (TDD has 11) opens as the game most likely reads it, with a 
   worn by a soldier: assembled as the game assembles a ship (its pieces intact, a part on every point of a list), with the oars and
   weapons of its naval unit's logic (the row's; with none naming the file, the unit whose ship's definition is named most like it;
   chosen in the *Preview* chip), as rigid meshes, its decal and weighted parts (the shields along the sides) and sails at rest by the
-  skinned path, its ropes as the file has them, and framed. Its origin is its waterline: it floats on the game's sea, in the pictures too. A click picks the nearest part from the parts'
+  skinned path, its ropes as the file has them, and framed. Its origin is its waterline: it floats on the game's sea, in the pictures too
+  (a part that no ship references has no sea). A click picks the nearest part from the parts'
   triangles at rest (the renderer picks only rigid meshes); the selection outlines the rigid parts by their entities and the sails and
   skinned parts by a mask of their triangles. In ship mode the pictures show parts at rest, as the ship draws them (a sail on a
   soldier's palette came out empty). A ship's part file (`variantmeshes/_variantmodels/ships/<ship>/att_sas_01.variantmeshdefinition`:

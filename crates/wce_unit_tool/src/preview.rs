@@ -211,6 +211,10 @@ impl UnitTool {
     }
 
     fn preview_ground(&mut self, e: &mut Editor) {
+        if self.ship.on && !self.ship.afloat {
+            return;
+        }
+
         let mut shown = !self.settings.no_ground;
         if gui::checkbox(if self.ship.on { "Sea" } else { "Ground" }, &mut shown) {
             self.show_ground(e, shown);

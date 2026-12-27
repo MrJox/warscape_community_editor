@@ -192,6 +192,7 @@ impl UnitTool {
         if self.pics.thumbs.dir != dir {
             self.pics.thumbs = Thumbnails::default();
             self.pics.thumbs.dir = dir;
+            self.pics.thumbs.no_shadows = true;
             self.pics.images.clear();
         }
 
@@ -427,7 +428,7 @@ impl UnitTool {
                 let stamp = path_stamp(path);
                 let on = self.wearer_of(e, library.definition(path));
                 let colours = catalog.entry(&on.unit, &on.faction).and_then(|u| catalog.colours_of(u, &on.faction));
-                let look = if library.definition(path).is_some_and(|d| d.scope == Scope::Ships) { "afloat" } else { "shown" };
+                let look = if library.definition(path).is_some_and(|d| d.scope == Scope::Ships) { "abeam" } else { "shown" };
                 Some(format!("unit|{look}|{path}|{:016x}", hash_of(&format!("{on:?}|{colours:?}|{stamp}"))))
             }
 

@@ -19,16 +19,36 @@ use wce_vfs::Vfs;
 use super::{UNIT_TOOL_ID, UnitSettings, UnitTool, clips, file_name};
 
 const SUN_DRAG: &str = "unit.sun_drag";
+pub(super) const BACK: &str = "unit.back";
+const FORWARD: &str = "unit.forward";
 
 /// The Unit tool's keys (Settings > Shortcuts).
-pub(super) const SHORTCUTS: &[Action] = &[Action {
-    id: SUN_DRAG,
-    scope: Scope::Tool(UNIT_TOOL_ID),
-    group: "Units",
-    label: "Move the preview's sun (hold and move the mouse over the viewport)",
-    defaults: &["Ctrl+L"],
-    held: true,
-}];
+pub(super) const SHORTCUTS: &[Action] = &[
+    Action {
+        id: SUN_DRAG,
+        scope: Scope::Tool(UNIT_TOOL_ID),
+        group: "Units",
+        label: "Move the preview's sun (hold and move the mouse over the viewport)",
+        defaults: &["Ctrl+L"],
+        held: true,
+    },
+    Action {
+        id: BACK,
+        scope: Scope::Tool(UNIT_TOOL_ID),
+        group: "Units",
+        label: "Back to the definition this one was opened from",
+        defaults: &["MouseX1", "Alt+LeftArrow"],
+        held: false,
+    },
+    Action {
+        id: FORWARD,
+        scope: Scope::Tool(UNIT_TOOL_ID),
+        group: "Units",
+        label: "Into the definition last gone back from",
+        defaults: &["MouseX2", "Alt+RightArrow"],
+        held: false,
+    },
+];
 
 /// Degrees the sun turns per point of mouse motion while its key is held: the Weather tool's.
 const SUN_DEG_PER_POINT: f32 = 0.25;
@@ -546,6 +566,19 @@ impl UnitTool {
         let delta = gui::io().MouseDelta;
         if delta.x != 0.0 || delta.y != 0.0 {
             self.view.sun = Some(turned_sun(self.sun(), delta.x, delta.y));
+        }
+    }
+
+    /// Back and forward between definitions, wherever the mouse is; not while something is typed, dragged or picked from a list.
+    pub(super) fn way_keys(&self) -> Option<super::Action> {
+        if gui::is_any_item_active() || gui::is_any_popup_open() {
+            None
+        } else if shortcuts::pressed(BACK, false) {
+            self.trail.len().checked_sub(1).map(super::Action::Back)
+        } else if shortcuts::pressed(FORWARD, false) && !self.ahead.is_empty() {
+            Some(super::Action::Forward)
+        } else {
+            None
         }
     }
 

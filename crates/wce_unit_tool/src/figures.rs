@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 
+use wce_formats::variant_mesh::VariantMeshFile;
 use wce_foundation::math::{Float3, Float4x4, scaling};
 use wce_render::skinned_geometry::PartGeometry;
 use wce_render::unit_animation::{UnitInstance, UnitModel};
@@ -137,8 +138,11 @@ impl Maker {
                 let (mut shown, bounds) =
                     ship::picture(&read, &mut |m| self.geometry_of(m), units, &parts.parts, &ship::at_rest(), colours);
 
-                // Afloat: its origin is its waterline.
-                if let Some((lo, hi)) = bounds {
+                // Afloat: its origin is its waterline. Not a part of a ship alone, a sail or a shield.
+                let tree = read(path).and_then(|b| VariantMeshFile::parse(b).ok());
+                if let Some((lo, hi)) = bounds
+                    && tree.is_some_and(|t| ship::is_ship(Some(&self.catalog), path, &t))
+                {
                     let d = hi - lo;
                     let half = d.x.hypot(d.y).hypot(d.z) * units * SEA_REACH;
                     shown.push((Float4x4::IDENTITY, Payload::Water(stage_sea(units, half))));
