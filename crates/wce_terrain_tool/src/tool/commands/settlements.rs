@@ -3,8 +3,9 @@
 use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
 
 use super::*;
+use crate::provinces::Named;
 
-const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | click <pixel x> <y> | wait]";
+const USAGE: &str = "usage: terrain_settlement [refused] [list [words] | show <region> | choices <region> <main|port|slot n> | select <region> | look <region> | owner <region> <faction|nobody> | capital <region> | building <region> <main|port|slot n> [building] | convert <region> | number <region> <order|growth|fertility|wealth|slaves> <value> | religion <region> <religion> <percent> | template <region> <secondary|port> <template> | rename <region> <settlement|region|province> [name] | province <region> <province> | new_province <region> [name] | provinces [words] | click <pixel x> <y> | wait]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
@@ -43,17 +44,18 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
     let table = t.settlements.table(e, doc).ok_or("the campaign's start is not read")?;
     let args: Vec<&str> = a.iter().map(String::as_str).collect();
     let known = |region: &str| table.of(region).ok_or_else(|| format!("no settlement of {region}"));
-    let line = |t: &TerrainTool, s: &TableSettlement| {
+    let lands = t.settlements.lands(e, doc);
+    let line = |s: &TableSettlement| {
         let owner = shown.factions.get(&s.owner).map_or("nobody", String::as_str);
-        let province = t.settlements.estates.province(&s.region).map_or("no province", |(_, n)| n);
+        let province = lands.province_of(&s.region).map_or("no province".to_owned(), |p| lands.province(p));
         let capital = if s.capital { ", its capital" } else { "" };
-        format!("{} {} ({province}) of {owner}{capital}", s.region, t.settlements.estates.region(&s.region))
+        format!("{} {} ({province}) of {owner}{capital}", s.region, lands.settlement(&s.region, &s.region_id))
     };
 
     match args[..] {
         [] | ["list", ..] => {
             let words: Vec<String> = args.iter().skip(1).map(|w| w.to_lowercase()).collect();
-            let found: Vec<String> = table.all.iter().map(|s| line(t, s)).filter(|l| wce_editor::pickers::matches(l, &words)).collect();
+            let found: Vec<String> = table.all.iter().map(&line).filter(|l| wce_editor::pickers::matches(l, &words)).collect();
             Ok(format!("{} found\n{}", found.len(), found.join("\n")))
         }
         ["show", region] => {
@@ -67,7 +69,7 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             templates.sort();
             Ok(format!(
                 "{}; main {}; port {}; slots {others_built:?}; {} its owner can't have; {}; {}; {}",
-                line(t, s),
+                line(s),
                 s.main,
                 if port { s.port.as_str() } else { "none on the map" },
                 t.settlements.foreign(&table, &shown, s).len(),
@@ -114,6 +116,31 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             t.settlements.set_religion(e, doc, region, religion, percent.parse().map_err(|_| USAGE)?)
         }
         ["template", region, kind, template] => t.settlements.set_template(e, doc, &shown, region, kind, template),
+        ["rename", region, what, ref name @ ..] => {
+            let what = match what {
+                "settlement" => Named::Settlement,
+                "region" => Named::Region,
+                "province" => Named::Province,
+                _ => return Err(USAGE.to_owned()),
+            };
+            t.settlements.rename(e, doc, region, what, &name.join(" "))
+        }
+        ["province", region, province] => t.settlements.move_to_province(e, doc, region, province),
+        ["new_province", region, ref name @ ..] => t.settlements.make_province(e, doc, region, &name.join(" ")),
+        ["provinces", ..] => {
+            let words: Vec<String> = args.iter().skip(1).map(|w| w.to_lowercase()).collect();
+            let regions = |p: &str| {
+                let of = crate::provinces::settlements_of(&table, &lands, p);
+                of.iter().map(|s| lands.region(&s.region)).collect::<Vec<_>>().join(", ")
+            };
+            let all = crate::provinces::provinces_of(&table, &lands);
+            let found: Vec<String> = all
+                .keys()
+                .map(|p| format!("{p} {}: {}", lands.province(p), regions(p)))
+                .filter(|l| wce_editor::pickers::matches(l, &words))
+                .collect();
+            Ok(format!("{} found\n{}", found.len(), found.join("\n")))
+        }
         ["click", x, y] => {
             use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
             let (x, y) = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;

@@ -55,13 +55,14 @@ pub fn grid_of(map_data: &[u8]) -> Option<Grid> {
     (v.len() == 2).then(|| Grid::new(v[0], v[1], x1, Grid::hex_height(v[0], v[1], x1)))
 }
 
-/// The db's region -> province (`region_to_province_junctions`).
+/// The db's region -> province (`region_to_province_junctions`), with the regions a start made of tables has moved.
 #[must_use]
 pub fn provinces(source: &CampaignSource) -> HashMap<String, String> {
     source
         .rows("region_to_province_junctions_tables")
         .into_iter()
         .filter_map(|r| Some((r.get("region")?.clone(), r.get("province")?.clone())))
+        .chain(source.moved())
         .collect()
 }
 

@@ -11,6 +11,7 @@
 //! `rom_campaigns` gives `main_attila` its map too, while `main_attila`'s startpos (a loose file of the game's `data`) stays the game's,
 //! on `main_attila_map`.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -29,6 +30,9 @@ pub struct CampaignStart {
 
     /// It is a pack's, and so a mod's: the game's own startposes are loose files. The Assembly Kit has the tables of the game's alone.
     pub modded: bool,
+
+    /// The regions its tables have in another province than the game's.
+    pub moved: HashMap<String, String>,
 }
 
 /// Where a campaign's files are read from: the packs (a mod's among them), the db's tables with the game's schema, and the game's `data`
@@ -82,6 +86,11 @@ impl CampaignSource {
         self.files.read(path).ok().or_else(|| std::fs::read(self.install.as_ref()?.join("data").join(path)).ok())
     }
 
+    /// The regions the made start has in another province than the db's.
+    pub(super) fn moved(&self) -> HashMap<String, String> {
+        self.made.as_ref().map(|m| m.moved.clone()).unwrap_or_default()
+    }
+
     /// The campaigns of `map` by the db, in the order they are tried.
     fn campaigns_of(&self, map: &str) -> Vec<String> {
         let mut rows: Vec<(bool, i64, String)> = self
@@ -120,7 +129,12 @@ impl CampaignSource {
 
             match named(&bytes) {
                 Some((_, on)) if on.eq_ignore_ascii_case(map) => {
-                    return Ok(CampaignStart { campaign: campaign.clone(), startpos: bytes, modded: self.files.exists(&path) });
+                    return Ok(CampaignStart {
+                        campaign: campaign.clone(),
+                        startpos: bytes,
+                        modded: self.files.exists(&path),
+                        moved: HashMap::new(),
+                    });
                 }
                 Some((_, on)) => tried.push(format!("{path}: on {on}")),
                 None => tried.push(format!("{path}: no map named")),

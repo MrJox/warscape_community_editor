@@ -7,10 +7,12 @@ use wce_editor::pickers::{Item, matches};
 use wce_editor::{gui, icons, styled, theme};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::campaign_settlements::{Number, Slot, TableSettlement};
+use wce_terrain_io::attila::lands::Lands;
 use wce_terrain_io::attila::places::Places;
 
 use crate::armies::{Armies, Lists, Shown};
 use crate::armies_ui::{ANY, LIST_HEIGHT, faction_items, picker};
+use crate::provinces::{Named, provinces_of, settlements_of};
 use crate::settlements::{Settlements, Table};
 
 const NOBODY: &str = "Nobody (abandoned)";
@@ -24,6 +26,9 @@ pub struct UiState {
 
     /// The slider being dragged and its value: one edit when let go.
     sliding: Option<(Slider, i32)>,
+
+    /// The name being written, of which of the region's: one edit when it is left.
+    naming: Option<(String, Named, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -40,6 +45,9 @@ enum Act {
     Convert,
     Template(&'static str, String),
     Slide(Slider, i32),
+    Rename(Named, String),
+    Province(String),
+    NewProvince,
 }
 
 pub fn number_name(n: Number) -> &'static str {
@@ -85,12 +93,13 @@ impl Settlements {
         gui::set_next_item_width(-1.0);
         gui::input_text("##settlements_filter", Some("filter: a settlement, a province, a faction..."), &mut self.ui.list_filter, 128, 0);
 
+        let lands = self.lands(e, doc);
         let words: Vec<String> = self.ui.list_filter.split_whitespace().map(str::to_lowercase).collect();
         let label = |s: &TableSettlement| {
             let owner = shown.factions.get(&s.owner).map_or(NOBODY.to_owned(), |k| lists.game.faction_name(k));
-            let province = self.estates.province(&s.region).map_or(String::new(), |(_, name)| format!(" ({name})"));
+            let province = lands.province_of(&s.region).map_or(String::new(), |p| format!(" ({})", lands.province(p)));
             let star = if s.capital { format!("  {}", icons::STAR) } else { String::new() };
-            format!("{}  {}{province}: {owner}{star}", icons::CASTLE, self.estates.region(&s.region))
+            format!("{}  {}{province}: {owner}{star}", icons::CASTLE, lands.region(&s.region))
         };
         let mut found: Vec<(&TableSettlement, String)> = table
             .all
@@ -125,10 +134,16 @@ impl Settlements {
     /// The Inspector's page of the selected settlement. Whether there is one.
     pub fn inspect(&mut self, e: &mut Editor, doc: DocumentId, shown: &Arc<Shown>, lists: &Lists, places: Option<&Places>) -> bool {
         let Some(table) = self.table(e, doc) else { return false };
+        // A name left by selecting another settlement is written all the same.
+        if let Some((region, what, name)) = self.ui.naming.take_if(|(r, _, _)| self.selected.as_ref() != Some(r)) {
+            let said = self.rename(e, doc, &region, what, &name);
+            Armies::say(e, said);
+        }
         let Some(s) = self.selected.as_ref().and_then(|r| table.of(r)).cloned() else { return false };
         self.poll_estates(e, false);
-        let province = self.estates.province(&s.region).map_or("no province".to_owned(), |(_, name)| name.to_owned());
-        let title = format!("{}  {}", icons::CASTLE, self.estates.region(&s.region));
+        let lands = self.lands(e, doc);
+        let province = lands.province_of(&s.region).map_or("no province".to_owned(), |p| lands.province(p));
+        let title = format!("{}  {}", icons::CASTLE, lands.settlement(&s.region, &s.region_id));
         if styled::inspector_header(&title, &format!("Settlement in {province}, as the campaign starts. {}", s.region)) {
             self.selected = None;
             return true;
@@ -136,6 +151,9 @@ impl Settlements {
 
         let mut acts = vec![];
         self.owner_rows(shown, lists, &s, &mut acts);
+        if lands.is_read() {
+            self.land_rows(&table, &lands, &s, &mut acts);
+        }
         if self.loading() || places.is_none() {
             gui::text_disabled("Reading the game's buildings...");
         } else if let Some(places) = places {
@@ -153,6 +171,9 @@ impl Settlements {
                 Act::Template(kind, t) => self.set_template(e, doc, shown, region, kind, &t),
                 Act::Slide(Slider::Number(n), v) => self.set_number(e, doc, region, n, v),
                 Act::Slide(Slider::Religion(r), v) => self.set_religion(e, doc, region, &r, v.max(0) as u32),
+                Act::Rename(what, name) => self.rename(e, doc, region, what, &name),
+                Act::Province(p) => self.move_to_province(e, doc, region, &p),
+                Act::NewProvince => self.make_province(e, doc, region, ""),
             };
             if said.as_ref().map_or(true, |m| !m.is_empty()) {
                 Armies::say(e, said);
@@ -199,6 +220,78 @@ impl Settlements {
             gui::set_next_item_width(-1.0);
             let (least, most) = n.range();
             self.slider(number_name(n), Slider::Number(n), now, (least.min(now), most.max(now)), acts);
+        }
+    }
+
+    /// What it, its region and its province are called, and which province it is in.
+    fn land_rows(&mut self, table: &Table, lands: &Lands, s: &TableSettlement, acts: &mut Vec<Act>) {
+        const GAMES: &str = "Empty: the game's own. In every language: a mod's text has none of its own";
+        gui::separator_text("Name and province");
+        self.name_row(
+            "Name",
+            &format!("The settlement's, and its region's while both are the same. {GAMES}"),
+            Named::Settlement,
+            lands,
+            s,
+            acts,
+        );
+        self.name_row("Region", &format!("{GAMES}\n{}", s.region), Named::Region, lands, s, acts);
+
+        let now = lands.province_of(&s.region).unwrap_or_default();
+        let name = |key: &str| format!("{}  {key}", lands.province(key));
+        let row = styled::inspector_row("Province", "The one its region is in: of 1 to 4 regions, one of them its main town");
+        let button = gui::button_width(icons::PLUS) + gui::item_spacing().x;
+        let provinces = provinces_of(table, lands);
+        let items = || {
+            let mut items: Vec<Item> = provinces.keys().map(|k| Item { key: k.clone(), name: name(k) }).collect();
+            items.sort_by(|a, b| a.name.cmp(&b.name));
+            items
+        };
+        if let Some(p) = picker(&mut self.filters, "settlement_province", &name(now), items, row.width - button)
+            && p != now
+        {
+            acts.push(Act::Province(p));
+        }
+        gui::same_line();
+        let alone = provinces.get(now) == Some(&1);
+        let tip = if alone { "It is alone in its province already" } else { "Make a new province of it, called as it is: rename it below" };
+        if styled::icon_button_enabled(icons::PLUS, "new_province", !alone, tip) {
+            acts.push(Act::NewProvince);
+        }
+        self.name_row("Its name", &format!("The province's. {GAMES}\n{now}"), Named::Province, lands, s, acts);
+
+        let others: Vec<String> = settlements_of(table, lands, now)
+            .into_iter()
+            .filter(|o| o.region != s.region)
+            .map(|o| match self.estates.is_major(&o.main) {
+                true => format!("{} (main town)", lands.region(&o.region)),
+                false => lands.region(&o.region),
+            })
+            .collect();
+        if !others.is_empty() {
+            gui::text_wrapped(&format!("With {}", others.join(", ")));
+        }
+    }
+
+    /// A name that is edited once, when its field is left.
+    fn name_row(&mut self, label: &str, tip: &str, what: Named, lands: &Lands, s: &TableSettlement, acts: &mut Vec<Act>) {
+        let row = styled::inspector_row(label, tip);
+        let now = match what {
+            Named::Settlement => lands.settlement(&s.region, &s.region_id),
+            Named::Region => lands.region(&s.region),
+            Named::Province => lands.province_of(&s.region).map_or(String::new(), |p| lands.province(p)),
+        };
+        let mine = |(region, w, _): &&mut (String, Named, String)| *region == s.region && *w == what;
+        let mut text = self.ui.naming.as_mut().filter(mine).map_or_else(|| now.clone(), |n| n.2.clone());
+        gui::set_next_item_width(row.width);
+        if gui::input_text(&format!("##name_{label}"), None, &mut text, 128, 0) {
+            self.ui.naming = Some((s.region.clone(), what, text));
+        }
+        if !gui::is_item_active()
+            && let Some((_, _, text)) = self.ui.naming.take_if(|n| mine(&n))
+            && text != now
+        {
+            acts.push(Act::Rename(what, text));
         }
     }
 

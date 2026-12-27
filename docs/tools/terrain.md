@@ -53,8 +53,8 @@ step on the `start_pos_*` tables; the figures are drawn from the tables, so they
 
 ## Settlements
 
-The Campaign page too (its second list), over the same tables. The settlements there are can be edited; their place, borders, names and
-province can't yet (`docs/plans/terrain_finish.md`, Phase 5).
+The Campaign page too (its second list), over the same tables. The settlements there are can be edited; their place and borders can't
+yet (`docs/plans/terrain_finish.md`, Phase 5).
 
 - **On the map:** click a settlement, or one of its slots, to select it; its slots' hexes are marked. A figure there is picked first.
   Right click has "Make it the capital".
@@ -70,6 +70,16 @@ province can't yet (`docs/plans/terrain_finish.md`, Phase 5).
   owner's own of the same kind and level in their place, or nothing where it has none.
 - **Slots for, Port for:** the slots' template, which is what makes a gold or iron region. Buildings it no longer takes go.
 - **Religion:** shares in percent; the game scales them to 100.
+- **Names:** the settlement's, its region's and its province's; a region called as its settlement is renamed with it. Empty gives the
+  game's own back. A name is one for every language. Only names change: the keys everything refers to stay.
+- **Province:** another one of the campaign's, or a new one (`+`), called as the settlement until it is renamed. A province takes 1 to 4
+  regions. A new one gets the mercenaries and seasons of the one the region was in, and goes when its last region leaves. Its main
+  town is the settlement whose main building is a provincial capital's; "Check the map" tells of a changed province with none or
+  several, and of one left empty that a victory condition asks for.
+- **Where names and provinces are kept:** beside the start's tables, only what differs from the game: `region_to_province_junctions`,
+  `provinces`, `province_to_mercenary_set_junctions`, `season_province_effect_bundles` and `wce_texts` (`campaign_provinces`).
+- **Exported,** they are db files and `text/db/!!wce_<campaign>.loc` (`attila::lands`). A moved region is a row of the game's (or the
+  mod's) own junctions' file, written whole at its path: the pack must load before the mod whose file it is.
 - **The view** follows a second after the last edit: the startpos is made again in the background, and its buildings and borders are
   drawn from it. The roads at the start change when the map is opened again.
 - **Check the map** tells of buildings an owner can't have or the map has no slot for, owned ruins, abandoned towns, regions without a

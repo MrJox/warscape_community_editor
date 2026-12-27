@@ -26,14 +26,18 @@ pub fn from_db(name: &str, db: &DB) -> TableXml {
 /// The schema does not have the table, or a value is not of its column's type.
 pub fn to_db(xml: &TableXml, schema: &Schema) -> Result<DB, String> {
     let table = format!("{}_tables", xml.name());
-    let definition = newest_definition(schema, &table).ok_or_else(|| format!("the schema has no {table}"))?;
+    to_db_as(xml, newest_definition(schema, &table).ok_or_else(|| format!("the schema has no {table}"))?)
+}
+
+/// The table as the game's, with `definition`'s columns.
+pub(super) fn to_db_as(xml: &TableXml, definition: &Definition) -> Result<DB, String> {
     let fields = definition.fields_processed();
     let mut rows = Vec::with_capacity(xml.len());
     for i in 0..xml.len() {
         rows.push(fields.iter().map(|f| value(xml, i, f)).collect::<Result<Vec<_>, _>>()?);
     }
 
-    let mut db = DB::new(definition, None, &table);
+    let mut db = DB::new(definition, None, &format!("{}_tables", xml.name()));
     db.set_data(&rows).map_err(|e| format!("{}: {e}", xml.name()))?;
     Ok(db)
 }

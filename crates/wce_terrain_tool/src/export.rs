@@ -11,7 +11,8 @@
 //! packs' (an LF edit: its DDS and CHMF).
 //!
 //! A campaign map with edited heights also gets its `lf_normal.dds`, tree list and camera heights (`attila::campaign_heights`), the last
-//! two under `campaign_maps/<map>/`. One whose start is edited gets the startpos of its tables, `campaigns/<campaign>/startpos.esf`.
+//! two under `campaign_maps/<map>/`. One whose start is edited gets the startpos of its tables, `campaigns/<campaign>/startpos.esf`, and
+//! the db tables and texts of the provinces and names they change (`attila::lands`).
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -183,8 +184,10 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
         let campaign = model.kind == wce_terrain::MapKind::Campaign;
         let display = format!("campaign_maps/{bare}");
         let startpos = start.as_ref().map(|t| format!("campaigns/{}/startpos.esf", t.campaign));
+        let lands = start.as_ref().map(wce_terrain_io::attila::lands::pack_places).unwrap_or_default();
         let mut scope = vec![folder.as_str(), pack.as_str()];
         scope.extend(startpos.as_deref());
+        scope.extend(lands.iter().map(String::as_str));
         if campaign {
             scope.push(&display);
         }
@@ -203,6 +206,7 @@ pub fn start(e: &Editor, doc: DocumentId, db: Arc<TileDatabase>, kit_roots: &[Pa
                         let source = CampaignSource::open(packs.clone().ok_or("no game files")?, profile, install)?;
                         let made = crate::tool::make_start(&source, &source.start(bare)?, tables, &layouts)?;
                         elsewhere.push((path, made.startpos));
+                        elsewhere.extend(wce_terrain_io::attila::lands::pack_files(&source, tables)?);
                     }
 
                     let (folder, pack) = write(&out, &name, &b.files, &elsewhere, profile, &model, &normals, &changes, attempt)?;

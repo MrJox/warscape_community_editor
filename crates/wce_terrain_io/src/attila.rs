@@ -22,6 +22,7 @@ mod esf;
 pub mod estates;
 pub mod heights;
 pub mod hex;
+pub mod lands;
 pub mod movement;
 pub mod normals;
 pub mod overlay;
