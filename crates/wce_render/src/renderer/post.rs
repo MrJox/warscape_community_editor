@@ -690,6 +690,10 @@ impl Renderer {
     /// depth analysis). At the screen's uv as the game's
     /// (`g_num_samples_per_pixel` the screen over 256), then `ps30_downsize_data` takes 4 x 4 of them, down to one; the camera's
     /// `g_viewport_dimensions` and `g_render_target_dimensions` the target's. The one texel is read back two frames later.
+    ///
+    /// Three Kingdoms' shader (`ps40_downsize_store_data`, disassembled) has no material bits and no far limit: it takes the size of
+    /// `gbuffer_channel_1_texture` and leaves out depth 1 only, so both its slots hold the depth-stencil's depth (its models leave
+    /// the z / w channel unwritten).
     pub(crate) fn analyse_depth(&mut self) {
         if !self.game.has_depth_analysis() {
             return;
@@ -725,7 +729,9 @@ impl Renderer {
         }
 
         let (sw, sh) = (self.gbuffer.w as f32, self.gbuffer.h as f32);
-        let (bits, depth) = (self.res.black_srv.clone(), self.gbuffer.depth_srv());
+        let tk = self.game == super::game::RenderGame::ThreeKingdoms;
+        let depth = if tk { self.gbuffer.depth.depth_srv.clone() } else { self.gbuffer.depth_srv() };
+        let bits = self.res.black_srv.clone();
         let mut input = None;
         for (k, t) in self.depth_range.chain.clone().iter().enumerate() {
             let n = t.w as f32;
@@ -738,7 +744,11 @@ impl Renderer {
             self.bind(ps);
             ps_samplers(&self.ctx, ps, &self.states.s_clamp_point_top);
             if k == 0 {
-                bind_srv(&self.ctx, ps, "gbuffer_channel_3_sampler", bits.as_ref());
+                if tk {
+                    bind_srv(&self.ctx, ps, "gbuffer_channel_1_sampler", depth.as_ref());
+                } else {
+                    bind_srv(&self.ctx, ps, "gbuffer_channel_3_sampler", bits.as_ref());
+                }
                 bind_srv(&self.ctx, ps, "gbuffer_channel_4_sampler", depth.as_ref());
             } else {
                 bind_srv(&self.ctx, ps, "g_data_sampler", input.as_ref());
@@ -775,9 +785,8 @@ impl Renderer {
     }
 
     pub(crate) fn pass_ssao(&mut self, cam: &Camera) {
-        let res = self.shader(SSAO_PS);
-        let bx = self.shader(SSAO_BLUR_X_PS);
-        let by = self.shader(SSAO_BLUR_Y_PS);
+        let [res, bx, by] =
+            [SSAO_PS, SSAO_BLUR_X_PS, SSAO_BLUR_Y_PS].map(|name| self.game.has_post_shaders().then(|| self.shader(name)).flatten());
         // Not for an orthographic view: the HBAO resolve rebuilds view positions with the perspective's focal length.
         let (Some(res), Some(bx), Some(by)) = (res, bx, by).into_iter_if(self.settings.ssao && !cam.is_ortho()) else {
             if let Some(rtv) = &self.post.ao.rtv {

@@ -59,8 +59,10 @@ fn c_name(name: PCSTR) -> String {
     unsafe { CStr::from_ptr(name.0.cast()).to_string_lossy().into_owned() }
 }
 
+/// Maps the name a pass asks for (Attila's) to the fxc file name of the mounted game (`renderer::game::three_kingdoms_shader_names`).
+pub type ShaderNames = dyn Fn(&str) -> String;
+
 /// The game's shaders, created on first use and kept.
-#[derive(Debug)]
 pub struct ShaderLibrary {
     dev: ID3D11Device,
     cache: BTreeMap<String, Rc<GameShader>>,
@@ -76,6 +78,19 @@ pub struct ShaderLibrary {
 
     /// Leaf shaders come without that cut.
     pub near_leaves: bool,
+
+    /// The game's names for the passes' shader names, `None` where they are the same (Attila, Rome 2, Thrones).
+    names: Option<Box<ShaderNames>>,
+}
+
+impl std::fmt::Debug for ShaderLibrary {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShaderLibrary")
+            .field("cache", &self.cache.len())
+            .field("failed", &self.failed)
+            .field("names", &self.names.is_some())
+            .finish_non_exhaustive()
+    }
 }
 
 impl ShaderLibrary {
@@ -87,7 +102,19 @@ impl ShaderLibrary {
             failed: BTreeMap::new(),
             uncut: BTreeMap::new(),
             near_leaves: false,
+            names: None,
         }
+    }
+
+    /// Reads each shader the passes ask for under the name `names` gives it (a game whose fxc files are named otherwise). The shader
+    /// keeps the asked-for name: the cache, the failures and the passes go by it.
+    pub fn set_names(&mut self, names: Box<ShaderNames>) {
+        self.names = Some(names);
+    }
+
+    /// The fxc file name (without folder and extension) a shader the passes ask for is read from.
+    pub fn file_name(&self, name: &str) -> String {
+        self.names.as_ref().map_or_else(|| name.to_owned(), |n| n(name))
     }
 
     /// A shader by fxc file name without folder and extension (`dx11_sm_3_0_skydome.hlsl_ps_ps30_skygen`), declaring its constant
@@ -135,9 +162,10 @@ impl ShaderLibrary {
             return Err(error.clone());
         }
 
-        let made = read(&format!("fxc/{name}.fxc"))
+        let file = self.file_name(name);
+        let made = read(&format!("fxc/{file}.fxc"))
             .map_err(RenderError)
-            .and_then(|bytes| Fxc::decode(&mut Cursor::new(&bytes), &None).map_err(|error| RenderError(format!("{name}: {error}"))))
+            .and_then(|bytes| Fxc::decode(&mut Cursor::new(&bytes), &None).map_err(|error| RenderError(format!("{file}: {error}"))))
             .and_then(|fxc| self.create(cbs, name, fxc.shader().clone()));
         match &made {
             Ok(shader) => _ = self.cache.insert(name.to_owned(), shader.clone()),
@@ -218,18 +246,21 @@ impl ShaderLibrary {
             };
 
             s.stage = created.map_err(|_| RenderError(format!("create failed: {name}")))?;
+            // A game whose names differ: its cbuffers go by the names the passes write (Attila's) where they are the same buffer.
+            let renamed = self.names.is_some();
+            let cb_name = |n: String| if renamed { attila_cbuffer_name(&n).map_or(n, str::to_owned) } else { n };
 
             for r in 0..sd.BoundResources {
                 let mut bd = D3D11_SHADER_INPUT_BIND_DESC::default();
                 refl.GetResourceBindingDesc(r, &mut bd).ok()?;
-                let target = match bd.Type {
-                    D3D_SIT_CBUFFER => &mut s.cbuffers,
-                    D3D_SIT_TEXTURE | D3D_SIT_STRUCTURED | D3D_SIT_BYTEADDRESS => &mut s.textures,
-                    D3D_SIT_SAMPLER => &mut s.samplers,
-                    _ => &mut s.uavs,
+                let (target, key) = match bd.Type {
+                    D3D_SIT_CBUFFER => (&mut s.cbuffers, cb_name(c_name(bd.Name))),
+                    D3D_SIT_TEXTURE | D3D_SIT_STRUCTURED | D3D_SIT_BYTEADDRESS => (&mut s.textures, c_name(bd.Name)),
+                    D3D_SIT_SAMPLER => (&mut s.samplers, c_name(bd.Name)),
+                    _ => (&mut s.uavs, c_name(bd.Name)),
                 };
 
-                target.insert(c_name(bd.Name), bd.BindPoint);
+                target.insert(key, bd.BindPoint);
             }
 
             for c in 0..sd.ConstantBuffers {
@@ -248,7 +279,16 @@ impl ShaderLibrary {
                     vars.insert(c_name(vd.Name), Var { offset: vd.StartOffset, size: vd.Size });
                 }
 
-                cbs.declare(&c_name(bd.Name), bd.Size, &vars);
+                cbs.declare(&cb_name(c_name(bd.Name)), bd.Size, &vars);
+            }
+        }
+
+        // A game whose names differ (Three Kingdoms) names a texture and its sampler apart (`t_sky` / `s_sky`, `g_hdr_rgb_texture` /
+        // `g_hdr_rgb_texture_sampler`) where Attila's shaders give both one name: the passes bind textures by Attila's, so each texture
+        // is also found under the names Attila's would give it (docs/re/three_kingdoms_renderer.md, "Textures and samplers").
+        if self.names.is_some() {
+            for (alias, slot) in texture_aliases(&s.textures) {
+                s.textures.entry(alias).or_insert(slot);
             }
         }
 
@@ -309,6 +349,46 @@ pub fn bind_srv(ctx: &ID3D11DeviceContext, s: &GameShader, name: &str, srv: Opti
         Stage::Hs => ctx.hs_set_shader_resources(slot, &views),
         Stage::Ds => ctx.ds_set_shader_resources(slot, &views),
     }
+}
+
+/// The name Attila's shaders give a constant buffer of Three Kingdoms' that holds the same variables under another name (the passes
+/// write Attila's): `camera` (944 bytes, Attila's `camera_VS_PS` 576: the same variables and more, docs/re/three_kingdoms_renderer.md).
+pub fn attila_cbuffer_name(name: &str) -> Option<&'static str> {
+    match name {
+        "camera" => Some("camera_VS_PS"),
+        _ => None,
+    }
+}
+
+/// Attila-style names for textures named apart from their samplers: `t_<x>` -> `s_<x>`, `<x>_texture` -> `<x>_sampler`, `<x>` ->
+/// `<x>_sampler` (and `t_<x>_texture` -> `s_<x>_sampler`).
+pub fn texture_aliases(textures: &BTreeMap<String, u32>) -> Vec<(String, u32)> {
+    let mut out = vec![];
+    for (name, &slot) in textures {
+        let s_form = name.strip_prefix("t_").map(|rest| format!("s_{rest}"));
+        // Three Kingdoms' physically based material maps, under the slots of Attila's they take (model_cache::pbr_kind).
+        let pbr = match name.as_str() {
+            "t_base_colour_map" => Some("s_diffuse_map"),
+            "t_material_map" => Some("s_specular_colour_map"),
+            _ => None,
+        };
+        out.extend(pbr.map(|alias| (alias.to_owned(), slot)));
+        // Three Kingdoms' water names its textures `g_<x>` (`g_sea_surface`, `g_refraction_texture`): Attila's / Warhammer's are
+        // `<x>_sampler` (`sea_surface_sampler`, `refraction_texture_sampler`), the names the water pass binds by.
+        let g_form = name.strip_prefix("g_").map(str::to_owned);
+        for base in std::iter::once(name.clone()).chain(s_form).chain(g_form) {
+            out.push((format!("{base}_sampler"), slot));
+            if let Some(stem) = base.strip_suffix("_texture") {
+                out.push((format!("{stem}_sampler"), slot));
+            }
+
+            if base != *name {
+                out.push((base, slot));
+            }
+        }
+    }
+
+    out
 }
 
 /// Binds a sampler to the slot a shader gives its name; nothing if the shader doesn't use it.

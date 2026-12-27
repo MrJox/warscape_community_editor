@@ -9,6 +9,7 @@ use std::sync::Arc;
 use wce_d3d11::*;
 use wce_foundation::math::Float3;
 use wce_render::model_cache::{GpuMesh, GpuModel, ModelCache, SharedReader, SharedTexture, TEX_NORMAL, TextureCache};
+use wce_render::renderer::game::RenderGame;
 use wce_scene::render_scene::{Terrain, TerrainSkin};
 
 fn b(f: f32) -> String {
@@ -138,7 +139,7 @@ fn main() {
 
     let textures = Arc::new(TextureCache::new(&dev, read.clone()));
     let gpu = Gpu { dev: dev.clone(), ctx, textures: textures.clone() };
-    let mut models = ModelCache::new(&dev, read, textures.clone());
+    let mut models = ModelCache::new(&dev, read, textures.clone(), RenderGame::Attila);
     for path in std::fs::read_to_string(&args[1]).unwrap().lines() {
         println!("== {path}");
         match models.model(path) {

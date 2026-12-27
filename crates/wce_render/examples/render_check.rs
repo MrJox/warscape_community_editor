@@ -217,6 +217,39 @@ fn run(g: &mut Gate, env_path: &str) -> Result<(), String> {
         g.check(r1.draw_count() == 0, "a hidden layer has no draws");
         g.check(r1.pick(&scene, &vp, &t1, bx, by) == 0, "a hidden layer is not picked");
         scene.set_layer_visible(layer, true);
+
+        // Three Kingdoms' auto exposure: a bright picture ends lower than a dark one, both where the weather file lets it go.
+        if let Some(tk) = env.three_kingdoms.as_ref().filter(|tk| tk.auto_exposure) {
+            let lit = |sun: f32| {
+                let mut lit = env.clone();
+                lit.sun_colour_scale *= sun;
+                Some(lit)
+            };
+            let mut exposure = |sun: f32| {
+                scene.environment.active = lit(sun);
+                r2.cut_view();
+                render_frames(&mut r2, &scene, &cam, &mut t2, 1);
+                r2.auto_exposure().unwrap_or(f32::NAN)
+            };
+            let [dark, own, bright] = [exposure(0.1), exposure(1.0), exposure(10.0)];
+            let (low, high) = (tk.brightness - tk.max_relative_correction, tk.brightness + tk.max_relative_correction);
+            println!("auto exposure: {own} (a tenth of the sun {dark}, ten times {bright}), between {low} and {high}");
+            let inside = bright > low - 1e-3 && dark < high + 1e-3;
+            g.check(inside && bright < dark && (bright..=dark).contains(&own), "the exposure follows the light");
+
+            // A renderer's first frame has it at once; then it moves at the file's speed (two frames, 1/60 s each).
+            scene.environment.active = lit(0.1);
+            let mut r3 = renderer()?;
+            render_frames(&mut r3, &scene, &cam, &mut t2, 1);
+            let first = r3.auto_exposure().unwrap_or(f32::NAN);
+            scene.environment.active = lit(10.0);
+            render_frames(&mut r3, &scene, &cam, &mut t2, 2);
+            let moved = first - r3.auto_exposure().unwrap_or(f32::NAN);
+            println!("auto exposure of a first frame: {first}, two frames in more light: {moved} lower");
+            g.check((dark - first).abs() < 0.05, "the first frame has the exposure of its light");
+            g.check(moved > 0.0 && moved < tk.adaptation_speed_down * 2.5 / 60.0, "the exposure takes its time");
+            scene.environment.active = Some(env.clone());
+        }
     }
 
     // ---- scene B: a hill (3 x 3 terrain patches at most) with overlays on and inside it

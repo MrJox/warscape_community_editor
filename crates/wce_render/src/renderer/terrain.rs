@@ -126,7 +126,7 @@ Out main(In i) {
 const SHADOW_TERRAIN_PS: &str = "dx11_sm_3_0_rigidterrain.hlsl_ps_ps30_shadow";
 
 /// The grid vertex (slot 0) and the instance's three world rows (slot 1), for geom_new and shadow_new.
-fn geom_layout() -> [InputElement; 4] {
+pub(crate) fn geom_layout() -> [InputElement; 4] {
     [
         element(c"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, false),
         element(c"POSITION", 1, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 0, true),
@@ -328,6 +328,10 @@ struct PlacedPatch {
 
     /// Its `HfPatch::err` in scene units (the world's vertical scale).
     err: [f32; STRIDE_LEVELS],
+
+    /// A Three Kingdoms terrain with a skirt ring (`Terrain::rim` > 0): the main view's strides go by `err` also when it is more than one
+    /// patch (`rim` 0).
+    ringed: bool,
 
     /// Its vertices' key (`HfPatch::vertices_key`): the patches of one buffer, and every flat patch (they share one), draw as one batch.
     vb: usize,
@@ -649,14 +653,20 @@ unsafe impl Send for HfGeo {}
 // SAFETY: as above.
 unsafe impl Send for MaterialBuilt {}
 
-/// The key of a heights buffer (its address: held by the geometry while it is kept, so it is not reused).
+/// The key of a terrain's heights: its buffer (by its address: held by the geometry while it is kept, so it is not reused) and the grid it
+/// is laid on (its size, step and origin: `HfGeo` takes them from the terrain that makes it). By the buffer alone, terrains sharing one
+/// (the map context's flat and zero grids, made once by size) at another step or origin would be placed on the first's grid.
 fn hf_key(t: &Terrain) -> usize {
-    Arc::as_ptr(&t.heights) as usize
+    let mut h = Arc::as_ptr(&t.heights) as usize as u64;
+    for v in [t.step.to_bits(), t.origin_x.to_bits(), t.origin_z.to_bits(), t.nx as u32, t.nz as u32] {
+        h = (h ^ u64::from(v)).wrapping_mul(0x0100_0000_01b3);
+    }
+    h as usize
 }
 
 /// The rotation index of the blend shader's table (`icb`: 0 none, 1 (u, v) -> (-v, u), 2 (-u, -v), 3 (v, -u)) that takes a world point of a
 /// box back to the material's own uv under a world matrix (a turn about y in steps of 90 degrees).
-fn rotation_index(w: &Float4x4) -> f32 {
+pub(super) fn rotation_index(w: &Float4x4) -> f32 {
     let (a, c) = (w.m[0][0], w.m[2][0]);
     let l = (a * a + c * c).sqrt().max(1e-12);
     let (a, c) = (a / l, c / l);
@@ -724,6 +734,9 @@ pub(crate) use wce_foundation::id_hash::{IdMap, IdSet};
 /// The terrain pass's state.
 #[derive(Default)]
 pub(crate) struct TerrainGpuState {
+    /// Three Kingdoms' own terrain pass (`terrain_3k`).
+    pub(crate) tk: super::terrain_3k::TkState,
+
     pub active: bool,
 
     /// The frame camera's eye, for the patches' level of detail (the shadow pass runs before the camera is set).
@@ -1212,7 +1225,8 @@ impl Renderer {
             let vb = p.vertices_key();
             let rim = if g.patches.len() == 1 { t.rim } else { 0 };
             let err = p.err.map(|e| e * w[1][1].abs());
-            placed.patches.push(PlacedPatch { bmin, bmax, cx: p.cx, cz: p.cz, patch: k, row, vb, cells: g.cells, rim, err });
+            let ringed = t.rim > 0 && self.game == super::game::RenderGame::ThreeKingdoms;
+            placed.patches.push(PlacedPatch { bmin, bmax, cx: p.cx, cz: p.cz, patch: k, row, vb, cells: g.cells, rim, err, ringed });
         }
 
         // The blend box: the material's rectangle turned and moved with the entity (not scaled: the tile tool's z scale is in the rectangle),
@@ -1809,6 +1823,11 @@ impl Renderer {
             );
         }
 
+        // Three Kingdoms' ground reads its battle's arrays and its own maps, made when it is drawn (`terrain_3k`).
+        if self.game == super::game::RenderGame::ThreeKingdoms {
+            return hf;
+        }
+
         let Some(m) = &t.material else { return hf };
         let ready = self.terrain.mat.contains_key(&m.id);
         if !ready && self.terrain.mat_pending.insert(m.id) {
@@ -1959,6 +1978,23 @@ impl Renderer {
             if !ents.is_empty() {
                 null_ps_srvs(&self.ctx, 16);
                 self.draw_terrain_rome2(&ents);
+            }
+
+            return;
+        }
+
+        // Three Kingdoms: its own pass (`terrain_3k`), not Attila's shaders (3K has none).
+        if self.game == super::game::RenderGame::ThreeKingdoms {
+            let ents = self.terrain_surface_entities(scene);
+            let key = (scene.uid(), terrain_set_key(&ents), scene.terrain_revision());
+            if key != self.terrain.materials_key {
+                self.terrain.materials_key = key;
+                self.terrain.tk.keep_maps(&ents);
+            }
+
+            if !ents.is_empty() {
+                null_ps_srvs(&self.ctx, 16);
+                self.draw_terrain_3k(&ents);
             }
 
             return;
@@ -2692,7 +2728,7 @@ impl Renderer {
 
     /// [`Self::draw_terrain_surface`] for the frame's surface (`TerrainView::Surface`): its plan, made ahead (`terrain_view_jobs`).
     #[allow(clippy::too_many_arguments)]
-    fn draw_surface_view(
+    pub(crate) fn draw_surface_view(
         &mut self,
         list: &[&wce_scene::render_scene::Entity],
         vs: &GameShader,
@@ -3844,7 +3880,11 @@ fn plan_cpu(recs: &[TerrainRec], precs: &[PlacedPatch], groups: &[Vec<u32>], shi
                         && (if shadow { (2 * k) as f32 <= coarse } else { d >= (2 * k) as f32 })
                         && (shadow || rim > 0 || (pp.cx % (2 * k) == 0 && pp.cz % (2 * k) == 0))
                         && (rim == 0 || 2 * k <= pp.cx.max(pp.cz) - 2 * rim)
-                        && (rim == 0 || pp.err.get((2 * k).trailing_zeros() as usize).is_some_and(|&e| e <= tol))
+                        // A tile of several patches (no rim; 3K's campaign tiles, 139 x 139 vertices) by its error too: its grid's outer
+                        // ring is the skirt, 20 units down, and a stride past its edge row would ramp the ground from the ring to the next
+                        // line kept, the edge sunk under the ground beside it. The error has the ring's drop in it, so the patches along
+                        // the edge keep their edge row and the inner ones go as the others.
+                        && ((rim == 0 && (shadow || !pp.ringed)) || pp.err.get((2 * k).trailing_zeros() as usize).is_some_and(|&e| e <= tol))
                     {
                         k *= 2;
                     }
@@ -4087,4 +4127,37 @@ static BLEND_DRAWS: std::sync::OnceLock<&'static wce_foundation::profile::Slot> 
 /// change of the scene (a campaign's prop models and trees coming and going as the camera moved cost 11 ms a frame).
 fn terrain_set_key(ents: &[&wce_scene::render_scene::Entity]) -> u64 {
     ents.iter().fold(0xCBF2_9CE4_8422_2325u64 ^ ents.len() as u64, |h, e| (h ^ u64::from(e.id)).wrapping_mul(0x0100_0000_01B3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The stride a flat patch 4 km away is drawn at, its error large from the first halving on.
+    fn stride(ringed: bool, shadow_texel: f32) -> i32 {
+        let (bmin, bmax) = ([0.0; 3], [128.0, 0.0, 128.0]);
+        let mut err = [1000.0; STRIDE_LEVELS];
+        err[0] = 0.0;
+        let patch = PlacedPatch { bmin, bmax, cx: 64, cz: 64, patch: 0, row: [0.0; 12], cells: 64, rim: 0, err, ringed, vb: 1 };
+        let rec = TerrainRec { step: 2.0, bmin, bmax, len: 2, lod: true, ..Default::default() };
+        let params = PlanParams {
+            frustum: Frustum([[0.0; 4]; 6]),
+            eye: Float3::new(-4000.0, 0.0, 0.0),
+            px_ratio: 0.001,
+            distance: None,
+            shadow_texel,
+            units: 1.0,
+            origin_y: 0.0,
+            material_only: false,
+        };
+        let plan = plan_cpu(&[rec], &[patch, patch], &[vec![0]], &[[0.0; 2]], &params);
+        assert_eq!(plan.groups[0].len(), 1);
+        plan.groups[0][0].k
+    }
+
+    #[test]
+    fn a_skirt_ring_bounds_the_main_views_strides_and_no_cascades() {
+        assert_eq!((stride(false, 0.0), stride(true, 0.0)), (8, 1));
+        assert_eq!((stride(false, 8.0), stride(true, 8.0)), (8, 8));
+    }
 }

@@ -126,7 +126,18 @@ impl LightGrid {
 /// The files the engine tries for a lighting name in a season (`season`: 0 to 3) and climate stage `n`, in order: stage 0 the season's
 /// own (`europe_sp`), stage n its numbered one (`europe_sp2`), as the snow masks (fn 0x118f6360; RenderDoc: `snow_mask_wi` at stage 0),
 /// then the season's own, then the name.
+///
+/// Three Kingdoms' spheres name a season's group (`lighting/cold/cold_su.environment_group`; `season` 4: harvest, `ha`): that name
+/// with the season's code, then the name.
 pub fn season_candidates(name: &str, season: usize, n: u32) -> Vec<String> {
+    if let Some(stem) = name.strip_suffix(".environment_group")
+        && let Some((base, code)) = stem.rsplit_once('_')
+        && matches!(code, "sp" | "su" | "au" | "wi" | "ha")
+    {
+        let s = if season == 4 { "ha" } else { SEASONS[season.min(3)] };
+        return vec![format!("{base}_{s}.environment_group"), name.to_owned()];
+    }
+
     let s = SEASONS[season.min(3)];
     let stem = name.strip_suffix(".lighting").unwrap_or(name);
     let mut out = vec![];
@@ -223,6 +234,12 @@ mod tests {
         assert_eq!(season_candidates("l/europe_sp.lighting", 1, 1)[0], "l/europe_sp_su1.lighting");
         // Stage 0: the season's own file first.
         assert_eq!(season_candidates("l/europe.lighting", 0, 0), ["l/europe_sp.lighting", "l/europe.lighting"]);
+        // Three Kingdoms' groups: the season's code swapped (4: harvest).
+        assert_eq!(
+            season_candidates("l/cold/cold_su.environment_group", 4, 0),
+            ["l/cold/cold_ha.environment_group", "l/cold/cold_su.environment_group"]
+        );
+        assert_eq!(season_candidates("l/cold/cold_su.environment_group", 3, 0)[0], "l/cold/cold_wi.environment_group");
     }
 
     #[test]

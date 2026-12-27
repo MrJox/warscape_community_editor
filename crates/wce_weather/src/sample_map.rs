@@ -16,6 +16,9 @@ use wce_vfs::files::Files;
 
 pub const BUILDINGS: &str = "rigidmodels/buildings/";
 
+/// The ground's texture, the first the game has: grass, Three Kingdoms' its temperate one.
+const GROUNDS: [&str; 2] = ["terrain/textures/battle/default/grass/0_su_diffuse.dds", "terrain/textures/battle/tem_grass0_base_colour.dds"];
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SampleMapResult {
     pub buildings: usize,
@@ -53,7 +56,7 @@ fn piece_info(files: &dyn Files, path: &str, errors: &mut Vec<String>) -> Option
         // Nothing the game draws (versions 1 and 3): not a piece, not an error either.
         Ok(model) if wce_formats::rigid_model::placeholder_version(*model.version()) => return None,
         Ok(model) if !wce_formats::rigid_model::drawn_version(*model.version()) => {
-            errors.push(format!("{path}: rmv2: version {} (expected 5 or 6)", model.version()));
+            errors.push(format!("{path}: rmv2: version {} (expected 5 to 8)", model.version()));
             return None;
         }
 
@@ -103,7 +106,8 @@ pub fn publish_sample_map(
 ) -> SampleMapResult {
     let mut res = SampleMapResult::default();
     scene.clear_layer(layer);
-    let ground = Terrain::flat(1000.0, "terrain/textures/battle/default/grass/0_su_diffuse.dds", 8.0);
+    let texture = GROUNDS.into_iter().find(|t| files.exists(t)).unwrap_or(GROUNDS[0]);
+    let ground = Terrain::flat(1000.0, texture, 8.0);
     scene.add(layer, Float4x4::IDENTITY, Payload::Terrain(ground), SourceRef { doc, item: 0 });
 
     let mut folders = BTreeMap::<String, Vec<String>>::new();

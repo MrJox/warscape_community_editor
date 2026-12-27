@@ -1090,6 +1090,9 @@ impl DrawSet {
                 let o = if mesh.has_offset { [mesh.offset.x, mesh.offset.y, mesh.offset.z] } else { [0.0; 3] };
                 let at = |r: usize| w[r][3] * units - origin[r] + 0.4 * o[r];
                 p4 = [at(0), at(1), at(2), w[0][2].atan2(w[0][0])];
+                // Three Kingdoms' layout's POSITION2 (variation, angle, scale) and COLOR0 (.w the sway: none); Attila's reads p4 alone.
+                p5 = [0.0, p4[3], 0.4, 0.0];
+                p6 = [0.0; 4];
             }
 
             *r = RigidInstance { world, p4, p5, p6, p7 };

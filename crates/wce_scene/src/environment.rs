@@ -121,6 +121,121 @@ pub struct EnvironmentParams {
     /// Output settings (graphics options, not part of the file): preferences.script.txt.
     pub output_gamma: f32,
     pub output_brightness: f32,
+
+    /// Three Kingdoms' `environment_file`: its tone mapping, bloom and colour grading (docs/re/three_kingdoms_renderer.md). `None` for
+    /// the other games' files. With it the file's light scales are physical units, not Attila's (the sun's 80 000 against 1 to 5).
+    pub three_kingdoms: Option<ThreeKingdomsPost>,
+}
+
+/// The post-processing of a Three Kingdoms environment (`tone_mapping`, `bloom`, `post_processing@lut_texture_file*`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreeKingdomsPost {
+    /// The exposure; with `auto_exposure` the middle of what the picture's brightness moves it in.
+    pub brightness: f32,
+    pub burn: f32,
+    /// Whether the exposure follows the picture's brightness: 48 of the release's 56 `.environment` files, none of the campaigns' groups.
+    pub auto_exposure: bool,
+    /// The brightness aimed at, after the exposure, as a power of two.
+    pub target_exposure: f32,
+    /// How much the exposure rises and falls in a second.
+    pub adaptation_speed_up: f32,
+    pub adaptation_speed_down: f32,
+    /// How far the exposure goes from `brightness`, either way.
+    pub max_relative_correction: f32,
+    pub sensitivity: f32,
+    pub bloom_threshold: f32,
+    pub bloom_strength: f32,
+    /// Under `lut/`, without the extension (`blue1`).
+    pub lut: String,
+    pub lut_2: String,
+    /// The `environment_prefab` (the sky), as written (`prefabs\3k_sky_blue_1.bmd`).
+    pub prefab: String,
+    /// `sunsky@render_skydome`: whether the sky dome is drawn (the prefab is the sky where it is not).
+    pub render_skydome: bool,
+    /// `lighting@sky_colour_scale`: the sky's light, in the sun's units.
+    pub sky_light_scale: f32,
+    /// `lighting@ambient_fudge_factor` (`lighting_VS_PS.g_ambient_fudge_factor`).
+    pub ambient_fudge_factor: f32,
+    /// The `fog` component (3K's battle fog, `battlefog.hlsl`; `None` when the file has none or it is disabled).
+    pub fog: Option<ThreeKingdomsFog>,
+    /// `lighting@cloud_shadow_texture` (`commontextures/cloud_shadow.dds`): the clouds' shadow on the ground.
+    pub cloud_shadow_texture: String,
+    /// `lighting@cloud_shadow_scroll_speed`, `cloud_shadow_uv_scale` (0: no cloud shadow, the shader skips it) and `cloud_shadow_lerp`.
+    pub cloud_shadow_speed: f32,
+    pub cloud_shadow_scale: f32,
+    pub cloud_shadow_lerp: f32,
+}
+
+/// A Three Kingdoms environment's `fog` component, as the file has it (the renderer derives the `fog` constants from it).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThreeKingdomsFog {
+    pub density: f32,
+    pub haziness: f32,
+    pub height_bottom: f32,
+    pub height_top: f32,
+    pub height_density: f32,
+    pub noise: f32,
+    pub terrain_relative_height_fog: bool,
+    pub clear_distance: f32,
+    pub height_fog_clear_distance: f32,
+    pub clear_distance_fade_out: f32,
+    pub shadow_strength: f32,
+    pub blur_strength: f32,
+    pub blur_offset: f32,
+    /// As written (the constants take it as it is, not as a gamma colour).
+    pub colour: Float3,
+}
+
+impl Default for ThreeKingdomsFog {
+    fn default() -> Self {
+        Self {
+            density: 0.0,
+            haziness: 1.0,
+            height_bottom: 0.0,
+            height_top: 240.0,
+            height_density: 0.0,
+            noise: 1.0,
+            terrain_relative_height_fog: true,
+            clear_distance: 100.0,
+            height_fog_clear_distance: 100.0,
+            clear_distance_fade_out: 100.0,
+            shadow_strength: 1.0,
+            blur_strength: 0.0,
+            blur_offset: 0.0,
+            colour: Float3::new(0.5, 0.6, 0.75),
+        }
+    }
+}
+
+impl Default for ThreeKingdomsPost {
+    /// What a file lacks: the values of the release's `weather/default.environment`; for the bloom and the auto exposure's numbers, which
+    /// it has not, those most of the release's files have. No auto exposure: a file that does not name it is of a version without it. No
+    /// fog: a file without the `fog` component has none.
+    fn default() -> Self {
+        Self {
+            brightness: 1.0,
+            burn: 0.5,
+            auto_exposure: false,
+            target_exposure: -2.2,
+            adaptation_speed_up: 0.08,
+            adaptation_speed_down: 0.08,
+            max_relative_correction: 0.2,
+            sensitivity: 0.0,
+            bloom_threshold: 3.0,
+            bloom_strength: 0.1,
+            lut: "default".to_owned(),
+            lut_2: "default".to_owned(),
+            prefab: String::new(),
+            render_skydome: false,
+            sky_light_scale: 0.0,
+            ambient_fudge_factor: 1.0,
+            fog: None,
+            cloud_shadow_texture: "commontextures/cloud_shadow.dds".to_owned(),
+            cloud_shadow_speed: 4.0,
+            cloud_shadow_scale: 1300.0,
+            cloud_shadow_lerp: 0.15,
+        }
+    }
 }
 
 impl Default for EnvironmentParams {
@@ -196,6 +311,7 @@ impl Default for EnvironmentParams {
             weather_definition: String::new(),
             output_gamma: 2.2,
             output_brightness: 1.0,
+            three_kingdoms: None,
         }
     }
 }
@@ -246,6 +362,11 @@ impl<'a> Reader<'a> {
         Self { doc, elem: doc.elements().iter().position(|el| el.name == name) }
     }
 
+    /// The first element with this name among the elements `scope` (in document order: an element and what it holds).
+    fn within(doc: &'a XmlDoc, scope: &std::ops::Range<usize>, name: &str) -> Self {
+        Self { doc, elem: scope.clone().find(|&k| doc.elements().get(k).is_some_and(|el| el.name == name)) }
+    }
+
     fn value(&self, name: &str) -> EnvValue {
         self.elem.and_then(|elem| self.doc.get(elem, name)).map(|value| parse_value(&value)).unwrap_or_default()
     }
@@ -278,13 +399,12 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// True for an `<environment_file>` or a `<lighting_file>`: Warhammer III's .environment and .lighting files. [`read_environment`] does not
-/// read them: their elements are others, and their values are in other units.
+/// True for an `<environment_file>` or a `<lighting_file>`: Warhammer III's .environment and .lighting files, and Three Kingdoms'
+/// .environment. [`read_environment`] reads Three Kingdoms' alone: Warhammer III's elements are others, and their values are in other units.
 pub fn is_component_format(doc: &XmlDoc) -> bool {
     doc.roots().first().is_some_and(|&root| matches!(doc.elements()[root].name.as_str(), "environment_file" | "lighting_file"))
 }
 
-/// Reads the environment parameters of a .environment / .lighting document.
 /// The sun textures Attila's engine has: it loads these two at start-up (fn 0x19106e0) and never the file a `sun_texture` names.
 pub const SUN_TEXTURES: [&str; 2] = ["rigidmodels/skybox/sundisk1.dds", "rigidmodels/skybox/moondisk1.dds"];
 
@@ -297,7 +417,33 @@ pub fn attila_sun_texture(sun_texture: &str) -> Option<&'static str> {
     SUN_TEXTURES.into_iter().find(|t| normal(t) == path)
 }
 
+/// The hour a campaign lighting sphere's environment group is read at (`read_environment`): what `cb_environment.g_time_of_day` holds in
+/// a RenderDoc capture of the game's campaign. ASSUMPTION: its clock (`campaign_variables`' `display_time_of_day_speed_multiplier` moves
+/// it) starts there; one capture.
+pub const CAMPAIGN_TIME_OF_DAY: f32 = 16.0;
+
+/// Reads the environment parameters of a .environment / .lighting document.
 pub fn read_environment(doc: &XmlDoc) -> EnvironmentParams {
+    if doc.roots().first().is_some_and(|&r| doc.elements()[r].name == "environment_file") {
+        return read_environment_3k(doc, 0..doc.elements().len());
+    }
+
+    // Three Kingdoms' campaign lighting spheres (`<climate>_<season>.environment_group`): an environment per time of day, the one nearest
+    // to the campaign's hour. Not to the group's own `time_of_day`: that is 4, before dawn, and the game's campaign is lit as at 16.
+    if let Some(&root) = doc.roots().first()
+        && doc.elements()[root].name == "environment_group_file"
+    {
+        let time = |el: usize| doc.get(el, "time_of_day").and_then(|v| v.trim().parse::<f32>().ok());
+        let envs: Vec<usize> = (0..doc.elements().len()).filter(|&k| doc.elements()[k].name == "environment").collect();
+        if let Some(pick) = envs.iter().copied().min_by(|&a, &b| {
+            let d = |k: usize| (time(k).unwrap_or(f32::MAX) - CAMPAIGN_TIME_OF_DAY).abs();
+            d(a).total_cmp(&d(b))
+        }) {
+            let end = envs.iter().copied().find(|&k| k > pick).unwrap_or(doc.elements().len());
+            return read_environment_3k(doc, pick..end);
+        }
+    }
+
     let mut e = EnvironmentParams::default();
     let lighting = Reader::new(doc, "LIGHTING");
     lighting.f("sun_direction_azimuth", &mut e.sun_azimuth);
@@ -406,6 +552,168 @@ pub fn read_environment(doc: &XmlDoc) -> EnvironmentParams {
     weather.b("wind_dir_random", &mut e.wind_dir_random);
     weather.f("wind_dir_degrees", &mut e.wind_dir_degrees);
     weather.s("definition_name", &mut e.weather_definition);
+    e
+}
+
+/// A colour of a Three Kingdoms block: the child element `name` of `block`, its `r`, `g`, `b` attributes.
+fn child_rgb(doc: &XmlDoc, block: Option<usize>, name: &str, out: &mut Float3) {
+    let Some(block) = block else { return };
+    let els = doc.elements();
+    let Some(&child) = els[block].children.iter().find(|&&c| els[c].name == name) else { return };
+    let channel = |a: &str| doc.get(child, a).and_then(|v| v.trim().parse::<f32>().ok());
+    if let (Some(r), Some(g), Some(b)) = (channel("r"), channel("g"), channel("b")) {
+        *out = Float3::new(r, g, b);
+    }
+}
+
+/// Reads a Three Kingdoms `environment_file` (lowercase blocks, colours as child elements; docs/re/three_kingdoms_renderer.md). The
+/// lighting, the colour grading and the `legacy_fog` go into the fields Attila's use; the rest is [`ThreeKingdomsPost`]. Not read:
+/// `legacy_hdr` (Attila's limits, which no shader of 3K's tone mapping reads).
+fn read_environment_3k(doc: &XmlDoc, scope: std::ops::Range<usize>) -> EnvironmentParams {
+    let mut e = EnvironmentParams::default();
+    let mut tk = ThreeKingdomsPost::default();
+    // An environment file's root, or the group's chosen environment, names the prefab.
+    let head = if scope.start == 0 { doc.roots().first().copied() } else { Some(scope.start) };
+    if let Some(root) = head
+        && let Some(prefab) = doc.get(root, "environment_prefab")
+    {
+        tk.prefab = prefab;
+    }
+
+    let lighting = Reader::within(doc, &scope, "lighting");
+    lighting.f("sun_direction_azimuth", &mut e.sun_azimuth);
+    lighting.f("sun_direction_elevation", &mut e.sun_elevation);
+    lighting.f("sun_colour_scale", &mut e.sun_colour_scale);
+    lighting.b("use_custom_ambient_cube_colours", &mut e.use_custom_ambient);
+    lighting.f("ambient_cube_hdr_scaler", &mut e.ambient_hdr_scaler);
+    lighting.f("ambient_scale", &mut e.ambient_scale);
+    lighting.f("sea_bed_light_scatter_red", &mut e.sea_bed_scatter.x);
+    lighting.f("sea_bed_light_scatter_green", &mut e.sea_bed_scatter.y);
+    lighting.f("sea_bed_light_scatter_blue", &mut e.sea_bed_scatter.z);
+    lighting.f("refraction_light_scatter", &mut e.refraction_scatter);
+    for (name, out) in [
+        ("sun_colour", &mut e.sun_colour),
+        ("ambient_cube_left", &mut e.ambient_left),
+        ("ambient_cube_right", &mut e.ambient_right),
+        ("ambient_cube_front", &mut e.ambient_front),
+        ("ambient_cube_back", &mut e.ambient_back),
+        ("ambient_cube_top", &mut e.ambient_top),
+        ("ambient_cube_bottom", &mut e.ambient_bottom),
+        ("deep_water_colour", &mut e.deep_water),
+        ("shallow_water_colour", &mut e.shallow_water),
+    ] {
+        child_rgb(doc, lighting.elem, name, out);
+    }
+
+    let sunsky = Reader::within(doc, &scope, "sunsky");
+    e.has_sky = sunsky.elem.is_some();
+    sunsky.b("render_skydome", &mut tk.render_skydome);
+    for (name, out) in [
+        ("sky_colour", &mut e.sky_colour),
+        ("horizon_colour", &mut e.horizon_colour),
+        ("horizon_opposite_colour", &mut e.horizon_opposite_colour),
+        ("circumsolar_colour", &mut e.circumsolar_colour),
+        ("backscatter_colour", &mut e.backscatter_colour),
+    ] {
+        child_rgb(doc, sunsky.elem, name, out);
+    }
+
+    sunsky.f("horizon_decay", &mut e.horizon_decay);
+    sunsky.f("circumsolar_decay", &mut e.circumsolar_decay);
+    sunsky.f("backscatter_decay", &mut e.backscatter_decay);
+    sunsky.f("sky_colour_scale", &mut e.sky_colour_scale);
+    sunsky.f("circumsolar_colour_scale", &mut e.circumsolar_colour_scale);
+    sunsky.f("horizon_colour_scale", &mut e.horizon_colour_scale);
+    sunsky.f("horizon_opposite_colour_scale", &mut e.horizon_opposite_colour_scale);
+    sunsky.f("backscatter_colour_scale", &mut e.backscatter_colour_scale);
+    // The lighting block's sky_colour_scale (80 000 where the sun's is 80 000): the sky's light in the same physical units.
+    lighting.f("sky_colour_scale", &mut tk.sky_light_scale);
+    lighting.f("ambient_fudge_factor", &mut tk.ambient_fudge_factor);
+    lighting.s("cloud_shadow_texture", &mut tk.cloud_shadow_texture);
+    lighting.f("cloud_shadow_scroll_speed", &mut tk.cloud_shadow_speed);
+    lighting.f("cloud_shadow_uv_scale", &mut tk.cloud_shadow_scale);
+    lighting.f("cloud_shadow_lerp", &mut tk.cloud_shadow_lerp);
+
+    let pp = Reader::within(doc, &scope, "post_processing");
+    child_rgb(doc, pp.elem, "overlay", &mut e.overlay);
+    for (name, target) in [("brightness", &mut e.brightness), ("contrast", &mut e.contrast), ("saturation", &mut e.saturation)] {
+        pp.f(&format!("{name}_r"), &mut target.x);
+        pp.f(&format!("{name}_g"), &mut target.y);
+        pp.f(&format!("{name}_b"), &mut target.z);
+    }
+
+    pp.f("hue", &mut e.hue);
+    pp.s("lut_texture_file", &mut tk.lut);
+    pp.s("lut_texture_file_2", &mut tk.lut_2);
+
+    let tm = Reader::within(doc, &scope, "tone_mapping");
+    tm.f("brightness", &mut tk.brightness);
+    tm.f("burn", &mut tk.burn);
+    tm.b("auto_exposure", &mut tk.auto_exposure);
+    tm.f("target_exposure", &mut tk.target_exposure);
+    tm.f("adaptation_speed_up", &mut tk.adaptation_speed_up);
+    tm.f("adaptation_speed_down", &mut tk.adaptation_speed_down);
+    tm.f("max_relative_correction", &mut tk.max_relative_correction);
+    tm.f("sensitivity", &mut tk.sensitivity);
+
+    let fog = Reader::within(doc, &scope, "fog");
+    if fog.elem.is_some() {
+        let mut enabled = true;
+        fog.b("enabled", &mut enabled);
+        let mut f = ThreeKingdomsFog::default();
+        for (name, out) in [
+            ("density", &mut f.density),
+            ("haziness", &mut f.haziness),
+            ("height_bottom", &mut f.height_bottom),
+            ("height_top", &mut f.height_top),
+            ("height_density", &mut f.height_density),
+            ("noise", &mut f.noise),
+            ("clear_distance", &mut f.clear_distance),
+            ("height_fog_clear_distance", &mut f.height_fog_clear_distance),
+            ("clear_distance_fade_out", &mut f.clear_distance_fade_out),
+            ("shadow_strength", &mut f.shadow_strength),
+            ("blur_strength", &mut f.blur_strength),
+            ("blur_offset", &mut f.blur_offset),
+        ] {
+            fog.f(name, out);
+        }
+        fog.b("terrain_relative_height_fog", &mut f.terrain_relative_height_fog);
+        child_rgb(doc, fog.elem, "colour", &mut f.colour);
+        tk.fog = enabled.then_some(f);
+    }
+
+    let legacy = Reader::within(doc, &scope, "legacy_fog");
+    for (name, out) in [
+        ("fog_distance_start", &mut e.fog_distance_start),
+        ("fog_distance_strength", &mut e.fog_distance_strength),
+        ("fog_distance_scale", &mut e.fog_distance_scale),
+        ("fog_height_top", &mut e.fog_height_top),
+        ("fog_height_strength", &mut e.fog_height_strength),
+        ("fog_clear_distance", &mut e.fog_clear_distance),
+        ("fog_colour_blend", &mut e.fog_colour_blend),
+    ] {
+        legacy.f(name, out);
+    }
+    let mut colour = Float3::default();
+    child_rgb(doc, legacy.elem, "volume_fog_colour", &mut colour);
+    e.volume_fog_colour = [colour.x, colour.y, colour.z, 1.0];
+
+    let bloom = Reader::within(doc, &scope, "bloom");
+    bloom.f("bloom_threshold", &mut tk.bloom_threshold);
+    bloom.f("bloom_strength", &mut tk.bloom_strength);
+
+    let sun = Reader::within(doc, &scope, "sun_mesh");
+    sun.f("sun_scale", &mut e.sun_scale);
+    sun.f("sun_flare", &mut e.sun_flare);
+    sun.s("sun_texture", &mut e.sun_texture);
+
+    e.cloud_planes = vec![];
+    let weather = Reader::within(doc, &scope, "weather");
+    weather.f("snowing_intensity", &mut e.snowing_intensity);
+    weather.b("wind_dir_random", &mut e.wind_dir_random);
+    weather.f("wind_dir_degrees", &mut e.wind_dir_degrees);
+    weather.s("definition_name", &mut e.weather_definition);
+    e.three_kingdoms = Some(tk);
     e
 }
 
