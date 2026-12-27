@@ -1,0 +1,697 @@
+//! Opening a map: the maps there are, what each is read from, its reading on a worker and its document taken in.
+
+use super::*;
+
+/// A map read on a worker: what its document is made of (the document itself stays on the UI thread).
+pub(super) struct Loaded {
+    pub(super) name: String,
+    pub(super) source: MapSource,
+    pub(super) model: Option<wce_terrain::MapModel>,
+    pub(super) placed: Arc<wce_tile::battle_map::context::PlacedMap>,
+    pub(super) locations: Option<wce_tile::battle_map::locations::BattleLocations>,
+    pub(super) db: Arc<TileDatabase>,
+
+    /// BOB's messages of the fill (a kit map).
+    pub(super) messages: Vec<String>,
+
+    /// A campaign's roads at its start (none for a battle map, or when its files can't be read).
+    pub(super) roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
+
+    /// Read from an autosave copy (`OpenInputs::restored_from`).
+    pub(super) restored_from: Option<PathBuf>,
+
+    /// A campaign's world bounds (`campaign_maps/<map>/map_data.esf`), the frame of its `.terry` and markers.
+    pub(super) world: Option<[f64; 4]>,
+}
+
+impl Loaded {
+    pub(super) fn document(self) -> Box<MapDocument> {
+        let mut d = MapDocument::new(self.name, self.source, self.model, self.placed, self.locations, self.db);
+        d.fill_messages = self.messages;
+        d.view_roads = self.roads;
+        d.restored_from = self.restored_from;
+        d.terry_frame = if map_kind(&d.name).0 == MapKind::Campaign {
+            wce_terrain_editor::document::TerryFrame::campaign(d.placed.width, d.placed.height, self.world)
+        } else {
+            wce_terrain_editor::document::TerryFrame::BATTLE
+        };
+        Box::new(d)
+    }
+}
+
+#[allow(clippy::large_enum_variant)]
+// Sent once per map opened, moved not copied: boxing the large variant would buy nothing.
+pub(super) enum Job {
+    Opened(Result<Loaded, String>),
+    Built(DocumentId, Box<Streamer>),
+}
+
+/// A kit campaign map's prefix in the map list (`campaigns/main_attila_map`).
+pub(crate) const CAMPAIGN: &str = "campaigns/";
+
+/// A map name's kind and folder name (`campaigns/<name>`: a kit campaign map).
+pub(crate) fn map_kind(name: &str) -> (MapKind, &str) {
+    // A campaign map of the packs (`campaigns/<map> (game files)`) is named by its folder too.
+    match name.strip_prefix(CAMPAIGN) {
+        Some(n) => (MapKind::Campaign, n.strip_suffix(wce_map_view::maps::GAME_FILES).unwrap_or(n)),
+        None => (MapKind::Battle, name),
+    }
+}
+
+/// The folder of a kit map under a `raw_data` (`terrain/battles/<map>`, `terrain/campaigns/<map>`).
+pub(crate) fn kit_map_dir(raw: &std::path::Path, name: &str) -> PathBuf {
+    match map_kind(name) {
+        (MapKind::Campaign, n) => raw.join("terrain/campaigns").join(n),
+        (_, n) => raw.join("terrain/battles").join(n),
+    }
+}
+
+/// The tile database folder of a kind of map.
+pub(super) fn database_dir(kind: MapKind) -> &'static str {
+    if kind == MapKind::Campaign { "terrain/tiles/campaign/_tile_database" } else { "terrain/tiles/battle/_tile_database" }
+}
+
+/// A tile database's `RENDER_PARAMS` `lf_height` and `vertical_offset` (its `_settings.xml`).
+pub(super) fn render_lf(settings: &std::path::Path) -> Option<(f64, f64)> {
+    let doc = wce_formats::xml_doc::XmlDoc::parse(std::fs::read(settings).ok()?).ok()?;
+    let e = doc.elements().iter().position(|el| el.name == "RENDER_PARAMS")?;
+    Some((doc.get(e, "lf_height")?.trim().parse().ok()?, doc.get(e, "vertical_offset")?.trim().parse().ok()?))
+}
+
+/// Campaign metadata follows the layered database's first settings file, independently of the map resources' source.
+pub(super) fn campaign_render_lf(roots: &[PathBuf], kind: MapKind) -> Option<(f64, f64)> {
+    if kind != MapKind::Campaign {
+        return None;
+    }
+    let settings = roots.iter().map(|r| r.join(database_dir(kind)).join("_settings.xml")).find(|p| p.is_file())?;
+    render_lf(&settings)
+}
+
+#[cfg(test)]
+mod campaign_metadata_tests {
+    use super::*;
+
+    #[test]
+    fn settings_follow_database_order_independently_of_map_resources() {
+        let scratch = std::env::temp_dir().join(format!(
+            "wce-campaign-metadata-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let roots: Vec<_> = ["project", "kit-first", "kit-second"].iter().map(|s| scratch.join(s)).collect();
+        let settings: Vec<_> = roots.iter().map(|r| r.join(database_dir(MapKind::Campaign)).join("_settings.xml")).collect();
+        for p in &settings {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        }
+        let write = |i: usize, height: f64, offset: f64| {
+            let xml = format!(r#"<ROOT><RENDER_PARAMS lf_height="{height}" vertical_offset="{offset}"/></ROOT>"#);
+            std::fs::write(&settings[i], xml).unwrap()
+        };
+        write(1, 810., 42.);
+        write(2, 920., 16.);
+        // A saved map and even an incomplete project database directory must not hide the kit's metadata.
+        std::fs::create_dir_all(kit_map_dir(&roots[0], "campaigns/test")).unwrap();
+        assert_eq!(campaign_render_lf(&roots, MapKind::Campaign), Some((810., 42.)));
+        // The project's complete settings file is authoritative over both kits.
+        write(0, 1234., 56.);
+        assert_eq!(campaign_render_lf(&roots, MapKind::Campaign), Some((1234., 56.)));
+        // As with TileDatabase::load_layered, a first settings file lacking a value does not borrow it from a later file.
+        std::fs::write(&settings[0], b"<ROOT/>").unwrap();
+        assert_eq!(campaign_render_lf(&roots, MapKind::Campaign), None);
+        // The native-map adapter's single packs database and battle-map defaults keep their existing behavior.
+        assert_eq!(campaign_render_lf(&roots[1..2], MapKind::Campaign), Some((810., 42.)));
+        assert_eq!(campaign_render_lf(&roots, MapKind::Battle), None);
+        for p in settings {
+            if p.is_file() {
+                std::fs::remove_file(p).unwrap();
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "../campaign_metadata_native_tests.rs"]
+mod campaign_metadata_native_tests;
+
+/// How the map list shows a map: its name (a map of the packs without its ` (game files)`) and, in brackets, where it is read from (the
+/// packs: `game files`; the projects' kit layout: `project`; an Assembly Kit: `kit: <its folder>`). The name stays the map's key.
+pub(super) fn map_label(name: &str, source: Option<String>) -> String {
+    let shown = name.strip_suffix(wce_map_view::maps::GAME_FILES).unwrap_or(name);
+    match source {
+        Some(s) => format!("{shown}  [{s}]"),
+        None => shown.to_owned(),
+    }
+}
+
+/// An Assembly Kit as the map list names it: the folder holding it (`Total War Attila` for `<game>/assembly_kit/raw_data`), else its own.
+pub(super) fn kit_name(raw: &std::path::Path) -> String {
+    let kit = raw.parent().unwrap_or(raw);
+    let named =
+        if kit.file_name().is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("assembly_kit")) { kit.parent() } else { Some(kit) };
+    named.and_then(|p| p.file_name()).map_or_else(|| raw.display().to_string(), |n| n.to_string_lossy().into_owned())
+}
+
+/// A kit's campaign maps (folders with a `tile_map.png`), as the map list names them.
+pub(super) fn kit_campaign_maps(raw: &std::path::Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(raw.join("terrain/campaigns"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.path().join("tile_map.png").is_file())
+        .map(|e| format!("{CAMPAIGN}{}", e.file_name().to_string_lossy()))
+        .collect();
+    out.sort();
+    out
+}
+
+/// What opening a map needs, taken from the editor on the UI thread.
+pub(super) struct OpenInputs {
+    pub(super) name: String,
+    pub(super) game_dir: &'static str,
+    pub(super) raw: PathBuf,
+
+    /// The `raw_data` folders kit-layout files are looked for in (`kit_roots`: the projects', then the kits'; the packs' tree in Rome 2).
+    pub(super) roots: Vec<PathBuf>,
+    pub(super) db: Arc<TileDatabase>,
+    pub(super) render_lf: Option<(f64, f64)>,
+    pub(super) files: Option<Arc<dyn Files>>,
+    pub(super) packs: Option<Arc<PacksTree>>,
+
+    /// A game without kit maps (Rome 2): the pack map is edited in its built form, from this folder when it has a saved copy (the
+    /// projects' `working_data/terrain/battles/<map>`), else from the packs.
+    pub(super) built: Option<PathBuf>,
+
+    /// The game and its install folder (a campaign's startpos and db: its roads at the start).
+    pub(super) game: &'static wce_foundation::game::GameProfile,
+    pub(super) install: Option<PathBuf>,
+
+    /// The map is read from an autosave copy (this folder, `raw` or `built` pointing into it): the document is modified until saved.
+    pub(super) restored_from: Option<PathBuf>,
+}
+
+/// The `raw_data` folders a placement's tile and a kit map are looked for in, in order: the projects' kit layout, then the Assembly Kits in
+/// the settings' order (`wce_tile::sources`).
+pub(crate) fn kit_roots(e: &Editor) -> Vec<PathBuf> {
+    let mut roots = e.settings_ref().assembly_kit_raw_dirs();
+    roots.retain(|raw| raw.join("terrain").is_dir());
+    let projects = e.settings_ref().kit_projects_dir().join("raw_data");
+    if projects.join("terrain").is_dir() {
+        roots.insert(0, projects);
+    }
+
+    roots
+}
+
+/// Where a kit map saves: its folder in the projects' kit layout (a map of the packs: nowhere, it is read-only).
+pub(super) fn save_dir(e: &Editor, d: &MapDocument) -> Option<PathBuf> {
+    let m = d.model()?;
+    if m.built {
+        return Some(built_dir(e, &d.name));
+    }
+
+    Some(kit_map_dir(&e.settings_ref().kit_projects_dir().join("raw_data"), &d.name))
+}
+
+/// Where a built map (a pack map of a game without kit maps) is saved: the projects' `working_data/terrain/battles/<map>` (a campaign map's `working_data/terrain/campaigns/<map>`).
+pub(crate) fn built_dir(e: &Editor, name: &str) -> PathBuf {
+    let working = e.settings_ref().kit_projects_dir().join("working_data/terrain");
+    match map_kind(name) {
+        (MapKind::Campaign, n) => working.join("campaigns").join(n),
+        _ => working.join("battles").join(name.strip_suffix(wce_map_view::maps::GAME_FILES).unwrap_or(name)),
+    }
+}
+
+/// A built map's files: its saved copy's, else the packs' folder's.
+pub(super) fn built_files(i: &OpenInputs, folder: &str) -> Result<wce_terrain_io::MapFiles, String> {
+    if let Some(dir) = i.built.as_ref().filter(|d| d.join("lf_height_map.dds").is_file()) {
+        return wce_terrain_io::MapFiles::from_dir(dir).map_err(|e| e.to_string());
+    }
+
+    let files = i.files.as_ref().ok_or("no game files")?;
+    let prefix = format!("{folder}/");
+    let mut out = vec![];
+    for p in files.list(&prefix, "") {
+        out.push((p[prefix.len()..].to_owned(), files.read(&p)?));
+    }
+
+    Ok(wce_terrain_io::MapFiles::from_bytes(out))
+}
+
+/// The kit with the battle tile database (its `raw_data`).
+pub(super) fn database_root(e: &Editor) -> Option<PathBuf> {
+    // A whole kit first (battle and campaign databases: decompiling a pack's tile reads both); a project with only a battle database
+    // copied into it would make every pack tile fail.
+    let roots = kit_roots(e);
+    let has = |r: &PathBuf, kind: &str| r.join(format!("terrain/tiles/{kind}/_tile_database")).is_dir();
+    roots.iter().find(|r| has(r, "battle") && has(r, "campaign")).or_else(|| roots.iter().find(|r| has(r, "battle"))).cloned()
+}
+
+/// The land nearest the map's centre (a sample above the sea, on a grid of about 256 a side), where a map's view starts: the campaign
+/// map's centre is the Aegean, a view of fog and water. None for a map all under the sea.
+pub(super) fn land_near_centre(lf: &wce_scene::render_scene::LfMap) -> Option<Float3> {
+    const ABOVE_SEA: f32 = 20.0;
+    let v = lf.values.read();
+    let stride = (lf.nx.max(lf.nz) / 256).max(1);
+    let (ci, cj) = (-lf.x0 / lf.step, -lf.z0 / lf.dz());
+    (0..lf.nz)
+        .step_by(stride as usize)
+        .flat_map(|j| (0..lf.nx).step_by(stride as usize).map(move |i| (i, j)))
+        .map(|(i, j)| (lf.x0 + i as f32 * lf.step, lf.z0 + j as f32 * lf.dz(), (i as f32 - ci).powi(2) + (j as f32 - cj).powi(2)))
+        .map(|(x, z, d)| (x, z, d, lf.height_in(&v, x, z)))
+        .filter(|&(.., h)| h > ABOVE_SEA)
+        .min_by(|a, b| a.2.total_cmp(&b.2))
+        .map(|(x, z, _, h)| Float3::new(x, h, z))
+}
+
+/// A model's field as the map context's: the same samples, shared.
+pub(super) fn lf_field(f: &wce_terrain::paged::PagedU16) -> LfField {
+    LfField::shared(f.grid().clone())
+}
+
+/// Reads a map (a worker's job).
+pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
+    let packs_folder = game_map_folder(&i.name, i.game_dir);
+    let db = match (&packs_folder, &i.packs) {
+        // A map of the packs names the packs' tiles (a mod's among them): read with their database.
+        (Some(_), Some(p)) => p
+            .raw()
+            .ok()
+            .and_then(|r| TileDatabase::load(&r.join(database_dir(map_kind(&i.name).0))).ok())
+            .map_or_else(|| i.db.clone(), Arc::new),
+        _ => i.db.clone(),
+    };
+
+    let (mut placed, locations, source, model, sea, messages) = match packs_folder {
+        Some(folder) => {
+            let (mut placed, locations) = load_map(&i.name, i.game_dir, &i.raw, &db, i.files.as_deref())?;
+            let sea = i.files.as_ref().and_then(|f| built_lf_heights("lf_sea_height_map", |n| f.read(&format!("{folder}/{n}")).ok()));
+            // A game without kit maps: the built files are the model (its LF the one shown: a saved copy's edits).
+            let model = match &i.built {
+                Some(_) => {
+                    let m = wce_terrain_io::built::read(&i.name, &built_files(i, &folder)?).map_err(|e| e.to_string())?;
+                    if let Some(f) = m.lf(LfRole::Land) {
+                        Arc::make_mut(&mut placed).lf = Some(lf_field(f.get()));
+                    }
+
+                    // The placements the model has (a saved copy's edits).
+                    if let Some(list) = &m.tile_list {
+                        let lf = placed.lf.clone();
+                        placed = Arc::new(wce_tile::battle_map::context::PlacedMap::from_tile_list(&i.name, list.get(), &db, lf));
+                    }
+
+                    Some(m)
+                }
+
+                None => None,
+            };
+
+            (placed, locations, MapSource::Packs(folder), model, sea, vec![])
+        }
+
+        // A kit map: its files into the model, the model filled as BOB fills the files (the same fill runs again after an edit).
+        None => {
+            let dir = kit_map_dir(&i.raw, &i.name);
+            let files = wce_terrain_io::MapFiles::from_dir(&dir).map_err(|e| e.to_string())?;
+            let model = wce_terrain_io::attila::read(map_kind(&i.name).1, map_kind(&i.name).0, &files).map_err(|e| e.to_string())?;
+            log::info(format!("terrain open {}: model read, {}", i.name, wce_foundation::heap::note()));
+            let inputs = crate::refill::FillInputs::of(&model).ok_or_else(|| format!("{}: no tile_map.png", dir.display()))?;
+            let (placed, messages, cached) = inputs.fill_cached(&db, &i.name);
+            log::info(format!(
+                "terrain open {}: filled{}, {}",
+                i.name,
+                if cached { " (from the cache)" } else { "" },
+                wce_foundation::heap::note()
+            ));
+            let sea = model.lf(LfRole::Sea).map(|f| lf_field(f.get()));
+            (Arc::new(placed), None, MapSource::Kit(dir), Some(model), sea, messages)
+        }
+    };
+
+    // The sea tiles stand on the map's sea LF (the Tile tool's map context keeps them on a flat -20 m).
+    Arc::make_mut(&mut placed).sea_lf = sea;
+
+    // The placements' climates by index as the game reads them: its tile database in the packs (a mod's, TDD's ninth campaign climate
+    // `wasteland`, Mordor's), past the kit's. With the kit's alone the index had no name: Mordor's mountains took the default climate's
+    // light rock (TDD capture of 2026-11-21: the game's dark `mordor_a`).
+    if let Some(files) = i.files.as_deref() {
+        let kind = if map_kind(&i.name).0 == MapKind::Campaign { "campaign" } else { "battle" };
+        let packs = wce_tile_editor::climate_db::effective_climates(wce_formats::tile_climate::ClimateList::default(), kind, Some(files));
+        let names: Vec<String> = packs.climates.iter().map(|c| c.name.clone()).collect();
+        let known = &placed.climates;
+        if names.len() > known.len() && names.iter().zip(known).all(|(a, b)| a.eq_ignore_ascii_case(b)) {
+            log::info(format!("terrain open {}: climates past the kit's from the packs' database: {:?}", i.name, &names[known.len()..]));
+            Arc::make_mut(&mut placed).climates = names;
+        }
+    }
+
+    // The LF's metres come from the selected database settings, even when the map resources are a saved project copy.
+    let kind = map_kind(&i.name).0;
+    if let Some((h, o)) = i.render_lf {
+        let m = Arc::make_mut(&mut placed);
+        (m.lf_height, m.vertical_offset) = (h, o);
+    }
+
+    let roads = if kind == MapKind::Campaign { campaign_roads(i) } else { None };
+    let world = (kind == MapKind::Campaign)
+        .then(|| i.files.as_ref()?.read(&format!("campaign_maps/{}/map_data.esf", map_kind(&i.name).1)).ok())
+        .flatten()
+        .and_then(|b| wce_terrain_io::attila::cities::world_bounds(&b));
+    if kind == MapKind::Campaign {
+        log::info(format!("terrain open {}: the world {world:?} (map_data.esf)", i.name));
+    }
+
+    let restored_from = i.restored_from.clone();
+    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, roads, restored_from, world })
+}
+
+impl TerrainTool {
+    /// The kits' tile databases of a kind of map (battle, campaign) as one.
+    pub(super) fn databases_of(&mut self, roots: &[PathBuf], kind: MapKind) -> Result<Arc<TileDatabase>, String> {
+        let slot = if kind == MapKind::Campaign { &mut self.campaign_db } else { &mut self.db };
+        if let Some((r, db)) = slot.as_ref()
+            && r == roots
+        {
+            return Ok(db.clone());
+        }
+
+        let folders: Vec<PathBuf> = roots.iter().map(|r| r.join(database_dir(kind))).filter(|f| f.is_dir()).collect();
+        if folders.is_empty() {
+            return Err(format!("no {} in the kits", database_dir(kind)));
+        }
+
+        let db = Arc::new(TileDatabase::load_layered(&folders.iter().map(PathBuf::as_path).collect::<Vec<_>>())?);
+        *slot = Some((roots.to_vec(), db.clone()));
+        Ok(db)
+    }
+
+    /// The packs' tiles in the kit's layout, for the current packs.
+    pub(super) fn prepare_packs(&mut self, e: &Editor) {
+        let kits = wce_tile::sources::assembly_kit_roots(e.settings_ref());
+        let stale = self.packs.as_ref().is_some_and(|t| e.vfs().is_none_or(|v| !t.same_sources(v, &kits)));
+        if (self.packs.is_none() || stale)
+            && let Some(vfs) = e.vfs().cloned()
+        {
+            // The Assembly Kits, not the projects' layout (decompiling reads the tile databases' settings of the first kit that has each;
+            // a projects folder with one copied in is not a kit), none in Rome 2 (the packs' database then).
+            let tree = Arc::new(PacksTree::new(vfs, kits, &e.settings_ref().paths().cache_dir().join("neighbours"), e.game().key));
+            let t = tree.clone();
+            self.provider = Some(Arc::new(move |location: &str, variation: &str| t.tile(location, variation)));
+            self.packs = Some(tree);
+        }
+    }
+
+    /// The maps to choose from: the packs' battle maps, then each kit's.
+    pub(super) fn refresh_maps(&mut self, e: &Editor) {
+        let roots = kit_roots(e);
+        if self.maps_for == roots && !self.maps.is_empty() {
+            return;
+        }
+
+        self.maps.clear();
+        self.map_labels.clear();
+        if let Some(f) = e.files() {
+            self.maps.extend(game_maps(f.as_ref(), e.game().campaign_battle_map, !e.game().features.kit_tiles));
+            // The packs' campaign maps too (Rome 2's `terrain/campaigns/<map>/terrain.tile_list`; a mod's of a game with kit maps, TDD's).
+            self.maps.extend(wce_map_view::maps::game_campaign_maps(f.as_ref()));
+            self.map_labels.extend(self.maps.iter().map(|m| map_label(m, Some("game files".to_owned()))));
+        }
+
+        let projects = e.settings_ref().kit_projects_dir().join("raw_data");
+        for r in &roots {
+            for m in kit_maps(r).into_iter().chain(kit_campaign_maps(r)) {
+                if !self.maps.contains(&m) {
+                    // Read from the first root that has it (`inputs`): the projects' kit layout, else an Assembly Kit.
+                    let source = if *r == projects { "project".to_owned() } else { format!("kit: {}", kit_name(r)) };
+                    self.map_labels.push(map_label(&m, Some(source)));
+                    self.maps.push(m);
+                }
+            }
+        }
+
+        self.maps_for = roots;
+        self.map = self.map.clamp(0, (self.maps.len() as i32 - 1).max(0));
+    }
+
+    /// What opening `name` needs.
+    pub(super) fn inputs(&mut self, e: &Editor, name: &str) -> Result<OpenInputs, String> {
+        self.prepare_packs(e);
+        // A game without kit maps (Rome 2): the maps of its packs, with the packs' tile database (`PacksTree::raw`). So is a campaign
+        // map of the packs in a game with kit maps (a mod's: TDD's): its tiles and its database settings are the packs'.
+        let packs_campaign = name.starts_with(wce_map_view::maps::GAME_CAMPAIGN) && name.ends_with(wce_map_view::maps::GAME_FILES);
+        if !e.game().features.kit_tiles || packs_campaign {
+            if game_map_folder(name, e.game().campaign_battle_map).is_none() {
+                return Err(format!("{}: no kit maps; open one of the packs' (game files)", e.game().display_name));
+            }
+
+            let raw = self.packs.as_ref().ok_or("no game files")?.raw()?;
+            let db = self.databases_of(std::slice::from_ref(&raw), map_kind(name).0)?;
+            let render_lf = campaign_render_lf(std::slice::from_ref(&raw), map_kind(name).0);
+            let built = Some(built_dir(e, name));
+            return Ok(OpenInputs {
+                name: name.to_owned(),
+                game_dir: e.game().campaign_battle_map,
+                roots: vec![raw.clone()],
+                raw,
+                db,
+                render_lf,
+                files: e.files(),
+                packs: self.packs.clone(),
+                built,
+                game: e.game(),
+                install: e.settings_ref().game_dir(),
+                restored_from: None,
+            });
+        }
+
+        let roots = kit_roots(e);
+        let raw = roots
+            .iter()
+            .find(|r| kit_map_dir(r, name).join("tile_map.png").is_file())
+            .cloned()
+            .or_else(|| database_root(e))
+            .ok_or("no Assembly Kit with a battle tile database in the settings")?;
+        // Every kit's tiles (a project's few and the Assembly Kit's): the project's database alone misses the map's tiles.
+        let db = self.databases_of(&roots, map_kind(name).0)?;
+        let render_lf = campaign_render_lf(&roots, map_kind(name).0);
+        Ok(OpenInputs {
+            name: name.to_owned(),
+            game_dir: e.game().campaign_battle_map,
+            roots,
+            raw,
+            db,
+            render_lf,
+            files: e.files(),
+            packs: self.packs.clone(),
+            built: None,
+            game: e.game(),
+            install: e.settings_ref().game_dir(),
+            restored_from: None,
+        })
+    }
+
+    /// Starts reading a map (the open map gives way: asked about first when it has unsaved changes, the read starts after the prompt's Save
+    /// or Discard).
+    pub(super) fn start_open(&mut self, e: &mut Editor, name: &str) {
+        let again = name.to_owned();
+        let retry = Box::new(move |e: &mut Editor| {
+            e.with_tool::<Self, _>(|t, e| {
+                t.start_open(e, &again);
+                Ok(format!("reading {again}"))
+            })
+            .unwrap_or_else(|| Err("the Terrain tool is busy".to_owned()))
+        });
+
+        match e.clear_to_replace(TERRAIN_TOOL_ID, retry) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(err) => {
+                e.status(&format!("Terrain: {err}"), true);
+                self.status = err;
+                return;
+            }
+        }
+
+        match self.inputs(e, name) {
+            Ok(i) => self.spawn_read(e, i),
+            Err(err) => self.status = err,
+        }
+    }
+
+    /// Reads a map on a worker; `poll` takes the document in.
+    pub(super) fn spawn_read(&mut self, e: &mut Editor, i: OpenInputs) {
+        let name = i.name.clone();
+        // A kit map is filled as BOB does: the campaign map's 2.9 million cells take a while.
+        let kit = game_map_folder(&name, e.game().campaign_battle_map).is_none();
+        self.busy = if kit {
+            format!("reading {name} and filling it with tiles as BOB does (the kit's campaign map: about a minute and a half)")
+        } else {
+            format!("reading {name}")
+        };
+
+        self.busy_since = Some(std::time::Instant::now());
+        e.status(&format!("Terrain: {}...", self.busy), false);
+        self.worker = Some(Worker::spawn("terrain read", move || {
+            let r = open_map(&i);
+            if let (Err(err), Some(copy)) = (&r, &i.restored_from) {
+                log::warn(format!(
+                    "terrain: {name}'s autosave copy did not open ({err}); it stays in {} until the editor quits",
+                    copy.display()
+                ));
+            }
+
+            Job::Opened(r)
+        }));
+    }
+
+    /// A map's autosave copy (`MapDocument::autosave_to`) read as the map: made whole, in the layout the map is read from (a kit map's
+    /// `raw_data/terrain/...`, a built map's folder), then read on a worker like any open.
+    pub(super) fn restore_map(&mut self, e: &mut Editor, copy: &Path, name: &str) -> Result<(), String> {
+        if self.worker.is_some() {
+            return Err(format!("the Terrain tool is busy ({})", self.busy));
+        }
+
+        let map = MapDocument::complete_autosave(copy)?;
+        self.refresh_maps(e);
+        let mut i = self.inputs(e, name)?;
+        if i.built.is_some() {
+            i.built = Some(map);
+        } else {
+            let raw = copy.join("raw_data");
+            let dir = kit_map_dir(&raw, name);
+            if let Some(parent) = dir.parent() {
+                std::fs::create_dir_all(parent).map_err(|err| format!("{}: {err}", parent.display()))?;
+            }
+
+            std::fs::rename(&map, &dir).map_err(|err| format!("{}: {err}", dir.display()))?;
+            i.raw = raw;
+        }
+
+        i.restored_from = Some(copy.to_path_buf());
+        self.spawn_read(e, i);
+        Ok(())
+    }
+
+    /// A document read: the tool's document in place of the open one (the view follows it). The open one was cleared when the read
+    /// started; changes made to it during the read are asked about again.
+    pub(super) fn adopt(&mut self, e: &mut Editor, d: Box<MapDocument>) {
+        let mut d = d;
+        d.save_dir = save_dir(e, &d);
+        if let Err(err) = d.observe_save_destination() {
+            self.status = err;
+            return;
+        }
+        self.adopt_prepared(e, d);
+    }
+
+    pub(super) fn adopt_prepared(&mut self, e: &mut Editor, mut d: Box<MapDocument>) {
+        if let Some(path) = &d.save_dir {
+            match e.docs.destination_owner(path, e.docs.of_tool(TERRAIN_TOOL_ID)) {
+                Ok(Some(id)) => {
+                    self.status = format!("already open: {}", e.docs.find(id).map(|d| d.title()).unwrap_or_default());
+                    return;
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    self.status = err;
+                    return;
+                }
+            }
+        }
+        if e.docs.of_tool(TERRAIN_TOOL_ID).and_then(|id| e.docs.find(id)).is_some_and(|old| old.modified()) {
+            // The read map waits in the prompt's open; it comes back here when the open can go on at once.
+            let held = std::rc::Rc::new(std::cell::RefCell::new(Some(d)));
+            let waiting = held.clone();
+            let retry = Box::new(move |e: &mut Editor| {
+                let Some(d) = waiting.borrow_mut().take() else { return Err("the map was opened already".to_owned()) };
+                let name = d.name.clone();
+                e.with_tool::<Self, _>(|t, e| t.adopt_prepared(e, d))
+                    .map(|()| format!("opened {name}"))
+                    .ok_or_else(|| "the Terrain tool is busy".to_owned())
+            });
+
+            match e.clear_to_replace(TERRAIN_TOOL_ID, retry) {
+                Ok(true) => {}
+                Ok(false) => return,
+                Err(err) => {
+                    e.status(&format!("Terrain: {err}"), true);
+                    self.status = err;
+                    return;
+                }
+            }
+
+            let Some(back) = held.borrow_mut().take() else { return };
+            d = back;
+        }
+
+        self.status = format!("{}: {}", d.name, d.summary());
+        self.take_start_season(&d);
+        match e.replace_document(TERRAIN_TOOL_ID, d) {
+            Ok(id) => self.start_view(e, id),
+            Err(err) => e.status(&format!("Terrain: {err}"), true),
+        }
+    }
+
+    /// Takes in what the workers finished.
+    pub(super) fn poll(&mut self, e: &mut Editor) {
+        let Some(worker) = &self.worker else { return };
+        let job = match worker.poll() {
+            Poll::Running => return,
+            Poll::Done(job) => Some(job),
+            Poll::Failed => None,
+        };
+        self.worker = None;
+        let what = std::mem::take(&mut self.busy);
+        let took = self.busy_since.take().map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let Some(job) = job else {
+            self.building = 0;
+            self.status = format!("{what} stopped (the log has why)");
+            e.status(&format!("Terrain: {}", self.status), true);
+            return;
+        };
+
+        match job {
+            Job::Opened(Ok(l)) => {
+                e.status(&format!("Terrain: {} read in {took:.0} s", l.name), false);
+                self.adopt(e, l.document());
+            }
+
+            Job::Opened(Err(err)) => {
+                e.status(&format!("Terrain: {err}"), true);
+                self.status = err;
+            }
+
+            Job::Built(id, s) => {
+                if e.docs.find(id).is_some() && e.docs.of_tool(TERRAIN_TOOL_ID) == Some(id) {
+                    self.show(e, id, s);
+                } else {
+                    self.building = 0;
+                }
+            }
+        }
+    }
+
+    /// Opens a map and waits for its view (scripts).
+    pub(super) fn open_now(&mut self, e: &mut Editor, name: &str) -> Result<String, String> {
+        let again = name.to_owned();
+        let retry = Box::new(move |e: &mut Editor| {
+            e.with_tool::<Self, _>(|t, e| t.open_now(e, &again)).unwrap_or_else(|| Err("the Terrain tool is busy".to_owned()))
+        });
+        if !e.clear_to_replace(TERRAIN_TOOL_ID, retry)? {
+            return Ok(format!("asking about the map's unsaved changes before opening {name}"));
+        }
+
+        self.refresh_maps(e);
+        let i = self.inputs(e, name)?;
+        let mut d = open_map(&i)?.document();
+        d.save_dir = save_dir(e, &d);
+        d.observe_save_destination()?;
+        self.take_start_season(&d);
+        let summary = format!("{}: {}", d.name, d.summary());
+        let rq = self.request(e, &d).ok_or("no kit with a tile database")?;
+        let id = e.replace_document(TERRAIN_TOOL_ID, d)?;
+        let s = Box::new(Streamer::new(rq, e.files()));
+        self.show(e, id, s);
+        self.status.clone_from(&summary);
+        Ok(summary)
+    }
+}

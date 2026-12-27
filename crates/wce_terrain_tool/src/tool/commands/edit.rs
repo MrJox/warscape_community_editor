@@ -1,0 +1,459 @@
+//! The edits, the fill, the checks, the export and the launch.
+
+use super::*;
+
+pub(super) fn register(c: &mut CommandRegistry<Editor>) {
+    c.add(
+        "terrain_paint",
+        "terrain_paint [sea] <raise|lower|smooth|flatten|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]",
+        "the Terrain tool: one LF stroke of dabs at a map cell (flatten: to the height there), onto the history; `sea`: on the sea LF",
+        |e, a| {
+            let usage =
+                "usage: terrain_paint [sea] <raise|lower|smooth|flatten|noise> <cell x> <cell y> <radius m> <amount m or strength> [dabs]";
+            let sea = a.first().is_some_and(|v| v == "sea");
+            let a = if sea { &a[1..] } else { a };
+            let Some(op) = a.first().and_then(|o| LF_OPS.iter().position(|n| n == o)) else { return CommandResult::fail(usage) };
+            let nums: Vec<f64> = a[1..].iter().filter_map(|v| v.parse().ok()).collect();
+            let [cx, cy, radius, amount, ..] = nums[..] else { return CommandResult::fail(usage) };
+            let dabs = nums.get(4).map_or(1, |&n| n.max(1.0) as usize);
+            with_terrain(e, |t, e| {
+                let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
+                let Some(field) = d.lf_field(if sea { LfRole::Sea } else { LfRole::Land }) else {
+                    return CommandResult::fail("the shown map has no such LF to paint (a map of the packs, or no sea LF)");
+                };
+                let (ppc_x, ppc_y) = (
+                    f64::from(field.width()) / f64::from(d.placed.width.max(1)),
+                    f64::from(field.height()) / f64::from(d.placed.height.max(1)),
+                );
+                let (x, y) = (cx * ppc_x, cy * ppc_y);
+                let saved = t.paint.clone();
+                t.paint.op = op as i32;
+                t.paint.sea = sea;
+                t.paint.radius_m = radius as f32;
+                if matches!(op, 2 | 3) {
+                    t.paint.share = amount as f32
+                } else {
+                    t.paint.amount_m = amount as f32
+                }
+                if !t.begin_stroke(e, Some((x, y))) {
+                    t.paint = saved;
+                    return CommandResult::fail("no stroke");
+                }
+
+                for _ in 0..dabs {
+                    t.dab(e, x, y);
+                }
+
+                let r = t.end_stroke(e);
+                t.paint = saved;
+                match r {
+                    Some(bytes) => CommandResult::success(format!(
+                        "{} at sample ({x:.0}, {y:.0}): {dabs} dabs, the record keeps {} KB",
+                        LF_OPS[op],
+                        bytes / 1024
+                    )),
+                    None => CommandResult::fail("the stroke changed nothing"),
+                }
+            })
+        },
+    );
+
+    c.add(
+        "terrain_brush",
+        "terrain_brush on|off",
+        "the Terrain tool: the LF brush on the left button (the LF brush panel's paint box), with its settings as they are",
+        |e, a| {
+            let on = match a.first().map(String::as_str) {
+                Some("on") => true,
+                Some("off") => false,
+                _ => return CommandResult::fail("usage: terrain_brush on|off"),
+            };
+
+            with_terrain(e, |t, e| {
+                if on && !e.docs.find_as::<MapDocument>(t.shown).is_some_and(|d| d.lf_field(LfRole::Land).is_some()) {
+                    return CommandResult::fail("the shown map has no LF to paint (a map of the packs)");
+                }
+
+                t.paint.on = on;
+                CommandResult::success("")
+            })
+        },
+    );
+
+    c.add("terrain_stroke", "terrain_stroke <raise|lower|smooth|flatten|noise> <x0> <y0> <x1> <y1> <radius m> <amount m or strength> [events]", "the Terrain tool: a land LF stroke along a line of map cells as the mouse paints it, its moves `events` (default 2) along the line; reports the field's sum", |e, a| {
+        let usage = "usage: terrain_stroke <raise|lower|smooth|flatten|noise> <x0> <y0> <x1> <y1> <radius m> <amount m or strength> [events]";
+        let Some(op) = a.first().and_then(|o| LF_OPS.iter().position(|n| n == o)) else { return CommandResult::fail(usage) };
+        let nums: Vec<f64> = a[1..].iter().filter_map(|v| v.parse().ok()).collect();
+        let [x0, y0, x1, y1, radius, amount, ..] = nums[..] else { return CommandResult::fail(usage) };
+        let events = nums.get(6).map_or(2, |&n| n.max(2.0) as usize);
+        with_terrain(e, |t, e| {
+            let Some(d) = e.docs.find_as::<MapDocument>(t.shown) else { return CommandResult::fail("no map shown") };
+            let Some(field) = d.lf_field(LfRole::Land) else { return CommandResult::fail("the shown map has no LF to paint (a map of the packs)") };
+            let (ppc_x, ppc_y) = (f64::from(field.width()) / f64::from(d.placed.width.max(1)), f64::from(field.height()) / f64::from(d.placed.height.max(1)));
+            let saved = t.paint.clone();
+            t.paint.op = op as i32;
+            t.paint.sea = false;
+            t.paint.radius_m = radius as f32;
+            if matches!(op, 2 | 3) { t.paint.share = amount as f32 } else { t.paint.amount_m = amount as f32 }
+            if !t.begin_stroke(e, Some((x0 * ppc_x, y0 * ppc_y))) {
+                t.paint = saved;
+                return CommandResult::fail("no stroke");
+            }
+
+            for k in 0..events {
+                let f = k as f64 / (events - 1) as f64;
+                t.dab_to(e, (x0 + (x1 - x0) * f) * ppc_x, (y0 + (y1 - y0) * f) * ppc_y);
+            }
+
+            let r = t.end_stroke(e);
+            t.paint = saved;
+            let sum: u64 = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.lf_field(LfRole::Land)).map_or(0, |f| f.to_vec().iter().map(|&v| u64::from(v)).sum());
+            match r {
+                Some(bytes) => CommandResult::success(format!("{} along ({x0}, {y0}) .. ({x1}, {y1}), {events} moves: the record keeps {} KB, the field's sum {sum}", LF_OPS[op], bytes / 1024)),
+                None => CommandResult::fail("the stroke changed nothing"),
+            }
+        })
+    });
+
+    c.add(
+        "terrain_lf_patches",
+        "terrain_lf_patches",
+        "the Terrain tool: Terry's Apply Per-Tile LF Patches on the shown map (the custom-mesh tiles' lf_mask.tif into the land LF)",
+        |e, _| {
+            with_terrain(e, |t, e| match t.apply_lf_patches(e) {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            })
+        },
+    );
+
+    c.add("terrain_cells", "terrain_cells <layer index | tile_map | climate> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>", "the Terrain tool: one cell stroke on a kit map's layer (its index in the Cell layers list; rect corners inclusive), onto the history", |e, a| {
+        let usage = "usage: terrain_cells <layer> brush <x> <y> <radius> <r> <g> <b> | rect <x0> <y0> <x1> <y1> <r> <g> <b> | fill <x> <y> <r> <g> <b>";
+        let (Some(layer), Some(mode)) = (a.first().cloned(), a.get(1)) else { return CommandResult::fail(usage) };
+        let n: Vec<i64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();
+        let (mode, from, to, radius, colour) = match (mode.as_str(), &n[..]) {
+            ("brush", [x, y, rad, r, g, b]) => (0, (*x, *y), (*x, *y), *rad, [*r, *g, *b]),
+            ("rect", [x0, y0, x1, y1, r, g, b]) => (1, (*x0, *y0), (*x1, *y1), 0, [*r, *g, *b]),
+            ("fill", [x, y, r, g, b]) => (2, (*x, *y), (*x, *y), 0, [*r, *g, *b]),
+            _ => return CommandResult::fail(usage),
+        };
+
+        with_terrain(e, |t, e| {
+            // A layer by index or role (tile_map, climate).
+            let role = match layer.as_str() {
+                "tile_map" => Some(wce_terrain::LayerRole::TileMap),
+                "climate" => Some(wce_terrain::LayerRole::Climate),
+                _ => None,
+            };
+
+            let model = e.docs.find_as::<MapDocument>(t.shown).and_then(|d| d.model());
+            let Some(layer) = layer.parse::<usize>().ok().or_else(|| model.and_then(|m| m.layers.iter().position(|(r, _)| Some(r) == role.as_ref()))) else {
+                return CommandResult::fail("no such layer on the shown map");
+            };
+
+            let saved = (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour);
+            (t.cells.layer, t.cells.mode, t.cells.radius) = (layer, mode, radius as i32);
+            t.cells.colour = [colour[0] as u8, colour[1] as u8, colour[2] as u8, 255];
+            let shown = t.shown;
+            let r = if t.cells.press(e, shown, from) {
+                t.cells.drag(e, to);
+                t.cells.release(e)
+            } else {
+                None
+            };
+
+            (t.cells.layer, t.cells.mode, t.cells.radius, t.cells.colour) = saved;
+            match r {
+                Some(m) => CommandResult::success(m),
+                None => CommandResult::fail("no cells changed (no kit map, no such layer, or outside it)"),
+            }
+        })
+    });
+
+    c.add("terrain_placements", "terrain_placements count | select <x> <y> | place <x> <y> <tile> [variation] [degrees] | move <x> <y> | turn | remove | variation <k>", "the Terrain tool: a built map's placements (Rome 2's pack maps; cells; on the selected one; one step on the history each)", |e, a| {
+        use crate::placements::{Mode, PlacementsPanel};
+        let usage = "usage: terrain_placements count | select <x> <y> | place <x> <y> <tile> [variation] [degrees] | move <x> <y> | turn | remove | variation <k>";
+        let num = |i: usize| a.get(i).and_then(|v| v.parse::<i64>().ok());
+        with_terrain(e, |t, e| {
+            let doc = t.shown;
+            let at = num(1).zip(num(2));
+            let click = |t: &mut TerrainTool, e: &mut Editor, mode: Mode, at: (i64, i64)| {
+                let was = t.placements.mode;
+                t.placements.mode = mode;
+                let r = t.placements.click(e, doc, at);
+                t.placements.mode = was;
+                r
+            };
+
+            let selected = t.placements.selected.ok_or_else(|| "select a placement first".to_owned());
+            let r = match (a.first().map(String::as_str), at) {
+                (Some("count"), _) => e.docs.find_as::<MapDocument>(doc).and_then(|d| d.model()).and_then(|m| m.tile_list.as_ref())
+                    .map(|l| format!("{} placements, {} tiles, bounds {:?}", l.get().placements.len(), l.get().names.len(), l.get().bounds))
+                    .ok_or_else(|| "no placements to edit (a built map with a terrain.tile_list)".to_owned()),
+                (Some("select"), Some(at)) => click(t, e, Mode::Select, at),
+                (Some("move"), Some(at)) => click(t, e, Mode::Move, at),
+                (Some("place"), Some(at)) if a.len() >= 4 => {
+                    let v = num(4).unwrap_or(0) as i32;
+                    let deg = num(5).unwrap_or(0) as i32;
+                    t.placements.choose(&a[3], v, deg);
+                    click(t, e, Mode::Place, at)
+                }
+
+                (Some("turn"), _) => selected.and_then(|i| PlacementsPanel::turn(e, doc, i)),
+                (Some("remove"), _) => selected.and_then(|i| {
+                    let r = PlacementsPanel::remove(e, doc, i);
+                    if r.is_ok() {
+                        t.placements.selected = None;
+                    }
+                    r
+                }),
+                (Some("variation"), _) => match (selected, num(1)) {
+                    (Ok(i), Some(k)) => PlacementsPanel::set_variation(e, doc, i, k.clamp(0, 255) as u8),
+                    (Err(err), _) => Err(err),
+                    _ => Err(usage.to_owned()),
+                },
+                _ => Err(usage.to_owned()),
+            };
+
+            match r {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            }
+        })
+    });
+
+    c.add(
+        "terrain_explicit",
+        "terrain_explicit add <x> <y> <tile or variation path> <degrees> | remove <i> | list",
+        "the Terrain tool: the shown kit map's explicit tiles (one step on the history each)",
+        |e, a| {
+            let usage = "usage: terrain_explicit add <x> <y> <path> <degrees> | remove <i> | list";
+            with_terrain(e, |t, e| {
+                let shown = t.shown;
+                match (a.first().map(String::as_str), &a.get(1..).unwrap_or_default()) {
+                    (Some("add"), [x, y, path, deg]) => {
+                        let (Ok(x), Ok(y), Ok(deg)) = (x.parse::<i64>(), y.parse::<i64>(), deg.parse::<i32>()) else {
+                            return CommandResult::fail(usage);
+                        };
+                        t.explicit.choose(path, deg);
+                        match t.explicit.place(e, shown, (x, y)) {
+                            Ok(m) => CommandResult::success(m),
+                            Err(err) => CommandResult::fail(err),
+                        }
+                    }
+
+                    (Some("remove"), [i]) => match i.parse::<usize>() {
+                        Ok(i) if crate::explicit_tiles::ExplicitPanel::remove(e, shown, i) => {
+                            CommandResult::success(format!("explicit tile {i} removed"))
+                        }
+                        _ => CommandResult::fail("no such explicit tile"),
+                    },
+
+                    (Some("list"), []) => {
+                        let d = e.docs.find_as::<MapDocument>(shown);
+                        let lines: Vec<String> = d
+                            .and_then(|d| d.model())
+                            .and_then(|m| m.explicit.as_ref())
+                            .map(|x| x.get().tiles().map(|t| format!("{},{},{},{}", t.x, t.y, t.path, t.rotation)).collect())
+                            .unwrap_or_default();
+                        CommandResult::success(format!("{} explicit tiles: {}", lines.len(), lines.join("; ")))
+                    }
+
+                    _ => CommandResult::fail(usage),
+                }
+            })
+        },
+    );
+
+    c.add("terrain_terry", "terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> <x> <z> <x> <z> ... | delete <id> | duplicate <id> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>", "the Terrain tool: the shown kit map's .terry entities (metres from the map's centre, ids in hex; one step on the history each)", |e, a| {
+        let usage = "usage: terrain_terry count | bca <x> <z> | prop <x> <z> <model> [scale] | vfx <x> <z> <effect> | ev <x> <z> <lighting> <inner> <outer> | generate | points <id> <x> <z> ... | zone <x> <z> ... | delete <id> | duplicate <id> | set <id> <component> <attr> <value> | move <id> <dx> <dz> | get <id>";
+        let hex = |v: &String| u64::from_str_radix(v, 16).ok();
+        let nums: Vec<f64> = a.iter().skip(1).filter_map(|v| v.parse().ok()).collect();
+        with_terrain(e, |t, e| {
+            let doc = t.shown;
+            let r = match (a.first().map(String::as_str), a.len()) {
+                (Some("count"), 1) => {
+                    let d = e.docs.find_as::<MapDocument>(doc);
+                    Ok(d.and_then(|d| d.project()).map_or_else(|| "no .terry project".to_owned(), |p| {
+                        let mut kinds: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+                        for x in &p.entities {
+                            *kinds.entry(p.kind(x).name()).or_default() += 1;
+                        }
+
+                        format!("{} entities: {kinds:?}", p.entities.len())
+                    }))
+                }
+
+                (Some("bca"), 3) if nums.len() == 2 => crate::terry_view::new_bca(e, doc, [nums[0], nums[1]]),
+                (Some("prop"), 4 | 5) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => {
+                    let scale = a.get(4).and_then(|v| v.parse().ok()).unwrap_or(1.0);
+                    crate::terry_view::new_prop(e, doc, [nums[0], nums[1]], &a[3], scale)
+                }
+
+                (Some("vfx"), 4) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => crate::terry_view::new_vfx(e, doc, [nums[0], nums[1]], &a[3]),
+                (Some("ev"), 6) if a[1].parse::<f64>().is_ok() && a[2].parse::<f64>().is_ok() => match (a[4].parse(), a[5].parse()) {
+                    (Ok(i), Ok(o)) => crate::terry_view::new_environment_volume(e, doc, [nums[0], nums[1]], &a[3], [i, o]),
+                    _ => Err(usage.to_owned()),
+                },
+                (Some("generate"), 1) => crate::terry_view::generate_bcas(e, doc),
+                (Some("points"), n) if n >= 8 && n % 2 == 0 => match hex(&a[1]) {
+                    Some(id) => {
+                        let v: Vec<f64> = a[2..].iter().filter_map(|v| v.parse().ok()).collect();
+                        let pts: Vec<[f64; 2]> = v.chunks(2).map(|c| [c[0], c[1]]).collect();
+                        crate::terry_view::set_points(e, doc, id, &pts).map(|()| format!("{} points", pts.len()))
+                    }
+
+                    None => Err(usage.to_owned()),
+                },
+                (Some("zone"), n) if n >= 7 && nums.len() == n - 1 && nums.len().is_multiple_of(2) => {
+                    let pts: Vec<[f64; 2]> = nums.chunks(2).map(|c| [c[0], c[1]]).collect();
+                    crate::terry_view::new_zone(e, doc, &pts)
+                }
+
+                (Some("delete"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::delete(e, doc, &[id])),
+                (Some("duplicate"), 2) => hex(&a[1]).ok_or_else(|| usage.to_owned()).and_then(|id| crate::terry_view::duplicate(e, doc, &[id])),
+                (Some("set"), 5) => match (hex(&a[1]), e.docs.find_as_mut::<MapDocument>(doc)) {
+                    (Some(id), Some(d)) => {
+                        let before = d.project().and_then(|p| p.entity(id).and_then(|x| p.component(x, &a[2])).and_then(|c| p.doc.get(c, &a[3])));
+                        match before {
+                            Some(before) => {
+                                let revision = d.terry_revision.clone();
+                                d.push_terry(Box::new(wce_terrain_editor::terry::TerryAttrCommand { id, component: a[2].clone(), attr: a[3].clone(), before: before.clone(), after: a[4].clone(), key: 0, revision }));
+                                Ok(format!("{}.{}: {before} -> {}", a[2], a[3], a[4]))
+                            }
+
+                            None => Err("no such entity, component or attribute".to_owned()),
+                        }
+                    }
+
+                    _ => Err(usage.to_owned()),
+                },
+
+                (Some("move"), 4) => match (hex(&a[1]), a[2].parse::<f64>(), a[3].parse::<f64>(), e.docs.find_as_mut::<MapDocument>(doc)) {
+                    (Some(id), Ok(dx), Ok(dz), Some(d)) => {
+                        let mut m = wce_foundation::math::Float4x4::IDENTITY;
+                        let u = d.terry_frame.unit;
+                        (m.m[0][3], m.m[2][3]) = ((dx / u) as f32, (dz / u) as f32);
+                        let src = wce_scene::render_scene::SourceRef { doc, item: id };
+                        wce_editor_core::document::Document::transform_items(d, &[src], &m, 0x7e57_0001 ^ id);
+                        let p = d.project().and_then(|p| p.entity(id).and_then(|x| p.local_position(x)));
+                        Ok(format!("moved: {p:?}"))
+                    }
+
+                    _ => Err(usage.to_owned()),
+                },
+
+                (Some("get"), 2) => match (hex(&a[1]), e.docs.find_as::<MapDocument>(doc)) {
+                    (Some(id), Some(d)) => d.project().and_then(|p| p.entity(id).map(|x| {
+                        let w = p.world_position(id);
+                        let line = p.polyline(x).map(|(pts, closed)| format!(" polyline {pts:?}{}", if closed { " closed" } else { "" })).unwrap_or_default();
+                        format!("{} ({}) local {:?} world {w:?} children {:x?}{line}", x.name, p.kind(x).name(), p.local_position(x), x.children)
+                    })).ok_or_else(|| "no such entity".to_owned()),
+
+                    _ => Err(usage.to_owned()),
+                },
+
+                _ => Err(usage.to_owned()),
+            };
+
+            match r {
+                Ok(m) => CommandResult::success(m),
+                Err(err) => CommandResult::fail(err),
+            }
+        })
+    });
+
+    c.add(
+        "terrain_validate",
+        "terrain_validate",
+        "the Terrain tool: the shown map's checks (the Validation section): a count, then each finding",
+        |e, _| {
+            with_terrain(e, |t, e| {
+                let m = t.validate(e);
+                let lines: Vec<String> = t.findings.iter().map(|f| format!("{:?}: {}", f.severity, f.text)).collect();
+                CommandResult::success(format!("{m}{}{}", if lines.is_empty() { "" } else { "\n" }, lines.join("\n")))
+            })
+        },
+    );
+
+    c.add(
+        "terrain_refill_wait",
+        "terrain_refill_wait [seconds]",
+        "the Terrain tool: waits for the fill run again after a cell edit (scripts)",
+        |e, a| {
+            let limit = a.first().and_then(|v| v.parse::<f64>().ok()).unwrap_or(600.0);
+            let started = std::time::Instant::now();
+            loop {
+                let busy = with_terrain(e, |t, e| {
+                    t.follow_cell_edits(e);
+                    t.follow_refill(e);
+                    CommandResult::success(if t.refill.busy() || t.refill_wanted { "busy" } else { "idle" })
+                });
+
+                if busy.message != "busy" {
+                    let status = with_terrain(e, |t, _| CommandResult::success(t.status.clone()));
+                    return CommandResult::success(format!("after {:.1} s: {}", started.elapsed().as_secs_f64(), status.message));
+                }
+
+                if started.elapsed().as_secs_f64() > limit {
+                    return CommandResult::fail("the fill is still running");
+                }
+
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        },
+    );
+
+    c.add("terrain_export", "terrain_export [folder] [--wait]", "the Terrain tool: File > Export > Built files of the shown kit map, loose under the folder and as a pack (default: its last one, else the projects folder); --wait: until done", |e, a| {
+        let out = a.iter().find(|v| *v != "--wait").map_or_else(|| e.export_dir(EXPORT_KEY), PathBuf::from);
+        let started = with_terrain(e, |t, e| match t.start_export(e, out) {
+            Ok(m) => CommandResult::success(m),
+            Err(err) => CommandResult::fail(err),
+        });
+
+        if !started.ok || !a.iter().any(|v| v == "--wait") {
+            return started;
+        }
+
+        loop {
+            let r = with_terrain(e, |t, e| match t.follow_export(e) {
+                Some(Ok(m)) => CommandResult::success(m),
+                Some(Err(err)) => CommandResult::fail(err),
+                None => CommandResult::success("busy"),
+            });
+
+            if !(r.ok && r.message == "busy") {
+                return r;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
+
+    c.add("terrain_launch", "terrain_launch [<BCA id>] [--dry-run] [--ignore-movie-packs]", "the Terrain tool: Launch in game on the shown kit map at a battle catchment area (its id in hex; else the selected one, else the first), after an export when needed (waits for it)", |e, a| {
+        let id = a.iter().find(|v| !v.starts_with("--")).and_then(|v| u64::from_str_radix(v, 16).ok());
+        let (dry, ignore) = (a.iter().any(|v| v == "--dry-run"), a.iter().any(|v| v == "--ignore-movie-packs"));
+        let r = with_terrain(e, |t, e| match t.launch(e, id, dry, ignore) {
+            Ok(m) => CommandResult::success(m),
+            Err(err) => CommandResult::fail(err),
+        });
+
+        if !r.ok || !r.message.ends_with("(then the launch)") {
+            return r;
+        }
+
+        loop {
+            let r = with_terrain(e, |t, e| match t.follow_export(e) {
+                Some(Ok(m)) => CommandResult::success(m),
+                Some(Err(err)) => CommandResult::fail(err),
+                None => CommandResult::success("busy"),
+            });
+
+            if !(r.ok && r.message == "busy") {
+                return r;
+            }
+
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+    });
+}
