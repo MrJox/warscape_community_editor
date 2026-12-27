@@ -222,9 +222,10 @@ impl Settlements {
             let row = styled::inspector_row(&label, if key.is_empty() { "" } else { key });
             let template = s.templates.get(slot.kind()).map_or("", String::as_str);
             let wrong = foreign.contains(&slot);
-            let name = |key: &str| match estates.building(key) {
-                Some(b) => format!("{}  {}", estates.name(key), b.level + 1),
-                None => key.to_owned(),
+            // Many buildings share a name: the key tells them apart.
+            let name = |key: &str| match estates.name(key) {
+                name if name == key => name,
+                name => format!("{name}  {key}"),
             };
             let now = if key.is_empty() { NOTHING.to_owned() } else { name(key) };
             let items = || {
