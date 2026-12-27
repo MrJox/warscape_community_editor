@@ -1034,7 +1034,7 @@ impl MapDocument {
             self.restored_from = None;
         }
         let mut message = format!("{}: {written} files written, {kept} already there", dir.display());
-        match self.start_tables().map(|t| &t.campaign) {
+        match self.own_start().map(|t| &t.campaign) {
             Some(campaign) if owned => message += &format!("; the start of {campaign}: {start} files written"),
             Some(_) => message += "; without the campaign's start (it is the project's)",
             None => {}

@@ -1,6 +1,7 @@
 //! What the view has of a campaign map alone: its sea colour, snow, camera, roads at the start, lighting and season.
 
 use super::*;
+use crate::rows;
 
 /// A campaign map's sea colour (`terrain/campaigns/<map>/lf_sea_colour.dds` in the packs) over the map's cells in the view's frame: the
 /// game's campaign water shader colours its sea from it (`waterplane.hlsl` campaign: `s_lf_colour` at the world position over
@@ -300,7 +301,7 @@ impl TerrainTool {
         if e.docs.find_as::<MapDocument>(id).is_some_and(|d| map_kind(&d.name).0 == MapKind::Campaign) {
             const SEASONS: [(&str, &str); 4] = [("sp", "spring"), ("su", "summer"), ("au", "autumn"), ("wi", "winter")];
             let mut k = SEASONS.iter().position(|x| x.0 == self.season).unwrap_or(1) as i32;
-            if gui::combo("season##terrain_season", &mut k, &SEASONS.iter().map(|x| x.1).collect::<Vec<_>>()) {
+            if rows::choice("Season", "", &mut k, &SEASONS.iter().map(|x| x.1).collect::<Vec<_>>()) {
                 self.set_season(e, SEASONS[k.clamp(0, 3) as usize].0);
             }
 
@@ -314,7 +315,7 @@ impl TerrainTool {
             let mut names = vec!["automatic (the season's)".to_owned()];
             names.extend(weathers.iter().map(|w| w.rsplit('/').next().unwrap_or(w).to_owned()));
             let mut k = self.weather.as_ref().and_then(|w| weathers.iter().position(|x| x == w)).map_or(0, |p| p as i32 + 1);
-            if gui::combo("weather##terrain_weather", &mut k, &names.iter().map(String::as_str).collect::<Vec<_>>()) {
+            if rows::choice("Weather", "", &mut k, &names.iter().map(String::as_str).collect::<Vec<_>>()) {
                 let pick = if k <= 0 { None } else { weathers.get(k as usize - 1).cloned() };
                 self.set_weather(e, pick);
             }
@@ -329,7 +330,7 @@ impl TerrainTool {
             if !self.lines.factions.is_empty() {
                 let keys: Vec<&str> = self.lines.factions.iter().map(|f| f.key.as_str()).collect();
                 let mut k = self.lines.faction.as_deref().and_then(|f| keys.iter().position(|x| *x == f)).unwrap_or(0) as i32;
-                if gui::combo("borders for##terrain_faction", &mut k, &keys) {
+                if rows::choice("Borders for", "", &mut k, &keys) {
                     let pick = keys.get(k.max(0) as usize).map(|s| (*s).to_owned());
                     if pick != self.lines.faction {
                         self.lines.faction.clone_from(&pick);
@@ -347,7 +348,7 @@ impl TerrainTool {
                 }
 
                 let mut fog = self.lines.fog_on;
-                if gui::checkbox("fog of war at the start##terrain_fog", &mut fog) {
+                if rows::switch("Fog of war", "", &mut fog) {
                     self.lines.fog_on = fog;
                     let name = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned());
                     if let Some(name) = name {
@@ -375,7 +376,7 @@ impl TerrainTool {
 
         let Some(d) = e.docs.find_as_mut::<MapDocument>(id).filter(|d| d.view_roads.is_some()) else { return };
         let mut on = d.roads_at_start;
-        if gui::checkbox("roads and farmland at the campaign's start (farmland: one possible start)", &mut on) {
+        if rows::switch("Roads and farmland at the start", "", &mut on) {
             d.roads_at_start = on;
             self.start_view(e, id);
         }

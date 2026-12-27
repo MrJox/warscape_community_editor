@@ -7,10 +7,11 @@
 //! Rome 2's lists (versions 7 to 9) name a placement's tile alone, its variation the placement's byte 12; a new placement copies the
 //! list's most common flags (their high byte and render bits, unknown) and unknown bytes, with its own turn.
 
+use crate::rows;
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, styled};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain_editor::MapDocument;
 use wce_terrain_editor::cells::TileListCommand;
@@ -249,6 +250,11 @@ impl PlacementsPanel {
         })
     }
 
+    /// Whether a map has placements to edit.
+    pub fn has(&self, d: &MapDocument) -> bool {
+        Self::list(d).is_some_and(|l| l.version < 11)
+    }
+
     pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         let Some(l) = Self::list(d).filter(|l| l.version < 11) else {
@@ -256,22 +262,20 @@ impl PlacementsPanel {
             return;
         };
 
-        if !gui::collapsing_header("Placements", 0) {
-            return;
-        }
-
         gui::text_disabled(&format!(
             "{} placements, {} tiles; the map's battle field edited as it is (no fill)",
             l.placements.len(),
             l.names.len()
         ));
-        let mut m = self.mode as i32;
-        if gui::combo(
-            "left button##placements",
-            &mut m,
-            &["off", "select the placement under it", "place the chosen tile", "move the selected placement there"],
-        ) {
-            self.mode = [Mode::Off, Mode::Select, Mode::Place, Mode::Move][m.clamp(0, 3) as usize];
+        let modes = [Mode::Select, Mode::Place, Mode::Move];
+        let tips = [
+            "A click selects the placement under it",
+            "A click places the tile chosen below",
+            "A click moves the selected placement there",
+        ];
+        let at = modes.iter().position(|m| *m == self.mode);
+        if let Some(i) = styled::segmented_tips("placements_mode", &["Select", "Place", "Move"], &tips, at, gui::content_region_avail().x) {
+            self.mode = modes[i];
         }
 
         let selected = self.selected.filter(|&i| i < l.placements.len());
@@ -282,18 +286,18 @@ impl PlacementsPanel {
             if let Some(t) = l.names.get(p.name).and_then(|n| tile_of(&d.db, n)) {
                 let names: Vec<&str> = d.db.tiles[t].variations.iter().map(|v| v.location.as_str()).collect();
                 let mut v = i32::from(p.climate);
-                if names.len() > 1 && gui::combo("variation##placements", &mut v, &names) {
+                if names.len() > 1 && rows::choice("Variation", "", &mut v, &names) {
                     action = Some(Self::set_variation(e, doc, i, v.clamp(0, 255) as u8));
                 }
             }
 
             if action.is_none() {
-                if gui::button("turn 90##placements") {
+                if gui::button("Turn 90##placements") {
                     action = Some(Self::turn(e, doc, i));
                 }
 
                 gui::same_line();
-                if gui::button("remove##placements") {
+                if gui::button("Remove##placements") {
                     action = Some(Self::remove(e, doc, i));
                     if action.as_ref().is_some_and(Result::is_ok) {
                         self.selected = None;
@@ -319,10 +323,10 @@ impl PlacementsPanel {
         gui::text_wrapped(if self.choice.is_empty() { "choose a tile to place" } else { &self.choice });
         if let Some(t) = tile_of(&d.db, &self.choice) {
             let names: Vec<&str> = d.db.tiles[t].variations.iter().map(|v| v.location.as_str()).collect();
-            gui::combo("variation to place##placements", &mut self.variation, &names);
+            rows::choice("Its variation", "The one that is placed", &mut self.variation, &names);
         }
 
-        gui::combo("turn##placements", &mut self.rotation, &["0", "90", "180", "270"]);
+        rows::choice("Turned", "", &mut self.rotation, &["0", "90", "180", "270"]);
         let entries = &self.entries.as_ref().expect("made above").1;
         let list = entries.iter().map(|n| (n.as_str(), None));
         if let Some(i) = self.picker.draw("placements", "tile", 180.0, list, |i| entries[i] == self.choice) {

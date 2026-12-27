@@ -1,4 +1,4 @@
-//! The Terrain tool: its Map panel (which map, the rings, the view distance), the map documents and the view of the active one.
+//! The Terrain tool: its panels (the Terrain panel's pages: `pages`), the map documents and the view of the active one.
 //!
 //! Opening a map reads it on a worker (a kit map is filled as BOB does: the kit's campaign battle map takes about a minute; its folder is
 //! read into the model too), then makes its view's frame on another (the map's LF), then streams it around the camera
@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::Tool;
-use wce_editor::{gui, icons};
+use wce_editor::{gui, icons, styled, theme};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
 use wce_foundation::math::Float3;
@@ -39,6 +39,7 @@ mod campaign_start;
 mod commands;
 mod open;
 mod output;
+mod pages;
 mod paint;
 
 use campaign::{CampaignCamera, campaign_camera_limits, campaign_roads, campaign_sea, campaign_snow};
@@ -48,6 +49,7 @@ use commands::with_terrain;
 use open::*;
 pub(crate) use open::{kit_roots, map_kind};
 use output::{EXPORT_KEY, EXPORT_TIP};
+use pages::{Page, TilesBy};
 use paint::{LF_OPS, LfPaint, LfPick, Painting};
 
 #[path = "lf_region.rs"]
@@ -134,6 +136,15 @@ pub struct TerrainTool {
     pick: Option<LfPick>,
     cursor: Option<(Float3, f32)>,
 
+    /// The Terrain panel's page, how its Tiles page edits, and the document it was last opened for.
+    page: Page,
+    tiles_by: TilesBy,
+    page_of: DocumentId,
+
+    /// The document whose campaign's start was asked for (`read_game_start`), and whether it is to be the project's once read.
+    start_read: DocumentId,
+    start_kept: bool,
+
     /// The map on the scene and the document it shows, the one whose view is being made, the camera of each map last shown.
     view: MapView,
     shown: DocumentId,
@@ -201,6 +212,11 @@ impl Default for TerrainTool {
             ring: (0, 0),
             pick: None,
             cursor: None,
+            page: Page::default(),
+            tiles_by: TilesBy::default(),
+            page_of: 0,
+            start_read: 0,
+            start_kept: false,
             view: MapView::default(),
             shown: 0,
             building: 0,
@@ -362,113 +378,6 @@ impl TerrainTool {
         e.viewport.controller().set_camera(&cam);
         self.view.stream(e, &self.rings);
     }
-
-    fn draw_map_panel(&mut self, e: &mut Editor) {
-        if !gui::begin("Terrain", None, 0) {
-            gui::end();
-            return;
-        }
-
-        self.refresh_maps(e);
-        let names: Vec<&str> = self.map_labels.iter().map(String::as_str).collect();
-        gui::combo("map", &mut self.map, &names);
-        let can = self.worker.is_none() && !names.is_empty();
-        if gui::button("Open") && can {
-            let name = self.maps[self.map as usize].clone();
-            self.start_open(e, &name);
-        }
-
-        // What the workers are doing, and for how long (opening the kit's campaign map takes over a minute).
-        if !self.busy.is_empty() {
-            let secs = self.busy_since.map_or(0, |t| t.elapsed().as_secs());
-            gui::text_colored([1.0, 0.8, 0.3, 1.0], &format!("{} ... {secs} s", self.busy));
-        }
-
-        gui::separator();
-        let mut rings = gui::slider_int("full detail (cells)", &mut self.rings.near, 1, 128);
-        rings |= gui::slider_int("buildings (cells)", &mut self.rings.mid, 1, 512);
-        rings |= gui::slider_int("tile ground (cells)", &mut self.rings.ground, 1, 1024);
-        rings |= gui::slider_int("LF ground (cells)", &mut self.rings.far, 1, 1024);
-        if rings {
-            self.rings_edited[usize::from(self.rings_campaign)] = true;
-            self.view.set_rings(&self.rings);
-        }
-
-        if self.view.far_view() > self.rings.far {
-            gui::text_disabled(&format!("LF ground to the camera's view: {} cells", self.view.far_view()));
-        }
-
-        let whole = e
-            .docs
-            .find_as::<MapDocument>(self.shown)
-            .map_or(GAME_FAR_PLANE * 4.0, |d| (d.placed.width.max(d.placed.height) as f32 * CELL as f32).max(GAME_FAR_PLANE));
-        gui::slider_float("view distance", &mut self.rings.view_distance, GAME_FAR_PLANE, whole, "%.0f");
-        gui::checkbox("follow the camera", &mut self.rings.follow);
-        self.draw_status(e);
-        if let Some(line) = self.cursor_line() {
-            gui::text_disabled(&line);
-        }
-
-        if let Some(t) = self.refill.elapsed() {
-            gui::text_colored([1.0, 0.8, 0.3, 1.0], &format!("filling the map with tiles again... {t:.0} s"));
-        }
-
-        let lf_was = self.paint.on;
-        self.draw_paint_section(e);
-        self.draw_lf_region_section(e);
-        let cells_was = self.cells.on;
-        if self.cells.draw_section(e, self.shown)
-            && let Err(err) = self.refill_whole(e)
-        {
-            e.status(&format!("Terrain: {err}"), true);
-        }
-
-        let placing_was = self.explicit.placing;
-        self.explicit.draw_section(e, self.shown);
-        let placements_was = self.placements.claims();
-        self.placements.draw_section(e, self.shown);
-        let terry_was = self.terry.claims_left_button();
-        self.terry.draw_section(e, self.shown);
-        self.layout.draw_controls(e, self.shown);
-        self.draw_roads_control(e);
-        self.draw_start(e);
-        let armies_was = self.armies.on;
-        self.armies.draw_section(e, self.shown);
-        self.draw_validation(e);
-        self.draw_export(e);
-
-        // One left-button mode at a time: the one just turned on.
-        if self.paint.on && !lf_was {
-            (self.cells.on, self.explicit.placing) = (false, false);
-        } else if self.cells.on && !cells_was {
-            (self.paint.on, self.explicit.placing) = (false, false);
-        } else if self.explicit.placing && !placing_was {
-            (self.paint.on, self.cells.on) = (false, false);
-        }
-
-        if self.terry.claims_left_button() && !terry_was {
-            (self.paint.on, self.cells.on, self.explicit.placing) = (false, false, false);
-            self.placements.mode = crate::placements::Mode::Off;
-        } else if self.placements.claims() && !placements_was {
-            (self.paint.on, self.cells.on, self.explicit.placing) = (false, false, false);
-            self.terry.mode = crate::terry_view::Mode::Select;
-        } else if self.paint.on || self.cells.on || self.explicit.placing {
-            self.terry.mode = crate::terry_view::Mode::Select;
-            self.placements.mode = crate::placements::Mode::Off;
-        }
-
-        let others = self.paint.on || self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
-        if self.armies.on && !armies_was {
-            (self.paint.on, self.cells.on, self.explicit.placing) = (false, false, false);
-            self.terry.mode = crate::terry_view::Mode::Select;
-            self.placements.mode = crate::placements::Mode::Off;
-        } else if self.armies.on && others {
-            self.armies.on = false;
-            self.armies.stop();
-        }
-
-        gui::end();
-    }
 }
 
 impl TerrainTool {
@@ -492,7 +401,6 @@ impl TerrainTool {
             return;
         }
 
-        gui::separator();
         if gui::begin_table("terrain_status", 2, gui::TABLE_SIZING_STRETCH_PROP, gui::v2(0.0, 0.0)) {
             // The labels as wide as the longest, the values the rest (wrapped).
             gui::table_setup_column("what", gui::COLUMN_WIDTH_FIXED, gui::calc_text_size("LF under the tile").x);
@@ -519,7 +427,7 @@ impl TerrainTool {
                     gui::table_next_column();
                     gui::text_disabled("building");
                     gui::table_next_column();
-                    gui::text_colored([1.0, 0.8, 0.3, 1.0], &s.building.to_string());
+                    gui::text_colored(theme::warning(), &s.building.to_string());
                 }
 
                 row("tiles", &format!("{} opened ({:.1} s), {} from the cache", s.opened, s.open_s, s.from_cache));
@@ -528,7 +436,7 @@ impl TerrainTool {
                     gui::table_next_column();
                     gui::text_disabled("not opened");
                     gui::table_next_column();
-                    gui::text_colored([1.0, 0.45, 0.4, 1.0], &format!("{} tiles", s.failed));
+                    gui::text_colored(theme::error(), &format!("{} tiles", s.failed));
                 }
 
                 row("in memory", &format!("{} MB", s.mb));
@@ -586,8 +494,13 @@ impl TerrainTool {
     /// The hex of the campaign map under the cursor.
     fn cursor_hex(&self) -> Option<(u32, u32)> {
         let (p, _) = self.cursor?;
+        self.hex_at(p.x, p.z)
+    }
+
+    /// The hex of the campaign map at a point of the view.
+    fn hex_at(&self, x: f32, z: f32) -> Option<(u32, u32)> {
         let (frame, places) = (self.view.frame()?, self.figures.places()?);
-        let (x, y) = frame.cell_of(f64::from(p.x), f64::from(p.z));
+        let (x, y) = frame.cell_of(f64::from(x), f64::from(z));
         let (grid, w, h) = (places.grid(), f64::from(frame.map.width), f64::from(frame.map.height));
         grid.cell_at(x / w * grid.world.0, (1.0 - y / h) * grid.world.1)
     }
@@ -595,6 +508,7 @@ impl TerrainTool {
     /// Brings the camera to the character the armies' panels asked for.
     fn look_at_character(&mut self, e: &mut Editor) {
         let Some(id) = self.armies.look_at_character.take() else { return };
+        e.pending_focus = Some("Inspector".to_owned());
         let (Some(shown), Some(places), Some(f)) = (self.armies.shown(e, self.shown), self.figures.places(), self.view.frame()) else {
             return;
         };
@@ -610,22 +524,17 @@ impl TerrainTool {
     }
 
     fn draw_validation(&mut self, e: &mut Editor) {
-        if !gui::collapsing_header("Validation", 0) {
-            return;
-        }
-
-        if gui::button("Check the map") {
+        gui::separator_text("Check");
+        let tip =
+            "Colours in no database, cells no tile fits, explicit tiles, tiles in no kit, a campaign's land, sea, roads, armies and navies";
+        if styled::wide_button("Check the map", gui::content_region_avail().x, true, tip) {
             let m = self.validate(e);
             e.status(&format!("Terrain: {m}"), false);
         }
 
-        gui::same_line();
-        gui::text_disabled(
-            "colours in no database, cells no tile fits, explicit tiles, tiles in no kit, a campaign's land, sea, roads, armies and navies",
-        );
         let mut go = None;
         for (i, f) in self.findings.iter().enumerate() {
-            let col = if f.severity == crate::validate::Severity::Error { [1.0, 0.45, 0.4, 1.0] } else { [1.0, 0.8, 0.3, 1.0] };
+            let col = if f.severity == crate::validate::Severity::Error { theme::error() } else { theme::warning() };
             gui::push_id_int(i as i32);
             gui::push_style_color(gui::COL_TEXT, gui::v4(col[0], col[1], col[2], col[3]));
             if gui::selectable(&f.text, false, 0) {
@@ -691,6 +600,7 @@ impl Tool for TerrainTool {
     }
 
     fn draw_panels(&mut self, e: &mut Editor) {
+        self.handle_keys(e);
         self.draw_map_panel(e);
         self.map_panel.paint = self.cells.on || self.explicit.placing || self.terry.claims_left_button() || self.placements.claims();
         self.map_panel.outline = self.cells.dragging;
@@ -764,8 +674,10 @@ impl Tool for TerrainTool {
         let (bottom, center) = gui::dock_builder_split(center, gui::DIR_DOWN, 0.22);
         gui::dock_builder_dock_window("Viewport", center);
         gui::dock_builder_dock_window("Map", left);
+        // One over the other: a figure is picked with its page's list in sight.
+        let (below, right) = gui::dock_builder_split(right, gui::DIR_DOWN, 0.5);
         gui::dock_builder_dock_window("Terrain", right);
-        gui::dock_builder_dock_window("Inspector", right);
+        gui::dock_builder_dock_window("Inspector", below);
         gui::dock_builder_dock_window("Assets", bottom);
         gui::dock_builder_dock_window("Log", bottom);
         gui::dock_builder_dock_window("History", bottom);
@@ -780,7 +692,11 @@ impl Tool for TerrainTool {
 
         if self.armies.on {
             let hex = self.cursor_hex();
+            let was = self.armies.selected.clone();
             let (taken, said) = self.armies.input(e, self.shown, &mut self.figures, ev, hex);
+            if self.armies.selected.is_some() && self.armies.selected != was {
+                e.pending_focus = Some("Inspector".to_owned());
+            }
             match said {
                 Some(Ok(m)) => e.status(&m, false),
                 Some(Err(err)) => e.status(&err, true),
@@ -895,8 +811,43 @@ impl Tool for TerrainTool {
         (self.painting.is_some() || self.cells.stroke_open()).then_some("the brush stroke")
     }
 
-    fn leave_mode(&mut self, _: &mut Editor) {
-        self.armies.stop();
+    /// The gizmo's buttons: back to what they work on.
+    fn leave_mode(&mut self, e: &mut Editor) {
+        if self.in_mode() {
+            self.go_home(e);
+        }
+    }
+
+    fn viewport_modes(&mut self, e: &mut Editor) -> bool {
+        self.draw_page_chips(e)
+    }
+
+    fn viewport_overlay(&mut self, e: &mut Editor, _: gui::Vec2, _: gui::Vec2) {
+        if self.armies.on {
+            let places = self.figures.places();
+            self.armies.draw_context_menu(e, self.shown, places.as_deref());
+        }
+    }
+
+    fn shortcuts(&self) -> &'static [wce_editor::shortcuts::Action] {
+        pages::SHORTCUTS
+    }
+
+    /// The selected figure's: it moves from hex to hex, and does not turn.
+    fn tool_gizmo(&self, e: &Editor, _: bool) -> Option<wce_foundation::math::Float4x4> {
+        if !self.armies.on || self.armies.placing || e.viewport.gizmo != wce_editor::viewport::GizmoMode::Translate {
+            return None;
+        }
+        self.armies.gizmo(&self.figures)
+    }
+
+    fn tool_gizmo_turns(&self) -> bool {
+        false
+    }
+
+    fn tool_gizmo_moved(&mut self, e: &mut Editor, frame: &wce_foundation::math::Float4x4) {
+        let hex = self.hex_at(frame.m[0][3], frame.m[2][3]);
+        self.armies.gizmo_moved(e, self.shown, &mut self.figures, frame, hex);
     }
 
     fn inspect(&mut self, e: &mut Editor, _: &mut dyn wce_editor_core::inspector::Inspector) -> bool {
@@ -905,7 +856,8 @@ impl Tool for TerrainTool {
 
     fn inspector_subject(&mut self, _: &Editor) -> Option<u64> {
         use std::hash::{Hash, Hasher};
-        let id = self.armies.selected.as_ref().filter(|_| self.armies.on)?;
+        // Whatever the page: going back to the figures' is no new selection, which would bring the Inspector over the page.
+        let id = self.armies.selected.as_ref()?;
         let mut h = std::hash::DefaultHasher::new();
         id.hash(&mut h);
         Some(h.finish())
@@ -922,6 +874,13 @@ impl Tool for TerrainTool {
 
     fn update(&mut self, e: &mut Editor) {
         self.poll(e);
+        self.follow_page(e);
+        self.read_game_start(e);
+        if !e.viewport.dragging()
+            && let Some(said) = self.armies.gizmo_let_go(e, self.shown, &mut self.figures)
+        {
+            crate::armies::Armies::say(e, said);
+        }
 
         // A campaign map's lighting spheres and skybox, at the camera.
         if let Some(l) = self.lighting.as_mut() {

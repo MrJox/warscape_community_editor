@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use wce_terrain::campaign_start::CampaignTables;
+use wce_terrain_editor::start::Taken;
 use wce_terrain_io::attila::roads::CampaignRoads;
 use wce_terrain_io::attila::start::CampaignStart;
 use wce_terrain_io::attila::tables::{Startpos, TablesFrom, open_tables, read_folder};
@@ -39,8 +40,9 @@ pub(crate) fn layouts_dir(e: &Editor) -> PathBuf {
 /// A start read: its tables, the startpos made of them (or why it could not be) and the roads with it.
 pub(super) struct StartRead {
     tables: CampaignTables,
-    made: Result<Arc<CampaignStart>, String>,
+    made: Result<Option<Arc<CampaignStart>>, String>,
     from: TablesFrom,
+    taken: Taken,
     roads: Option<Arc<CampaignRoads>>,
 }
 
@@ -57,13 +59,13 @@ pub(crate) fn make_start(
     Ok(CampaignStart { campaign: start.campaign.clone(), startpos, modded: start.modded })
 }
 
-/// The start of a map whose tables the project has, or its autosave copy; none when it has none. `edit`: they are taken from the kit or
-/// the startpos then.
+/// The start of a map whose tables the project has, or its autosave copy; none when it has none. `game`: they are the
+/// game's then, the kit's or read out of the startpos, which is theirs already.
 ///
 /// # Errors
 ///
 /// They can't be read.
-pub(super) fn read_start(i: &OpenInputs, edit: bool) -> Result<Option<StartRead>, String> {
+pub(super) fn read_start(i: &OpenInputs, game: bool) -> Result<Option<StartRead>, String> {
     let (MapKind::Campaign, name) = map_kind(&i.name) else { return Ok(None) };
     let source = CampaignSource::open(i.files.clone().ok_or("no game files")?, i.game, i.install.clone())?;
     let start = source.start(name)?;
@@ -72,12 +74,16 @@ pub(super) fn read_start(i: &OpenInputs, edit: bool) -> Result<Option<StartRead>
     let (tables, from) = match read_folder(&source.schema, &folder, &start.campaign)? {
         Some(tables) if copy.is_some() => (tables, TablesFrom::Startpos),
         Some(tables) => (tables, TablesFrom::Project(folder)),
-        None if edit => open_tables(&source, &start, &i.start.projects, &i.start.kits, &i.start.cache)?,
+        None if game => open_tables(&source, &start, &i.start.projects, &i.start.kits, &i.start.cache)?,
         None => return Ok(None),
     };
-    let made = make_start(&source, &start, &tables, &i.start.cache).map(Arc::new);
-    let roads = campaign_roads(i, made.as_ref().ok().cloned());
-    Ok(Some(StartRead { tables, made, from, roads }))
+    if !matches!(from, TablesFrom::Project(_)) && copy.is_none() {
+        return Ok(Some(StartRead { tables, made: Ok(None), from, taken: Taken::Game, roads: None }));
+    }
+    let taken = if copy.is_some() { Taken::Keep } else { Taken::Project };
+    let made = make_start(&source, &start, &tables, &i.start.cache).map(|m| Some(Arc::new(m)));
+    let roads = campaign_roads(i, made.as_ref().ok().cloned().flatten());
+    Ok(Some(StartRead { tables, made, from, taken, roads }))
 }
 
 impl StartRead {
@@ -90,7 +96,7 @@ impl StartRead {
         };
         let said = format!("the start of {} from {from}", self.tables.campaign);
         let error = self.made.as_ref().err().map(|e| format!("{said}: no startpos can be made of it: {e}"));
-        d.take_start(self.tables, self.made.ok(), matches!(self.from, TablesFrom::Project(_)));
+        d.take_start(self.tables, self.made.ok().flatten(), self.taken);
         if self.roads.is_some() {
             d.view_roads = self.roads;
         }
@@ -99,37 +105,60 @@ impl StartRead {
 }
 
 impl TerrainTool {
-    /// Takes in the shown campaign map's start as tables, on a worker: Save writes them in the project, Export makes the startpos of them.
-    pub(super) fn edit_start(&mut self, e: &mut Editor) -> Result<String, String> {
-        if self.worker.is_some() {
-            return Err(format!("the Terrain tool is busy ({})", self.busy));
+    /// Reads the game's start of the campaign map just shown, once, to be looked at and edited. It is the project's once something in it is
+    /// edited.
+    pub(super) fn read_game_start(&mut self, e: &mut Editor) {
+        if self.worker.is_some() || self.shown == 0 || self.start_read == self.shown {
+            return;
         }
+        self.start_read = self.shown;
+        let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };
+        if map_kind(&d.name).0 == MapKind::Campaign && d.model().is_some() && d.start_tables().is_none() {
+            self.start_worker(e);
+        }
+    }
 
+    fn start_worker(&mut self, e: &mut Editor) {
         let id = self.shown;
-        let d = e.docs.find_as::<MapDocument>(id).ok_or("no map shown")?;
-        if map_kind(&d.name).0 != MapKind::Campaign || d.model().is_none() {
-            return Err("only a campaign map that can be edited has a start".to_owned());
-        }
-        if let Some(t) = d.start_tables() {
-            return Ok(format!("the start of {} is edited as tables already", t.campaign));
-        }
-
-        let name = d.name.clone();
-        let i = self.inputs(e, &name)?;
+        let Some(name) = e.docs.find_as::<MapDocument>(id).map(|d| d.name.clone()) else { return };
+        let Ok(i) = self.inputs(e, &name) else { return };
         self.busy = "reading the campaign's start".to_owned();
         self.busy_since = Some(std::time::Instant::now());
         self.worker = Some(Worker::spawn("campaign start", move || Job::Start(id, read_start(&i, true).map(|r| r.map(Box::new)))));
-        Ok("reading the campaign's start...".to_owned())
+    }
+
+    /// Makes the shown campaign map's start the project's as it is: Save writes its tables there, Export makes the startpos of them.
+    pub(super) fn edit_start(&mut self, e: &mut Editor) -> Result<String, String> {
+        let id = self.shown;
+        let d = e.docs.find_as_mut::<MapDocument>(id).ok_or("no map shown")?;
+        if map_kind(&d.name).0 != MapKind::Campaign || d.model().is_none() {
+            return Err("only a campaign map that can be edited has a start".to_owned());
+        }
+        let Some(campaign) = d.start_tables().map(|t| t.campaign.clone()) else {
+            self.start_kept = true;
+            return Ok("the start is being read; it is the project's once it is".to_owned());
+        };
+        Ok(if d.keep_start() {
+            format!("the start of {campaign} is the project's now")
+        } else {
+            format!("the start of {campaign} is edited as tables already")
+        })
     }
 
     /// The start read for a document: into it, and the view's readers again.
     pub(super) fn take_start(&mut self, e: &mut Editor, id: DocumentId, read: Result<Option<Box<StartRead>>, String>) {
+        // The game's start changes nothing of what is shown.
+        let shows = !matches!(&read, Ok(Some(r)) if r.taken == Taken::Game);
         let said = read.and_then(|r| {
             let read = r.ok_or("the campaign has no start")?;
             let d = e.docs.find_as_mut::<MapDocument>(id).ok_or("its map was closed")?;
-            read.give(d)
+            let said = read.give(d);
+            if std::mem::take(&mut self.start_kept) {
+                d.keep_start();
+            }
+            said
         });
-        if id == self.shown {
+        if shows && id == self.shown {
             self.show_start(e, id);
         }
         match said {
@@ -146,36 +175,6 @@ impl TerrainTool {
         if let Some(name) = e.docs.find_as::<MapDocument>(id).map(|d| map_kind(&d.name).1.to_owned()) {
             let faction = self.lines.faction.clone();
             self.lines.start(e, id, &name, faction);
-        }
-    }
-
-    pub(super) fn draw_start(&mut self, e: &mut Editor) {
-        let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else { return };
-        if map_kind(&d.name).0 != MapKind::Campaign || !gui::collapsing_header("Campaign start", 0) {
-            return;
-        }
-
-        if let Some(t) = d.start_tables() {
-            gui::text_disabled(&format!("{}: edited as tables", t.campaign));
-            for (table, what) in
-                [("start_pos_factions", "factions"), ("start_pos_regions", "regions"), ("start_pos_characters", "characters")]
-            {
-                gui::text_disabled(&format!("{} {what}", t.tables.get(table).map_or(0, |t| t.len())));
-            }
-            return;
-        }
-
-        gui::begin_disabled(d.model().is_none() || self.worker.is_some());
-        if gui::button("Edit the campaign's start")
-            && let Err(err) = self.edit_start(e)
-        {
-            e.status(&format!("Terrain: {err}"), true);
-        }
-        gui::end_disabled();
-        if gui::is_item_hovered_allow_disabled() {
-            gui::set_tooltip(
-                "Take the campaign's armies, characters, regions and settlements in as tables (the kit's, or read out of the game's startpos). Save keeps them in the project; the export makes the campaign's startpos of them",
-            );
         }
     }
 }

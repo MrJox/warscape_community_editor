@@ -68,25 +68,24 @@ impl TerrainTool {
     }
 
     pub(super) fn draw_lf_region_section(&mut self, e: &mut Editor) {
-        if !gui::collapsing_header("Land LF region PNG", 0) {
-            return;
-        }
+        gui::separator_text("A part of the land as a picture");
         let Some(d) = e.docs.find_as::<MapDocument>(self.shown) else {
             return;
         };
         let Ok(field) = d.land_region_field() else {
-            gui::text_disabled("This document has no land LF samples.");
+            gui::text_disabled("This map has no land heights.");
             return;
         };
-        gui::text_wrapped(&format!(
-            "Land LF: {} x {} samples. File coordinates: x right, y down; top row first. Exact 16-bit grayscale, at most 1,048,576 samples. No normalization or resampling.",
+        let tip = format!(
+            "The land's heights are {} x {} samples, x to the right, y down from the top row. A PNG of them is 16-bit grayscale, the values as \
+             they are, at most 1,048,576 samples.",
             field.width(),
             field.height()
-        ));
-        for (label, value) in ["sample x", "sample y", "width in samples", "height in samples"].into_iter().zip(&mut self.lf_region.samples)
-        {
-            gui::set_next_item_width(120.0);
-            gui::input_int(label, value);
+        );
+        for (label, value) in ["Left", "Top", "Width", "Height"].into_iter().zip(&mut self.lf_region.samples) {
+            styled::row(label, &tip);
+            gui::set_next_item_width(-1.0);
+            gui::input_int(&format!("##lf_region_{label}"), value);
         }
         let n = self.lf_region.samples.map(u32::try_from);
         let selected = match n {
@@ -101,18 +100,15 @@ impl TerrainTool {
             gui::text_wrapped(error);
         }
         if native {
-            gui::text_wrapped(
-                "Native map: PNG export is read-only; region import is unsupported. This does not make native campaign-height export safe.",
-            );
+            gui::text_wrapped("A map with only its built files: its heights can be written to a PNG, not read from one.");
         }
         let busy = self.lf_region_busy(e.open_gesture().is_some());
         gui::begin_disabled(error.is_some() || busy);
-        let export = gui::button("Export region PNG...");
+        let export = gui::button("Write a new PNG...");
         gui::begin_disabled(!can_import);
-        let import = gui::button("Replace region from PNG...");
+        let import = gui::button("Read a PNG over it...");
         gui::end_disabled();
         gui::end_disabled();
-        gui::text_wrapped("Export creates a new PNG file; choose a path that does not exist.");
         if (export || import)
             && let Some(region) = selected
         {

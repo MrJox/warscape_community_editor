@@ -11,21 +11,20 @@ map edit") and the pack maps' cells ("A pack map's cells") are done. "Check the 
 (`attila::movement`). Phase 2 is done, `main_attila_map`'s painted patch seen in game (TDD's was in Terra Incognita, which no faction
 sees: made again beside Caras Gorgryth, to be looked at). Phase 3's code is done (steps 1 to 4): both `main_attila` and TDD go
 startpos, tables, files, startpos with the same tables and the same view (`startpos_check`); and an unedited start of each loads and
-works in game (step 5). Phase 4's code is done and checked
-unattended on both maps (below), not in game yet. **Next: its starts in game (with the rest, at the end), and
-Phase 5, settlements: its plan waits for the user.** TDD's had crashed the load: four armies
-without a home had a history whose place name had an empty key and no text after it, which the game always reads after an empty key.
-The first `main_attila` one had crashed on an array item without children. rpfm's generator now refuses to write either
-(`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's name, which no mod follows (now from
-`character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes. The generator was then checked
-against the game's code (the symbolised Linux build): the start date and its season, starting effect bundles, building health, legion
-names, trade income and tributes, and eight columns that did nothing when edited (GDP, population, wealth, ...) are now written as the
-game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before that, and its pack made again after
-it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`): `Cargo.toml` points at it until it is on
-rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch. Harness: `~/wce_re/scratch/terrain_finish/`
-(`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on both; the packs to try in `app/export/`),
-`~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
-notebook is `~/startpos_research/NOTES.md`.
+works in game (step 5). Phase 4's code is done and checked unattended on both maps (below), not in game yet (with the rest, at the
+end). Phase 5, settlements, is under way: step 1 (controls) done. **Next: its step 2, what the start's tables hold of the
+settlements.** TDD's had crashed the load: four armies without a home had a history whose place name had an empty key and no text after
+it, which the game always reads after an empty key. The first `main_attila` one had crashed on an array item without children. rpfm's
+generator now refuses to write either (`check_readable`), for Attila. Also fixed: the armies' tradition sets came from the subculture's
+name, which no mod follows (now from `character_skill_node_sets`), spies had a bodyguard, and the AI took landless factions for hordes.
+The generator was then checked against the game's code (the symbolised Linux build): the start date and its season, starting effect
+bundles, building health, legion names, trade income and tributes, and eight columns that did nothing when edited (GDP, population,
+wealth, ...) are now written as the game does; starting prestige isn't, and the build warns of it. TDD's start was tried in game before
+that, and its pack made again after it. The rpfm side is the branch `startpos_crate` of a worktree (`../rpfm_startpos_crate`):
+`Cargo.toml` points at it until it is on rpfm's `develop`. To do with the user: that merge, and a look at TDD's new start and patch.
+Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`; `heights.sh`; `sp.sh`: `startpos_check` on
+both; the packs to try in `app/export/`), `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted
+`map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
 
 Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
 555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
@@ -189,13 +188,23 @@ and the places `attila::places`, the UI `armies.rs` and `armies_ui.rs`.
 
 ### 5. Settlements: edited, moved, created and deleted
 
-Asked for by the user on 2026-12-27, all four for the first release: this takes in the old phases 5 and 6. **Proposed, not approved.**
+Asked for by the user on 2026-12-27, all four for the first release: this takes in the old phases 5 and 6. Approved the same
+day, with these answers:
+
+- Controls: the panel was a mess of sections, some that fold and some not; extracting the start and then switching editing on confused;
+  so did the lack of a gizmo.
+- A new settlement takes the area around it, whatever region it is; the border brush refines it by hand.
+- Deleting gives the land to the neighbour of the same province with the longest shared border, which can be changed before confirming.
+- Provinces have 1 to 4 regions, and new ones can be made.
+- The port and the building slots are placed on their own, each draggable afterwards.
+- TDD has CAIME (CA's tool, which writes `map.hex`): to be connected to, or its data read, for step 3. It is not on this machine.
 
 Found (2026-12-27; `main_attila_map`, `cha_attila_map`, `bel_attila_map`, `rom_third_age_map`):
 
 - A settlement has a region of its own, and a region at most one: creating one takes land from others, deleting one gives it back.
 - `map_data.esf`'s regions follow from its hexes: the cell counts of all 736 regions, and the counts and boxes of all 5 651 areas
-  (boxes of regions: all but 7, on `main_attila_map`). A link between two regions exists for each pair of touching ones (checked on Belisarius' and TDD's); its number is about the touching cells whose areas are passable (rule to be made exact).
+  (boxes of regions: all but 7, on `main_attila_map`). A link between two regions exists for each pair of touching ones (checked on
+  Belisarius' and TDD's); its number is about the touching cells whose areas are passable (rule to be made exact).
 - An area's type (the game's `REGION_AREA_TYPE`): 0 land, 1 beach, 2 fast beach, 3 ford, 4 sea, 5 river, 6 cliff, 7 impassable, 8 cliff
   at a ford. In `pathfinding.ppd` every impassable cell sampled costs 0 on all edges (Belisarius' and TDD's maps).
 - The kit's `ToolDataBuilderDll` has the code that made the file (`REGIONS_DATA_FOR_PROCESSING::create_map_data`,
@@ -207,7 +216,8 @@ Found (2026-12-27; `main_attila_map`, `cha_attila_map`, `bel_attila_map`, `rom_t
 
 Steps, each ending with something that works:
 
-1. **Controls**, shared with the armies: see the open questions. Armies on impassable ground refused.
+1. **Controls** (done): the panel in pages, the start read when the map opens, a gizmo and a right-click menu for the figures, nobody
+   on impassable ground (`docs/tools/terrain.md`).
 2. **What the start's tables hold**, for the settlements there are: owner, buildings (from the chains the owner may build), capital,
    population, public order, religion, resources, names, province. No map file changes.
 3. **The map's source**: `map_data.esf` extracted to the project as hex layers (region, ground, climate, attrition, roads, rivers) and

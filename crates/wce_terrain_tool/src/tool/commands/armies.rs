@@ -5,7 +5,7 @@ use wce_terrain::campaign_characters::{ForceKind, Place};
 use super::*;
 use crate::armies::{New, What};
 
-const USAGE: &str = "usage: terrain_army [refused] [list [words] | show <id> | select <id> | look <id> | new <army|navy|agent kind> <faction> <hex x> <hex y> [general id] | move <id> <x> <y> | settle <id> <region> | add <id> <unit>... | replace <id> <n> <unit> | remove <id> <n> | strength <id> <n> <percent> | own <id> [unit] | faction <id> <faction> | name <id> [name id] | disband <id> | delete <id> | drag <pixel x> <y> <to x> <to y> | hover|place <army|navy|agent kind> <faction> <pixel x> <y> | panel | units]";
+const USAGE: &str = "usage: terrain_army [refused] [list [words] | show <id> | select <id> | look <id> | new <army|navy|agent kind> <faction> <hex x> <hex y> [general id] | move <id> <x> <y> | settle <id> <region> | add <id> <unit>... | replace <id> <n> <unit> | remove <id> <n> | strength <id> <n> <percent> | own <id> [unit] | faction <id> <faction> | name <id> [name id] | duplicate <id> | disband <id> | delete <id> | drag <pixel x> <y> <to x> <to y> | hover|place <army|navy|agent kind> <faction> <pixel x> <y> | menu <pixel x> <y> | panel | units]";
 
 pub(super) fn register(c: &mut CommandRegistry<Editor>) {
     c.add(
@@ -68,7 +68,8 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
         }
         ["select", id] => {
             shown.character(id).ok_or_else(|| format!("no character {id}"))?;
-            (t.armies.selected, t.armies.on) = (Some(id.to_owned()), true);
+            t.set_page(Page::Campaign);
+            t.armies.selected = Some(id.to_owned());
             Ok(format!("{id} selected"))
         }
         ["look", id] => {
@@ -95,13 +96,14 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
         ["own", id, key] => t.armies.set_own_unit(e, doc, id, key),
         ["faction", id, key] => t.armies.give(e, doc, &places, id, &faction(key)?),
         ["name", id, ref name @ ..] => t.armies.rename(e, doc, id, 0, name.first().copied()),
+        ["duplicate", id] => t.armies.duplicate(e, doc, &places, id),
         ["disband", id] => t.armies.disband(e, doc, id),
         ["delete", id] => t.armies.delete(e, doc, id),
         ["drag", x0, y0, x1, y1] => {
             use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
             let at = |x: &str, y: &str| Some((x.parse::<i32>().ok()?, y.parse::<i32>().ok()?));
             let (from, to) = (at(x0, y0).ok_or(USAGE)?, at(x1, y1).ok_or(USAGE)?);
-            t.armies.on = true;
+            t.set_page(Page::Campaign);
             for (kind, (x, y)) in [(K::Hover, from), (K::Press, from), (K::Drag, to), (K::Release, to)] {
                 let taken = t.viewport_input(e, &ViewportEvent { kind, x, y, ..Default::default() });
                 if kind == K::Press && !taken {
@@ -117,7 +119,8 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
             let (x, y) = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
             t.armies.new = Some(New { what: what_of(what), faction: faction(key)?, general: None });
-            (t.armies.placing, t.armies.on) = (true, true);
+            t.set_page(Page::Campaign);
+            t.armies.placing = true;
             let before = shown.characters.len();
             t.viewport_input(e, &ViewportEvent { kind: K::Hover, x, y, ..Default::default() });
             if how == "hover" {
@@ -128,8 +131,15 @@ fn run(t: &mut TerrainTool, e: &mut Editor, a: &[String]) -> Result<String, Stri
             let made = shown.characters.iter().find(|c| Some(&c.id) == t.armies.selected.as_ref() && shown.characters.len() > before);
             made.map(|c| tell(t, c)).ok_or_else(|| "it may not start there".to_owned())
         }
+        ["menu", x, y] => {
+            use wce_editor::tool::{ViewportEvent, ViewportEventKind as K};
+            let (x, y) = x.parse().ok().zip(y.parse().ok()).ok_or(USAGE)?;
+            t.set_page(Page::Campaign);
+            t.viewport_input(e, &ViewportEvent { kind: K::ContextMenu, x, y, button: 1, ..Default::default() });
+            Ok(String::new())
+        }
         ["panel"] => {
-            t.armies.ui.reveal = true;
+            t.set_page(Page::Campaign);
             Ok(String::new())
         }
         ["units"] => {

@@ -1,6 +1,7 @@
 //! Painting the shown map: the LF brush, its strokes and ring, the cells under the cursor, and what follows an edit.
 
 use super::*;
+use crate::rows;
 
 /// The shown map's LF and its pyramid: where a ray meets the LF (what the LF brushes paint).
 pub(super) struct LfPick {
@@ -495,55 +496,53 @@ impl TerrainTool {
 
     pub(super) fn draw_paint_section(&mut self, e: &mut Editor) {
         let can = e.docs.find_as::<MapDocument>(self.shown).is_some_and(|d| d.lf_field(LfRole::Land).is_some());
-        if !gui::collapsing_header("LF brush", 0) {
-            return;
-        }
-
         if !can {
-            gui::text_disabled("Open a kit map (not one of the game's packs) to paint its LF.");
+            gui::text_wrapped("This map's heights can only be looked at: open a kit's map to paint them.");
             self.paint.on = false;
             return;
         }
 
-        if gui::button("Apply per-tile LF patches") {
+        gui::separator_text("Brush");
+        let mut field = usize::from(self.paint.sea);
+        let width = gui::content_region_avail().x;
+        let tips = ["The land's heights", "The sea bed's, under the sea tiles"];
+        if let Some(i) = styled::segmented_tips("lf_field", &["Land", "Sea bed"], &tips, Some(field), width) {
+            field = i;
+        }
+        self.paint.sea = field == 1;
+        if self.paint.sea && self.sea_mirror.is_none() {
+            gui::text_wrapped("This map has no sea bed to paint (no lf_sea_heights.tif).");
+        }
+
+        rows::choice("Tool", "The left button paints with it on the ground", &mut self.paint.op, &LF_OPS);
+        rows::float("Radius (m)", "", &mut self.paint.radius_m, 20.0, 5000.0, "%.0f");
+        match self.paint.op {
+            2 | 3 => {
+                rows::float("Strength", "", &mut self.paint.share, 0.01, 1.0, "%.2f");
+            }
+
+            _ => {
+                rows::float("Metres", "How much a dab changes the height", &mut self.paint.amount_m, 0.05, 50.0, "%.2f");
+            }
+        }
+
+        if self.paint.op == 4 {
+            rows::float("Noise (m)", "The size of its bumps", &mut self.paint.noise_scale_m, 32.0, 5000.0, "%.0f");
+        }
+
+        rows::float("Falloff", "How much of the brush fades to its edge", &mut self.paint.falloff, 0.0, 1.0, "%.2f");
+        rows::float("Aspect", "Its width over its length", &mut self.paint.aspect, 0.1, 10.0, "%.2f");
+        rows::float("Rotation", "Of a brush that is not round, in degrees", &mut self.paint.rotation_deg, -180.0, 180.0, "%.0f");
+        rows::float("Spacing", "Between dabs, as a part of the radius", &mut self.paint.spacing, 0.05, 1.0, "%.2f");
+        gui::text_disabled(&format!("a sample every {:.1} m", self.sample_metres()));
+
+        gui::separator_text("From the tiles");
+        let tip = "The cliff and sea tiles' own heights (lf_mask.tif) pressed into the land's";
+        if styled::wide_button("Apply the tiles' height patches", gui::content_region_avail().x, true, tip) {
             match self.apply_lf_patches(e) {
                 Ok(m) => e.status(&format!("LF patches: {m}"), false),
                 Err(err) => e.status(&err, true),
             }
         }
-
-        gui::same_line();
-        gui::text_disabled("the cliff and sea tiles' lf_mask.tif into the land LF");
-        gui::checkbox("paint (left button)", &mut self.paint.on);
-        let mut field = i32::from(self.paint.sea);
-        if gui::combo("field", &mut field, &["land LF", "sea LF (under the sea tiles)"]) {
-            self.paint.sea = field == 1;
-        }
-
-        if self.paint.sea && self.sea_mirror.is_none() {
-            gui::text_disabled("This map has no sea LF to paint (no lf_sea_heights.tif).");
-        }
-
-        gui::combo("operation", &mut self.paint.op, &LF_OPS);
-        gui::slider_float("radius (m)", &mut self.paint.radius_m, 20.0, 5000.0, "%.0f");
-        match self.paint.op {
-            2 | 3 => {
-                gui::slider_float("strength", &mut self.paint.share, 0.01, 1.0, "%.2f");
-            }
-
-            _ => {
-                gui::slider_float("metres a dab", &mut self.paint.amount_m, 0.05, 50.0, "%.2f");
-            }
-        }
-
-        if self.paint.op == 4 {
-            gui::slider_float("noise size (m)", &mut self.paint.noise_scale_m, 32.0, 5000.0, "%.0f");
-        }
-
-        gui::slider_float("falloff", &mut self.paint.falloff, 0.0, 1.0, "%.2f");
-        gui::slider_float("aspect", &mut self.paint.aspect, 0.1, 10.0, "%.2f");
-        gui::slider_float("rotation (deg)", &mut self.paint.rotation_deg, -180.0, 180.0, "%.0f");
-        gui::slider_float("spacing (of the radius)", &mut self.paint.spacing, 0.05, 1.0, "%.2f");
-        gui::text_disabled(&format!("a sample every {:.1} m", self.sample_metres()));
     }
 }

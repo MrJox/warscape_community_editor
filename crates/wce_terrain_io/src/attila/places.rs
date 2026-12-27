@@ -1,5 +1,5 @@
 //! Where a campaign's armies, navies and agents may start: a cell of land or sea nothing else stands on, or a settlement of their
-//! faction's. The map's hex cells tell the sea from the land; nothing found in them tells the ground no army crosses.
+//! faction's. The map's hex cells tell the sea from the land, and the ground nobody walks on.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -80,6 +80,16 @@ impl Places {
         self.main.get(region).copied()
     }
 
+    /// The region a cell of land is of.
+    #[must_use]
+    pub fn region(&self, cell: Cell) -> Option<&str> {
+        let hexes = self.movement.hexes();
+        if cell.0 >= hexes.grid.w || cell.1 >= hexes.grid.h || self.movement.sea(cell) == Some(true) {
+            return None;
+        }
+        hexes.regions.get(usize::from(hexes.region(cell))).map(String::as_str)
+    }
+
     /// The place `cell` is for a character of `faction` (its id in the start) leading `force`: the cell, or the settlement there.
     ///
     /// # Errors
@@ -109,6 +119,7 @@ impl Places {
             (Some(false), Some(ForceKind::Navy)) => return Err("a navy starts at sea".to_owned()),
             (Some(true), Some(ForceKind::Army)) => return Err("an army starts on land".to_owned()),
             (Some(true), None) => return Err("an agent starts on land".to_owned()),
+            _ if self.movement.hexes().impassable(cell) => return Err("nobody can walk there".to_owned()),
             _ => {}
         }
         if standing.cells.get(&cell).is_some_and(|s| s != id) {
@@ -162,7 +173,10 @@ mod tests {
     fn armies_on_land_navies_at_sea_and_settlements_their_owners() {
         let grid = HexGrid { w: 20, h: 20, world: (20.0, 20.0) };
         // The columns from 10 on are sea.
-        let hex = HexMap::of_regions(grid, vec!["land".to_owned(), "sea".to_owned()], |(c, _)| u16::from(c >= 10));
+        // The land's cell 8, 8 is its area 1, a mountain.
+        let area = |cell| if cell == (8, 8) { 1 << 9 } else { 0 };
+        let mut hex = HexMap::of_regions(grid, vec!["land".to_owned(), "sea".to_owned()], |c| u16::from(c.0 >= 10) | area(c));
+        hex.close_area(0, 1);
         let places = Places {
             movement: Arc::new(Movement::of(hex, vec![Some(false), Some(true)])),
             slots: [((4, 4), "land".to_owned())].into(),
@@ -177,6 +191,8 @@ mod tests {
         let (army, navy) = (Some(ForceKind::Army), Some(ForceKind::Navy));
         assert_eq!(places.at((6, 6), "a", "1", army, &s), Ok(Place::Cell((6, 6))));
         assert!(places.at((12, 6), "a", "1", army, &s).is_err());
+        assert!(places.at((8, 8), "a", "1", army, &s).is_err() && places.at((8, 8), "a", "1", None, &s).is_err());
+        assert_eq!((places.region((8, 8)), places.region((12, 6))), (Some("land"), None));
         assert!(places.at((6, 6), "a", "1", navy, &s).is_err());
         assert_eq!(places.at((12, 6), "a", "1", navy, &s), Ok(Place::Cell((12, 6))));
         assert!(places.at((5, 4), "a", "1", army, &s).is_err());

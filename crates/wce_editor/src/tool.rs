@@ -431,6 +431,11 @@ pub trait Tool: Any {
         None
     }
 
+    /// Whether the tool's gizmo turns as well as moves: its ring is shown then.
+    fn tool_gizmo_turns(&self) -> bool {
+        true
+    }
+
     /// Copies of `items` for a Shift + drag of the gizmo, made the tool's way (the Tile tool's go into its working layer), selected by the
     /// caller; `None`: the document's own (`Document::duplicate_items`).
     fn duplicate_items(&mut self, editor: &mut Editor, items: &[SourceRef]) -> Option<Vec<SourceRef>> {

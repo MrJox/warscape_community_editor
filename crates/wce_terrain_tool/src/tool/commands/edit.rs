@@ -74,7 +74,11 @@ pub(super) fn register(c: &mut CommandRegistry<Editor>) {
                     return CommandResult::fail("the shown map has no LF to paint (a map of the packs)");
                 }
 
-                t.paint.on = on;
+                if on {
+                    t.set_page(Page::Heights)
+                } else {
+                    t.go_home(e)
+                }
                 CommandResult::success("")
             })
         },

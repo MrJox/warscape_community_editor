@@ -106,10 +106,30 @@ pub struct New {
 
 struct Drag {
     id: String,
+
+    /// The pixel it was pressed at.
     from: (i32, i32),
+
+    /// The gizmo drags it: where the gizmo is, which goes with the mouse while the figure goes from hex to hex.
+    gizmo: Option<Float4x4>,
 
     /// The cell under the cursor once it moved, and what it is for the character.
     over: Option<(Cell, Result<Place, String>)>,
+}
+
+impl Drag {
+    fn over_cell(&mut self, shown: &Shown, places: &Places, figures: &mut StartFigures, cell: Option<Cell>) {
+        let (Some(cell), Some(c)) = (cell, shown.character(&self.id)) else { return };
+        self.over = Some((cell, places.at(cell, &self.id, &c.faction, c.force, &shown.standing)));
+        figures.moved = self.id.parse().ok().map(|id| (id, places.grid().centre(cell)));
+    }
+}
+
+/// Where the map was right-clicked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Menu {
+    pub cell: Cell,
+    pub figure: Option<String>,
 }
 
 #[derive(Default)]
@@ -125,6 +145,10 @@ pub struct Armies {
 
     /// The cell under the cursor while placing, and whether `new` may start there.
     hover: Option<(Cell, Result<Place, String>)>,
+
+    /// The right click whose menu is shown: the hex, the figure there; and whether it opens now.
+    pub menu: Option<Menu>,
+    pub menu_opens: bool,
 
     /// A character to bring the camera to.
     pub look_at_character: Option<String>,
@@ -199,6 +223,44 @@ impl Armies {
 
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    /// The gizmo at the selected figure.
+    pub fn gizmo(&self, figures: &StartFigures) -> Option<Float4x4> {
+        if let Some(d) = &self.drag {
+            return d.gizmo;
+        }
+        let at = figures.at(self.selected.as_ref()?.parse().ok()?)?;
+        let mut m = Float4x4::IDENTITY;
+        (m.m[0][3], m.m[1][3], m.m[2][3]) = (at.x, at.y, at.z);
+        Some(m)
+    }
+
+    /// The gizmo was dragged to `at`, over `cell`.
+    pub fn gizmo_moved(&mut self, e: &Editor, doc: DocumentId, figures: &mut StartFigures, at: &Float4x4, cell: Option<Cell>) {
+        let (Some(shown), Some(places), Some(id)) = (self.shown(e, doc), figures.places(), self.selected.clone()) else { return };
+        let drag = self.drag.get_or_insert(Drag { id, from: (0, 0), gizmo: None, over: None });
+        drag.gizmo = Some(*at);
+        drag.over_cell(&shown, &places, figures, cell);
+    }
+
+    /// The gizmo's drag is over: the figure is where it was left. What was done, when it was dragged.
+    pub fn gizmo_let_go(&mut self, e: &mut Editor, doc: DocumentId, figures: &mut StartFigures) -> Option<Result<String, String>> {
+        self.drag.as_ref()?.gizmo?;
+        self.drop_figure(e, doc, figures)
+    }
+
+    fn drop_figure(&mut self, e: &mut Editor, doc: DocumentId, figures: &mut StartFigures) -> Option<Result<String, String>> {
+        let drag = self.drag.take()?;
+        let (_, place) = drag.over?;
+        let shown = self.shown(e, doc)?;
+        let same = shown.character(&drag.id).zip(place.as_ref().ok()).is_some_and(|(c, p)| c.place == *p);
+        let said = place.and_then(|p| if same { Ok(String::new()) } else { self.put(e, doc, &drag.id, &p) });
+        // Until the figures are read with the move, the figure stays where it was dropped.
+        if said.is_err() || same {
+            figures.moved = None;
+        }
+        Some(said).filter(|s| s.as_ref().map_or(true, |m| !m.is_empty()))
     }
 
     pub fn stop(&mut self) {
@@ -390,6 +452,41 @@ impl Armies {
         Ok(format!("{} is of {} now", self.name(&c), self.lists.game.faction_name(key)))
     }
 
+    /// Another like it on the nearest free hex: its kind, faction, age, looks and units, a name of its own.
+    pub fn duplicate(&mut self, e: &mut Editor, doc: DocumentId, places: &Places, id: &str) -> Result<String, String> {
+        let (shown, c) = self.known(e, doc, id)?;
+        let faction = shown.faction(&c).to_owned();
+        let facts = self.lists.roster.faction(&faction).cloned().ok_or("the game's lists are still being read")?;
+        let cell = shown.cell(&c, places).ok_or("it is not on the map")?;
+        let place = places.near(cell, "", &c.faction, c.force, &shown.standing).ok_or("no free hex near it")?;
+        self.draws += 1;
+        let new = NewCharacter {
+            faction: c.faction.clone(),
+            kind: c.kind.clone(),
+            names: [self.lists.roster.draw_forename(&faction, self.draws), String::new(), String::new(), String::new()],
+            age: c.age.max(16),
+            party: if c.force.is_some() { facts.party.clone() } else { String::new() },
+            ..Default::default()
+        };
+        let name = self.name(&c);
+        let made = Self::edit(e, doc, &format!("duplicate {name}"), |t| {
+            let made = t.add_character(&new)?;
+            if !c.own_unit.is_empty() {
+                t.set_own_unit(&made, &c.own_unit)?;
+            }
+            if let Some(k) = c.force.filter(|_| !c.units.is_empty()) {
+                t.add_units(&made, k, &c.units.iter().map(|u| u.key.clone()).collect::<Vec<_>>())?;
+                for (unit, of) in t.character(&made)?.units.iter().zip(&c.units) {
+                    t.set_strength(&unit.id, of.strength)?;
+                }
+            }
+            t.place_character(&made, &place)?;
+            Ok(made)
+        })?;
+        self.selected = Some(made);
+        Ok(format!("{name} duplicated"))
+    }
+
     /// Takes a character's force from it, and it off the map.
     pub fn disband(&mut self, e: &mut Editor, doc: DocumentId, id: &str) -> Result<String, String> {
         let (_, c) = self.known(e, doc, id)?;
@@ -436,40 +533,48 @@ impl Armies {
             return (true, Some(made));
         }
 
+        if ev.kind == K::ContextMenu {
+            let id = e.viewport.ray(ev.x, ev.y).and_then(|r| figures.pick(r)).map(|id| id.to_string());
+            let figure = id.filter(|id| shown.character(id).is_some());
+            let Some(cell) = cell.or_else(|| shown.cell(shown.character(figure.as_ref()?)?, &places)) else { return (false, None) };
+            if figure.is_some() {
+                self.selected.clone_from(&figure);
+            }
+            (self.menu, self.menu_opens) = (Some(Menu { cell, figure }), true);
+            return (true, None);
+        }
         if ev.button != 0 {
             return (false, None);
         }
         match ev.kind {
+            // Off every figure: none is selected.
+            K::Click => {
+                self.selected = None;
+                (false, None)
+            }
+
             K::Press => {
                 let id = e.viewport.ray(ev.x, ev.y).and_then(|r| figures.pick(r)).map(|id| id.to_string());
                 let Some(id) = id.filter(|id| shown.character(id).is_some()) else { return (false, None) };
                 self.selected = Some(id.clone());
-                self.drag = Some(Drag { id, from: (ev.x, ev.y), over: None });
+                self.drag = Some(Drag { id, from: (ev.x, ev.y), gizmo: None, over: None });
                 (true, None)
             }
 
             K::Drag => {
-                let Some(drag) = self.drag.as_mut() else { return (false, None) };
+                let Some(drag) = self.drag.as_mut().filter(|d| d.gizmo.is_none()) else { return (false, None) };
                 let moved = ((ev.x - drag.from.0) as f32).hypot((ev.y - drag.from.1) as f32);
-                if (moved > DRAG_PIXELS || drag.over.is_some())
-                    && let (Some(cell), Some(c)) = (cell, shown.character(&drag.id))
-                {
-                    drag.over = Some((cell, places.at(cell, &drag.id, &c.faction, c.force, &shown.standing)));
-                    figures.moved = drag.id.parse().ok().map(|id| (id, places.grid().centre(cell)));
+                if moved > DRAG_PIXELS || drag.over.is_some() {
+                    drag.over_cell(&shown, &places, figures, cell);
                 }
                 (true, None)
             }
 
             K::Release => {
-                let Some(drag) = self.drag.take() else { return (false, None) };
-                let Some((_, place)) = drag.over else { return (true, None) };
-                let same = shown.character(&drag.id).zip(place.as_ref().ok()).is_some_and(|(c, p)| c.place == *p);
-                let said = place.and_then(|p| if same { Ok(String::new()) } else { self.put(e, doc, &drag.id, &p) });
-                // Until the figures are read with the move, the figure stays where it was dropped.
-                if said.is_err() || same {
-                    figures.moved = None;
+                if self.drag.as_ref().is_none_or(|d| d.gizmo.is_some()) {
+                    return (false, None);
                 }
-                (true, Some(said).filter(|s| s.as_ref().map_or(true, |m| !m.is_empty())))
+                (true, self.drop_figure(e, doc, figures))
             }
 
             _ => (false, None),

@@ -38,9 +38,6 @@ pub struct UiState {
     replace: Option<String>,
     pub open_units: bool,
 
-    /// A command asked for the panel's section: opened and scrolled to once.
-    pub reveal: bool,
-
     /// The strength being dragged (unit, percent): one edit when let go.
     strength: Option<(String, i32)>,
 }
@@ -121,43 +118,27 @@ fn picker(
 }
 
 impl Armies {
-    fn say(e: &mut Editor, said: Result<String, String>) {
+    pub fn say(e: &mut Editor, said: Result<String, String>) {
         match said {
             Ok(m) => e.status(&m, false),
             Err(m) => e.status(&m, true),
         }
     }
 
-    /// The Terrain panel's section. Nothing for a map whose start is not edited as tables.
-    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
+    /// The Terrain panel's page of the start. `busy`: something is being read.
+    pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId, busy: bool) {
         let Some(shown) = self.shown(e, doc) else {
-            self.on = false;
+            if !busy {
+                gui::text_wrapped("This campaign's start could not be read: the Log tells why.");
+            }
             return;
         };
-        let reveal = std::mem::take(&mut self.ui.reveal);
-        if reveal {
-            gui::set_next_item_open(true, gui::COND_ALWAYS);
-        }
-        let open = gui::collapsing_header("Armies, navies and agents", 0);
-        if reveal {
-            gui::set_scroll_here_y(0.0);
-        }
-        if !open {
-            return;
-        }
-
         self.poll_lists(e, false);
         if self.loading() {
             gui::text_disabled("Reading the game's units and names...");
         }
 
-        let width = gui::content_region_avail().x;
-        let tip = "Click a figure on the map to select it, drag it to move it (green: it may start there, red: it may not)";
-        if styled::toggle_chip("campaign_armies_on", "Edit on the map", self.on, width, tip) {
-            self.on = !self.on;
-            self.stop();
-        }
-
+        gui::text_wrapped("Click a figure on the map to select it, drag it to move it; right-click the map for more.");
         self.new_rows(&shown);
         self.list(&shown);
     }
@@ -227,7 +208,7 @@ impl Armies {
         if styled::primary_button(&label, gui::content_region_avail().x, !self.loading(), tip) {
             let start = !self.placing;
             self.stop();
-            (self.placing, self.on) = (start, true);
+            self.placing = start;
         }
         self.new = Some(new);
     }
@@ -274,8 +255,68 @@ impl Armies {
         gui::end_child();
         if let Some(id) = clicked {
             self.look_at_character = Some(id.clone());
-            (self.selected, self.on) = (Some(id), true);
+            self.selected = Some(id);
         }
+    }
+
+    /// The map's right-click menu: what can start on the hex, and what can be done with the figure there.
+    pub fn draw_context_menu(&mut self, e: &mut Editor, doc: DocumentId, places: Option<&Places>) {
+        if std::mem::take(&mut self.menu_opens) {
+            gui::open_popup("campaign_context");
+        }
+        if !gui::begin_popup("campaign_context") {
+            return;
+        }
+        let done = (|| {
+            let (menu, places, shown) = (self.menu.clone()?, places?, self.shown(e, doc)?);
+            self.poll_lists(e, false);
+            let lists = self.lists.clone();
+            let mut said = None;
+            if let Some(c) = menu.figure.as_ref().and_then(|id| shown.character(id)) {
+                gui::text_disabled(&format!("{}  {}: {}", icon(c), self.name(c), about(c)));
+                let key = |id: &str| wce_editor::shortcuts::label(id);
+                if gui::menu_item(&format!("{}  Duplicate", icons::COPY), key("terrain.duplicate").as_deref(), false, !self.loading()) {
+                    said = Some(self.duplicate(e, doc, places, &c.id));
+                }
+                if c.force.is_some() && gui::menu_item(&format!("{}  Disband", icons::X), None, false, true) {
+                    said = Some(self.disband(e, doc, &c.id));
+                }
+                if gui::menu_item(&format!("{}  Delete", icons::TRASH_2), key("terrain.delete").as_deref(), false, true) {
+                    said = Some(self.delete(e, doc, &c.id));
+                }
+                return said;
+            }
+
+            // Of the faction the land is of; at sea, of the panel's.
+            let owner = places.region(menu.cell).and_then(|r| shown.settlements.values().find(|(region, _)| region == r)).map(|(_, o)| o);
+            let faction = owner.or(self.new.as_ref().map(|n| &n.faction)).filter(|f| shown.factions.contains_key(*f))?.clone();
+            let key = shown.factions.get(&faction)?;
+            gui::text_disabled(&format!("{}, hex {}, {}", lists.game.faction_name(key), menu.cell.0, menu.cell.1));
+            let agents = lists.roster.faction(key).map(|f| f.agents.clone()).unwrap_or_default();
+            let forces = [(ForceKind::Army, icons::SWORDS), (ForceKind::Navy, icons::FLAG)];
+            let kinds = forces.into_iter().map(|(k, i)| (What::Force(k), i));
+            for (what, icon) in kinds.chain(agents.into_iter().map(|a| (What::Agent(a), icons::USER))) {
+                let force = if let What::Force(k) = &what { Some(*k) } else { None };
+                let why = places.at(menu.cell, "", &faction, force, &shown.standing).err();
+                let name = wce_game_lists::readable(what.name()).to_lowercase();
+                if gui::menu_item(&format!("{icon}  New {name} here"), None, false, why.is_none() && !self.loading()) {
+                    let new = New { what, faction: faction.clone(), general: None };
+                    said = Some(
+                        self.create(e, doc, places, &new, menu.cell).map(|_| format!("new {name} of {}", lists.game.faction_name(key))),
+                    );
+                }
+                if let Some(why) = why
+                    && gui::is_item_hovered_allow_disabled()
+                {
+                    gui::set_tooltip(&why);
+                }
+            }
+            said
+        })();
+        if let Some(said) = done {
+            Self::say(e, said);
+        }
+        gui::end_popup();
     }
 
     /// The Inspector's page of the selected character. Whether there is one.

@@ -3,10 +3,11 @@
 //! variation of the tile database, a quarter turn), turned and removed. The fit shown while placing is the map's edge and the other explicit
 //! tiles (an overlap: the later one's cells win in the fill). Every edit is one step on the map's history and fills the map again.
 
+use crate::rows;
 use std::sync::Arc;
 
 use wce_editor::editor::Editor;
-use wce_editor::gui;
+use wce_editor::{gui, icons, styled};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::explicit::{ExplicitTile, ExplicitTiles};
 use wce_terrain_editor::MapDocument;
@@ -128,10 +129,6 @@ impl ExplicitPanel {
     }
 
     pub fn draw_section(&mut self, e: &mut Editor, doc: DocumentId) {
-        if !gui::collapsing_header("Explicit tiles", 0) {
-            return;
-        }
-
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         let Some(m) = d.model() else {
             gui::text_disabled("Open a kit map (not one of the game's packs) to edit its explicit tiles.");
@@ -141,7 +138,7 @@ impl ExplicitPanel {
 
         if m.built {
             gui::text_wrapped(
-                "A map of a game without kit maps (Rome 2) is edited in its built form: its tiles in the Placements section, its LF with the LF brush.",
+                "A map of a game without kit maps (Rome 2) is edited in its built form: its tiles as Placements, its heights with the brush of the Heights page.",
             );
             self.placing = false;
             return;
@@ -164,12 +161,12 @@ impl ExplicitPanel {
         }
 
         if let Some(i) = self.selected.filter(|&i| i < tiles.len()) {
-            if gui::button("turn 90") {
+            if gui::button("Turn 90") {
                 action = Some((i, false));
             }
 
             gui::same_line();
-            if gui::button("remove") {
+            if gui::button("Remove") {
                 action = Some((i, true));
             }
         }
@@ -190,8 +187,16 @@ impl ExplicitPanel {
         }
 
         gui::separator();
-        gui::checkbox("place (left button, Map panel or 3D view)", &mut self.placing);
-        gui::combo("rotation##explicit", &mut self.rotation, &ROTATIONS);
+        let label = if self.placing {
+            format!("{}  Click where it goes (stop)", icons::CROSSHAIR)
+        } else {
+            format!("{}  Place on the map", icons::PLUS)
+        };
+        let tip = "Each click on the ground or in the Map panel puts the tile chosen below there, until stopped (Esc)";
+        if styled::primary_button(&label, gui::content_region_avail().x, true, tip) {
+            self.placing = !self.placing;
+        }
+        rows::choice("Rotation", "", &mut self.rotation, &ROTATIONS);
         let Some(d) = e.docs.find_as::<MapDocument>(doc) else { return };
         let key = Arc::as_ptr(&d.db) as usize;
         if self.entries.as_ref().is_none_or(|(k, _)| *k != key) {
