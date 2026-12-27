@@ -5,9 +5,9 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
 use std::time::Instant;
 
+use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::{LayerRole, LfRole};
 use wce_terrain_editor::MapDocument;
@@ -229,7 +229,7 @@ struct Inputs {
 
 #[derive(Default)]
 pub struct Refill {
-    rx: Option<Receiver<Done>>,
+    worker: Option<Worker<Done>>,
 
     /// Another edit came while one ran: fill again when it is done.
     pub again: bool,
@@ -321,7 +321,7 @@ fn run(i: Inputs) -> Done {
 
 impl Refill {
     pub fn busy(&self) -> bool {
-        self.rx.is_some()
+        self.worker.is_some()
     }
 
     /// The seconds the running fill has taken so far.
@@ -339,21 +339,20 @@ impl Refill {
         let Some(fill) = d.model().and_then(FillInputs::of) else { return false };
         let inputs =
             Inputs { doc, name: d.placed.name.clone(), db: d.db.clone(), fill, old: d.placed.clone(), frame, roads: d.start_roads() };
-        let (tx, rx) = channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(run(inputs));
-        });
-
-        self.rx = Some(rx);
+        self.worker = Some(Worker::spawn("terrain fill", move || run(inputs)));
         self.since = Some(Instant::now());
         self.again = false;
         true
     }
 
     /// The fill, once done.
-    pub fn poll(&mut self) -> Option<Done> {
-        let done = self.rx.as_ref()?.try_recv().ok()?;
-        self.rx = None;
+    pub fn poll(&mut self) -> Option<Result<Done, String>> {
+        let done = match self.worker.as_ref()?.poll() {
+            Poll::Running => return None,
+            Poll::Done(d) => Ok(d),
+            Poll::Failed => Err("the fill stopped (the log has why)".to_owned()),
+        };
+        self.worker = None;
         self.since = None;
         Some(done)
     }

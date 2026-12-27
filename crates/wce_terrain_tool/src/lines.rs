@@ -3,10 +3,10 @@
 //! are the diplomacy's towards it), handed to the scene in the view's frame.
 
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
 
 use wce_editor::editor::Editor;
 use wce_foundation::log;
+use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::{CampaignLines, DocumentId, OverlayCurve, OverlayLine};
 use wce_terrain_io::attila::borders::BorderCurve;
 use wce_terrain_io::attila::diplomacy::FactionInfo;
@@ -39,7 +39,7 @@ pub(crate) struct CampaignLinesView {
 
     /// The Terrain panel's switch: the faction's fog of war at the start (docs/formats/campaign_shroud.md), else revealed (decision 2).
     pub fog_on: bool,
-    rx: Option<Receiver<Read>>,
+    worker: Option<Worker<Read>>,
     next_id: u64,
 }
 
@@ -52,9 +52,7 @@ impl CampaignLinesView {
         let map = map.to_owned();
         let fog_on = self.fog_on;
         let all_routes = e.game().map.campaign_all_trade_routes;
-        let (tx, rx) = channel();
-        self.rx = Some(rx);
-        std::thread::spawn(move || {
+        self.worker = Some(Worker::spawn("campaign lines", move || {
             let r = (|| {
                 let source = CampaignSource::open(files, game, install)?;
                 let (infos, default) = wce_terrain_io::attila::overlay::factions(&source, &map)?;
@@ -73,27 +71,36 @@ impl CampaignLinesView {
                 };
                 Ok((infos, default, o, fog))
             })();
-            let _ = tx.send((id, r));
-        });
+            (id, r)
+        }));
     }
 
     /// Takes in what the worker read: the scene's lines for the document shown.
     pub fn poll(&mut self, e: &mut Editor, shown: DocumentId, map: &str) {
-        let Some(rx) = &self.rx else { return };
-        let Ok(read) = rx.try_recv() else { return };
-        self.take_read(e, shown, map, read);
+        let Some(worker) = &self.worker else { return };
+        self.take(e, shown, map, worker.poll());
     }
 
     /// Waits up to `max` for the worker (scripts: `terrain_settle`), then takes in what it read. False: still reading.
     pub fn wait(&mut self, e: &mut Editor, shown: DocumentId, map: &str, max: std::time::Duration) -> bool {
-        let Some(rx) = &self.rx else { return true };
-        let Ok(read) = rx.recv_timeout(max) else { return false };
-        self.take_read(e, shown, map, read);
-        true
+        let Some(worker) = &self.worker else { return true };
+        self.take(e, shown, map, worker.wait_for(max));
+        self.worker.is_none()
+    }
+
+    fn take(&mut self, e: &mut Editor, shown: DocumentId, map: &str, got: Poll<Read>) {
+        match got {
+            Poll::Running => {}
+            Poll::Done(read) => self.take_read(e, shown, map, read),
+            Poll::Failed => {
+                self.worker = None;
+                log::warn("terrain: no campaign borders: their reading stopped".to_owned());
+            }
+        }
     }
 
     fn take_read(&mut self, e: &mut Editor, shown: DocumentId, map: &str, (id, r): Read) {
-        self.rx = None;
+        self.worker = None;
         if id != shown {
             return;
         }
@@ -139,7 +146,7 @@ impl CampaignLinesView {
         e.scene.campaign_lines = None;
         self.shown = None;
         self.sight = None;
-        self.rx = None;
+        self.worker = None;
     }
 }
 

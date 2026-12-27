@@ -3,66 +3,19 @@
 //! editor does not wait on it. A newer request for the same thing takes the place of an older one, whose result is let go.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, TryRecvError, channel};
+
+pub use wce_foundation::worker::Poll;
+use wce_foundation::worker::Worker;
 
 /// How many jobs are running, of every tile: what `tile_wait_jobs` waits for.
 static RUNNING: AtomicUsize = AtomicUsize::new(0);
 
 /// A computation on its own thread.
-pub struct Job<T> {
-    rx: Receiver<T>,
-}
+pub type Job<T> = Worker<T>;
 
-/// What a job gave so far.
-pub enum Poll<T> {
-    Running,
-    Done(T),
-
-    /// It stopped without a result (it panicked): the log has why.
-    Failed,
-}
-
-impl<T: Send + 'static> Job<T> {
-    /// Starts `work` on a thread named `name`.
-    pub fn spawn(name: &str, work: impl FnOnce() -> T + Send + 'static) -> Self {
-        let (tx, rx) = channel();
-        RUNNING.fetch_add(1, Ordering::SeqCst);
-        let spawned = std::thread::Builder::new().name(name.to_owned()).spawn(move || {
-            // Counted down however it ends: a panic too.
-            struct Done;
-            impl Drop for Done {
-                fn drop(&mut self) {
-                    RUNNING.fetch_sub(1, Ordering::SeqCst);
-                }
-            }
-
-            let _done = Done;
-            let _ = tx.send(work());
-        });
-
-        if let Err(err) = spawned {
-            RUNNING.fetch_sub(1, Ordering::SeqCst);
-            wce_foundation::log::warn(format!("{name}: no thread: {err}"));
-        }
-
-        Self { rx }
-    }
-
-    /// Waits for it to end.
-    pub fn wait(&self) -> Poll<T> {
-        match self.rx.recv() {
-            Ok(v) => Poll::Done(v),
-            Err(_) => Poll::Failed,
-        }
-    }
-
-    pub fn poll(&self) -> Poll<T> {
-        match self.rx.try_recv() {
-            Ok(v) => Poll::Done(v),
-            Err(TryRecvError::Empty) => Poll::Running,
-            Err(TryRecvError::Disconnected) => Poll::Failed,
-        }
-    }
+/// Starts `work` on a thread named `name`.
+pub fn spawn<T: Send + 'static>(name: &str, work: impl FnOnce() -> T + Send + 'static) -> Job<T> {
+    Worker::spawn_in(&RUNNING, name, work)
 }
 
 /// Whether any job of any tile is running.

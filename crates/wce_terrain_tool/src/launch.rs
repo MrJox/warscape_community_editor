@@ -118,15 +118,7 @@ pub fn prepare(
     let game_dir = e.settings_ref().game_dir().ok_or("no game folder (setup <game folder>)")?;
     let data = game_dir.join(profile.data_dir);
     if !dry_run {
-        let running = launch::processes_running(&[profile.exe, "steam.exe"]);
-        if running.as_ref().is_some_and(|r| r[0]) {
-            return Err(format!("{} is running already: close it first (the game refuses a second instance)", profile.exe));
-        }
-
-        if running.as_ref().is_some_and(|r| !r[1]) {
-            return Err("Steam is not running: start it first".to_owned());
-        }
-
+        launch::preflight(&game_dir, profile)?;
         let stray = launch::stray_movie_packs(&data, &profile.release_pack_names(&game_dir));
         if !stray.is_empty() && !ignore_movie_packs {
             return Err(format!(
@@ -162,7 +154,8 @@ pub fn start(e: &Editor, p: &Prepared) -> Result<(Running, String), String> {
     let staging = e.build_dir().join("launch").join("terrain");
     let _ = std::fs::create_dir_all(&staging);
     wce_foundation::log::info(format!("launch in game: {} {}", profile.exe, p.command));
-    match launch::start(&game_dir, profile, &p.command, None, &staging) {
+    let proton = e.tool_settings::<launch::ProtonChoice>(launch::PROTON_SETTINGS).launch.proton;
+    match launch::start(&game_dir, profile, &p.command, proton.as_deref(), &staging) {
         Ok((child, started)) => Ok((Running { child, game: profile.key, data, staging }, started)),
         Err(err) => {
             let _ = launch::remove_launch_pack(&data, profile.key);

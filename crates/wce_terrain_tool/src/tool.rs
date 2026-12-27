@@ -7,7 +7,6 @@
 use std::any::Any;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, channel};
 
 use wce_editor::editor::Editor;
 use wce_editor::tool::Tool;
@@ -15,6 +14,7 @@ use wce_editor::{gui, icons};
 use wce_editor_core::command_registry::{CommandRegistry, CommandResult};
 use wce_foundation::log;
 use wce_foundation::math::Float3;
+use wce_foundation::worker::{Poll, Worker};
 use wce_map_view::maps::{GAME_FAR_PLANE, PacksTree, game_map_folder, game_maps, load_map};
 use wce_map_view::{MapView, Rings};
 use wce_scene::lf_derive::LfDerive;
@@ -458,7 +458,7 @@ pub struct TerrainTool {
     cameras: std::collections::HashMap<DocumentId, wce_scene::camera::Camera>,
 
     /// A job on its way (one at a time) and what it is doing.
-    rx: Option<Receiver<Job>>,
+    worker: Option<Worker<Job>>,
     busy: String,
 
     /// When the job on its way started (the panel shows how long it has taken).
@@ -521,7 +521,7 @@ impl Default for TerrainTool {
             shown: 0,
             building: 0,
             cameras: std::collections::HashMap::new(),
-            rx: None,
+            worker: None,
             busy: String::new(),
             busy_since: None,
             status: String::new(),
@@ -970,7 +970,6 @@ impl TerrainTool {
     /// Reads a map on a worker; `poll` takes the document in.
     fn spawn_read(&mut self, e: &mut Editor, i: OpenInputs) {
         let name = i.name.clone();
-        let (tx, rx) = channel();
         // A kit map is filled as BOB does: the campaign map's 2.9 million cells take a while.
         let kit = game_map_folder(&name, e.game().campaign_battle_map).is_none();
         self.busy = if kit {
@@ -981,8 +980,7 @@ impl TerrainTool {
 
         self.busy_since = Some(std::time::Instant::now());
         e.status(&format!("Terrain: {}...", self.busy), false);
-        self.rx = Some(rx);
-        std::thread::spawn(move || {
+        self.worker = Some(Worker::spawn("terrain read", move || {
             let r = open_map(&i);
             if let (Err(err), Some(copy)) = (&r, &i.restored_from) {
                 log::warn(format!(
@@ -991,14 +989,14 @@ impl TerrainTool {
                 ));
             }
 
-            let _ = tx.send(Job::Opened(r));
-        });
+            Job::Opened(r)
+        }));
     }
 
     /// A map's autosave copy (`MapDocument::autosave_to`) read as the map: made whole, in the layout the map is read from (a kit map's
     /// `raw_data/terrain/...`, a built map's folder), then read on a worker like any open.
     fn restore_map(&mut self, e: &mut Editor, copy: &Path, name: &str) -> Result<(), String> {
-        if self.rx.is_some() {
+        if self.worker.is_some() {
             return Err(format!("the Terrain tool is busy ({})", self.busy));
         }
 
@@ -1117,14 +1115,10 @@ impl TerrainTool {
     fn start_view(&mut self, e: &mut Editor, id: DocumentId) {
         let Some(rq) = e.docs.find_as::<MapDocument>(id).and_then(|d| self.request(e, d)) else { return };
         self.building = id;
-        let (tx, rx) = channel();
         let files = e.files();
         self.busy = "reading the map's ground".to_owned();
         self.busy_since = Some(std::time::Instant::now());
-        self.rx = Some(rx);
-        std::thread::spawn(move || {
-            let _ = tx.send(Job::Built(id, Box::new(Streamer::new(rq, files))));
-        });
+        self.worker = Some(Worker::spawn("terrain view", move || Job::Built(id, Box::new(Streamer::new(rq, files)))));
     }
 
     /// The map lit by a weather of the climate at its centre: the first day, dry `.environment` of `weather/<climate>/` in the packs
@@ -1454,11 +1448,22 @@ impl TerrainTool {
 
     /// Takes in what the workers finished.
     fn poll(&mut self, e: &mut Editor) {
-        let Some(rx) = &self.rx else { return };
-        let Ok(job) = rx.try_recv() else { return };
-        self.rx = None;
-        self.busy.clear();
+        let Some(worker) = &self.worker else { return };
+        let job = match worker.poll() {
+            Poll::Running => return,
+            Poll::Done(job) => Some(job),
+            Poll::Failed => None,
+        };
+        self.worker = None;
+        let what = std::mem::take(&mut self.busy);
         let took = self.busy_since.take().map_or(0.0, |t| t.elapsed().as_secs_f64());
+        let Some(job) = job else {
+            self.building = 0;
+            self.status = format!("{what} stopped (the log has why)");
+            e.status(&format!("Terrain: {}", self.status), true);
+            return;
+        };
+
         match job {
             Job::Opened(Ok(l)) => {
                 e.status(&format!("Terrain: {} read in {took:.0} s", l.name), false);
@@ -1514,7 +1519,7 @@ impl TerrainTool {
         self.refresh_maps(e);
         let names: Vec<&str> = self.map_labels.iter().map(String::as_str).collect();
         gui::combo("map", &mut self.map, &names);
-        let can = self.rx.is_none() && !names.is_empty();
+        let can = self.worker.is_none() && !names.is_empty();
         if gui::button("Open") && can {
             let name = self.maps[self.map as usize].clone();
             self.start_open(e, &name);
@@ -2000,7 +2005,15 @@ impl TerrainTool {
 
     /// A fill done: the map's placements replaced, the chunks whose placements changed built again.
     fn follow_refill(&mut self, e: &mut Editor) {
-        let Some(done) = self.refill.poll() else { return };
+        let done = match self.refill.poll() {
+            None => return,
+            Some(Ok(done)) => done,
+            Some(Err(err)) => {
+                self.status.clone_from(&err);
+                e.status(&format!("Terrain: {err}"), true);
+                return;
+            }
+        };
         if done.doc == self.shown
             && let Some(d) = e.docs.find_as_mut::<MapDocument>(done.doc)
         {
@@ -2321,12 +2334,12 @@ impl Tool for TerrainTool {
     }
 
     fn reloads(&self, e: &Editor) -> bool {
-        self.rx.is_none() && e.docs.of_tool(TERRAIN_TOOL_ID).is_some_and(|id| e.docs.find_as::<MapDocument>(id).is_some())
+        self.worker.is_none() && e.docs.of_tool(TERRAIN_TOOL_ID).is_some_and(|id| e.docs.find_as::<MapDocument>(id).is_some())
     }
 
     /// File > Reload: the map closed and read again by its name, on a worker as its Open does (the editor asked about unsaved changes first).
     fn reload(&mut self, e: &mut Editor) -> Option<Result<String, String>> {
-        if self.rx.is_some() {
+        if self.worker.is_some() {
             return Some(Err("the Terrain tool is reading a map: wait for it".to_owned()));
         }
 
@@ -2606,7 +2619,7 @@ impl Tool for TerrainTool {
 
         // The view follows the tool's map document.
         let active = e.docs.of_tool(TERRAIN_TOOL_ID).unwrap_or(0);
-        if active != self.shown && active != self.building && self.rx.is_none() && e.docs.find_as::<MapDocument>(active).is_some() {
+        if active != self.shown && active != self.building && self.worker.is_none() && e.docs.find_as::<MapDocument>(active).is_some() {
             self.start_view(e, active);
         }
 
@@ -2745,7 +2758,7 @@ impl Tool for TerrainTool {
                 let limit = a.first().and_then(|v| v.parse::<f64>().ok()).unwrap_or(600.0);
                 with_terrain(e, |t, e| {
                     let t0 = std::time::Instant::now();
-                    while t.rx.is_some() && t0.elapsed().as_secs_f64() < limit {
+                    while t.worker.is_some() && t0.elapsed().as_secs_f64() < limit {
                         t.poll(e);
                         std::thread::sleep(std::time::Duration::from_millis(50));
                     }

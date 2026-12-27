@@ -599,23 +599,7 @@ impl TileTool {
                 return Err("the game launched before is still running".to_owned());
             }
 
-            if !cfg!(windows) && crate::proton::build_of(&game_dir, profile.exe) == crate::proton::Build::Linux {
-                return Err(format!(
-                    "{} has no {}: a native Linux build, which Launch in game does not start (it starts the Windows build through Proton)",
-                    game_dir.display(),
-                    profile.exe
-                ));
-            }
-
-            let running = launch::processes_running(&[profile.exe, "steam.exe"]);
-            if running.as_ref().is_some_and(|r| r[0]) {
-                return Err(format!("{} is running already: close it first (the game refuses a second instance)", profile.exe));
-            }
-
-            if running.as_ref().is_some_and(|r| !r[1]) {
-                return Err("Steam is not running: start it first".to_owned());
-            }
-
+            launch::preflight(&game_dir, profile)?;
             let stray = launch::stray_movie_packs(&data, &profile.release_pack_names(&game_dir));
             if !stray.is_empty() && !ignore_movie_packs {
                 if ask {

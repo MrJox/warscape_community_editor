@@ -756,6 +756,49 @@ pub fn processes_running(exes: &[&str]) -> Option<Vec<bool>> {
     }
 }
 
+/// The settings table [`ProtonChoice`] is read from (the Tile tool's, where the settings window keeps it).
+pub const PROTON_SETTINGS: &str = "tile";
+
+/// The settings' Proton folder, for a tool that launches the game without the Tile tool's other launch settings.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct ProtonChoice {
+    pub launch: ProtonFolder,
+}
+
+/// None: the Proton Steam runs the game with.
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(default)]
+pub struct ProtonFolder {
+    pub proton: Option<PathBuf>,
+}
+
+/// Whether the game can be started from `game_dir`: a build the editor starts, no instance running, Steam running.
+///
+/// # Errors
+///
+/// It can't: why, for the user.
+pub fn preflight(game_dir: &Path, game: &wce_vfs::GameProfile) -> Result<(), String> {
+    if !cfg!(windows) && crate::proton::build_of(game_dir, game.exe) == crate::proton::Build::Linux {
+        return Err(format!(
+            "{} has no {}: a native Linux build, which Launch in game does not start (it starts the Windows build through Proton)",
+            game_dir.display(),
+            game.exe
+        ));
+    }
+
+    let running = processes_running(&[game.exe, "steam.exe"]);
+    if running.as_ref().is_some_and(|r| r[0]) {
+        return Err(format!("{} is running already: close it first (the game refuses a second instance)", game.exe));
+    }
+
+    if running.as_ref().is_some_and(|r| !r[1]) {
+        return Err("Steam is not running: start it first".to_owned());
+    }
+
+    Ok(())
+}
+
 /// The longest command line: Windows' limit for a process is 32,767 characters with the executable's path, `cmd`'s (Proton's batch file)
 /// 8,191 for a line.
 const MAX_COMMAND_LINE: usize = if cfg!(windows) { 32_000 } else { 8_000 };
@@ -885,6 +928,13 @@ mod tests {
     }
 
     /// A siege is a settlement battle, the attacker to capture it; a land battle a field battle; the type is the configuration's alone.
+    #[test]
+    fn the_proton_folder_among_the_other_launch_settings() {
+        let read = |t: &str| toml::from_str::<ProtonChoice>(t).expect("settings").launch.proton;
+        assert_eq!(read("grid = 3\n[launch]\ndelivery = \"loose\"\nproton = \"/opt/proton\"\n"), Some(PathBuf::from("/opt/proton")));
+        assert_eq!(read("grid = 3\n"), None);
+    }
+
     #[test]
     fn the_type_is_the_configurations() {
         let facts = wce_vfs::GameProfile::ATTILA.launch;

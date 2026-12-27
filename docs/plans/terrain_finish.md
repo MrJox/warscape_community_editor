@@ -1,8 +1,16 @@
 # Terrain tool: finishing it for Attila
 
-**Status (2026-12-27, branch `feature/terrain-editor-finish`):** investigation done, plan agreed ("Decisions"), nothing built. Next:
-Phase 0. Harness: `~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted
-`map_data.esf` and `startpos.esf`); the startpos lab notebook is `~/startpos_research/NOTES.md`.
+**Status (2026-12-27, branch `feature/terrain-editor-finish`):** Phase 0 under way. Done: the campaign readers' digest gate
+(`campaign_check`), `attila::esf`, `attila::hex::HexGrid`, `attila::start::CampaignSource` (one source of files, schema and startpos
+for every campaign worker), `wce_foundation::worker` (an export, fill, read or view that dies no longer leaves the tool busy), the
+launch preflight and Proton folder shared with the Tile tool, the shroud's faction keys. Next: the bytes / DDS duplicates, the UI
+helpers, then splitting `tool.rs`. Harness: `~/wce_re/scratch/terrain_finish/` (`check.sh`: both maps' digests against `base/`),
+`~/wce_re/scratch/terrain_plan/` (`nfit2.py`: the normals' fit; TDD's extracted `map_data.esf` and `startpos.esf`); the startpos lab
+notebook is `~/startpos_research/NOTES.md`.
+
+Not a bug after all: the shroud's world bounds stay a constant for `main_attila_map`. The captured `g_campaign_world_bounds` ends at
+555.625, `map_data.esf`'s world at 556.144, so the map file does not give it; how the game gets it is unknown (other maps: half the
+content).
 
 Goal: edit a campaign in the Terrain tool, save it, and export files the game loads: its heights, tiles, settlements and provinces, and
 armies. Attila first (`main_attila`, then TDD's `main_attila_map` on `rom_third_age_map`). It builds on

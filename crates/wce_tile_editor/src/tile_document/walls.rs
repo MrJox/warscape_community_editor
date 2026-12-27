@@ -821,7 +821,7 @@ impl Tile {
         // The pieces, off the editor's thread, each on a thread of the pool: each probed, and the base's meshes (and logic) warped for
         // those no piece kept (or made before it) stands for.
         let (job_own, job_door, job_cancel) = (own.clone(), door.clone(), cancel.clone());
-        let job = super::jobs::Job::spawn("wall pieces", move || {
+        let job = super::jobs::spawn("wall pieces", move || {
             use rayon::prelude::*;
 
             wce_foundation::wce_prof!("tile.wall_pieces");
