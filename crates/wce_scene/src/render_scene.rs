@@ -1386,6 +1386,10 @@ pub struct RenderScene {
     /// Moves of placed effects (`update_emitter`).
     emitters_moved: u64,
 
+    /// The moves of placed effects whose particles go with them (`carry_emitter`): the scene's units, and the log position of the first.
+    carried_log: Vec<(EntityId, Float3)>,
+    carried_base: u64,
+
     /// The structural changes since `structure_base` (see [`StructureChange`]).
     structure_log: Vec<StructureChange>,
     structure_base: u64,
@@ -1640,6 +1644,8 @@ impl Default for RenderScene {
             moved_base: 0,
             burn_log: vec![],
             emitters_moved: 0,
+            carried_log: vec![],
+            carried_base: 0,
             burn_base: 0,
             structure_log: vec![],
             structure_base: 0,
@@ -1782,6 +1788,27 @@ impl RenderScene {
     pub fn update_emitter(&mut self, id: EntityId, world: Float4x4) {
         self.emitters_moved += 1;
         self.update_world_quiet(id, world);
+    }
+
+    /// Moves a placed effect with all it has in the air, as an editor's drag does ([`Self::update_emitter`]: what it has let out stays).
+    pub fn carry_emitter(&mut self, id: EntityId, world: Float4x4) {
+        let Some(was) = self.find(id).map(|e| e.world) else { return };
+        let by = |row: usize| world.m[row][3] - was.m[row][3];
+        if self.carried_log.len() > MOVED_LOG_LIMIT {
+            self.carried_base += self.carried_log.len() as u64;
+            self.carried_log.clear();
+        }
+
+        self.carried_log.push((id, Float3::new(by(0), by(1), by(2))));
+        self.update_emitter(id, world);
+    }
+
+    /// The effects carried since `cursor` and how far (one may be there more than once); none for a cursor that is not this scene's.
+    pub fn carried_since(&self, cursor: &mut u64) -> &[(EntityId, Float3)] {
+        let end = self.carried_base + self.carried_log.len() as u64;
+        let start = *cursor;
+        *cursor = end;
+        if start < self.carried_base || start > end { &[] } else { &self.carried_log[(start - self.carried_base) as usize..] }
     }
 
     /// Changes when a placed effect moved ([`Self::update_emitter`]).

@@ -258,3 +258,24 @@ fn every_scene_has_its_own_uid_even_where_another_was_dropped() {
     let b = a.clone();
     assert_ne!(a.uid(), b.uid(), "a clone is a scene of its own");
 }
+
+#[test]
+fn carried_effects_are_told_once() {
+    let mut scene = RenderScene::default();
+    let layer = scene.add_layer(1, "effects");
+    let id =
+        scene.add(layer, Float4x4::IDENTITY, Payload::VfxEmitter(wce_scene::render_scene::VfxEmitter::default()), SourceRef::default());
+    let mut cursor = 0;
+    assert!(scene.carried_since(&mut cursor).is_empty());
+
+    let mut world = Float4x4::IDENTITY;
+    world.m[0][3] = 3.0;
+    scene.update_emitter(id, world);
+    assert!(scene.carried_since(&mut cursor).is_empty(), "an effect on a bone leaves its particles behind");
+    world.m[2][3] = -2.0;
+    scene.carry_emitter(id, world);
+    assert_eq!(scene.carried_since(&mut cursor), [(id, Float3::new(0.0, 0.0, -2.0))]);
+    assert_eq!(scene.find(id).unwrap().world, world);
+    assert!(scene.carried_since(&mut cursor).is_empty());
+    assert!(scene.carried_since(&mut 99).is_empty(), "another scene's cursor");
+}

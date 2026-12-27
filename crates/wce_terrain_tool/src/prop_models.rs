@@ -70,15 +70,12 @@ impl PropList {
         Self { doc, revision, list, at }
     }
 
-    /// Follows the scene to a revision when nothing but its props moved since: those.
+    /// Follows the scene to a revision when things only moved since: those, the props among them taken in.
     fn follow(&mut self, doc: DocumentId, d: &MapDocument, p: &TerryProject) -> Option<HashSet<u64>> {
         let at = self.at.as_ref().filter(|_| self.doc == doc)?;
         let moved = d.terry_revision.moved_since(self.revision)?;
-        if !moved.iter().all(|id| at.contains_key(id)) {
-            return None;
-        }
-        for id in &moved {
-            self.list[at[id]] = prop_of(p, p.entity(*id)?)?;
+        for (id, &i) in moved.iter().filter_map(|id| Some((id, at.get(id)?))) {
+            self.list[i] = prop_of(p, p.entity(*id)?)?;
         }
         self.revision = d.terry_revision.now();
         Some(moved)
@@ -293,6 +290,11 @@ const MARKER_KEY: u64 = 1 << 59;
 
 /// The key of a placed effect (its record in `particle_emitter_marker.markers`).
 const EFFECT_KEY: u64 = 1 << 58;
+
+/// The key of the effect of a `.terry` entity.
+fn effect_key(entity: u64) -> u64 {
+    EFFECT_KEY | entity & (EFFECT_KEY - 1)
+}
 
 /// The placed effects within this many campaign world units of the camera's target are handed to the renderer, which plays those in
 /// view within 80 units of the eye (`wce_render::particles::CAMPAIGN_EFFECT_REACH`): the eye is up to some 50 units from the target at
@@ -526,6 +528,9 @@ pub struct PropModels {
     effects: Option<(DocumentId, u64, Vec<PlacedEffect>)>,
     pub season_bit: u32,
 
+    /// The effects the packs don't have, as the log told of them.
+    effects_missing: Vec<String>,
+
     /// The scene's snow mask (its path) read for the effects' snow zone; none: no mask (nothing in the snow zone).
     snow: Option<(String, Option<SnowGrid>)>,
     pub effect_count: usize,
@@ -579,6 +584,7 @@ impl Default for PropModels {
             trees_sight: None,
             farms: None,
             effects: None,
+            effects_missing: vec![],
             snow: None,
             season_bit: 2,
             effect_count: 0,
@@ -831,6 +837,15 @@ impl PropModels {
                     .map(|b| b.to_vec()),
             };
             let mut list = bytes.map_or_else(Vec::new, |b| marker_effects(&b));
+            // By their entities, whose order the records have: an effect added or deleted leaves the others as they are.
+            if let Some(p) = p {
+                let ids = p.entities.iter().filter(|x| matches!(p.kind(x), EntityKind::Vfx(_))).map(|x| x.id).collect::<Vec<_>>();
+                for fx in &mut list {
+                    if let Some(id) = ids.get((fx.key & !EFFECT_KEY) as usize) {
+                        fx.key = effect_key(*id);
+                    }
+                }
+            }
             // Effects the packs do not have (TDD names `gaul_campaign_vfx_blossom_vfx_autumn_leaves`): the game finds nothing and shows
             // nothing; left out, listed once.
             if let Some(files) = e.files() {
@@ -843,15 +858,25 @@ impl PropModels {
 
                     found
                 });
-                if !missing.is_empty() {
+                if !missing.is_empty() && missing != self.effects_missing {
                     wce_foundation::log::info(format!(
                         "terrain {name}: placed effects naming no effect in the packs, not drawn (as in the game): {}",
                         missing.join(", ")
                     ));
                 }
+                self.effects_missing = missing;
             }
 
             self.effects = Some((doc, self.scene_changes, list));
+        } else if let Some(((_, _, list), p)) = self.effects.as_mut().zip(p)
+            && !moved.is_empty()
+        {
+            for (id, x) in moved.iter().filter_map(|id| Some((*id, p.entity(*id)?))) {
+                if let Some(fx) = list.iter_mut().find(|fx| fx.key == effect_key(id)) {
+                    fx.matrix = wce_terrain_io::attila::campaign::matrix(p, x);
+                    fx.at = [12, 13, 14].map(|i| f64::from(fx.matrix[i]));
+                }
+            }
         }
 
         wce_foundation::wce_prof!("props.build");
@@ -1219,8 +1244,32 @@ impl PropModels {
         // A `.terry` edit (or another document): every model again; a camera move: only the difference.
         // Removed in one pass (the scene's `remove` moves its whole list each time: 55 ms a rebuild).
         let mut gone: Vec<std::ops::Range<EntityId>> = vec![];
+        // The effects that are what they were play on, moved if they are: made again, each would start again beside what is left of it.
+        for (k, world, payload, _) in out.iter().filter(|o| o.0 & EFFECT_KEY != 0) {
+            let Some(&ent) = self.drawn.get(k) else { continue };
+            let was = e.scene.find(ent).map(|en| (en.world, payload.as_ref() == Some(&en.payload)));
+            match was {
+                Some((at, true)) => {
+                    if at != *world {
+                        e.scene.carry_emitter(ent, *world);
+                    }
+                }
+                _ => {
+                    self.drawn.remove(k);
+                    gone.push(ent..ent + 1);
+                }
+            }
+        }
         if again {
-            gone.extend(self.drawn.drain().map(|(_, ent)| ent..ent + 1));
+            let same = self.built_full.is_some_and(|(d, _)| d == doc);
+            self.drawn.retain(|k, ent| {
+                let stay = same && k & EFFECT_KEY != 0;
+                if !stay {
+                    gone.push(*ent..*ent + 1);
+                }
+
+                stay
+            });
         } else if ground_again {
             // The settlements' buildings on the ground as it is now.
             self.drawn.retain(|k, ent| {
