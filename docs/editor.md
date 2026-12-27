@@ -294,6 +294,7 @@ variable wins over the file and is never written back:
 | frame cap | `WCE_FRAME_CAP` |
 | the Assembly Kits | `WCE_ASSEMBLY_KIT` (`;` separated) |
 | the projects folder | `WCE_PROJECTS` |
+| the audio language (Three Kingdoms: `english`, `chinese`; not set: the game's) | `WCE_AUDIO_LANGUAGE` |
 | Tile: the kits the Tiles panel lists (tests) | `WCE_TILE_KITS` (`;` separated) |
 | Tile: the projects in the kit's layout (tests) | `WCE_TILE_WORKSPACE` |
 

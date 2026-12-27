@@ -31,6 +31,13 @@ The same first four sections, but each event has a u32 after its value: 1 for 38
 
 It has no dialogue trees. The game's file is written back byte for byte (`audio_formats_check`).
 
+## Three Kingdoms' music scripts: `audio/scripts/*_music.dat`
+
+`campaign_music.dat` (version 2) and `battle_music.dat` (version 1) are compiled state machines that post the music's events. Little
+endian, a string an i32 length and its bytes: i32 version, [n] (string name, i32 value), [n] (name, f32 value), [n] (name, string
+value), then the string pool [n] string. The states and their code follow (11,854 of `campaign_music.dat`'s 71,833 bytes are before
+them); they are not read. `wce_audio::game_links::music_script_strings` takes the names and the pool, among them the events' names.
+
 ## `.snd.meta` and `audio/sound_animation_triggers.csv`
 
 A `.snd.meta` sits next to an animation (`animations/.../<clip>.snd.meta`, 2,924 in Attila's `data.pack`) and has the `.meta` layout

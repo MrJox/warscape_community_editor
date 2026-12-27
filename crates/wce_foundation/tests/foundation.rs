@@ -198,6 +198,22 @@ fn game_folders_tell_games_apart() {
 }
 
 #[test]
+fn a_game_has_its_own_audio_language() {
+    use wce_foundation::game::GameProfile;
+    let mut s = Settings::default();
+    let three_kingdoms = &GameProfile::THREE_KINGDOMS;
+    // None, the one the game speaks, when nothing or a language it has no folder of is set; another game's setting says nothing about it.
+    assert_eq!(s.audio_language(three_kingdoms), None);
+    s.game_mut().audio_language = "chinese".to_owned();
+    assert_eq!((s.audio_language(three_kingdoms), s.audio_language(&GameProfile::ATTILA)), (None, None));
+    s.game = "three_kingdoms".to_owned();
+    s.game_mut().audio_language = " Chinese".to_owned();
+    assert_eq!(s.audio_language(three_kingdoms), Some("chinese"));
+    s.game_mut().audio_language = "latin".to_owned();
+    assert_eq!(s.audio_language(three_kingdoms), None);
+}
+
+#[test]
 fn db_schemas_folder() {
     use wce_foundation::game::GameProfile;
     use wce_foundation::settings::rpfm_schema_path_in;

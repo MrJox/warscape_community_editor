@@ -5,7 +5,8 @@
 //! `file_id` = that bank's ID, `file_offset` = the media's offset from the start of that bank's file and `in_memory_size` = its size;
 //! a streamed source (`<sound folder><id>.wem`, `SoundLibrary::wem_path`) has `file_id` = its media ID and `in_memory_size` 0. After
 //! any change of a bank's media, every source pointing into it is set again ([`EditSet::fix_offsets`]). From bank version 125 on
-//! (Thrones) a source has no `file_id` and no offset: the game finds its media by ID alone.
+//! (Thrones, Three Kingdoms) a source has no `file_id` and no offset: the game finds its media by ID alone. Three Kingdoms' banks also
+//! state the size of what they load of a loose file, set again when the file is replaced ([`EditSet::replace_audio`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,7 +16,7 @@ use wce_audio_format::fnv;
 use wce_audio_format::hirc::{self, Object, Source};
 use wce_audio_format::triggers::Triggers;
 
-use crate::library::SoundLibrary;
+use crate::library::{MediaRef, SoundLibrary, voice_path};
 use crate::{AudioError, Result};
 
 /// Edited banks (by library index) and loose files (by path in the packs).
@@ -29,6 +30,16 @@ pub struct EditSet {
     pub id_seed: Option<u32>,
 }
 
+/// A sound's audio replaced ([`EditSet::replace_sound`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Replaced {
+    /// The language of a voice; `None`: a sound every language plays.
+    pub language: Option<String>,
+    /// The media it played, and the one it plays now (the same when the file was written again under its ID).
+    pub media: u32,
+    pub now: u32,
+}
+
 impl EditSet {
     pub fn is_empty(&self) -> bool {
         self.banks.is_empty() && self.loose.is_empty() && self.names.is_empty()
@@ -39,18 +50,98 @@ impl EditSet {
         self.banks.get(&index).unwrap_or(&lib.banks[index].bank)
     }
 
+    /// The banks these edits hold otherwise than `before` did: the ones the edits since then went to.
+    pub fn banks_changed_since(&self, before: &EditSet) -> Vec<usize> {
+        self.banks.iter().filter(|(b, bank)| before.banks.get(b) != Some(*bank)).map(|(b, _)| *b).collect()
+    }
+
     pub(crate) fn bank_mut(&mut self, lib: &SoundLibrary, index: usize) -> &mut Bank {
         self.banks.entry(index).or_insert_with(|| lib.banks[index].bank.clone())
     }
 
-    /// Where an object is, as edited: (bank, index in its objects).
+    /// Where an object is, as edited: (bank, index in its objects). An edited bank's copy comes first, but another language's than the
+    /// library's last.
     pub(crate) fn find(&self, lib: &SoundLibrary, id: u32) -> Option<(usize, usize)> {
-        for (b, bank) in &self.banks {
-            if let Some(i) = bank.objects().iter().position(|o| o.id == id) {
-                return Some((*b, i));
+        let own = |b: usize| lib.language_of(b) == lib.language;
+        let edited = |own_language: bool| {
+            let mut banks = self.banks.iter().filter(move |(b, _)| own(**b) == own_language);
+            banks.find_map(|(b, bank)| bank.objects().iter().position(|o| o.id == id).map(|i| (*b, i)))
+        };
+        let unedited = |&(b, _): &(usize, usize)| !self.banks.contains_key(&b);
+        edited(true)
+            .or_else(|| lib.locations(id).iter().copied().find(|at| unedited(at) && own(at.0)))
+            .or_else(|| edited(false))
+            .or_else(|| lib.locations(id).iter().copied().find(unedited))
+    }
+
+    /// A media file's bytes as these edits have them: the loose file played in its place, or the media in an edited bank.
+    pub fn media(&self, lib: &SoundLibrary, media: &MediaRef) -> Option<&[u8]> {
+        let (shared, file) = (lib.wem_path(media.id()), format!("{}.wem", media.id()));
+        let loose = match media {
+            // A voice in its language's folder is that language's alone.
+            MediaRef::Loose { path, .. } if *path != shared => self.loose.get(path),
+            // A language pack's voice, or a new one: the library's language first.
+            _ => self.loose.get(&voice_path(&lib.language, &file)).or_else(|| self.loose.get(&shared)).or_else(|| {
+                let file = format!("/{file}");
+                self.loose.iter().find(|(path, _)| path.ends_with(&file)).map(|(_, bytes)| bytes)
+            }),
+        };
+        loose.map(Vec::as_slice).or_else(|| self.banks.values().find_map(|b| b.media(media.id())))
+    }
+
+    /// Runs `change` on every source (its bank's index with it) of the banks' sounds and music tracks, as edited, and writes the
+    /// objects it changed.
+    fn edit_sources(&mut self, lib: &SoundLibrary, mut change: impl FnMut(usize, &mut Source) -> bool) {
+        for b in 0..lib.banks.len() {
+            let version = lib.banks[b].version;
+            let mut changed = vec![];
+            for (i, o) in self.bank(lib, b).objects().iter().enumerate() {
+                if o.kind != 2 && o.kind != 11 {
+                    continue;
+                }
+                let Some(Ok(mut object)) = hirc::parse(version, o.kind, &o.body) else { continue };
+                let any = match &mut object {
+                    Object::Sound(s) => change(b, &mut s.source),
+                    Object::MusicTrack(t) => {
+                        let mut any = false;
+                        for s in &mut t.sources {
+                            any |= change(b, s);
+                        }
+
+                        any
+                    }
+
+                    _ => false,
+                };
+                if any {
+                    changed.push((i, object.write()));
+                }
+            }
+            if !changed.is_empty() {
+                let bank = self.bank_mut(lib, b);
+                for (i, body) in changed {
+                    bank.objects_mut()[i].body = body;
+                }
             }
         }
-        lib.locations(id).iter().copied().find(|(b, _)| !self.banks.contains_key(b))
+    }
+
+    /// Writes a new media file where the game looks for it: a voice into the folder of each language whose banks play it now.
+    fn put_media(&mut self, lib: &SoundLibrary, media_id: u32, wem: &[u8]) {
+        let mut paths = BTreeSet::new();
+        for (&b, bank) in &self.banks {
+            for o in bank.objects().iter().filter(|o| o.kind == 2 && lib.banks[b].language().is_some()) {
+                if let Some(Ok(Object::Sound(s))) = hirc::parse(lib.banks[b].version, o.kind, &o.body)
+                    && s.source.source_id == media_id
+                {
+                    paths.insert(lib.media_path(lib.language_of(b), &s.source));
+                }
+            }
+        }
+        if paths.is_empty() {
+            paths.insert(lib.wem_path(media_id));
+        }
+        self.loose.extend(paths.into_iter().map(|path| (path, wem.to_vec())));
     }
 
     /// An object's typed view, as edited.
@@ -118,46 +209,29 @@ impl EditSet {
             layout.insert(header.bank_id, entries);
         }
 
-        for b in 0..lib.banks.len() {
-            let version = lib.banks[b].version;
-            let mut changed = vec![];
-            for (i, o) in self.bank(lib, b).objects().iter().enumerate() {
-                if o.kind != 2 && o.kind != 11 {
-                    continue;
-                }
-                let Some(Ok(mut object)) = hirc::parse(version, o.kind, &o.body) else { continue };
-                let sources: Vec<&mut Source> = match &mut object {
-                    Object::Sound(s) => vec![&mut s.source],
-                    Object::MusicTrack(t) => t.sources.iter_mut().collect(),
-                    _ => vec![],
-                };
-                let mut any = false;
-                for s in sources {
-                    if s.stream_type == 2 {
-                        continue;
-                    }
-                    let Some((offset, size)) = s.file_id.and_then(|f| layout.get(&f)).and_then(|m| m.get(&s.source_id)).copied() else {
-                        continue;
-                    };
-                    if s.file_offset != Some(offset) || (s.stream_type == 0 && s.in_memory_size != size) {
-                        s.file_offset = Some(offset);
-                        if s.stream_type == 0 {
-                            s.in_memory_size = size;
-                        }
-                        any = true;
-                    }
-                }
-                if any {
-                    changed.push((i, object.write()));
-                }
+        self.edit_sources(lib, |_, s| {
+            if s.stream_type == s.layout.streamed_type() {
+                return false;
             }
-            if !changed.is_empty() {
-                let bank = self.bank_mut(lib, b);
-                for (i, body) in changed {
-                    bank.objects_mut()[i].body = body;
-                }
+            // Bank version 129: a source names no bank and no offset, only the size of a media held in a bank.
+            if s.layout == hirc::Layout::V129 {
+                let size = layout.values().find_map(|m| m.get(&s.source_id)).map(|&(_, size)| size);
+                let Some(size) = size.filter(|size| s.stream_type == 0 && s.in_memory_size != *size) else { return false };
+                s.in_memory_size = size;
+                return true;
             }
-        }
+            let Some((offset, size)) = s.file_id.and_then(|f| layout.get(&f)).and_then(|m| m.get(&s.source_id)).copied() else {
+                return false;
+            };
+            if s.file_offset == Some(offset) && (s.stream_type != 0 || s.in_memory_size == size) {
+                return false;
+            }
+            s.file_offset = Some(offset);
+            if s.stream_type == 0 {
+                s.in_memory_size = size;
+            }
+            true
+        });
     }
 
     /// Replaces the audio of a media file (a WEM) wherever the game has it: in banks' `DATA` and as a loose file. A prefetched start
@@ -171,6 +245,9 @@ impl EditSet {
         let path = lib.wem_path(media_id);
         let loose = files.exists(&path) || self.loose.contains_key(&path);
         let holders: Vec<usize> = (0..lib.banks.len()).filter(|&b| self.bank(lib, b).media(media_id).is_some()).collect();
+        if holders.is_empty() && lib.three_kingdoms() {
+            return self.replace_audio(lib, files, media_id, wem).map(|_| ());
+        }
         if holders.is_empty() && !loose {
             return Err(AudioError::Invalid(format!("media #{media_id} is in no bank and no pack")));
         }
@@ -202,57 +279,140 @@ impl EditSet {
     pub fn redirect_media(&mut self, lib: &SoundLibrary, media_id: u32, wem: &[u8]) -> Result<u32> {
         let new_id = self.new_id(lib, media_id);
         let mut found = false;
-        for b in 0..lib.banks.len() {
-            let version = lib.banks[b].version;
-            let mut changed = vec![];
-            for (i, o) in self.bank(lib, b).objects().iter().enumerate() {
-                if o.kind != 2 && o.kind != 11 {
-                    continue;
-                }
-                let Some(Ok(mut object)) = hirc::parse(version, o.kind, &o.body) else { continue };
-                let sources: Vec<&mut Source> = match &mut object {
-                    Object::Sound(s) => vec![&mut s.source],
-                    Object::MusicTrack(t) => t.sources.iter_mut().collect(),
-                    _ => vec![],
-                };
-                let mut any = false;
-                for s in sources.into_iter().filter(|s| s.source_id == media_id) {
-                    s.stream_loose(new_id);
-                    any = true;
-                }
-                if any {
-                    changed.push((i, object.write()));
-                }
-            }
-            if !changed.is_empty() {
+        self.edit_sources(lib, |_, s| {
+            let this = s.source_id == media_id;
+            if this {
+                s.stream_loose(new_id);
                 found = true;
-                let bank = self.bank_mut(lib, b);
-                for (i, body) in changed {
-                    bank.objects_mut()[i].body = body;
-                }
             }
-        }
+            this
+        });
         if !found {
             return Err(AudioError::Invalid(format!("no sound uses media #{media_id}")));
         }
-        self.loose.insert(lib.wem_path(new_id), wem.to_vec());
+        self.put_media(lib, new_id, wem);
         Ok(new_id)
     }
 
     /// Replaces a sound's audio the way the game takes it: a streamed (loose) media file is written again under its ID; media held
-    /// in a data bank is redirected to a new loose file ([`EditSet::redirect_media`]). Returns the ID now playing.
+    /// in a data bank is redirected to a new loose file ([`EditSet::redirect_media`]). A voice is replaced in the library's language
+    /// ([`EditSet::replace_audio_in`]). Returns the ID now playing.
     ///
     /// # Errors
     ///
     /// When no source or file has this media.
     pub fn replace_audio(&mut self, lib: &SoundLibrary, files: &dyn wce_vfs::files::Files, media_id: u32, wem: &[u8]) -> Result<u32> {
-        let path = lib.wem_path(media_id);
+        self.replace_audio_in(lib, files, &lib.language, media_id, wem)
+    }
+
+    /// As [`EditSet::replace_audio`], a voice in `language`: its file in the language's folder and the language's banks; another
+    /// language's with the same ID stays as it is. A sound the languages share is replaced for all of them.
+    ///
+    /// # Errors
+    ///
+    /// When no source or file has this media.
+    pub fn replace_audio_in(
+        &mut self,
+        lib: &SoundLibrary,
+        files: &dyn wce_vfs::files::Files,
+        language: &str,
+        media_id: u32,
+        wem: &[u8],
+    ) -> Result<u32> {
         let in_banks = (0..lib.banks.len()).any(|b| self.bank(lib, b).media(media_id).is_some());
-        if !in_banks && (files.exists(&path) || self.loose.contains_key(&path)) {
-            self.loose.insert(path, wem.to_vec());
+        if in_banks {
+            return self.redirect_media(lib, media_id, wem);
+        }
+        let shared = lib.wem_path(media_id);
+        let there = |edits: &Self, path: &String| files.exists(path) || edits.loose.contains_key(path);
+        if !lib.three_kingdoms() {
+            if !there(self, &shared) {
+                return self.redirect_media(lib, media_id, wem);
+            }
+            self.loose.insert(shared, wem.to_vec());
             return Ok(media_id);
         }
-        self.redirect_media(lib, media_id, wem)
+
+        // The file this language plays, and whether the game has one.
+        let mut path = None;
+        self.edit_sources(lib, |b, s| {
+            if s.source_id == media_id && (s.source_bits & 1 == 0 || lib.language_of(b) == language) {
+                path = Some(lib.media_path(language, s));
+            }
+            false
+        });
+        let path = path.ok_or_else(|| AudioError::Invalid(format!("no sound uses media #{media_id}")))?;
+        if !there(self, &path) && !there(self, &shared) {
+            return self.redirect_media(lib, media_id, wem);
+        }
+
+        // A bank states how much of the file it loads: all of it (type 0), or its start, which is the old file's (prefetched, type 2):
+        // such a sound streams from the new file's start instead, as `stream_loose` sets every new sound.
+        self.edit_sources(lib, |b, s| {
+            if s.source_id != media_id || lib.media_path(lib.language_of(b), s) != path {
+                return false;
+            }
+            let before = s.clone();
+            if s.stream_type == 0 {
+                s.in_memory_size = wem.len() as u32;
+            } else {
+                s.stream_loose(media_id);
+            }
+            *s != before
+        });
+        self.loose.insert(path, wem.to_vec());
+        Ok(media_id)
+    }
+
+    /// Replaces what a sound object plays: its first copy's audio ([`EditSet::replace_audio_in`] that copy's language), or with
+    /// `every_language` that of its copy in each language, which plays a voice of its own. Returns what was replaced.
+    ///
+    /// # Errors
+    ///
+    /// When the object is no sound, or its media can't be replaced.
+    pub fn replace_sound(
+        &mut self,
+        lib: &SoundLibrary,
+        files: &dyn wce_vfs::files::Files,
+        sound_id: u32,
+        wem: &[u8],
+        every_language: bool,
+    ) -> Result<Vec<Replaced>> {
+        let first = self.find(lib, sound_id);
+        let copies: Vec<(usize, usize)> = if every_language { self.copies(lib, sound_id) } else { first.into_iter().collect() };
+        let mut replaced: Vec<Replaced> = vec![];
+        for (b, i) in copies {
+            let body = &self.bank(lib, b).objects()[i].body;
+            let Some(Ok(Object::Sound(sound))) = hirc::parse(lib.banks[b].version, 2, body) else { continue };
+            let (media, language) = (sound.source.source_id, lib.language_of(b));
+            let voice = (sound.source.source_bits & 1 != 0 && !language.is_empty()).then(|| language.to_owned());
+            if !replaced.iter().any(|r| r.now == media && r.language == voice) {
+                let now = self.replace_audio_in(lib, files, language, media, wem)?;
+                replaced.push(Replaced { language: voice, media, now });
+            }
+        }
+        if replaced.is_empty() { Err(AudioError::Invalid(format!("#{sound_id} is not a sound"))) } else { Ok(replaced) }
+    }
+
+    /// The language of the copy of an object shown and edited, the first ([`SoundLibrary::language_of`]).
+    pub fn copy_language<'a>(&self, lib: &'a SoundLibrary, id: u32) -> &'a str {
+        self.find(lib, id).map_or(&lib.language, |(b, _)| lib.language_of(b))
+    }
+
+    /// The languages a sound has a voice of its own in, by its copies (none: every language plays the same file).
+    pub fn voice_languages(&self, lib: &SoundLibrary, sound_id: u32) -> Vec<String> {
+        let mut languages: Vec<String> = vec![];
+        for (b, i) in self.copies(lib, sound_id) {
+            let o = &self.bank(lib, b).objects()[i];
+            if let (Some(language), Some(Ok(Object::Sound(s)))) =
+                (lib.banks[b].language(), hirc::parse(lib.banks[b].version, o.kind, &o.body))
+                && s.source.source_bits & 1 != 0
+                && !languages.iter().any(|l| l == language)
+            {
+                languages.push(language.to_owned());
+            }
+        }
+        languages
     }
 
     /// An unused ID for a new object or media file.
@@ -263,8 +423,11 @@ impl EditSet {
         let mut id = (start ^ salt) | 1;
         loop {
             id = (id.wrapping_mul(2_654_435_761) ^ (id >> 15)) & 0x3FFF_FFFF;
-            let used =
-                lib.has_object(id) || lib.has_media(id) || self.find(lib, id).is_some() || self.loose.contains_key(&lib.wem_path(id));
+            let file = format!("/{id}.wem");
+            let used = lib.has_object(id)
+                || lib.has_media(id)
+                || self.find(lib, id).is_some()
+                || self.loose.keys().any(|path| path.ends_with(&file));
             if id > 1000 && !used {
                 return id;
             }
@@ -296,7 +459,6 @@ impl EditSet {
         sound.node.parent_id = container_id;
         // Streamed from a loose file: the game does not take edited data banks from a mod pack (see `redirect_media`).
         sound.source.stream_loose(media_id);
-        self.loose.insert(lib.wem_path(media_id), wem.to_vec());
 
         // The new sound right after the one it copies (children before their parent, as in the game's banks).
         let (b, i) = self.find(lib, template_id).ok_or_else(|| AudioError::Invalid("the copied sound is in no bank".into()))?;
@@ -313,11 +475,12 @@ impl EditSet {
         let banks = self.put_object_copies(lib, container_id, &Object::RandomSequence(container))?;
         let others: Vec<usize> = banks.into_iter().filter(|x| *x != b).collect();
         self.insert_before(lib, &others, container_id, &[new_sound]);
+        self.put_media(lib, media_id, wem);
         Ok(sound_id)
     }
 
     /// Sets (or removes, `None`) one of an action's properties: its delay and fade time (`Layout::action_time_props`: 14 and 15 in
-    /// seconds in bank version 112, 15 and 16 in integer milliseconds as f32 bits in 126), its probability (%: 16 in 112, 17 in 126).
+    /// seconds in bank version 112, 15 and 16 in integer milliseconds as f32 bits later), its probability (%: 16 in 112, 17 later).
     ///
     /// # Errors
     ///
@@ -487,7 +650,6 @@ impl EditSet {
         let media = self.new_id(lib, sound_id);
         sound.node.parent_id = parent;
         sound.source.stream_loose(media);
-        self.loose.insert(lib.wem_path(media), wem.to_vec());
 
         let (b, i) = self.find(lib, template).ok_or_else(|| AudioError::Invalid("the template is in no bank".into()))?;
         self.bank_mut(lib, b).objects_mut().insert(i + 1, HircObject { kind: 2, id: sound_id, body: Object::Sound(sound).write() });
@@ -496,6 +658,7 @@ impl EditSet {
             mixer.children.insert(at, sound_id);
             self.put_object(lib, parent, &Object::ActorMixer(mixer))?;
         }
+        self.put_media(lib, media, wem);
         Ok(sound_id)
     }
 
@@ -588,7 +751,8 @@ impl EditSet {
                 })
             });
             if !still {
-                self.loose.remove(&lib.wem_path(m));
+                let file = format!("/{m}.wem");
+                self.loose.retain(|path, _| !path.ends_with(&file));
             }
         }
         for d in &doomed {
@@ -615,7 +779,7 @@ impl EditSet {
         let version = lib.banks[bank].version;
         let objects = self.bank(lib, bank).objects();
         if !objects.iter().any(|o| o.id == target) {
-            return Err(AudioError::Invalid(format!("#{target} is not in {}", lib.banks[bank].name)));
+            return Err(AudioError::Invalid(format!("#{target} is not in {}", lib.banks[bank].label())));
         }
         let template = objects
             .iter()
@@ -623,7 +787,7 @@ impl EditSet {
                 Some(Ok(Object::Action(a))) if a.action_type >> 8 == 0x04 && objects.iter().any(|t| t.id == a.target_id) => Some(a),
                 _ => None,
             })
-            .ok_or_else(|| AudioError::Invalid(format!("{} has no Play action to copy", lib.banks[bank].name)))?;
+            .ok_or_else(|| AudioError::Invalid(format!("{} has no Play action to copy", lib.banks[bank].label())))?;
 
         let action_id = self.new_id(lib, id);
         let mut action = template;
@@ -718,9 +882,117 @@ fn drop_ids(object: &mut Object, doomed: &BTreeSet<u32>) -> bool {
         Object::ActorMixer(a) => a.children.retain(|c| !gone(c)),
         Object::Blend(b) => {
             b.children.retain(|c| !gone(c));
-            b.layers.iter_mut().for_each(|l| l.associations.retain(|(c, _)| !gone(c)));
+            for l in &mut b.layers {
+                // CA's bytes of an association go with it.
+                if let Some(custom) = &mut l.association_custom {
+                    let mut children = l.associations.iter();
+                    custom.retain(|_| children.next().is_some_and(|(c, _)| !gone(c)));
+                }
+                l.associations.retain(|(c, _)| !gone(c));
+            }
         }
         _ => return false,
     }
     object.write() != before
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::library::tests::bank_v129;
+    use crate::references::tests::Memory;
+
+    /// A sound's body in bank version 129: its source, then node parameters that say nothing.
+    fn sound(stream_type: u8, source_id: u32, in_memory_size: u32, source_bits: u8) -> Vec<u8> {
+        let mut body = vec![1, 0, 4, 0, stream_type];
+        body.extend(source_id.to_le_bytes());
+        body.extend(in_memory_size.to_le_bytes());
+        body.push(source_bits);
+        body.extend([0; 26]);
+        body
+    }
+
+    /// Shared sounds loaded whole (1) and prefetched (2), and a voice (3) whose media (30) both languages have.
+    fn library() -> (SoundLibrary, Memory) {
+        let voice = |size| bank_v129(&[(2, 3, &sound(2, 30, size, 1))]).write();
+        let shared = bank_v129(&[(2, 1, &sound(0, 10, 9, 0)), (2, 2, &sound(2, 20, 9, 0))]).write();
+        let files = Memory(vec![
+            ("audio/wwise/init.bnk", shared),
+            ("audio/wwise/english/vo.bnk", voice(7)),
+            ("audio/wwise/chinese/vo.bnk", voice(8)),
+            ("audio/wwise/10.wem", vec![0; 9]),
+            ("audio/wwise/20.wem", vec![0; 99]),
+            ("audio/wwise/english/30.wem", vec![0; 99]),
+            ("audio/wwise/chinese/30.wem", vec![0; 99]),
+        ]);
+        (SoundLibrary::load_in(&files, "english"), files)
+    }
+
+    fn source(lib: &SoundLibrary, edits: &EditSet, bank: &str, id: u32) -> Source {
+        let at = lib.bank_named(bank).unwrap();
+        let body = &edits.bank(lib, at).objects().iter().find(|o| o.id == id).unwrap().body;
+        match hirc::parse(lib.banks[at].version, 2, body) {
+            Some(Ok(Object::Sound(s))) => s.source,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_replaced_sounds_banks_state_what_they_load_of_the_new_file() {
+        let (lib, files) = library();
+        let mut edits = EditSet::default();
+        for media in [10, 20] {
+            assert_eq!(edits.replace_audio(&lib, &files, media, &[5; 50]).unwrap(), media);
+        }
+        let state = |id| {
+            let s = source(&lib, &edits, "init", id);
+            (s.stream_type, s.source_id, s.in_memory_size)
+        };
+        assert_eq!((state(1), state(2)), ((0, 10, 50), (1, 20, 0)));
+        assert_eq!(edits.loose.keys().collect::<Vec<_>>(), ["audio/wwise/10.wem", "audio/wwise/20.wem"]);
+        assert_eq!(edits.banks.len(), 1);
+    }
+
+    #[test]
+    fn a_voice_is_replaced_in_one_language_or_in_every_one() {
+        let (lib, files) = library();
+        assert_eq!(EditSet::default().voice_languages(&lib, 3), ["english", "chinese"]);
+        assert!(EditSet::default().voice_languages(&lib, 1).is_empty());
+
+        let mut edits = EditSet::default();
+        let replaced = edits.replace_sound(&lib, &files, 3, &[5; 50], false).unwrap();
+        assert_eq!(replaced, [Replaced { language: Some("english".into()), media: 30, now: 30 }]);
+        assert_eq!(edits.loose.keys().collect::<Vec<_>>(), ["audio/wwise/english/30.wem"]);
+        assert_eq!(edits.banks.keys().map(|b| lib.banks[*b].label()).collect::<Vec<_>>(), ["vo (english)"]);
+        assert_eq!(source(&lib, &edits, "vo (english)", 3).in_memory_size, 0);
+        assert_eq!(source(&lib, &edits, "vo (chinese)", 3).in_memory_size, 8);
+        let playing = |language: &str| lib.media_of(&source(&lib, &edits, "vo (chinese)", 3), language, &files);
+        assert_eq!(edits.media(&lib, &playing("english")), Some(&[5; 50][..]));
+        assert_eq!(edits.media(&lib, &playing("chinese")), None);
+
+        let mut edits = EditSet::default();
+        assert_eq!(edits.replace_sound(&lib, &files, 3, &[5; 50], true).unwrap().len(), 2);
+        assert_eq!(edits.loose.keys().collect::<Vec<_>>(), ["audio/wwise/chinese/30.wem", "audio/wwise/english/30.wem"]);
+        assert_eq!(source(&lib, &edits, "vo (chinese)", 3).stream_type, 1);
+    }
+
+    #[test]
+    fn a_new_sound_like_a_voice_lies_in_its_languages_folder() {
+        let (lib, _) = library();
+        let mut edits = EditSet::default();
+        let new = edits.new_sound_like(&lib, 3, &[5; 50]).unwrap();
+        let media = source(&lib, &edits, "vo (english)", new).source_id;
+        assert_eq!(edits.loose.keys().collect::<Vec<_>>(), [&format!("audio/wwise/english/{media}.wem")]);
+        edits.delete_object(&lib, new).unwrap();
+        assert!(edits.loose.is_empty());
+    }
+
+    #[test]
+    fn the_librarys_language_is_shown_when_only_anothers_bank_is_edited() {
+        let (lib, _) = library();
+        let mut edits = EditSet::default();
+        let chinese = lib.bank_named("vo (chinese)").unwrap();
+        edits.bank_mut(&lib, chinese);
+        assert_eq!(edits.copy_language(&lib, 3), "english");
+    }
 }

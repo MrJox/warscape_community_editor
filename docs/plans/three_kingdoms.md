@@ -28,7 +28,7 @@ Each area is a pull request of its own, which shows its tool and fills in its ro
 | Tile tool | hidden |
 | UI tool | opens, draws and edits the 611 `.twui.xml` layouts ([twui_xml.md](../formats/twui_xml.md)) and the 7 binary ones ([ui_three_kingdoms.md](../formats/ui_three_kingdoms.md)); not yet for `.twui.xml`: the export of one layout, UI XML and UI Fields |
 | Weather tool | hidden |
-| Audio tool | hidden; the sound banks and `event_data.dat` are read and written ([wwise_bank_three_kingdoms.md](../formats/wwise_bank_three_kingdoms.md)) |
+| Audio tool | shown: all 86 banks (version 129) and the music read and edited, in the game's language or another it has; every sound played and exported; what uses an event. Not yet: animation sounds, voice actors, new events in `event_data.dat` (the game does not play them) |
 | Cinematic tool | hidden |
 
 ## What differs from Attila

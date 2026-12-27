@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use wce_audio::anim_sounds::{self, SoundFrame};
+use wce_audio::library::BankEntry;
 use wce_audio::sound_db::SoundDb;
 use wce_audio_format::amb::Ambience;
 use wce_audio_format::fnv;
@@ -102,8 +103,8 @@ impl AudioTool {
                      set to are read with the others, and show in Audio Banks and Audio Search like every bank.",
                 );
                 if let Some(lib) = &self.library {
-                    let vo: Vec<&str> =
-                        lib.banks.iter().map(|b| b.name.as_str()).filter(|n| n.contains("_vo") || n.contains("advice")).collect();
+                    let vo: Vec<String> =
+                        lib.banks.iter().filter(|b| b.name.contains("_vo") || b.name.contains("advice")).map(BankEntry::label).collect();
                     gui::text_disabled(&format!("{} voice banks: {}", vo.len(), vo.join(", ")));
                 }
                 gui::end_tab_item();

@@ -187,6 +187,15 @@ pub(crate) fn open_folder(path: &Path) {
     }
 }
 
+/// With the settings `now` the tools read other files than with `before`, or other ones first (the audio language): the game's files
+/// are then mounted again, and the tools read them anew.
+fn reads_other_files(before: &Settings, now: &Settings) -> bool {
+    before.mod_packs() != now.mod_packs()
+        || before.overlay_folders() != now.overlay_folders()
+        || before.loose_dir() != now.loose_dir()
+        || before.audio_language(before.game_profile()) != now.audio_language(now.game_profile())
+}
+
 impl Editor {
     /// Opens the Settings window (on a fresh copy of the settings) or closes it without applying.
     pub fn show_settings_window(&mut self, open: bool) {
@@ -275,9 +284,7 @@ impl Editor {
 
         let now = self.settings_ref();
         let game_changed = before.game_dir() != now.game_dir();
-        let files_changed = before.mod_packs() != now.mod_packs()
-            || before.overlay_folders() != now.overlay_folders()
-            || before.loose_dir() != now.loose_dir();
+        let files_changed = reads_other_files(&before, now);
         if !self.is_mounted() {
             if self.start() {
                 self.activate_all_tools();
@@ -551,6 +558,27 @@ impl Editor {
         help(
             "Features the game does not support by itself, which the mod packs must bring (twdll's hooks): buildings' own scale. Off, the editor shows and exports what the vanilla game does; their values stay in the files, unused, until this is on again.",
         );
+
+        // The audio language, where the game keeps a set of banks per language (3K).
+        let languages = d.game_profile().audio_languages;
+        if !languages.is_empty() {
+            gui::separator_text("Audio");
+            label("Audio language");
+            let chosen = d.game_settings().audio_language;
+            // The first entry, nothing chosen: the language the game speaks with the language pack it has.
+            let mut i = languages.iter().position(|l| l.eq_ignore_ascii_case(chosen.trim())).map_or(0, |i| i as i32 + 1);
+            let named = languages.iter().map(|l| format!("{}{}", l[..1].to_uppercase(), &l[1..]));
+            let labels: Vec<String> = std::iter::once("The game's".to_owned()).chain(named).collect();
+            let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+            gui::set_next_item_width(200.0);
+            if gui::combo("##audio_language", &mut i, &labels) {
+                d.game_mut().audio_language = languages.get((i - 1) as usize).map_or(String::new(), |l| (*l).to_owned());
+            }
+            env_note("WCE_AUDIO_LANGUAGE");
+            help(
+                "The language whose sound banks and voice lines the Audio and Cinematic tools play and edit (the game keeps one set per language). \"The game's\" is the one the installed game speaks, by its language pack. What the languages have alike (events, containers) is edited in all of them.",
+            );
+        }
 
         gui::separator_text("Assembly Kit and projects");
         label("Assembly Kits");
@@ -946,5 +974,20 @@ impl Editor {
         env_note("WCE_CACHE_DIR");
         help("The caches (map context terrain, tile index) are rebuilt when deleted.");
         self.draw_blender_settings();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn another_audio_language_reads_the_files_again() {
+        let mut before = Settings::default();
+        before.game = "three_kingdoms".to_owned();
+        let mut now = before.clone();
+        assert!(!reads_other_files(&before, &now));
+        now.game_mut().audio_language = "chinese".to_owned();
+        assert!(reads_other_files(&before, &now));
     }
 }

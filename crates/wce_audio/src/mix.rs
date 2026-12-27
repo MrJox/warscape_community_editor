@@ -76,7 +76,7 @@ fn play(lib: &SoundLibrary, files: &dyn Files, id: u32, turn: usize, depth: usiz
             set.iter().flat_map(|(_, c)| c).for_each(|c| then(*c));
         }
 
-        Object::Sound(s) => out.push((lib.media_of(&s.source, files), volume(lib, &object))),
+        Object::Sound(s) => out.push((lib.media_of(&s.source, lib.language_at(id), files), volume(lib, &object))),
         _ => {}
     }
 }

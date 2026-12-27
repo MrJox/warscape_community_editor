@@ -1,7 +1,7 @@
 //! Loads every bank of a game (and the given mod packs) into a `SoundLibrary` and reports how readable it is: names found per
 //! source, events and objects with a name, and what resolving every event reaches (sounds, media found, missing). Prints the tree of
-//! a few events. Exits non-zero if a bank fails to load. Missing media (sounds whose media is in no bank and no pack: 195 sound
-//! objects in Attila's own data, silent in the game too) are reported, not failures.
+//! a few events. Exits non-zero if a bank fails to load or two banks have the same label. Missing media (sounds whose media is in no
+//! bank and no pack: 195 sound objects in Attila's own data, silent in the game too) are reported, not failures.
 //!
 //!   audio_library_check <game folder> [mod pack...]
 
@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use wce_audio::library::{MediaRef, PlayNode, SoundLibrary};
+use wce_audio::library::{BankEntry, MediaRef, PlayNode, SoundLibrary};
 use wce_vfs::{Config, GameProfile, Vfs};
 
 fn walk(node: &PlayNode, sounds: &mut usize, media: &mut BTreeMap<&'static str, usize>, missing: &mut BTreeSet<u32>) {
@@ -59,6 +59,11 @@ fn main() {
         println!("  failed: {path}: {why}");
     }
 
+    // The label tells the banks of two languages apart (Three Kingdoms); it is the file's name in a game without them.
+    let labels: BTreeSet<String> = lib.banks.iter().map(BankEntry::label).collect();
+    let per_language = lib.banks.iter().filter(|b| b.language().is_some()).count();
+    println!("{} different bank labels; {per_language} banks are one language's", labels.len());
+
     let (mut named, mut by_kind) = (0usize, BTreeMap::<u8, (usize, usize)>::new());
     for b in &lib.banks {
         for o in b.bank.objects() {
@@ -72,7 +77,7 @@ fn main() {
     }
     println!("objects with a name: {named} of {objects}");
     for (kind, (n, with)) in &by_kind {
-        println!("  {:<28} {with:>6} of {n:>6} named", wce_audio_format::bank::kind_name(*kind));
+        println!("  {:<28} {with:>6} of {n:>6} named", lib.kind_label(*kind));
     }
 
     let t = Instant::now();
@@ -103,5 +108,5 @@ fn main() {
         print(tree, 0, &mut lines);
     }
 
-    std::process::exit(if lib.failures.is_empty() { 0 } else { 1 });
+    std::process::exit(if lib.failures.is_empty() && labels.len() == lib.banks.len() { 0 } else { 1 });
 }

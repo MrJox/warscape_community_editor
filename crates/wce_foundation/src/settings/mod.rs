@@ -207,6 +207,11 @@ pub struct GameSettings {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub assembly_kits: Vec<PathBuf>,
 
+    /// The language whose sound banks and voice files the audio tools read and edit first, one of [`GameProfile::audio_languages`]; empty:
+    /// the one the game speaks. See [`Settings::audio_language`].
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub audio_language: String,
+
     /// The game's projects: `assembly_kit/` (the editor's own files in the kit's layout, like the tiles' `tile.wce`) and `loose/` (loose files
     /// read before every pack: the UI tool's skins, layouts and pictures); none: `<data folder>/projects/<game>`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -689,6 +694,14 @@ impl Settings {
     /// The current game's art resources: the repository's address and branch, trimmed (empty: none, the default branch).
     pub fn art_repo(&self) -> (&str, &str) {
         self.games.get(&self.game).map_or(("", ""), |g| (g.art_repo.trim(), g.art_branch.trim()))
+    }
+
+    /// The audio language chosen for a game, one of [`GameProfile::audio_languages`]: `$WCE_AUDIO_LANGUAGE`, else the game's setting.
+    /// `None` when neither names one: the language the game itself speaks, which its mounted packs tell
+    /// (`wce_audio::library::SoundLibrary::load`).
+    pub fn audio_language(&self, game: &GameProfile) -> Option<&'static str> {
+        let set = env_value("WCE_AUDIO_LANGUAGE").or_else(|| Some(self.games.get(game.key)?.audio_language.clone())).unwrap_or_default();
+        game.audio_languages.iter().find(|l| l.eq_ignore_ascii_case(set.trim())).copied()
     }
 
     /// The game folder: `$WCE_GAME`, else the file's.

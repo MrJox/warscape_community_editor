@@ -40,6 +40,14 @@ pub struct GameProfile {
     /// File name of rpfm's schema of the game's db tables.
     pub rpfm_schema: &'static str,
 
+    /// The languages one installation has sound banks and voice files of (the folders under `audio/wwise/`), the default first; none where
+    /// a language is a pack of its own (Attila's `local_*.pack`, which the game's own language setting picks).
+    pub audio_languages: &'static [&'static str],
+
+    /// The language packs (`local_*.pack`) that bring another language's voices than the first of `audio_languages`, and that language.
+    /// One that `audio_languages` doesn't have lies directly in `audio/wwise/`, at the same paths in each of these packs.
+    pub voice_packs: &'static [(&'static str, &'static str)],
+
     /// Folder of the campaign's battle map in the packs (`tile_map.index`, `locations.blm`, ...).
     pub campaign_battle_map: &'static str,
 
@@ -223,6 +231,8 @@ impl GameProfile {
             extra: &["charlemagne.pack", "belisarius.pack", "blood.pack", "slavs.pack"],
         },
         rpfm_schema: "schema_att.ron",
+        audio_languages: &[],
+        voice_packs: &[],
         campaign_battle_map: "terrain/battles/main_attila_map",
         default_environment: "weather/charlemagne/med_sp_land_day_dry.environment",
         features: GameFeatures {
@@ -326,6 +336,8 @@ impl GameProfile {
             "tiles4_rome2.pack",
         ]),
         rpfm_schema: "schema_rom2.ron",
+        audio_languages: &[],
+        voice_packs: &[],
         campaign_battle_map: "terrain/battles/main_rome_map",
         default_environment: "weather/rome_med/land/day/dry/day_dry_01.environment",
         features: GameFeatures {
@@ -381,6 +393,8 @@ impl GameProfile {
         used_mods_file: "used_mods.txt",
         vanilla: VanillaPacks::Manifest { file: "manifest.txt", extra: &["blood.pack"] },
         rpfm_schema: "schema_tob.ron",
+        audio_languages: &[],
+        voice_packs: &[],
         campaign_battle_map: "terrain/battles/vik_attila_map",
         default_environment: "weather/vikings/at_sp_land_day_dry.environment",
         features: GameFeatures {
@@ -438,6 +452,18 @@ impl GameProfile {
         // The manifest lists every pack but the other languages' (`local_*.pack`; on an English install `local_en.pack` only).
         vanilla: VanillaPacks::Manifest { file: "manifest.txt", extra: &[] },
         rpfm_schema: "schema_3k.ron",
+        audio_languages: &["english", "chinese"],
+        voice_packs: &[
+            ("local_cn.pack", "chinese"),
+            ("local_zh.pack", "chinese"),
+            ("local_fr.pack", "french"),
+            ("local_ge.pack", "german"),
+            ("local_it.pack", "italian"),
+            ("local_kr.pack", "korean"),
+            ("local_pl.pack", "polish"),
+            ("local_ru.pack", "russian"),
+            ("local_sp.pack", "spanish"),
+        ],
         campaign_battle_map: "terrain/battles/3k_main_map",
         default_environment: "weather/blue_01.environment",
         // `variation_db`: the packs have `warscape_asset_variation_db/`, version 3 of the format, which is not read yet.
@@ -450,7 +476,7 @@ impl GameProfile {
             rendering: true,
         },
         // The tools that don't read this game's files yet; the change that brings a tool takes it out of the list.
-        unsupported_tools: &["unit", "weather", "terrain", "audio", "tile", "prefab", "cinematic"],
+        unsupported_tools: &["unit", "weather", "terrain", "tile", "prefab", "cinematic"],
         // Cao Cao against Yuan Shao (keys of the release's factions and main_units tables). `alliance_indices`: the executable knows
         // `battlefield_owner_alliance_index` but not `deployment_area_alliance_index`.
         launch: LaunchFacts {
@@ -501,6 +527,8 @@ impl GameProfile {
         // The manifest lists every pack of the release, all the languages' too.
         vanilla: VanillaPacks::Manifest { file: "manifest.txt", extra: &[] },
         rpfm_schema: "schema_wh3.ron",
+        audio_languages: &[],
+        voice_packs: &[],
         // Only the hidden tools use it, and no map of this game is checked: none.
         campaign_battle_map: "",
         default_environment: "weather/default.environment",
