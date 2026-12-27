@@ -30,14 +30,13 @@
 //! the draws of a fixed seed ([`FARM_SEED`]).
 
 use std::collections::HashMap;
-use std::io::Cursor;
 
-use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::esf::{ESF, NodeType};
+use rpfm_lib::files::esf::NodeType;
 use rpfm_lib::schema::Schema;
 use wce_tile::battle_map::context::PlacedMap;
 
-use super::cities::{CELL_RAW_HEIGHT, CELL_RAW_WIDTH, as_record, child, leaf, str_of, table_rows, u32_of};
+use super::cities::{CELL_RAW_HEIGHT, CELL_RAW_WIDTH, table_rows};
+use super::esf::{self, MAP_DATA, STARTPOS, as_record, child, leaf, leaves, record_in, records_in, records_named, str_of, u32_of};
 use super::pathfinding::Pathfinding;
 
 /// The road level the older per-region rule draws every road at, at most (a map without a `pathfinding.ppd`).
@@ -172,9 +171,8 @@ impl HexMap {
     ///
     /// Not an ESF, or without the world, the regions or the hex cells.
     pub fn read(map_data: &[u8]) -> Result<Self, String> {
-        let md = ESF::decode(&mut Cursor::new(map_data), &None).map_err(|e| format!("map_data.esf: {e}"))?;
-        let root = as_record(md.root_node()).ok_or("map_data.esf: no root record")?;
-        let rd = child(root, "REGIONS_DATA").ok_or("map_data.esf: no REGIONS_DATA")?;
+        let md = esf::decode(MAP_DATA, map_data)?;
+        let rd = esf::regions_data(esf::root(MAP_DATA, &md)?)?;
         let world = rd
             .children()
             .iter()
@@ -189,14 +187,10 @@ impl HexMap {
             .ok_or("map_data.esf: no world size")?;
         let regions = child(rd, "REGIONS_BLOCK")
             .into_iter()
-            .flat_map(|b| b.children().iter().flatten().filter_map(as_record))
-            .filter(|r| r.name() == "REGION_DATA")
+            .flat_map(|b| records_named(b, "REGION_DATA"))
             .map(|r| r.children().first().and_then(|g| g.iter().find_map(str_of)).unwrap_or_default().to_owned())
             .collect();
-        let hex = child(rd, "theatres")
-            .and_then(|t| child(t, "CAMPAIGN_THEATRE"))
-            .and_then(|t| child(t, "HEX_MAP_DATA"))
-            .ok_or("map_data.esf: no HEX_MAP_DATA")?;
+        let hex = esf::hex_map_data(rd).ok_or("map_data.esf: no HEX_MAP_DATA")?;
         let g = hex.children().first().ok_or("map_data.esf: an empty HEX_MAP_DATA")?;
         let dims: Vec<u32> = g.iter().filter_map(u32_of).take(2).collect();
         let cells = g
@@ -260,13 +254,11 @@ impl HexMap {
 /// A startpos's season (its calendar's date: `CAMPAIGN_CALENDAR/DATE`, its second number; Attila's main campaign 0, spring, as the game's
 /// turn 1 has it) and climate stage (`WORLD/CLIMATE`; 0).
 pub fn campaign_start(startpos: &[u8]) -> (Option<u32>, Option<u32>) {
-    let Ok(sp) = ESF::decode(&mut Cursor::new(startpos), &None) else { return (None, None) };
-    let Some(model) = as_record(sp.root_node()).and_then(|r| child(r, "CAMPAIGN_ENV")).and_then(|r| child(r, "CAMPAIGN_MODEL")) else {
+    let Ok(sp) = esf::decode(STARTPOS, startpos) else { return (None, None) };
+    let Some(model) = as_record(sp.root_node()).and_then(|r| esf::at(r, &["CAMPAIGN_ENV", "CAMPAIGN_MODEL"])) else {
         return (None, None);
     };
-    let first = |r: &rpfm_lib::files::esf::RecordNode, n: usize| {
-        r.children().first().and_then(|g| g.iter().filter(|x| as_record(x).is_none()).filter_map(u32_of).nth(n))
-    };
+    let first = |r: &rpfm_lib::files::esf::RecordNode, n: usize| r.children().first().and_then(|g| leaves(g).filter_map(u32_of).nth(n));
     let season = child(model, "CAMPAIGN_CALENDAR").and_then(|c| child(c, "DATE")).and_then(|d| first(d, 1));
     let stage = child(model, "WORLD").and_then(|w| child(w, "CLIMATE")).and_then(|c| first(c, 0));
     (season, stage)
@@ -278,23 +270,15 @@ pub fn campaign_start(startpos: &[u8]) -> (Option<u32>, Option<u32>) {
 ///
 /// Not an ESF, or without the world's regions.
 pub fn region_buildings(startpos: &[u8]) -> Result<HashMap<String, Vec<String>>, String> {
-    let sp = ESF::decode(&mut Cursor::new(startpos), &None).map_err(|e| format!("startpos.esf: {e}"))?;
-    let root = as_record(sp.root_node()).ok_or("startpos.esf: no root record")?;
-    let world = ["CAMPAIGN_ENV", "CAMPAIGN_MODEL", "WORLD"].iter().try_fold(root, |r, n| child(r, n)).ok_or("startpos.esf: no WORLD")?;
-    let regions = child(world, "REGION_MANAGER").and_then(|m| child(m, "REGIONS_ARRAY")).ok_or("startpos.esf: no REGIONS_ARRAY")?;
+    let sp = esf::decode(STARTPOS, startpos)?;
     let mut out: HashMap<String, Vec<String>> = HashMap::new();
-    for region in regions.children().iter().flatten().filter_map(as_record).filter(|r| r.name() == "REGION") {
-        for g in region.children() {
-            let Some(key) = leaf(g, None, 2).and_then(str_of) else { continue };
-            let Some(manager) = g.iter().filter_map(as_record).find(|r| r.name() == "REGION_SLOT_MANAGER") else { continue };
-            let list = out.entry(key.to_owned()).or_default();
-            let slots = child(manager, "REGION_SLOT_ARRAY")
-                .into_iter()
-                .flat_map(|a| a.children().iter().flatten().filter_map(as_record))
-                .filter(|r| r.name() == "REGION_SLOT");
-            for slot in slots {
-                list.extend(super::cities::slot_of(slot).1);
-            }
+    for g in esf::regions(esf::world(esf::root(STARTPOS, &sp)?)?)? {
+        let Some(key) = leaf(g, None, 2).and_then(str_of) else { continue };
+        let Some(manager) = record_in(g, "REGION_SLOT_MANAGER") else { continue };
+        let list = out.entry(key.to_owned()).or_default();
+        let slots = child(manager, "REGION_SLOT_ARRAY").into_iter().flat_map(|a| records_named(a, "REGION_SLOT"));
+        for slot in slots {
+            list.extend(super::cities::slot_of(slot).1);
         }
     }
 
@@ -327,17 +311,17 @@ impl ResourceArea {
 /// # Errors
 ///
 /// Not an ESF, or not `CAMPAIGN_DYNAMIC_RESOURCES`.
-pub fn dynamic_resources(esf: &[u8]) -> Result<Vec<ResourceArea>, String> {
-    let e = ESF::decode(&mut Cursor::new(esf), &None).map_err(|e| format!("dynamic_resources.esf: {e}"))?;
+pub fn dynamic_resources(bytes: &[u8]) -> Result<Vec<ResourceArea>, String> {
+    let e = esf::decode("dynamic_resources.esf", bytes)?;
     let root = as_record(e.root_node())
         .filter(|r| r.name() == "CAMPAIGN_DYNAMIC_RESOURCES")
         .ok_or("dynamic_resources.esf: not CAMPAIGN_DYNAMIC_RESOURCES")?;
     let mut out = vec![];
-    for info in root.children().iter().flatten().filter_map(as_record).filter(|r| r.name() == "REGION_RESOURCE_INFO_BLOCK") {
+    for info in records_named(root, "REGION_RESOURCE_INFO_BLOCK") {
         for g in info.children() {
             let Some(id) = g.iter().find_map(u32_of) else { continue };
             let region = id.wrapping_sub(0xfe00) as usize;
-            for areas in g.iter().filter_map(as_record).filter(|r| r.name() == "REGION_RESOURCE_INFO_AREAS_BLOCK") {
+            for areas in records_in(g, "REGION_RESOURCE_INFO_AREAS_BLOCK") {
                 for ag in areas.children() {
                     let mut texts = ag.iter().filter_map(str_of);
                     let (Some(superchain), Some(group)) = (texts.next(), texts.next()) else { continue };

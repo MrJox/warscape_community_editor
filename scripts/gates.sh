@@ -166,6 +166,12 @@ run tdb_build         ex wce_formats tdb_build "$BKIT/raw_data/terrain/tiles/bat
 MAPRAW="$GAME/assembly_kit/raw_data"; [ -d "$MAPRAW/terrain/battles" ] || MAPRAW="$BKIT/raw_data"
 run map_roundtrip     ex wce_terrain_io map_roundtrip_check "$MAPRAW" --filter settlement_western_city_b_small
 run map_built_roundtrip ex wce_terrain_io map_built_roundtrip_check --game "$GAME" --vanilla
+# Every reader of a campaign's start (settlements, roads, borders, trade routes, shroud, characters) over the game's map, as digests; over
+# a mod's too: WCE_CAMPAIGN_MODS its packs (comma separated, as the settings name them) and WCE_CAMPAIGN_MOD_MAP its map
+run campaign_check ex wce_terrain_io campaign_check "$GAME" main_attila_map
+if [ -n "${WCE_CAMPAIGN_MODS:-}" ] && [ -n "${WCE_CAMPAIGN_MOD_MAP:-}" ]; then
+    run campaign_check_mod env WCE_MODS="$WCE_CAMPAIGN_MODS" bash -c "$(declare -f ex); ROOT='$ROOT'; ex wce_terrain_io campaign_check '$GAME' '$WCE_CAMPAIGN_MOD_MAP'"
+fi
 # BOB_Terrain's Heights & Normals outputs made from a kit map's LF, against a BOB run's (a scratch kit: docs/re/bob.md; skipped without one)
 BOBKIT="${WCE_BOB_KIT:-}"
 if [ -n "$BOBKIT" ] && [ -d "$BOBKIT/working_data/terrain/battles" ]; then

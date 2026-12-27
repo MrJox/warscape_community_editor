@@ -15,14 +15,12 @@
 //! (`REGION_DATA/CONNECTIVITY_DIRECT_*`).
 
 use std::collections::{HashMap, HashSet};
-use std::io::Cursor;
 
-use rpfm_lib::files::Decodeable;
-use rpfm_lib::files::esf::{ESF, NodeType, RecordNode};
+use rpfm_lib::files::esf::{NodeType, RecordNode};
 use rpfm_lib::schema::Schema;
 
-use super::cities::{as_record, child, str_of, u32_of};
 use super::diplomacy::{Diplomacy, Stance, default_faction, faction_infos};
+use super::esf::{self, MAP_DATA, STARTPOS, as_record, child, faction_key, record_in, records, records_in, records_named, str_of, u32_of};
 use super::roads::HexMap;
 use super::start;
 
@@ -260,7 +258,7 @@ fn gather<'a>(r: &'a RecordNode, parent: &str, ctx: Ctx<'a>, out: &mut Gathered<
     for g in r.children() {
         let mut c = ctx;
         match name {
-            "FACTION" => c.faction = ascii(g.get(1)).or(c.faction),
+            "FACTION" => c.faction = faction_key(g).or(c.faction),
             "REGION" => c.region = ascii(g.get(1)).or(c.region),
             "FACTION_SEA_REGION_MANAGER" => c.sea_faction = g.get(1).and_then(u32_of).or(c.sea_faction),
             "REGION_OWNERSHIPS" => {
@@ -270,14 +268,13 @@ fn gather<'a>(r: &'a RecordNode, parent: &str, ctx: Ctx<'a>, out: &mut Gathered<
                 }
             }
             "CAMPAIGN_SHROUD" => {
-                let trees: Vec<QuadTree> =
-                    g.iter().filter_map(as_record).filter(|q| q.name() == "QUAD_TREE_BIT_ARRAY").filter_map(quadtree).collect();
+                let trees: Vec<QuadTree> = records_in(g, "QUAD_TREE_BIT_ARRAY").filter_map(quadtree).collect();
                 if let Some(f) = c.faction {
                     out.shrouds.insert(f, trees);
                 }
             }
             "LINE_OF_SIGHT" => {
-                let on = matches!(g.first(), Some(NodeType::Bool(b)) if *b.value());
+                let on = esf::is_true(g.first());
                 let owner = match parent {
                     "CHARACTER" => Some(LosOwner::Character),
                     "REGION" => Some(LosOwner::Region),
@@ -285,7 +282,7 @@ fn gather<'a>(r: &'a RecordNode, parent: &str, ctx: Ctx<'a>, out: &mut Gathered<
                     "FACTION_SEA_REGION_MANAGER" => Some(LosOwner::SeaRegion),
                     _ => None,
                 };
-                let tree = g.iter().filter_map(as_record).find(|q| q.name() == "QUAD_TREE_BIT_ARRAY").and_then(quadtree);
+                let tree = record_in(g, "QUAD_TREE_BIT_ARRAY").and_then(quadtree);
                 if let (true, Some(owner), Some(tree)) = (on, owner, tree) {
                     out.los.push(Los { owner, faction: c.faction, region: c.region, sea_faction: c.sea_faction, tree });
                 }
@@ -301,20 +298,11 @@ fn gather<'a>(r: &'a RecordNode, parent: &str, ctx: Ctx<'a>, out: &mut Gathered<
 /// `map_data.esf`'s regions (`REGIONS_BLOCK/REGION_DATA`, in order) with their direct neighbours' indices (`CONNECTIVITY_DIRECT_*`:
 /// traversable or not, same or other kind).
 fn neighbours(map_data: &[u8]) -> Result<Vec<Vec<usize>>, String> {
-    let md = ESF::decode(&mut Cursor::new(map_data), &None).map_err(|e| format!("map_data.esf: {e}"))?;
-    let root = as_record(md.root_node()).ok_or("map_data.esf: no root record")?;
-    let block = child(root, "REGIONS_DATA").and_then(|r| child(r, "REGIONS_BLOCK")).ok_or("map_data.esf: no REGIONS_BLOCK")?;
-    Ok(block
-        .children()
-        .iter()
-        .flatten()
-        .filter_map(as_record)
-        .filter(|r| r.name() == "REGION_DATA")
+    let md = esf::decode(MAP_DATA, map_data)?;
+    let block = child(esf::regions_data(esf::root(MAP_DATA, &md)?)?, "REGIONS_BLOCK").ok_or("map_data.esf: no REGIONS_BLOCK")?;
+    Ok(records_named(block, "REGION_DATA")
         .map(|r| {
-            r.children()
-                .iter()
-                .flatten()
-                .filter_map(as_record)
+            records(r)
                 .filter(|c| c.name().starts_with("CONNECTIVITY_DIRECT"))
                 .flat_map(|c| c.children().iter().filter_map(|g| g.first().and_then(u32_of)))
                 .map(|v| v as usize)
@@ -444,8 +432,8 @@ pub fn fill(explored: &Bitmap, visible: &Bitmap, cleared: Option<&Bitmap>) -> Ve
 pub fn build(map_data: &[u8], startpos: &[u8], faction: Option<&str>) -> Result<CampaignShroud, String> {
     let hex = HexMap::read(map_data)?;
     let nbs = neighbours(map_data)?;
-    let esf = ESF::decode(&mut Cursor::new(startpos), &None).map_err(|e| format!("startpos.esf: {e}"))?;
-    let root = as_record(esf.root_node()).ok_or("startpos.esf: no root record")?;
+    let sp = esf::decode(STARTPOS, startpos)?;
+    let root = esf::root(STARTPOS, &sp)?;
     let diplomacy = Diplomacy::read(root)?;
     let faction = match faction {
         Some(f) => f.to_owned(),
