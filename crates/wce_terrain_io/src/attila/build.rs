@@ -60,7 +60,12 @@ fn rgba(l: &wce_terrain::cells::CellLayer) -> (u32, u32, Vec<[u8; 4]>) {
 /// BOB's `Tilemap` of a map's images: `tile_map.index`, `tile_map.tiles` and `terrain.tile_list`, the final tile map (the masks read it)
 /// and BOB's messages.
 pub fn tile_map_files(db: &TileDatabase, images: &MapImages) -> (Vec<(String, Vec<u8>)>, TileMap, Vec<String>) {
-    let (tile_map, tile_list, messages) = wce_tile::battle_map::build_images(db, images);
+    tile_files(wce_tile::battle_map::build_images(db, images))
+}
+
+fn tile_files(
+    (tile_map, tile_list, messages): (TileMap, wce_tile::battle_map::tile_list::TileList, Vec<String>),
+) -> (Vec<(String, Vec<u8>)>, TileMap, Vec<String>) {
     let (index, tiles_file) = tile_map.write();
     let files = vec![
         ("tile_map.index".to_owned(), index),
@@ -135,7 +140,12 @@ pub fn build(m: &MapModel, inputs: &BuildInputs) -> crate::Result<Built> {
         campaign: m.kind == wce_terrain::MapKind::Campaign,
     };
 
-    let (mut files, tile_map, mut messages) = tile_map_files(inputs.db, &images);
+    // The map's own placements where it keeps some (edited here a place at a time), repaired where its images say otherwise.
+    let kept = super::kept_placements(m);
+    let (mut files, tile_map, mut messages) = match &kept {
+        Some(list) => tile_files(wce_tile::battle_map::repair_images(inputs.db, &images, list)),
+        None => tile_map_files(inputs.db, &images),
+    };
     if let Some(f) = land {
         if m.kind == wce_terrain::MapKind::Campaign {
             // The campaign's LF halved (and halved again for the low-quality one).

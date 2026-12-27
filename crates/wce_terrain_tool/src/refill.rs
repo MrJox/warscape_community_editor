@@ -1,7 +1,9 @@
-//! BOB's fill run again after a kit map's tile map, climates or explicit tiles change (docs/plans/terrain_editor.md, Phase 4): the
-//! model's layers are taken as they are on the UI thread, filled on a worker (the whole map: the fill draws from one random sequence in
-//! row order, so one painted cell can change every placement after it, decision 3), and the chunks whose placements differ are built
-//! again with a frame over the new placements; the old ones stay shown until then.
+//! A kit map's tiles after its tile map, climates or explicit tiles change (docs/plans/terrain_editor.md, Phase 4; terrain_finish.md,
+//! Phase 2): the model's layers are taken as they are on the UI thread and the shown placements repaired on a worker, the tiles at the
+//! edit alone chosen again (`wce_tile`'s `battle_map::fill::local`); BOB's own fill of the whole map, which draws from one random
+//! sequence in row order and so changes every tile after a painted cell, on demand (`terrain_refill_bob`). An undo gives the placements
+//! that were shown with those images back. The chunks whose placements differ are built again with a frame over the new placements; the
+//! old ones stay shown until then.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -11,11 +13,12 @@ use wce_foundation::worker::{Poll, Worker};
 use wce_scene::render_scene::DocumentId;
 use wce_terrain::{LayerRole, LfRole};
 use wce_terrain_editor::MapDocument;
+use wce_terrain_editor::document::KitFill;
 use wce_tile::battle_map::context::{LfField, MapPlacement, PlacedMap};
 use wce_tile::battle_map::fill::MapImages;
 use wce_tile::battle_map::tile_db::TileDatabase;
 use wce_tile::battle_map::tile_list::TileList;
-use wce_tile::battle_map::{fill_list, place_images};
+use wce_tile::battle_map::{fill_list, repair_list};
 use wce_tile_editor::tile_document::context::{CHUNK, ChunkKey, Frame, cache};
 
 /// A fill done.
@@ -30,19 +33,23 @@ pub struct Done {
 
     /// BOB's messages ("Failed to find tile for point ...").
     pub messages: Vec<String>,
+    pub fill: Option<KitFill>,
 }
 
 /// What a fill reads of a map's model.
 pub struct FillInputs {
     w: u32,
     h: u32,
-    tiles: Vec<[u8; 3]>,
+    tiles: Arc<Vec<[u8; 3]>>,
     climate: Option<Vec<[u8; 3]>>,
     explicit: Option<String>,
     lf: Option<LfField>,
 
     /// A built map's battle field: the placements are its, no fill.
-    list: Option<wce_tile::battle_map::tile_list::TileList>,
+    list: Option<TileList>,
+
+    /// A kit map's own placements, when its folder keeps some (`attila::PLACEMENTS`).
+    kept: Option<TileList>,
 }
 
 impl FillInputs {
@@ -60,11 +67,12 @@ impl FillInputs {
             return Some(Self {
                 w: l.battle_size[0],
                 h: l.battle_size[1],
-                tiles: vec![],
+                tiles: Arc::default(),
                 climate: None,
                 explicit: None,
                 lf: lf_of(m),
                 list: Some(l.clone()),
+                kept: None,
             });
         }
 
@@ -72,62 +80,76 @@ impl FillInputs {
         let (w, h) = (tiles.width(), tiles.height());
         let climate = m.layer(&LayerRole::Climate).map(|l| l.get()).filter(|l| l.width() == w && l.height() == h).map(rgb);
         let explicit = m.explicit.as_ref().map(|x| x.get().write().iter().map(|&c| char::from(c)).collect());
-        Some(Self { w, h, tiles: rgb(tiles), climate, explicit, lf: lf_of(m), list: None })
+        Some(Self {
+            w,
+            h,
+            tiles: Arc::new(rgb(tiles)),
+            climate,
+            explicit,
+            lf: lf_of(m),
+            list: None,
+            kept: wce_terrain_io::attila::kept_placements(m),
+        })
     }
 
-    /// BOB's fill of them: the placements (with the LF) and BOB's messages.
-    pub fn fill(&self, db: &TileDatabase, name: &str) -> (PlacedMap, Vec<String>) {
-        if let Some(list) = &self.list {
-            return (PlacedMap::from_tile_list(name, list, db, self.lf.clone()), vec![]);
-        }
-
-        // The LF from `self.lf`, read by the fill's LF step under its lock (`place_images`).
-        let lf = None;
-        let images = MapImages {
+    fn images(&self) -> MapImages<'_> {
+        MapImages {
             width: self.w,
             height: self.h,
             tile_map: &self.tiles,
             climate_map: self.climate.as_deref(),
             explicit_tiles: self.explicit.as_deref(),
+            // The LF from `self.lf`, read by the fill's LF step under its lock.
             lf: None,
-            lf_u16: lf,
+            lf_u16: None,
             // The header only: the placements are the same.
             campaign: false,
-        };
-
-        place_images(db, name, &images, self.lf.clone())
+        }
     }
 
-    /// [`Self::fill`] from the cache when the same inputs were filled before (a kit campaign map's fill is half a minute on one thread,
-    /// at every open), else filled and kept there; whether it came from the cache.
-    pub fn fill_cached(&self, db: &TileDatabase, name: &str) -> (PlacedMap, Vec<String>, bool) {
-        if self.list.is_some() {
-            let (m, messages) = self.fill(db, name);
-            return (m, messages, false);
+    /// The placements as the view takes them, and the fill the document keeps.
+    fn shown(&self, db: &TileDatabase, name: &str, list: TileList, local: bool) -> (PlacedMap, KitFill) {
+        let map = PlacedMap::from_tile_list(name, &list, db, self.lf.clone());
+        (map, KitFill { list: Arc::new(list), tiles: self.tiles.clone(), key: self.images_key(), local })
+    }
+
+    /// The map's fill as it opens: its own placements when its folder keeps some, else BOB's, from the cache when the same inputs were
+    /// filled before (a kit campaign map's fill is half a minute on one thread) or filled and kept there. The placements, the messages,
+    /// whether they came from the cache, and the fill (none for a built map).
+    pub fn fill_cached(&self, db: &TileDatabase, name: &str) -> (PlacedMap, Vec<String>, bool, Option<KitFill>) {
+        if let Some(list) = &self.list {
+            return (PlacedMap::from_tile_list(name, list, db, self.lf.clone()), vec![], false, None);
+        }
+
+        if let Some(list) = &self.kept {
+            let (list, messages) = repair_list(db, &self.images(), self.lf.as_ref(), list, &[]);
+            let (map, fill) = self.shown(db, name, list, true);
+            return (map, messages, false, Some(fill));
         }
 
         let dir = fill_cache_dir();
         let key = self.key(db);
-        if let Some((list, messages)) = read_fill(&dir, key) {
-            return (PlacedMap::from_tile_list(name, &list, db, self.lf.clone()), messages, true);
-        }
+        let (list, messages, cached) = match read_fill(&dir, key) {
+            Some((list, messages)) => (list, messages, true),
+            None => {
+                let (list, messages) = fill_list(db, &self.images(), self.lf.as_ref());
+                if let Err(e) = write_fill(&dir, key, &list, &messages) {
+                    wce_foundation::log::info(format!("{name}: its fill not cached: {e}"));
+                }
 
-        let images = MapImages {
-            width: self.w,
-            height: self.h,
-            tile_map: &self.tiles,
-            climate_map: self.climate.as_deref(),
-            explicit_tiles: self.explicit.as_deref(),
-            lf: None,
-            lf_u16: None,
-            campaign: false,
+                (list, messages, false)
+            }
         };
-        let (list, messages) = fill_list(db, &images, self.lf.as_ref());
-        if let Err(e) = write_fill(&dir, key, &list, &messages) {
-            wce_foundation::log::info(format!("{name}: its fill not cached: {e}"));
-        }
+        let (map, fill) = self.shown(db, name, list, false);
+        (map, messages, cached, Some(fill))
+    }
 
-        (PlacedMap::from_tile_list(name, &list, db, self.lf.clone()), messages, false)
+    /// What the placements depend on besides the LF, for the fills an undo comes back to.
+    fn images_key(&self) -> u64 {
+        let mut h = cache::hash(0xCBF2_9CE4_8422_2325, &[self.w, self.h].map(u32::to_le_bytes).concat());
+        h = cache::hash(h, self.tiles.as_flattened());
+        h = cache::hash(h, self.climate.as_deref().map_or(&[][..], <[[u8; 3]]>::as_flattened));
+        cache::hash(h, self.explicit.as_deref().unwrap_or_default().as_bytes())
     }
 
     /// What a fill depends on: the cells' colours, the climates, the explicit tiles, the LF's samples and the tile database.
@@ -221,14 +243,47 @@ struct Inputs {
     db: Arc<TileDatabase>,
     fill: FillInputs,
     old: Arc<PlacedMap>,
+
+    /// The fill shown (none: BOB's is asked for, or there is none yet).
+    shown: Option<KitFill>,
+
+    /// The fills shown before, to come back to.
+    before: Arc<std::sync::Mutex<Memory>>,
     frame: Arc<Frame>,
 
     /// A campaign's roads at its start: the view's road tiles at their levels (the document's map keeps the kit's).
     roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
 }
 
+/// The fills an open map was shown with, the newest last.
+#[derive(Default)]
+struct Memory {
+    doc: DocumentId,
+    fills: Vec<KitFill>,
+}
+
+/// How many placements the memory keeps in all (24 bytes each: about 300 MB, 30 of a campaign map's fills).
+const MEMORY: usize = 13_000_000;
+
+impl Memory {
+    fn find(&self, key: u64) -> Option<KitFill> {
+        self.fills.iter().rev().find(|f| f.key == key).cloned()
+    }
+
+    fn keep(&mut self, fill: &KitFill) {
+        self.fills.retain(|f| f.key != fill.key);
+        self.fills.push(fill.clone());
+        let mut n: usize = self.fills.iter().map(|f| f.list.placements.len()).sum();
+        while n > MEMORY && self.fills.len() > 1 {
+            n -= self.fills.remove(0).list.placements.len();
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Refill {
+    before: Arc<std::sync::Mutex<Memory>>,
+
     worker: Option<Worker<Done>>,
 
     /// Another edit came while one ran: fill again when it is done.
@@ -305,7 +360,7 @@ fn changed_chunks(old: &PlacedMap, new: &PlacedMap) -> Vec<ChunkKey> {
 
 fn run(i: Inputs) -> Done {
     let started = Instant::now();
-    let (mut map, messages) = i.fill.fill(&i.db, &i.name);
+    let (mut map, messages, fill) = placements(&i);
     // What the fill does not make: the sea LF, the LF's metres (a campaign map's are its database's) and the climates past the kit's (the
     // packs' database's, as the map was opened with).
     map.sea_lf.clone_from(&i.old.sea_lf);
@@ -316,7 +371,41 @@ fn run(i: Inputs) -> Done {
     let changed = changed_chunks(&i.old, &map);
     let map = Arc::new(map);
     let frame = Arc::new(i.frame.with_map(wce_terrain_editor::document::shown_placed(&map, i.roads.as_deref())));
-    Done { doc: i.doc, map, frame, changed, secs: started.elapsed().as_secs_f64(), messages }
+    Done { doc: i.doc, map, frame, changed, secs: started.elapsed().as_secs_f64(), messages, fill }
+}
+
+/// The map's placements for its images as they are now: a built map's list, else those shown with the same images before, else the shown
+/// ones repaired, else BOB's fill.
+fn placements(i: &Inputs) -> (PlacedMap, Vec<String>, Option<KitFill>) {
+    let Some(shown) = i.shown.as_ref().filter(|_| i.fill.list.is_none()) else {
+        let (map, messages, _, fill) = i.fill.fill_cached(&i.db, &i.name);
+        if let (Some(f), Ok(mut m)) = (&fill, i.before.lock()) {
+            m.keep(f);
+        }
+
+        return (map, messages, fill);
+    };
+
+    let key = i.fill.images_key();
+    let known = i.before.lock().ok().and_then(|mut m| {
+        m.keep(shown);
+        m.find(key)
+    });
+    let (list, messages) = match &known {
+        // Repaired all the same: its LF ranges are of the LF then.
+        Some(f) => repair_list(&i.db, &i.fill.images(), i.fill.lf.as_ref(), &f.list, &[]),
+        None => {
+            let same_size = shown.tiles.len() == i.fill.tiles.len();
+            let changed: Vec<usize> = (0..i.fill.tiles.len()).filter(|&c| same_size && shown.tiles[c] != i.fill.tiles[c]).collect();
+            repair_list(&i.db, &i.fill.images(), i.fill.lf.as_ref(), &shown.list, &changed)
+        }
+    };
+    let (map, fill) = i.fill.shown(&i.db, &i.name, list, known.is_none_or(|f| f.local));
+    if let Ok(mut m) = i.before.lock() {
+        m.keep(&fill);
+    }
+
+    (map, messages, Some(fill))
 }
 
 impl Refill {
@@ -329,16 +418,34 @@ impl Refill {
         self.since.map(|t| t.elapsed().as_secs_f64())
     }
 
-    /// Fills the document's map again on a worker (when one is running, once it is done). False when the map has no tile map to fill.
-    pub fn request(&mut self, d: &MapDocument, doc: DocumentId, frame: Arc<Frame>) -> bool {
+    /// Fills the document's map again on a worker (when one is running, once it is done): the tiles at its edits, or with `whole` all of
+    /// them as BOB does. False when the map has no tile map to fill.
+    pub fn request(&mut self, d: &MapDocument, doc: DocumentId, frame: Arc<Frame>, whole: bool) -> bool {
         if self.busy() {
             self.again = true;
             return true;
         }
 
-        let Some(fill) = d.model().and_then(FillInputs::of) else { return false };
-        let inputs =
-            Inputs { doc, name: d.placed.name.clone(), db: d.db.clone(), fill, old: d.placed.clone(), frame, roads: d.start_roads() };
+        let Some(mut fill) = d.model().and_then(FillInputs::of) else { return false };
+        // The document's fill is newer than the list its folder was read with.
+        fill.kept = None;
+        if let Ok(mut m) = self.before.lock()
+            && m.doc != doc
+        {
+            *m = Memory { doc, fills: vec![] };
+        }
+
+        let inputs = Inputs {
+            doc,
+            name: d.placed.name.clone(),
+            db: d.db.clone(),
+            fill,
+            old: d.placed.clone(),
+            shown: d.kit_fill.clone().filter(|_| !whole),
+            before: self.before.clone(),
+            frame,
+            roads: d.start_roads(),
+        };
         self.worker = Some(Worker::spawn("terrain fill", move || run(inputs)));
         self.since = Some(Instant::now());
         self.again = false;
