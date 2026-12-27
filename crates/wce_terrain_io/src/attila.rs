@@ -21,6 +21,7 @@ pub mod diplomacy;
 mod esf;
 pub mod heights;
 pub mod hex;
+pub mod movement;
 pub mod normals;
 pub mod overlay;
 pub mod pathfinding;

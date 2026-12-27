@@ -1,4 +1,4 @@
-//! The Terrain tool's checks of a kit map (docs/plans/terrain_editor.md, Phase 4, "Validation"): what BOB's fill would not take or the
+//! The Terrain tool's checks of a map (docs/plans/terrain_editor.md, Phase 4, "Validation"): what BOB's fill would not take or the
 //! game would not find. Each finding says where (a cell, for the camera to go to) when it is a place.
 //!
 //! Not checked yet: painted settlement sizes against `tile_upgrades.xml` (docs/plans/terrain_editor.md, map pipeline item 3; its rules to
@@ -46,6 +46,44 @@ fn unknown_colours(l: &wce_terrain::cells::CellLayer, known: impl Fn([u8; 4]) ->
     out
 }
 
+/// A campaign map's tiles the armies' movement does not follow.
+fn movement(d: &MapDocument, out: &mut Vec<Finding>) {
+    use wce_terrain_io::attila::movement::Kind;
+    let (Some(movement), Some(l)) = (&d.movement, d.model().and_then(|m| m.layer(&LayerRole::TileMap)).map(|l| l.get())) else { return };
+    let db = &d.db;
+    let kinds: Vec<Kind> = l
+        .palette()
+        .iter()
+        .map(|c| {
+            let id = db.id_of_colour([c[0], c[1], c[2]]);
+            let tile = if id & wce_tile::battle_map::tile_db::SET_BIT == 0 { db.tile_from_id(id).filter(|_| id != 0) } else { None };
+            let set = tile.map_or_else(|| db.set_from_id(id), |t| db.tiles[t].set);
+            set.map_or(Kind::Either, |s| Kind::of_set(&db.sets[s].name))
+        })
+        .collect();
+    let cells: Vec<Kind> = l.cells().iter().map(|&i| kinds[usize::from(i)]).collect();
+    for f in movement.disagreements(l.width(), l.height(), &cells) {
+        let what = match f.kind {
+            Kind::Ground => "ground painted where the armies' map has sea: ships sail over it",
+            Kind::Sea | Kind::Coast => "sea or coast painted where the armies' map has land: armies walk on it",
+            Kind::Road | Kind::Either => "road painted where the armies' map has none: it gives no speed",
+        };
+        out.push(Finding {
+            severity: Severity::Warning,
+            cell: Some((f.at.0 as i32, f.at.1 as i32)),
+            text: format!("{what} ({} cells, the first at {}, {})", f.cells, f.at.0, f.at.1),
+        });
+    }
+
+    for (hexes, at) in movement.bare_roads(l.width(), l.height(), &cells) {
+        out.push(Finding {
+            severity: Severity::Warning,
+            cell: Some((at.0 as i32, at.1 as i32)),
+            text: format!("a road of the armies' map with no road painted ({hexes} hexes, one at {}, {})", at.0, at.1),
+        });
+    }
+}
+
 /// The checks of a document (`roots`: the kits a placement's tile is looked for in, in their order).
 pub fn check(d: &MapDocument, roots: &[PathBuf]) -> Vec<Finding> {
     let mut out = vec![];
@@ -79,8 +117,11 @@ pub fn check(d: &MapDocument, roots: &[PathBuf]) -> Vec<Finding> {
         }
     }
 
+    movement(d, &mut out);
+
+    // (A pack map's empty cells have none.)
     if let Some(l) = m.layer(&LayerRole::Climate) {
-        for (c, n, at) in unknown_colours(l.get(), |c| db.climates.iter().any(|k| eq(k.colour, c))) {
+        for (c, n, at) in unknown_colours(l.get(), |c| (m.built && c[..3] == [0; 3]) || db.climates.iter().any(|k| eq(k.colour, c))) {
             out.push(Finding {
                 severity: Severity::Warning,
                 cell: Some(at),
@@ -170,9 +211,9 @@ pub fn check(d: &MapDocument, roots: &[PathBuf]) -> Vec<Finding> {
         }
     }
 
-    // Tiles in no kit: the game has them only if a pack does.
+    // Tiles in no kit: the game has them only if a pack does (a pack map's own are its packs').
     let mut used: BTreeMap<(String, String), (usize, (i32, i32))> = BTreeMap::new();
-    for p in &d.placed.placements {
+    for p in d.placed.placements.iter().filter(|_| !m.built) {
         used.entry((p.location.clone(), p.variation.clone())).or_insert((0, (p.x, p.y))).0 += 1;
     }
 

@@ -17,6 +17,7 @@ pub(super) struct Loaded {
 
     /// A campaign's roads at its start (none for a battle map, or when its files can't be read).
     pub(super) roads: Option<Arc<wce_terrain_io::attila::roads::CampaignRoads>>,
+    pub(super) movement: Option<Arc<wce_terrain_io::attila::movement::Movement>>,
 
     /// Read from an autosave copy (`OpenInputs::restored_from`).
     pub(super) restored_from: Option<PathBuf>,
@@ -31,6 +32,7 @@ impl Loaded {
         d.fill_messages = self.messages;
         d.kit_fill = self.fill;
         d.view_roads = self.roads;
+        d.movement = self.movement;
         d.restored_from = self.restored_from;
         d.terry_frame = if map_kind(&d.name).0 == MapKind::Campaign {
             wce_terrain_editor::document::TerryFrame::campaign(d.placed.width, d.placed.height, self.world)
@@ -367,6 +369,10 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     }
 
     let roads = if kind == MapKind::Campaign { campaign_roads(i) } else { None };
+    let movement = roads.as_ref().and_then(|r| {
+        let source = wce_terrain_io::attila::start::CampaignSource::open(i.files.clone()?, i.game, i.install.clone()).ok()?;
+        Some(Arc::new(wce_terrain_io::attila::movement::Movement::new(r.hex.clone(), &source)))
+    });
     let world = (kind == MapKind::Campaign)
         .then(|| i.files.as_ref()?.read(&format!("campaign_maps/{}/map_data.esf", map_kind(&i.name).1)).ok())
         .flatten()
@@ -376,7 +382,7 @@ pub(super) fn open_map(i: &OpenInputs) -> Result<Loaded, String> {
     }
 
     let restored_from = i.restored_from.clone();
-    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, fill, roads, restored_from, world })
+    Ok(Loaded { name: i.name.clone(), source, model, placed, locations, db, messages, fill, roads, movement, restored_from, world })
 }
 
 impl TerrainTool {
